@@ -101,6 +101,19 @@ describe("classifyRippleAgentRoute", () => {
       classifyRippleAgentRoute("what is the best way to connect my account"),
     ).toBe("help");
   });
+
+  it("routes planner remove and detach asks to research, where the tools live", () => {
+    expect(
+      classifyRippleAgentRoute(
+        "Clear my empty planner rows that still have no videos on them",
+      ),
+    ).toBe("research");
+    expect(
+      classifyRippleAgentRoute(
+        "Take the reference videos off my upcoming Phrasly planner rows",
+      ),
+    ).toBe("research");
+  });
 });
 
 describe("rippleAgentAccess", () => {

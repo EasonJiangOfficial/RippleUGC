@@ -588,15 +588,55 @@ async function downloadTikTokViaRapidApi(
 }
 
 /**
+ * yt-dlp format selector for the transcription download: the AUDIO track
+ * alone, falling back to a progressive (already-muxed) file when the
+ * extractor exposes no audio-only format.
+ *
+ * ## Why audio-only, measured
+ *
+ * ASR discards the video frames. Downloading and then re-uploading them was
+ * the dominant cost of a transcription. Measured 2026-08-31 against Groq
+ * `whisper-large-v3-turbo` with 60.0 s of speech, three runs each:
+ *
+ *   | payload sent to Groq          | bytes    | Groq wall (median) |
+ *   | reel-shaped mp4 (video+audio) | 17.43 MB | 14.3 s             |
+ *   | the SAME audio, m4a           |  1.68 MB |  2.4 s             |
+ *
+ * Both returned a byte-identical 729-character transcript, so this is a pure
+ * transfer saving with NO transcription-quality trade-off — not a cheaper
+ * model. The same ~10x reduction applies to the yt-dlp DOWNLOAD half, which
+ * this selector is what actually shrinks; the upload half shrinks because
+ * the smaller file is what {@link transcribeBufferWithGroqDetailed} posts.
+ *
+ * ## Why this is never worse than the old `mp4/bestvideo*+bestaudio/best`
+ *
+ * `bestaudio` matches only when the extractor exposes an audio-only format
+ * (YouTube/DASH always; Instagram and TikTok sometimes). When it does not,
+ * `/best` selects a single progressive stream — exactly what the old selector
+ * resolved to on those extractors. Worst case is today's behaviour.
+ *
+ * `--merge-output-format mp4` went with the old selector and is deliberately
+ * gone: neither `bestaudio` nor `best` is a multi-stream selection, so
+ * nothing is merged and the ffmpeg remux it forced was pure cost.
+ *
+ * The container that comes back is whatever the platform serves (m4a, webm/
+ * opus, mp4). That is fine even though the upload wrapper hardcodes a
+ * `video/mp4` Blob type and a `video.mp4` filename: Groq sniffs the CONTENT,
+ * not the filename. Verified 2026-08-31 — m4a and webm/opus bytes posted as
+ * `video.mp4` both returned 200 with the same transcript.
+ */
+export const YT_DLP_TRANSCRIBE_FORMAT = "bestaudio/best";
+
+/**
  * Download a post's media by having yt-dlp fetch the FILE directly (not
  * `--get-url` + a manual fetch). yt-dlp applies the platform-specific
- * Referer/headers/cookies and ffmpeg-merges separate audio/video — all of
- * which a bare `fetch()` of a resolved CDN link does NOT, which is why TikTok
- * CDN links 403'd and broke transcription. Downloads to a temp dir, reads the
- * single output file, then cleans up. Honors the {@link MAX_MEDIA_BYTES} cap
- * (yt-dlp `--max-filesize`). Returns null on any failure (treated as "no
- * bytes" by the caller). Tries the bare `yt-dlp` then the `/tmp/yt-dlp`
- * fallback, mirroring resolveVideoUrl.
+ * Referer/headers/cookies — which a bare `fetch()` of a resolved CDN link
+ * does NOT, which is why TikTok CDN links 403'd and broke transcription.
+ * Pulls the AUDIO track only (see {@link YT_DLP_TRANSCRIBE_FORMAT}).
+ * Downloads to a temp dir, reads the single output file, then cleans up.
+ * Honors the {@link MAX_MEDIA_BYTES} cap (yt-dlp `--max-filesize`). Returns
+ * null on any failure (treated as "no bytes" by the caller). Tries the bare
+ * `yt-dlp` then the `/tmp/yt-dlp` fallback, mirroring resolveVideoUrl.
  */
 async function downloadViaYtDlp(
   postUrl: string,
@@ -620,9 +660,7 @@ async function downloadViaYtDlp(
             "--no-warnings",
             "--no-progress",
             "-f",
-            "mp4/bestvideo*+bestaudio/best",
-            "--merge-output-format",
-            "mp4",
+            YT_DLP_TRANSCRIBE_FORMAT,
             "--max-filesize",
             String(maxBytes),
             postUrl,

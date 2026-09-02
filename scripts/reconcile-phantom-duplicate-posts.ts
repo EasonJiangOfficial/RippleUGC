@@ -81,7 +81,11 @@ export interface DuplicatePairRow extends PhantomPayFields {
 export type SkipReason =
   | "twin-claimed-twice"
   | "twin-already-linked"
-  | "phantom-is-paying";
+  | "phantom-is-paying"
+  // Any manual earnings override at all, including an explicit $0 — a
+  // human's per-row decision, which the merge does not carry across and
+  // `--include-paying` does not overrule. See phantomMergeSkipReason.
+  | "phantom-has-override";
 
 export interface ReconcilePlan {
   /** Pairs to act on: move `stuckTargetId` to the twin, delete the phantom. */

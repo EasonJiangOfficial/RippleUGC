@@ -15,14 +15,9 @@
  *     "totals so far" cards of comparable height — Engagement even shows an
  *     Earnings tile itself, so pairing the number with its own trend line is
  *     the natural read).
- *   - `CreatorAnalyticsBands` — "Views by platform" + "Videos by platform" +
- *     "View distribution": three cards that all use the SAME shared
- *     `ChartCard` at the SAME fixed height (280), rendered as `lg:grid-cols-3`
- *     — the identical pattern the brand/community trio already proves
- *     gap-free (same component, same height, same grid). Homogeneous height
- *     within a row is what actually closes the gap; hunting for a
- *     "cleverly-matched" partner for a card of very different natural height
- *     is what kept reopening it.
+ *   - `CreatorAnalyticsBands` — "Views by platform" + "Videos by platform"
+ *     (each Chart | Calendar) + "View distribution": three cards, one row
+ *     on desktop (`lg:grid-cols-3`). Calendar lives ON each platform card.
  *
  * Both call the SAME endpoint (GET /api/dashboard/analytics-bands) through
  * the shared `useAnalyticsBandsData` hook below — each mount gets its OWN
@@ -73,6 +68,7 @@ import {
   RefreshCw,
   PieChart as PieIcon,
   BarChart3,
+  CalendarDays,
   Clapperboard,
 } from "lucide-react";
 import {
@@ -83,18 +79,21 @@ import {
 import {
   ChartCard,
   ChartEmpty,
-  Donut,
   PLATFORM_LABELS,
   PLATFORM_ORDER,
   axisTick,
   chartTooltipStyle,
   chartTooltipItemStyle,
   chartTooltipLabelStyle,
-  fmtCompact,
   seqColor,
   GRID_STROKE,
 } from "@/app/community/dashboard/charts/chart-kit";
 import type { DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
+import { PlatformDonutCalendarCard } from "@/components/dashboard/PlatformMixDonutCard";
+import {
+  postsSeriesFromCadence,
+  viewsSeriesFromBands,
+} from "@/lib/analytics/month-day-grid";
 import type { ContentData, TrendsData } from "@/lib/community/dashboard-types";
 // Renamed on import: `lib/dashboard/range.ts` exports its OWN `DashboardWindow`
 // ({from, to} ISO bounds) — an unrelated shape from `dashboard-types.ts`'s
@@ -308,9 +307,9 @@ export function EarningsOverTimeCard({
 
 /**
  * "Views by platform" + "Videos by platform" + "View distribution" — three
- * equal-width, equal-HEIGHT cards (all the shared `ChartCard` at height=280),
- * one row on desktop (matches the brand/community trio's own proven-gap-free
- * `lg:grid-cols-3`).
+ * equal-width cards, one row on desktop (`lg:grid-cols-3`). Each platform
+ * card has Chart | Calendar for THAT metric (views/day, posts/day). There
+ * is no standalone Posts-by-day / Views-by-day block.
  *
  * NO Posting-cadence card here (owner correction, 2026-07-23: "posting
  * cadence and posting consistency are basically the same thing. Get rid of
@@ -404,6 +403,12 @@ export function CreatorAnalyticsBands({
     }));
   const histData = content.viewDistribution.map((b, i) => ({ ...b, i }));
   const histEmpty = content.viewDistribution.every((b) => b.count === 0);
+  const viewsSeries = viewsSeriesFromBands(
+    data.trends.cadence,
+    data.trends.viewsByPlatform,
+  );
+  const postsSeries = postsSeriesFromCadence(data.trends.cadence);
+  const calendarHasData = data.trends.cadence.some((d) => d.posts > 0);
   // Subtle dim while a range switch refetches — mirrors the page's own
   // stat-strip `isRangeLoading` opacity treatment (the skeleton above only
   // covers the FIRST load).
@@ -416,52 +421,50 @@ export function CreatorAnalyticsBands({
       <SectionHeading eyebrow="Content" title="Platform mix" />
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-        <ChartCard
-          title="Views by platform"
-          subtitle="Share of total views"
-          icon={PieIcon}
-          accent="var(--chart-views)"
-          height={280}
-          delay={0.05}
-          className={refetchClassName}
-        >
-          {viewSlices.length === 0 ? (
+        <PlatformDonutCalendarCard
+          metric="views"
+          slices={viewSlices}
+          total={totalPlatformViews}
+          chartEmpty={
             <ChartEmpty
               icon={PieIcon}
               {...chartEmptyCopy("views", emptyInput)}
             />
-          ) : (
-            <Donut
-              slices={viewSlices}
-              centerValue={fmtCompact(totalPlatformViews)}
-              centerLabel="total views"
+          }
+          calendarEmpty={
+            <ChartEmpty
+              icon={CalendarDays}
+              {...chartEmptyCopy("views", emptyInput)}
             />
-          )}
-        </ChartCard>
-
-        <ChartCard
-          title="Videos by platform"
-          subtitle="Posts published per platform"
-          icon={Clapperboard}
-          accent="var(--chart-videos)"
-          height={280}
-          delay={0.1}
+          }
+          calendarSeries={viewsSeries}
+          calendarHasData={calendarHasData}
+          span={span}
+          delay={0.05}
           className={refetchClassName}
-        >
-          {videoSlices.length === 0 ? (
+        />
+        <PlatformDonutCalendarCard
+          metric="videos"
+          slices={videoSlices}
+          total={content.totalVideosDeduped ?? 0}
+          chartEmpty={
             <ChartEmpty
               icon={Clapperboard}
               {...chartEmptyCopy("posts", emptyInput)}
             />
-          ) : (
-            <Donut
-              slices={videoSlices}
-              centerValue={fmtCompact(content.totalVideosDeduped ?? 0)}
-              centerLabel="total videos"
-              valueFormatter={(n) => String(Math.round(n))}
+          }
+          calendarEmpty={
+            <ChartEmpty
+              icon={CalendarDays}
+              {...chartEmptyCopy("posts", emptyInput)}
             />
-          )}
-        </ChartCard>
+          }
+          calendarSeries={postsSeries}
+          calendarHasData={calendarHasData}
+          span={span}
+          delay={0.1}
+          className={refetchClassName}
+        />
 
         <ChartCard
           title="View distribution"

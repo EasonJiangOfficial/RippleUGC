@@ -151,6 +151,57 @@ describe("FINISH { deliveredVideoId } — the round keeps its file", () => {
     await call({ action: "FINISH" });
     expect(prismaMock.postEditDelivery.create).not.toHaveBeenCalled();
     expect(headObjectMock).not.toHaveBeenCalled();
+    const patch = prismaMock.scheduledPost.updateMany.mock.calls[0][0].data as Record<
+      string,
+      unknown
+    >;
+    expect(patch).not.toHaveProperty("editedVideoId");
+  });
+
+  it("a file-less Finish PROMOTES the first confirmed VIDEO already on this round", async () => {
+    prismaMock.postEditDelivery.findFirst
+      .mockResolvedValueOnce({ videoId: "vid-cut" })
+      .mockResolvedValueOnce({ id: "already" });
+    const res = await call({ action: "FINISH" });
+    expect(res.status).toBe(200);
+    expect(prismaMock.video.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "vid-cut" } }),
+    );
+    const patch = prismaMock.scheduledPost.updateMany.mock.calls[0][0].data as Record<
+      string,
+      unknown
+    >;
+    expect(patch.editedVideoId).toBe("vid-cut");
+    expect(prismaMock.postEditDelivery.create).not.toHaveBeenCalled();
+  });
+
+  it("the promote lookup never takes a phantom, another job, another round, or a still", async () => {
+    await call({ action: "FINISH" });
+    expect(prismaMock.postEditDelivery.findFirst.mock.calls[0][0]).toMatchObject({
+      where: {
+        scheduledPostId: "post-1",
+        revisionNumber: 2,
+        deliveredByUserId: "editor-1",
+        uploadedAt: { not: null },
+        videoId: { not: null },
+        kind: "VIDEO",
+      },
+      orderBy: { sortOrder: "asc" },
+    });
+  });
+
+  it("an explicit deliveredVideoId still wins over whatever is already on the tray", async () => {
+    prismaMock.postEditDelivery.findFirst.mockResolvedValue({ videoId: "vid-tray" });
+    await call({ action: "FINISH", deliveredVideoId: "vid-cut" });
+    expect(prismaMock.video.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "vid-cut" } }),
+    );
+    const patch = prismaMock.scheduledPost.updateMany.mock.calls[0][0].data as Record<
+      string,
+      unknown
+    >;
+    expect(patch.editedVideoId).toBe("vid-cut");
+    expect(prismaMock.postEditDelivery.findFirst).toHaveBeenCalledTimes(1);
   });
 
   it("writes NO row when the video is not this editor's", async () => {

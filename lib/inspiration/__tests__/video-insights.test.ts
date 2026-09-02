@@ -382,3 +382,73 @@ describe("getVideoInsights — TREND_VIDEO", () => {
     expect(result!.transcript).toBe("a transcript");
   });
 });
+
+// ─── postUrl (owner, 2026-09-01: link to the actual post) ────────────────────
+// The column is non-nullable in the schema, but scraped rows can still hold an
+// empty string or junk, so the value is passed through safeExternalHref before
+// it leaves this module — the panel must never get a dead href.
+describe("getVideoInsights — postUrl", () => {
+  function creatorRow(postUrl: unknown) {
+    return {
+      viewCount: 1000,
+      likeCount: 10,
+      commentCount: 2,
+      postedAt: null,
+      caption: null,
+      transcript: null,
+      postUrl,
+      creatorId: "creator-1",
+      creator: { username: "someone", followerCount: null },
+    };
+  }
+
+  it("passes a real https post URL straight through", async () => {
+    publicCreatorVideoFindUniqueMock.mockResolvedValue(
+      creatorRow("https://www.instagram.com/reel/AbCdEf123/"),
+    );
+    publicCreatorVideoCountMock.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    const result = await getVideoInsights("p1", "PUBLIC_CREATOR_VIDEO");
+    expect(result!.postUrl).toBe("https://www.instagram.com/reel/AbCdEf123/");
+  });
+
+  it("nulls an empty string, junk, and a javascript: URL", async () => {
+    for (const bad of ["", "   not a url   ", "javascript:alert(1)"]) {
+      publicCreatorVideoFindUniqueMock.mockResolvedValue(creatorRow(bad));
+      publicCreatorVideoCountMock
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(0);
+      const result = await getVideoInsights("p2", "PUBLIC_CREATOR_VIDEO");
+      expect(result!.postUrl).toBeNull();
+    }
+  });
+
+  it("is served for TREND_VIDEO too (the Add to Auto Poster slide-out's source)", async () => {
+    trendVideoFindUniqueMock.mockResolvedValue({
+      viewCount: 1000,
+      likeCount: 10,
+      commentCount: 2,
+      postedAt: null,
+      caption: null,
+      transcript: null,
+      postUrl: "https://www.tiktok.com/@c/video/123",
+      creatorHandle: "c",
+      platform: "TIKTOK",
+    });
+    trendVideoCountMock.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    const result = await getVideoInsights("t9", "TREND_VIDEO");
+    expect(result!.postUrl).toBe("https://www.tiktok.com/@c/video/123");
+  });
+
+  it("is served for TRENDING_FORMAT_EXAMPLE too", async () => {
+    trendingFormatExampleVideoFindUniqueMock.mockResolvedValue({
+      viewCount: 1000,
+      likeCount: 10,
+      commentCount: 2,
+      postedAt: null,
+      caption: null,
+      postUrl: "https://www.instagram.com/reel/Fx9/",
+    });
+    const result = await getVideoInsights("fx9", "TRENDING_FORMAT_EXAMPLE");
+    expect(result!.postUrl).toBe("https://www.instagram.com/reel/Fx9/");
+  });
+});

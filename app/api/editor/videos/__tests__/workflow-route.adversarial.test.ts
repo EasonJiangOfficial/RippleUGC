@@ -29,11 +29,17 @@ vi.mock("@/lib/editor/auth", () => ({
 
 const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findUnique: vi.fn(), updateMany: vi.fn() },
+  video: { findUnique: vi.fn() },
   editBreak: {
     findFirst: vi.fn(),
     findMany: vi.fn(),
     create: vi.fn(),
     updateMany: vi.fn(),
+  },
+  postEditDelivery: {
+    findFirst: vi.fn(),
+    aggregate: vi.fn(),
+    create: vi.fn(),
   },
   // F1: PAUSE/RESUME/FINISH now lock the post row (SELECT … FOR UPDATE) inside
   // the transaction before any break read/write — see lockEditPostRow.
@@ -91,6 +97,8 @@ beforeEach(() => {
   mockPrisma.editBreak.findMany.mockResolvedValue([]);
   mockPrisma.editBreak.create.mockResolvedValue({ id: "brk-1" });
   mockPrisma.editBreak.updateMany.mockResolvedValue({ count: 0 });
+  mockPrisma.postEditDelivery.findFirst.mockResolvedValue(null);
+  mockPrisma.postEditDelivery.aggregate.mockResolvedValue({ _max: { sortOrder: null } });
   mockPrisma.$transaction.mockImplementation(
     async (fn: (tx: typeof mockPrisma) => unknown) => fn(mockPrisma),
   );

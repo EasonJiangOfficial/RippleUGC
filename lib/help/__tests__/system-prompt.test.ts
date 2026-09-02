@@ -24,13 +24,8 @@ describe("HELP_SYSTEM_PROMPT", () => {
     expect(HELP_SYSTEM_PROMPT).not.toContain("30 uploads/day");
   });
 
-  it("states the trial is five free posts with NO time limit", () => {
-    // ⚠️ UPDATED FOR THE OWNER RULING (2026-08-15). The support bot was the
-    // worst of the contradictions: it told live users about a 7-day trial the
-    // product had retired, so its answers actively misinformed.
-    expect(HELP_SYSTEM_PROMPT).toContain("5 free posts on full Max access");
-    expect(HELP_SYSTEM_PROMPT).toContain("THERE IS NO TIME LIMIT");
-    expect(HELP_SYSTEM_PROMPT).not.toContain("7 days of full Max access");
+  it("states the trial is full Max access for 7 days", () => {
+    expect(HELP_SYSTEM_PROMPT).toContain("7 days of full Max access");
   });
 
   it("names the current marquee features", () => {
@@ -55,5 +50,13 @@ describe("HELP_SYSTEM_PROMPT", () => {
   it("keeps the concise-answer instruction and Feedback-tab fallback", () => {
     expect(HELP_SYSTEM_PROMPT).toContain("2-3 sentences");
     expect(HELP_SYSTEM_PROMPT).toContain("Feedback tab");
+  });
+
+  it("says the research agent can remove and detach, not only add", () => {
+    expect(HELP_SYSTEM_PROMPT).toMatch(/clear EMPTY rows/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/EXISTING rows/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/Add is not the only planner write/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/confirm card/i);
+    expect(HELP_SYSTEM_PROMPT).toMatch(/Never say the research agent can only propose new rows/i);
   });
 });

@@ -10,7 +10,7 @@ import {
   initialReferenceFromPost,
 } from "@/lib/planner/reference-video";
 import { getPlatformPostUrl, formatHandle } from "@/lib/platform-display";
-import { formatViewCount } from "@/lib/format-views";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import { Badge } from "@/components/ui/Badge";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Button } from "@/components/ui/Button";
@@ -25,6 +25,7 @@ import {
 } from "@/components/shadcn/select";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
 import {
@@ -343,9 +344,10 @@ interface ExistingPost {
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function fmtNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function fmtMoney(n: number): string {
@@ -2425,6 +2427,36 @@ export function PlannerSlideout({
     }
   };
 
+  // ─── Cover image, ONE node for every branch ───────────────────────────────
+  // Built once here and rendered by whichever branch is live, because the
+  // 2026-08-18 attach-video bug repeated itself: the picker was gated on
+  // `existingPost.video`, so it existed only for a post that ALREADY carried a
+  // video row and vanished for the creator composing one (owner, 2026-08-31:
+  // *"I dont even see it on post planner slideout"* / *"I see it on the post
+  // flow though"*). `persistedVideoId` is the id the moment a video is
+  // attached by ANY route (upload, Drive, blank-draft PATCH at
+  // `patchBlankDraftVideoId`, and the existing-post fetch sets it too), so it
+  // is the single source; `existingPost.video.id` only backstops the frame
+  // before that state lands.
+  // With no video there is nothing a cover could belong to, so it renders
+  // DISABLED with the reason rather than disappearing — same precedent as the
+  // attach-video card and the send-to-editor control below it.
+  const coverVideoId = persistedVideoId ?? existingPost?.video?.id ?? null;
+  const coverSection = coverVideoId ? (
+    <VideoCoverPicker videoId={coverVideoId} />
+  ) : (
+    <div
+      data-testid="cover-image-no-video"
+      aria-disabled="true"
+      className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3 opacity-60"
+    >
+      <p className="text-sm font-medium text-themed">Cover image</p>
+      <p className="mt-0.5 text-xs text-themed-dim">
+        Attach a video first, then you can pick a frame or upload an image.
+      </p>
+    </div>
+  );
+
   // ─── Existing post read-only view ─────────────────────────────────────────
 
   function renderExistingPost() {
@@ -2700,6 +2732,12 @@ export function PlannerSlideout({
             </div>
           </div>
         )}
+
+        {/* Cover image — the still the platform shows before playback. Sits
+            with the video because it belongs to the video, not the post, and
+            it saves itself straight to /api/videos/[id]/cover rather than
+            riding the post PATCH. */}
+        {coverSection}
         {/* NOT gated on `existingPost.video` any more — that gate IS the
             owner's bug (2026-08-18: *"in the plan flow I didnt see uploading
             clips nor in the slideout"*). A row created by the PLAN path has
@@ -4411,6 +4449,10 @@ export function PlannerSlideout({
               </p>
             </div>
           )}
+
+          {/* Cover image — same node, same placement relative to the video as
+              renderExistingPost, so the two branches cannot drift again. */}
+          <div className="mt-3">{coverSection}</div>
 
           {/* Public brand-review URL — directly under the video upload, same
               placement as renderExistingPost. Renders nothing unless the

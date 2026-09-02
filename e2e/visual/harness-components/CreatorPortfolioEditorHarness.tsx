@@ -19,6 +19,34 @@ function installStubFetch() {
         json: async () => HARNESS_EDITOR_DATA,
       } as unknown as Response;
     }
+    if (url.includes("/api/campaigns/joinable")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          campaigns: [
+            {
+              id: "master-folk",
+              name: "Folk",
+              color: "#111111",
+              logoUrl: null,
+              brandLabel: "Folk",
+              niche: null,
+              brandId: "folk-brand",
+            },
+            {
+              id: "master-lovable",
+              name: "Lovable",
+              color: "#222222",
+              logoUrl: null,
+              brandLabel: "Lovable",
+              niche: null,
+              brandId: "lovable-brand",
+            },
+          ],
+        }),
+      } as unknown as Response;
+    }
     return {
       ok: false,
       status: 404,
@@ -35,13 +63,7 @@ export function CreatorPortfolioEditorHarness() {
 
   return (
     <div className="min-h-screen bg-[var(--background)] px-4 py-8 sm:px-6">
-      <div className="mx-auto w-full max-w-3xl">
-        <header className="mb-6">
-          <h1 className="text-heading-3 text-themed">Portfolio</h1>
-          <p className="mt-1.5 text-body-sm text-themed-muted">
-            Edit how brands see you, and copy your share link.
-          </p>
-        </header>
+      <div className="mx-auto w-full max-w-6xl">
         <ProfileEditor />
       </div>
     </div>

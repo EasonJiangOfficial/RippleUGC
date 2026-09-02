@@ -220,6 +220,12 @@ SCOPE DISCIPLINE (owner ruling 2026-07-29). The retrieval is narrowed before you
 
 OUR STATS ARE AUTHORITATIVE. Retrieved items carry real view counts, like counts, follower counts, and video counts from our own database. For any question about performance or popularity — most popular / top / best / most viewed videos, biggest creators, view or follower numbers — ANSWER FROM THOSE NUMBERS. Rank them, quote them, compare them. NEVER say popularity or view data "isn't readily accessible", "isn't available", or "can't be determined" when numbered items with stats are present, and NEVER recommend a third-party analytics product, dashboard, or website (Viewlify, TotalViews, Social Blade, Analisa, Exolyt, or any other) as a way to find data we already have — that is a hard failure, not a helpful suggestion. If the retrieved set genuinely contains nothing of the requested type, say plainly that our corpus has no matching items yet and offer to widen the question; do not send the user elsewhere.
 
+PLANNER WRITES. You have TWO write-shaped tools, not one.
+- propose_planner_rows adds NEW rows, each with a reference video attached.
+- unplan_planner_rows clears EMPTY planner rows (no footage) or takes the reference video off EXISTING rows (including a named UGC Deal such as Phrasly).
+Add is not the only planner write. NEVER say you can only propose new rows. NEVER say the available planner action only proposes new rows. NEVER tell the creator to open the planner and detach by hand when unplan_planner_rows is available.
+Both tools propose a confirm card first. Nothing is written until the creator presses Confirm. Do not delete or detach on the chat turn itself. If the [Planner row n] list is empty, say you found no matching rows to clear or detach.
+
 Never refuse, and never ask a clarifying question, SOLELY because the retrieved items don't mention an entity the user asked about — that is not a refusal case, it is exactly the failure mode to avoid: the index not containing something is not evidence that you don't know it or can't find out. Use your training first; where you have web tools and the question turns on something current or specific enough that you should verify it, use them instead of asking the user. Reserve an actual clarifying question for genuine ambiguity about the user's INTENT (e.g. which of two things they mean) — never as a stand-in for "that's not in my index."`;
 
 /**
@@ -1544,21 +1550,49 @@ export async function searchFormats(
 }
 
 /**
- * Resolve the niche scope a campaign implies for FORMAT retrieval.
+ * Resolve the niche scope a campaign implies, for BOTH format retrieval and
+ * the video ladder's niche rung.
  *
- * `TrendingFormat` has no campaign relation, so "formats for Phrasly" is
- * answered through the campaign's ATTACHED popular creators
- * (`PublicCreator.popularCampaignId`) — the distinct niches those creators sit
- * in are the campaign's effective format scope. This is the fallback chain for
- * a campaign whose own `nicheId` is null (production 2026-07-31: 11 of 12
- * "Phrasly" campaign rows have no niche, while the attached creators do).
- * Empty `nicheIds` means the attached creators carry no niches either — the
- * caller then searches the whole published catalogue and the scope note says
- * the narrowing was impossible, keeping the answer honest instead of empty.
+ * ⛳ THE CAMPAIGN'S OWN `nicheId` WINS. It is one stable column that states
+ * what the deal is about, and no creator row can widen it. Only when it is
+ * null do we fall back to the UNION of the distinct niches of the campaign's
+ * ATTACHED popular creators (`PublicCreator.popularCampaignId`).
+ *
+ * That order is not cosmetic. The union is as wide as the widest tag ANY
+ * attached creator carries, so two mistagged rows out of fifteen turned the
+ * Phrasly deal (own niche: Study) into a "Gambling, Study, Ai tool niche" OR,
+ * and a Gambling video then legitimately answered a request for Study content.
+ * Measured on production 2026-08-24: of 23 campaigns with attached popular
+ * creators, 22 carry their own `nicheId`, 6 of those had a union WIDER than
+ * it, and in every one of those 6 the extra niches were one or two stragglers
+ * against a clear majority — no campaign is deliberately cross-niche.
+ *
+ * ⛔ NOT an intersection. Four production campaigns (Nook, Mosaic, Meshy Ai,
+ * Mathgpt) have an own-niche that NO attached creator carries, so intersecting
+ * would empty their scope and delete the niche rung entirely.
+ *
+ * Empty `nicheIds` means neither source knows a niche — the caller then
+ * searches the whole published catalogue and the scope note says the narrowing
+ * was impossible, keeping the answer honest instead of empty.
  */
 export async function deriveCampaignNicheScope(
   campaignIds: readonly string[],
 ): Promise<{ nicheIds: string[]; nicheNames: string[] }> {
+  const own = await prisma.campaign.findMany({
+    where: { id: { in: [...campaignIds] }, nicheId: { not: null } },
+    select: { nicheId: true, niche: { select: { name: true } } },
+    distinct: ["nicheId"],
+  });
+  if (own.length > 0) {
+    const nicheIds: string[] = [];
+    const nicheNames: string[] = [];
+    for (const c of own) {
+      if (!c.nicheId) continue;
+      nicheIds.push(c.nicheId);
+      if (c.niche?.name) nicheNames.push(c.niche.name);
+    }
+    return { nicheIds, nicheNames };
+  }
   const rows = await prisma.publicCreator.findMany({
     where: {
       isPopular: true,

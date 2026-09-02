@@ -28,6 +28,7 @@ import {
 } from "@/components/onboarding/wizard-core";
 import { readableForeground } from "@/lib/brand-theme";
 import { PLATFORM_LABELS } from "@/lib/campaign/required-platforms";
+import { formatCompactCount } from "@/lib/format-views";
 
 interface JoinableCampaign {
   id: string;
@@ -55,9 +56,9 @@ function requiredPlatformLabel(platform: string): string {
 }
 
 function fmtJoinViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return String(n);
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n).replace(/\.0(?=[KMB]$)/, "");
 }
 
 function joinPaySummary(j: JoinableCampaign): string {

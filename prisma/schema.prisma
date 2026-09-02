@@ -478,8 +478,19 @@ model User {
   /// PRESENTATION ONLY. Neither column touches account health, NON_ADMIN_PROVIDER
   /// or any posting predicate; they hide a row and nothing else. Defaults OFF,
   /// so no backfill and no existing row changes behaviour.
-  postingPausedBannerDismissed Boolean @default(false)
-  reconnectBannerDismissed     Boolean @default(false)
+  postingPausedBannerDismissed    Boolean @default(false)
+  reconnectBannerDismissed        Boolean @default(false)
+  /// Advisory "TikTok and YouTube may fail" notice (lib/posting/platform-degraded.ts).
+  /// Same presentation-only contract as the two above.
+  platformDegradedBannerDismissed Boolean @default(false)
+  /// One-off announcement: TikTok publishing moved to Post for Me's TikTok
+  /// Business connection, so every account connected under the OLD `tiktok`
+  /// enum has to be connected again (see lib/providers/pfm-tiktok-business.ts).
+  /// Its OWN column rather than reusing `reconnectBannerDismissed`: a creator
+  /// who already dismissed the dead-credential notice would otherwise never
+  /// see this one, and this notice is the whole point of the migration.
+  /// Same presentation-only contract as the three above.
+  tiktokBusinessBannerDismissed   Boolean @default(false)
 
   /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
   /// when they have never linked one (the default for every existing row — the
@@ -603,8 +614,11 @@ model User {
   // fallback. Nullable/additive (zero-downtime). NEVER selected by a PUBLIC
   // marketplace endpoint — the public directory reads the portfolio's own
   // headline/tagline, not these fields. Lengths mirror the API zod caps (CR-7).
-  creatorHeadline String? @db.VarChar(160)
-  creatorBio      String? @db.VarChar(1000)
+  creatorHeadline    String? @db.VarChar(160)
+  creatorBio         String? @db.VarChar(1000)
+  /// Marketplace editor overlay when the creator has no Portfolio row:
+  /// { niches, publicEmail, display }. Public-safe only; never login email.
+  marketplaceProfile Json?
 
   // ─── Dual-account: brand-side humans who ALSO want a creator account ─────────
   // A first-class opt-in so a role=BRAND owner OR a brand TEAM MEMBER (editor /
@@ -1247,6 +1261,24 @@ model ConnectedAccount {
   // (lib/providers/pfm-reconcile.ts upsert).
   needsReauthAt DateTime?
 
+  /// The EXACT platform slug this account is connected under at Post for Me
+  /// (PFM's `SocialAccount.platform`). Stamped straight from PFM on every
+  /// reconcile — never derived, never guessed.
+  ///
+  /// It exists because PFM ships TikTok as TWO separate connection types with
+  /// two separate enum values, `tiktok` and `tiktok_business`, and one PFM
+  /// social account is created under exactly one of them. Our `Platform` enum
+  /// stays four values (one platform, two connection methods) — the method
+  /// belongs on the ACCOUNT, which is here.
+  ///
+  /// NULL = a row written before this column existed. Null MUST keep meaning
+  /// exactly what it meant then: the slug derived from `platform` alone, i.e.
+  /// `tiktok` for a TikTok row. That is why there is no backfill — every
+  /// existing account keeps publishing under the slug it was issued under, and
+  /// flipping the outbound slug globally would invalidate every one of them at
+  /// once. See pfmPlatformSlug() in lib/providers/pfm-tiktok-business.ts.
+  providerPlatformSlug String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1294,16 +1326,32 @@ model SocialAccountFingerprint {
 // ─── Videos ───────────────────────────────────────────────────────────────────
 
 model Video {
-  id            String   @id @default(cuid())
+  id            String  @id @default(cuid())
   userId        String
   filename      String
-  storagePath   String   @unique // path within Supabase Storage "videos" bucket
+  storagePath   String  @unique // path within Supabase Storage "videos" bucket
   thumbnailPath String? // path to thumbnail image in storage
-  sizeBytes     BigInt
-  mimeType      String
-  durationSec   Float?
-  driveFileId   String? // Google Drive file ID — prevents duplicate imports
-  createdAt     DateTime @default(now())
+
+  // ─── Published cover image (the frame platforms show before playback) ─────
+  // DISTINCT from `thumbnailPath`, which is our own in-app card image and is
+  // auto-captured from the player. These two columns are the CREATOR'S
+  // deliberate choice and are the only ones ever sent to a platform, as
+  // `thumbnail_url` / `thumbnail_timestamp_ms` on Post for Me's media object.
+  //
+  // Both null = we send neither field and the platform picks its own frame,
+  // exactly as it did before this feature. That default is load-bearing:
+  // never derive a cover from `thumbnailPath`.
+  //
+  // MUTUALLY EXCLUSIVE by construction — every writer sets one and nulls the
+  // other (POST /api/videos/[id]/cover is the only writer). A media item may
+  // never carry both fields; see `buildPfmMediaItem`.
+  coverImagePath String? // bucket key, minted server-side: covers/<userId>/<videoId>.jpg
+  coverFrameMs   Int? // offset into the video of the frame to use as the cover
+  sizeBytes      BigInt
+  mimeType       String
+  durationSec    Float?
+  driveFileId    String? // Google Drive file ID — prevents duplicate imports
+  createdAt      DateTime @default(now())
 
   user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   scheduledPosts    ScheduledPost[] @relation("ScheduledPostVideo")

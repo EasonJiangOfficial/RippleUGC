@@ -35,7 +35,7 @@ describe("assetCreateRows — category threading", () => {
       form({
         viralScreenshots: [
           {
-            storagePath: "portfolio-assets/pf/v1.jpg",
+            storagePath: "portfolio-assets/pfv1asset000000000000000.jpg",
             mimeType: "image/jpeg",
             sizeBytes: 100,
             category: "ENGAGEMENT",
@@ -43,7 +43,7 @@ describe("assetCreateRows — category threading", () => {
         ],
         exampleVideos: [
           {
-            storagePath: "portfolio-assets/pf/c1.mp4",
+            storagePath: "portfolio-assets/pfc1asset000000000000000.mp4",
             mimeType: "video/mp4",
             sizeBytes: 1000,
             category: "EXAMPLE",
@@ -62,7 +62,7 @@ describe("assetCreateRows — category threading", () => {
       form({
         viralScreenshots: [
           {
-            storagePath: "portfolio-assets/pf/v1.jpg",
+            storagePath: "portfolio-assets/pfv1asset000000000000000.jpg",
             mimeType: "image/jpeg",
             sizeBytes: 100,
           },
@@ -78,7 +78,7 @@ describe("assetCreateRows — category threading", () => {
         // lifestylePhotos are LIFESTYLE kind — a stray category must be stripped.
         lifestylePhotos: [
           {
-            storagePath: "portfolio-assets/pf/life.jpg",
+            storagePath: "portfolio-assets/pflifeasset0000000000000.jpg",
             mimeType: "image/jpeg",
             sizeBytes: 100,
             category: "WARMUP",

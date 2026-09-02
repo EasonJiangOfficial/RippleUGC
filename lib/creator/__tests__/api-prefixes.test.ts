@@ -95,7 +95,6 @@ describe("isCreatorApiPath — listed self-scoped routes pass", () => {
       "/api/creator/payout-account/onboarding",
       "/api/creator/dashboard-block-visibility",
       "/api/creator/brand-payout-info/brand-A",
-      "/api/targets/t-1",
       "/api/drive/folders",
       "/api/sapient/scans",
       "/api/sapient/scans/s-1",

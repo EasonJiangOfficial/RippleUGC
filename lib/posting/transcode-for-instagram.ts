@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { promises as fsPromises } from "node:fs";
 import {
   downloadToLocalFile,
+  instagramCompatPath,
   objectExists,
   uploadLocalFile,
 } from "@/lib/storage";
@@ -315,14 +316,6 @@ async function reencodeToCompliant(
   );
 }
 
-function getCompatStoragePath(originalPath: string): string {
-  // Strip the existing extension and append .compat.mp4. Keeps the same
-  // directory so per-user S3 prefixes stay intact.
-  const dot = originalPath.lastIndexOf(".");
-  const stem = dot > 0 ? originalPath.slice(0, dot) : originalPath;
-  return `${stem}.compat.mp4`;
-}
-
 interface EnsureCompatibleResult {
   /** S3 storage path the publish flow should use. */
   storagePath: string;
@@ -339,7 +332,7 @@ export async function ensureInstagramCompatible(
   originalStoragePath: string,
 ): Promise<EnsureCompatibleResult> {
   const ext = getExtension(originalStoragePath);
-  const compatPath = getCompatStoragePath(originalStoragePath);
+  const compatPath = instagramCompatPath(originalStoragePath);
 
   // 1. If a previously-cached compat version exists, use it without
   //    re-downloading the source.

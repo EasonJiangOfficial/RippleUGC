@@ -70,8 +70,15 @@ import { generateHashes } from "@/lib/matching/hash";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { withCronLock } from "@/lib/cron-lock";
-import { getSiteSettings } from "@/lib/site-settings";
-import { shouldRunAutoRefresh } from "@/lib/auto-refresh-schedule";
+import {
+  getSiteSettings,
+  SITE_SETTINGS_JOB_RETRIES,
+  SITE_SETTINGS_JOB_RETRY_DELAY_MS,
+} from "@/lib/site-settings";
+import {
+  isAutoRefreshSettingsLoadFailure,
+  shouldRunAutoRefresh,
+} from "@/lib/auto-refresh-schedule";
 import {
   getEffectiveAutoRefreshHour,
   getEffectiveInspirationRefreshHour,
@@ -654,7 +661,10 @@ export async function runInspirationRotationTick(): Promise<void> {
       let umbrellaMessage = "rotation: no decision reached";
 
       try {
-        const settings = await getSiteSettings();
+        const settings = await getSiteSettings({
+          retries: SITE_SETTINGS_JOB_RETRIES,
+          retryDelayMs: SITE_SETTINGS_JOB_RETRY_DELAY_MS,
+        });
         const now = new Date();
 
         // The rotation's day gate reads the ROTATION's OWN heartbeat. Reading
@@ -843,9 +853,14 @@ export async function runAutoRefreshViewsTick(options?: {
     async () => {
       const start = Date.now();
       let result: AutoRefreshJobResult | null = null;
+      let settingsLoaded = false;
 
       try {
-        const settings = await getSiteSettings();
+        const settings = await getSiteSettings({
+          retries: SITE_SETTINGS_JOB_RETRIES,
+          retryDelayMs: SITE_SETTINGS_JOB_RETRY_DELAY_MS,
+        });
+        settingsLoaded = true;
         const now = new Date();
 
         let ownHb: ServiceHeartbeat | null = null;
@@ -865,7 +880,21 @@ export async function runAutoRefreshViewsTick(options?: {
           lastRunAt: ownHb ? new Date(ownHb.lastRunAt) : null,
         });
 
-        if (!decision.run) return;
+        // A settings-load failure never started the heavy sync, so a later
+        // hourly tick may retry it. Mid-sync errors still count as the day
+        // done (provider rate-limit rule in shouldRunAutoRefresh).
+        if (
+          !decision.run &&
+          decision.reason === "already-ran-today" &&
+          ownHb?.status === "error" &&
+          isAutoRefreshSettingsLoadFailure(ownHb.message)
+        ) {
+          console.log(
+            "[auto-refresh-views] Retrying — last run failed before settings loaded.",
+          );
+        } else if (!decision.run) {
+          return;
+        }
 
         if (decision.reason === "catchup") {
           console.log(
@@ -924,7 +953,9 @@ export async function runAutoRefreshViewsTick(options?: {
           lastDurationMs: Date.now() - start,
           message: result
             ? `failed after ${result.totalUsers} users, ${result.totalSynced} synced: ${detail}`
-            : detail,
+            : settingsLoaded
+              ? detail
+              : `settings-load-failed: ${detail}`,
         });
         await recordAlert({
           severity: "ERROR",

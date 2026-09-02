@@ -13,9 +13,56 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma, type SiteSettings } from "@prisma/client";
 
+/**
+ * Live `SiteSettings` is a singleton: `id TEXT PRIMARY KEY DEFAULT 'default'`.
+ * `findUnique` is only valid against this unique field. The production
+ * Auto View Refresh "Invalid prisma.siteSettings.findUnique() invocation"
+ * banner is Prisma wrapping a connector error (Supavisor ECHECKOUTTIMEOUT
+ * in transaction-mode pooler), not a wrong `where` shape.
+ */
+export const SITE_SETTINGS_ID = "default" as const;
+export const SITE_SETTINGS_UNIQUE_WHERE = { id: SITE_SETTINGS_ID } as const;
+
+/** Extra findUnique attempts for cron/jobs after a transient pooler failure. */
+export const SITE_SETTINGS_JOB_RETRIES = 3;
+export const SITE_SETTINGS_JOB_RETRY_DELAY_MS = 2_000;
+
 let cached: SiteSettings | null = null;
 let cachedAt = 0;
 const CACHE_TTL_MS = 30_000; // 30 seconds
+
+const TRANSIENT_PRISMA_CODES = new Set([
+  "P1001",
+  "P1002",
+  "P1008",
+  "P1017",
+  "P2024",
+]);
+
+/**
+ * True when `findUnique` threw because the pooler/connector could not serve
+ * the query — never because the unique `where` is invalid, and never because
+ * the singleton row is absent (that returns null). Must NOT be treated as
+ * an absent row: fail-closed defaults would hide a brownout as "settings
+ * loaded".
+ */
+export function isTransientSiteSettingsReadError(err: unknown): boolean {
+  const code =
+    typeof err === "object" && err !== null && "code" in err
+      ? String((err as { code?: unknown }).code ?? "")
+      : "";
+  const errorCode =
+    typeof err === "object" && err !== null && "errorCode" in err
+      ? String((err as { errorCode?: unknown }).errorCode ?? "")
+      : "";
+  if (TRANSIENT_PRISMA_CODES.has(code) || TRANSIENT_PRISMA_CODES.has(errorCode)) {
+    return true;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return /ECHECKOUTTIMEOUT|unable to check out connection from the pool|Timed out fetching a new connection from the (connection )?pool|Error in connector/i.test(
+    message,
+  );
+}
 
 /**
  * In-memory mirror of the schema `@default(...)` for every column. This is what a
@@ -29,7 +76,7 @@ const CACHE_TTL_MS = 30_000; // 30 seconds
  */
 function defaultSiteSettings(): SiteSettings {
   return {
-    id: "default",
+    id: SITE_SETTINGS_ID,
     prePostScrollMin: 5,
     postPostScrollMin: 5,
     maxFreeRefreshes: 1,
@@ -120,20 +167,47 @@ function absentRowFailClosedSettings(): SiteSettings {
  */
 export async function getSiteSettings(opts?: {
   fresh?: boolean;
+  /**
+   * Extra attempts after a transient pooler/connector failure
+   * (ECHECKOUTTIMEOUT, P2024, ...). Default 0 so request paths fail fast.
+   * Cron/jobs pass {@link SITE_SETTINGS_JOB_RETRIES} so a 15s Supavisor
+   * brownout does not skip the daily view sync. Exhausted retries still
+   * THROW — never return fail-closed defaults for a thrown read.
+   */
+  retries?: number;
+  /** Delay between retries. Tests pass 0. */
+  retryDelayMs?: number;
 }): Promise<SiteSettings> {
   if (!opts?.fresh && cached && Date.now() - cachedAt < CACHE_TTL_MS) {
     return cached;
   }
 
-  const row = await prisma.siteSettings.findUnique({
-    where: { id: "default" },
-  });
-  // L-2: a genuinely absent row fails the payout money seams CLOSED (never ON).
-  const settings = row ?? absentRowFailClosedSettings();
+  const extraAttempts = Math.max(0, opts?.retries ?? 0);
+  const delayMs = opts?.retryDelayMs ?? SITE_SETTINGS_JOB_RETRY_DELAY_MS;
 
-  cached = settings;
-  cachedAt = Date.now();
-  return settings;
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= extraAttempts; attempt++) {
+    try {
+      const row = await prisma.siteSettings.findUnique({
+        where: SITE_SETTINGS_UNIQUE_WHERE,
+      });
+      // L-2: a genuinely absent row fails the payout money seams CLOSED (never ON).
+      const settings = row ?? absentRowFailClosedSettings();
+
+      cached = settings;
+      cachedAt = Date.now();
+      return settings;
+    } catch (err) {
+      lastError = err;
+      if (attempt === extraAttempts || !isTransientSiteSettingsReadError(err)) {
+        throw err;
+      }
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+  throw lastError;
 }
 
 /**

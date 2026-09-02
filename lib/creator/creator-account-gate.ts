@@ -25,7 +25,7 @@
  *      the anti-trial-recycle rail has acted against (recycleTainted — see
  *      lib/connected-account/recycle-taint.ts) is DENIED the placement: the
  *      enable itself still succeeds (flag only), but permanent MAX — strictly
- *      stronger than the free trial the rail exists to deny — is never handed
+ *      stronger than the 7-day trial the rail exists to deny — is never handed
  *      to a recycled throwaway.
  *
  * Pure + dependency-light (only the `sub_` classifier + the pure effectivePlan

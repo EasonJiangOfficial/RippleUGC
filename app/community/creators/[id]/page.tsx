@@ -54,6 +54,7 @@ import { useImpersonation } from "@/components/ImpersonationBanner";
 import { ProgressLogTimeline } from "@/components/org/ProgressLogTimeline";
 import { CreatorRemindersCard } from "@/components/org/CreatorRemindersCard";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatCompactCount } from "@/lib/format-views";
 
 interface CreatorDetail {
   id: string;
@@ -100,9 +101,9 @@ interface CreatorResponse {
 }
 
 function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 function formatDate(iso: string): string {

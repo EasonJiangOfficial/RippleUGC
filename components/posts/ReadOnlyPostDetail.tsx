@@ -6,10 +6,11 @@
  * or a completed-post row (Ultra Inc 8, requirement B / G / H).
  *
  * Component-reuse, NOT a new bespoke viewer: it renders the SAME building blocks
- * the creator's `PlannerSlideout` uses for the read-only surfaces — the design
- * system `Modal` shell, the reference-video `EmbedFrame` + `deriveEmbed`
- * pipeline, and the uploaded-video `<video>` stream — driven ENTIRELY by the
- * money-free `ViewerPlannerPost` the caller already holds.
+ * the creator's `PlannerSlideout` uses for the read-only surfaces — the app
+ * `SlideoutPanel` shell (right drawer, same as planner / AddToPlanner), the
+ * reference-video `EmbedFrame` + `deriveEmbed` pipeline, and the uploaded-video
+ * `<video>` stream — driven ENTIRELY by the money-free `ViewerPlannerPost` the
+ * caller already holds.
  *
  * DELIBERATELY money-safe: this component NEVER fetches `/api/posts/[id]` (which
  * returns revenue / CPM / connected accounts). There is NO write path, NO input,
@@ -18,10 +19,10 @@
  * this is the sanctioned fallback for requirement B after `PlannerSlideout` was
  * assessed as too money-coupled to safely reuse in read-only mode.
  */
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, FileText, Film, Clock } from "lucide-react";
 import { format, parseISO } from "date-fns";
-import { Modal } from "@/components/ui/Modal";
+import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import {
   decodeSnapshot,
@@ -85,9 +86,19 @@ export function ReadOnlyPostDetail({
   onClose,
   assetsEndpoint,
 }: ReadOnlyPostDetailProps) {
+  // Keep the last post so SlideoutPanel can finish its slide-out exit after
+  // the caller clears `post` (same retain pattern as AddToPlannerSlideout).
+  const [rendered, setRendered] = useState<ViewerPlannerPost | null>(post);
+  if (post !== null && post !== rendered) setRendered(post);
+
+  const visible = open && post !== null;
+  useEffect(() => {
+    if (open && post === null) onClose();
+  }, [open, post, onClose]);
+
   const snapshot = useMemo(
-    () => (post ? decodeSnapshot(post.referenceVideoSnapshot) : null),
-    [post],
+    () => (rendered ? decodeSnapshot(rendered.referenceVideoSnapshot) : null),
+    [rendered],
   );
   const embed = useMemo(
     () =>
@@ -100,17 +111,28 @@ export function ReadOnlyPostDetail({
     [snapshot],
   );
 
-  if (!post) return null;
-
-  const badge = STATE_LABEL[post.editorState] ?? STATE_LABEL.NOT_STARTED;
-  const timing = readTiming(post);
-  const editTime = formatEditTimeLabel(timing);
-  const videoSrc = post.video?.url ?? (post.video?.id ? `/api/videos/${post.video.id}/stream` : null);
-  const referenceLinked = Boolean(post.referenceVideoType && post.referenceVideoId);
+  const badge = rendered
+    ? (STATE_LABEL[rendered.editorState] ?? STATE_LABEL.NOT_STARTED)
+    : STATE_LABEL.NOT_STARTED;
+  const timing = rendered ? readTiming(rendered) : null;
+  const editTime = timing ? formatEditTimeLabel(timing) : null;
+  const videoSrc = rendered
+    ? rendered.video?.url ??
+      (rendered.video?.id ? `/api/videos/${rendered.video.id}/stream` : null)
+    : null;
+  const referenceLinked = Boolean(
+    rendered?.referenceVideoType && rendered.referenceVideoId,
+  );
 
   return (
-    <Modal isOpen={open} onClose={onClose} title="Post details" size="3xl">
-      <div className="max-h-[70vh] space-y-5 overflow-y-auto pr-1">
+    <SlideoutPanel
+      open={visible}
+      onClose={onClose}
+      title="Post details"
+      width="max-w-3xl"
+    >
+      {rendered ? (
+      <div className="space-y-5">
         {/* Uploaded video — playable, read-only. */}
         <div>
           <SectionLabel>Video</SectionLabel>
@@ -121,7 +143,7 @@ export function ReadOnlyPostDetail({
                 src={videoSrc}
                 controls
                 playsInline
-                poster={post.video?.thumbnailUrl ?? undefined}
+                poster={rendered.video?.thumbnailUrl ?? undefined}
                 className="h-full w-full object-contain"
               />
             ) : (
@@ -140,7 +162,17 @@ export function ReadOnlyPostDetail({
         {assetsEndpoint ? (
           <div>
             <SectionLabel>Clips, photos and sounds from the creator</SectionLabel>
-            <EditorClipAssets endpoint={assetsEndpoint(post.id)} />
+            <EditorClipAssets endpoint={assetsEndpoint(rendered.id)} />
+          </div>
+        ) : null}
+
+        {rendered.latestRevisionNote ? (
+          <div
+            data-testid="viewer-revision-note"
+            className="rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
+          >
+            <span className="font-semibold">Changes requested:</span>{" "}
+            {rendered.latestRevisionNote}
           </div>
         ) : null}
 
@@ -153,7 +185,7 @@ export function ReadOnlyPostDetail({
           </span>
           <span className="inline-flex items-center gap-1 text-[11px] text-themed-dim">
             <CalendarDays className="h-3 w-3" />
-            {formatScheduled(post.scheduledAt)}
+            {formatScheduled(rendered.scheduledAt)}
           </span>
           {editTime && (
             <span className="inline-flex items-center gap-1 text-[11px] text-themed-muted">
@@ -167,7 +199,7 @@ export function ReadOnlyPostDetail({
         <div>
           <SectionLabel>Caption</SectionLabel>
           <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed">
-            {post.description?.trim() || "No caption."}
+            {rendered.description?.trim() || "No caption."}
           </p>
         </div>
 
@@ -180,7 +212,7 @@ export function ReadOnlyPostDetail({
             </span>
           </SectionLabel>
           <p className="whitespace-pre-wrap rounded-lg border border-themed bg-[var(--surface-secondary)] p-3 text-sm text-themed-muted">
-            {post.script?.trim() || "No script yet."}
+            {rendered.script?.trim() || "No script yet."}
           </p>
         </div>
 
@@ -207,6 +239,7 @@ export function ReadOnlyPostDetail({
           )}
         </div>
       </div>
-    </Modal>
+      ) : null}
+    </SlideoutPanel>
   );
 }

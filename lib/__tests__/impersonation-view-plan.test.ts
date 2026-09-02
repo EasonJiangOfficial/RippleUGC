@@ -41,10 +41,7 @@ describe("impersonationViewPlanStatus — full read-only view grant", () => {
     expect(status.trialUser).toBe(false);
     expect(status.trial.isTrialing).toBe(false);
     expect(status.trial.trialExpired).toBe(false);
-    // No countdown exists any more (owner ruling 2026-08-15) — the impersonation
-    // view reports an untouched five-post budget instead of zero days.
-    expect(status.trial.trialPostsUsed).toBe(0);
-    expect(status.trial.trialPostsLimit).toBe(5);
+    expect(status.trial.daysLeft).toBe(0);
     expect(status.trial.trialEndsAt).toBeNull();
     // trialDecisionMade=true + needsDecision=false → no trial-decision prompt.
     expect(status.trialDecisionMade).toBe(true);

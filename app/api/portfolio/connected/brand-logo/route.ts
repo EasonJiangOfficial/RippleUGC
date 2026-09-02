@@ -13,6 +13,7 @@
  * brandUserId can never be used to lift another brand's logo.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { portfolioAssetKey } from "@/lib/portfolio/asset-paths";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
 import { requireSession } from "@/lib/session";
@@ -69,7 +70,9 @@ export async function POST(req: NextRequest) {
     const blob = await downloadFile(brand.brandLogo);
     const buffer = Buffer.from(await blob.arrayBuffer());
     const mimeType = mimeForLogoPath(brand.brandLogo);
-    const storagePath = `portfolio-assets/${createId()}.${extForMime(mimeType)}`;
+    // Shared builder, so this third mint site cannot drift from the shape
+    // `isPortfolioAssetPath` accepts. See lib/portfolio/asset-paths.ts.
+    const storagePath = portfolioAssetKey(createId(), extForMime(mimeType));
     await uploadBuffer(storagePath, buffer, mimeType);
 
     return NextResponse.json({

@@ -223,6 +223,7 @@ describe("CampaignsSection · community variant is UNCHANGED", () => {
 describe("ContentSection · videos-per-platform tile", () => {
   it("brand variant renders the videos-by-platform COUNT tile", () => {
     render(<ContentSection content={content()} variant="brand" />);
+    expect(screen.getByText("Views by platform")).toBeInTheDocument();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
     expect(screen.getByText("Posts published per platform")).toBeInTheDocument();
   });

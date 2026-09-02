@@ -96,7 +96,7 @@ describe("the list is a control", () => {
     for (const box of screen.getAllByRole("checkbox")) {
       expect((box as HTMLInputElement).checked).toBe(true);
     }
-    expect(screen.getByRole("button", { name: /Remove 2 from planner/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Confirm remove 2/ })).toBeTruthy();
   });
 
   it("⛳ an unticked row is NOT deleted", async () => {
@@ -105,12 +105,12 @@ describe("the list is a control", () => {
     await userEvent.click(boxes[1]!);
     fetchMock.mockResolvedValue(json(200, { success: true }));
     await userEvent.click(
-      screen.getByRole("button", { name: /Remove 1 from planner/ }),
+      screen.getByRole("button", { name: /Confirm remove 1/ }),
     );
     await screen.findByRole("status");
     expect(requests()).toEqual([
       "GET /api/inspiration/ask/proposal/p1",
-      "DELETE /api/posts/post-1",
+      "DELETE /api/posts/post-1?emptyOnly=1",
     ]);
   });
 
@@ -119,7 +119,7 @@ describe("the list is a control", () => {
     for (const box of screen.getAllByRole("checkbox")) {
       await userEvent.click(box);
     }
-    const button = screen.getByRole("button", { name: /Remove 0 from planner/ });
+    const button = screen.getByRole("button", { name: /Confirm remove 0/ });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(button);
     expect(requests()).toEqual(["GET /api/inspiration/ask/proposal/p1"]);
@@ -130,14 +130,50 @@ describe("the press", () => {
   it("deletes each ticked row through the planner's own door and reports the count", async () => {
     await renderCard();
     fetchMock.mockResolvedValue(json(200, { success: true }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     expect(requests()).toEqual([
       "GET /api/inspiration/ask/proposal/p1",
-      "DELETE /api/posts/post-1",
-      "DELETE /api/posts/post-2",
+      "DELETE /api/posts/post-1?emptyOnly=1",
+      "DELETE /api/posts/post-2?emptyOnly=1",
     ]);
     expect(screen.getByRole("status").textContent).toContain("Removed 2 rows");
+  });
+
+  it("tells the open planner to drop the rows without a page reload", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
+    await renderCard();
+    fetchMock.mockResolvedValue(json(200, { success: true }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
+    await screen.findByRole("status");
+    expect(spy).toHaveBeenCalled();
+    window.removeEventListener("ripple:planner-refresh", spy);
+  });
+
+  it("does not tell the planner to refresh when every row failed", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
+    await renderCard();
+    fetchMock.mockResolvedValue(json(500, { error: "boom" }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
+    await screen.findByRole("status");
+    expect(spy).not.toHaveBeenCalled();
+    window.removeEventListener("ripple:planner-refresh", spy);
+  });
+
+  it("refreshes the planner after an earlier write even if a later fetch throws", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
+    await renderCard();
+    fetchMock
+      .mockResolvedValueOnce(json(200, { success: true }))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
+    await screen.findByRole("status");
+    expect(spy).toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toContain("Removed 1 row");
+    window.removeEventListener("ripple:planner-refresh", spy);
   });
 
   it("⛳ a 404 counts as REMOVED, not as a failure — the row is gone either way", async () => {
@@ -145,7 +181,7 @@ describe("the press", () => {
     fetchMock
       .mockResolvedValueOnce(json(404, { error: "Not found" }))
       .mockResolvedValueOnce(json(200, { success: true }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     const text = screen.getByRole("status").textContent ?? "";
     expect(text).toContain("Removed 2 rows");
@@ -156,7 +192,7 @@ describe("the press", () => {
     // Pass one: both rows really deleted.
     await renderCard();
     fetchMock.mockResolvedValue(json(200, { success: true }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     const first = screen.getByRole("status").textContent;
 
@@ -165,7 +201,7 @@ describe("the press", () => {
     fetchMock.mockReset();
     await renderCard();
     fetchMock.mockResolvedValue(json(404, { error: "Not found" }));
-    await userEvent.click(screen.getAllByRole("button", { name: /Remove 2/ })[0]!);
+    await userEvent.click(screen.getAllByRole("button", { name: /Confirm remove 2/ })[0]!);
     await waitFor(() =>
       expect(screen.getAllByRole("status").length).toBeGreaterThan(0),
     );
@@ -181,11 +217,11 @@ describe("the press", () => {
     fetchMock
       .mockResolvedValueOnce(json(409, { error: "being published right now" }))
       .mockResolvedValueOnce(json(200, { success: true }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     const text = screen.getByRole("status").textContent ?? "";
     // The second row still went through.
-    expect(requests()).toContain("DELETE /api/posts/post-2");
+    expect(requests()).toContain("DELETE /api/posts/post-2?emptyOnly=1");
     expect(text).toContain("Removed 1 row");
     expect(text).toContain("being published right now");
     expect(text).toContain("it was left alone");
@@ -194,7 +230,7 @@ describe("the press", () => {
   it("any other failure is counted and named, never swallowed", async () => {
     await renderCard();
     fetchMock.mockResolvedValue(json(500, { error: "boom" }));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 2/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 2/ }));
     await screen.findByRole("status");
     expect(screen.getByRole("status").textContent).toContain(
       "2 rows could not be changed",
@@ -204,12 +240,14 @@ describe("the press", () => {
 
 describe("the detach", () => {
   it("⛳ PATCHes the reference video to null and NEVER deletes the row", async () => {
+    const spy = vi.fn();
+    window.addEventListener("ripple:planner-refresh", spy);
     await renderCard({
       ...PROPOSAL,
       items: [{ ...PROPOSAL.items[1], action: "detach" as const }],
     });
     fetchMock.mockResolvedValue(json(200, {}));
-    await userEvent.click(screen.getByRole("button", { name: /Remove 1/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Confirm remove 1/ }));
     await screen.findByRole("status");
     expect(requests()).toEqual([
       "GET /api/inspiration/ask/proposal/p1",
@@ -222,6 +260,8 @@ describe("the detach", () => {
     expect(screen.getByRole("status").textContent).toContain(
       "Took the reference video off 1 row",
     );
+    expect(spy).toHaveBeenCalled();
+    window.removeEventListener("ripple:planner-refresh", spy);
   });
 });
 

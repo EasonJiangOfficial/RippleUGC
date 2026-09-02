@@ -26,10 +26,14 @@ import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
 } from "@/components/campaigns/ManualMatchPanel";
+import { TikTokBusinessReconnectNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
 import { DocumentList } from "@/components/brand/DocumentList";
 import { BrandThemeStyle } from "@/components/brand/BrandThemeStyle";
 import { CreatorPayoutPrompt } from "@/components/creator/CreatorPayoutPrompt";
 import { RequiredPlatformsNudge } from "@/components/creator/RequiredPlatformsNudge";
+import { DealViewWindowBanner } from "@/components/campaigns/DealViewWindowBanner";
+import { dealViewWindowRisk } from "@/lib/campaigns/deal-view-window";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { parseBrandThemeColors, readableForeground } from "@/lib/brand-theme";
 import { isFinishedCampaignPostStatus } from "@/lib/campaigns/scheduled-post-window";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
@@ -120,6 +124,7 @@ import {
 } from "recharts";
 import { format, isBefore, isSameDay, startOfDay, startOfMonth, subDays } from "date-fns";
 import { formatHandle } from "@/lib/platform-display";
+import { formatCompactCount } from "@/lib/format-views";
 
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok";
@@ -173,6 +178,10 @@ interface ConnectedAccount {
   provider: string;
   tokenExpiresAt: string | null;
   tokenExpired?: boolean;
+  /** Server-computed: this TikTok account is still on Post for Me's legacy
+   * `tiktok` connection and has to be connected again. NOT a health signal —
+   * see lib/providers/pfm-tiktok-business.ts. */
+  needsTikTokBusinessReconnect?: boolean;
   cookieLinked: boolean;
   cookieExpired: boolean;
   cookieExpiresInDays: number | null;
@@ -391,9 +400,10 @@ function fmt(n: number) {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function fmtViews(n: number) {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 export const CustomTooltip = ({ active, payload, label }: any) => {
@@ -574,6 +584,23 @@ export default function CampaignDetailPage() {
 
   // Synced videos (unified + standalone)
   const [campaignVideos, setCampaignVideos] = useState<CampaignVideo[]>([]);
+  /** Resolved campaign-over-site freeze window from GET /videos. */
+  const [effectiveViewFreezeDays, setEffectiveViewFreezeDays] = useState<
+    number | null
+  >(null);
+
+  const applyVideosPayload = (vd: {
+    videos?: CampaignVideo[];
+    effectiveViewFreezeDays?: unknown;
+  }) => {
+    setCampaignVideos(vd.videos ?? []);
+    if (
+      typeof vd.effectiveViewFreezeDays === "number" &&
+      Number.isFinite(vd.effectiveViewFreezeDays)
+    ) {
+      setEffectiveViewFreezeDays(vd.effectiveViewFreezeDays);
+    }
+  };
 
   // Section collapse
   const [postsOpen, setPostsOpen] = useState(true);
@@ -1305,7 +1332,7 @@ export default function CampaignDetailPage() {
       }
       if (videosRes.ok) {
         const vd = await videosRes.json();
-        setCampaignVideos(vd.videos ?? []);
+        applyVideosPayload(vd);
       }
       if (graphRes.ok) {
         const gd = await graphRes.json();
@@ -1603,7 +1630,7 @@ export default function CampaignDetailPage() {
         const videosRes = await fetch(`/api/campaigns/${id}/videos`);
         if (videosRes.ok) {
           const vd = await videosRes.json();
-          setCampaignVideos(vd.videos ?? []);
+          applyVideosPayload(vd);
         }
         setGalleryRefreshToken((t) => t + 1);
       }, 5000);
@@ -1713,27 +1740,6 @@ export default function CampaignDetailPage() {
     }
   };
 
-  const handleUpdateViews = async (targetId: string, viewCount: number) => {
-    const res = await fetch(`/api/targets/${targetId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ viewCount }),
-    });
-    if (res.ok) {
-      setCampaign((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          scheduledPosts: prev.scheduledPosts.map((post) => ({
-            ...post,
-            targets: post.targets.map((t) =>
-              t.id === targetId ? { ...t, viewCount } : t
-            ),
-          })),
-        };
-      });
-    }
-  };
 
   // Revenue calculations — must be before early returns to satisfy Rules of Hooks
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
@@ -1779,6 +1785,21 @@ export default function CampaignDetailPage() {
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews, cpmRateVal, cpmViewUnitVal, cpmCapViewsVal, cpmTiersVal, cpmModeVal, cpmMinViewsVal, campaign?.viewAggregationMode]);
+
+  // Both the banner's visibility AND the exposure its dismissal baselines
+  // against come from one pass — see deal-view-window-dismiss.ts.
+  const viewWindowRisk = useMemo(() => {
+    if (!campaign) return { atRiskPosts: 0, atRiskViews: 0 };
+    const freezeDays =
+      effectiveViewFreezeDays ??
+      resolveViewFreezeDays(campaign.viewFreezeDays, null);
+    return dealViewWindowRisk({
+      posts: campaignVideos.flatMap((video) => video.posts),
+      dealCreatedAt: campaign.createdAt,
+      freezeDays,
+    });
+  }, [campaign, campaignVideos, effectiveViewFreezeDays]);
+  const showViewWindowBanner = viewWindowRisk.atRiskPosts > 0;
   // Retainer (Stack 2): the campaign's fixed PER-PAY-CYCLE amount, paid to
   // every active roster member regardless of views. retainerAmount arrives as
   // a Decimal (may be a string) and is inactive unless enabled AND > 0 —
@@ -2200,6 +2221,12 @@ export default function CampaignDetailPage() {
         connectedPlatforms={campaign.connectedAccounts.map((a) => a.platform)}
       />
 
+      <DealViewWindowBanner
+        visible={showViewWindowBanner}
+        dealId={campaign.id}
+        atRiskViews={viewWindowRisk.atRiskViews}
+      />
+
       {/* Brand onboarding documents (only for brand campaigns) */}
       {campaign.brandId && <DocumentList campaignId={campaign.id} />}
 
@@ -2457,6 +2484,16 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
+                    {/* Only for an account that genuinely still needs moving
+                        onto the TikTok Business connection. A deal with no
+                        TikTok account never reaches this map at all, and an
+                        already-reconnected account renders nothing. */}
+                    {a.needsTikTokBusinessReconnect && (
+                      <TikTokBusinessReconnectNotice
+                        handles={[a.username]}
+                        onReconnect={() => startConnect("tiktok")}
+                      />
+                    )}
                     {/* (removed: auto-warmup feature disabled — the per-account
                         "Auto Warmup" row + Toggle were removed. See the Instagram
                         block above for the same change.) */}

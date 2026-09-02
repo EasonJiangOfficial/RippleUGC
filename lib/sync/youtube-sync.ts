@@ -14,6 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { highestTierReached } from "@/lib/milestones/select";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import { resolveViewFreezeDays } from "@/lib/view-freeze";
+import { getSiteSettings } from "@/lib/site-settings";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import {
   mirrorThumbnails,
@@ -270,14 +271,20 @@ export async function syncYouTubePosts(
   // writes only real Prisma columns.
   const { campaignViewFreezeDays, ...paySnapshot } =
     (await loadCampaignPaySnapshot(connectedAccountId)) ?? {};
-  // Effective counting window (stack 2): campaign override → caller's site
-  // value → the shared DEFAULT_VIEW_FREEZE_DAYS. `?? null` guards
-  // mocked/legacy snapshot shapes. There is deliberately NO local fallback
-  // here: resolveViewFreezeDays already ends at lib/view-freeze-defaults.ts,
-  // and a module-local one would shadow it with a second, wrong number.
+  // Effective counting window (stack 2): campaign override → the site value →
+  // the shared DEFAULT_VIEW_FREEZE_DAYS. `?? null` guards mocked/legacy
+  // snapshot shapes. There is deliberately NO local NUMERIC fallback here:
+  // resolveViewFreezeDays already ends at lib/view-freeze-defaults.ts, and a
+  // module-local one would shadow it with a second, wrong number.
+  //
+  // ⚠️ A caller that supplies NO site value gets it READ HERE rather than
+  // silently landing on the 14-day default — see the same block in
+  // lib/sync/instagram-sync.ts for the five entry points that supply nothing
+  // (the YouTube OAuth reconnect resync is one of them). `getSiteSettings` is
+  // cached 30s, not a per-sync query.
   const effectiveFreezeDays = resolveViewFreezeDays(
     campaignViewFreezeDays ?? null,
-    viewFreezeDays,
+    viewFreezeDays ?? (await getSiteSettings()).viewFreezeDays,
   );
 
   let synced = 0;

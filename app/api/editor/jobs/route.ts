@@ -118,5 +118,32 @@ export async function GET() {
     });
   }
 
-  return NextResponse.json({ rows });
+  if (rows.length === 0) return NextResponse.json({ rows });
+
+  // Same latest-note attachment the editor planner does
+  // (lib/editor/planner.ts). Without it, /editor/jobs opens the job
+  // slideout with no "Changes requested" line, so a revision looks like a
+  // blank re-send.
+  const events = await prisma.postRevisionEvent.findMany({
+    where: { scheduledPostId: { in: rows.map((r) => r.id) } },
+    orderBy: { createdAt: "asc" },
+    select: { scheduledPostId: true, note: true },
+  });
+  if (events.length === 0) return NextResponse.json({ rows });
+
+  const latestNoteByPost = new Map<string, string | null>();
+  for (const ev of events) {
+    latestNoteByPost.set(ev.scheduledPostId, ev.note);
+  }
+
+  return NextResponse.json({
+    rows: rows.map((row) => {
+      const note = latestNoteByPost.get(row.id);
+      if (!note || !row.detail) return row;
+      return {
+        ...row,
+        detail: { ...row.detail, latestRevisionNote: note },
+      };
+    }),
+  });
 }

@@ -49,6 +49,7 @@ import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { brandMatchPanelEndpoints } from "@/components/brand/BrandVideoMatchingSection";
 import { formatHandle } from "@/lib/platform-display";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { formatCompactCount } from "@/lib/format-views";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -112,7 +113,18 @@ interface RosterCreator {
   id: string;
   name: string | null;
   image: string | null;
-  accounts: { id: string; platform: string; username: string | null }[];
+  accounts: {
+    id: string;
+    platform: string;
+    username: string | null;
+    /**
+     * Every live ConnectedAccount row this chip stands for (the chip is a
+     * COLLAPSED group, `refreshIds[0] === id`). The Refresh views loop posts
+     * all of them — a hidden row still holds counted views. Optional so a
+     * legacy/cached response still refreshes the visible account.
+     */
+    refreshIds?: string[];
+  }[];
   videoCount: number;
   totalViews: number;
   basePay: number;
@@ -159,9 +171,10 @@ function fmtMoney(n: number): string {
 }
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 /** Views are considered STALE for pay-snapshot purposes after 6 hours. */
@@ -471,7 +484,14 @@ export function PaymentsCreatorRoster({
   // `catch {}` + unchecked res.ok hid a 100% failure rate for a year).
   const handleRefreshViews = useCallback(async () => {
     if (!roster) return;
-    const accountIds = roster.creators.flatMap((c) => c.accounts.map((a) => a.id));
+    // `refreshIds`, not `id`: one chip can stand for several live rows that
+    // were collapsed to a single handle, and every one of them still holds
+    // counted views. Refreshing only the survivor leaves the hidden rows
+    // permanently unrefreshable from this screen. Legacy responses without
+    // `refreshIds` fall back to the chip id.
+    const accountIds = roster.creators.flatMap((c) =>
+      c.accounts.flatMap((a) => a.refreshIds ?? [a.id]),
+    );
     if (accountIds.length === 0) return;
     const seq = ++refreshSeq.current;
     setRefreshOutcome(null);

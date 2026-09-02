@@ -110,7 +110,10 @@ export async function GET(req: NextRequest) {
       select: {
         userId: true,
         user: { select: { name: true, email: true } },
-        targets: { select: { viewCount: true } },
+        // Views come from the linked PlatformPost. `PostTarget.viewCount` is
+        // write-dead since PR #1553 deleted its only writer, so every "Total
+        // Views" column in this CSV exported 0.
+        targets: { select: { platformPost: { select: { viewCount: true } } } },
       },
     });
 
@@ -120,7 +123,10 @@ export async function GET(req: NextRequest) {
     >();
 
     for (const post of posts) {
-      const postViews = post.targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
+      const postViews = post.targets.reduce(
+        (s, t) => s + (t.platformPost?.viewCount ?? 0),
+        0,
+      );
       const existing = creatorMap.get(post.userId);
       if (existing) {
         creatorMap.set(post.userId, {

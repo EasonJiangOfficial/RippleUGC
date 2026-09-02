@@ -34,6 +34,12 @@ vi.mock("axios", async () => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    // getSiteSettings' only query. The sync reads the SITE view-freeze window
+    // when its caller supplies none, instead of silently falling through to
+    // the hardcoded 14-day default (ticket dab2c1e3).
+    siteSettings: {
+      findUnique: async () => ({ id: "default", viewFreezeDays: 14 }),
+    },
     postViewSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: "snap-mock" }),
@@ -178,7 +184,12 @@ describe("POST_FOR_ME syncPosts — permalink capture (B3)", () => {
         {
           platform: "instagram",
           platform_post_id: "18354684430209500",
-          posted_at: "2026-06-01T10:30:00Z",
+          // 4 minutes after the phantom — inside PHANTOM_MERGE_WINDOW_MS, the
+          // shared 300s window promotion now runs on. It used to be 30 minutes,
+          // which only promoted while promotion ran on its own 24-hour window.
+          // This case is about the PERMALINK, not the window, so the fixture
+          // moves inside it rather than the window widening.
+          posted_at: "2026-06-01T10:04:00Z",
           caption: "hi",
           platform_url: IG_PERMALINK,
           metrics: { views: 10 },

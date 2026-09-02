@@ -42,7 +42,13 @@ vi.mock("node:util", async () => {
 const mockObjectExists = vi.fn();
 const mockDownloadToLocalFile = vi.fn();
 const mockUploadLocalFile = vi.fn();
-vi.mock("@/lib/storage", () => ({
+// `instagramCompatPath` is deliberately NOT stubbed: it is the pure key
+// derivation the delete paths also import, and the whole point of moving it
+// into lib/storage.ts is that one rule names the cache key for writer and
+// deleter alike. Stubbing it here would let the two drift again.
+vi.mock("@/lib/storage", async (importOriginal) => ({
+  instagramCompatPath: (await importOriginal<typeof import("@/lib/storage")>())
+    .instagramCompatPath,
   objectExists: (...args: unknown[]) => mockObjectExists(...args),
   downloadToLocalFile: (...args: unknown[]) => mockDownloadToLocalFile(...args),
   uploadLocalFile: (...args: unknown[]) => mockUploadLocalFile(...args),

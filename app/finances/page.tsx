@@ -26,7 +26,7 @@ import {
   type FinancesBulkAction,
 } from "@/lib/finances/selection";
 import { applyBulkAction } from "@/lib/finances/bulk-apply";
-import { formatViewCount } from "@/lib/format-views";
+import { formatViewCount, formatCompactCount } from "@/lib/format-views";
 import {
   buildEarningsChartData,
   buildEarningsCsv,
@@ -34,6 +34,8 @@ import {
   monthSummaryLabel,
 } from "@/lib/finances/earnings-report";
 import { UnifiedEarningsChart } from "@/components/finances/UnifiedEarningsChart";
+import { EarningsCalendar } from "@/components/finances/EarningsCalendar";
+import { ChartEmpty } from "@/app/community/dashboard/charts/chart-kit";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   AreaChart,
@@ -213,9 +215,10 @@ function fmtMoney(n: number): string {
 }
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 const TIME_OPTIONS: { label: string; value: TimePeriod }[] = [
@@ -934,28 +937,16 @@ export default function FinancesPage() {
         ))}
       </div>
 
-      {/* Earnings Chart — ONE chart for BOTH income views. With a bounded
-          period the server's projection buckets drive the x-axis and the
-          projected line renders alongside actual earnings; the selected
-          view's series is highlighted and the other dimmed
-          (components/finances/UnifiedEarningsChart). Without buckets
-          ("All Time" / incomplete custom range) the original history-only
-          weekly chart renders below instead. */}
-      {unifiedChartData.length > 0 && (
-        <Card className="p-5">
-          <h2 className="text-lg font-semibold text-themed mb-3">Earnings Over Time</h2>
-          <UnifiedEarningsChart
-            data={unifiedChartData}
-            view={incomeView}
-            onViewChange={setIncomeView}
-          />
-        </Card>
-      )}
-
-      {/* History-only fallback chart — periods without projection buckets. */}
-      {unifiedChartData.length === 0 && chartData.length > 0 && (
-        <Card className="p-5">
-          <h2 className="text-lg font-semibold text-themed mb-4">Earnings Over Time</h2>
+      <EarningsCalendar
+        campaignId={campaignFilter || null}
+        overTime={
+          unifiedChartData.length > 0 ? (
+            <UnifiedEarningsChart
+              data={unifiedChartData}
+              view={incomeView}
+              onViewChange={setIncomeView}
+            />
+          ) : chartData.length > 0 ? (
           <div className="h-52">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
@@ -983,10 +974,6 @@ export default function FinancesPage() {
                   tickFormatter={(v) => `$${v}`}
                 />
                 <Tooltip content={<CustomTooltip />} />
-                {/* Stacked: per-video earnings + the aggregate campaign
-                    bonuses (own series, dated at the end of each campaign's
-                    contributing window) — together they sum to
-                    summary.totalEarned for the window. */}
                 <Area type="monotone" stackId="earned" dataKey="earnings" stroke="var(--chart-1)" strokeWidth={2} fill="url(#earningsGrad)" dot={false} />
                 {chartHasBonus && (
                   <Area type="monotone" stackId="earned" dataKey="bonus" stroke="var(--chart-3)" strokeWidth={2} fill="url(#bonusGrad)" dot={false} />
@@ -994,8 +981,14 @@ export default function FinancesPage() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </Card>
-      )}
+          ) : (
+            <ChartEmpty
+              message="No earnings in this window"
+              hint="Widen the range to reach older posts."
+            />
+          )
+        }
+      />
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3">

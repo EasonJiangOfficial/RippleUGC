@@ -320,16 +320,90 @@ export function resolveChannelCategoryId(
   kind: "support" | "editing",
   isRippleEditor: boolean,
 ): string | null {
-  // A Ripple editor's OWN pair stays together in the staff category. Their
-  // "editing" channel is where THEY receive work, not a customer's room.
-  if (isRippleEditor) return discordEditorCategoryId();
-  return kind === "support"
-    ? config.creatorSupportCategoryId
-    : config.creatorEditorChatCategoryId;
+  return resolveChannelCategoryIds(config, kind, isRippleEditor)[0] ?? null;
 }
 
-/** The env var name behind {@link resolveChannelCategoryId}, for error copy
- *  an operator can act on without reading the source. */
+/**
+ * ⛳ OVERFLOW: THE SAME ANSWER, AS AN ORDERED LIST.
+ *
+ * Discord caps a category at 50 channels, and this product files TWO channels
+ * per member across two categories — so the support category fills on the 50th
+ * creator and every member after that gets `[HTTP 400] Invalid Form Body`. That
+ * is not a future risk: on 2026-08-23 five real members were stranded exactly
+ * this way, one of them with its support channel already created. The owner's
+ * fix is more categories, and the operator must be able to add one by setting
+ * an env var, with no deploy.
+ *
+ * So each of the three roles reads as a CHAIN: the base name, then
+ * `<base>_2`, `<base>_3`, … up to {@link MAX_OVERFLOW_CATEGORIES}. A new channel
+ * goes in the first one with room (`pickCategoryWithRoom` in
+ * `lib/discord/capacity.ts`); the chain here decides only the ORDER.
+ *
+ * ⚠️ THE PROPERTY FROM {@link resolveChannelCategoryId}'s DOCBLOCK IS
+ * UNCHANGED: this is still the ONE place that decides which of three
+ * similarly-named ids a channel belongs to, and no caller picks. Overflow
+ * widens each answer from one id to a list; it never lets a support channel
+ * reach an editor category.
+ *
+ * A GAP IS NOT A STOP. `_3` set with `_2` unset yields `[base, _3]` rather than
+ * `[base]`: silently ignoring a configured category because of an unrelated
+ * numbering gap is how a member gets refused next to 50 empty slots.
+ *
+ * Unset overflow vars => a one-element list => today's behaviour exactly.
+ */
+export const MAX_OVERFLOW_CATEGORIES = 9;
+
+export function resolveChannelCategoryIds(
+  config: Pick<
+    DiscordProvisioningConfig,
+    "creatorSupportCategoryId" | "creatorEditorChatCategoryId"
+  >,
+  kind: "support" | "editing",
+  isRippleEditor: boolean,
+): string[] {
+  // A Ripple editor's OWN pair stays together in the staff category. Their
+  // "editing" channel is where THEY receive work, not a customer's room.
+  const primary = isRippleEditor
+    ? discordEditorCategoryId()
+    : kind === "support"
+      ? config.creatorSupportCategoryId
+      : config.creatorEditorChatCategoryId;
+
+  const out: string[] = [];
+  if (primary !== null) out.push(primary);
+  for (const name of overflowCategoryEnvVars(categoryEnvVarFor(kind, isRippleEditor))) {
+    const id = readTrimmed(name);
+    if (isSnowflake(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** `X_2 … X_10`, in order — the overflow names for one base env var. */
+export function overflowCategoryEnvVars(baseEnvVar: string): string[] {
+  const names: string[] = [];
+  for (let n = 2; n <= MAX_OVERFLOW_CATEGORIES + 1; n++) names.push(`${baseEnvVar}_${n}`);
+  return names;
+}
+
+/**
+ * The env var name the operator should set to add the NEXT category for this
+ * role — the first `<base>_n` that is not already set. Named in the sweep's
+ * stop reason, so "you are out of room" always comes with the exact variable
+ * to add.
+ */
+export function nextOverflowCategoryEnvVar(
+  kind: "support" | "editing",
+  isRippleEditor: boolean,
+): string {
+  const base = categoryEnvVarFor(kind, isRippleEditor);
+  for (const name of overflowCategoryEnvVars(base)) {
+    if (readTrimmed(name) === null) return name;
+  }
+  return `${base}_${MAX_OVERFLOW_CATEGORIES + 1}`;
+}
+
+/** The BASE env var name behind {@link resolveChannelCategoryId}, for error
+ *  copy an operator can act on without reading the source. */
 export function categoryEnvVarFor(
   kind: "support" | "editing",
   isRippleEditor: boolean,

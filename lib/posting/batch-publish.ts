@@ -13,6 +13,8 @@ import type {
   BatchPublishTarget,
   DemuxedBatchResult,
 } from "@/lib/providers/pfm-batch";
+import { pfmPlatformSlug } from "@/lib/providers/pfm-tiktok-business";
+import type { MediaCover } from "@/lib/providers/types";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import {
   isTransientPublishError,
@@ -48,6 +50,8 @@ export interface PublishBatchForPostParams {
   post: BatchPostInput;
   targets: TargetWithAccount[];
   videoUrl: string;
+  /** Creator-chosen cover; undefined = let the platform pick its own frame. */
+  cover?: MediaCover;
   finalCaption: string;
   postDescription: string;
   postHashtags: string | null;
@@ -76,6 +80,7 @@ export async function publishBatchForPost(
     post,
     targets,
     videoUrl,
+    cover,
     finalCaption,
     postDescription,
     postHashtags,
@@ -182,6 +187,7 @@ export async function publishBatchForPost(
       caption: batchCaption,
       platformCaption: finalCaption,
       videoUrl,
+      cover,
       externalId: `post-batch-${post.id}`,
       onProviderPostCreated: async (providerPostId) => {
         savedProviderPostId = providerPostId;
@@ -419,7 +425,11 @@ async function buildClaimedBatchTarget(args: {
 
   return {
     providerAccountId: account.providerAccountId,
-    platform: account.platform,
+    // The account's OWN connection slug, not the bare platform: a TikTok row
+    // reconnected onto PFM's TikTok Business rail must be addressed as
+    // `tiktok_business`, and a legacy row must stay `tiktok`.
+    // See lib/providers/pfm-tiktok-business.ts.
+    platform: pfmPlatformSlug(account.platform, account.providerPlatformSlug),
     options: batchOptionsForTarget(target, account, {
       postDescription,
       postHashtags,

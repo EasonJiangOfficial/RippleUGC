@@ -9,6 +9,7 @@
  * client form, so it must stay free of server-only dependencies.
  */
 import { z } from "zod";
+import { isPortfolioAssetPath } from "./asset-paths";
 
 // ─── URL helpers ─────────────────────────────────────────────────────────────
 
@@ -130,11 +131,21 @@ export const DEFAULT_VIDEO_CATEGORY: PortfolioVideoCategory = "NORMAL";
  * prefix before persisting.
  */
 export const assetRefSchema = z.object({
+  // TIGHTENED. This was `regex(/^portfolio-assets\//)` — a bare prefix test,
+  // which `portfolio-assets/../community-courses/<victim>/x.mp4` satisfies.
+  // Every org shares one bucket and this value ends up in
+  // `PortfolioAsset.storagePath` (and, via `customLogo`, in
+  // `PortfolioBrand.logoPath`), both of which are later handed to
+  // `createSignedDownloadUrl`/`getPublicUrl` — so the check has to pin the
+  // WHOLE key, not its first segment. `isPortfolioAssetPath` pins the
+  // remainder to exactly `<cuid2>.<ext>`; see lib/portfolio/asset-paths.ts for
+  // the residual this does NOT close (the namespace is flat, so shape is not
+  // ownership).
   storagePath: z
     .string()
     .min(1)
     .max(512)
-    .regex(/^portfolio-assets\//, "Asset path must be under portfolio-assets/"),
+    .refine(isPortfolioAssetPath, "Asset path must be under portfolio-assets/"),
   mimeType: z.string().min(1).max(128),
   sizeBytes: z.number().int().positive().max(25 * 1024 * 1024), // 25 MB cap
   caption: z.string().max(280).optional(),
@@ -421,6 +432,45 @@ export const PortfolioFormSchema = z.object({
         .array(z.string().min(1).max(120))
         .max(PORTFOLIO_LIMITS.maxBrands)
         .default([]),
+    })
+    .optional(),
+
+  // Optional. Omitted when the creator never toggled public stats/charts
+  // so a never-touched brief stays byte-identical.
+  profileDisplay: z
+    .object({
+      stats: z
+        .object({
+          totalViews: z.boolean().default(true),
+          campaignViews: z.boolean().default(true),
+          videos: z.boolean().default(true),
+          followers: z.boolean().default(true),
+          engagement: z.boolean().default(true),
+        })
+        .default({
+          totalViews: true,
+          campaignViews: true,
+          videos: true,
+          followers: true,
+          engagement: true,
+        }),
+      charts: z
+        .object({
+          viewsOverTime: z.boolean().default(true),
+          engagement: z.boolean().default(true),
+          dealViews: z.boolean().default(true),
+          platformViews: z.boolean().default(true),
+          platformVideos: z.boolean().default(true),
+          viewDistribution: z.boolean().default(true),
+        })
+        .default({
+          viewsOverTime: true,
+          engagement: true,
+          dealViews: true,
+          platformViews: true,
+          platformVideos: true,
+          viewDistribution: true,
+        }),
     })
     .optional(),
 });

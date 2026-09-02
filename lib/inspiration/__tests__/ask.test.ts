@@ -14,6 +14,7 @@ const { prismaMock } = vi.hoisted(() => ({
     publicCreatorVideo: { findMany: vi.fn() },
     trendingFormatExampleVideo: { findMany: vi.fn() },
     publicCreator: { findMany: vi.fn() },
+    campaign: { findMany: vi.fn() },
     trendingFormat: { findMany: vi.fn() },
   },
 }));
@@ -43,6 +44,7 @@ beforeEach(() => {
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([]);
   prismaMock.publicCreator.findMany.mockResolvedValue([]);
+  prismaMock.campaign.findMany.mockResolvedValue([]);
   prismaMock.trendingFormat.findMany.mockResolvedValue([]);
 });
 
@@ -319,6 +321,17 @@ describe("buildAskSystemPrompt", () => {
         expect(prompt).toMatch(/tier 1/i);
         expect(prompt).toMatch(/tier 2/i);
         expect(prompt).toMatch(/not a refusal case/i);
+      }
+    });
+
+    it("names both planner write tools and forbids the add-only refusal", () => {
+      for (const tier of ["lookup", "creative", "generative"] as const) {
+        const prompt = buildAskSystemPrompt(tier);
+        expect(prompt).toContain("propose_planner_rows");
+        expect(prompt).toContain("unplan_planner_rows");
+        expect(prompt).toMatch(/Add is not the only planner write/i);
+        expect(prompt).toMatch(/NEVER say you can only propose new rows/i);
+        expect(prompt).toMatch(/Confirm/i);
       }
     });
 

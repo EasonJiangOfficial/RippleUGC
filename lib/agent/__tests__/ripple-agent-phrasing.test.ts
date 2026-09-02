@@ -267,6 +267,9 @@ describe("the classifier prompt describes engines, not phrasings", () => {
 
   it("states the cost asymmetry, so unsure resolves to the cheap path", () => {
     expect(AGENT_ROUTE_SYSTEM_PROMPT).toMatch(/WHEN UNSURE, ANSWER "help"/);
+    expect(AGENT_ROUTE_SYSTEM_PROMPT).toMatch(/EXISTING row/i);
+    expect(AGENT_ROUTE_SYSTEM_PROMPT).toMatch(/EMPTY planner rows/i);
+    expect(AGENT_ROUTE_SYSTEM_PROMPT).toMatch(/Add is not the only planner write/i);
   });
 
   /**

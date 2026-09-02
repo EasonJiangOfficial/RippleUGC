@@ -739,14 +739,14 @@ export async function retryPublishTarget(params: {
         return null;
       });
       // Plain-English follow-up in the Activity Log so the creator sees the
-      // retry didn't "break" — TikTok's daily limit is still in effect and the
-      // post is queued to auto-retry once it resets.
+      // retry didn't "break" — TikTok's shared creator cap on our publishing
+      // app is still full and the post is queued to auto-retry.
       if (sched?.scheduled) {
         await prisma.postLog.create({
           data: {
             scheduledPostId: postId,
             level: "INFO",
-            message: `TikTok is still over its daily posting limit for @${account.username} — we'll retry automatically after it resets (~24h). No need to keep retrying.`,
+            message: `TikTok's creator cap on Ripple's TikTok app is full, so @${account.username} can't post right now. Ripple keeps retrying this post in the background. Retrying by hand won't help.`,
           },
         });
       }

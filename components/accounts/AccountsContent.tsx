@@ -130,16 +130,27 @@ function connectToastLabel(platform: string | null | undefined): string {
   return PLATFORM_LABELS[key as keyof typeof PLATFORM_LABELS] ?? "Account";
 }
 
-function formatCompactNumber(value: number): string {
+export function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
-  if (value >= 1_000_000_000) {
-    return `${(value / 1_000_000_000).toFixed(value % 1_000_000_000 === 0 ? 0 : 1)}B`;
+  // Conditional decimals: an exact multiple prints "1M", everything else
+  // "1.5M". `value % div === 0` alone cannot express that, because it cannot
+  // see a value that CARRIED into this unit: 999,999,950 clears the B
+  // threshold with a huge remainder, yet it displays as a whole "1B" — the
+  // `.99995` thresholds put it here precisely because it rounds to 1.0. So a
+  // value BELOW its own divisor is whole by construction. (Keeping the
+  // divisor literal in the division is also what keeps
+  // __tests__/no-private-compact-ladder.guard.test.ts able to see this ladder.)
+  if (value >= 1_000_000_000 * 0.99995) {
+    const whole = value % 1_000_000_000 === 0 || value < 1_000_000_000;
+    return `${(value / 1_000_000_000).toFixed(whole ? 0 : 1)}B`;
   }
-  if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(value % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (value >= 1_000_000 * 0.99995) {
+    const whole = value % 1_000_000 === 0 || value < 1_000_000;
+    return `${(value / 1_000_000).toFixed(whole ? 0 : 1)}M`;
   }
-  if (value >= 1_000) {
-    return `${(value / 1_000).toFixed(value % 1_000 === 0 ? 0 : 1)}K`;
+  if (value >= 1_000 * 0.99995) {
+    const whole = value % 1_000 === 0 || value < 1_000;
+    return `${(value / 1_000).toFixed(whole ? 0 : 1)}K`;
   }
   return String(value);
 }
@@ -159,6 +170,10 @@ interface ConnectedAccount {
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
+  /** Server-computed: still on Post for Me's legacy `tiktok` connection and
+   * has to be connected again. NOT a health signal — the credential is fine.
+   * See lib/providers/pfm-tiktok-business.ts. */
+  needsTikTokBusinessReconnect?: boolean;
   tokenExpiresInDays: number | null;
   cookieLinked: boolean;
   cookieExpired: boolean;
@@ -193,6 +208,8 @@ interface ConnectedAccount {
  * same PFM hosted-auth flow used for every other platform), so the
  * exclusion is removed — any flagged platform now gets the button.
  */
+import { TikTokBusinessReconnectNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
+
 export function shouldShowReconnectButton(
   account: Pick<ConnectedAccount, "tokenExpired">,
 ): boolean {
@@ -1516,6 +1533,16 @@ export function AccountsContent({
                       Healthy accounts are unchanged: they show Disconnect
                       alone, exactly as before. */}
                   <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+                    {account.needsTikTokBusinessReconnect && (
+                      /* The banner and the dashboard both send creators HERE
+                         to reconnect, so the reason has to be readable on the
+                         card itself. Per account, never blanket. */
+                      <TikTokBusinessReconnectNotice
+                        className="w-full"
+                        handles={[account.username]}
+                        onReconnect={() => startConnect("tiktok")}
+                      />
+                    )}
                     {shouldShowReconnectButton(account) && (
                       /* The one filled accent a card ever shows, and only when
                          the account genuinely needs the creator to act. */

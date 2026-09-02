@@ -1,6 +1,3 @@
-import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
-
-
 /**
  * Static knowledge base for the RippleUGC help bot.
  * Powered by Groq (see GROQ_CHAT_MODEL in lib/groq-models.ts). Keep under
@@ -30,7 +27,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Finances** (/finances) — Track earnings across all campaigns. See per-video view counts, base pay, view bonuses, and total earnings, set date ranges, and drill into a single video.
 
-**Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and (on Max) ask the AI research agent questions about what's working. Pro/Max only; Free users see a greyed preview with an upgrade CTA.
+**Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and (on Max) ask the AI research agent questions about what's working. On Max the research agent can also propose planner rows, detach reference videos from existing rows, and clear empty planner rows, each behind a Confirm card. Pro/Max only; Free users see a greyed preview with an upgrade CTA.
 
 **Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Included free on every plan and yours to keep forever, at no cost.
 
@@ -54,7 +51,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Reference videos & transcription** — Attach an inspiration video to a planned post as a reference, and transcribe any video to use its script as a writing prompt.
 
-**Inspiration** — Track competitor/creator accounts, browse popular creators by niche, and study trending formats. The system scrapes and transcribes trending videos so you can study what's working. The AI research agent ("AI Ask") answers research questions and is Max-only.
+**Inspiration** — Track competitor/creator accounts, browse popular creators by niche, and study trending formats. The system scrapes and transcribes trending videos so you can study what's working. The AI research agent ("AI Ask") answers research questions and is Max-only. On Max it can also write to the planner: propose NEW rows with reference videos, take reference videos off EXISTING rows, and clear EMPTY rows that have no footage. Add is not the only planner write. Both add and remove show a confirm card first; nothing changes until the creator presses Confirm. Never say the research agent can only propose new rows. Never send them to detach by hand when they asked the agent to do it.
 
 **Google Drive auto-import** (Pro/Max) — Link a Google Drive folder to a campaign. New videos dropped in the folder are auto-detected and scheduled for you, up to the campaign's daily video cap.
 
@@ -66,7 +63,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 ## Plan Tiers
 
-**Free Trial** — New accounts start with ${TRIAL_FREE_POSTS} free posts on full Max access, no credit card needed. THERE IS NO TIME LIMIT: the trial is measured in videos that actually went out, not in days, and a post that failed to publish does not use one up. When the ${TRIAL_FREE_POSTS} are posted you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
+**Free Trial** — New accounts start with 7 days of full Max access, no credit card needed. When the trial ends you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
 
 **Free Plan** — Post scheduling, 3 posts/day, 1 campaign, account connections, 1 view refresh/day, basic dashboard.
 

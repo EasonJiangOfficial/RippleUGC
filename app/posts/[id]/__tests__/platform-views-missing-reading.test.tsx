@@ -154,6 +154,39 @@ describe("post detail — per-target view count", () => {
     expect(zeros).toHaveLength(4);
   });
 
+  /**
+   * `PostTarget.viewCount` is write-dead — PR #1553 deleted its only writer,
+   * which was a creator-writable PATCH that fed pay. This cell used to read it
+   * as `target.metrics?.viewCount ?? target.viewCount ?? 0`, so the dead
+   * column could still put a number on screen (and, through the same
+   * expression in the route's `bestPlatformViews`, into a revenue figure).
+   */
+  it("ignores the write-dead PostTarget.viewCount entirely", async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...POST_PAYLOAD,
+        targets: [
+          {
+            ...POST_PAYLOAD.targets[0],
+            // The dead column, non-zero. No metrics row: no reading landed.
+            viewCount: 4242,
+            metrics: null,
+          },
+        ],
+        totalViews: 0,
+      }),
+    })) as unknown as typeof fetch;
+
+    const { container } = render(<PostDetailPage />);
+    await screen.findByText("@zeroguy");
+
+    const cells = perTargetViewCells(container);
+    expect(cells).toEqual([NO_VIEW_READING]);
+    expect(cells[0]).not.toContain("4242");
+  });
+
   it("leaves the AGGREGATE total views alone", async () => {
     const { container } = render(<PostDetailPage />);
     await screen.findByText("@zeroguy");

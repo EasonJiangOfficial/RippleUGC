@@ -12,6 +12,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { format, isSameDay, subDays } from "date-fns";
+import { formatCompactCount } from "@/lib/format-views";
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 type TimeRange = "7d" | "30d" | "90d";
@@ -26,9 +27,10 @@ interface GraphEntry {
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function fmtViews(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString();
+  if (n < 1_000) return n.toLocaleString();
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(n);
 }
 
 export const CustomTooltip = ({ active, payload, label }: any) => {

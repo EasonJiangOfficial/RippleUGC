@@ -119,3 +119,45 @@
   file is shared by EVERY Railway service — if one is ever added that must serve the Next app, give
   it its own build config rather than deleting the block, or all three workers re-arm at once.
 
+
+## OAuth: two failures that keep coming back
+
+### 1. Google Safe Browsing flags `/api/oauth/*` as "Deceptive pages"
+- Search Console has raised this more than once, sampling `https://rippleugc.com/api/oauth/`
+  and `https://rippleugc.com/api/oauth/google-drive/callback`. Owner, 2026-08-26: *"this keeps
+  happening you need to fix it permanently"*.
+- **The trigger is NOT a password form.** That was the first occurrence, fixed by adding
+  `/auth/notice` (form-less) and pointing `sessionExpiredResponse`'s `transport === "redirect"`
+  branch there instead of `/login`. The still-live trigger is the OTHER branch:
+  `popupCloseOrRedirect` in `lib/oauth-callback.ts` (~line 311) returns a full `text/html`
+  document with an inline `<script>` that navigates the visitor — served **from the callback
+  URL itself**, a URL whose whole job is to receive `code`/`state`. A credential-bearing URL
+  answering with a script-driven page is the phishing-kit shape the classifier matches.
+- Safe Browsing's crawler carries no `oauth_transport` cookie, so it ALWAYS lands in that HTML
+  branch, and (as of 2026-08-26) no callback bails early on a missing `code`.
+- ⚠️ **Two "obvious" fixes do nothing.** `public/robots.txt` already has `Disallow: /api/`, and
+  the HTML already carries `<meta name="robots" content="noindex, nofollow">`. Safe Browsing is
+  a SECURITY crawler and ignores both. Requesting a review without changing the response just
+  restarts the clock.
+- **The fix that holds:** a request with no `code` and no `error` is not a callback — it is a
+  crawler or a direct visit. Bail before any HTML with a bare 404 (`text/plain`, no script, no
+  redirect), so the only way to get a document out of these URLs is to be mid-flow. Add
+  `X-Robots-Tag: noindex, nofollow` on `/api/oauth/**` as defence in depth.
+- **Diagnosing rule:** when the flag reappears, do not hunt for a password form. First check
+  whether any `/api/oauth/**` path returns `text/html` to a request carrying no `code`.
+
+### 2. A creator can only connect the account their browser is signed into
+- Reported from production 2026-08-26. `prompt=consent` asks Google for SCOPE approval, never
+  for identity, so with one signed-in account Google skips the chooser and returns a token for
+  it. The connect then reports success against the wrong account — silent, not an error.
+- It bites this product harder than most: **a creator connects a different social account per
+  UGC deal**, so "whichever account this browser holds" is never the right answer.
+- Both routes that build a Google authorize URL — `app/api/oauth/youtube/route.ts` and
+  `app/api/oauth/google-drive/route.ts` — must send `prompt: "select_account consent"`.
+  ⚠️ Keep BOTH values. `access_type=offline` + `consent` is what guarantees a `refresh_token`;
+  Google omits it on a re-consent it deems unnecessary, so dropping `consent` to "fix" the
+  chooser breaks posting once the access token expires. Guarded by
+  `__tests__/oauth-account-chooser-guard.test.ts`.
+- Instagram, TikTok and Facebook are NOT affected — they route through Post-for-Me and already
+  have `pfmAccountChoiceInterstitial`. An account-switching complaint naming one of those is a
+  PFM-path bug, not this one.

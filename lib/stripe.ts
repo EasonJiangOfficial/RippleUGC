@@ -1,4 +1,5 @@
 import Stripe from "stripe";
+import { TRIAL_DAYS } from "@/lib/trial-gate";
 
 let _stripe: Stripe | null = null;
 
@@ -22,16 +23,19 @@ export const stripe = new Proxy({} as Stripe, {
 });
 
 /**
- * How far ahead registration stamps `trialEndsAt`.
+ * Trial duration in milliseconds. Derived from `TRIAL_DAYS` so the number the
+ * gate enforces and the number registration stamps into `trialEndsAt` are one
+ * number, not two that agree by luck.
  *
- * ⚠️ THIS IS NO LONGER A DEADLINE. Owner ruling 2026-08-15: the trial is
- * `TRIAL_FREE_POSTS` posted videos and has no clock. `trialEndsAt` survives as
- * the MARKER that an account HAS a trial (a team-provisioned seat never gets
- * one, and the Stripe webhook NULLs it on cancellation), and nothing compares
- * it to `now` any more. The value is kept only so the marker keeps getting a
- * non-null date; changing the number changes nothing a user can see.
+ * ⚠️ APP-SIDE ONLY. Nothing here reaches Stripe — we never pass
+ * `trial_period_days` on a subscription. This constant's only job is to write
+ * `User.trialEndsAt` at registration (`app/api/auth/register/route.ts`), on a
+ * creator-trial grant (`lib/plan/creator-trial-grant.ts`) and on trial restore
+ * (`lib/connected-account/trial-restore.ts`), which is precisely the column
+ * `needsTrialDecision` compares to `now`. So there is no Stripe-side trial
+ * window that could disagree with the app-side clock.
  */
-export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+export const TRIAL_DURATION_MS = TRIAL_DAYS * 24 * 60 * 60 * 1000;
 
 /**
  * Stripe price IDs come from env ONLY (no hardcoded IDs). Required in every

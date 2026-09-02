@@ -1050,7 +1050,8 @@ describe("ContentSection · community + un-wired brand UNCHANGED", () => {
     render(<ContentSection content={content([video("a")])} variant="brand" />);
     expect(queryCaption("a")).toBeNull();
     expect(screen.queryByText("Top videos")).toBeNull();
-    // The brand videos-by-platform tile still renders (existing brand behavior).
+    // Two platform donuts sit in this band (not a combined Views | Videos card).
+    expect(screen.getByText("Views by platform")).toBeInTheDocument();
     expect(screen.getByText("Videos by platform")).toBeInTheDocument();
   });
 });

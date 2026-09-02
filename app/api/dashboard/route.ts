@@ -233,8 +233,9 @@ export async function GET(_req: NextRequest) {
     // Both sets are already in hand — the disclosure costs no extra query.
     hiddenCampaignCount = allCampaigns.length - owned.length;
     // Owned standalone-master ids the acting user references — derivable straight
-    // from `owned` (a brandId-null owned campaign is admissible ONLY because its
-    // master is owned by scopeOrgId), so no extra query. Feeds the relation
+    // from `owned` (a brandId-null owned campaign is admissible because its master
+    // is owned by scopeOrgId, OR — COMMUNITY scope only — because the master is
+    // the creator's OWN standalone program), so no extra query. Feeds the relation
     // predicate's standalone-master branch (masterCampaignId has no Prisma FK).
     const ownedMasterIds = [
       ...new Set(

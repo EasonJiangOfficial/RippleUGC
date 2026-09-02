@@ -12,6 +12,16 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/analytics-day-calendars",
+      label:
+        "Analytics — Views by platform and Videos by platform, each with Chart | Calendar, plus View distribution",
+    },
+    {
+      href: "/review/harness/finances-earnings-calendar",
+      label:
+        "Finances — Earnings card (Calendar | Over time) with paid-day grid, By UGC Deal, trend",
+    },
+    {
       href: "/review/harness/owner-nav",
       label:
         "Sidebar — owner nav: staff rows for a seat-holding creator, the merged Student/Owner program sections, the community Settings row (?seat=OWNER|EDITOR|NONE, ?theme=, ?collapsed=1)",
@@ -20,6 +30,11 @@ export default function HarnessIndex() {
       href: "/review/harness/deal-revenue-gap",
       label:
         "UGC deal — Revenue Tracking card + the relocated deal status control (?mode=view|edit, ?earnings=empty|some, ?archived=1). Measured by e2e/visual/tools/dealgap.mjs",
+    },
+    {
+      href: "/review/harness/deal-view-window-banner?state=shown",
+      label:
+        "UGC Deal view-window warning — shown vs hidden (?state=shown|hidden)",
     },
     {
       href: "/review/harness/settings-visibility-cards",

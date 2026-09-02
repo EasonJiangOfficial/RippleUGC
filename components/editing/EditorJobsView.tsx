@@ -35,6 +35,13 @@ import type { EditingJobRow } from "@/lib/editing/jobs-list";
  */
 type JobAction = "START" | "PAUSE" | "RESUME" | "FINISH";
 
+/**
+ * Same cadence as the creator `/editing` queue and the planner. A silent
+ * refresh — never the loading spinner — so an open job slideout is not
+ * torn down every 15 seconds.
+ */
+export const EDITOR_JOBS_POLL_MS = 15_000;
+
 export function jobActionsFor(
   row: Pick<EditingJobRow, "state" | "paused">,
 ): JobAction[] {
@@ -59,7 +66,9 @@ const ACTION_LABEL: Record<JobAction, string> = {
 /**
  * FINISH is the one irreversible control here: it stamps the round, stops both
  * clocks and hands the post back to the creator, so it is the one that reads
- * differently.
+ * differently. The PATCH body is `{ action: "FINISH" }` with no video id — the
+ * route promotes the first confirmed VIDEO already on this round's tray, or
+ * stays the Drive path when the tray is empty.
  *
  * ⚠️ IT IS NOT BLUE, AND NOT FILLED. Spec §6 gives a view ONE accent, and this
  * list already spends none on purpose (see the header of EditingJobsList) — a
@@ -166,23 +175,44 @@ export function EditorJobsView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const load = useCallback(async (mode: "initial" | "refresh" = "initial") => {
+    if (mode === "initial") {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await fetch("/api/editor/jobs");
       if (!res.ok) throw new Error(`The server answered ${res.status}.`);
       const body = (await res.json()) as { rows?: EditingJobRow[] };
       setRows(body.rows ?? []);
+      if (mode === "refresh") setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong.");
+      if (mode === "initial") {
+        setError(e instanceof Error ? e.message : "Something went wrong.");
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void load();
+    void load("initial");
+  }, [load]);
+
+  useEffect(() => {
+    const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void load("refresh");
+    };
+    const id = setInterval(tick, EDITOR_JOBS_POLL_MS);
+    const onVisible = () => {
+      if (!document.hidden) void load("refresh");
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [load]);
 
   return (
@@ -200,7 +230,7 @@ export function EditorJobsView() {
         rows={rows}
         loading={loading}
         error={error}
-        onRetry={() => void load()}
+        onRetry={() => void load("initial")}
         emptyTitle="No jobs yet"
         emptyBody="When a client you are assigned to sends clips for editing, the job shows up here with how long it has been waiting."
         // The editor's own listing of the creator's hand-off files. The route
@@ -209,7 +239,7 @@ export function EditorJobsView() {
           `/api/editor/posts/${encodeURIComponent(postId)}/edit-assets`
         }
         renderRowActions={(row) => (
-          <RowActions row={row} onDone={() => void load()} />
+          <RowActions row={row} onDone={() => void load("refresh")} />
         )}
       />
     </div>

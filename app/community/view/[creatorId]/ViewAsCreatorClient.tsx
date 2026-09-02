@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { formatCompactCount } from "@/lib/format-views";
 
 interface StatusResponse {
   impersonating: boolean;
@@ -48,9 +49,9 @@ interface DashboardResponse {
 
 function fmt(n: number | undefined): string {
   const v = n ?? 0;
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
-  return String(v);
+  // Unit ladder, carry rule and B tier live in formatCompactCount
+  // (lib/format-views.ts). A private ladder here printed "1000.0K" for 999,950.
+  return formatCompactCount(v);
 }
 
 function money(n: number | undefined): string {
