@@ -117,7 +117,7 @@ export function CreateWizardShell({
     <div className="min-h-screen bg-[var(--background)] flex flex-col">
       {/* Top bar */}
       <div className="sticky top-0 z-40 border-b border-themed bg-[var(--background)]">
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
+        <div className="mx-auto max-w-4xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={onExit}
@@ -136,7 +136,15 @@ export function CreateWizardShell({
 
       {/* Step content with slide/fade transitions */}
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 py-10 pb-24">
+        {/* ⛳ `max-w-4xl`, was `max-w-3xl` (owner, 2026-09-01, on step 1: *"normal
+          looks like the bad option, its just because theres nothing in it, use
+          the space"*). At 768px the step-1 comparison gave each of two cards
+          about 360px, which is what starved the normal option. 896px is the
+          smallest step up that lets two cards be peers, and it is shared by
+          all seven steps deliberately: a wizard whose shell jumps width
+          between steps reads as a broken layout. The text steps are forms and
+          headings, which are unharmed by 128px more room. */}
+      <div className="mx-auto max-w-4xl px-4 sm:px-6 py-10 pb-24">
           <AnimatePresence mode="wait">
             <motion.div
               key={step}

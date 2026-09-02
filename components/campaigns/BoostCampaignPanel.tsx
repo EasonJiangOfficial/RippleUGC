@@ -257,7 +257,17 @@ export function BoostCampaignPanel({
    * button to only one place on the card"*), which left this as the ONLY one
    * — and this one was conditional on `partnerCallRequired`, so any state
    * where that is false had a deal telling the creator to book a call with
-   * nothing to press. Four redundant buttons had been hiding a gated survivor.
+   * nothing to press.
+   *
+   * ⚠️⚠️ THE GENERAL LESSON, WORTH MORE THAN THIS FIX: FOUR REDUNDANT BUTTONS
+   * WERE HIDING ONE BROKEN CONDITION. The gate had been wrong for as long as
+   * both existed; nobody could see it, because whenever it closed there were
+   * still four other ways to book. Deleting duplication does not create that
+   * class of bug, it REVEALS it. So when consolidating N copies of a control
+   * down to one, the survivor's condition is the thing to audit first, and it
+   * is almost never the one you were about to change. Check it against the
+   * states the deleted copies covered, not against the state you are looking
+   * at.
    *
    * ⛔ SO THE BUTTON NOW ASKS ONLY "IS THERE SOMEWHERE TO BOOK": a boosted
    * deal with a configured URL always shows it. `partnerCallRequired` still

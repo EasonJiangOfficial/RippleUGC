@@ -27,6 +27,27 @@
  * rather than drafting new marketing copy for a fact that must stay identical
  * everywhere it appears.
  *
+ * ═══ ⛳ 2026-09-01 — THE TWO CARDS ARE PEERS NOW ═══════════════════════════
+ * Owner, on this screen: *"normal looks like the bad option, its just because
+ * theres nothing in it, use the space"*, and *"no one knows what an api is"*.
+ *
+ * NORMAL was not losing on merit, it was losing on LAYOUT. It carried one
+ * two-line sentence beside a boosted card with a headline, two bullets and
+ * three price chips, in a 768px shell that gave each card about 360px. So the
+ * comparison read as "the full option and the empty one" before a word of it
+ * was taken in.
+ *
+ * The fix is STRUCTURAL, not more prose: both cards now have the same shape,
+ * a one-line promise over a bulleted list of the same length, and the grid is
+ * `items-stretch` so they are the same height. Each card says what its rail
+ * DOES about warm-up, which is the real difference and which no copy on this
+ * screen stated before today. The shell also went from `max-w-3xl` to
+ * `max-w-4xl` (CreateWizardChrome) so two columns have room to be peers.
+ *
+ * ⛔ "BOOSTING CANNOT BE SWITCHED BACK" STAYS PROMINENT. It is in the step's
+ * own subheading AND on the boosted card itself, at the point of decision.
+ * It is the only irreversible thing on this screen.
+ *
  * Plan + eligibility come from `useCreditBalance()`, the same hook every other
  * credit surface reads (`CreditBalanceCard`, `SidebarCredits`) — this never
  * re-fetches or re-derives the user's plan a second way. See
@@ -49,6 +70,26 @@ import { BoostedDealCostSummary } from "@/components/campaigns/BoostedDealCostSu
 import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
 
 export type FulfilmentValue = "NORMAL" | "BOOSTED";
+
+/**
+ * ⛳ THE OTHER HALF OF THE COMPARISON, WRITTEN DOWN AT LAST. Owner,
+ * 2026-09-01: *"normal posting only works on an account thats already warmed
+ * up, it doesnt warm it up before posting, only the phones do that"*.
+ *
+ * These mirror `BOOSTED_BENEFIT_POINTS` one for one — same count, same shape,
+ * same bullet — so the two cards can be read against each other line by line.
+ * The second point is the fact that decides the choice, and no copy anywhere
+ * on this screen said it before today.
+ *
+ * ⛔ They are LOCAL rather than shared because they exist only here: the free
+ * rail has no other surface that sells it. The moment a second surface needs
+ * them, move them to lib/plan-features.ts beside `PLAN_RAILS_SUMMARY` rather
+ * than re-typing them.
+ */
+const NORMAL_POINTS = [
+  "Free on every plan, and unlimited.",
+  "Best on an account that already posts regularly. It is not warmed up first.",
+] as const;
 
 export interface FulfilmentChoiceProps {
   readonly value: FulfilmentValue | null;
@@ -88,10 +129,10 @@ export function FulfilmentChoice({
       <div
         role="radiogroup"
         aria-label="UGC Deal fulfilment"
-        className="grid gap-3 sm:grid-cols-2"
+        className="grid items-stretch gap-3 sm:grid-cols-2"
       >
         <label
-          className={`flex cursor-pointer flex-col gap-2 rounded-xl border p-4 transition-colors ${
+          className={`flex h-full cursor-pointer flex-col gap-2 rounded-xl border p-4 transition-colors ${
             value === "NORMAL"
               ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)]"
               : "border-themed"
@@ -106,22 +147,44 @@ export function FulfilmentChoice({
               onChange={() => onChange("NORMAL")}
               disabled={disabled}
               className="accent-[var(--color-primary)]"
-              aria-label="Normal: auto-posting"
+              aria-label="Normal: automatic posting"
             />
             <Zap className="h-4 w-4 text-themed-dim" aria-hidden="true" />
             <span className="font-medium text-themed">
-              Normal: auto-posting
+              Normal: automatic posting
             </span>
           </div>
+          {/* ⛳ NO "API" (owner, 2026-09-01: *"no one knows what an api is"*),
+              and the same one-line promise + bullet list the boosted card
+              uses, so the two are compared on their CONTENT rather than on
+              how much of each card is filled in. */}
           <p className="text-xs text-themed-muted">
-            Posts go out through the API, automatically. Free, and unlimited,
-            on every plan.
+            Ripple posts for you, automatically, on schedule.
           </p>
+          <ul data-testid="normal-benefits" className="space-y-1">
+            {NORMAL_POINTS.map((point) => (
+              <li
+                key={point}
+                className="flex items-start gap-2 text-xs text-themed-muted"
+              >
+                <span
+                  aria-hidden="true"
+                  className="mt-[5px] h-[7px] w-[7px] shrink-0 border border-themed"
+                />
+                <span>{point}</span>
+              </li>
+            ))}
+          </ul>
+          {/* The counterweight to the boosted card's price chips: the whole
+              point of this rail is that there is no price to print. */}
+          <span className="mt-auto w-fit border border-[var(--color-success)] px-2 py-0.5 text-[11px] text-[var(--color-success)]">
+            No credits, ever
+          </span>
         </label>
 
         {(
         <label
-          className={`flex flex-col gap-2 rounded-xl border p-4 transition-colors ${
+          className={`flex h-full flex-col gap-2 rounded-xl border p-4 transition-colors ${
             eligible ? "cursor-pointer" : "opacity-60"
           } ${
             value === "BOOSTED"
@@ -138,11 +201,11 @@ export function FulfilmentChoice({
               onChange={() => onChange("BOOSTED")}
               disabled={disabled || !eligible}
               className="accent-[var(--color-primary)]"
-              aria-label="Boosted: auto-posting and auto-warmup"
+              aria-label="Boosted: posting and warm-up on real phones"
             />
             <Rocket className="h-4 w-4 text-themed-dim" aria-hidden="true" />
             <span className="font-medium text-themed">
-              Boosted: auto-posting + auto-warmup
+              Boosted: posting + warm-up on real phones
             </span>
           </div>
           {/* ⛳ WHAT BOOSTED ACTUALLY BUYS — the SHARED constants
@@ -185,6 +248,20 @@ export function FulfilmentChoice({
               plan and the included-slot count itself and renders NOTHING for a
               plan outside the credit system. */}
           <BoostedDealCostSummary />
+
+          {/* ⛔ THE ONE IRREVERSIBLE THING ON THIS SCREEN, AT THE POINT OF
+              DECISION. The step subheading says it too, but a creator who
+              scans straight to the cards never reads a subheading. Boosting is
+              ONE-WAY for a creator (owner 2026-08-26), so this is not a
+              footnote. */}
+          {eligible && (
+            <p
+              data-testid="boosted-one-way"
+              className="mt-auto pt-1 text-xs font-medium text-themed"
+            >
+              Boosting cannot be switched back.
+            </p>
+          )}
 
           {planKnown && !eligible && (
             <>

@@ -17,11 +17,28 @@
  *
  * Three rules, and the asymmetry is the interesting one:
  *
- *  1. ONLY A BOOSTED DEAL GETS THE TOGGLE. A normal deal has ONE rail — owner:
- *     *"nomral campagins can only post normally"* — so a toggle there would
- *     advertise a rail the deal cannot use.
- *  2. A BOOSTED DEAL DEFAULTS TO THE BOOSTED SET. It is delivered by the
- *     partner; that is the set the creator has business with first.
+ *  1. ⚠️ REVERSED 2026-09-01 — EVERY DEAL GETS THE TOGGLE NOW. Owner: *"if a
+ *     campaign is normal and they switch to boosted tab it should show a
+ *     preview of it, and to buy it"*.
+ *
+ *     This rule used to read "ONLY A BOOSTED DEAL GETS THE TOGGLE", on the
+ *     grounds that a toggle would advertise a rail the deal cannot use
+ *     (owner, 2026-08-25: *"nomral campagins can only post normally"*). That
+ *     is still true of POSTING — a normal deal cannot publish on the partner
+ *     rail, and `PostRailChoice` in the composer still renders no control for
+ *     one. What changed is that this page can now SELL the rail: the Boosted
+ *     tab of a normal deal shows a greyed preview with `BoostCampaignPanel`
+ *     above it, which carries the offer, the quote and every refusal. The
+ *     segment is not dead any more, so the reason for hiding it is gone.
+ *
+ *     ⛔ The preview is INERT and says so. It must never look like a set of
+ *     accounts the creator has, and the cards must never claim a partner runs
+ *     a deal the database records as NORMAL.
+ *  2. EACH DEAL DEFAULTS TO ITS OWN SET. A boosted deal opens on the partner
+ *     cards; a NORMAL deal opens on its own connect grid and only sees the
+ *     preview if it asks. ⛔ Defaulting every deal to "boosted" put a normal
+ *     deal's self-serve grid behind a tab it never chose, which is how this
+ *     rule got its own case below.
  *  3. THE TWO SETS ARE DIFFERENT ACCOUNTS. The partner's token-less handles
  *     never appear in the creator's own grid (where every row carries a
  *     Disconnect button the server refuses), and the creator's own accounts
@@ -160,6 +177,35 @@ function mockFetchWithCampaign(campaign: Record<string, unknown>) {
   const f = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url === "/api/campaigns/camp-1") return res(true, campaign);
+    /**
+     * ⛳ THE BOOST PREVIEW, so `BoostCampaignPanel` renders for real. The
+     * Boosted tab of a NORMAL deal is only legitimate because the OFFER is
+     * on it (2026-09-01); a 404 here would leave the panel silent and let
+     * that case pass while shipping the dead segment it exists to prevent.
+     * Shaped as an eligible PRO deal that is not boosted yet, which is
+     * exactly who the preview is for.
+     */
+    if (/\/api\/campaigns\/camp-1\/boost$/.test(url))
+      return res(true, {
+        available: true,
+        eligible: true,
+        campaignId: "camp-1",
+        boosted: campaign.fulfilment === "BOOSTED",
+        boostedAt: null,
+        activeCount: 0,
+        entitledCount: 1,
+        remainingIncluded: 1,
+        ceilingCount: 3,
+        chargeCredits: 0,
+        recurringCredits: 0,
+        cycleKey: "2026-09",
+        nextChargeAt: null,
+        balanceCredits: 100,
+        shortfallCredits: 0,
+        blockedReason: null,
+        partnerCallRequired: false,
+        partnerCallBookingUrl: null,
+      });
     if (url.includes("/refresh-views"))
       return res(true, { refreshesRemaining: 1, maxRefreshes: 1, isAdmin: false });
     if (url.includes("/videos")) return res(true, { videos: [] });
@@ -186,15 +232,40 @@ afterEach(() => {
 });
 
 describe("the toggle only exists where there are two rails", () => {
-  it("a NORMAL deal shows NO toggle, and the normal grid straight away", async () => {
+  it("a NORMAL deal shows the toggle but opens on its OWN grid, with no partner cards", async () => {
     mockFetchWithCampaign(campaignFixture({ fulfilment: "NORMAL" }));
     await renderPage();
 
-    expect(document.querySelector('[data-testid="account-rail-tabs"]')).toBeNull();
+    // ⚠️ The toggle IS here now (2026-09-01) — but it must not change what a
+    // normal deal opens on. Its own accounts, straight away, unasked.
+    expect(document.querySelector('[data-testid="account-rail-tabs"]')).toBeTruthy();
     expect(document.querySelector('[data-tutorial="campaign-accounts"]')).toBeTruthy();
     expect(document.querySelector('[data-testid="boosted-accounts-cards"]')).toBeNull();
+    expect(document.querySelector('[data-testid="boosted-preview"]')).toBeNull();
     // No "this is extra" note either — there is nothing it would be extra to.
     expect(document.querySelector('[data-testid="normal-rail-note"]')).toBeNull();
+  });
+
+  it("a NORMAL deal's Boosted tab is an INERT preview that never claims the deal is boosted", async () => {
+    mockFetchWithCampaign(campaignFixture({ fulfilment: "NORMAL" }));
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Boosted" }));
+
+    const preview = await screen.findByTestId("boosted-preview");
+    // A picture of the product, not a control surface.
+    expect(preview.className).toContain("pointer-events-none");
+    // The real four cards, so the preview is worth looking at.
+    expect(preview.querySelectorAll("h3")).toHaveLength(4);
+    // ⛔ AND IT MUST NOT ASSERT WHAT THE DATABASE DENIES. This deal is NORMAL,
+    // so the live "A Ripple partner runs this UGC Deal's accounts" sentence is
+    // false of it and must not appear.
+    expect(
+      screen.queryByText(/A Ripple partner runs this UGC Deal's accounts/i),
+    ).toBeNull();
+    expect(preview.textContent).toMatch(/This UGC Deal is on normal posting/i);
+    // The way to BUY it is what makes the segment legitimate rather than dead.
+    expect(document.querySelector('[data-testid="boost-offer-open"]')).toBeTruthy();
   });
 
   it("a BOOSTED deal shows the toggle, defaulting to the BOOSTED set", async () => {
@@ -227,8 +298,11 @@ describe("the toggle only exists where there are two rails", () => {
       }),
     );
     await renderPage();
-    expect(document.querySelector('[data-testid="account-rail-tabs"]')).toBeNull();
+    // The toggle exists on every deal since 2026-09-01, but the RAIL still
+    // follows `fulfilment` and nothing else: this deal opens on its own grid
+    // and no partner cards are mounted anywhere.
     expect(document.querySelector('[data-testid="boosted-accounts-cards"]')).toBeNull();
+    expect(document.querySelector('[data-tutorial="campaign-accounts"]')).toBeTruthy();
   });
 });
 

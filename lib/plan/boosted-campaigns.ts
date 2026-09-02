@@ -124,8 +124,20 @@ export type CampaignFulfilment =
  *     `ADMIN_CONTROLLED_CONNECT_MESSAGE`, lib/connected-account/admin-connect-policy.ts).
  *     This module still MUST NOT name the vendor — see the header above.
  */
+/**
+ * ⛳ "ON REAL PHONES" ADDED 2026-09-01. Owner: *"no one knows what an api is,
+ * make sure its clear that normal auto posting is free, but posting and
+ * warming up from real phones is only on boosted"*.
+ *
+ * WHY THE PHRASE IS "REAL PHONES" AND NOT THE OTHER TWO CANDIDATES. "Phone
+ * farm" is our SUPPLY and is forbidden on a customer surface (pinned by
+ * lib/__tests__/pricing-two-rails-honesty.test.ts). "A person" is true but
+ * says nothing about why it beats the free rail. The DEVICE is the product
+ * difference a creator can act on: a real handset, warmed up, is what the
+ * platforms treat differently from a datacentre request.
+ */
 export const BOOSTED_BENEFIT_HEADLINE =
-  "The Ripple team warms your accounts up and posts for you.";
+  "The Ripple team warms your accounts up on real phones and posts for you.";
 
 export const BOOSTED_BENEFIT_POINTS = [
   "Posting is handled for you. Nothing to schedule or publish yourself.",

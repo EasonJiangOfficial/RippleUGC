@@ -288,7 +288,7 @@ export const landingPricing = {
   "plan.notIncludedLite.1": "Credits for editing & premium posting",
 
   "plan.railsSummary":
-    "Auto-posting through the API is free on every plan: credits are only for hands-on posting and for editing. The Ripple team warms your accounts up and posts for you.",
+    "Automatic posting is free on every plan, and it needs an account that is already warmed up, because it does not warm one up for you. The Ripple team warms your accounts up on real phones and posts for you. Credits are only for hands-on posting and for editing.",
 
   "trial.limitSentence": "Your trial ends after {days} days.",
   "trial.shortLabel": "{days}-day free trial",

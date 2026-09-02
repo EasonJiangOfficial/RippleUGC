@@ -242,7 +242,7 @@ async function chooseFulfilment(
 ) {
   await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
   const radioName =
-    which === "normal" ? /normal: auto-posting/i : /boosted: auto-posting and auto-warmup/i;
+    which === "normal" ? /normal: automatic posting/i : /boosted: posting and warm-up on real phones/i;
   if (which === "boosted") {
     // Boosted is disabled until the plan resolves — wait for the price block.
     await screen.findByTestId("boosted-price");
@@ -335,7 +335,7 @@ describe("CreateCampaignWizard · driver flow", () => {
     expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("Study");
     await user.click(screen.getByRole("button", { name: /^back$/i })); // → step 1 fulfilment
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
-    expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /normal: automatic posting/i })).toBeChecked();
 
     // Forward again through the whole wizard — still no writes until pay.
     await user.click(screen.getByRole("button", { name: /continue/i })); // fulfilment → name
@@ -491,10 +491,10 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
 
     // Neither radio pre-selected — a silent default would pick one for a
     // creator who never chose, and Normal vs Boosted is a real money decision.
-    expect(screen.getByRole("radio", { name: /normal: auto-posting/i })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /normal: automatic posting/i })).not.toBeChecked();
     await waitFor(() =>
       expect(
-        screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+        screen.getByRole("radio", { name: /boosted: posting and warm-up on real phones/i }),
       ).not.toBeChecked(),
     );
     // Finish (here, Continue past step 1) stays blocked until a choice is
@@ -507,7 +507,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
     expect(screen.getByText(PLAN_RAILS_SUMMARY)).toBeInTheDocument();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /normal: auto-posting/i }));
+    await user.click(screen.getByRole("radio", { name: /normal: automatic posting/i }));
     expect(screen.getByRole("button", { name: /continue/i })).toBeEnabled();
   });
 
@@ -550,7 +550,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
 
     expect(await screen.findByTestId("boosted-ineligible")).toBeInTheDocument();
     expect(
-      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+      screen.getByRole("radio", { name: /boosted: posting and warm-up on real phones/i }),
     ).toBeDisabled();
   });
 
@@ -580,7 +580,7 @@ describe("CreateCampaignWizard · normal vs boosted choice (owner, 2026-08-14)",
 
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(
-      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+      screen.getByRole("radio", { name: /boosted: posting and warm-up on real phones/i }),
     ).toBeChecked();
   });
 

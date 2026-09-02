@@ -663,7 +663,7 @@ export const landing = {
     "Credits para sa pag-edit at premium na pag-post",
 
   "plan.railsSummary":
-    "Libre ang auto-posting sa API sa bawat plan: para lang sa hands-on na pag-post at sa pag-edit ang credits. Ang Ripple team ang nagwa-warm up ng mga account mo at nagpo-post para sa iyo.",
+    "Libre ang automatic na pag-post sa bawat plan, at kailangan nito ng account na naka-warm up na, dahil hindi nito wina-warm up ang account para sa iyo. Ang Ripple team ang nagwa-warm up ng mga account mo sa totoong mga telepono at nagpo-post para sa iyo. Para lang sa hands-on na pag-post at sa pag-edit ang credits.",
 
   "trial.limitSentence": "Matatapos ang trial mo pagkatapos ng {days} araw.",
   "trial.shortLabel": "{days}-araw na libreng trial",

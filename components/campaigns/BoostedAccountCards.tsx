@@ -106,9 +106,25 @@ export interface BoostedAccountCardsProps {
    * either way (book the call, the partner does the rest).
    */
   readonly pending: boolean;
+  /**
+   * ⛳ A LOOK AT A PRODUCT THIS DEAL HAS NOT BOUGHT (owner, 2026-09-01: *"if a
+   * campaign is normal and they switch to boosted tab it should show a preview
+   * of it, and to buy it"*). True on the Boosted tab of a NORMAL deal.
+   *
+   * ⛔ IT CHANGES THE BANNER SENTENCE, AND ONLY THAT. The live copy asserts
+   * that a Ripple partner RUNS this deal's accounts, which is false of a
+   * normal deal, and a screen must not assert what the database denies. The
+   * cards themselves are the same four, deliberately: the preview is worth
+   * nothing if it is not the real thing.
+   */
+  readonly preview?: boolean;
 }
 
-export function BoostedAccountCards({ accounts, pending }: BoostedAccountCardsProps) {
+export function BoostedAccountCards({
+  accounts,
+  pending,
+  preview = false,
+}: BoostedAccountCardsProps) {
   // ⛔ No state and no fetch. This is a pure read of what the partner has
   // attached so far; the one booking action on the deal lives in
   // `BoostCampaignPanel`, directly above this grid in the same card.
@@ -124,9 +140,11 @@ export function BoostedAccountCards({ accounts, pending }: BoostedAccountCardsPr
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-l-[3px] border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)] px-3 py-2">
         <BoostedMark className="shrink-0" />
         <p className="min-w-0 text-body-sm text-themed">
-          {pending
-            ? PENDING_BOOST_NOTE
-            : "A Ripple partner runs this UGC Deal's accounts. They connect them on your call, so there is nothing to connect here."}
+          {preview
+            ? "This is what Boosted looks like. A Ripple partner would run these accounts and connect them on your call. This UGC Deal is on normal posting, so nothing here is live yet."
+            : pending
+              ? PENDING_BOOST_NOTE
+              : "A Ripple partner runs this UGC Deal's accounts. They connect them on your call, so there is nothing to connect here."}
         </p>
       </div>
 

@@ -475,7 +475,7 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
 
     await screen.findByRole("heading", { name: /choose your UGC Deal type/i });
     expect(
-      screen.getByRole("radio", { name: /boosted: auto-posting and auto-warmup/i }),
+      screen.getByRole("radio", { name: /boosted: posting and warm-up on real phones/i }),
     ).toBeChecked();
     // Still gated behind the plan cap on a pre-creation resume, same as fresh.
     expect(calls.some((c) => c.url === "/api/campaigns/limit")).toBe(true);

@@ -623,7 +623,15 @@ export default function CampaignDetailPage() {
    * ignored — `showPartnerAccountSet` below is false whatever it holds, so the
    * normal grid renders exactly as it always did.
    */
-  const [accountRail, setAccountRail] = useState<AccountRail>("boosted");
+  /**
+   * ⛳ `null` UNTIL THE CREATOR PICKS, so the DEFAULT can depend on the deal,
+   * which is not known when this initialises. A boosted deal opens on its
+   * partner-run accounts; a NORMAL deal opens on its OWN accounts and only
+   * sees the boosted preview if it asks for it. ⛔ Defaulting every deal to
+   * "boosted" put a normal deal's self-serve connect grid behind a tab it
+   * never chose.
+   */
+  const [pickedRail, setPickedRail] = useState<AccountRail | null>(null);
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   // THREE states, never two. Any non-2xx used to `router.push("/campaigns")`,
@@ -2062,8 +2070,25 @@ export default function CampaignDetailPage() {
   const isPartnerRailDeal = isPartnerRailCampaign({
     fulfilment: campaign.fulfilment,
   });
-  /** Only a boosted deal has two rails, so only a boosted deal gets a toggle. */
+  const accountRail: AccountRail =
+    pickedRail ?? (isPartnerRailDeal ? "boosted" : "normal");
   const showPartnerAccountSet = isPartnerRailDeal && accountRail === "boosted";
+  /**
+   * ⛳⛳ 2026-09-01 — A NORMAL DEAL GETS THE TOGGLE TOO, AND ITS BOOSTED TAB IS
+   * A PREVIEW. Owner: *"if a campaign is normal and they switch to boosted tab
+   * it should show a preview of it, and to buy it"*.
+   *
+   * ⚠️ THIS REVERSES A WRITTEN RULE, ON PURPOSE. Both this page and
+   * `PostRailChoice` held that a normal deal gets NO rail control, because
+   * *"a dead segment advertises a product the person cannot buy from this
+   * screen"*. The premise was the parenthetical: from THIS screen they now
+   * can. `BoostCampaignPanel` renders directly above the preview and carries
+   * the whole purchase — the offer, the quote, the confirm, and every refusal
+   * (ineligible plan, trial cap, ceiling) — so the segment is no longer dead.
+   * ⛔ The composer's toggle is NOT reversed: it picks the rail for one post
+   * and has nothing to sell, so a normal deal still gets no control there.
+   */
+  const showBoostedPreview = !isPartnerRailDeal && accountRail === "boosted";
 
   const instagramAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
   const tiktokAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
@@ -2543,7 +2568,9 @@ export default function CampaignDetailPage() {
           switch, so it gets no toggle at all — owner: *"nomral campagins can
           only post normally"*. That asymmetry is deliberate: a disabled or
           single-option toggle would advertise a rail the deal cannot use. */}
-      {isPartnerRailDeal && (
+      {/* ⛳ The toggle is no longer boosted-only: a normal deal uses it to look
+          at what boosting would give it, and to buy it. */}
+      {(
         /* The wrapper carries the test id, not the control: SegmentedTabs does
            not forward unknown props, and TypeScript waves any `data-*` through
            on a JSX component — so a `data-testid` written on it would compile
@@ -2553,12 +2580,31 @@ export default function CampaignDetailPage() {
             emphasis
             ariaLabel="Which accounts to show"
             value={accountRail}
-            onChange={setAccountRail}
+            onChange={setPickedRail}
             options={ACCOUNT_RAIL_OPTIONS}
           />
         </div>
       )}
-      {showPartnerAccountSet ? (
+      {showBoostedPreview ? (
+      /* ⛳⛳ THE PREVIEW. The real four cards, the real fulfilment panel, and
+         no pretending: the banner says this deal is on normal posting and
+         nothing here is live. `pointer-events-none` on the grid because it is
+         a picture of a product, not a control surface (there is nothing to
+         click in it since the per-platform buttons went, so this is belt and
+         braces against a future one). The PANEL above it is NOT inert: it is
+         the whole point, and it already handles every refusal an ineligible
+         plan can hit. */
+      <div className="surface-card space-y-4 p-5">
+        <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} flush />
+        <div
+          data-testid="boosted-preview"
+          aria-label="Preview of boosted accounts"
+          className="pointer-events-none select-none opacity-70"
+        >
+          <BoostedAccountCards accounts={[]} pending={false} preview />
+        </div>
+      </div>
+      ) : showPartnerAccountSet ? (
       /* ⛳⛳ ONE SECTION, NOT TWO (owner, 2026-09-01: *"combine these
          sections"*). The fulfilment summary and the partner-run platform
          cards describe the same thing — how this UGC Deal gets posted — and
@@ -3071,7 +3117,7 @@ export default function CampaignDetailPage() {
           *"combine these sections"*); rendering it here too would print the
           fulfilment summary twice. Every other deal, and the Normal tab of a
           boosted one, still gets it in its original place. */}
-      {!showPartnerAccountSet && (
+      {!showPartnerAccountSet && !showBoostedPreview && (
         <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} />
       )}
 

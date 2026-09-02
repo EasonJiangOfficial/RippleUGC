@@ -111,6 +111,15 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
 
   if (!planKnown || !eligible) return null;
 
+  /**
+   * How many INCLUDED slots are still free. `null` while the server count is
+   * in flight — never 0, which would read as "you are being charged".
+   * Same arithmetic as the "N left of M" chip below, named once so the two
+   * chips can never disagree about whether this deal is free.
+   */
+  const spareIncluded =
+    usedIncluded === null ? null : Math.max(0, included - usedIncluded);
+
   /* ⛳ PRICING AS UI, NOT PROSE (owner 2026-08-26: *"for boosted I dont like
      the paragrpah just expresss that in the ui on the card maybe a lable or
      something"*, and earlier *"it should reflect that in the ui insteadd,
@@ -139,7 +148,7 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
           ) : (
             <>
               <span className="font-mono tabular-nums">
-                {usedIncluded === null ? included : Math.max(0, included - usedIncluded)}
+                {spareIncluded ?? included}
               </span>{" "}
               left of <span className="font-mono tabular-nums">{included}</span> included
             </>
@@ -155,14 +164,50 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
           so the chip must still appear on MAX and must NOT print the word
           "Infinity" as its bound — it says "no cap" instead. Same rule, other
           number: never render either allowance raw. */}
-      {!isUnlimitedIncluded(included) && boostedCampaignCeiling(plan) > included && (
-        <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
-          Extra:{" "}
+    {!isUnlimitedIncluded(included) && boostedCampaignCeiling(plan) > included && (
+        /* ⛳⛳ IS *THIS* DEAL FREE OR NOT — ANSWERED, NOT IMPLIED (owner,
+           2026-09-01: *"the cost is confusing, say if its included or if it
+           costs, dont make me work it out"*).
+           It read "Extra: 30 credits ($30.00) a month per UGC Deal, no cap" in
+           every state: a price list, not an answer. The creator had to read it
+           against the "N left of M included" chip beside it and do the
+           subtraction. This chip now leads with the verdict for the deal they
+           are creating.
+
+           ⛔ AND IT STILL NAMES THE PAID BAND AND THE CEILING IN BOTH STATES.
+           An earlier revision of this change said only "This one is included"
+           while a slot was spare, which deleted the fact that the NEXT one
+           costs 30 a month and that Pro stops at 3 — the same information loss
+           the docblock above records as having made Pro loss-making once
+           already. Included or not, the price and the bound are on screen.
+
+           ⛔ THE SPARE COUNT IS SERVER-MEASURED (`usedIncluded`, from
+           /api/campaigns/boosted-picker, counted with `BOOSTED_CAMPAIGN_WHERE`
+           — the predicate the charge path prices against). While it is still
+           `null` the chip keeps the old neutral wording rather than guessing:
+           telling someone "included" when they are about to be charged 30
+           credits a month is the one error that must not happen here. No
+           `?? 0` anywhere. */
+        <span
+          data-testid="boosted-cost-state"
+          className={`border px-2 py-0.5 text-[11px] ${
+            spareIncluded === null
+              ? "border-themed text-themed-muted"
+              : spareIncluded > 0
+                ? "border-[var(--color-success)] text-[var(--color-success)]"
+                : "border-themed text-themed"
+          }`}
+        >
+          {spareIncluded === null
+            ? "Extra: "
+            : spareIncluded > 0
+              ? "This one is included. The next: "
+              : "This one: "}
           <span className="font-mono tabular-nums">
             {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}
           </span>{" "}
-          credits ({dollars(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH)}) a month per UGC
-          Deal
+          credits ({dollars(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH)}) a month
+          {spareIncluded === null ? " per UGC Deal" : ""}
           {isUnlimitedIncluded(boostedCampaignCeiling(plan)) ? (
             ", no cap"
           ) : (
@@ -175,8 +220,14 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
           )}
         </span>
       )}
+      {/* ⛔ NO "+" ON THIS NUMBER (owner, 2026-09-01: *"the + makes it look
+          like addition"*). It read "+0.5 credits", which invites the reader to
+          add it to the 30 above; it is a SEPARATE, per-platform, per-post
+          charge, which the words already say. Checked before removing: this
+          was the only "+" prefix on a figure in the app, so nothing else was
+          leaning on it to mean "in addition to". */}
       <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
-        <span className="font-mono tabular-nums">+{PREMIUM_POST_CREDITS}</span>{" "}
+        <span className="font-mono tabular-nums">{PREMIUM_POST_CREDITS}</span>{" "}
         credits ({dollars(PREMIUM_POST_CREDITS)}) per platform, per post
       </span>
       {footnote && (

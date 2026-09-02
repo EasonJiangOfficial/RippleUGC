@@ -412,9 +412,28 @@ function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
  * vocabulary reappearing AND on the benefit sentence being replaced by a
  * private wording of the same promise.
  */
+/**
+ * ⛳ 2026-09-01 — "API" IS GONE FROM THIS SENTENCE, AND ONE MORE FACT IS IN IT.
+ * Owner: *"no one knows what an api is, make sure its clear that normal auto
+ * posting is free, but posting and warming up from real phones is only on
+ * boosted, also that normal posting only works on an account thats already
+ * warmed up, it doesnt warm it up before posting, only the phones do that"*.
+ *
+ * Four facts, in the order a creator needs them: it is FREE; it needs an
+ * account that is ALREADY warmed up; it does NOT warm one up; and the thing
+ * that does is boosted. The last is `BOOSTED_BENEFIT_HEADLINE` imported
+ * verbatim, never re-typed, so this surface and the wizard make the identical
+ * promise (pinned by lib/__tests__/pricing-two-rails-honesty.test.ts).
+ *
+ * ⛔ "Auto-posting through the API" was the old opening. It named our
+ * TRANSPORT to an audience of UGC creators, and it was the only place that
+ * explained what the free rail is, so the word could not simply be deleted:
+ * the sentence had to say what the rail DOES instead of how it is plumbed.
+ */
 export const PLAN_RAILS_SUMMARY =
-  "Auto-posting through the API is free on every plan: credits are only for " +
-  `hands-on posting and for editing. ${BOOSTED_BENEFIT_HEADLINE}`;
+  "Automatic posting is free on every plan, and it needs an account that is " +
+  "already warmed up, because it does not warm one up for you. " +
+  `${BOOSTED_BENEFIT_HEADLINE} Credits are only for hands-on posting and for editing.`;
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {

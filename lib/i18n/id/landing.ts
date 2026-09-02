@@ -633,7 +633,7 @@ export const landing = {
   "plan.notIncludedLite.1": "Kredit untuk editing & posting premium",
 
   "plan.railsSummary":
-    "Posting otomatis lewat API gratis di semua paket: kredit hanya untuk posting yang dikerjakan tim dan untuk editing. Tim Ripple memanaskan akun kamu dan memposting untuk kamu.",
+    "Posting otomatis gratis di semua paket, dan butuh akun yang sudah dipanaskan, karena fitur ini tidak memanaskan akun untuk kamu. Tim Ripple memanaskan akun kamu di HP sungguhan dan memposting untuk kamu. Kredit hanya untuk posting yang dikerjakan tim dan untuk editing.",
 
   "trial.limitSentence": "Trial kamu berakhir setelah {days} hari.",
   "trial.shortLabel": "Trial gratis {days} hari",
