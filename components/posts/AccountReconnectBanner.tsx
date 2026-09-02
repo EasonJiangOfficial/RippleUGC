@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ShieldAlert } from "lucide-react";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import { InlineReconnectButton, toReconnectPlatform } from "@/components/accounts/InlineReconnectButton";
 import {
   postNeedsAccountReconnect,
   postHasNeverGrantedPagePermissionFailure,
@@ -49,7 +50,27 @@ function Notice({
  *    could never clear the block.
  * A multi-target post can hit both at once, so both can render.
  */
-export function AccountReconnectBanner({ logs }: { logs: readonly PostLogLike[] }) {
+export function AccountReconnectBanner({
+  logs,
+  reconnectPlatform,
+  campaignId,
+}: {
+  logs: readonly PostLogLike[];
+  /**
+   * Platform of the account to reconnect, when the CALLER can name exactly one
+   * (the post's single failing target). Given it, the notice grows an inline
+   * Reconnect button instead of only pointing at the accounts page — the
+   * creator fixes it without leaving the post. Omitted / ambiguous → the link,
+   * exactly as before.
+   *
+   * The logs alone cannot supply this: `reconnectPlatformsFromLogs` only finds
+   * a platform in the "Recovered stuck X" recovery shape, so most real
+   * failures yield nothing. The caller has the targets and does know.
+   */
+  reconnectPlatform?: string | null;
+  /** Campaign the post (and so the account) belongs to. */
+  campaignId?: string | null;
+}) {
   const needsIdentityConfirmation = postNeedsMetaIdentityConfirmation(logs);
   const needsReconnect = postNeedsAccountReconnect(logs);
   if (!needsIdentityConfirmation && !needsReconnect) return null;
@@ -112,12 +133,21 @@ export function AccountReconnectBanner({ logs }: { logs: readonly PostLogLike[] 
             )
           }
           action={
-            <Link
-              href={ACCOUNTS_SURFACE_PATH}
-              className="mt-2 inline-flex text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
-            >
-              Go to Accounts →
-            </Link>
+            toReconnectPlatform(reconnectPlatform) ? (
+              <div className="mt-2">
+                <InlineReconnectButton
+                  platform={reconnectPlatform}
+                  campaignId={campaignId}
+                />
+              </div>
+            ) : (
+              <Link
+                href={ACCOUNTS_SURFACE_PATH}
+                className="mt-2 inline-flex text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+              >
+                Go to Accounts →
+              </Link>
+            )
           }
         />
       )}

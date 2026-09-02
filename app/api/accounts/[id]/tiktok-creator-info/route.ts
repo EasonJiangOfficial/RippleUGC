@@ -64,6 +64,13 @@ export async function GET(
     );
   }
 
+  // Rides along on EVERY error payload below. The composer's Advanced-settings
+  // panel renders an inline Reconnect button on these errors, and that button
+  // has to carry the campaign the account belongs to — otherwise the
+  // reconnected row lands orphaned. The value is read from a row already
+  // scoped to `userId`, so it can only ever be a campaign this creator owns.
+  const campaignId = account.campaignId ?? null;
+
   // Aggregator providers (see lib/providers/placeholder-token.ts) hold the real
   // TikTok token themselves; `account.accessToken` is an encrypted PLACEHOLDER.
   // It decrypts fine, so nothing here throws — TikTok simply answers "The access
@@ -90,7 +97,7 @@ export async function GET(
 
   if (!account.accessToken) {
     return NextResponse.json(
-      { error: "Account is not authenticated, please reconnect" },
+      { error: "Account is not authenticated, please reconnect", campaignId },
       { status: 400 },
     );
   }
@@ -101,7 +108,7 @@ export async function GET(
       await refreshAccountToken(account);
     } catch {
       return NextResponse.json(
-        { error: "Token refresh failed, please reconnect this account" },
+        { error: "Token refresh failed, please reconnect this account", campaignId },
         { status: 401 },
       );
     }
@@ -131,6 +138,7 @@ export async function GET(
         {
           error: `TikTok API error: ${res.data.error.message}`,
           tiktokErrorCode: res.data.error.code,
+          campaignId,
         },
         { status: 502 },
       );
@@ -139,7 +147,7 @@ export async function GET(
     const data = res.data.data;
     if (!data) {
       return NextResponse.json(
-        { error: "TikTok returned no creator info data" },
+        { error: "TikTok returned no creator info data", campaignId },
         { status: 502 },
       );
     }
@@ -163,14 +171,14 @@ export async function GET(
         `[tiktok-creator-info] Failed for account ${id}: HTTP ${err.response?.status} ${detail}`,
       );
       return NextResponse.json(
-        { error: `TikTok API failed: ${detail}` },
+        { error: `TikTok API failed: ${detail}`, campaignId },
         { status: 502 },
       );
     }
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[tiktok-creator-info] Failed for account ${id}:`, msg);
     return NextResponse.json(
-      { error: "Failed to fetch creator info" },
+      { error: "Failed to fetch creator info", campaignId },
       { status: 500 },
     );
   }
