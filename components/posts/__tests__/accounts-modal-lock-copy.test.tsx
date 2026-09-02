@@ -5,10 +5,16 @@
  * THE DEFECT THIS PINS: the accounts modal's locked panel used to hardcode
  * "Connect accounts after your campaign" / "Set up a campaign first". That was
  * true while the surface had exactly ONE prerequisite. On 2026-08-08 it grew a
- * second (the partner call, for the plans where a human publishes), and the
- * hardcoded copy became a flat lie for anyone held by the new rule — it would
- * tell a creator who ALREADY had a campaign to go and set one up, with a CTA
- * pointing at /campaigns where there is nothing left to do.
+ * second, and the hardcoded copy became a flat lie for anyone held by the new
+ * rule — it would tell a creator who ALREADY had a campaign to go and set one
+ * up, with a CTA pointing at /campaigns where there is nothing left to do.
+ *
+ * ⛳ THE SECOND PREREQUISITE IS NOW "discord", NOT THE PARTNER CALL. The
+ * partner-call step was removed on 2026-09-01 — owner, verbatim: *"dont make
+ * this a step for onboarding"* — so `NAV_RULES` for this surface reads
+ * ["discord", "campaign"]. The DEFECT and the fix are unchanged: this surface
+ * still has more than one prerequisite, so the panel must still derive its copy
+ * from whichever one is actually blocking. Only the example changed.
  *
  * The panel now derives its heading, body and CTA from `navLockStep`, which is
  * the same function that decides whether the lock applies at all. That makes
@@ -115,40 +121,42 @@ describe("the locked panel names the step that is ACTUALLY blocking", () => {
     );
   });
 
-  it("campaign done but the partner call outstanding → PARTNER CALL copy, not campaign copy", () => {
-    const steps = buildCreatorOnboardingRoadmap({
-      ...base,
-      campaignCount: 1,
-      partnerCallRequired: true,
-      partnerCallSatisfied: false,
-    }).steps;
-    open(steps);
-    expect(screen.getByText("Book your partner call first")).toBeInTheDocument();
+  // ⛳ RE-EXPRESSED 2026-09-01 ON THE SURVIVING SECOND PREREQUISITE, NOT
+  // DELETED. This was "campaign done but the partner call outstanding → PARTNER
+  // CALL copy". The partner-call step is gone (owner: *"dont make this a step
+  // for onboarding"*), so the second prerequisite this surface has is
+  // "discord" — and the property under test is identical: a creator who has
+  // ALREADY done the FIRST-listed thing must not be told to go and do it again.
+  it("campaign done but DISCORD outstanding → DISCORD copy, not campaign copy", () => {
+    open(discordLockSteps());
     expect(
       screen.getByTestId("accounts-modal-locked").querySelector(
-        "[data-blocked-by='partner-call']",
+        "[data-blocked-by='discord']",
       ),
     ).not.toBeNull();
-    // The exact lie this test exists to prevent.
+    // The exact lie this test exists to prevent: the creator HAS a deal.
     expect(screen.queryByText(/Set up a campaign first/i)).toBeNull();
-    expect(screen.getByRole("link", { name: /Book your partner call/ })).toHaveAttribute(
-      "href",
-      "/settings",
-    );
+    expect(screen.queryByText("Set up your UGC deal first")).toBeNull();
+    // And the panel is not silently empty — it names the real blocker.
+    expect(discordLockCta()).toBeInTheDocument();
   });
 
   it("both prerequisites met → the panel is gone and the accounts content renders", () => {
     const steps = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
-      partnerCallRequired: true,
-      partnerCallSatisfied: true,
+      discordJoinConfigured: true,
+      discordJoined: true,
     }).steps;
     open(steps);
     expect(screen.queryByTestId("accounts-modal-locked")).toBeNull();
   });
 
-  it("a plan with no partner call is unaffected once the campaign exists", () => {
+  it("a deployment with no Discord configured is unaffected once the campaign exists", () => {
+    // ⛳ WAS "a plan with no partner call is unaffected…". Same shape: the
+    // surface's SECOND prerequisite does not apply on this deployment (the
+    // Discord membership check is unconfigured ⇒ the step is skipped ⇒
+    // satisfied), so the campaign alone opens the modal.
     const steps = buildCreatorOnboardingRoadmap({ ...base, campaignCount: 1 }).steps;
     open(steps);
     expect(screen.queryByTestId("accounts-modal-locked")).toBeNull();

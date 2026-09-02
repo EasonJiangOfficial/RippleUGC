@@ -49,18 +49,22 @@
  *
  * `stepSatisfied` treats BOTH `skipped` and `optional` as satisfied, so marking
  * a step optional or hidden does not merely change a checklist — it UNLOCKS
- * every route `NAV_RULES` gates on that step. Making "partner-call" optional
- * from an admin form would open the accounts surface to a creator who never
- * took the call, and a partner would then attach accounts to a boosted campaign
- * with no call ever having happened.
+ * every route `NAV_RULES` gates on that step. Making "campaign" optional from
+ * an admin form would open the accounts surface to a creator with no UGC deal
+ * to bind an account to.
  *
  * So the toggles are refused for any step named in `NAV_RULES`. That set is
  * DERIVED from the rule table itself (`CREATOR_ROADMAP_NAV_GATED_STEP_IDS` in
  * onboarding-roadmap-shared.ts), not hand-listed here — add a route lock later
- * and the corresponding step protects itself with no second edit.
+ * and the corresponding step protects itself with no second edit. The
+ * derivation has now paid for itself twice: "plan" (2026-08-27) and
+ * "partner-call" (2026-09-01, owner: *"dont make this a step for onboarding"*)
+ * both left the protected set the moment their step was deleted, with no edit
+ * in this file.
  *
- * Today that leaves exactly one toggleable step ("publish"). That is the honest
- * answer, not a bug: five of the six creator steps are load-bearing gates.
+ * Today that leaves two toggleable steps ("publish" and "inspiration"). That is
+ * the honest answer, not a bug: the other three creator steps are load-bearing
+ * gates.
  */
 
 import type { CreatorOnboardingStepId } from "@/lib/creator/onboarding-roadmap-shared";

@@ -234,7 +234,12 @@ describe("NAV_RULES cannot reference a step that does not exist", () => {
 
   const realStepIds = new Set<string>(
     buildCreatorOnboardingRoadmap(
-      signals({ discordJoinConfigured: true, partnerCallRequired: true }),
+      // `partnerCallRequired` is no longer passed: the step it produced was
+      // removed 2026-09-01 (owner: *"dont make this a step for onboarding"*),
+      // so passing it would imply this set still depends on it. `discord` is
+      // still configuration-gated and IS still named by the rule table, so it
+      // is the one that has to be forced on here.
+      signals({ discordJoinConfigured: true }),
       "PRO",
     ).steps.map((s) => s.id),
   );
@@ -245,8 +250,12 @@ describe("NAV_RULES cannot reference a step that does not exist", () => {
     // Sanity: the parse must see the prerequisites we know are there.
     expect(referencedStepIds).toContain("campaign");
     expect(referencedStepIds).toContain("accounts");
-    expect(referencedStepIds).toContain("accounts");
-    expect(referencedStepIds).toContain("partner-call");
+    // ⛳ WAS a duplicated "accounts" plus "partner-call". The partner-call step
+    // was removed on 2026-09-01 (owner: *"dont make this a step for
+    // onboarding"*) and its rule entry went with it, so the third prerequisite
+    // this parse must see is "discord" — which is the id that is actually in
+    // the table today, and keeps this guard non-vacuous.
+    expect(referencedStepIds).toContain("discord");
   });
 
   it("every step id NAV_RULES names still exists in the roadmap", () => {
@@ -255,8 +264,16 @@ describe("NAV_RULES cannot reference a step that does not exist", () => {
     }
   });
 
-  it("NO route is gated on the removed 'drive' step (this is why removing it left no locked page)", () => {
-    expect(referencedStepIds).not.toContain("drive");
+  it("NO route is gated on a REMOVED step — the reason each removal left no locked page", () => {
+    // ⛳ WIDENED 2026-09-01 from "drive" alone. "partner-call" was removed that
+    // day (owner: *"dont make this a step for onboarding"*) and it DID name a
+    // rule — `NAV_RULES[ACCOUNTS_SURFACE_PATH]` — so unlike "drive" and "plan"
+    // its removal required editing the table too. That makes it the id this
+    // guard most needs to cover: a rule left behind pointing at a deleted step
+    // is precisely the "permanently locked page" failure described above.
+    for (const removed of ["drive", "plan", "partner-call"]) {
+      expect(referencedStepIds, removed).not.toContain(removed);
+    }
     // Belt and braces: the union no longer admits it, so a rule would have to
     // be cast in. Prove the runtime table agrees with the type.
     expect(realStepIds.has("drive" as CreatorOnboardingStepId)).toBe(false);

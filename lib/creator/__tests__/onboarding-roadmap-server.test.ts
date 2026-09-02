@@ -392,6 +392,33 @@ describe("getCreatorOnboardingRoadmap", () => {
   });
 });
 
+/**
+ * ⛳ THE PARTNER-CALL STEP WAS REMOVED ON 2026-09-01 — owner, verbatim: *"dont
+ * make this a step for onboarding"*. THE LOADER SIGNALS IT WAS BUILT FROM WERE
+ * NOT REMOVED, and neither were the queries behind them: the booking surfaces
+ * (PartnerCallCard on /settings, the deal wizard, BoostCampaignPanel) still
+ * read them, so every bug this file pins is still live and still worth pinning.
+ *
+ * ⛔ THIS IS NOT A WEAKENED ASSERTION. The deleted step was defined as exactly
+ *      skipped:   signals.partnerCallRequired  !== true
+ *      completed: signals.partnerCallSatisfied === true
+ * so reading the two signals asserts precisely what reading the step did, with
+ * one pure rendering layer taken out of the middle. Nothing that used to be
+ * checked has stopped being checked.
+ */
+// ⚠️ ONE LOADER CALL PER `seedCounts`. `seedCounts` seeds `campaign.count` and
+// `scheduledPost.count` with `mockResolvedValueOnce` CHAINS, in the loader's
+// `Promise.all` order — so a second pass over the same seed drains the queue and
+// every count comes back `undefined`. A test that needs BOTH this gate and a
+// built roadmap must re-seed in between; the ones below that do say so inline.
+async function partnerCallGate(): Promise<{ skipped: boolean; completed: boolean }> {
+  const signals = await loadCreatorOnboardingSignals(USER_ID);
+  return {
+    skipped: signals.partnerCallRequired !== true,
+    completed: signals.partnerCallSatisfied === true,
+  };
+}
+
 describe("the 2026-08-08 gates, wired end to end through the loader", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -477,11 +504,16 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
 
   it("PRO with a BOOSTED campaign, no accounts, no attestation → the partner call is live and unmet", async () => {
     seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 0 });
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    const step = roadmap.steps.find((s) => s.id === "partner-call");
-    expect(step?.skipped).toBe(false);
-    expect(step?.completed).toBe(false);
-    expect(roadmap.nextStep?.id).toBe("partner-call");
+    const step = await partnerCallGate();
+    expect(step.skipped).toBe(false);
+    expect(step.completed).toBe(false);
+    // ⛳ WAS `expect(roadmap.nextStep?.id).toBe("partner-call")`. The step was
+    // removed 2026-09-01 (owner: *"dont make this a step for onboarding"*), so
+    // a live unmet call no longer reaches onboarding at all. That absence is
+    // pinned against the pure builder — where it can be asserted without a
+    // second loader pass over a once-mocked seed — in
+    // onboarding-gates-fail-safe.test.ts ("the partner call now gates
+    // NOTHING") and onboarding-roadmap-shared.test.ts (the ordering case).
   });
 
   // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
@@ -494,11 +526,9 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
   // have. See lib/creator/partner-call.ts's module header.
   it("PRO with a NORMAL (non-boosted) campaign → the partner call is SKIPPED (was: live) — THE LOOSENING", async () => {
     seedCounts({ campaigns: 1, boostedCampaigns: 0, accounts: 0 });
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    const step = roadmap.steps.find((s) => s.id === "partner-call");
-    expect(step?.skipped).toBe(true);
-    expect(step?.completed).toBe(true); // skipped ⇒ trivially satisfied
-    expect(roadmap.nextStep?.id).not.toBe("partner-call");
+    const step = await partnerCallGate();
+    expect(step.skipped).toBe(true);
+    expect(step.completed).toBe(true); // not required ⇒ trivially satisfied
   });
 
   it("a boosted-campaign creator whose boosted campaigns ALL already have an account → satisfied without ever attesting", async () => {
@@ -508,8 +538,7 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     // loader's partner-call query answers; see the FINDING-1 tests below,
     // which pin that this is per-campaign-honest, not just boosted-scoped.
     seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 0, accounts: 1 });
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
+    expect((await partnerCallGate()).completed).toBe(true);
   });
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -541,15 +570,23 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     // `accounts: 3` — plenty of live, GLOBAL connected accounts (e.g. from a
     // NORMAL campaign, self-served). `boostedCampaignsMissingAccounts: 1` —
     // the one boosted campaign this creator has is missing an account.
-    seedCounts({ campaigns: 2, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 3 });
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    const step = roadmap.steps.find((s) => s.id === "partner-call");
-    expect(step?.skipped).toBe(false);
-    expect(step?.completed).toBe(false);
-    expect(roadmap.nextStep?.id).toBe("partner-call");
+    const seed = {
+      campaigns: 2,
+      boostedCampaigns: 1,
+      boostedCampaignsMissingAccounts: 1,
+      accounts: 3,
+    };
+    seedCounts(seed);
+    const step = await partnerCallGate();
+    expect(step.skipped).toBe(false);
+    expect(step.completed).toBe(false);
     // The "accounts" step (a DIFFERENT, unscoped signal) is correctly
     // unaffected and still completes off the same global count — proving
-    // the two counts are genuinely independent, not one renamed.
+    // the two counts are genuinely independent, not one renamed. This step
+    // still EXISTS, so it is still asserted through the roadmap.
+    // ⚠️ RE-SEEDED: the gate call above drained the once-mock queue.
+    seedCounts(seed);
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "accounts")?.completed).toBe(true);
   });
 
@@ -558,16 +595,14 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     // account; B does not. The caller-computed count is 1 (B alone), so the
     // gate must stay up regardless of A.
     seedCounts({ campaigns: 2, boostedCampaigns: 2, boostedCampaignsMissingAccounts: 1, accounts: 1 });
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    const step = roadmap.steps.find((s) => s.id === "partner-call");
-    expect(step?.skipped).toBe(false);
-    expect(step?.completed).toBe(false);
+    const step = await partnerCallGate();
+    expect(step.skipped).toBe(false);
+    expect(step.completed).toBe(false);
   });
 
   it("only when BOTH of this creator's boosted campaigns have an account (missing count reaches 0) is the gate satisfied", async () => {
     seedCounts({ campaigns: 2, boostedCampaigns: 2, boostedCampaignsMissingAccounts: 0, accounts: 2 });
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
+    expect((await partnerCallGate()).completed).toBe(true);
   });
 
   it("the escape-hatch query is scoped by the CAMPAIGN RELATION (boosted campaigns missing a live account), not a bare account count", async () => {
@@ -594,15 +629,13 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
       boostedCampaignsAwaitingCall: 0,
       accounts: 0,
     });
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
+    expect((await partnerCallGate()).completed).toBe(true);
   });
 
   it("NO BOOKING URL configured → the partner call is skipped even with a boosted campaign", async () => {
     seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 0 });
     seedGates({ bookingUrl: null });
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
+    expect((await partnerCallGate()).skipped).toBe(true);
   });
 
   it("the UNDEPLOYED `fulfilment` migration (boosted-count query throws) → fails closed to SKIPPED, not blocked", async () => {
@@ -620,8 +653,9 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
       .mockRejectedValueOnce(p2022) // boostedCampaignCount
       .mockRejectedValueOnce(p2022) // boostedCampaignsMissingAccountCount
       .mockRejectedValueOnce(p2022); // boostedCampaignsAwaitingCallCount
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
+    // ⚠️ ONE loader call only — the mock queue above is `...Once` chained, so a
+    // second pass would drain it and assert against undefined.
+    expect((await partnerCallGate()).skipped).toBe(true);
   });
 
   it("an ARBITRARY failure on ONLY the escape-hatch query (hasBoostedCampaign query succeeds) fails closed to NOT SATISFIED, never grants the hatch", async () => {
@@ -638,10 +672,10 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
       .mockResolvedValueOnce(1) // boostedCampaignCount — genuinely has one
       .mockRejectedValueOnce(new Error("connection terminated")) // missing-account hatch
       .mockRejectedValueOnce(new Error("connection terminated")); // awaiting-call hatch
-    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    const step = roadmap.steps.find((s) => s.id === "partner-call");
-    expect(step?.skipped).toBe(false); // still required — hasBoostedCampaign was true
-    expect(step?.completed).toBe(false); // NOT satisfied — the failure did not grant the hatch
+    // ⚠️ ONE loader call only — the `...Once` queue above would drain.
+    const step = await partnerCallGate();
+    expect(step.skipped).toBe(false); // still required — hasBoostedCampaign was true
+    expect(step.completed).toBe(false); // NOT satisfied — the failure did not grant the hatch
   });
 
   it.each(["LITE", "FREE", "ADMIN"] as const)(
@@ -654,8 +688,7 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
       // decides it, whatever the plan says.
       seedPlan(plan);
       seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 1, accounts: 0 });
-      const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-      expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(false);
+      expect((await partnerCallGate()).skipped).toBe(false);
     },
   );
 
@@ -664,8 +697,7 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     async (plan) => {
       seedPlan(plan);
       seedCounts({ campaigns: 1, boostedCampaigns: 0, accounts: 0 });
-      const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-      expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
+      expect((await partnerCallGate()).skipped).toBe(true);
     },
   );
 
@@ -698,10 +730,18 @@ describe("the 2026-08-08 gates, wired end to end through the loader", () => {
     // The row is always there in practice, but a null must degrade to "not
     // linked / not attested", never to an exception that 500s the roadmap.
     mocks.prisma.user.findUnique.mockResolvedValue(null);
-    seedCounts({ campaigns: 1, boostedCampaigns: 1, boostedCampaignsMissingAccounts: 0, accounts: 1 });
+    const seed = {
+      campaigns: 1,
+      boostedCampaigns: 1,
+      boostedCampaignsMissingAccounts: 0,
+      accounts: 1,
+    };
+    seedCounts(seed);
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "discord")?.completed).toBe(false);
-    expect(roadmap.steps.find((s) => s.id === "partner-call")?.completed).toBe(true);
+    // ⚠️ RE-SEEDED: the roadmap call above drained the once-mock queue.
+    seedCounts(seed);
+    expect((await partnerCallGate()).completed).toBe(true);
   });
 });
 
@@ -750,10 +790,11 @@ describe("admin roadmap overrides reach the creator", () => {
     // degrades to the CODE DEFAULT step list, whatever that list currently is
     // — the list is spelled out precisely so that "degraded" cannot quietly
     // come to mean "short a step".
+    // ⛳ "partner-call" LEFT THE LIST 2026-09-01 (owner: *"dont make this a
+    // step for onboarding"*) — the third removal this expectation has absorbed.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
-      "partner-call",
       "accounts",
       "inspiration",
       "publish",
@@ -789,18 +830,24 @@ describe("admin roadmap overrides reach the creator", () => {
     // degrades to the CODE DEFAULT step list, whatever that list currently is
     // — the list is spelled out precisely so that "degraded" cannot quietly
     // come to mean "short a step".
+    // ⛳ "partner-call" LEFT THE LIST 2026-09-01 (owner: *"dont make this a step
+    // for onboarding"*), the third removal this expectation has absorbed.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
-      "partner-call",
       "accounts",
       "inspiration",
       "publish",
     ]);
-    // No booking URL resolvable ⇒ the partner-call gate is ABSENT, which is the
-    // documented safe direction for that step and matches what the sibling
-    // boosted-campaign count already does on a failed read.
-    expect(roadmap.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
+    // No booking URL resolvable ⇒ the partner-call SIGNAL is ABSENT, which is
+    // the documented safe direction and matches what the sibling
+    // boosted-campaign count already does on a failed read. Asserted on the
+    // signal now that the step is gone — the failed-read behaviour is unchanged
+    // and still needs pinning, because the booking surfaces still read it.
+    // ⚠️ RE-SEEDED to this describe's beforeEach posture: the roadmap call
+    // above drained the once-mock queue.
+    seedCounts({ campaigns: 1 });
+    expect((await partnerCallGate()).skipped).toBe(true);
   });
 
   it("BOTH settings reads throwing at once still renders the roadmap", async () => {

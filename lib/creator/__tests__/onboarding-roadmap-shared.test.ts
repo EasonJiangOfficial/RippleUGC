@@ -7,10 +7,16 @@ import {
   navLockReason,
   navLockStep,
   requiresDriveForPlan,
+  CREATOR_UNGATEABLE_PATHS,
   type CreatorOnboardingStep,
   type CreatorStepMedia,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+// ⛳ ADDED 2026-09-01. The partner-call STEP was removed (owner: *"dont make
+// this a step for onboarding"*), so the "the booking surface is an in-app page"
+// property is asserted against the constant the surface is defined by rather
+// than against a step href that no longer exists.
+import { PARTNER_CALL_SURFACE_PATH } from "@/lib/creator/partner-call";
 
 const base = {
   campaignCount: 0,
@@ -579,9 +585,10 @@ describe("navLockReason", () => {
   });
 
   it("returns null when the required step is SKIPPED (not just completed)", () => {
-    // The real roadmap builder never marks "campaign" skippable (the steps
-    // that CAN be skipped are "discord" and "partner-call"; "drive" used to be
-    // a third until it was removed 2026-08-08) — this synthetic step array
+    // The real roadmap builder never marks "campaign" skippable ("discord" is
+    // the only step that CAN be skipped today; "drive" was a second until
+    // 2026-08-08 and "partner-call" a third until 2026-09-01, when the owner
+    // removed it — *"dont make this a step for onboarding"*) — this synthetic
     // exercises navLockReason's `completed || skipped` branch directly,
     // proving skip alone (without completed=true) also unlocks.
     const steps: CreatorOnboardingStep[] = [
@@ -807,8 +814,10 @@ describe("isStepComplete", () => {
   // INVERTED 2026-08-08. This used to be `isStepComplete(steps, "drive")` →
   // true, proving a SKIPPED drive step read as complete. "drive" is no longer
   // a `CreatorOnboardingStepId`, so that call will not even compile; the
-  // equivalent skipped-step case is now carried by "discord"/"partner-call",
-  // which are the steps that can be skipped today. Kept (not deleted) so the
+  // equivalent skipped-step case moved to "discord"/"partner-call". It is now
+  // carried by "discord" ALONE: "partner-call" stopped being a step on
+  // 2026-09-01 (owner: *"dont make this a step for onboarding"*), so its line
+  // below would no longer compile either. Kept (not deleted) so the
   // "skipped ⇒ complete" contract still has coverage in this describe block.
   it("treats a SKIPPED step as complete (the case the drive step used to cover)", () => {
     const steps = buildCreatorOnboardingRoadmap({ ...base, campaignCount: 1 }).steps;
@@ -816,7 +825,6 @@ describe("isStepComplete", () => {
     expect(steps.find((s) => s.id === "discord")?.skipped).toBe(true);
     expect(steps.find((s) => s.id === "discord")?.completed).toBe(false);
     expect(isStepComplete(steps, "discord")).toBe(true);
-    expect(isStepComplete(steps, "partner-call")).toBe(true);
   });
 
   it("false for incomplete campaign", () => {
@@ -835,14 +843,19 @@ describe("isStepComplete", () => {
 });
 
 
-describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
+describe("the discord onboarding step (the surviving half of the 2026-08-08 pair)", () => {
+  // ⛳ WAS "the two 2026-08-08 onboarding steps (discord + partner call)". The
+  // partner call stopped being a step on 2026-09-01 — owner, verbatim: *"dont
+  // make this a step for onboarding"*. `partnerCallRequired: true` is dropped
+  // from this fixture because the builder no longer reads it; the signal itself
+  // survives (accepted-and-ignored) and is still pinned at the loader in
+  // onboarding-roadmap-server.test.ts, which is where it still has meaning.
   const configured = {
     ...base,
     discordJoinConfigured: true,
-    partnerCallRequired: true,
   };
 
-  it("orders the steps discord → campaign → partner-call → accounts → publish", () => {
+  it("orders the steps discord → campaign → accounts → inspiration → publish", () => {
     // The ORDER is the product decision, not an implementation detail: the
     // owner tied Discord to account creation ("when they create a new account,
     // force them to join the discord") and the partner call to campaign
@@ -853,8 +866,12 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
     // until the owner dropped the Google Drive onboarding requirement.
     // UPDATED 2026-08-27: "plan" ("Open your planner") sat between "accounts"
     // and "publish" until the owner deleted it (*"open planner shouldnt even be
-    // a step"*). Both are removals from the middle of the list, not reshuffles —
-    // the surviving order still reads discord-at-signup, partner-call-at-campaign.
+    // a step"*).
+    // UPDATED 2026-09-01: "partner-call" ("Book your partner call") sat between
+    // "campaign" and "accounts" until the owner deleted it (*"dont make this a
+    // step for onboarding"*). All three are removals from the MIDDLE of the
+    // list, not reshuffles — the surviving order still reads
+    // discord-at-signup, then deal, then the accounts that deal needs.
     // UPDATED 2026-08-27 (same day): "inspiration" ("Use the inspiration
     // library") was ADDED between "accounts" and "publish" (owner: *"use
     // inspiration library should be a step just checking out the inspriatoin
@@ -871,23 +888,28 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
     expect(r.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
-      "partner-call",
       "accounts",
       "inspiration",
       "publish",
     ]);
-    // INVERTED: pin the deleted step gone, so a resurrected "plan" fails here
-    // rather than quietly re-appearing in the checklist.
-    expect(r.steps.some((st) => (st.id as string) === "plan")).toBe(false);
+    // INVERTED: pin the deleted steps GONE, so a resurrected one fails here
+    // rather than quietly re-appearing in the checklist. "partner-call" joined
+    // this list on 2026-09-01 (owner: *"dont make this a step for
+    // onboarding"*) — it is the third id to be pinned absent, after "plan" and
+    // "drive", and pinning it is the whole reason this assertion exists.
+    for (const gone of ["plan", "drive", "partner-call"]) {
+      expect(r.steps.some((st) => (st.id as string) === gone), gone).toBe(false);
+    }
   });
 
-  it("both steps land in the countable total when they apply", () => {
-    // 7 → 6 → 5 → 4 → 5: two steps left the list, "drive" (2026-08-08) and
-    // "plan" (2026-08-27, owner: *"open planner shouldnt even be a step"*), and
-    // one joined it, "inspiration" (2026-08-27, owner: *"use inspiration
-    // library should be a step just checking out the inspriatoin library"*).
-    // The property is unchanged — when discord and the partner call APPLY,
-    // both are countable rather than quietly excluded.
+  it("the discord step lands in the countable total when it applies", () => {
+    // 7 → 6 → 5 → 4 → 5 → 4: three steps left the list, "drive" (2026-08-08),
+    // "plan" (2026-08-27, owner: *"open planner shouldnt even be a step"*) and
+    // "partner-call" (2026-09-01, owner: *"dont make this a step for
+    // onboarding"*), and one joined it, "inspiration" (2026-08-27, owner: *"use
+    // inspiration library should be a step just checking out the inspriatoin
+    // library"*). The property is unchanged — when discord APPLIES it is
+    // countable rather than quietly excluded.
     //
     // ⛳ The integer is now DERIVED from the countable id list rather than
     // hand-maintained. Three checklist edits in one night each cost a manual
@@ -909,7 +931,6 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
     expect(countableIds(r)).toEqual([
       "discord",
       "campaign",
-      "partner-call",
       "accounts",
       "inspiration",
     ]);
@@ -918,15 +939,21 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
     expect(r.steps.find((s) => s.id === "discord")?.optional).toBe(false);
   });
 
-  it("the partner-call step's href is a real page, not an external calendar link", () => {
-    // The roadmap CTA renders as a next/link. The booking URL is admin-owned
-    // data that can change without a deploy, so the step points at the card
-    // that RESOLVES it rather than embedding a link that would go stale.
-    const step = buildCreatorOnboardingRoadmap(configured).steps.find(
-      (s) => s.id === "partner-call",
-    );
-    expect(step?.href).toBe("/settings");
-    expect(step?.href.startsWith("http")).toBe(false);
+  it("the partner-call SURFACE is a real page, not an external calendar link", () => {
+    // ⛳ RE-POINTED 2026-09-01, NOT DELETED. This used to read the removed
+    // "partner-call" STEP's href (owner: *"dont make this a step for
+    // onboarding"*). The property it pins has nothing to do with the checklist
+    // and is still live: the booking URL is admin-owned data that can change
+    // without a deploy, so everything that sends a creator to book points at
+    // the in-app card that RESOLVES it rather than embedding a link that goes
+    // stale. `PartnerCallCard` is still mounted at this path
+    // (app/settings/page.tsx), so asserting the constant asserts the same fact
+    // the step's href used to stand in for.
+    expect(PARTNER_CALL_SURFACE_PATH).toBe("/settings");
+    expect(PARTNER_CALL_SURFACE_PATH.startsWith("http")).toBe(false);
+    // And it must stay UNGATEABLE, or the surface the booking lives on could be
+    // locked shut by an admin nav rule.
+    expect(CREATOR_UNGATEABLE_PATHS).toContain(PARTNER_CALL_SURFACE_PATH);
   });
 
   it("the discord step's href is the settings PAGE, never the OAuth start route", () => {
@@ -943,7 +970,6 @@ describe("the two 2026-08-08 onboarding steps (discord + partner call)", () => {
   it("isStepComplete treats a SKIPPED gate as complete (the unconfigured path)", () => {
     const steps = buildCreatorOnboardingRoadmap(base).steps;
     expect(isStepComplete(steps, "discord")).toBe(true);
-    expect(isStepComplete(steps, "partner-call")).toBe(true);
   });
 });
 
@@ -960,21 +986,28 @@ describe("navLockStep — the one reader of NAV_RULES", () => {
   });
 
   it("moves to the SECOND prerequisite once the first is met", () => {
-    const campaignOnly = buildCreatorOnboardingRoadmap({
+    // ⛳ RE-EXPRESSED 2026-09-01 ON THE SURVIVING PAIR, NOT DELETED. The
+    // accounts surface used to wait on ["discord", "campaign", "partner-call"]
+    // and this walked from the second to the third. The owner removed the
+    // partner-call STEP (*"dont make this a step for onboarding"*), so the rule
+    // is ["discord", "campaign"] — the SAME property is now the walk from
+    // "discord" to "campaign", and it is still a genuine multi-prerequisite
+    // route, which is what this case exists to pin.
+    const discordDone = buildCreatorOnboardingRoadmap({
       ...base,
-      campaignCount: 1,
-      partnerCallRequired: true,
-      partnerCallSatisfied: false,
+      discordJoinConfigured: true,
+      discordJoined: true,
+      campaignCount: 0,
     }).steps;
-    expect(navLockStep(ACCOUNTS_SURFACE_PATH, campaignOnly)?.id).toBe("partner-call");
+    // Discord is FIRST and is met; campaign is second and is not.
+    expect(discordDone.find((s) => s.id === "discord")?.completed).toBe(true);
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, discordDone)?.id).toBe("campaign");
   });
 
   it("is exactly the inverse of isNavUnlocked, and the source of navLockReason", () => {
     const steps = buildCreatorOnboardingRoadmap({
       ...base,
       campaignCount: 1,
-      partnerCallRequired: true,
-      partnerCallSatisfied: false,
     }).steps;
     for (const href of [ACCOUNTS_SURFACE_PATH, "/finances", "/dashboard", "/posts/create"]) {
       const step = navLockStep(href, steps);
@@ -993,17 +1026,23 @@ describe("navLockStep — the one reader of NAV_RULES", () => {
   it("a MISSING prerequisite does not mask a PRESENT, unmet one", () => {
     // Half-loaded roadmaps must not lock — but they must not silently UNLOCK a
     // rule that is genuinely visible and unmet either.
-    const onlyPartnerCall: CreatorOnboardingStep[] = [
+    // ⛳ RE-EXPRESSED 2026-09-01 ON A SURVIVING STEP, NOT DELETED. This was
+    // built out of the "partner-call" step, which the owner removed (*"dont
+    // make this a step for onboarding"*). The property is untouched and is
+    // asserted the same way: the accounts rule names ["discord", "campaign"],
+    // this array supplies ONLY the second one, and the missing "discord" must
+    // fail open for itself WITHOUT masking the present, unmet "campaign".
+    const onlyCampaign: CreatorOnboardingStep[] = [
       {
-        id: "partner-call",
-        title: "Book your partner call",
+        id: "campaign",
+        title: "Set up your UGC deal",
         description: "d",
-        href: "/settings",
+        href: "/posts/create?tab=campaigns",
         completed: false,
         skipped: false,
       },
     ];
-    expect(navLockStep(ACCOUNTS_SURFACE_PATH, onlyPartnerCall)?.id).toBe("partner-call");
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, onlyCampaign)?.id).toBe("campaign");
   });
 });
 

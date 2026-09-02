@@ -322,49 +322,86 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
 });
 
 describe("AN UNCONFIGURED / NOT-APPLICABLE PARTNER CALL MUST NOT BLOCK ANYTHING", () => {
-  it("the partner-call step is SKIPPED when it is not required", () => {
-    const r = buildCreatorOnboardingRoadmap({
-      ...newCreator,
-      campaignCount: 1,
-      partnerCallRequired: false,
-    });
-    expect(r.steps.find((s) => s.id === "partner-call")?.skipped).toBe(true);
-    // ⛳ WAS `expect(r.total).toBe(2)`, after the deletion of "plan" and the
-    // addition of "inspiration", both 2026-08-27 (owner: *"use inspiration
-    // library should be a step just checking out the inspriatoin library"*).
-    // Property intact, and now stated by name: a skipped partner call is
-    // excluded from the count while every other required step is in it.
-    expect(countableIds(r)).toEqual(["campaign", "accounts", "inspiration"]);
-    expect(r.total).toBe(countableIds(r).length);
+  // ⛳ STRENGTHENED 2026-09-01, NOT RETIRED. Owner, verbatim: *"dont make this
+  // a step for onboarding"*. This block used to prove that a partner call which
+  // does not APPLY costs a creator nothing. The step is now gone outright, so
+  // the same block proves the strictly stronger thing: the partner call costs a
+  // creator nothing in EVERY state, including the state that used to block.
+  //
+  // ⚠️ THE SIGNALS ARE DELIBERATELY STILL PASSED BELOW. They survive as
+  // accepted-and-ignored (see `CreatorOnboardingSignals`), and a stale caller
+  // passing `partnerCallRequired: true` is exactly how the removed step would
+  // come back to life. Passing them and asserting nothing moves is what pins
+  // that it cannot.
+  it("the partner-call step does not exist, in either signal state", () => {
+    for (const required of [true, false]) {
+      const r = buildCreatorOnboardingRoadmap({
+        ...newCreator,
+        campaignCount: 1,
+        partnerCallRequired: required,
+        partnerCallSatisfied: false,
+      });
+      expect(r.steps.map((st) => st.id), `required=${required}`).not.toContain(
+        "partner-call",
+      );
+      // The countable list is the same either way — the retired signal cannot
+      // add, remove, or de-count a row.
+      expect(countableIds(r), `required=${required}`).toEqual([
+        "campaign",
+        "accounts",
+        "inspiration",
+      ]);
+      expect(r.total).toBe(countableIds(r).length);
+    }
   });
 
-  it("the accounts surface stays open on its ORIGINAL rule when the call is not required", () => {
-    // Campaign done, call not required: the surface must behave exactly as it
-    // did before 2026-08-08.
-    const steps = buildCreatorOnboardingRoadmap({
-      ...newCreator,
-      campaignCount: 1,
-      partnerCallRequired: false,
-    }).steps;
-    expect(isNavUnlocked(ACCOUNTS_SURFACE_PATH, steps)).toBe(true);
-    expect(navLockReason(ACCOUNTS_SURFACE_PATH, steps)).toBeNull();
+  it("the accounts surface stays open on its ORIGINAL rule, whatever the retired signal says", () => {
+    // Campaign done: the surface must behave exactly as it did before
+    // 2026-08-08 — and, since 2026-09-01, it must do so even when the retired
+    // signal is at its most blocking value. `required: true, satisfied: false`
+    // is the exact combination that used to hold this surface shut.
+    for (const required of [true, false]) {
+      const steps = buildCreatorOnboardingRoadmap({
+        ...newCreator,
+        campaignCount: 1,
+        partnerCallRequired: required,
+        partnerCallSatisfied: false,
+      }).steps;
+      expect(isNavUnlocked(ACCOUNTS_SURFACE_PATH, steps), `required=${required}`).toBe(true);
+      expect(navLockReason(ACCOUNTS_SURFACE_PATH, steps)).toBeNull();
+    }
   });
 
-  it("the campaign rule on the accounts surface was NOT replaced by the partner call", () => {
-    // The stacked rule must be ADDITIVE. If someone later rewrites the entry as
-    // a bare "partner-call", this goes red: no campaign + call not required
-    // would wrongly open the surface.
+  it("the campaign rule on the accounts surface SURVIVED the partner call's removal", () => {
+    // ⛳ WAS "…was NOT replaced by the partner call" (2026-08-08). The risk has
+    // inverted but the assertion has not: removing an id from a stacked rule is
+    // exactly as easy to over-do as adding one, and deleting the whole entry
+    // while deleting the step would have silently opened this surface to a
+    // creator with no UGC deal. No campaign ⇒ still locked, still on "campaign".
     const noCampaign = buildCreatorOnboardingRoadmap({
       ...newCreator,
       campaignCount: 0,
-      partnerCallRequired: false,
     }).steps;
     expect(isNavUnlocked(ACCOUNTS_SURFACE_PATH, noCampaign)).toBe(false);
     expect(navLockStep(ACCOUNTS_SURFACE_PATH, noCampaign)?.id).toBe("campaign");
   });
 });
 
-describe("the accounts surface is the ONLY thing the partner call gates", () => {
+describe("the partner call now gates NOTHING — not even the accounts surface", () => {
+  // ⛳ INVERTED 2026-09-01 (owner: *"dont make this a step for onboarding"*).
+  // This block was called "the accounts surface is the ONLY thing the partner
+  // call gates" and its job was to hold the blast radius of that gate to one
+  // surface. The gate is gone, so its job is now to hold the blast radius at
+  // ZERO — the same restraint, one notch tighter.
+  //
+  // ⚠️ WHAT WAS LOST WAS A NUDGE, NOT THE ENFORCEMENT, and that distinction is
+  // why this is safe to assert. A creator still cannot self-connect an account
+  // to a BOOSTED deal: `campaign-bind-guard.ts` → `isAdminControlledConnect`
+  // refuses the OAuth bind at the connect ACTION, independent of any nav rule.
+  // If that ever stops being true, the fix is there, NOT a resurrected step.
+  //
+  // The fixture is unchanged and still at its most blocking:
+  // `partnerCallRequired: true, partnerCallSatisfied: false`.
   const held = buildCreatorOnboardingRoadmap({
     ...newCreator,
     campaignCount: 1,
@@ -377,15 +414,27 @@ describe("the accounts surface is the ONLY thing the partner call gates", () => 
     partnerCallSatisfied: false,
   }).steps;
 
-  it("locks the accounts surface, and names the partner call as the reason", () => {
-    expect(isNavUnlocked(ACCOUNTS_SURFACE_PATH, held)).toBe(false);
-    expect(navLockStep(ACCOUNTS_SURFACE_PATH, held)?.id).toBe("partner-call");
-    expect(navLockReason(ACCOUNTS_SURFACE_PATH, held)).toBe(
-      "Locked: Book your partner call to unlock",
-    );
+  it("does NOT lock the accounts surface — the rule that named it is gone with the step", () => {
+    // ⛳ INVERTED FROM "locks the accounts surface, and names the partner call
+    // as the reason". Campaign is done and discord is unconfigured (skipped ⇒
+    // satisfied), so with "partner-call" out of the rule there is nothing left
+    // to hold this surface.
+    expect(isNavUnlocked(ACCOUNTS_SURFACE_PATH, held)).toBe(true);
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, held)).toBeNull();
+    expect(navLockReason(ACCOUNTS_SURFACE_PATH, held)).toBeNull();
   });
 
-  it("locks NOTHING else — a held creator can still browse, plan, and see their dashboard", () => {
+  it("no step in the roadmap is the partner call, so no rule can name it", () => {
+    expect(held.map((st) => st.id)).not.toContain("partner-call");
+    // The rule table itself must not still be reaching for it. Every id any
+    // rule names has to resolve to a real step, or the gate is a dead letter.
+    for (const href of GATED_ROUTES) {
+      const step = navLockStep(href, held);
+      expect(step?.id, href).not.toBe("partner-call");
+    }
+  });
+
+  it("locks NOTHING via the call — a held creator can still browse, plan, and see their dashboard", () => {
     // "Do not over-block": a hard wall between a paying creator and the whole
     // product while they wait for a human to answer a calendar invite is a
     // support incident. The ONE thing that genuinely cannot work without the
@@ -418,18 +467,33 @@ describe("the accounts surface is the ONLY thing the partner call gates", () => 
     expect(isNavUnlocked("/posts/create", held)).toBe(true);
   });
 
-  it("satisfying the call opens the surface", () => {
-    const satisfied = buildCreatorOnboardingRoadmap({
-      ...newCreator,
-      campaignCount: 1,
-      partnerCallRequired: true,
-      partnerCallSatisfied: true,
-    }).steps;
-    expect(isNavUnlocked(ACCOUNTS_SURFACE_PATH, satisfied)).toBe(true);
+  it("the surface is open whether the call is satisfied or not — the signal moves nothing", () => {
+    // ⛳ WAS "satisfying the call opens the surface". Since 2026-09-01 the
+    // surface does not wait on the call in EITHER direction, so the honest
+    // assertion is that both states agree. Stated as a comparison rather than
+    // two independent `true`s so it fails loudly if the signal ever regains a
+    // grip on this route.
+    const open = (satisfiedValue: boolean) =>
+      isNavUnlocked(
+        ACCOUNTS_SURFACE_PATH,
+        buildCreatorOnboardingRoadmap({
+          ...newCreator,
+          campaignCount: 1,
+          partnerCallRequired: true,
+          partnerCallSatisfied: satisfiedValue,
+        }).steps,
+      );
+    expect(open(true)).toBe(true);
+    expect(open(false)).toBe(open(true));
   });
 });
 
-describe("NEITHER new step changes focusMode", () => {
+describe("NEITHER 2026-08-08 gate changes focusMode", () => {
+  // ⛳ The partner-call half of "neither new step" stopped being a step on
+  // 2026-09-01 (owner: *"dont make this a step for onboarding"*). Its SIGNALS
+  // are still passed below on purpose — an accepted-and-ignored signal that
+  // could still move focusMode would be a live bug, so this keeps proving it
+  // cannot.
   // focusMode gates four nav tabs and the dashboard header. It clears at the
   // step those tabs unlock at (owner directive 2026-07-17), and these additions
   // must not move that line in either direction.

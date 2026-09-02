@@ -2,10 +2,13 @@
  * Client-safe creator onboarding roadmap helpers (no Prisma / plan server deps).
  */
 import { ACCOUNTS_SURFACE_PATH, ACCOUNTS_SURFACE_PATHNAME } from "@/lib/accounts-surface";
-import {
-  PARTNER_CALL_STEP_TITLE,
-  PARTNER_CALL_SURFACE_PATH,
-} from "@/lib/creator/partner-call";
+// ⛳ `PARTNER_CALL_STEP_TITLE` is NO LONGER IMPORTED HERE (2026-09-01) — the
+// roadmap step it titled is gone. The constant itself is untouched and still
+// has three live consumers (PartnerCallCard, the deal wizard's StepPartnerCall,
+// create-wizard-core); only the checklist stopped using it.
+// `PARTNER_CALL_SURFACE_PATH` stays, because the booking surface must remain
+// UNGATEABLE — see `CREATOR_UNGATEABLE_PATHS`.
+import { PARTNER_CALL_SURFACE_PATH } from "@/lib/creator/partner-call";
 // TYPE-ONLY, and it has to stay that way: the overrides module imports
 // `CreatorOnboardingStepId` back from here, so a runtime import in either
 // direction would be a module cycle. `import type` is erased at compile time,
@@ -95,13 +98,39 @@ export type CreatorOnboardingStepId =
   // `isDiscordJoinConfigured()` returns true and this step applies.
   | "discord"
   | "campaign"
-  // Owner directive 2026-08-08: a PRO/MAX creator's posts are published BY A
-  // HUMAN (lib/plan/publish-routing.ts → EXTERNAL_HANDOFF), so a partner has
-  // to get logged into their accounts first. Ordered immediately after
-  // "campaign" because the owner tied it to campaign creation ("whenever a
-  // person makes a new campaign"). SKIPPED for the auto-publishing tiers and
-  // whenever no booking URL is configured. See lib/creator/partner-call.ts.
-  | "partner-call"
+  // ⛔ TOMBSTONE — "partner-call" ("Book your partner call") was a step here
+  // from 2026-08-08 until 2026-09-01.
+  //
+  // Owner, 2026-09-01, verbatim: *"dont make this a step for onboarding"*.
+  //
+  // ⚠️ THE BOOKING SURFACE IS NOT REMOVED, AND NOTHING ABOUT IT CHANGED. This
+  // is a CHECKLIST removal only. Every way a creator reaches the call still
+  // ships and is still reachable:
+  //   · `PartnerCallCard` is mounted unconditionally on /settings
+  //     (app/settings/page.tsx) — which IS `PARTNER_CALL_SURFACE_PATH`, and is
+  //     still in `CREATOR_UNGATEABLE_PATHS`, so it can never be gated shut;
+  //   · the deal-creation wizard's `StepPartnerCall`;
+  //   · `BoostCampaignPanel` on the deal page;
+  //   · `GET/POST /api/creator/partner-call` and `resolvePartnerCallState`.
+  // `PARTNER_CALL_STEP_TITLE` and `PARTNER_CALL_SURFACE_PATH` therefore keep
+  // several consumers each and were NOT deleted.
+  //
+  // ⚠️ THE ACCOUNTS GATE MOVED DOWN A LAYER, IT DID NOT VANISH. `NAV_RULES`
+  // can only name a step id, so with the step gone the accounts-surface rule
+  // drops to ["discord", "campaign"] and the partner call no longer produces a
+  // NAV LOCK. That lock was always a NUDGE — the real refusal is at the connect
+  // ACTION and is untouched: `campaign-bind-guard.ts` →
+  // `isAdminControlledConnect` still refuses a creator's own OAuth bind on a
+  // BOOSTED deal regardless of any nav rule. Losing an advisory padlock while
+  // the enforcement stands is exactly the shape of this directive.
+  //
+  // Removed rather than kept as a permanently-skipped row for the SAME reason
+  // "drive" was (see that tombstone below): this checklist renders
+  // `steps.filter((s) => !s.skipped)` and drives a percentage, so a
+  // visible-but-uncounted row sits forever unticked beside a "100%".
+  //
+  // `signals.partnerCallRequired` / `partnerCallSatisfied` are KEPT and are now
+  // accepted-and-ignored — see their docblocks.
   // ⛔ TOMBSTONE — "drive" was a step here until 2026-08-08.
   //
   // Owner, verbatim: "For the new onboarding flow don't require people to
@@ -507,22 +536,30 @@ export interface CreatorOnboardingSignals {
   discord?: CreatorDiscordJoinGateView;
 
   /**
-   * This creator has a live BOOSTED campaign AND a booking URL is configured
-   * (`resolvePartnerCallState().required`). FALSE ⇒ the "partner-call" step is
-   * skipped entirely.
+   * ⬅️ ACCEPTED AND IGNORED since 2026-09-01. Nothing in this module reads it.
    *
-   * ⚠️ RE-KEYED 2026-08-14, was "this creator's PLAN hands off to a human".
-   * Plan tier is no longer read at all — see lib/creator/partner-call.ts's
-   * module header. A PRO/MAX creator with zero boosted campaigns now gets
-   * `false` here (the deliberate loosening); a creator on ANY plan with a
-   * live boosted campaign gets `true`.
+   * Owner, 2026-09-01: *"dont make this a step for onboarding"* — the
+   * "partner-call" step it gated is gone (see the tombstone on
+   * `CreatorOnboardingStepId`). The field is KEPT rather than deleted for the
+   * same reason `requiresDrive` was: callers across the tree still pass it, it
+   * is a real fact about the creator, and a stale caller passing `true` must
+   * be harmless rather than a type error that pressures someone into
+   * resurrecting the step.
+   *
+   * It still MEANS what it always meant: this creator has a live BOOSTED
+   * campaign AND a booking URL is configured (`resolvePartnerCallState()
+   * .required`). It simply no longer produces a checklist row.
    */
   partnerCallRequired?: boolean;
   /**
+   * ⬅️ ACCEPTED AND IGNORED since 2026-09-01, exactly like the field above.
+   *
    * The partner-call gate is satisfied — by the SELF-ATTESTED marker, or
    * because live connected accounts already exist. Computed by
    * `resolvePartnerCallState` so the "already set up" escape hatch lives in
-   * one place; see that function for why it must exist.
+   * one place; see that function for why it must exist. Still consumed by the
+   * booking surfaces (`PartnerCallCard`, `BoostCampaignPanel`) — just not by
+   * the roadmap.
    */
   partnerCallSatisfied?: boolean;
 }
@@ -622,19 +659,11 @@ export function buildCreatorOnboardingRoadmap(
       completed: signals.campaignCount > 0,
       skipped: false,
     },
-    {
-      id: "partner-call",
-      title: PARTNER_CALL_STEP_TITLE,
-      // Re-keyed 2026-08-14: was "On your plan a Ripple partner posts for
-      // you" — plan tier is no longer why this step appears. It appears
-      // because a campaign of this creator's is BOOSTED, see partner-call.ts.
-      description:
-        "Your boosted campaign is posted by a Ripple partner, so they need to attach your accounts on a call.",
-      href: PARTNER_CALL_SURFACE_PATH,
-      completed: signals.partnerCallSatisfied === true,
-      // Wrong plan, or no booking URL configured ⇒ not a step.
-      skipped: signals.partnerCallRequired !== true,
-    },
+    // ⛔ The "partner-call" step ("Book your partner call") stood HERE until
+    // 2026-09-01 (owner: *"dont make this a step for onboarding"*). See the
+    // tombstone on `CreatorOnboardingStepId` for the full reasoning, what was
+    // deliberately NOT removed (the booking surface, both constants, the
+    // connect-action refusal), and what the checklist copy used to say.
     // ⛔ The "drive" step ("Connect posting source") stood HERE until
     // 2026-08-08. See the tombstone on `CreatorOnboardingStepId`. Its copy
     // ("Ripple watches a folder and fills your planner automatically") and its
@@ -751,11 +780,13 @@ export function buildCreatorOnboardingRoadmap(
  *
  * The value became a LIST (2026-08-08) so one route can wait on more than one
  * step. The accounts surface is the case that forced it: it was already gated
- * on "campaign", and the partner call has to gate the SAME surface without
- * replacing that rule — the partner call is an ADDITIONAL prerequisite, not a
- * substitute, and rewriting the entry as `"partner-call"` would have quietly
- * DELETED the campaign gate. A bare id is still accepted (and is still what
- * every other route uses) so the eight untouched rules read exactly as before.
+ * on "campaign", and the partner call had to gate the SAME surface without
+ * replacing that rule. The partner call was removed 2026-09-01 (owner: *"dont
+ * make this a step for onboarding"*), but the LIST form is still load-bearing —
+ * that surface still waits on both "discord" and "campaign", and collapsing it
+ * back to a bare id would quietly DELETE one of them. A bare id is still
+ * accepted (and is still what every other route uses) so those rules read
+ * exactly as before.
  *
  * ORDER IS MEANINGFUL: `navLockStep` returns the FIRST unmet step, so the
  * creator is told about the earliest thing they can act on rather than the
@@ -808,36 +839,31 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // entire Auto Poster — the creator's landing page — behind the campaign
   // step. The rule must apply to the modal and nothing else.
   //
-  // TWO prerequisites since 2026-08-08. The campaign rule is untouched; the
-  // partner call is stacked on top of it, and ONLY bites when
-  // `partnerCallRequired` is true (a live BOOSTED campaign with a booking URL
-  // configured — RE-KEYED 2026-08-14, was "a handoff plan") — for every other
-  // creator the step is `skipped`, which `stepSatisfied` treats as satisfied,
-  // so this reads exactly as it did.
+  // ⛳ "partner-call" WAS STACKED HERE from 2026-08-08 until 2026-09-01, when
+  // the owner removed the step (*"dont make this a step for onboarding"*). A
+  // rule may only name a step id, so the rule went with the step — the campaign
+  // and discord prerequisites are UNTOUCHED.
   //
-  // WHY THIS SURFACE AND NOTHING ELSE: attaching the creator's social accounts
-  // is literally what the call is for. It is also the only thing in the
-  // product that genuinely cannot proceed without the partner. Gating the app,
-  // the planner, or the composer would strand a paying creator behind a human
-  // answering a calendar invite.
+  // ⚠️ THIS DOES NOT OPEN A HOLE, AND HERE IS WHY. That entry was always the
+  // NUDGE, never the enforcement, and this file already said so: `NAV_RULES` is
+  // keyed by ROUTE, and `ACCOUNTS_SURFACE_PATH` is one modal reachable from
+  // anywhere, so `partnerCallRequired` could only ever answer "does this
+  // creator have ANY live boosted campaign", never "is THIS ONE boosted". The
+  // ACTUAL per-campaign refusal lives at the connect ACTION and is completely
+  // untouched by this change: `lib/connected-account/campaign-bind-guard.ts`
+  // refuses a specific BOOSTED campaign's OAuth bind via
+  // `isAdminControlledConnect` (lib/connected-account/admin-connect-policy.ts)
+  // regardless of whether any nav lock ever fires. A creator who reaches the
+  // modal still cannot self-connect a boosted campaign's account. So what was
+  // lost is an advisory padlock on a modal; what stands is the refusal that
+  // actually protects the partner's account attachment.
   //
-  // ⚠️ THIS IS AN AGGREGATE LOCK, NOT A PER-CAMPAIGN ONE, AND IT CANNOT BE
-  // MADE ONE HERE. `NAV_RULES` is keyed by ROUTE — `ACCOUNTS_SURFACE_PATH` is
-  // one modal reachable from anywhere, not scoped to whichever campaign the
-  // creator happens to be looking at — so `partnerCallRequired` can only ever
-  // answer "does this creator have ANY live boosted campaign", never "is THIS
-  // ONE boosted". That is coarser than the real rule (a creator with one
-  // boosted and one normal campaign is held here even though the normal one
-  // needs no call), and it is the reason this step is worded as a nudge, not
-  // the enforcement. The ACTUAL per-campaign refusal lives at the connect
-  // ACTION, not the nav gate: `POST /api/campaigns/[id]/accounts` refuses a
-  // specific BOOSTED campaign's OAuth bind via `isAdminControlledConnect`
-  // (lib/connected-account/admin-connect-policy.ts) regardless of whether
-  // this nav lock ever fires, so a creator who somehow reaches the modal
-  // (e.g. via a stale roadmap fetch) still cannot self-connect that one
-  // campaign's account. See lib/creator/partner-call.ts's module header for
-  // the full before/after.
-  // THREE prerequisites since 2026-08-14: "discord" joined the pair above.
+  // ⛔ DO NOT "RESTORE" THIS BY INVENTING A NEW STEP ID. The owner removed the
+  // checklist row, and a gate that re-adds a row to hold this route would put
+  // it straight back. If the nudge is ever wanted again, it belongs in the
+  // modal's own locked-panel copy, driven by `resolvePartnerCallState`.
+  //
+  // TWO prerequisites: "discord" (2026-08-14) and "campaign" (original).
   //
   // Owner: *"joining discord should just be mandatory across all creators"*. A
   // mandatory step that gates nothing is a suggestion, so it enters the rule
@@ -859,7 +885,7 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // answer sets `optional`. So a rate limit, an unreachable Discord, a
   // misconfigured bot or an unconfigured deployment can NEVER lock this route.
   // That is why the rule can be added at all.
-  [ACCOUNTS_SURFACE_PATH]: ["discord", "campaign", "partner-call"],
+  [ACCOUNTS_SURFACE_PATH]: ["discord", "campaign"],
   // "accounts" PREPENDED 2026-08-26 (owner: *"same for inspiration page"*). The
   // "plan" rule is UNTOUCHED underneath it — see the /dashboard note below for
   // why both are kept rather than swapped.
@@ -948,8 +974,15 @@ export function defaultCreatorNavRules(): CreatorNavRules {
  *     ("/posts/create?accounts=1") — rule lookup is exact-string, so the
  *     accounts MODAL stays gateable while the page under it cannot be.
  *   · `DISCORD_SETTINGS_PATH` / `PARTNER_CALL_SURFACE_PATH` (both "/settings")
- *     is the account settings page AND the destination of two roadmap steps.
- *     Gating it would make those steps uncompletable. DERIVED from both.
+ *     is the account settings page, the destination of the `discord` roadmap
+ *     step, AND the home of `PartnerCallCard`. Gating it would make the Discord
+ *     step uncompletable. DERIVED from both constants, and BOTH are kept even
+ *     though the partner-call STEP was removed 2026-09-01 (owner: *"dont make
+ *     this a step for onboarding"*): the booking card is still mounted there
+ *     unconditionally, and it is a surface a creator must always be able to
+ *     reach. Dropping the second constant would leave the same string covered
+ *     by accident rather than on purpose, and would silently uncover the
+ *     booking surface if the Discord card ever moved.
  *   · "/pricing" and "/pricing/decide" are how a creator changes or recovers a
  *     plan. A creator locked out of billing cannot buy their way out of the
  *     lock either. Not derivable from anything today, so pinned by a guard
@@ -1194,18 +1227,20 @@ function stepSatisfied(step: CreatorOnboardingStep): boolean {
  * This is the set an admin may NOT mark optional or hidden, and the derivation
  * is the point. `stepSatisfied` treats both `skipped` and `optional` as
  * satisfied, so either flag on a gating step silently OPENS its routes — making
- * "partner-call" optional from a form would hand the accounts surface to a
- * creator who never took the call, and a partner would then attach accounts to
- * a boosted campaign with no call having happened. Reading the rule table means
- * a route lock added later protects its step automatically, with no second edit
- * and no list to forget.
+ * "campaign" optional from a form would hand the accounts surface to a creator
+ * with no UGC deal to bind an account to. Reading the rule table means a route
+ * lock added later protects its step automatically, with no second edit and no
+ * list to forget.
  *
- * Today: discord, campaign, partner-call, accounts. "plan" was in this list
- * until the step was deleted (2026-08-27, owner: *"open planner shouldnt even
- * be a step"*); "inspiration" (added the same day) is deliberately NOT in it,
- * because no rule in `NAV_RULES` names it — the step is a nudge to look
- * around, not a prerequisite for anything. So "publish" and "inspiration" are
- * the toggleable ones, and that is the honest count, not an oversight.
+ * Today: discord, campaign, accounts. Two ids have left this set by having
+ * their STEP deleted, and in both cases the set corrected itself with no edit
+ * here — which is the whole argument for deriving it: "plan" (2026-08-27,
+ * owner: *"open planner shouldnt even be a step"*) and "partner-call"
+ * (2026-09-01, owner: *"dont make this a step for onboarding"*).
+ * "inspiration" is deliberately NOT in it, because no rule in `NAV_RULES`
+ * names it — the step is a nudge to look around, not a prerequisite for
+ * anything. So "publish" and "inspiration" are the toggleable ones, and that
+ * is the honest count, not an oversight.
  */
 export const CREATOR_ROADMAP_NAV_GATED_STEP_IDS: ReadonlySet<CreatorOnboardingStepId> = new Set(
   Object.values(NAV_RULES).flatMap((need) => (typeof need === "string" ? [need] : [...need])),
@@ -1292,9 +1327,13 @@ function applyCreatorRoadmapOverrides(
  * admin panel cannot drift from what a creator actually sees, and editing the
  * literal is still all it takes to change the product default.
  *
- * The two configuration signals are forced ON so the Discord and partner-call
- * steps are present to edit. `completed` is meaningless here and callers must
- * ignore it — this is a copy baseline, not anybody's roadmap.
+ * `discordJoinConfigured` is forced ON so the Discord step is present to edit.
+ * (`partnerCallRequired: true` was passed here for the same reason until
+ * 2026-09-01, when the partner-call step was removed — owner: *"dont make this
+ * a step for onboarding"*. It is dropped rather than left as a no-op so this
+ * baseline keeps stating, honestly, exactly which configuration an admin's
+ * editable step list depends on.) `completed` is meaningless here and callers
+ * must ignore it — this is a copy baseline, not anybody's roadmap.
  */
 export function creatorRoadmapStepDefaults(): CreatorOnboardingStep[] {
   return buildCreatorOnboardingRoadmap({
@@ -1303,7 +1342,6 @@ export function creatorRoadmapStepDefaults(): CreatorOnboardingStep[] {
     plannedPostCount: 0,
     publishedPostCount: 0,
     discordJoinConfigured: true,
-    partnerCallRequired: true,
   }).steps;
 }
 
@@ -1396,8 +1434,9 @@ export function isStepComplete(steps: CreatorOnboardingStep[], id: CreatorOnboar
  *
  * Nothing is bounce-exempt because a creator "needs" it mid-onboarding — the
  * `nextStep` rule in `creatorOnboardingBounce` covers that, from live data.
- * These are the escape hatches: settings (log out, change email, and the home
- * of the Discord + partner-call steps) and pricing (buy your way out).
+ * These are the escape hatches: settings (log out, change email, the home of
+ * the Discord step, and the partner-call booking card) and pricing (buy your
+ * way out).
  */
 export const CREATOR_ONBOARDING_BOUNCE_EXEMPT: readonly string[] =
   CREATOR_UNGATEABLE_PATHS.filter((p) => p !== ACCOUNTS_SURFACE_PATHNAME);
@@ -1483,14 +1522,26 @@ export function creatorOnboardingBounce(
  * is precisely the "your purchase is stuck" reading the ruling set out to
  * delete, delivered by a redirect instead of a badge.
  *
+ * ⚠️ ITS ORIGINAL CAUSE IS GONE, AND THE EXEMPTION STILL STANDS. The re-arming
+ * described above cannot happen any more: the "partner-call" step was removed
+ * on 2026-09-01 (owner: *"dont make this a step for onboarding"*), so pressing
+ * Boost no longer re-opens `nextStep` at all. This is KEPT anyway, and
+ * deliberately — it is a correct rule on its own terms (a creator is never
+ * thrown off a deal they own), it is what the owner asked for on 2026-08-31,
+ * and removing it would re-arm the identical dead end for any FUTURE step that
+ * can flip back to incomplete. Deleting it would be trading a live safety net
+ * for nothing.
+ *
  * ⛔ IT DOES NOT WEAKEN THE ACCOUNT GATE, AND MUST NOT BE WIDENED UNTIL IT
- * DOES. The call still gates ACCOUNT SETUP, in the two places that decide it:
- * `NAV_RULES[ACCOUNTS_SURFACE_PATH]` still names "partner-call", and
+ * DOES. `NAV_RULES[ACCOUNTS_SURFACE_PATH]` no longer names "partner-call"
+ * (a rule can only name a step, and the step is gone), but the enforcement
+ * that mattered is untouched: `campaign-bind-guard.ts` →
  * `isAdminControlledConnect` (lib/connected-account/admin-connect-policy.ts)
- * still refuses the creator's own OAuth bind on a BOOSTED deal. This changes
- * ONE thing: the creator can stay on the deal page and read the booking prompt
- * that tells them what happens next. Exempting the ACCOUNTS surface here would
- * hand them the connect grid instead, which is the defect, not the fix.
+ * still refuses the creator's own OAuth bind on a BOOSTED deal. This exemption
+ * changes ONE thing: the creator can stay on the deal page and read the
+ * booking prompt that tells them what happens next. Exempting the ACCOUNTS
+ * surface here would hand them the connect grid instead, which is the defect,
+ * not the fix.
  */
 export function isUgcDealDetailPathname(pathname: string): boolean {
   // `/campaigns/<id>` only — not `/campaigns`, and not a deeper sub-route.

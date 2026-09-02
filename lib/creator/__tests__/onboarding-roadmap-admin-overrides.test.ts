@@ -168,13 +168,12 @@ describe("editing copy and order changes what a creator sees", () => {
   // it into a duplicate of the partial-order case directly below it.
   it("order is applied to the steps AND to the trail the card renders", () => {
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
-      order: ["publish", "accounts", "inspiration", "partner-call", "campaign", "discord"],
+      order: ["publish", "accounts", "inspiration", "campaign", "discord"],
     });
     expect(r.steps.map((s) => s.id)).toEqual([
       "publish",
       "accounts",
       "inspiration",
-      "partner-call",
       "campaign",
       "discord",
     ]);
@@ -187,11 +186,14 @@ describe("editing copy and order changes what a creator sees", () => {
 
   it("a partial or stale order never loses a step", () => {
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
-      // "drive" was deleted from the code in 2026-08-08 and "plan" on
-      // 2026-08-27; a blob saved before a step is added or after one is removed
-      // must still be safe. Both dead ids are named here on purpose — that is
-      // the "stale" half of the case.
-      order: ["publish", "drive", "plan", "publish"],
+      // "drive" was deleted from the code on 2026-08-08, "plan" on 2026-08-27
+      // and "partner-call" on 2026-09-01 (owner: *"dont make this a step for
+      // onboarding"*); a blob saved before a step is added or after one is
+      // removed must still be safe. All THREE dead ids are named here on
+      // purpose — that is the "stale" half of the case, and "partner-call" is
+      // the one a real deployment is most likely to be carrying right now,
+      // because it was a live step until today.
+      order: ["publish", "drive", "plan", "partner-call", "publish"],
     });
     // ⛳ "plan" LEFT THE TAIL, and the property is stronger for it: a stale id
     // in the stored order is dropped, and every step that DOES exist survives in
@@ -206,7 +208,6 @@ describe("editing copy and order changes what a creator sees", () => {
       "publish",
       "discord",
       "campaign",
-      "partner-call",
       "accounts",
       "inspiration",
     ]);
@@ -260,15 +261,18 @@ describe("the satisfied-predicates still evaluate from live state", () => {
 describe("required/optional toggling cannot open a gated route", () => {
   it("every step named in NAV_RULES is refused the toggles", () => {
     // Derived, not hand-listed: a route lock added later protects its own step.
-    // ⛳ "plan" LEFT THE SET when the step was deleted 2026-08-27 (owner: *"open
-    // planner shouldnt even be a step"*). The set is DERIVED from NAV_RULES, so
-    // this shrinking is the derivation working: the routes it gated moved to
-    // "accounts", which is still in the list and still un-toggleable.
+    // ⛳ TWO ids have LEFT THE SET by having their step deleted, and in both
+    // cases the set corrected itself with no edit to the source — which is the
+    // whole argument for deriving it from NAV_RULES: "plan" (2026-08-27, owner:
+    // *"open planner shouldnt even be a step"*) and "partner-call" (2026-09-01,
+    // owner: *"dont make this a step for onboarding"*). The routes "plan" gated
+    // moved to "accounts", which is still in the list and still un-toggleable;
+    // the accounts surface that "partner-call" co-gated still waits on
+    // "discord" and "campaign", both of which are also still here.
     expect([...CREATOR_ROADMAP_NAV_GATED_STEP_IDS].sort()).toEqual([
       "accounts",
       "campaign",
       "discord",
-      "partner-call",
     ]);
     for (const id of CREATOR_ROADMAP_NAV_GATED_STEP_IDS) {
       expect(isCreatorRoadmapStepToggleable(id)).toBe(false);
@@ -276,25 +280,45 @@ describe("required/optional toggling cannot open a gated route", () => {
     expect(isCreatorRoadmapStepToggleable("publish")).toBe(true);
   });
 
-  it("marking partner-call optional or hidden is IGNORED, so the gate is not orphaned", () => {
-    // Without this refusal a creator could skip the call and then have accounts
-    // attached by a partner with no call ever happening.
+  // ⛳ REPURPOSED 2026-09-01, AND THIS IS THE CASE THAT MATTERS MOST TODAY.
+  //
+  // This used to be "marking partner-call optional or hidden is IGNORED, so the
+  // gate is not orphaned". The owner removed the step (*"dont make this a step
+  // for onboarding"*), so that refusal has nothing left to refuse — but the
+  // stored blob it was refusing IS STILL IN THE DATABASE on any deployment
+  // where an admin ever touched that step. So the same fixture now pins the
+  // question the removal actually raises: what does a PERSISTED override keyed
+  // to a DELETED step id do?
+  //
+  // The answer must be "nothing at all". `applyCreatorRoadmapOverrides` walks
+  // the steps the code built and looks each one's override UP by id, so a key
+  // matching no step is never read. That is inert by construction, which is why
+  // no data migration is needed to clean these rows up.
+  it("a STORED override keyed to the deleted partner-call step is inert", () => {
     const held = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
       steps: { "partner-call": { optional: true, hidden: true } },
     });
-    const step = held.steps.find((s) => s.id === "partner-call")!;
-    expect(step.optional).toBeUndefined();
-    expect(step.skipped).toBe(false);
+    // It does not resurrect the step...
+    expect(held.steps.map((s) => s.id)).not.toContain("partner-call");
+    // ...and it does not disturb the steps that DO exist. Same roadmap as a
+    // deployment that never stored the key at all.
+    const clean = buildCreatorOnboardingRoadmap(newCreator, "FREE");
+    expect(held.steps.map((s) => `${s.id}:${s.skipped}:${s.optional ?? false}`)).toEqual(
+      clean.steps.map((s) => `${s.id}:${s.skipped}:${s.optional ?? false}`),
+    );
+    expect(held.total).toBe(clean.total);
+    expect(held.nextStep?.id).toBe(clean.nextStep?.id);
 
-    // And the lock itself still bites. The FIRST unmet prerequisite for the
-    // accounts surface is "discord" here; clear that and partner-call holds.
+    // And the surviving accounts gate is unmoved: "discord" is still the FIRST
+    // unmet prerequisite, and clearing it hands the lock to "campaign" rather
+    // than to anything the stale key names.
     expect(navLockStep(ACCOUNTS_SURFACE_PATH, held.steps)?.id).toBe("discord");
     const joined = buildCreatorOnboardingRoadmap(
-      { ...newCreator, discordJoined: true, campaignCount: 1 },
+      { ...newCreator, discordJoined: true, campaignCount: 0 },
       "FREE",
       { steps: { "partner-call": { optional: true, hidden: true } } },
     );
-    expect(navLockStep(ACCOUNTS_SURFACE_PATH, joined.steps)?.id).toBe("partner-call");
+    expect(navLockStep(ACCOUNTS_SURFACE_PATH, joined.steps)?.id).toBe("campaign");
   });
 
   // ⛳ MOVED. Was "campaign, accounts or plan". "plan" was deleted 2026-08-27

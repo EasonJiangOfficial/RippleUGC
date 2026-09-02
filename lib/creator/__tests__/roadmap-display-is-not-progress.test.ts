@@ -152,17 +152,27 @@ describe("the source-level separation", () => {
  *
  * Owner, 2026-08-31: boosting no longer waits on a partner call (*"boosted
  * status ... doesnt depend on jumping on a call"*), so a fully onboarded
- * creator who presses Boost re-arms the `partner-call` step and, before this
+ * creator who presses Boost re-armed the `partner-call` step and, before this
  * exemption, was redirected straight out of their own UGC Deal into
  * onboarding. See `isUgcDealDetailPathname`.
+ *
+ * ⛳ UPDATED 2026-09-01. That ORIGINAL TRIGGER IS GONE — the owner removed the
+ * partner-call step entirely (*"dont make this a step for onboarding"*), so
+ * pressing Boost no longer re-opens `nextStep` at all. The exemption is KEPT
+ * and so is this test, for two reasons: the rule is correct on its own terms (a
+ * creator is never thrown off a deal they own), and it re-arms the identical
+ * dead end for ANY future step that can flip back to incomplete. The fixture
+ * below therefore moved to a step that still exists — what is under test is
+ * `creatorOnboardingBounce`'s pathname logic, which never cared WHICH step was
+ * outstanding, only that one was.
  */
 describe("a UGC Deal page is never bounced", () => {
   const outstanding = {
     nextStep: {
-      id: "partner-call" as const,
-      title: "Book your partner call",
+      id: "accounts" as const,
+      title: "Connect your accounts",
       description: "",
-      href: "/settings?tab=account",
+      href: "/posts/create?accounts=1",
       completed: false,
       skipped: false,
     },
