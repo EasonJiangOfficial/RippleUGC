@@ -11,10 +11,20 @@
  * a price is edited, and the page would advertise a saving the checkout does
  * not give. So the amount is READ, and nothing derived from it is stored.
  *
- * ⚠️ SEPARATE MODULE ON PURPOSE. lib/credits/packs.ts is imported by
- * `/credits`, a CLIENT component. Putting the Stripe SDK behind that import
- * would drag the whole server SDK into the browser bundle. The pure maths
- * (`centsPerCredit`, `packSavingPercent`) stays there; only the lookup is here.
+ * ⚠️ IT LIVES IN lib/stripe, NOT lib/credits, AND A TEST ENFORCES THAT.
+ * `lib/credits` is a worker-safe, PRISMA-ONLY closure: the Railway worker
+ * imports it, and `lib/credits/__tests__/boundary.test.ts` fails the moment
+ * anything in that closure reaches for another external package. This file was
+ * written as `lib/credits/pack-prices.ts` first and broke exactly that guard —
+ * one `import { getStripe }` would have pulled the whole Stripe SDK into the
+ * worker's dependency graph for every consumer of lib/credits, not just this
+ * page. lib/stripe already owns that dependency, so the lookup belongs here.
+ *
+ * The split is the same one the boundary is protecting: the PURE MATHS
+ * (`centsPerCredit`, `packSavingPercent`) stays in lib/credits/packs.ts, where
+ * the worker and the CLIENT component can both have it, and only the network
+ * lookup lives on this side. A type-only import of `CreditPack` crosses the
+ * other way, which erases at compile time and pulls in nothing.
  *
  * ⚠️ CACHED FOREVER, WHICH IS CORRECT RATHER THAN LAZY. A Stripe Price's
  * `unit_amount` is IMMUTABLE — repricing means creating a NEW price and

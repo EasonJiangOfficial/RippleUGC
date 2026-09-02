@@ -197,7 +197,8 @@ export type PublicCreditPack = Omit<CreditPack, "priceEnvVar"> & {
 /**
  * Strip the server-only field. The one place the wire shape is produced.
  * `priceCents` is attached ONLY when the caller resolved a real amount — see
- * lib/credits/pack-prices.ts, which is the server-side half.
+ * lib/stripe/pack-prices.ts, which is the server-side half (it lives there, not
+ * here, because this closure is worker-safe and Prisma-only: see that file).
  */
 export function toPublicPack(
   pack: CreditPack,

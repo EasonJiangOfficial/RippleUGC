@@ -51,7 +51,7 @@
  */
 import { NextResponse } from "next/server";
 import { sellablePacks, toPublicPack, type PublicCreditPack } from "@/lib/credits/packs";
-import { packPriceCents } from "@/lib/credits/pack-prices";
+import { packPriceCents } from "@/lib/stripe/pack-prices";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 
 export interface CreditPacksResponse {

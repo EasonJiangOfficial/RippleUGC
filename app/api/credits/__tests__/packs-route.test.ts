@@ -67,7 +67,7 @@ vi.mock("@/lib/stripe", () => ({
 
 import { GET } from "../packs/route";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
-import { __resetPackPriceCache } from "@/lib/credits/pack-prices";
+import { __resetPackPriceCache } from "@/lib/stripe/pack-prices";
 
 const ALL_ENV_VARS = CREDIT_PACKS.map((p) => p.priceEnvVar);
 const PREV: Record<string, string | undefined> = {};
