@@ -22,7 +22,9 @@ import { refreshAccountToken } from "@/lib/token-refresh";
 import {
   holdsPlaceholderToken,
   AGGREGATOR_TIKTOK_PRIVACY_OPTIONS,
+  PARTNER_TIKTOK_PRIVACY_OPTIONS,
 } from "@/lib/providers/placeholder-token";
+import { isPartnerRailAccount } from "@/lib/connected-account/rails";
 
 const TIKTOK_CREATOR_INFO_URL =
   "https://open.tiktokapis.com/v2/post/publish/creator_info/query/";
@@ -81,6 +83,37 @@ export async function GET(
       creatorUsername: account.username,
       creatorNickname: account.displayName ?? account.username,
       privacyLevelOptions: AGGREGATOR_TIKTOK_PRIVACY_OPTIONS[account.provider],
+      commentDisabled: false,
+      duetDisabled: false,
+      stitchDisabled: false,
+      maxVideoPostDurationSec: null,
+    });
+  }
+
+  // ─── PARTNER: NO TOKEN, AND A PERSON POSTS IT BY HAND ────────────────────
+  //
+  // The THIRD case, not a variant of the two above. A boosted handle carries
+  // `accessToken: ""` — there is no credential, placeholder or otherwise — so
+  // it used to fall into the `!account.accessToken` branch below and answer
+  // "Account is not authenticated, please reconnect". The creator does not own
+  // that account and can never OAuth it, so that advice is impossible to
+  // follow and no reconnect will ever produce a token.
+  //
+  // The privacy list is the FULL TikTok set (see
+  // PARTNER_TIKTOK_PRIVACY_OPTIONS) and comment/duet/stitch are all enabled:
+  // a human picks these in the TikTok app, so nothing is mapped through an API
+  // and nothing can be silently dropped.
+  //
+  // ⚠️ `isPartnerRailAccount` is the DISPLAY predicate and its docblock forbids
+  // using it as a safety predicate. This use is safe in the only direction that
+  // matters: returning true PREVENTS an outbound platform call. Nothing reaches
+  // TikTok because it said yes.
+  if (isPartnerRailAccount(account)) {
+    return NextResponse.json({
+      creatorAvatarUrl: account.profilePictureUrl ?? null,
+      creatorUsername: account.username,
+      creatorNickname: account.displayName ?? account.username,
+      privacyLevelOptions: PARTNER_TIKTOK_PRIVACY_OPTIONS,
       commentDisabled: false,
       duetDisabled: false,
       stitchDisabled: false,
