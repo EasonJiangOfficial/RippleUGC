@@ -32,6 +32,15 @@ import { tabClass } from "@/components/ui/Tabs";
 export interface SegmentedTabOption<T extends string> {
   value: T;
   label: string;
+  /**
+   * ⛳ THIS SEGMENT IS THE PREMIUM RAIL, so when it is the SELECTED one it
+   * wears the product's boosted colour instead of the neutral fill. Only
+   * meaningful together with `emphasis` (see that prop). Blue means BOOSTED
+   * everywhere else on the deal page (the BOOSTED chip, the Klein left edge on
+   * the partner-run cards), so painting the "Normal posting" segment blue when
+   * IT is selected would spend the one colour the page reserves for one thing.
+   */
+  accent?: boolean;
 }
 
 export interface SegmentedTabsProps<T extends string> {
@@ -58,6 +67,26 @@ export interface SegmentedTabsProps<T extends string> {
   fill?: boolean;
   /** `"xs"` is the compact stat-tile geometry — see the Earnings tile. */
   size?: "default" | "xs";
+  /**
+   * ⛳ THE RAIL SWITCH IS NOT A FILTER STRIP (owner, 2026-09-01: *"make these
+   * toggles more noticible theyre too small and have no color or
+   * differentiation"*).
+   *
+   * The default geometry is a 12px quiet strip whose selected cell is white on
+   * near-white with a hairline shadow — correct for a dashboard range filter
+   * that must not out-shout its own chart, and far too quiet for the control
+   * that decides which RAIL a UGC Deal posts on. `emphasis` gives that control
+   * a real target (44px, the shell's mobile minimum), body-sm labels, a framed
+   * track, and a SELECTED cell that is filled rather than merely lighter.
+   *
+   * ⛔ IT IS STILL A SEGMENTED CONTROL, NOT A SWITCH. Owner, 2026-08-31:
+   * *"It should not be like a switch toggle. It should just be like both of
+   * them are there and then you switch between them"*. Both labels stay on
+   * screen and the unselected one keeps full-strength text (`text-themed`, not
+   * `text-themed-muted`) so it reads as the other choice rather than as a
+   * disabled one.
+   */
+  emphasis?: boolean;
   /** Extra classes on the group container (spacing only). */
   className?: string;
   /**
@@ -92,6 +121,7 @@ export function SegmentedTabs<T extends string>({
   disableButtons = false,
   fill = false,
   size = "default",
+  emphasis = false,
   className = "",
   radio = false,
   testIdPrefix,
@@ -102,9 +132,13 @@ export function SegmentedTabs<T extends string>({
   // independent groups instead of one group of four.
   const groupName = useId();
   const container = [
-    "flex items-center p-0.5 surface-secondary transition-opacity",
+    "flex items-center surface-secondary transition-opacity",
+    emphasis ? "p-1" : "p-0.5",
     fill ? "w-full gap-0.5" : "flex-wrap gap-1",
     xs ? "rounded-md border border-themed" : "rounded-lg",
+    // A framed track, so the control reads as one object at a glance instead
+    // of two words floating on the page ground.
+    emphasis ? "border border-themed" : "",
     disabled ? "pointer-events-none opacity-60" : "",
     className,
   ].join(" ");
@@ -122,10 +156,34 @@ export function SegmentedTabs<T extends string>({
     // raw size here made the toggle a fourth type scale of its own. The
     // COMPACT GEOMETRY is what protects the stat tile's truncation room, and
     // that is unchanged.
-    xs ? "rounded-sm px-1.5 py-0.5 text-control" : "rounded-md px-2.5 py-1 text-xs",
+    xs
+      ? "rounded-sm px-1.5 py-0.5 text-control"
+      : emphasis
+        // `min-h-11` is 44px, the shell's mobile touch target, and the same
+        // height at 1440 — the owner's complaint was that it is too small to
+        // notice, which is true on a desktop too.
+        ? "rounded-md px-4 min-h-11 text-body-sm"
+        : "rounded-md px-2.5 py-1 text-xs",
   ].join(" ");
-  const active = "bg-[var(--surface)] text-themed shadow-sm";
-  const idle = "text-themed-muted hover:text-themed";
+  const active = emphasis
+    ? "bg-[var(--surface)] text-themed border border-[var(--border-strong)] shadow-sm"
+    : "bg-[var(--surface)] text-themed shadow-sm";
+  /**
+   * ⛳ THE SELECTED PREMIUM SEGMENT IS KLEIN-FILLED. `--color-primary`
+   * (#0a66ed) on `--color-primary-foreground` (#ffffff) is 5.08:1 — the ratio
+   * app/globals.css already writes out for this exact pair — in BOTH themes,
+   * because both tokens are theme-independent here. ⛔ Never an alpha suffix
+   * on the token (`bg-[var(--color-primary)]/30` emits no CSS at all in this
+   * Tailwind version); `color-mix` where a tint is wanted.
+   */
+  const activeAccent =
+    "bg-[var(--color-primary)] text-[var(--color-primary-foreground,#ffffff)] border border-[var(--color-primary)] shadow-sm";
+  const idle = emphasis
+    // Full-strength text: this is the other CHOICE, not a disabled control.
+    ? "text-themed border border-transparent hover:bg-[var(--surface-hover)]"
+    : "text-themed-muted hover:text-themed";
+  const activeClass = (t: SegmentedTabOption<T>) =>
+    emphasis && t.accent ? activeAccent : active;
   // The label carries the ring because the input it wraps is `sr-only`; the
   // button variant keeps its own `focus-visible:` classes from `segment`.
   const labelRing =
@@ -140,7 +198,7 @@ export function SegmentedTabs<T extends string>({
         radio ? (
           <label
             key={t.value}
-            className={`${segment} ${labelRing} ${value === t.value ? active : idle}`}
+            className={`${segment} ${labelRing} ${value === t.value ? activeClass(t) : idle}`}
           >
             <input
               type="radio"
@@ -161,7 +219,7 @@ export function SegmentedTabs<T extends string>({
             aria-pressed={value === t.value}
             disabled={disableButtons ? disabled : undefined}
             onClick={() => onChange(t.value)}
-            className={`${segment} ${value === t.value ? active : idle}`}
+            className={`${segment} ${value === t.value ? activeClass(t) : idle}`}
           >
             {t.label}
           </button>

@@ -122,10 +122,18 @@ function formatDay(iso: string | null): string | null {
 export function BoostCampaignPanel({
   campaignId,
   onChanged,
+  flush = false,
 }: {
   campaignId: string;
   /** Lets the page refresh its own campaign copy after a flip. */
   onChanged?: () => void;
+  /**
+   * ⛳ COMBINED SECTION (owner, 2026-09-01: *"combine these sections"*). On a
+   * partner-rail deal the deal page renders this panel and
+   * `BoostedAccountCards` inside ONE card, so the panel drops its own card
+   * chrome rather than nesting a card in a card. Everything else is identical.
+   */
+  flush?: boolean;
 }) {
   const [preview, setPreview] = useState<BoostPreviewWire | null>(null);
   const [loading, setLoading] = useState(true);
@@ -250,7 +258,7 @@ export function BoostCampaignPanel({
   const nextCharge = formatDay(preview.nextChargeAt);
 
   return (
-    <div className="surface-card space-y-4 p-5">
+    <div className={flush ? "space-y-4" : "surface-card space-y-4 p-5"}>
       <div className="min-w-0 space-y-1.5">
         <p className="font-mono text-micro uppercase text-themed-muted">
           Fulfilment
@@ -323,8 +331,16 @@ export function BoostCampaignPanel({
       </div>
 
       {/* ── The inclusion counter. Fact (2): how much is left before it costs. ── */}
+      {/* ⛳ NO CREDIT BALANCE HERE (owner, 2026-09-01: *"combine these
+          sections, dont mention credit balance"*). The stat was deleted from
+          the VIEW only: `balanceCredits` still crosses the wire, because the
+          same payload's `shortfallCredits` is what prints "you are N credits
+          short" on the confirm step, and the ledger is untouched. Two stats
+          left, so the row is a FLEX row, not a grid: a 2-of-3 grid left a dead
+          third column and a 2-of-2 grid pushed the two numbers half a screen
+          apart. */}
       {preview.eligible && (
-        <dl className="grid grid-cols-2 gap-3 border-t border-[var(--hairline)] pt-4 sm:grid-cols-3">
+        <dl className="flex flex-wrap gap-x-12 gap-y-3 border-t border-[var(--hairline)] pt-4">
           <div>
             <dt className="font-mono text-micro uppercase text-themed-muted">
               Included used
@@ -355,16 +371,6 @@ export function BoostCampaignPanel({
                 : `${preview.activeCount} of ${preview.ceilingCount ?? 0}`}
             </dd>
           </div>
-          {preview.balanceCredits !== null && (
-            <div>
-              <dt className="font-mono text-micro uppercase text-themed-muted">
-                Credit balance
-              </dt>
-              <dd className="mt-1 font-mono text-mono-data tabular-nums text-themed">
-                {preview.balanceCredits}
-              </dd>
-            </div>
-          )}
         </dl>
       )}
 

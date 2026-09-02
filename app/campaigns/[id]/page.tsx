@@ -72,7 +72,11 @@ import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/Campa
  */
 type AccountRail = "boosted" | "normal";
 const ACCOUNT_RAIL_OPTIONS: ReadonlyArray<SegmentedTabOption<AccountRail>> = [
-  { value: "boosted", label: "Boosted" },
+  // `accent` = wear the product's boosted blue when SELECTED (owner,
+  // 2026-09-01: *"make these toggles more noticible theyre too small and have
+  // no color or differentiation"*). Only the boosted segment takes it: blue is
+  // what BOOSTED means everywhere else on this page.
+  { value: "boosted", label: "Boosted", accent: true },
   { value: "normal", label: "Normal posting" },
 ];
 
@@ -2517,9 +2521,14 @@ export default function CampaignDetailPage() {
           This branch used to collapse the entire four-card grid into ONE
           sentence, which deleted the only place saying which platforms the
           rail even covers and made a boosted deal look like a page that failed
-          to load. `BoostedAccountCards` keeps all four cards, swaps Connect for
-          "Book meeting", and wears the Klein/radius-0 boosted treatment so it
-          cannot be mistaken for a broken self-serve card.
+          to load. `BoostedAccountCards` keeps all four cards and wears the
+          Klein/radius-0 boosted treatment so it cannot be mistaken for a
+          broken self-serve card. ⛳ THE KLEIN/RADIUS-0 TREATMENT STAYS — it is
+          what makes a partner-run card unmistakable, and it is unaffected by
+          the button change below. What went, 2026-09-01, is the per-card
+          "Book meeting": the deal now has exactly ONE booking action, in the
+          fulfilment header directly above this grid (owner: *"move book
+          meeting button to only one place on the card"*).
 
           ⚠️ The condition is now the deal's RAIL, not "boosted AND empty": a
           partner-attached handle is still not something the creator may detach
@@ -2541,6 +2550,7 @@ export default function CampaignDetailPage() {
            and then simply not exist in the DOM. */
         <div data-testid="account-rail-tabs" className="w-fit">
           <SegmentedTabs
+            emphasis
             ariaLabel="Which accounts to show"
             value={accountRail}
             onChange={setAccountRail}
@@ -2549,10 +2559,21 @@ export default function CampaignDetailPage() {
         </div>
       )}
       {showPartnerAccountSet ? (
-      <BoostedAccountCards
-        accounts={partnerAccounts}
-        pending={campaign.fulfilment !== "BOOSTED"}
-      />
+      /* ⛳⛳ ONE SECTION, NOT TWO (owner, 2026-09-01: *"combine these
+         sections"*). The fulfilment summary and the partner-run platform
+         cards describe the same thing — how this UGC Deal gets posted — and
+         reading as two blocks, several screens apart, made the page feel
+         longer than it is. They share one card now, so the ONE booking action
+         (`boost-partner-call`, inside the panel) sits directly above the grid
+         it belongs to. `flush` drops the panel's own card chrome so this is a
+         card, not a card inside a card. */
+      <div className="surface-card space-y-4 p-5">
+        <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} flush />
+        <BoostedAccountCards
+          accounts={partnerAccounts}
+          pending={campaign.fulfilment !== "BOOSTED"}
+        />
+      </div>
       ) : (
       <>
       {/* THE NORMAL SET ON A BOOSTED DEAL IS USUALLY EMPTY, so this note is
@@ -3045,7 +3066,14 @@ export default function CampaignDetailPage() {
           joined replica, or on a database where the fulfilment migrations are
           not deployed. `fetchCampaign` re-reads the row so the header's
           fulfilment copy cannot go stale after a flip. */}
-      <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} />
+      {/* ⛳ NOT WHEN IT IS ALREADY COMBINED ABOVE. On the partner-rail set
+          this panel renders inside the accounts card (owner, 2026-09-01:
+          *"combine these sections"*); rendering it here too would print the
+          fulfilment summary twice. Every other deal, and the Normal tab of a
+          boosted one, still gets it in its original place. */}
+      {!showPartnerAccountSet && (
+        <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} />
+      )}
 
       {/* ⛳ `boosted` here picks the EMPTY-STATE COPY only ("the Ripple partner
           attaches your handles" vs "no accounts connected yet"). It reads

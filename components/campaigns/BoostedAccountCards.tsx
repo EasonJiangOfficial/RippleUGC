@@ -22,10 +22,44 @@
  * `BoostedRailNote` (components/posts/BoostedMark.tsx): a hard Klein edge, a
  * Klein-tinted ground, radius 0, and the shared {@link BoostedMark}. Three
  * redundant channels again, none load-bearing alone:
- *   1. STRUCTURE — the edge and the square corners, which survive greyscale.
- *   2. WORDS — "Book meeting" and the per-card "A Ripple partner connects
- *      this" line, which a screen reader gets.
+ *   1. STRUCTURE — the edge and the square corners, which survive greyscale,
+ *      plus the dashed slot where a not-yet-connected handle will go.
+ *   2. WORDS — "Partner run" and the per-card "A Ripple partner connects your
+ *      <platform> account on the setup call" line, which a screen reader gets.
  *   3. COLOUR last.
+ *
+ * ═══ ⛳ 2026-09-01: THE PER-CARD BUTTON IS GONE. ONE PER DEAL, NOT ONE PER ══
+ * ═══ PLATFORM. ════════════════════════════════════════════════════════════
+ * Owner, 2026-09-01, twice, on a screenshot of this section:
+ *   · *"book meeting button should only appear on social media platforms with
+ *     nothing connected to boosted"*
+ *   · *"combine these sections, dont mention credit balance also move book
+ *     meeting button to only one place on the card"*
+ * The second supersedes the first, and one deal-level button satisfies both
+ * while being simpler than a per-platform rule.
+ *
+ * WHY 2026-08-27's REASONING NO LONGER APPLIES. That instruction — *"the
+ * social media connection on the page should show book meeting on each social
+ * media platform card"* — was written when this section stood ALONE, several
+ * screens below the fulfilment summary, so a card with no action on it looked
+ * like a dead end. It no longer stands alone: the deal page now renders the
+ * fulfilment summary and these cards inside ONE card (app/campaigns/[id]/
+ * page.tsx), so "Book the setup call" is already on screen, roughly 100px
+ * above the grid. Repeating it four more times was five buttons for one
+ * meeting, three of them on platforms already connected and needing no call
+ * at all.
+ *
+ * ⛔ SO THIS COMPONENT NOW HAS NO BOOKING ACTION AND NO NETWORK CALL. It used
+ * to fetch `/api/creator/partner-call` itself purely to source that per-card
+ * href; with the button gone the fetch went with it. The deal-level button
+ * gets its URL from `partnerCallBookingUrl` on the boost preview that
+ * `BoostCampaignPanel` already loads, so nothing re-fetches it.
+ *
+ * ⛔ AND THE BUTTON'S MEANING STAYED BEHIND. A platform with nothing attached
+ * keeps its own sentence, and gets a DASHED empty slot where the connected
+ * cards show a handle — so "the partner has not done this one yet" is carried
+ * by structure and by words, exactly as the button used to carry it, without
+ * offering a fifth way to book the same call.
  *
  * ⛔ THIS IS PRESENTATION OVER AN EXISTING REFUSAL, NEVER A NEW WRITE PATH.
  * There is no connect button, no disconnect button and no form here, because
@@ -33,15 +67,9 @@
  * guard.ts) already refuses a creator attaching or removing an account on an
  * admin-controlled deal. This component only stops the UI from offering an
  * action the server would refuse.
- *
- * ⛔ NO DEAD LINK. When `SiteSettings.partnerCallBookingUrl` is unset the gate
- * is ABSENT, not "blocked pending config" (see lib/creator/partner-call.ts) —
- * so the card renders without a booking action rather than with a link to
- * nowhere.
  */
 
-import { useEffect, useState } from "react";
-import { Instagram, Youtube, CalendarClock } from "lucide-react";
+import { Instagram, Youtube } from "lucide-react";
 
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import { TikTokIcon, FacebookIcon } from "@/components/ui/PlatformIcon";
@@ -81,29 +109,9 @@ export interface BoostedAccountCardsProps {
 }
 
 export function BoostedAccountCards({ accounts, pending }: BoostedAccountCardsProps) {
-  // Self-contained, exactly like the wizard's StepPartnerCall step: the deal
-  // page has no reason to learn about site settings, and this endpoint answers
-  // for the session user with no campaign id.
-  const [bookingUrl, setBookingUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch("/api/creator/partner-call", { cache: "no-store" });
-        if (!res.ok) return;
-        const body = (await res.json()) as { bookingUrl?: string | null };
-        if (!cancelled) setBookingUrl(body.bookingUrl ?? null);
-      } catch {
-        // No URL ⇒ no booking action. Never a dead link, never an error state:
-        // the cards are still the truth about how this deal is run.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
+  // ⛔ No state and no fetch. This is a pure read of what the partner has
+  // attached so far; the one booking action on the deal lives in
+  // `BoostCampaignPanel`, directly above this grid in the same card.
   return (
     <section
       data-tutorial="campaign-accounts"
@@ -165,22 +173,18 @@ export function BoostedAccountCards({ accounts, pending }: BoostedAccountCardsPr
                   ))}
                 </ul>
               ) : (
-                <p className="text-body-sm text-themed-muted">
-                  A Ripple partner connects your {label} account on the call.
-                </p>
-              )}
-
-              {bookingUrl && (
-                <a
-                  href={bookingUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid={`boosted-account-book-${key.toLowerCase()}`}
-                  className="inline-flex h-9 w-fit items-center gap-1.5 border border-[var(--color-primary)] px-3.5 text-control font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]"
+                /* ⛳ THE EMPTY SLOT IS THE STATE, now that the button is not.
+                   Same box as the handle above it, dashed instead of solid, so
+                   "this one is not connected yet" is legible in the STRUCTURE
+                   and not only in the sentence — and the sentence still says
+                   who does it and when. */
+                <p
+                  data-testid={`boosted-account-empty-${key.toLowerCase()}`}
+                  className="border border-dashed border-themed px-3 py-2 text-body-sm text-themed-muted"
                 >
-                  <CalendarClock className="h-4 w-4" aria-hidden="true" />
-                  Book meeting
-                </a>
+                  Not connected yet. A Ripple partner connects your {label}{" "}
+                  account on the setup call.
+                </p>
               )}
             </div>
           );

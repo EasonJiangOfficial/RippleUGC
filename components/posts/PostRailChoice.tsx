@@ -108,7 +108,9 @@ export function NormalRailWarmupNote({
  * between what is on screen and what is stamped.
  */
 const RAIL_OPTIONS: ReadonlyArray<SegmentedTabOption<PostRail>> = [
-  { value: "BOOSTED", label: "Boosted" },
+  // `accent`: the SELECTED boosted segment wears the product's boosted blue.
+  // Only this one takes it — see `SegmentedTabOption.accent`.
+  { value: "BOOSTED", label: "Boosted", accent: true },
   { value: "NORMAL", label: "Normal posting" },
 ];
 
@@ -148,6 +150,11 @@ export function PostRailChoice({
     <div className={cn("space-y-1.5", className)} data-testid={testId}>
       <SegmentedTabs
         radio
+        // ⛳ THE SAME EMPHASIS AS THE DEAL PAGE'S STRIP (owner, 2026-09-01:
+        // *"make these toggles more noticible theyre too small and have no
+        // color or differentiation"*). Both surfaces render this one decision,
+        // so they take the one treatment or they drift into two.
+        emphasis
         // ⛳ `w-fit`. `SegmentedTabs`' track is a block-level `flex`, so left
         // alone it stretches to the whole compose column and the two segments
         // sit in a wide empty trough. It has to be the width of the choice.
@@ -158,11 +165,15 @@ export function PostRailChoice({
         onChange={onRailChange}
         testIdPrefix={testId}
       />
-      {rail === "BOOSTED" ? (
-        <p className={cn(NOTE, "ps-2")}>
-          The partner warms the account up and posts by hand.
-        </p>
-      ) : (
+      {/* ⛳ NO SUBTEXT ON THE BOOSTED SIDE (owner, 2026-09-01: *"also remove
+          the subtext of 'the partner warms the account up and posts by
+          hand'"*). It sat directly under the control and restated what the
+          selected segment already says. The NORMAL side keeps its note,
+          because that one is ADVICE the label does not carry: it says
+          auto-warm-up is not included and what to do about a newer account.
+          Nothing renders in the boosted case at all, so the `space-y-1.5`
+          wrapper closes up rather than leaving the gap behind. */}
+      {rail === "NORMAL" && (
         <NormalRailWarmupNote canSwitchToBoosted className="ps-2" />
       )}
     </div>
