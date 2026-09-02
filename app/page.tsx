@@ -64,7 +64,6 @@ import {
   EditorLocaleProvider,
   useEditorT,
 } from "@/lib/i18n/useEditorLocale";
-import { LanguagePopover } from "@/components/i18n/LanguagePopover";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -1392,6 +1391,22 @@ function FeatureImg({
  * workspace uses — one provider, one catalogue, one `useEditorT` — mounted a
  * third time. Nothing about a second i18n system exists.
  *
+ * ⚠️ THE SELECTOR IS GONE FROM THIS PAGE; THE PROVIDER IS NOT, AND THAT IS
+ * NOT AN OVERSIGHT. Owner, 2026-09-01: *"I wante the language selector more on
+ * the editing page not on the main landing page"*, then *"move it over"*. The
+ * CONTROL moved to `/editing`. What stays is this provider, because:
+ *
+ *   · `LandingPageBody` and the three components it mounts (`InteractiveDemo`,
+ *     `EarningsFlow`, `PlanEarningsBadge`) all call `useEditorT`. Without the
+ *     provider every one of them silently falls back to English, and the four
+ *     landing catalogues that were written on 2026-08-31 become dead files.
+ *   · `EditorDirection` is what makes an Urdu reader's landing page read right
+ *     to left, and it is the ONLY direction mechanism.
+ *   · The store is `localStorage["ripple.editor.locale"]`, shared with
+ *     `/editing` and `/become-editor`. So somebody who picks Urdu on the
+ *     editing page still lands on an Urdu marketing page. Removing the
+ *     provider would have thrown that away to delete four lines.
+ *
  * ⚠️ `persist={false}` IS MANDATORY HERE, AND IT IS NOT A PREFERENCE.
  * A visitor to the marketing site has no account, and `/api/editor/locale`
  * sits behind the editor gate in middleware.ts: a GET would 403 and a PATCH
@@ -1540,15 +1555,51 @@ function LandingPageBody() {
 
         <div className="flex items-center gap-3">
           <div className="hidden md:flex items-center gap-3">
-            {/* The nav is light-only and its links are 13px grey, which is the
-                named `text-control` step. The trigger takes the same skin so it
-                reads as one more nav item rather than a control bolted on. */}
-            <LanguagePopover
-              side="bottom"
-              align="end"
-              testId="landing-nav-language-select"
-              triggerClassName="text-control text-gray-500 hover:text-gray-900 hover:bg-gray-100 hover:border-gray-200 data-[state=open]:bg-gray-100 data-[state=open]:text-gray-900"
-            />
+            {/* ⛔ NO LANGUAGE SELECTOR IN THIS NAV. Owner, 2026-09-01: *"I
+                wante the language selector more on the editing page not on the
+                main landing page"*, then *"move it over"*. It shipped here on
+                2026-08-31 and lasted a day.
+
+                ⚠️ THE SLOT IS NOT EMPTY — READ THE `/editors` LINK BELOW
+                BEFORE ADDING ANYTHING BACK HERE.
+
+                The reason it reads wrong here: the five locales (en/hi/tl/ur/id)
+                were written for EDITORS, who are in Pakistan, India, the
+                Philippines and Indonesia. A visitor reading the marketing page
+                is not that audience. The control now sits on `/editing`, where
+                the translated work actually happens — see the header of
+                `components/creator-editing/EditingQueueView.tsx`.
+
+                ⚠️ THE PROVIDER STAYS (see `LandingPage` below). This page and
+                the three components it mounts all call `useEditorT`, and the
+                language somebody chose on `/editing` or `/become-editor` is in
+                the SAME `localStorage` key, so the landing still renders in
+                their language. Only the CONTROL moved. */}
+            {/* ═══ THE EDITORS' DOOR ═══════════════════════════════════════
+                Owner, 2026-09-01: *"add an editors item in the nav bar on the
+                landing page to get to the editors landing page"*.
+
+                ⚠️ `/editors`, THE PITCH — NOT `/become-editor`, THE FORM. The
+                plural path is the public front door (see the docblock in
+                `app/editors/page.tsx`); the application is the step it leads
+                to. Pointing the nav at the form skips the pitch, which is the
+                only thing that would make somebody fill the form in. And it
+                cannot be `/editor` at all: middleware confines that surface to
+                accounts that already hold a seat, which no prospect does.
+
+                ⚠️ WHY IT SITS HERE AND NOT IN THE CENTRE GROUP. Features / How
+                It Works / Pricing is ONE funnel for ONE audience — the creator
+                or brand who will pay. A video editor is a different person
+                arriving for a different reason, and dropping their link into
+                the middle of that run makes the primary path read as four
+                choices instead of three. This right-hand group is already the
+                "who are you and what now" group (Sign In, Get Started), so an
+                audience switch belongs at its head. It is also the exact slot
+                the language selector just vacated, so the nav width is known
+                to hold it at every breakpoint. */}
+            <Link href="/editors" className="px-3 py-1.5 text-control text-gray-500 hover:text-gray-900 transition-colors">
+              {t("nav.forEditors")}
+            </Link>
             <Link href="/login" className="px-3 py-1.5 text-control text-gray-500 hover:text-gray-900 transition-colors">
               {t("nav.signIn")}
             </Link>
@@ -1590,14 +1641,16 @@ function LandingPageBody() {
               {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
               <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Marketplace</Link>
               */}
+              {/* The divider stays. It used to separate the section links
+                  from the language selector; it now separates them from the
+                  two account actions, which is the grouping it was always
+                  really drawing. No language selector here — see the note in
+                  the desktop nav above. */}
               <div className="border-t border-gray-200 my-2" />
-              <LanguagePopover
-                side="bottom"
-                align="start"
-                testId="landing-mobile-language-select"
-                className="-ms-2 self-start"
-                triggerClassName="text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 hover:border-gray-200 data-[state=open]:bg-gray-100 data-[state=open]:text-gray-900"
-              />
+              {/* Same audience switch as the desktop nav, in the same place
+                  relative to the account actions: below the divider, at the
+                  head of the "who are you" group. See the long note there. */}
+              <Link href="/editors" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">{t("nav.forEditors")}</Link>
               <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">{t("nav.signIn")}</Link>
               <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">{t("nav.getStarted")}</Link>
             </div>

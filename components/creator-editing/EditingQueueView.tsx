@@ -66,6 +66,7 @@ import {
   stateNote,
 } from "@/components/creator-editing/editing-queue-format";
 import { EditingJobsList } from "@/components/editing/EditingJobsList";
+import { LanguagePopover } from "@/components/i18n/LanguagePopover";
 import type { EditingJobRow } from "@/lib/editing/jobs-list";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import { RESOURCE_ERROR, useResource } from "@/lib/hooks/useResource";
@@ -736,7 +737,32 @@ export function EditingQueueView() {
         className="mx-auto w-full max-w-7xl"
         data-testid="editing-page"
       >
-        <h1 className="text-heading-3 text-themed">Editing</h1>
+        {/* ═══ THE LANGUAGE SELECTOR, ON THE PAGE HEADER ══════════════════
+            Owner, 2026-09-01: *"I wante the language selector more on the
+            editing page not on the main landing page"*, then *"move it over"*.
+            `app/editing/page.tsx` mounts the provider; this is the control.
+
+            NEXT TO THE H1, not in a settings panel and not at the bottom: the
+            reason the editor rail carries one at all (see
+            `components/editor/EditorLanguageSelect.tsx`) is that somebody who
+            cannot read English cannot navigate an English page to find the
+            control that stops the page being in English. That argument does
+            not change on this side of the hand-off.
+
+            It is the SAME `LanguagePopover` the editor rail mounts, reading the
+            SAME context and calling the SAME setter, so there is no second
+            notion of "this person's language" anywhere in the product.
+
+            `side="bottom"` because this header is at the TOP of the page; the
+            rail's copy opens upward because it sits in a footer. */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-heading-3 text-themed">Editing</h1>
+          <LanguagePopover
+            side="bottom"
+            align="end"
+            testId="editing-language-select"
+          />
+        </div>
         {/* ⛳ ONE LINE. It read: "…follow every job here: who has it, what they
             are doing with it, and the finished cut the moment it comes back."
             Every one of those three facts is a column on the row below it, and

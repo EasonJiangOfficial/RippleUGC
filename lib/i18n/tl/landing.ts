@@ -31,6 +31,7 @@ export const landing = {
   "nav.features": "Mga feature",
   "nav.howItWorks": "Paano ito gumagana",
   "nav.pricing": "Presyo",
+  "nav.forEditors": "Para sa mga editor",
   "nav.signIn": "Mag-sign in",
   "nav.getStarted": "Magsimula na",
   "nav.toggleMenu": "Buksan o isara ang menu",

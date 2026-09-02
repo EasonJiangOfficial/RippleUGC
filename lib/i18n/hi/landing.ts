@@ -46,6 +46,7 @@ export const landing = {
   "nav.features": "फ़ीचर",
   "nav.howItWorks": "यह कैसे काम करता है",
   "nav.pricing": "कीमत",
+  "nav.forEditors": "एडिटर्स के लिए",
   "nav.signIn": "साइन इन",
   "nav.getStarted": "शुरू करें",
   "nav.toggleMenu": "नेविगेशन मेन्यू खोलें या बंद करें",

@@ -96,7 +96,12 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // `plan.included.max.7` is untouched. Lowering this literal for any OTHER
   // reason is the exact regression it exists to catch: check `lib/i18n/en/**`
   // no longer defines the key before you touch it.
-  landing: 459,
+  //
+  // 459 -> 460 (2026-09-01): `nav.forEditors`, one key, RAISED because the
+  // English side added it. Owner: *"add an editors item in the nav bar on the
+  // landing page to get to the editors landing page"*. Translated in hi, tl,
+  // ur and id in the same commit; nothing parked as pending.
+  landing: 460,
 };
 
 describe("the Indonesian catalogue", () => {

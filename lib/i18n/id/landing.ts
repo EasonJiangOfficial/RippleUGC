@@ -41,6 +41,7 @@ export const landing = {
   "nav.features": "Fitur",
   "nav.howItWorks": "Cara Kerja",
   "nav.pricing": "Harga",
+  "nav.forEditors": "Untuk Editor",
   "nav.signIn": "Masuk",
   "nav.getStarted": "Mulai Sekarang",
   "nav.toggleMenu": "Buka atau tutup menu navigasi",

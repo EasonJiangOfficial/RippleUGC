@@ -28,6 +28,7 @@ export const landing = {
   "nav.features": "فیچرز",
   "nav.howItWorks": "یہ کیسے کام کرتا ہے",
   "nav.pricing": "قیمتیں",
+  "nav.forEditors": "ایڈیٹرز کے لیے",
   "nav.signIn": "سائن ان",
   "nav.getStarted": "شروع کریں",
   "nav.toggleMenu": "نیویگیشن مینو کھولیں یا بند کریں",

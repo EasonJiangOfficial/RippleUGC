@@ -53,6 +53,11 @@ export const landingPage = {
   "nav.features": "Features",
   "nav.howItWorks": "How It Works",
   "nav.pricing": "Pricing",
+  // The door for the OTHER audience. Owner, 2026-09-01: *"add an editors
+  // item in the nav bar on the landing page to get to the editors landing
+  // page"*. It points at `/editors` (the pitch), never `/become-editor`
+  // (the application), so a prospect reads before they apply.
+  "nav.forEditors": "For Editors",
   "nav.signIn": "Sign In",
   "nav.getStarted": "Get Started",
   "nav.toggleMenu": "Toggle navigation menu",
