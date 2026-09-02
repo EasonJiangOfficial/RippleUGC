@@ -34,6 +34,7 @@ import { LOW_BALANCE_THRESHOLD_CREDITS } from "@/lib/credits/low-balance";
 import { getCreditBalance } from "@/lib/credits/account";
 import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import { priceCredits } from "@/lib/credits/rates";
+import { TRIAL_CREDIT_GRANT } from "@/lib/credits/trial-grant";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 
 export type CreditBalanceResponse =
@@ -88,46 +89,34 @@ export type CreditBalanceResponse =
     };
 
 export async function GET(): Promise<NextResponse> {
-  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
+  const { userId, plan, creditMetered, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  // ═══ WHY A TRIALING CREATOR STILL GETS `{ metered: false }` ══════════════
-  // Re-verified 2026-09-01, because the comment that used to sit here asserted
-  // two things that had BOTH become false and that is how this survived two
-  // fixes. It said a trialing creator "has no CreditAccount and is never
-  // charged". The second half is still true. The first half is not:
-  // `trial@ripple.local` holds 27.5 credits today.
+  // ═══ A TRIALING CREATOR IS METERED, AND SEES REAL NUMBERS (2026-08-31) ═══
+  // Owner, verbatim: *"trial is run out of time"* / *"but still issue
+  // credits"*. The comment that stood here through 2026-09-01 argued the
+  // opposite and told the next reader not to change this branch alone. It was
+  // right at the time and it is now spent: the grant, the debit and this
+  // display all landed together, which is exactly the condition it set.
   //
-  // `creditMetered` is `isCreditMeteredUser` (lib/credits/plans.ts:226), NOT
-  // `isCreditMeteredPlan(plan)` — a trialing creator resolves to MAX, a metered
-  // TIER, and is nonetheless outside the credit system.
+  //   · GRANTED — `grantTrialCredits` (lib/credits/activation.ts) posts 27.5
+  //     credits from every path that stamps a fresh `User.trialEndsAt`.
+  //   · SPENT — `debitCreditsInTx` charges EDIT and PREMIUM_POST for real; its
+  //     check (0b) is a tombstone comment now, not a branch.
+  //   · SHOWN — this route, and `PremiumPostCostSuffix` downstream of it.
   //
-  // ⚠️ THE RULING THIS IMPLEMENTS IS 2026-08-13 (*"honestly just dont even do
-  // credits for the trial"*) AND THE 2026-08-31 REDESIGN DID NOT FINISH
-  // REPLACING IT. Owner, 2026-08-31: *"they have enough credits for 5 boosted
-  // posts"*. Three pieces of that landed — `TRIAL_CREDIT_GRANT` (27.5, derived
-  // in lib/credits/trial-grant.ts), the sidebar credits bar
-  // (`trial.creditsRemaining`, lib/plan.ts:1569), and the local seed data. Two
-  // did not:
-  //   · NOTHING GRANTS IT. app/api/auth/register/route.ts:189 explicitly
-  //     refuses to, under the 2026-08-13 reasoning. A real signup gets no
-  //     CreditAccount; only `scripts/seed-trial-account.mts` makes one.
-  //   · NOTHING SPENDS IT. `debitCreditsInTx` check (0b),
-  //     lib/credits/debit.ts:214, and `quoteCredits`, lib/credits/debit.ts:415,
-  //     both return NOT_CREDIT_METERED for a trial-funded user before any
-  //     balance is read.
+  // `creditMetered` is `isCreditMeteredUser` (lib/credits/plans.ts), which
+  // since that ruling agrees with `isCreditMeteredPlan` again — so a trialing
+  // creator resolves to MAX and IS metered.
   //
-  // ⛔ SO DO NOT "FIX" THIS BRANCH ALONE. Serving a trial a balance card and a
-  // per-post price here would put a real-looking number on a control that
-  // debits nothing, and the sidebar bar would sit frozen at 27.5 forever. This
-  // route is CONSISTENT with the charge path today; making it inconsistent is
-  // the worse bug. Finishing the 2026-08-31 ruling means turning on the grant
-  // AND the debit AND this display in one change — see the report on ticket for
-  // the enumerated blast radius.
+  // ⛔ A ZERO BALANCE HERE DOES NOT END A TRIAL. Only the seven-day clock does
+  // (`isTrialOver`, lib/trial-gate.ts). This route reports money; it is not a
+  // gate and must never become one.
   //
-  // See lib/editor/creator-session.ts for the same predicate on the editor
-  // session, and lib/credits/__tests__/trial-credit-grant-is-unwired.test.ts
-  // for the pin on every claim above.
+  // ⚠️ LITE / FREE STILL GET `{ metered: false }` WITH NO NUMBERS, and ADMIN
+  // still gets `unlimited`. Both fall into the branch below, unchanged — the
+  // point of returning a payload with NO numeric fields is that no `?? 0`
+  // downstream can invent a figure for a plan that has none.
   if (!creditMetered) {
     // ADMIN is unmetered because it is never charged, not because its tier is
     // outside the product. Say so, so the funnel is visible to an admin
@@ -150,11 +139,22 @@ export async function GET(): Promise<NextResponse> {
     metered: true,
     plan,
     balanceCredits: balance.balanceCredits,
-    // Non-null in practice: `creditMetered` above is only true for PRO | MAX,
-    // the two keys in the allotment table. `?? 0` because `creditMetered` is a
-    // boolean and no longer TYPE-narrows `plan` the way `isCreditMeteredPlan`
-    // did — the runtime guarantee is unchanged, the compile-time one moved.
-    monthlyAllotmentCredits: monthlyCreditAllotment(plan) ?? 0,
+    // ⚠️ A TRIAL'S ALLOTMENT IS ITS ONE-OFF GRANT, NOT MAX'S MONTHLY 190.
+    // A trialing creator resolves to MAX, so `monthlyCreditAllotment(plan)`
+    // would answer 190 — and that is a promise nothing keeps: the nightly cron
+    // grants a trial NOTHING (`rollUserCycle`'s `isTrialFunded` early return,
+    // lib/credits/cycle-driver.ts), because MAX's monthly allowance belongs to
+    // a paying subscriber. The trial is funded ONCE, with `TRIAL_CREDIT_GRANT`.
+    // Reporting 190 would render "27.5 of 190" on the balance card and imply a
+    // refill that never arrives.
+    //
+    // Non-null otherwise: `creditMetered` is only true for PRO | MAX, the two
+    // keys in the allotment table. `?? 0` because `creditMetered` is a boolean
+    // and no longer TYPE-narrows `plan` the way `isCreditMeteredPlan` did — the
+    // runtime guarantee is unchanged, the compile-time one moved.
+    monthlyAllotmentCredits: trialFunded
+      ? TRIAL_CREDIT_GRANT
+      : (monthlyCreditAllotment(plan) ?? 0),
     postCostCredits,
     editCostCredits: priceCredits("EDIT", 1),
     accountStatus: balance.status,

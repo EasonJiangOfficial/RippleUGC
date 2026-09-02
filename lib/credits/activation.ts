@@ -63,11 +63,17 @@
  * WORKER BOUNDARY: Prisma + sibling credit modules only (see boundary.test.ts).
  */
 import { prisma } from "@/lib/prisma";
+import { getOrCreateCreditAccountInTx } from "./account";
 import { billingPeriodStart, formatCycleKey, type BillingAnchorUser } from "./billing-cycle";
 import { grantCycleCreditsInTx } from "./cycle";
 import { allotmentPlan, CREDIT_EFFECTIVE_PLAN_SELECT } from "./effective-plan";
 import { postCreditEntryInTx } from "./ledger";
 import { monthlyCreditAllotment } from "./plans";
+import {
+  TRIAL_CREDIT_GRANT,
+  TRIAL_GRANT_EDITS,
+  TRIAL_GRANT_PLATFORM_POSTS,
+} from "./trial-grant";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
 
 export interface PlanActivationGrantResult {
@@ -258,6 +264,85 @@ export async function grantCreditsOnPlanActivation(
       cycleKey,
       balanceCredits: posted.account.balanceCredits.toNumber(),
       creditAccountId: grant.creditAccountId,
+    };
+  }, CREDIT_TX_OPTIONS);
+}
+
+/**
+ * ═══ THE TRIAL GRANT — ONE 27.5-CREDIT GRANT, ONCE PER ACCOUNT, EVER ═══════
+ *
+ * Owner ruling, 2026-08-31, verbatim: *"trial is run out of time"* / *"but
+ * still issue credits"*. So the trial ENDS on the seven-day clock and only the
+ * clock (`isTrialOver`, lib/trial-gate.ts), and the credits inside that window
+ * are REAL currency: granted here, spent by `debitCreditsInTx`, shown by
+ * /api/credits/balance. Running out of credits ends nothing — it only means no
+ * more PAID actions (editing, boosted posting) until the clock runs out or the
+ * creator subscribes. Normal API posting is free on every plan and is never
+ * touched by a balance.
+ *
+ * This reverses the 2026-08-13 ruling (*"honestly just dont even do credits
+ * for the trial"*) that deleted the old `grantTrialCredits`.
+ *
+ * ═══ ⛔ IT IS NOT A CYCLE GRANT, AND MUST NEVER BECOME ONE ═════════════════
+ * No `cycleKey`, no `CreditCycleEvent`. A cycle grant means "this account is
+ * entitled to its plan's monthly allotment for this period", and a trialing
+ * account is entitled to no such thing — a trialing creator resolves to MAX
+ * (`resolveEffectivePlan`), and MAX's allotment is a paid subscriber's, not a
+ * trial's. `rollUserCycle` (./cycle-driver.ts) still returns early on
+ * `isTrialFunded` for exactly that reason, and that early return is LOAD-
+ * BEARING: without it the nightly cron would top a trialing signup up to MAX's
+ * full monthly allotment, credits roll over, and nothing sweeps them.
+ *
+ * So the trial's funding is ONE flat entry: `refType: "TRIAL"`, no cycle.
+ *
+ * ═══ IDEMPOTENT ON THE ACCOUNT, FOR THE ACCOUNT'S WHOLE LIFETIME ══════════
+ * The key is `credit-trial-grant:<creditAccountId>` — no date, no window, no
+ * trial-instance id. Starting a trial TWICE therefore grants ONCE. That is
+ * deliberate and it is the strict reading of "idempotent": a second trial is
+ * reachable through the operator paths (`app/api/admin/route.ts`'s trialDays
+ * control, `restoreTrialAndClearFingerprints`), and a per-window key would let
+ * an operator mint 27.5 credits per toggle. An operator who genuinely means to
+ * re-fund an account has `adjustCredits` (./adjust.ts), which is audited.
+ *
+ * ═══ CALLERS ══════════════════════════════════════════════════════════════
+ * EVERY path that stamps a fresh `User.trialEndsAt`:
+ *   · app/api/auth/register/route.ts     — email registration
+ *   · lib/auth.ts                        — Google first sign-in
+ *   · app/api/admin/route.ts             — the operator trialDays control
+ *   · lib/connected-account/trial-restore.ts — admin false-positive restore
+ *   · scripts/migrate-pre-v2-users-to-trial.ts — the V1 migration
+ * Callers wrap it best-effort, for the same reason `grantCreditsOnPlanActivation`
+ * is wrapped: losing the grant costs a support ticket, failing the registration
+ * costs the signup.
+ */
+export interface TrialCreditGrantResult {
+  /** 27.5 on the grant that actually fired, 0 on a replay. */
+  creditedNow: number;
+  /** true when this account had already been granted its trial credits. */
+  duplicate: boolean;
+  balanceCredits: number;
+  creditAccountId: string;
+}
+
+export async function grantTrialCredits(userId: string): Promise<TrialCreditGrantResult> {
+  return prisma.$transaction(async (tx) => {
+    const account = await getOrCreateCreditAccountInTx(tx, userId);
+    const posted = await postCreditEntryInTx(tx, {
+      creditAccountId: account.id,
+      type: "GRANT",
+      amountCredits: TRIAL_CREDIT_GRANT,
+      refType: "TRIAL",
+      refId: userId,
+      idempotencyKey: `credit-trial-grant:${account.id}`,
+      memo:
+        `7-day MAX trial: ${TRIAL_GRANT_EDITS} edits + ` +
+        `${TRIAL_GRANT_PLATFORM_POSTS} boosted platform-posts = ${TRIAL_CREDIT_GRANT} credits`,
+    });
+    return {
+      creditedNow: posted.duplicate ? 0 : TRIAL_CREDIT_GRANT,
+      duplicate: posted.duplicate,
+      balanceCredits: posted.account.balanceCredits.toNumber(),
+      creditAccountId: account.id,
     };
   }, CREDIT_TX_OPTIONS);
 }

@@ -298,9 +298,17 @@ describe("a double-submit posts exactly ONE entry", () => {
  * `isCreditMeteredPlan(plan)` — a TIER check. An active trial resolves to an
  * effective plan of MAX, so every trialing account (and every LEGACY LITE row
  * moved onto a trial, which also resolves to MAX) sailed through it and got a
- * real ledger entry in an account `debitCredits` structurally never charges.
- * The guard is now `isCreditMeteredUser`, the same predicate the debit
- * authority uses, and these tests pin BOTH directions.
+ * real ledger entry in an account `debitCredits` structurally never charged.
+ * The guard is `isCreditMeteredUser`, the same predicate the debit authority
+ * uses, and these tests pin BOTH directions.
+ *
+ * ⚠️ THE COHORT IT REFUSES SHRANK ON 2026-08-31. The owner put the trial back
+ * on credits (*"but still issue credits"*), so a trialing account is metered,
+ * IS charged, and can therefore hold what an operator puts in. The trial cases
+ * below are INVERTED to say so. What is still refused is a tier that genuinely
+ * never spends — LITE, FREE, ADMIN, ULTRA with no live trial marker — and that
+ * is asserted from both sides so the inversion cannot be mistaken for the guard
+ * being weakened.
  */
 describe("accounts that cannot hold credits are REFUSED, with the reason", () => {
   it.each(["LITE", "FREE"] as const)(
@@ -327,10 +335,15 @@ describe("accounts that cannot hold credits are REFUSED, with the reason", () =>
     },
   );
 
-  it("⚠️ A TRIAL-FUNDED account is refused even though its tier resolves to MAX", async () => {
-    // THE REGRESSION. A trial has no subscription and a future end date, so
-    // `resolveEffectivePlan` returns MAX — a metered tier — while
-    // `isCreditMeteredUser` correctly says the account is outside the system.
+  it("⛔ INVERTED 2026-08-31 — a TRIAL-FUNDED account CAN hold credits now", async () => {
+    // Owner, 2026-08-31: *"but still issue credits"*. This test used to assert
+    // `ACCOUNT_CANNOT_HOLD_CREDITS` with the message *"wait until the trial
+    // converts"*, on the 2026-08-13 reasoning that a trial was never charged so
+    // credits put into it would be unspendable. Both halves of that are false
+    // now: a trialing creator IS metered (`isCreditMeteredUser`) and IS charged
+    // for EDIT and PREMIUM_POST, so an operator adjustment lands on a balance
+    // they can actually spend. Inverted, not deleted — this is the record of
+    // which way the rule went.
     fp.seedUser({
       id: "u1",
       plan: "MAX",
@@ -345,50 +358,25 @@ describe("accounts that cannot hold credits are REFUSED, with the reason", () =>
       clientRef: "ref-trial-max",
     });
 
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
-    // It names the TRIAL, not the tier — the operator's next action is
-    // different ("wait for it to convert", not "change the plan").
-    expect(res.message).toContain("free trial");
-    expect(res.message).toContain("unspendable");
-    // No CreditAccount was created for an account that can never spend.
-    expect(fp.accounts.size).toBe(0);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(fp.accounts.size).toBe(1);
+    // ⛔ AND NO REFUSAL TEXT SURVIVES ANYWHERE. The old message told an operator
+    // to "wait until the trial converts", which would now be advice to withhold
+    // a fix from an account that can use it.
+    expect(JSON.stringify(res)).not.toContain("free trial");
   });
 
-  // ⚠️ THE FIXTURE'S DATE MOVED FROM PAST TO FUTURE (2026-08-31), AND THE CASE
-  // IS THE STRONGER FOR IT. It used to seed a LAPSED trial to prove the refusal
-  // did not key on the date. With the clock back a lapsed row is no longer
-  // trial-funded, so the refusal it was asserting would have come from the
-  // account simply not being on a trial any more — the case would have passed
-  // while testing nothing. Seeded LIVE, it still proves what it was written to
-  // prove: an account on Ripple's money cannot be handed credits.
-  it("⚠️ a LIVE trial is refused — a trial account can never hold credits", async () => {
-    fp.seedUser({
-      id: "u1",
-      plan: "MAX",
-      stripeSubscriptionId: null,
-      trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
-      trialDecisionMade: false,
-    });
-
-    const res = await postManualCreditAdjustment({
-      ...BASE,
-      amountCredits: 50,
-      clientRef: "ref-trial-past-date",
-    });
-
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
-    expect(res.message).toContain("free trial");
-    expect(fp.accounts.size).toBe(0);
-  });
-
-  it("⚠️ A LEGACY LITE account moved onto a trial is refused too", async () => {
-    // Legacy users are being moved onto the trial while keeping LITE features.
-    // The trial makes them resolve to MAX, so this combination was the sneakiest
-    // way to acquire a credit balance a LITE account must never have.
+  it("⛔ a LEGACY LITE row moved onto a LIVE trial can hold credits — it IS a trial", async () => {
+    // The sneakiest shape in this file, and the one that changed meaning rather
+    // than direction. A LITE row with a live `trialEndsAt` resolves to MAX via
+    // `resolveEffectivePlan`, so it is not "a LITE account acquiring a balance"
+    // — it is a creator ON the MAX trial, who is funded with 27.5 credits by
+    // `grantTrialCredits` like every other trial and spends them like one.
+    //
+    // ⚠️ WHAT KEEPS LITE SAFE IS THE ABSENCE OF THE TRIAL MARKER, NOT THE PLAN
+    // COLUMN. The `it.each(["LITE", "FREE"])` case above — no trial, refused,
+    // no account materialised — is the guard that still holds.
     fp.seedUser({
       id: "u1",
       plan: "LITE",
@@ -403,9 +391,32 @@ describe("accounts that cannot hold credits are REFUSED, with the reason", () =>
       clientRef: "ref-legacy-trial",
     });
 
+    expect(res.ok).toBe(true);
+  });
+
+  it("⛔ a LAPSED trial on a LITE row is STILL refused — the clock is what decides", async () => {
+    // The other side of the case above, and the one that proves it is the TRIAL
+    // doing the work and not the LITE column being ignored. Once the seven days
+    // are up the row resolves to LITE/FREE again, is not metered, and cannot
+    // hold credits — exactly as before this change.
+    fp.seedUser({
+      id: "u1",
+      plan: "LITE",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+      trialDecisionMade: false,
+    });
+
+    const res = await postManualCreditAdjustment({
+      ...BASE,
+      amountCredits: 25,
+      clientRef: "ref-lapsed-lite-trial",
+    });
+
     expect(res.ok).toBe(false);
     if (res.ok) return;
     expect(res.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
+    expect(res.message).toContain("outside the credit system");
     expect(fp.accounts.size).toBe(0);
   });
 

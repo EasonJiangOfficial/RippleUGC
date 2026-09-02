@@ -242,19 +242,28 @@ describe("getPlanStatus().needsDecision — the usage trigger reaches the client
   });
 });
 
-describe("a trialing creator is INVISIBLE to the credit system", () => {
-  it("reports creditMetered: false despite resolving to MAX", async () => {
-    // The regression this exists to prevent: MAX is credit-metered, so a
-    // plan-only check reports `true`, the create page mounts a balance card for
-    // an account with no CreditAccount, and the composer renders a credit cost
-    // for something that is never charged.
+describe("⛔ INVERTED 2026-08-31 — a trialing creator is VISIBLE to the credit system", () => {
+  it("reports creditMetered: true, matching the MAX it resolves to", async () => {
+    // ⚠️ THIS ASSERTED `false` UNTIL 2026-08-31 and the docblock called that
+    // "the regression this exists to prevent". Owner, that day: *"trial is run
+    // out of time"* / *"but still issue credits"*. The trial is funded with
+    // 27.5 credits at signup (`grantTrialCredits`) and spends them for real, so
+    // `creditMetered: true` is now the CONSISTENT answer: the create page
+    // mounting a balance card and the composer rendering a per-post cost are
+    // both true statements about an account that is genuinely charged.
+    //
+    // ⛔ The old concern is not gone, it is satisfied differently: a real
+    // number on a control that debits nothing is still the bug. All three legs
+    // — grant, debit, display — moved in one change, and
+    // lib/credits/__tests__/trial-credit-grant-is-wired.test.ts pins that they
+    // stay together.
     mockTrialingUser();
     mockPublishedPosts(1);
 
     const status = await getPlanStatus("u1");
 
     expect(status?.plan).toBe("MAX");
-    expect(status?.creditMetered).toBe(false);
+    expect(status?.creditMetered).toBe(true);
   });
 
   it("still meters a MAX subscriber who is NOT on a trial", async () => {
@@ -271,10 +280,14 @@ describe("a trialing creator is INVISIBLE to the credit system", () => {
     expect(status?.creditMetered).toBe(true);
   });
 
-  it("does not meter a trialing creator even at zero posts", async () => {
+  it("meters a trialing creator at zero posts too — posting is not the meter", async () => {
+    // Posting through the API is free on every plan and was never what the
+    // credit system counted. The trial's credits buy EDIT and boosted
+    // PREMIUM_POST; a creator who has published nothing is metered exactly the
+    // same as one who has published fifty.
     mockTrialingUser();
     mockPublishedPosts(0);
 
-    expect((await getPlanStatus("u1"))?.creditMetered).toBe(false);
+    expect((await getPlanStatus("u1"))?.creditMetered).toBe(true);
   });
 });

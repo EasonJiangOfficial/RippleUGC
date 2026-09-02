@@ -451,16 +451,25 @@ export const TRIAL_BOOSTED_CAMPAIGN_CAP = 1;
  * nothing. That is the fail-safe direction: it can only ever refuse a boost, and
  * a boost that should not exist costs the owner $25/month forever.
  *
- * @param creditMetered Is this ACCOUNT credit-metered right now — i.e. is it
- *   genuinely paying, not merely trial-funded? Pass `isCreditMeteredUser(user)`
- *   (lib/credits/plans.ts), the SAME predicate `requireCreatorWithPlan` already
- *   computes for every caller with a session. Defaults to `true` (the pre-2026-08-14
- *   behaviour: no cap) so a caller that has not been updated to pass it is
- *   unchanged rather than newly, silently capped. For any plan-eligible
- *   (PRO/MAX) account, `creditMetered === false` can only mean an active,
- *   undecided trial — a real PRO/MAX subscription is ALWAYS credit-metered
- *   (`isCreditMeteredPlan`) — so this parameter IS the trial signal for this
- *   domain; it is not a second, parallel concept.
+ * @param creditMetered ⚠️ THE NAME IS HISTORICAL. The question it asks is
+ *   "is this a REAL account rather than a free trial?", and the trial cap is
+ *   the only thing it drives.
+ *
+ *   ⛔ DO NOT PASS `isCreditMeteredUser(user)`. PASS `!isTrialFunded(user)`
+ *   (lib/trial-gate.ts), or `!trialFunded` from `requireCreatorWithPlan`.
+ *
+ *   Until 2026-08-31 the two were the same value: a trial was outside the
+ *   credit system, so `isCreditMeteredUser` was false for exactly the trial
+ *   cohort and doubled as the trial signal. The owner then put the trial back
+ *   ON credits (*"trial is run out of time"* / *"but still issue credits"* —
+ *   lib/credits/plans.ts), so `isCreditMeteredUser` is now TRUE for a trialing
+ *   MAX and answering this question with it would silently delete the cap: a
+ *   trial would get MAX's full inclusion of three boosted campaigns, each with
+ *   a real partner cost, reversing the 2026-08-14 ruling *"cap it to 1 boosted
+ *   for trial"* without anyone deciding to.
+ *
+ *   Defaults to `true` (the pre-2026-08-14 behaviour: no cap) so a caller that
+ *   has not been updated is unchanged rather than newly, silently capped.
  */
 export function boostedCampaignEntitlement(
   plan: PrismaPlan,

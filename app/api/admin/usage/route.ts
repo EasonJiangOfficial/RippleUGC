@@ -16,7 +16,7 @@ import {
   BOOSTED_CAMPAIGN_WHERE,
   boostedCampaignUsage,
 } from "@/lib/plan/boosted-campaigns";
-import { isCreditMeteredUser } from "@/lib/credits/plans";
+import { isTrialFunded } from "@/lib/trial-gate";
 import { prisma } from "@/lib/prisma";
 
 const VALID_RANGES = new Set(["7", "30", "90"]);
@@ -141,12 +141,19 @@ async function fetchBoostedCampaignCost(): Promise<BoostedCampaignRollup> {
     // read as fully "entitled" (0 unbilled cost) instead of showing the real,
     // grandfathered overage — see boosted-campaign-billing.ts's sweepOneUser
     // grandfathering note for why those campaigns are not auto-suspended.
+    //
+    // ⚠️ `!isTrialFunded`, NOT `isCreditMeteredUser`, SINCE 2026-08-31. This map
+    // feeds `boostedCampaignUsage`'s TRIAL CAP, and the two predicates stopped
+    // agreeing the day the trial went back on credits (lib/credits/plans.ts).
+    // With `isCreditMeteredUser` a trialing row would be measured against MAX's
+    // three instead of the trial's one, and this roll-up would UNDER-report the
+    // exposure it was added to surface.
     const creditMeteredById = new Map(
       users.map(
         (u) =>
           [
             u.id,
-            isCreditMeteredUser({
+            !isTrialFunded({
               plan: planById.get(u.id)!,
               trialEndsAt: u.trialEndsAt,
               stripeSubscriptionId: u.stripeSubscriptionId,

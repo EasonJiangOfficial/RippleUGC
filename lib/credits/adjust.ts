@@ -69,7 +69,6 @@ import {
   postCreditEntryInTx,
   type PostCreditEntryResult,
 } from "./ledger";
-import { isTrialFunded } from "@/lib/trial-gate";
 import { isCreditMeteredUser } from "./plans";
 import { isHalfCreditMultiple } from "./rates";
 import {
@@ -127,10 +126,17 @@ export type CreditAdjustmentRefusal =
    * before it reads any balance), so the balance was money-shaped and
    * unspendable.
    *
-   * The rule is now keyed to the SAME predicate the debit authority uses:
-   * `isCreditMeteredUser`, which is false for LITE, FREE, ADMIN, ULTRA AND
-   * for any trial-funded account regardless of the tier it resolves to. If
-   * credits cannot leave the account, credits must not be put into it.
+   * The rule is keyed to the SAME predicate the debit authority uses:
+   * `isCreditMeteredUser`. The principle is unchanged and is the only one that
+   * matters here — IF CREDITS CANNOT LEAVE THE ACCOUNT, CREDITS MUST NOT BE PUT
+   * INTO IT — but the cohort it excludes shrank on 2026-08-31.
+   *
+   * ⚠️ A TRIAL CAN HOLD CREDITS AGAIN. Owner, 2026-08-31: *"but still issue
+   * credits"*. A trialing creator is metered, is charged for EDIT and
+   * PREMIUM_POST, and can therefore spend anything an operator puts in — so the
+   * refusal below no longer fires for them and its trial-specific sentence has
+   * been deleted rather than left to mislead. What remains excluded is LITE,
+   * FREE, ADMIN and ULTRA: tiers that genuinely never spend.
    *
    * ⚠️ IT IS SIGN-RESTRICTED, NOT SYMMETRIC. A POSITIVE grant is refused,
    * always. A NEGATIVE correction against a balance that already exists is
@@ -239,21 +245,22 @@ export async function resolveCreditHoldability(
     return { canHold: true, plan };
   }
 
-  // Name WHICH reason, because the two need different operator actions: wait
-  // for the trial to convert, versus move the account onto a credit plan.
-  const trialFunded = isTrialFunded(user, now);
-
+  // ⛔ THE TRIAL BRANCH THAT USED TO BE HERE IS GONE (2026-08-31). It said
+  // *"This account is on a free trial, which is outside the credit system
+  // entirely... credits put into it would be unspendable. Wait until the trial
+  // converts"*. Every clause of that is now false: the owner put the trial back
+  // ON credits (*"but still issue credits"*), a trialing creator IS metered
+  // (`isCreditMeteredUser`) and returns `canHold: true` at the check above, and
+  // their credits ARE spendable. Reaching this line therefore means the account
+  // is on a non-metered TIER, which has exactly one operator action.
   return {
     canHold: false,
     plan,
     refusal: "ACCOUNT_CANNOT_HOLD_CREDITS",
-    reason: trialFunded
-      ? "This account is on a free trial, which is outside the credit system entirely: " +
-        "it is never charged and it can never spend a credit, so credits put into it " +
-        "would be unspendable. Wait until the trial converts to Pro or Max, then adjust."
-      : `${plan} is outside the credit system, so this account cannot hold credits. ` +
-        "Only Pro and Max are credit-metered. Move the account to a credit plan first, " +
-        "then adjust.",
+    reason:
+      `${plan} is outside the credit system, so this account cannot hold credits. ` +
+      "Only Pro and Max are credit-metered. Move the account to a credit plan first, " +
+      "then adjust.",
   };
 }
 

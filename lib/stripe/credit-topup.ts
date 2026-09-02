@@ -197,14 +197,28 @@ export async function creditTopupFromCheckoutSession(
    * no-longer-metered plan was safe because "the money was taken, the credits
    * are owed, and they roll over". Two of those three are true. What is false
    * is that the credits are USABLE: `debitCredits` gates on
-   * `isCreditMeteredUser`, which is false for LITE, FREE and every
-   * trial-funded account, so it never spends that balance. The buyer got a
-   * number, not credits — and nothing anywhere said so.
+   * `isCreditMeteredUser`, which is false for LITE and FREE, so it never
+   * spends that balance. The buyer got a number, not credits — and nothing
+   * anywhere said so.
    *
    * The same predicate the debit authority and the admin adjustment tool use,
    * asked here, before anything is written. It is a HOLDABILITY question, not
-   * a tier name: a LITE row moved onto a trial resolves to MAX and still
-   * cannot spend.
+   * a tier name.
+   *
+   * ⚠️ A FUNDED TRIAL IS NO LONGER REFUSED HERE, AND THAT IS CORRECT
+   * (2026-08-31). Owner: *"but still issue credits"*. A trialing creator is
+   * credit-metered now and spends for real, so `resolveCreditHoldability`
+   * answers `canHold: true` and a settled top-up is CREDITED rather than
+   * refused. Refusing it would be the stranding this check exists to prevent,
+   * pointed at the wrong cohort.
+   *
+   * ⛔ THAT IS NOT A WAY TO BUY CREDITS ON THE TRIAL. The refusal for that
+   * lives one layer up, at CHECKOUT: `app/api/credits/topup/route.ts` returns
+   * 403 for any `trialFunded` caller (owner, same day: *"don't allow them to
+   * buy credits on trial"*), so no session is ever minted. This backstop only
+   * decides what to do with a session that nevertheless settled — a plan that
+   * changed between checkout and settlement — and for a spendable balance the
+   * honest answer is to credit it.
    *
    * REFUSE LOUDLY rather than credit quietly. The customer was charged either
    * way — the only thing in our control is whether a human is told. A CRITICAL

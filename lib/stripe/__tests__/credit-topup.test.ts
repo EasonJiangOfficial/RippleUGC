@@ -335,12 +335,46 @@ describe("a Stripe top-up for a LITE user does not silently strand money", () =>
     );
   });
 
-  it("a TRIAL-funded buyer is refused too — the rule is holdability, not a tier name", async () => {
+  it("⛔ INVERTED 2026-08-31 — a TRIAL-funded buyer IS credited, because they can spend it", async () => {
+    // Owner, verbatim: *"but still issue credits"*. This asserted
+    // `CANNOT_HOLD_CREDITS` until that ruling, on the reasoning that a trial
+    // was never charged so a top-up would be a number rather than credits. A
+    // trialing creator is metered now and spends for real, so refusing here
+    // would BE the stranding this whole block exists to prevent — the customer
+    // was charged and the balance is usable. The rule did not change: it is
+    // still holdability, and the answer to it changed.
+    //
+    // ⛔ THIS IS NOT "TRIALS CAN BUY CREDITS". The refusal for that is at
+    // CHECKOUT — `app/api/credits/topup/route.ts` 403s any `trialFunded`
+    // caller (owner, same day: *"don't allow them to buy credits on trial"*),
+    // so no session is minted in the first place. This path only decides what
+    // to do with one that settled anyway.
     fp.seedUser({
       id: "u1",
       plan: "MAX",
       stripeSubscriptionId: null,
       trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
+      trialDecisionMade: false,
+    });
+
+    const res = await creditTopupFromCheckoutSession(session());
+
+    expect(res).toMatchObject({ credited: true, reason: "CREDITED" });
+    expect(fp.ledgerEntries.size).toBe(1);
+    // Nothing to page a human about — the money is not stranded.
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("⛔ a LAPSED trial on a LITE row is STILL refused — LITE is untouched", async () => {
+    // The other side, and the proof the inversion above is the TRIAL being
+    // metered rather than this guard being weakened. Once the clock runs out
+    // the row resolves to LITE/FREE, cannot spend, and the money is stranded
+    // exactly as before.
+    fp.seedUser({
+      id: "u1",
+      plan: "LITE",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() - 86_400_000),
       trialDecisionMade: false,
     });
 

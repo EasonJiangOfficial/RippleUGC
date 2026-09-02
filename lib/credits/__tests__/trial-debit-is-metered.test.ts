@@ -1,16 +1,30 @@
 /**
- * PERMANENT SENTINEL — A TRIALING CREATOR IS NEVER CHARGED AND NEVER REFUSED.
+ * PERMANENT SENTINEL — A TRIALING CREATOR IS CHARGED, AND IS REFUSED AT ZERO.
  *
- * The sibling of `lite-not-metered.test.ts`, for the cohort that is HARDER to
- * get right. LITE is safe because its TIER is not metered. The trial is not:
- * an active trial resolves to MAX, `isCreditMeteredPlan("MAX")` is true, and
- * since the owner deleted `grantTrialCredits` (2026-08-13) the account has NO
- * balance at all. So a tier-level check on this path does not merely mis-report
- * — it refuses the creator's FIRST post with INSUFFICIENT_CREDITS, which is the
- * whole trial turned into a paywall.
+ * ⚠️ THIS FILE WAS `trial-debit-not-metered.test.ts` UNTIL 2026-09-01 and
+ * asserted the exact opposite of its first half. Renamed and rewritten, never
+ * deleted: the second half ("IT DOES NOT LEAK") is a money guard that still
+ * holds unchanged, and the inverted half is the record of which way the rule
+ * went.
  *
- * Every assertion below is a NEGATIVE fact — no charge, no refusal, no account
- * row, no ledger entry — because "nothing happened" is the entire contract.
+ * ═══ THE RULING ════════════════════════════════════════════════════════════
+ * Owner, 2026-08-31: *"trial is run out of time"* / *"but still issue
+ * credits"*, and on the funding: *"I'm subsidizing the trial credits"* /
+ * *"Credit running out during the trial is not a worry for me. That's fine."*
+ * This supersedes 2026-08-13's *"honestly just dont even do credits for the
+ * trial"*, which is what the old version of this file pinned.
+ *
+ * So `debitCreditsInTx` charges a trialing creator for real. The old check (0b)
+ * — a read of the trial columns that returned NOT_CREDIT_METERED before any
+ * write — is gone, and lib/credits/debit.ts carries a tombstone comment in its
+ * place saying why it must not come back.
+ *
+ * ═══ ⛔ WHAT BEING REFUSED DOES *NOT* MEAN ═════════════════════════════════
+ * A trialing creator at zero credits is refused INSUFFICIENT_CREDITS for the
+ * PAID actions — editing and boosted posting — and that is ALL it means. It
+ * does not end their trial (only the seven-day clock does, `isTrialOver`), and
+ * it does not stop them posting: normal API posting is free on every plan and
+ * never reaches this function at all.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -54,82 +68,40 @@ function seedTrialer(id = "u_trial") {
   return id;
 }
 
-describe("the trial's FIRST post — the regression that would paywall the trial", () => {
-  it("is allowed with a ZERO balance and no CreditAccount", async () => {
+describe("the trial SPENDS — a real balance, really debited", () => {
+  /** Fund a trialer the way `grantTrialCredits` does: one 27.5 GRANT. */
+  async function fund(id: string, credits = 27.5) {
+    await fp.client.creditAccount.create({
+      data: { userId: id, balanceCredits: credits, status: "ACTIVE" },
+    });
+  }
+
+  it("charges a funded trial for a boosted post and moves the balance", async () => {
+    // ⚠️ THE INVERSION. This used to assert `{ metered: false, chargedCredits: 0 }`
+    // — the trial's first post was a no-op SUCCESS. It is a real charge now.
     const id = seedTrialer();
+    await fund(id);
 
     const res = await debitCredits({
       userId: id,
       plan: "MAX",
       ...POST,
+      unitCount: 3, // three platforms
       idempotencyKey: "k1",
     });
 
-    expect(res.ok).toBe(true);
     expect(res).toMatchObject({
       ok: true,
-      metered: false,
-      reason: "NOT_CREDIT_METERED",
-      chargedCredits: 0,
+      metered: true,
+      chargedCredits: 1.5, // 3 platforms x PREMIUM_POST(0.5)
+      balanceCredits: 26,
     });
+    expect([...fp.ledgerEntries.values()]).toHaveLength(1);
   });
 
-  it("materialises NO CreditAccount, NO ledger entry, NO cycle event", async () => {
-    // The zero-balance trap: an account row that looks legitimate and that some
-    // future code path will debit. Absence is what makes "not metered"
-    // unambiguous (lib/credits/plans.ts's header).
+  it("charges a funded trial for an EDIT — 4 credits, the rate table's price", async () => {
     const id = seedTrialer();
-
-    await debitCredits({
-      userId: id,
-      plan: "MAX",
-      ...POST,
-      idempotencyKey: "k1",
-    });
-
-    expect([...fp.accounts.values()]).toHaveLength(0);
-    expect([...fp.ledgerEntries.values()]).toHaveLength(0);
-    expect([...fp.cycleEvents.values()]).toHaveLength(0);
-  });
-
-  it("survives all five trial posts without a refusal", async () => {
-    // Not one lucky call — the whole allowance, on an account that never had a
-    // credit to spend.
-    const id = seedTrialer();
-
-    for (let i = 0; i < 5; i += 1) {
-      const res = await debitCredits({
-        userId: id,
-        plan: "MAX",
-        ...POST,
-        refId: `g${i}`,
-        idempotencyKey: `k${i}`,
-      });
-      expect(res.ok).toBe(true);
-      expect(res).toMatchObject({ metered: false });
-    }
-    expect([...fp.ledgerEntries.values()]).toHaveLength(0);
-  });
-
-  it("quoteCredits agrees, so the UI never greys out Schedule", async () => {
-    // A read that disagreed with the debit would block the trial by
-    // PRESENTATION while the server happily allowed it.
-    const id = seedTrialer();
-
-    const q = await quoteCredits(id, "MAX", "PREMIUM_POST", 1);
-
-    expect(q).toMatchObject({
-      metered: false,
-      affordable: true,
-      requiredCredits: 0,
-      shortfallCredits: 0,
-    });
-  });
-
-  it("is not metered for an EDIT either", async () => {
-    // Editing is free during the trial and bounded in units of edits by
-    // lib/editor/trial-subsidy.ts, never by a balance.
-    const id = seedTrialer();
+    await fund(id);
 
     const res = await debitCredits({
       userId: id,
@@ -140,14 +112,135 @@ describe("the trial's FIRST post — the regression that would paywall the trial
       idempotencyKey: "ke1",
     });
 
-    expect(res).toMatchObject({ ok: true, metered: false, chargedCredits: 0 });
+    expect(res).toMatchObject({ ok: true, metered: true, chargedCredits: 4, balanceCredits: 23.5 });
+  });
+
+  it("spends the whole 27.5 across the shape it was sized for, then stops", async () => {
+    // TRIAL_CREDIT_GRANT is DERIVED as 5 x EDIT(4) + 15 x PREMIUM_POST(0.5).
+    // Spending exactly that shape must land on zero with no refusal, and the
+    // NEXT paid action must be refused. Both halves matter: the first proves
+    // the grant is the right size, the second proves the meter is real.
+    const id = seedTrialer();
+    await fund(id);
+
+    for (let i = 0; i < 5; i += 1) {
+      const res = await debitCredits({
+        userId: id,
+        plan: "MAX",
+        action: "EDIT",
+        refType: "EDIT_REQUEST",
+        refId: `e${i}`,
+        idempotencyKey: `ke${i}`,
+      });
+      expect(res.ok, `edit ${i}`).toBe(true);
+    }
+    for (let i = 0; i < 5; i += 1) {
+      const res = await debitCredits({
+        userId: id,
+        plan: "MAX",
+        ...POST,
+        unitCount: 3,
+        refId: `g${i}`,
+        idempotencyKey: `k${i}`,
+      });
+      expect(res.ok, `post ${i}`).toBe(true);
+    }
+
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(0);
+
+    const overdraft = await debitCredits({
+      userId: id,
+      plan: "MAX",
+      ...POST,
+      unitCount: 1,
+      refId: "g_over",
+      idempotencyKey: "k_over",
+    });
+    expect(overdraft).toMatchObject({ ok: false, metered: true, reason: "INSUFFICIENT_CREDITS" });
+  });
+
+  it("⛔ refusing a SPENT trial is a refusal, not an ending", async () => {
+    // Owner: *"Credit running out during the trial is not a worry for me."*
+    // A refusal is the whole effect. `debitCredits` holds no power to write
+    // `trialEndsAt`, `trialDecisionMade` or `plan` — asserted here rather than
+    // reasoned about, because "out of credits" quietly becoming "trial over" is
+    // the exact regression the owner has now ruled against twice.
+    const id = seedTrialer("u_spent");
+    await fp.client.creditAccount.create({
+      data: { userId: id, balanceCredits: 0, status: "ACTIVE" },
+    });
+
+    const res = await debitCredits({
+      userId: id,
+      plan: "MAX",
+      ...POST,
+      idempotencyKey: "k_spent",
+    });
+    expect(res).toMatchObject({ ok: false, reason: "INSUFFICIENT_CREDITS" });
+
+    const row = (await fp.client.user.findUnique({ where: { id } }))!;
+    expect(row.trialEndsAt).toEqual(FUTURE);
+    expect(row.trialDecisionMade).toBe(false);
+    expect(row.plan).toBe("MAX");
+  });
+
+  it("quoteCredits agrees with the debit, so Schedule shows the REAL cost", async () => {
+    // A read that disagreed with the debit would block (or falsely permit) the
+    // trial by PRESENTATION. `PremiumPostCostSuffix` renders off this path, and
+    // it rendering the cost on the Schedule button is the whole visible point
+    // of the change.
+    const id = seedTrialer();
+    await fund(id);
+
+    const q = await quoteCredits(id, "MAX", "PREMIUM_POST", 3);
+
+    expect(q).toMatchObject({
+      metered: true,
+      requiredCredits: 1.5,
+      balanceCredits: 27.5,
+      affordable: true,
+      shortfallCredits: 0,
+    });
+  });
+
+  it("quoteCredits reports the real shortfall once the trial is spent", async () => {
+    const id = seedTrialer();
+    await fund(id, 0.5);
+
+    const q = await quoteCredits(id, "MAX", "EDIT", 1);
+
+    expect(q).toMatchObject({
+      metered: true,
+      requiredCredits: 4,
+      balanceCredits: 0.5,
+      affordable: false,
+      shortfallCredits: 3.5,
+    });
+  });
+
+  it("an UNGRANTED trial fails CLOSED — no account means refused, never free", async () => {
+    // The grant is best-effort at every call site, so a trialing row with no
+    // CreditAccount is reachable when a grant write failed. It must refuse the
+    // paid action rather than hand out free editor work.
+    const id = seedTrialer("u_ungranted");
+
+    const res = await debitCredits({
+      userId: id,
+      plan: "MAX",
+      ...POST,
+      idempotencyKey: "kx",
+    });
+
+    expect(res).toMatchObject({ ok: false, metered: true, reason: "INSUFFICIENT_CREDITS" });
+    expect([...fp.accounts.values()]).toHaveLength(0);
   });
 });
 
-describe("⚠️ IT DOES NOT LEAK — the exemption is exactly one cohort", () => {
+describe("⚠️ IT DOES NOT LEAK — LITE stays out, and everyone else stays in", () => {
   it("STILL CHARGES a paying MAX subscriber", async () => {
-    // The non-vacuity check. If this ever goes green as `metered: false`, the
-    // trial branch has swallowed the entire credit system.
+    // Unchanged from the 2026-08-13 version of this file. It was the
+    // non-vacuity check against the trial branch swallowing the credit system;
+    // with that branch gone it is the plain statement that paying users pay.
     fp.seedUser({
       id: "u_paid",
       plan: "MAX",
@@ -206,5 +299,60 @@ describe("⚠️ IT DOES NOT LEAK — the exemption is exactly one cohort", () =
 
     expect(res.ok).toBe(false);
     expect(res).toMatchObject({ metered: true, reason: "INSUFFICIENT_CREDITS" });
+  });
+});
+
+describe("⛔ LITE IS UNTOUCHED — it never reaches the credit account at all", () => {
+  it("returns NOT_CREDIT_METERED and writes nothing, exactly as before", async () => {
+    // The deleted trial branch sat AFTER the `isCreditMeteredPlan` check, so
+    // removing it could not reach LITE — asserted rather than reasoned about,
+    // because "LITE has 0 credits" and "LITE is outside the credit system" look
+    // identical in a table and behave in opposite ways.
+    fp.seedUser({
+      id: "u_lite",
+      plan: "LITE",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_lite",
+      trialDecisionMade: true,
+    });
+
+    const res = await debitCredits({
+      userId: "u_lite",
+      plan: "LITE",
+      ...POST,
+      idempotencyKey: "kl",
+    });
+
+    expect(res).toMatchObject({
+      ok: true,
+      metered: false,
+      reason: "NOT_CREDIT_METERED",
+      chargedCredits: 0,
+    });
+    expect([...fp.accounts.values()]).toHaveLength(0);
+    expect([...fp.ledgerEntries.values()]).toHaveLength(0);
+
+    const q = await quoteCredits("u_lite", "LITE", "PREMIUM_POST", 4);
+    expect(q).toMatchObject({ metered: false, affordable: true, requiredCredits: 0 });
+  });
+
+  it("ADMIN is unmetered too — never charged, so never refused", async () => {
+    fp.seedUser({
+      id: "u_admin",
+      plan: "ADMIN",
+      trialEndsAt: null,
+      stripeSubscriptionId: "admin-override",
+      trialDecisionMade: true,
+    });
+
+    const res = await debitCredits({
+      userId: "u_admin",
+      plan: "ADMIN",
+      ...POST,
+      idempotencyKey: "ka",
+    });
+
+    expect(res).toMatchObject({ ok: true, metered: false, chargedCredits: 0 });
+    expect([...fp.accounts.values()]).toHaveLength(0);
   });
 });

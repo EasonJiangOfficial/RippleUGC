@@ -42,7 +42,7 @@
  * bug: a trialing user's stored plan is not their effective plan.
  */
 import type { Plan } from "@prisma/client";
-import { isTrialFunded, type TrialFundedUser } from "@/lib/trial-gate";
+import { type TrialFundedUser } from "@/lib/trial-gate";
 
 /**
  * The plans Hyper Credits meter. Everything else is outside the system.
@@ -186,37 +186,51 @@ export function isCreditMeteredPlan(plan: Plan): plan is CreditMeteredPlan {
 /**
  * ═══ THE REAL GATE: IS *THIS ACCOUNT* CREDIT-METERED RIGHT NOW? ════════════
  *
- * `isCreditMeteredPlan` asks about a TIER. This asks about a USER, and the two
- * differ on exactly one cohort — the free trial.
+ * `isCreditMeteredPlan` asks about a TIER. This asks about a USER. Since
+ * 2026-08-31 the two agree again, and this predicate is a thin, deliberate
+ * pass-through — but it is kept, and every credit surface keeps calling it,
+ * because it is the ONE place a user-level carve-out could ever be reinstated.
  *
- * Owner, 2026-08-13: *"honestly just dont even do credits for the trial"*. A
- * trialing creator resolves to MAX (`effectivePlan` / `resolveEffectivePlan`)
- * because MAX is the ENTITLEMENT they get, and MAX is credit-metered — so
- * without this predicate, deleting the trial credit grant would leave every
- * trialing account metered at MAX with a ZERO balance and `debitCredits` would
- * refuse their very FIRST post. The trial would be free in name and a paywall
- * in practice. That is the precise failure the file header describes for LITE
- * ("modelling LITE as a metered plan whose allotment happens to be 0"), and the
- * trial is now the second tenant of the same rule.
+ * ═══ THE TRIAL IS METERED AGAIN (owner, 2026-08-31) ═══════════════════════
+ * Verbatim: *"trial is run out of time"* / *"but still issue credits"*.
  *
- * TRUE requires BOTH: a metered tier AND not currently trial-funded.
+ * Between 2026-08-13 and that ruling this returned FALSE for any `isTrialFunded`
+ * account, which made a trialing creator credit-INVISIBLE everywhere at once:
+ * no balance card, no ledger, no cost on the Schedule button, no debit. The
+ * owner reversed that half. A trialing creator now:
  *
- * ⚠️ TRIAL STATE WINS OVER TIER, NOT THE OTHER WAY ROUND. `isTrialFunded`
- * (lib/trial-gate.ts) is itself false for any account with a truthy
- * `stripeSubscriptionId` — a real `sub_`, the `admin-override` sentinel,
- * `dual-account-max` — so a comped or converted account is metered normally and
- * only a genuinely unpaid, in-window trial is exempted.
+ *   · is GRANTED 27.5 credits when the trial starts (`grantTrialCredits`,
+ *     ./activation.ts — five edits plus fifteen boosted platform-posts,
+ *     derived in ./trial-grant.ts, never typed);
+ *   · SPENDS them — `debitCreditsInTx` charges EDIT and PREMIUM_POST for real
+ *     (its check 0b is now a tombstone comment, not a branch);
+ *   · SEES them — /api/credits/balance reports `{ metered: true }` with real
+ *     numbers, and `PremiumPostCostSuffix` renders the cost on Schedule.
  *
- * ⚠️ ENTITLEMENT IS DELIBERATELY UNTOUCHED. This does NOT change what plan a
- * trialing user resolves to; they keep MAX everywhere MAX means features. The
- * ONLY thing it changes is whether money is counted, which is what the owner
- * removed. Making the trial resolve to LITE instead would have been a smaller
- * diff and would have silently stripped the features the trial is selling.
+ * ⛔ RUNNING OUT OF CREDITS DOES NOT END THE TRIAL. The seven-day clock is the
+ * only ending, and it lives in exactly one predicate — `isTrialOver`
+ * (lib/trial-gate.ts). Nothing here, and nothing downstream of here, may ever
+ * become a second ending. A trialing account at zero credits simply cannot buy
+ * the PAID actions (editing, boosted posting) until the clock runs out or it
+ * subscribes; normal API posting is free on every plan and is never gated on a
+ * balance. The owner has reversed himself on this twice — the clock is the
+ * current and final ruling.
  *
- * The `@/lib/trial-gate` import is the same single exception `effective-plan.ts`
- * and `cycle-driver.ts` already take: that module is genuinely pure (zero
- * imports), so it carries nothing across the Railway worker boundary that
- * `__tests__/boundary.test.ts` enforces.
+ * ⚠️ WHAT DID *NOT* CHANGE, AND MUST NOT:
+ *   · LITE / FREE / ULTRA are still NOT metered. `{ metered: false }` with NO
+ *     numbers is the design, so no `?? 0` anywhere can leak a figure — see the
+ *     file header's "LITE has 0 credits" argument.
+ *   · ADMIN is still NOT metered. It is never charged.
+ *   · The NIGHTLY CRON still grants a trial NOTHING. `rollUserCycle`
+ *     (./cycle-driver.ts) keeps its own `isTrialFunded` early return, and that
+ *     return is load-bearing: a trialing creator resolves to MAX, so falling
+ *     through would hand them MAX's full monthly allotment every month, and
+ *     credits roll over. "Metered" and "entitled to a paid plan's allotment"
+ *     are different questions; only the first one changed.
+ *
+ * ⚠️ ENTITLEMENT IS STILL DELIBERATELY UNTOUCHED. This does not change what
+ * plan a trialing user resolves to; they keep MAX everywhere MAX means
+ * features. It only decides whether money is counted.
  */
 export interface CreditMeteredUser extends TrialFundedUser {
   /** The user's EFFECTIVE plan — never the raw `User.plan` column. */
@@ -225,9 +239,8 @@ export interface CreditMeteredUser extends TrialFundedUser {
 
 export function isCreditMeteredUser(
   user: CreditMeteredUser,
-  now: Date = new Date(),
+  _now: Date = new Date(),
 ): boolean {
-  if (isTrialFunded(user, now)) return false;
   return isCreditMeteredPlan(user.plan);
 }
 

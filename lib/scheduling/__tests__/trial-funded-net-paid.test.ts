@@ -1,45 +1,36 @@
 /**
  * ⛔ "NET-PAID" FOR AN ACCOUNT THE CREDIT SYSTEM DOES NOT METER IS A FACT ABOUT
  *    THE **USER**, NOT ABOUT WHETHER A `CreditAccount` ROW HAPPENS TO EXIST.
- *    (recorded follow-up, 2026-08-14)
  *
- * ═══ WHAT 2026-08-13 FIXED, AND WHAT IT LEFT ═══════════════════════════════
+ * ⚠️ THE FILE NAME IS HISTORICAL. It was written on 2026-08-14, when the
+ * not-metered cohort this guards WAS the free trial. On 2026-08-31 the owner
+ * put the trial back on credits (*"trial is run out of time"* / *"but still
+ * issue credits"*), so a trialing creator is metered, is charged, and is
+ * answered from the LEDGER like any paying MAX. The cohort that still needs
+ * this guard is LITE / FREE / ADMIN, and the cases below are re-seeded onto it
+ * rather than deleted — the PRINCIPLE is what the file exists for and it has
+ * not moved an inch.
+ *
+ * ═══ THE PRINCIPLE ════════════════════════════════════════════════════════
  * `premiumPostChargeState` is the ONE predicate the reschedule seam
- * (`rescheduleNetPaid`, app/api/posts/[id]/route.ts ~3967) uses to decide
- * whether a premium post may stay on the partner rail. Summing Σ DEBIT − Σ
- * REFUND to 0 for a TRIAL-FUNDED creator said "unpaid" about a post that was
- * CORRECTLY free — `debitCreditsInTx` check (0b) writes NO ledger entry for an
- * unmetered user — and the seam downgraded it onto the free API rail. The fix
- * answers `paid: true` for a not-metered user.
+ * (`rescheduleNetPaid`, app/api/posts/[id]/route.ts) uses to decide whether a
+ * premium post may stay on the partner rail. Summing Σ DEBIT − Σ REFUND to 0
+ * for a creator the credit system does not meter says "unpaid" about a post
+ * that was CORRECTLY free — `debitCreditsInTx` writes NO ledger entry for an
+ * unmetered user — and the seam would downgrade it onto the free API rail.
  *
- * ⛳ BUT IT WAS PUT INSIDE THE `if (!account)` BRANCH, so it only applies while
- * the creator has no `CreditAccount` row. The monthly cycle driver does skip
- * trial-funded users (lib/credits/cycle-driver.ts ~305), so that holds for the
- * dominant population — but it is NOT the only thing that materialises an
- * account. `lib/stripe/credit-topup.ts` (~156) creates one for ANY user who
- * buys a credit pack, and says so: "A top-up may be the FIRST thing that
- * materialises a CreditAccount … safe even for a plan that is no longer
- * metered."
+ * ⛳ AND THE ANSWER MUST NOT LIVE INSIDE `if (!account)`. That was the
+ * 2026-08-13 gap: `lib/stripe/credit-topup.ts` materialises a `CreditAccount`
+ * for ANY user in a paid session's metadata, and since 2026-08-31
+ * `grantTrialCredits` materialises one for every trialing signup besides.
+ * Whether a row exists has nothing to do with whether the account is metered.
  *
- * So a trialing creator who buys a top-up acquires an account, falls out of the
- * `!account` branch, sums 0 − 0 = 0, reads `paid: false`, and every premium post
- * they reschedule is silently downgraded off the rail their trial entitles them
- * to. The account's EXISTENCE decided it, which is exactly the thing that has
- * nothing to do with the question.
- *
- * The metering check is the same predicate `debitCredits` check (0b) refuses on,
- * so asking it is what keeps the two sides of the money in agreement no matter
- * which rows exist.
- *
- * ⛳ IT IS ASKED SECOND, NOT FIRST (revised 2026-08-14). Asking it ahead of the
- * ledger bought a `user.findUnique` on EVERY call — including the hot path where
- * a real DEBIT already settles the question — and had to answer before the
- * refunds were counted, so it returned the BARE idempotency key for a
- * not-metered account that was sitting on refunds. `premiumPostChargeState` now
- * reads the ledger first and only consults the `User` when Σ DEBIT − Σ REFUND is
- * NOT positive, which is the only case where a 0 can lie about an unmetered
- * creator. Same answer for every case below, one fewer read on the paid path,
- * and the key is derived from the ledger on every path.
+ * ⛳ IT IS ASKED SECOND, NOT FIRST. Asking it ahead of the ledger bought a
+ * `user.findUnique` on EVERY call — including the hot path where a real DEBIT
+ * already settles the question — and had to answer before the refunds were
+ * counted. `premiumPostChargeState` reads the ledger first and only consults
+ * the `User` when Σ DEBIT − Σ REFUND is NOT positive, which is the only case
+ * where a 0 can lie about an unmetered creator.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -64,8 +55,21 @@ holder.current = fp.client;
 
 const POST_ID = "post-1";
 
-/** MAX, mid-trial, no Stripe subscription — `isTrialFunded` is true, so
- *  `isCreditMeteredUser` is false and no post of theirs writes a ledger entry. */
+/** LITE — outside the credit system by TIER, so no post of theirs ever writes a
+ *  ledger entry and their Σ is 0 for reasons that have nothing to do with debt.
+ *  ⚠️ THIS FIXTURE WAS A TRIALING MAX UNTIL 2026-08-31. It was swapped, not
+ *  removed, because the trial stopped being the unmetered cohort that day and a
+ *  guard seeded onto a cohort that no longer exists tests nothing. */
+const LITE_UNMETERED = {
+  id: "u-lite",
+  plan: "LITE" as const,
+  trialEndsAt: null,
+  stripeSubscriptionId: "sub_live_lite",
+  trialDecisionMade: true,
+};
+
+/** MAX, mid-trial, no Stripe subscription. Metered since 2026-08-31, so this is
+ *  now a case in the GUARDS-THE-GUARD block, not an exemption. */
 const TRIAL_MAX = {
   id: "u-trial",
   plan: "MAX" as const,
@@ -88,32 +92,32 @@ beforeEach(() => {
 });
 
 describe("premiumPostChargeState — a not-credit-metered creator owes nothing", () => {
-  it("reads NET-PAID with no CreditAccount (the 2026-08-13 fix, still holding)", async () => {
-    fp.seedUser(TRIAL_MAX);
-    const state = await premiumPostChargeState(TRIAL_MAX.id, POST_ID);
+  it("reads NET-PAID with no CreditAccount", async () => {
+    fp.seedUser(LITE_UNMETERED);
+    const state = await premiumPostChargeState(LITE_UNMETERED.id, POST_ID);
     expect(state.paid).toBe(true);
   });
 
   it("⛔ reads NET-PAID once a top-up has materialised a CreditAccount, too", async () => {
-    fp.seedUser(TRIAL_MAX);
+    fp.seedUser(LITE_UNMETERED);
     // Exactly what `lib/stripe/credit-topup.ts` does on a credit-pack purchase.
-    await getOrCreateCreditAccount(TRIAL_MAX.id);
+    await getOrCreateCreditAccount(LITE_UNMETERED.id);
 
-    const state = await premiumPostChargeState(TRIAL_MAX.id, POST_ID);
+    const state = await premiumPostChargeState(LITE_UNMETERED.id, POST_ID);
 
     expect(
       state.paid,
-      "a trialing creator who bought a credit pack is downgraded off the premium " +
+      "an unmetered creator who bought a credit pack is downgraded off the premium " +
         "rail on every reschedule — the account's EXISTENCE decided it, not the " +
         "fact that the credit system does not meter them",
     ).toBe(true);
   });
 
   it("the idempotency key is byte-identical either way — nothing about the charge moves", async () => {
-    fp.seedUser(TRIAL_MAX);
-    const before = await premiumPostChargeState(TRIAL_MAX.id, POST_ID);
-    await getOrCreateCreditAccount(TRIAL_MAX.id);
-    const after = await premiumPostChargeState(TRIAL_MAX.id, POST_ID);
+    fp.seedUser(LITE_UNMETERED);
+    const before = await premiumPostChargeState(LITE_UNMETERED.id, POST_ID);
+    await getOrCreateCreditAccount(LITE_UNMETERED.id);
+    const after = await premiumPostChargeState(LITE_UNMETERED.id, POST_ID);
 
     expect(before.idempotencyKey).toBe(scheduledPostChargeKey(POST_ID));
     expect(after.idempotencyKey).toBe(before.idempotencyKey);
@@ -136,6 +140,21 @@ describe("GUARDS THE GUARD — a genuinely metered creator is still answered fro
       "answering `paid: true` for a metered creator would hand the partner a " +
         "premium post nothing billed",
     ).toBe(false);
+  });
+
+  it("⛔ INVERTED 2026-08-31 — a TRIALING MAX is answered from the ledger too", async () => {
+    // This user used to be the whole point of the block above: metered=false,
+    // so `paid: true`, so a reschedule kept the partner rail for free. The owner
+    // put the trial on credits, so a trialing creator now pays for a premium
+    // post like a paying MAX — and a reschedule with no DEBIT for this post is
+    // genuinely unpaid. It is the least obvious consequence of that change and
+    // it is asserted rather than left to be rediscovered.
+    fp.seedUser(TRIAL_MAX);
+    await getOrCreateCreditAccount(TRIAL_MAX.id);
+
+    const state = await premiumPostChargeState(TRIAL_MAX.id, POST_ID);
+
+    expect(state.paid).toBe(false);
   });
 
   it("a MISSING user row is still fail-CLOSED — no row is never a free tier", async () => {

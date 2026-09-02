@@ -1,52 +1,39 @@
 /**
- * ═══ THE 2026-08-31 TRIAL REDESIGN IS HALF-LANDED, AND THIS PINS WHICH HALF ══
+ * ═══ THE 2026-08-31 TRIAL REDESIGN IS FINISHED, AND THIS PINS THAT ══════════
  *
- * Owner, 2026-08-31, verbatim: *"theres no 5 posts and the trial is over, the
- * person can use normal api posting, **they have enough credits for 5 boosted
- * posts**"*. And earlier the same day, on the sidebar widget: *"It should be a
- * credits bar not like a videos left bar."*
+ * ⚠️ THIS FILE WAS `trial-credit-grant-is-unwired.test.ts` UNTIL 2026-09-01.
+ * It was written the day before to pin the BROKEN half-landed state — a real
+ * constant, real arithmetic, real seed data, and no caller. It is RENAMED and
+ * REWRITTEN rather than deleted, exactly as its own docblock instructed:
+ * *"when that lands, this file should be REWRITTEN to assert the new truth,
+ * never deleted to make a half-migration green"*. The three claims it pinned
+ * are now inverted one for one, so a regression to the old state fails here.
  *
- * Read together, those sentences describe a trial that HOLDS credits and SPENDS
- * them on the boosted rail. Three pieces of that shipped:
+ * ═══ THE RULING IT NOW PINS (owner, 2026-08-31) ════════════════════════════
+ * Verbatim: *"trial is run out of time"* / *"but still issue credits"*. And,
+ * on funding it: *"I'm subsidizing the trial credits"* / *"Don't worry about
+ * where they came from. Just issue them"* / *"Credit running out during the
+ * trial is not a worry for me. That's fine."*
  *
- *   1. `TRIAL_CREDIT_GRANT` — 27.5, DERIVED from the rate table
- *      (lib/credits/trial-grant.ts), sized to 5 edits + 15 boosted platform
- *      posts.
- *   2. The sidebar credits bar — `trial.creditsRemaining` on GET
- *      /api/user/plan, read from `getCreditBalance` (lib/plan.ts).
- *   3. `scripts/seed-trial-owner-testing.mts`, which puts the 27.5 on
- *      `trial@ripple.local` so the owner can test against it.
+ * So, precisely:
+ *   · the trial ENDS on the seven-day clock, and ONLY the clock;
+ *   · credits are REAL currency INSIDE that window — granted at trial start,
+ *     actually spent, actually shown;
+ *   · running out of them ends NOTHING. It only means no more PAID actions.
  *
- * TWO DID NOT, and both are silent:
+ * The three legs the old file said were missing, and where they landed:
+ *   1. GRANTED — `grantTrialCredits` (lib/credits/activation.ts), called from
+ *      every path that stamps a fresh `User.trialEndsAt`.
+ *   2. SPENT — `debitCreditsInTx` / `quoteCredits` (lib/credits/debit.ts) no
+ *      longer carry a trial bypass; check (0b) is a tombstone comment.
+ *   3. SHOWN — `isCreditMeteredUser` (lib/credits/plans.ts) no longer excludes
+ *      a trial, so GET /api/credits/balance reports numbers and
+ *      `PremiumPostCostSuffix` renders the cost on the Schedule button.
  *
- *   · NOTHING GRANTS IT IN PRODUCTION. `app/api/auth/register/route.ts` still
- *     carries the 2026-08-13 "NO CREDIT GRANT HERE, AND THAT IS THE DESIGN"
- *     block. A real signup gets no `CreditAccount` at all.
- *   · NOTHING SPENDS IT. `debitCreditsInTx` check (0b) and `quoteCredits` both
- *     return NOT_CREDIT_METERED for a trial-funded user before any balance is
- *     read (pinned behaviourally in ./trial-debit-not-metered.test.ts).
- *
- * ═══ WHY THIS TEST EXISTS RATHER THAN A COMMENT ═══════════════════════════
- * The owner has now reported the missing credit figure on the Schedule button
- * THREE times, and the reason it survived twice is that the code READS as
- * finished: a real constant, real arithmetic, a real docblock quoting the
- * owner, real seed data on the machine he tests from — and no caller. A
- * constant with no production caller looks identical to a shipped feature from
- * every angle except this one.
- *
- * ⚠️ THIS TEST DOES NOT ENDORSE EITHER STATE. It pins the CURRENT one so the
- * next change is deliberate. Finishing the 2026-08-31 ruling means turning on
- * the grant, the debit AND the display in ONE change; when that lands, this
- * file should be REWRITTEN to assert the new truth, never deleted to make a
- * half-migration green. Turning on any ONE of the three alone is the bug this
- * guards: a granted-but-unspent balance freezes the sidebar bar at 27.5
- * forever, and a displayed-but-unspent price puts a real-looking number on a
- * button that debits nothing.
- *
- * Verified against the local dev DB on 2026-09-01: `trial@ripple.local` (MAX,
- * trialEndsAt 2026-09-08, no subscription) held exactly 27.5 credits, and
- * `newtest@ripple.local` — the same cohort, registered through the real route —
- * held no `CreditAccount` at all. That pair IS the finding.
+ * ⛔ ALL THREE OR NONE. Turning any ONE of them off alone is the bug the old
+ * file guarded and this one still guards from the other side: a granted-but-
+ * unspent balance freezes the sidebar bar at 27.5 forever, and a displayed-but-
+ * unspent price puts a real-looking number on a button that debits nothing.
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -85,61 +72,137 @@ function sourceFiles(dirs: readonly string[]): string[] {
 
 const GRANT_MODULE = path.join(ROOT, "lib", "credits", "trial-grant.ts");
 
-describe("TRIAL_CREDIT_GRANT — defined, documented, and unwired", () => {
-  it("is still the derived 27.5, so the finding is about wiring and not arithmetic", () => {
+function read(...parts: string[]): string {
+  return fs.readFileSync(path.join(ROOT, ...parts), "utf8");
+}
+
+describe("TRIAL_CREDIT_GRANT — derived, and WIRED", () => {
+  it("is still the derived 27.5 — the wiring changed, the arithmetic did not", () => {
+    // 5 x EDIT(4) + 15 x PREMIUM_POST(0.5). ⛔ Do not type this number into
+    // lib/credits/trial-grant.ts; it is computed from the rate table on
+    // purpose, so it moves with a new table version by construction.
     expect(TRIAL_CREDIT_GRANT).toBe(27.5);
   });
 
-  it("has no production caller: only a local seed script imports it", () => {
+  it("HAS a production consumer — the applier lives in lib/credits/activation.ts", () => {
     const importers = sourceFiles(["lib", "app", "worker", "scripts"])
       .filter((f) => f !== GRANT_MODULE)
-      // An IMPORT of the module, not a mention of the name — four production
-      // files (lib/plan.ts, lib/trial-gate.ts, lib/editor/creator-session.ts
-      // and the balance route) DISCUSS the grant in prose and none of them
-      // consumes it, which is the whole shape of this finding.
+      // An IMPORT of the module, not a mention of the name. ⚠️ The path is
+      // written BOTH ways in the tree — `@/lib/credits/trial-grant` from
+      // outside the folder and a bare `./trial-grant` from its siblings — and
+      // matching only the first form is what made the original version of this
+      // assertion miss the applier sitting next door.
       .filter((f) =>
-        /^\s*import\s[^;]*?["']@?[./\w-]*credits\/trial-grant["']/m.test(
+        /^\s*import\s[^;]*?["'](?:@\/lib\/credits|\.{1,2})\/trial-grant["']/m.test(
           fs.readFileSync(f, "utf8"),
         ),
       )
       .map((f) => path.relative(ROOT, f))
       .sort();
 
-    // ⚠️ If this list ever grows a `lib/` or `app/` entry, the grant has been
-    // wired and the whole docblock above is stale — rewrite it, and rewrite
-    // app/api/credits/balance/route.ts's trial branch in the SAME change.
-    expect(importers).toEqual(["scripts/seed-trial-owner-testing.mts"]);
+    // ⚠️ THE INVERSION OF THE OLD ASSERTION. This list used to be the seed
+    // script ALONE, and that was the entire finding: a constant with no
+    // production caller looks identical to a shipped feature from every angle
+    // except this one. `lib/credits/activation.ts` is what makes it real.
+    expect(importers).toContain("lib/credits/activation.ts");
+    // The balance route reports it as a trial's allotment instead of MAX's 190.
+    expect(importers).toContain("app/api/credits/balance/route.ts");
+
+    // And the barrel re-exports it, which is how the rest of the app reaches
+    // both the number and the applier. A re-export is not an import, so it is
+    // asserted on the text rather than through the scan above.
+    expect(read("lib", "credits", "index.ts")).toMatch(
+      /export \{[^}]*TRIAL_CREDIT_GRANT[^}]*\} from "\.\/trial-grant";/,
+    );
+    expect(read("lib", "credits", "index.ts")).toMatch(/grantTrialCredits/);
   });
 
-  it("is not granted at registration — the 2026-08-13 block still stands", () => {
-    const register = fs.readFileSync(
-      path.join(ROOT, "app", "api", "auth", "register", "route.ts"),
-      "utf8",
-    );
-    expect(register).toMatch(/NO CREDIT GRANT HERE/);
-    // The route may still DESCRIBE the deleted `grantTrialCredits` in that
-    // block — it does, at length — so the pin is on the IMPORTS, which is
-    // where a re-wiring would actually have to show up.
-    expect(register).not.toMatch(/^import .*credits\/trial-grant/m);
-    expect(register).not.toMatch(/^import .*credits\/cycle/m);
+  it("IS granted at registration — the 2026-08-13 block is gone", () => {
+    const register = read("app", "api", "auth", "register", "route.ts");
+    // The old block's headline. Its removal is the point.
+    expect(register).not.toMatch(/NO CREDIT GRANT HERE/);
+    expect(register).toMatch(/^import \{ grantTrialCredits \} from "@\/lib\/credits";$/m);
+    expect(register).toMatch(/await grantTrialCredits\(userId\)/);
+  });
+
+  it("is granted from EVERY path that starts a trial, not just registration", () => {
+    // ⛔ A trial that starts anywhere else and is NOT funded is a creator on a
+    // MAX entitlement with no money in it, refused on their first edit. Each
+    // of these files stamps a fresh `User.trialEndsAt`.
+    for (const parts of [
+      ["app", "api", "auth", "register", "route.ts"], // email registration
+      ["lib", "auth.ts"], // Google first sign-in
+      ["app", "api", "admin", "route.ts"], // the operator trialDays control
+      ["lib", "connected-account", "trial-restore.ts"], // admin false-positive undo
+      ["scripts", "migrate-pre-v2-users-to-trial.ts"], // the V1 migration sweep
+    ]) {
+      expect(read(...parts), parts.join("/")).toMatch(/grantTrialCredits/);
+    }
+  });
+
+  it("grants ONCE per account for its whole lifetime — no window in the key", () => {
+    const activation = read("lib", "credits", "activation.ts");
+    // ⛔ The idempotency key is the credit ACCOUNT id and nothing else. A key
+    // carrying a date, a trial window, or a cycle would let an operator mint
+    // 27.5 credits per toggle of the admin trial control.
+    expect(activation).toMatch(/idempotencyKey: `credit-trial-grant:\$\{account\.id\}`/);
+    // ⛔ AND IT IS NOT A CYCLE GRANT. No cycleKey, no CreditCycleEvent — a
+    // cycle grant would claim a billing period the trial has not paid for.
+    const fn = activation.slice(activation.indexOf("export async function grantTrialCredits"));
+    expect(fn).not.toMatch(/cycleKey/);
+    expect(fn).not.toMatch(/creditCycleEvent/);
   });
 });
 
-describe("display and charging agree about a trial — there is no asymmetry", () => {
-  const FUTURE = new Date(Date.now() + 5 * 86_400_000);
-  const trial = { plan: "MAX" as const, stripeSubscriptionId: null, trialEndsAt: FUTURE };
+describe("the three legs are all on — grant, spend, display", () => {
+  it("NOTHING SPENDS IT is over: debit.ts carries no trial bypass", () => {
+    const debit = read("lib", "credits", "debit.ts");
+    // The bypass read the trial columns to decide. No executable reference to
+    // `isTrialFunded` may remain — only the tombstone comments that explain
+    // why it left.
+    expect(debit).not.toMatch(/^import .*trial-gate/m);
+    expect(debit).not.toMatch(/if \(trialUser && isTrialFunded/);
+  });
 
-  it("the USER predicate that gates every credit surface says a trial is not metered", () => {
-    // `isCreditMeteredUser` is what `GET /api/credits/balance` answers on
-    // (via `requireCreatorWithPlan`), so `{ metered: false }` for a trial —
-    // which is why `PremiumPostCostSuffix` renders nothing on the Schedule
-    // button. That is CONSISTENT with the charge path, not a display bug.
-    expect(isCreditMeteredUser(trial)).toBe(false);
-    // The TIER is metered. The user is not. That gap is the whole subject.
+  it("the USER predicate that gates every credit surface says a trial IS metered", () => {
+    const FUTURE = new Date(Date.now() + 5 * 86_400_000);
+    const trial = { plan: "MAX" as const, stripeSubscriptionId: null, trialEndsAt: FUTURE };
+    // ⚠️ THE INVERSION. This used to be `false`, and that single value is what
+    // made a trialing creator credit-INVISIBLE everywhere at once: no balance
+    // card, no ledger, and no cost on the Schedule button.
+    expect(isCreditMeteredUser(trial)).toBe(true);
+    // The TIER was always metered. The gap between the two is what closed.
     expect(isCreditMeteredPlan(trial.plan)).toBe(true);
   });
 
-  it("LITE and ADMIN are outside the credit system for their own reasons, untouched", () => {
+  it("⛔ ZERO CREDITS IS NOT AN ENDING — only the clock is", () => {
+    // The trial's END lives in exactly one predicate and it reads one column.
+    // Owner, 2026-08-31: *"trial is run out of time"*. He has reversed himself
+    // on this twice; the clock is the current and final ruling.
+    const gate = read("lib", "trial-gate.ts");
+    const isTrialOver = gate.slice(
+      gate.indexOf("export function isTrialOver"),
+      gate.indexOf("export function needsTrialDecision"),
+    );
+    expect(isTrialOver).toMatch(/user\.trialEndsAt\.getTime\(\) <= now\.getTime\(\)/);
+    // ⛔ Nothing about a balance, a credit, or a post count may appear in it.
+    for (const forbidden of [/balance/i, /credit/i, /trialPostsPublished/, /scheduledPosts/]) {
+      expect(isTrialOver).not.toMatch(forbidden);
+    }
+  });
+
+  it("⛔ the nightly cron still grants a trial NOTHING — 27.5 once, not 190 a month", () => {
+    // The single most dangerous consequence of metering the trial: a trialing
+    // creator resolves to MAX, so without this skip the cycle driver would hand
+    // them MAX's full monthly allotment, every month, permanently — credits
+    // roll over and nothing sweeps them.
+    const driver = read("lib", "credits", "cycle-driver.ts");
+    expect(driver).toMatch(/if \(isTrialFunded\(user, now\)\) \{/);
+  });
+});
+
+describe("LITE and ADMIN are untouched by any of it", () => {
+  it("stay outside the credit system, each for its own reason", () => {
     for (const plan of ["LITE", "FREE", "ADMIN"] as const) {
       expect(isCreditMeteredPlan(plan)).toBe(false);
       expect(
@@ -148,12 +211,23 @@ describe("display and charging agree about a trial — there is no asymmetry", (
     }
   });
 
-  it("a PAYING MAX subscriber is still metered — the exemption is trial-only", () => {
+  it("a LITE user on a (nonsensical) trial marker is STILL not metered", () => {
+    // Tier wins for a non-metered tier: the trial change may not drag LITE in.
+    expect(
+      isCreditMeteredUser({
+        plan: "LITE",
+        stripeSubscriptionId: null,
+        trialEndsAt: new Date(Date.now() + 86_400_000),
+      }),
+    ).toBe(false);
+  });
+
+  it("a PAYING MAX subscriber is still metered — nothing regressed upward", () => {
     expect(
       isCreditMeteredUser({
         plan: "MAX",
         stripeSubscriptionId: "sub_live",
-        trialEndsAt: FUTURE,
+        trialEndsAt: new Date(Date.now() + 5 * 86_400_000),
       }),
     ).toBe(true);
   });

@@ -122,7 +122,7 @@ import {
   CREDIT_EFFECTIVE_PLAN_SELECT,
   resolveEffectivePlan,
 } from "@/lib/credits/effective-plan";
-import { isCreditMeteredUser } from "@/lib/credits/plans";
+import { isTrialFunded } from "@/lib/trial-gate";
 import { getCreditBalance } from "@/lib/credits/account";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "@/lib/credits/tx";
 import { createNotification } from "@/lib/notification-service";
@@ -1537,12 +1537,23 @@ async function sweepOneUser(
   // partner cost is NOT recouped by this change; unwinding pre-existing
   // over-cap trial boosts (if ever wanted) needs a deliberate one-time
   // operator action, not an automatic side effect of this constant.
-  const creditMetered = isCreditMeteredUser(
+  //
+  // ⚠️ `!isTrialFunded`, NOT `isCreditMeteredUser`, SINCE 2026-08-31. The
+  // grandfathering note above rests on "a trial account never holds a
+  // CreditAccount", and that stopped being true the day the trial started
+  // being funded (`grantTrialCredits`, lib/credits/activation.ts) — a trialing
+  // row now HAS an account, so the GRANT-FIRST gate no longer shields it and
+  // this line became live code. With `isCreditMeteredUser` (now true for a
+  // trialing MAX) the roster would treat a trial as fully entitled and this
+  // sweep would start charging trials 30 credits per campaign per month
+  // against a 27.5-credit grant. The trial cap is the answer this argument
+  // wants, so it asks the question that still means it.
+  const notTrialFunded = !isTrialFunded(
     { plan, trialEndsAt: user.trialEndsAt, stripeSubscriptionId: user.stripeSubscriptionId },
     now,
   );
   const stickyIds = await stickyPaidCampaignIds(prisma, user.id, live);
-  const roster = splitBoostedCampaignRoster(plan, live, 0, creditMetered, stickyIds);
+  const roster = splitBoostedCampaignRoster(plan, live, 0, notTrialFunded, stickyIds);
   summary.included += roster.included.length;
 
   // Roster order: the campaigns held LONGEST are charged first and therefore

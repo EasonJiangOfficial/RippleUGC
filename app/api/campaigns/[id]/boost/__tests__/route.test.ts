@@ -75,10 +75,14 @@ describe("GET — the quote the creator sees before confirming", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ chargeCredits: 50 });
+    // `creditMetered` here is the route's `!trialFunded` — the TRIAL CAP's
+    // input, not a metering answer. See the route for why the two parted ways
+    // on 2026-08-31.
     expect(previewCampaignBoostMock).toHaveBeenCalledWith({
       userId: "u1",
       plan: "PRO",
       campaignId: "c1",
+      creditMetered: true,
     });
   });
 

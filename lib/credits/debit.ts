@@ -49,7 +49,6 @@ import { isCreditMeteredPlan } from "./plans";
 // The same single `@/lib/trial-gate` exception `plans.ts`, `effective-plan.ts`
 // and `cycle-driver.ts` take — the module is pure (zero imports), so it carries
 // nothing across the Railway worker boundary. See __tests__/boundary.test.ts.
-import { isTrialFunded } from "@/lib/trial-gate";
 import { creditSpendRefusal } from "./kill-switch";
 import { IdempotencyPayloadMismatchError } from "./errors";
 import { postCreditEntryInTx } from "./ledger";
@@ -193,44 +192,41 @@ export async function debitCreditsInTx(
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // (0b) A FREE TRIAL IS OUTSIDE THE CREDIT SYSTEM TOO (owner, 2026-08-13).
+  // ⛔ (0b) THERE IS NO TRIAL BYPASS HERE ANY MORE. A TRIAL SPENDS FOR REAL.
   //
-  // "honestly just dont even do credits for the trial". A trialing creator
-  // resolves to MAX — a metered tier — so check (0) above does NOT catch them,
-  // and since `grantTrialCredits` was deleted they have a ZERO balance. Without
-  // this branch every trial account would be refused INSUFFICIENT_CREDITS on
-  // its FIRST post: the trial free in name, a paywall in practice.
+  // Owner ruling, 2026-08-31, verbatim: *"trial is run out of time"* / *"but
+  // still issue credits"*. Between 2026-08-13 and that ruling this function
+  // read the user's trial columns and returned `NOT_CREDIT_METERED` for any
+  // `isTrialFunded` account before any write — the trial was credit-INVISIBLE.
+  // The owner reversed that half: the seven-day clock is still the ONLY thing
+  // that ends a trial (`isTrialOver`, lib/trial-gate.ts), and inside that
+  // window the 27.5 credits `grantTrialCredits` issues at trial start are REAL
+  // currency that EDIT and PREMIUM_POST actually deduct.
   //
-  // Placed here, in the ONE function that is "the only authority" on a charge,
-  // rather than at the ~7 call sites that ask `isCreditMeteredPlan` — a guard
-  // every caller must remember is a guard some caller will forget, and the one
-  // that forgets it is a creator blocked mid-trial.
+  // ⛔ DO NOT RE-ADD THE BYPASS, AND DO NOT ADD ANYTHING THAT ENDS A TRIAL ON
+  // AN EMPTY BALANCE. A trialing account at zero credits is refused
+  // INSUFFICIENT_CREDITS for the PAID actions (editing, boosted posting) and
+  // nothing else: normal API posting is free on every plan and never reaches
+  // this function, so a spent trial keeps posting until its clock runs out.
+  // "Zero credits" and "trial over" are different facts and only the second
+  // one is a date.
   //
-  // ⚠️ IT COSTS ONE SMALL READ, AND ONLY ON A METERED TIER. LITE/FREE/ADMIN
-  // already returned above and never reach it, so the LITE guarantee ("never
-  // touches CreditAccount at all") is unchanged. The read is two columns from
-  // the row we are about to charge, inside the caller's transaction, so the
-  // trial state and the charge see one snapshot.
+  // The account that makes this safe is granted at trial START, by every path
+  // that stamps `User.trialEndsAt` (see `grantTrialCredits`,
+  // lib/credits/activation.ts). A trialing row with NO CreditAccount therefore
+  // means the grant failed, and it fails CLOSED here — the absent account
+  // refuses the charge below, exactly as it does for any other metered user.
   //
-  // ⚠️ FAIL-CLOSED ON A MISSING ROW. No user row ⇒ `isTrialFunded` is not
-  // consulted and we fall through to the normal metered path, where the absent
-  // CreditAccount refuses the charge. A missing user is a bug or a race, never
-  // a free tier.
+  // ⚠️ LITE / FREE / ADMIN ARE UNAFFECTED. They returned at check (0) above on
+  // `isCreditMeteredPlan` and never reached this comment, so LITE still never
+  // touches CreditAccount at all and ADMIN is still never charged.
+  //
+  // ⚠️ THE NIGHTLY CRON STILL GRANTS A TRIAL NOTHING. `rollUserCycle`
+  // (./cycle-driver.ts) keeps its own `isTrialFunded` early return, which is a
+  // DIFFERENT question: a trialing creator resolves to MAX, and MAX's monthly
+  // allotment belongs to a paying subscriber. The trial's funding is one flat
+  // 27.5 grant, never a recurring allotment.
   // ══════════════════════════════════════════════════════════════════════════
-  const trialUser = await tx.user.findUnique({
-    where: { id: input.userId },
-    select: { stripeSubscriptionId: true, trialEndsAt: true },
-  });
-  if (trialUser && isTrialFunded(trialUser)) {
-    return {
-      ok: true,
-      metered: false,
-      reason: "NOT_CREDIT_METERED",
-      plan: input.plan,
-      chargedCredits: 0,
-      balanceCredits: 0,
-    };
-  }
 
   const requiredCredits = priceCredits(input.action, input.unitCount ?? 1);
 
@@ -397,26 +393,13 @@ export async function quoteCredits(
   // affordable, so a UI that disables the Schedule button on `!affordable`
   // never disables it for a LITE user.
   //
-  // ⚠️ AND THE SAME TRIAL RULE (2026-08-13). A trialing creator resolves to MAX
-  // with a zero balance, so a plan-only check would report `affordable: false`
-  // and the UI would grey out Schedule and render an upsell for an account the
-  // debit path will happily let through. This read must agree with
-  // `debitCreditsInTx` or the trial is blocked by presentation instead of by
-  // policy.
+  // ⛔ AND NO TRIAL BYPASS, SINCE 2026-08-31. A trialing creator is metered like
+  // any other MAX account, so this quote returns their REAL balance and their
+  // REAL shortfall — which is the whole point: `PremiumPostCostSuffix` renders
+  // the cost on the Schedule button from this, and the owner asked three times
+  // to see it. This must keep agreeing with `debitCreditsInTx` (check 0b there)
+  // or the trial is blocked by presentation instead of by policy.
   if (!isCreditMeteredPlan(plan)) {
-    return {
-      metered: false,
-      requiredCredits: 0,
-      balanceCredits: 0,
-      affordable: true,
-      shortfallCredits: 0,
-    };
-  }
-  const trialUser = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { stripeSubscriptionId: true, trialEndsAt: true },
-  });
-  if (trialUser && isTrialFunded(trialUser)) {
     return {
       metered: false,
       requiredCredits: 0,

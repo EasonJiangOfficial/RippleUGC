@@ -482,23 +482,23 @@ describe("fail-closed plumbing", () => {
     expect(fp.ledgerEntries.size).toBe(0);
   });
 
-  it("⚠️ INVERTED 2026-08-13 — an ACTIVE trial resolves to MAX and is NOT charged", async () => {
-    // ═══ WHAT THIS ASSERTED BEFORE, AND WHY IT MOVED ═══════════════════════
-    // It asserted `MAX_CREDITS - PREMIUM` — an active trial resolved to MAX,
-    // and MAX is credit-metered, so the trial's posts were charged against the
-    // credits registration had granted it.
+  it("⛔ RE-INVERTED 2026-08-31 — an ACTIVE trial resolves to MAX and IS charged", async () => {
+    // ═══ THIS ASSERTION HAS NOW MOVED TWICE, AND THIS IS THE RECORD ════════
+    // Originally: `MAX_CREDITS - PREMIUM`. An active trial resolved to MAX, MAX
+    //   is credit-metered, so the trial's boosted posts were charged.
+    // 2026-08-13: the owner removed credits from the trial outright (*"honestly
+    //   just dont even do credits for the trial"*), so this asserted the balance
+    //   was UNTOUCHED and only the GRANT entry existed.
+    // 2026-08-31: he reversed that (*"trial is run out of time"* / *"but still
+    //   issue credits"*). The trial is funded with 27.5 credits at signup and
+    //   spends them for real, so the original assertion is correct again.
     //
-    // The owner removed credits from the trial entirely (2026-08-13): "honestly
-    // just dont even do credits for the trial, just do 5 posts actually
-    // posted". `grantTrialCredits` is deleted, so a trialing account has NO
-    // balance — charging it would refuse its FIRST post with
-    // INSUFFICIENT_CREDITS and make the free trial a paywall.
-    //
-    // ⚠️ THE BALANCE IS SEEDED ANYWAY, ON PURPOSE. A real trialing account
-    // could not have one, and that is exactly why it is here: it proves the
-    // exemption is decided by TRIAL STATE and not by an empty balance. Assert
-    // the credits are UNTOUCHED, which a "there was nothing to spend" bug
-    // could not fake.
+    // ⚠️ THE PLAN COLUMN IS DELIBERATELY "FREE" AND THE TRIAL DATE IS WHAT
+    // DECIDES. `resolveEffectivePlan` returns MAX for a live `trialEndsAt`
+    // whatever the stored column says — 135 of 139 production MAX users are
+    // trial-created — so this fixture proves the charge follows the EFFECTIVE
+    // plan and not the raw column, in the direction where getting it wrong
+    // means charging nobody.
     fp.seedUser({
       id: USER,
       plan: "FREE",
@@ -509,8 +509,31 @@ describe("fail-closed plumbing", () => {
     await grantCycleCredits({ userId: USER, plan: "MAX", cycleKey: "2026-07" });
 
     await createScheduledPostRow(intent({ plan: null }), insert());
-    expect([...fp.accounts.values()][0].balanceCredits).toBe(MAX_CREDITS);
-    expect(fp.ledgerEntries.size).toBe(1); // the GRANT only — no DEBIT
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(MAX_CREDITS - PREMIUM);
+    expect(fp.ledgerEntries.size).toBe(2); // the GRANT and the DEBIT
+  });
+
+  it("⛔ and the charge does NOT end the trial — only the clock does", async () => {
+    // Owner, 2026-08-31: *"Credit running out during the trial is not a worry
+    // for me. That's fine."* A debit moves a balance and nothing else; it holds
+    // no power over `trialEndsAt`, `trialDecisionMade` or `plan`. Pinned here
+    // because "out of credits" quietly becoming "trial over" is the regression
+    // the owner has now ruled against twice.
+    const ENDS = new Date(Date.now() + 86_400_000);
+    fp.seedUser({
+      id: USER,
+      plan: "FREE",
+      trialEndsAt: ENDS,
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    await grantCycleCredits({ userId: USER, plan: "MAX", cycleKey: "2026-07" });
+
+    await createScheduledPostRow(intent({ plan: null }), insert());
+
+    const row = (await fp.client.user.findUnique({ where: { id: USER } }))!;
+    expect(row.trialEndsAt).toEqual(ENDS);
+    expect(row.trialDecisionMade).toBe(false);
   });
 });
 

@@ -6,6 +6,7 @@ import { sendVerificationEmail } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { randomInt } from "crypto";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
+import { grantTrialCredits } from "@/lib/credits";
 import { attributeSignup } from "@/lib/referral/attribution";
 import { hashIp, readReferralCodeFromRequest } from "@/lib/referral/cookie";
 import { SOLD_TIERS } from "@/lib/pricing-display";
@@ -186,25 +187,31 @@ export async function POST(req: NextRequest) {
       userId = created.id;
     }
 
-    // ⚠️ NO CREDIT GRANT HERE, AND THAT IS THE DESIGN (owner, 2026-08-13).
+    // ══════════════════════════════════════════════════════════════════════
+    // FUND THE TRIAL. Owner, 2026-08-31: *"but still issue credits"*.
     //
-    // This used to call `grantTrialCredits(userId)` to fund the trial, because
-    // `registrationDefaults` above hands out MAX + a 7-day trial and MAX was
-    // credit-metered — so without a grant the creator's first post was refused
-    // INSUFFICIENT_CREDITS. The owner removed credits from the trial outright
-    // ("honestly just dont even do credits for the trial, just do 5 posts
-    // actually posted"), so the grant is gone and so is the reason for it: a
-    // trialing account is no longer metered at all (`isCreditMeteredUser`,
-    // lib/credits/plans.ts), and the trial is bounded by a COUNT of posts that
-    // actually went out (lib/trial-posts.ts).
+    // `registrationDefaults` above stamps `trialEndsAt` — this IS a trial
+    // starting, so it is one of the five places that must call the grant (see
+    // `grantTrialCredits`, lib/credits/activation.ts, for the full list). It
+    // reverses the 2026-08-13 block that stood here, which removed the grant
+    // because a trialing account was not metered at all. It is metered again.
     //
-    // ⚠️ DO NOT "RESTORE" A ZERO-CREDIT GRANT HERE. Materialising a
-    // CreditAccount with a 0 balance for a trialing user is the exact trap
-    // lib/credits/plans.ts's header forbids for LITE — it looks like a
-    // legitimate metered account, and the first code path that debits it blocks
-    // that user forever. Absence of the row is what makes "not metered"
-    // unambiguous. The account gets its CreditAccount when it converts, from
-    // `grantCreditsOnPlanActivation`.
+    // IDEMPOTENT ON THE ACCOUNT FOR ITS WHOLE LIFETIME, which is what makes it
+    // safe to call from the unverified-re-register branch above too: hammering
+    // the register endpoint on one unverified address re-stamps the trial
+    // window every time and still grants exactly 27.5 credits, once.
+    //
+    // BEST-EFFORT, like every other caller. The user row has already committed
+    // and the verification email is about to go out; failing the whole signup
+    // over a credit write would cost the account to save a support ticket. An
+    // ungranted trial reads as a zero balance, which fails CLOSED at the debit
+    // path rather than handing out free work.
+    // ══════════════════════════════════════════════════════════════════════
+    try {
+      await grantTrialCredits(userId);
+    } catch (grantErr) {
+      console.error("[register] trial credit grant failed:", grantErr);
+    }
 
     const refCode = readReferralCodeFromRequest(req);
     if (refCode) {

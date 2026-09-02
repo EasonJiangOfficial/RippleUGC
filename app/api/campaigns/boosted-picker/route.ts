@@ -76,15 +76,27 @@ import {
 } from "@/lib/plan/boosted-campaigns";
 
 export async function GET() {
-  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
+  const { userId, plan, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  const entitledCount = boostedCampaignEntitlement(plan, 0, creditMetered);
+  // ⚠️ `!trialFunded`, NOT `creditMetered`, SINCE 2026-08-31. Everything the
+  // boosted path does with this flag is the TRIAL CAP — the one included
+  // campaign, the `TRIAL_BOOST_CAP` refusal, and skipping the balance read for
+  // a ceiling no top-up can lift. `isCreditMeteredUser` answered "is this not a
+  // trial?" only as a side effect of the trial being outside the credit system;
+  // the owner put the trial back on credits (*"but still issue credits"*), so
+  // it now says `true` for a trialing MAX. Passing it would hand every trial
+  // MAX's full inclusion of three boosted campaigns, each with a real partner
+  // cost. `trialFunded` asks the question this path actually means, and keeps
+  // the boosted domain behaving exactly as it did before credits came back.
+  const boostedNotTrial = !trialFunded;
+
+  const entitledCount = boostedCampaignEntitlement(plan, 0, boostedNotTrial);
   // ⛔ A SECOND, DIFFERENT NUMBER. `entitledCount` is how many are FREE (Pro
   // 1); this is how many they may HAVE (Pro 3). The picker only ever spends
   // free slots, but the page needs the ceiling to know whether "boost another
   // for 30 credits a month" is still true or whether the answer is Max.
-  const ceilingCount = boostedCampaignCeilingEntitlement(plan, 0, creditMetered);
+  const ceilingCount = boostedCampaignCeilingEntitlement(plan, 0, boostedNotTrial);
 
   try {
     // The creator's OWN, live campaigns — the population this ONBOARDING
@@ -154,8 +166,20 @@ const bodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
+  const { userId, plan, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
+
+  // ⚠️ `!trialFunded`, NOT `creditMetered`, SINCE 2026-08-31. Everything the
+  // boosted path does with this flag is the TRIAL CAP — the one included
+  // campaign, the `TRIAL_BOOST_CAP` refusal, and skipping the balance read for
+  // a ceiling no top-up can lift. `isCreditMeteredUser` answered "is this not a
+  // trial?" only as a side effect of the trial being outside the credit system;
+  // the owner put the trial back on credits (*"but still issue credits"*), so
+  // it now says `true` for a trialing MAX. Passing it would hand every trial
+  // MAX's full inclusion of three boosted campaigns, each with a real partner
+  // cost. `trialFunded` asks the question this path actually means, and keeps
+  // the boosted domain behaving exactly as it did before credits came back.
+  const boostedNotTrial = !trialFunded;
 
   let body: unknown;
   try {
@@ -169,8 +193,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid boostIds" }, { status: 400 });
   }
 
-  const entitledCount = boostedCampaignEntitlement(plan, 0, creditMetered);
-  const ceilingCount = boostedCampaignCeilingEntitlement(plan, 0, creditMetered);
+  const entitledCount = boostedCampaignEntitlement(plan, 0, boostedNotTrial);
+  const ceilingCount = boostedCampaignCeilingEntitlement(plan, 0, boostedNotTrial);
   const ids = Array.from(new Set(parsed.data.boostIds));
 
   // ⛔ REGRESSION (the 150-credit bug): this used to refuse only
@@ -230,7 +254,7 @@ export async function POST(req: NextRequest) {
   // BoostCampaignPanel in the meantime, can never double-apply.
   const results: Array<{ campaignId: string; ok: boolean; reason?: string }> = [];
   for (const id of ids) {
-    const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered });
+    const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered: boostedNotTrial });
     results.push(
       result.ok
         ? { campaignId: id, ok: true }

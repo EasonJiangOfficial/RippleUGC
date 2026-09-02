@@ -45,10 +45,17 @@ import { NextRequest } from "next/server";
 
 import { GET, POST } from "../route";
 
-const asSession = (plan: string, creditMetered = true) => ({
+// ⚠️ THE SECOND ARGUMENT IS `notTrial`, AND IT USED TO BE `creditMetered`
+// (2026-08-31). The route reads `trialFunded` from the session helper now,
+// because `isCreditMeteredUser` stopped being a trial signal the day the owner
+// put the trial back on credits — a trialing MAX is metered AND capped to one
+// boosted campaign, and one boolean can no longer say both. The CASES below did
+// not move an inch: the cap they assert is the same cap.
+const asSession = (plan: string, notTrial = true) => ({
   userId: "u1",
   plan,
-  creditMetered,
+  creditMetered: true,
+  trialFunded: !notTrial,
   error: null,
 });
 
@@ -122,7 +129,7 @@ describe("GET — what the picker shows", () => {
     });
   });
 
-  it("⛔ a TRIAL account (creditMetered: false) is offered the CAPPED count, never MAX's unlimited", async () => {
+  it("⛔ a TRIAL account is offered the CAPPED count, never MAX's unlimited", async () => {
     requireCreatorWithPlanMock.mockResolvedValue(asSession("MAX", false));
     findManyMock.mockResolvedValue([]);
 

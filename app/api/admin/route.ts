@@ -13,6 +13,7 @@ import {
   TRIAL_FREE_POSTS,
   TRIAL_POSTS_SELECT,
 } from "@/lib/trial-gate";
+import { grantTrialCredits } from "@/lib/credits";
 import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
 import { requireAdmin, requireAdminAny, callerAdminGrants } from "@/lib/admin-auth";
@@ -745,6 +746,26 @@ async function patchHandler(req: NextRequest) {
     where: { id: userId },
     data: updateData,
   });
+
+  // FUND A TRIAL THE OPERATOR JUST GRANTED (owner, 2026-08-31: *"but still
+  // issue credits"*). `trialDays > 0` above stamps a fresh `trialEndsAt`, so
+  // this is a trial starting and it owes the same 27.5 credits registration
+  // grants — otherwise an operator-granted trial is a MAX entitlement with no
+  // money in it, and the creator is refused on their first edit.
+  //
+  // ⚠️ ONCE PER ACCOUNT, EVER. The key inside `grantTrialCredits` is the credit
+  // ACCOUNT id with no window in it, so toggling this control off and on again
+  // re-arms the trial CLOCK but never re-mints credits. An operator who means
+  // to re-fund an account uses the audited adjust endpoint
+  // (app/api/admin/credits/[userId]/route.ts) instead, which is the whole
+  // reason that endpoint exists.
+  if (trialDays !== undefined && trialDays !== 0) {
+    try {
+      await grantTrialCredits(userId);
+    } catch (grantErr) {
+      console.error(`[Admin] trial credit grant failed for ${userId}:`, grantErr);
+    }
+  }
 
   if (plan !== undefined) {
     console.log(`[Admin] Set user ${userId} plan to ${plan}`);

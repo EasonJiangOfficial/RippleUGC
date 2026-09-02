@@ -7,18 +7,28 @@
  * partner rail. It used to answer that question by looking for a DEBIT row:
  * no `CreditAccount` ⇒ `paid: false`.
  *
- * A TRIAL-FUNDED creator has no `CreditAccount` — by design, and it is the
- * dominant population (`lib/scheduling/destination.ts` records 135 of
- * production's 140 MAX rows as trial-created). `debitCreditsInTx` check (0b)
- * returns `{ ok: true, metered: false }` for them and writes NO ledger entry,
+ * An account the credit system does not meter has no `CreditAccount` and can
+ * never acquire a DEBIT row: `debitCreditsInTx` returns
+ * `{ ok: true, metered: false }` at its plan check and writes NO ledger entry,
  * so the sum is 0 for a post that was CORRECTLY free. Reading that 0 as
- * "unpaid" downgraded every trialing creator's premium post to the free API
- * rail at reschedule — while the four other rail re-resolutions, which route
- * through `recordScheduledPostPublishable` and never consult paid-ness, kept
- * handing the same post to the Sheet. The trial is sold as "5 videos with
- * autowarmup", and autowarmup IS this rail (lib/plan/premium-rail-gate.ts).
+ * "unpaid" downgrades their premium post to the free API rail at reschedule —
+ * while the four other rail re-resolutions, which route through
+ * `recordScheduledPostPublishable` and never consult paid-ness, keep handing
+ * the same post to the Sheet.
  *
  * `paid` means NOTHING IS OUTSTANDING, not "a DEBIT row exists".
+ *
+ * ═══ ⚠️ THE COHORT MOVED ON 2026-08-31. THE PRINCIPLE DID NOT. ═════════════
+ * Owner, verbatim: *"trial is run out of time"* / *"but still issue credits"*.
+ * Until that ruling the unmetered population this guarded WAS the free trial —
+ * `debitCreditsInTx` check (0b) exempted it and 135 of production's 140 MAX
+ * rows are trial-created. The owner put the trial back ON credits: a trialing
+ * creator is granted 27.5 at signup (`grantTrialCredits`), is charged for
+ * EDIT and PREMIUM_POST, and is therefore answered from the LEDGER like any
+ * paying MAX. The trial cases below are RE-SEEDED onto LITE — the cohort that
+ * genuinely never spends — and inverted where they concern a trial, rather
+ * than deleted: a guard pointed at a cohort that no longer exists tests
+ * nothing, and the record of which way the rule went is worth keeping.
  *
  * ⚠️ THE KEY MUST NOT MOVE. `refundUnplaceableScheduledPost` derives the
  * REFUND key from this function's `idempotencyKey`
@@ -63,9 +73,26 @@ function user(over: Record<string, unknown> = {}) {
   return {
     plan: "MAX",
     // In the FUTURE and no subscription ⇒ Ripple is paying ⇒ `isTrialFunded`.
+    // ⚠️ METERED SINCE 2026-08-31 — see the header. This shape is now a case in
+    // the "METERED account" block, not an exemption.
     trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
     stripeSubscriptionId: null,
     trialDecisionMade: false,
+    ...over,
+  };
+}
+
+/**
+ * The cohort that genuinely never spends: LITE is outside the credit system by
+ * TIER, so its Σ is 0 for reasons that have nothing to do with debt. This is
+ * what the block below actually guards now.
+ */
+function unmeteredUser(over: Record<string, unknown> = {}) {
+  return {
+    plan: "LITE",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_live_lite",
+    trialDecisionMade: true,
     ...over,
   };
 }
@@ -86,14 +113,15 @@ describe("premiumPostChargeState — a NOT-credit-metered account owes nothing",
     expect(scheduledPostChargeKey(POST)).toBe(KEY);
   });
 
-  it("⛳ a TRIAL-FUNDED creator with no CreditAccount is NET-PAID", async () => {
-    db.user.findUnique.mockResolvedValue(user());
+  it("⛳ an UNMETERED creator with no CreditAccount is NET-PAID", async () => {
+    // ⚠️ RE-SEEDED FROM A TRIAL TO LITE ON 2026-08-31 — see the header.
+    db.user.findUnique.mockResolvedValue(unmeteredUser());
 
     const state = await premiumPostChargeState(USER, POST);
 
     // NOT a status code: the NET ledger position. Nothing was debited and
-    // nothing ever can be (`debitCreditsInTx` check 0b), so nothing is
-    // outstanding — the post keeps the premium rail it was granted.
+    // nothing ever can be, so nothing is outstanding — the post keeps the
+    // premium rail it was granted.
     expect(state.paid).toBe(true);
     // BYTE-IDENTICAL. The charge key and `${key}:unplaceable-refund` both.
     expect(state.idempotencyKey).toBe(KEY);
@@ -102,8 +130,15 @@ describe("premiumPostChargeState — a NOT-credit-metered account owes nothing",
     );
   });
 
-  it("a trial creator who ALREADY decided is still trial-funded until the window ends", async () => {
-    db.user.findUnique.mockResolvedValue(user({ trialDecisionMade: true }));
+  it("an ADMIN account is unmetered too — never charged, so never outstanding", async () => {
+    // ⚠️ REPLACES "a trial creator who ALREADY decided is still trial-funded"
+    // (2026-08-31). That case existed to prove `trialDecisionMade` does not end
+    // the exemption early; with the trial metered there is no exemption left for
+    // it to end, and ADMIN is the other tier this branch must keep answering
+    // `true` for. ⛔ ADMIN must not change — it is never charged.
+    db.user.findUnique.mockResolvedValue(
+      unmeteredUser({ plan: "ADMIN", stripeSubscriptionId: "admin-override" }),
+    );
 
     const state = await premiumPostChargeState(USER, POST);
     expect(state.paid).toBe(true);
@@ -169,6 +204,24 @@ describe("premiumPostChargeState — a METERED account is unchanged, and fail-cl
     expect(state.paid).toBe(false);
   });
 
+  it("⛔ INVERTED 2026-08-31 — a TRIAL-FUNDED creator is answered from the LEDGER", async () => {
+    // Owner: *"but still issue credits"*. This exact fixture asserted
+    // `paid: true` until that ruling, and it was the headline case of this
+    // file. A trialing creator is metered now, so a premium post with no DEBIT
+    // for it is genuinely unpaid — their reschedule routes through
+    // `recordScheduledPostPublishable` and is charged, and a trial that has
+    // spent its 27.5 credits drops off the partner rail.
+    //
+    // ⛔ THAT IS A REFUSAL, NOT AN ENDING. Their trial still runs until the
+    // seven-day clock says otherwise (`isTrialOver`, lib/trial-gate.ts);
+    // nothing on this path can write a trial column.
+    db.user.findUnique.mockResolvedValue(user());
+
+    const state = await premiumPostChargeState(USER, POST);
+    expect(state.paid).toBe(false);
+    expect(state.idempotencyKey).toBe(KEY);
+  });
+
   it("a MISSING user row is fail-CLOSED — a bug or a race, never a free tier", async () => {
     db.user.findUnique.mockResolvedValue(null);
 
@@ -232,7 +285,8 @@ describe("premiumPostChargeState — a METERED account is unchanged, and fail-cl
    */
   it("a NOT-metered creator's key still carries the refund it is sitting on", async () => {
     db.creditAccount.findUnique.mockResolvedValue({ id: "acct_1" });
-    db.user.findUnique.mockResolvedValue(user());
+    // ⚠️ RE-SEEDED FROM A TRIAL TO LITE ON 2026-08-31 — see the header.
+    db.user.findUnique.mockResolvedValue(unmeteredUser());
     refundableCreditsMock.mockResolvedValue({
       chargedCredits: 2,
       alreadyRefundedCredits: 2,

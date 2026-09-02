@@ -8,7 +8,21 @@
  * the SWEEP: scope, the three writes (grant / trial flag / cohort marker),
  * and idempotency.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+// The sweep funds every trial it starts (`grantTrialCredits`, 2026-08-31). That
+// is a real Prisma transaction; these tests run against an in-memory fake user
+// delegate and touch no database, so the credit module is stubbed out. What the
+// grant DOES is covered in lib/credits/__tests__/trial-credit-grant.test.ts;
+// what these tests own is the SWEEP.
+vi.mock("@/lib/credits", () => ({
+  grantTrialCredits: vi.fn(async () => ({
+    creditedNow: 27.5,
+    duplicate: false,
+    balanceCredits: 27.5,
+    creditAccountId: "acct_fake",
+  })),
+}));
 import {
   PRE_V2_TRIAL_MIGRATION_PLANS,
   isLegacyPayer,

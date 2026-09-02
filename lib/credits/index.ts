@@ -81,9 +81,11 @@ export {
 export {
   CREDIT_METERED_PLANS,
   isCreditMeteredPlan,
+  isCreditMeteredUser,
   MONTHLY_CREDIT_ALLOTMENT,
   monthlyCreditAllotment,
   type CreditMeteredPlan,
+  type CreditMeteredUser,
 } from "./plans";
 
 // ─── WORKER-SAFE PLAN RESOLUTION ───────────────────────────────────────────
@@ -145,8 +147,23 @@ export {
 // there, and credits roll over so an over-grant is permanent.
 export {
   grantCreditsOnPlanActivation,
+  grantTrialCredits,
   type PlanActivationGrantResult,
+  type TrialCreditGrantResult,
 } from "./activation";
+
+// ─── THE TRIAL GRANT — 27.5 credits, once per account, at trial start ──────
+// Owner, 2026-08-31: "trial is run out of time" / "but still issue credits".
+// The DERIVATION is here (pure, worker-safe); the APPLIER is `grantTrialCredits`
+// above. Read lib/credits/trial-grant.ts before touching the number.
+export {
+  TRIAL_CREDIT_GRANT,
+  TRIAL_GRANT_EDITS,
+  TRIAL_GRANT_PLATFORM_POSTS,
+  TRIAL_GRANT_PLATFORMS_PER_VIDEO,
+  TRIAL_GRANT_VIDEOS,
+  TRIAL_INCLUDED_BOOSTED_CAMPAIGNS,
+} from "./trial-grant";
 
 // ─── THE DRIVER — the cron caller. GRANTS ONLY. ────────────────────────────
 export {

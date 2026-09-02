@@ -741,21 +741,28 @@ export async function premiumPostChargeState(
 
   // ⛔ ONLY A NOT-PAID LEDGER CAN LIE, SO ONLY IT PAYS FOR THE SECOND READ.
   // An account outside the credit system owes nothing by construction:
-  // `debitCredits` check (0b) returns `{ ok: true, metered: false }` and writes
-  // NO entry, so summing their entries can only ever produce 0. Reading that 0
-  // as "unpaid" is what downgraded a TRIAL-FUNDED creator off the partner rail
-  // at the reschedule seam. `isCreditMeteredUser` is the SAME predicate the
-  // debit refuses on, so asking it here is what keeps the two sides of the money
-  // in agreement.
+  // `debitCredits` returns `{ ok: true, metered: false }` at its plan check and
+  // writes NO entry, so summing their entries can only ever produce 0. Reading
+  // that 0 as "unpaid" would downgrade them off the partner rail at the
+  // reschedule seam. `isCreditMeteredUser` is the SAME predicate the debit
+  // refuses on, so asking it here is what keeps the two sides of the money in
+  // agreement — whatever that predicate answers on any given day.
   //
-  // ⚠️ IT MUST NOT BE ASKED BEHIND `if (!account)` — that was the 2026-08-13 gap.
-  // The monthly cycle driver skips trial-funded users
-  // (lib/credits/cycle-driver.ts ~305), so "no account" covers the dominant
-  // population — but `lib/stripe/credit-topup.ts` (~158) materialises a
-  // `CreditAccount` for ANY user id in a paid session's metadata, deliberately
-  // and for unrelated reasons ("safe even for a plan that is no longer
-  // metered"). Whether a row happens to exist has nothing to do with whether the
-  // credit system meters the account, so it no longer decides the rail.
+  // ⚠️ THE COHORT IT COVERS CHANGED ON 2026-08-31, THE LINE DID NOT. The owner
+  // put the trial back on credits (*"but still issue credits"*), so a TRIALING
+  // creator is metered now and this returns `paid: false` for them — their
+  // reschedule goes through `recordScheduledPostPublishable` and is charged, and
+  // if their 27.5 credits are spent the post drops off the partner rail. That is
+  // correct and it is what "a trial pays like MAX" means; it is also the least
+  // obvious behaviour change in that diff, which is why it is written down here.
+  // The cohort this still answers `paid: true` for is LITE / FREE / ADMIN.
+  //
+  // ⚠️ IT MUST NOT BE ASKED BEHIND `if (!account)` — that was the 2026-08-13 gap,
+  // and metering the trial makes it sharper rather than moot: `grantTrialCredits`
+  // now materialises a `CreditAccount` for every trialing signup, so "no account"
+  // no longer describes that population at all. Whether a row happens to exist
+  // has nothing to do with whether the credit system meters the account, and it
+  // must never decide the rail.
   //
   // Fail-CLOSED on a missing user, exactly as `loadEffectivePlan` requires: no
   // row is a bug or a race, never a free tier.

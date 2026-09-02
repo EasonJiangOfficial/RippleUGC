@@ -299,11 +299,30 @@ async function rollUserCycle(user: CycleDriverUser, now: Date) {
   // trial, and keeps its full paid allotment. Same truthiness test
   // `needsTrialDecision` uses, on purpose (lib/trial-gate.ts#isTrialFunded).
   //
-  // ⚠️ NOBODY IS STARVED BY THIS. A trialing account needs no credits — nothing
-  // it can do is charged. A trial that ENDS undecided resolves to FREE and was
-  // never granted anyway; a trial that CONVERTS gets its paid allotment from
-  // `grantCreditsOnPlanActivation` on the day it converts (the Stripe webhook +
-  // checkout route), not from this cron.
+  // ⛔⛔ 2026-08-31 — THIS EARLY RETURN IS NOW THE *ONLY* THING BETWEEN A
+  // TRIALING SIGNUP AND A PAID MAX ALLOTMENT. DO NOT DELETE IT.
+  //
+  // The owner put the trial back ON credits that day (*"trial is run out of
+  // time"* / *"but still issue credits"*), so `isCreditMeteredUser` is TRUE for
+  // a trialing MAX again and `debitCreditsInTx` charges them for real. Every
+  // OTHER guard that used to make this return redundant is therefore gone. The
+  // path it still blocks is unchanged and still real: `candidateWhere`'s clause
+  // (1) admits every trialing row (registration stores `plan: "MAX"`),
+  // `allotmentPlan` resolves them to MAX, and `grantCycleCreditsInTx` would
+  // hand them MAX's FULL MONTHLY ALLOTMENT — every month, permanently, because
+  // credits roll over and nothing sweeps them.
+  //
+  // ⚠️ "ISSUE THEM" MEANT ONE GRANT, NOT AN ALLOWANCE. A trial is funded ONCE,
+  // with `TRIAL_CREDIT_GRANT` (27.5), by `grantTrialCredits`
+  // (lib/credits/activation.ts) at the moment the trial starts. That grant
+  // carries NO `cycleKey` and writes NO `CreditCycleEvent`, precisely so it can
+  // never be mistaken for this period's allotment or consume a billing period.
+  // A monthly top-up on top of it would be an accident, not a decision.
+  //
+  // ⚠️ NOBODY IS STARVED BY THIS. A trial that ENDS undecided resolves to FREE
+  // and was never granted an allotment anyway; a trial that CONVERTS gets its
+  // paid allotment from `grantCreditsOnPlanActivation` on the day it converts
+  // (the Stripe webhook + checkout route), not from this cron.
   //
   // Reported as the existing `NOT_CREDIT_METERED` skip rather than a new
   // variant, because that is precisely what is true of the account — the same

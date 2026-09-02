@@ -120,17 +120,41 @@ const REFUSAL_IS_UPGRADEABLE: Record<BoostRefusalReason, boolean> = {
 };
 
 export async function GET(_req: Request, { params }: Params) {
-  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
+  const { userId, plan, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
+  // ⚠️ `!trialFunded`, NOT `creditMetered`, SINCE 2026-08-31. Everything the
+  // boosted path does with this flag is the TRIAL CAP — the one included
+  // campaign, the `TRIAL_BOOST_CAP` refusal, and skipping the balance read for
+  // a ceiling no top-up can lift. `isCreditMeteredUser` answered "is this not a
+  // trial?" only as a side effect of the trial being outside the credit system;
+  // the owner put the trial back on credits (*"but still issue credits"*), so
+  // it now says `true` for a trialing MAX. Passing it would hand every trial
+  // MAX's full inclusion of three boosted campaigns, each with a real partner
+  // cost. `trialFunded` asks the question this path actually means, and keeps
+  // the boosted domain behaving exactly as it did before credits came back.
+  const boostedNotTrial = !trialFunded;
+
   const { id } = await params;
-  const preview = await previewCampaignBoost({ userId, plan, campaignId: id, creditMetered });
+  const preview = await previewCampaignBoost({ userId, plan, campaignId: id, creditMetered: boostedNotTrial });
   return NextResponse.json(preview);
 }
 
 export async function POST(_req: Request, { params }: Params) {
-  const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
+  const { userId, plan, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
+
+  // ⚠️ `!trialFunded`, NOT `creditMetered`, SINCE 2026-08-31. Everything the
+  // boosted path does with this flag is the TRIAL CAP — the one included
+  // campaign, the `TRIAL_BOOST_CAP` refusal, and skipping the balance read for
+  // a ceiling no top-up can lift. `isCreditMeteredUser` answered "is this not a
+  // trial?" only as a side effect of the trial being outside the credit system;
+  // the owner put the trial back on credits (*"but still issue credits"*), so
+  // it now says `true` for a trialing MAX. Passing it would hand every trial
+  // MAX's full inclusion of three boosted campaigns, each with a real partner
+  // cost. `trialFunded` asks the question this path actually means, and keeps
+  // the boosted domain behaving exactly as it did before credits came back.
+  const boostedNotTrial = !trialFunded;
 
   // Money-moving: turning boosting ON spends this creator's credits. An
   // admin acting as this creator must never be able to spend them.
@@ -138,7 +162,7 @@ export async function POST(_req: Request, { params }: Params) {
   if (guarded) return guarded;
 
   const { id } = await params;
-  const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered });
+  const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered: boostedNotTrial });
 
   if (!result.ok) {
     return NextResponse.json(

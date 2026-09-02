@@ -258,10 +258,14 @@ describe("POST — accounts that cannot hold credits", () => {
     },
   );
 
-  it("⚠️ a TRIAL-funded account is refused, even though it resolves to MAX", async () => {
-    // THE REGRESSION Codex caught: the route resolved the effective plan (MAX)
-    // and checked the TIER, so every trialing account was granted credits it
-    // could never spend.
+  it("⛔ INVERTED 2026-08-31 — a TRIAL-funded account CAN be adjusted", async () => {
+    // This used to assert 409 ACCOUNT_CANNOT_HOLD_CREDITS with the message
+    // *"wait until the trial converts"*, on the 2026-08-13 reasoning that a
+    // trial was never charged and so credits put into it were unspendable. The
+    // owner reversed that (*"but still issue credits"*): a trialing creator is
+    // metered, IS charged for EDIT and PREMIUM_POST, and can spend whatever an
+    // operator adds. The route agrees with `debitCredits` again, which is the
+    // property this block has always been about — just from the other side.
     fp.seedUser({
       id: "trial_user",
       plan: "MAX",
@@ -274,15 +278,17 @@ describe("POST — accounts that cannot hold credits", () => {
       req({ ...GOOD, clientRef: "ref-trial-0001" }),
       ctx("trial_user"),
     );
-    const body = await res.json();
 
-    expect(res.status).toBe(409);
-    expect(body.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
-    expect(body.error).toContain("free trial");
-    expect(fp.accounts.size).toBe(0);
+    expect(res.status).toBe(201);
+    expect(fp.accounts.size).toBe(1);
   });
 
-  it("⚠️ a LEGACY LITE account on a trial is refused too", async () => {
+  it("⛔ a LEGACY LITE row on a LIVE trial can be adjusted — it IS a trial", async () => {
+    // A LITE row with a live `trialEndsAt` resolves to MAX, so this is not "a
+    // LITE account acquiring a balance" — it is a creator on the MAX trial, who
+    // is funded and spends like one. What keeps LITE safe is the ABSENCE of the
+    // trial marker, asserted by the LITE/FREE case above and the lapsed case
+    // below.
     fp.seedUser({
       id: "legacy_lite",
       plan: "LITE",
@@ -294,13 +300,34 @@ describe("POST — accounts that cannot hold credits", () => {
       req({ ...GOOD, clientRef: "ref-legacy-0001" }),
       ctx("legacy_lite"),
     );
+    expect(res.status).toBe(201);
+  });
+
+  it("⛔ a LAPSED trial on a LITE row is STILL refused — the clock decides", async () => {
+    // The other side, and the proof it is the TRIAL doing the work rather than
+    // the LITE column being ignored.
+    fp.seedUser({
+      id: "lapsed_lite",
+      plan: "LITE",
+      stripeSubscriptionId: null,
+      trialEndsAt: new Date(Date.now() - 86_400_000),
+      trialDecisionMade: false,
+    });
+    const res = await POST(
+      req({ ...GOOD, clientRef: "ref-lapsed-0001" }),
+      ctx("lapsed_lite"),
+    );
+    const body = await res.json();
+
     expect(res.status).toBe(409);
+    expect(body.refusal).toBe("ACCOUNT_CANNOT_HOLD_CREDITS");
+    expect(body.error).toContain("outside the credit system");
     expect(fp.accounts.size).toBe(0);
   });
 
-  it("the GET agrees with the POST — it offers no form for a trial account", async () => {
-    // One predicate, both answers. The screen previously said the account was
-    // metered and the write path then filled it.
+  it("the GET agrees with the POST — it OFFERS the form for a trial account", async () => {
+    // One predicate, both answers. The screen and the write path must never
+    // disagree; the direction they agree in is what changed.
     fp.seedUser({
       id: "trial_user",
       plan: "MAX",
@@ -309,8 +336,9 @@ describe("POST — accounts that cannot hold credits", () => {
       trialDecisionMade: false,
     });
     const body = await (await GET(getReq(), ctx("trial_user"))).json();
-    expect(body.canHoldCredits).toBe(false);
-    expect(body.cannotHoldReason).toContain("free trial");
+    expect(body.canHoldCredits).toBe(true);
+    // ⛔ And no trace of the retired advice to withhold a fix from a trial.
+    expect(JSON.stringify(body)).not.toContain("free trial");
   });
 
   it("404s (fails CLOSED) for a user row that does not exist", async () => {

@@ -1420,7 +1420,17 @@ export async function getPlanStatus(userId: string) {
   // lib/plan/boosted-slot-picker.ts for the three trigger cases (legacy
   // upgrade, legacy trial grant, new trial signup) this single call covers.
   // Never throws; a hiccup here must not break plan status.
-  await offerBoostedSlotPickerIfNewlyEntitled(userId, plan, creditMetered);
+  //
+  // ⚠️ `!isTrialFunded(...)`, NOT `creditMetered`, SINCE 2026-08-31 — the two
+  // used to be the same value and are not any more. This argument feeds
+  // `boostedCampaignEntitlement`'s TRIAL CAP, so passing `creditMetered` (now
+  // true for a trialing MAX) would tell a trialing creator they have THREE
+  // free boosted slots when the trial includes one.
+  await offerBoostedSlotPickerIfNewlyEntitled(
+    userId,
+    plan,
+    !isTrialFunded({ ...user, plan }),
+  );
 
   return {
     plan,
