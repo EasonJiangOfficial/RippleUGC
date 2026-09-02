@@ -164,11 +164,9 @@ export function EarningsCalendarView({
       title={
         isCalendar ? t("calendar.title") : t("calendar.overTime.title")
       }
-      subtitle={
-        isCalendar
-          ? t("calendar.subtitle", { month: formatLocalMonthHeading(month) })
-          : t("calendar.overTime.subtitle")
-      }
+      /* The calendar carries no subtitle: the month pager in `action` already
+         names the period, so a second line only repeated it. */
+      subtitle={isCalendar ? undefined : t("calendar.overTime.subtitle")}
       icon={isCalendar ? Calendar : TrendingUp}
       accent="var(--chart-earnings)"
       height={isCalendar ? "auto" : 280}
@@ -259,9 +257,6 @@ export function EarningsCalendarView({
                 );
               })}
             </div>
-            <p className="mt-3 text-label text-themed-dim">
-              {t("calendar.legend")}
-            </p>
           </div>
 
           <div className="space-y-3">

@@ -399,7 +399,15 @@ export function AskActionChip({
 }
 
 /**
- * The starter block: what the agent can DO, then what it can be ASKED.
+ * The starter block: ONE section, not two.
+ *
+ * ⛳ IT USED TO BE TWO HEADED SECTIONS and the owner asked why (*"combine
+ * these options why is it 2 separate sections"*, 2026-09-01). It is now a
+ * single heading over both kinds of starter. The kinds are still telling
+ * apart — that was never the heading's job. `AskActionChip` and
+ * `AskSuggestionChip` already differ by SHAPE and by an icon tile, and the
+ * caption under the action grid names them out loud ("The cards above ...")
+ * so the safety promise can never read forward onto the question pills.
  *
  * ⛳ IT LIVES IN THE EMPTY STATE, NOT ABOVE THE COMPOSER. That placement IS
  * the layout fix. The chips used to be crammed into a strip between a large
@@ -423,36 +431,34 @@ export function AskStarters({
   onSelect: (sentence: string) => void;
 }) {
   return (
-    <div className="w-full space-y-5">
+    <div className="w-full space-y-3">
+      <p className="font-mono text-[10px] uppercase tracking-wider text-themed-dim">
+        Ask the agent
+      </p>
+
       {actions.length > 0 && (
         <div className="space-y-2">
-          <p className="font-mono text-[10px] uppercase tracking-wider text-themed-dim">
-            Have it plan for you
-          </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {actions.map((a) => (
               <AskActionChip key={a.text} sentence={a.text} onSelect={onSelect} />
             ))}
           </div>
-          {/* Propose-then-confirm, said once. A creator has to know a pill is
-              safe to press before they will press one. */}
+          {/* Propose-then-confirm, said once, and pointed BACKWARDS at the
+              cards. A creator has to know a card is safe to press before they
+              will press one, and the question pills below write nothing, so
+              the sentence must not read forward onto them. */}
           <p className="text-[11px] leading-relaxed text-themed-dim">
-            The agent shows you the rows first. Nothing changes until you press
-            Confirm.
+            The cards above write rows to your planner. The agent shows you the
+            rows first. Nothing changes until you press Confirm.
           </p>
         </div>
       )}
 
       {questions.length > 0 && (
-        <div className="space-y-2">
-          <p className="font-mono text-[10px] uppercase tracking-wider text-themed-dim">
-            Or just ask
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {questions.map((q) => (
-              <AskSuggestionChip key={q} question={q} onSelect={onSelect} />
-            ))}
-          </div>
+        <div className="flex flex-wrap gap-2">
+          {questions.map((q) => (
+            <AskSuggestionChip key={q} question={q} onSelect={onSelect} />
+          ))}
         </div>
       )}
     </div>
