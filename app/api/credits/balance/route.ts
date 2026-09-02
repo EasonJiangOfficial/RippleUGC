@@ -91,10 +91,43 @@ export async function GET(): Promise<NextResponse> {
   const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
-  // `creditMetered`, NOT `isCreditMeteredPlan(plan)`: a TRIALING creator resolves
-  // to MAX but is outside the credit system (owner, 2026-08-13). Without this
-  // they would be served a balance card for an account that has no CreditAccount
-  // and is never charged. See lib/editor/creator-session.ts.
+  // ═══ WHY A TRIALING CREATOR STILL GETS `{ metered: false }` ══════════════
+  // Re-verified 2026-09-01, because the comment that used to sit here asserted
+  // two things that had BOTH become false and that is how this survived two
+  // fixes. It said a trialing creator "has no CreditAccount and is never
+  // charged". The second half is still true. The first half is not:
+  // `trial@ripple.local` holds 27.5 credits today.
+  //
+  // `creditMetered` is `isCreditMeteredUser` (lib/credits/plans.ts:226), NOT
+  // `isCreditMeteredPlan(plan)` — a trialing creator resolves to MAX, a metered
+  // TIER, and is nonetheless outside the credit system.
+  //
+  // ⚠️ THE RULING THIS IMPLEMENTS IS 2026-08-13 (*"honestly just dont even do
+  // credits for the trial"*) AND THE 2026-08-31 REDESIGN DID NOT FINISH
+  // REPLACING IT. Owner, 2026-08-31: *"they have enough credits for 5 boosted
+  // posts"*. Three pieces of that landed — `TRIAL_CREDIT_GRANT` (27.5, derived
+  // in lib/credits/trial-grant.ts), the sidebar credits bar
+  // (`trial.creditsRemaining`, lib/plan.ts:1569), and the local seed data. Two
+  // did not:
+  //   · NOTHING GRANTS IT. app/api/auth/register/route.ts:189 explicitly
+  //     refuses to, under the 2026-08-13 reasoning. A real signup gets no
+  //     CreditAccount; only `scripts/seed-trial-account.mts` makes one.
+  //   · NOTHING SPENDS IT. `debitCreditsInTx` check (0b),
+  //     lib/credits/debit.ts:214, and `quoteCredits`, lib/credits/debit.ts:415,
+  //     both return NOT_CREDIT_METERED for a trial-funded user before any
+  //     balance is read.
+  //
+  // ⛔ SO DO NOT "FIX" THIS BRANCH ALONE. Serving a trial a balance card and a
+  // per-post price here would put a real-looking number on a control that
+  // debits nothing, and the sidebar bar would sit frozen at 27.5 forever. This
+  // route is CONSISTENT with the charge path today; making it inconsistent is
+  // the worse bug. Finishing the 2026-08-31 ruling means turning on the grant
+  // AND the debit AND this display in one change — see the report on ticket for
+  // the enumerated blast radius.
+  //
+  // See lib/editor/creator-session.ts for the same predicate on the editor
+  // session, and lib/credits/__tests__/trial-credit-grant-is-unwired.test.ts
+  // for the pin on every claim above.
   if (!creditMetered) {
     // ADMIN is unmetered because it is never charged, not because its tier is
     // outside the product. Say so, so the funnel is visible to an admin

@@ -211,15 +211,30 @@ describe("the cover picker follows the video, not the branch", () => {
     await expectPicker();
   });
 
-  it("renders disabled with a reason when there is no video", async () => {
+  /**
+   * Owner, 2026-09-01: *"get rid of this subtext on the slideout"* — the grey
+   * sentence "Attach a video first, then you can pick a frame or upload an
+   * image." is gone, along with the Script section's "Personal notes only, not
+   * included when posting". Same cut running through the whole day: these
+   * panels stop explaining themselves in sentences.
+   *
+   * ⚠️ THE EMPTY STATE SURVIVES THE CUT AND MUST KEEP SURVIVING IT. The box is
+   * a STATE, not decoration — with no video attached it is the only thing that
+   * says why the picker is inert. Deleting the sentence outright would have
+   * left a disabled box reading "Cover image" and nothing else, which reads as
+   * broken rather than deliberate. So the sentence became a two-word state
+   * label ("No video yet") on the heading row. A future cut that removes THAT
+   * too must replace it with something, not with nothing.
+   */
+  it("renders disabled with a state label when there is no video", async () => {
     stubFetch(makePost());
     render(<PlannerSlideout {...slideoutProps()} />);
 
     const empty = await screen.findByTestId("cover-image-no-video");
     expect(empty).toHaveTextContent("Cover image");
-    expect(empty).toHaveTextContent(
-      "Attach a video first, then you can pick a frame or upload an image.",
-    );
+    expect(empty).toHaveTextContent("No video yet");
+    // The removed sentence must not come back.
+    expect(empty.textContent).not.toMatch(/Attach a video first/);
     expect(empty).toHaveAttribute("aria-disabled", "true");
     expect(
       screen.queryByRole("button", { name: "Pick a frame" }),

@@ -2680,10 +2680,10 @@ export function PlannerSlideout({
       aria-disabled="true"
       className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3 opacity-60"
     >
-      <p className="text-sm font-medium text-themed">Cover image</p>
-      <p className="mt-0.5 text-xs text-themed-dim">
-        Attach a video first, then you can pick a frame or upload an image.
-      </p>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-medium text-themed">Cover image</p>
+        <p className="text-xs text-themed-dim">No video yet</p>
+      </div>
     </div>
   );
 
@@ -4569,9 +4569,6 @@ export function PlannerSlideout({
             <MessageSquare className="w-4 h-4" />
             Script
           </label>
-          <p className="text-[11px] text-themed-dim mb-2">
-            Personal notes only, not included when posting
-          </p>
           <textarea
             className="w-full min-h-[6rem] glass-input resize-y p-4 text-sm"
             style={{ fieldSizing: "content" } as React.CSSProperties}
