@@ -546,15 +546,17 @@ export function BatchOrganiseScreen({
                   );
                 })()
               ) : null}
-              {video.materialPaths.length === 0 ? (
-                <p className="mt-1.5 text-xs text-themed-muted">
-                  Nothing in this one yet.
-                </p>
-              ) : (
+              {/* ⛔ NO "Nothing in this one yet." Owner, 2026-09-01. The empty
+                  card is NOT a void without it: it keeps its name, its `0/N`
+                  counter, its reference button and its delete control, and it
+                  is the drop target itself — the count is the emptiness, said
+                  in fewer characters. The card also drops to the tighter `py-2`
+                  padding above, so nothing is left holding the gap open. */}
+              {video.materialPaths.length > 0 ? (
                 <ul className="mt-2 rounded-lg border border-themed">
                   {video.materialPaths.map((p) => row(p, video.id))}
                 </ul>
-              )}
+              ) : null}
             </li>
           ))}
         </ul>

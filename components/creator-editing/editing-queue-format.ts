@@ -279,6 +279,14 @@ export const CREATOR_EDITING_STATE_META: Record<
   CreatorEditingState,
   CreatorEditingStateMeta
 > = {
+  /**
+   * ⚠️ THE LABEL IS NOT DRAWN ON THE CREATOR'S CARD. Owner, 2026-09-01:
+   * *"not sent yet and ready to send tell the same message, not sent yet keep
+   * that delete the other one"*. `EditingJobsList` suppresses the badge for
+   * this one state and the metadata line carries "Not sent yet" as a pill.
+   * The entry stays because the vocabulary must be total (the editor's table
+   * mirrors it key for key) — it is just no longer painted.
+   */
   READY_TO_SEND: {
     label: "Ready to send",
     tone: "text-themed-muted",
@@ -308,7 +316,13 @@ export const CREATOR_EDITING_STATE_META: Record<
     needsYou: true,
   },
   IN_USE: {
-    label: "On the post",
+    // Owner, 2026-09-01: *"rename 'on the post' to 'delivered'"*. WORDS ONLY —
+    // the state is still `IN_USE` (videoId === editedVideoId, the condition
+    // that releases the publish hold in lib/posts/editor-hold.ts) and nothing
+    // was renamed in the schema or the state vocabulary. It cannot collide
+    // with the DELIVERED badge on screen: `editingTab` files IN_USE under Done
+    // and DELIVERED under In progress, so the two never share a list.
+    label: "Delivered",
     tone: "text-[var(--color-success)]",
     needsYou: false,
   },
@@ -348,10 +362,15 @@ export function stateNote(
        * It read `"{n} files attached. Nothing has gone to an editor yet."` and
        * `EditingJobsList` prints the file count as a chip ("3 clips · 0 refs")
        * and the state as its own line ("Not sent yet") DIRECTLY ABOVE this
-       * sentence — seen rendered, both facts twice on one card. What is left is
-       * the only thing the row cannot say: what to do about it.
+       * sentence — seen rendered, both facts twice on one card.
+       *
+       * ⛔ NOW EMPTY. Owner, 2026-09-01: *"add anything else send it remove
+       * that text"*. The row prints "Not sent yet" as a pill and the button
+       * below it says "Send clips to Ripple editors", so the instruction was
+       * a third telling of the same thing. Callers must not render an empty
+       * paragraph — `EditingQueueView` gates on a non-empty note.
        */
-      return "Add anything else it needs, then send it.";
+      return "";
     case "AWAITING_EDITOR":
       return `${who} has this and has not started on it yet.`;
     case "EDITOR_WORKING": {

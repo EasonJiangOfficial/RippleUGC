@@ -36,6 +36,7 @@ export function SendClipsToEditorButton({
   hasVideo,
   brandId,
   size = "row",
+  costNote = true,
   onUpdated,
   beforeHandOff,
 }: {
@@ -56,6 +57,15 @@ export function SendClipsToEditorButton({
    * and then be refused. Omit for a campaign-less post — it has no org.
    */
   readonly brandId?: string | null;
+  /**
+   * Draw the credit sentence under a `size="panel"` button. Owner, 2026-09-01,
+   * on the /editing job card: *"the costs 4... subtext remove that"*. It is the
+   * PARAGRAPH he deleted, not the price — the figure stays on the button label,
+   * which is where this repo puts the cost of a control that spends. Every
+   * roomier surface (the slide-out, the composer's video step, /posts/[id])
+   * keeps it, so the sentence is only gone from the one cramped card.
+   */
+  readonly costNote?: boolean;
   /**
    * ⛳ ONE STEP THE CALLER OWNS, RUN BETWEEN THE ROW AND THE HAND-OFF.
    *
@@ -469,7 +479,7 @@ export function SendClipsToEditorButton({
             ⛔ POOL RAIL ONLY, for the same reason the label's figure is —
             "Costs 4 credits, taken when it is sent" is false on a NAMED
             editor, who is free. See the `cost` docblock above. */}
-        {toPool ? <EditCostNote testId="send-clips-cost" /> : null}
+        {toPool && costNote ? <EditCostNote testId="send-clips-cost" /> : null}
         {/* ── THE REFUSAL: OFF SCREEN, STILL ANNOUNCED ──────────────────────
             Owner, 2026-08-31, from a screenshot: the grey sentence under this
             button ("Attach your clips to this post first…") is gone.

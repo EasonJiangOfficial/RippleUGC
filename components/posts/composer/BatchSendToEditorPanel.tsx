@@ -534,16 +534,14 @@ export function BatchSendToEditorPanel({
           </label>
         ) : null}
       </div>
-      <p className="mt-1 text-caption leading-relaxed text-themed-muted">
-        {/* Names the rail it is on. "Your editor" to a creator who has none
-            is the same lie the results line carried. ONE WHOLE SENTENCE PER
-            RAIL, not a spliced verb: the split version rendered "Your editor
-            getsone video per card" — seen, and fixed by looking. */}
-        {toPool
-          ? `Drop everything in, then put each clip in the video it belongs to. ${RIPPLE_POOL_LABEL} get one video per card, with only that card's clips on it.`
-          : "Drop everything in, then put each clip in the video it belongs to. Your editor gets one video per card, with only that card's clips on it."}
-      </p>
-
+      {/* ⛔ NO EXPLAINER UNDER THE HEADING. Owner, 2026-09-01, on the "several"
+          tab: *"theres so much text on this block figure out how to reduce the
+          text or elimnate it"*. It read "Drop everything in, then put each clip
+          in the video it belongs to. ... one video per card, with only that
+          card's clips on it." The organiser below demonstrates the same rule —
+          per-video cards with a drop target and a n/8 counter — so the sentence
+          was a caption for a picture. The gap closes with it: the organiser now
+          sits directly under the header row. */}
       <div className="mt-3">
         <BatchOrganiseScreen
           material={material}
@@ -650,11 +648,18 @@ export function BatchSendToEditorPanel({
       {/* VISIBLE TEXT, never a tooltip — the defect this area has shipped
           twice (lib/editor/send-clips-copy.ts). `blocked` already prints inside
           the organiser; this covers the one refusal it cannot know about. */}
-      {nothingAssigned && !blocked ? (
+      {/* ⚠️ THE REFUSAL SURVIVES, THE PROMPT DOES NOT. Owner, 2026-09-01:
+          *"add your clips above, then send them all in one press"* deleted. An
+          EMPTY organiser already prints its own instruction ("No videos yet.
+          Add one, then drag material into it..."), so that branch was the same
+          sentence twice. The other branch is not decoration — it is the ONLY
+          visible reason a full-looking screen refuses to send, and
+          lib/editor/send-clips-copy.ts records that shipping it as a tooltip
+          is a defect this area has already caused twice. */}
+      {nothingAssigned && !blocked && material.length > 0 ? (
         <p className="mt-2 text-caption text-themed-muted">
-          {material.length === 0
-            ? "Add your clips above, then send them all in one press."
-            : "Put at least one clip in a video. Anything left unassigned is not sent."}
+          Put at least one clip in a video. Anything left unassigned is not
+          sent.
         </p>
       ) : null}
 

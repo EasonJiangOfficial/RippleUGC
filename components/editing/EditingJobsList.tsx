@@ -271,6 +271,8 @@ function JobRow({
    * actually handed over, which is what the row's own state already says.
    */
   const sent = submittedLabel(row.editStartedAt);
+  /** The one state whose live line replaces the badge, drawn as a pill. */
+  const notSent = row.state === "READY_TO_SEND";
   const mine = needsViewer(row.state, viewer);
   const deadline = rowDeadline(row, now);
 
@@ -323,15 +325,22 @@ function JobRow({
                   ? t("list.row.noCampaign")
                   : t("list.row.unknownClient"))}
             </span>
-            <span
-              data-testid="job-badge"
-              className={`font-mono text-[11px] uppercase tracking-wide ${badge.tone}`}
-            >
-              {/* `labelKey` is null for the creator, whose seven labels are a
-                  different table that renders only outside the provider. No
-                  `viewer` branch is needed here: the null says it. */}
-              {badge.labelKey ? t(badge.labelKey) : badge.label}
-            </span>
+            {/* ⛔ NO BADGE ON A NOT-SENT ROW. Owner, 2026-09-01: *"not sent
+                yet and ready to send tell the same message, not sent yet keep
+                that delete the other one"*. "READY TO SEND" here and "Not sent
+                yet" one line below were two paints of one fact; the pill in
+                the metadata line is the one that stays. */}
+            {notSent ? null : (
+              <span
+                data-testid="job-badge"
+                className={`font-mono text-[11px] uppercase tracking-wide ${badge.tone}`}
+              >
+                {/* `labelKey` is null for the creator, whose seven labels are a
+                    different table that renders only outside the provider. No
+                    `viewer` branch is needed here: the null says it. */}
+                {badge.labelKey ? t(badge.labelKey) : badge.label}
+              </span>
+            )}
             {row.paused ? (
               <span
                 data-testid="job-paused-badge"
@@ -388,9 +397,16 @@ function JobRow({
                 data-testid="job-live-state"
                 className={[
                   "text-mono-data",
-                  live.overdue
-                    ? "text-[var(--color-danger)]"
-                    : "text-themed-muted",
+                  // Owner, 2026-09-01: *"put not sent yet in a pill or
+                  // something"*. The SAME chip the hand-off stamp beside it
+                  // uses, so the row grows no second border language — and the
+                  // two can never both render (a not-sent row has no
+                  // `editStartedAt`).
+                  notSent
+                    ? "rounded-sm border border-themed px-1.5 py-px text-themed-dim"
+                    : live.overdue
+                      ? "text-[var(--color-danger)]"
+                      : "text-themed-muted",
                 ].join(" ")}
               >
                 {live.key

@@ -174,17 +174,21 @@ function RowActions({
   }
 
   // The list row already prints the state, who has it and how long they have
-  // had it. `stateNote` is only worth repeating on the two rows that ASK the
-  // creator for something, where the sentence explains the choice: on every
-  // other row it restated the line directly above it.
+  // had it. `stateNote` is only worth repeating on a row that ASKS the creator
+  // for something, where the sentence explains the choice: on every other row
+  // it restated the line directly above it.
+  //
+  // ⚠️ EMPTY IS A REAL ANSWER, not a bug. `stateNote` returns "" for
+  // READY_TO_SEND (owner, 2026-09-01: *"add anything else send it remove that
+  // text"*), and rendering an empty <p> would leave the hole the deletion was
+  // meant to close.
   const explains = row.state === "DELIVERED" || row.state === "READY_TO_SEND";
+  const note = explains ? stateNote(row.state, row) : "";
 
   return (
     <>
-      {explains ? (
-        <p className="text-caption leading-relaxed text-themed-muted">
-          {stateNote(row.state, row)}
-        </p>
+      {note ? (
+        <p className="text-caption leading-relaxed text-themed-muted">{note}</p>
       ) : null}
       {row.state === "DELIVERED" ? (
         <EditorDeliveryCard
@@ -205,6 +209,9 @@ function RowActions({
             creativePhase="FILMING"
             hasVideo={Boolean(row.videoId) || row.editAssetCount > 0}
             size="panel"
+            // Owner, 2026-09-01: *"the costs 4... subtext remove that"*. The
+            // figure stays on the button; the paragraph goes. See `costNote`.
+            costNote={false}
             onUpdated={onChanged}
           />
         </div>
