@@ -1539,29 +1539,237 @@
     }
   }
 
-  /* The screen-to-screen transition. The OUTGOING screen is simply gone
-     (`hidden` + `inert`); only the incoming one animates, and only opacity
-     plus a small rise. Never both sliding — that reads as a carousel and
-     doubles the perceived latency.
+  /* ═══ THE TYPEFORM'S QUESTION-TO-QUESTION TRANSITION ═══════════════════
+     Owner, twice: *"for the typefrom I told you to go crazy artistic on
+     animatoins, grpahics and stuff for transitions to the next question it
+     looks so bland right now"*. What stood here was one 200ms opacity-plus-8px
+     rise on the whole screen, identical forwards and backwards — correct, and
+     bland, which is exactly what he said.
 
-     It restarts by itself: an inactive screen is `display: none`, so showing
-     one re-runs its animation with no JS and no key churn. And it is written
-     against `--duration-state`, which `prefers-reduced-motion` already zeroes
-     at the bottom of this file — a 0ms animation with `both` lands straight on
-     the final frame, so the rise never happens for a visitor who asked for no
-     motion. That is why the duration is a token and not a literal here. */
+     ═══ THE FOUR RULES IT IS BUILT AGAINST ══════════════════════════════════
+     1. IT NEVER MAKES ANYONE WAIT. The outgoing screen is `hidden` + `inert`
+        the instant `step` changes, so the next question is in the DOM and
+        readable immediately; the animation decorates its arrival, it does not
+        gate it. Every value below is under 300ms end to end and the FIRST
+        line of the question is legible at ~120ms. Click Next six times as
+        fast as you can and you are never once waiting on this file.
+     2. IT IS INTERRUPTIBLE, FOR FREE. An inactive screen is `display: none`,
+        so re-showing one restarts its animation from the top with no JS, no
+        `key` churn, no cleanup and nothing to cancel. A half-played
+        transition cannot strand a screen part-way: `both` plus a
+        `transform: none` end state means whatever moment it is cut off in,
+        the final frame is the resting one.
+     3. DIRECTION CARRIES MEANING. Forward enters from the trailing edge, Back
+        from the leading edge, driven by `data-flow-dir` on the stage. In a
+        flow whose whole job is "one question at a time", motion that does not
+        say which way you went is decoration; motion that does is wayfinding.
+        ⚠️ LOGICAL, NOT PHYSICAL: the offset is a signed token flipped for RTL
+        below, so "forward" is leftward in Urdu, which is where forward is.
+     4. ⛔ THE MONEY NEVER MOVES. The reveal's figures are the product's whole
+        claim, so nothing here translates, scales or fades a number the
+        visitor might be mid-read of. The reveal gets the child stagger only —
+        no slide — and its headline is left entirely alone for `CountUp`,
+        which owns its own reduced-motion branch.
+
+     ⛔ NO ANIMATION LIBRARY. framer-motion is in this app (app/page.tsx), but
+     `EarningsFlow` also renders on /pricing/decide, which does not otherwise
+     load it — and none of this needs a runtime. Every screen is already
+     mounted and toggled with `hidden`, so there is no enter/exit lifecycle to
+     orchestrate and CSS is strictly the smaller, faster tool.
+
+     ⚠️ REDUCED MOTION IS FREE HERE AND MUST STAY THAT WAY. Every duration and
+     delay below is a multiple of `--duration-state`, which the
+     `prefers-reduced-motion` block at the bottom of this file zeroes. A 0ms
+     animation with `both` lands on its final frame instantly, so a visitor who
+     asked for no motion gets the finished layout with no movement at all —
+     and no rule here needs its own opt-out. ⛔ Never write a literal ms into
+     this block; that is what would break the guarantee silently. */
   [data-flow-screen][data-active="true"] {
-    animation: flow-screen-in var(--duration-state) var(--ease-state) both;
+    /* The signed distance the incoming screen travels: 72px, forward-positive
+       (from the trailing edge); `[data-flow-dir="back"]` flips it.
+       ⚠️ 72px IS THE POINT, not a taste call. At the ~28px this started on,
+       the screen NUDGES — the eye reads it as a repaint rather than as an
+       arrival, which is exactly the "bland" the owner named twice. 60-80px is
+       the band where a move reads as travel, and it costs nothing extra: the
+       distance changes, the duration does not. */
+    --flow-shift: 4.5rem;
+    animation: flow-screen-in calc(var(--duration-state) * 1.15)
+      var(--flow-ease) both;
+  }
+  [data-flow-dir="back"] [data-flow-screen][data-active="true"] {
+    --flow-shift: -4.5rem;
+  }
+  /* The reveal is the one screen that must not slide: it is all numbers. */
+  [data-flow-screen="reveal"][data-active="true"] {
+    --flow-shift: 0rem;
+  }
+  /* ⚠️ RTL. `translate` is physical, so the sign is flipped for a
+     right-to-left document rather than the rule being duplicated. Forward
+     must feel forward in Urdu too. */
+  [dir="rtl"] [data-flow-screen][data-active="true"] {
+    --flow-shift: -4.5rem;
+  }
+  [dir="rtl"] [data-flow-dir="back"] [data-flow-screen][data-active="true"] {
+    --flow-shift: 4.5rem;
   }
   @keyframes flow-screen-in {
     from {
       opacity: 0;
-      transform: translateY(8px);
+      transform: translate3d(var(--flow-shift, 4.5rem), 0, 0);
     }
     to {
       opacity: 1;
       transform: none;
     }
+  }
+
+  /* ── TWO STAGGER RHYTHMS IN ONE SCREEN, WHICH IS THE WHOLE TRICK ───────
+     One global stagger applied to everything is what makes a transition read
+     as generic. So the screen has two, and they mean different things:
+
+       CASCADING, for the PROSE — the question then its hint, read in the order
+       they are read. Each beat is 0.15x the state duration (30ms at the 200ms
+       default), which is a rhythm rather than a queue.
+
+       SIMULTANEOUS, for the CHIPS — they are a set of peers, not a sequence,
+       and cascading them would imply the first answer is the expected one and
+       make the last chip the slowest thing on screen. A grid arrives as a
+       grid.
+
+     ⚠️ THE QUESTION ITSELF HAS ZERO DELAY. The thing the visitor is there to
+     read is never the thing being waited on. ⛔ Do not add a later beat. */
+  [data-flow-screen][data-active="true"] > * {
+    animation: flow-part-in var(--duration-state) var(--flow-ease) both;
+  }
+  /* Beat two: the hint under the question. */
+  [data-flow-screen][data-active="true"] > :nth-child(2) {
+    animation-delay: calc(var(--duration-state) * 0.15);
+  }
+  /* Beat three: everything below it, together. */
+  [data-flow-screen][data-active="true"] > :nth-child(n + 3) {
+    animation-delay: calc(var(--duration-state) * 0.3);
+  }
+  @keyframes flow-part-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 1rem, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* ── THE ONE BIG TYPE MOVE ─────────────────────────────────────────────
+     The question is the biggest thing on the screen and it is the ONE element
+     that gets a statement entrance: it rises further than anything else and
+     arrives from slightly below its own baseline, so it settles INTO the
+     layout rather than fading onto it.
+
+     ⛔ ONE. Not eight. Everything else on the screen is restrained on purpose;
+     a screen where every element makes a statement has no statement in it.
+
+     ⛔ AND NEVER ON THE REVEAL, which is where the money is. `:not()` is doing
+     load-bearing work in that selector: a figure must never be mid-transform
+     while somebody reads it. */
+  [data-flow-screen][data-active="true"]:not([data-flow-screen="reveal"])
+    > legend {
+    animation: flow-legend-in calc(var(--duration-state) * 1.35)
+      var(--flow-ease) both;
+  }
+  @keyframes flow-legend-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 2.25rem, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* The graphic beside the question. It is decoration and nothing depends on
+     it, so it is the one element allowed a bigger, slower move — it drifts and
+     settles while the question is already readable. It also re-runs on every
+     screen because `ScreenGraphic` is keyed by screen id in EarningsFlow.tsx. */
+  [data-flow-graphic] {
+    animation: flow-graphic-in calc(var(--duration-state) * 1.6)
+      var(--flow-ease) both;
+    animation-delay: calc(var(--duration-state) * 0.2);
+  }
+  @keyframes flow-graphic-in {
+    from {
+      opacity: 0;
+      transform: translate3d(calc(var(--flow-shift, 4.5rem) * 0.55), 0, 0)
+        scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* The progress rail fills left-to-right instead of blinking a new colour on.
+     `transform`, not `width`, so it never triggers layout. ⚠️ The rail is
+     `aria-hidden` decoration (the real count rides in the fieldset's
+     accessible name), so this carries no information on its own. */
+  [data-flow-rail] {
+    position: relative;
+    overflow: hidden;
+  }
+  [data-flow-rail]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--loud-link);
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform calc(var(--duration-state) * 1.2) var(--flow-ease);
+  }
+  [dir="rtl"] [data-flow-rail]::after {
+    transform-origin: right center;
+  }
+  [data-flow-rail][data-filled="true"]::after {
+    transform: scaleX(1);
+  }
+
+  /* The chip that was just chosen gets one small, fast acknowledgement. This
+     is the only motion in the flow the visitor causes directly, so it is the
+     one that most makes the form feel answered rather than submitted. */
+  [data-flow-screen][data-active="true"] input:checked + .nums,
+  [data-flow-screen][data-active="true"] input:checked ~ span {
+    animation: flow-chip-pop calc(var(--duration-state) * 0.9)
+      var(--flow-ease) both;
+  }
+  @keyframes flow-chip-pop {
+    0% {
+      transform: scale(1);
+    }
+    45% {
+      transform: scale(1.06);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  /* ⚠️ `will-change` IS PROMOTED ONLY WHILE THE SCREEN IS THE ACTIVE ONE, and
+     the whole point is that it is REMOVED afterwards: an inactive screen is
+     `display: none` and matches none of these selectors, so the compositor
+     layer is released the moment the transition's screen stops being current.
+     A permanent `will-change: transform` on six screens is six retained
+     layers and a memory cost paid forever for a 200ms move. */
+  [data-flow-screen][data-active="true"],
+  [data-flow-screen][data-active="true"] > *,
+  [data-flow-graphic] {
+    will-change: transform, opacity;
+  }
+
+  /* One shared easing for the whole flow, so the beats read as one gesture.
+     A gentle overshoot-free ease-out: fast to start, settled at the end,
+     which is what stops a short transition feeling like a jump cut. */
+  :root {
+    --flow-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   }
 
   /* ── Reduced motion ─────────────────────────────────────

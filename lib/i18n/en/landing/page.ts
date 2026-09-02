@@ -267,7 +267,15 @@ export const landingPage = {
     "A hook in the first 2s plus a question caption is driving the most saves in your niche right now.",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.trialPill": "Five videos posted for you, free",
+  // ⬅️ WAS "Five videos posted for you, free" (2026-09-01). ⚠️ NOT COSMETIC.
+  // With the START HERE card deleted this pill was the LAST place on the
+  // landing page promising a video COUNT, and lib/trial-gate.ts is explicit
+  // that `TRIAL_FREE_POSTS` is a description of the credit grant and NOT a
+  // bound — publishing can never end a trial. Owner, 2026-08-31: *"it should
+  // be 7 days, theres no 5 posts and the trial is over"*. Leaving it would
+  // have left the page promising the one thing nothing enforces, directly
+  // above a button promising the thing that does.
+  "pricing.trialPill": "Try Max free, posted for you",
   "pricing.headingLead": "What are you actually",
   "pricing.headingAccent": "making",
   "pricing.flowSubhead":
@@ -277,15 +285,23 @@ export const landingPage = {
   "pricing.yearly": "Yearly",
   "pricing.saveUpTo": "save up to {percent}%",
   "pricing.toggleAria": "Toggle yearly billing",
-  "pricing.startHere": "Start here",
-  "pricing.trialHeading": "Your first {count} videos, free",
-  "pricing.trialBody":
-    "Posted and warmed up across your platforms, done for you by our partner Benson: you don't connect anything yourself.",
-  "pricing.trialStep1": "Sign up, no card.",
-  "pricing.trialStep2": "Book a call with Benson, our partner.",
-  "pricing.trialStep3": "He connects all your accounts on the call.",
-  "pricing.trialStep4": "He posts {count} videos and auto-warms them up.",
-  "pricing.trialCta": "Claim your {count} free videos",
+  // ⬅️ DELETED 2026-09-01 with the START HERE card they belonged to (owner:
+  // *"get rid of this card and change button on max to 7 day free trial of
+  // max"*): `pricing.startHere`, `pricing.trialHeading`, `pricing.trialBody`,
+  // `pricing.trialStep1`–`4` and `pricing.trialCta`. See the tombstone in
+  // app/page.tsx for what the card said and where each fact went.
+  //
+  // ⚠️ THE CTA NAMES DAYS, NEVER A VIDEO COUNT. `TRIAL_FREE_POSTS` is
+  // documented in lib/trial-gate.ts as a description of what the trial's
+  // credit grant buys and explicitly NOT a bound — nothing refuses a post
+  // because five have gone out. The seven-day clock is the only thing that
+  // ends a trial, so it is the only thing this button may promise.
+  // `{days}` is `TRIAL_TOTAL_DAYS`, derived from `TRIAL_DURATION_MS`.
+  "pricing.trialCtaMax": "Start your {days} day free trial of Max",
+  // ⚠️ CONVERSION-CRITICAL AND A PROMISE, not a flourish: the register route
+  // takes no payment method. It was step 1 of the deleted card ("Sign up, no
+  // card.") and it now sits under the Max button.
+  "pricing.trialNoCard": "No card required.",
   "pricing.trialFinePrint": "Free for {days} days. Cancel anytime.",
   "pricing.badgeMostPopular": "MOST POPULAR",
   "pricing.badgePowerCreator": "POWER CREATOR",

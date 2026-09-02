@@ -13,8 +13,10 @@ import {
 import {
   computePersonalizedPlanProjection,
   formatMoney,
+  warmupAccountsForPlan,
   type PlanProjection,
 } from "@/lib/landing/earnings-flow";
+import { PLAN_LIMITS } from "@/lib/plan-features";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface PlanEarningsBadgeProps {
@@ -302,9 +304,25 @@ function ClipLines({
       projection.plan === "max" &&
       computePersonalizedPlanProjection(projection.input, "pro")
         .totalMonthlyEarnings === projection.totalMonthlyEarnings;
+    /*
+     * ⚠️ THE TIE IS STATED, AND SO IS WHAT MAX BUYS INSTEAD. Owner,
+     * 2026-09-01: *"also how is pro and max the same earnings"*. They really
+     * are equal here — PRO and MAX automate the identical legs — and ⛔
+     * manufacturing a gap on a pricing card would be worse than the tie. But
+     * this is also the card that now carries the free trial, so a line that
+     * only concedes the tie argues against the tier it is selling.
+     *
+     * Both figures are DERIVED: the posting headroom from `PLAN_LIMITS` and
+     * the warm-up sets from `warmupAccountsForPlan`, which reads the boosted
+     * rail. Neither is typed here, so neither can drift from the plan table.
+     */
     return cheaper ? (
       <p className="mt-1.5 text-[12px] text-[var(--text-muted)]">
-        {t("plan.sameAsPro")}
+        {t("plan.sameAsPro", {
+          extraPosts: PLAN_LIMITS.max.postsPerDay - PLAN_LIMITS.pro.postsPerDay,
+          maxAccounts: warmupAccountsForPlan("max"),
+          proAccounts: warmupAccountsForPlan("pro"),
+        })}
       </p>
     ) : null;
   }
@@ -502,6 +520,16 @@ function PersonalPanel({
         </>
       )}
       <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
+        {/* ⚠️ THE WARM-UP HALF IS CONDITIONAL AND MUST STAY THAT WAY. LITE
+            gets no warm-up at all (`warmupAccountsForPlan` reads
+            INCLUDED_BOOSTED_CAMPAIGNS, which is 0 for LITE), so a plan that
+            saves zero warm-up minutes must not claim any. This sentence used
+            to assert, unconditionally and on every card, that auto-warm-up
+            "saves you no time" — which the owner's own 10-minutes-an-account
+            figure made false. */}
+        {p.warmupMinutesSaved > 0
+          ? `${t("badge.personal.warmup", { minutes: p.warmupMinutesSaved })} `
+          : ""}
         {t("badge.personal.caveat")}
       </p>
     </div>

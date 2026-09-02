@@ -95,11 +95,19 @@ export const landingPricing = {
   "flow.capability.warmup": "Auto-warm-up",
   "flow.capability.ideate": "Ideation",
   "flow.capability.saved": "−{minutes} min",
-  "flow.capability.included": "included",
+  // ⬅️ WAS `flow.capability.included` ("included"), which said nothing. Owner,
+  // 2026-09-01: *"warmup is like 10 mins per account that itd usually take"*.
+  // The figure comes from `WARMUP_MINUTES_PER_ACCOUNT`, so the arithmetic
+  // stays honest if the input changes. ⚠️ THE UNIT IS AN ACCOUNT, NOT A VIDEO,
+  // and it says so: the other three chips are per video.
+  "flow.capability.warmupSaved": "−{minutes} min / account",
 
   // ⬅️ WAS "Filming stays yours &mdash; {n} minutes a video." Colon reads best.
+  // ⬅️ 2026-09-01: the second sentence used to read "Auto-warm-up saves you no
+  // time because nobody was doing it by hand". The owner supplied a figure and
+  // that sentence is now false. `{warmup}` is `WARMUP_MINUTES_PER_ACCOUNT`.
   "flow.filming":
-    "Filming stays yours: {minutes} minutes a video. Auto-warm-up saves you no time because nobody was doing it by hand; it's a thing you get, not a thing you stop doing.",
+    "Filming stays yours: {minutes} minutes a video. Warming an account up by hand is about {warmup} minutes; Ripple does it, so that time is never yours to spend.",
 
   "flow.stat.hoursBack": "hours back / month",
   "flow.stat.moreVideos": "more videos you could make",
@@ -118,8 +126,13 @@ export const landingPricing = {
   "flow.stage.label": "Work out what you'd make",
   "flow.progress": "Question {n} of {total}: {question}",
   "flow.progressResult": "Your result",
-  "flow.skip": "Skip to pricing",
-  "flow.skipAria": "Skip the questions and go to pricing",
+  // ⬅️ `flow.skip` / `flow.skipAria` DELETED 2026-09-01. Owner: *"this
+  // shouldnt exist on the typeform"*. The whole point of the flow is that the
+  // questions come BEFORE the cards, and a skip link defeats it. The X in the
+  // stage bar is gone with them. ⚠️ ESCAPE STILL LEAVES — see `onKeyDown` in
+  // EarningsFlow.tsx and the note in PlanEarningsBadge.tsx, which stops its own
+  // Escape propagating so the two do not fight. That is a keyboard escape
+  // hatch, not an advertised shortcut past the questions.
   "flow.other": "Other",
   "flow.otherLabel": "Minutes",
 
@@ -141,8 +154,15 @@ export const landingPricing = {
   "flow.graphic.filmStays": "stays yours",
 
   // ── The reveal ─────────────────────────────────────────────────────────
-  "flow.reveal.eyebrow": "Your month, as it stands",
-  "flow.reveal.hoursLine": "for {hours} hours of work.",
+  // ⬅️ 2026-09-01. Owner on the old "Your month, as it stands" + "$3,750" +
+  // "for 112.5 hours of work": *"what does this mean, is it potential earnings
+  // left on the table? Make it more clear"*. The figure is money he ALREADY
+  // earns, and nothing on the screen said so — a reader could take it for
+  // earnings lost, earnings possible, or earnings made. The eyebrow now names
+  // the number and the line under it repeats the claim before deriving it.
+  "flow.reveal.eyebrow": "What you earn today, before Ripple",
+  "flow.reveal.hoursLine":
+    "That is money you already make, and it costs you {hours} hours.",
   "flow.reveal.videosLine":
     "{videos} videos over {days} days, {minutes} minutes each.",
   // ⚠️ Shown INSTEAD of the hours line when the answers describe a day that
@@ -152,10 +172,35 @@ export const landingPricing = {
   "flow.reveal.impossibleDay":
     "That is more than a day's worth of work per day. Check your minutes?",
   "flow.reveal.takes": "Ripple takes {saved} of those {total} minutes.",
-  // The one plan-shaped number on the reveal, and the plan is a TOKEN because
-  // it is computed at the visitor's own volume, net of the subscription price.
-  "flow.reveal.push":
-    "On {plan}, that's {amount} a month you're leaving on the table.",
+  // ⬅️ `flow.reveal.push` DELETED 2026-09-01. It read "On Pro, that's $2,900 a
+  // month you're leaving on the table", and the owner gave two instructions on
+  // that one line: *"list pro and max"* and *"savings"*. So: BOTH tiers, and
+  // the same arithmetic said as what the plan SAVES rather than what the
+  // reader is losing. ⛔ No number moved — `{hours}` is `hoursSavedPerMonth`
+  // and `{amount}` is `extraMonthlyEarnings`, exactly as before.
+  //
+  // ⚠️ LITE IS ABSENT ON PURPOSE. The owner asked for Pro and Max. LITE's own
+  // (smaller, and correctly smaller) figures are on its card, via
+  // PlanEarningsBadge — see `PLAN_AUTOMATED_LEGS` and `warmupAccountsForPlan`.
+  "flow.reveal.savingsHeading": "What each plan saves you",
+  "flow.reveal.savingsRow": "{hours} hours saved a month, worth {amount}.",
+  // The warm-up half, which is per ACCOUNT and so is stated separately rather
+  // than added to the hours above. `{accounts}` is `warmupAccounts`.
+  // ⚠️ NO ACCOUNT COUNT IN THE SENTENCE. It read "Plus {accounts} account
+  // sets ..." and rendered "Plus 1 account sets" on Pro. The minutes already
+  // separate the tiers (PRO 10, MAX 30 — `warmupMinutesSavedPerMonth`), so the
+  // count was carrying no information it had to pay for with a plural rule.
+  "flow.reveal.savingsWarmup":
+    "Plus about {minutes} minutes of account warm-up you never spend.",
+  // ⚠️ SHOWN ONLY WHEN THE TWO FIGURES ARE ACTUALLY EQUAL, and they are equal
+  // for most visitors. Owner, 2026-09-01: *"also how is pro and max the same
+  // earnings"*. They are the same because PRO and MAX automate the IDENTICAL
+  // legs; the only thing MAX buys is posting capacity, which does not bind
+  // until you post more than PRO's cap a day. That is a true fact about the
+  // model, so the page states it instead of inventing a difference.
+  // `{posts}` is `PLAN_LIMITS.pro.postsPerDay`, never typed.
+  "flow.reveal.savingsTie":
+    "Max earns the same as Pro until you post more than {posts} a day. Above that Pro is capped and Max keeps going.",
   "flow.reveal.seePlans": "See what each plan gets you",
 
   "flow.back": "Back",
@@ -206,8 +251,16 @@ export const landingPricing = {
     "{plan} posts {postsPerDay} a day and you make {videosPerDay}. We only counted the ones it would actually publish, and it leaves no room to post anything the saved time buys.",
   "badge.cap.missingLeg":
     "{plan} automates {saved} of your {minutes} minutes. The rest stays with you, and the plans above take editing and ideating too.",
+  // ⬅️ 2026-09-01: this used to say auto-warm-up "saves you no time here,
+  // because almost nobody was doing it by hand". The owner supplied a figure
+  // (*"warmup is like 10 mins per account that itd usually take"*) and that
+  // sentence became false on every surface that carried it. `{minutes}` is
+  // this plan's own `warmupMinutesSaved`, so LITE — which gets no warm-up at
+  // all — never sees this half of the sentence.
   "badge.personal.caveat":
-    "Auto-warm-up is included and saves you no time here, because almost nobody was doing it by hand. A rough estimate: you still need the campaigns to fill the hours.",
+    "A rough estimate: you still need the campaigns to fill the hours.",
+  "badge.personal.warmup":
+    "Auto-warm-up saves about {minutes} minutes a month on top, which is not counted above.",
 
   // ── The clip lines on a card whose ceiling binds ────────────────────────
   // A silently shrunken number reads as the product being weak, so the ceiling
@@ -224,11 +277,23 @@ export const landingPricing = {
     "At {videosPerDay} a day, {plan} is already full. The time it saves you has nowhere to go.",
   "plan.clip.upgrade": "{plan} posts {postsPerDay} a day.",
   "plan.clip.ceiling": "Max is our ceiling, {postsPerDay} a day.",
-  "plan.sameAsPro": "Same as Pro at this volume.",
+  // ⬅️ WAS a bare "Same as Pro at this volume." (2026-09-01). Owner: *"also
+  // how is pro and max the same earnings"*. The tie is REAL — PRO and MAX
+  // automate the identical legs, so nothing but posting capacity separates
+  // them until you exceed PRO's cap — and ⛔ inventing a gap on a pricing page
+  // would be worse than the tie. But a card that only admits the tie argues
+  // AGAINST itself on the tier it is trying to sell, and this is now also the
+  // card carrying the free trial. So it states the tie AND what MAX actually
+  // buys: posting headroom, and warm-up on more account sets. Both figures are
+  // derived (`PLAN_LIMITS`, `warmupAccountsForPlan`), never typed.
+  "plan.sameAsPro":
+    "The same as Pro at this volume. Max buys {extraPosts} more posts a day for when you outgrow it, and warms up {maxAccounts} account sets to Pro's {proAccounts}.",
 
-  // Above the cards, once the flow is complete.
-  "plan.bridge":
-    "You'd post {count} a day. Here's what each plan actually gets you.",
+  // ⬅️ `plan.bridge` DELETED 2026-09-01 ("You'd post {count} a day. Here's
+  // what each plan actually gets you."). Owner: *"get rid of this sectoin
+  // since the teypform is covering it"*. See the tombstone in app/page.tsx for
+  // why deleting it does not leave the per-card figures without a stated
+  // premise.
 
   // ── The shared pricing prose (mirrored — see the docblock) ──────────────
   // ⬅️ RETRANSLATED 2026-08-31 to byte-match PLAN_CARD_TAGLINES.lite, which

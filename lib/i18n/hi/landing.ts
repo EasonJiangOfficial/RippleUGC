@@ -242,7 +242,7 @@ export const landing = {
     "पहले 2 सेकंड का हुक और उसके साथ सवाल वाला कैप्शन, अभी आपकी निश में सबसे ज़्यादा सेव दिला रहा है.",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.trialPill": "पाँच वीडियो आपके लिए पोस्ट, बिल्कुल फ़्री",
+  "pricing.trialPill": "Max फ़्री आज़माएँ, पोस्टिंग हम करेंगे",
   "pricing.headingLead": "असल में आप कितना",
   "pricing.headingAccent": "कमा रहे हैं",
   "pricing.flowSubhead":
@@ -252,16 +252,8 @@ export const landing = {
   "pricing.yearly": "सालाना",
   "pricing.saveUpTo": "{percent}% तक बचाएँ",
   "pricing.toggleAria": "सालाना बिलिंग चालू या बंद करें",
-  "pricing.startHere": "यहाँ से शुरू करें",
-  "pricing.trialHeading": "आपके पहले {count} वीडियो, फ़्री",
-  "pricing.trialBody":
-    "आपके प्लेटफ़ॉर्म पर पोस्ट भी और वॉर्म अप भी, यह सब हमारे पार्टनर Benson आपके लिए करते हैं: आपको खुद कुछ जोड़ना नहीं पड़ता.",
-  "pricing.trialStep1": "साइन अप करें, कार्ड की ज़रूरत नहीं.",
-  "pricing.trialStep2": "हमारे पार्टनर Benson के साथ कॉल बुक करें.",
-  "pricing.trialStep3": "वे कॉल पर ही आपके सारे अकाउंट जोड़ देते हैं.",
-  "pricing.trialStep4":
-    "वे {count} वीडियो पोस्ट करते हैं और उन्हें अपने आप वॉर्म अप करते हैं.",
-  "pricing.trialCta": "अपने {count} फ़्री वीडियो लें",
+  "pricing.trialCtaMax": "Max का {days} दिन का फ़्री ट्रायल शुरू करें",
+  "pricing.trialNoCard": "कार्ड की ज़रूरत नहीं.",
   "pricing.trialFinePrint":
     "{days} दिन तक फ़्री. जब चाहें बंद कर दें.",
   "pricing.badgeMostPopular": "सबसे लोकप्रिय",
@@ -512,10 +504,10 @@ export const landing = {
   "flow.capability.warmup": "ऑटो वॉर्म अप",
   "flow.capability.ideate": "आइडिया",
   "flow.capability.saved": "−{minutes} मिनट",
-  "flow.capability.included": "शामिल है",
+  "flow.capability.warmupSaved": "−{minutes} मिनट / अकाउंट",
 
   "flow.filming":
-    "शूटिंग आपकी ही रहती है: हर वीडियो {minutes} मिनट. ऑटो वॉर्म अप से आपका समय नहीं बचता क्योंकि यह काम कोई हाथ से करता ही नहीं था; यह वह चीज़ है जो आपको मिलती है, वह नहीं जो आप करना छोड़ते हैं.",
+    "शूटिंग आपकी ही रहती है: हर वीडियो {minutes} मिनट. एक अकाउंट को हाथ से वॉर्म अप करने में करीब {warmup} मिनट लगते हैं; यह काम Ripple करता है, इसलिए वह समय आपको कभी लगाना ही नहीं पड़ता.",
 
   "flow.stat.hoursBack": "घंटे वापस / महीना",
   "flow.stat.moreVideos": "और वीडियो जो आप बना सकते हैं",
@@ -527,8 +519,6 @@ export const landing = {
   "flow.stage.label": "हिसाब लगाइए कि आप कितना कमा सकते हैं",
   "flow.progress": "सवाल {n} / {total}: {question}",
   "flow.progressResult": "आपका नतीजा",
-  "flow.skip": "सीधे प्राइसिंग पर जाएँ",
-  "flow.skipAria": "सवाल छोड़कर सीधे प्राइसिंग पर जाएँ",
   "flow.other": "अन्य",
   "flow.otherLabel": "मिनट",
 
@@ -544,15 +534,20 @@ export const landing = {
   "flow.graphic.filmStays": "आपकी ही रहती है",
 
   // ── The reveal ──────────────────────────────────────────────────────────
-  "flow.reveal.eyebrow": "आपका महीना, जैसा अभी है",
-  "flow.reveal.hoursLine": "{hours} घंटे के काम के लिए.",
+  "flow.reveal.eyebrow": "आज आप जो कमाते हैं, Ripple से पहले",
+  "flow.reveal.hoursLine":
+    "यह वह पैसा है जो आप पहले से कमाते हैं, और इसमें आपके {hours} घंटे लगते हैं.",
   "flow.reveal.videosLine":
     "{days} दिनों में {videos} वीडियो, हर एक {minutes} मिनट का.",
   "flow.reveal.impossibleDay":
     "यह एक दिन में एक दिन से ज़्यादा के काम जितना है. अपने मिनट एक बार देख लें?",
   "flow.reveal.takes": "उन {total} मिनटों में से {saved} मिनट Ripple ले लेता है.",
-  "flow.reveal.push":
-    "{plan} पर यह हर महीने {amount} है जो आप छोड़ रहे हैं.",
+  "flow.reveal.savingsHeading": "हर प्लान आपका कितना बचाता है",
+  "flow.reveal.savingsRow": "हर महीने {hours} घंटे की बचत, यानी {amount}.",
+  "flow.reveal.savingsWarmup":
+    "साथ में करीब {minutes} मिनट का अकाउंट वॉर्म अप, जो आपको कभी लगाना ही नहीं पड़ता.",
+  "flow.reveal.savingsTie":
+    "जब तक आप दिन में {posts} से ज़्यादा पोस्ट नहीं करते, Max से कमाई Pro जितनी ही रहती है. उससे ऊपर Pro की सीमा आ जाती है और Max चलता रहता है.",
   "flow.reveal.seePlans": "देखें कि हर प्लान से आपको क्या मिलता है",
 
 
@@ -592,7 +587,9 @@ export const landing = {
   "badge.cap.missingLeg":
     "{plan} आपके {minutes} मिनटों में से {saved} ऑटोमेट करता है. बाकी आपके ही पास रहता है, और इससे ऊपर के प्लान एडिटिंग और आइडिया सोचना भी ले लेते हैं.",
   "badge.personal.caveat":
-    "ऑटो वॉर्म अप शामिल है और यहाँ इससे आपका समय नहीं बचता, क्योंकि यह काम कोई हाथ से करता ही नहीं था. यह मोटा अंदाज़ा है: उन घंटों को भरने के लिए कैंपेन तो आपको चाहिए ही होंगे.",
+    "यह मोटा अंदाज़ा है: उन घंटों को भरने के लिए कैंपेन तो आपको चाहिए ही होंगे.",
+  "badge.personal.warmup":
+    "ऑटो वॉर्म अप इसके ऊपर हर महीने करीब {minutes} मिनट और बचाता है, जो ऊपर गिने नहीं गए हैं.",
 
   // ── The clip lines on a card whose ceiling binds ────────────────────────
   "plan.clip.postingCap":
@@ -605,10 +602,8 @@ export const landing = {
     "हर दिन {videosPerDay} पर {plan} पहले ही भर जाता है. इससे बचने वाले समय को लगाने की कोई जगह नहीं बचती.",
   "plan.clip.upgrade": "{plan} हर दिन {postsPerDay} पोस्ट करता है.",
   "plan.clip.ceiling": "Max हमारी छत है, हर दिन {postsPerDay}.",
-  "plan.sameAsPro": "इस वॉल्यूम पर Pro जितना ही.",
-
-  "plan.bridge":
-    "आप हर दिन {count} पोस्ट करते. देखिए हर प्लान से आपको असल में क्या मिलता है.",
+  "plan.sameAsPro":
+    "इस वॉल्यूम पर Pro जितना ही. Max आपको रोज़ {extraPosts} पोस्ट और देता है, उस दिन के लिए जब यह कम पड़ने लगे, और Pro के {proAccounts} के मुक़ाबले {maxAccounts} अकाउंट सेट वॉर्म अप करता है.",
 
 
   // ── The shared pricing prose ────────────────────────────────────────────

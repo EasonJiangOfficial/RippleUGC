@@ -196,80 +196,123 @@ describe("landing pricing section renders all three SOLD tiers", () => {
   });
 });
 
-describe("THE FREE TRIAL IS ITS OWN CARD, AND IT IS NOT SEVEN DAYS", () => {
-  it("renders a distinct trial card, not a line of copy above the grid", () => {
-    // 2026-08-15: the "5" is no longer hand-typed here — it's interpolated
-    // from TRIAL_FREE_POSTS (app/trial-copy.ts, itself read from
-    // lib/trial-gate.ts) so this page can't drift from the real enforced
-    // limit again. See app/__tests__/trial-copy.test.ts for the drift guard.
-    // The count is STILL interpolated from TRIAL_FREE_POSTS; it is now handed
-    // to the translator as a `{count}` token instead of being spliced into
-    // JSX, so the drift guard it protects is intact.
-    expect(pricingSection).toContain(
-      't("pricing.trialHeading", { count: TRIAL_FREE_POSTS })',
-    );
-    expect(pricingSection).toContain(
-      't("pricing.trialCta", { count: TRIAL_FREE_POSTS })',
-    );
-    expect(landing["pricing.trialHeading"]).toBe("Your first {count} videos, free");
-    expect(landing["pricing.trialCta"]).toBe("Claim your {count} free videos");
-    // It sits BEFORE the plan grid — the end of the flow, ahead of the price.
-    expect(pricingSection.indexOf('t("pricing.trialHeading"')).toBeLessThan(
-      pricingSection.indexOf("md:grid-cols-3"),
-    );
+describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () => {
+  /*
+   * ⬅️ REWRITTEN 2026-09-01, and rewritten rather than deleted because the
+   * PROPERTIES are the same ones; only the surface that carries them moved.
+   *
+   * Owner: *"get rid of this card and change button on max to 7 day free trial
+   * of max"*. What this block used to pin was a bordered START HERE card above
+   * the plan grid ("Your first 5 videos, free", four concierge steps, "Claim
+   * your 5 free videos"). It also carried an assertion that the landing copy
+   * makes NO seven-day claim, sourced from the owner's 2026-08-15 ruling
+   * (*"it's not a seven-day free trial"*).
+   *
+   * ⚠️ THAT RULING IS SUPERSEDED AND THE INVERTED ASSERTION WOULD NOW BE A
+   * BUG. Owner, 2026-08-31: *"it should be 7 days, theres no 5 posts and the
+   * trial is over"*, and lib/trial-gate.ts enforces exactly that — the clock is
+   * the ONLY thing that ends a trial. `TRIAL_FREE_POSTS` is documented there as
+   * a description of the credit grant, explicitly NOT a bound. So the button
+   * must promise DAYS, and a test forbidding the word "7-day" would have
+   * pinned the page to a rule the code stopped following.
+   *
+   * ⛔ Nothing here was weakened to go green: every assertion below is
+   * STRICTER than what it replaced, because the trial now has exactly one
+   * entry point instead of two and that is a property worth pinning.
+   */
+  it("has deleted the START HERE trial card and every key it owned", () => {
+    for (const key of [
+      "pricing.startHere",
+      "pricing.trialHeading",
+      "pricing.trialBody",
+      "pricing.trialStep1",
+      "pricing.trialStep2",
+      "pricing.trialStep3",
+      "pricing.trialStep4",
+      "pricing.trialCta",
+    ]) {
+      expect(source).not.toContain(`t("${key}"`);
+      expect(landing).not.toHaveProperty(key);
+    }
+    // ⚠️ COMMENTS STRIPPED. The tombstone left in app/page.tsx QUOTES the
+    // deleted card's button so a reader knows what went; asserting on the raw
+    // source would forbid the explanation as well as the code.
+    expect(stripComments(source)).not.toContain("Claim your");
   });
 
-  it("describes the concierge onboarding that actually exists", () => {
-    expect(pricingSection).toContain('t("pricing.trialStep2")');
-    expect(pricingSection).toContain('t("pricing.trialStep3")');
-    expect(landing["pricing.trialStep2"]).toBe(
-      "Book a call with Benson, our partner.",
+  it("puts the trial on the MAX button, and only there", () => {
+    expect(pricingSection).toContain('t("pricing.trialCtaMax", TRIAL_VARS)');
+    // ⚠️ The promise is DAYS, interpolated from TRIAL_TOTAL_DAYS via
+    // TRIAL_VARS — never a hand-typed 7, and never a video count, which
+    // nothing enforces.
+    expect(landing["pricing.trialCtaMax"]).toBe(
+      "Start your {days} day free trial of Max",
     );
-    expect(landing["pricing.trialStep3"]).toBe(
-      "He connects all your accounts on the call.",
-    );
-    // Interpolated, not hand-typed — see the note above.
-    expect(pricingSection).toContain(
-      't("pricing.trialStep4", { count: TRIAL_FREE_POSTS })',
-    );
-    expect(landing["pricing.trialStep4"]).toBe(
-      "He posts {count} videos and auto-warms them up.",
-    );
+    expect(landing["pricing.trialCtaMax"]).not.toMatch(/\bvideos?\b/i);
+    // ONE card branches into it, and it is Max. THREE branches, and each is a
+    // different consequence of the same fact, which is why the count is
+    // pinned: the filled-button treatment, the label itself, and the "no card
+    // required" fine print. A fourth means something new got attached to Max
+    // and should be read before it ships.
+    expect(pricingCode.match(/card\.key === "max"/g)).toHaveLength(3);
+    // ⛔ And no OTHER tier may claim a trial.
+    expect(pricingCode).not.toContain('card.key === "lite" ? t("pricing.trial');
+    expect(pricingCode).not.toContain('card.key === "pro" ? t("pricing.trial');
   });
 
-  it("makes NO seven-day claim anywhere in the rendered landing copy", () => {
-    // ⚠️ THE ASSERTION THIS BLOCK EXISTS FOR. Owner, verbatim: *"it's not a
-    // seven-day free trial."* Applied to the whole file with comments
-    // stripped, because a comment may (and does) explain the correction.
-    const code = source
-      .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/^[ \t]*\/\/.*$/gm, "");
-    expect(code).not.toMatch(/7[-\s]day/i);
-    expect(code).not.toMatch(/seven[-\s]day/i);
-    // ...and the trial is not scrubbed either — it is still offered.
-    expect(code).toMatch(/free/i);
+  it("keeps the trial button on registration, NOT on a checkout", () => {
+    /*
+     * ⚠️ THE ASSERTION THIS BLOCK EXISTS FOR. A button reading "free trial"
+     * that opens a card form is the worst outcome available on this page.
+     * Every card, Max included, uses the one templated href, and
+     * app/api/auth/register/route.ts stamps `plan: "MAX"` + `trialEndsAt` on
+     * every registration — so the label is the literal truth about where the
+     * click goes.
+     */
+    expect(pricingCode).toContain("href={`/register?plan=${card.key}`}");
+    // Stripped: the comment beside the button explains that this is NOT a
+    // checkout, and must stay free to say the word.
+    expect(pricingCode).not.toContain("checkout");
+    expect(pricingCode.toLowerCase()).not.toContain("stripe");
+  });
+
+  it("keeps 'no card required' — the card's most load-bearing fact", () => {
+    // It was step 1 of the deleted card ("Sign up, no card.") and it is a
+    // PROMISE the register route keeps, not a flourish. Losing it in the
+    // deletion would have been a silent conversion regression.
+    expect(pricingSection).toContain('t("pricing.trialNoCard")');
+    expect(landing["pricing.trialNoCard"]).toBe("No card required.");
+    expect(pricingSection).toContain('t("pricing.trialFinePrint", TRIAL_VARS)');
+    expect(landing["pricing.trialFinePrint"]).toBe(
+      "Free for {days} days. Cancel anytime.",
+    );
   });
 
   it("keeps the per-card '7-day trial starts on Max' footnote deleted", () => {
+    // The OLD footnote, which sat under every card and hand-typed its own
+    // number. Its replacement is one button on one card, reading a token.
     expect(source).not.toContain("trial starts on Max");
     expect(source).not.toContain("Start with a 7-day free trial");
   });
 });
 
 describe("the flow comes first and the price comes after it", () => {
-  it("orders the section: flow, then cost, then trial card, then plans", () => {
+  it("orders the section: flow, then cost, then plans", () => {
     // ⬅️ `<EarningsFlow />` gained the `onComplete` / `onReset` state contract
     // with this page, so the anchor is the opening tag. The ORDER it pins is
-    // unchanged, and that order is the owner's instruction.
+    // the owner's instruction: the questions come BEFORE the price.
+    // ⬅️ The trial card used to sit between `cost` and `cards` and is gone
+    // (2026-09-01); the trial is the Max button now, which is INSIDE the grid,
+    // so there is no fourth position left to assert.
     const flow = pricingSection.indexOf("<EarningsFlow");
     const cost = pricingSection.indexOf('t("pricing.costEyebrow")');
-    const trial = pricingSection.indexOf('t("pricing.trialHeading"');
     const cards = pricingSection.indexOf("md:grid-cols-3");
     expect(flow).toBeGreaterThan(-1);
     expect(flow).toBeLessThan(cost);
-    expect(cost).toBeLessThan(trial);
-    expect(trial).toBeLessThan(cards);
+    expect(cost).toBeLessThan(cards);
+    expect(pricingSection.indexOf('t("pricing.trialCtaMax"')).toBeGreaterThan(
+      cards,
+    );
   });
 
   it("puts no price, plan name or plan cost between the heading and the flow", () => {

@@ -33,12 +33,22 @@
  * Owner: *"auto-editing, auto-posting, auto-warm-up, and ideation"*. FILMING
  * IS NOT ON THAT LIST and never silently joins it — a human still points a
  * camera at something. So the honest saving is EDIT + POST + IDEATE, and FILM
- * survives into the "with Ripple" column. {@link AUTOMATED_CAPABILITIES}
- * names auto-warm-up alongside them because the product does it, but it
- * contributes ZERO saved minutes here: the visitor was never asked how long
- * they spend warming accounts up, because almost nobody does it manually.
- * Counting it would be inventing time to give back.
+ * survives into the "with Ripple" column.
+ *
+ * ═══ WARM-UP IS A FIFTH SAVING, AND IT IS NOT PER VIDEO ════════════════════
+ * Owner, 2026-09-01: *"warmup is like 10 mins per account that itd usually
+ * take"*. Until then this module asserted auto-warm-up "contributes ZERO saved
+ * minutes ... nobody was doing it by hand", which the owner has now
+ * contradicted with a figure. {@link WARMUP_MINUTES_PER_ACCOUNT} is that
+ * figure and {@link warmupAccountsForPlan} is how many accounts a plan warms.
+ *
+ * ⚠️ IT IS DELIBERATELY OUTSIDE THE PER-VIDEO ARITHMETIC. Warm-up is spent on
+ * ACCOUNTS, not on videos, so folding it into `minutesSavedPerVideo` would
+ * multiply an account cost by a video count and inflate every headline on the
+ * page. It is reported as its own monthly figure and it buys no extra videos.
+ * ⛔ Do not roll it into `minutesSavedPerVideo`.
  */
+import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 // `import type` only — erased at compile time, so this does NOT create a
 // runtime cycle with lib/pricing-display.ts, which imports this module's
@@ -108,10 +118,11 @@ export const AUTOMATED_LEGS: readonly VideoLeg[] = ["edit", "post", "ideate"];
 /**
  * What the reveal is allowed to name as automated, in the owner's words.
  *
- * `auto-warm-up` is here and NOT in {@link AUTOMATED_LEGS}: it is a real
- * capability that saves the creator no time they told us about, so it earns a
- * name on the page but no minutes in the arithmetic. `savesTime` is what keeps
- * those two facts from drifting apart.
+ * `auto-warm-up` is here and NOT in {@link AUTOMATED_LEGS}, and that is now a
+ * statement about UNITS rather than about value: it saves real time — about
+ * {@link WARMUP_MINUTES_PER_ACCOUNT} minutes an ACCOUNT — and a per-video list
+ * is the wrong place to spend it. `leg: null` is what marks the one entry the
+ * reveal must label per-account instead of per-video.
  */
 export const AUTOMATED_CAPABILITIES: readonly {
   label: string;
@@ -292,6 +303,46 @@ export const PLAN_AUTOMATED_LEGS: Readonly<
 });
 
 /**
+ * Minutes it takes to warm ONE account up by hand.
+ *
+ * Owner, 2026-09-01, verbatim: *"warmup is like 10 mins per account that itd
+ * usually take"*. That is the whole provenance. ⛔ Do not "refine" it from a
+ * document; the same warning applies here as to every other constant in this
+ * module (see the module header).
+ */
+export const WARMUP_MINUTES_PER_ACCOUNT = 10;
+
+/**
+ * How many accounts a plan's auto-warm-up covers in a month.
+ *
+ * ⚠️ DERIVED FROM THE ENTITLEMENT SOURCE OF TRUTH, NEVER TYPED HERE. "Warm-up"
+ * in this product is the partner's phone farm, and it rides on BOOSTED UGC
+ * Deals (lib/plan/boosted-campaigns.ts, and the tombstone on `warmupsPerDay`
+ * in lib/plan-features.ts). So the count of account sets a plan warms for free
+ * IS {@link INCLUDED_BOOSTED_CAMPAIGNS}: LITE 0, PRO 1, MAX 3. That is also
+ * exactly the owner's *"lite doesnt have warmup or editing"* — LITE reaches
+ * neither the credit system nor the premium rail, so its warm-up saving is
+ * structurally zero rather than zero by assertion.
+ *
+ * `ponytail: one warmed account set per included Deal.` The repo has no
+ * accounts-per-Deal constant (the boosted handles are admin-set per campaign),
+ * so this models one. If that number is ever established, it multiplies here
+ * and nowhere else.
+ */
+export function warmupAccountsForPlan(plan: "free" | SoldTier): number {
+  const included =
+    INCLUDED_BOOSTED_CAMPAIGNS[
+      plan.toUpperCase() as keyof typeof INCLUDED_BOOSTED_CAMPAIGNS
+    ];
+  return Number.isFinite(included) ? included : 0;
+}
+
+/** Minutes of hand warm-up this plan removes in a month. Zero on LITE. */
+export function warmupMinutesSavedPerMonth(plan: "free" | SoldTier): number {
+  return warmupAccountsForPlan(plan) * WARMUP_MINUTES_PER_ACCOUNT;
+}
+
+/**
  * How many BRANDS the ceiling model assumes a tier's customer serves, times
  * {@link VIDEOS_PER_BRAND_PER_DAY}. Carried over unchanged from
  * `EARNINGS_MODELLED_BRANDS`, whose docblock is worth re-reading: campaign
@@ -453,6 +504,15 @@ export interface PlanProjection {
   videosManualPerDay: number;
   postsPerDay: number;
   hoursSavedPerMonth: number;
+  /** Account sets this plan warms up for free. Zero on LITE. */
+  warmupAccounts: number;
+  /**
+   * Minutes of hand warm-up this plan removes in a month.
+   * ⛔ NOT in `hoursSavedPerMonth` and NOT in `extraVideosPerMonth` — warm-up
+   * is spent per ACCOUNT, and multiplying it by a video count would inflate
+   * every figure on the page. See the module header.
+   */
+  warmupMinutesSaved: number;
   /** Videos the reclaimed hours would buy if posting were unlimited. */
   uncappedExtraVideos: number;
   /** Videos a month the plan has left to publish after their own volume. */
@@ -538,6 +598,8 @@ export function computePersonalizedPlanProjection(
     videosManualPerDay,
     postsPerDay,
     hoursSavedPerMonth: toHours(savedMinutesPerMonth),
+    warmupAccounts: warmupAccountsForPlan(plan),
+    warmupMinutesSaved: warmupMinutesSavedPerMonth(plan),
     uncappedExtraVideos,
     postingHeadroom,
     extraVideosPerMonth,

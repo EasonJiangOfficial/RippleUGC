@@ -70,22 +70,26 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, RotateCcw } from "lucide-react";
 
 import {
   AUTOMATED_CAPABILITIES,
   DAYS_PER_MONTH,
   FLOW_DEFAULTS,
+  WARMUP_MINUTES_PER_ACCOUNT,
   computeEarningsFlow,
   computePersonalizedPlanProjection,
   exceedsPhysicalDay,
   formatHours,
   formatMoney,
-  pickBestPlanNetOfPrice,
   type EarningsFlowInput,
   type VideoLeg,
 } from "@/lib/landing/earnings-flow";
-import { MONTHLY_LIST_PRICE, SOLD_TIERS } from "@/lib/pricing-display";
+import { PLAN_LIMITS } from "@/lib/plan-features";
+// Type-only: `TIER_NAME` is keyed by the sold tiers so a fourth tier is a
+// compile error here. ⛔ Not a value import — see the cycle note in
+// lib/landing/earnings-flow.ts.
+import type { SoldTier } from "@/lib/pricing-display";
 import type { Translator } from "@/lib/i18n/catalogue";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
@@ -110,7 +114,7 @@ export const NAV_HEIGHT_PX = 56;
  * i18n-exempt: tier names are PRODUCT names, the same word on the card, on the
  * Stripe receipt and in every language. Translating them would invent tiers.
  */
-const TIER_NAME: Record<(typeof SOLD_TIERS)[number], string> = {
+const TIER_NAME: Record<SoldTier, string> = {
   lite: "Lite",
   pro: "Pro",
   max: "Max",
@@ -212,22 +216,92 @@ export function EarningsFlow({
     };
   }, []);
 
-  /* ── Focus follows the screen, and lands on the GROUP ──────────────────── */
+  /* ── Focus follows the screen, and the screen is brought into view ─────── */
   useEffect(() => {
     if (!navigated.current) return;
     const target = isReveal ? revealRef.current : fieldsetRefs.current[step];
-    // `preventScroll` matters: without it the browser scrolls the element into
-    // view, which would be this component moving the page.
-    // ⚠️ WebKit does not reliably honour it, so the stage is laid out such
-    // that the destination is where the screen already was. Nothing breaks if
-    // Safari scrolls anyway.
+    // `preventScroll` matters: the browser's own "scroll the focused thing into
+    // view" is a scroll we did not choose the destination of, and on WebKit it
+    // is not honoured consistently. We do the scroll ourselves, below, where
+    // the destination is exact.
     target?.focus({ preventScroll: true });
+
+    /*
+     * ═══ THE ANSWER MUST BE VISIBLE WITHOUT THE VISITOR MOVING ═════════════
+     * Owner, 2026-09-01: *"why is the typeform making you scroll up"*.
+     *
+     * ⚠️ THE STAGE WAS RESTING 56px TOO LOW, MEASURED: at a 900px viewport it
+     * sat at `top: 112` instead of `top: 56`, which put the last 56px of it —
+     * the sticky bar holding BACK and NEXT — below the fold. The offset was
+     * applied TWICE: this stage carries `scroll-margin-top: NAV_HEIGHT_PX`
+     * AND app/globals.css sets `scroll-padding-top: var(--nav-height)` on the
+     * scroll container, and a browser adds them. Advancing then left the
+     * visitor looking at the wrong part of a screen they had to scroll to
+     * finish.
+     *
+     * ⛔ NOT `scrollIntoView`, precisely because that is the API both offsets
+     * apply to — it would land at 112 again. An explicit absolute target
+     * bypasses both and is exact on every browser. ⛔ And NOT a blanket
+     * `scrollTo(0)` on every step, which would fight a visitor who scrolled
+     * deliberately.
+     *
+     * THE THREE CONDITIONS THIS RUNS UNDER, all of which matter:
+     *   1. `navigated.current` — never on first paint. Unchanged, and it is
+     *      what keeps the stage from stealing the page on load.
+     *   2. Only when the stage is actually out of position (a 4px dead band,
+     *      so sub-pixel layout never triggers a scroll).
+     *   3. Only as the consequence of a click or a keypress the visitor made,
+     *      which is the same permission the exit anchors already had. Nothing
+     *      here listens to `wheel`, `touchmove` or `scroll`; the honest claim
+     *      in this file's header is unchanged.
+     */
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    /*
+     * ⚠️ A STAGE WITH NO LAYOUT HAS NO POSITION TO CORRECT, and skipping it is
+     * correct in a browser as well as in a test: a zero-height box is behind a
+     * `display: none` ancestor, so scrolling "to" it would move the page to an
+     * arbitrary place the visitor cannot see.
+     *
+     * It is also what keeps this out of jsdom. Every rect there is 0, so
+     * without this the effect computes a -56px offset on EVERY step of EVERY
+     * test and calls `window.scrollTo`, which jsdom does not implement — it
+     * raises a jsdomError that vitest reports as `Errors 1 error` and exits
+     * non-zero with zero failed tests. That is the teardown-error class from
+     * #745, and it turns a green suite red. ⛔ Do not "fix" that by stubbing
+     * `scrollTo` in a setup file: the guard belongs here, because the
+     * behaviour it describes is real.
+     */
+    if (rect.height === 0) return;
+    const offset = rect.top - NAV_HEIGHT_PX;
+    if (Math.abs(offset) <= 4) return;
+    window.scrollTo({ top: window.scrollY + offset });
   }, [step, isReveal]);
 
-  const goTo = useCallback((next: number) => {
-    navigated.current = true;
-    setStep(next);
-  }, []);
+  /**
+   * Which way the visitor last moved. It drives ONE thing: the sign of
+   * `--flow-shift` in app/globals.css, so the incoming screen enters from the
+   * side you came from. Forward feels forward, Back feels back.
+   *
+   * ⚠️ It is a data attribute and NOT a class, and it holds no other meaning:
+   * nothing branches on it in JS, so a stale value can only ever make one
+   * transition travel the wrong way, never strand a screen. Under
+   * `prefers-reduced-motion` the whole rule collapses to 0ms and this is inert.
+   */
+  const [dir, setDir] = useState<"forward" | "back">("forward");
+
+  const goTo = useCallback(
+    (next: number) => {
+      navigated.current = true;
+      // ⛔ NOT inside a `setStep` updater. Updaters must stay pure — React
+      // double-invokes them in Strict Mode — and a cosmetic comparison against
+      // the rendered `step` is both correct here and one line.
+      setDir(next < step ? "back" : "forward");
+      setStep(next);
+    },
+    [step],
+  );
 
   const advance = useCallback(() => {
     if (step >= REVEAL_STEP) return;
@@ -306,6 +380,8 @@ export function EarningsFlow({
     <section
       ref={stageRef}
       aria-labelledby={`${uid}-stage`}
+      /* Read only by CSS — see `--flow-shift` in app/globals.css. */
+      data-flow-dir={dir}
       className="surface-display graticule relative w-full"
       style={
         {
@@ -359,29 +435,32 @@ export function EarningsFlow({
             {Array.from({ length: TOTAL_SCREENS }, (_, i) => (
               <div
                 key={i}
-                className="h-0.5 flex-1 transition-colors duration-state ease-state"
-                style={{
-                  background:
-                    i <= step ? "var(--loud-link)" : "var(--loud-hairline)",
-                }}
+                /* The fill itself is a `::after` that scales in from the
+                   leading edge (app/globals.css), so the rail ADVANCES rather
+                   than blinking a colour on. The base stays the hairline
+                   colour underneath it, which is what a not-yet-reached
+                   segment should look like if the transform never runs. */
+                data-flow-rail=""
+                data-filled={i <= step ? "true" : "false"}
+                className="h-0.5 flex-1"
+                style={{ background: "var(--loud-hairline)" }}
               />
             ))}
           </div>
           {/*
-            The exit is a REAL anchor and it is the FIRST focusable thing in
-            the stage, so a keyboard visitor meets the way out before the
-            questions. It unmounts nothing: scroll back up and the answers are
-            where they were left.
+            ⬅️ THE "SKIP TO PRICING" EXIT WAS HERE AND IS GONE (2026-09-01).
+            Owner: *"this shouldnt exist on the typeform"*. His whole reason for
+            asking for a flow was that the questions come BEFORE the cards, and
+            a control offering to skip them defeats the feature.
+
+            ⚠️ NOBODY IS TRAPPED. This is a normal-flow section on a scrolling
+            page (see "TAKING THE VIEWPORT" in the header) — scrolling, the back
+            button, find-in-page and the nav's own #pricing link all still leave
+            it, and `onKeyDown` below still exits on Escape for the keyboard.
+            What is gone is the ADVERTISED shortcut past the questions, not the
+            way out. `goToPlans` survives because the reveal's own
+            "See what each plan gets you" is the intended exit.
           */}
-          <a
-            href={plansHref}
-            onClick={goToPlans}
-            aria-label={t("flow.skipAria")}
-            className="inline-flex shrink-0 items-center gap-1.5 px-2 py-2 text-control text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-[var(--loud-text)]"
-          >
-            <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">{t("flow.skip")}</span>
-          </a>
         </div>
 
         {/* ── The body ──────────────────────────────────────────────────── */}
@@ -442,9 +521,26 @@ export function EarningsFlow({
                       element, correct order, and the owner's third question
                       still survives on screen as the chapter it became.
                     */}
-                    <legend className="text-3xl font-bold leading-tight tracking-tight text-[var(--loud-text)] [text-wrap:balance] md:text-5xl">
+                    {/*
+                      ═══ THE TYPE CONTRAST ═════════════════════════════════
+                      Crashed-tight display against a stretched-loose eyebrow.
+                      That contrast IS the rhythm of this screen, and it is
+                      what the flat `text-3xl / md:text-5xl` pair it replaces
+                      did not have.
+
+                      ⚠️ `clamp`, NOT a breakpoint jump, and the floor is
+                      chosen for the small end: 2.25rem (36px) keeps the
+                      longest question ("How many videos do you make in a
+                      day?") on three lines with no horizontal scroll at 375px.
+                      ⛔ Do not raise the floor without re-checking 375px —
+                      display type that overflows is not bold, it is broken.
+
+                      `leading-[0.95]` and `-0.02em` are the tight half;
+                      `tracking-[0.18em]` on the eyebrow is the loose half.
+                    */}
+                    <legend className="font-bold leading-[0.95] tracking-[-0.02em] text-[clamp(2.25rem,5.2vw,3.75rem)] text-[var(--loud-text)] [text-wrap:balance]">
                       {s.inTimeChapter ? (
-                        <span className="mb-3 block font-mono text-micro font-normal uppercase tracking-normal text-[var(--loud-muted)]">
+                        <span className="mb-4 block font-mono text-micro font-semibold uppercase leading-normal tracking-[0.18em] text-[var(--loud-muted)]">
                           {t("flow.question.time")}
                         </span>
                       ) : null}
@@ -484,7 +580,10 @@ export function EarningsFlow({
                                 setAnswers((a) => writeField(a, s.field, chip));
                               }}
                             />
-                            <span className="nums" dir="ltr">
+                            {/* `inline-block`: the pop in app/globals.css is a
+                                `transform`, which does nothing on an inline
+                                box. */}
+                            <span className="nums inline-block" dir="ltr">
                               {s.prefix ?? ""}
                               {chip}
                               {s.suffixKey ? ` ${t(s.suffixKey)}` : ""}
@@ -615,7 +714,15 @@ export function EarningsFlow({
               which never fires with a keyboard open.
             */}
             {!isReveal && keyboardInset === 0 ? (
-              <div className="hidden md:col-span-5 md:flex md:justify-center">
+              <div
+                /* ⚠️ KEYED BY SCREEN so the wrapper REMOUNTS on every
+                   question — that is what re-runs the CSS animation, with no
+                   JS and nothing to reset. Without the key React would reuse
+                   the node and the graphic would change silently. */
+                key={screen.id}
+                data-flow-graphic=""
+                className="hidden md:col-span-5 md:flex md:justify-center"
+              >
                 <ScreenGraphic
                   screen={screen}
                   value={readField(answers, screen.field)}
@@ -719,8 +826,27 @@ function Reveal({
   result: ReturnType<typeof computeEarningsFlow>;
   revealRef: React.RefObject<HTMLDivElement | null>;
 }) {
-  const best = pickBestPlanNetOfPrice(answers, SOLD_TIERS, MONTHLY_LIST_PRICE);
-  const projection = computePersonalizedPlanProjection(answers, best.plan);
+  /**
+   * PRO and MAX, in that order — the two tiers the owner asked to list, and
+   * the cheaper one first so a tie reads as "Pro is enough".
+   *
+   * ⚠️ `pickBestPlanNetOfPrice` IS NO LONGER CALLED HERE and that is the
+   * point: the screen no longer picks one winner to name, it shows both and
+   * lets the visitor read the difference (or the absence of one). The function
+   * survives for the plan cards, which still need a recommendation.
+   */
+  const planRows = (["pro", "max"] as const).map((plan) => ({
+    plan,
+    projection: computePersonalizedPlanProjection(answers, plan),
+  }));
+  /**
+   * True when the two tiers really do earn the same at these answers. Compared
+   * on the COMPUTED figures, never assumed from the plan names: past PRO's
+   * posting cap they diverge, and then the tie sentence must not appear.
+   */
+  const tied =
+    planRows[0].projection.extraMonthlyEarnings ===
+    planRows[1].projection.extraMonthlyEarnings;
   const impossibleDay = exceedsPhysicalDay(answers);
 
   const capabilityLabel = (leg: VideoLeg | null) =>
@@ -786,18 +912,29 @@ function Reveal({
               aria-hidden="true"
             />
             {capabilityLabel(cap.leg)}
+            {/* ⚠️ `leg: null` IS AUTO-WARM-UP AND ITS UNIT IS AN ACCOUNT, not
+                a video — the other three chips are per video. It used to read
+                a bare "included", which the owner replaced with a real figure
+                (2026-09-01: *"warmup is like 10 mins per account that itd
+                usually take"*). The number is `WARMUP_MINUTES_PER_ACCOUNT`,
+                never a literal, so the arithmetic follows the input. */}
             <span className="nums" dir="ltr">
               {cap.leg
                 ? t("flow.capability.saved", {
                     minutes: result.input.minutesPerLeg[cap.leg],
                   })
-                : t("flow.capability.included")}
+                : t("flow.capability.warmupSaved", {
+                    minutes: WARMUP_MINUTES_PER_ACCOUNT,
+                  })}
             </span>
           </li>
         ))}
       </ul>
       <p className="nums mt-3 text-body-sm text-[var(--loud-muted)]">
-        {t("flow.filming", { minutes: result.minutesPerVideoWithRipple })}
+        {t("flow.filming", {
+          minutes: result.minutesPerVideoWithRipple,
+          warmup: WARMUP_MINUTES_PER_ACCOUNT,
+        })}
       </p>
 
       <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -821,13 +958,68 @@ function Reveal({
         </div>
       </div>
 
-      {projection.extraMonthlyEarnings > 0 ? (
-        <p className="nums mt-6 text-body text-[var(--color-success)]">
-          {t("flow.reveal.push", {
-            plan: TIER_NAME[best.plan],
-            amount: formatMoney(projection.extraMonthlyEarnings),
-          })}
-        </p>
+      {/*
+        ═══ WHAT PRO AND MAX SAVE, SIDE BY SIDE ══════════════════════════════
+        Owner, 2026-09-01, two instructions on one line: *"list pro and max"*
+        and *"savings"*. What stood here named ONE computed plan and framed its
+        figure as a loss ("you're leaving on the table"). Both tiers are listed
+        now and the frame is what the plan SAVES.
+
+        ⛔ NO NUMBER MOVED. `hoursSavedPerMonth` and `extraMonthlyEarnings` are
+        the same fields the old line read; only the sentence around them, and
+        the number of plans shown, changed.
+
+        ⚠️ AND THE TIE IS STATED, NOT HIDDEN. Owner, same day: *"also how is pro
+        and max the same earnings"*. They ARE the same for most visitors, and it
+        is not a bug: `PLAN_AUTOMATED_LEGS` gives PRO and MAX the identical
+        legs, so the only thing MAX buys is posting capacity, which cannot bind
+        until the visitor posts more than PRO's cap a day. Inventing a
+        difference on a pricing page would be worse than the tie, so the page
+        says WHY they tie and where they stop tying. The threshold is read from
+        `PLAN_LIMITS`, so the sentence cannot go stale.
+
+        ⚠️ STILL NO PRICE ON THIS SCREEN. Naming a tier is not naming its cost,
+        and a test asserts the reveal is price-free.
+      */}
+      {planRows.some((row) => row.projection.extraMonthlyEarnings > 0) ? (
+        <div className="mt-6 border-t border-[var(--loud-hairline)] pt-6">
+          <p className="font-mono text-micro uppercase text-[var(--loud-muted)]">
+            {t("flow.reveal.savingsHeading")}
+          </p>
+          <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {planRows.map(({ plan, projection: p }) => (
+              <div
+                key={plan}
+                data-savings-plan={plan}
+                className="border border-[var(--loud-hairline)] px-4 py-4"
+              >
+                <dt className="text-body font-bold text-[var(--loud-text)]">
+                  {TIER_NAME[plan]}
+                </dt>
+                <dd className="nums mt-1.5 text-body text-[var(--color-success)]">
+                  {t("flow.reveal.savingsRow", {
+                    hours: formatHours(p.hoursSavedPerMonth),
+                    amount: formatMoney(p.extraMonthlyEarnings),
+                  })}
+                </dd>
+                {p.warmupAccounts > 0 ? (
+                  <dd className="nums mt-1.5 text-body-sm text-[var(--loud-muted)]">
+                    {t("flow.reveal.savingsWarmup", {
+                      minutes: p.warmupMinutesSaved,
+                    })}
+                  </dd>
+                ) : null}
+              </div>
+            ))}
+          </dl>
+          {tied ? (
+            <p className="nums mt-3 text-body-sm text-[var(--loud-muted)]">
+              {t("flow.reveal.savingsTie", {
+                posts: PLAN_LIMITS.pro.postsPerDay,
+              })}
+            </p>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

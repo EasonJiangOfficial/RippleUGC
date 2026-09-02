@@ -240,7 +240,7 @@ export const landing = {
     "Hook di 2 detik pertama plus caption berupa pertanyaan paling banyak menghasilkan simpanan di niche kamu saat ini.",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.trialPill": "Lima video diposting untuk kamu, gratis",
+  "pricing.trialPill": "Coba Max gratis, diposting untuk kamu",
   "pricing.headingLead": "Sebenarnya berapa yang kamu",
   "pricing.headingAccent": "hasilkan",
   "pricing.flowSubhead":
@@ -250,16 +250,8 @@ export const landing = {
   "pricing.yearly": "Tahunan",
   "pricing.saveUpTo": "hemat sampai {percent}%",
   "pricing.toggleAria": "Ubah ke penagihan tahunan",
-  "pricing.startHere": "Mulai di sini",
-  "pricing.trialHeading": "{count} video pertama kamu, gratis",
-  "pricing.trialBody":
-    "Diposting dan dipanaskan di semua platform kamu, dikerjakan oleh partner kami Benson: kamu tidak perlu menghubungkan apa pun sendiri.",
-  "pricing.trialStep1": "Daftar, tanpa kartu.",
-  "pricing.trialStep2": "Atur panggilan dengan Benson, partner kami.",
-  "pricing.trialStep3": "Dia menghubungkan semua akun kamu saat panggilan itu.",
-  "pricing.trialStep4":
-    "Dia memposting {count} video dan memanaskannya otomatis.",
-  "pricing.trialCta": "Ambil {count} video gratis kamu",
+  "pricing.trialCtaMax": "Mulai uji coba gratis Max selama {days} hari",
+  "pricing.trialNoCard": "Tanpa perlu kartu.",
   "pricing.trialFinePrint":
     "Gratis selama {days} hari. Batalkan kapan saja.",
   "pricing.badgeMostPopular": "PALING POPULER",
@@ -496,10 +488,10 @@ export const landing = {
   "flow.capability.warmup": "Pemanasan akun otomatis",
   "flow.capability.ideate": "Pencarian ide",
   "flow.capability.saved": "−{minutes} mnt",
-  "flow.capability.included": "termasuk",
+  "flow.capability.warmupSaved": "−{minutes} mnt / akun",
 
   "flow.filming":
-    "Syuting tetap urusan kamu: {minutes} menit per video. Pemanasan akun otomatis tidak menghemat waktu kamu karena selama ini tidak ada yang mengerjakannya manual; ini hal yang kamu dapat, bukan hal yang kamu hentikan.",
+    "Syuting tetap urusan kamu: {minutes} menit per video. Memanaskan satu akun secara manual makan waktu sekitar {warmup} menit; Ripple yang mengerjakannya, jadi waktu itu tidak pernah kamu keluarkan.",
 
   "flow.stat.hoursBack": "jam kembali / bulan",
   "flow.stat.moreVideos": "video tambahan yang bisa kamu buat",
@@ -510,8 +502,6 @@ export const landing = {
   "flow.stage.label": "Hitung berapa yang bisa kamu dapat",
   "flow.progress": "Pertanyaan {n} dari {total}: {question}",
   "flow.progressResult": "Hasil kamu",
-  "flow.skip": "Langsung ke harga",
-  "flow.skipAria": "Lewati pertanyaannya dan langsung ke harga",
   "flow.other": "Lainnya",
   "flow.otherLabel": "Menit",
 
@@ -527,15 +517,20 @@ export const landing = {
 
   "flow.graphic.filmStays": "tetap urusan kamu",
 
-  "flow.reveal.eyebrow": "Sebulan kamu, apa adanya",
-  "flow.reveal.hoursLine": "untuk {hours} jam kerja.",
+  "flow.reveal.eyebrow": "Yang kamu hasilkan hari ini, sebelum Ripple",
+  "flow.reveal.hoursLine":
+    "Itu uang yang memang sudah kamu hasilkan, dan itu memakan {hours} jam kamu.",
   "flow.reveal.videosLine":
     "{videos} video dalam {days} hari, {minutes} menit per video.",
   "flow.reveal.impossibleDay":
     "Itu lebih dari satu hari kerja penuh dalam sehari. Coba cek lagi menitnya?",
   "flow.reveal.takes": "Ripple mengambil {saved} dari {total} menit itu.",
-  "flow.reveal.push":
-    "Di {plan}, ada {amount} per bulan yang kamu lewatkan.",
+  "flow.reveal.savingsHeading": "Yang dihemat tiap paket untuk kamu",
+  "flow.reveal.savingsRow": "{hours} jam hemat per bulan, senilai {amount}.",
+  "flow.reveal.savingsWarmup":
+    "Ditambah sekitar {minutes} menit pemanasan akun yang waktunya tidak pernah kamu keluarkan.",
+  "flow.reveal.savingsTie":
+    "Max menghasilkan sama seperti Pro sampai kamu posting lebih dari {posts} per hari. Di atas itu Pro sudah mentok dan Max terus jalan.",
   "flow.reveal.seePlans": "Lihat apa yang kamu dapat di tiap paket",
 
 
@@ -573,7 +568,9 @@ export const landing = {
   "badge.cap.missingLeg":
     "{plan} mengotomatiskan {saved} dari {minutes} menit kamu. Sisanya tetap kamu kerjakan, dan paket di atasnya juga mengambil editing dan pencarian ide.",
   "badge.personal.caveat":
-    "Pemanasan akun otomatis sudah termasuk dan tidak menghemat waktu kamu di sini, karena hampir tidak ada yang mengerjakannya manual. Ini perkiraan kasar: kamu tetap butuh kampanye untuk mengisi jam-jam itu.",
+    "Ini perkiraan kasar: kamu tetap butuh kampanye untuk mengisi jam-jam itu.",
+  "badge.personal.warmup":
+    "Pemanasan akun otomatis menghemat sekitar {minutes} menit per bulan lagi, dan itu belum dihitung di atas.",
 
   "plan.clip.postingCap":
     "{plan} memposting {postsPerDay} per hari. Kamu bilang {videosPerDay}, jadi {manual} per hari tetap manual.",
@@ -585,10 +582,8 @@ export const landing = {
     "Dengan {videosPerDay} per hari, {plan} sudah penuh. Waktu yang dihemat tidak punya tempat untuk dipakai.",
   "plan.clip.upgrade": "{plan} memposting {postsPerDay} per hari.",
   "plan.clip.ceiling": "Max adalah batas tertinggi kami, {postsPerDay} per hari.",
-  "plan.sameAsPro": "Sama seperti Pro di volume ini.",
-
-  "plan.bridge":
-    "Kamu akan memposting {count} per hari. Ini yang sebenarnya kamu dapat di tiap paket.",
+  "plan.sameAsPro":
+    "Sama seperti Pro di volume ini. Max menambah {extraPosts} posting per hari untuk saat kamu melewatinya, dan memanaskan {maxAccounts} set akun dibanding {proAccounts} milik Pro.",
 
 
   "plan.tagline.lite":

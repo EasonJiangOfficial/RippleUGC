@@ -222,7 +222,7 @@ export const landing = {
     "پہلے 2 سیکنڈ میں ہک اور ساتھ سوال والا کیپشن، ابھی آپ کے نِچ میں سب سے زیادہ سیو لا رہا ہے۔",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.trialPill": "پانچ ویڈیوز آپ کے لیے پوسٹ، بالکل مفت",
+  "pricing.trialPill": "Max مفت آزمائیں، پوسٹنگ ہم کریں گے",
   "pricing.headingLead": "آپ اصل میں کتنا",
   "pricing.headingAccent": "کما رہے ہیں",
   "pricing.flowSubhead":
@@ -232,15 +232,8 @@ export const landing = {
   "pricing.yearly": "سالانہ",
   "pricing.saveUpTo": "{percent}% تک بچت",
   "pricing.toggleAria": "سالانہ بلنگ آن یا آف کریں",
-  "pricing.startHere": "یہاں سے شروع کریں",
-  "pricing.trialHeading": "آپ کی پہلی {count} ویڈیوز، مفت",
-  "pricing.trialBody":
-    "آپ کے پلیٹ فارمز پر پوسٹ اور وارم اپ، سب ہمارے پارٹنر Benson کی طرف سے: آپ کو خود کچھ جوڑنے کی ضرورت نہیں۔",
-  "pricing.trialStep1": "سائن اپ کریں، کارڈ کی ضرورت نہیں۔",
-  "pricing.trialStep2": "ہمارے پارٹنر Benson کے ساتھ کال بک کریں۔",
-  "pricing.trialStep3": "وہ کال پر آپ کے سارے اکاؤنٹس جوڑ دیتے ہیں۔",
-  "pricing.trialStep4": "وہ {count} ویڈیوز پوسٹ کرتے ہیں اور خود بخود وارم اپ کرتے ہیں۔",
-  "pricing.trialCta": "اپنی {count} مفت ویڈیوز حاصل کریں",
+  "pricing.trialCtaMax": "Max کا {days} دن کا مفت ٹرائل شروع کریں",
+  "pricing.trialNoCard": "کارڈ کی ضرورت نہیں۔",
   "pricing.trialFinePrint": "{days} دن تک مفت۔ جب چاہیں منسوخ کریں۔",
   "pricing.badgeMostPopular": "سب سے مقبول",
   "pricing.badgePowerCreator": "پاور کریئٹر",
@@ -475,10 +468,10 @@ export const landing = {
   "flow.capability.warmup": "آٹو وارم اپ",
   "flow.capability.ideate": "آئیڈیا سازی",
   "flow.capability.saved": "−{minutes} منٹ",
-  "flow.capability.included": "شامل",
+  "flow.capability.warmupSaved": "−{minutes} منٹ / اکاؤنٹ",
 
   "flow.filming":
-    "فلمنگ آپ کی رہتی ہے: فی ویڈیو {minutes} منٹ۔ آٹو وارم اپ سے آپ کا وقت نہیں بچتا کیونکہ یہ کام پہلے کوئی ہاتھ سے کر ہی نہیں رہا تھا؛ یہ ایک ایسی چیز ہے جو آپ کو ملتی ہے، وہ نہیں جو آپ کرنا چھوڑتے ہیں۔",
+    "فلمنگ آپ کی رہتی ہے: فی ویڈیو {minutes} منٹ۔ ایک اکاؤنٹ کو ہاتھ سے وارم اپ کرنے میں تقریباً {warmup} منٹ لگتے ہیں؛ یہ کام Ripple کرتا ہے، اس لیے وہ وقت کبھی آپ کو لگانا ہی نہیں پڑتا۔",
 
   "flow.stat.hoursBack": "گھنٹے واپس / ماہ",
   "flow.stat.moreVideos": "اتنی مزید ویڈیوز آپ بنا سکتے ہیں",
@@ -489,8 +482,6 @@ export const landing = {
   "flow.stage.label": "حساب لگائیں کہ آپ کتنا کما سکتے ہیں",
   "flow.progress": "سوال {n} از {total}: {question}",
   "flow.progressResult": "آپ کا نتیجہ",
-  "flow.skip": "سیدھا پرائسنگ پر جائیں",
-  "flow.skipAria": "سوالات چھوڑ کر سیدھا پرائسنگ پر جائیں",
   "flow.other": "دیگر",
   "flow.otherLabel": "منٹ",
 
@@ -505,15 +496,20 @@ export const landing = {
 
   "flow.graphic.filmStays": "آپ کی رہتی ہے",
 
-  "flow.reveal.eyebrow": "آپ کا مہینہ، جیسا ابھی ہے",
-  "flow.reveal.hoursLine": "{hours} گھنٹے کے کام کے بدلے۔",
+  "flow.reveal.eyebrow": "آج آپ جو کماتے ہیں، Ripple سے پہلے",
+  "flow.reveal.hoursLine":
+    "یہ وہ پیسہ ہے جو آپ پہلے ہی کماتے ہیں، اور اس پر آپ کے {hours} گھنٹے لگتے ہیں۔",
   "flow.reveal.videosLine":
     "{days} دنوں میں {videos} ویڈیوز، ہر ایک {minutes} منٹ کی۔",
   "flow.reveal.impossibleDay":
     "یہ ایک دن میں ایک پورے دن کے کام سے بھی زیادہ بنتا ہے۔ اپنے منٹ ایک بار دیکھ لیں؟",
   "flow.reveal.takes": "ان {total} منٹوں میں سے {saved} منٹ Ripple لے لیتا ہے۔",
-  "flow.reveal.push":
-    "{plan} پر یہ ہر ماہ {amount} ہیں جو آپ چھوڑ رہے ہیں۔",
+  "flow.reveal.savingsHeading": "ہر پلان آپ کا کتنا بچاتا ہے",
+  "flow.reveal.savingsRow": "ہر ماہ {hours} گھنٹے کی بچت، یعنی {amount}۔",
+  "flow.reveal.savingsWarmup":
+    "ساتھ ہی تقریباً {minutes} منٹ کا اکاؤنٹ وارم اپ، جو آپ کو کبھی لگانا ہی نہیں پڑتا۔",
+  "flow.reveal.savingsTie":
+    "جب تک آپ دن میں {posts} سے زیادہ پوسٹ نہیں کرتے، Max کی کمائی Pro جتنی ہی رہتی ہے۔ اس سے اوپر Pro کی حد آ جاتی ہے اور Max چلتا رہتا ہے۔",
   "flow.reveal.seePlans": "دیکھیں ہر پلان سے آپ کو کیا ملتا ہے",
 
 
@@ -551,7 +547,9 @@ export const landing = {
   "badge.cap.missingLeg":
     "{plan} آپ کے {minutes} منٹوں میں سے {saved} آٹومیٹ کرتا ہے۔ باقی آپ ہی کے پاس رہتا ہے، اور اس سے اوپر کے پلانز ایڈیٹنگ اور آئیڈیا سازی بھی لے لیتے ہیں۔",
   "badge.personal.caveat":
-    "آٹو وارم اپ شامل ہے اور یہاں اس سے آپ کا وقت نہیں بچتا، کیونکہ یہ کام تقریباً کوئی ہاتھ سے کر ہی نہیں رہا تھا۔ یہ ایک اندازہ ہے: ان گھنٹوں کو بھرنے کے لیے کمپینز پھر بھی آپ کو چاہییں۔",
+    "یہ ایک اندازہ ہے: ان گھنٹوں کو بھرنے کے لیے کمپینز پھر بھی آپ کو چاہییں۔",
+  "badge.personal.warmup":
+    "آٹو وارم اپ اس کے علاوہ ہر مہینے تقریباً {minutes} منٹ اور بچاتا ہے، جو اوپر گنے نہیں گئے۔",
 
   "plan.clip.postingCap":
     "{plan} روزانہ {postsPerDay} پوسٹ کرتا ہے۔ آپ نے {videosPerDay} بتایا، اس لیے روزانہ {manual} ہاتھ سے ہی کرنی ہوں گی۔",
@@ -563,10 +561,8 @@ export const landing = {
     "روزانہ {videosPerDay} پر {plan} پہلے ہی بھر جاتا ہے۔ اس سے بچنے والے وقت کو لگانے کی کوئی جگہ نہیں بچتی۔",
   "plan.clip.upgrade": "{plan} روزانہ {postsPerDay} پوسٹ کرتا ہے۔",
   "plan.clip.ceiling": "Max ہماری آخری حد ہے، روزانہ {postsPerDay}۔",
-  "plan.sameAsPro": "اس حجم پر Pro جتنا ہی۔",
-
-  "plan.bridge":
-    "آپ روزانہ {count} پوسٹ کریں گے۔ دیکھیں ہر پلان سے آپ کو اصل میں کیا ملتا ہے۔",
+  "plan.sameAsPro":
+    "اس حجم پر Pro جتنا ہی۔ Max آپ کو روزانہ {extraPosts} پوسٹس اور دیتا ہے، اس وقت کے لیے جب یہ کم پڑنے لگے، اور Pro کے {proAccounts} کے مقابلے {maxAccounts} اکاؤنٹ سیٹس وارم اپ کرتا ہے۔",
 
 
   "plan.tagline.lite":

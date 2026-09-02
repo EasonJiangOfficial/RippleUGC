@@ -115,7 +115,33 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // page that leads to `/become-editor` had no i18n at all, so there was
   // nothing to carry from. Translated in hi, tl, ur and id in the same commit;
   // nothing parked as pending.
-  landing: 514,
+  //
+  // 514 -> 509 (2026-09-01): a NET FALL, and the first one. ⚠️ THE COMMENT
+  // BELOW SAYS THIS NUMBER GOES UP AND NOT DOWN, and that rule is about a key
+  // vanishing from INDONESIAN while English still has it. This is the other
+  // case: ENGLISH deleted 13 keys and added 8, so Indonesian tracking it down
+  // to 509 is the catalogue staying in step, not drifting out of it. Lowering
+  // the floor is only correct alongside the English deletion in the same
+  // commit, which is what this is.
+  //
+  //   -13, all deleted from `en` first, by owner instruction:
+  //        `flow.skip`, `flow.skipAria` — *"this shouldnt exist on the
+  //           typeform"*, the skip-to-pricing exit;
+  //        `flow.capability.included`, `flow.reveal.push` — replaced by the
+  //           warm-up figure and the Pro-and-Max savings block;
+  //        `pricing.startHere`, `pricing.trialHeading`, `pricing.trialBody`,
+  //           `pricing.trialStep1`–`4`, `pricing.trialCta` — *"get rid of this
+  //           card and change button on max to 7 day free trial of max"*;
+  //        `plan.bridge` — *"get rid of this sectoin since the teypform is
+  //           covering it"*.
+  //   +8:  `flow.capability.warmupSaved`, `flow.reveal.savingsHeading`,
+  //        `flow.reveal.savingsRow`, `flow.reveal.savingsWarmup`,
+  //        `flow.reveal.savingsTie`, `pricing.trialCtaMax`,
+  //        `pricing.trialNoCard`, `badge.personal.warmup`.
+  //
+  // Translated in hi, tl, ur and id in the same commit; nothing parked as
+  // pending.
+  landing: 509,
 };
 
 describe("the Indonesian catalogue", () => {

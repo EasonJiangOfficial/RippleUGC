@@ -2791,11 +2791,26 @@ function LandingPageBody() {
           <p className="mx-auto mt-3 max-w-2xl text-sm md:text-base text-themed-dim">
             {t("plan.railsSummary")}
           </p>
-          {flowAnswers ? (
-            <p className="nums mx-auto mt-3 max-w-2xl text-sm md:text-base text-themed">
-              {t("plan.bridge", { count: flowAnswers.videosPerDay })}
-            </p>
-          ) : null}
+          {/* ⬅️ THE BRIDGE LINE WAS HERE AND IS GONE (2026-09-01). It read
+              "You'd post {n} a day. Here's what each plan actually gets you."
+              Owner, pointing at this band: *"get rid of this sectoin since the
+              teypform is covering it"*. It restated an answer the visitor had
+              just given four questions above it.
+
+              ⚠️ IT WAS NOT THE PREMISE OF THE NUMBERS, which is the only
+              reason it was safe to delete. Every per-card figure is computed
+              from `flowAnswers` in `computePersonalizedPlanProjection`, and
+              each card DISCLOSES its own assumption inside `PlanEarningsBadge`
+              (`badge.assumption` and the mandatory `badge.cap.*` sentence,
+              which has no "omit" branch). So the volume is still stated
+              wherever a figure rests on it — per card, next to the number,
+              rather than once in a band above all three.
+
+              ⛔ THE BILLING TOGGLE ABOVE STAYS. It is a functional control
+              that rewrites every price on the page, and the typeform does not
+              ask about billing period — its four questions are volume, base
+              pay and minutes per leg. "The typeform is covering it" is true of
+              the volume line and cannot be true of monthly/yearly. */}
         </div>
 
         {/* Billing toggle */}
@@ -2815,87 +2830,54 @@ function LandingPageBody() {
           </span>
         </div>
 
-        {/* ══ THE FREE TRIAL IS ITS OWN CARD ═══════════════════════════════
-            Owner, 2026-08-10: *"at the end of the flow, free trial should be
-            its own card"*, and — a factual correction, not a rewording —
-            *"it's not a seven-day free trial. It's a five-posting auto-posting
-            trial with auto warm-up. Basically when they sign up for the free
-            trial, they book a call with my partner Benson and then Benson
-            connects all their accounts and then posts five videos and warms
-            them up automatically across the platforms for them."*
+        {/* ⬅️ ══ THE FREE-TRIAL CARD WAS HERE AND IS GONE (2026-09-01) ═════
+            Owner: *"get rid of this card and change button on max to 7 day
+            free trial of max"*.
 
-            The offer is concierge onboarding toward FIVE VIDEOS, and as of the
-            owner's 2026-08-15 ruling (*"for trial contradctions fix them it
-            should be 5 free psots"*) that is also the whole of the ENFORCED
-            rule: `lib/trial-gate.ts`'s `needsTrialDecision` and `isTrialFunded`
-            both end on the post count and nothing else. There is no clock.
-            `lib/auth.ts` still stamps `trialEndsAt`, but only as the marker
-            that this account HAS a trial — nothing compares it to `now`.
+            It was a bordered START HERE block above the three cards, carrying
+            the heading "Your first 5 videos, free", four numbered steps (sign
+            up with no card, book a call with our partner Benson, he connects
+            your accounts, he posts five videos and warms them up) and a
+            "Claim your 5 free videos" button. Its keys went with it:
+            `pricing.startHere`, `pricing.trialHeading`, `pricing.trialBody`,
+            `pricing.trialStep1`–`4` and `pricing.trialCta`, in all five
+            locales.
 
-            ⚠️ THE BOUND IS THE CLOCK, AND ONLY THE CLOCK (owner, 2026-08-31,
-            narrowing his own ruling from earlier the same day): *"what do you
-            mean whichever one comes first, it should be 7 days, theres no 5
-            posts and the trial is over, the person can use normal api posting,
-            they have enough credits for 5 boosted posts"*. `trial.limitSentence`
-            below is sourced from `app/trial-copy.ts`, so this card and
-            lib/trial-gate.ts cannot drift again.
+            ═══ ⚠️ WHAT MOVED, AND WHY NOTHING BROKE ═══════════════════════
+            THE TRIAL ENTRY POINT IS NOW THE MAX BUTTON, and that is a relabel
+            rather than a rewire, which is the one thing worth checking before
+            trusting this comment. Both buttons already pointed at the SAME
+            place: the deleted CTA was a bare `/register` and the cards are
+            `/register?plan=${card.key}`. Neither is a Stripe checkout.
+            `app/api/auth/register/route.ts` stamps EVERY new account
+            `plan: "MAX"` + `trialEndsAt` (see `registrationDefaults`, and its
+            own note that `plan` stays MAX even when the visitor clicked
+            "Choose Lite"); `?plan=` is routing metadata for where to send them
+            AFTER verification, never a tier grant. So "7 day free trial of
+            Max" on the Max card is the literal truth about the button that was
+            already there, and no card form stands between the click and the
+            trial.
 
-            The `{count}` on the heading, step 4 and the CTA is still
-            `TRIAL_FREE_POSTS`, and that is deliberate: five is what the trial's
-            credit grant BUYS on the boosted rail, not a budget anything runs
-            out of. ⛔ No sentence here may present it as an ending.
-            lib/creator/partner-call.ts still forces the booking gate before a
-            PRO/MAX creator can publish.
+            ⚠️ THE BOUND IS THE CLOCK. `TRIAL_FREE_POSTS` is documented in
+            lib/trial-gate.ts as a DESCRIPTION of what the credit grant buys and
+            explicitly NOT a bound — publishing can never end a trial. The old
+            card's heading and CTA both counted videos; the new button promises
+            DAYS, which is the only thing `needsTrialDecision` enforces. That is
+            why the count is absent from the new copy rather than shortened
+            into it.
 
-            ⚠️ NOTHING ON THIS PAGE MAY PROMISE CREDITS DURING THE TRIAL. A
-            trialing account has no balance, no meter and no credit check
-            anywhere (`isCreditMeteredUser`, lib/credits/plans.ts) — copy that
-            offers "30 credits to start" would be describing a system the
-            account is not in. */}
-        <div className="mx-auto mb-6 max-w-4xl border-2 border-[var(--color-primary)] bg-[var(--surface)] p-6 md:p-8">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 bg-[var(--accent-fill)] px-3 py-1.5 font-mono text-micro uppercase text-white">
-              <Sparkles className="w-3 h-3" />
-              {t("pricing.startHere")}
-            </span>
-            <h3 className="text-heading-2 text-themed">{t("pricing.trialHeading", { count: TRIAL_FREE_POSTS })}</h3>
-          </div>
-          <p className="mt-3 text-sm md:text-base text-themed-muted">
-            {/* ⚠️ `{" "}` IS LOAD-BEARING. JSX trims a JSXText child's leading
-                whitespace per SOURCE LINE — this text starts a new line after
-                the sentence's closing `}`, so a literal space here is
-                silently eaten and the DOM reads "...no time limit.Posted..."
-                with no space. Caught by screenshot review, 2026-08-15. */}
-            {t("trial.limitSentence", TRIAL_VARS)}{" "}
-            {t("pricing.trialBody")}
-          </p>
-          <ol className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {([
-              t("pricing.trialStep1"),
-              t("pricing.trialStep2"),
-              t("pricing.trialStep3"),
-              t("pricing.trialStep4", { count: TRIAL_FREE_POSTS }),
-            ]).map((stepText, i) => (
-              <li key={stepText} className="border-t border-[var(--hairline)] pt-3">
-                <span className="nums font-mono text-micro uppercase text-themed-dim" dir="ltr">
-                  {String(i + 1).padStart(2, "0")}
-                </span>
-                <p className="mt-1.5 text-sm text-themed">{stepText}</p>
-              </li>
-            ))}
-          </ol>
-          <div className="mt-7 flex flex-wrap items-center gap-4">
-            <Link
-              href="/register"
-              className="inline-block bg-[var(--accent-fill)] px-8 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
-            >
-              {t("pricing.trialCta", { count: TRIAL_FREE_POSTS })}
-            </Link>
-            <p className="text-xs text-themed-dim">
-              {t("pricing.trialFinePrint", TRIAL_VARS)}
-            </p>
-          </div>
-        </div>
+            ⚠️ "NO CARD REQUIRED" WAS THE CARD'S MOST LOAD-BEARING FACT and it
+            did not survive by accident — it is the fine print under the Max
+            button now (`pricing.trialFinePrint`, reused verbatim, plus
+            `pricing.trialNoCard`). It is a promise, not a decoration: the
+            register route takes no payment method.
+
+            ⛔ WHAT DID NOT SURVIVE, AND SHOULD NOT BE RE-ADDED HERE. The
+            partner-call concierge steps (Benson connecting accounts) are still
+            TRUE and still enforced — `lib/creator/partner-call.ts` forces the
+            booking gate before a PRO/MAX creator can publish — but they are a
+            four-step story and a button is not the place for one. If they need
+            a home again, that is a section, not this block returning. */}
 
         {/* THREE cards. LITE IS BACK (owner, 2026-08-10: *"where is the light
             plan? Light plan should be a card as well. I already told you all
@@ -3020,13 +3002,44 @@ function LandingPageBody() {
                 </ul>
               ) : null}
 
+              {/* ⚠️ THE MAX BUTTON IS THE TRIAL ENTRY POINT (owner,
+                  2026-09-01: *"change button on max to 7 day free trial of
+                  max"*), and it belongs on Max because the trial IS full Max
+                  access — `registrationDefaults` in
+                  app/api/auth/register/route.ts stamps `plan: "MAX"` on every
+                  registration regardless of `?plan=`.
+
+                  ⛔ THE HREF IS UNCHANGED AND MUST STAY UNCHANGED. It is the
+                  same `/register?plan=${card.key}` every card uses, which is
+                  registration and NOT a Stripe checkout — a button reading
+                  "free trial" that opened a card form would be the worst
+                  possible outcome on this page. The tier still rides in the
+                  query so the label and the destination cannot disagree.
+
+                  It also gets the emphasis treatment even though Pro is the
+                  `featured` card: `featured` decides the MOST POPULAR badge
+                  and the border, and this decides which button is the primary
+                  action. Two cards with a filled button is the intended state
+                  now that one of them is the free way in. */}
               <div className="mt-auto pt-6">
                 <Link
                   href={`/register?plan=${card.key}`}
-                  className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured ? "bg-[var(--accent-fill)] text-white hover:bg-[var(--color-primary-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
+                  className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured || card.key === "max" ? "bg-[var(--accent-fill)] text-white hover:bg-[var(--color-primary-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
                 >
-                  {t("pricing.choose", { plan: card.name })}
+                  {card.key === "max"
+                    ? t("pricing.trialCtaMax", TRIAL_VARS)
+                    : t("pricing.choose", { plan: card.name })}
                 </Link>
+                {/* The two facts the deleted card carried that the button
+                    cannot. "No card" is conversion-critical AND a promise the
+                    register route keeps; the fine print is the same key the
+                    old card used, unedited. */}
+                {card.key === "max" ? (
+                  <p className="mt-3 text-center text-xs text-themed-dim">
+                    {t("pricing.trialNoCard")}{" "}
+                    {t("pricing.trialFinePrint", TRIAL_VARS)}
+                  </p>
+                ) : null}
               </div>
             </motion.div>
           ))}

@@ -239,7 +239,7 @@ export const landing = {
     "Ang hook sa unang 2s kasama ang caption na tanong ang pinakamaraming saves sa niche mo ngayon.",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.trialPill": "Limang video na ipo-post para sa iyo, libre",
+  "pricing.trialPill": "Subukan ang Max nang libre, ipo-post para sa iyo",
   "pricing.headingLead": "Magkano ba talaga ang",
   "pricing.headingAccent": "kita mo",
   "pricing.flowSubhead":
@@ -249,17 +249,8 @@ export const landing = {
   "pricing.yearly": "Taunan",
   "pricing.saveUpTo": "makatipid ng hanggang {percent}%",
   "pricing.toggleAria": "Palitan ang taunang billing",
-  "pricing.startHere": "Dito magsimula",
-  "pricing.trialHeading": "Ang unang {count} video mo, libre",
-  "pricing.trialBody":
-    "Ipo-post at wa-warm up sa mga platform mo, gagawin para sa iyo ng partner naming si Benson: wala kang ikokonektang kahit ano.",
-  "pricing.trialStep1": "Mag-sign up, walang card.",
-  "pricing.trialStep2": "Mag-book ng call kay Benson, ang partner namin.",
-  "pricing.trialStep3":
-    "Ikokonekta niya ang lahat ng account mo habang nasa call.",
-  "pricing.trialStep4":
-    "Magpo-post siya ng {count} video at kusang wa-warm up ang mga ito.",
-  "pricing.trialCta": "Kunin ang {count} libreng video mo",
+  "pricing.trialCtaMax": "Simulan ang {days} araw na libreng trial ng Max",
+  "pricing.trialNoCard": "Walang kailangang card.",
   "pricing.trialFinePrint":
     "Libre sa loob ng {days} araw. Puwedeng i-cancel kahit kailan.",
   "pricing.badgeMostPopular": "PINAKASIKAT",
@@ -519,10 +510,10 @@ export const landing = {
   "flow.capability.warmup": "Auto-warm-up",
   "flow.capability.ideate": "Pag-iisip ng ideya",
   "flow.capability.saved": "−{minutes} min",
-  "flow.capability.included": "kasama na",
+  "flow.capability.warmupSaved": "−{minutes} min / account",
 
   "flow.filming":
-    "Sa iyo pa rin ang pag-film: {minutes} minuto kada video. Walang oras na naitipid ang auto-warm-up dahil wala namang gumagawa nito nang manu-mano; isa itong nakukuha mo, hindi isang bagay na titigilan mo.",
+    "Sa iyo pa rin ang pag-film: {minutes} minuto kada video. Mga {warmup} minuto ang aabutin ng manu-manong pag-warm up ng isang account; ang Ripple ang gumagawa nito, kaya hindi na kailanman sa iyo mapupunta ang oras na iyon.",
 
   "flow.stat.hoursBack": "oras na nabawi / buwan",
   "flow.stat.moreVideos": "dagdag na video na kaya mong gawin",
@@ -534,8 +525,6 @@ export const landing = {
   "flow.stage.label": "Alamin kung magkano ang kikitain mo",
   "flow.progress": "Tanong {n} sa {total}: {question}",
   "flow.progressResult": "Ang resulta mo",
-  "flow.skip": "Dumiretso sa pricing",
-  "flow.skipAria": "Laktawan ang mga tanong at dumiretso sa pricing",
   "flow.other": "Iba pa",
   "flow.otherLabel": "Minuto",
 
@@ -552,15 +541,21 @@ export const landing = {
   "flow.graphic.filmStays": "sa iyo pa rin",
 
   // ── Ang reveal ─────────────────────────────────────────────────────────
-  "flow.reveal.eyebrow": "Ang buwan mo, sa ngayon",
-  "flow.reveal.hoursLine": "para sa {hours} oras na trabaho.",
+  "flow.reveal.eyebrow": "Ang kinikita mo ngayon, bago ang Ripple",
+  "flow.reveal.hoursLine":
+    "Pera iyon na kinikita mo na, at {hours} oras ang halaga nito sa iyo.",
   "flow.reveal.videosLine":
     "{videos} video sa loob ng {days} araw, {minutes} minuto bawat isa.",
   "flow.reveal.impossibleDay":
     "Mas marami pa iyon kaysa sa isang buong araw na trabaho kada araw. Pakisuri ang mga minuto mo?",
   "flow.reveal.takes": "Kinukuha ng Ripple ang {saved} sa {total} minutong iyon.",
-  "flow.reveal.push":
-    "Sa {plan}, {amount} kada buwan iyon ang hindi mo nakukuha.",
+  "flow.reveal.savingsHeading": "Kung magkano ang natitipid mo sa bawat plan",
+  "flow.reveal.savingsRow":
+    "{hours} oras na natitipid kada buwan, katumbas ng {amount}.",
+  "flow.reveal.savingsWarmup":
+    "Dagdag pa, mga {minutes} minuto ng pag-warm up ng account na hindi mo na gugugulin.",
+  "flow.reveal.savingsTie":
+    "Pareho lang ang kita sa Max at sa Pro hangga't hindi ka nagpo-post nang higit sa {posts} kada araw. Lampas doon, may hangganan ang Pro at tuloy pa rin ang Max.",
   "flow.reveal.seePlans": "Tingnan kung ano ang makukuha mo sa bawat plan",
 
 
@@ -600,7 +595,9 @@ export const landing = {
   "badge.cap.missingLeg":
     "Ina-automate ng {plan} ang {saved} sa {minutes} minuto mo. Sa iyo pa rin ang natitira, at kinukuha rin ng mga plan sa itaas ang pag-edit at pag-isip ng ideya.",
   "badge.personal.caveat":
-    "Kasama na ang auto-warm-up at walang oras na naitipid dito, dahil halos walang gumagawa nito nang manu-mano. Magaspang na tantiya: kailangan mo pa rin ng mga campaign na pupuno sa mga oras.",
+    "Magaspang na tantiya: kailangan mo pa rin ng mga campaign na pupuno sa mga oras.",
+  "badge.personal.warmup":
+    "Nakakatipid pa ng mga {minutes} minuto kada buwan ang auto-warm-up, at hindi iyon kasama sa bilang sa itaas.",
 
   // ── Ang clip lines sa card na umabot na sa hangganan nito ──────────────
   "plan.clip.postingCap":
@@ -613,10 +610,8 @@ export const landing = {
     "Sa {videosPerDay} kada araw, puno na ang {plan}. Walang mapaglalagyan ang oras na naitipid nito.",
   "plan.clip.upgrade": "Nagpo-post ang {plan} ng {postsPerDay} kada araw.",
   "plan.clip.ceiling": "Ang Max ang hangganan namin, {postsPerDay} kada araw.",
-  "plan.sameAsPro": "Pareho lang sa Pro sa dami na ito.",
-
-  "plan.bridge":
-    "{count} ang ipo-post mo kada araw. Heto ang talagang makukuha mo sa bawat plan.",
+  "plan.sameAsPro":
+    "Pareho lang sa Pro sa dami na ito. Nagbibigay ang Max ng {extraPosts} pang post kada araw para sa araw na kulangin ka na, at nagwa-warm up ito ng {maxAccounts} account set kumpara sa {proAccounts} ng Pro.",
 
 
   // ── Ang pinagsasaluhang pricing prose ──────────────────────────────────

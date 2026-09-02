@@ -75,15 +75,48 @@ describe("⛔ NO SCROLL-JACKING, at the page level", () => {
     expect(aligns).toBe(1); // #plans; the stage carries its own, in the component
   });
 
-  it("the screen transition is written against the reduced-motion token", () => {
-    // `prefers-reduced-motion` already zeroes `--duration-state` at the bottom
-    // of globals.css, so a 0ms animation with `both` lands straight on the
-    // final frame and the 8px rise never happens. That is why the duration is
-    // a token here and not a literal.
-    expect(cssCode).toMatch(
-      /\[data-flow-screen\]\[data-active="true"\]\s*\{\s*animation: flow-screen-in var\(--duration-state\)/,
+  it("EVERY flow duration and delay is a multiple of the reduced-motion token", () => {
+    /*
+     * ⬅️ WIDENED 2026-09-01. It used to pin one rule's literal text; the
+     * transition is now several rules (a directional slide, a three-beat child
+     * stagger, the graphic, the rail, the chip pop), and pinning one string
+     * would have left the other five free to hard-code a duration.
+     *
+     * ⚠️ THIS IS THE WHOLE REDUCED-MOTION GUARANTEE. `prefers-reduced-motion`
+     * zeroes `--duration-state` at the bottom of globals.css, and a 0ms
+     * animation with `both` lands straight on its final frame. That only holds
+     * while EVERY timing in the flow block derives from that token — one
+     * literal `240ms` and a visitor who asked for no motion gets motion, with
+     * nothing else in the app to catch it.
+     */
+    const flow = cssCode.slice(
+      cssCode.indexOf('[data-flow-screen][data-active="true"]'),
+      cssCode.indexOf("@media (prefers-reduced-motion: reduce)"),
     );
+    expect(flow.length).toBeGreaterThan(500); // the slice itself is real
+    expect(flow).toMatch(
+      /\[data-flow-screen\]\[data-active="true"\]\s*\{[^}]*animation: flow-screen-in/,
+    );
+    // ⛔ No literal time anywhere in the flow block.
+    expect(flow).not.toMatch(/\d+m?s\b/);
+    for (const decl of flow.match(/animation(-delay)?:[^;]+;/g) ?? []) {
+      expect(decl).toContain("--duration-state");
+    }
     expect(cssCode).not.toContain("animation-iteration-count: infinite");
+  });
+
+  it("the transition is DIRECTIONAL, and logical rather than physical", () => {
+    // Owner: *"go crazy artistic on animatoins ... for transitions to the next
+    // question"*. Direction is the half that carries meaning: forward enters
+    // from the trailing edge, Back from the leading one. ⚠️ RTL flips the
+    // sign, so "forward" is leftward in Urdu, which is where forward is.
+    expect(cssCode).toContain('[data-flow-dir="back"]');
+    expect(cssCode).toContain('[dir="rtl"] [data-flow-screen]');
+    // ⛔ The reveal never slides: it is all numbers, and a figure must never be
+    // mid-transition while someone reads it.
+    expect(cssCode).toMatch(
+      /\[data-flow-screen="reveal"\]\[data-active="true"\]\s*\{[^}]*--flow-shift:\s*0/,
+    );
   });
 });
 
@@ -119,9 +152,25 @@ describe("the stage is FULL BLEED and the price block is not behind it", () => {
     expect(sectionCode).toContain("id={`plan-${card.key}`}");
   });
 
-  it("the bridge line appears only AFTER the flow is complete", () => {
-    expect(sectionCode).toContain('t("plan.bridge", { count: flowAnswers.videosPerDay })');
-    expect(sectionCode).toMatch(/flowAnswers \? \(\s*<p/);
+  it("does NOT restate the volume above the cards, but keeps the billing toggle", () => {
+    /*
+     * ⬅️ INVERTED 2026-09-01. This used to require a bridge line above the
+     * grid ("You'd post 5 a day. Here's what each plan actually gets you.").
+     * Owner, pointing at that band: *"get rid of this sectoin since the
+     * teypform is covering it"* — it restated an answer given four questions
+     * earlier.
+     *
+     * ⚠️ THE TOGGLE IS THE HALF THAT MUST SURVIVE, and that is the assertion
+     * worth having: it is a functional control that rewrites every price on
+     * the page, and the typeform never asks about billing period. Deleting it
+     * alongside the copy would have been the easy misread of one screenshot.
+     */
+    expect(sectionCode).not.toContain("plan.bridge");
+    expect(sectionCode).toContain('ariaLabel={t("pricing.toggleAria")}');
+    expect(sectionCode).toContain('t("pricing.yearly")');
+    // ⛔ And the volume is still disclosed where a figure rests on it: inside
+    // each card's own badge, which has no branch that omits its assumption.
+    expect(sectionCode).toContain("<PlanEarningsBadge");
   });
 });
 

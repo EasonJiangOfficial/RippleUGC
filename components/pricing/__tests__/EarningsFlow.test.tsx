@@ -28,10 +28,12 @@ import {
 import { ANSWERS_KEY, readAnswers } from "@/components/pricing/flow/storage";
 import {
   FLOW_DEFAULTS,
+  WARMUP_MINUTES_PER_ACCOUNT,
   computeEarningsFlow,
   formatHours,
   formatMoney,
 } from "@/lib/landing/earnings-flow";
+import { PLAN_LIMITS } from "@/lib/plan-features";
 import { PRICING, MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
 
 /**
@@ -285,26 +287,85 @@ describe("the reveal", () => {
     }
   });
 
-  it("says filming is still yours, and that warm-up saves no time", () => {
+  it("says filming is still yours, and prices warm-up PER ACCOUNT", () => {
+    /*
+     * ⬅️ INVERTED 2026-09-01, on the owner's own figure. This used to assert
+     * the reveal says warm-up "saves you no time because nobody was doing it
+     * by hand". Owner, verbatim: *"warmup is like 10 mins per account that itd
+     * usually take"* — so that sentence is now false and the assertion that
+     * pinned it would have kept it true.
+     *
+     * ⚠️ THE UNIT IS THE POINT. Warm-up is spent per ACCOUNT and the other
+     * three capabilities are per VIDEO, so the chip must say which; a bare
+     * "−10 min" beside "−15 min" of editing would read as a fifth per-video
+     * saving and inflate the claim. `WARMUP_MINUTES_PER_ACCOUNT` is
+     * interpolated, never typed, so the copy follows the constant.
+     */
     const { container } = render(<EarningsFlow />);
     advanceToReveal();
     const text = container.textContent ?? "";
     expect(text).toMatch(/Filming stays yours/i);
-    expect(text).toMatch(/warm-up saves you no time/i);
+    expect(text).not.toMatch(/warm-up saves you no time/i);
+    expect(text).toContain(`−${WARMUP_MINUTES_PER_ACCOUNT} min / account`);
+    expect(text).toMatch(
+      new RegExp(`about ${WARMUP_MINUTES_PER_ACCOUNT} minutes`, "i"),
+    );
   });
 
-  it("NAMES THE PLAN behind its one plan-shaped number, and still quotes no price", () => {
-    // After the capping ruling there is no such thing as a plan-free
-    // projection, so an unlabelled uplift figure would be a Pro number shown
-    // to everyone. Naming a plan is not naming a PRICE.
+  it("LISTS PRO AND MAX as savings, still names no price", () => {
+    /*
+     * ⬅️ REWRITTEN 2026-09-01. It used to pin ONE computed plan and a
+     * loss-framed sentence ("On Pro, that's $2,900 a month you're leaving on
+     * the table"). Owner, two instructions on that line: *"list pro and max"*
+     * and *"savings"*.
+     *
+     * The properties it protected are all still here and are STRICTER now:
+     * every uplift figure is still labelled with the tier that delivers it
+     * (an unlabelled uplift is a Pro number shown to everyone), and naming a
+     * tier is still not naming its cost.
+     */
     const { container } = render(<EarningsFlow />);
     advanceToReveal();
     const text = container.textContent ?? "";
-    expect(text).toMatch(/On (Lite|Pro|Max), that's/);
+    expect(text).not.toMatch(/leaving on the table/i);
+    expect(text).toContain("What each plan saves you");
+    // BOTH tiers, each beside its own figure.
+    expect(container.querySelector('[data-savings-plan="pro"]')).not.toBeNull();
+    expect(container.querySelector('[data-savings-plan="max"]')).not.toBeNull();
+    for (const plan of ["pro", "max"] as const) {
+      const row = container.querySelector(`[data-savings-plan="${plan}"]`);
+      expect(row?.textContent).toMatch(/hours saved a month, worth \$/);
+    }
+    // ⛔ STILL PRICE-FREE. This is the assertion the old test existed for and
+    // it is unchanged.
     for (const p of Object.values(MONTHLY_LIST_PRICE)) {
       expect(text).not.toContain(`$${p}`);
     }
     expect(text).not.toMatch(/\bcredits?\b/i);
+  });
+
+  it("states the Pro/Max tie instead of inventing a difference", () => {
+    /*
+     * Owner, 2026-09-01: *"also how is pro and max the same earnings"*.
+     *
+     * ⚠️ THEY GENUINELY ARE, AT THE DEFAULTS, AND IT IS NOT A BUG.
+     * `PLAN_AUTOMATED_LEGS` gives PRO and MAX the IDENTICAL legs, so the only
+     * thing MAX buys is posting capacity — which cannot bind until the visitor
+     * posts more than PRO's `postsPerDay`. ⛔ The fix was never to make the
+     * numbers differ; it was to say why they tie and where they stop tying.
+     * This test is what stops a later "fix" from inventing a gap.
+     */
+    const { container } = render(<EarningsFlow />);
+    advanceToReveal();
+    const text = container.textContent ?? "";
+    expect(text).toContain(
+      `more than ${PLAN_LIMITS.pro.postsPerDay} a day`,
+    );
+    // The warm-up minutes are the ONE honest per-tier difference, and they are
+    // derived from the boosted rail rather than asserted.
+    const pro = container.querySelector('[data-savings-plan="pro"]');
+    const max = container.querySelector('[data-savings-plan="max"]');
+    expect(pro?.textContent).not.toBe(max?.textContent);
   });
 
   it("withholds the HOURS CLAIM when the answers describe an impossible day", () => {
@@ -396,10 +457,55 @@ describe("⛔ NO SCROLL-JACKING — asserted on the source, because it is a ban"
     expect(source).not.toMatch(/addEventListener\(\s*["']wheel["']/);
     expect(source).not.toMatch(/addEventListener\(\s*["']touchmove["']/);
     expect(source).not.toMatch(/window\.addEventListener\(\s*["']scroll["']/);
-    expect(source).not.toMatch(/\bscrollTo\(/);
     expect(source).not.toMatch(/\bscrollBy\(/);
     expect(source).not.toMatch(/overflow:\s*hidden/);
     expect(source).not.toContain("overflow-hidden");
+  });
+
+  it("moves the page ONLY on a navigation the visitor made, never on paint", () => {
+    /*
+     * ⬅️ 2026-09-01. A blanket `expect(source).not.toMatch(/\bscrollTo\(/)`
+     * stood here, and it was the RIGHT ban for its era: nothing in this file
+     * moved the page except two anchors.
+     *
+     * ⚠️ IT WAS ALSO BANNING THE FIX FOR A REAL BUG. Owner: *"why is the
+     * typeform making you scroll up"*. The stage rested 56px too low — the
+     * nav offset was applied twice, by this component's `scroll-margin-top`
+     * AND by `scroll-padding-top` in app/globals.css — so the sticky bar with
+     * BACK and NEXT sat below the fold and advancing left the visitor
+     * scrolling to finish a question. `scrollIntoView` is the one API BOTH
+     * offsets apply to, so the fix has to set an absolute position.
+     *
+     * ⛔ SO THE BAN IS NARROWED, NOT DROPPED, and what replaces it is
+     * STRICTER than a string ban: it pins the three properties the ban existed
+     * to protect, on the only `scrollTo` allowed to exist.
+     */
+    const calls = source.match(/scrollTo\(/g) ?? [];
+    expect(calls).toHaveLength(1);
+
+    // 1. It is INSIDE the step effect, not at module or render scope.
+    //    ⚠️ Anchored on CODE, not on a comment: `source` here is the raw file,
+    //    but a comment is the one thing a later edit is free to reword.
+    const effect = source.slice(
+      source.indexOf("if (!navigated.current) return;"),
+      source.indexOf("const goTo ="),
+    );
+    expect(effect).toContain("window.scrollTo({");
+
+    // 2. ⛔ NEVER ON FIRST PAINT. `navigated` is only ever set by `goTo`, so
+    //    this guard is what stops the stage stealing the page on load — the
+    //    single most important property in this whole describe block.
+    expect(effect).toMatch(/if\s*\(!navigated\.current\)\s*return;/);
+    expect(effect.indexOf("!navigated.current")).toBeLessThan(
+      effect.indexOf("window.scrollTo"),
+    );
+
+    // 3. It NO-OPS when the stage is already in place, so a visitor who
+    //    scrolled deliberately is not yanked back by an idle re-render.
+    expect(effect).toMatch(/Math\.abs\(offset\)\s*<=\s*4\)\s*return;/);
+
+    // 4. ⛔ And it still reads no scroll events to decide any of this.
+    expect(effect).not.toContain("addEventListener");
   });
 
   it("the only scrollIntoView calls are inside a click or key handler the visitor fired", () => {
