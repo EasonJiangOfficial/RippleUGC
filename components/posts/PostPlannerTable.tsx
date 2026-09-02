@@ -92,6 +92,7 @@ import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
 import { PlannerColumnHeaders } from "@/components/posts/PlannerColumnHeaders";
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import {
@@ -320,9 +321,22 @@ interface ApiPost {
    * fulfilment. `GET /api/posts` uses `include:`, so the column already rode the
    * wire; the row simply never read it. Drives the boosted change freeze on the
    * X icon — see `boostedFreezeLockReason`.
+   *
+   * `null`/absent means "never chose", which follows the campaign: the
+   * `stampPremiumRail` contract, resolved for display by `rowBoostedFor`.
    */
-  premiumRail?: boolean;
+  premiumRail?: boolean | null;
 }
+
+/**
+ * The two fields a row's BOOSTED display resolves from: its deal (the gate)
+ * and its own stamped rail (the choice). Structural, so a raw wire row, an
+ * `ApiPost` and a fixture all satisfy it without a cast.
+ */
+type RowRailSource = {
+  readonly campaignId?: string | null;
+  readonly premiumRail?: boolean | null;
+};
 
 function formatScheduled(iso: string): string {
   try {
@@ -933,6 +947,25 @@ export function PostPlannerTable({
       return campaign ? isPartnerRailCampaign(campaign) : false;
     },
     [campaigns],
+  );
+
+  /**
+   * ⛳ IS THIS ROW BOOSTED? The deal only GATES; the row CHOOSES. A single
+   * post and a Drive folder each pick their own rail, so a normal post
+   * (`premiumRail: false`) can sit on a boosted deal.
+   *
+   * The badge and the row tint used to read `campaignBoostedFor` alone, so
+   * such a row wore a BOOSTED pill next to a live delete X: the badge was
+   * lying, and it read as the boosted delete freeze being broken.
+   *
+   * `stampPremiumRail` is the SAME resolution the API and the worker stamp
+   * with, so the pill cannot disagree with the rail the row was written on:
+   * the campaign gates, the row chooses, and absent follows the campaign.
+   */
+  const rowBoostedFor = useCallback(
+    (post: RowRailSource): boolean =>
+      stampPremiumRail(campaignBoostedFor(post.campaignId), post.premiumRail),
+    [campaignBoostedFor],
   );
 
   /**
@@ -2546,7 +2579,7 @@ export function PostPlannerTable({
                   }
                   brandColor={campaignColorFor(post.campaignId)}
                   campaignName={campaignNameFor(post.campaignId)}
-                  campaignBoosted={campaignBoostedFor(post.campaignId)}
+                  rowBoosted={rowBoostedFor(post)}
                   brandId={campaignBrandIdFor(post.campaignId)}
                   isPlaceholder={isPlaceholderRow(post.id)}
                   onDeleteRequest={() =>
@@ -2761,7 +2794,7 @@ export function PostPlannerTable({
                     pendingPhase={pendingPhase}
                     onDeleteRequest={handleRowDeleteRequest}
                     campaignNameFor={campaignNameFor}
-                    campaignBoostedFor={campaignBoostedFor}
+                    rowBoostedFor={rowBoostedFor}
                     campaignBrandIdFor={campaignBrandIdFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
                     onToggleShowAll={() =>
@@ -3031,8 +3064,9 @@ interface BrandTableProps {
    *  campaigns, so the group header's `brand.label` alone doesn't say which. */
   campaignNameFor: (campaignId: string | null | undefined) => string | null;
   /** ⛳ Boosted lookup. A brand group can hold a MIX of boosted and normal
-   *  campaigns, so this is resolved PER ROW, never on the group. */
-  campaignBoostedFor: (campaignId: string | null | undefined) => boolean;
+   *  deals AND a mix of rails inside ONE deal, so this is resolved per row
+   *  from the row's own stamped rail, never on the group or the deal. */
+  rowBoostedFor: (post: RowRailSource) => boolean;
   /** Campaign org lookup — scopes the row's send-clips gate. */
   campaignBrandIdFor: (campaignId: string | null | undefined) => string | null;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
@@ -3054,7 +3088,7 @@ function BrandTable({
   onScheduleChange,
   onFootageUpdate,
   campaignNameFor,
-  campaignBoostedFor,
+  rowBoostedFor,
   campaignBrandIdFor,
   pendingPhase,
   onDeleteRequest,
@@ -3126,7 +3160,7 @@ function BrandTable({
                     onFootageUpdate={(patch) => onFootageUpdate(post.id, patch)}
                     brandColor={brand.color}
                     campaignName={campaignNameFor(post.campaignId)}
-                    campaignBoosted={campaignBoostedFor(post.campaignId)}
+                    rowBoosted={rowBoostedFor(post)}
                     brandId={campaignBrandIdFor(post.campaignId)}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
@@ -3193,10 +3227,12 @@ interface RowProps {
   /** The post's campaign org — scopes the row's send-clips gate. */
   readonly brandId?: string | null;
   /**
-   * ⛳ IS THE ROW'S CAMPAIGN BOOSTED? (owner, 2026-08-14 — "the boosted ones
-   * should look different"). Renders `BoostedMark` beside the campaign tag.
+   * ⛳ IS THIS ROW BOOSTED? (owner, 2026-08-14 — "the boosted ones should look
+   * different"). Renders `BoostedMark` beside the campaign tag and tints the
+   * row. The ROW'S resolved rail, not its deal's fulfilment: see
+   * `rowBoostedFor`.
    */
-  readonly campaignBoosted: boolean;
+  readonly rowBoosted: boolean;
   /**
    * Synthetic placeholder row generated from a campaign's dailyVideos
    * quota — not a real ScheduledPost. Renders with a muted, dashed-border
@@ -3284,7 +3320,7 @@ function Row({
   onFootageUpdate,
   brandColor,
   campaignName,
-  campaignBoosted,
+  rowBoosted,
   brandId,
   isPlaceholder,
   onDeleteRequest,
@@ -3378,7 +3414,7 @@ function Row({
               // rows a visibly separate population on the board. It is never
               // the only signal — the mark on the title line carries the same
               // fact in shape and in words.
-              campaignBoosted
+              rowBoosted
                 ? "bg-[color-mix(in_srgb,var(--color-primary)_6%,var(--surface))] hover:bg-[color-mix(in_srgb,var(--color-primary)_11%,var(--surface))]"
                 : "bg-[var(--surface)] hover:bg-[var(--surface-hover)]"
             } ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
@@ -3558,7 +3594,7 @@ function Row({
           />
         )}
         </div>
-        {campaignBoosted && !isPlaceholder && (
+        {rowBoosted && !isPlaceholder && (
           <BoostedMark className="shrink-0" />
         )}
       </div>

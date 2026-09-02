@@ -166,6 +166,38 @@ describe("planner row delete — the boosted change freeze", () => {
   });
 });
 
+describe("the BOOSTED badge and the delete lock tell the same story", () => {
+  // ⛳ WHY THIS PAIR IS TESTED TOGETHER. The badge used to read the DEAL
+  // (`campaignBoostedFor`) while the lock reads the ROW (`premiumRail`), so a
+  // normal post on a boosted deal showed a BOOSTED pill beside a live X.
+  // Side by side those read as the lock being broken; the badge was the liar.
+  // Both now resolve from the row, so the two can no longer contradict.
+  async function rowFor(label: string) {
+    render(<PostPlannerTable onRowClick={vi.fn()} />);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("planner-row").length).toBeGreaterThan(0);
+    });
+    const row = screen.getByText(label).closest('[data-testid="planner-row"]');
+    expect(row).not.toBeNull();
+    return {
+      mark: row!.querySelector('[data-testid="boosted-mark"]'),
+      del: row!.querySelector<HTMLButtonElement>('button[aria-label="Delete this post"]'),
+    };
+  }
+
+  it("a row with no badge is deletable, even inside 3 hours", async () => {
+    const { mark, del } = await rowFor("Normal inside the window");
+    expect(mark).toBeNull();
+    expect(del!.disabled).toBe(false);
+  });
+
+  it("a badged row inside 3 hours has no live delete", async () => {
+    const { mark, del } = await rowFor("Boosted inside the window");
+    expect(mark).not.toBeNull();
+    expect(del!.disabled).toBe(true);
+  });
+});
+
 describe("boostedFreezeLockReason", () => {
   const now = new Date("2026-06-20T12:00:00.000Z");
   const at = (awayMs: number) =>

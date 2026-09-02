@@ -99,8 +99,16 @@ function makePost(overrides: Record<string, unknown> = {}) {
 }
 
 const POSTS = [
-  makePost({ id: "p-boosted", campaignId: "camp-boosted", description: "On the boosted deal", sortOrder: 2000 }),
-  makePost({ id: "p-normal", campaignId: "camp-normal", description: "On the normal deal", sortOrder: 1000 }),
+  // ⚠️ ALL FOUR COMBINATIONS, because the bug was that two of them collapsed.
+  // The deal only GATES the rail; the ROW chooses it (`stampPremiumRail`), so
+  // "boosted deal" and "boosted post" are two different questions and the
+  // badge answers the second one.
+  makePost({ id: "p-boosted", campaignId: "camp-boosted", description: "On the boosted deal", sortOrder: 6000 }),
+  makePost({ id: "p-boosted-true", campaignId: "camp-boosted", premiumRail: true, description: "Boosted deal, rail chosen", sortOrder: 5000 }),
+  makePost({ id: "p-boosted-null", campaignId: "camp-boosted", premiumRail: null, description: "Boosted deal, no choice made", sortOrder: 4000 }),
+  makePost({ id: "p-boosted-off", campaignId: "camp-boosted", premiumRail: false, description: "Boosted deal, normal post", sortOrder: 3000 }),
+  makePost({ id: "p-normal", campaignId: "camp-normal", description: "On the normal deal", sortOrder: 2000 }),
+  makePost({ id: "p-normal-true", campaignId: "camp-normal", premiumRail: true, description: "Normal deal, stray rail flag", sortOrder: 1000 }),
 ];
 
 const fetchMock = vi.fn();
@@ -146,5 +154,40 @@ describe("planner row boosted mark", () => {
     const row = screen.getByText("On the normal deal").closest('[data-testid="planner-row"]');
     expect(row).not.toBeNull();
     expect(row!.querySelector('[data-testid="boosted-mark"]')).toBeNull();
+  });
+});
+
+describe("the badge follows the ROW's rail, not the deal's fulfilment", () => {
+  // ⛳ THE DEFECT THIS PINS: the row passed `campaignBoostedFor(campaignId)`,
+  // so every row on a boosted deal wore the pill. A normal post then showed a
+  // BOOSTED badge next to a LIVE delete X, which read as the boosted delete
+  // freeze being broken. The badge was the thing lying, not the lock.
+  const mark = (label: string) =>
+    screen
+      .getByText(label)
+      .closest('[data-testid="planner-row"]')!
+      .querySelector('[data-testid="boosted-mark"]');
+
+  it("boosted deal + premiumRail true: badge", async () => {
+    await renderTable();
+    expect(mark("Boosted deal, rail chosen")).not.toBeNull();
+  });
+
+  it("boosted deal + premiumRail null: badge, because absent follows the deal", async () => {
+    await renderTable();
+    expect(mark("Boosted deal, no choice made")).not.toBeNull();
+  });
+
+  it("boosted deal + premiumRail false: NO badge", async () => {
+    await renderTable();
+    expect(mark("Boosted deal, normal post")).toBeNull();
+  });
+
+  it("normal deal: no badge, whatever the row stored", async () => {
+    await renderTable();
+    expect(mark("On the normal deal")).toBeNull();
+    // A stray `true` on a NORMAL deal is never boosted — the same asymmetry
+    // `stampPremiumRail` enforces server-side so a bad flag cannot be stamped.
+    expect(mark("Normal deal, stray rail flag")).toBeNull();
   });
 });

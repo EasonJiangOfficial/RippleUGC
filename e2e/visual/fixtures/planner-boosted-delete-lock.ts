@@ -30,6 +30,18 @@ export const LOCK_CAMPAIGNS = [
     driveWatchFolder: null,
     fulfilment: "BOOSTED",
   },
+  // The fourth badge combination needs a NORMAL deal: no row on it is ever
+  // boosted, whatever the row itself stored.
+  {
+    id: "camp-normal",
+    name: "Normal Deal",
+    color: "#38bdf8",
+    brandId: null,
+    brand: null,
+    dailyVideos: 0,
+    driveWatchFolder: null,
+    fulfilment: "NORMAL",
+  },
 ] as const;
 
 function row(over: Record<string, unknown>) {
@@ -74,6 +86,27 @@ export function lockHarnessPosts() {
       description: "Normal post, goes live in 40 minutes",
       scheduledAt: at(40 * MIN),
       sortOrder: 1000,
+    }),
+    // ⛳ THE OTHER TWO BADGE COMBINATIONS. The badge reads the ROW's rail, so
+    // the four cases are (deal boosted × row rail). `null` means the row never
+    // chose, which follows the deal; a NORMAL deal is never boosted whatever
+    // the row stored. Both sit well OUTSIDE the freeze so the screenshot is
+    // about the badge, not the lock. Descriptions deliberately avoid the words
+    // the capture's hover filter matches.
+    row({
+      id: "p-boosted-null",
+      premiumRail: null,
+      description: "Boosted deal, no rail choice",
+      scheduledAt: at(BOOSTED_CHANGE_FREEZE_MS + 3 * 60 * MIN),
+      sortOrder: 900,
+    }),
+    row({
+      id: "p-normal-deal",
+      campaignId: "camp-normal",
+      premiumRail: true,
+      description: "Normal deal, stray rail flag",
+      scheduledAt: at(BOOSTED_CHANGE_FREEZE_MS + 4 * 60 * MIN),
+      sortOrder: 800,
     }),
   ];
 }
