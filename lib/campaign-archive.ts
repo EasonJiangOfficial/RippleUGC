@@ -14,6 +14,28 @@
  * On re-upgrade, the campaigns archived BY A DOWNGRADE are auto-restored,
  * most-recently-active first, up to the headroom the higher plan grants.
  *
+ * ⚠️⚠️ LIVE FOR PAYING TIERS AGAIN (2026-09-02), AFTER THREE WEEKS ASLEEP.
+ * Between 2026-08-08 and this date `PLAN_LIMITS[*].campaigns` was `Infinity` on
+ * LITE, PRO and MAX, so `getReconcileStatus` short-circuited and only FREE
+ * (cap 1) could ever reach the chooser. The owner re-capped LITE at 3 and PRO
+ * at 5 (*"limit the pro UGC deals to Just Five total, boosted or normal. Also
+ * for the light plan, limited to three"*), so a real subscriber moving Max to
+ * Pro, or Pro to Lite, now lands here.
+ *
+ * ⛔ NOTHING HERE HAD TO CHANGE FOR THAT, AND NOTHING SHOULD. This module reads
+ * the cap out of `PLAN_LIMITS` ({@link resolvePlanLimit}); pointing that table
+ * at the new numbers is the whole integration. Do not add a second cap lookup,
+ * a second archive state, or a boosted-specific counter — a BOOSTED deal is one
+ * of these same rows and is already inside the count `ownActiveCampaignWhere`
+ * produces.
+ *
+ * ⛔ A WEBHOOK-DRIVEN DOWNGRADE (a failed payment, a cancellation at period
+ * end) ARCHIVES NOTHING. The Stripe handler only writes the new plan; a webhook
+ * cannot show a screen and must never pick a creator's deals for them. The
+ * over-cap state is discovered lazily on the creator's next `/api/user/plan`
+ * fetch (`getPlanStatus`, lib/plan.ts) and `ReconcileGate` holds them on
+ * `/reconcile` until THEY choose. Until they do, every deal stays active.
+ *
  * This module is the single source of truth for "is a campaign active?" and
  * "does this user need to reconcile a downgrade?". It is pure-ish: it takes a
  * Prisma client (the real one by default) so the logic is unit-testable with a
@@ -305,14 +327,14 @@ export async function reconcileDowngrade(
     return {
       ok: false,
       error:
-        "You're within your plan's UGC deal limit, so there's nothing to reconcile.",
+        "You're within your plan's UGC Deal limit, so there's nothing to reconcile.",
     };
   }
 
   if (uniqueKeep.length > campaignLimit) {
     return {
       ok: false,
-      error: `You can keep at most ${campaignLimit} UGC deal${
+      error: `You can keep at most ${campaignLimit} UGC Deal${
         campaignLimit === 1 ? "" : "s"
       } on this plan. You selected ${uniqueKeep.length}.`,
     };
@@ -324,7 +346,7 @@ export async function reconcileDowngrade(
   if (uniqueKeep.length < campaignLimit) {
     return {
       ok: false,
-      error: `You must keep ${campaignLimit} UGC deal${
+      error: `You must keep ${campaignLimit} UGC Deal${
         campaignLimit === 1 ? "" : "s"
       } on this plan. You selected ${uniqueKeep.length}.`,
     };
@@ -335,7 +357,7 @@ export async function reconcileDowngrade(
   if (invalid.length > 0) {
     return {
       ok: false,
-      error: "One or more selected UGC deals are invalid or already archived.",
+      error: "One or more selected UGC Deals are invalid or already archived.",
     };
   }
 

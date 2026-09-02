@@ -44,14 +44,14 @@ describe("PLAN_LIMITS", () => {
       // routes; the marketed number mirrors that (see plan-features.ts).
       refreshesPerDay: 0,
     });
-    // ⬅️ 2026-08-08 pricing ladder. `postsPerDay` 10→60 and 40→100 (owner: "for
-    // pro do 60 and for max do 100"); `campaigns` 3/10→Infinity (a NORMAL
-    // campaign is API posting only and costs Ripple $0, so there is nothing to
-    // ration — the cost that DOES exist moved to BOOSTED campaigns, a separate
-    // axis in lib/plan/boosted-campaigns.ts). `refreshesPerDay` is UNCHANGED;
-    // the owner gave posts/day and campaigns.
+    // ⬅️ 2026-08-08 pricing ladder for `postsPerDay` (owner: "for pro do 60 and
+    // for max do 100"); `refreshesPerDay` is UNCHANGED.
+    //
+    // ⬅️ `campaigns` 2026-09-02: PRO went Infinity → 5 (owner: *"limit the pro
+    // UGC deals to Just Five total, boosted or normal"*). MAX stays unlimited —
+    // he did not ask, so it did not move.
     expect(PLAN_LIMITS.PRO).toEqual({
-      campaigns: Infinity,
+      campaigns: 5,
       postsPerDay: 60,
       refreshesPerDay: 3,
     });
@@ -248,10 +248,14 @@ describe("canCreateCampaign", () => {
     expect(prismaMock.campaign.count).not.toHaveBeenCalled();
   });
 
-  it("still blocks FREE at its cap of 1 — the ONLY capped tier left", async () => {
+  it("still blocks FREE at its cap of 1", async () => {
     // The other half of the inversion. FREE is the lapsed-trial terminal state,
     // not a purchasable tier, and it must stay capped or a lapsed account can
     // spin up campaigns indefinitely.
+    //
+    // ⬅️ THE TITLE LOST "the ONLY capped tier left" ON 2026-09-02. It was true
+    // from 2026-08-08 to that date; LITE (3) and PRO (5) are capped again. See
+    // lib/__tests__/deal-cap-lite-pro.test.ts for those two.
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "FREE",
       trialEndsAt: null,

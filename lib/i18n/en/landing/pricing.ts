@@ -320,7 +320,10 @@ export const landingPricing = {
     "The API-posting ceiling money can't buy on Pro: 100 a day.",
 
   "plan.included.lite.0": "{posts} video uploads per day",
-  "plan.included.lite.1": "Unlimited UGC deals",
+  // ⛳ `{deals}` REPLACED "Unlimited" (2026-09-02). Owner: *"for the light
+  // plan, limited to three"*. LITE carries NO ", boosted or normal" suffix —
+  // its boosted ceiling is 0, so the phrase would offer a rail it cannot buy.
+  "plan.included.lite.1": "{deals} UGC Deals",
   "plan.included.lite.2": "Auto-post to Instagram, TikTok, YouTube & Facebook",
   "plan.included.lite.3": "{refreshes} view refresh per day",
   "plan.included.lite.4": "Google Drive batch import",
@@ -329,32 +332,43 @@ export const landingPricing = {
   // it mirrored (PLAN_LANDING_INCLUDED.lite) — the agent is MAX-only now.
 
   "plan.included.pro.0": "{posts} API posts per day, credit-free",
-  "plan.included.pro.1": "Unlimited UGC deals",
-  "plan.included.pro.2": "{refreshes} view refreshes per day",
-  "plan.included.pro.3":
+  // ⛳⛳ THE ORDER OF `pro.1` AND `pro.2` IS THE FIX THE OWNER ASKED FOR
+  // (2026-09-02): *"it says 'unlimited UGC deals' and then it says 'three UGC
+  // deals'. Make sure to put these next to each other"*. The total and the
+  // boosted slice of it are now adjacent in every locale. Do not re-separate
+  // them, here or in PLAN_CARD_TAGLINES.pro, which this mirrors.
+  "plan.included.pro.1": "{deals} UGC Deals, boosted or normal",
+  // ⛳ THREE NUMBERS NOW: `{boosted}` is what the price includes free,
+  // `{ceiling}` is the most that may be BOOSTED, `{deals}` is the TOTAL they
+  // slice (owner, 2026-08-31: *"no for pro it's 1 boosted campaign included,
+  // with a ceiling of 3"*; 2026-09-02: *"Just Five total"*). "of the {deals}"
+  // is the subset statement: 3 of the 5, never 5 + 3.
+  "plan.included.pro.2":
+    "{boosted} boosted UGC Deal included, up to {ceiling} of the {deals} may be boosted",
+  "plan.included.pro.3": "{refreshes} view refreshes per day",
+  "plan.included.pro.4":
     "{credits} credits a month for premium posting & editing",
-  // ⛳ TWO NUMBERS: `{boosted}` is what the price includes free, `{ceiling}`
-  // is the most Pro may hold (owner, 2026-08-31: *"no for pro it's 1 boosted
-  // campaign included, with a ceiling of 3"*). Every locale carries both.
-  "plan.included.pro.4": "{boosted} boosted UGC Deal included, add up to {ceiling}",
   "plan.included.pro.5": "Google Drive batch import",
   "plan.included.pro.6": "Video inspiration scraper",
   // ⛔ NO `pro.7` either, same date, same ruling. `max.7` STAYS — MAX is the
   // only tier that keeps the agent.
 
   "plan.included.max.0": "{posts} API posts per day, credit-free",
-  "plan.included.max.1": "Unlimited UGC deals",
-  "plan.included.max.2": "{refreshes} view refreshes per day",
-  "plan.included.max.3":
-    "{credits} credits a month for premium posting & editing",
-  // ⛳ `{boosted}` IS BACK AND IT IS A PLAIN 3. MAX's INCLUSION stopped being
-  // `Infinity` on 2026-08-31 (owner: *"3 boosted ugc deals are included in the
-  // subscription, and the user can spend credits to do new ones for unlimited
-  // amount after that theres no cap"*). Only the CEILING is unbounded, and it
-  // is said in WORDS ("no cap") precisely because `Infinity` must never be
-  // interpolated into copy.
-  "plan.included.max.4":
+  // ⛳ SAME ADJACENCY RULE AS PRO (2026-09-02) — the total and its boosted
+  // slice sit together. MAX's total is genuinely unlimited and is UNCHANGED;
+  // the owner capped LITE and PRO only.
+  "plan.included.max.1": "Unlimited UGC Deals, boosted or normal",
+  "plan.included.max.2":
     "{boosted} boosted UGC Deals included, add as many more as you want",
+  "plan.included.max.3": "{refreshes} view refreshes per day",
+  "plan.included.max.4":
+    "{credits} credits a month for premium posting & editing",
+  // ⛳ `{boosted}` IS A PLAIN 3 (it moved to `max.2` on 2026-09-02). MAX's
+  // INCLUSION stopped being `Infinity` on 2026-08-31 (owner: *"3 boosted ugc
+  // deals are included in the subscription, and the user can spend credits to
+  // do new ones for unlimited amount after that theres no cap"*). Only the
+  // CEILING is unbounded, and it is said in WORDS ("no cap") precisely because
+  // `Infinity` must never be interpolated into copy.
   "plan.included.max.5": "Google Drive batch import",
   "plan.included.max.6": "Video inspiration scraper",
   "plan.included.max.7": "AI research agent",
@@ -401,6 +415,11 @@ const PLAN_INCLUDED_VARS: Record<SoldTier, Vars> = {
   lite: {
     posts: PLAN_LIMITS.lite.postsPerDay,
     refreshes: PLAN_LIMITS.lite.refreshesPerDay,
+    // ⛳ `{deals}` — the owner's 2026-09-02 cap, DERIVED. LITE and PRO are
+    // finite now, so this interpolates a real number; MAX is still `Infinity`
+    // and says "Unlimited" in words instead (never `${Infinity}`, which prints
+    // the literal word "Infinity" on a pricing card).
+    deals: PLAN_LIMITS.lite.campaigns,
   },
   pro: {
     posts: PLAN_LIMITS.pro.postsPerDay,
@@ -408,6 +427,7 @@ const PLAN_INCLUDED_VARS: Record<SoldTier, Vars> = {
     credits: MONTHLY_CREDIT_ALLOTMENT.PRO,
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
     ceiling: BOOSTED_CAMPAIGN_CEILING.PRO,
+    deals: PLAN_LIMITS.pro.campaigns,
   },
   max: {
     posts: PLAN_LIMITS.max.postsPerDay,

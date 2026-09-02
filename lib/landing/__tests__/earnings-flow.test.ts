@@ -241,12 +241,20 @@ describe("the plan ceilings", () => {
     }
   });
 
-  it("keeps the modelled brands as the only demand-side bound", () => {
-    // Campaign slots went Infinity on every sold tier in 2026-08; this record
-    // is a marketing judgement and must NOT be re-derived from PLAN_LIMITS.
+  it("keeps the modelled brands as the only demand-side bound, and within the cap", () => {
+    // This record is a marketing judgement and must NOT be re-derived from
+    // PLAN_LIMITS. It stays as it is.
     expect(MODELLED_BRANDS).toEqual({ free: 1, lite: 1, pro: 3, max: 10 });
+    // ⬅️ WAS `toBe(Infinity)` (2026-08), REPLACED 2026-09-02 when the owner
+    // re-capped LITE at 3 and PRO at 5. The `Infinity` form was really asking
+    // "does anything bound demand except this record?"; the stronger question
+    // now is whether the EARNINGS CLAIM fits inside what the plan allows. A
+    // card promising a Lite creator 3 brands' worth of income on a plan that
+    // holds 3 UGC Deals is honest; promising 4 would not be.
     for (const tier of ["lite", "pro", "max"] as const) {
-      expect(PLAN_LIMITS[tier].campaigns).toBe(Infinity);
+      expect(MODELLED_BRANDS[tier]).toBeLessThanOrEqual(
+        PLAN_LIMITS[tier].campaigns,
+      );
     }
   });
 

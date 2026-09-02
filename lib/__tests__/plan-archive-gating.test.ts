@@ -65,13 +65,13 @@ describe("getCampaignLimit — archive-aware", () => {
     prismaMock.campaign.count.mockResolvedValue(2);
     const { used, limit } = await getCampaignLimit("u1");
     expect(used).toBe(2);
-    // ⬅️ 2026-08-08: PRO's campaign cap is `Infinity` — a NORMAL campaign is API
-    // posting only and costs Ripple $0, so there is nothing to ration.
-    // `getCampaignLimit` reports `null` for an unlimited tier (the UI renders no
-    // "2 of 3"), which is the interesting half: it must not render "2 of
-    // Infinity". The USED count is what this test is really about and it is
-    // unchanged — still the archive-aware, own-campaigns-only count below.
-    expect(limit).toBeNull();
+    // ⬅️ 2026-09-02: PRO is capped at 5 again (owner: *"Just Five total,
+    // boosted or normal"*), so the UI renders a real "2 of 5". `null` remains
+    // the wire spelling of UNLIMITED and is still what MAX/ADMIN report — the
+    // point being that no tier may ever render "2 of Infinity". The USED count
+    // is what this test is really about and it is unchanged — still the
+    // archive-aware, own-campaigns-only count below.
+    expect(limit).toBe(5);
     expect(prismaMock.campaign.count).toHaveBeenCalledWith({
       where: { userId: "u1", archivedAt: null, masterCampaignId: null },
     });

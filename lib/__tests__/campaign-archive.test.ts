@@ -293,27 +293,49 @@ describe("reconcileDowngrade — keep N, archive the rest", () => {
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
   });
 
-  it("⛳ A SOLD TIER CAN NEVER BE OVER CAP — nothing is archived on a PRO or MAX downgrade", () => {
-    // ⬅️ ADDED 2026-08-08, and it is the positive form of every re-pointing
-    // above. Normal campaigns are unlimited on LITE/PRO/MAX because they cost
-    // Ripple nothing; the cost that DOES exist is a BOOSTED campaign, which is a
-    // separate $49/month add-on on its own axis
-    // (lib/plan/boosted-campaigns.ts). If a sold tier ever regains a finite
-    // campaign cap, a downgrade starts silently archiving live customers'
-    // campaigns again — so the absence is asserted, not assumed.
+  it("⬅️ RE-INVERTED 2026-09-02 — LITE and PRO CAN be over cap again; MAX still cannot", () => {
+    // This assertion was added on 2026-08-08 in the opposite form ("A SOLD TIER
+    // CAN NEVER BE OVER CAP"), with the warning that if a sold tier ever
+    // regained a finite cap, "a downgrade starts silently archiving live
+    // customers' campaigns again". The owner regained two of them on 2026-09-02
+    // (LITE 3, PRO 5), so the warning is now the SPEC — and the reason it is
+    // safe is the half the old note could not state: nothing is archived
+    // SILENTLY. `needsReconcile` only routes the creator to the /reconcile
+    // chooser, where THEY pick what to keep; the rest are soft-archived with
+    // every post and video intact and auto-restored on upgrade.
     return (async () => {
-      for (const user of [LITE_USER, PRO_USER, MAX_USER]) {
+      // LITE holds 50 and is capped at 3; PRO holds 50 and is capped at 5.
+      for (const [user, cap] of [
+        [LITE_USER, 3],
+        [PRO_USER, 5],
+      ] as const) {
         const d = makeDb();
         d.user.findUnique.mockResolvedValue(user);
         d.campaign.count.mockResolvedValue(50);
         const status = await getReconcileStatus("u1", asDb(d));
         expect(status).not.toBeNull();
-        expect(status!.campaignLimit).toBe(Infinity);
-        expect(status!.needsReconcile).toBe(false);
-        expect(status!.mustArchive).toBe(0);
-        // 50 active campaigns and not one of them needs archiving.
+        expect(status!.campaignLimit).toBe(cap);
+        expect(status!.needsReconcile).toBe(true);
+        expect(status!.mustArchive).toBe(50 - cap);
         expect(status!.activeCount).toBe(50);
+        // ⛔ READING THE STATUS ARCHIVES NOTHING. The creator has not chosen
+        // yet. (It DOES run `healMisarchivedJoinedCampaigns`, whose updateMany
+        // un-archives — `archivedAt: null` — so the assertion is on the write
+        // that would ARCHIVE, i.e. one that stamps a real Date.)
+        for (const [args] of d.campaign.updateMany.mock.calls) {
+          expect(args.data.archivedAt).not.toBeInstanceOf(Date);
+        }
       }
+
+      // MAX is untouched — the owner did not ask, so 50 deals stay live.
+      const d = makeDb();
+      d.user.findUnique.mockResolvedValue(MAX_USER);
+      d.campaign.count.mockResolvedValue(50);
+      const status = await getReconcileStatus("u1", asDb(d));
+      expect(status!.campaignLimit).toBe(Infinity);
+      expect(status!.needsReconcile).toBe(false);
+      expect(status!.mustArchive).toBe(0);
+      expect(status!.activeCount).toBe(50);
     })();
   });
 
@@ -502,11 +524,12 @@ describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
   });
 
   it("⛳ an UNLIMITED tier restores EVERYTHING, with no `take` at all", async () => {
-    // ⬅️ ADDED 2026-08-08. Every sold tier is `Infinity` now, so this — not the
-    // bounded branch above — is the path a real upgrade takes. It is the happy
-    // ending of the change: a creator who was forced to archive campaigns while
-    // lapsed gets ALL of them back on resubscribing, not "up to 3".
-    db.user.findUnique.mockResolvedValue(PRO_USER);
+    // ⬅️ ADDED 2026-08-08, RE-POINTED PRO → MAX on 2026-09-02. Every sold tier
+    // was `Infinity` when this was written; PRO is capped at 5 now, so MAX is
+    // the unlimited tier that exercises this branch. It is the happy ending of
+    // the whole feature: a creator who had to archive deals on a downgrade gets
+    // ALL of them back on upgrading to MAX, not "up to 3".
+    db.user.findUnique.mockResolvedValue(MAX_USER);
     db.campaign.count.mockResolvedValue(40);
     db.campaign.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }, { id: "c" }]);
     db.campaign.updateMany.mockResolvedValue({ count: 3 });

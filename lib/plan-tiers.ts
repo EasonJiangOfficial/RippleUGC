@@ -144,3 +144,31 @@ export function isPlanTier(value: unknown): value is PlanTier {
     typeof value === "string" && (PLAN_TIERS as readonly string[]).includes(value)
   );
 }
+
+/**
+ * ⛳ WHAT A TIER IS CALLED WHEN A CREATOR READS IT.
+ *
+ * Added 2026-09-02 because the UGC-Deal cap refusal has to name the plan
+ * ("Creator Pro includes 5 UGC Deals, and you have 5") and `lib/plan.ts` had
+ * nowhere to get that word from. The same three names were already hand-typed
+ * on `/pricing` (app/pricing/page.tsx), the earnings badge
+ * (components/pricing/PlanEarningsBadge.tsx) and the downgrade chooser
+ * (app/reconcile/page.tsx) — the chooser is now pointed here, and the other two
+ * are pricing surfaces another change owns; they should follow.
+ *
+ * ⚠️ FREE AND ADMIN ARE NOT MARKETED TIERS and their labels are deliberately
+ * plain rather than branded: FREE is the lapsed-trial terminal state (there is
+ * no free plan on sale — see lib/credits/plans.ts) and ADMIN is Ripple's own
+ * staff tier. Neither may ever read like something a person could buy.
+ *
+ * A `Record<PlanTier, …>` so a new tier is a compile error rather than a screen
+ * that prints the raw enum byte at a customer.
+ */
+export const PLAN_TIER_LABELS: Readonly<Record<PlanTier, string>> =
+  Object.freeze({
+    FREE: "Free",
+    LITE: "Ripple Lite",
+    PRO: "Creator Pro",
+    MAX: "Ripple Max",
+    ADMIN: "Admin",
+  });

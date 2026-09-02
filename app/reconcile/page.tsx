@@ -7,6 +7,7 @@ import { Check, Archive, AlertTriangle, Rocket } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Button } from "@/components/ui/Button";
+import { isPlanTier, PLAN_TIER_LABELS } from "@/lib/plan-tiers";
 
 interface ReconcileCampaign {
   id: string;
@@ -82,7 +83,7 @@ export default function ReconcilePage() {
       setKeep(new Set(byActivity.slice(0, body.campaignLimit).map((c) => c.id)));
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : "Could not load your UGC deals.",
+        err instanceof Error ? err.message : "Could not load your UGC Deals.",
       );
     } finally {
       setLoading(false);
@@ -139,12 +140,13 @@ export default function ReconcilePage() {
     }
   }, [keep, keepCount, limit, overLimit, router]);
 
+  // ⛳ ONE SOURCE FOR THE PLAN'S NAME (2026-09-02). This was a hand-typed
+  // if-ladder with no LITE branch, so a Pro-to-Lite downgrade — the exact move
+  // the owner's new caps make common — held the creator on a screen that said
+  // "You're now on LITE", printing the raw enum byte at them.
   const planLabel = useMemo(() => {
     const p = (data?.plan ?? "").toUpperCase();
-    if (p === "FREE") return "Free";
-    if (p === "PRO") return "Creator Pro";
-    if (p === "MAX") return "Ripple Max";
-    return p;
+    return isPlanTier(p) ? PLAN_TIER_LABELS[p] : p;
   }, [data?.plan]);
 
   if (loading) {
@@ -159,7 +161,7 @@ export default function ReconcilePage() {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center gap-4 text-center px-4">
         <p className="text-sm text-themed-muted">
-          We couldn&apos;t load your UGC deals. {loadError}
+          We couldn&apos;t load your UGC Deals. {loadError}
         </p>
         <button
           type="button"
@@ -195,16 +197,17 @@ export default function ReconcilePage() {
           <h1 className="text-heading-2 text-themed">
             Keep up to{" "}
             <span className="text-shimmer font-display italic font-normal">
-              {limit} UGC deal{limit === 1 ? "" : "s"}
+              {limit} UGC Deal{limit === 1 ? "" : "s"}
             </span>
           </h1>
           <p className="mt-3 text-base text-themed-muted max-w-xl mx-auto leading-relaxed">
             You&apos;re now on{" "}
             <span className="text-themed font-medium">{planLabel}</span>, which
-            includes {limit} active UGC deal{limit === 1 ? "" : "s"}. You have{" "}
+            includes {limit} active UGC Deal{limit === 1 ? "" : "s"}, boosted or
+            normal. You have{" "}
             {data.activeCount}. Pick the {limit} to keep. The rest are{" "}
             <span className="text-themed font-medium">archived, not deleted</span>
-            . Nothing is lost: archived UGC deals keep all their posts and data,
+            . Nothing is lost: archived UGC Deals keep all their posts and data,
             and are restored automatically if you upgrade again.
           </p>
         </motion.div>

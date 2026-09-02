@@ -627,13 +627,15 @@ describe("VOLUME still differs — equalising it is a money change, not a parity
   });
 
   it("⬅️ INVERTED — MAX still out-volumes PRO, but on FEWER axes than it used to", () => {
-    // `campaigns` LEFT this list on 2026-08-08: both tiers are `Infinity`,
-    // because a normal campaign is API posting only and costs Ripple nothing.
-    // Asserting "MAX > PRO" on it now would be asserting `Infinity > Infinity`,
-    // which is false — so the axis is pinned as EQUAL instead of dropped, or
-    // nothing would notice a tier silently regaining a cap.
-    expect(PLAN_LIMITS.max.campaigns).toBe(PLAN_LIMITS.pro.campaigns);
+    // ⬅️ `campaigns` IS BACK ON THIS LIST (2026-09-02). It left on 2026-08-08
+    // when both tiers went `Infinity` and was pinned as EQUAL instead of
+    // dropped, precisely so "nothing would notice a tier silently regaining a
+    // cap" — and one did. The owner capped PRO at 5 (*"limit the pro UGC deals
+    // to Just Five total, boosted or normal"*) and left MAX unlimited, so this
+    // is a real MAX-over-PRO volume axis again.
+    expect(PLAN_LIMITS.pro.campaigns).toBe(5);
     expect(PLAN_LIMITS.max.campaigns).toBe(Infinity);
+    expect(PLAN_LIMITS.max.campaigns).toBeGreaterThan(PLAN_LIMITS.pro.campaigns);
     // The axes that DO still separate the tiers.
     expect(PLAN_LIMITS.max.postsPerDay).toBeGreaterThan(PLAN_LIMITS.pro.postsPerDay);
     expect(PLAN_LIMITS.max.refreshesPerDay).toBeGreaterThan(

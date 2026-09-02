@@ -169,7 +169,34 @@ export const PLAN_LIMITS = {
    * (lib/plan/publish-routing.ts).)
    */
   lite: {
-    campaigns: Infinity,
+    /**
+     * ⛳⛳ 3 — OWNER, 2026-09-02, verbatim: *"limit the pro UGC deals to Just
+     * Five total, boosted or normal. Also for the light plan, limited to
+     * three"*. A DECREASE from `Infinity`, and the first cap this row has
+     * carried since 2026-08-08.
+     *
+     * ⛔ IT COUNTS **TOTAL** UGC DEALS, BOOSTED **OR** NORMAL — one counter,
+     * not two. The boosted numbers (`INCLUDED_BOOSTED_CAMPAIGNS`,
+     * `BOOSTED_CAMPAIGN_CEILING`, lib/plan/boosted-campaigns.ts) are a SUBSET
+     * of this figure, never an addition to it: a tier's boosted ceiling may
+     * never exceed its `campaigns` cap, and
+     * lib/__tests__/deal-cap-subsets-boosted.test.ts fails if it does. LITE's
+     * boosted ceiling is 0, so all 3 of its deals are normal.
+     *
+     * ⚠️ THE PREVIOUS `Infinity` HAD A REAL ARGUMENT BEHIND IT and the owner
+     * overruled it, so record both. The argument: a NORMAL deal is automatic
+     * posting only, which costs Ripple $0, so there was nothing to ration.
+     * The owner's call is a PACKAGING decision rather than a cost one — the
+     * deal count is what a buyer compares across the three cards, and with
+     * every tier unlimited that row said nothing.
+     *
+     * ⛔ NOBODY LOSES A DEAL OVER THIS. A creator already above the new cap is
+     * NOT truncated: `lib/campaign-archive.ts` (which reads THIS number) routes
+     * them to the /reconcile chooser, where they pick which deals to keep and
+     * the rest are soft-ARCHIVED with all their posts, videos, accounts and
+     * earnings intact — and auto-restored if they upgrade again.
+     */
+    campaigns: 3,
     postsPerDay: 40,
     refreshesPerDay: 1,
   },
@@ -191,7 +218,17 @@ export const PLAN_LIMITS = {
    * UNCHANGED; the owner gave posts/day and campaigns.
    */
   pro: {
-    campaigns: Infinity,
+    /**
+     * ⛳⛳ 5 — OWNER, 2026-09-02: *"limit the pro UGC deals to Just Five total,
+     * boosted or normal"*. Read the LITE row's note above: same decision, same
+     * single counter, same no-truncation guarantee.
+     *
+     * ⛔ 5 TOTAL, OF WHICH UP TO 3 MAY BE BOOSTED (1 of those included in the
+     * price). The two boosted constants keep working exactly as they did —
+     * they slice this 5, they do not extend it. So a PRO creator may hold 5
+     * normal deals, or 2 normal + 3 boosted, but never 5 + 3.
+     */
+    campaigns: 5,
     postsPerDay: 60,
     refreshesPerDay: 3,
   },
@@ -315,7 +352,13 @@ export const LITE_LIMITS_ARE_PROVISIONAL = false;
  */
 function campaignsCell(count: number): string {
   if (count === Infinity) return "Unlimited";
-  return count === 1 ? "1 campaign" : `${count} campaigns`;
+  // ⛳ BARE NUMBER (2026-09-02). This cell used to say "3 campaigns", which was
+  // the wrong noun; the obvious repair — "3 UGC Deals" — is worse on the SECOND
+  // surface that renders it. `/pricing` composes its card bullets as
+  // `${row.name}: ${cell}` (app/pricing/page.tsx), so the row headed "UGC Deals"
+  // read "UGC Deals: 3 UGC Deals". The wide comparison table supplies the noun
+  // in its row header too, so neither surface needs it here.
+  return String(count);
 }
 
 /**
@@ -473,8 +516,13 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     // subtracts the INCLUDED campaigns (never the ceiling) before the credits.
     // ⚠️ MAX carries 3 x $25 of BUNDLED partner cost; everything past the third
     // is sold, so the unbounded half is revenue rather than unbudgeted cost.
-    feature: "Boosted campaigns (warmed up & posted for you)",
-    name: "Boosted campaigns (warmed up & posted for you)",
+    // ⛳ "Boosted UGC Deals", not "Boosted campaigns" (2026-09-02). This row sits
+    // DIRECTLY under the "UGC Deals" row and the two describe one counter — the
+    // boosted allowance is a SUBSET of the total above it — so they may not call
+    // the same object by two names. Owner, reading the Pro card: *"it says
+    // 'unlimited UGC deals' and then it says 'three UGC deals'"*.
+    feature: "Boosted UGC Deals (warmed up & posted for you)",
+    name: "Boosted UGC Deals (warmed up & posted for you)",
     lite: false,
     pro: boostedCampaignsCell("PRO"),
     max: boostedCampaignsCell("MAX"),

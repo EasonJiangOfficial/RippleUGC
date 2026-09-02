@@ -44,7 +44,7 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     expect(BACKEND.MAX).toBe(MARKETED.max);
   });
 
-  it("matches the values MARKETED on the pricing surfaces (Lite 3/1, Pro 10/3, Max 40/10)", () => {
+  it("matches the values MARKETED on the pricing surfaces (deals: Lite 3, Pro 5, Max unlimited)", () => {
     // These literals are duplicated intentionally: if a future edit changes a
     // marketed limit, this assertion forces the pricing cards / decide page /
     // competitor table to be updated in lockstep (they're reviewed together).
@@ -57,10 +57,19 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     // ration; the cost that DOES exist moved to BOOSTED campaigns, which is a
     // separate axis (lib/plan/boosted-campaigns.ts) and is NOT in PLAN_LIMITS.
     //
+    // ⬅️ 2026-09-02 — `campaigns` IS CAPPED AGAIN ON LITE AND PRO, and the
+    // paragraph above no longer describes them. Owner: *"limit the pro UGC
+    // deals to Just Five total, boosted or normal. Also for the light plan,
+    // limited to three"*. It is a PACKAGING decision, not a cost one — the $0
+    // argument above still holds and was overruled. MAX is untouched.
+    //
+    // ⛔ ONE COUNTER. The boosted numbers slice these totals; they never extend
+    // them (lib/__tests__/deal-cap-lite-pro.test.ts asserts ceiling <= total).
+    //
     // Pinning them is not endorsement, it is making a change to them impossible
     // to land without also touching the pricing surfaces.
     expect(MARKETED.lite.postsPerDay).toBe(40);
-    expect(MARKETED.lite.campaigns).toBe(Infinity);
+    expect(MARKETED.lite.campaigns).toBe(3);
     // ⬅️ WAS 0 (2026-08-15). LITE is a paid tier and daily view refresh is a
     // plain software feature, so the owner's "give LITE everything except
     // boosted" ruling made a hard 0 the last place LITE was denied one. Pinned
@@ -69,7 +78,7 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     // so a change here silently changes what the server allows.
     expect(MARKETED.lite.refreshesPerDay).toBe(1);
     expect(MARKETED.pro.postsPerDay).toBe(60);
-    expect(MARKETED.pro.campaigns).toBe(Infinity);
+    expect(MARKETED.pro.campaigns).toBe(5);
     expect(MARKETED.max.postsPerDay).toBe(100);
     expect(MARKETED.max.campaigns).toBe(Infinity);
     // FREE is no longer marketed, but is still enforced (lapsed trials).

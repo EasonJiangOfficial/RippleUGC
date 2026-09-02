@@ -528,8 +528,10 @@ describe("getPlanStatus", () => {
     expect(status!.posts.today).toBe(4);
     expect(status!.posts.limit).toBe(60); // PRO postsPerDay (owner, 2026-08-08)
     expect(status!.campaigns.used).toBe(2);
-    // ⬅️ Unlimited normal campaigns on every sold tier since 2026-08-08.
-    expect(status!.campaigns.limit).toBe(Infinity);
+    // ⬅️ 2026-09-02: PRO is capped at 5 UGC Deals again (owner: *"Just Five
+    // total, boosted or normal"*), so this is a finite number the dashboard
+    // renders as "2 of 5". MAX and ADMIN are still `Infinity`.
+    expect(status!.campaigns.limit).toBe(5);
     // uploads mirror posts (legacy alias).
     expect(status!.uploads.today).toBe(4);
   });

@@ -151,20 +151,28 @@ describe("LITE IS limited by the OLD plan-quota path (spec Q8)", () => {
     expect((await canCreatePost("lite-user")).allowed).toBe(true);
   });
 
-  it("⬅️ INVERTED 2026-08-08 — LITE has NO campaign cap, and that is the product", async () => {
-    // Was "enforces a campaign cap for LITE" (cap 1). Owner, 2026-08-08: normal
-    // campaigns are API posting only, cost Ripple $0, and are UNLIMITED on every
-    // plan including LITE. The thing that costs money is a BOOSTED campaign,
-    // which LITE cannot have at all — a separate axis, asserted below.
-    //
-    // INVERTED, NOT DELETED: LITE is outside the credit system, so if a campaign
-    // cap ever came back it would once again be one of only two bounds on the
-    // tier, and it must not reappear without a decision.
-    expect(PLAN_LIMITS.LITE.campaigns).toBe(Infinity);
+  it("⬅️ RE-INVERTED 2026-09-02 — LITE holds THREE UGC Deals, and that is the product", async () => {
+    // THIRD STATE OF THIS ASSERTION, so the history matters more than the
+    // number. It began as "enforces a campaign cap for LITE" (cap 1). On
+    // 2026-08-08 it became `Infinity`: normal deals are automatic posting only
+    // and cost Ripple $0, so there was nothing to ration. On 2026-09-02 the
+    // owner overruled that on PACKAGING grounds — *"for the light plan, limited
+    // to three"* — and the previous note's own warning ("if a campaign cap ever
+    // came back … it must not reappear without a decision") is what this now
+    // records: it came back, and this is the decision.
+    expect(PLAN_LIMITS.LITE.campaigns).toBe(3);
 
     prismaMock.user.findUnique.mockResolvedValue(settled("LITE"));
-    prismaMock.campaign.count.mockResolvedValue(999);
+    // Under the cap: allowed.
+    prismaMock.campaign.count.mockResolvedValue(2);
     expect((await canCreateCampaign("lite-user")).allowed).toBe(true);
+    // At it: refused — and a creator already OVER it (the pre-existing
+    // population) is refused too, never truncated. See
+    // lib/__tests__/deal-cap-lite-pro.test.ts.
+    prismaMock.campaign.count.mockResolvedValue(3);
+    expect((await canCreateCampaign("lite-user")).allowed).toBe(false);
+    prismaMock.campaign.count.mockResolvedValue(999);
+    expect((await canCreateCampaign("lite-user")).allowed).toBe(false);
   });
 
   it("⛳ LITE gets ZERO boosted campaigns — the axis that DOES cost money", async () => {

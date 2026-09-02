@@ -319,7 +319,8 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     // hand; credits are what editing (4) and premium posting (0.5/platform)
     // spend, and LITE is outside the credit system entirely.
     for (const name of PLAN_FEATURES.map((f) => f.name)) {
-      if (name.startsWith("Boosted campaigns")) {
+      // ⬅️ Row renamed to "Boosted UGC Deals" on 2026-09-02 (copy rule).
+      if (name.startsWith("Boosted UGC Deals")) {
         expect(PLAN_FEATURES.find((f) => f.name === name)!.lite).toBe(false);
       }
       if (name.startsWith("Credits for")) {

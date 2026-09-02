@@ -294,10 +294,21 @@ export function formatUSD(amount: number): string {
  * cards, the post-trial decide page and the in-app pricing page — which is what
  * this function did the moment the caps were lifted.
  */
-function campaignLabel(count: number): string {
-  // "UGC deal" is production's product-wide rename of "campaign" (2026-08).
-  if (count === Infinity) return "Unlimited UGC deals";
-  return count === 1 ? "1 UGC deal" : `${count} UGC deals`;
+function campaignLabel(count: number, boostedCeiling: number): string {
+  // "UGC Deal" is production's product-wide rename of "campaign" (2026-08).
+  const amount = count === Infinity ? "Unlimited" : String(count);
+  const noun = count === 1 ? "UGC Deal" : "UGC Deals";
+  // ⛳ ", boosted or normal" — OWNER, 2026-09-02, his own words for the rule:
+  // *"limit the pro UGC deals to Just Five total, boosted or normal"*. It is
+  // here because this bullet and the boosted bullet that now sits DIRECTLY
+  // beneath it count the SAME objects, and without the suffix the pair reads as
+  // a contradiction — which is exactly what the owner reported: *"it says
+  // 'unlimited UGC deals' and then it says 'three UGC deals'"*.
+  //
+  // ⛔ ONLY WHEN THE TIER CAN ACTUALLY BOOST. LITE's boosted ceiling is 0
+  // (lib/plan/boosted-campaigns.ts), so "boosted or normal" on the Lite card
+  // would offer a rail that tier cannot reach at any price.
+  return boostedCeiling > 0 ? `${amount} ${noun}, boosted or normal` : `${amount} ${noun}`;
 }
 
 /**
@@ -381,7 +392,7 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
  */
 export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
   lite: [
-    campaignLabel(PLAN_LIMITS.lite.campaigns),
+    campaignLabel(PLAN_LIMITS.lite.campaigns, BOOSTED_CAMPAIGN_CEILING.LITE),
     `${PLAN_LIMITS.lite.postsPerDay} posts / day`,
     // ⬅️ WAS "Manual upload only" (2026-08-15), then "Inspiration library &
     // research agent" until 2026-08-31, when the owner narrowed the agent to
@@ -393,7 +404,7 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
     "Inspiration library & Drive batch import",
   ],
   pro: [
-    campaignLabel(PLAN_LIMITS.pro.campaigns),
+    campaignLabel(PLAN_LIMITS.pro.campaigns, BOOSTED_CAMPAIGN_CEILING.PRO),
     `${PLAN_LIMITS.pro.postsPerDay} API posts / day, no credits`,
     `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits / month`,
   ],
@@ -440,7 +451,11 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
   // lib/__tests__/lite-matrix-matches-gates.test.ts pins.
   lite: [
     `${PLAN_LIMITS.lite.postsPerDay} video uploads per day`,
-    campaignLabel(PLAN_LIMITS.lite.campaigns),
+    // ⛳ A REAL NUMBER SINCE 2026-09-02 (owner: *"for the light plan, limited
+    // to three"*), where it read "Unlimited UGC deals" before. No ", boosted or
+    // normal" suffix: LITE's boosted ceiling is 0, so the phrase would offer a
+    // rail this tier cannot buy at any price.
+    campaignLabel(PLAN_LIMITS.lite.campaigns, BOOSTED_CAMPAIGN_CEILING.LITE),
     // Kept short deliberately: at the landing card's column width the longer
     // "Schedule & auto-post to …" phrasing wrapped to THREE lines, which left
     // its vertically-centred check mark floating beside the middle line and
@@ -471,13 +486,25 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
   // to be a real, stated policy first.
   pro: [
     `${PLAN_LIMITS.pro.postsPerDay} API posts per day, credit-free`,
-    campaignLabel(PLAN_LIMITS.pro.campaigns),
-    `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes per day`,
-    `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for premium posting & editing`,
+    // ⛳⛳ THESE TWO BULLETS ARE ADJACENT ON PURPOSE (2026-09-02) AND MUST STAY
+    // THAT WAY. Owner, reading the Pro card: *"it says 'unlimited UGC deals'
+    // and then it says 'three UGC deals'. Make sure to put these next to each
+    // other"*. They were four bullets apart, so a reader met the total and the
+    // boosted allowance as two unrelated claims and read them as a
+    // contradiction. Side by side they read as what they are: ONE counter and
+    // the slice of it that may be boosted.
+    campaignLabel(PLAN_LIMITS.pro.campaigns, BOOSTED_CAMPAIGN_CEILING.PRO),
     // Owner, 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
     // ceiling of 3"*. BOTH numbers, both DERIVED, so the card cannot drift
     // from what the server entitles or from what it will still sell.
-    `${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted UGC Deal included, add up to ${BOOSTED_CAMPAIGN_CEILING.PRO}`,
+    //
+    // ⛔ "of the {N}" IS THE SUBSET STATEMENT and it is the whole point of the
+    // pairing: 3 of the 5, never 5 + 3. `PLAN_LIMITS.pro.campaigns` is the same
+    // number the bullet above prints and the same one `canCreateCampaign`
+    // enforces, so the card cannot promise a total the server will not allow.
+    `${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted UGC Deal included, up to ${BOOSTED_CAMPAIGN_CEILING.PRO} of the ${PLAN_LIMITS.pro.campaigns} may be boosted`,
+    `${PLAN_LIMITS.pro.refreshesPerDay} view refreshes per day`,
+    `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month for premium posting & editing`,
     "Google Drive batch import",
     "Video inspiration scraper",
     // ⛔ NO "AI research agent" HERE (removed 2026-08-31) — same owner ruling
@@ -491,9 +518,10 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
   // enforcement point recorded beside it.
   max: [
     `${PLAN_LIMITS.max.postsPerDay} API posts per day, credit-free`,
-    campaignLabel(PLAN_LIMITS.max.campaigns),
-    `${PLAN_LIMITS.max.refreshesPerDay} view refreshes per day`,
-    `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month for premium posting & editing`,
+    // ⛳⛳ ADJACENT, LIKE PRO'S (2026-09-02) — see the note on the PRO list. MAX's
+    // TOTAL is unchanged and genuinely unlimited; only the ORDER moved, so a
+    // reader meets the total and its boosted slice as one idea.
+    campaignLabel(PLAN_LIMITS.max.campaigns, BOOSTED_CAMPAIGN_CEILING.MAX),
     // ⛳ MAX'S TWO NUMBERS ARE DIFFERENT NUMBERS. Owner, 2026-08-31: *"3
     // boosted ugc deals are included in the subscription, and the user can
     // spend credits to do new ones for unlimited amount after that theres no
@@ -529,6 +557,8 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
   // life; see the report on why
   // __tests__/no-user-facing-campaign-copy.guard.test.ts never saw it.
     `${INCLUDED_BOOSTED_CAMPAIGNS.MAX} boosted UGC Deals included, add as many more as you want`,
+    `${PLAN_LIMITS.max.refreshesPerDay} view refreshes per day`,
+    `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month for premium posting & editing`,
     "Google Drive batch import",
     "Video inspiration scraper",
     // ⬇️ MAX IS THE ONLY TIER THAT STILL SAYS THIS (2026-08-31).

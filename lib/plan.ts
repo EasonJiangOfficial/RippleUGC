@@ -42,6 +42,7 @@ import {
   RESEARCH_AGENT_PLANS,
   SOFTWARE_FEATURE_PLANS,
 } from "@/lib/plan-entitlement";
+import { PLAN_TIER_LABELS } from "@/lib/plan-tiers";
 import {
   COMMUNITY_FUNDED_BRAND_ID,
   COMMUNITY_FUNDING_ENDS_AT,
@@ -456,21 +457,37 @@ export async function canCreateCampaign(
   // creator's own campaigns — neither may block creating a new one (owner bug
   // 2026-07-02: joining open programs must never eat the campaign quota).
   //
-  // ⚠️ AS OF 2026-08-08 THIS CAP IS `Infinity` ON EVERY SOLD TIER, so the count
-  // below is unreachable for LITE/PRO/MAX and this function returns at the
-  // `Infinity` short-circuit above. It is NOT dead code: FREE (the lapsed-trial
-  // terminal state) still has a cap of 1, and that is the one population this
-  // still gates. Owner, 2026-08-08: a NORMAL campaign is API posting only and
-  // costs Ripple $0, so there is nothing to ration. The cost that DOES exist
-  // moved to a different axis entirely — BOOSTED campaigns, $25/month each,
-  // counted by `BOOSTED_CAMPAIGN_WHERE` (lib/plan/boosted-campaigns.ts).
+  // ⛳⛳ THIS IS THE ENFORCEMENT POINT FOR THE OWNER'S 2026-09-02 CAPS — LITE 3,
+  // PRO 5, MAX unlimited (*"limit the pro UGC deals to Just Five total, boosted
+  // or normal. Also for the light plan, limited to three"*). Between 2026-08-08
+  // and that date every sold tier was `Infinity` and this count was reachable
+  // only by FREE; it is live for LITE and PRO again.
+  //
+  // ⛔ ONE COUNTER, NOT TWO. This counts a creator's OWN active deals whatever
+  // their fulfilment — a BOOSTED deal is one of these rows with
+  // `fulfilment = BOOSTED`, so it is already inside this number. The boosted
+  // constants (`INCLUDED_BOOSTED_CAMPAIGNS`, `BOOSTED_CAMPAIGN_CEILING`) slice
+  // this total; they never extend it. PRO is 5 deals of which up to 3 may be
+  // boosted, never 5 + 3. Do not add a second count here.
   const campaignCount = await db.campaign.count({
     where: { userId, archivedAt: null, masterCampaignId: null },
   });
   if (campaignCount >= limit) {
     return {
       allowed: false,
-      reason: `UGC Deal limit reached (${formatLimit(limit)} max). Delete a UGC deal to create a new one.`,
+      // ⛳ IT NAMES THE PLAN, WHAT THEY HOLD, AND THE CAP — never a bare "limit
+      // reached". A creator refused here is usually one who was ALREADY over
+      // the cap when it changed, so the sentence has to answer "why now?".
+      //
+      // ⛔ IT NO LONGER SAYS "Delete a UGC deal". Nothing in this product
+      // deletes a deal to make room, and telling a creator to is how a pricing
+      // change turns into lost work. ARCHIVING is the real, reversible move
+      // (lib/campaign-archive.ts): the deal keeps every post, video, account
+      // and payment, and comes back automatically on upgrade.
+      reason:
+        `${PLAN_TIER_LABELS[plan]} includes ${formatLimit(limit)} UGC Deal${limit === 1 ? "" : "s"}, ` +
+        `boosted or normal, and you have ${campaignCount}. Archive one you have finished, ` +
+        `or upgrade for more. Archiving keeps all of its posts and data.`,
     };
   }
 
@@ -1211,12 +1228,24 @@ export async function getPlanStatus(userId: string) {
   // their effective plan allows (a trial-end or Stripe downgrade left them
   // over-limit), they must pick which to keep before using the app. This is
   // the choke point the ReconcileGate reads, mirroring `needsDecision`.
-  // ⚠️ `Infinity` IS THE LIVE VALUE ON EVERY SOLD TIER since 2026-08-08 — normal
-  // campaigns cost Ripple nothing, so nothing is rationed. Two consequences,
-  // both already correct and both easy to break:
-  //   · the guard below short-circuits, so a paying customer is NEVER dragged
-  //     into the downgrade-reconcile flow. Only FREE (the lapsed-trial terminal
-  //     state, cap 1) can still need it.
+  // ⚠️⚠️ THIS FLAG IS LIVE FOR PAYING CUSTOMERS AGAIN (2026-09-02). From
+  // 2026-08-08 to that date every SOLD tier's cap was `Infinity`, the guard
+  // below short-circuited, and this paragraph said "a paying customer is NEVER
+  // dragged into the downgrade-reconcile flow. Only FREE (cap 1) can still
+  // need it." The owner re-capped LITE at 3 and PRO at 5 (*"limit the pro UGC
+  // deals to Just Five total, boosted or normal. Also for the light plan,
+  // limited to three"*), so a Max→Pro or Pro→Lite move can now leave a real
+  // subscriber over the cap and route them to /reconcile. MAX and ADMIN are
+  // still `Infinity` and still short-circuit.
+  //
+  // ⛔ THAT IS THE ONLY THING A WEBHOOK-DRIVEN DOWNGRADE NEEDS, and it is why
+  // no archiving happens in the Stripe handler. A webhook cannot show a screen;
+  // it only writes the new plan. The over-cap state is then discovered LAZILY,
+  // here, on the creator's next `/api/user/plan` fetch, and `ReconcileGate`
+  // holds them on the chooser. Nothing is archived until THEY pick. Do not
+  // "fix" this by archiving inside `deactivatePro` — that would take the choice
+  // away from the creator and archive by an arbitrary rule.
+  //
   //   · `campaignsLimit` / `campaigns.limit` below serialise to `null` through
   //     `JSON.stringify` (that is what it does with Infinity), which happens to
   //     be exactly the "unlimited" convention `/api/campaigns/limit` already

@@ -126,7 +126,10 @@ describe("the LITE column and the LITE gates agree", () => {
         !(name in FEATURE_ROW_GATES) &&
         !(name in UNMAPPED_ROWS) &&
         // Derived names carry live numbers, so they are matched by prefix.
-        !name.startsWith("Boosted campaigns") &&
+        // ⬅️ "Boosted campaigns" -> "Boosted UGC Deals" (2026-09-02): the row
+        // sits directly under the "UGC Deals" row and the two count one thing,
+        // so they may not use two names for it.
+        !name.startsWith("Boosted UGC Deals") &&
         !name.startsWith("Credits for") &&
         !name.startsWith("Planner runway"),
     );

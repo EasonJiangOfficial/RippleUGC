@@ -71,6 +71,8 @@ const PLAN_VARS: Record<SoldTier, Record<string, string | number>> = {
   lite: {
     posts: PLAN_LIMITS.lite.postsPerDay,
     refreshes: PLAN_LIMITS.lite.refreshesPerDay,
+    // `{deals}` joined on 2026-09-02 with the owner's LITE 3 / PRO 5 caps.
+    deals: PLAN_LIMITS.lite.campaigns,
   },
   pro: {
     posts: PLAN_LIMITS.pro.postsPerDay,
@@ -78,6 +80,7 @@ const PLAN_VARS: Record<SoldTier, Record<string, string | number>> = {
     credits: MONTHLY_CREDIT_ALLOTMENT.PRO,
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
     ceiling: BOOSTED_CAMPAIGN_CEILING.PRO,
+    deals: PLAN_LIMITS.pro.campaigns,
   },
   max: {
     posts: PLAN_LIMITS.max.postsPerDay,
