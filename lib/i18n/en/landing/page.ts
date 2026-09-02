@@ -267,20 +267,28 @@ export const landingPage = {
     "A hook in the first 2s plus a question caption is driving the most saves in your niche right now.",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  // ⬅️ WAS "Five videos posted for you, free" (2026-09-01). ⚠️ NOT COSMETIC.
-  // With the START HERE card deleted this pill was the LAST place on the
-  // landing page promising a video COUNT, and lib/trial-gate.ts is explicit
-  // that `TRIAL_FREE_POSTS` is a description of the credit grant and NOT a
-  // bound — publishing can never end a trial. Owner, 2026-08-31: *"it should
-  // be 7 days, theres no 5 posts and the trial is over"*. Leaving it would
-  // have left the page promising the one thing nothing enforces, directly
-  // above a button promising the thing that does.
-  "pricing.trialPill": "Try Max free, posted for you",
+  // ⬅️ `pricing.trialPill` IS GONE (2026-09-02). Owner, pointing at the
+  // "TRY MAX FREE, POSTED FOR YOU" pill above the typeform heading: *"remove
+  // this"*. The whole element went with it, not just the words. It had been
+  // edited once already — it read "Five videos posted for you, free" until
+  // 2026-09-01, when it became the last place on the page promising a video
+  // COUNT that lib/trial-gate.ts does not enforce.
+  //
+  // ⚠️ CONSEQUENCE, RECORDED RATHER THAN PATCHED: with the START HERE card
+  // deleted and the plan cards now gated behind the flow, NOTHING mentions
+  // the free trial above the reveal. The only trial copy left is on the Max
+  // card's button, which the visitor reaches after finishing the questions.
+  //
+  // ⛔ `pricing.lockedHeading` / `pricing.lockedCta` ARE NOT A REPLACEMENT
+  // FOR IT. They are the gate's own copy and must never name a plan, a price
+  // or the trial; see components/pricing/EarningsFlow.tsx rule 2.
   "pricing.headingLead": "What are you actually",
   "pricing.headingAccent": "making",
   "pricing.flowSubhead":
     "Four questions about your videos, your pay and your hours. No sign-up, nothing to read first.",
   "pricing.costEyebrow": "And what it costs",
+  "pricing.lockedHeading": "Finish the four questions to see it.",
+  "pricing.lockedCta": "Take me to the questions",
   "pricing.monthly": "Monthly",
   "pricing.yearly": "Yearly",
   "pricing.saveUpTo": "save up to {percent}%",
@@ -297,7 +305,22 @@ export const landingPage = {
   // because five have gone out. The seven-day clock is the only thing that
   // ends a trial, so it is the only thing this button may promise.
   // `{days}` is `TRIAL_TOTAL_DAYS`, derived from `TRIAL_DURATION_MS`.
-  "pricing.trialCtaMax": "Start your {days} day free trial of Max",
+  // ⬅️ TRIMMED TWICE ON 2026-09-02. It read "Start your {days} day free trial
+  // of Max"; the owner cut it to "…free trial" (*"cut it at trial its too
+  // wordy"*), saw that rendered, and cut it again: *"maybe just do start your
+  // free trial"*.
+  //
+  // ⚠️ NO TOKEN LEFT, AND THAT IS DELIBERATE, NOT A LOST NUMBER. The caption
+  // directly under the button is `pricing.trialNoCard` + `pricing.trialFinePrint`
+  // — "No card required. Free for {days} days. Cancel anytime." — so the
+  // button was printing the duration immediately above a line that prints it.
+  // The 7 is stated ONCE now, in the place that also carries "no card".
+  //
+  // ⛔ SO THAT CAPTION IS NOW THE ONLY PLACE THE DURATION EXISTS ON THIS PAGE.
+  // Deleting it would leave a button promising a free trial of nothing stated.
+  // The call site still passes TRIAL_VARS; the bag is shared with the caption
+  // and a future re-add must never hand-type the digit.
+  "pricing.trialCtaMax": "Start your free trial",
   // ⚠️ CONVERSION-CRITICAL AND A PROMISE, not a flourish: the register route
   // takes no payment method. It was step 1 of the deleted card ("Sign up, no
   // card.") and it now sits under the Max button.

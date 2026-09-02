@@ -42,6 +42,7 @@ import {
   Eye,
   AlertCircle,
   Library,
+  ArrowUp,
   // Brain, // (disabled: AI Video Feedback landing section commented out)
   // ArrowRight, // (disabled: AI Video Feedback landing section commented out)
 } from "lucide-react";
@@ -2728,12 +2729,20 @@ function LandingPageBody() {
           variants={stagger}
           className="mx-auto w-[90vw] max-w-[1200px] text-center"
         >
-          <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 border border-[var(--hairline)] bg-[var(--surface-secondary)] font-mono text-micro uppercase text-[var(--color-success)]">
-              <Sparkles className="w-3 h-3" />
-              {t("pricing.trialPill")}
-            </span>
-          </motion.div>
+          {/* ⬅️ ══ THE EYEBROW PILL WAS HERE AND IS GONE (2026-09-02) ══════
+              It read "✨ TRY MAX FREE, POSTED FOR YOU" in a hairline chip above
+              the heading. Owner, pointing at it: *"remove this"*.
+
+              ⚠️ THE ELEMENT WENT, NOT ONLY ITS TEXT. An empty flex row with
+              `mb-4` would have left a 16px band of nothing between the section
+              top and the heading, which is the failure mode this comment
+              exists to make obvious. `pricing.trialPill` is deleted from all
+              five catalogues.
+
+              ⛔ THE HEADING AND SUBHEAD BELOW STAY. He framed the pill only.
+
+              ⚠️ IT WAS THE LAST TRIAL MENTION ABOVE THE FLOW. See the
+              tombstone in lib/i18n/en/landing/page.ts. */}
           {/* ⚠️ THE FLOW COMES FIRST AND THE PRICE COMES AFTER IT — owner,
               verbatim: *"I don't want you to reveal the price. The price should
               come after the flow. I told you to build out a flow where people
@@ -2762,22 +2771,67 @@ function LandingPageBody() {
             BELOW it, in #plans. Full bleed, one question per screen, a
             viewport tall — and NOTHING here touches the scroll position; see
             components/pricing/EarningsFlow.tsx. ────────────────────────── */}
-        <div className="mt-10">
+        <div
+          id="plan-questions"
+          className="mt-10"
+          style={{ scrollMarginTop: `${NAV_HEIGHT_PX}px` }}
+        >
           <EarningsFlow
             onComplete={setFlowAnswers}
             onReset={() => setFlowAnswers(null)}
           />
         </div>
 
-        {/* ── …and only now, what it costs. ONE DOM, TWO ENTRY PATHS: this is
-            where the flow ends for somebody who completed it, and simply the
-            lower half of the section for somebody who never started it. No
-            price and no earnings claim is hidden behind the flow. ───────── */}
+        {/* ══ …AND ONLY NOW, WHAT IT COSTS — BEHIND THE FLOW, NOT MERELY
+            BELOW IT (2026-09-02) ══════════════════════════════════════════
+
+            Owner, on a screenshot of Lite/Pro/Max fully priced without having
+            answered anything: *"I already told you I shouldnt be able to see
+            this unless I finish the typeform"*. TWICE — the first time
+            (*"what happened to doing the form first before showing cards"*)
+            was answered by deleting a "Skip to pricing" button, which closed
+            ONE way past the flow. SCROLLING was the other, and scrolling is
+            what he found.
+
+            ⚠️ WHY NOTHING WENT RED. The pre-reveal guard
+            (components/pricing/__tests__/EarningsFlow.test.tsx, "NO PRICE,
+            PLAN NAME OR PLAN COST BEFORE THE REVEAL") renders `<EarningsFlow />`
+            ALONE and asserts on ITS six screens; these cards are a sibling in
+            this file and were never in the tree it inspected. The page-level
+            guard only compared SOURCE ORDER — flow index < cost index < card
+            index — which stayed true the whole time, because the cards were
+            below the flow and simply always rendered. Nothing defaulted to
+            true: `flowAnswers` starts `null` and always did. It was a gap in
+            what was asserted, not a broken condition.
+
+            ⚠️ IT IS A CONDITIONAL RENDER, NOT `hidden` OR `opacity-0`. A
+            visually hidden card is still read aloud, still tab-stopped and
+            still in the served HTML, which would have satisfied the
+            screenshot and none of the instruction.
+
+            ⛔ THE SPACE IS NOT LEFT BLANK. The `else` branch is a full-width
+            statement band naming the way in, with a real `<a href>` to the
+            stage above — so keyboard and screen-reader visitors reach the
+            questions and, once `onComplete` fires, the cards mount into the
+            accessibility tree like any other content. Nothing here is
+            `aria-hidden`.
+
+            ⚠️ CRAWLER COST, ACCEPTED KNOWINGLY. This page is client-rendered
+            and the gated branch means LANDING-PAGE HTML NO LONGER CONTAINS A
+            PRICE. `/pricing` and `/pricing/decide` are separate routes that
+            render their own cards and are UNTOUCHED, so prices remain
+            crawlable there — but link previews of `/` lose them. Flagged, not
+            traded away silently.
+
+            ⛔ SCOPE: the landing typeform only. Do not carry this gate to
+            `/pricing`. ────────────────────────────────────────────────── */}
         <div
           id="plans"
           className="mx-auto w-[90vw] max-w-[1200px]"
           style={{ scrollMarginTop: `${NAV_HEIGHT_PX}px`, scrollSnapAlign: "start" }}
         >
+        {flowAnswers ? (
+          <>
         <div className="mt-16 text-center">
           <p className="font-mono text-micro uppercase text-themed-dim">
             {t("pricing.costEyebrow")}
@@ -3044,6 +3098,36 @@ function LandingPageBody() {
             </motion.div>
           ))}
         </div>
+          </>
+        ) : (
+          /* THE GATE'S OWN FACE. ⛔ It may name no plan, no price and no
+             credit — the same rule the flow's question screens keep, for the
+             same reason: it sits before the reveal. The link is a plain
+             `<a href="#plan-questions">`, so it works with JavaScript busy,
+             on a keyboard, and under a screen reader's virtual cursor. */
+          <div className="mt-16 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-6 py-[12vh] text-center">
+            <p className="font-mono text-micro uppercase text-themed-dim">
+              {t("pricing.costEyebrow")}
+            </p>
+            {/* ⚠️ `text-shimmer` FORCES `display: inline-block` (it clips a
+                gradient to the glyphs), so putting it on the <p> ITSELF turned
+                the paragraph into an inline box and the button below flowed up
+                alongside the sentence — caught in the 1440 screenshot. The
+                shimmer goes on an inner <span>; the <p> stays a block. */}
+            <p className="mx-auto mt-5 max-w-3xl text-4xl md:text-6xl font-normal tracking-tight">
+              <span className="font-display italic text-shimmer">
+                {t("pricing.lockedHeading")}
+              </span>
+            </p>
+            <a
+              href="#plan-questions"
+              className="mt-10 inline-flex items-center gap-2 bg-[var(--accent-fill)] px-6 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
+            >
+              <ArrowUp className="h-4 w-4" aria-hidden="true" />
+              {t("pricing.lockedCta")}
+            </a>
+          </div>
+        )}
         </div>
       </section>
 

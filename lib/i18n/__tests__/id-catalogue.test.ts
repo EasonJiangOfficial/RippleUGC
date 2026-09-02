@@ -149,7 +149,15 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // `{plan}` token) and `flow.reveal.delta` (the difference between the two
   // figures). Translated in hi, tl, ur and id in the same commit; nothing
   // parked as pending.
-  landing: 511,
+  //
+  // 511 -> 512 (2026-09-02): the landing typeform gate. -1 `pricing.trialPill`
+  // (owner, pointing at the "TRY MAX FREE, POSTED FOR YOU" chip above the
+  // heading: *"remove this"*); +2 `pricing.lockedHeading` and
+  // `pricing.lockedCta`, the copy that now stands where the plan cards do
+  // until the flow is finished (*"I already told you I shouldnt be able to
+  // see this unless I finish the typeform"*). Translated in hi, tl, ur and id
+  // in the same commit; nothing parked as pending.
+  landing: 512,
 };
 
 describe("the Indonesian catalogue", () => {

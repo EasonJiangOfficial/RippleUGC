@@ -222,17 +222,18 @@ export const landing = {
     "پہلے 2 سیکنڈ میں ہک اور ساتھ سوال والا کیپشن، ابھی آپ کے نِچ میں سب سے زیادہ سیو لا رہا ہے۔",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.trialPill": "Max مفت آزمائیں، پوسٹنگ ہم کریں گے",
   "pricing.headingLead": "آپ اصل میں کتنا",
   "pricing.headingAccent": "کما رہے ہیں",
   "pricing.flowSubhead":
     "آپ کی ویڈیوز، آپ کی پے اور آپ کے گھنٹوں کے بارے میں چار سوال۔ نہ سائن اپ، نہ پہلے کچھ پڑھنا۔",
   "pricing.costEyebrow": "اور اس کی قیمت کیا ہے",
+  "pricing.lockedHeading": "اسے دیکھنے کے لیے چاروں سوال مکمل کریں۔",
+  "pricing.lockedCta": "مجھے سوالات پر لے چلیں",
   "pricing.monthly": "ماہانہ",
   "pricing.yearly": "سالانہ",
   "pricing.saveUpTo": "{percent}% تک بچت",
   "pricing.toggleAria": "سالانہ بلنگ آن یا آف کریں",
-  "pricing.trialCtaMax": "Max کا {days} دن کا مفت ٹرائل شروع کریں",
+  "pricing.trialCtaMax": "اپنا مفت ٹرائل شروع کریں",
   "pricing.trialNoCard": "کارڈ کی ضرورت نہیں۔",
   "pricing.trialFinePrint": "{days} دن تک مفت۔ جب چاہیں منسوخ کریں۔",
   "pricing.badgeMostPopular": "سب سے مقبول",
@@ -568,43 +569,47 @@ export const landing = {
 
 
   "plan.tagline.lite":
-    "آٹو پوسٹنگ اور مکمل انسپیریشن لائبریری۔ نہ کریڈٹس، نہ بوسٹڈ کمپینز۔",
+    "آٹو پوسٹنگ اور مکمل انسپیریشن لائبریری۔ نہ کریڈٹس، نہ بوسٹڈ UGC ڈیلز۔",
   "plan.tagline.pro":
-    "بوسٹڈ کمپینز، ساتھ ہینڈز آن پوسٹنگ اور ایڈیٹنگ کے لیے کریڈٹس۔",
+    "بوسٹڈ UGC ڈیلز، ساتھ ہینڈز آن پوسٹنگ اور ایڈیٹنگ کے لیے کریڈٹس۔",
   "plan.tagline.max":
     "API پوسٹنگ کی وہ حد جو Pro پر پیسوں سے بھی نہیں ملتی: دن میں 100۔",
 
   "plan.included.lite.0": "روزانہ {posts} ویڈیو اپ لوڈز",
-  "plan.included.lite.1": "لامحدود UGC ڈیلز",
+  // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
+  // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
+  // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
+  "plan.included.lite.1": "{deals} UGC ڈیلز",
   "plan.included.lite.2": "Instagram، TikTok، YouTube اور Facebook پر آٹو پوسٹ",
   "plan.included.lite.3": "روزانہ {refreshes} ویو ریفریش",
   "plan.included.lite.4": "Google Drive بیچ امپورٹ",
   "plan.included.lite.5": "ویڈیو انسپیریشن اسکریپر",
 
   "plan.included.pro.0": "روزانہ {posts} API پوسٹس، کریڈٹ کے بغیر",
-  "plan.included.pro.1": "لامحدود UGC ڈیلز",
-  "plan.included.pro.2": "روزانہ {refreshes} ویو ریفریشز",
-  "plan.included.pro.3":
+  "plan.included.pro.1": "{deals} UGC ڈیلز، بوسٹڈ یا نارمل",
+  "plan.included.pro.2":
+    "{boosted} بوسٹڈ UGC ڈیل شامل، {deals} میں سے زیادہ سے زیادہ {ceiling} بوسٹڈ ہو سکتی ہیں",
+  "plan.included.pro.3": "روزانہ {refreshes} ویو ریفریشز",
+  "plan.included.pro.4":
     "پریمیم پوسٹنگ اور ایڈیٹنگ کے لیے ہر ماہ {credits} کریڈٹس",
-  "plan.included.pro.4": "{boosted} بوسٹڈ کمپین شامل، زیادہ سے زیادہ {ceiling} تک",
   "plan.included.pro.5": "Google Drive بیچ امپورٹ",
   "plan.included.pro.6": "ویڈیو انسپیریشن اسکریپر",
 
   "plan.included.max.0": "روزانہ {posts} API پوسٹس، کریڈٹ کے بغیر",
-  "plan.included.max.1": "لامحدود UGC ڈیلز",
-  "plan.included.max.2": "روزانہ {refreshes} ویو ریفریشز",
-  "plan.included.max.3":
-    "پریمیم پوسٹنگ اور ایڈیٹنگ کے لیے ہر ماہ {credits} کریڈٹس",
+  "plan.included.max.1": "لامحدود UGC ڈیلز، بوسٹڈ یا نارمل",
+  "plan.included.max.2":
+    "{boosted} بوسٹڈ UGC ڈیلز شامل، اس کے بعد جتنی چاہیں شامل کریں",
+  "plan.included.max.3": "روزانہ {refreshes} ویو ریفریشز",
   "plan.included.max.4":
-    "{boosted} بوسٹڈ کمپینز شامل، اس کے بعد فی کمپین {boostedCredits} کریڈٹس، کوئی حد نہیں",
+    "پریمیم پوسٹنگ اور ایڈیٹنگ کے لیے ہر ماہ {credits} کریڈٹس",
   "plan.included.max.5": "Google Drive بیچ امپورٹ",
   "plan.included.max.6": "ویڈیو انسپیریشن اسکریپر",
   "plan.included.max.7": "AI ریسرچ ایجنٹ",
   "plan.included.max.8":
     "پلانر کی چار گنا رینج: فی UGC ڈیل 120 کھلے سلاٹس، 30 نہیں",
 
-  "plan.notIncludedLite.0": "بوسٹڈ کمپینز (آپ کے لیے وارم اپ اور پوسٹ)",
-  "plan.notIncludedLite.1": "ایڈیٹنگ اور پریمیم پوسٹنگ کے لیے کریڈٹس",
+  "plan.notIncludedLite.0": "ویڈیو ایڈیٹنگ (آٹو ایڈیٹنگ اور ایڈیٹر ریکویسٹ)",
+  "plan.notIncludedLite.1": "بوسٹڈ UGC ڈیلز (آپ کے لیے وارم اپ اور پوسٹ)",
 
   "plan.railsSummary":
     "خودکار پوسٹنگ ہر پلان پر مفت ہے، اور اس کے لیے اکاؤنٹ کا پہلے سے وارم اپ ہونا ضروری ہے، کیونکہ یہ آپ کے لیے اکاؤنٹ وارم اپ نہیں کرتی۔ Ripple ٹیم آپ کے اکاؤنٹس اصلی فونز پر وارم اپ کرتی ہے اور آپ کے لیے پوسٹ کرتی ہے۔ کریڈٹس صرف ہینڈز آن پوسٹنگ اور ایڈیٹنگ کے لیے ہیں۔",

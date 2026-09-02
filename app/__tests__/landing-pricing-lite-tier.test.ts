@@ -242,13 +242,26 @@ describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () =
 
   it("puts the trial on the MAX button, and only there", () => {
     expect(pricingSection).toContain('t("pricing.trialCtaMax", TRIAL_VARS)');
-    // ⚠️ The promise is DAYS, interpolated from TRIAL_TOTAL_DAYS via
-    // TRIAL_VARS — never a hand-typed 7, and never a video count, which
-    // nothing enforces.
-    expect(landing["pricing.trialCtaMax"]).toBe(
-      "Start your {days} day free trial of Max",
-    );
+    /*
+     * ⬅️ TRIMMED TWICE ON 2026-09-02, and the SECOND cut is why this assertion
+     * changed shape. It read "Start your {days} day free trial of Max"; owner
+     * *"cut it at trial its too wordy"* took off "of Max", and then, seeing
+     * that rendered, *"maybe just do start your free trial"* took off the
+     * duration too.
+     *
+     * ⚠️ THE DURATION IS NOT LOST AND THIS PAIR OF ASSERTIONS IS WHAT PROVES
+     * IT. The caption directly beneath the button still interpolates `{days}`,
+     * so the 7 is stated once, beside "No card required" — the button was
+     * printing it immediately above a line that printed it.
+     *
+     * ⛔ SO A HAND-TYPED DIGIT IS STILL BANNED. The button may name no number
+     * at all; the caption may name it only through the token.
+     */
+    expect(landing["pricing.trialCtaMax"]).toBe("Start your free trial");
+    expect(landing["pricing.trialCtaMax"]).not.toMatch(/\d/);
     expect(landing["pricing.trialCtaMax"]).not.toMatch(/\bvideos?\b/i);
+    // The caption is the one place the duration survives, and it is a token.
+    expect(landing["pricing.trialFinePrint"]).toContain("{days}");
     // ONE card branches into it, and it is Max. THREE branches, and each is a
     // different consequence of the same fact, which is why the count is
     // pinned: the filled-button treatment, the label itself, and the "no card
@@ -288,11 +301,196 @@ describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () =
     );
   });
 
+  it("has deleted the TRY MAX FREE eyebrow pill, element and key", () => {
+    /*
+     * Owner, 2026-09-02, pointing at the "✨ TRY MAX FREE, POSTED FOR YOU"
+     * chip above the typeform heading: *"remove this"*.
+     *
+     * ⚠️ THE ELEMENT, NOT ONLY THE TEXT. This pill had already been edited
+     * once — it read "Five videos posted for you, free" until 2026-09-01 —
+     * so "changed the string again" was the likely half-measure. Asserting
+     * the key is gone from the catalogue AND that no call site references it
+     * is what makes an emptied-but-present `<motion.div>` fail.
+     */
+    expect(source).not.toContain('t("pricing.trialPill")');
+    expect(landing).not.toHaveProperty("pricing.trialPill");
+    // ⛔ The heading and subhead below it were NOT in scope and must stay.
+    expect(pricingSection).toContain('t("pricing.headingLead")');
+    expect(pricingSection).toContain('t("pricing.flowSubhead")');
+  });
+
   it("keeps the per-card '7-day trial starts on Max' footnote deleted", () => {
     // The OLD footnote, which sat under every card and hand-typed its own
     // number. Its replacement is one button on one card, reading a token.
     expect(source).not.toContain("trial starts on Max");
     expect(source).not.toContain("Start with a 7-day free trial");
+  });
+});
+
+describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () => {
+  /*
+   * ═══ WHY THIS DESCRIBE EXISTS, AND WHAT IT REPLACES ═════════════════════
+   *
+   * Owner, 2026-09-02, on a screenshot of Lite, Pro and Max fully priced
+   * without his having answered anything: *"I already told you I shouldnt be
+   * able to see this unless I finish the typeform"*. THE SECOND TIME — the
+   * first (*"what happened to doing the form first before showing cards"*)
+   * was answered by deleting a "Skip to pricing" button. That closed one way
+   * past the flow. SCROLLING was the other, and scrolling is what he found.
+   *
+   * ⚠️ WHY NOTHING WENT RED THE FIRST TIME, because this is the actual defect
+   * and knowing it is what stops a third recurrence:
+   *
+   *   1. The pre-reveal guard that OWNS the rule
+   *      (components/pricing/__tests__/EarningsFlow.test.tsx, "NO PRICE, PLAN
+   *      NAME OR PLAN COST BEFORE THE REVEAL") does render real text — but it
+   *      renders `<EarningsFlow />` ALONE. These cards are a SIBLING in
+   *      app/page.tsx and were never in the tree it inspected. Its scope was
+   *      the flow's six screens, never the page below them.
+   *
+   *   2. The page-level guard below this one compared SOURCE ORDER only —
+   *      flow index < cost index < card index. That stayed true the entire
+   *      time the bug was live, because the cards WERE below the flow. They
+   *      were simply always rendered.
+   *
+   *   ⛔ NOTHING DEFAULTED TO TRUE. `flowAnswers` starts `null` and always
+   *      did; `onComplete` is the only thing that sets it. It was a gap in
+   *      what was ASSERTED, not a broken condition — which is why "check the
+   *      state's initial value" would not have found it either, and why the
+   *      assertions below are about the SHAPE of the render, not the state.
+   */
+  const gate = pricingCode.indexOf("{flowAnswers ? (");
+  // ⚠️ THE SPLIT IS MATCHED WITH ITS INDENTATION, and that is not cosmetic.
+  // A bare `") : ("` finds the FIRST one after the gate, which is the billing
+  // ternary INSIDE a card (`{yearly ? (…) : (…)}`) — that put two thirds of
+  // the price markup in the "before" slice and made this guard fail on its
+  // own correct fix. The gate's own arms sit at the section's 8-space level.
+  const split = pricingCode.indexOf("\n        ) : (", gate);
+  /** What renders ONLY after `onComplete` has fired. */
+  const behindTheGate = pricingCode.slice(gate, split);
+  /** What stands in that space before it. */
+  const beforeTheGate = pricingCode.slice(split);
+
+  it("extracted both branches (guards the slice itself)", () => {
+    // Without this every assertion below passes vacuously on an empty string
+    // if the ternary is ever reshaped.
+    expect(gate).toBeGreaterThan(-1);
+    expect(split).toBeGreaterThan(gate);
+    expect(behindTheGate.length).toBeGreaterThan(1000);
+    expect(beforeTheGate.length).toBeGreaterThan(200);
+  });
+
+  it("holds the state at null until the flow completes, and only the flow sets it", () => {
+    expect(source).toContain(
+      "const [flowAnswers, setFlowAnswers] = useState<EarningsFlowInput | null>(null)",
+    );
+    expect(stripComments(source)).toContain("onComplete={setFlowAnswers}");
+  });
+
+  it("puts EVERY price, plan name and plan bullet BEHIND the gate", () => {
+    // The cards themselves, not merely the earnings line inside them.
+    expect(behindTheGate).toContain("md:grid-cols-3");
+    expect(behindTheGate).toContain('name: "Lite"');
+    expect(behindTheGate).toContain('name: "Pro"');
+    expect(behindTheGate).toContain('name: "Max"');
+    expect(behindTheGate).toContain("PRICING[card.key]");
+    expect(behindTheGate).toContain("vidsForPrice");
+    expect(behindTheGate).toContain("formatPrice");
+    expect(behindTheGate).toContain("<PlanEarningsBadge");
+    expect(behindTheGate).toContain("planIncluded(t, card.key)");
+    expect(behindTheGate).toContain('t("pricing.trialCtaMax", TRIAL_VARS)');
+    // The billing toggle rewrites every price, so it belongs with them —
+    // a lone toggle above a locked band controls nothing.
+    expect(behindTheGate).toContain('ariaLabel={t("pricing.toggleAria")}');
+  });
+
+  it("shows NONE of them before it — this is the assertion he had to make twice", () => {
+    for (const forbidden of [
+      "PRICING[",
+      "vidsForPrice",
+      "formatPrice",
+      "PlanEarningsBadge",
+      "planIncluded",
+      "planNotIncludedLite",
+      "pricing.trialCtaMax",
+      "pricing.trialNoCard",
+      "pricing.trialFinePrint",
+      "plan.railsSummary",
+      "md:grid-cols-3",
+      "Lite",
+      "Pro",
+      "Max",
+    ]) {
+      expect(beforeTheGate, `"${forbidden}" is visible before the typeform is finished`).not.toContain(forbidden);
+    }
+    // And the catalogue copy the gate DOES show names none of them either —
+    // same rule as the flow's own question screens, for the same reason.
+    for (const key of ["pricing.lockedHeading", "pricing.lockedCta"] as const) {
+      expect(landing[key]).not.toMatch(/lite|pro\b|max|\$|credit|price/i);
+      expect(landing[key]).not.toMatch(/\d/);
+    }
+  });
+
+  it("GATES BY NOT RENDERING, never by hiding — a hidden card is still read aloud", () => {
+    /*
+     * ⚠️ THE FAILURE MODE THIS CATCHES is the one that satisfies the
+     * screenshot and none of the instruction: `hidden`, `opacity-0`,
+     * `max-h-0` or `aria-hidden` leave the prices in the served HTML, in the
+     * tab order and in the screen reader's virtual cursor. The gate is a
+     * conditional render or it is not a gate.
+     */
+    // ⚠️ NOT a blanket "no aria-hidden" — the cards legitimately hide a
+    // decorative `&middot;` separator with it. What is banned is hiding the
+    // CARDS from assistive tech, which is a computed/branching value.
+    expect(behindTheGate).not.toMatch(/aria-hidden=\{[^}]*flowAnswers/);
+    expect(beforeTheGate).not.toContain("aria-hidden={");
+    expect(pricingCode).not.toMatch(/flowAnswers\s*\?\s*""\s*:\s*"hidden"/);
+    expect(pricingCode).not.toMatch(/!flowAnswers\s*&&\s*"(hidden|opacity-0|sr-only)"/);
+  });
+
+  it("⛔ leaves no blank gap, and no dead end for a keyboard or screen reader", () => {
+    /*
+     * Two separate obligations that happen to share one element.
+     *
+     * THE GAP: an abrupt appearance is fine, an empty band is not. The else
+     * branch is a real block with the section's own eyebrow, a statement line
+     * and a way in.
+     *
+     * THE DEAD END: a visitor who cannot see the flow must still be able to
+     * REACH it. A plain `<a href="#…">` is focusable, announced as a link,
+     * and works with JavaScript busy — and the target must actually exist,
+     * which is the half a copy-paste would drop.
+     */
+    expect(beforeTheGate).toContain('t("pricing.costEyebrow")');
+    expect(beforeTheGate).toContain('t("pricing.lockedHeading")');
+    expect(beforeTheGate).toContain('href="#plan-questions"');
+    // The anchor exists, sits on the typeform's own wrapper, and clears the
+    // fixed nav — an anchor that lands under a 56px bar is not a way in.
+    expect(pricingCode).toContain('id="plan-questions"');
+    expect(pricingCode).toMatch(
+      /id="plan-questions"[\s\S]{0,200}?scrollMarginTop: `\$\{NAV_HEIGHT_PX\}px`/,
+    );
+    // ⛔ And #plans itself stays mounted in BOTH states, so the reveal's own
+    // "see what each plan gets you" link never points at nothing.
+    expect(pricingCode.indexOf('id="plans"')).toBeLessThan(gate);
+  });
+
+  it("⛔ IS SCOPED TO THE LANDING TYPEFORM — /pricing is not gated", () => {
+    /*
+     * His instruction is about the form on `/`. The other two pricing
+     * surfaces are separate routes that render their own cards, and gating
+     * them would hide pricing product-wide and take it out of the crawlable
+     * HTML everywhere at once.
+     *
+     * ⚠️ THE CRAWLER COST OF THE LANDING GATE IS REAL AND WAS FLAGGED, NOT
+     * TRADED AWAY: `/` is client-rendered, so its HTML no longer contains a
+     * price. These two routes are what keeps prices indexable.
+     */
+    for (const route of ["app/pricing/page.tsx", "app/pricing/decide/page.tsx"]) {
+      const other = readFileSync(join(process.cwd(), route), "utf8");
+      expect(other).not.toContain("{flowAnswers ? (");
+      expect(other).not.toContain('t("pricing.lockedHeading")');
+    }
   });
 });
 
@@ -375,7 +573,20 @@ describe("the numbers those cards will print", () => {
     // list does not silently smuggle a software feature back into "absent".
     const absences = [...PLAN_LANDING_NOT_INCLUDED_LITE].join(" | ").toLowerCase();
     expect(absences).toContain("boosted");
-    expect(absences).toContain("credit");
+    /*
+     * ⬅️ "credit" -> "editing" (2026-09-02). Owner, on the two rows:
+     * *"These are the same features. Why did you list them twice as not having
+     * it in the Lite plan?"*, then *"It should mention how it's not having the
+     * editors, like auto editing."*
+     *
+     * ⚠️ NOT A WEAKENING. The list still has to name the two real absences;
+     * what changed is that the second is named as the CAPABILITY (editing)
+     * instead of the MECHANISM (credits), which is what made the two rows
+     * indistinguishable to a reader. "credits" is banned outright now, so
+     * reverting to the mechanism word fails here rather than quietly landing.
+     */
+    expect(absences).toContain("editing");
+    expect(absences).not.toContain("credit");
     for (const nowIncluded of ["drive", "inspiration", "research agent"]) {
       expect(absences, `LITE has ${nowIncluded} — it must not be listed as absent`)
         .not.toContain(nowIncluded);

@@ -239,17 +239,18 @@ export const landing = {
     "Ang hook sa unang 2s kasama ang caption na tanong ang pinakamaraming saves sa niche mo ngayon.",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.trialPill": "Subukan ang Max nang libre, ipo-post para sa iyo",
   "pricing.headingLead": "Magkano ba talaga ang",
   "pricing.headingAccent": "kita mo",
   "pricing.flowSubhead":
     "Apat na tanong tungkol sa video mo, sa bayad mo at sa oras mo. Walang sign-up, walang babasahin muna.",
   "pricing.costEyebrow": "At kung magkano ang halaga",
+  "pricing.lockedHeading": "Tapusin ang apat na tanong para makita ito.",
+  "pricing.lockedCta": "Dalhin ako sa mga tanong",
   "pricing.monthly": "Buwanan",
   "pricing.yearly": "Taunan",
   "pricing.saveUpTo": "makatipid ng hanggang {percent}%",
   "pricing.toggleAria": "Palitan ang taunang billing",
-  "pricing.trialCtaMax": "Simulan ang {days} araw na libreng trial ng Max",
+  "pricing.trialCtaMax": "Simulan ang libreng trial mo",
   "pricing.trialNoCard": "Walang kailangang card.",
   "pricing.trialFinePrint":
     "Libre sa loob ng {days} araw. Puwedeng i-cancel kahit kailan.",
@@ -618,14 +619,17 @@ export const landing = {
 
   // ── Ang pinagsasaluhang pricing prose ──────────────────────────────────
   "plan.tagline.lite":
-    "Auto-posting at ang buong inspiration library. Walang credits, walang boosted campaign.",
+    "Auto-posting at ang buong inspiration library. Walang credits, walang boosted UGC Deal.",
   "plan.tagline.pro":
-    "Mga boosted campaign, kasama ang credits para sa hands-on na pag-post at pag-edit.",
+    "Mga boosted UGC Deal, kasama ang credits para sa hands-on na pag-post at pag-edit.",
   "plan.tagline.max":
     "Ang API-posting na hangganan na hindi mabibili sa Pro: 100 kada araw.",
 
   "plan.included.lite.0": "{posts} video upload kada araw",
-  "plan.included.lite.1": "Walang limitasyong UGC deal",
+  // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
+  // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
+  // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
+  "plan.included.lite.1": "{deals} UGC Deal",
   "plan.included.lite.2":
     "Auto-post sa Instagram, TikTok, YouTube at Facebook",
   "plan.included.lite.3": "{refreshes} view refresh kada araw",
@@ -633,21 +637,22 @@ export const landing = {
   "plan.included.lite.5": "Scraper ng video na pagkukunan ng ideya",
 
   "plan.included.pro.0": "{posts} API post kada araw, walang credit",
-  "plan.included.pro.1": "Walang limitasyong UGC deal",
-  "plan.included.pro.2": "{refreshes} view refresh kada araw",
-  "plan.included.pro.3":
+  "plan.included.pro.1": "{deals} UGC Deal, boosted o normal",
+  "plan.included.pro.2":
+    "{boosted} boosted UGC Deal na kasama na, hanggang {ceiling} sa {deals} ang puwedeng boosted",
+  "plan.included.pro.3": "{refreshes} view refresh kada araw",
+  "plan.included.pro.4":
     "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
-  "plan.included.pro.4": "{boosted} boosted campaign na kasama na, hanggang {ceiling}",
   "plan.included.pro.5": "Batch import mula sa Google Drive",
   "plan.included.pro.6": "Scraper ng video na pagkukunan ng ideya",
 
   "plan.included.max.0": "{posts} API post kada araw, walang credit",
-  "plan.included.max.1": "Walang limitasyong UGC deal",
-  "plan.included.max.2": "{refreshes} view refresh kada araw",
-  "plan.included.max.3":
-    "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
+  "plan.included.max.1": "Walang limitasyong UGC Deal, boosted o normal",
+  "plan.included.max.2":
+    "{boosted} boosted UGC Deal na kasama na, magdagdag pa nang walang limitasyon",
+  "plan.included.max.3": "{refreshes} view refresh kada araw",
   "plan.included.max.4":
-    "{boosted} boosted campaign na kasama na, pagkatapos {boostedCredits} credits bawat isa, walang limitasyon",
+    "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
   "plan.included.max.5": "Batch import mula sa Google Drive",
   "plan.included.max.6": "Scraper ng video na pagkukunan ng ideya",
   "plan.included.max.7": "AI research agent",
@@ -655,9 +660,9 @@ export const landing = {
     "Apat na beses ang runway ng planner: 120 bukas na slot kada UGC Deal, hindi 30",
 
   "plan.notIncludedLite.0":
-    "Mga boosted campaign (wina-warm up at ipino-post para sa iyo)",
+    "Pag-edit ng video (auto-editing at mga request sa editor)",
   "plan.notIncludedLite.1":
-    "Credits para sa pag-edit at premium na pag-post",
+    "Mga boosted UGC Deal (wina-warm up at ipino-post para sa iyo)",
 
   "plan.railsSummary":
     "Libre ang automatic na pag-post sa bawat plan, at kailangan nito ng account na naka-warm up na, dahil hindi nito wina-warm up ang account para sa iyo. Ang Ripple team ang nagwa-warm up ng mga account mo sa totoong mga telepono at nagpo-post para sa iyo. Para lang sa hands-on na pag-post at sa pag-edit ang credits.",

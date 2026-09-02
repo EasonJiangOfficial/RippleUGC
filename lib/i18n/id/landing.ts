@@ -240,17 +240,18 @@ export const landing = {
     "Hook di 2 detik pertama plus caption berupa pertanyaan paling banyak menghasilkan simpanan di niche kamu saat ini.",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.trialPill": "Coba Max gratis, diposting untuk kamu",
   "pricing.headingLead": "Sebenarnya berapa yang kamu",
   "pricing.headingAccent": "hasilkan",
   "pricing.flowSubhead":
     "Empat pertanyaan soal video, bayaran, dan jam kerja kamu. Tanpa daftar, tanpa bacaan panjang dulu.",
   "pricing.costEyebrow": "Dan berapa biayanya",
+  "pricing.lockedHeading": "Selesaikan empat pertanyaannya untuk melihatnya.",
+  "pricing.lockedCta": "Bawa aku ke pertanyaannya",
   "pricing.monthly": "Bulanan",
   "pricing.yearly": "Tahunan",
   "pricing.saveUpTo": "hemat sampai {percent}%",
   "pricing.toggleAria": "Ubah ke penagihan tahunan",
-  "pricing.trialCtaMax": "Mulai uji coba gratis Max selama {days} hari",
+  "pricing.trialCtaMax": "Mulai uji coba gratismu",
   "pricing.trialNoCard": "Tanpa perlu kartu.",
   "pricing.trialFinePrint":
     "Gratis selama {days} hari. Batalkan kapan saja.",
@@ -589,14 +590,17 @@ export const landing = {
 
 
   "plan.tagline.lite":
-    "Posting otomatis dan pustaka inspirasi lengkap. Tanpa kredit, tanpa kampanye boosted.",
+    "Posting otomatis dan pustaka inspirasi lengkap. Tanpa kredit, tanpa UGC Deal boosted.",
   "plan.tagline.pro":
-    "Kampanye boosted, plus kredit untuk posting dan editing yang dikerjakan tim.",
+    "UGC Deal boosted, plus kredit untuk posting dan editing yang dikerjakan tim.",
   "plan.tagline.max":
     "Batas posting lewat API yang tidak bisa dibeli di Pro: 100 per hari.",
 
   "plan.included.lite.0": "{posts} unggahan video per hari",
-  "plan.included.lite.1": "Kerja sama UGC tanpa batas",
+  // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
+  // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
+  // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
+  "plan.included.lite.1": "{deals} Kerja Sama UGC",
   "plan.included.lite.2":
     "Posting otomatis ke Instagram, TikTok, YouTube & Facebook",
   "plan.included.lite.3": "{refreshes} pembaruan views per hari",
@@ -604,21 +608,22 @@ export const landing = {
   "plan.included.lite.5": "Scraper inspirasi video",
 
   "plan.included.pro.0": "{posts} posting lewat API per hari, tanpa kredit",
-  "plan.included.pro.1": "Kerja sama UGC tanpa batas",
-  "plan.included.pro.2": "{refreshes} pembaruan views per hari",
-  "plan.included.pro.3":
+  "plan.included.pro.1": "{deals} Kerja Sama UGC, boosted atau normal",
+  "plan.included.pro.2":
+    "{boosted} Kerja Sama UGC boosted termasuk, hingga {ceiling} dari {deals} boleh boosted",
+  "plan.included.pro.3": "{refreshes} pembaruan views per hari",
+  "plan.included.pro.4":
     "{credits} kredit sebulan untuk posting & editing premium",
-  "plan.included.pro.4": "{boosted} kampanye boosted termasuk, hingga {ceiling}",
   "plan.included.pro.5": "Impor massal dari Google Drive",
   "plan.included.pro.6": "Scraper inspirasi video",
 
   "plan.included.max.0": "{posts} posting lewat API per hari, tanpa kredit",
-  "plan.included.max.1": "Kerja sama UGC tanpa batas",
-  "plan.included.max.2": "{refreshes} pembaruan views per hari",
-  "plan.included.max.3":
-    "{credits} kredit sebulan untuk posting & editing premium",
+  "plan.included.max.1": "Kerja Sama UGC tanpa batas, boosted atau normal",
+  "plan.included.max.2":
+    "{boosted} Kerja Sama UGC boosted termasuk, tambah sebanyak yang kamu mau",
+  "plan.included.max.3": "{refreshes} pembaruan views per hari",
   "plan.included.max.4":
-    "{boosted} kampanye boosted termasuk, lalu {boostedCredits} kredit per kampanye, tanpa batas",
+    "{credits} kredit sebulan untuk posting & editing premium",
   "plan.included.max.5": "Impor massal dari Google Drive",
   "plan.included.max.6": "Scraper inspirasi video",
   "plan.included.max.7": "Agen riset AI",
@@ -626,8 +631,9 @@ export const landing = {
     "Ruang perencanaan empat kali lipat: 120 slot terbuka per Kerja Sama UGC, bukan 30",
 
   "plan.notIncludedLite.0":
-    "Kampanye boosted (dipanaskan & diposting untuk kamu)",
-  "plan.notIncludedLite.1": "Kredit untuk editing & posting premium",
+    "Editing video (auto-editing dan permintaan ke editor)",
+  "plan.notIncludedLite.1":
+    "UGC Deal boosted (dipanaskan & diposting untuk kamu)",
 
   "plan.railsSummary":
     "Posting otomatis gratis di semua paket, dan butuh akun yang sudah dipanaskan, karena fitur ini tidak memanaskan akun untuk kamu. Tim Ripple memanaskan akun kamu di HP sungguhan dan memposting untuk kamu. Kredit hanya untuk posting yang dikerjakan tim dan untuk editing.",
