@@ -141,7 +141,15 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //
   // Translated in hi, tl, ur and id in the same commit; nothing parked as
   // pending.
-  landing: 509,
+  //
+  // 509 -> 511 (2026-09-01): the reveal's hero flip. Owner: *"the big number
+  // should be what they make with ripple then theres a comparison number
+  // number thats next to it for wihtout ripple"*. Two keys —
+  // `flow.reveal.withEyebrow` (the with-Ripple hero, which MUST carry its
+  // `{plan}` token) and `flow.reveal.delta` (the difference between the two
+  // figures). Translated in hi, tl, ur and id in the same commit; nothing
+  // parked as pending.
+  landing: 511,
 };
 
 describe("the Indonesian catalogue", () => {

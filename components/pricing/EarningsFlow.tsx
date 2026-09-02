@@ -840,6 +840,37 @@ function Reveal({
     projection: computePersonalizedPlanProjection(answers, plan),
   }));
   /**
+   * ═══ THE HERO IS THE WITH-RIPPLE FIGURE, AND IT NAMES ITS PLAN ═══════════
+   * Owner, 2026-09-01: *"the big number should be what they make with ripple
+   * then theres a comparison number number thats next to it for wihtout
+   * ripple"*. Until then the largest thing on the page was `monthlyBasePay` —
+   * what the reader already earns WITHOUT this product — which stated the
+   * argument backwards.
+   *
+   * ⚠️ THE SCREEN RENDERS BEFORE A PLAN IS CHOSEN, so "with Ripple" has no
+   * single value and the number MUST carry the plan it belongs to. PRO is the
+   * basis: it is the middle tier, `PLAN_AUTOMATED_LEGS` gives it the identical
+   * legs to MAX so it EQUALS the best case at any volume under PRO's posting
+   * cap, and it is the smaller of the two everywhere else. So it is the
+   * honest majority case and never the best case dressed as everyone's.
+   * ⛔ Do not drop the `{plan}` token from `flow.reveal.withEyebrow`: an
+   * unqualified figure beside the before-figure promises every visitor a
+   * number that only PRO delivers.
+   *
+   * ⛔ NO ARITHMETIC HERE. `totalMonthlyEarnings` is `monthlyBasePay +
+   * extraMonthlyEarnings`, already derived and already tested; this reads the
+   * fields and formats them.
+   */
+  const proProjection = planRows[0].projection;
+  /**
+   * The delta, i.e. the whole argument, made visible instead of left as
+   * subtraction for the reader. Zero ONLY in the degenerate answer where
+   * editing, posting and ideating are all stated as 0 minutes — a legal input
+   * (`INPUT_LIMITS.minutesPerLeg.min` is 0). Then the two figures are equal,
+   * which is true, and "+$0 more every month" is just noise, so the line goes.
+   */
+  const proUplift = proProjection.extraMonthlyEarnings;
+  /**
    * True when the two tiers really do earn the same at these answers. Compared
    * on the COMPUTED figures, never assumed from the plan names: past PRO's
    * posting cap they diverge, and then the tie sentence must not appear.
@@ -865,35 +896,89 @@ function Reveal({
       data-active="true"
       className="outline-none"
     >
-      <p className="font-mono text-micro uppercase text-[var(--loud-muted)]">
-        {t("flow.reveal.eyebrow")}
-      </p>
-      <p className="nums mt-3 text-5xl font-extrabold leading-none tracking-tight text-[var(--loud-text)] md:text-6xl">
-        <CountUp value={result.monthlyBasePay} />
-      </p>
-
       {/*
-        ⚠️ THE IMPOSSIBLE DAY. `INPUT_LIMITS` legally permits 50 videos a day at
-        45 minutes each, which is a 37.5-HOUR day, and every leg at 480 gives a
-        1,600-hour one. The owner ruled the cap is POSTING and not an 8-hour
-        day, so the ARITHMETIC stands and the money is still computed and shown.
-        What must not happen is the page asserting that day as a fact about
-        them, so above 1,440 minutes the hours CLAIM is withheld and the visitor
-        is asked to check their minutes. Nothing is silently rewritten and their
-        answers are left exactly as given.
+        ═══ AFTER, THEN BEFORE — one row, and it WRAPS ═══════════════════════
+        Two numbers side by side is a desktop composition. `flex-wrap` is the
+        whole mobile answer: at 375px the row becomes two stacked blocks in
+        reading order — the with-Ripple figure, then the before-figure with the
+        derivation still attached to it. Nothing is hidden at any width and
+        there is no second layout to keep in step.
+
+        ⚠️ THE DERIVATION LIVES WITH THE FIGURE IT DERIVES. "That is money you
+        already make, and it costs you 112.5 hours" is what makes the
+        before-figure credible, and it says "that" — so it sits under the
+        before-figure and not under the hero, where it would now be describing
+        the wrong number.
       */}
-      <p className="nums mt-3 text-body text-[var(--loud-muted)]">
-        {impossibleDay
-          ? t("flow.reveal.impossibleDay")
-          : t("flow.reveal.hoursLine", {
-              hours: formatHours(result.hoursPerMonthToday),
-            })}{" "}
-        {t("flow.reveal.videosLine", {
-          videos: result.videosPerMonth,
-          days: DAYS_PER_MONTH,
-          minutes: result.minutesPerVideoToday,
-        })}
-      </p>
+      <div className="flex flex-wrap items-start gap-x-10 gap-y-6">
+        <div>
+          <p className="font-mono text-micro uppercase text-[var(--loud-muted)]">
+            {t("flow.reveal.withEyebrow", { plan: TIER_NAME.pro })}
+          </p>
+          {/*
+            The one big type move. Fluid from 48px to 112px, line-height 0.85
+            and display tracking. ⚠️ WEIGHT STAYS AT 700, NOT 900: 700 is the
+            ceiling this codebase enforces (tailwind.config.ts clamps every
+            weight utility at 590 so that 700 can exist ONLY at display sizes,
+            in the three `.text-display` / `.text-hero` / `.text-heading-1`
+            classes). This is a display size, so 700 is legal here; 900 would
+            be the first thing in the product past a documented cap.
+          */}
+          <p className="nums mt-3 text-[clamp(3rem,11vw,7rem)] font-[700] leading-[0.85] tracking-[-0.03em] text-[var(--loud-text)]">
+            <CountUp value={proProjection.totalMonthlyEarnings} />
+          </p>
+          {/* The delta, in the ONE accent this plate has. ⛔ Not
+              --color-success: it is #136c33 in Day and measures 2.92:1 on
+              --loud, which fails AA on a plate that does not flip with the
+              theme. --loud-link is the audited accent for this surface at
+              6.95:1. */}
+          {proUplift > 0 ? (
+            <p
+              className="nums mt-3 text-body-lg text-[var(--loud-link)]"
+              dir="ltr"
+            >
+              {t("flow.reveal.delta", { amount: `+${formatMoney(proUplift)}` })}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="max-w-sm" data-reveal-before="">
+          <p className="font-mono text-micro uppercase text-[var(--loud-muted)]">
+            {t("flow.reveal.eyebrow")}
+          </p>
+          {/* ⚠️ STATIC, NOT COUNTED UP. Exactly one number on this screen
+              moves, and it is the hero; a comparison figure that is still
+              mid-animation while the hero is being read turns the contrast
+              into ambiguity. Quieter and smaller than the hero, and still
+              --loud-muted at 9.88:1, which is AA at any size. */}
+          <p className="nums mt-3 text-heading-2 text-[var(--loud-muted)]" dir="ltr">
+            {formatMoney(result.monthlyBasePay)}
+          </p>
+
+          {/*
+            ⚠️ THE IMPOSSIBLE DAY. `INPUT_LIMITS` legally permits 50 videos a
+            day at 45 minutes each, which is a 37.5-HOUR day, and every leg at
+            480 gives a 1,600-hour one. The owner ruled the cap is POSTING and
+            not an 8-hour day, so the ARITHMETIC stands and the money is still
+            computed and shown. What must not happen is the page asserting that
+            day as a fact about them, so above 1,440 minutes the hours CLAIM is
+            withheld and the visitor is asked to check their minutes. Nothing is
+            silently rewritten and their answers are left exactly as given.
+          */}
+          <p className="nums mt-3 text-body-sm text-[var(--loud-muted)]">
+            {impossibleDay
+              ? t("flow.reveal.impossibleDay")
+              : t("flow.reveal.hoursLine", {
+                  hours: formatHours(result.hoursPerMonthToday),
+                })}{" "}
+            {t("flow.reveal.videosLine", {
+              videos: result.videosPerMonth,
+              days: DAYS_PER_MONTH,
+              minutes: result.minutesPerVideoToday,
+            })}
+          </p>
+        </div>
+      </div>
 
       <p className="nums mt-6 border-t border-[var(--loud-hairline)] pt-6 text-body text-[var(--loud-text)]">
         {t("flow.reveal.takes", {
@@ -908,7 +993,11 @@ function Reveal({
             className="inline-flex items-center gap-1.5 border border-[var(--loud-hairline)] px-2.5 py-1.5 text-body-sm text-[var(--loud-muted)]"
           >
             <Check
-              className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]"
+              /* ⛔ NOT --color-success. #136c33 (Day) on --loud is 2.92:1,
+                 under WCAG 1.4.11's 3:1 floor for a glyph, and --loud does NOT
+                 flip with the theme so the Night hue never rescues it. One
+                 accent on this plate: --loud-link, 6.95:1. */
+              className="h-3.5 w-3.5 shrink-0 text-[var(--loud-link)]"
               aria-hidden="true"
             />
             {capabilityLabel(cap.leg)}
@@ -996,7 +1085,11 @@ function Reveal({
                 <dt className="text-body font-bold text-[var(--loud-text)]">
                   {TIER_NAME[plan]}
                 </dt>
-                <dd className="nums mt-1.5 text-body text-[var(--color-success)]">
+                {/* ⛔ NOT --color-success, for two reasons that agree: it
+                    measures 2.92:1 on --loud in Day (fails AA), and
+                    app/globals.css states the rule outright — "--color-success
+                    must never be used to say money". This is money. */}
+                <dd className="nums mt-1.5 text-body text-[var(--loud-link)]">
                   {t("flow.reveal.savingsRow", {
                     hours: formatHours(p.hoursSavedPerMonth),
                     amount: formatMoney(p.extraMonthlyEarnings),

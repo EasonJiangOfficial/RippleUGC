@@ -160,6 +160,21 @@ export const landingPricing = {
   // earns, and nothing on the screen said so — a reader could take it for
   // earnings lost, earnings possible, or earnings made. The eyebrow now names
   // the number and the line under it repeats the claim before deriving it.
+  // ⬅️ 2026-09-01. Owner: *"the big number should be what they make with
+  // ripple then theres a comparison number number thats next to it for wihtout
+  // ripple"*. `flow.reveal.eyebrow` did NOT change a word — it moved. It now
+  // labels the small comparison figure it always described, and the hero above
+  // it is `flow.reveal.withEyebrow`.
+  //
+  // ⚠️ `{plan}` IS NOT DECORATION. The reveal renders before a plan is chosen,
+  // so there is no single "with Ripple" figure; the number shown is PRO's, and
+  // an unqualified figure beside the before-figure promises every visitor a
+  // number only PRO delivers. See the note in EarningsFlow.tsx for why PRO is
+  // the basis rather than a range or a best case.
+  "flow.reveal.withEyebrow": "What you'd make with Ripple, on {plan}",
+  // The difference between the two figures, said out loud rather than left as
+  // subtraction. `{amount}` arrives already signed (+$2,900).
+  "flow.reveal.delta": "{amount} more every month",
   "flow.reveal.eyebrow": "What you earn today, before Ripple",
   "flow.reveal.hoursLine":
     "That is money you already make, and it costs you {hours} hours.",

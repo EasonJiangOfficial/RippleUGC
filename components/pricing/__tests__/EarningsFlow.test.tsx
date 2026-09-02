@@ -30,6 +30,7 @@ import {
   FLOW_DEFAULTS,
   WARMUP_MINUTES_PER_ACCOUNT,
   computeEarningsFlow,
+  computePersonalizedPlanProjection,
   formatHours,
   formatMoney,
 } from "@/lib/landing/earnings-flow";
@@ -272,6 +273,51 @@ describe("the reveal", () => {
     expect(text).toContain(formatHours(expected.hoursPerMonthToday));
     expect(text).toContain(formatHours(expected.hoursSavedPerMonth));
     expect(text).toContain(String(expected.extraVideosPerMonth));
+  });
+
+  it("LEADS WITH THE WITH-RIPPLE FIGURE, and names the plan it belongs to", () => {
+    /*
+     * Owner, 2026-09-01: *"the big number should be what they make with ripple
+     * then theres a comparison number number thats next to it for wihtout
+     * ripple"*. Before this the hero was `monthlyBasePay` — what the reader
+     * already earns WITHOUT the product — so the largest thing on the screen
+     * argued against the sale.
+     *
+     * ⚠️ THE QUALIFIER IS THE ASSERTION THAT MATTERS. The reveal renders
+     * before a plan is chosen, so the hero is PRO's total and the screen has
+     * to say so; an unqualified figure beside the before-figure promises every
+     * visitor a number only PRO delivers. This test fails if the plan name is
+     * ever dropped from the eyebrow.
+     */
+    const { container } = render(<EarningsFlow />);
+    advanceToReveal();
+    const text = container.textContent ?? "";
+    const pro = computePersonalizedPlanProjection(FLOW_DEFAULTS, "pro");
+
+    // $6,650 at the defaults — and it is bigger than what they earn today.
+    expect(text).toContain(formatMoney(pro.totalMonthlyEarnings));
+    expect(text).toMatch(/with Ripple, on Pro/i);
+    expect(pro.totalMonthlyEarnings).toBeGreaterThan(expected.monthlyBasePay);
+
+    // The before-figure survives, still labelled as the before, and it still
+    // carries the derivation that makes it credible. ⛔ Neither may vanish:
+    // without them the hero is an unsupported claim.
+    const before = container.querySelector("[data-reveal-before]");
+    expect(before).not.toBeNull();
+    expect(before?.textContent).toContain(formatMoney(expected.monthlyBasePay));
+    expect(before?.textContent).toMatch(/before Ripple/i);
+    expect(before?.textContent).toContain(
+      formatHours(expected.hoursPerMonthToday),
+    );
+
+    // The delta is the argument, so it is on screen rather than left as
+    // subtraction for the reader.
+    expect(text).toContain(`+${formatMoney(pro.extraMonthlyEarnings)}`);
+
+    // ⛔ STILL PRICE-FREE. Naming a tier is not naming its cost.
+    for (const p of Object.values(MONTHLY_LIST_PRICE)) {
+      expect(text).not.toContain(`$${p}`);
+    }
   });
 
   it("names the automated legs so the number is traceable", () => {

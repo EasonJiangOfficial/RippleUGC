@@ -517,6 +517,8 @@ export const landing = {
 
   "flow.graphic.filmStays": "tetap urusan kamu",
 
+  "flow.reveal.withEyebrow": "Yang kamu hasilkan dengan Ripple, di {plan}",
+  "flow.reveal.delta": "{amount} lebih setiap bulan",
   "flow.reveal.eyebrow": "Yang kamu hasilkan hari ini, sebelum Ripple",
   "flow.reveal.hoursLine":
     "Itu uang yang memang sudah kamu hasilkan, dan itu memakan {hours} jam kamu.",

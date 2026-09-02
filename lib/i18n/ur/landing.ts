@@ -496,6 +496,8 @@ export const landing = {
 
   "flow.graphic.filmStays": "آپ کی رہتی ہے",
 
+  "flow.reveal.withEyebrow": "Ripple کے ساتھ آپ {plan} پر جو کمائیں گے",
+  "flow.reveal.delta": "ہر مہینے {amount} زیادہ",
   "flow.reveal.eyebrow": "آج آپ جو کماتے ہیں، Ripple سے پہلے",
   "flow.reveal.hoursLine":
     "یہ وہ پیسہ ہے جو آپ پہلے ہی کماتے ہیں، اور اس پر آپ کے {hours} گھنٹے لگتے ہیں۔",

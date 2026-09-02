@@ -541,6 +541,8 @@ export const landing = {
   "flow.graphic.filmStays": "sa iyo pa rin",
 
   // ── Ang reveal ─────────────────────────────────────────────────────────
+  "flow.reveal.withEyebrow": "Ang kikitain mo sa Ripple, sa {plan}",
+  "flow.reveal.delta": "{amount} na dagdag bawat buwan",
   "flow.reveal.eyebrow": "Ang kinikita mo ngayon, bago ang Ripple",
   "flow.reveal.hoursLine":
     "Pera iyon na kinikita mo na, at {hours} oras ang halaga nito sa iyo.",
