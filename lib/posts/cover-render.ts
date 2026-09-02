@@ -35,6 +35,7 @@ import {
   coverCropRect,
   coverCropTag,
   isNoCrop,
+  NO_CROP,
   parseCoverCrop,
   COVER_RENDER_WIDTH,
   type CoverCrop,
@@ -158,6 +159,47 @@ export async function applyCoverCrop(
     );
     return base;
   }
+}
+
+/**
+ * ═══ THE SAME FRAME GRAB, FOR A HUMAN WHO CANNOT DECODE AN OFFSET ══════════
+ *
+ * {@link applyCoverCrop} exists for the API rail, where a bare `frameMs` is a
+ * perfectly good answer and only a CROP needs pixels. The boosted rail hands
+ * off to a person, who needs an image either way — so this renders the frame
+ * whether or not there is a crop, and returns the bucket key it wrote.
+ *
+ * NO CROP IS NOT A SPECIAL CASE: `coverCropRect(w, h, NO_CROP)` is the centred
+ * 9:16 fit a platform would perform on its own, so the uncropped branch is the
+ * cropped one with `z = 1`. One code path, one thing to get right.
+ *
+ * ⛔ WHERE THIS RUNS: the housekeeping worker, never Next. ffmpeg has never run
+ * inside the Next app (@ffmpeg-installer's binary is not traced into a Vercel
+ * function) — the constraint the module docblock above already documents. The
+ * boosted rail never reaches the PUBLISH worker either, which is why the
+ * publish-time hook cannot serve it; `worker/cover-still.ts` is the home.
+ *
+ * Idempotent by key: the key carries the frame AND the crop, so a hit is always
+ * the RIGHT pixels and never a stale earlier framing, and a re-run costs one
+ * HEAD.
+ */
+export async function renderCoverStill(
+  video: CoverRenderVideo,
+  deps: CoverRenderDeps,
+): Promise<string> {
+  if (typeof video.coverFrameMs !== "number" || video.coverFrameMs < 0) {
+    throw new Error(`video ${video.id} has no cover frame to render`);
+  }
+  const crop = parseCoverCrop(video.coverCrop) ?? NO_CROP;
+  const key = renderedCoverStoragePath(
+    video.userId,
+    video.id,
+    video.coverFrameMs,
+    crop,
+  );
+  if (await deps.objectExists(key)) return key;
+  await renderCroppedFrame(video.storagePath, video.coverFrameMs, crop, key, deps);
+  return key;
 }
 
 async function renderCroppedFrame(

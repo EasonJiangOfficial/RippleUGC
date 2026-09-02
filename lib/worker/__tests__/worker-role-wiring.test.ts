@@ -397,6 +397,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     // runs on that service; NOT scrape, whose user-facing mirror pool it would
     // compete with. See worker/filmstrip.ts.
     "./filmstrip": "housekeeping",
+    "./cover-still": "housekeeping",
   };
 
   // Which queue(s) each required module registers (per the ROLE_QUEUES doc
@@ -419,6 +420,7 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     "./email-outbox": ["email-outbox"],
     "./lesson-transcode": ["lesson-transcode"],
     "./filmstrip": ["video-filmstrip"],
+    "./cover-still": ["cover-still"],
   };
 
   const requireRe =
@@ -429,8 +431,8 @@ describe("worker/index.ts — role-gated require() sites match ROLE_QUEUES", () 
     found.push({ role: m[1], modPath: m[2] });
   }
 
-  it("finds exactly 14 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
-    expect(found.length).toBe(14);
+  it("finds exactly 15 role-gated require() sites — pinned; update ONLY when a role-gated module is added to/removed from index.ts", () => {
+    expect(found.length).toBe(15);
     expect(found.map((f) => f.modPath).sort()).toEqual(
       Object.keys(REQUIRE_ROLE).sort(),
     );

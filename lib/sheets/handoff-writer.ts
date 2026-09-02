@@ -34,6 +34,8 @@ import {
   parseDateISO,
 } from "@/lib/va/schedule/tz";
 import { buildHandoffVideoUrl } from "./handoff-video-link";
+import { buildHandoffCoverUrl } from "./handoff-cover-link";
+import { hasVideoCover } from "@/lib/posts/cover";
 import {
   getHandoffSheetConfig,
   HANDOFF_SHEET_ENV_VARS,
@@ -100,6 +102,78 @@ import {
  *                         (our own retried append landing twice) — see
  *                         `beatsHeldStaffRow`.
  *
+ *
+ * ═══ Q-AC: THE POSTING PARAMETERS THE CREATOR ACTUALLY ANSWERED ════════════
+ * Added 2026-09-01 (owner: "implament all the parameters onto the google sheet
+ * along with cover iamge"). Everything below was already collected in the
+ * composer for EVERY post and written to `PostTarget` unconditionally
+ * (app/api/posts/route.ts), and the API rail already sends all of it
+ * (`lib/providers/pfm-batch.ts`) — but the boosted rail is a HUMAN, and none of
+ * it reached them. A partner posting without these is not posting the post the
+ * creator composed.
+ *
+ * ⚠️ Q, R and S ARE FIRST ON PURPOSE. They are the three COMPLIANCE answers —
+ * COPPA and TikTok's two commercial-content disclosures. Posting without them
+ * is a disclosure failure, not a cosmetic difference, so they sit at the very
+ * first free letters rather than at the far right of a 29-column sheet where a
+ * human scrolling sideways stops reading. Everything else follows behind them.
+ *
+ *   Q  yt_made_for_kids   — COMPLIANCE (COPPA). "YES"/"NO", blank when the
+ *                            post has no YouTube target.
+ *   R  tt_your_brand      — COMPLIANCE. TikTok "Your brand" disclosure →
+ *                            the "Promotional content" label.
+ *   S  tt_branded_content — COMPLIANCE. TikTok "Branded content" disclosure →
+ *                            the "Paid partnership" label.
+ *   T  cover_url          — Ripple writes. A STABLE token link on our own
+ *                            domain, never a signed S3 URL, for exactly the
+ *                            reason `handoff-video-link.ts` gives for
+ *                            `video_url`. BLANK MEANS "no cover — let the
+ *                            platform pick its own frame", never a broken
+ *                            link. See `handoff-cover-link.ts`.
+ *   U  first_comment      — Ripple writes, from `ScheduledPost.firstComment`.
+ *   V  yt_title           — Ripple writes, per YouTube target.
+ *   W  yt_privacy         — Ripple writes (public | unlisted | private).
+ *   X  yt_category_id     — Ripple writes. YouTube's numeric category id.
+ *   Y  ig_trial_reel      — Ripple writes ("manual" | "performance"). Blank =
+ *                            an ordinary reel, which is what every legacy row
+ *                            is.
+ *   Z  tt_privacy         — Ripple writes (PUBLIC_TO_EVERYONE | ... | SELF_ONLY).
+ *   AA tt_allow_comment   — Ripple writes, "YES"/"NO".
+ *   AB tt_allow_duet      — Ripple writes, "YES"/"NO".
+ *   AC tt_allow_stitch    — Ripple writes, "YES"/"NO".
+ *
+ * A post with two accounts on the SAME platform gets one cell carrying both
+ * answers, each prefixed with its handle — see {@link platformSettingCell}.
+ * Two different answers must never collapse into one unattributable string.
+ *
+ * ═══ ⚠️ AN EXISTING SHEET DOES NOT GROW ITS OWN HEADER ═════════════════════
+ * Adding names to the array above adds columns to the APPEND PAYLOAD, not to a
+ * spreadsheet that already exists. A live sheet still carrying the old 16-cell
+ * header will accept the longer row — `values:append` writes past the last
+ * header cell without complaint — and the thirteen new values will land in
+ * columns whose header text is EMPTY. Empty is not wrong (nothing claims those
+ * cells mean something else), but it is unreadable: a partner sees thirteen
+ * unlabelled columns.
+ *
+ * THE OPERATOR MUST, ONCE, before the next boosted handoff:
+ *   type these thirteen headings into row 1, columns Q through AC of the live
+ *   tab, in exactly this order and spelling:
+ *
+ *     Q  yt_made_for_kids     T  cover_url        W  yt_privacy
+ *     R  tt_your_brand        U  first_comment    X  yt_category_id
+ *     S  tt_branded_content   V  yt_title         Y  ig_trial_reel
+ *     Z  tt_privacy   AA tt_allow_comment   AB tt_allow_duet   AC tt_allow_stitch
+ *
+ *   (Shift every letter one to the right — R..AD — if the tab still carries a
+ *   leftover `creator_email` column at C; `padHandoffAppendForLiveHeader`
+ *   already handles the data side of that case.)
+ *
+ * Nothing else changes: columns A-P keep their letters, their headings and
+ * their meanings, so no staff muscle memory breaks and no existing row moves.
+ * `findHandoffSheetHeaderMismatch` treats a SHORT header as acceptable (see
+ * its docblock), so the sheet keeps working until the operator gets to it —
+ * but a MIS-typed heading fails loudly, which is the intended outcome.
+ *
  * `creator_email` used to sit at C. It is gone from this array on purpose:
  * the partner does not need creator PII to post. A live sheet that still
  * has that heading is accepted: we skip the cell on read and write "" into
@@ -127,6 +201,19 @@ export const HANDOFF_SHEET_HEADER_ROW = [
   "hashtags",
   "ripple_status",
   "handed_off",
+  "yt_made_for_kids",
+  "tt_your_brand",
+  "tt_branded_content",
+  "cover_url",
+  "first_comment",
+  "yt_title",
+  "yt_privacy",
+  "yt_category_id",
+  "ig_trial_reel",
+  "tt_privacy",
+  "tt_allow_comment",
+  "tt_allow_duet",
+  "tt_allow_stitch",
 ] as const;
 
 /**
@@ -318,19 +405,34 @@ export function etCellsToUtc(postDate: string, postTimeEt: string): Date | null 
 }
 
 /**
- * A1 letter for a 0-based column index. The header is 16 columns wide —
- * single-letter (A–Q) territory — so anything past Z is a programming error
- * rather than a case to support.
+ * A1 label for a 0-based column index — `0 → "A"`, `25 → "Z"`, `26 → "AA"`.
+ *
+ * ⚠️ THIS IS BIJECTIVE BASE-26, NOT BASE-26. There is no zero digit: A1 counts
+ * A..Z, AA..AZ, BA.., so the naive `index % 26` / `index / 26` pair is off by
+ * one at every multiple of 26 and produces `@A` or `AA` for 26 depending on
+ * which way you round. Subtracting 1 before each division is the whole
+ * correction, and `__tests__/handoff-column-letter.test.ts` pins the four
+ * boundaries that catch getting it wrong (Z/AA, AZ/BA).
+ *
+ * Was capped at Z until 2026-09-01, when the posting-parameter columns took the
+ * header past 26 wide. A negative index is still a programming error and
+ * throws — an A1 range built from one would silently address the wrong cells.
  */
-function columnLetter(index: number): string {
-  if (index < 0 || index > 25) {
+export function columnLetter(index: number): string {
+  if (!Number.isInteger(index) || index < 0) {
     throw new Error(
-      `handoff sheet column index ${index} is outside A–Z; the pinned header ` +
-        `is ${HANDOFF_SHEET_HEADER_ROW.length} columns wide, so this means a ` +
-        `column was added without widening this helper.`,
+      `handoff sheet column index ${index} is not a non-negative integer; an ` +
+        `A1 range cannot be built from it.`,
     );
   }
-  return String.fromCharCode(65 + index);
+  let n = index + 1;
+  let out = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
 }
 
 /**
@@ -748,6 +850,52 @@ type RippleWrittenColumn = Exclude<
   (typeof RIPPLE_NEVER_WRITE_COLUMNS)[number] | "ripple_status"
 >;
 
+/**
+ * A boolean posting parameter, as a word rather than `true`/`false`.
+ *
+ * ⚠️ "" IS NOT "NO". A blank cell means the post has no target on that platform
+ * and the question was never asked; "NO" means the creator answered it. On the
+ * three compliance columns that difference is the whole point, so `null`
+ * (YouTube's `madeForKids`, which is nullable precisely because COPPA must be
+ * an EXPLICIT answer) stays blank rather than being read as a denial.
+ */
+function yesNo(value: boolean | null | undefined): string {
+  return value === true ? "YES" : value === false ? "NO" : "";
+}
+
+/**
+ * One cell for a per-platform setting.
+ *
+ * The owner's sheet is one row per POST, not per target, so a post that goes to
+ * two accounts on the SAME platform has two answers and one cell to put them
+ * in. Two different answers must never collapse into an unattributable
+ * `"YES, NO"`, so with more than one target on the platform each value is
+ * written beside its handle. The single-target case — the overwhelmingly common
+ * one, and the only shape `isBatchEligible` allows — reads as a bare value.
+ *
+ * Sorted by handle so the cell is deterministic (a test can pin it, and a
+ * re-sync rewrites identical bytes rather than churning the row).
+ */
+function platformSettingCell(
+  targets: readonly HandoffTargetRow[],
+  platform: string,
+  render: (target: HandoffTargetRow) => string,
+): string {
+  const on = targets
+    .filter((t) => t.connectedAccount.platform === platform)
+    .sort((a, b) =>
+      a.connectedAccount.username < b.connectedAccount.username ? -1 : 1,
+    );
+  const cells = on
+    .map((t) => {
+      const value = render(t).trim();
+      if (!value) return "";
+      return on.length > 1 ? `@${t.connectedAccount.username}: ${value}` : value;
+    })
+    .filter((cell) => cell.length > 0);
+  return cells.join(" | ");
+}
+
 function buildAppendValues(
   post: PostForHandoff,
   now: Date,
@@ -756,6 +904,50 @@ function buildAppendValues(
   const targets = uniqueSortedHandoffTargets(post.targets);
 
   const values: Partial<Record<RippleWrittenColumn, string>> = {
+    // ═══ COMPLIANCE FIRST, IN THE ROW AS WELL AS IN THE HEADER ═════════════
+    // These three are the creator's own disclosure answers. A partner who
+    // posts without them files a false disclosure on the creator's account.
+    yt_made_for_kids: platformSettingCell(post.targets, "YOUTUBE", (t) =>
+      yesNo(t.youtubeMadeForKids),
+    ),
+    tt_your_brand: platformSettingCell(post.targets, "TIKTOK", (t) =>
+      yesNo(t.tiktokIsBrandOrganic),
+    ),
+    tt_branded_content: platformSettingCell(post.targets, "TIKTOK", (t) =>
+      yesNo(t.tiktokIsBrandedContent),
+    ),
+    // A link ONLY when there is a cover. Blank means "no cover — the platform
+    // picks its own frame", which is the honest pre-cover behaviour; a link
+    // that 404s would read as a broken cover instead of an absent one.
+    cover_url:
+      post.video && hasVideoCover(post.video)
+        ? buildHandoffCoverUrl({ postId: post.id, videoId: post.video.id })
+        : "",
+    first_comment: post.firstComment ?? "",
+    yt_title: platformSettingCell(post.targets, "YOUTUBE", (t) =>
+      t.youtubeTitle ?? "",
+    ),
+    yt_privacy: platformSettingCell(post.targets, "YOUTUBE", (t) =>
+      t.youtubePrivacy ?? "",
+    ),
+    yt_category_id: platformSettingCell(post.targets, "YOUTUBE", (t) =>
+      t.youtubeCategoryId ?? "",
+    ),
+    ig_trial_reel: platformSettingCell(post.targets, "INSTAGRAM", (t) =>
+      t.igTrialReelType ?? "",
+    ),
+    tt_privacy: platformSettingCell(post.targets, "TIKTOK", (t) =>
+      t.tiktokPrivacyLevel ?? "",
+    ),
+    tt_allow_comment: platformSettingCell(post.targets, "TIKTOK", (t) =>
+      yesNo(t.tiktokAllowComment),
+    ),
+    tt_allow_duet: platformSettingCell(post.targets, "TIKTOK", (t) =>
+      yesNo(t.tiktokAllowDuet),
+    ),
+    tt_allow_stitch: platformSettingCell(post.targets, "TIKTOK", (t) =>
+      yesNo(t.tiktokAllowStitch),
+    ),
     creator_name: post.user?.name ?? "",
     platform: targets.map((t) => platformLabel(t.platform)).join(", "),
     account_handle: targets.map((t) => `@${t.username}`).join(", "),
@@ -935,14 +1127,42 @@ export async function appendScheduledPostRow(args: {
   return { ok: true, updatedRange: appended.value.updatedRange };
 }
 
+/**
+ * One `PostTarget`, with every per-platform posting parameter the composer
+ * collected. These are what a partner needs to post the post the CREATOR
+ * composed rather than a plausible approximation of it — see the Q-AC block on
+ * {@link HANDOFF_SHEET_HEADER_ROW}.
+ */
+interface HandoffTargetRow {
+  readonly connectedAccount: HandoffTarget;
+  readonly tiktokPrivacyLevel: string | null;
+  readonly tiktokAllowComment: boolean;
+  readonly tiktokAllowDuet: boolean;
+  readonly tiktokAllowStitch: boolean;
+  readonly tiktokIsBrandOrganic: boolean;
+  readonly tiktokIsBrandedContent: boolean;
+  readonly youtubeTitle: string | null;
+  readonly youtubePrivacy: string | null;
+  readonly youtubeCategoryId: string | null;
+  readonly youtubeMadeForKids: boolean | null;
+  readonly igTrialReelType: string | null;
+}
+
 interface PostForHandoff {
   id: string;
   description: string;
   hashtags: string | null;
+  firstComment: string | null;
   scheduledAt: Date;
   user: { name: string | null } | null;
-  video: { id: string; filename: string; storagePath: string } | null;
-  targets: { connectedAccount: HandoffTarget }[];
+  video: {
+    id: string;
+    filename: string;
+    storagePath: string;
+    coverImagePath: string | null;
+    coverFrameMs: number | null;
+  } | null;
+  targets: HandoffTargetRow[];
 }
 
 /** The post read, split out so its result type can be named in a try/catch. */
@@ -953,12 +1173,39 @@ function readPostForHandoff(postId: string): Promise<PostForHandoff | null> {
       id: true,
       description: true,
       hashtags: true,
+      // ⚠️ THIS SELECT IS THE REAL GATE. A field that is not listed here cannot
+      // reach the Sheet no matter what `buildAppendValues` asks for — adding a
+      // column above without adding its field here writes a silent blank.
+      firstComment: true,
       scheduledAt: true,
       user: { select: { name: true } },
-      video: { select: { id: true, filename: true, storagePath: true } },
+      video: {
+        select: {
+          id: true,
+          filename: true,
+          storagePath: true,
+          // `coverCrop` is deliberately NOT selected: the crop never reaches
+          // the Sheet as a value. `cover_url` is a stable link and the route
+          // behind it re-reads the crop at click time, so a re-crop after
+          // handoff needs no row rewrite.
+          coverImagePath: true,
+          coverFrameMs: true,
+        },
+      },
       targets: {
         select: {
           connectedAccount: { select: { platform: true, username: true } },
+          tiktokPrivacyLevel: true,
+          tiktokAllowComment: true,
+          tiktokAllowDuet: true,
+          tiktokAllowStitch: true,
+          tiktokIsBrandOrganic: true,
+          tiktokIsBrandedContent: true,
+          youtubeTitle: true,
+          youtubePrivacy: true,
+          youtubeCategoryId: true,
+          youtubeMadeForKids: true,
+          igTrialReelType: true,
         },
       },
     },
@@ -1133,7 +1380,51 @@ export const HANDOFF_CONTENT_COLUMNS = [
   "video_url",
   "caption",
   "hashtags",
+  // ═══ THE POSTING PARAMETERS RE-SYNC TOO (2026-09-01) ═══════════════════
+  // Every one of these is a WHAT answer by the definition above: the creator
+  // can change it without moving the slot, so the row keeps its key, nothing
+  // appends, and a stale value would sit in front of a partner. For the three
+  // COMPLIANCE columns a stale value is not a cosmetic error — it is a false
+  // disclosure filed on the creator's account — so they are the LAST columns
+  // that could be left out of this set.
+  //
+  // `cover_url` is here even though its VALUE rarely changes: the link is
+  // derived from (postId, videoId) and the route re-reads the frame and crop
+  // at click time, so a re-crop needs no rewrite. What it catches is the two
+  // cases where the CELL itself must change — the video was swapped, or the
+  // cover was removed and the cell must go BLANK again.
+  "yt_made_for_kids",
+  "tt_your_brand",
+  "tt_branded_content",
+  "cover_url",
+  "first_comment",
+  "yt_title",
+  "yt_privacy",
+  "yt_category_id",
+  "ig_trial_reel",
+  "tt_privacy",
+  "tt_allow_comment",
+  "tt_allow_duet",
+  "tt_allow_stitch",
 ] as const satisfies readonly RippleWrittenColumn[];
+
+/**
+ * ⛔ DELIBERATELY NOT IN THE SET ABOVE, and why — so a later reader does not
+ * "fix" an omission that is a decision:
+ *
+ *   `post_date` / `post_time_et` — the WHEN question. A moved slot is a NEW
+ *     `handoffSheetRowKey`; rewriting these in place would silently retime a
+ *     row a partner may already be working from, instead of superseding it
+ *     visibly. Owned by `appendScheduledPostRow`.
+ *   `post_id` — the row's IDENTITY. Rewriting it would orphan the row from
+ *     every lookup that finds it.
+ *   `handed_off` — the instant Ripple APPENDED this row. It is a fact about
+ *     the append, not about the post; re-stamping it on every edit would
+ *     destroy the tie-break `beatsHeldStaffRow` uses between duplicates.
+ *   `creator_name` — not a posting instruction. A renamed account holder does
+ *     not change what gets posted, and rewriting rows on a profile edit is
+ *     Google quota spent on nothing.
+ */
 
 /**
  * Split column indices into ASCENDING CONTIGUOUS RUNS, so a set of columns

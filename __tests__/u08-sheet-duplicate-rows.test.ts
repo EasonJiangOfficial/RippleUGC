@@ -400,7 +400,10 @@ describe("a sheet row missing the trailing handed_off cell still parses", () => 
     const full = sheetRow();
     // Sheets omits trailing empty cells — a row whose LAST column (handed_off)
     // was somehow never written comes back one cell short.
-    const short = full.slice(0, full.length - 1);
+    // handed_off is no longer the LAST column (the posting parameters sit
+    // behind it), so "the trailing cells were never written" now means the row
+    // ends BEFORE handed_off. Derived from the header, never a literal index.
+    const short = full.slice(0, HANDOFF_SHEET_HEADER_ROW.indexOf("handed_off"));
     fetchMock.mockResolvedValue({
       ok: true,
       status: 200,

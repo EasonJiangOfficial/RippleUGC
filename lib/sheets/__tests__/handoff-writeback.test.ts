@@ -229,8 +229,8 @@ afterEach(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("the sheet's column contract — the header the owner already typed", () => {
-  it("matches the live 16-column header exactly, appended columns last", () => {
-    expect(HEADER_ROW).toHaveLength(16);
+  it("matches the live 29-column header exactly, appended columns last", () => {
+    expect(HEADER_ROW).toHaveLength(29);
     expect((HEADER_ROW as readonly string[]).includes("creator_email")).toBe(false);
     expect(HEADER_ROW.slice(0, 12)).toEqual([
       "submitted_at",
@@ -246,18 +246,24 @@ describe("the sheet's column contract — the header the owner already typed", (
       "post_link",
       "notes",
     ]);
-    expect(HEADER_ROW.slice(12)).toEqual([
+    expect(HEADER_ROW.slice(12, 16)).toEqual([
       "post_id",
       "hashtags",
       "ripple_status",
       "handed_off",
     ]);
+    // Compliance first in the posting-parameter block (Q, R, S).
+    expect(HEADER_ROW.slice(16, 19)).toEqual([
+      "yt_made_for_kids",
+      "tt_your_brand",
+      "tt_branded_content",
+    ]);
   });
 
-  it("widens the read to A:R so a duplicate leftover creator_email cannot hide handed_off", () => {
-    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:R");
+  it("widens the read to A:AE so a duplicate leftover creator_email cannot hide handed_off", () => {
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:AE");
     expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:M");
-    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:R");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:AE");
   });
 });
 

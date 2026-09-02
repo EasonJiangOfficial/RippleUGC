@@ -157,7 +157,7 @@ describe("handoff sheet config", () => {
 });
 
 describe("the owner's live header — pinned character for character", () => {
-  it("matches the header confirmed against the live sheet, 16 columns, A–P", () => {
+  it("matches the header confirmed against the live sheet, 29 columns, A–AC", () => {
     expect([...HANDOFF_SHEET_HEADER_ROW]).toEqual([
       "submitted_at",
       "creator_name",
@@ -175,6 +175,19 @@ describe("the owner's live header — pinned character for character", () => {
       "hashtags",
       "ripple_status",
       "handed_off",
+      "yt_made_for_kids",
+      "tt_your_brand",
+      "tt_branded_content",
+      "cover_url",
+      "first_comment",
+      "yt_title",
+      "yt_privacy",
+      "yt_category_id",
+      "ig_trial_reel",
+      "tt_privacy",
+      "tt_allow_comment",
+      "tt_allow_duet",
+      "tt_allow_stitch",
     ]);
   });
 
@@ -182,10 +195,10 @@ describe("the owner's live header — pinned character for character", () => {
     expect(HANDOFF_SHEET_HEADER_ROW.includes("creator_email" as never)).toBe(
       false,
     );
-    expect(HANDOFF_SHEET_HEADER_ROW).toHaveLength(16);
+    expect(HANDOFF_SHEET_HEADER_ROW).toHaveLength(29);
   });
 
-  it("appends the four Ripple columns AFTER his 12, never before", () => {
+  it("appends the Ripple columns AFTER his 12, never before", () => {
     expect(HANDOFF_SHEET_HEADER_ROW.slice(0, 12)).toEqual([
       "submitted_at",
       "creator_name",
@@ -200,18 +213,29 @@ describe("the owner's live header — pinned character for character", () => {
       "post_link",
       "notes",
     ]);
-    expect(HANDOFF_SHEET_HEADER_ROW.slice(12)).toEqual([
+    expect(HANDOFF_SHEET_HEADER_ROW.slice(12, 16)).toEqual([
       "post_id",
       "hashtags",
       "ripple_status",
       "handed_off",
     ]);
+    // The posting parameters were appended after those four in turn, so every
+    // letter staff already work from (A–P) is untouched. COMPLIANCE FIRST in
+    // the new block — Q, R, S — never buried at the far right.
+    expect(HANDOFF_SHEET_HEADER_ROW.slice(16, 19)).toEqual([
+      "yt_made_for_kids",
+      "tt_your_brand",
+      "tt_branded_content",
+    ]);
   });
 
   it("widens the write-back read to A:R so a duplicate leftover creator_email cannot hide handed_off", () => {
-    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:R");
+    // A:AE — two past the 29th column (AC), the same two-column margin that
+    // survives a duplicate leftover creator_email. Multi-letter, which is the
+    // whole reason `columnLetter` had to stop throwing past Z.
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:AE");
     expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:M");
-    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:R");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:AE");
   });
 });
 
@@ -234,7 +258,7 @@ describe("findHandoffSheetHeaderMismatch — fails loudly rather than writing in
       "creator_email",
       ...HANDOFF_SHEET_HEADER_ROW.slice(2),
     ];
-    expect(live).toHaveLength(17);
+    expect(live).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length + 1);
     expect(findHandoffSheetHeaderMismatch(live)).toBeNull();
   });
 
@@ -349,7 +373,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
       name === "creator_name" ? "Ozzy" : name === "platform" ? "TikTok" : "",
     );
     const padded = padHandoffAppendForLiveHeader(canonical, live);
-    expect(padded).toHaveLength(17);
+    expect(padded).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length + 1);
     expect(padded[2]).toBe("");
     expect(padded[3]).toBe("TikTok");
   });
@@ -395,7 +419,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
       return "";
     });
     const aligned = alignHandoffSheetRow(row, live);
-    expect(aligned).toHaveLength(16);
+    expect(aligned).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length);
     expect(aligned[1]).toBe("Ozzy");
     expect(aligned[2]).toBe("TikTok");
     expect(aligned).not.toContain("creator@example.com");
@@ -418,7 +442,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
       "creator_email",
       ...HANDOFF_SHEET_HEADER_ROW.slice(2),
     ];
-    expect(live).toHaveLength(18);
+    expect(live).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length + 2);
     expect(findHandoffSheetHeaderMismatch(live)).toBeNull();
 
     let emailHits = 0;
@@ -432,7 +456,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
       return "";
     });
     const aligned = alignHandoffSheetRow(row, live);
-    expect(aligned).toHaveLength(16);
+    expect(aligned).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length);
     expect(aligned[2]).toBe("TikTok");
     expect(aligned).not.toContain("one@example.com");
     expect(aligned).not.toContain("two@example.com");
@@ -443,7 +467,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
       ),
       live,
     );
-    expect(padded).toHaveLength(18);
+    expect(padded).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length + 2);
     expect(padded[2]).toBe("");
     expect(padded[3]).toBe("");
     expect(padded[4]).toBe("TikTok");
@@ -505,7 +529,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     const [, appendInit] = appendCall();
     const body = JSON.parse(String(appendInit.body)) as { values: unknown[][] };
     const row = body.values[0] as string[];
-    expect(row).toHaveLength(18);
+    expect(row).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length + 2);
     expect(row[2]).toBe("");
     expect(row[3]).toBe("");
     expect(row[4]).toBe("Instagram, TikTok");

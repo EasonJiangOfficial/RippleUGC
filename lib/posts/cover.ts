@@ -53,6 +53,24 @@ export function isAllowedCoverMime(mime: string): boolean {
   return ALLOWED_COVER_MIME.has(mime.split(";")[0].trim().toLowerCase());
 }
 
+/**
+ * Does this video carry a creator-chosen cover at all?
+ *
+ * The same null/null test {@link resolveVideoCover} makes, named so callers
+ * that need the QUESTION rather than the answer can ask it without inventing
+ * their own predicate. The boosted-rail Sheet writer uses it to decide between
+ * a `cover_url` link and an EMPTY cell — and an empty cell means "no cover,
+ * the platform picks its own frame", which is why this must not be confused
+ * with `resolveVideoCover` returning undefined for a MISCONFIGURED bucket.
+ */
+export function hasVideoCover(
+  video: VideoCoverColumns | null | undefined,
+): boolean {
+  if (!video) return false;
+  if (video.coverImagePath) return true;
+  return typeof video.coverFrameMs === "number" && video.coverFrameMs >= 0;
+}
+
 export function resolveVideoCover(
   video: VideoCoverColumns | null | undefined,
 ): MediaCover | undefined {

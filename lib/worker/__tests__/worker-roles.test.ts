@@ -181,6 +181,11 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
     // cheap (seeked single-frame grabs that range-read the source rather than
     // downloading it). See lib/posts/filmstrip.ts.
     "video-filmstrip",
+    // cover-still.ts — ONE JPEG of the creator's chosen cover frame, for the
+    // BOOSTED (Sheet) rail. Same role and same shape as the filmstrip above; a
+    // boosted post never reaches the publish worker, where the crop render
+    // lives, so the partner's cover has to be cut here.
+    "cover-still",
     // separate entrypoints
     "generate-portfolio",
   ];
@@ -200,8 +205,11 @@ describe("coverage invariant — every worker/ BullMQ queue is owned exactly onc
   // 22 → 23 (2026-09-01): "video-filmstrip", registered by worker/filmstrip.ts
   // so the cover picker's frames are cut by ffmpeg on the worker instead of
   // being decoded by a browser that cannot open `video/quicktime`.
-  it("index.ts registers exactly 23 queues across ROLE_QUEUES", () => {
-    expect(flatRoleQueues.length).toBe(23);
+  // 23 → 24 (2026-09-01): "cover-still", registered by worker/cover-still.ts —
+  // the boosted handoff Sheet's `cover_url` needs a real image, and a boosted
+  // post never reaches the publish worker where the crop render already runs.
+  it("index.ts registers exactly 24 queues across ROLE_QUEUES", () => {
+    expect(flatRoleQueues.length).toBe(24);
   });
 
   it("every known queue is owned by exactly one place (no orphan)", () => {

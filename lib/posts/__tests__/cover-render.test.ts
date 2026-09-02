@@ -13,6 +13,7 @@ import { describe, it, expect, vi } from "vitest";
 import {
   applyCoverCrop,
   buildCoverCropArgs,
+  renderCoverStill,
   renderedCoverStoragePath,
   type CoverRenderDeps,
   type CoverRenderVideo,
@@ -166,5 +167,60 @@ describe("the ffmpeg arguments never enlarge", () => {
       outputPath: "/tmp/o.jpg",
     });
     expect(args.join(" ")).toContain("scale='min(1080,iw)':-2");
+  });
+});
+
+/**
+ * The BOOSTED rail's entry point. A partner cannot decode a millisecond
+ * offset, so the frame must become a JPEG whether or not the creator zoomed —
+ * which is the one behaviour `applyCoverCrop` deliberately does NOT have.
+ */
+describe("renderCoverStill — an image for a human, for every framing", () => {
+  it("renders an UNCROPPED frame too, at the z = 1 key", async () => {
+    const d = deps();
+    const key = await renderCoverStill(
+      { ...VIDEO, coverFrameMs: 2500, coverCrop: null },
+      d,
+    );
+    expect(key).toBe(
+      renderedCoverStoragePath(VIDEO.userId, VIDEO.id, 2500, {
+        z: 1,
+        x: 0.5,
+        y: 0.5,
+      }),
+    );
+    expect(d.runFfmpeg).toHaveBeenCalledTimes(1);
+    expect(d.uploadLocalFile).toHaveBeenCalledWith(key, "/tmp/cover/cover.jpg", "image/jpeg");
+  });
+
+  it("gives a CROPPED frame its own key, so the two can never be confused", async () => {
+    const crop = { z: 1.8, x: 0.31, y: 0.62 };
+    const cropped = await renderCoverStill(
+      { ...VIDEO, coverFrameMs: 2500, coverCrop: crop },
+      deps(),
+    );
+    expect(cropped).toBe(
+      renderedCoverStoragePath(VIDEO.userId, VIDEO.id, 2500, crop),
+    );
+    expect(cropped).not.toBe(
+      renderedCoverStoragePath(VIDEO.userId, VIDEO.id, 2500, {
+        z: 1,
+        x: 0.5,
+        y: 0.5,
+      }),
+    );
+  });
+
+  it("costs one HEAD and no ffmpeg when the still is already in the bucket", async () => {
+    const d = deps({ objectExists: vi.fn(async () => true) });
+    await renderCoverStill({ ...VIDEO, coverFrameMs: 2500, coverCrop: null }, d);
+    expect(d.runFfmpeg).not.toHaveBeenCalled();
+    expect(d.signUrl).not.toHaveBeenCalled();
+  });
+
+  it("refuses a video with no frame rather than inventing one", async () => {
+    await expect(
+      renderCoverStill({ ...VIDEO, coverFrameMs: null }, deps()),
+    ).rejects.toThrow(/no cover frame/);
   });
 });

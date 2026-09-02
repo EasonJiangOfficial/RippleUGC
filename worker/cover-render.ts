@@ -36,7 +36,12 @@ const FFMPEG_TIMEOUT_MS = 60_000;
 /** Two ffmpeg-side reads (probe, then grab) share this URL. */
 const SOURCE_URL_TTL_SEC = 10 * 60;
 
-const deps: CoverRenderDeps = {
+/**
+ * The real ffmpeg + S3 wiring. Exported as `coverStillDeps` because
+ * `worker/cover-still.ts` renders the SAME still for the boosted rail and must
+ * not duplicate this bundle.
+ */
+export const coverStillDeps: CoverRenderDeps = {
   signUrl: (storagePath) => createSignedDownloadUrl(storagePath, SOURCE_URL_TTL_SEC),
   probe: async (url) => {
     const { stdout } = await execFileAsync(await getFfprobeBin(), buildProbeArgs(url), {
@@ -70,5 +75,5 @@ export function coverForPublish(
   video: CoverRenderVideo | null | undefined,
   onWarn?: (message: string) => void,
 ): Promise<MediaCover | undefined> {
-  return applyCoverCrop(base, video, deps, onWarn);
+  return applyCoverCrop(base, video, coverStillDeps, onWarn);
 }

@@ -389,6 +389,11 @@ if (roles.has("housekeeping")) require("./lesson-transcode");
 // service, but unlike the two above a creator IS waiting on it — see
 // worker/filmstrip.ts for why that changes its concurrency and not its role.
 if (roles.has("housekeeping")) require("./filmstrip");
+// Boosted-handoff cover still. Same role and same reasoning as the filmstrip
+// above (ffmpeg already lives here, and a human is waiting on the answer); see
+// worker/cover-still.ts. A boosted post never reaches the publish worker, so
+// this is the only place its cover can become an image.
+if (roles.has("housekeeping")) require("./cover-still");
 
 // ─── Process-level safety net (pre-launch hardening) ─────────────────────────
 // The crons below are scheduled as fire-and-forget `void safeWithCronLock(...)`.

@@ -1585,3 +1585,66 @@ export async function enqueueFilmstrip(videoId: string): Promise<void> {
     { jobId: filmstripJobId(videoId) },
   );
 }
+
+// ─── Boosted-handoff cover still ────────────────────────────────────────────
+/**
+ * ONE JPEG of the creator's chosen cover frame, for the BOOSTED (Google Sheet)
+ * rail — where the thing that reads the row is a person, not Post for Me.
+ *
+ * ## Why this queue exists at all
+ *
+ * The API rail can send a bare `frameMs` and let the platform decode it; only a
+ * CROP needs pixels, and `worker/cover-render.ts` renders that inside the
+ * publish job. A BOOSTED post never reaches the publish worker, and a human
+ * partner cannot decode a millisecond offset — so the frame has to become an
+ * image somewhere else, and ffmpeg only exists on the worker.
+ *
+ * ## Why the enqueue is LAZY (the route), not eager (the sheet writer)
+ *
+ * `lib/sheets/handoff-writer.ts` is PRISMA/FETCH-ONLY on purpose. Importing
+ * this module there would put a Redis connection in its import graph — opened
+ * at import time, in every unit test that touches the writer. So the cell holds
+ * a stable link, and the FIRST click enqueues (and briefly waits for) the
+ * render. Every later click is a HEAD on an object that is already there.
+ *
+ * ## Job id
+ *
+ * Keyed on the video AND the framing, so re-cropping a cover is a NEW job
+ * rather than a duplicate BullMQ silently drops — the whole failure mode the
+ * idempotent jobId otherwise creates. NO COLON, for the reason
+ * `filmstripJobId` documents.
+ */
+export const coverStillQueue = new Queue("cover-still", {
+  connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
+  defaultJobOptions: {
+    attempts: 2,
+    backoff: { type: "fixed", delay: 5_000 },
+    removeOnComplete: { count: 200 },
+    // Retained on failure: the jobId is derived from the framing, so a kept
+    // failed job is what stops a partner refreshing a doomed link from
+    // re-enqueuing the same broken render forever.
+    removeOnFail: { count: 500 },
+  },
+});
+
+export interface CoverStillJobData {
+  readonly videoId: string;
+}
+
+/** @see coverStillQueue for why the framing is part of the id. */
+export function coverStillJobId(videoId: string, cropTag: string): string {
+  return `cover-still-${videoId}-${cropTag}`;
+}
+
+/** Enqueue the cover-still render. Idempotent for one (video, framing). */
+export async function enqueueCoverStill(
+  videoId: string,
+  cropTag: string,
+): Promise<void> {
+  await coverStillQueue.add(
+    "cover-still",
+    { videoId } satisfies CoverStillJobData,
+    { jobId: coverStillJobId(videoId, cropTag) },
+  );
+}

@@ -35,10 +35,10 @@ describe("sheet creator_email leftover — missing / empty / duplicate", () => {
     expect(HANDOFF_SHEET_HEADER_ROW.includes("creator_email" as never)).toBe(
       false,
     );
-    expect(HANDOFF_SHEET_HEADER_ROW).toHaveLength(16);
+    expect(HANDOFF_SHEET_HEADER_ROW).toHaveLength(29);
   });
 
-  it("missing creator_email: align and pad are no-ops and letters stay A–P", () => {
+  it("missing creator_email: align and pad are no-ops and letters stay A–AC", () => {
     const row = canonicalValues({ creator_name: "Ozzy", platform: "TikTok" });
     expect(alignHandoffSheetRow(row, CANONICAL)).toEqual(row);
     expect(padHandoffAppendForLiveHeader(row, CANONICAL)).toEqual(row);
@@ -57,7 +57,7 @@ describe("sheet creator_email leftover — missing / empty / duplicate", () => {
       return "";
     });
     const aligned = alignHandoffSheetRow(row, live);
-    expect(aligned).toHaveLength(16);
+    expect(aligned).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length);
     expect(aligned[1]).toBe("Ozzy");
     expect(aligned[2]).toBe("TikTok");
     expect(aligned).not.toContain("@");
@@ -66,7 +66,7 @@ describe("sheet creator_email leftover — missing / empty / duplicate", () => {
       canonicalValues({ creator_name: "Ozzy", platform: "TikTok" }),
       live,
     );
-    expect(padded).toHaveLength(17);
+    expect(padded).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length + 1);
     expect(padded[2]).toBe("");
     expect(padded[3]).toBe("TikTok");
     expect(padded).not.toContain("creator@example.com");
@@ -92,7 +92,7 @@ describe("sheet creator_email leftover — missing / empty / duplicate", () => {
 
   it("duplicate leftover creator_email columns: strip both, pad both, shift by two", () => {
     const live = liveWithEmailAt(2, 2);
-    expect(live).toHaveLength(18);
+    expect(live).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length + 2);
     expect(findHandoffSheetHeaderMismatch(live)).toBeNull();
 
     let n = 0;
@@ -106,7 +106,7 @@ describe("sheet creator_email leftover — missing / empty / duplicate", () => {
       return "";
     });
     const aligned = alignHandoffSheetRow(row, live);
-    expect(aligned).toHaveLength(16);
+    expect(aligned).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length);
     expect(aligned[2]).toBe("TikTok");
     expect(aligned).not.toContain("one@example.com");
     expect(aligned).not.toContain("two@example.com");
@@ -115,13 +115,13 @@ describe("sheet creator_email leftover — missing / empty / duplicate", () => {
       canonicalValues({ creator_name: "Ozzy", platform: "TikTok" }),
       live,
     );
-    expect(padded).toHaveLength(18);
+    expect(padded).toHaveLength(HANDOFF_SHEET_HEADER_ROW.length + 2);
     expect(padded[2]).toBe("");
     expect(padded[3]).toBe("");
     expect(padded[4]).toBe("TikTok");
     expect(liveHandoffColumnLetter("platform", live)).toBe("E");
     expect(liveHandoffColumnLetter("handed_off", live)).toBe("R");
-    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:R");
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:AE");
   });
 
   it("leftover email at the start or end still pads a blank and keeps later cells honest", () => {

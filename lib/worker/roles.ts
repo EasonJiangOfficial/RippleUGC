@@ -176,6 +176,12 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
     // being batch work, which is why its worker runs concurrency 3 rather
     // than lesson-transcode's 1.
     "video-filmstrip",
+    // The boosted-handoff cover still (worker/cover-still.ts). Same role and
+    // same argument as the filmstrip above: ffmpeg already lives here, and a
+    // PARTNER is waiting on it — they just clicked `cover_url` in the staff
+    // Sheet. A boosted post never reaches the publish worker, so this is the
+    // only place its cover can become an image.
+    "cover-still",
     // Discord trending-drops (U7, tmp/PLAN-discord-trending-drops.md §6.2) —
     // concurrency-1 worker shared by both the scheduled sweep and /trending.
     "discord-trend-drop",
