@@ -274,3 +274,110 @@ describe("DriveAutoPostSettings caption control", () => {
     expect(toastSuccess).toHaveBeenCalled();
   });
 });
+
+/**
+ * ⛳ THE RADIOS ARE CLICKABLE BEFORE DRIVE IS CONNECTED.
+ *
+ * Owner, 2026-09-02, with a screenshot of the greyed card: *"Also I'm not able
+ * to switch options for some reason"*.
+ *
+ * The card was hoisted to the top of the section earlier the same day but left
+ * `disabled` until a watch row existed, because `captionMode` rides the
+ * drive-watch PATCH and `launchOAuthWithPopupFallback` can fall back to a
+ * SAME-TAB redirect that throws component state away. The reason was real; the
+ * cure read as a broken control. The choice is now parked in `sessionStorage`
+ * (per tab, per campaign) and re-applied after the redirect over any field the
+ * server has never stored, so the control can be live.
+ */
+describe("DriveAutoPostSettings caption control — before Drive is connected", () => {
+  function wireUnconnected() {
+    lastSaveBody = null;
+    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/user/plan") {
+        return jsonRes(200, {
+          isPro: true,
+          softwareFeaturesAvailable: true,
+          trial: { isTrialing: false },
+        });
+      }
+      if (url === "/api/campaigns") return jsonRes(200, CAMPAIGNS);
+      if (url.endsWith("/drive-watch") && method === "GET") {
+        return jsonRes(404, { error: "no watch folder" });
+      }
+      return jsonRes(404, { error: `unrouted ${method} ${url}` });
+    }) as unknown as typeof fetch;
+  }
+
+  async function openUnconnected() {
+    wireUnconnected();
+    render(<DriveAutoPostSettings />);
+    fireEvent.click(await screen.findByTestId("drive-campaign-select"));
+    fireEvent.click(await screen.findByRole("option", { name: /Mohammed Studies/ }));
+    await screen.findByTestId("drive-caption-settings");
+  }
+
+  beforeEach(() => {
+    try {
+      sessionStorage.clear();
+    } catch {
+      /* storage disabled in this environment */
+    }
+  });
+
+  it("neither radio is disabled", async () => {
+    await openUnconnected();
+    expect(screen.getByTestId("drive-caption-mode-filename")).not.toBeDisabled();
+    expect(screen.getByTestId("drive-caption-mode-custom")).not.toBeDisabled();
+  });
+
+  it("clicking 'one caption for every video' actually switches the mode", async () => {
+    await openUnconnected();
+    fireEvent.click(screen.getByTestId("drive-caption-mode-custom"));
+    expect(
+      (screen.getByTestId("drive-caption-mode-custom") as HTMLInputElement).checked,
+    ).toBe(true);
+    // The custom field opens with it, so the caption can be typed pre-connect.
+    expect(screen.getByTestId("drive-custom-caption")).toBeInTheDocument();
+  });
+
+  it("says WHEN the choice is written instead of pretending it is locked", async () => {
+    await openUnconnected();
+    expect(screen.getByTestId("drive-caption-pending-note")).toBeInTheDocument();
+    expect(screen.queryByTestId("drive-caption-locked-note")).toBeNull();
+  });
+
+  it("carries the choice through the Google consent redirect", async () => {
+    await openUnconnected();
+    fireEvent.click(screen.getByTestId("drive-caption-mode-custom"));
+    fireEvent.change(screen.getByTestId("drive-custom-caption"), {
+      target: { value: "Link in bio" },
+    });
+
+    // The same-tab redirect: the component is torn down and re-mounted, and
+    // the OAuth stub row that comes back has never stored a caption mode.
+    cleanup();
+    const stub = watchConfig({ captionMode: null, customCaption: null });
+    await openPanel(stub);
+
+    expect(
+      (screen.getByTestId("drive-caption-mode-custom") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("drive-custom-caption") as HTMLTextAreaElement).value,
+    ).toBe("Link in bio");
+  });
+
+  it("a parked choice never overwrites one the server has already stored", async () => {
+    await openUnconnected();
+    fireEvent.click(screen.getByTestId("drive-caption-mode-custom"));
+
+    cleanup();
+    await openPanel(watchConfig({ captionMode: "filename" }));
+
+    expect(
+      (screen.getByTestId("drive-caption-mode-filename") as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+});

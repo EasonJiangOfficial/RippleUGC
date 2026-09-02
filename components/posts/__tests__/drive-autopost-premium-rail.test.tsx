@@ -45,6 +45,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { DriveAutoPostSettings } from "@/components/posts/DriveAutoPostSettings";
+import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 
 vi.mock("framer-motion", () => {
   const React = require("react");
@@ -286,6 +287,14 @@ async function save() {
 beforeEach(() => {
   vi.clearAllMocks();
   patchBodies = [];
+  // The panel parks a pre-consent rail/caption choice in sessionStorage (see
+  // the "where the rail control is mounted" block). It is per-tab and real, so
+  // one test's parked choice would otherwise be the next test's starting state.
+  try {
+    sessionStorage.clear();
+  } catch {
+    /* storage disabled in this environment */
+  }
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -433,5 +442,120 @@ describe("Drive auto-post — the daily posting window", () => {
     fireEvent.click(screen.getByRole("button", { name: /Save Settings/ }));
     await waitFor(() => expect(screen.queryByTestId("drive-window-error")).not.toBeNull());
     expect(patchBodies.length).toBe(0);
+  });
+});
+
+/**
+ * ⛳ THE RAIL CONTROL IS VISIBLE WITHOUT SCROLLING PAST THE CONSENT.
+ *
+ * Owner, 2026-09-02: *"And if it's a boosted campaign, there should be a
+ * setting to either post normally or with boosted"* — asked for a control that
+ * already existed. It was mounted ~300 lines down inside the
+ * `driveWatch?.driveConnected` block, so a creator who had not finished the
+ * Google consent could not see it at all, which reads exactly like it was never
+ * built. It now sits beside the caption card at the top of the section.
+ *
+ * `stampPremiumRail`'s contract is untouched by the move: the campaign GATES,
+ * the folder CHOOSES, null follows the campaign, and a NORMAL deal is never
+ * boosted whatever is stored.
+ */
+describe("Drive auto-post — where the rail control is mounted", () => {
+  function wireUnconnected(fulfilment: "NORMAL" | "BOOSTED") {
+    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/user/plan") {
+        return jsonRes(200, {
+          isPro: true,
+          isUltra: false,
+          trial: { isTrialing: false },
+          proFeaturesAvailable: true,
+          softwareFeaturesAvailable: true,
+        });
+      }
+      if (url === "/api/campaigns") return jsonRes(200, campaigns(fulfilment));
+      if (url === "/api/posts/premium-rail") return jsonRes(200, GATE_OK);
+      if (url.endsWith("/drive-watch") && method === "GET") {
+        return jsonRes(404, { error: "no watch folder" });
+      }
+      return jsonRes(404, { error: `unrouted ${method} ${url}` });
+    }) as unknown as typeof fetch;
+  }
+
+  async function openUnconnected(fulfilment: "NORMAL" | "BOOSTED") {
+    wireUnconnected(fulfilment);
+    render(<DriveAutoPostSettings />);
+    fireEvent.click(await screen.findByTestId("drive-campaign-select"));
+    fireEvent.click(await screen.findByRole("option", { name: /Mohammed Studies/ }));
+    await screen.findByTestId("drive-caption-settings");
+  }
+
+  beforeEach(() => {
+    try {
+      sessionStorage.clear();
+    } catch {
+      /* storage disabled in this environment */
+    }
+  });
+
+  it("a BOOSTED deal shows the choice BEFORE Drive is connected", async () => {
+    await openUnconnected("BOOSTED");
+    expect(screen.queryByTestId("drive-premium-rail-block")).not.toBeNull();
+    expect(toggle()).not.toBeNull();
+    expect(railRadio("BOOSTED").checked).toBe(true);
+  });
+
+  it("a NORMAL deal shows no rail card at all, advice included", async () => {
+    await openUnconnected("NORMAL");
+    expect(screen.queryByTestId("drive-premium-rail-block")).toBeNull();
+    expect(toggle()).toBeNull();
+    expect(scopeNote()).toBeNull();
+  });
+
+  it("a NORMAL deal still has no rail card once connected", async () => {
+    await openPanel({ fulfilment: "NORMAL" });
+    expect(screen.queryByTestId("drive-premium-rail-block")).toBeNull();
+  });
+
+  it("carries a pre-consent rail choice through the redirect", async () => {
+    await openUnconnected("BOOSTED");
+    chooseRail("NORMAL");
+    cleanup();
+    // The OAuth stub row comes back with premiumRail null: never chosen.
+    await openPanel({ fulfilment: "BOOSTED" });
+    expect(railRadio("NORMAL").checked).toBe(true);
+  });
+});
+
+/**
+ * ⛳ ONE SCHEDULER, ONE RULE DIFFERENCE (owner ruling, 2026-09-02: *"time
+ * scheduling should work differently with boosted versus normal. Actually I'm
+ * not really sure about this. Maybe they can function the same"*).
+ *
+ * They function the same. Every scheduling control is shared; the only
+ * difference is the lead time, and that is already ONE predicate —
+ * `scheduleLeadTime` — which `lib/drive/schedule-time.ts` calls for the
+ * folder's resolved rail. The panel therefore READS the label off that same
+ * function rather than writing "3 hours" out a second time, so the number the
+ * creator sees cannot drift from the number the scheduler enforces.
+ */
+describe("Drive auto-post — the boosted lead time is stated, not duplicated", () => {
+  it("uses the label scheduleLeadTime returns, not a literal", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    const note = screen.getByTestId("drive-rail-scope-note");
+    expect(note.textContent).toContain(scheduleLeadTime({ boosted: true }).label);
+  });
+
+  it("reacts to the toggle: the boosted-only line goes when Normal is picked", async () => {
+    await openPanel({ fulfilment: "BOOSTED" });
+    expect(screen.queryByTestId("drive-rail-scope-note")).not.toBeNull();
+    chooseRail("NORMAL");
+    await waitFor(() =>
+      expect(screen.queryByTestId("drive-rail-scope-note")).toBeNull(),
+    );
+    chooseRail("BOOSTED");
+    await waitFor(() =>
+      expect(screen.queryByTestId("drive-rail-scope-note")).not.toBeNull(),
+    );
   });
 });

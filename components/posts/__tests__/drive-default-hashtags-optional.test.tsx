@@ -1,22 +1,29 @@
 // @vitest-environment jsdom
 /**
- * ⛳ "FORCE YOU TO SET THEM" — the Drive panel refuses to CONNECT or RE-SAVE a
- * watch folder while the UGC Deal it posts for has no `defaultHashtags`.
+ * ⛳ HASHTAGS ARE OPTIONAL FOR THE GOOGLE DRIVE POSTER.
  *
- * Owner, 2026-09-02: *"You shouldn't be overwriting the hashtags for Google
- * Drive posting. It should just use the default hashtags in the campaign or if
- * that's not set it should just force you to set them"*.
+ * Owner, 2026-09-02: *"Also for the Google Drive poster the hashtags are
+ * optional not required"*.
  *
- * WHICH DOOR, AND WHY. The block sits on the two doors that CREATE or CHANGE a
- * folder, not on scheduling. Letting the connection through and refusing to
- * schedule afterwards manufactures the worst state this feature has: a folder
- * that reads "Watching" and quietly posts nothing for a week before anyone
- * notices. An already-connected folder therefore keeps running while its deal
- * is fixed; nothing is switched off underneath a creator.
+ * That reverses the gate this file used to pin, added the same day in
+ * 07d51c5f8 on the strength of an earlier reading (*"...or if that's not set it
+ * should just force you to set them"*). The owner has since said plainly that
+ * hashtags are OPTIONAL, so the file is rewritten rather than deleted: it now
+ * guards the opposite fact, and a future reader can see which way the decision
+ * went and when.
  *
- * NEVER FOR A BRAND-OWNED DEAL. `PATCH /api/campaigns/[id]` strips
- * `defaultHashtags` for brand-sponsored replicas, so a creator on one has no
- * control that could satisfy the block — gating them would be a dead end.
+ * WHAT IS PINNED NOW. A folder whose deal has NO `defaultHashtags` must be able
+ * to connect, save, and post. There is no disabled Connect button, no refused
+ * save, and no "Required before this folder can post" badge. Posts simply go
+ * out with no hashtags — `resolveFillHashtags` (lib/drive/slot-fill.ts) and
+ * `resolvePublishHashtags` (lib/posts/final-caption.ts) both return null for an
+ * empty deal default, `buildFinalCaption` then emits the description alone, and
+ * the EXTERNAL_HANDOFF sheet writer writes `post.hashtags ?? ""`. Nothing on
+ * the path requires a value.
+ *
+ * WHAT IS KEPT. The `SetDefaultHashtagsPrompt` editor stays mounted — the owner
+ * still wants to be able to SET the campaign default from this panel. Only the
+ * compulsion is gone.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
@@ -221,37 +228,50 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe("Drive auto-post — the deal's default hashtags are required", () => {
-  it("blocks the Connect button, and says why, when the deal has none", async () => {
+describe("Drive auto-post — the deal's default hashtags are OPTIONAL", () => {
+  it("leaves Connect enabled, and prints no requirement, when the deal has none", async () => {
     await openPanel(null, campaigns({ defaultHashtags: null }));
 
-    expect(screen.getByTestId("drive-hashtags-required")).toBeInTheDocument();
-    const connect = screen.getByTestId("drive-connect-button");
-    expect(connect).toBeDisabled();
-    expect(
-      screen.getByTestId("drive-connect-blocked-hashtags"),
-    ).toBeInTheDocument();
+    // The gate's two markers are gone for good.
+    expect(screen.queryByTestId("drive-hashtags-required")).toBeNull();
+    expect(screen.queryByTestId("drive-connect-blocked-hashtags")).toBeNull();
+    expect(screen.getByTestId("drive-connect-button")).not.toBeDisabled();
   });
 
-  it("lets the connection through once the deal has hashtags", async () => {
+  it("says the empty state plainly, in a neutral tone, not as a warning", async () => {
+    await openPanel(null, campaigns({ defaultHashtags: null }));
+    const hint = screen.getByTestId("drive-hashtags-optional");
+    expect(hint).toBeInTheDocument();
+    expect(hint.textContent).toMatch(/optional/i);
+    // Not styled as a warning — an empty value is a supported state.
+    expect(hint.className).not.toMatch(/warning|danger/);
+  });
+
+  it("still offers the editor, so the default CAN be set from this panel", async () => {
+    await openPanel(null, campaigns({ defaultHashtags: null }));
+    expect(screen.getByTestId("drive-default-hashtags")).toBeInTheDocument();
+  });
+
+  it("whitespace is not a value, and still does not block anything", async () => {
+    await openPanel(null, campaigns({ defaultHashtags: "   " }));
+    expect(screen.getByTestId("drive-connect-button")).not.toBeDisabled();
+    expect(screen.getByTestId("drive-hashtags-optional")).toBeInTheDocument();
+  });
+
+  it("connects fine once the deal DOES have hashtags", async () => {
     await openPanel(null, campaigns({ defaultHashtags: "#ugc #coffee" }));
 
-    expect(screen.queryByTestId("drive-hashtags-required")).toBeNull();
+    expect(screen.queryByTestId("drive-hashtags-optional")).toBeNull();
     expect(screen.getByTestId("drive-connect-button")).not.toBeDisabled();
-    expect(screen.queryByTestId("drive-connect-blocked-hashtags")).toBeNull();
   });
 
-  it("whitespace is not a value — a blank string still blocks", async () => {
-    await openPanel(null, campaigns({ defaultHashtags: "   " }));
-    expect(screen.getByTestId("drive-connect-button")).toBeDisabled();
-  });
-
-  it("refuses to re-save an existing folder while the deal has none", async () => {
+  /** ⛳ THE EMPTY-HASHTAG HAPPY PATH — the whole point of the reversal. */
+  it("SAVES an existing folder whose deal has no hashtags, with no refusal", async () => {
     await openPanel(watchConfig(), campaigns({ defaultHashtags: null }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Save Settings/ }));
-    await waitFor(() => expect(toastError).toHaveBeenCalled());
-    expect(lastSaveBody).toBeNull();
+    await waitFor(() => expect(lastSaveBody).not.toBeNull());
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it("saves normally once the deal has hashtags", async () => {
@@ -261,13 +281,14 @@ describe("Drive auto-post — the deal's default hashtags are required", () => {
     await waitFor(() => expect(lastSaveBody).not.toBeNull());
   });
 
-  it("never blocks a BRAND-OWNED deal — the creator cannot set them there", async () => {
+  it("a BRAND-OWNED deal is unaffected — it never showed a requirement either", async () => {
     await openPanel(
       null,
       campaigns({ defaultHashtags: null, brandOwned: true }),
     );
 
     expect(screen.queryByTestId("drive-hashtags-required")).toBeNull();
+    expect(screen.queryByTestId("drive-hashtags-optional")).toBeNull();
     expect(screen.getByTestId("drive-connect-button")).not.toBeDisabled();
   });
 });

@@ -10,10 +10,17 @@
  * 1. *"the selector shouldnt be a default selector, use the same selector
  *    components as the posting flow ... it should have the icon of the ugc
  *    deal, name, color stripe, boosted status"*.
- * 2. *"It should just use the default hashtags in the campaign or if that's
- *    not set it should just force you to set them"*.
+ * 2. *"Also for the Google Drive poster the hashtags are optional not
+ *    required"* (2026-09-02, reversing the same day's earlier *"...force you
+ *    to set them"*). Nothing is blocked when the deal has no hashtags.
  * 3. *"I dont see the ui for caption setting on google drive, it should be set
- *    on caption is set to file name"*.
+ *    on caption is set to file name"*, and then *"Also I'm not able to switch
+ *    options for some reason"* — the caption radios are LIVE before Drive is
+ *    connected, so the `missing` world is the one that proves it.
+ * 4. *"And if it's a boosted campaign, there should be a setting to either post
+ *    normally or with boosted"* — the rail card sits beside the caption card,
+ *    visible without connecting. The picked deal is BOOSTED for this reason;
+ *    the other two are NORMAL and must show no rail card at all.
  *
  * The panel mounts inside `AccountsModal`, behind auth, behind a Google Drive
  * OAuth connection and behind a saved watch folder — three gates that make it
@@ -30,11 +37,10 @@
  * with no logo at all (the coloured-initial tile, which is a real state).
  *
  * Worlds, via `?world=`:
- *   missing   the picked deal has NO default hashtags and NO folder — the
- *             "Required" badge, the disabled Connect button with its reason,
- *             and the caption card in its not-yet-writable state.
- *   set       the picked deal HAS hashtags and a connected folder — nothing
- *             blocked, caption radios live.
+ *   missing   the picked deal has NO default hashtags and NO folder: the
+ *             neutral "Optional" hint, an ENABLED Connect button, and the
+ *             caption + rail cards live and clickable before the consent.
+ *   set       the picked deal HAS hashtags and a connected folder.
  */
 import { DriveAutoPostSettings } from "@/components/posts/DriveAutoPostSettings";
 

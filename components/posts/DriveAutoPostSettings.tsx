@@ -93,6 +93,7 @@ import {
   railSwitchNotice,
 } from "@/components/posts/PostRailChoice";
 import { accountMatchesRail } from "@/lib/connected-account/rails";
+import { scheduleLeadTime } from "@/lib/scheduling/lead-time";
 import type { PostRail } from "@/lib/credits/premium-post-cost";
 import {
   DRIVE_WINDOW_DEFAULT_END_HOUR,
@@ -437,6 +438,64 @@ export interface DriveAutoPostSettingsProps {
   readonly onAccountsChanged?: () => void;
 }
 
+/**
+ * ⛳ CHOICES MADE BEFORE THE GOOGLE CONSENT MUST SURVIVE IT — owner,
+ * 2026-09-02: *"Also I'm not able to switch options for some reason"*, about
+ * the caption radios, which were rendered `disabled` until a watch row existed.
+ *
+ * The original reason for disabling them was real: `captionMode` /
+ * `customCaption` / `premiumRail` ride the drive-watch PATCH, and
+ * `launchOAuthWithPopupFallback` falls back to a SAME-TAB redirect when the
+ * popup is blocked (and always on mobile), which unmounts this component and
+ * throws component state away. But a first-in-the-section control that cannot
+ * be clicked reads as broken, which is worse than the thing it prevented.
+ *
+ * So the controls are live and the choice is parked in `sessionStorage` —
+ * per-tab, per-campaign, cleared on the first successful save. On the way back
+ * from Google the fetch below re-applies it, but ONLY over a field the server
+ * has never stored (`null`), so a parked value can never overwrite a real saved
+ * one. sessionStorage rather than the OAuth `state` parameter because the
+ * callback route round-trips `state` for transport + CSRF and does not carry
+ * arbitrary settings; this needs no server change at all.
+ */
+interface DrivePendingChoice {
+  captionMode?: string;
+  customCaption?: string;
+  premiumRail?: boolean | null;
+}
+
+const drivePendingKey = (campaignId: string) => `ripple:drive-pending:${campaignId}`;
+
+function readDrivePendingChoice(campaignId: string): DrivePendingChoice | null {
+  try {
+    const raw = sessionStorage.getItem(drivePendingKey(campaignId));
+    return raw ? (JSON.parse(raw) as DrivePendingChoice) : null;
+  } catch {
+    // Private mode / storage disabled: the control still works in-tab, the
+    // choice just does not survive a same-tab redirect. Never throw over it.
+    return null;
+  }
+}
+
+function writeDrivePendingChoice(campaignId: string, patch: DrivePendingChoice) {
+  try {
+    sessionStorage.setItem(
+      drivePendingKey(campaignId),
+      JSON.stringify({ ...(readDrivePendingChoice(campaignId) ?? {}), ...patch }),
+    );
+  } catch {
+    /* see readDrivePendingChoice */
+  }
+}
+
+function clearDrivePendingChoice(campaignId: string) {
+  try {
+    sessionStorage.removeItem(drivePendingKey(campaignId));
+  } catch {
+    /* see readDrivePendingChoice */
+  }
+}
+
 export function DriveAutoPostSettings({
   onAccountsChanged,
 }: DriveAutoPostSettingsProps = {}) {
@@ -565,40 +624,24 @@ export function DriveAutoPostSettings({
     driveCampaign?.brandId && driveCampaign?.brand?.orgType !== "COMMUNITY",
   );
   /**
-   * ⛳ "FORCE YOU TO SET THEM" — owner, 2026-09-02: *"You shouldn't be
-   * overwriting the hashtags for Google Drive posting. It should just use the
-   * default hashtags in the campaign or if that's not set it should just force
-   * you to set them"*.
+   * ⛳ HASHTAGS ARE OPTIONAL FOR THE DRIVE POSTER — owner, 2026-09-02: *"Also
+   * for the Google Drive poster the hashtags are optional not required"*. This
+   * reverses the gate added the same day in 07d51c5f8, which refused to CONNECT
+   * or RE-SAVE a folder whose deal had no `defaultHashtags`. A folder whose deal
+   * has none connects, saves, and posts normally; those posts simply carry no
+   * hashtags (`resolveFillHashtags` and `resolvePublishHashtags` both return
+   * null, `buildFinalCaption` then emits the description alone, and the sheet
+   * handoff writes an empty cell). Nothing downstream requires a value.
    *
-   * There is exactly ONE hashtag source for a Drive post and it is
-   * `Campaign.defaultHashtags` (`resolveFillHashtags`, lib/drive/slot-fill.ts;
-   * same chain in lib/posts/final-caption.ts). No folder-level override exists
-   * — the `DriveWatchFolder` model has no hashtag column — so there is no
-   * stored per-folder value to migrate or drop. The panel's job is only to make
-   * the deal's value impossible to leave empty.
-   *
-   * ⚠️ WHICH DOOR IT BLOCKS, AND WHY THAT ONE. Two readings were available:
-   * refuse the CONNECTION, or accept it and refuse to SCHEDULE. The second one
-   * manufactures the worst state this feature has — a folder that reads
-   * "Watching" and quietly posts nothing, which is invisible until a creator
-   * notices a week of empty days. So the block sits on the two doors that
-   * CREATE or CHANGE a watch folder (`handleConnectDrive`,
-   * `handleSaveDriveSettings`), and the editor that clears it is mounted
-   * directly above them. A folder is therefore never connected without a
-   * hashtag value, and an existing folder keeps running while its deal is
-   * fixed — nothing is silently switched off underneath a creator.
-   *
-   * ⚠️ NEVER FOR A BRAND-OWNED DEAL. The campaign PATCH strips `defaultHashtags`
-   * for brand-sponsored replicas, so the creator has no control that could
-   * satisfy the block — gating them would be a dead end with no way out.
+   * The editor above (`SetDefaultHashtagsPrompt`) stays — the owner still wants
+   * to be able to SET the campaign default from this panel. Only the compulsion
+   * is gone, so this flag now drives one neutral line of copy and nothing else.
    */
-  const driveCampaignNeedsHashtags = Boolean(
+  const driveCampaignHasNoHashtags = Boolean(
     driveCampaign &&
       !driveCampaignHashtagsAreBrandOwned &&
       !(driveCampaign.defaultHashtags ?? "").trim(),
   );
-  const DRIVE_HASHTAGS_REQUIRED_MESSAGE =
-    "Set the default hashtags for this UGC Deal first. Every video this folder posts uses them.";
   // YouTube is excluded from Drive Watch: every YouTube upload requires
   // YouTube needs per-post settings (privacy + an explicit COPPA
   // made-for-kids choice; category for direct accounts). These are now
@@ -760,6 +803,19 @@ export function DriveAutoPostSettings({
           const validIds = driveCampaignAccounts.map((a) => a.id);
           setDriveSelectedAccounts(new Set(validIds));
         }
+        // ⛳ Re-apply anything chosen before the Google consent redirect — see
+        // `readDrivePendingChoice`. ONLY over a field the server has never
+        // stored (`null`), so a parked choice can never beat a saved one.
+        const pending = readDrivePendingChoice(driveCampaignId);
+        if (pending) {
+          if (data?.captionMode == null && pending.captionMode) {
+            setCaptionMode(normalizeDriveCaptionMode(pending.captionMode));
+            setCustomCaption(pending.customCaption ?? "");
+          }
+          if (data?.premiumRail == null && pending.premiumRail != null) {
+            setDrivePremiumRail(pending.premiumRail);
+          }
+        }
       })
       .catch(() => setDriveWatch(null))
       .finally(() => setDriveWatchLoading(false));
@@ -918,12 +974,6 @@ export function DriveAutoPostSettings({
       toast.error("Please select a UGC deal first.");
       return;
     }
-    // See `driveCampaignNeedsHashtags`: a folder is never connected without the
-    // hashtags every one of its posts will carry.
-    if (driveCampaignNeedsHashtags) {
-      toast.error(DRIVE_HASHTAGS_REQUIRED_MESSAGE);
-      return;
-    }
     oauthPendingRef.current = true;
     // launchOAuthWithPopupFallback (NOT openOAuthPopup): a BLOCKED desktop popup
     // now falls back to a same-tab redirect instead of doing nothing; mobile
@@ -1000,15 +1050,16 @@ export function DriveAutoPostSettings({
           .map((a) => a.id),
       ),
     );
+    if (driveChoicesArePending) {
+      writeDrivePendingChoice(driveCampaignId, {
+        premiumRail: next === "BOOSTED",
+      });
+    }
     toast.info(railSwitchNotice(next));
   };
 
   const handleSaveDriveSettings = async () => {
     if (!driveCampaignId) return;
-    if (driveCampaignNeedsHashtags) {
-      toast.error(DRIVE_HASHTAGS_REQUIRED_MESSAGE);
-      return;
-    }
     if (!selectedFolderId) {
       toast.error("Please select a folder.");
       return;
@@ -1181,6 +1232,8 @@ export function DriveAutoPostSettings({
 
       const updated = (await res.json()) as DriveWatchConfig;
       setDriveWatch(updated);
+      // The parked pre-consent choice has now been persisted server-side.
+      clearDrivePendingChoice(driveCampaignId);
       toast.success("Drive auto-post settings saved!");
     } catch (err) {
       reportDriveFailure(
@@ -1321,10 +1374,19 @@ export function DriveAutoPostSettings({
   const hasExistingDriveConnection = Boolean(driveWatch?.driveConnected);
   const readOnlyTrialView = !isPro && hasExistingDriveConnection;
   const lockedNoAccess = !isPro && !hasExistingDriveConnection;
-  /** Caption mode rides the drive-watch PATCH, so it is writable exactly when
-   *  that row exists and this view is allowed to act on it. */
-  const captionEditable =
-    Boolean(driveWatch?.driveConnected) && !readOnlyTrialView;
+  /**
+   * ⛳ CLICKABLE BEFORE THE FOLDER IS CONNECTED — owner, 2026-09-02: *"Also I'm
+   * not able to switch options for some reason"*. This used to also require
+   * `driveWatch?.driveConnected`, which made the first control in the section
+   * permanently grey for every creator who had not finished the Google consent.
+   * The choice now survives that consent via `writeDrivePendingChoice`, so
+   * there is nothing left to protect against. The read-only trial view still
+   * withholds it: that view withholds ACTIONS, not information.
+   */
+  const captionEditable = !readOnlyTrialView;
+  /** True while a choice can only be parked, not saved — there is no watch row
+   *  to PATCH yet, so the Save button does not exist. */
+  const driveChoicesArePending = !driveWatch?.driveConnected;
 
   return (
     <div className="space-y-4">
@@ -1442,12 +1504,14 @@ export function DriveAutoPostSettings({
                 <label className="flex items-center gap-2 text-sm font-medium text-themed-muted mb-2">
                   <Hash className="w-4 h-4" />
                   Default hashtags
-                  {driveCampaignNeedsHashtags && (
+                  {/* Optional, and said plainly: an empty value is a normal,
+                      supported state, not a warning. */}
+                  {driveCampaignHasNoHashtags && (
                     <span
-                      className="text-xs font-normal text-[var(--color-warning)]"
-                      data-testid="drive-hashtags-required"
+                      className="text-xs font-normal text-themed-dim"
+                      data-testid="drive-hashtags-optional"
                     >
-                      Required before this folder can post
+                      Optional: posts go out with no hashtags when none are set
                     </span>
                   )}
                 </label>
@@ -1503,6 +1567,68 @@ export function DriveAutoPostSettings({
                     : "space-y-5"
                 }
               >
+                {/* ⛳ THE FOLDER'S RAIL — SURFACED, NOT REBUILT. Owner,
+                    2026-09-02: *"And if it's a boosted campaign, there should
+                    be a setting to either post normally or with boosted"*. The
+                    control already existed (owner, 2026-08-31) and was already
+                    wired to `premiumRail` — it was simply mounted ~300 lines
+                    down inside the `driveWatch?.driveConnected` block, so a
+                    creator who had not finished the Google consent could not
+                    see it, which reads exactly like it was never built. It now
+                    sits beside the caption card, and the choice survives the
+                    consent redirect the same way the caption does.
+
+                    ⚠️ BOOSTED DEALS ONLY. Owner: *"Do not show the control at
+                    all on a normal deal"* — the boosted rail is unreachable
+                    there, so the block does not render, advice included.
+                    `stampPremiumRail`'s contract is untouched: the campaign
+                    GATES, the folder CHOOSES, null follows the campaign, and a
+                    NORMAL deal is never boosted whatever is stored. */}
+                {driveCampaignBoosted && !readOnlyTrialView && (
+                  <div
+                    className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4 space-y-2"
+                    data-testid="drive-premium-rail-block"
+                  >
+                    <h3 className="text-sm font-medium text-themed-muted flex items-center gap-2">
+                      <Zap className="w-4 h-4" />
+                      Posting rail
+                    </h3>
+                    <PostRailChoice
+                      boostLive={driveCampaignBoosted}
+                      rail={driveRail}
+                      onRailChange={handleDriveRailChange}
+                      testId="drive-premium-rail-toggle"
+                    />
+                    {/* ⛳ ONE SCHEDULER, ONE RULE DIFFERENCE (owner ruling,
+                        2026-09-02). Boosted and normal share every scheduling
+                        control; the only difference is the lead time, and that
+                        is already ONE predicate — `scheduleLeadTime`, which
+                        lib/drive/schedule-time.ts already calls for the folder's
+                        resolved rail. So this line READS the label off that same
+                        function rather than writing "3 hours" out a second time,
+                        and it reacts to the toggle above because `driveRail`
+                        does. The shared control's copy is written for ONE post;
+                        this is a folder default charged for every import, so the
+                        scope has to be said here too. */}
+                    {driveRail === "BOOSTED" && (
+                      <p
+                        className="text-xs text-themed-dim"
+                        data-testid="drive-rail-scope-note"
+                      >
+                        This is the default for every video this folder
+                        auto-posts, and boosted posts are scheduled at least{" "}
+                        {scheduleLeadTime({ boosted: true }).label} ahead so the
+                        partner can deliver them.
+                      </p>
+                    )}
+                    {driveChoicesArePending && (
+                      <p className="text-xs text-themed-dim">
+                        Saved with the folder when you connect Drive below.
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {/* ⛳ CAPTION — HOISTED TO THE TOP OF THE SECTION AND NO LONGER
                     HIDDEN UNTIL A FOLDER IS CONNECTED. Owner, 2026-09-02: *"I
                     dont see the ui for caption setting on google drive, it
@@ -1543,7 +1669,14 @@ export function DriveAutoPostSettings({
                         type="radio"
                         name="driveCaptionMode"
                         checked={captionMode === DRIVE_CAPTION_MODE_FILENAME}
-                        onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_FILENAME)}
+                        onChange={() => {
+                          setCaptionMode(DRIVE_CAPTION_MODE_FILENAME);
+                          if (driveChoicesArePending) {
+                            writeDrivePendingChoice(driveCampaignId, {
+                              captionMode: DRIVE_CAPTION_MODE_FILENAME,
+                            });
+                          }
+                        }}
                         disabled={!captionEditable}
                         className="accent-[var(--color-primary)] mt-1"
                         data-testid="drive-caption-mode-filename"
@@ -1565,7 +1698,14 @@ export function DriveAutoPostSettings({
                         type="radio"
                         name="driveCaptionMode"
                         checked={captionMode === DRIVE_CAPTION_MODE_CUSTOM}
-                        onChange={() => setCaptionMode(DRIVE_CAPTION_MODE_CUSTOM)}
+                        onChange={() => {
+                          setCaptionMode(DRIVE_CAPTION_MODE_CUSTOM);
+                          if (driveChoicesArePending) {
+                            writeDrivePendingChoice(driveCampaignId, {
+                              captionMode: DRIVE_CAPTION_MODE_CUSTOM,
+                            });
+                          }
+                        }}
                         disabled={!captionEditable}
                         className="accent-[var(--color-primary)] mt-1"
                         data-testid="drive-caption-mode-custom"
@@ -1580,7 +1720,15 @@ export function DriveAutoPostSettings({
                         {captionMode === DRIVE_CAPTION_MODE_CUSTOM && (
                           <textarea
                             value={customCaption}
-                            onChange={(e) => setCustomCaption(e.target.value)}
+                            onChange={(e) => {
+                              setCustomCaption(e.target.value);
+                              if (driveChoicesArePending) {
+                                writeDrivePendingChoice(driveCampaignId, {
+                                  captionMode: DRIVE_CAPTION_MODE_CUSTOM,
+                                  customCaption: e.target.value,
+                                });
+                              }
+                            }}
                             maxLength={DRIVE_CAPTION_MAX_LENGTH}
                             rows={3}
                             disabled={!captionEditable}
@@ -1591,12 +1739,16 @@ export function DriveAutoPostSettings({
                         )}
                       </div>
                     </label>
-                    {!captionEditable && (
+                    {/* Not a lock any more — the radios are live. This only
+                        says WHEN the choice is written: it is kept for this tab
+                        and saved with the folder on the first save after the
+                        Google consent. */}
+                    {captionEditable && driveChoicesArePending && (
                       <p
                         className="text-xs text-themed-dim"
-                        data-testid="drive-caption-locked-note"
+                        data-testid="drive-caption-pending-note"
                       >
-                        Connect the Drive folder below to change this. New
+                        Saved with the folder when you connect Drive below. New
                         folders start on the file name.
                       </p>
                     )}
@@ -1625,23 +1777,11 @@ export function DriveAutoPostSettings({
                         variant="primary"
                         size="sm"
                         onClick={handleConnectDrive}
-                        disabled={driveCampaignNeedsHashtags}
                         data-testid="drive-connect-button"
                       >
                         <HardDrive className="w-4 h-4 mr-2" />
                         Connect Google Drive
                       </Button>
-                      {/* The reason is said HERE, beside the disabled control,
-                          not only in the toast the click would have raised —
-                          the fix is the editor two blocks up. */}
-                      {driveCampaignNeedsHashtags && (
-                        <p
-                          className="text-xs text-[var(--color-warning)]"
-                          data-testid="drive-connect-blocked-hashtags"
-                        >
-                          {DRIVE_HASHTAGS_REQUIRED_MESSAGE}
-                        </p>
-                      )}
                     </div>
                   ) : (
                     /* Connected */
@@ -1797,42 +1937,6 @@ export function DriveAutoPostSettings({
                     sits at the top of the section — see its own note there. */}
                 {driveWatch?.driveConnected && !readOnlyTrialView && (
                   <>
-                    {/* ⛳ THE FOLDER'S RAIL (owner, 2026-08-31: *"for Boosted
-                        campaigns on the Google Drive thing, the user should be
-                        able to select if they want it normally posted or
-                        Boosted"*). The SHARED control, not a second one — it is
-                        the same switch, wording and warm-up advice the composer
-                        and the planner slide-out mount, so the three cannot
-                        drift. A NORMAL deal renders only the advice: the boosted
-                        rail is unreachable there, not merely unselected. */}
-                    <div
-                      className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4 space-y-2"
-                      data-testid="drive-premium-rail-block"
-                    >
-                      <h3 className="text-sm font-medium text-themed-muted flex items-center gap-2">
-                        <Zap className="w-4 h-4" />
-                        Posting rail
-                      </h3>
-                      <PostRailChoice
-                        boostLive={driveCampaignBoosted}
-                        rail={driveRail}
-                        onRailChange={handleDriveRailChange}
-                        testId="drive-premium-rail-toggle"
-                      />
-                      {driveCampaignBoosted && (
-                        /* The shared control's copy is written for ONE post.
-                           This is a FOLDER default charged for every import, so
-                           the scope has to be said here or the price the creator
-                           reads is the wrong one by a factor of however many
-                           videos a day they upload. */
-                        <p className="text-xs text-themed-dim">
-                          This is the default for every video this folder
-                          auto-posts, and boosted posts need 3 hours of lead time
-                          so the partner can deliver them.
-                        </p>
-                      )}
-                    </div>
-
                     <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-4">
                       <h3 className="text-sm font-medium text-themed-muted mb-3 flex items-center gap-2">
                         <Clock className="w-4 h-4" />
