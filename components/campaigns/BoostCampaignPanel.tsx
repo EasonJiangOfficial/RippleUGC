@@ -245,6 +245,36 @@ export function BoostCampaignPanel({
    * where the CTA is absent, which is the owner's 2026-08-27 rule (*"have the
    * booking button always availble on the page"*) intact.
    */
+  /**
+   * ⛳⛳ 2026-09-01 — THE BOOKING BUTTON IS NO LONGER GATED ON THE CALL BEING
+   * OUTSTANDING. Owner, on a boosted UGC Deal with all four platforms
+   * unconnected: *"wheres the book call button on this, its cgone"*.
+   *
+   * WHAT WAS WRONG, AND IT WAS THE GATE, NOT A MISSING BUTTON. Until today
+   * this deal page carried FIVE booking controls: one per platform card, from
+   * `BoostedAccountCards`' own `/api/creator/partner-call` fetch, plus this
+   * one. The per-platform four went (owner, same day: *"move book meeting
+   * button to only one place on the card"*), which left this as the ONLY one
+   * — and this one was conditional on `partnerCallRequired`, so any state
+   * where that is false had a deal telling the creator to book a call with
+   * nothing to press. Four redundant buttons had been hiding a gated survivor.
+   *
+   * ⛔ SO THE BUTTON NOW ASKS ONLY "IS THERE SOMEWHERE TO BOOK": a boosted
+   * deal with a configured URL always shows it. `partnerCallRequired` still
+   * governs the SENTENCE beside it ("Last step: connect your accounts"),
+   * which is genuinely about an outstanding call — but never the control.
+   * A creator whose call is already marked can still need another one, and
+   * that was already the owner's rule on 2026-08-27: *"have the booking
+   * button always availble on the page"*.
+   *
+   * ⛔ AND A DEAL WITH NOTHING CONNECTED IS THE STATE THAT MATTERS MOST. It is
+   * exactly when the call is the only way forward, so nothing here may read
+   * the account count. Pinned by the zero-accounts case in this component's
+   * test file.
+   */
+  const showBookingButton = Boolean(
+    preview.eligible && preview.boosted && preview.partnerCallBookingUrl,
+  );
   const showPartnerCall =
     preview.eligible && preview.boosted && Boolean(preview.partnerCallRequired);
   /**
@@ -259,11 +289,23 @@ export function BoostCampaignPanel({
 
   return (
     <div className={flush ? "space-y-4" : "surface-card space-y-4 p-5"}>
-      <div className="min-w-0 space-y-1.5">
-        <p className="font-mono text-micro uppercase text-themed-muted">
-          Fulfilment
-        </p>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {/* ⛳⛳ ONE LINE, NOT FOUR (owner, 2026-09-01, on a screenshot of this
+          block: *"all this could be on one line use up the space better"*).
+          The chip, the since-date, both counts and the booking action were
+          four stacked rows separated by hairlines, each about a third of the
+          card wide, with the whole right-hand side empty. They are one flex
+          row now: the rules are gone (they were dividing a single fact into
+          four), and the booking group takes `sm:ms-auto` so it lands at the
+          right edge instead of leaving that space blank.
+
+          ⚠️ IT WRAPS, IT DOES NOT SQUEEZE. `flex-wrap` on the row and
+          `whitespace-nowrap` inside each group means a 390px phone stacks the
+          three groups whole; nothing breaks "1 of 1" across two lines. */}
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="font-mono text-micro uppercase text-themed-muted">
+            Fulfilment
+          </p>
           {/* ⛳⛳ ONE "BOOSTED", NOT THREE (owner, 2026-08-31, on a screenshot
               of this panel: *"this is too much text, redesign this to express
               it in i icons or ui somewhere or simplify it into a few words"*).
@@ -328,51 +370,130 @@ export function BoostCampaignPanel({
             )}
           </InfoTip>
         </div>
-      </div>
 
-      {/* ── The inclusion counter. Fact (2): how much is left before it costs. ── */}
+        {/* ── The inclusion counter. Fact (2): how much is left before it costs. ── */}
       {/* ⛳ NO CREDIT BALANCE HERE (owner, 2026-09-01: *"combine these
           sections, dont mention credit balance"*). The stat was deleted from
           the VIEW only: `balanceCredits` still crosses the wire, because the
           same payload's `shortfallCredits` is what prints "you are N credits
           short" on the confirm step, and the ledger is untouched. Two stats
-          left, so the row is a FLEX row, not a grid: a 2-of-3 grid left a dead
-          third column and a 2-of-2 grid pushed the two numbers half a screen
-          apart. */}
-      {preview.eligible && (
-        <dl className="flex flex-wrap gap-x-12 gap-y-3 border-t border-[var(--hairline)] pt-4">
-          <div>
-            <dt className="font-mono text-micro uppercase text-themed-muted">
-              Included used
-            </dt>
-            <dd
-              data-testid="boost-included-used"
-              className="mt-1 font-mono text-mono-data tabular-nums text-themed"
+          left, and they are INLINE now — label then number on one line each,
+          instead of a stacked label over a number. Two lines of height became
+          one, which is what let the whole block collapse to a single row.
+
+          ⛔ AND THEY STAY TWO STATS, EACH WITH ITS OWN LABEL. They both read
+          "1 of 1" on a Pro deal with one boost, which is exactly the moment a
+          reader assumes the label is duplicated — so each label sits directly
+          against its own number rather than in a header row that could be read
+          as belonging to either. They answer different questions: how much of
+          the PLAN'S ALLOWANCE is spent, and how many are LIVE against the
+          ceiling. Merging them would delete the fact that explains why the
+          next boost costs. */}
+        {preview.eligible && (
+          <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+            <div className="flex items-baseline gap-2 whitespace-nowrap">
+              <dt className="font-mono text-micro uppercase text-themed-muted">
+                Included used
+              </dt>
+              <dd
+                data-testid="boost-included-used"
+                className="font-mono text-mono-data tabular-nums text-themed"
+              >
+                {unlimitedIncluded
+                  ? "Unlimited"
+                  : `${Math.min(preview.activeCount, preview.entitledCount ?? 0)} of ${preview.entitledCount ?? 0}`}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-2 whitespace-nowrap">
+              <dt className="font-mono text-micro uppercase text-themed-muted">
+                Boosted now
+              </dt>
+              {/* ⛳ THE CEILING, ON SCREEN. "2 of 3" is the fact that explains
+                  why a 4th is refused, and it is a DIFFERENT number from
+                  "Included used" beside it (Pro: 1 free, 3 allowed). Max has
+                  no denominator to print. */}
+              <dd
+                data-testid="boost-active-of-ceiling"
+                className="font-mono text-mono-data tabular-nums text-themed"
+              >
+                {isUnlimitedIncluded(preview.ceilingCount)
+                  ? preview.activeCount
+                  : `${preview.activeCount} of ${preview.ceilingCount ?? 0}`}
+              </dd>
+            </div>
+          </dl>
+        )}
+
+        {/* ── ⛳⛳ THE CALL, AFTER THE BOOST — A NEXT STEP, NOT A BLOCKER ────
+            Owner, 2026-08-31: *"yeah require a booked meeting to get social
+            media accounts set up for boosted campaigns but dont make it make the
+            boosted account pending"*.
+
+            ⚠️ THE CONDITION IS `preview.boosted`, THE EXACT OPPOSITE OF WHAT IT
+            WAS. This block used to render INSTEAD of the boost button and gated
+            the purchase; it now renders only ONCE THE DEAL IS BOOSTED AND PAID,
+            because that is when connecting accounts becomes the next thing to
+            do. A creator whose call has not happened has still bought exactly
+            what they bought.
+
+            ⛔ THE COPY CARRIES THAT DIFFERENCE AND MUST KEEP CARRYING IT. Not
+            "book before boosting" (their purchase is done), not "waiting" or
+            "pending" (nothing is). It names the ONE thing the call unlocks:
+            getting their handles connected.
+
+            ⛳⛳ FOUR SENTENCES BECAME FIVE WORDS AND A BUTTON (owner,
+            2026-08-31: *"this is too much text ... simplify it into a few
+            words"*). Three separate paragraphs explained the same call: a
+            heading, a 41-word "why", and a 26-word "who ticks it off". The
+            ACTION is what has to be unmissable, so the action leads and the
+            three paragraphs collapsed into the one `i` beside it. The
+            "there is nothing to tick off here" half is still the SHARED
+            `PARTNER_CALL_PARTNER_MARKS_COPY`, not a local restatement, so this
+            panel, the wizard step and the creator card cannot drift apart. */}
+        {showBookingButton && (
+          <div
+            data-testid="boost-partner-call"
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:ms-auto"
+          >
+            {preview.partnerCallBookingUrl && (
+              <a
+                href={preview.partnerCallBookingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="boost-partner-call-book"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 border border-[var(--border-strong)] px-3.5 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+              >
+                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                Book the setup call
+              </a>
+            )}
+            {/* ⛳ THE SENTENCE IS THE PART THAT IS ABOUT AN OUTSTANDING CALL,
+                so it keeps the `partnerCallRequired` gate the BUTTON gave up.
+                Once the partner has marked the call, "Last step" is no longer
+                true, but the way to book another one still has to be here. */}
+            {showPartnerCall && (
+              <p className="min-w-0 text-body-sm text-themed-muted">
+                Last step: connect your accounts.
+              </p>
+            )}
+            {/* ⛔ NO ATTEST BUTTON (owner 2026-08-26): "on the creator side you
+                cant mark the call as booked from creator side, the admin partner
+                can only do that". The booking link stays; the tick moved to
+                POST /api/admin/partner-calls behind the PARTNER_CALLS
+                capability. */}
+            <InfoTip
+              side="top"
+              label="About the setup call"
+              testId="boost-partner-call-partner-marks"
             >
-              {unlimitedIncluded
-                ? "Unlimited"
-                : `${Math.min(preview.activeCount, preview.entitledCount ?? 0)} of ${preview.entitledCount ?? 0}`}
-            </dd>
+              This UGC Deal is boosted and live. On the call a Ripple partner logs
+              into your social accounts and connects them on that call, the one
+              part of setup that cannot be done self serve on a boosted deal.{" "}
+              {PARTNER_CALL_PARTNER_MARKS_COPY}
+            </InfoTip>
           </div>
-          <div>
-            <dt className="font-mono text-micro uppercase text-themed-muted">
-              Boosted now
-            </dt>
-            {/* ⛳ THE CEILING, ON SCREEN. "2 of 3" is the fact that explains
-                why a 4th is refused, and it is a DIFFERENT number from
-                "Included used" above (Pro: 1 free, 3 allowed). Max has no
-                denominator to print. */}
-            <dd
-              data-testid="boost-active-of-ceiling"
-              className="mt-1 font-mono text-mono-data tabular-nums text-themed"
-            >
-              {isUnlimitedIncluded(preview.ceilingCount)
-                ? preview.activeCount
-                : `${preview.activeCount} of ${preview.ceilingCount ?? 0}`}
-            </dd>
-          </div>
-        </dl>
-      )}
+        )}
+      </div>
 
       {/* ── Not on a plan that can boost at all. Say what would change it. ── */}
       {!preview.eligible && (
@@ -472,70 +593,6 @@ export function BoostCampaignPanel({
           >
             Boost this UGC Deal
           </Button>
-        </div>
-      )}
-
-      {/* ── ⛳⛳ THE CALL, AFTER THE BOOST — A NEXT STEP, NOT A BLOCKER ────
-          Owner, 2026-08-31: *"yeah require a booked meeting to get social
-          media accounts set up for boosted campaigns but dont make it make the
-          boosted account pending"*.
-
-          ⚠️ THE CONDITION IS `preview.boosted`, THE EXACT OPPOSITE OF WHAT IT
-          WAS. This block used to render INSTEAD of the boost button and gated
-          the purchase; it now renders only ONCE THE DEAL IS BOOSTED AND PAID,
-          because that is when connecting accounts becomes the next thing to
-          do. A creator whose call has not happened has still bought exactly
-          what they bought.
-
-          ⛔ THE COPY CARRIES THAT DIFFERENCE AND MUST KEEP CARRYING IT. Not
-          "book before boosting" (their purchase is done), not "waiting" or
-          "pending" (nothing is). It names the ONE thing the call unlocks:
-          getting their handles connected.
-
-          ⛳⛳ FOUR SENTENCES BECAME FIVE WORDS AND A BUTTON (owner,
-          2026-08-31: *"this is too much text ... simplify it into a few
-          words"*). Three separate paragraphs explained the same call: a
-          heading, a 41-word "why", and a 26-word "who ticks it off". The
-          ACTION is what has to be unmissable, so the action leads and the
-          three paragraphs collapsed into the one `i` beside it. The
-          "there is nothing to tick off here" half is still the SHARED
-          `PARTNER_CALL_PARTNER_MARKS_COPY`, not a local restatement, so this
-          panel, the wizard step and the creator card cannot drift apart. */}
-      {showPartnerCall && (
-        <div
-          data-testid="boost-partner-call"
-          className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-[var(--hairline)] pt-4"
-        >
-          {preview.partnerCallBookingUrl && (
-            <a
-              href={preview.partnerCallBookingUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="boost-partner-call-book"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 border border-[var(--border-strong)] px-3.5 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
-            >
-              <CalendarClock className="h-4 w-4" aria-hidden="true" />
-              Book the setup call
-            </a>
-          )}
-          <p className="min-w-0 text-body-sm text-themed-muted">
-            Last step: connect your accounts.
-          </p>
-          {/* ⛔ NO ATTEST BUTTON (owner 2026-08-26): "on the creator side you
-              cant mark the call as booked from creator side, the admin partner
-              can only do that". The booking link stays; the tick moved to
-              POST /api/admin/partner-calls behind the PARTNER_CALLS
-              capability. */}
-          <InfoTip
-            side="top"
-            label="About the setup call"
-            testId="boost-partner-call-partner-marks"
-          >
-            This UGC Deal is boosted and live. On the call a Ripple partner logs
-            into your social accounts and connects them on that call, the one
-            part of setup that cannot be done self serve on a boosted deal.{" "}
-            {PARTNER_CALL_PARTNER_MARKS_COPY}
-          </InfoTip>
         </div>
       )}
 
@@ -687,7 +744,13 @@ export function BoostCampaignPanel({
           offer is opened. Two ids keep both properties assertable.
 
           No URL configured ⇒ nothing rendered, never a dead link. */}
-      {preview.partnerCallBookingUrl && !showPartnerCall && (
+      {/* ⛳ `!preview.boosted` (2026-09-01), NOT `!showPartnerCall`. A boosted
+          deal now always renders the real button above, so this footnote would
+          be a SECOND booking control on it — the duplication the owner removed
+          today. It stays exactly where it always was for a NORMAL deal, which
+          has no button and still owes the creator a destination (owner
+          2026-08-27: *"have the booking button always availble on the page"*).*/}
+      {preview.partnerCallBookingUrl && !preview.boosted && (
         <div className="border-t border-[var(--hairline)] pt-3">
           <a
             href={preview.partnerCallBookingUrl}

@@ -353,8 +353,24 @@ describe("boosting is ONE-WAY for a creator", () => {
 describe("the booking calendar is always reachable", () => {
   const BOOKING = "https://calendar.app.google/qxYquvptmbEYugkJA";
 
+  /**
+   * ⛳ EVERY STATE STILL REACHES THE CALENDAR. What changed on 2026-09-01 is
+   * WHICH control carries it on a BOOSTED deal, not whether one exists.
+   *
+   * A boosted deal now renders the real button (`boost-partner-call-book`),
+   * because it is the only booking control left on that page since the four
+   * per-platform ones were removed — so a quiet footnote is no longer enough,
+   * and having both would be the duplication the owner asked us to end. Every
+   * other state keeps the footnote exactly as before. The third element of
+   * each row is the id that must carry it, so this table asserts the SAME
+   * property it always did and additionally records where each state puts it.
+   */
   const states = [
-    ["a NORMAL deal, offer not opened", { blockedReason: null, partnerCallBookingUrl: BOOKING }],
+    [
+      "a NORMAL deal, offer not opened",
+      { blockedReason: null, partnerCallBookingUrl: BOOKING },
+      "boost-booking-link",
+    ],
     [
       "a deal blocked on the partner call",
       {
@@ -362,26 +378,32 @@ describe("the booking calendar is always reachable", () => {
         partnerCallRequired: true,
         partnerCallBookingUrl: BOOKING,
       },
+      "boost-booking-link",
     ],
     [
       "a deal that is ALREADY boosted",
       { boosted: true, activeCount: 1, blockedReason: null, partnerCallBookingUrl: BOOKING },
+      "boost-partner-call-book",
     ],
     [
       "an INELIGIBLE plan",
       { eligible: false, blockedReason: "PLAN_NOT_ELIGIBLE", partnerCallBookingUrl: BOOKING },
+      "boost-booking-link",
     ],
   ] as const;
 
-  for (const [name, over] of states) {
+  for (const [name, over, testId] of states) {
     it(`is present on ${name}`, async () => {
       fetchMock.mockResolvedValue({ ok: true, json: async () => preview(over) });
       render(<BoostCampaignPanel campaignId="c1" />);
 
-      const link = await screen.findByTestId("boost-booking-link");
+      const link = await screen.findByTestId(testId);
       expect(link).toHaveAttribute("href", BOOKING);
       expect(link).toHaveAttribute("target", "_blank");
       expect(link.getAttribute("rel")).toContain("noopener");
+      // ⛔ And exactly one way in, in every state. Two was the bug before
+      // today; zero was the bug this morning.
+      expect(screen.getAllByRole("link", { name: /book|calendar/i })).toHaveLength(1);
     });
   }
 
@@ -528,6 +550,88 @@ describe("⛔ the silences", () => {
     // Already boosted, so nothing here offers to buy it again.
     expect(screen.queryByRole("button", { name: /Boost this UGC Deal: included/i })).toBeNull();
     expect(screen.queryByTestId("boost-offer-open")).toBeNull();
+  });
+
+  /**
+   * ⛳⛳ THE REGRESSION OF 2026-09-01, PINNED. Owner, on a boosted UGC Deal
+   * with all four platforms unconnected: *"wheres the book call button on
+   * this, its cgone"*.
+   *
+   * WHY NOTHING CAUGHT IT. The deal page used to carry FIVE booking controls
+   * — one on each platform card plus this one — so the four hid the fact that
+   * this one was gated on `partnerCallRequired`. The moment the four were
+   * removed (owner, same day: *"move book meeting button to only one place on
+   * the card"*), every state where that flag is false became a deal that tells
+   * the creator to book a call and offers nothing to press.
+   *
+   * The wire below is the OWNER'S ACTUAL DEAL, read off the live preview:
+   * MAX (`entitledCount` 3, `ceilingCount` null = unlimited), one boost live,
+   * and ZERO connected accounts — the state his screenshot showed, and the one
+   * where the call is the only way forward.
+   */
+  describe("the ONE booking control, in the states that broke", () => {
+    const BOOKING = "https://calendar.app.google/qxYquvptmbEYugkJA";
+    const OWNER_DEAL = {
+      boosted: true,
+      eligible: true,
+      activeCount: 1,
+      entitledCount: 3,
+      // ⛔ `null` is UNLIMITED on this wire, never zero. A MAX ceiling.
+      ceilingCount: null,
+      blockedReason: null,
+      partnerCallBookingUrl: BOOKING,
+    } as const;
+
+    it("renders on a boosted deal with NOTHING connected and the call still owed", async () => {
+      await mountWith(preview({ ...OWNER_DEAL, partnerCallRequired: true }));
+
+      expect(
+        (await screen.findByTestId("boost-partner-call-book")).getAttribute("href"),
+      ).toBe(BOOKING);
+      // The sentence belongs to the outstanding call, so it is here too.
+      expect(screen.getByText(/Last step: connect your accounts/i)).toBeTruthy();
+    });
+
+    it("STILL renders once the partner has marked the call — the button is not gated on it", async () => {
+      await mountWith(preview({ ...OWNER_DEAL, partnerCallRequired: false }));
+
+      // ⛔ THIS IS THE BUG. `partnerCallRequired: false` used to delete the
+      // only booking control on the card and leave a boosted deal with no way
+      // to reach the calendar at all.
+      expect(
+        (await screen.findByTestId("boost-partner-call-book")).getAttribute("href"),
+      ).toBe(BOOKING);
+      // "Last step" is no longer true, so it does stand down.
+      expect(screen.queryByText(/Last step: connect your accounts/i)).toBeNull();
+    });
+
+    it("is exactly ONE control, never two", async () => {
+      await mountWith(preview({ ...OWNER_DEAL, partnerCallRequired: false }));
+
+      await screen.findByTestId("boost-partner-call-book");
+      // The quiet footnote is for a NORMAL deal, which has no button.
+      expect(screen.queryByTestId("boost-booking-link")).toBeNull();
+      expect(screen.getAllByRole("link", { name: /book|calendar/i })).toHaveLength(1);
+    });
+
+    it("a NORMAL deal keeps the quiet footnote and grows no button", async () => {
+      await mountWith(
+        preview({ boosted: false, blockedReason: null, partnerCallBookingUrl: BOOKING }),
+      );
+
+      expect(await screen.findByTestId("boost-booking-link")).toBeTruthy();
+      expect(screen.queryByTestId("boost-partner-call-book")).toBeNull();
+    });
+
+    it("renders nothing to press when no booking URL is configured — never a dead link", async () => {
+      await mountWith(
+        preview({ ...OWNER_DEAL, partnerCallRequired: true, partnerCallBookingUrl: null }),
+      );
+
+      await screen.findByTestId("boost-included-used");
+      expect(screen.queryByTestId("boost-partner-call-book")).toBeNull();
+      expect(screen.queryByTestId("boost-booking-link")).toBeNull();
+    });
   });
 
   // ⛔ RE-EXPRESSED 2026-08-26, and again 2026-08-31 for the boosted case.
