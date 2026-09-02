@@ -85,10 +85,9 @@ export interface EditingJobsListProps {
 
 /** The tint tokens. Semantic key in, token out, so the pure module stays pure. */
 const TINT: Record<JobTint, { row: string; rail: string }> = {
-  review: {
-    row: "bg-[color-mix(in_srgb,var(--color-success)_7%,var(--surface))]",
-    rail: "bg-[var(--color-success)]",
-  },
+  // ⛔ NO GREEN TINT. The `review` key lived here until 2026-09-01 and put a
+  // green rail under the creator's DELIVERED row, which now wears an amber
+  // badge. See the JobTint doc comment in lib/editing/jobs-list.ts.
   active: {
     row: "bg-[color-mix(in_srgb,var(--color-warning)_7%,var(--surface))]",
     rail: "bg-[var(--color-warning)]",

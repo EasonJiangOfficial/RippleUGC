@@ -465,14 +465,27 @@ export const PAUSED_BADGE_LABEL = EN(PAUSED_BADGE_KEY);
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * The mock tints rows by state: green = ready to review, amber = in flight,
- * plain = the rest.
+ * Two tints, not three: AMBER means somebody still owes a move on this row,
+ * plain means nobody does.
+ *
+ * ⚠️ THERE WAS A THIRD, `"review"`, AND IT PAINTED A GREEN RAIL UNDER AN
+ * AMBER BADGE. It existed for exactly one case — the creator looking at
+ * DELIVERED — and it was fine while that badge was green too. On 2026-09-01
+ * the badge moved to amber (`CREATOR_EDITING_STATE_META`, the fix for two
+ * states both labelled "Delivered"), which left the loudest signal on the row
+ * saying "settled" while the word next to it asked the creator to decide. A
+ * colour is read before a label is, so the row was lying first and correcting
+ * itself second.
+ *
+ * Green now carries ONE meaning across this surface — settled — and no tint
+ * spends it, because a settled row needs no tint at all. `IN_USE` and
+ * `EDITOR_FINISHED` keep their green BADGES; nothing else was repainted.
  *
  * ⚠️ COLOUR IS NEVER THE ONLY CARRIER. Every tinted row also gets a solid left
  * rail (form) and the badge above says the state in words. Returned as a
  * semantic key so the component picks the token and this file stays pure.
  */
-export type JobTint = "review" | "active" | "none";
+export type JobTint = "active" | "none";
 
 export function jobTint(
   row: EditingJobRow,
@@ -481,9 +494,8 @@ export function jobTint(
 ): JobTint {
   const live = liveStateLine(row, viewer, now);
   if (live?.overdue) return "active";
-  if (needsViewer(row.state, viewer) && row.state !== "READY_TO_SEND") {
-    return viewer === "CREATOR" && row.state === "DELIVERED" ? "review" : "active";
-  }
+  if (needsViewer(row.state, viewer) && row.state !== "READY_TO_SEND")
+    return "active";
   if (row.state === "EDITOR_WORKING" || row.state === "REVISING") return "active";
   return "none";
 }

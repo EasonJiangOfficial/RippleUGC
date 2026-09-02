@@ -432,7 +432,7 @@ export function EditingJobsHarness({
 
       <Section
         title="Creator view"
-        note="Waiting on you means the creator. The delivered cut is the row they have to act on, so it takes the green tint and the top of the default order."
+        note="Waiting on you means the creator. The delivered cut is the row they have to act on, so it takes the amber tint and the top of the default order. Green is now only ever a settled badge, and settled rows carry no tint."
       >
         <EditingJobsList
           viewer="CREATOR"
