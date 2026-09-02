@@ -426,3 +426,37 @@ describe("a finished job survives the post moving on", () => {
     expect(canWithdraw("EDITOR_FINISHED")).toBe(false);
   });
 });
+
+/**
+ * Owner, 2026-09-01: *"for the deliverd appears twice instead of on post
+ * figure out a tasteful solution"*.
+ *
+ * The 2026-09-01 rename of IN_USE to "Delivered" landed on a word `DELIVERED`
+ * already had, and the jobs list draws both states in one column under its
+ * "All" filter, so one green word labelled two different things. That is a
+ * class of bug, not one label: any future rename can re-collide the same way.
+ * So the guard is uniqueness across the WHOLE vocabulary, plus the pairing of
+ * word and hue that keeps the two apart at a glance.
+ */
+describe("the creator's seven badges are seven different badges", () => {
+  it("never gives two states the same word", () => {
+    const labels = CREATOR_EDITING_STATES.map(
+      (state) => CREATOR_EDITING_STATE_META[state].label,
+    );
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it("keeps green for settled and amber for a move somebody owes", () => {
+    // DELIVERED asks the creator to pick a video; IN_USE is the post already
+    // publishing the cut. Same tab boundary, opposite meanings, so they must
+    // not share a colour either.
+    expect(CREATOR_EDITING_STATE_META.DELIVERED.label).toBe("Review the cut");
+    expect(CREATOR_EDITING_STATE_META.DELIVERED.tone).not.toBe(
+      CREATOR_EDITING_STATE_META.IN_USE.tone,
+    );
+    expect(CREATOR_EDITING_STATE_META.IN_USE.label).toBe("Delivered");
+    expect(CREATOR_EDITING_STATE_META.IN_USE.tone).toBe(
+      CREATOR_EDITING_STATE_META.EDITOR_FINISHED.tone,
+    );
+  });
+});

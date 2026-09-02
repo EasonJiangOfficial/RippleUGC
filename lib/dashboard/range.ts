@@ -176,10 +176,13 @@ export function viaRippleLabel(range: DashboardRangeKey): string {
  * (`CreatorAnalyticsBands.tsx`). Mirrors `resolveDashboardWindow`'s own preset
  * semantics (trailing windows ending at now).
  *
- * Every string here is consumed in TWO templates and must be grammatical in
- * both: the card subtitle `Accrued per day · ${span}` and the empty-state copy
- * `No views in the ${span}` (`lib/community/chart-empty-copy.ts`) — which is
- * why "all" reads "all-time range" and not the bare "all time".
+ * Every string here is consumed in the empty-state copy `No views in the
+ * ${span}` (`lib/community/chart-empty-copy.ts`) and must be grammatical
+ * there — which is why "all" reads "all-time range" and not the bare "all
+ * time". It had a SECOND consumer, the card subtitle `Accrued per day ·
+ * ${span}`, deleted on 2026-09-01 (owner: *"accured pay and earnings over time
+ * yeah get rid of it"*), so the card now shows no subtitle at all and this
+ * label survives only for the blank state.
  *
  * `all` used to return "last 30 days", matching a client that sent a hardcoded
  * `window=30d` for the All-time selection. Both halves of that lie are gone:

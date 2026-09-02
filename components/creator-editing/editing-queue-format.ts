@@ -310,18 +310,40 @@ export const CREATOR_EDITING_STATE_META: Record<
     tone: "text-[var(--color-warning)]",
     needsYou: false,
   },
+  /**
+   * ⚠️ IT IS NOT CALLED "Delivered" ANY MORE, AND THAT IS THE FIX FOR A REAL
+   * COLLISION. Owner, 2026-09-01: *"for the deliverd appears twice instead of
+   * on post figure out a tasteful solution"*. The IN_USE rename below took the
+   * word "Delivered", and the "All" filter on the jobs list draws both states
+   * in one column, so two different things wore one green word side by side.
+   *
+   * The state is still `DELIVERED` — the enum, the column derivation and the
+   * editor's own catalogue key are untouched. Only the creator's word changed,
+   * and it changed to the ACTION the state actually gates: the row mounts
+   * `EditorDeliveryCard`, whose whole content is "Use this video" / "Request
+   * changes" / "Keep my original". So the badge names the decision the creator
+   * owes rather than restating what the editor already did.
+   *
+   * ⚠️ NOT "Waiting on you": `liveStateLine` already prints exactly that,
+   * with a span, on the same row (lib/editing/jobs-list.ts). A badge repeating
+   * it would be the third telling of one fact on one card.
+   */
   DELIVERED: {
-    label: "Delivered",
-    tone: "text-[var(--color-success)]",
+    label: "Review the cut",
+    // ⚠️ AMBER, NOT GREEN, AND THE HUE IS HALF THE FIX. Two green badges in
+    // one list read as the same thing at a glance even after the words differ.
+    // Green now means SETTLED on this page and nothing else (IN_USE,
+    // EDITOR_FINISHED); amber means somebody still owes a move (REVISING here
+    // too). Colour is never the only carrier — the word says it as well.
+    tone: "text-[var(--color-warning)]",
     needsYou: true,
   },
   IN_USE: {
     // Owner, 2026-09-01: *"rename 'on the post' to 'delivered'"*. WORDS ONLY —
     // the state is still `IN_USE` (videoId === editedVideoId, the condition
     // that releases the publish hold in lib/posts/editor-hold.ts) and nothing
-    // was renamed in the schema or the state vocabulary. It cannot collide
-    // with the DELIVERED badge on screen: `editingTab` files IN_USE under Done
-    // and DELIVERED under In progress, so the two never share a list.
+    // was renamed in the schema or the state vocabulary. The word is his and
+    // it stays; the state it used to collide with is the one that moved.
     label: "Delivered",
     tone: "text-[var(--color-success)]",
     needsYou: false,
