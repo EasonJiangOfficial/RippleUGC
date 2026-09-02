@@ -1862,6 +1862,43 @@
       0 0 0 2px var(--background),
       0 0 0 4px var(--color-primary);
   }
+
+  /* ── SCOPED-THEME TEXT COLOUR ────────────────────────────────────────────
+     The SAME class of bug as `--card` in this file's header comment, one
+     level up: a theme class SCOPED TO A <div> (every review harness in
+     app/review/harness/**) redefines the TOKENS, but `color` is not a token.
+     `body { color: var(--foreground) }` already FROZE it at the ROOT theme's
+     foreground, and that computed colour inherits straight through the scoped
+     subtree, so anything carrying no colour class of its own paints the WRONG
+     theme's text.
+
+     A native <select> is exactly that: Tailwind preflight gives form controls
+     `color: inherit`, and this repo's selects are `bg-transparent` with no
+     text colour. On /review/harness/boosted-partner-tiktok-settings?theme=dark
+     the "Who can view this video" value MEASURED #08090a on #08090a: 1.00:1,
+     invisible. Found 2026-09-02. Guarded by
+     __tests__/design/scoped-theme-text-colour.test.ts.
+
+     INERT in production, where the ThemeProvider (lib/theme-context.tsx) puts
+     the class on <html> and body's own rule already resolves the right theme.
+
+     `color-scheme` (in each palette block) is the other half and was already
+     correct: it paints the OPTION POPUP, which the UA draws outside our
+     stylesheet and which no `color` rule of ours can reach.
+
+     `:where()` keeps the specificity at 0, so every `text-*` utility and every
+     component rule still wins; this only replaces what a scoped subtree would
+     otherwise INHERIT.
+
+     ⚠️ PLACEMENT IS PINNED BY TWO GUARDS, so do not move it.
+     · Not EARLIER: interaction-contract.test.ts finds the focus halo by
+       searching for the FIRST `:where(` in this file and slicing to the next
+       `}`. Any `:where(` above that point makes the search land here instead.
+     · Not LATER: focus-ring-is-instant.test.ts asserts the unlayered
+       `:focus-visible` transition override is the LAST rule in the file. */
+  :where(.light, .dark) {
+    color: var(--foreground);
+  }
 }
 
 /* ⚠️ THE URDU BLOCK MUST STAY ABOVE THE `:focus-visible` OVERRIDE THAT
@@ -1970,3 +2007,4 @@
     text-decoration-color, fill, stroke, opacity, transform, filter,
     backdrop-filter;
 }
+
