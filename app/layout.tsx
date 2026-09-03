@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono, Libre_Caslon_Display } from "next/font/google";
+import { Inter, JetBrains_Mono, Instrument_Serif } from "next/font/google";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { isPostingPaused } from "@/lib/posting/maintenance";
@@ -19,7 +19,11 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 // readouts only (RIPPLE-LINEAR-SPEC §3). `font-mono` (128 call sites) and
 // the two workspace charts' `var(--font-geist-mono)` both resolve here.
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
-const libreCaslon = Libre_Caslon_Display({ subsets: ["latin"], variable: "--font-display", weight: ["400"] });
+// Instrument Serif is the closest free match to PP Editorial New, the serif the
+// owner pointed at on newformcap.com (2026-09-03: "I like their serif font, use
+// that instead"). Editorial New itself is a paid Pangram Pangram licence; swap
+// the family here once it is bought — every consumer reads `--font-display`.
+const displaySerif = Instrument_Serif({ subsets: ["latin"], variable: "--font-display", weight: ["400"], style: ["normal", "italic"] });
 
 export const metadata: Metadata = {
   title: {
@@ -69,8 +73,8 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable}`} suppressHydrationWarning>
-      <body className={`${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable} antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable}`} suppressHydrationWarning>
+      <body className={`${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} antialiased`} suppressHydrationWarning>
         <ThemeProvider>
           <MotionProvider>
             <AuthProvider>
