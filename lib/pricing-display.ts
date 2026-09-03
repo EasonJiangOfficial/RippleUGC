@@ -79,7 +79,11 @@ import {
   INCLUDED_BOOSTED_CAMPAIGNS,
 } from "@/lib/plan/boosted-campaigns";
 import { MAX_ONLY_BENEFIT_LABELS } from "@/lib/plan/max-benefits";
-import { PLAN_LIMITS, PLAN_RAILS_SUMMARY } from "./plan-features";
+import {
+  PLAN_LIMITS,
+  PLAN_RAILS_SUMMARY,
+  type PlanFeature,
+} from "./plan-features";
 
 /**
  * The tiers that are actually SOLD. `free` is deliberately absent — see the
@@ -90,6 +94,104 @@ export const SOLD_TIERS = ["lite", "pro", "max"] as const;
 
 /** A tier a customer can buy. Never includes `free`. */
 export type SoldTier = (typeof SOLD_TIERS)[number];
+
+/* ═══ TIER INHERITANCE — "Everything in Lite, plus:" ══════════════════════
+ *
+ * Owner, 2026-09-03, on the plan cards: *"There are too many items for Pro
+ * and Max. Instead of restating everything that the previous plans have, they
+ * should just say 'everything in Lite' or 'everything in Pro' and then
+ * whatever is different, obviously list that."*
+ *
+ * ⚠️ "DIFFERS" INCLUDES A CHANGED NUMBER, NOT ONLY A NEW FEATURE. UGC Deals,
+ * API auto-posting and Daily view refreshes exist on all three tiers with
+ * DIFFERENT values (3/5/Unlimited, 40/60/100 a day, 1/3/5 a day). Those are
+ * upgrades, and "everything in Lite" alone would wrongly promise Pro is stuck
+ * at Lite's numbers — so a row whose VALUE moved is a delta and is listed.
+ *
+ * ⛔ NOTHING IS HAND-AUTHORED. Both helpers below take the SAME data the
+ * cards already render (`PLAN_FEATURES` for `/pricing`, `PLAN_LANDING_INCLUDED`
+ * for the landing cards) and compute the difference against the tier below, so
+ * changing a limit in `PLAN_LIMITS` moves the cards on its own. A second table
+ * of "what each tier includes" is exactly the drift this repo keeps paying for.
+ */
+
+/** The tier one step down the ladder, or `null` for the entry tier. */
+export const TIER_BELOW: Readonly<Record<SoldTier, SoldTier | null>> = {
+  lite: null,
+  pro: "lite",
+  max: "pro",
+};
+
+/**
+ * The plan names AS THE CARDS SAY THEM in the inheritance line.
+ *
+ * ⚠️ SHORT, not the full card headings ("Ripple Lite", "Creator Pro", "Ripple
+ * Max"). The owner wrote the sentence himself — "Everything in Lite, plus:" —
+ * and a card that says "Everything in Ripple Lite, plus:" is a different
+ * sentence from the one that was approved.
+ */
+export const TIER_SHORT_NAME: Readonly<Record<SoldTier, string>> = {
+  lite: "Lite",
+  pro: "Pro",
+  max: "Max",
+};
+
+/**
+ * "Everything in Lite, plus:" — or `null` on the entry tier, which lists its
+ * features in full because it inherits from nothing.
+ *
+ * ⛔ NO EM DASH, and there never may be one: `__tests__/copy/no-emdash-ui.test.ts`.
+ */
+export function tierInheritLine(tier: SoldTier): string | null {
+  const below = TIER_BELOW[tier];
+  return below ? `Everything in ${TIER_SHORT_NAME[below]}, plus:` : null;
+}
+
+/**
+ * The comparison-table rows this tier must state on its own card: the ones
+ * whose value or inclusion DIFFERS from the tier below, plus every row the
+ * tier LACKS.
+ *
+ * ═══ WHY A ✗ ROW IS ALWAYS KEPT, EVEN WHEN THE TIER BELOW LACKS IT TOO ════
+ * "Research agent" is `false` on both Lite and Pro, so by the pure delta rule
+ * it would vanish from the Pro card — and a creator comparing Pro against Max
+ * would have no way to learn Pro still does not have it. Absences are what a
+ * card is compared ON, so they are not inheritable. The ✓ rows are the ones
+ * "Everything in {tier}, plus:" is a promise about; the ✗ rows sit in their
+ * own group below it (`app/pricing/page.tsx` sorts them last already, per the
+ * owner's 2026-08-31 ruling) under their own heading, so the promise and the
+ * absences are never read as one list.
+ */
+export function tierDeltaFeatures<T extends PlanFeature>(
+  features: readonly T[],
+  tier: SoldTier,
+): T[] {
+  const below = TIER_BELOW[tier];
+  return features.filter(
+    (f) => below === null || f[tier] === false || f[tier] !== f[below],
+  );
+}
+
+/**
+ * The INDEXES of `byTier[tier]` a card must still print — the bullets the tier
+ * below does not already state word for word.
+ *
+ * Indexes, not strings, because the landing page renders the TRANSLATED
+ * bullets (`planIncluded`) while only the English source can be compared. The
+ * two arrays are the same length and the same order by construction, and
+ * `lib/i18n/__tests__/landing-pricing-copy-matches-source.test.ts` is what
+ * keeps them that way.
+ */
+export function tierDeltaBulletIndexes(
+  byTier: Readonly<Record<SoldTier, readonly string[]>>,
+  tier: SoldTier,
+): number[] {
+  const below = TIER_BELOW[tier];
+  const inherited = new Set(below ? byTier[below] : []);
+  return byTier[tier]
+    .map((bullet, i) => (inherited.has(bullet) ? -1 : i))
+    .filter((i) => i >= 0);
+}
 
 /** Months in a year. Named so the annual math reads as arithmetic, not magic. */
 export const MONTHS_PER_YEAR = 12;

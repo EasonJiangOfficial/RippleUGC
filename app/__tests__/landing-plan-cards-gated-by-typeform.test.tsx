@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+/**
+ * THE PLAN CARDS DO NOT EXIST UNTIL THE FORM IS DONE — asserted by RENDERING,
+ * not by reading the source.
+ *
+ * ═══ WHY THIS FILE EXISTS BESIDE THE SOURCE GUARDS ════════════════════════
+ * Owner, 2026-09-03, for the THIRD time: *"When I scroll down from the type
+ * form on the landing page, I see the cards. I see the pricing cards. That
+ * should not be happening. I should only see it after the form has been
+ * done."*
+ *
+ * The conditional render added in `b55b5955d` was never broken, and the
+ * source guards that pin it (app/__tests__/landing-pricing-lite-tier.test.ts,
+ * "…AND ONLY THEN, THE PRICE") were all green while he was looking at the
+ * bug. They read the FILE. They cannot see that `flowAnswers` gets restored
+ * from `localStorage` on mount while `<EarningsFlow />` is mounted with no
+ * props and opens on QUESTION ONE — an unanswered form with fully priced
+ * cards underneath it. Only a render sees that, so this renders.
+ *
+ * ⚠️ IT MOUNTS THE PRICING SECTION'S REAL DEPENDENCIES. `app/LandingClient.tsx`
+ * is a three.js + framer-motion page and mounting the whole of it in jsdom is
+ * the fragility the sibling guards were written to avoid — so the heavy,
+ * decorative parts are stubbed and the flow, the gate and the cards are the
+ * real ones.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, cleanup, waitFor } from "@testing-library/react";
+
+import { ANSWERS_KEY } from "@/components/pricing/flow/storage";
+import { FLOW_DEFAULTS } from "@/lib/landing/earnings-flow";
+
+/* ── The decorative half of the page, stubbed ──────────────────────────── */
+vi.mock("next/dynamic", () => ({
+  default: () => {
+    const Stub = () => null;
+    Stub.displayName = "DynamicStub";
+    return Stub;
+  },
+}));
+vi.mock("framer-motion", async () => {
+  const React = await import("react");
+  const passthrough = (tag: string) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    React.forwardRef<HTMLElement, any>(function M(props, ref) {
+      const {
+        initial: _i,
+        animate: _a,
+        exit: _e,
+        variants: _v,
+        whileInView: _w,
+        whileHover: _wh,
+        whileTap: _wt,
+        viewport: _vp,
+        transition: _t,
+        layout: _l,
+        layoutId: _lid,
+        style,
+        ...rest
+      } = props;
+      return React.createElement(tag, { ...rest, ref, style });
+    });
+  return {
+    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
+    AnimatePresence: ({ children }: { children?: React.ReactNode }) => children,
+    useScroll: () => ({ scrollYProgress: { on: () => () => {}, get: () => 0 } }),
+    useTransform: () => 0,
+    useMotionValue: () => ({ set: () => {}, get: () => 0, on: () => () => {} }),
+    useSpring: () => ({ set: () => {}, get: () => 0, on: () => () => {} }),
+    useReducedMotion: () => true,
+    useInView: () => true,
+  };
+});
+
+/**
+ * Every price the cards print. Scoped to `#plans` — the hero copy elsewhere on
+ * the page quotes a base pay per video, and that is not a plan price.
+ */
+const PRICE_TEXT = /\$\d/;
+const plansSection = () =>
+  document.querySelector("#plans")?.textContent ?? "MISSING #plans";
+const flowStage = () =>
+  document.querySelector("#plan-questions")?.textContent ??
+  "MISSING #plan-questions";
+
+async function renderLanding() {
+  const { default: LandingClient } = await import("@/app/LandingClient");
+  render(<LandingClient />);
+  // The boot effect reads localStorage and only THEN mounts the flow, so a
+  // populated `#plan-questions` is the signal that the section has settled
+  // into whichever state the store put it in.
+  await waitFor(() =>
+    expect(
+      document.querySelector("#plan-questions")?.childElementCount ?? 0,
+    ).toBeGreaterThan(0),
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  vi.stubGlobal("matchMedia", (q: string) => ({
+    matches: false,
+    media: q,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    onchange: null,
+    dispatchEvent: () => false,
+  }));
+  // jsdom implements no SVG geometry, and the hero's stroke-dash animation
+  // calls it in an effect. A length is all it needs.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (window.SVGElement.prototype as any).getTotalLength ??= () => 100;
+  window.IntersectionObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+    root = null;
+    rootMargin = "";
+    thresholds = [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("the landing plan cards are gated on the typeform being COMPLETE", () => {
+  it("renders no plan card, and no price, with no saved answers", async () => {
+    await renderLanding();
+
+    // The gate's own face is what stands there instead.
+    expect(screen.queryByTestId("plan-inherit-line")).toBeNull();
+    expect(plansSection()).not.toMatch(PRICE_TEXT);
+    // The gate's own face, with the real way in, is what stands there.
+    expect(
+      document.querySelector('#plans a[href="#plan-questions"]'),
+    ).not.toBeNull();
+    // Not hidden — ABSENT. `hidden`/`aria-hidden` would still be in the DOM
+    // and still be tab-stopped, which satisfies a screenshot and none of the
+    // instruction.
+    expect(document.body.textContent).not.toMatch(/Everything in (Lite|Pro)/);
+  });
+
+  it("renders the cards on load when the answers are already saved", async () => {
+    window.localStorage.setItem(
+      ANSWERS_KEY,
+      JSON.stringify({
+        v: 1,
+        answers: FLOW_DEFAULTS,
+        answeredAt: new Date().toISOString(),
+      }),
+    );
+
+    await renderLanding();
+
+    // Both inheritance lines — Pro's and Max's — so all three cards mounted.
+    expect(await screen.findAllByTestId("plan-inherit-line")).toHaveLength(2);
+    expect(document.body.textContent).toMatch(/Everything in Lite, plus:/);
+    expect(document.body.textContent).toMatch(/Everything in Pro, plus:/);
+
+    // ⚠️ THE HALF THAT WAS ACTUALLY BROKEN. The cards unlocked correctly and
+    // the form beside them still opened on QUESTION ONE, so the section
+    // showed an unanswered form above a fully priced set of cards. "Start
+    // over" only exists on the reveal, so its presence is the assertion that
+    // the two halves agree the form is done.
+    expect(flowStage()).toMatch(/Start over/);
+  });
+
+  it("does NOT show the cards over an unanswered form when the saved set is STALE", async () => {
+    // The stale branch keeps the badges generic, so it must keep the cards
+    // locked too — otherwise it rebuilds the exact disagreement above.
+    const longAgo = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
+    window.localStorage.setItem(
+      ANSWERS_KEY,
+      JSON.stringify({
+        v: 1,
+        answers: FLOW_DEFAULTS,
+        answeredAt: longAgo.toISOString(),
+      }),
+    );
+
+    await renderLanding();
+
+    expect(screen.queryByTestId("plan-inherit-line")).toBeNull();
+    expect(plansSection()).not.toMatch(PRICE_TEXT);
+    // The gate's own face, with the real way in, is what stands there.
+    expect(
+      document.querySelector('#plans a[href="#plan-questions"]'),
+    ).not.toBeNull();
+  });
+});

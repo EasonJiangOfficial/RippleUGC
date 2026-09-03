@@ -52,7 +52,7 @@ import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, vidsForPrice, forma
 // The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
 // fragment). These helpers read it through the SAME `t`, so there is still one
 // shared source per tier and no per-card literal can come back.
-import { planTagline, planIncluded, planNotIncludedLite, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
+import { planTagline, planIncludedDelta, planInheritLine, planNotIncludedLite, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
 import { EarningsFlow, NAV_HEIGHT_PX } from "@/components/pricing/EarningsFlow";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import {
@@ -1459,12 +1459,43 @@ function LandingPageBody() {
    * personalised ones appear, which is accepted.
    */
   const [flowAnswers, setFlowAnswers] = useState<EarningsFlowInput | null>(null);
+  /**
+   * ═══ THE FORM AND THE CARDS ARE ONE SECTION, SO THEY BOOT TOGETHER ══════
+   *
+   * ⚠️ THIS IS THE DEFECT THE OWNER REPORTED A THIRD TIME (2026-09-03):
+   * *"When I scroll down from the type form on the landing page, I see the
+   * cards. I see the pricing cards. That should not be happening. I should
+   * only see it after the form has been done."*
+   *
+   * The gate below (`flowAnswers ? cards : the locked band`) was never broken.
+   * What was broken is that a RETURNING visitor with fresh saved answers had
+   * `flowAnswers` restored from `localStorage` on mount — which correctly
+   * unlocked the cards — while `<EarningsFlow />` was mounted with no props at
+   * all and so opened on QUESTION ONE. So the screen showed an unanswered
+   * form with a fully priced set of cards under it: the two halves of one
+   * section disagreeing about whether the form was done.
+   *
+   * `undefined` here means "we have not read storage yet". The flow does not
+   * mount until we have, because `initialAnswers` / `startOnReveal` are read
+   * ONCE at its mount; setting them later would leave it on question one.
+   * The section is far below the fold, so the one frame costs nothing visible.
+   */
+  const [flowBoot, setFlowBoot] = useState<
+    { answers: EarningsFlowInput; startOnReveal: true } | { startOnReveal: false } | undefined
+  >(undefined);
   useEffect(() => {
     const saved = readAnswers();
     // ⚠️ STALE ANSWERS ARE NOT SHOWN AS CURRENT. Over 90 days old and the
     // badges stay generic until the visitor re-runs the flow, rather than
-    // presenting a projection from a job they may no longer have.
-    if (saved && !isStale(saved.answeredAt)) setFlowAnswers(saved.answers);
+    // presenting a projection from a job they may no longer have — so a stale
+    // set boots the form at question one and keeps the cards locked, which is
+    // the same state a first-time visitor gets.
+    if (saved && !isStale(saved.answeredAt)) {
+      setFlowAnswers(saved.answers);
+      setFlowBoot({ answers: saved.answers, startOnReveal: true });
+      return;
+    }
+    setFlowBoot({ startOnReveal: false });
   }, []);
   const [showContact, setShowContact] = useState(false);
   // Earning-potential headline uses the Max plan (highest capacity).
@@ -2776,10 +2807,20 @@ function LandingPageBody() {
           className="mt-10"
           style={{ scrollMarginTop: `${NAV_HEIGHT_PX}px` }}
         >
-          <EarningsFlow
-            onComplete={setFlowAnswers}
-            onReset={() => setFlowAnswers(null)}
-          />
+          {/* ⛔ NOT MOUNTED UNTIL STORAGE HAS BEEN READ. See `flowBoot`: the
+              flow reads `initialAnswers` / `startOnReveal` once, at mount, so
+              a returning visitor whose answers unlocked the cards would
+              otherwise be looking at question one above them. */}
+          {flowBoot ? (
+            <EarningsFlow
+              initialAnswers={
+                flowBoot.startOnReveal ? flowBoot.answers : undefined
+              }
+              startOnReveal={flowBoot.startOnReveal}
+              onComplete={setFlowAnswers}
+              onReset={() => setFlowAnswers(null)}
+            />
+          ) : null}
         </div>
 
         {/* ══ …AND ONLY NOW, WHAT IT COSTS — BEHIND THE FLOW, NOT MERELY
@@ -3029,8 +3070,32 @@ function LandingPageBody() {
                     "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
                     "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
               */}
-              <ul className="flex flex-col gap-3 text-sm text-themed mt-8">
-                {planIncluded(t, card.key).map((item) => (
+              {/* ⛳ PRO AND MAX NO LONGER RESTATE WHAT THEY INHERIT
+                  (2026-09-03). Owner: *"There are too many items for Pro and
+                  Max. Instead of restating everything that the previous plans
+                  have, they should just say 'everything in Lite' or
+                  'everything in Pro' and then whatever is different, obviously
+                  list that."*
+
+                  `planIncludedDelta` drops only the bullets the tier below
+                  states WORD FOR WORD ("Google Drive batch import", "Video
+                  inspiration scraper"). A bullet whose NUMBER moved — 5 UGC
+                  Deals, 60 API posts, 3 refreshes — is a difference and stays,
+                  because "everything in Lite" would otherwise promise Lite's
+                  numbers. The delta is computed on the ENGLISH source and
+                  applied by index, so every locale drops the same bullets. */}
+              {planInheritLine(t, card.key) ? (
+                <p
+                  data-testid="plan-inherit-line"
+                  className="mt-8 text-sm font-semibold text-themed"
+                >
+                  {planInheritLine(t, card.key)}
+                </p>
+              ) : null}
+              <ul
+                className={`flex flex-col gap-3 text-sm text-themed ${planInheritLine(t, card.key) ? "mt-4" : "mt-8"}`}
+              >
+                {planIncludedDelta(t, card.key).map((item) => (
                   <li key={item} className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
                     {item}

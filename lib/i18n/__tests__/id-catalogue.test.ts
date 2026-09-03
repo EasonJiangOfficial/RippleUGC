@@ -157,7 +157,14 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // until the flow is finished (*"I already told you I shouldnt be able to
   // see this unless I finish the typeform"*). Translated in hi, tl, ur and id
   // in the same commit; nothing parked as pending.
-  landing: 512,
+  //
+  // 512 -> 513 (2026-09-03): `plan.inherit` — "Everything in {plan}, plus:",
+  // the line Pro and Max now open with instead of restating every row they
+  // inherit (owner: *"Instead of restating everything that the previous plans
+  // have, they should just say 'everything in Lite' or 'everything in Pro'"*).
+  // ONE key for both tiers — the plan name is a token. Translated in hi, tl,
+  // ur and id in the same commit; nothing parked as pending.
+  landing: 513,
 };
 
 describe("the Indonesian catalogue", () => {

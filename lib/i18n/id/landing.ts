@@ -596,6 +596,12 @@ export const landing = {
   "plan.tagline.max":
     "Batas posting lewat API yang tidak bisa dibeli di Pro: 100 per hari.",
 
+  // ⛳ THE INHERITANCE LINE (2026-09-03). Pro and Max stopped restating
+  // the rows they inherit; `{plan}` is the SHORT plan name of the tier
+  // below, which is the same word in every language. Mirrors
+  // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
+  "plan.inherit": "Semua yang ada di {plan}, plus:",
+
   "plan.included.lite.0": "{posts} unggahan video per hari",
   // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
   // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`

@@ -102,10 +102,15 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     expect(pricingSection).toContain("md:grid-cols-3");
     expect(pricingSection).not.toContain("md:grid-cols-2 gap-6");
     // One card body, mapped — not three hand-written ones that can drift.
-    // ⬅️ The shared record is now read through `planIncluded(t, tier)`, which
-    // still resolves ONE list per tier from ONE place. The property this pins
-    // is unchanged: a single indexed read, never a per-tier literal.
-    expect(pricingCode.match(/planIncluded\(t, card\.key\)/g)).toHaveLength(1);
+    // ⬅️ The shared record is now read through `planIncludedDelta(t, tier)`
+    // (2026-09-03 — Pro and Max list only what differs from the tier below),
+    // which still resolves ONE list per tier from ONE place. The property
+    // this pins is unchanged: a single indexed read, never a per-tier literal.
+    expect(
+      pricingCode.match(/planIncludedDelta\(t, card\.key\)/g),
+    ).toHaveLength(1);
+    expect(pricingCode).not.toContain('planIncludedDelta(t, "pro")');
+    expect(pricingCode).not.toContain('planIncludedDelta(t, "max")');
     expect(pricingCode).not.toContain('planIncluded(t, "pro")');
     expect(pricingCode).not.toContain('planIncluded(t, "max")');
     expect(pricingCode).not.toContain("PLAN_LANDING_INCLUDED.pro");
@@ -397,7 +402,10 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
     expect(behindTheGate).toContain("vidsForPrice");
     expect(behindTheGate).toContain("formatPrice");
     expect(behindTheGate).toContain("<PlanEarningsBadge");
-    expect(behindTheGate).toContain("planIncluded(t, card.key)");
+    expect(behindTheGate).toContain("planIncludedDelta(t, card.key)");
+    // The inheritance line is a plan CLAIM ("Everything in Lite, plus:") and
+    // belongs behind the gate with the bullets it introduces.
+    expect(behindTheGate).toContain("planInheritLine(t, card.key)");
     expect(behindTheGate).toContain('t("pricing.trialCtaMax", TRIAL_VARS)');
     // The billing toggle rewrites every price, so it belongs with them —
     // a lone toggle above a locked band controls nothing.

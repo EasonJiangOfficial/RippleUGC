@@ -31,13 +31,19 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { PLAN_FEATURES, PLAN_RAILS_SUMMARY, PLAN_LIMITS } from "@/lib/plan-features";
+import {
+  PLAN_FEATURES,
+  PLAN_RAILS_SUMMARY,
+  PLAN_LIMITS,
+  type PlanFeature,
+} from "@/lib/plan-features";
 import {
   PLAN_CARD_HIGHLIGHTS,
   PLAN_CARD_TAGLINES,
   PLAN_LANDING_INCLUDED,
   PLAN_RAILS_SUMMARY as REEXPORTED_SUMMARY,
   SOLD_TIERS,
+  tierDeltaFeatures,
 } from "@/lib/pricing-display";
 import { BOOSTED_BENEFIT_HEADLINE } from "@/lib/plan/boosted-campaigns";
 import { landingPricing } from "@/lib/i18n/en/landing/pricing";
@@ -121,7 +127,15 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
       // actually render them — mapping over PLAN_FEATURES (directly, or via a
       // local re-ordering of it) inside JSX.
       expect(code).toContain("PLAN_FEATURES");
-      expect(code).toMatch(/\{(?:CARD_FEATURES|PLAN_FEATURES)\.map\(/);
+      // ⬅️ 2026-09-03: each card now maps its own DELTA against the tier below
+      // (`DELTA_FEATURES[c.key]`, derived from CARD_FEATURES) instead of the
+      // whole table. The rows still come from PLAN_FEATURES and nowhere else,
+      // which is what this pins; that the two-rail ROWS survive the delta on
+      // every tier is asserted separately, below.
+      expect(code).toMatch(
+        /(?:\{(?:CARD_FEATURES|PLAN_FEATURES)\.map\(|DELTA_FEATURES\[c\.key\])/,
+      );
+      expect(code).toContain("tierDeltaFeatures(CARD_FEATURES");
       return;
     }
     expect(code).toContain("PLAN_RAILS_SUMMARY");
@@ -146,6 +160,29 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
     // The credits row renders on every card whatever its cell says: Lite shows
     // it as a ✗ and still reads "Credits for premium posting & editing".
     expect(PLAN_FEATURES).toContain(credits);
+  });
+
+  /**
+   * ⚠️ THE DELTA MAY NOT SWALLOW EITHER RAIL (2026-09-03).
+   *
+   * `/pricing` cards now print only the rows that DIFFER from the tier below,
+   * so a row that stopped differing would silently leave a card — and the two
+   * rows above are the ones a card is not allowed to lose. They differ today
+   * on every tier (40/60/100 a day; none/90/190 credits), so the delta keeps
+   * them; the day a limit is flattened between two tiers this fails rather
+   * than quietly dropping the fact from a card.
+   */
+  it("every /pricing card still carries BOTH rails after the delta", () => {
+    const includedTierCount = (f: PlanFeature) =>
+      SOLD_TIERS.filter((t) => f[t] !== false).length;
+    const ordered = [...PLAN_FEATURES].sort(
+      (a, b) => includedTierCount(b) - includedTierCount(a),
+    );
+    for (const tier of SOLD_TIERS) {
+      const shown = tierDeltaFeatures(ordered, tier).map((f) => f.name);
+      expect(shown.some((n) => /API auto-posting/i.test(n)), tier).toBe(true);
+      expect(shown.some((n) => /^Credits for/i.test(n)), tier).toBe(true);
+    }
   });
 
   it("the catalogue mirror is byte-identical to the constant", () => {
