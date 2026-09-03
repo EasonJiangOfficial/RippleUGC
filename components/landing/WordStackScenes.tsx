@@ -81,7 +81,14 @@
  */
 
 import { motion, useTransform, type MotionValue } from "framer-motion";
-import { Heart, MessageCircle, Send, Scissors } from "lucide-react";
+import {
+  Bookmark,
+  Check,
+  Heart,
+  MessageCircle,
+  Scissors,
+  Send,
+} from "lucide-react";
 import {
   InstagramIcon,
   TikTokIcon,
@@ -90,20 +97,24 @@ import {
 } from "@/components/ui/PlatformIcon";
 import { RIVER_DIR, RIVER_FILES } from "./hero-rivers-data";
 
-/** Ripple blue, and the ink it alternates with. Both clear 4.5:1 on white. */
-export const WORD_STACK_BLUE = "#2563eb";
-export const WORD_STACK_INK = "#0B1220";
 /**
- * The pale side the word blocks are extruded in. ONE light source for the
- * whole section: every block is lit from the top left and throws the same
- * side, whatever colour its face is.
+ * Ripple blue — the accent inside the scenes: the selected clip on the editing
+ * timeline, the selected tool, the composer's primary button.
+ *
+ * ⚠️ NOT THE SECTION'S GROUND. The right-hand panel is `--landing-blue`
+ * (International Klein), declared in `app/globals.css` and shared with section
+ * three. This is the PRODUCT's blue and it appears only on the fake product
+ * surfaces, which is the one place it belongs.
+ *
+ * ⬅️ `WORD_STACK_INK` AND `WORD_STACK_EXTRUDE` WERE HERE AND ARE DELETED, not
+ * left for later. Ink was the second colour when the words alternated on a
+ * white panel; extrude was the 3D side. Both were made unreachable by the blue
+ * panel and the *"remove the shadow"* instruction, and an exported constant
+ * that nothing imports is the next person's dead end.
  */
-export const WORD_STACK_EXTRUDE = "#C3CFE0";
+export const WORD_STACK_BLUE = "#2563eb";
 
 const WHITE = "#FFFFFF";
-/** A pale, honest chrome for the fake product surfaces. */
-const CHROME = "#F1F5F9";
-const HAIRLINE = "#DBE3EC";
 
 /**
  * A stable slice of the thumbnail set per scene, so no still is shown twice
@@ -605,230 +616,295 @@ export function WarmupScene({ progress }: { progress: MotionValue<number> }) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   3. POSTING — one video, routed to four platforms
+   3. POSTING — the app's own posting screen, on the phone
    ═══════════════════════════════════════════════════════════════════════════
    Owner: *"maybe you can make a graphic of a video and then it is being routed
-   to Instagram, Tik Tok, YouTube, and Facebook"*, and then *"these effects
-   just need to be scaled up this doesnt take up enough space"*.
+   to Instagram, Tik Tok, YouTube, and Facebook"*, and then, seeing that built
+   as a floating diagram: *"change this to something on the phone maybe posting
+   process on the different platforms or something"*.
 
-   ⛔ THE FOUR MARKS ARE THE APP'S OWN, imported from
+   ⬅️ SO THE ROUTES DIAGRAM IS GONE. It was a video card in the middle of the
+   half with four dashed curves fanning out to four badges — an infographic,
+   floating in space, of a kind that exists nowhere in the product. What
+   replaces it is the thing the product actually does: a New Post screen where
+   the four accounts tick over one at a time as the upload goes out, and the
+   button turns into Scheduled at the end. It also puts all four scenes inside
+   the SAME device, which is what makes the section read as one story rather
+   than four illustrations.
+
+   ⛔ THE FOUR MARKS ARE STILL THE APP'S OWN, imported from
    `components/ui/PlatformIcon.tsx` — the same components the accounts page,
    the reconnect banners and the post previews render. A hand-drawn fifth copy
    of the TikTok glyph on the marketing page is how a brand mark drifts. */
 
-/** Where each platform sits, and the curve that reaches it, in a 100x150 box. */
-const ROUTES = [
-  {
-    name: "Instagram",
-    Icon: InstagramIcon,
-    x: 76,
-    y: 16,
-    d: "M48,56 C64,40 70,28 74,19",
-    tint: "#C13584",
-  },
-  {
-    name: "TikTok",
-    Icon: TikTokIcon,
-    x: 88,
-    y: 60,
-    d: "M52,68 C68,64 78,62 86,61",
-    tint: WORD_STACK_INK,
-  },
-  {
-    name: "YouTube",
-    Icon: YouTubeIcon,
-    x: 86,
-    y: 102,
-    d: "M52,82 C68,88 78,95 84,101",
-    tint: "#FF0000",
-  },
-  {
-    name: "Facebook",
-    Icon: FacebookIcon,
-    x: 72,
-    y: 136,
-    d: "M48,94 C60,112 66,126 70,134",
-    tint: "#1877F2",
-  },
+const PLATFORMS = [
+  { name: "Instagram", Icon: InstagramIcon, tint: "#C13584" },
+  { name: "TikTok", Icon: TikTokIcon, tint: "#FFFFFF" },
+  { name: "YouTube", Icon: YouTubeIcon, tint: "#FF0000" },
+  { name: "Facebook", Icon: FacebookIcon, tint: "#1877F2" },
 ] as const;
 
 export function PostingScene({ progress }: { progress: MotionValue<number> }) {
+  const phoneY = useTransform(progress, [0, 0.18], [16, 0]);
   /**
-   * ONE dash offset drives all four routes. The dashes travel from the card
-   * out to the badges continuously across the scene; a per-route offset would
-   * be four MotionValues doing the same arithmetic.
+   * The primary button crosses from "Post to 4 accounts" to "Scheduled" once
+   * every row has gone green. Two layers cross-fading in place, so the button
+   * never changes size and the layout never moves.
    */
-  const dashOffset = useTransform(progress, [0, 1], [0, -180]);
-  const cardY = useTransform(progress, [0, 0.2], [16, 0]);
+  const ctaIdle = useTransform(progress, [0.78, 0.88], [1, 0]);
+  const ctaDone = useTransform(progress, [0.8, 0.9], [0, 1]);
+  // ⚠️ `scaleX` FROM A LEFT ORIGIN, NOT A WIDTH. A progress bar is the most
+  // tempting place in a scrubbed section to animate a layout property, and it
+  // is the worst: a width change relays out the row on every frame of a 500svh
+  // scroll. Hoisted out of the JSX with the rest, so every hook in this
+  // component is one unconditional call in one place.
+  const uploadBar = useTransform(progress, [0.05, 0.75], [0.04, 1]);
 
   return (
     <SceneWell>
       <motion.div
-        className="relative h-full max-h-full w-auto max-w-full"
-        style={{ aspectRatio: "100 / 150", y: cardY, willChange: "transform" }}
+        className="h-full max-h-full"
+        style={{ y: phoneY, willChange: "transform" }}
       >
-        <svg viewBox="0 0 100 150" className="h-full w-full" aria-hidden="true">
-          <defs>
-            <clipPath id="wordstack-post-clip">
-              <rect x={6} y={48} width={46} height={54} rx={4} />
-            </clipPath>
-          </defs>
-
-          {/* The routes, under everything. */}
-          {ROUTES.map((r) => (
-            <g key={r.name}>
-              {/* A static hairline, so the path reads even between dashes. */}
-              <path
-                d={r.d}
-                fill="none"
-                stroke={HAIRLINE}
-                strokeWidth={1.1}
-                strokeLinecap="round"
+        <PhoneFrame>
+          <div className="flex h-full w-full flex-col gap-[4%] px-[7%] pb-[6%] pt-[13%] text-[3cqw]">
+            {/* The composer's own header bar: a back chevron and a title, as
+                shapes. No words — see this file's docblock. */}
+            <div className="flex items-center gap-[4%]">
+              <span
+                className="block h-[1.6em] w-[1.6em] rounded-badge"
+                style={{ background: "rgba(255,255,255,0.14)" }}
               />
-              <motion.path
-                d={r.d}
-                fill="none"
-                stroke={WORD_STACK_BLUE}
-                strokeWidth={1.7}
-                strokeLinecap="round"
-                strokeDasharray="4 9"
+              <span
+                className="block h-[0.8em] w-[42%] rounded-pill"
+                style={{ background: "rgba(255,255,255,0.4)" }}
+              />
+            </div>
+
+            {/* The video being posted, with the upload bar running under it. */}
+            <div
+              className="relative w-full shrink-0 overflow-hidden rounded-control"
+              style={{ aspectRatio: "16 / 11" }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={thumbs(58, 1)[0]}
+                alt=""
+                width={360}
+                height={248}
+                loading="eager"
+                decoding="async"
+                className="h-full w-full object-cover"
+              />
+              <span
+                className="absolute inset-0"
                 style={{
-                  strokeDashoffset: dashOffset,
-                  willChange: "stroke-dashoffset",
+                  background:
+                    "linear-gradient(180deg, rgba(0,0,0,0) 45%, rgba(0,0,0,0.55) 100%)",
                 }}
               />
-            </g>
-          ))}
+              <span
+                className="absolute inset-x-[6%] bottom-[8%] h-[0.5em] overflow-hidden rounded-pill"
+                style={{ background: "rgba(255,255,255,0.25)" }}
+              >
+                <motion.span
+                  className="block h-full w-full origin-left rounded-pill"
+                  style={{
+                    background: WHITE,
+                    scaleX: uploadBar,
+                    willChange: "transform",
+                  }}
+                />
+              </span>
+            </div>
 
-          {/* The video card: a real thumbnail behind a play mark. */}
-          <rect x={6} y={48} width={46} height={54} rx={4} fill={WORD_STACK_INK} />
-          <image
-            href={thumbs(58, 1)[0]}
-            x={6}
-            y={38}
-            width={46}
-            height={74}
-            preserveAspectRatio="xMidYMid slice"
-            clipPath="url(#wordstack-post-clip)"
-            opacity={0.9}
-          />
-          <circle cx={29} cy={75} r={7.5} fill="rgba(255,255,255,0.94)" />
-          <path d="M26.2,70.8 L33,75 L26.2,79.2 Z" fill={WORD_STACK_INK} />
-        </svg>
+            {/* The four accounts, ticking over one at a time. */}
+            <div className="flex flex-col gap-[3%]">
+              {PLATFORMS.map((platform, i) => (
+                <PlatformRow
+                  key={platform.name}
+                  platform={platform}
+                  index={i}
+                  progress={progress}
+                />
+              ))}
+            </div>
 
-        {/* The four marks, over the SVG in real DOM so each keeps its own
-            brand colours. */}
-        {ROUTES.map((route, i) => (
-          <RouteBadge
-            key={route.name}
-            route={route}
-            index={i}
-            progress={progress}
-          />
-        ))}
+            {/* The primary action, in two states. */}
+            <div className="relative mt-auto h-[3.2em] w-full">
+              <motion.span
+                className="absolute inset-0 flex items-center justify-center rounded-control"
+                style={{ background: WORD_STACK_BLUE, opacity: ctaIdle }}
+              >
+                <span
+                  className="block h-[0.8em] w-[46%] rounded-pill"
+                  style={{ background: "rgba(255,255,255,0.85)" }}
+                />
+              </motion.span>
+              <motion.span
+                className="absolute inset-0 flex items-center justify-center gap-[3%] rounded-control"
+                style={{ background: SENT, opacity: ctaDone }}
+              >
+                <Check className="h-[1.3em] w-[1.3em]" style={{ color: "#04210F" }} />
+                <span
+                  className="block h-[0.8em] w-[34%] rounded-pill"
+                  style={{ background: "rgba(4,33,15,0.85)" }}
+                />
+              </motion.span>
+            </div>
+          </div>
+        </PhoneFrame>
       </motion.div>
     </SceneWell>
   );
 }
 
+/** The green a finished post turns. */
+const SENT = "#34D399";
+
 /**
- * ⚠️ ONE BADGE IS ONE COMPONENT, and that is not decoration. Each badge needs
- * two `useTransform` calls of its own, and a hook called inside a `.map()`
- * callback breaks the Rules of Hooks — `next build` runs
- * `react-hooks/rules-of-hooks` as an ERROR, so the inline version does not
- * ship, it fails the build. The same reason splits `BoardTile` out below.
+ * One account row: the mark, a name bar, and a tick that lands when this
+ * platform's leg of the upload finishes.
+ *
+ * Split out for the Rules-of-Hooks reason `RouteBadge` used to carry: it owns
+ * three `useTransform` calls, and a hook inside a `.map()` callback is an
+ * ERROR under `next build`'s `react-hooks/rules-of-hooks`.
  */
-function RouteBadge({
-  route,
+function PlatformRow({
+  platform,
   index,
   progress,
 }: {
-  route: (typeof ROUTES)[number];
+  platform: (typeof PLATFORMS)[number];
   index: number;
   progress: MotionValue<number>;
 }) {
-  // Each badge pops as its own route completes, down the fan.
-  const from = 0.16 + index * 0.16;
-  const opacity = useTransform(progress, [from, from + 0.14], [0.22, 1]);
-  const scale = useTransform(
+  // The four legs go out in order, each finishing before the next lands.
+  const done = 0.22 + index * 0.15;
+  const tick = useTransform(progress, [done - 0.05, done], [0, 1]);
+  const tickScale = useTransform(
     progress,
-    [from, from + 0.1, from + 0.16],
-    [0.8, 1.14, 1],
+    [done - 0.05, done - 0.01, done],
+    [0.6, 1.18, 1],
   );
-  const { Icon } = route;
+  const rowLift = useTransform(progress, [done - 0.05, done], [0.35, 1]);
+  const { Icon } = platform;
 
   return (
-    <motion.span
-      className="absolute flex items-center justify-center rounded-pill border shadow-md"
+    <motion.div
+      className="flex items-center gap-[4%] rounded-control px-[4%] py-[2.5%]"
       style={{
-        // rtl-physical-ok: these coordinates address the SVG diagram beneath
-        // them, whose own geometry is physical. Mirroring the badges without
-        // mirroring the routes would disconnect every line from its endpoint.
-        left: `${route.x}%`,
-        top: `${(route.y / 150) * 100}%`,
-        width: "15%",
-        aspectRatio: "1 / 1",
-        marginLeft: "-7.5%",
-        translateY: "-50%",
-        borderColor: HAIRLINE,
-        background: WHITE,
-        color: route.tint,
-        willChange: "transform, opacity",
-        opacity,
-        scale,
+        background: "rgba(255,255,255,0.07)",
+        opacity: rowLift,
+        willChange: "opacity",
       }}
     >
-      <Icon className="h-1/2 w-1/2" />
-    </motion.span>
+      <span
+        className="flex h-[2.2em] w-[2.2em] shrink-0 items-center justify-center rounded-pill"
+        style={{ background: "rgba(255,255,255,0.1)", color: platform.tint }}
+      >
+        <Icon className="h-[1.3em] w-[1.3em]" />
+      </span>
+      <span className="flex flex-1 flex-col gap-[0.35em]">
+        <span
+          className="block h-[0.7em] w-[62%] rounded-pill"
+          style={{ background: "rgba(255,255,255,0.55)" }}
+        />
+        <span
+          className="block h-[0.55em] w-[38%] rounded-pill"
+          style={{ background: "rgba(255,255,255,0.28)" }}
+        />
+      </span>
+      <motion.span
+        className="flex h-[1.9em] w-[1.9em] shrink-0 items-center justify-center rounded-pill"
+        style={{
+          background: SENT,
+          opacity: tick,
+          scale: tickScale,
+          willChange: "transform, opacity",
+        }}
+      >
+        <Check className="h-[1.1em] w-[1.1em]" style={{ color: "#04210F" }} />
+      </motion.span>
+    </motion.div>
   );
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   4. INSPO — a board assembling itself
+   4. INSPO — an Instagram Saved collection, on the phone
    ═══════════════════════════════════════════════════════════════════════════
-   The brief left this one open. A moodboard, built from the SAME scraped
-   thumbnails the hero and the phone feed use, because that is literally what
-   the inspiration library is: real reels, saved to a board. Each tile arrives
-   on its own beat, so the board assembles under the scroll instead of fading
-   in as a block. */
+   Owner: *"also change this to be on the phone, show instagram saved reels or
+   something"*.
 
-const BOARD = thumbs(66, 9);
+   ⬅️ THE FREE-FLOATING 3x3 MOODBOARD IS GONE. It was the right idea in the
+   wrong frame: the inspiration library IS a saved collection, and a saved
+   collection lives in an app. On the phone it also stops being the odd one
+   out — all four scenes are now the same device, and the section reads as one
+   story instead of four illustrations.
+
+   The thumbnails are the same scraped reels the hero deals from, so the board
+   shows real creators and costs the page no new bytes. */
+
+const BOARD = thumbs(60, 12);
 /**
- * Arrival order — not reading order, so the board fills in from its middle.
+ * Arrival order — not reading order, so the grid fills from its middle.
  * Typed as a plain number array, not `as const`: a readonly tuple narrows
  * `indexOf`'s parameter to its own literal members, which is a type error the
  * moment the caller passes an ordinary index.
  */
-const BOARD_ORDER: readonly number[] = [4, 1, 3, 5, 7, 0, 2, 6, 8];
+const BOARD_ORDER: readonly number[] = [4, 7, 1, 5, 10, 3, 8, 0, 6, 11, 2, 9];
 
 export function InspoScene({ progress }: { progress: MotionValue<number> }) {
+  const phoneY = useTransform(progress, [0, 0.18], [16, 0]);
+
   return (
     <SceneWell>
-      <div
-        // ⚠️ HEIGHT-DRIVEN, for the reason in this file's docblock: three rows
-        // of 9:14 tiles are far taller than they are wide, so sizing by width
-        // let the board overflow a phone viewport by 500px. 27:42 is the
-        // grid's own ratio (3 columns of 9 by 3 rows of 14).
-        className="grid h-full max-h-full w-auto max-w-full grid-cols-3 grid-rows-3 gap-[2%]"
-        style={{ aspectRatio: "27 / 42" }}
+      <motion.div
+        className="h-full max-h-full"
+        style={{ y: phoneY, willChange: "transform" }}
       >
-        {BOARD.map((src, i) => (
-          <BoardTile
-            key={src}
-            src={src}
-            // The board fills in from its middle outwards, so it assembles
-            // rather than wiping across.
-            beat={BOARD_ORDER.indexOf(i) / BOARD_ORDER.length}
-            progress={progress}
-          />
-        ))}
-      </div>
+        <PhoneFrame>
+          <div className="flex h-full w-full flex-col gap-[3%] px-[4%] pb-[5%] pt-[13%] text-[3cqw]">
+            {/* The collection header: a back chevron, a title bar and the
+                bookmark that names the screen. Shapes, plus the one mark that
+                actually says "saved". */}
+            <div className="flex items-center gap-[4%] px-[3%]">
+              <span
+                className="block h-[1.5em] w-[1.5em] rounded-badge"
+                style={{ background: "rgba(255,255,255,0.14)" }}
+              />
+              <span
+                className="block h-[0.8em] w-[38%] rounded-pill"
+                style={{ background: "rgba(255,255,255,0.45)" }}
+              />
+              <Bookmark
+                className="ms-auto h-[1.4em] w-[1.4em]"
+                style={{ color: "rgba(255,255,255,0.75)" }}
+                fill="currentColor"
+              />
+            </div>
+
+            {/* The grid. Three columns, the shape Instagram's saved
+                collection actually is. */}
+            <div className="grid flex-1 grid-cols-3 grid-rows-4 gap-[2px]">
+              {BOARD.map((src, i) => (
+                <BoardTile
+                  key={src}
+                  src={src}
+                  beat={BOARD_ORDER.indexOf(i) / BOARD_ORDER.length}
+                  progress={progress}
+                />
+              ))}
+            </div>
+          </div>
+        </PhoneFrame>
+      </motion.div>
     </SceneWell>
   );
 }
 
-/** One moodboard tile. Split out for the same Rules-of-Hooks reason as
- *  `RouteBadge` — see the note there. */
+/** One saved reel. Split out for the same Rules-of-Hooks reason as
+ *  `PlatformRow` — see the note there. */
 function BoardTile({
   src,
   beat,
@@ -838,47 +914,47 @@ function BoardTile({
   beat: number;
   progress: MotionValue<number>;
 }) {
-  const from = 0.05 + beat * 0.62;
-  const opacity = useTransform(progress, [from, from + 0.12], [0, 1]);
+  const from = 0.05 + beat * 0.6;
+  const opacity = useTransform(progress, [from, from + 0.1], [0, 1]);
   const scale = useTransform(
     progress,
-    [from, from + 0.09, from + 0.16],
-    [0.86, 1.04, 1],
+    [from, from + 0.08, from + 0.14],
+    [0.88, 1.04, 1],
   );
-  const y = useTransform(progress, [from, from + 0.14], [24, 0]);
+  // The bookmark lands a beat after the tile, so the grid reads as filling up
+  // AND as being saved, rather than as one fade.
+  const mark = useTransform(progress, [from + 0.08, from + 0.16], [0, 1]);
 
   return (
     <motion.div
-      className="relative h-full w-full overflow-hidden rounded-control"
+      className="relative h-full w-full overflow-hidden"
       style={{
-        background: CHROME,
+        background: "rgba(255,255,255,0.06)",
         willChange: "transform, opacity",
         opacity,
         scale,
-        y,
       }}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={src}
         alt=""
-        width={220}
-        height={340}
+        width={160}
+        height={280}
         loading="eager"
         decoding="async"
         className="h-full w-full object-cover"
       />
-      {/* The saved marker: the board is a SAVE surface, not a gallery. */}
-      <span
-        className="absolute end-[6%] top-[4%] flex h-[14%] items-center justify-center rounded-pill"
-        style={{ aspectRatio: "1 / 1", background: "rgba(255,255,255,0.94)" }}
+      <motion.span
+        className="absolute end-[8%] top-[6%]"
+        style={{ opacity: mark, willChange: "opacity" }}
       >
-        <Heart
-          className="h-1/2 w-1/2"
-          style={{ color: WORD_STACK_BLUE }}
-          fill={WORD_STACK_BLUE}
+        <Bookmark
+          className="h-[1.1em] w-[1.1em]"
+          style={{ color: WHITE }}
+          fill={WHITE}
         />
-      </span>
+      </motion.span>
     </motion.div>
   );
 }
