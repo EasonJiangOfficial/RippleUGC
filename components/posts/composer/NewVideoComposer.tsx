@@ -164,6 +164,7 @@ import {
   type ComposerPath,
   type ComposerStepId,
   type PlatformSettingsGap,
+  batchRelaxesPlatforms,
 } from "@/lib/planner/composer-steps";
 import type { ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
 
@@ -1348,7 +1349,14 @@ export function NewVideoComposer({
     // Relaxes exactly one rule — "pick at least one account" on the platforms
     // step. It is how the retired third card's rows (no caption, no accounts)
     // survive inside the step machine. See `ComposerState.batch`.
-    batch,
+    //
+    // ⛳ PLAN PATH ONLY. Planning a row with no accounts is the whole point —
+    // the creator aims it later on the row. POSTING one is not: POST /api/posts
+    // refuses an item with no targets, so relaxing it here enabled Continue on
+    // an empty platforms step and then refused EVERY item at the end of the
+    // flow, after the creator had picked files, written a caption and set a
+    // time. The gate exists to catch that on the screen that fixes it.
+    batch: batchRelaxesPlatforms(path, batch),
     referenceGaps,
   };
   const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
@@ -2722,12 +2730,15 @@ export function NewVideoComposer({
                 batchCanHandOff
                 ? "A video going to your editor needs a reference to cut toward."
                 : "Optional. Pick a video to model each one on, or skip it."
-            : step === "platforms"
-              ? // ⛳ SAYS THE STEP IS OPTIONAL, because as of the batch merge it
-                // is — `ComposerState.batch` drops the "pick at least one" rule
-                // so a video can be planned now and aimed later. A Continue
-                // that is enabled with nothing picked, on a screen that does
-                // not say why, reads as a bug.
+            : step === "platforms" && path === "plan"
+              ? // ⛳ SAYS THE STEP IS OPTIONAL, because on the PLAN path it is —
+                // `ComposerState.batch` drops the "pick at least one" rule so a
+                // video can be planned now and aimed later. A Continue that is
+                // enabled with nothing picked, on a screen that does not say
+                // why, reads as a bug.
+                //
+                // Not shown on the POST path, where the step is required: the
+                // copy would be a promise the create call then breaks.
                 "Optional. Pick the accounts now, or leave it and choose them on each video later."
               : null;
 
