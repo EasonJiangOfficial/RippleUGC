@@ -51,6 +51,13 @@ export function HeroRivers() {
     [],
   );
   const onReady = useCallback(() => setGlReady(true), []);
+  // A lost GPU context: show the DOM rivers again and remount the canvas under
+  // a new key so it rebuilds its context and textures from scratch.
+  const [canvasKey, setCanvasKey] = useState(0);
+  const onLost = useCallback(() => {
+    setGlReady(false);
+    setCanvasKey((k) => k + 1);
+  }, []);
 
   return (
     <section
@@ -140,8 +147,10 @@ export function HeroRivers() {
           style={{ opacity: glReady ? 1 : 0 }}
         >
           <WaterRiverCanvas
+            key={canvasKey}
             getRowImages={getRowImages}
             onReady={onReady}
+            onLost={onLost}
             reducedMotion={reduced}
           />
         </div>

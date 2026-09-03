@@ -200,12 +200,22 @@ export interface WaterRiverCanvasProps {
   onReady: () => void;
   /** Reduced motion: rivers frozen, no ripples, no ambient swell. */
   reducedMotion: boolean;
+  /**
+   * The GPU took the context away (`webglcontextlost` — too many contexts
+   * after a run of hot reloads, a GPU reset, a backgrounded tab). The parent
+   * shows the DOM rivers again and remounts this canvas so the water comes
+   * back on its own instead of needing a hard refresh (owner, 2026-09-03:
+   * "the water effect on hero keeps deactivating ... i have to hard refresh
+   * to get it back").
+   */
+  onLost?: () => void;
 }
 
 export default function WaterRiverCanvas({
   getRowImages,
   onReady,
   reducedMotion,
+  onLost,
 }: WaterRiverCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pointer = useRef({ x: -9999, y: -9999, presence: 0, target: 0 });
@@ -252,6 +262,17 @@ export default function WaterRiverCanvas({
     });
     // No WebGL2 (or a blocked context): the DOM river layer stays as-is.
     if (!gl) return;
+
+    // A lost context leaves a blank canvas over the faded-out DOM layer — an
+    // empty hero — so hand the failure up at once. preventDefault tells the
+    // browser we want a restore, but the parent remounts us anyway, which is
+    // the same recovery for every cause.
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      console.warn("[hero-water] WebGL context lost — remounting the water layer");
+      onLost?.();
+    };
+    canvas.addEventListener("webglcontextlost", onContextLost);
 
     const vs = compile(gl, gl.VERTEX_SHADER, VERT);
     const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG);
@@ -573,9 +594,10 @@ export default function WaterRiverCanvas({
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     };
-  }, [getRowImages, onReady, reducedMotion]);
+  }, [getRowImages, onReady, reducedMotion, onLost]);
 
   return (
     <canvas
