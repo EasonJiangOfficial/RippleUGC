@@ -23,6 +23,12 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import {
+  addImpulse,
+  createWaveField,
+  stepWaveField,
+  type WaveField,
+} from "@/components/shadcn/ripple-overlay";
+import {
   MOBILE_ROW_COUNT,
   RIVER_ROWS,
   TILES_PER_ROW,
@@ -30,18 +36,46 @@ import {
   TILE_TEX_W,
 } from "./hero-rivers-data";
 
-/** Concurrent ripples the shader carries. Each is one pointer flick. */
-const MAX_RIPPLES = 24;
-/** Seconds a ripple lives before its slot is reusable. */
-const RIPPLE_LIFE = 2.6;
-/** Wavefront travel, css px/s. */
-const RIPPLE_SPEED = 430;
-/** Peak sideways push of a fresh ripple, css px. At 26 the wake tore the
- *  thumbnails apart and read as molten glass rather than as a film of water;
- *  15 bends them and lets you still see what is underneath. */
-const RIPPLE_PUSH = 15;
-/** Minimum gap between spawns so a fast drag lays a trail, not a wall. */
-const SPAWN_INTERVAL_MS = 38;
+/**
+ * WHY A SIMULATION AND NOT RINGS. The first version drew an analytic expanding
+ * ring at every pointer sample. The owner (2026-09-03): *"right now it just
+ * looks like wherever the cursor goes its just rippling out everywhere, it's
+ * offputting ... it should be as if I dragged my finger across water"*. A
+ * finger through water does not emit rings from every point of its path — it
+ * pushes a small bow wave ahead, leaves a V-wake behind, and the whole thing
+ * dies within a second. Only a real wave equation gives that for free, so the
+ * surface is now a height field integrated on the CPU with the same damped
+ * wave core the shadcn ripple overlay already ships (`stepWaveField`), and
+ * the shader reads its GRADIENT as the refraction. Every-frame upload of a
+ * 240x150 half-float texture is ~70 KB — nothing.
+ */
+/** Sim cell size, css px. 6 keeps 1440x900 at ~36k cells. */
+const CELL_PX = 6;
+/** Wave-equation substeps per rendered frame. c² is fixed inside the core at
+ *  0.3, so ~3.3 px per substep; 2 substeps ≈ 400 px/s wavefront — the owner
+ *  wanted the water to lag the hand ("more delay in terms of moving around"),
+ *  and a slower front is exactly that lag. */
+const SUBSTEPS = 2;
+/** Extra per-substep damping on top of the core's 0.998. 0.982 settled in
+ *  about a second and the owner called it "too minimal ... settling again
+ *  should be slower"; 0.9935 lets a wake breathe for 3-4 s. */
+const INTERIOR_DAMP = 0.9935;
+/** Cells of "sponge" at each border so waves die instead of reflecting off the
+ *  hero's edges — a reflected wake is the fastest way to look like a bathtub. */
+const SPONGE_CELLS = 12;
+/** Refraction, css px per unit of height gradient across one cell. */
+const WAVE_PUSH = 62;
+/** Height injected per frame at a finger moving 1 px/ms; capped below. */
+const FINGER_GAIN = 1.1;
+const FINGER_CAP = 0.9;
+/** Impulse radius in cells: broad bumps make long, smooth waves — the "water"
+ *  look — where tight ones make chatter. */
+const FINGER_RADIUS = 3.2;
+/** A tap drops a "pebble": amplitude picked at random in this range so no two
+ *  taps look alike (owner: "if I tap my cursor it should create a ripple,
+ *  randomize the intensity"). */
+const TAP_MIN = 0.5;
+const TAP_MAX = 1.6;
 
 const VERT = `#version 300 es
 in vec2 aPos;
@@ -65,8 +99,9 @@ uniform float uRowCount;
 uniform float uTileAspect;   // tile w / tile h
 uniform float uGap;          // css px between rows
 uniform vec4  uRow[5];       // x = px/sec, y = dir, z = phase (0..1), w = unused
-uniform vec4  uRipple[${MAX_RIPPLES}];  // xy = origin px, z = birth sec, w = amplitude
-uniform vec3  uPointer;      // xy = smoothed pointer px, z = 0..1 presence
+uniform sampler2D uHeight;   // R16F height field, one texel per sim cell
+uniform vec2  uGrid;         // sim cols, rows
+uniform vec3  uPointer;      // xy = pointer px, z = 0..1 presence
 uniform float uMotion;       // 0 = reduced motion (rivers frozen, no ripples)
 
 vec4 sampleRow(int row, vec2 uv) {
@@ -91,27 +126,25 @@ void main() {
     cos(p.x * 0.021 + uTime * 0.62) + 0.6 * cos(p.y * 0.011 + uTime * 0.4)
   ) * amb;
 
-  // Pointer-flick ripples: expanding rings that decay.
-  for (int i = 0; i < ${MAX_RIPPLES}; i++) {
-    vec4 r = uRipple[i];
-    float age = uTime - r.z;
-    if (r.w <= 0.0 || age < 0.0 || age > ${RIPPLE_LIFE.toFixed(1)}) continue;
-    vec2 d = p - r.xy;
-    float dist = length(d) + 1e-4;
-    float front = age * ${RIPPLE_SPEED.toFixed(1)};
-    // Gaussian band riding the wavefront, so the ring is thin and travels.
-    float band = exp(-pow((dist - front) / 74.0, 2.0));
-    float decay = exp(-age * 1.55) * (1.0 - age / ${RIPPLE_LIFE.toFixed(1)});
-    float wave = sin((dist - front) * 0.155) * band * decay * r.w;
-    disp += (d / dist) * wave * ${RIPPLE_PUSH.toFixed(1)};
-  }
+  // The simulated surface: refraction follows the height-field gradient, so
+  // a bow wave bends one way and the trough behind it bends back. Central
+  // differences one cell apart; the texture is LINEAR so this stays smooth
+  // between cells.
+  vec2 huv = p / uRes;
+  vec2 texel = 1.0 / uGrid;
+  float hl = texture(uHeight, huv - vec2(texel.x, 0.0)).r;
+  float hr = texture(uHeight, huv + vec2(texel.x, 0.0)).r;
+  float hu = texture(uHeight, huv - vec2(0.0, texel.y)).r;
+  float hd = texture(uHeight, huv + vec2(0.0, texel.y)).r;
+  vec2 grad = vec2(hr - hl, hd - hu) * 0.5;
+  disp += grad * ${WAVE_PUSH.toFixed(1)} * uMotion;
 
-  // The drag lens: a soft standing dimple under the pointer, so a slow drag
-  // still bends the rivers instead of only fast flicks doing anything.
+  // A resting finger dents the surface without radiating: a static meniscus,
+  // no time term, so a still pointer makes a still picture.
   vec2 pd = p - uPointer.xy;
   float pdist = length(pd) + 1e-4;
-  float lens = exp(-pow(pdist / 170.0, 2.0)) * uPointer.z * uMotion;
-  disp += (pd / pdist) * lens * 10.0 * sin(pdist * 0.048 - uTime * 2.7);
+  float dent = exp(-pow(pdist / 90.0, 2.0)) * uPointer.z * uMotion;
+  disp -= (pd / pdist) * dent * 6.0;
 
   // ── The rivers, sampled THROUGH the surface ───────────────────
   vec2 sp = p + disp;
@@ -136,7 +169,7 @@ void main() {
   // Surface light: where the film is steep it catches the key light. This is
   // the only tint the GL layer adds — the blue and the copy scrim are DOM
   // layers above, so contrast is identical whether or not GL ever booted.
-  float slope = clamp(length(disp) / 18.0, 0.0, 1.0);
+  float slope = clamp(length(grad) * 3.2 + length(disp) / 40.0, 0.0, 1.0);
   col += vec3(0.42, 0.63, 0.95) * slope * 0.13;
   // and a matching darkening in the troughs, so the glint has somewhere to sit
   col *= 1.0 - slope * 0.07;
@@ -175,35 +208,32 @@ export default function WaterRiverCanvas({
   reducedMotion,
 }: WaterRiverCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // Ripple ring buffer, shared with the render loop.
-  const ripples = useRef(new Float32Array(MAX_RIPPLES * 4));
-  const rippleSlot = useRef(0);
-  const lastSpawn = useRef(0);
   const pointer = useRef({ x: -9999, y: -9999, presence: 0, target: 0 });
+  // Where the finger was on the previous SAMPLE, so the render loop can turn
+  // pointer motion into a directed push (velocity = this frame - last frame).
   const lastPointer = useRef({ x: 0, y: 0, t: 0, seen: false });
+  // Motion accumulated since the last rendered frame: the loop drains it into
+  // the sim as one impulse, so a 240 Hz mouse does not inject 4x the water.
+  const pending = useRef({ dx: 0, dy: 0, x: 0, y: 0, has: false });
+  // Taps queued for the render loop: x, y in css px plus a random amplitude.
+  const taps = useRef<{ x: number; y: number; amp: number }[]>([]);
 
-  /** Spawn a ripple sized by pointer velocity. */
   const track = useCallback(
     (x: number, y: number) => {
       pointer.current.x = x;
       pointer.current.y = y;
       pointer.current.target = 1;
       if (reducedMotion) return;
-
-      const now = performance.now();
       const prev = lastPointer.current;
       if (prev.seen) {
-        const dt = Math.max(now - prev.t, 1);
-        const speed = Math.hypot(x - prev.x, y - prev.y) / dt; // px/ms
-        if (now - lastSpawn.current >= SPAWN_INTERVAL_MS && speed > 0.02) {
-          lastSpawn.current = now;
-          const i = rippleSlot.current;
-          rippleSlot.current = (i + 1) % MAX_RIPPLES;
-          const amp = Math.min(0.25 + speed * 0.55, 1.15);
-          ripples.current.set([x, y, now / 1000, amp], i * 4);
-        }
+        const q = pending.current;
+        q.dx += x - prev.x;
+        q.dy += y - prev.y;
+        q.x = x;
+        q.y = y;
+        q.has = true;
       }
-      lastPointer.current = { x, y, t: now, seen: true };
+      lastPointer.current = { x, y, t: performance.now(), seen: true };
     },
     [reducedMotion],
   );
@@ -258,7 +288,7 @@ export default function WaterRiverCanvas({
     const uTileAspect = U("uTileAspect");
     const uGap = U("uGap");
     const uRow = U("uRow[0]");
-    const uRipple = U("uRipple[0]");
+    const uGrid = U("uGrid");
     const uPointer = U("uPointer");
     const uMotion = U("uMotion");
 
@@ -266,6 +296,9 @@ export default function WaterRiverCanvas({
     for (let i = 0; i < 5; i++) {
       gl.uniform1i(U(`uRow${i}`), i);
     }
+    // The height field rides texture unit 5, after the five row strips.
+    const HEIGHT_UNIT = 5;
+    gl.uniform1i(U("uHeight"), HEIGHT_UNIT);
 
     // ── Bake one strip texture per row ───────────────────────────
     //
@@ -336,10 +369,101 @@ export default function WaterRiverCanvas({
     let rowCount = rowsUsed;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
+    // ── The water itself ─────────────────────────────────────────
+    let field: WaveField = createWaveField(4, 4);
+    let sponge = new Float32Array(16);
+    let half = new Uint16Array(16);
+    const heightTex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + HEIGHT_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D, heightTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
+
+    const rebuildField = () => {
+      const cols = Math.max(8, Math.ceil(cssW / CELL_PX) + 2);
+      const rows = Math.max(8, Math.ceil(cssH / CELL_PX) + 2);
+      field = createWaveField(cols, rows);
+      half = new Uint16Array(cols * rows);
+      // Interior damping everywhere, ramping to heavy damping at the border.
+      sponge = new Float32Array(cols * rows);
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const edge = Math.min(x, y, cols - 1 - x, rows - 1 - y);
+          const t = Math.min(1, edge / SPONGE_CELLS);
+          sponge[y * cols + x] = INTERIOR_DAMP * (0.86 + 0.14 * t);
+        }
+      }
+      gl.activeTexture(gl.TEXTURE0 + HEIGHT_UNIT);
+      gl.bindTexture(gl.TEXTURE_2D, heightTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, cols, rows, 0, gl.RED, gl.HALF_FLOAT, null);
+      gl.uniform2f(uGrid, cols, rows);
+    };
+
+    // IEEE half from float, no lookup table: 36k conversions a frame is cheap.
+    const f32 = new Float32Array(1);
+    const u32 = new Uint32Array(f32.buffer);
+    const toHalf = (v: number): number => {
+      f32[0] = v;
+      const x = u32[0];
+      const sign = (x >>> 16) & 0x8000;
+      let exp = ((x >>> 23) & 0xff) - 127 + 15;
+      let mant = x & 0x7fffff;
+      if (exp <= 0) {
+        if (exp < -10) return sign;
+        mant |= 0x800000;
+        const shift = 14 - exp;
+        return sign | ((mant + (1 << (shift - 1))) >> shift);
+      }
+      if (exp >= 31) return sign | 0x7c00;
+      return sign | (exp << 10) | (mant >> 13);
+    };
+
+    const uploadHeight = () => {
+      const { cols, rows, cur } = field;
+      for (let i = 0; i < cur.length; i++) half[i] = toHalf(cur[i]);
+      gl.activeTexture(gl.TEXTURE0 + HEIGHT_UNIT);
+      gl.bindTexture(gl.TEXTURE_2D, heightTex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cols, rows, gl.RED, gl.HALF_FLOAT, half);
+    };
+
+    /** Drain pointer motion into the sim as one directed push: a bow wave a
+     *  little ahead of the finger and a trough just behind it. The wave
+     *  equation turns that moving dipole into the V-wake by itself. */
+    const pushWater = () => {
+      const q = pending.current;
+      if (!q.has) return;
+      q.has = false;
+      const len = Math.hypot(q.dx, q.dy);
+      if (len < 0.5) return;
+      const amp = Math.min(len * FINGER_GAIN * 0.06, FINGER_CAP);
+      const ux = q.dx / len;
+      const uy = q.dy / len;
+      const cx = q.x / CELL_PX + 1;
+      const cy = q.y / CELL_PX + 1;
+      addImpulse(field, cx + ux * 1.6, cy + uy * 1.6, amp, FINGER_RADIUS);
+      addImpulse(field, cx - ux * 1.6, cy - uy * 1.6, -amp * 0.55, FINGER_RADIUS);
+      q.dx = 0;
+      q.dy = 0;
+    };
+
+    /** Drop queued taps as pebbles: one volume-neutral bump each, random size. */
+    const dropTaps = () => {
+      const list = taps.current;
+      if (!list.length) return;
+      for (const t of list) {
+        addImpulse(field, t.x / CELL_PX + 1, t.y / CELL_PX + 1, t.amp, FINGER_RADIUS * 1.25);
+      }
+      list.length = 0;
+    };
+
     const resize = () => {
       cssW = parent.clientWidth;
       cssH = parent.clientHeight;
       rowCount = rowsUsed;
+      rebuildField();
       canvas.width = Math.max(1, Math.round(cssW * dpr));
       canvas.height = Math.max(1, Math.round(cssH * dpr));
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -386,7 +510,12 @@ export default function WaterRiverCanvas({
         gl.uniform3f(uPointer, pt.x, pt.y, pt.presence);
         gl.uniform1f(uTime, reducedMotion ? 0 : t);
         gl.uniform1f(uMotion, reducedMotion ? 0 : 1);
-        gl.uniform4fv(uRipple, ripples.current);
+        if (!reducedMotion) {
+          dropTaps();
+          pushWater();
+          for (let i = 0; i < SUBSTEPS; i++) stepWaveField(field, sponge);
+          uploadHeight();
+        }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         if (firstFrame) {
           firstFrame = false;
@@ -438,6 +567,7 @@ export default function WaterRiverCanvas({
       io.disconnect();
       flat.forEach((img) => img.removeEventListener("load", onLoad));
       textures.forEach((t) => gl.deleteTexture(t));
+      gl.deleteTexture(heightTex);
       gl.deleteBuffer(buf);
       gl.deleteVertexArray(vao);
       gl.deleteProgram(prog);
@@ -456,9 +586,21 @@ export default function WaterRiverCanvas({
         const r = e.currentTarget.getBoundingClientRect();
         track(e.clientX - r.left, e.clientY - r.top);
       }}
+      onPointerDown={(e) => {
+        if (reducedMotion) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        taps.current.push({
+          x: e.clientX - r.left,
+          y: e.clientY - r.top,
+          amp: TAP_MIN + Math.random() * (TAP_MAX - TAP_MIN),
+        });
+      }}
       onPointerLeave={() => {
         pointer.current.target = 0;
         lastPointer.current.seen = false;
+        pending.current.has = false;
+        pending.current.dx = 0;
+        pending.current.dy = 0;
       }}
     />
   );
