@@ -13,6 +13,7 @@ import {
   InFlightPayoutError,
   UserNotFoundError,
 } from "@/lib/user-delete";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 const deleteSchema = z.object({
@@ -71,6 +72,23 @@ export async function DELETE(req: NextRequest) {
     // Idempotent: a concurrent delete already removed the account.
     if (err instanceof UserNotFoundError) {
       return NextResponse.json({ success: true });
+    }
+    // RUGC-B-P1-03 — belt-and-braces. Stripe is already cancelled by this point,
+    // so a foreign-key RESTRICT that slipped past assertUserDeletable must at
+    // least surface as a clean, actionable 409 rather than an opaque 500. The
+    // GUARD is the real fix; this stops any FUTURE Restrict added under the User
+    // cascade from silently re-arming the same irreversible-then-fail sequence.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2003"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "This account still has records that must be kept, so it cannot be deleted automatically. Please contact support.",
+        },
+        { status: 409 }
+      );
     }
     throw err;
   }

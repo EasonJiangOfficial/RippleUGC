@@ -212,6 +212,31 @@ export class EditorEarningsUnpaidError extends InFlightPayoutError {
   }
 }
 
+/**
+ * RUGC-B-P1-03 — the user is a CREATOR whose EditRequests carry editor pay
+ * records, which `EditorEarning_editRequestId_fkey` RESTRICTs.
+ *
+ * SUBCLASSES {@link InFlightPayoutError} for the same reason
+ * {@link EditorEarningsUnpaidError} does: every delete route already narrows its
+ * catch on the base class → 409, so this failure mode is handled correctly in
+ * routes this change never touched.
+ */
+export class CreatorEditEarningsError extends InFlightPayoutError {
+  constructor(
+    userId: string,
+    public readonly detail: { earningCount: number },
+  ) {
+    super(userId);
+    this.name = "CreatorEditEarningsError";
+    this.message =
+      `User ${userId} raised editing request(s) that carry ` +
+      `${detail.earningCount} editor pay record(s). Those records are the proof ` +
+      `an editor was paid for the work, so the database refuses to delete the ` +
+      `requests underneath them. Support must detach or archive the affected ` +
+      `editing requests first, then delete the account.`;
+  }
+}
+
 export interface DeleteUserResult {
   /** Payments where the user was the BRAND: snapshotted + detached (brandId → null). */
   paymentsDetachedAsBrand: number;
@@ -261,6 +286,44 @@ async function assertNoInFlightPayouts(
   }
   await assertNoEscrowFundsInFlight(client, userId);
   await assertNoUnpaidEditorEarnings(client, userId);
+  await assertNoEarningsOnOwnEditRequests(client, userId);
+}
+
+/**
+ * RUGC-B-P1-03 — the user (as a CREATOR) must own no EditRequest that an
+ * EditorEarning still hangs off.
+ *
+ * `EditRequest.creator` is `onDelete: Cascade`, and `EditorEarning.request` is
+ * the ONLY `onDelete: Restrict` among an EditRequest's children. So a creator
+ * whose edit was ever CLAIMED (pay is minted at claim) makes Postgres refuse the
+ * cascade with a foreign-key violation. `assertNoUnpaidEditorEarnings` above
+ * does not see it: that arm is scoped to `editorUserId`, and here the user is
+ * the requester, not the payee.
+ *
+ * Left unguarded the route got as far as `cancelStripeSubscription` — which is
+ * IRREVERSIBLE — before the delete raised an unmapped P2003 and escaped as a
+ * 500. The account survived; the subscription did not. This check runs in the
+ * SAME shared guard as every other arm, so the route pre-check refuses BEFORE
+ * anything irreversible happens, which is the ordering the route comment already
+ * intends.
+ *
+ * ⚠️ STATUS IS NOT A FILTER HERE, DELIBERATELY. The other arms ask "is money
+ * owed" and so exclude PAID and FORFEITED. This one asks a different question —
+ * "will Postgres let the cascade through" — and the RESTRICT does not read
+ * `status`. A single FORFEITED row blocks the delete just as hard as a RECORDED
+ * one, so counting only the unpaid statuses would reproduce the exact 500 this
+ * exists to prevent.
+ */
+async function assertNoEarningsOnOwnEditRequests(
+  client: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  const earningCount = await client.editorEarning.count({
+    where: { request: { creatorUserId: userId } },
+  });
+  if (earningCount > 0) {
+    throw new CreatorEditEarningsError(userId, { earningCount });
+  }
 }
 
 /**
