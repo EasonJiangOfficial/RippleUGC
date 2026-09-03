@@ -24,7 +24,8 @@ const {
   transcribeQueueGetJobMock,
   loadReferenceVideoMediaMock,
   persistTranscriptMock,
-  downloadMediaBytesMock,
+  resolveTranscriptionBytesMock,
+  fetchNativeCaptionTranscriptMock,
   transcribeBufferWithGroqDetailedMock,
 } = vi.hoisted(() => ({
   requireSessionMock: vi.fn(),
@@ -32,7 +33,8 @@ const {
   transcribeQueueGetJobMock: vi.fn(),
   loadReferenceVideoMediaMock: vi.fn(),
   persistTranscriptMock: vi.fn(),
-  downloadMediaBytesMock: vi.fn(),
+  resolveTranscriptionBytesMock: vi.fn(),
+  fetchNativeCaptionTranscriptMock: vi.fn(),
   transcribeBufferWithGroqDetailedMock: vi.fn(),
 }));
 
@@ -54,10 +56,13 @@ vi.mock("@/lib/transcription", async () => {
     ...actual,
     loadReferenceVideoMedia: loadReferenceVideoMediaMock,
     persistTranscript: persistTranscriptMock,
-    downloadMediaBytes: downloadMediaBytesMock,
+    resolveTranscriptionBytes: resolveTranscriptionBytesMock,
     transcribeBufferWithGroqDetailed: transcribeBufferWithGroqDetailedMock,
   };
 });
+vi.mock("@/lib/inspiration/native-captions", () => ({
+  fetchNativeCaptionTranscript: fetchNativeCaptionTranscriptMock,
+}));
 
 // In-memory TranscriptCache fake — the whole point is proving state actually
 // carries across the two requests via the REAL transcript-lookup module.
@@ -132,7 +137,9 @@ beforeEach(() => {
   checkRateLimitMock.mockResolvedValue({ allowed: true, remaining: 19, retryAfterSec: 0 });
   transcribeQueueGetJobMock.mockResolvedValue(null);
   process.env.GROQ_API_KEY = "gsk_test";
-  downloadMediaBytesMock.mockResolvedValue(new ArrayBuffer(8));
+  // No platform caption track — this file is about the ASR path's cache.
+  fetchNativeCaptionTranscriptMock.mockResolvedValue(null);
+  resolveTranscriptionBytesMock.mockResolvedValue({ bytes: new ArrayBuffer(8), rung: "mediaUrl", quotaRefusal: null });
   transcribeBufferWithGroqDetailedMock.mockResolvedValue({
     text: "the shared transcript",
     durationSec: 22,
@@ -169,7 +176,7 @@ describe("cross-table transcript cache — zero ASR calls on the second request"
     // unambiguous — literally zero calls happen for request 2.
     transcribeBufferWithGroqDetailedMock.mockClear();
     persistTranscriptMock.mockClear();
-    downloadMediaBytesMock.mockClear();
+    resolveTranscriptionBytesMock.mockClear();
 
     // ── Request 2: A DIFFERENT row in a DIFFERENT table, SAME underlying
     //    media (same Instagram shortcode, different canonical path kind) ──
@@ -190,7 +197,7 @@ describe("cross-table transcript cache — zero ASR calls on the second request"
     expect(transcribeBufferWithGroqDetailedMock.mock.calls.length).toBe(0);
     // The cache hit short-circuits BEFORE the mediaUrl download is ever
     // attempted — no bytes were downloaded either.
-    expect(downloadMediaBytesMock).not.toHaveBeenCalled();
+    expect(resolveTranscriptionBytesMock).not.toHaveBeenCalled();
 
     // Cache hit was persisted onto the SECOND row too (best-effort).
     expect(persistTranscriptMock).toHaveBeenCalledWith(
