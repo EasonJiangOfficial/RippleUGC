@@ -192,6 +192,13 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // role `housekeeping`) deletes a posted video's S3 object once EVERY post
     // using it is genuinely published past the grace period, on BOTH rails.
     // Owner: *"video clips should not stay in S3 forever after posting"*.
-    expect(sites.length).toBe(51);
+    //
+    // 51 -> 52 (2026-09-02, boosted YouTube view counts). "boosted-youtube-refresh"
+    // ("30 */6 * * *", role `enrich`) reads PUBLIC YouTube channel data for
+    // admin-set boosted handles, which is the only boosted platform we can
+    // serve without the partner analytics API. It scans a channel to MATCH,
+    // never to CLAIM: a view count only lands on a post Ripple actually handed
+    // off. Owner: *"also use the YouTube API for boosted posts"*.
+    expect(sites.length).toBe(52);
   });
 });

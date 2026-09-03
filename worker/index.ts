@@ -284,6 +284,7 @@ import { runHealthAlertDigest } from "@/lib/health/digest";
 import { runCapacityCheck } from "@/lib/capacity/run";
 import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
 import { runPartnerAnalyticsRefresh } from "./partner-analytics-refresh";
+import { runBoostedYouTubeRefresh } from "./boosted-youtube-refresh";
 import {
   runStripeConnectFundJob,
   runStripeConnectFundingReconciliation,
@@ -4129,6 +4130,21 @@ if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
 if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
   void safeWithCronLock("partner-analytics-refresh", 55 * 60 * 1000, async () => {
     await runPartnerAnalyticsRefresh();
+  });
+});
+
+// ─── Boosted YOUTUBE view counts (public Data API, no token needed) ─────────
+// The one boosted platform we can serve without the partner API: a channel's
+// uploads and their statistics are public, so the admin-set handle is enough.
+// Offset 30 min from the partner job purely to spread the enrich hour.
+//
+// ⛔ It scans the channel to MATCH, never to CLAIM — a view count only ever
+// lands on a post Ripple actually handed off. See the module docblock.
+// Coexists with the partner rail: both write through buildPartnerMetricsUpdate
+// under a keep-higher guard, so running both is order-independent.
+if (roles.has("enrich")) cron.schedule("30 */6 * * *", () => {
+  void safeWithCronLock("boosted-youtube-refresh", 55 * 60 * 1000, async () => {
+    await runBoostedYouTubeRefresh();
   });
 });
 

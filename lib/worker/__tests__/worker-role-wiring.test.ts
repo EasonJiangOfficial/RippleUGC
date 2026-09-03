@@ -277,7 +277,14 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // once EVERY post using it is genuinely published past the grace period,
     // on both the normal (publishHandoff NULL) and boosted (SHEET_PUBLISHED)
     // rails. Owner: *"video clips should not stay in S3 forever after posting"*.
-    expect(cronLineIdxs.length).toBe(51);
+    //
+    // 51 -> 52 (2026-09-02, boosted YouTube view counts). "boosted-youtube-refresh"
+    // ("30 */6 * * *", role `enrich`) reads PUBLIC YouTube channel data for
+    // admin-set boosted handles, which is the only boosted platform we can
+    // serve without the partner analytics API. It scans a channel to MATCH,
+    // never to CLAIM: a view count only lands on a post Ripple actually handed
+    // off. Owner: *"also use the YouTube API for boosted posts"*.
+    expect(cronLineIdxs.length).toBe(52);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {
