@@ -444,7 +444,25 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   // __tests__/no-user-facing-campaign-copy.guard.test.ts skips PLAIN string
   // literals in `.ts` files entirely — see the report; the guard's hole, not
   // an exemption.
-  lite: "Auto-posting and the full inspiration library. No credits, no boosted UGC Deals.",
+  // ⬅️ REWRITTEN AGAIN 2026-09-03, AND FOR THE THIRD TIME BY THE SAME MECHANISM:
+  // the tagline named a feature the tier had just lost. It read "Auto-posting
+  // and the full inspiration library. No credits, no boosted UGC Deals." until
+  // the owner moved the library to PRO — *"limit the inspiration page to pro
+  // and max plan no lite, adjust the pricing cards throughout the interface to
+  // reflect this"* — which made the second half of the first sentence false.
+  //
+  // What it names now is what LITE genuinely still HAS after that move, and
+  // every claim is a `lite: true` row in PLAN_FEATURES: auto-posting on the API
+  // rail and Google Drive batch import. The two absences are unchanged and are
+  // still the two the Pro card sells against.
+  //
+  // ⛔ IT DOES NOT SAY "no inspiration library". Naming a third absence in a
+  // tagline sells against the tier instead of for it, and the owner has already
+  // ruled twice on that shape (2026-09-02, on the not-included list: *"These
+  // are the same features. Why did you list them twice"*, and *"It should not
+  // mention not having the ripple agent."*). The absence IS stated, once, where
+  // absences belong: the ✗ row in the comparison table.
+  lite: "Auto-posting and Google Drive batch import. No credits, no boosted UGC Deals.",
   // ⚠️ NEITHER TAGLINE MAY NAME A PRO-GATED FEATURE AS MAX'S DIFFERENTIATOR.
   // MAX's used to read "Maximum reach & the AI research agent", which PRO has
   // had since 2026-08. That constraint stands.
@@ -471,7 +489,16 @@ export const PLAN_CARD_TAGLINES: Record<SoldTier, string> = {
   // differentiator the moment LITE got every feature as well. What PRO actually
   // adds over LITE is exactly two things, so the tagline names them — in the
   // customer's words, per the rule above.
-  pro: "Boosted UGC Deals, plus the credits for hands-on posting and editing.",
+  // ⬅️ GAINED ITS FIRST CLAUSE 2026-09-03. It read "Boosted UGC Deals, plus the
+  // credits for hands-on posting and editing." — true, but written when the
+  // inspiration library was on every tier and PRO therefore added nothing
+  // there. The library is now the single biggest thing PRO adds over LITE, and
+  // a tagline that omits the headline upgrade argues the buyer down a tier.
+  //
+  // ⛔ STILL NO "research agent". PRO does not have it (owner, 2026-08-31), and
+  // the standing rule on this record is that neither tagline may name a feature
+  // the tier lacks as its own differentiator.
+  pro: "The full inspiration library, boosted UGC Deals, and credits for editing.",
   max: "The API-posting ceiling money can't buy on Pro: 100 a day.",
 };
 
@@ -496,14 +523,19 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
   lite: [
     campaignLabel(PLAN_LIMITS.lite.campaigns, BOOSTED_CAMPAIGN_CEILING.LITE),
     `${PLAN_LIMITS.lite.postsPerDay} posts / day`,
-    // ⬅️ WAS "Manual upload only" (2026-08-15), then "Inspiration library &
-    // research agent" until 2026-08-31, when the owner narrowed the agent to
-    // MAX (*"don't allow them to have the ripple agent"*). The library itself
-    // did NOT move, so the bullet keeps it and swaps the agent for the other
-    // thing LITE was unlocked for in the same 2026-08-15 commit.
+    // ⬅️ "Manual upload only" (2026-08-15) -> "Inspiration library & research
+    // agent" -> "Inspiration library & Drive batch import" (2026-08-31, when
+    // the agent narrowed to MAX) -> this (2026-09-03, when the LIBRARY narrowed
+    // to PRO: *"limit the inspiration page to pro and max plan no lite"*).
+    //
+    // Both halves of the previous string have now been taken off LITE by two
+    // separate rulings, five weeks apart. What is left is the one thing from
+    // that 2026-08-15 unlock the owner has not moved — Drive batch import — so
+    // the bullet states it alone rather than padding to two claims.
+    //
     // ⛔ This string must never contain the word "credit": LITE is outside the
     // credit system and a test pins that its card names none.
-    "Inspiration library & Drive batch import",
+    "Google Drive batch import",
   ],
   pro: [
     campaignLabel(PLAN_LIMITS.pro.campaigns, BOOSTED_CAMPAIGN_CEILING.PRO),
@@ -539,10 +571,19 @@ export const PLAN_CARD_HIGHLIGHTS: Record<SoldTier, readonly string[]> = {
  * ⬅️ 2026-08-31: ONE of those software bullets came back off, on LITE AND on
  * PRO. The research agent is MAX-only now (owner: *"allow the new pro plan to
  * have the inspiration page but don't allow them to have the ripple agent"*),
- * enforced by `requireResearchAgentUser()` on the three Ask routes. The rest of
- * the inspiration library, Drive batch import, AI Video Feedback and view
- * refreshes did not move, and the corner help bot plus /support are on every
- * plan including FREE.
+ * enforced by `requireResearchAgentUser()` on the three Ask routes.
+ *
+ * ⬅️ 2026-09-03: A SECOND ONE CAME OFF, ON LITE ONLY. The inspiration library
+ * is PRO+ now (owner: *"limit the inspiration page to pro and max plan no lite,
+ * adjust the pricing cards throughout the interface to reflect this"*),
+ * enforced by `requireInspirationUser()` on every `/api/inspiration/*` route.
+ * PRO KEEPS ITS BULLET, which is the point: `tierDeltaBulletIndexes` sees the
+ * row on Pro and not on Lite and prints it under Pro's "Everything in Lite,
+ * plus:" heading. The two rulings are separate and both live — PRO has the
+ * library and not the agent.
+ *
+ * Drive batch import, AI Video Feedback and view refreshes did not move in
+ * either pass, and the corner help bot plus /support are on every plan.
  */
 export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
   // ⬅️ REBUILT 2026-08-15. LITE's list used to be four bullets that stopped at
@@ -565,13 +606,22 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     "Auto-post to Instagram, TikTok, YouTube & Facebook",
     `${PLAN_LIMITS.lite.refreshesPerDay} view refresh per day`,
     "Google Drive batch import",
-    "Video inspiration scraper",
-    // ⛔ NO "AI research agent" HERE (removed 2026-08-31). Owner: *"allow the
-    // new pro plan to have the inspiration page but don't allow them to have
-    // the ripple agent"*; LITE moved with PRO. The gate is
-    // `requireResearchAgentUser()` on all three Ask routes, so a bullet here
-    // would promise a 403. The absence is stated by the comparison table, NOT
-    // by PLAN_LANDING_NOT_INCLUDED_LITE — see that array's docblock.
+    // ⛔ NO "Video inspiration scraper" HERE (removed 2026-09-03). Owner:
+    // *"limit the inspiration page to pro and max plan no lite, adjust the
+    // pricing cards throughout the interface to reflect this"*. The gate is
+    // `requireInspirationUser()` on every `/api/inspiration/*` route, so the
+    // bullet would promise a 403 — and because PRO still carries it,
+    // `tierDeltaBulletIndexes` now promotes it into the Pro card's "Everything
+    // in Lite, plus:" delta, which is exactly the move the owner asked for.
+    //
+    // ⛔ NO "AI research agent" EITHER (removed 2026-08-31, separate ruling).
+    // *"allow the new pro plan to have the inspiration page but don't allow
+    // them to have the ripple agent"*; LITE moved with PRO, and PRO still does
+    // not have it, so it is not on the Pro card either.
+    //
+    // Both absences are stated by the comparison table, NOT by
+    // PLAN_LANDING_NOT_INCLUDED_LITE — see that array's docblock for why that
+    // footer stays at two entries.
   ],
   // ⚠️ PRO's and MAX's FEATURE bullets are now identical EXCEPT the research
   // agent, which is MAX-only since 2026-08-31 (see the ⛔ note on PRO below), and the ONLY
@@ -697,10 +747,24 @@ export { PLAN_RAILS_SUMMARY };
  *
  * ⬅️ EMPTIED OF SOFTWARE AND REFILLED WITH THE TWO REAL EXCLUSIONS
  * (2026-08-15). Three of the four previous entries — daily view refreshes,
- * Drive batch import and the inspiration scraper — are INCLUDED on LITE (owner:
- * "give LITE everything except boosted"), and a "not included" footer listing
- * features the tier ships with is the worst kind of lie a pricing page can
- * tell: it argues the customer out of the product.
+ * Drive batch import and the inspiration scraper — were INCLUDED on LITE
+ * (owner: "give LITE everything except boosted"), and a "not included" footer
+ * listing features the tier ships with is the worst kind of lie a pricing page
+ * can tell: it argues the customer out of the product.
+ *
+ * ⛔ THE INSPIRATION SCRAPER IS GENUINELY ABSENT AGAIN SINCE 2026-09-03 (owner:
+ * *"limit the inspiration page to pro and max plan no lite"*) AND STILL DOES
+ * NOT COME BACK HERE. Unlike the 2026-08-15 case this would not be a lie — but
+ * the array's whole rule, set by the owner on 2026-09-02, is that an absence is
+ * stated ONCE, in the comparison table, and that a footer of absences on the
+ * cheapest card sells against the tier. The library's ✗ is already on that
+ * table (`PLAN_FEATURES`, "Video inspiration scraper"), and it is the reason
+ * PRO's card gained the bullet, which is where a buyer should meet it.
+ *
+ * ⚠️ AND ADDING A THIRD ENTRY IS NOT A ONE-LINE EDIT. `planNotIncludedLite`
+ * (lib/i18n/en/landing/pricing.ts) reads exactly two keys, and each new entry
+ * needs `plan.notIncludedLite.N` in five locales. That is a cost worth paying
+ * for a decision, and not one worth paying against the owner's stated rule.
  *
  * ⛔ THE FOURTH ONE CAME BACK OFF LITE ON 2026-08-31 AND STILL DOES NOT BELONG
  * HERE. The research agent is MAX-only now (owner: *"allow the new pro plan to

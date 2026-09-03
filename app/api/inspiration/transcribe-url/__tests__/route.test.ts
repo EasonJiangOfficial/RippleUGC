@@ -38,7 +38,7 @@ const {
   };
 });
 
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireInspirationUser: requireProUserMock }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
 vi.mock("@/lib/posts/reference-from-url", () => ({
   resolvePublicCreatorVideoFromUrl: resolveMock,

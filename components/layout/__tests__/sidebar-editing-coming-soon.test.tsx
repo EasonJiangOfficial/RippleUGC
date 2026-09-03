@@ -89,6 +89,12 @@ function stubFetch({ editingVisible }: { editingVisible: boolean }) {
               // rendered and the ordering case below timed out waiting for it.
               proFeaturesAvailable: true,
               softwareFeaturesAvailable: true,
+              // ⛳ 2026-09-03: `proOnly` (Inspiration) reads THIS now, not
+              // `softwareFeaturesAvailable` — owner: *"limit the inspiration
+              // page to pro and max plan no lite"*. Same reason the field above
+              // was added at the 2026-08-31 merge: without it Inspiration never
+              // renders and the ordering case below times out waiting for it.
+              inspirationAvailable: true,
             }),
         });
       }

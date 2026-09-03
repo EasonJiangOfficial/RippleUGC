@@ -8,12 +8,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const { requireSessionMock, getVideoInsightsMock } = vi.hoisted(() => ({
-  requireSessionMock: vi.fn(),
+const { requireGateMock, getVideoInsightsMock } = vi.hoisted(() => ({
+  requireGateMock: vi.fn(),
   getVideoInsightsMock: vi.fn(),
 }));
 
-vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
+vi.mock("@/lib/plan", () => ({ requireInspirationUser: requireGateMock }));
 vi.mock("@/lib/inspiration/video-insights", () => ({
   getVideoInsights: getVideoInsightsMock,
 }));
@@ -31,14 +31,14 @@ function ctx(id: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+  requireGateMock.mockResolvedValue({ userId: "u1", error: null });
 });
 
 describe("GET /api/inspiration/video/[id]/insights — auth + input gating", () => {
   it("returns the session error unmodified when not authed", async () => {
     const NextResponse = (await import("next/server")).NextResponse;
     const authError = NextResponse.json({ error: "unauthorized" }, { status: 401 });
-    requireSessionMock.mockResolvedValue({ userId: null, error: authError });
+    requireGateMock.mockResolvedValue({ userId: null, error: authError });
     const res = await GET(
       makeReq("v1", "source=PUBLIC_CREATOR_VIDEO"),
       ctx("v1"),

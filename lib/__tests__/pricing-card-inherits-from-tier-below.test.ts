@@ -197,10 +197,38 @@ describe("landing card bullets are the delta from the tier below", () => {
   it("the shared software bullets are stated ONCE, on Lite", () => {
     // The bullets that made Pro and Max walls of repetition. Not vacuous:
     // assert they are genuinely on Lite before asserting they are gone above.
-    for (const shared of ["Google Drive batch import", "Video inspiration scraper"]) {
+    //
+    // ⬅️ "Video inspiration scraper" LEFT THIS LIST 2026-09-03 — it is no
+    // longer SHARED. Owner: *"limit the inspiration page to pro and max plan no
+    // lite"*. Its new behaviour is asserted in its own case just below, which
+    // is the more interesting half of the delta rule anyway: a bullet that
+    // appears on Pro and NOT on Lite must be PRINTED on the Pro card.
+    for (const shared of ["Google Drive batch import"]) {
       expect(PLAN_LANDING_INCLUDED.lite).toContain(shared);
       expect(bullets("pro")).not.toContain(shared);
       expect(bullets("max")).not.toContain(shared);
     }
+  });
+
+  it("a bullet Pro has and Lite does NOT is printed in Pro's delta", () => {
+    // ⬅️ NEW 2026-09-03, and it is the visible half of the owner's request:
+    // *"limit the inspiration page to pro and max plan no lite, adjust the
+    // pricing cards throughout the interface to reflect this"*.
+    //
+    // The delta machinery is what makes the second clause automatic — nothing
+    // hand-authored the Pro card's new line. Dropping the row from
+    // `PLAN_LANDING_INCLUDED.lite` is the whole edit; `tierDeltaBulletIndexes`
+    // then promotes it under "Everything in Lite, plus:". This pins that
+    // promotion actually happened, because the failure mode is silent: a Lite
+    // bullet deleted WITHOUT the Pro card gaining it just loses the feature
+    // from the pricing page entirely.
+    const scraper = "Video inspiration scraper";
+    expect(PLAN_LANDING_INCLUDED.lite).not.toContain(scraper);
+    expect(PLAN_LANDING_INCLUDED.pro).toContain(scraper);
+    expect(bullets("pro")).toContain(scraper);
+    // MAX inherits it from Pro, so it is NOT restated there — the same delta
+    // rule, one rung up.
+    expect(PLAN_LANDING_INCLUDED.max).toContain(scraper);
+    expect(bullets("max")).not.toContain(scraper);
   });
 });

@@ -693,6 +693,30 @@ export function buildCreatorOnboardingRoadmap(
       href: "/inspiration",
       // "Just checking out" is the whole predicate — opening the page ticks it.
       completed: signals.inspirationVisited === true,
+      // ⚠️ STILL `false` ON EVERY TIER, INCLUDING LITE, AND THAT IS A DECISION
+      // (2026-09-03). The owner moved the library to PRO — *"limit the
+      // inspiration page to pro and max plan no lite"* — so a LITE creator's
+      // checklist now points at a page that renders `ProUpgradeGate` instead of
+      // the workspace.
+      //
+      // `skipped: !isInspirationPlan(effectivePlan)` was written and REVERTED
+      // here, for two reasons:
+      //   1. THE STEP IS STILL COMPLETABLE ON LITE. The predicate is
+      //      `inspirationVisitedAt`, and `markInspirationVisited`
+      //      (app/inspiration/page.tsx) stamps it for ANY session before the
+      //      gate renders. So this is not the "a step nobody can complete"
+      //      case that `discordJoinConfigured` is skipped for — LITE reaches
+      //      100% exactly as before.
+      //   2. IT WOULD INVERT A DELIBERATE INVARIANT. Two tests assert the step
+      //      list is IDENTICAL across every tier (`no-drive-onboarding.test.ts`,
+      //      `onboarding-roadmap-server.test.ts`: "a PRO roadmap and a FREE
+      //      roadmap now have the SAME step list"). Making the roadmap
+      //      tier-dependent again is a product call about what LITE's
+      //      onboarding should say, not a gating fix, and nobody asked for it.
+      //
+      // ⛳ SO WHAT A LITE CREATOR MEETS HERE IS AN UPSELL PLACED IN THE
+      // CHECKLIST. That may well be wanted. If it is not, this line is the
+      // one-line change, and the two tests above are what must move with it.
       skipped: false,
     },
     {

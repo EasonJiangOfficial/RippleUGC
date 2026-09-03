@@ -225,9 +225,9 @@ export type RippleAgentAccess = "full" | "limited" | "help";
  * THE CLIENT STILL MIRRORS THE SERVER AND NEVER RE-DECIDES IT. Every field
  * read below is computed BY a server predicate in `getPlanStatus`
  * (lib/plan.ts) and shipped on `/api/user/plan`:
- * `softwareFeaturesAvailable = isSoftwareFeatureEligible(...)` and
- * `researchAgentAvailable = isResearchAgentEligible(...)` — the SAME function
- * behind the route guard. Reading those booleans rather than a plan name is
+ * `inspirationAvailable = isInspirationEligible(...)` and
+ * `researchAgentAvailable = isResearchAgentEligible(...)` — the SAME functions
+ * behind the two route guards. Reading those booleans rather than a plan name is
  * what stops the two halves drifting again, and it is preserved here: no plan
  * name appears in this function.
  *
@@ -245,13 +245,21 @@ export type RippleAgentAccess = "full" | "limited" | "help";
  */
 export function rippleAgentAccess(plan: {
   researchAgentAvailable?: boolean | null;
-  softwareFeaturesAvailable?: boolean | null;
+  inspirationAvailable?: boolean | null;
 }): RippleAgentAccess {
   // ADMISSION FIRST, then the depth split — the route's own order. Checking
-  // software access first is what makes the client structurally incapable of
+  // LIBRARY admission first is what makes the client structurally incapable of
   // being WIDER than the server: nothing the app would refuse at the door can
   // reach "full" here, whatever `researchAgentAvailable` says.
-  if (!plan.softwareFeaturesAvailable) return "help";
+  //
+  // ⬅️ THE ADMISSION FIELD IS `inspirationAvailable`, NOT
+  // `softwareFeaturesAvailable` (2026-09-03). The door this line models is the
+  // inspiration library's, and the library left the software set today (owner:
+  // *"limit the inspiration page to pro and max plan no lite"*). Reading the
+  // old field would have kept LITE admitted at a door the server now closes —
+  // the client running ahead of the server, which is the whole failure mode
+  // this function's header exists to prevent.
+  if (!plan.inspirationAvailable) return "help";
   return plan.researchAgentAvailable ? "full" : "help";
 }
 
@@ -299,14 +307,26 @@ export function referencesSpecificVideos(question: string): boolean {
 }
 
 /**
- * How many citations a LIMITED (paying LITE) research answer may retrieve.
+ * How many citations a LIMITED research answer may retrieve.
  *
- * "LITE can look, PRO/MAX can act" is the line, and the depth of the look is
- * the second half of it. Applied by slicing the retrieval context AFTER
- * retrieval (see `capAskContext` in lib/inspiration/ask.ts) rather than by
- * narrowing the queries, so the citation numbering stays 1..N and the LITE
- * answer is a genuine prefix of the PRO answer instead of a differently-ranked
- * one.
+ * ⛔ NOTHING RESOLVES TO "limited" TODAY, AND THE TIER THIS WAS WRITTEN FOR NO
+ * LONGER REACHES THE LIBRARY AT ALL. The docblock read *"How many citations a
+ * LIMITED (paying LITE) research answer may retrieve. 'LITE can look, PRO/MAX
+ * can act' is the line"* — both halves are now dead. LITE lost the capped agent
+ * on 2026-08-31 (the agent stops at MAX for every tier below it) and lost the
+ * library itself on 2026-09-03 (owner: *"limit the inspiration page to pro and
+ * max plan no lite"*), so LITE cannot even look.
+ *
+ * ⚠️ KEPT, NOT DELETED, and the reason is unchanged: the cap machinery is pure,
+ * tested, and one ruling away from returning — a future "PRO gets a shallow
+ * agent" would land exactly here. What must NOT survive is the sentence, which
+ * described a live product rule and would now mislead the person who revives
+ * this.
+ *
+ * Applied by slicing the retrieval context AFTER retrieval (see `capAskContext`
+ * in lib/inspiration/ask.ts) rather than by narrowing the queries, so the
+ * citation numbering stays 1..N and a capped answer is a genuine prefix of the
+ * full answer instead of a differently-ranked one.
  */
 export const LIMITED_ASK_CITATION_CAP = 3;
 

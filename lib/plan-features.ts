@@ -595,13 +595,38 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: true,
   },
   {
-    // ⬅️ LITE unlocked 2026-08-15 — the owner named this one first ("make sure
-    // the lite plan has the inspiration library"). Every /api/inspiration/*
-    // route and every /api/campaigns/[id]/inspiration/* route now calls
-    // `requireSoftwareFeatureUser`.
+    // ⬅️ LITE LOCKED AGAIN 2026-09-03, AND IT IS THE ROW THE OWNER NAMED.
+    // Verbatim: *"limit the inspiration page to pro and max plan no lite,
+    // adjust the pricing cards throughout the interface to reflect this"* and
+    // *"also adjust the gating"*. This cell IS "the pricing cards": /pricing
+    // and /pricing/decide both derive their per-tier lists from this table
+    // through `tierDeltaFeatures`, so flipping it here moves the ✓/✗ on the
+    // comparison table AND promotes the row into PRO's "Everything in Lite,
+    // plus:" delta in one edit. The landing cards read
+    // `PLAN_LANDING_INCLUDED` (lib/pricing-display.ts), which moved with it.
+    //
+    // WHAT THIS SUPERSEDES, recorded rather than deleted: LITE was unlocked on
+    // 2026-08-15 and the owner named this one FIRST — *"make sure the lite plan
+    // has the inspiration library"* — under the broader *"give LITE everything
+    // except boosted"* ruling. That reasoning is void for THIS row only;
+    // Drive batch import, AI Video Feedback, Discord/Slack auto-feedback and
+    // daily view refreshes were unlocked in the same pass and all stay on LITE.
+    //
+    // The gate today is `requireInspirationUser()` (lib/plan.ts) →
+    // `INSPIRATION_PLANS = ["PRO","MAX","ADMIN"]` / `isInspirationEligible`
+    // (lib/plan-entitlement.ts), on every `/api/inspiration/*` route plus
+    // `POST /api/transcribe`. An active trial resolves to MAX and is admitted.
+    // The client twin is the `inspirationAvailable` boolean on
+    // GET /api/user/plan and GET /api/user/profile.
+    //
+    // ⚠️ CAMPAIGN inspiration is a DIFFERENT feature and did NOT move. The
+    // `/api/campaigns/[id]/inspiration/*` routes are a UGC Deal's own reference
+    // videos, not the shared library, and they keep
+    // `requireSoftwareFeatureUser`. Do not "finish the job" by moving them:
+    // that would take reference videos off a tier that pays for UGC Deals.
     feature: "Video inspiration scraper",
     name: "Video inspiration scraper",
-    lite: true,
+    lite: false,
     pro: true,
     max: true,
   },

@@ -195,9 +195,21 @@ export function TrendingInspirationStrip() {
       <h2 className="mt-2 text-[15px] font-medium text-themed">
         Nothing lined up yet
       </h2>
-      <p className="mt-0.5 text-[13px] text-themed-muted">
-        Need an idea? Here&apos;s what&apos;s moving right now.
-      </p>
+      {/* ⛳ TIED TO THE TILES (2026-09-03). The line promises something the
+          grid below is about to show, so on any run where the grid is empty it
+          was a promise with nothing under it. That is now a REACHABLE state
+          rather than a network hiccup: `/api/inspiration/trending` returns 403
+          to LITE since the owner moved the library to PRO (*"limit the
+          inspiration page to pro and max plan no lite"*), and this strip is on
+          the Auto Poster page every LITE creator sees. One condition, so the
+          empty state degrades to its heading instead of to a broken sentence.
+          ⛔ NOT an upsell: this is a planner nudge, and the page that sells the
+          library is /inspiration, which has the real upgrade gate. */}
+      {items.length > 0 && (
+        <p className="mt-0.5 text-[13px] text-themed-muted">
+          Need an idea? Here&apos;s what&apos;s moving right now.
+        </p>
+      )}
 
       {/* Width-capped ON PURPOSE. A 9:16 tile in a full-width 4-up grid is
           ~550px tall at 1440px, which turns a "need an idea?" nudge into the

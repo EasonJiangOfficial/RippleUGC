@@ -66,6 +66,7 @@ import {
   cancelStripeSubscription,
   redirectIfNotMax,
   redirectIfNotPro,
+  requireInspirationUser,
   requireMaxUser,
   requireProUser,
   requireResearchAgentUser,
@@ -75,6 +76,148 @@ import {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+// ── requireInspirationUser ───────────────────────────────────────────────────
+//
+// The guard added on 2026-09-03 for the INSPIRATION LIBRARY. Owner, verbatim:
+// *"limit the inspiration page to pro and max plan no lite, adjust the pricing
+// cards throughout the interface to reflect this"* and *"also adjust the
+// gating"*.
+//
+// It sits BETWEEN the two guards this file already covers, and the cohort that
+// separates it from each is what these cases pin:
+//   · from `requireSoftwareFeatureUser` — a paying LITE subscriber, who keeps
+//     the software set and loses the library;
+//   · from `requireResearchAgentUser` — a paying PRO subscriber, who gets the
+//     library and not the agent (owner, 2026-08-31).
+// Both rulings are live, and each is only one tier wide. A change that makes
+// either of those two cohorts agree with its neighbour has collapsed a tier.
+
+describe("requireInspirationUser", () => {
+  beforeEach(() => {
+    mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
+  });
+
+  const payingOn = (plan: string) => ({
+    plan,
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_real",
+    trialDecisionMade: true,
+  });
+
+  it("⛔ REFUSES a paying LITE user with 403 — the whole point of the guard", async () => {
+    // First case deliberately: if this goes red today's ruling has been
+    // reverted, whatever else still passes.
+    mockUserFindUnique.mockResolvedValue(payingOn("LITE"));
+
+    const result = await requireInspirationUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(403);
+    // The SHAPE matters as much as the status: every client that renders an
+    // upgrade wall off a refusal reads this body.
+    await expect(result.error!.json()).resolves.toEqual({
+      error: "This is a Pro feature. Upgrade to access it.",
+    });
+  });
+
+  it("and requireSoftwareFeatureUser still ADMITS that same LITE user", async () => {
+    // The other half of the difference, and the fence around the ruling. The
+    // owner took ONE feature off LITE; without this, "no inspiration for LITE"
+    // could be implemented by dropping LITE from `SOFTWARE_FEATURE_PLANS` and
+    // silently take Drive batch import, AI Video Feedback, Discord/Slack
+    // auto-feedback and view refreshes with it.
+    mockUserFindUnique.mockResolvedValue(payingOn("LITE"));
+
+    const result = await requireSoftwareFeatureUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+
+  it("ALLOWS a paying PRO user — owner, 2026-08-31: PRO keeps the inspiration page", async () => {
+    mockUserFindUnique.mockResolvedValue(payingOn("PRO"));
+
+    const result = await requireInspirationUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+
+  it("but requireResearchAgentUser still REFUSES that same PRO user", async () => {
+    // *"allow the new pro plan to have the inspiration page but don't allow
+    // them to have the ripple agent"*. PRO is the one cohort where the library
+    // and the agent disagree, so collapsing the Ask routes onto this new guard
+    // would hand PRO a metered LLM feature it is explicitly denied.
+    mockUserFindUnique.mockResolvedValue(payingOn("PRO"));
+
+    const result = await requireResearchAgentUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(403);
+  });
+
+  it("ALLOWS a paying MAX user and an ADMIN", async () => {
+    mockUserFindUnique.mockResolvedValue(payingOn("MAX"));
+    await expect(requireInspirationUser()).resolves.toMatchObject({
+      userId: "u1",
+      error: null,
+    });
+
+    mockUserFindUnique.mockResolvedValue(payingOn("ADMIN"));
+    await expect(requireInspirationUser()).resolves.toMatchObject({
+      userId: "u1",
+      error: null,
+    });
+  });
+
+  it("ALLOWS an active trial — it resolves to MAX (owner: 'Trial gets max feature set')", async () => {
+    // Today's narrowing must not re-hide the Inspiration nav row from a
+    // trialling account. That was a LIVE bug the owner reported on 2026-08-31,
+    // and it is exactly what a plan-name check written here would reproduce.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+
+    const result = await requireInspirationUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+
+  it("REFUSES a FREE user and a LAPSED trial with 403", async () => {
+    mockUserFindUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
+    await expect(requireInspirationUser()).resolves.toMatchObject({
+      userId: null,
+    });
+
+    // The clock, not the post count, is what ends a trial — see the
+    // requireSoftwareFeatureUser cases below. A lapsed trial resolves to FREE,
+    // and FREE is in no set, so it does NOT fall back to LITE's entitlement.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "MAX",
+      trialEndsAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      stripeSubscriptionId: null,
+      trialDecisionMade: false,
+    });
+    const lapsed = await requireInspirationUser();
+    expect(lapsed.userId).toBeNull();
+    expect(lapsed.error?.status).toBe(403);
+  });
+
+  it("passes an upstream session error straight through, unwrapped", async () => {
+    const authError = NextResponse.json({ error: "no" }, { status: 401 });
+    mockRequireSession.mockResolvedValue({ userId: null, error: authError });
+
+    const result = await requireInspirationUser();
+
+    expect(result.error).toBe(authError);
+    expect(mockUserFindUnique).not.toHaveBeenCalled();
+  });
 });
 
 // ── requireSoftwareFeatureUser ───────────────────────────────────────────────

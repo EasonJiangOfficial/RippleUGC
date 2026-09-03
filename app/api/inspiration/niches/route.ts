@@ -3,11 +3,11 @@
  * Pro-gated (PRO / ADMIN / active trial).
  */
 import { NextResponse } from "next/server";
-import { requireSoftwareFeatureUser } from "@/lib/plan";
+import { requireInspirationUser } from "@/lib/plan";
 import { listNiches } from "@/lib/inspiration/niches";
 
 export async function GET() {
-  const { error } = await requireSoftwareFeatureUser();
+  const { error } = await requireInspirationUser();
   if (error) return error;
 
   const niches = await listNiches();

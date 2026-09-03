@@ -461,10 +461,13 @@ export const landing = {
     "इस वॉल्यूम पर Pro जितना ही. Max आपको रोज़ {extraPosts} पोस्ट और देता है, उस दिन के लिए जब यह कम पड़ने लगे, और Pro के {proAccounts} के मुक़ाबले {maxAccounts} अकाउंट सेट वॉर्म अप करता है.",
 
   // ── The shared pricing prose ────────────────────────────────────────────
+  // ⬅️ BOTH RETRANSLATED 2026-09-03: the inspiration library moved from Lite to
+  // Pro, so Lite's tagline names Drive batch import instead and Pro's leads
+  // with the library. Mirrors PLAN_CARD_TAGLINES in lib/pricing-display.ts.
   "plan.tagline.lite":
-    "ऑटो-पोस्टिंग और पूरी इंस्पिरेशन लाइब्रेरी. न क्रेडिट, न बूस्टेड UGC डील.",
+    "ऑटो-पोस्टिंग और Google Drive बैच इम्पोर्ट. न क्रेडिट, न बूस्टेड UGC डील.",
   "plan.tagline.pro":
-    "बूस्टेड UGC डील, साथ में हाथों-हाथ पोस्टिंग और एडिटिंग के लिए क्रेडिट.",
+    "पूरी इंस्पिरेशन लाइब्रेरी, बूस्टेड UGC डील, और एडिटिंग के लिए क्रेडिट.",
   "plan.tagline.max":
     "API पोस्टिंग की वह छत जो Pro पर पैसे से भी नहीं मिलती: दिन के 100.",
 
@@ -483,7 +486,8 @@ export const landing = {
     "Instagram, TikTok, YouTube और Facebook पर ऑटो पोस्ट",
   "plan.included.lite.3": "हर दिन {refreshes} व्यू रिफ़्रेश",
   "plan.included.lite.4": "Google Drive से बैच इम्पोर्ट",
-  "plan.included.lite.5": "वीडियो इंस्पिरेशन स्क्रैपर",
+  // ⛔ `lite.5` DELETED 2026-09-03, mirroring the English source: the video
+  // inspiration scraper is PRO+ now. `pro.6` keeps it.
 
   "plan.included.pro.0": "हर दिन {posts} API पोस्ट, बिना क्रेडिट के",
   "plan.included.pro.1": "{deals} UGC डील, बूस्टेड या नॉर्मल",

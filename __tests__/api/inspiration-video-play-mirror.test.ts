@@ -22,14 +22,19 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const requireSessionMock = vi.fn();
+const requireGateMock = vi.fn();
 const checkRateLimitMock = vi.fn();
 const resolvePlayableVideoUrlMock = vi.fn();
 const enqueueVideoMirrorMock = vi.fn();
 const trendVideoFindUniqueMock = vi.fn();
 
-vi.mock("@/lib/session", () => ({
-  requireSession: () => requireSessionMock(),
+// ⬅️ WAS `vi.mock("@/lib/session", { requireSession })` (2026-09-03). The play
+// route moved off the session-only gate onto the library's plan gate when the
+// owner narrowed inspiration to PRO (*"limit the inspiration page to pro and
+// max plan no lite"*, *"also adjust the gating"*). Same call shape, same
+// `{ userId, error }` return, so every case below is unchanged.
+vi.mock("@/lib/plan", () => ({
+  requireInspirationUser: () => requireGateMock(),
 }));
 
 vi.mock("@/lib/rate-limit", () => ({
@@ -105,7 +110,7 @@ function unmirroredRow(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireSessionMock.mockResolvedValue({ userId: "user-1", error: null });
+  requireGateMock.mockResolvedValue({ userId: "user-1", error: null });
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   enqueueVideoMirrorMock.mockResolvedValue(true);
   trendVideoFindUniqueMock.mockResolvedValue(unmirroredRow());

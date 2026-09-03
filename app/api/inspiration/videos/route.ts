@@ -12,7 +12,7 @@
  * Pro-gated — non-Pro users get 403.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSoftwareFeatureUser } from "@/lib/plan";
+import { requireInspirationUser } from "@/lib/plan";
 import {
   listInspirationVideos,
   type InspirationVideoFilter,
@@ -32,7 +32,7 @@ function parseLimit(raw: string | null): number | undefined {
 }
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireSoftwareFeatureUser();
+  const { error } = await requireInspirationUser();
   if (error) return error;
 
   const params = req.nextUrl.searchParams;

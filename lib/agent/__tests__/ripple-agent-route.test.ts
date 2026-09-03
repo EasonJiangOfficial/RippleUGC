@@ -153,34 +153,40 @@ describe("rippleAgentAccess", () => {
     expect(
       rippleAgentAccess({
         researchAgentAvailable: true,
-        softwareFeaturesAvailable: true,
+        inspirationAvailable: true,
       }),
     ).toBe("full");
   });
 
   it("a paying PRO subscriber gets the HELP agent — the corner bot, not the research agent", () => {
     // WAS "PRO gets the full agent". Owner, 2026-08-31. PRO keeps the whole
-    // inspiration library (`softwareFeaturesAvailable` stays true), which is
-    // why the payload below is the shape it is.
+    // inspiration library (`inspirationAvailable` stays true), which is why the
+    // payload below is the shape it is — and since 2026-09-03 PRO is the ONLY
+    // tier for which these two booleans disagree.
     expect(
       rippleAgentAccess({
         researchAgentAvailable: false,
-        softwareFeaturesAvailable: true,
+        inspirationAvailable: true,
       }),
     ).toBe("help");
   });
 
-  it("a paying LITE subscriber gets the HELP agent too — no tier below PRO may exceed it", () => {
-    // WAS "a paying LITE subscriber gets the LIMITED agent". LITE and PRO now
-    // answer identically here: leaving LITE on the capped research agent would
-    // have sold the cheaper tier a feature the tier above it is denied.
-    // Nothing resolves to "limited" today; the level and `capAskContext` are
-    // kept because the cap machinery is pure and one ruling away from
-    // returning.
+  it("a paying LITE subscriber gets the HELP agent, and is refused at the LIBRARY door", () => {
+    // ⬅️ THE PAYLOAD CHANGED ON 2026-09-03, NOT JUST THE FIELD NAME. This case
+    // sent `softwareFeaturesAvailable: true` — LITE had the library and was
+    // refused only the agent. Owner, verbatim: *"limit the inspiration page to
+    // pro and max plan no lite"*. LITE is now refused one step EARLIER, by the
+    // admission check, which is a different code path to the same answer and is
+    // why the case is kept rather than folded into PRO's above.
+    //
+    // (It was "a paying LITE subscriber gets the LIMITED agent" before
+    // 2026-08-31. Nothing resolves to "limited" today; the level and
+    // `capAskContext` are kept because the cap machinery is pure and one ruling
+    // away from returning.)
     expect(
       rippleAgentAccess({
         researchAgentAvailable: false,
-        softwareFeaturesAvailable: true,
+        inspirationAvailable: false,
       }),
     ).toBe("help");
   });
@@ -189,7 +195,7 @@ describe("rippleAgentAccess", () => {
     expect(
       rippleAgentAccess({
         researchAgentAvailable: false,
-        softwareFeaturesAvailable: false,
+        inspirationAvailable: false,
       }),
     ).toBe("help");
   });
@@ -200,7 +206,7 @@ describe("rippleAgentAccess", () => {
     expect(
       rippleAgentAccess({
         researchAgentAvailable: null,
-        softwareFeaturesAvailable: null,
+        inspirationAvailable: null,
       }),
     ).toBe("help");
   });
@@ -214,7 +220,7 @@ describe("rippleAgentAccess", () => {
     expect(
       rippleAgentAccess({
         researchAgentAvailable: true,
-        softwareFeaturesAvailable: true,
+        inspirationAvailable: true,
       }),
     ).toBe("full");
   });
@@ -223,7 +229,7 @@ describe("rippleAgentAccess", () => {
     expect(
       rippleAgentAccess({
         researchAgentAvailable: true,
-        softwareFeaturesAvailable: false,
+        inspirationAvailable: false,
       }),
     ).toBe("help");
   });

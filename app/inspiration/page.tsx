@@ -11,26 +11,38 @@ export const metadata: Metadata = {
 };
 
 /**
- * Inspiration Creators — visible to all logged-in users. FREE users land here
- * and see a greyed preview with an "Upgrade" CTA; every SOLD tier (LITE / PRO /
- * MAX / ADMIN) and an active TRIAL see the full research workspace. Every
- * /api/inspiration/* route stays guarded by requireSoftwareFeatureUser() for
- * defense in depth.
+ * Inspiration Creators — visible to all logged-in users. FREE **and LITE**
+ * accounts land here and see a greyed preview with an "Upgrade to Pro" CTA;
+ * PRO / MAX / ADMIN and an active TRIAL see the full research workspace. Every
+ * /api/inspiration/* route is guarded by `requireInspirationUser()` — that, not
+ * this page, is the real gate; the render is the upsell.
  *
- * ⚠️ 2026-08-15 — LITE SEES THE FULL WORKSPACE TOO. The owner named this page
- * when he moved the line: *"make sure the lite plan has the inspiration
- * library"*.
+ * ⚠️ 2026-09-03 — LITE LOST THE WORKSPACE, AND THE OWNER NAMED THIS PAGE AGAIN.
+ * Verbatim: *"limit the inspiration page to pro and max plan no lite, adjust
+ * the pricing cards throughout the interface to reflect this"* and *"also
+ * adjust the gating"*. This SUPERSEDES the 2026-08-15 ruling recorded below.
  *
- * ⚠️ 2026-08-31, TWO RULINGS LAND HERE AT ONCE.
+ * ⬅️ WHAT IT SUPERSEDES, recorded rather than deleted: *"make sure the lite
+ * plan has the inspiration library"* (2026-08-15), under which LITE saw the
+ * full workspace and every route here ran `requireSoftwareFeatureUser()`. That
+ * guard still exists and still admits LITE — it now answers for Drive batch
+ * import, AI Video Feedback, Discord/Slack auto-feedback and view refreshes,
+ * none of which moved. Only this page's feature did.
+ *
+ * ⚠️ 2026-08-31, TWO RULINGS THAT BOTH STILL STAND.
  *  · *"Trial gets max feature set"* — a trial-funded account used to get the
  *    greyed preview, which is what the owner hit: the Inspiration nav row was
- *    hidden on their own trial account. It now sees the full workspace.
+ *    hidden on their own trial account. It sees the full workspace, and today's
+ *    narrowing does not touch that (a trial resolves to MAX in `effectivePlan`,
+ *    and MAX is in `INSPIRATION_PLANS`).
  *  · *"Allow the new pro plan to have the inspiration page but don't allow them
- *    to have the ripple agent"* — so the PAGE is unchanged for PRO and LITE,
- *    but the research composer inside it is not: `rippleAgentAccess`
- *    (lib/agent/ripple-agent-route.ts) resolves both to "help", and the Ask
+ *    to have the ripple agent"* — the PAGE is unchanged for PRO, but the
+ *    research composer inside it is not: `rippleAgentAccess`
+ *    (lib/agent/ripple-agent-route.ts) resolves PRO to "help", and the Ask
  *    routes admit only MAX / ADMIN / trial (`requireResearchAgentUser`).
- *    The corpus is not what narrowed; the agent is.
+ *
+ * ⛳ SO THERE ARE NOW THREE RUNGS, AND PRO SITS BETWEEN THEM: LITE has neither
+ * the page nor the agent, PRO has the page and not the agent, MAX has both.
  */
 export default async function Page() {
   // ⛳ THE ONBOARDING STEP'S ONLY SIGNAL (owner, 2026-08-27: *"use inspiration

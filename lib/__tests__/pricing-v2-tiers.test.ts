@@ -205,8 +205,15 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     // still "the card and the gate disagree" — only the direction flipped.
     const bullets = PLAN_LANDING_INCLUDED.lite.join(" | ").toLowerCase();
     expect(bullets).toContain("drive");
-    expect(bullets).toContain("inspiration");
     expect(bullets).toContain("view refresh");
+    // ⬅️ INVERTED AGAIN 2026-09-03. This line read
+    // `expect(bullets).toContain("inspiration")`. Owner, verbatim: *"limit the
+    // inspiration page to pro and max plan no lite, adjust the pricing cards
+    // throughout the interface to reflect this"*. The gate is
+    // `requireInspirationUser()` on every `/api/inspiration/*` route, so the
+    // bullet would now advertise a 403 — the exact defect this case was written
+    // to catch in 2026-08-15, pointing the other way for the second time.
+    expect(bullets).not.toContain("inspiration");
     // ⬅️ INVERTED AGAIN 2026-08-31. This line read
     // `expect(bullets).toContain("research agent")`. Owner, verbatim: *"Allow
     // the new pro plan to have the inspiration page but don't allow them to
@@ -259,11 +266,22 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
     // ⬅️ "Research agent" WAS IN THIS LIST AND IS NOW ASSERTED THE OTHER WAY
     // (2026-08-31). Owner, verbatim: *"Allow the new pro plan to have the
     // inspiration page but don't allow them to have the ripple agent"*. LITE
-    // moves with PRO. Everything else on the 2026-08-15 unlock is untouched,
-    // which is exactly what the list below still pins.
+    // moves with PRO.
+    //
+    // ⬅️ AND "Video inspiration scraper" LEFT THE LIST ON 2026-09-03, THE SAME
+    // WAY. Owner, verbatim: *"limit the inspiration page to pro and max plan no
+    // lite, adjust the pricing cards throughout the interface to reflect this"*
+    // and *"also adjust the gating"*. Its `lite: false` is now pinned in the
+    // exclusions case below, so the row is still asserted — in the other
+    // direction — rather than dropped and left unwatched.
+    //
+    // Everything remaining is the part of the 2026-08-15 unlock the owner has
+    // NOT moved, and that is the whole value of this list now: two of the five
+    // features have been taken back one at a time, so the next such ruling must
+    // reach this line and be argued for, not arrive as a broad "LITE loses the
+    // software set".
     const softwareRows = [
       "Google Drive batch auto-import",
-      "Video inspiration scraper",
       "AI Video Feedback (brain-response scoring)",
       "Auto-feedback via Discord & Slack",
     ];
@@ -272,6 +290,46 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
       expect(row, `missing row: ${name}`).toBeDefined();
       expect(row!.lite, name).toBe(true);
     }
+  });
+
+  it("the inspiration LIBRARY row is PRO+, and the LITE card does not claim it", () => {
+    // ⬅️ NEW 2026-09-03, and it is the drift guard for today's ruling. Owner,
+    // verbatim: *"limit the inspiration page to pro and max plan no lite,
+    // adjust the pricing cards throughout the interface to reflect this"*.
+    //
+    // Deliberately shaped like the research-agent case below it, because the
+    // failure mode is identical: the comparison table and the card copy drift
+    // apart independently, and a well-meaning revert of either alone is what
+    // this catches.
+    const row = PLAN_FEATURES.find((f) => f.name === "Video inspiration scraper");
+    expect(row, "the inspiration row must still exist").toBeDefined();
+    expect(row!.lite, "LITE").toBe(false);
+    // ⛳ PRO AND MAX BOTH KEEP IT. This is the half that separates today's
+    // ruling from 2026-08-31's: the owner narrowed the AGENT to MAX and the
+    // LIBRARY to PRO, and reading one as the other collapses two tiers.
+    expect(row!.pro, "PRO").toBe(true);
+    expect(row!.max, "MAX").toBe(true);
+
+    expect(
+      PLAN_LANDING_INCLUDED.lite.join(" | ").toLowerCase(),
+      "the LITE card must not sell a library requireInspirationUser() refuses",
+    ).not.toContain("inspiration");
+    // PRO and MAX keep the bullet — this is a narrowing, not a deletion, and
+    // PRO keeping it is what puts the row in its "Everything in Lite, plus:"
+    // delta, which is the visible half of what the owner asked for.
+    expect(PLAN_LANDING_INCLUDED.pro.join(" | ").toLowerCase()).toContain(
+      "inspiration",
+    );
+    expect(PLAN_LANDING_INCLUDED.max.join(" | ").toLowerCase()).toContain(
+      "inspiration",
+    );
+
+    // The tagline is a third, separately-authored copy of the same claim, and
+    // it is the one that has now been wrong twice by naming a feature the tier
+    // had just lost (2026-08-15 and 2026-08-31, both recorded on
+    // PLAN_CARD_TAGLINES). Pinned so there is no third time.
+    expect(PLAN_CARD_TAGLINES.lite.toLowerCase()).not.toContain("inspiration");
+    expect(PLAN_CARD_TAGLINES.pro.toLowerCase()).toContain("inspiration");
   });
 
   it("the research agent row is MAX-only, and no card claims it below MAX", () => {
@@ -300,17 +358,29 @@ describe("LITE's marketed bullets match what the code actually enforces", () => 
       "research agent",
     );
 
-    // The inspiration LIBRARY did not move. If this ever goes red alongside the
-    // rows above, someone read "no ripple agent" as "no inspiration page".
-    for (const stillLite of [
-      "Video inspiration scraper",
+    // ⬅️ THIS BLOCK USED TO PIN "the inspiration LIBRARY did not move", listing
+    // "Video inspiration scraper" alongside Drive import, with the note "if
+    // this ever goes red alongside the rows above, someone read 'no ripple
+    // agent' as 'no inspiration page'".
+    //
+    // ⚠️ THAT WAS THE RIGHT GUARD FOR 2026-08-31 AND IT DID ITS JOB. The
+    // library genuinely did not move on the AGENT ruling. It moved on its own
+    // ruling, five weeks later — owner, 2026-09-03: *"limit the inspiration
+    // page to pro and max plan no lite"* — so this is a superseding decision,
+    // not the misreading this block was watching for. PRO is what tells the two
+    // apart, and PRO is what the assertion now names: the agent ruling took the
+    // library from NOBODY, so PRO keeps it, while today's ruling takes it from
+    // LITE only. A change that leaves PRO without the library is still the
+    // misreading, and still fails here.
+    expect(
+      PLAN_FEATURES.find((f) => f.name === "Video inspiration scraper")!.pro,
+      "PRO keeps the library — 'no ripple agent' never meant 'no library'",
+    ).toBe(true);
+    expect(
+      PLAN_FEATURES.find((f) => f.name === "Google Drive batch auto-import")!
+        .lite,
       "Google Drive batch auto-import",
-    ]) {
-      expect(
-        PLAN_FEATURES.find((f) => f.name === stillLite)!.lite,
-        stillLite,
-      ).toBe(true);
-    }
+    ).toBe(true);
   });
 
   it("the two genuine LITE exclusions stay excluded", () => {

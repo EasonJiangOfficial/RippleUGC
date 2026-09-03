@@ -110,10 +110,10 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
           trialUser: false,
           trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
           proFeaturesAvailable: false,
-          // 2026-08-15: see the note on the PRO override below — the
-          // sidebar's `proOnly` filter now reads this field, not
-          // `proFeaturesAvailable`. FREE gets neither.
+          // FREE gets none of the entitlement fields — it is in no set in
+          // lib/plan-entitlement.ts.
           softwareFeaturesAvailable: false,
+          inspirationAvailable: false,
         }),
     });
   }
@@ -231,11 +231,13 @@ describe("Sidebar · Referrals lives in the account dropdown, not the nav", () =
               // A genuinely paying PRO fixture (never trialing) — real
               // isProTierFeatureEligible would admit it.
               proFeaturesAvailable: true,
-              // 2026-08-15: Inspiration's `proOnly` nav filter now reads
-              // `hasSoftwareFeatureAccess` (`softwareFeaturesAvailable`), not
-              // `proFeaturesAvailable` — without this the Inspiration link
-              // this test waits for would never render.
               softwareFeaturesAvailable: true,
+              // ⛳ 2026-09-03: Inspiration's `proOnly` nav filter reads THIS
+              // field now (owner: *"limit the inspiration page to pro and max
+              // plan no lite"*). Without it the Inspiration link this test
+              // waits for would never render. It is `true` here because the
+              // fixture is a paying PRO account, which today's ruling admits.
+              inspirationAvailable: true,
             }),
         });
       }

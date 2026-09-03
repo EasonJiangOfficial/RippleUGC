@@ -12,6 +12,7 @@ import {
   type EffectivePlanUser,
 } from "@/lib/plan";
 import {
+  isInspirationEligible,
   isProTierFeatureEligible,
   isResearchAgentEligible,
   isSoftwareFeatureEligible,
@@ -385,18 +386,27 @@ export async function GET() {
      */
     proFeaturesAvailable: isProTierFeatureEligible(user as EffectivePlanUser),
     /**
-     * May this account use the SOFTWARE feature set (inspiration library +
-     * scraper, AI Video Feedback, Drive batch import, Discord/Slack
-     * auto-feedback, daily view refreshes)? Every SOLD tier including LITE —
-     * owner, 2026-08-15 — plus an active trial. Mirrors the field of the same
-     * name on `GET /api/user/plan`.
+     * May this account use the SOFTWARE feature set (AI Video Feedback, Drive
+     * batch import, Discord/Slack auto-feedback, daily view refreshes)? Every
+     * SOLD tier including LITE — owner, 2026-08-15 — plus an active trial.
+     * Mirrors the field of the same name on `GET /api/user/plan`.
      *
-     * ⚠️ The RESEARCH AGENT is no longer in this set's marketed list: it stops
-     * at MAX (owner, 2026-08-31) and has its own field below.
+     * ⚠️ TWO THINGS HAVE LEFT THIS SET AND EACH HAS ITS OWN FIELD BELOW: the
+     * RESEARCH AGENT stops at MAX (owner, 2026-08-31), and the INSPIRATION
+     * LIBRARY stops at PRO (owner, 2026-09-03). Neither is answerable here any
+     * more, and this field still admits LITE for what remains.
      */
     softwareFeaturesAvailable: isSoftwareFeatureEligible(
       user as EffectivePlanUser,
     ),
+    /**
+     * May this account open the INSPIRATION LIBRARY (the page and every
+     * `/api/inspiration/*` route)? PRO / MAX / ADMIN / active trial — owner,
+     * 2026-09-03: *"limit the inspiration page to pro and max plan no lite"*.
+     * Mirrors the field of the same name on `GET /api/user/plan` and is the
+     * exact predicate `requireInspirationUser` enforces.
+     */
+    inspirationAvailable: isInspirationEligible(user as EffectivePlanUser),
     /**
      * May this account use the Ripple RESEARCH agent (`POST
      * /api/inspiration/ask`)? MAX / ADMIN / active trial. PRO and LITE get the
