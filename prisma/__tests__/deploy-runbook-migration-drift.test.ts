@@ -255,7 +255,26 @@ const RUNBOOK_PATH = fileURLToPath(
 // rows", which would re-trigger a full walk whenever rows are cleaned up. The
 // cost of NULL everywhere is one extra channel walk per boosted handle, once,
 // and there are four.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 139;
+// 139 -> 140 on 2026-09-03: 20260903150000_edit_request_creator_set_null makes
+// "EditRequest"."creatorUserId" NULLABLE and swaps its foreign key from ON
+// DELETE CASCADE to ON DELETE SET NULL, so an editing request DETACHES from a
+// deleted creator instead of cascading with them (owner: *"creators should be
+// able to delete their account if they have no outstanding jobs pending, they
+// can have editing jobs completed, fix the relations"*).
+//
+// ⚠️ IT MUST SORT AFTER 20260730010000_editor_marketplace, WHICH CREATES THE
+// TABLE. "EditRequest" does not exist on production yet — that migration is
+// still pending — so an earlier timestamp would make this one fail on apply
+// against a fresh database. The 1500 slot also leaves room ahead of it for the
+// repair work on v2/migration-repair, which uses earlier timestamps.
+//
+// No backfill and no data change: every existing row keeps the creator it has.
+// DROP NOT NULL and swapping a foreign key's action are catalog-only edits, so
+// it cannot fail on apply and holds ACCESS EXCLUSIVE only for the catalog
+// update. Guarded from silent reversion by
+// lib/__tests__/user-delete-outstanding-edit-requests.test.ts, which asserts the
+// schema declaration AND that a migration actually applies it.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 140;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -308,6 +327,7 @@ const EXPECTED_PENDING = [
   "20260901120000_video_cover_crop",
   "20260902120000_public_creator_yt_channel_id",
   "20260903120000_connected_account_boosted_scan",
+  "20260903150000_edit_request_creator_set_null",
 ];
 
 function migrationDirs(): string[] {

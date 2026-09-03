@@ -610,6 +610,13 @@ export async function notifyEditorRevisionRequested(
       dedupeKey: `editor-revision-requested:${editRequestId}:${opts.revisionNumber}`,
       skipEmail: true,
     });
+    // The in-app notification above is EDITOR-directed and always fires. Only
+    // the email is skipped when the creator is gone: its `creatorUserId` is the
+    // cost-attribution owner of the send, and there is no owner to bill a
+    // detached request to. Unreachable in practice — requesting a revision
+    // needs a live creator session — but this is the arm that would silently
+    // attribute a send to a null user if it ever became reachable.
+    if (!row.creatorUserId) return res.ok;
     await sendEditorRevisionRequestedEmail({
       editRequestId,
       editorUserId,
@@ -652,7 +659,9 @@ export async function notifyCreatorRequestClaimed(
         deliveryDeadlineAt: true,
       },
     });
-    if (!row) return false;
+    // No creator means they deleted their account and the request detached.
+    // There is nobody to tell, so this is a clean "not sent", not an error.
+    if (!row?.creatorUserId) return false;
     const label = row.title || row.caption || "your edit request";
     const due = row.deliveryDeadlineAt
       ? ` They have until ${formatDeadline(row.deliveryDeadlineAt)} to deliver.`
@@ -701,7 +710,8 @@ export async function notifyCreatorRequestDelivered(
         scheduledPostId: true,
       },
     });
-    if (!row) return false;
+    // Detached request — the creator is gone, so there is nobody to notify.
+    if (!row?.creatorUserId) return false;
     const res = await createNotification({
       userId: row.creatorUserId,
       type: "EDIT_REQUEST_DELIVERED",

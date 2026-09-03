@@ -107,8 +107,13 @@ export interface MailableUser {
 }
 
 export async function resolveMailableUser(
-  userId: string,
+  /** `null` for a request whose creator deleted their account. There is nobody
+   *  to mail, which is the same answer this already gives for a user id that no
+   *  longer resolves — so the caller's existing NO_RECIPIENT branch covers it
+   *  with no new code path. */
+  userId: string | null,
 ): Promise<MailableUser | null> {
+  if (!userId) return null;
   const row = await prisma.user.findUnique({
     where: { id: userId },
     select: { email: true, name: true, emailDeliveryStatus: true },
@@ -132,7 +137,13 @@ async function enqueue(
   messageKey: string,
   to: string,
   mail: MarketplaceEmail,
-  costOwnerUserId: string,
+  /** `null` when the request has detached from a deleted creator: there is no
+   *  longer an account to attribute the send's cost to. `EmailOutbox
+   *  .costOwnerUserId` is nullable for exactly this shape (lib/email/outbox.ts
+   *  stores `?? null`), and the cost dashboard reads an unattributed row as
+   *  unattributed — which is the truth, and better than billing it to whoever
+   *  happens to be standing nearby. */
+  costOwnerUserId: string | null,
 ): Promise<MarketplaceEmailResult> {
   const res = await enqueueEmail({
     messageKey,
@@ -175,7 +186,12 @@ const REQUEST_SELECT = {
 
 interface RequestRow {
   id: string;
-  creatorUserId: string;
+  /** ⚠️ NULLABLE, and it MUST stay that way here. `readRequest` applies this
+   *  type with an `as unknown as RequestRow` cast, so a non-null declaration
+   *  would hide every detached-request consumer from `tsc`. Null means the
+   *  creator deleted their account (`EditRequest.creator` is `onDelete:
+   *  SetNull`). */
+  creatorUserId: string | null;
   editorUserId: string | null;
   title: string | null;
   caption: string | null;

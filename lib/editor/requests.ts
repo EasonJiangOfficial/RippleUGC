@@ -323,8 +323,15 @@ export function editRequestAssetPrefix(creatorUserId: string): string {
  */
 export function isOwnedEditRequestAssetPath(
   storagePath: string,
-  creatorUserId: string,
+  creatorUserId: string | null,
 ): boolean {
+  // FAIL CLOSED on a detached request (creator deleted, `onDelete: SetNull`).
+  // Ownership is "this key sits under THIS creator's prefix", and with no
+  // creator there is no prefix to be inside of. Answering false is the only
+  // honest answer; building a literal "edit-requests/null/" prefix and
+  // comparing against it would be inventing an owner. The caller renders the
+  // asset as BAD_PATH / unavailable rather than presigning it.
+  if (!creatorUserId) return false;
   return isInsideOwnedPrefix(storagePath, editRequestAssetPrefix(creatorUserId));
 }
 
@@ -344,8 +351,10 @@ export function postEditAssetPrefix(creatorUserId: string): string {
 
 export function isOwnedPostEditAssetPath(
   storagePath: string,
-  creatorUserId: string,
+  creatorUserId: string | null,
 ): boolean {
+  // Fail closed on a detached request, exactly as above.
+  if (!creatorUserId) return false;
   return isInsideOwnedPrefix(storagePath, postEditAssetPrefix(creatorUserId));
 }
 
@@ -656,7 +665,11 @@ const LIVE_EDIT_REQUEST_STATUSES: ReadonlySet<string> = new Set([
 function resolveClientKeyCollision(
   existing: {
     readonly id: string;
-    readonly creatorUserId: string;
+    /** `null` on a request whose creator deleted their account. The guard below
+     *  compares it against the LIVE caller's id, so `null !== creatorUserId` and
+     *  a detached row is treated as somebody else's — which is the correct and
+     *  already-implemented behaviour, not a new branch. */
+    readonly creatorUserId: string | null;
     readonly creditsCharged: number;
     readonly status: string;
   } | null,
@@ -1034,7 +1047,11 @@ export type ClaimEditRequestResult =
   | {
       ok: true;
       editRequestId: string;
-      creatorUserId: string;
+      /** `null` on a detached request (creator deleted). Unreachable via this
+       *  path in practice: a claim requires status AVAILABLE, which is an
+       *  OUTSTANDING status and therefore blocks the account delete. Declared
+       *  honestly anyway so the guard stays visible if that rule ever changes. */
+      creatorUserId: string | null;
       /** Including the one just claimed. Feeds the confirmation email + board. */
       activeClaims: number;
     }
@@ -1393,7 +1410,16 @@ async function attachDeliveredCutInTx(
     where: { id: args.editRequestId },
     select: { creatorUserId: true, scheduledPostId: true },
   });
-  if (!request?.scheduledPostId) return;
+  // No planner row to link, or no creator to own the Video we would mint.
+  //
+  // ⚠️ THE CREATOR ARM IS THE SHARP ONE. `Video.userId` is NOT NULL, so a
+  // detached request would abort `createMany` INSIDE the delivery transaction
+  // and roll the whole delivery back — the editor's finished cut would be
+  // refused with no useful error. Unreachable in practice (delivery requires
+  // status CLAIMED, which is OUTSTANDING and blocks the account delete), but
+  // returning early is the difference between "nothing to link" and "the
+  // delivery exploded".
+  if (!request?.scheduledPostId || !request.creatorUserId) return;
 
   await tx.video.createMany({
     data: [
@@ -1703,7 +1729,11 @@ export async function releaseEditRequestByEditor(
 
   const now = new Date();
   const result = await prisma.$transaction<
-    ReleaseEditRequestResult & { creatorUserId?: string; label?: string; brandId?: string | null }
+    ReleaseEditRequestResult & {
+      creatorUserId?: string | null;
+      label?: string;
+      brandId?: string | null;
+    }
   >(async (tx) => {
     const row = await tx.editRequest.findFirst({
       where: { id: editRequestId, ...scopeWhere },
@@ -1854,10 +1884,17 @@ export async function releaseEditRequestByEditor(
       result.brandId ?? null,
       result.label ?? "Edit request re-opened",
     ).catch(() => {});
-    await notifyCreatorRequestReturnedToPool(
-      editRequestId,
-      result.creatorUserId ?? "",
-    ).catch(() => {});
+    // ⚠️ AN `if`, NOT `?? ""`. The old fallback was written for `undefined` and
+    // would now also swallow a real null, notifying the empty-string user id —
+    // an FK error caught by `.catch()` and reported as nothing at all. A
+    // detached request has no creator to tell, and that is a deliberate skip.
+    // Same shape as the admin escalation path in lib/editor/admin-queue.ts.
+    if (result.creatorUserId) {
+      await notifyCreatorRequestReturnedToPool(
+        editRequestId,
+        result.creatorUserId,
+      ).catch(() => {});
+    }
     // ⛳ THE RELEASING EDITOR IS TOLD THEY LOST THE PAY (2026-08-15).
     await notifyEditorClaimReturned(
       editRequestId,

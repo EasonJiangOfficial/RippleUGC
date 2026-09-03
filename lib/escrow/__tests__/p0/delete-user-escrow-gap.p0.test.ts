@@ -27,6 +27,11 @@ const mockEscrowReservationCount = vi.hoisted(() => vi.fn(async () => 0));
 // lib/__tests__/user-delete-editor-earnings.test.ts.
 const mockEditorEarningCount = vi.hoisted(() => vi.fn(async () => 0));
 const mockEditorWithdrawalRequestCount = vi.hoisted(() => vi.fn(async () => 0));
+// RUGC-B-P1-03: the creator-side OUTSTANDING-editing-job arm of the same shared
+// guard. Zero for the same reason as the two above — these cases are about
+// escrow. Its own behaviour lives in
+// app/api/user/delete/__tests__/creator-edit-earnings-order.test.ts.
+const mockEditRequestCount = vi.hoisted(() => vi.fn(async () => 0));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -36,6 +41,7 @@ vi.mock("@/lib/prisma", () => ({
     escrowReservation: { count: mockEscrowReservationCount },
     editorEarning: { count: mockEditorEarningCount },
     editorWithdrawalRequest: { count: mockEditorWithdrawalRequestCount },
+    editRequest: { count: mockEditRequestCount },
   },
 }));
 

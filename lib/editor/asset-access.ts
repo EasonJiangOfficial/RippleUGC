@@ -91,7 +91,11 @@ export interface EditRequestAssetAccessInput {
    *  "not yours" produce the SAME answer without the caller having to
    *  remember to make them match. */
   request: {
-    creatorUserId: string;
+    /** `null` once the creator deleted their account. The CREATOR arm below
+     *  compares it against an already-non-blank viewer id, so `null === viewer`
+     *  is false and a detached request simply grants nobody the creator role —
+     *  no bypass, and the editor/staff arms are unaffected. */
+    creatorUserId: string | null;
     editorUserId: string | null;
     status: string;
   } | null;

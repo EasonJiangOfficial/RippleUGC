@@ -59,6 +59,11 @@ const h = vi.hoisted(() => ({
   // editor, so the guard refuses a delete while anything is still owed. Same
   // spies on the top-level client (pre-check) and the tx client (authoritative).
   editorEarningCount: vi.fn(),
+  /** RUGC-B-P1-03 — the creator-side OUTSTANDING-editing-job guard. Present on
+   *  the fake because `assertNoInFlightPayouts` genuinely calls it; a fake that
+   *  omits a delegate the production code uses is not a lighter fake, it is a
+   *  fake that cannot run the code. */
+  editRequestCount: vi.fn(),
   editorWithdrawalRequestCount: vi.fn(),
   transaction: vi.fn(),
   txUserFindUnique: vi.fn(),
@@ -89,6 +94,7 @@ vi.mock("@/lib/prisma", () => ({
     escrowAccount: { findUnique: (...a: unknown[]) => h.escrowAccountFindUnique(...a) },
     escrowReservation: { count: (...a: unknown[]) => h.escrowReservationCount(...a) },
     editorEarning: { count: (...a: unknown[]) => h.editorEarningCount(...a) },
+    editRequest: { count: (...a: unknown[]) => h.editRequestCount(...a) },
     editorWithdrawalRequest: {
       count: (...a: unknown[]) => h.editorWithdrawalRequestCount(...a),
     },
@@ -114,6 +120,7 @@ function txClient() {
     escrowAccount: { findUnique: (...a: unknown[]) => h.escrowAccountFindUnique(...a) },
     escrowReservation: { count: (...a: unknown[]) => h.escrowReservationCount(...a) },
     editorEarning: { count: (...a: unknown[]) => h.editorEarningCount(...a) },
+    editRequest: { count: (...a: unknown[]) => h.editRequestCount(...a) },
     editorWithdrawalRequest: {
       count: (...a: unknown[]) => h.editorWithdrawalRequestCount(...a),
     },
@@ -176,6 +183,7 @@ beforeEach(() => {
   // paths under test proceed exactly as they did before the guard existed. The
   // guard's own behaviour is proven in ./user-delete-editor-earnings.test.ts.
   h.editorEarningCount.mockResolvedValue(0);
+  h.editRequestCount.mockResolvedValue(0);
   h.editorWithdrawalRequestCount.mockResolvedValue(0);
   // Default: the departing creator has NO open community apps → the force-decline
   // is a no-op (no locks, no decline). Specific tests override.

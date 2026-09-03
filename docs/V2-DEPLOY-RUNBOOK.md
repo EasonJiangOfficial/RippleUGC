@@ -87,8 +87,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-03 this tree carries 139 migration
-   directories and 49 pending** (the figures §1 states, and the two
+   both move. **As of 2026-09-03 this tree carries 140 migration
+   directories and 50 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -327,7 +327,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (139 dirs / 49 pending as of 2026-09-03, and both
+      live query (140 dirs / 50 pending as of 2026-09-03, and both
       WILL have moved), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] `git rm -r` **BOTH** warmup-drop folders and commit. Keep both
@@ -407,7 +407,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **139** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **140** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -520,6 +520,30 @@ backfill. NULL means "identity not yet resolved", which is the correct value for
 existing row, and the code treats NULL as "resolve it from a live lookup, or skip" — so this
 migration is SAFE TO APPLY AHEAD OF THE CODE: nothing reads a null and no existing row
 changes behaviour.
+
+⚠️ **2026-09-03 — a twenty-sixth directory (139 → 140):
+`20260903150000_edit_request_creator_set_null`. This one IS pending, and it is the only
+one in this batch that changes an existing CONSTRAINT rather than adding a column.**
+It makes `"EditRequest"."creatorUserId"` nullable and re-adds
+`EditRequest_creatorUserId_fkey` with `ON DELETE SET NULL` instead of `ON DELETE CASCADE`,
+so an editing request DETACHES from a creator who deletes their account rather than
+cascading with them. Owner, 2026-09-03: *"creators should be able to delete their account
+if they have no outstanding jobs pending, they can have editing jobs completed, fix the
+relations"*.
+
+Why it exists: the old pair could never complete. `EditorEarning.request` is
+`ON DELETE RESTRICT` on purpose (an accrual is the record that an editor was paid), so
+cascading a creator's requests ran straight into it and the whole DELETE failed with a
+P2003 — after the account-delete route had already cancelled that user's Stripe
+subscription. They lost the subscription and kept an account they could not delete.
+
+⛳ **NO PRE-FLIGHT QUERY, BUT DO CHECK THE ORDER.** No backfill and no data change: every
+existing row keeps the creator it has, and both statements are catalog-only (no table
+rewrite). It MUST sort after `20260730010000_editor_marketplace`, which is what creates
+`"EditRequest"` — the table does not exist on production yet, so an earlier timestamp
+would fail on apply. The `1500` slot also leaves room ahead of it for the repair
+migrations being authored on `v2/migration-repair`, which use earlier timestamps. Both
+statements are guarded, so it is replayable.
 
 ⚠️ **2026-09-01 — a twenty-fourth directory (134 → 135):
 `20260901120000_video_cover_crop`. This one IS pending.** How the creator framed their
@@ -659,7 +683,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**49 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**50 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -712,6 +736,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260901120000_video_cover_crop
 20260902120000_public_creator_yt_channel_id
 20260903120000_connected_account_boosted_scan
+20260903150000_edit_request_creator_set_null
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

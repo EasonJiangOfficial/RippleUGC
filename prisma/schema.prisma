@@ -7943,8 +7943,32 @@ model EditorProfile {
 /// ScheduledPost's reference-video trio, which deliberately has NO FK (the
 /// TrendVideo / PublicCreatorVideo source row can be deleted by ingestion churn).
 model EditRequest {
-  id            String @id @default(cuid())
-  creatorUserId String
+  id String @id @default(cuid())
+
+  /// ⚠️ NULLABLE SINCE 2026-09-03, AND THE NULL MEANS "THE CREATOR DELETED
+  /// THEIR ACCOUNT" — nothing else ever writes it. Every live request has it
+  /// set, because `submitEditRequest` requires a session.
+  ///
+  /// It used to be NOT NULL with `onDelete: Cascade`, and that pair could not
+  /// complete: `EditorEarning.request` is `onDelete: Restrict`, so the cascade
+  /// hit an accrual and Postgres refused the whole delete with a P2003. The
+  /// account-delete route had ALREADY cancelled the user's Stripe subscription
+  /// by then (irreversible), so a creator who had ever had one edit delivered
+  /// lost their subscription and kept an account they could not remove
+  /// (RUGC-B-P1-03).
+  ///
+  /// Owner ruling 2026-09-03: *"creators should be able to delete their account
+  /// if they have no outstanding jobs pending, they can have editing jobs
+  /// completed, fix the relations"*. So the request DETACHES instead of
+  /// cascading: the row survives, the `EditorEarning` under it survives
+  /// untouched, and the editor's payout history stays intact. The same shape
+  /// `EditRequestIssue.actorUserId` already uses — the record of what was done
+  /// must outlive the person who asked for it.
+  ///
+  /// OUTSTANDING work still BLOCKS the delete (`assertNoOutstandingEditRequests`
+  /// in lib/user-delete.ts, 409 before Stripe is touched), so a null here is
+  /// only ever reachable on a DELIVERED or CANCELLED request.
+  creatorUserId String?
 
   /// Denormalized org id of the creator at submit time (null = own content, no
   /// org). Powers the BRAND-scoped pool read without a join, exactly as
@@ -8098,7 +8122,10 @@ model EditRequest {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  creator  User      @relation("EditRequestCreator", fields: [creatorUserId], references: [id], onDelete: Cascade)
+  /// SetNull, not Cascade — see the `creatorUserId` docblock. A Cascade here
+  /// could never complete: it runs into `EditorEarning.request`'s Restrict and
+  /// raises P2003.
+  creator  User?     @relation("EditRequestCreator", fields: [creatorUserId], references: [id], onDelete: SetNull)
   /// SetNull, matching EditTask.editor — a deleted editor account releases the
   /// claim instead of destroying the creator's paid-for request.
   editor   User?     @relation("EditRequestEditor", fields: [editorUserId], references: [id], onDelete: SetNull)
