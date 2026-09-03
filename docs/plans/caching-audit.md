@@ -885,3 +885,5 @@ output, and the production schema**, and stand regardless of traffic. The **rank
 between them is a judgement call about which surfaces are busiest, and that judgement
 has no traffic data behind it. If you can get even a week of Vercel request counts per
 route, that would re-order Tier 1 and Tier 2 far better than any further code reading.
+
+<!-- ship-agent acceptance smoke: throwaway, delete this branch. -->
