@@ -1,0 +1,241 @@
+// @vitest-environment jsdom
+/**
+ * BRAND RIBBON — the parts a browser cannot prove for us.
+ *
+ * jsdom has no SVG geometry at all (`getTotalLength` / `getPointAtLength` are
+ * simply absent), so the placement of a logo on the curve is judged from a
+ * screenshot, not from here. What IS worth a test is everything that decides
+ * whether the section is CORRECT rather than pretty, and each of these has a
+ * specific way of failing silently in production:
+ *
+ *   • a logo `src` that 404s — the band renders perfectly with a hole in it
+ *   • the wrap seam — a gap that appears once per traverse and is easy to miss
+ *   • the render surviving a DOM with no SVG geometry — which is exactly what
+ *     the server pass and every other jsdom suite give it
+ */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import BrandRibbon from "../BrandRibbon";
+import {
+  BRANDS,
+  CONTENT_TRAVEL,
+  ITEMS_PER_RUN,
+  COMPACT_FRAME,
+  CONTENT_START,
+  DESKTOP_FRAME,
+  RIBBON_PATH_D,
+  itemDistance,
+  tiltAngle,
+  tiltOpacity,
+  repeatsForLength,
+  ribbonItems,
+  spacingForLength,
+} from "../brand-ribbon-path";
+
+describe("BrandRibbon — the brand marks", () => {
+  it("every logo resolves to a real file under public/", () => {
+    const missing = BRANDS.filter(
+      (b) => !existsSync(join(process.cwd(), "public", decodeURIComponent(b.src))),
+    ).map((b) => b.src);
+    expect(missing).toEqual([]);
+  });
+
+  it("uses the webp of every mark, never the heavier png", () => {
+    expect(BRANDS.filter((b) => !b.src.endsWith(".webp"))).toEqual([]);
+  });
+
+  /**
+   * `public/slider/jobright-logo .webp` has a SPACE before the extension. A
+   * raw space in an SVG `href` is dropped by the parser and the image never
+   * loads — with no console error, because nothing was ever requested.
+   */
+  it("percent-encodes the space in the jobright filename", () => {
+    const jobright = BRANDS.find((b) => b.label === "Jobright");
+    expect(jobright?.src).toBe("/slider/jobright-logo%20.webp");
+    expect(BRANDS.some((b) => b.src.includes(" "))).toBe(false);
+  });
+
+  it("gives every mark an accessible name", () => {
+    expect(BRANDS.every((b) => b.label.trim().length > 0)).toBe(true);
+  });
+});
+
+describe("BrandRibbon — the item train", () => {
+  it("starts each run with the label, then the brands in order", () => {
+    const run = ribbonItems(1);
+    expect(run).toHaveLength(ITEMS_PER_RUN);
+    expect(run[0]?.kind).toBe("label");
+    expect(run.slice(1).map((i) => (i.kind === "brand" ? i.brand.label : null))).toEqual(
+      BRANDS.map((b) => b.label),
+    );
+  });
+
+  /**
+   * The widest item is the label; if the gap is smaller than it, the label is
+   * drawn straight through the logo behind it. Measured in a browser: 374 path
+   * units at the desktop size, 547 at the phone size.
+   */
+  it("leaves a gap wider than the widest label can be", () => {
+    const length = 4874; // the real path, measured with getTotalLength
+    const items = ribbonItems(repeatsForLength(length));
+    expect(spacingForLength(length, items.length)).toBeGreaterThan(547);
+  });
+
+  it("repeats so the band is never short of its own length", () => {
+    expect(ribbonItems(3)).toHaveLength(ITEMS_PER_RUN * 3);
+    expect(repeatsForLength(0)).toBeGreaterThanOrEqual(1);
+    expect(repeatsForLength(20000)).toBeGreaterThan(repeatsForLength(4000));
+  });
+
+  /**
+   * THE SEAM. Spacing is derived from the path length so the train divides it
+   * exactly; if it ever stopped doing that, the gap between the last item and
+   * the first would differ from every other gap, and that odd gap would travel
+   * round the band once per traverse.
+   */
+  it("spaces items so the wrap seam is the same gap as every other", () => {
+    const length = 4321;
+    const items = ribbonItems(repeatsForLength(length));
+    const spacing = spacingForLength(length, items.length);
+    const at = (i: number) => itemDistance(i, 0, length, spacing);
+
+    const gaps = items.map((_, i) => {
+      const next = at((i + 1) % items.length);
+      const here = at(i);
+      const raw = next - here;
+      return raw < 0 ? raw + length : raw;
+    });
+    for (const g of gaps) expect(g).toBeCloseTo(spacing, 6);
+  });
+
+  it("wraps a negative progress back into the band instead of off its end", () => {
+    const length = 4321;
+    const items = ribbonItems(repeatsForLength(length));
+    const spacing = spacingForLength(length, items.length);
+    // macOS rubber-band scrolling drives scrollYProgress below zero at the top.
+    const d = itemDistance(0, -0.4, length, spacing);
+    expect(d).toBeGreaterThanOrEqual(0);
+    expect(d).toBeLessThan(length);
+  });
+
+  it("moves the content forward along the path as the visitor scrolls", () => {
+    const length = 9999;
+    const spacing = spacingForLength(length, 24);
+    const start = itemDistance(0, 0, length, spacing);
+    const end = itemDistance(0, 1, length, spacing);
+    expect(end - start).toBeCloseTo(CONTENT_TRAVEL, 6);
+  });
+});
+
+describe("BrandRibbon — the choreography contract", () => {
+  /**
+   * The owner's ask was a strip that "moves untill it's off screen and onto
+   * the next section". Two things carry that and neither is visible in a unit
+   * test's output, so they are asserted as numbers: the ribbon travels far
+   * enough to leave, and the path's tail exits BELOW the 900-unit viewBox
+   * rather than out of the right-hand side.
+   */
+  it("travels far enough to clear the frame, leftward, in both frames", () => {
+    for (const f of [DESKTOP_FRAME, COMPACT_FRAME]) {
+      expect(f.travel.to).toBeLessThan(f.travel.from);
+      // More than one viewBox window's worth, so nothing that was on screen
+      // at scroll 0 is still on screen at scroll 1.
+      expect(f.travel.from - f.travel.to).toBeGreaterThan(1440);
+    }
+  });
+
+  /**
+   * The compact frame exists because `slice` scales by the HEIGHT term, so a
+   * phone sees a sixteenth of the band unless the box is stretched. If the two
+   * boxes ever became the same height this whole mechanism would be inert and
+   * nothing else would fail.
+   */
+  it("gives a phone a taller viewBox, and scales the band back up to match", () => {
+    expect(COMPACT_FRAME.viewBox.height).toBeGreaterThan(
+      DESKTOP_FRAME.viewBox.height,
+    );
+    const ratio = COMPACT_FRAME.viewBox.height / DESKTOP_FRAME.viewBox.height;
+    expect(COMPACT_FRAME.stroke).toBeGreaterThan(DESKTOP_FRAME.stroke);
+    // Band, logos and label all grow with the box, so they land at a similar
+    // pixel size rather than shrinking to nothing.
+    expect(COMPACT_FRAME.logo.width / DESKTOP_FRAME.logo.width).toBeGreaterThan(
+      ratio * 0.8,
+    );
+    expect(COMPACT_FRAME.label / DESKTOP_FRAME.label).toBeGreaterThan(ratio * 0.8);
+  });
+
+  /**
+   * Items are CENTRED on their point, so an item at distance 0 hangs half its
+   * width off the front cap of the band and onto the blue — which is where the
+   * label, the widest item of all, would sit.
+   */
+  it("starts the item train clear of the band's front cap", () => {
+    expect(CONTENT_START).toBeGreaterThan(250);
+  });
+
+  it("lays content flat enough to read, and drops it where the band turns end-on", () => {
+    expect(tiltAngle(80)).toBeLessThan(50);
+    expect(tiltAngle(-80)).toBeGreaterThan(-50);
+    expect(tiltAngle(20)).toBe(20);
+    expect(tiltOpacity(0)).toBe(1);
+    expect(tiltOpacity(30)).toBe(1);
+    expect(tiltOpacity(90)).toBe(0);
+    expect(tiltOpacity(-90)).toBe(0);
+  });
+
+  it("ends the path below the viewBox so the tail dives into the next section", () => {
+    const finalY = Number(RIBBON_PATH_D.trim().split(/\s+/).at(-1));
+    expect(finalY).toBeGreaterThan(900);
+  });
+
+  it("starts the path left of the viewBox so the band is already crossing the edge", () => {
+    const firstX = Number(RIBBON_PATH_D.trim().split(/\s+/)[1]);
+    expect(firstX).toBeLessThan(0);
+  });
+});
+
+describe("BrandRibbon — the render", () => {
+  it("renders without SVG geometry and still names every brand", () => {
+    render(<BrandRibbon />);
+    for (const b of BRANDS) {
+      expect(screen.getAllByText(b.label).length).toBeGreaterThan(0);
+    }
+    // Once per run on the band, plus once in the off-screen list.
+    expect(screen.getAllByText("used by creators at:").length).toBeGreaterThan(1);
+  });
+
+  /**
+   * The section above ends by flooding the viewport with the same blue, so a
+   * drift between the two values shows as a full-width seam. Both must read
+   * the one token, and the literal fallback must stay Klein.
+   */
+  it("paints the section the shared landing blue, falling back to Klein", () => {
+    const { container } = render(<BrandRibbon />);
+    const section = container.querySelector("section");
+    const bg = section?.getAttribute("style") ?? "";
+    expect(bg).toContain("--landing-blue");
+    expect(bg.toLowerCase()).toContain("#002fa7");
+  });
+
+  it("pins the band under the nav for the length of the track", () => {
+    const { container } = render(<BrandRibbon />);
+    const pinned = container.querySelector("section > div");
+    expect(pinned?.className).toContain("sticky");
+    expect(pinned?.className).toContain("top-[var(--nav-height)]");
+  });
+
+  it("feathers the band and leaves the content sharp", () => {
+    const { container } = render(<BrandRibbon />);
+    expect(container.querySelector("feGaussianBlur")).toBeTruthy();
+    const band = container.querySelector("path[stroke='#FFFFFF']");
+    expect(band?.parentElement?.getAttribute("filter")).toBe(
+      "url(#brand-ribbon-feather)",
+    );
+    // The items live in a sibling group with no filter of their own.
+    const image = container.querySelector("image");
+    expect(image?.closest("g[filter]")).toBeNull();
+  });
+});
