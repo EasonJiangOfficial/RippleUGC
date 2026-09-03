@@ -60,7 +60,7 @@ import {
   recommendPack,
   type CreditPack,
 } from "@/lib/credits/packs";
-import { DAYS_PER_MONTH } from "@/lib/landing/earnings-flow";
+import { DAYS_PER_MONTH, FLOW_DEFAULTS } from "@/lib/landing/earnings-flow";
 import { SOLD_TIERS, type SoldTier } from "@/lib/pricing-display";
 import type { PlanTier } from "@/lib/plan-tiers";
 import type { Plan as PrismaPlan } from "@prisma/client";
@@ -106,13 +106,21 @@ export const NEED_LIMITS: Readonly<Record<NeedKey, { min: number; max: number }>
   });
 
 /**
- * Where every slider opens. `posted` is the LITE posting cap for one day
- * across a month — a real creator's floor, and derived, so it moves if the cap
- * does. The rest open at zero: the visitor states what they want, and a
- * pre-filled "yes, edit 30 for me" would put words in their mouth.
+ * Where every slider opens.
+ *
+ * ⚠️ `posted` IS THE EARNINGS FORM'S OWN DEFAULT, CARRIED FORWARD — the
+ * videos-a-day answer times the month. A different figure here would make the
+ * form contradict itself on the default path: the visitor says five a day on
+ * screen one and then meets a slider claiming they want forty a month.
+ *
+ * `edited` and `boosted` open at ZERO on purpose. They are the two questions
+ * where a pre-filled answer would put words in the visitor's mouth and then
+ * quote them for it. `deals` opens at the smallest tier's cap: everybody who
+ * is here runs at least one deal, and starting at zero would recommend from an
+ * input nobody has.
  */
 export const NEED_DEFAULTS: PlanNeeds = Object.freeze({
-  posted: PLAN_LIMITS.lite.postsPerDay,
+  posted: FLOW_DEFAULTS.videosPerDay * DAYS_PER_MONTH,
   edited: 0,
   boosted: 0,
   deals: PLAN_LIMITS.lite.campaigns,
