@@ -422,9 +422,9 @@ export const landing = {
     "اس حجم پر Pro جتنا ہی۔ Max آپ کو روزانہ {extraPosts} پوسٹس اور دیتا ہے، اس وقت کے لیے جب یہ کم پڑنے لگے، اور Pro کے {proAccounts} کے مقابلے {maxAccounts} اکاؤنٹ سیٹس وارم اپ کرتا ہے۔",
 
   "plan.tagline.lite":
-    "آٹو پوسٹنگ اور مکمل انسپیریشن لائبریری۔ نہ کریڈٹس، نہ بوسٹڈ UGC ڈیلز۔",
+    "آٹو پوسٹنگ اور Google Drive بیچ امپورٹ۔ نہ کریڈٹس، نہ بوسٹڈ UGC ڈیلز۔",
   "plan.tagline.pro":
-    "بوسٹڈ UGC ڈیلز، ساتھ ہینڈز آن پوسٹنگ اور ایڈیٹنگ کے لیے کریڈٹس۔",
+    "مکمل انسپیریشن لائبریری، بوسٹڈ UGC ڈیلز، اور ایڈیٹنگ کے لیے کریڈٹس۔",
   "plan.tagline.max":
     "API پوسٹنگ کی وہ حد جو Pro پر پیسوں سے بھی نہیں ملتی: دن میں 100۔",
 
@@ -442,7 +442,6 @@ export const landing = {
   "plan.included.lite.2": "Instagram، TikTok، YouTube اور Facebook پر آٹو پوسٹ",
   "plan.included.lite.3": "روزانہ {refreshes} ویو ریفریش",
   "plan.included.lite.4": "Google Drive بیچ امپورٹ",
-  "plan.included.lite.5": "ویڈیو انسپیریشن اسکریپر",
 
   "plan.included.pro.0": "روزانہ {posts} API پوسٹس، کریڈٹ کے بغیر",
   "plan.included.pro.1": "{deals} UGC ڈیلز، بوسٹڈ یا نارمل",

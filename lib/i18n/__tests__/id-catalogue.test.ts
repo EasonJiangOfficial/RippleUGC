@@ -247,11 +247,10 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // `sr-only` list that gives a screen reader the band without thirty
   // repeating logos. Translated in hi, tl, ur and id in the same commit;
   // nothing parked as pending.
-  // 398 -> 398 (2026-09-03): the inspiration-library gate removed Lite's
-  // "Video inspiration scraper" bullet (owner: *"limit the inspiration page
-  // to pro and max plan no lite"*) — that key was already gone with the
-  // landing strip above, so the count holds.
-  landing: 398,
+  // 398 -> 397 (2026-09-03): the inspiration-library gate removed Lite's
+  // "Video inspiration scraper" bullet, `plan.included.lite.5` (owner: *"limit
+  // the inspiration page to pro and max plan no lite"*).
+  landing: 397,
 };
 
 describe("the Indonesian catalogue", () => {
