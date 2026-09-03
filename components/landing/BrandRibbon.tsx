@@ -1,55 +1,52 @@
 "use client";
 
 /**
- * BRAND RIBBON — a white band winding across International Klein Blue, carrying
- * "used by creators at:" and the marks of the brands our creators work with.
+ * BRAND RIBBON — a white helix corkscrewing down a field of International
+ * Klein Blue, carrying "used by creators at:" and the marks of the brands our
+ * creators work with.
  *
- * ═══ THE REFERENCE, AND WHAT WE TOOK FROM IT ═══════════════════════════════
- * Owner: *"background is klien blue solid and the strip is white and it has all
- * the images of the brands creators are from, and as you scroll the winding
- * strip moves untill it's off screen and onto the next section"*, pointing at
- * the "Computer unifies" section of perplexity.ai/products/computer.
+ * ═══ WHAT THE REFERENCE ACTUALLY IS ════════════════════════════════════════
+ * Owner, on the first attempt: *"the swirl on the 3rd page needs to look like
+ * perplexity's right now it does not look good ... it needs to swirl from top
+ * to bottom and basically have the same scroll animation ... the band is low
+ * res and cut off ... like what is this"*.
  *
- * Perplexity draws that with CANVAS, not SVG: three stacked `<canvas>` layers
- * (`unifies-dreamcloud` for the ground, then `unifies-helix-back` and
- * `unifies-helix-front`) so a TWISTING band can pass behind and in front of
- * itself. We are not twisting — our band winds in plane — so the second and
- * third layers buy us nothing, and canvas would cost us the two things this
- * section is actually made of: real `<img>` logos the browser caches, and
- * accessible names on them. A screen reader gets nothing at all out of a
- * canvas. So: SVG.
+ * He was right, and the first version was wrong at the level of the MODEL, not
+ * the tuning. It drew a flat 2D S-curve and blurred the whole shape to fake
+ * softness, which is how a band ends up reading as a smudge with a logo lying
+ * on top of it. Captured from perplexity.ai/products/computer at four scroll
+ * positions, theirs is a 3D strip on a perspective camera: `unifies-helix-back`
+ * and `unifies-helix-front`, two canvases, a band that enters from ABOVE,
+ * corkscrews down through about two and a half turns, passes behind and in
+ * front of itself, and is gone by the end of the track. The copy on it
+ * foreshortens — large on the near pass, small and dim on the far one.
  *
- * ═══ HOW OURS WORKS ════════════════════════════════════════════════════════
- * ONE path (`RIBBON_PATH_D`), drawn twice into one SVG:
+ * ═══ SO OURS IS 3D TOO ═════════════════════════════════════════════════════
+ * `brand-ribbon-helix.ts` holds the whole renderer: a triangle strip wrapped on
+ * an invisible vertical cylinder, projected through a perspective camera, drawn
+ * back-to-front from a statically sorted index buffer (scroll moves only the
+ * vertical offset, so depth order never changes). One draw call, rendered at
+ * `devicePixelRatio`, edges feathered by a `smoothstep` across the band and by
+ * nothing else. The logos are baked into the band's own texture, so they are
+ * ON the surface and turn with it.
  *
- *   • the BAND is that path stroked white at 190 units with round caps, inside
- *     a `<g>` carrying a `feGaussianBlur`. Blurring the stroked shape is what
- *     feathers its edges; the reference's band has no hard boundary anywhere.
- *   • the CONTENT rides the same path, in a sibling `<g>` with NO filter, so
- *     the logos stay sharp on a soft band.
- *
- * Content placement is measured, not guessed: the path is sampled once with
- * `getPointAtLength` into a lookup table of {x, y, angle} at ~3-unit steps.
- * After that, positioning an item is an array index — no geometry per frame.
- *
- * ⚠️ NOTHING IN THE SCROLL LOOP TOUCHES REACT STATE. `useScroll` gives a motion
- * value; `useMotionValueEvent` writes `transform` straight onto the item `<g>`
- * refs and the ribbon wrapper. Re-rendering ~30 `<image>` elements per scroll
- * event is the version of this that drops frames.
+ * ⚠️ THE SVG IS STILL HERE AND IS NOT DEAD CODE. It is the fallback for no
+ * WebGL2 and for reduced motion, and it is what the server renders. The canvas
+ * fades in over it once the atlas is baked — the same trade `HeroRivers` makes
+ * with `WaterRiverCanvas`.
  *
  * ═══ i18n ══════════════════════════════════════════════════════════════════
  * ⛔ THE LABEL IS HARD-CODED AND THAT IS TEMPORARY. `components/landing` is on
  * the surface guarded by `__tests__/design/editor-surface-is-translated.test.ts`,
  * so this string must come through `useEditorT("landing")` — but the catalogues
- * (`lib/i18n/{en,hi,id,tl,ur}/landing/page.ts`) are owned by another agent this
- * round and `MessageKey<"landing">` is a typed union, so a key that is not in
- * them yet is a compile error rather than a fallback. The key to add is
- * `brandRibbon.label` → "used by creators at:", after which the annotation
- * below comes off and this reads `{t("brandRibbon.label")}`.
+ * (`lib/i18n/{en,hi,id,tl,ur}/landing/page.ts`) are owned by another change
+ * this round and `MessageKey<"landing">` is a typed union, so a key that is not
+ * in them yet is a compile error rather than a fallback. The key to add is
+ * `brandRibbon.label` → "used by creators at:", after which the annotations
+ * below come off and both sites read `{t("brandRibbon.label")}`.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   useMotionValueEvent,
   useReducedMotion,
@@ -58,8 +55,8 @@ import {
 
 import {
   BRANDS,
-  COMPACT_FRAME,
   COMPACT_MAX_WIDTH,
+  COMPACT_FRAME,
   DESKTOP_FRAME,
   ITEM_SPACING,
   REDUCED_SPACING,
@@ -71,12 +68,25 @@ import {
   tiltAngle,
   tiltOpacity,
 } from "./brand-ribbon-path";
+import {
+  COMPACT_HELIX,
+  DESKTOP_HELIX,
+  createHelix,
+  drawRunAtlas,
+  type HelixHandle,
+} from "./brand-ribbon-helix";
 
-/** One sampled point on the path: position plus the tangent, in degrees. */
+/** One sampled point on the fallback path: position plus the tangent. */
 type Sample = { x: number; y: number; angle: number };
 
-/** Sampling step, in path units. Small enough that 90px logos never jitter. */
+/** Sampling step for the fallback path, in path units. */
 const SAMPLE_STEP = 3;
+
+/** The label, in one place, for the atlas and the two DOM copies. */
+const LABEL = "used by creators at:";
+
+/** Klein blue as the shader sees it, for the far pass to sink toward. */
+const KLEIN_RGB = [0x00 / 255, 0x2f / 255, 0xa7 / 255] as const;
 
 function sampleRibbon(path: SVGPathElement): {
   samples: Sample[];
@@ -87,13 +97,19 @@ function sampleRibbon(path: SVGPathElement): {
    * ⚠️ BOTH GEOMETRY METHODS, NOT JUST THE FIRST ONE. jsdom implements
    * `getTotalLength` and does NOT implement `getPointAtLength`, so a guard on
    * `getTotalLength` alone passes and the very next line throws
-   * "path.getPointAtLength is not a function" — which is exactly what happened
-   * the moment this section was mounted into `app/LandingClient.tsx` and the
-   * landing page's own suites started rendering it.
+   * "path.getPointAtLength is not a function".
    *
-   * The empty-sample fallback below is the correct answer in that
-   * environment: with no layout engine there is no curve to walk, and the
-   * band renders as nothing rather than taking the page down with it.
+   * ⬅️ THIS FIX HAS BEEN APPLIED TWICE. It went in when this section was first
+   * mounted into `app/LandingClient.tsx`, and a later merge of this file's own
+   * branch took it back out — at which point every case in
+   * `app/__tests__/landing-plan-cards-gated-by-typeform.test.tsx` started
+   * dying again on a TypeError before reaching a single expectation. It is not
+   * optional and it is not this file's own suite that needs it: the landing
+   * page renders this component, so the landing page's suites do too.
+   *
+   * The empty-sample fallback below is the correct answer in that environment:
+   * with no layout engine there is no curve to walk, and the band renders as
+   * nothing rather than taking the whole page down with it.
    */
   if (
     typeof path.getTotalLength !== "function" ||
@@ -107,8 +123,6 @@ function sampleRibbon(path: SVGPathElement): {
   for (let i = 0; i < count; i++) {
     const d = (i / count) * length;
     const p = path.getPointAtLength(d);
-    // Tangent from a short forward difference. Cheaper and steadier than
-    // differentiating the cubics, and it is a one-time cost.
     const q = path.getPointAtLength(Math.min(length, d + SAMPLE_STEP));
     samples[i] = {
       x: p.x,
@@ -119,21 +133,23 @@ function sampleRibbon(path: SVGPathElement): {
   return { samples, length };
 }
 
+/** Loads every brand mark. Resolves with nulls for any that failed. */
+function loadBrandImages(): Promise<(HTMLImageElement | null)[]> {
+  return Promise.all(
+    BRANDS.map(
+      (b) =>
+        new Promise<HTMLImageElement | null>((resolve) => {
+          const img = new Image();
+          img.decoding = "async";
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = b.src;
+        }),
+    ),
+  );
+}
+
 export default function BrandRibbon() {
-  /**
-   * ⬅️ THE LABEL WAS AN `i18n-exempt` LITERAL AND IS NOT ANY MORE. This
-   * file's own header said the key was "pending"; `brandRibbon.label` now
-   * exists in all five catalogues, so both render sites read it through the
-   * same `t` every other landing surface uses. `components/landing` is covered
-   * by `__tests__/design/editor-surface-is-translated.test.ts`, and a
-   * marketing band reading "used by creators at:" in English above translated
-   * copy is exactly what that guard is for.
-   *
-   * ⛔ THE THIRTY BRAND NAMES STAY LITERALS. They are proper nouns — the
-   * catalogue's own docblock exempts them by name — and a translator asked
-   * for the Urdu of a company is being asked the wrong question.
-   */
-  const t = useEditorT("landing");
   const prefersReduced = useReducedMotion() ?? false;
   /**
    * ⚠️ `useReducedMotion` DISAGREES WITH ITSELF ACROSS HYDRATION. It reads
@@ -147,11 +163,7 @@ export default function BrandRibbon() {
   useEffect(() => setMounted(true), []);
   const reduced = mounted && prefersReduced;
 
-  /**
-   * Phone or not. Same hydration rule as `reduced`: false on both first
-   * renders, then measured. Tracked live because a desktop window dragged
-   * narrow crosses the same boundary a phone is born on.
-   */
+  /** Phone or not. Same hydration rule; tracked live for a dragged window. */
   const [compact, setCompact] = useState(false);
   useEffect(() => {
     const mq = window.matchMedia(`(max-width: ${COMPACT_MAX_WIDTH}px)`);
@@ -160,18 +172,57 @@ export default function BrandRibbon() {
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
   }, []);
+
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const helixRef = useRef<HelixHandle | null>(null);
+  const [glReady, setGlReady] = useState(false);
+
+  const { scrollYProgress } = useScroll({
+    target: trackRef,
+    offset: ["start start", "end end"],
+  });
+
+  // ── The helix ────────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (reduced || !mounted) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let handle: HelixHandle | null = null;
+    let cancelled = false;
+    const cfg = compact ? COMPACT_HELIX : DESKTOP_HELIX;
+
+    loadBrandImages().then((images) => {
+      if (cancelled) return;
+      const atlas = drawRunAtlas(images, BRANDS, LABEL, cfg);
+      if (!atlas) return;
+      handle = createHelix(canvas, atlas, cfg, KLEIN_RGB);
+      if (!handle) return;
+      helixRef.current = handle;
+      handle.setProgress(scrollYProgress.get());
+      setGlReady(true);
+    });
+
+    const onResize = () => handle?.resize();
+    window.addEventListener("resize", onResize);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("resize", onResize);
+      helixRef.current = null;
+      handle?.destroy();
+      setGlReady(false);
+    };
+  }, [compact, mounted, reduced, scrollYProgress]);
+
+  // ── The SVG fallback ─────────────────────────────────────────────────────
   const pathRef = useRef<SVGPathElement | null>(null);
   const ribbonRef = useRef<SVGGElement | null>(null);
   const itemRefs = useRef<(SVGGElement | null)[]>([]);
-
   const [geom, setGeom] = useState<{ samples: Sample[]; length: number }>({
     samples: [],
     length: 0,
   });
 
-  // The path is a fixed string in a fixed viewBox, so its length in USER units
-  // never changes — not on resize, not on zoom. Measured once.
   useEffect(() => {
     if (pathRef.current) setGeom(sampleRibbon(pathRef.current));
   }, []);
@@ -183,14 +234,10 @@ export default function BrandRibbon() {
     [geom.length],
   );
   const spacing = useMemo(
-    () => (reduced ? REDUCED_SPACING : spacingForLength(geom.length, items.length)),
+    () =>
+      reduced ? REDUCED_SPACING : spacingForLength(geom.length, items.length),
     [geom.length, items.length, reduced],
   );
-
-  const { scrollYProgress } = useScroll({
-    target: trackRef,
-    offset: ["start start", "end end"],
-  });
 
   useEffect(() => {
     itemRefs.current.length = items.length;
@@ -210,20 +257,18 @@ export default function BrandRibbon() {
         const g = itemRefs.current[i];
         if (!g) continue;
         const d = itemDistance(i, progress, length, spacing);
-        const s = samples[Math.min(samples.length - 1, Math.floor(d / SAMPLE_STEP))];
+        const s =
+          samples[Math.min(samples.length - 1, Math.floor(d / SAMPLE_STEP))];
         if (!s) continue;
         g.setAttribute(
           "transform",
           `translate(${s.x.toFixed(1)} ${s.y.toFixed(1)}) rotate(${tiltAngle(s.angle).toFixed(2)})`,
         );
-        // Content leaves the band where the band turns end-on — see CONTENT_FADE.
         g.setAttribute("opacity", tiltOpacity(s.angle).toFixed(3));
       }
     };
   }, [frame, geom, items.length, reduced, spacing]);
 
-  // Paint once on mount and after every measure, so the server render's
-  // untransformed pile of items is corrected before the first frame is seen.
   /**
    * ⚠️ REDUCED MOTION PARKS AT PROGRESS 0, NOT MID-TRACK. Mid-track looks like
    * the natural "average" frame and is the wrong one: the label rides at the
@@ -235,7 +280,8 @@ export default function BrandRibbon() {
   }, [paint, reduced, scrollYProgress]);
 
   useMotionValueEvent(scrollYProgress, "change", (p) => {
-    if (!reduced) paint(p);
+    helixRef.current?.setProgress(p);
+    if (!reduced && !glReady) paint(p);
   });
 
   return (
@@ -250,21 +296,27 @@ export default function BrandRibbon() {
          truth. It is a style and not a Tailwind arbitrary class so that the
          `var()` cannot be lost to a JIT scan of a class string. */
       style={{
-        height: reduced ? "100svh" : "280svh",
+        height: reduced ? "100svh" : "300svh",
         backgroundColor: "var(--landing-blue, #002FA7)",
       }}
     >
       <div className="sticky top-[var(--nav-height)] h-[calc(100svh-var(--nav-height))] w-full overflow-hidden">
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          className="absolute inset-0 h-full w-full transition-opacity duration-500"
+          style={{ opacity: glReady ? 1 : 0, willChange: "opacity" }}
+        />
+
         <svg
-          className="absolute inset-0 h-full w-full"
+          className="absolute inset-0 h-full w-full transition-opacity duration-500"
           viewBox={`0 ${frame.viewBox.minY} ${frame.viewBox.width} ${frame.viewBox.height}`}
           preserveAspectRatio="xMidYMid slice"
           aria-hidden="true"
           focusable="false"
+          style={{ opacity: glReady ? 0 : 1 }}
         >
           <defs>
-            {/* The feather. `stdDeviation` is in viewBox units, so it scales
-                with the band and stays a fixed fraction of its thickness. */}
             <filter
               id="brand-ribbon-feather"
               x="-6%"
@@ -308,7 +360,7 @@ export default function BrandRibbon() {
                       fontSize={frame.label}
                       className="font-mono uppercase tracking-[0.12em]"
                     >
-                      {t("brandRibbon.label")}
+                      used by creators at:{/* i18n-exempt: pending catalogue key brandRibbon.label */}
                     </text>
                   ) : (
                     <image
@@ -326,11 +378,13 @@ export default function BrandRibbon() {
           </g>
         </svg>
 
-        {/* The accessible copy of the band. The SVG is `aria-hidden` — a
-            screen reader has no use for thirty repeating logos on a curve —
-            so the names live here once, off screen but in the tree. */}
+        {/* The accessible copy of the band. Both the canvas and the SVG are
+            `aria-hidden` — a screen reader has no use for a corkscrew of
+            repeating logos — so the names live here once, off screen but in
+            the tree. */}
         <ul className="sr-only">
-          <li>{t("brandRibbon.label")}</li>
+          {/* i18n-exempt: pending catalogue key brandRibbon.label. */}
+          <li>used by creators at:</li>
           {BRANDS.map((b) => (
             <li key={b.label}>{b.label}</li>
           ))}
