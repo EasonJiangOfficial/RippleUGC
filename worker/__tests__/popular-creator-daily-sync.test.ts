@@ -42,6 +42,15 @@ vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
 }));
 
+// YouTube Data API v3 source (2026-09-02). Mocked at the module boundary like
+// the other two so these tests exercise syncCreator's WIRING, not the network
+// or the ambient GOOGLE_API_KEY.
+const ytFetchMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/scrape/youtube-inspiration", () => ({
+  fetchYouTubeCreatorVideos: (...args: unknown[]) => ytFetchMock(...args),
+  youtubeChannelCreatorFields: () => ({}),
+}));
+
 // ─── Prisma mock — minimal surface used by syncCreator + the test driver ──
 const prismaMock = vi.hoisted(() => ({
   publicCreator: {
@@ -61,6 +70,16 @@ const prismaMock = vi.hoisted(() => ({
     aggregate: vi.fn(),
   },
   scheduledPost: {
+    findMany: vi.fn(),
+  },
+  // Read-only surface for the PFM-preferred path syncCreator now tries for
+  // YOUTUBE rows (lib/scrape/pfm-preferred.ts). No PFM call and no RapidAPI
+  // call reaches these — they only read already-synced rows.
+  connectedAccount: {
+    findFirst: vi.fn(),
+  },
+  platformPost: {
+    findFirst: vi.fn(),
     findMany: vi.fn(),
   },
 }));
@@ -128,6 +147,8 @@ interface CreatorFixture {
   username: string;
   isPopular: boolean;
   lastScrapedAt: Date | null;
+  /** Identity anchor for the PFM-preferred path — see syncCreator's YouTube branch. */
+  sourcedFromConnectedAccountId?: string | null;
   // Mirrors syncCreator's `select: { refreshTargets: { select: { campaignLinks
   // ... } } }` shape. The REAL query applies a `where: { campaign:
   // ELIGIBLE_CAMPAIGN_LINK_WHERE }` filter on campaignLinks server-side
@@ -173,6 +194,14 @@ beforeEach(() => {
   // existing-rows lookup. resetAllMocks wipes queues AND implementations, so
   // we re-install the persistent ones below.
   vi.resetAllMocks();
+  // Default: a YouTube row whose identity cannot be pinned to ONE channel —
+  // the honest default for the legacy title-keyed rows these tests model.
+  ytFetchMock.mockResolvedValue({
+    videos: [],
+    channel: null,
+    skipped: "ambiguous-title",
+    unitsSpent: 0,
+  });
   // Default: upsert returns a new row id derived from the platformVideoId.
   prismaMock.publicCreatorVideo.upsert.mockImplementation(
     async ({
@@ -436,22 +465,129 @@ describe("syncCreator", () => {
     );
   });
 
-  it("still skips YouTube even when the creator is campaign-linked (linked does not unlock YouTube)", async () => {
+  it("skips a campaign-linked YouTube row whose title matches several channels", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ platform: "YOUTUBE", isPopular: false, refreshTargets: LINKED }),
     );
     const result = await syncCreator("c1");
     expect(result.skipped).toBe(true);
-    expect(result.skipReason).toBe("youtube-not-implemented");
+    expect(result.skipReason).toBe("youtube-ambiguous-title");
+    expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
   });
 
-  it("skips YouTube creators with TODO marker", async () => {
+  it("skips a YouTube row the source cannot resolve, writing nothing", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ platform: "YOUTUBE" }),
     );
     const result = await syncCreator("c1");
     expect(result.skipped).toBe(true);
-    expect(result.skipReason).toBe("youtube-not-implemented");
+    expect(result.skipReason).toBe("youtube-ambiguous-title");
+  });
+
+  it("SYNCS a YouTube row the Data API resolves — no IG/TikTok scraper touched", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ platform: "YOUTUBE" }),
+    );
+    ytFetchMock.mockResolvedValue({
+      videos: [
+        {
+          platformVideoId: "yt1",
+          caption: "A real YouTube video",
+          thumbnailUrl: "https://yt/1.jpg",
+          mediaUrl: null,
+          postUrl: "https://www.youtube.com/watch?v=yt1",
+          viewCount: 1000,
+          likeCount: 10,
+          commentCount: 1,
+          postedAt: new Date(),
+        },
+      ],
+      channel: { channelId: "UC1", title: "T", subscriberCount: 5, uploadsPlaylistId: "UU1", thumbnailUrl: null },
+      skipped: null,
+      unitsSpent: 3,
+    });
+
+    const result = await syncCreator("c1");
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.newVideoCount).toBe(1);
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
+    // "bulk" tier — the daily sync is deferrable work, not a user click.
+    expect(ytFetchMock.mock.calls[0][1]).toBe("bulk");
+  });
+
+  it("YouTube WITH a live Post-for-Me source account syncs from PlatformPost — no scraper call", async () => {
+    // The only safe YouTube identity signal: the sourcedFromConnectedAccountId
+    // FK. A YouTube `username` is a channel TITLE, so the title-matching path
+    // is refused outright (see pfm-preferred-youtube-identity.test.ts) — this
+    // row refreshes because it names ONE account, not because it matched a
+    // name.
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({
+        platform: "YOUTUBE",
+        username: "maria",
+        sourcedFromConnectedAccountId: "ca-live",
+      }),
+    );
+    prismaMock.connectedAccount.findFirst.mockResolvedValueOnce({
+      id: "ca-live",
+      username: "maria",
+      platform: "YOUTUBE",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+    });
+    prismaMock.platformPost.findFirst.mockResolvedValueOnce({
+      viewsSyncedAt: new Date(Date.now() - 60 * 60 * 1000), // 1h ago — fresh
+    });
+    prismaMock.platformPost.findMany.mockResolvedValueOnce([
+      {
+        platformPostId: "dQw4w9WgXcQ",
+        caption: "a real video",
+        mediaUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        permalinkUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        viewCount: 4321,
+        likeCount: 21,
+        commentCount: 3,
+        postedAt: RECENT(),
+      },
+    ]);
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(0);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValueOnce({
+      _max: { viewCount: 4321 },
+    });
+
+    const result = await syncCreator("c1");
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.error).toBeUndefined();
+    expect(result.newVideoCount).toBe(1);
+    // Zero paid provider calls — the whole point.
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
+  });
+
+  it("YouTube whose PFM source account is DISCONNECTED still skips — never falls back to a title match", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({
+        platform: "YOUTUBE",
+        username: "maria",
+        sourcedFromConnectedAccountId: "ca-gone",
+      }),
+    );
+    // The FK lookup filters `disconnectedAt: null`, so it finds nothing.
+    prismaMock.connectedAccount.findFirst.mockResolvedValue(null);
+
+    const result = await syncCreator("c1");
+
+    expect(result.skipped).toBe(true);
+    // Falls through to the Data API source, which itself refuses to resolve a
+    // title to one of several channels — never a title match.
+    expect(result.skipReason).toBe("youtube-ambiguous-title");
+    expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
   });
 
   it("FACEBOOK creators (even campaign-linked) fall through to the defensive unsupported-platform skip — no scrape attempt, no error (documents current behavior; FB support is NOT implemented by this change)", async () => {

@@ -146,18 +146,17 @@ describe("resolvePublicCreatorVideoFromUrl — automatic enrichment enqueue", ()
     expect(enrichAddMock).toHaveBeenCalledTimes(1);
   });
 
-  it("enqueues NOTHING for a YouTube paste — YouTube has no scraper/enricher, ever", async () => {
+  it("DOES enqueue for a YouTube paste — YouTube gained a source on 2026-09-02", async () => {
     fetchSingleVideoMock.mockResolvedValue(
       metadata({ platform: "YOUTUBE", platformVideoId: "dQw4w9WgXcQ" }),
     );
 
     const res = await resolvePublicCreatorVideoFromUrl(YT_URL);
 
-    // The reference itself still resolves — the fast path is unaffected.
     expect(res.referenceVideoId).toBe("pcv-new");
     expect(prismaMock.publicCreatorVideo.upsert).toHaveBeenCalledTimes(1);
-    // …but no doomed job is queued.
-    expect(enrichAddMock).not.toHaveBeenCalled();
+    // A YouTube row now carries a real caption, so an enrich job is not doomed.
+    expect(enrichAddMock).toHaveBeenCalledTimes(1);
   });
 
   it("enqueues NOTHING when the paste hits the library and reuses an existing row", async () => {

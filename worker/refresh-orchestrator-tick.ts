@@ -90,7 +90,10 @@ import {
 } from "@/lib/worker-heartbeat";
 import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
-import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
+import {
+  POPULAR_OR_LINKED_SELECTION_WHERE,
+  SCRAPE_ELIGIBLE_CREATOR_WHERE,
+} from "@/lib/popular-creator-sync";
 import { HANDLE_ALIVE_WHERE } from "@/lib/inspiration/handle-dead-state";
 import { utcDateKey } from "@/lib/date-utc";
 import {
@@ -471,16 +474,29 @@ async function runAutoRefreshViewsJob(
  * lib/popular-creator-sync.ts for the underlying predicates
  * (ELIGIBLE_CAMPAIGN_LINK_WHERE / CAMPAIGN_LINKED_INSPIRATION_WHERE).
  *
- * FACEBOOK is also excluded here (in addition to YOUTUBE) — neither
- * platform has a working per-account scraper (see the unsupported-platform
- * branch in lib/scrape/refresh-public-creator.ts), so selecting them just
- * burns rotation slots on creators that always no-op. Item 2 of this PR
- * additionally stamps lastScrapedAt on that no-op path so any FACEBOOK rows
- * that slip through some other selection path still rotate out instead of
- * sorting oldest-first forever.
+ * FACEBOOK is excluded here — it is the ONE platform with no data source at
+ * all (see the unsupported-platform branch in
+ * lib/scrape/refresh-public-creator.ts), so selecting it just burns rotation
+ * slots on creators that always no-op. Item 2 of this PR additionally stamps
+ * lastScrapedAt on that no-op path so any FACEBOOK rows that slip through
+ * some other selection path still rotate out instead of sorting oldest-first
+ * forever.
+ *
+ * ⚠️ YOUTUBE IS NO LONGER EXCLUDED (2026-09-02). It has a real source now —
+ * the YouTube Data API v3 (lib/scrape/youtube-inspiration.ts, 3 quota units
+ * per creator) — and this rotation is what finally reaches the 66 YouTube
+ * rows that had never been scraped once. The exclusion lives in
+ * UNSYNCABLE_PLATFORMS (lib/popular-creator-sync.ts), reached through
+ * SCRAPE_ELIGIBLE_CREATOR_WHERE below, so removing YouTube there removed it
+ * from BOTH this rotation and the daily-sync selection at the same time.
  */
 export const STRAY_ROTATION_WHERE: Prisma.PublicCreatorWhereInput = {
-  platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
+  // FACEBOOK is excluded UNLESS the row carries a live Post-for-Me source
+  // account, which refreshPublicCreator's PFM-preferred branch can refresh out
+  // of PlatformPost for free (see SCRAPE_ELIGIBLE_CREATOR_WHERE, the same
+  // object the daily-sync selection uses so the two cannot drift). In practice
+  // FACEBOOK can never qualify — that predicate's platform arm excludes it.
+  AND: [SCRAPE_ELIGIBLE_CREATOR_WHERE],
   ...HANDLE_ALIVE_WHERE,
   NOT: { OR: POPULAR_OR_LINKED_SELECTION_WHERE.OR },
 };

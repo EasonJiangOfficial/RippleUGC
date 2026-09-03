@@ -66,7 +66,8 @@
  * (Looter2, the bulk/majority scraper, is pk-keyed).
  */
 import { prisma } from "@/lib/prisma";
-import type { ConnectedAccount, Platform, PublicCreator } from "@prisma/client";
+import type { ConnectedAccount, Platform, Prisma, PublicCreator } from "@prisma/client";
+import { isTitleOnlyAccountUsernamePlatform } from "@/lib/inspiration/creator-identity";
 import type { InspirationVideoData } from "./instagram-inspiration";
 
 /**
@@ -80,7 +81,16 @@ import type { InspirationVideoData } from "./instagram-inspiration";
  */
 export const PLATFORM_POST_STALE_MS = 6 * 60 * 60 * 1000;
 
-const PFM_FALLBACK_USERNAME_PREFIX = "spc_";
+/**
+ * PFM stamps `spc_<id>` as a stand-in when the platform gave it no real handle
+ * (TikTok is the live case — see resolvePfmStoredUsername in
+ * pfm-reconcile.ts). It is never a scrapable identity, so it is excluded from
+ * username matching here and refused as a scrape handle by callers.
+ */
+export const PFM_FALLBACK_USERNAME_PREFIX = "spc_";
+
+/** Shared empty set for the early-return paths — nothing was sourced, so nothing is frozen. */
+const EMPTY_FROZEN: ReadonlySet<string> = new Set<string>();
 
 /** Platforms PR-B's PFM-preferred path can ever apply to (matches PFM's own platform support). */
 const PFM_PREFERRED_PLATFORMS: ReadonlySet<Platform> = new Set([
@@ -88,6 +98,60 @@ const PFM_PREFERRED_PLATFORMS: ReadonlySet<Platform> = new Set([
   "TIKTOK",
   "YOUTUBE",
 ]);
+
+/**
+ * Prisma filter: a `PublicCreator` that carries a REAL, LIVE Post-for-Me
+ * identity — the `sourcedFromConnectedAccountId` FK, written by
+ * lib/inspiration/connected-account-popular-sync.ts, pointing at a still-
+ * connected PFM account.
+ *
+ * This is what lets a YOUTUBE row (no per-account scraper, and a `username`
+ * that is a channel TITLE rather than a handle) be selected for refresh
+ * anyway: {@link tryPfmPreferredRefresh} sources its videos from the
+ * already-synced `PlatformPost` rows, which costs nothing and calls no
+ * provider. The FK is a pointer to ONE account, so it cannot be ambiguous
+ * the way a title match is.
+ *
+ * FACEBOOK can never satisfy this: the `platform in PFM_PREFERRED_PLATFORMS`
+ * arm excludes it structurally (not merely by today's data), and
+ * {@link tryPfmPreferredRefresh} would refuse it downstream regardless.
+ */
+export const PFM_SOURCED_CREATOR_WHERE: Prisma.PublicCreatorWhereInput = {
+  platform: { in: [...PFM_PREFERRED_PLATFORMS] },
+  sourcedFromConnectedAccount: {
+    provider: "POST_FOR_ME",
+    disconnectedAt: null,
+  },
+};
+
+/**
+ * The in-memory twin of {@link PFM_SOURCED_CREATOR_WHERE}, for the request
+ * paths that have already loaded the row + its source account (the admin
+ * enqueue routes). Same predicate, so the two cannot drift.
+ */
+export function hasLivePfmSourceAccount(creator: {
+  platform: Platform | string;
+  sourcedFromConnectedAccount?: {
+    provider: string;
+    disconnectedAt: Date | null;
+  } | null;
+}): boolean {
+  if (!PFM_PREFERRED_PLATFORMS.has(creator.platform as Platform)) return false;
+  const account = creator.sourcedFromConnectedAccount;
+  return (
+    account?.provider === "POST_FOR_ME" && account.disconnectedAt === null
+  );
+}
+
+/**
+ * The `PublicCreator` columns the PFM-preferred path reads.
+ * `sourcedFromConnectedAccountId` is the identity anchor — see
+ * {@link findConnectedPfmAccount}.
+ */
+export type PfmPreferredCreator = Pick<
+  PublicCreator,
+  "id" | "platform" | "username"
+> & { sourcedFromConnectedAccountId?: string | null };
 
 export type PfmPreferredSkipReason =
   | "unsupported-platform"
@@ -99,6 +163,27 @@ export interface PfmPreferredAttempt {
   videos: InspirationVideoData[];
   reason?: PfmPreferredSkipReason;
   connectedAccountId?: string;
+  /**
+   * The `platformVideoId`s among {@link videos} whose `viewCount` came off a
+   * FROZEN `PlatformPost` row (`viewsFrozen` — the post is past its deal's
+   * `viewFreezeDays` window, so post-for-me.ts deliberately stopped writing
+   * its view count).
+   *
+   * That freeze is CORRECT for accounting and must never be lifted: it is
+   * what stops a payout number moving after the deal is counted. It is wrong
+   * for research. Owner: "if youre that creator connected to ripple you dont
+   * want views to be refreshed on old videos but if youre trying to refresh
+   * that creator in inspo library then it would be useful to see up to date
+   * views on more older videos."
+   *
+   * Both are satisfiable because these are two different tables —
+   * `PlatformPost` is accounting, `PublicCreatorVideo` is research. This set
+   * is how the library refresh learns that reusing PFM alone would show a
+   * frozen number, so it can source a live one instead. Empty means every
+   * PFM row handed over is still inside its window: free AND current, and
+   * the caller should keep taking the free path with no extra fetch.
+   */
+  frozenVideoIds: ReadonlySet<string>;
 }
 
 // ─── Instagram shortcode <-> pk (media id) transform ────────────────────────
@@ -165,22 +250,50 @@ function isPfmFallbackUsername(username: string): boolean {
  * second `publicCreatorVideo.findMany` query.
  */
 export async function findConnectedPfmAccount(
-  creator: Pick<PublicCreator, "id" | "platform" | "username">,
+  creator: PfmPreferredCreator,
   knownPlatformPostIds: ReadonlySet<string>,
 ): Promise<ConnectedAccount | null> {
   if (!PFM_PREFERRED_PLATFORMS.has(creator.platform)) return null;
 
-  const byUsername = await prisma.connectedAccount.findFirst({
-    where: {
-      platform: creator.platform,
-      provider: "POST_FOR_ME",
-      disconnectedAt: null,
-      username: { equals: creator.username, mode: "insensitive" },
-    },
-    orderBy: { updatedAt: "desc" },
-  });
-  if (byUsername && !isPfmFallbackUsername(byUsername.username)) {
-    return byUsername;
+  // 1. SOURCE-ACCOUNT FK — real identity, not a proxy. A PLATFORM-sourced row
+  //    was minted FROM this exact ConnectedAccount (and the dedupe planner
+  //    carries the FK onto an absorbing ADMIN survivor), so it names one
+  //    account and cannot be ambiguous. Checked FIRST, ahead of the username
+  //    proxy, because it is strictly stronger evidence.
+  if (creator.sourcedFromConnectedAccountId) {
+    const byFk = await prisma.connectedAccount.findFirst({
+      where: {
+        id: creator.sourcedFromConnectedAccountId,
+        platform: creator.platform,
+        provider: "POST_FOR_ME",
+        disconnectedAt: null,
+      },
+    });
+    if (byFk) return byFk;
+  }
+
+  // 2. USERNAME PROXY — NEVER on a platform whose account `username` is a
+  //    display TITLE rather than a handle (YouTube; see
+  //    isTitleOnlyAccountUsernamePlatform). Production measured canonical
+  //    "maria" worn by 5 distinct YouTube channels and "jake" by 4, and the
+  //    `findFirst … orderBy updatedAt desc` below would pick ONE of them
+  //    arbitrarily — attaching one channel's videos to another channel's
+  //    creator row. A row left empty is correct; a row filled with someone
+  //    else's videos is silent, plausible-looking corruption of a corpus the
+  //    product recommends from. So when identity is ambiguous we SKIP.
+  if (!isTitleOnlyAccountUsernamePlatform(creator.platform)) {
+    const byUsername = await prisma.connectedAccount.findFirst({
+      where: {
+        platform: creator.platform,
+        provider: "POST_FOR_ME",
+        disconnectedAt: null,
+        username: { equals: creator.username, mode: "insensitive" },
+      },
+      orderBy: { updatedAt: "desc" },
+    });
+    if (byUsername && !isPfmFallbackUsername(byUsername.username)) {
+      return byUsername;
+    }
   }
 
   // Video-id overlap fallback — TikTok/YouTube only (see doc comment for why
@@ -241,6 +354,7 @@ interface PlatformPostForMapping {
   likeCount: number;
   commentCount: number;
   postedAt: Date;
+  viewsFrozen: boolean;
 }
 
 /**
@@ -299,12 +413,13 @@ async function buildVideosFromPlatformPosts(
   creator: Pick<PublicCreator, "id" | "platform">,
   account: ConnectedAccount,
   knownPlatformPostIds: ReadonlySet<string>,
-): Promise<InspirationVideoData[]> {
+): Promise<{ videos: InspirationVideoData[]; frozenVideoIds: ReadonlySet<string> }> {
   const posts = await prisma.platformPost.findMany({
     where: { connectedAccountId: account.id },
   });
 
-  return posts.map((post) => {
+  const frozenVideoIds = new Set<string>();
+  const videos = posts.map((post) => {
     const platformVideoId = resolvePlatformVideoId(
       creator.platform,
       post,
@@ -337,6 +452,15 @@ async function buildVideosFromPlatformPosts(
       postedAt: post.postedAt,
     } satisfies InspirationVideoData;
   });
+
+  for (const post of posts) {
+    if (!post.viewsFrozen) continue;
+    frozenVideoIds.add(
+      resolvePlatformVideoId(creator.platform, post, knownPlatformPostIds),
+    );
+  }
+
+  return { videos, frozenVideoIds };
 }
 
 // ─── Orchestration entry point ───────────────────────────────────────────────
@@ -350,16 +474,26 @@ async function buildVideosFromPlatformPosts(
  * applies unchanged regardless of source.
  */
 export async function tryPfmPreferredRefresh(
-  creator: Pick<PublicCreator, "id" | "platform" | "username">,
+  creator: PfmPreferredCreator,
   knownPlatformPostIds: ReadonlySet<string>,
 ): Promise<PfmPreferredAttempt> {
   if (!PFM_PREFERRED_PLATFORMS.has(creator.platform)) {
-    return { usedPfm: false, videos: [], reason: "unsupported-platform" };
+    return {
+      usedPfm: false,
+      videos: [],
+      reason: "unsupported-platform",
+      frozenVideoIds: EMPTY_FROZEN,
+    };
   }
 
   const account = await findConnectedPfmAccount(creator, knownPlatformPostIds);
   if (!account) {
-    return { usedPfm: false, videos: [], reason: "no-linked-account" };
+    return {
+      usedPfm: false,
+      videos: [],
+      reason: "no-linked-account",
+      frozenVideoIds: EMPTY_FROZEN,
+    };
   }
 
   const fresh = await isPlatformPostSyncFresh(account.id);
@@ -369,13 +503,19 @@ export async function tryPfmPreferredRefresh(
       videos: [],
       reason: "stale-or-empty-sync",
       connectedAccountId: account.id,
+      frozenVideoIds: EMPTY_FROZEN,
     };
   }
 
-  const videos = await buildVideosFromPlatformPosts(
+  const { videos, frozenVideoIds } = await buildVideosFromPlatformPosts(
     creator,
     account,
     knownPlatformPostIds,
   );
-  return { usedPfm: true, videos, connectedAccountId: account.id };
+  return {
+    usedPfm: true,
+    videos,
+    connectedAccountId: account.id,
+    frozenVideoIds,
+  };
 }

@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Sparkles,
   Users,
+  Youtube,
 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { StatCard, type InspirationStats } from "./AdminUI";
@@ -210,6 +211,7 @@ export function AdminPublicCreatorsCard() {
           <div className="mt-4 grid grid-cols-3 gap-4">
             <StatCard label="Instagram Creators" value={data.stats.igCreators} icon={Instagram} color="secondary" />
             <StatCard label="TikTok Creators" value={data.stats.ttCreators} icon={Activity} color="primary" />
+            <StatCard label="YouTube Creators" value={data.stats.ytCreators} icon={Youtube} color="red" />
             <StatCard label="UGC Deals Using" value={data.stats.campaignsUsingInspiration} icon={BarChart3} color="green" />
           </div>
         </>
