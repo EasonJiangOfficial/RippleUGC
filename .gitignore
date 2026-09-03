@@ -165,6 +165,12 @@ CLAUDE.local.md
 # Proof stages of the orchestration pipeline gate on a worktree path, so this
 # needs to be versioned, not per-developer.
 !.claude/test-gate.json
+# Exception: the ship-agent per-repo policy. This repo holds a release line back,
+# so {"merge": false} must stop every branch at the PR. ship-agent reads this from
+# the LOCAL working tree, so the file has to be TRACKED to have any effect at all.
+# It was written to `.grok/ship-agent.json` for weeks and did nothing, because
+# `.grok/` is in .git/info/exclude and so never reached a single worktree.
+!.claude/ship-agent.json
 # Exception: the hooks directory. The scripts in here are already tracked, so
 # `.claude/*` does not currently hide them — but `git add .claude/hooks/...`
 # warns that the path is ignored, and anything newly added here would be
