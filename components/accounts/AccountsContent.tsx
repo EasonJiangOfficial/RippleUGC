@@ -79,6 +79,9 @@ import {
   platformLabel,
 } from "@/lib/community/platform-labels";
 import { TikTokBusinessReconnectNotice } from "@/components/accounts/TikTokBusinessReconnectNotice";
+import { BoostedMark } from "@/components/posts/BoostedMark";
+import { BOOSTED_MANAGED_BY_RIPPLE } from "@/lib/plan/boosted-campaigns";
+import { isPartnerRailAccount } from "@/lib/connected-account/rails";
 
 /**
  * Post-For-Me connect-failure copy — platform + detail-slug aware.
@@ -217,7 +220,10 @@ interface ConnectedAccount {
  * exclusion is removed — any flagged platform now gets the button.
  */
 function isPartnerManagedAccount(account: { provider?: string }): boolean {
-  return account.provider === "PARTNER";
+  // ONE display predicate for "this is a partner/boosted handle" — the same
+  // `isPartnerRailAccount` the composer rails read. This wrapper stays only as
+  // the local name every call site in this file already uses.
+  return isPartnerRailAccount(account);
 }
 
 export function shouldShowReconnectButton(
@@ -1585,11 +1591,15 @@ export function AccountsContent({
                         <div className="ml-auto flex shrink-0 flex-col items-end gap-1">
                           {/* A PARTNER handle has no creator-held credential,
                               so none of the token badges below can ever be
-                              true of it. Say who runs it instead. */}
+                              true of it. It is a BOOSTED handle, so it wears
+                              the product's existing boosted mark rather than a
+                              grey sentence unique to this card (owner,
+                              2026-08-31: "instead of managed by ripple team
+                              put the boosted tag graphic on the card"). The
+                              half the mark cannot say — who runs it — is the
+                              hover copy. */}
                           {isPartnerManagedAccount(account) && (
-                            <Badge variant="default">
-                              Managed by the Ripple team
-                            </Badge>
+                            <BoostedMark title={BOOSTED_MANAGED_BY_RIPPLE} />
                           )}
                           {shouldShowReconnectButton(account) && (
                             /* The pulse is gone: a badge that throbs is

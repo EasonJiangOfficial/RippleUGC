@@ -74,6 +74,18 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ The boosted mark replaces the "Managed by the Ripple team" pill ══════
+  // Owner, 2026-08-31: *"instead of managed by ripple team put the boosted tag
+  // graphic on the card instead on your accounts popup"*. Both surfaces that
+  // rendered that pill, so the two can be read for one visual language: the
+  // Your Accounts card grid (a partner card BESIDE an ordinary "Active" one),
+  // and the UGC deal page's account indicator row (`campaign-account-status`,
+  // whose fixture list gained a PARTNER row for this).
+  {
+    slug: "accounts-boosted-mark",
+    path: "/review/harness/accounts-boosted-mark",
+    settleMs: 700,
+  },
   // ═══ The boosted inclusion, after the 2026-08-31 ruling ═══════════════════
   // Owner: *"For Pro Yeah limited to three boosted campaigns ... Also make sure
   // the limiting to three shows up in the UI"*. Three states on one page: below
@@ -2816,7 +2828,14 @@ const SELECTED_SURFACES =
 
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },
-  { name: "mobile", width: 390, height: 900 },
+  // 390 is the default (iPhone 12-15). Overridable so a narrower device can be
+  // checked without editing this file — 375 (iPhone SE/8) is the usual second
+  // width, and it is the one that finds a header row that only just fits.
+  {
+    name: "mobile",
+    width: Number(process.env.VISUAL_MOBILE_WIDTH ?? 390),
+    height: 900,
+  },
 ] as const;
 
 const THEMES = ["light", "dark"] as const;

@@ -12,6 +12,11 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/accounts-boosted-mark",
+      label:
+        "Your Accounts — a partner (boosted) card wearing the shared BoostedMark instead of the old grey “Managed by the Ripple team” pill, beside an ordinary OAuth card that keeps its green Active pill",
+    },
+    {
       href: "/review/harness/activity-log-summary",
       label:
         "Activity Log — humanised publish failures (YouTube upload quota, TikTok's app-wide creator cap, a dead credential) beside the raw rows that shipped before, with the full payload behind Technical details",

@@ -139,6 +139,20 @@ export type CampaignFulfilment =
 export const BOOSTED_BENEFIT_HEADLINE =
   "The Ripple team warms your accounts up on real phones and posts for you.";
 
+/**
+ * The hover copy on the boosted mark where it stands in for the old
+ * "Managed by the Ripple team" text pill (owner, 2026-08-31, on the Your
+ * Accounts screenshot: *"instead of managed by ripple team put the boosted
+ * tag graphic on the card instead"*).
+ *
+ * The mark says "boosted". The pill also said WHO runs the account, which the
+ * mark alone does not, so that half moves to the tooltip rather than being
+ * dropped: the fact stays reachable, it just stops being a sentence repeated
+ * on every card. Colon, never an em dash.
+ */
+export const BOOSTED_MANAGED_BY_RIPPLE =
+  "Boosted: posted and warmed up for you by the Ripple team.";
+
 export const BOOSTED_BENEFIT_POINTS = [
   "Posting is handled for you. Nothing to schedule or publish yourself.",
   "Your connected accounts are warmed up before they post.",
