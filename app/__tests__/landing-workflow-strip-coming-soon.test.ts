@@ -32,7 +32,7 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 
-const source = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+const source = readFileSync(new URL("../LandingClient.tsx", import.meta.url), "utf8");
 
 describe("landing workflow strip — 'Coming Soon' Automated steps", () => {
   it("the one step list marks Editing and Warming Up Account automated:true + comingSoon:true", () => {

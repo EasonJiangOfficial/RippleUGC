@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 
-const source = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+const source = readFileSync(new URL("../LandingClient.tsx", import.meta.url), "utf8");
 
 describe("landing page has no Ultra tier content at all (2026-07-23 purge)", () => {
   it("no mention of 'Ultra' survives anywhere in the source (case-insensitive)", () => {

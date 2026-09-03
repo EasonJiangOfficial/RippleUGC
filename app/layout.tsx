@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
 import { Inter, JetBrains_Mono, Libre_Caslon_Display } from "next/font/google";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -69,53 +68,9 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // CSP nonce (audit P2-9). middleware.ts sets it on the x-nonce request
-  // header; with script-src 'strict-dynamic' an inline <script> without the
-  // nonce is blocked, so the JSON-LD block below must carry it.
-  const nonce = (await headers()).get("x-nonce") ?? undefined;
-
   return (
     <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable}`} suppressHydrationWarning>
       <body className={`${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable} antialiased`} suppressHydrationWarning>
-        <script
-          type="application/ld+json"
-          nonce={nonce}
-          // Browsers blank the nonce content attribute after parsing, so client
-          // hydration always sees "" here — the mismatch is expected and benign.
-          suppressHydrationWarning
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
-              "@context": "https://schema.org",
-              "@type": "SoftwareApplication",
-              name: "RippleUGC",
-              applicationCategory: "BusinessApplication",
-              operatingSystem: "Web",
-              url: "https://rippleugc.com",
-              description:
-                "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals.",
-              offers: {
-                "@type": "Offer",
-                price: "0",
-                priceCurrency: "USD",
-                description: "Free trial available. Pro starts at $20/month.",
-              },
-              aggregateRating: {
-                "@type": "AggregateRating",
-                ratingValue: "4.9",
-                ratingCount: "120",
-              },
-              publisher: {
-                "@type": "Organization",
-                name: "RippleUGC",
-                url: "https://rippleugc.com",
-                logo: {
-                  "@type": "ImageObject",
-                  url: "https://rippleugc.com/icon.png",
-                },
-              },
-            }),
-          }}
-        />
         <ThemeProvider>
           <MotionProvider>
             <AuthProvider>
