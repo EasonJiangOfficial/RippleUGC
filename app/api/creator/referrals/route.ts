@@ -52,7 +52,11 @@ export async function GET(_req: NextRequest) {
   return NextResponse.json({
     referralLink,
     code: codeRow?.code ?? null,
+    // One entry per SELLABLE tier (lib/stripe.ts `SellablePlan`). Lite was
+    // missing until the V2 restructure, so the page promised rewards for two
+    // of the three plans a referred creator can actually buy.
     rewards: {
+      liteCents: settings.referrerRewardLiteCents,
       proCents: settings.referrerRewardProCents,
       maxCents: settings.referrerRewardMaxCents,
     },

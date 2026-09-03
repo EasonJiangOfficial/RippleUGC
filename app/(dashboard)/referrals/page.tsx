@@ -50,6 +50,7 @@ interface ReferralBalance {
 }
 
 interface ReferralRewards {
+  liteCents: number;
   proCents: number;
   maxCents: number;
 }
@@ -242,6 +243,10 @@ export default function ReferralsPage() {
                 {" "}
                 You earn{" "}
                 <span className="font-medium text-themed">
+                  {formatUsd(data.rewards.liteCents)}
+                </span>{" "}
+                for Lite,{" "}
+                <span className="font-medium text-themed">
                   {formatUsd(data.rewards.proCents)}
                 </span>{" "}
                 for Pro and{" "}
@@ -293,10 +298,20 @@ export default function ReferralsPage() {
             Your rewards
           </p>
           <p className="mt-2 text-sm text-themed-muted">
-            When a referred creator completes their trial and subscribes, you
-            earn:
+            You earn when a referred creator&apos;s first subscription invoice
+            is actually paid. A free trial does not pay a reward on its own.
+            The reward lands when the trial ends and the first charge goes
+            through.
           </p>
-          <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+          <ul className="mt-4 grid gap-3 sm:grid-cols-3">
+            <li className="rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Lite subscription
+              </p>
+              <p className="mt-1 text-xl font-semibold tabular-nums text-themed">
+                {formatUsd(data.rewards.liteCents)}
+              </p>
+            </li>
             <li className="rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
               <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
                 Pro subscription

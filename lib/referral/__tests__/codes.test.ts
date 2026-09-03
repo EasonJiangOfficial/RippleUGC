@@ -1,6 +1,8 @@
 /**
  * Tests for creator referral code helpers.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
@@ -64,17 +66,37 @@ describe("normalizeReferralCode", () => {
   });
 });
 
+// ⚠️ REWRITTEN 2026-09-03. These two cases previously asserted
+// `https://app.test.com/?ref=katie` — the marketing homepage. They pinned a
+// BROKEN link: nothing on `/` reads `ref`, there is no middleware rule for it,
+// and `setReferralCookie` has exactly one caller (the track route). So the
+// program attributed nobody while its own unit test stayed green. Owner
+// 2026-09-03: "make sure the referal system works with the new plans and works
+// in general". The assertions are kept (same shape, same custom-base case) and
+// re-pointed at the endpoint that actually sets the cookie.
 describe("buildReferralLink", () => {
-  it("builds landing URL with ref query param", () => {
+  it("points at the track endpoint that sets the attribution cookie", () => {
     expect(buildReferralLink("Katie")).toBe(
-      "https://app.test.com/?ref=katie",
+      "https://app.test.com/api/referral/track?ref=katie",
     );
   });
 
   it("accepts custom base URL", () => {
     expect(buildReferralLink("abc", "https://preview.example.com/")).toBe(
-      "https://preview.example.com/?ref=abc",
+      "https://preview.example.com/api/referral/track?ref=abc",
     );
+  });
+
+  it("resolves to a path served by the referral track route", () => {
+    const url = new URL(buildReferralLink("katie"));
+    // The route file that owns this path — if it moves, this link goes dead
+    // silently, which is exactly the failure this test exists to catch.
+    expect(
+      existsSync(
+        join(process.cwd(), "app", url.pathname.slice(1), "route.ts"),
+      ),
+    ).toBe(true);
+    expect(url.searchParams.get("ref")).toBe("katie");
   });
 });
 
