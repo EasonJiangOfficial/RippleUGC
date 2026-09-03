@@ -32,6 +32,13 @@ import {
   wordOffsetPercent,
   wordOpacity,
   wordStrike,
+  WORD_STACK_FLOOD,
+  WORD_STACK_OUTRO,
+  floodAdvance,
+  floodEase,
+  floodWavePath,
+  sceneOutroOpacity,
+  wordsClearOpacity,
 } from "../word-stack-motion";
 
 const COUNT = WORD_STACK_WORDS.length;
@@ -314,12 +321,32 @@ describe("the strike-through", () => {
     }
   });
 
-  it("never crosses out the last word", () => {
-    // There is no next word, and a fully struck list says the section had
-    // nothing to show.
-    for (const p of SWEEP) {
-      expect(wordStrike(p, COUNT - 1)).toBe(0);
-    }
+  it("crosses out the LAST word too, on its own trigger", () => {
+    /**
+     * ⬅️ THIS CASE WAS INVERTED ON 2026-09-03, AND THE OLD ONE WAS WRONG.
+     * It asserted the last word is NEVER struck, on the reasoning that a
+     * fully struck list says the section had nothing to show. Owner, looking
+     * at the finished section: *"before this wave transition, the thing on
+     * the left needs to fade out and the last word needs to get crossed
+     * out"*.
+     *
+     * He is right and the old reasoning was backwards: three struck words
+     * and one clean one reads as an UNFINISHED list, not as a promise. The
+     * pipeline is done when the fourth is done.
+     *
+     * `inspo` cannot use the "when the next word lands" rule — it has no next
+     * word — so it gets the OUTRO window, after it has landed and before the
+     * water moves.
+     */
+    const last = COUNT - 1;
+    expect(wordStrike(WORD_STACK_LANDINGS[last], last)).toBe(0);
+    expect(wordStrike(WORD_STACK_OUTRO.strike[0], last)).toBe(0);
+    expect(wordStrike(WORD_STACK_OUTRO.strike[1], last)).toBe(1);
+    expect(wordStrike(1, last)).toBe(1);
+    // It is never struck before it has landed.
+    expect(WORD_STACK_OUTRO.strike[0]).toBeGreaterThan(
+      WORD_STACK_LANDINGS[last],
+    );
   });
 
   it("draws in one direction and undoes itself on the way back up", () => {
@@ -338,9 +365,185 @@ describe("the strike-through", () => {
     }
   });
 
-  it("leaves exactly one word un-struck and landed at the end of the track", () => {
+  it("has every word struck by the end of the content timeline", () => {
     const struck = Array.from({ length: COUNT }, (_, i) => wordStrike(1, i));
-    expect(struck.filter((v) => v === 1)).toHaveLength(COUNT - 1);
-    expect(struck[COUNT - 1]).toBe(0);
+    expect(struck).toEqual(Array.from({ length: COUNT }, () => 1));
+  });
+});
+
+describe("the exit: strike, then fade, then flood, then clear", () => {
+  /**
+   * Owner, 2026-09-03, in two messages: *"before this wave transition, the
+   * thing on the left needs to fade out and the last word needs to get
+   * crossed out"*, and *"from the second section to the third the words in
+   * the second section should be cleared"* — *"like as you scroll from second
+   * to 3rd the words should fade or something"*.
+   *
+   * ⛔ THIS SUITE EXISTS BECAUSE THE INSTRUCTION IS AN ORDER, NOT A SET. Four
+   * things all happening across the same stretch is what it replaced, and it
+   * looked like one muddled beat. Each assertion below pins one "before".
+   */
+  it("strikes the last word only after it has landed", () => {
+    expect(WORD_STACK_OUTRO.strike[0]).toBeGreaterThan(
+      WORD_STACK_LANDINGS[COUNT - 1],
+    );
+  });
+
+  it("fades the left scene only after the last strike is finished", () => {
+    expect(WORD_STACK_OUTRO.fade[0]).toBeGreaterThanOrEqual(
+      WORD_STACK_OUTRO.strike[1],
+    );
+    // Untouched until its own window, gone by the end of it.
+    expect(sceneOutroOpacity(0)).toBe(1);
+    expect(sceneOutroOpacity(WORD_STACK_OUTRO.fade[0])).toBe(1);
+    expect(sceneOutroOpacity(WORD_STACK_OUTRO.fade[1])).toBe(0);
+  });
+
+  it("has the scene fully gone BEFORE the water moves at all", () => {
+    // ⛔ THE ONE THAT MAKES "before this wave transition" TRUE. The content
+    // timeline's 1 is the flood timeline's 0, so this is structural rather
+    // than two timings that happen to agree today.
+    expect(sceneOutroOpacity(1)).toBe(0);
+    expect(WORD_STACK_OUTRO.fade[1]).toBe(1);
+    expect(floodProgress(WORD_STACK_FLOOD_START)).toBe(0);
+  });
+
+  it("clears the words ONLY AFTER the blue has covered the screen", () => {
+    /**
+     * ⬅️ THIS CASE WAS INVERTED. It used to require the words gone WELL
+     * BEFORE the flood landed. Owner, correcting the build: *"you got the
+     * order wrong in the transition from 2nd to 3rd section the wave should
+     * start first and blue should cover the screen before the text fades then
+     * the ribbon should come down from the top of the screen"*.
+     *
+     * He is right, and the old order made the flood pointless: the words were
+     * gone before the water crossed, so the visitor watched an empty blue
+     * panel being flooded by the same blue. The words are what the water is
+     * coming for.
+     */
+    // Untouched while the water is still moving…
+    expect(wordsClearOpacity(0)).toBe(1);
+    expect(wordsClearOpacity(WORD_STACK_FLOOD.cover)).toBe(1);
+    expect(floodAdvance(WORD_STACK_FLOOD.cover)).toBe(1);
+    // …and the fade begins only after the advance is finished.
+    expect(WORD_STACK_FLOOD.clear[0]).toBeGreaterThanOrEqual(
+      WORD_STACK_FLOOD.cover,
+    );
+    expect(wordsClearOpacity(WORD_STACK_FLOOD.clear[1])).toBe(0);
+    expect(wordsClearOpacity(1)).toBe(0);
+
+    // ⛔ AND A PLAIN BLUE FRAME IS LEFT AT THE END, for section three's ribbon
+    // to descend onto. No word may still be on screen when it arrives.
+    expect(WORD_STACK_FLOOD.clear[1]).toBeLessThan(1);
+
+    // Monotonic: scrolling back up brings them back.
+    let previous = 2;
+    for (const p of SWEEP) {
+      const o = wordsClearOpacity(p);
+      expect(o).toBeLessThanOrEqual(previous);
+      previous = o;
+    }
+  });
+
+  it("finishes the water's advance before the flood window ends", () => {
+    expect(floodAdvance(0)).toBe(0);
+    expect(floodAdvance(1)).toBe(1);
+    // The advance is done while the timeline is not — that surplus IS the
+    // word fade and the hand-off frame, not slack.
+    expect(WORD_STACK_FLOOD.cover).toBeLessThan(1);
+    let previous = -1;
+    for (const p of SWEEP) {
+      const v = floodAdvance(p);
+      expect(v).toBeGreaterThanOrEqual(previous);
+      previous = v;
+    }
+  });
+});
+
+describe("the flood's edge is fluid", () => {
+  /** Owner: *"the wave effect transition is kinda bad it needs to be fluid"*. */
+  const path = floodWavePath(0.2, 30, 2);
+  /**
+   * ⚠️ ONLY THE SAMPLED EDGE. The path closes with ` L120,1000 L120,0 Z` —
+   * the straight right-hand side that makes the curve a filled BODY of water
+   * rather than a line. Those two points are not part of the front, and
+   * leaving them in the sample made the first draft of this suite report a
+   * 51-unit "kink" and a broken taper: it was measuring the corner of the
+   * rectangle, not the wave.
+   */
+  const edge = path.slice(0, path.indexOf(" L120,"));
+  const points = [...edge.matchAll(/([\d.]+),([\d.]+)/g)].map((m) => ({
+    x: +m[1],
+    y: +m[2],
+  }));
+
+  it("is sampled finely enough that no segment reads as a straight line", () => {
+    // ⬅️ THE OLD EDGE WAS FOUR CUBICS AND HAD VISIBLE CORNERS. Over a 1000
+    // unit box, 200+ samples is under 5 units a segment — under 4px on a
+    // 900px viewport, which is below the threshold at which a polyline reads
+    // as a polygon.
+    expect(points.length).toBeGreaterThan(200);
+    for (let i = 1; i < points.length; i++) {
+      expect(points[i].y - points[i - 1].y).toBeLessThan(6);
+    }
+  });
+
+  it("has no kinks — the edge never changes direction abruptly", () => {
+    // A kink is a large second difference. Water has none; four spliced
+    // cubics have one at every join.
+    let worst = 0;
+    for (let i = 2; i < points.length - 1; i++) {
+      const d2 = Math.abs(
+        points[i].x - 2 * points[i - 1].x + points[i - 2].x,
+      );
+      if (d2 > worst) worst = d2;
+    }
+    expect(worst).toBeLessThan(0.5);
+  });
+
+  it("does not repeat down its own height", () => {
+    // Three incommensurable components: the silhouette in the top third must
+    // not be the silhouette in the bottom third.
+    const third = Math.floor(points.length / 3);
+    let diff = 0;
+    for (let i = 0; i < third; i++) {
+      diff += Math.abs(points[i].x - points[i + third].x);
+    }
+    expect(diff / third).toBeGreaterThan(2);
+  });
+
+  it("tapers to the mid-line at both ends, so no crest is cut off", () => {
+    const mid = points[Math.floor(points.length / 2)].x;
+    const spread = Math.max(...points.map((p) => Math.abs(p.x - mid)));
+    expect(Math.abs(points[0].x - points[points.length - 1].x)).toBeLessThan(
+      spread * 0.35,
+    );
+  });
+
+  it("stays inside its own box and closes into a body", () => {
+    for (const p of points) {
+      expect(p.x).toBeGreaterThanOrEqual(0);
+      expect(p.x).toBeLessThanOrEqual(120);
+    }
+    expect(path.startsWith("M")).toBe(true);
+    expect(path.endsWith("Z")).toBe(true);
+  });
+
+  it("advances with an ease-in-out, not linearly", () => {
+    expect(floodEase(0)).toBe(0);
+    expect(floodEase(1)).toBe(1);
+    expect(floodEase(0.5)).toBeCloseTo(0.5, 6);
+    // Slow to break, quick across the middle.
+    expect(floodEase(0.2)).toBeLessThan(0.2);
+    expect(floodEase(0.8)).toBeGreaterThan(0.8);
+    // Monotonic and clamped, so a spring overshoot cannot send it backwards.
+    let previous = -1;
+    for (const p of SWEEP) {
+      const v = floodEase(p);
+      expect(v).toBeGreaterThanOrEqual(previous);
+      previous = v;
+    }
+    expect(floodEase(-0.4)).toBe(0);
+    expect(floodEase(1.4)).toBe(1);
   });
 });

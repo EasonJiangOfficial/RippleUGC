@@ -285,10 +285,126 @@ export function sceneStackCoverage(p: number): number {
  * scrolled up looking at four struck words above an unfinished stack.
  */
 export function wordStrike(p: number, i: number): number {
-  if (i + 1 >= WORD_STACK_LANDINGS.length) return 0;
+  const last = WORD_STACK_LANDINGS.length - 1;
+  if (i === last) {
+    /**
+     * ⬅️ THE LAST WORD IS STRUCK TOO, AND IT NEEDS ITS OWN TRIGGER. Owner,
+     * 2026-09-03: *"before this wave transition, the thing on the left needs
+     * to fade out and the last word needs to get crossed out"*.
+     *
+     * Every other word is crossed off "when the next one lands", and `inspo`
+     * has no next one — so it returned 0 forever and the section ended on
+     * three struck words and one clean one, which reads as an unfinished
+     * list rather than a finished pipeline. Its window is the OUTRO instead:
+     * after it has landed and before the water starts moving.
+     */
+    return clamp01(
+      (p - WORD_STACK_OUTRO.strike[0]) /
+        (WORD_STACK_OUTRO.strike[1] - WORD_STACK_OUTRO.strike[0]),
+    );
+  }
   const start = wordFallStart(i + 1);
   const end = WORD_STACK_LANDINGS[i + 1];
   return clamp01((p - start) / (end - start));
+}
+
+/**
+ * THE OUTRO: what happens after the last word lands and before the flood.
+ *
+ * Owner, in order: *"before this wave transition, the thing on the left needs
+ * to fade out and the last word needs to get crossed out"*. So the end of the
+ * section is a sequence, not a pile-up:
+ *
+ *   inspo lands (0.88) -> inspo is crossed out -> the left scene fades ->
+ *   the flood begins (which is `floodProgress`, a separate timeline)
+ *
+ * ⚠️ THE TWO WINDOWS DO NOT OVERLAP, AND THAT IS THE INSTRUCTION. Running the
+ * strike and the fade together would have been one beat instead of three, and
+ * "before" would have been false of both of them.
+ *
+ * These are stops on CONTENT progress, which reaches 1 exactly where the
+ * flood's own 0 is — so the scene is already gone when the water moves.
+ */
+export const WORD_STACK_OUTRO = {
+  /** `inspo` is crossed out here. */
+  strike: [0.9, 0.95] as const,
+  /** …then the left scene fades to nothing here. */
+  fade: [0.95, 1] as const,
+};
+
+/** The left scene's opacity across the outro: 1 until its window, then 0. */
+export function sceneOutroOpacity(p: number): number {
+  const [start, end] = WORD_STACK_OUTRO.fade;
+  return 1 - clamp01((p - start) / (end - start));
+}
+
+/**
+ * ═══ THE ORDER OF THE EXIT, AND IT IS AN ORDER ═════════════════════════════
+ *
+ * Owner, 2026-09-03, correcting the first build of it: *"you got the order
+ * wrong in the transition from 2nd to 3rd section the wave should start first
+ * and blue should cover the screen before the text fades then the ribbon
+ * should come down from the top of the screen"*.
+ *
+ * ⬅️ WHAT IT USED TO DO, AND WHY THAT WAS WRONG. The words faded across the
+ * FIRST 40% of the flood, so they were gone before the water had crossed the
+ * screen — the visitor watched an empty blue panel being flooded by the same
+ * blue, which is nothing happening. The words are what the water is coming
+ * for; they have to still be there when it arrives.
+ *
+ * So the flood timeline is now three beats, not one:
+ *
+ *   0 .. cover        the water advances and covers the whole viewport,
+ *                     WITH the four words riding on top of it (the stack is
+ *                     `z-20`, the flood `z-10` — see `FloodLayer`)
+ *   cover .. clear[1] only now do the words fade out, on scroll
+ *   clear[1] .. 1     a plain blue frame, nothing on it, which is what
+ *                     section three's ribbon descends onto
+ *
+ * ⚠️ THE TAIL IS NOT SLACK. It is the hand-off: the ribbon comes down from
+ * the top of the screen, and it needs a frame of plain blue to come down ONTO.
+ * Shortening it puts the helix on screen while the words are still fading.
+ */
+export const WORD_STACK_FLOOD = {
+  /** The water has covered the whole viewport by here. */
+  cover: 0.62,
+  /** …and only then do the words fade, across this window. */
+  clear: [0.66, 0.92] as const,
+};
+
+/**
+ * How far the water has advanced, 0..1, at flood progress `p`.
+ *
+ * ⚠️ IT REACHES 1 AT `cover`, NOT AT 1. That is what buys the last third of
+ * the flood window for the word fade and the hand-off frame — the advance is
+ * finished while the timeline is not.
+ */
+export function floodAdvance(p: number): number {
+  return floodEase(clamp01(p / WORD_STACK_FLOOD.cover));
+}
+
+/**
+ * The word stack's opacity, as a function of FLOOD progress.
+ *
+ * Owner: *"from the second section to the third the words in the second
+ * section should be cleared"*, then, on how: *"like as you scroll from second
+ * to 3rd the words should fade or something"*, and on when: *"blue should
+ * cover the screen before the text fades"*.
+ *
+ * ⛔ SCROLL-DRIVEN, NOT TIMED. A CSS transition or a one-shot animation fires
+ * once and cannot be taken back: a visitor who scrolled up would be looking at
+ * a blue panel whose words had simply gone. This is a pure map of scroll
+ * position, so scrolling back up brings them straight back — the same rule the
+ * strike-throughs follow.
+ *
+ * ⚠️ ALL FOUR TOGETHER, AND ONE LAYER. The instruction is that the stack is
+ * CLEARED, not that it unstacks — so this is applied once to the list rather
+ * than staggered per word, which also means the browser composites one element
+ * instead of four.
+ */
+export function wordsClearOpacity(floodP: number): number {
+  const [start, end] = WORD_STACK_FLOOD.clear;
+  return 1 - clamp01((floodP - start) / (end - start));
 }
 
 /** The scene that is most visible at `p` — what a screenshot would show. */
@@ -298,4 +414,114 @@ export function activeSceneIndex(p: number): number {
     if (sceneOpacity(p, i) > sceneOpacity(p, best)) best = i;
   }
   return best;
+}
+
+/* ─── The flood's edge ────────────────────────────────────────────────────── */
+
+/**
+ * THE WATER'S LEADING EDGE, AS A PATH.
+ *
+ * Owner, 2026-09-03: *"the wave effect transition is kinda bad it needs to be
+ * fluid"*.
+ *
+ * ⬅️ WHAT WAS WRONG. The old edge was two hand-written `d` strings of four
+ * cubics each. Four control points cannot describe a wave: the curve had
+ * visible corners where the segments met, the amplitude was constant down the
+ * whole height so it read as a repeating scallop, and — worst — the shape
+ * NEVER CHANGED. A rigid silhouette translating sideways is a piece of card
+ * being pushed across the screen, whatever colour it is.
+ *
+ * ⚠️ SO THE EDGE IS SAMPLED, NOT DRAWN. `floodWavePath` walks a sum of three
+ * sines at 240 points down a 1000-unit box. Three components with
+ * incommensurable wavelengths never repeat within the height, so there is no
+ * scallop; 240 samples over a ~900px edge is under 4px a segment, so there is
+ * no visible polygon. The amplitude is also tapered towards the ends, which
+ * is what stops the crests looking clipped where they leave the viewport.
+ *
+ * ⛔ IT IS STILL STATIC GEOMETRY. Three of these are generated ONCE at module
+ * load, at different phases, and the animation is a `translate` on each. The
+ * alternative — regenerating `d` per frame — puts 240 points of string
+ * building and path parsing on the scroll thread, which is exactly the budget
+ * a scrubbed 500svh section does not have.
+ *
+ * @param phase  0..1, where this layer's crests sit.
+ * @param amp    crest height, in the 0..100 box's own units.
+ * @param waves  roughly how many crests fill the height.
+ */
+export function floodWavePath(
+  phase: number,
+  amp: number,
+  waves: number,
+  samples = 240,
+): string {
+  const H = 1000;
+  const mid = 100 - amp;
+  const points: string[] = [];
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    // Three components, deliberately not harmonics of each other, so the
+    // silhouette does not repeat down the height.
+    const w =
+      Math.sin(2 * Math.PI * (waves * t + phase)) * 0.6 +
+      Math.sin(2 * Math.PI * (waves * 1.73 * t + phase * 2.1)) * 0.28 +
+      Math.sin(2 * Math.PI * (waves * 0.41 * t + phase * 0.7)) * 0.12;
+    /**
+     * Taper to the mid-line at both ends: a crest cut off by the top of the
+     * viewport reads as a mistake, not as water.
+     *
+     * ⚠️ EXPONENT 1, AND NOT LESS. The first draft used `** 0.45` to keep the
+     * crests nearer full height for longer. `t^0.45` has an INFINITE
+     * derivative at 0 and 1, so the amplitude ramped vertically at both ends
+     * and put a genuine corner in the curve — in a wave whose entire purpose
+     * is that it has no corners. The no-kink guard in
+     * `word-stack-motion.test.ts` measured it at 2.21 against a 0.5 ceiling.
+     * A plain half-sine has a finite slope everywhere.
+     */
+    const taper = Math.sin(Math.PI * t);
+    const x = mid + w * amp * taper;
+    points.push(`${x.toFixed(2)},${(t * H).toFixed(1)}`);
+  }
+  // Down the wavy edge, then out to the right and back — the body of the
+  // water is everything to the right of the curve.
+  return `M${points.join(" L")} L120,${H} L120,0 Z`;
+}
+
+/**
+ * The SAME curve as an OPEN polyline, for stroking the crest line.
+ *
+ * ⛔ A CLOSED PATH MUST NOT BE STROKED, and the first capture showed exactly
+ * why: `floodWavePath` closes with `L120,H L120,0 Z`, the straight right-hand
+ * side that turns the curve into a filled body. Stroking that path drew a
+ * bright vertical hairline down the middle of the water where the closure
+ * runs — a seam in the one element whose whole job is to have no seam.
+ *
+ * ⚠️ IT SHARES THE GENERATOR RATHER THAN REPEATING THE MATHS, so the line can
+ * never drift off the edge it is meant to sit on.
+ */
+export function floodWaveEdge(
+  phase: number,
+  amp: number,
+  waves: number,
+  samples = 240,
+): string {
+  const filled = floodWavePath(phase, amp, waves, samples);
+  return filled.slice(0, filled.indexOf(" L120,"));
+}
+
+/**
+ * The advance, eased. Owner: it should *"accelerate like a wave and settle"*.
+ *
+ * A linear map of scroll to position makes the water arrive at a constant
+ * rate, which is the one thing water never does. This is a standard
+ * ease-in-out cubic: slow to break, quick across the middle, and settling
+ * rather than stopping at full bleed.
+ *
+ * ⚠️ IT IS APPLIED ON TOP OF A SPRING, NOT INSTEAD OF ONE. The spring takes
+ * the stutter out of the raw scroll value (Lenis delivers sub-pixel jitter on
+ * a slow trackpad drag); the easing is the shape of the motion. They do
+ * different jobs and the section needs both.
+ */
+export function floodEase(t: number): number {
+  const v = clamp01(t);
+  return v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2;
 }

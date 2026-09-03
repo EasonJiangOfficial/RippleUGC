@@ -71,6 +71,7 @@ import {
   useMotionValue,
   useReducedMotion,
   useScroll,
+  useSpring,
   useTransform,
   type MotionValue,
 } from "framer-motion";
@@ -78,7 +79,12 @@ import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   WORD_STACK_TRACK_VH,
   contentProgress,
+  floodAdvance,
   floodProgress,
+  floodWaveEdge,
+  floodWavePath,
+  sceneOutroOpacity,
+  wordsClearOpacity,
   WORD_STACK_WORDS,
   sceneOpacity,
   sceneProgress,
@@ -249,6 +255,34 @@ export function WordStack() {
    */
   const sinkY = useTransform(flood, [0, 1], [0, 46]);
   const sinkScale = useTransform(flood, [0, 1], [1, 0.93]);
+  /**
+   * ⚠️ THE SCENE IS GONE BEFORE THE WATER MOVES, NOT COVERED BY IT. Owner:
+   * *"before this wave transition, the thing on the left needs to fade out"*.
+   *
+   * It used to be painted over by an opaque flood, which looks the same for
+   * about a third of a second and is not the same thing: the last frame the
+   * visitor sees of the section is then a moodboard being wiped, rather than
+   * a left half that has already emptied and is waiting. This runs on CONTENT
+   * progress, whose 1 is the flood's 0, so the ordering is structural rather
+   * than a matter of two timings agreeing.
+   */
+  const sceneOutro = useTransform(contentScroll, sceneOutroOpacity);
+  /**
+   * The last beat of the exit. Owner: *"from the second section to the third
+   * the words in the second section should be cleared"*, and on how: *"like as
+   * you scroll from second to 3rd the words should fade or something"*.
+   *
+   * ⛔ ON THE LIST, NOT PER WORD, and mapped from scroll rather than played:
+   * see `wordsClearOpacity`. One composited layer, and scrolling back up
+   * brings the stack straight back.
+   *
+   * ⚠️ AND IT RUNS ONLY AFTER THE WATER HAS COVERED THE SCREEN. Owner: *"the
+   * wave should start first and blue should cover the screen before the text
+   * fades"*. The words are `z-20` and the flood `z-10`, so they ride ON the
+   * water the whole way across and are still there when it arrives — which is
+   * the point of a flood having something to flood.
+   */
+  const wordsClear = useTransform(flood, wordsClearOpacity);
 
   const words = WORD_STACK_WORDS.map(({ key }) => ({
     // i18n: the four words ARE copy and are translated in all five locales —
@@ -375,7 +409,8 @@ export function WordStack() {
               style={{
                 y: sinkY,
                 scale: sinkScale,
-                willChange: "transform",
+                opacity: sceneOutro,
+                willChange: "transform, opacity",
               }}
             >
               {WORD_STACK_SCENES.map((Scene, i) => (
@@ -428,7 +463,10 @@ export function WordStack() {
             className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-4 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-6"
             style={{ background: PANEL }}
           >
-            <ol className="flex w-full flex-col-reverse text-end">
+            <motion.ol
+              className="flex w-full flex-col-reverse text-end"
+              style={{ opacity: wordsClear, willChange: "opacity" }}
+            >
               {words.map((word, i) => (
                 <StackedWord
                   key={word.text}
@@ -437,7 +475,7 @@ export function WordStack() {
                   progress={contentScroll}
                 />
               ))}
-            </ol>
+            </motion.ol>
           </div>
         </div>
       </div>
@@ -665,15 +703,68 @@ function SceneLayer({
  * hydration branch and no resize listener.
  */
 function FloodLayer({ flood }: { flood: MotionValue<number> }) {
+  /**
+   * ⚠️ SPRING FIRST, THEN EASE. Owner: *"the wave effect transition is kinda
+   * bad it needs to be fluid ... it must never snap or jump"*.
+   *
+   * Two different problems, two different fixes, and neither one does the
+   * other's job:
+   *
+   *   · Lenis delivers sub-pixel jitter on a slow trackpad drag and a large
+   *     step on a fast flick. Bound straight to a transform, the front
+   *     twitches at low speed and jumps at high speed. `useSpring` gives the
+   *     water mass: it lags a sudden input and catches up smoothly, which is
+   *     both what fixes the stutter and what a body of water actually does.
+   *   · A LINEAR map of scroll to position makes the water advance at a
+   *     constant rate, which water never does. `floodEase` is an ease-in-out
+   *     cubic on top: slow to break, quick across the middle, settling at
+   *     full bleed.
+   *
+   * `restDelta` is small because the last fraction of a percent of travel is
+   * the difference between "settled at full bleed" and "a hairline of white
+   * down the edge of the viewport".
+   */
+  const smooth = useSpring(flood, {
+    stiffness: 90,
+    damping: 26,
+    mass: 0.55,
+    restDelta: 0.0005,
+  });
+  /**
+   * ⚠️ THE ADVANCE FINISHES AT `WORD_STACK_FLOOD.cover`, NOT AT 1. Owner:
+   * *"the wave should start first and blue should cover the screen before the
+   * text fades"*. `floodAdvance` reaches 1 partway through the flood window,
+   * which is what leaves the last third of it for the words to fade on and
+   * for the plain blue frame section three's ribbon descends onto.
+   */
+  const advance = useTransform(smooth, floodAdvance);
+
   // The body travels from entirely off the trailing edge to entirely across.
   // The overshoot at each end is the wave's own amplitude, so the crests are
   // parked out of sight at rest and clear the far edge at the finish.
-  const bodyX = useTransform(flood, [0, 1], ["108%", "-14%"]);
-  const bodyY = useTransform(flood, [0, 1], ["108%", "-14%"]);
-  // The two crest sets slide along the edge at different rates, so the
-  // silhouette is never the same twice.
-  const crestA = useTransform(flood, [0, 1], ["0%", "-38%"]);
-  const crestB = useTransform(flood, [0, 1], ["0%", "26%"]);
+  const bodyX = useTransform(advance, [0, 1], ["112%", "-22%"]);
+  const bodyY = useTransform(advance, [0, 1], ["112%", "-22%"]);
+  /**
+   * The three crest sets drift along the edge at different rates and in
+   * different directions as the flood advances, so the composite silhouette
+   * is never the same shape twice. This is what the old two-path version
+   * could not do: its crests were rigid, so the front read as an object.
+   */
+  const driftA = useTransform(advance, [0, 1], ["-6%", "-46%"]);
+  const driftB = useTransform(advance, [0, 1], ["4%", "34%"]);
+  const driftC = useTransform(advance, [0, 1], ["-2%", "18%"]);
+  /**
+   * ⚠️ ONLY THE WIDEST LAYER CARRIES THE CREST LINE. The first capture had all
+   * three stroked, and the two inner ones drew hairlines INSIDE the body of
+   * the water — a crest line is a highlight on the surface, and a surface has
+   * one front. The inner layers still contribute their fill, which is what
+   * makes the union's silhouette change as they drift past each other.
+   */
+  const layers = [
+    { wave: FLOOD_WAVES[0], drift: driftA, span: "13%" },
+    { wave: FLOOD_WAVES[1], drift: driftB, span: "9%" },
+    { wave: FLOOD_WAVES[2], drift: driftC, span: "6%" },
+  ];
 
   return (
     <>
@@ -683,36 +774,46 @@ function FloodLayer({ flood }: { flood: MotionValue<number> }) {
         className="pointer-events-none absolute inset-0 z-10 hidden md:block"
         style={{ x: bodyX, willChange: "transform" }}
       >
-        {/* The feathered leading edge: a short gradient just ahead of the
-            crests, so the water does not arrive as a hard cut. */}
+        {/* The feather: a wide, soft gradient ahead of the crests so the water
+            arrives as a change in the light before it arrives as an edge. */}
         <div
-          className="absolute inset-y-0 w-[10%]"
+          className="absolute inset-y-0 w-[16%]"
           style={{
             // rtl-physical-ok: the flood advances across the physical
             // viewport, and its own geometry is what these offsets address.
             right: "100%",
             background:
-              "linear-gradient(to right, transparent, color-mix(in srgb, var(--landing-blue) 55%, transparent))",
+              "linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--landing-blue) 22%, transparent) 55%, color-mix(in srgb, var(--landing-blue) 62%, transparent) 100%)",
           }}
         />
-        {[
-          { d: WAVE_A, y: crestA, width: "9%" },
-          { d: WAVE_B, y: crestB, width: "6%" },
-        ].map((wave, i) => (
+        {layers.map((wave, i) => (
           <motion.svg
             key={i}
-            className="absolute inset-y-[-30%] h-[160%]"
+            className="absolute inset-y-[-24%] h-[148%]"
             style={{
               // rtl-physical-ok: see above.
               right: "100%",
-              width: wave.width,
-              y: wave.y,
+              width: wave.span,
+              y: wave.drift,
               willChange: "transform",
             }}
-            viewBox="0 0 100 1000"
+            viewBox="0 0 120 1000"
             preserveAspectRatio="none"
           >
-            <path d={wave.d} fill="var(--landing-blue)" />
+            <path d={wave.wave.fill} fill="var(--landing-blue)" />
+            {/* The crest line: a faint lighter stroke along the front, which
+                is what makes a flat fill read as a surface catching light.
+                It is the OPEN edge, never the closed body — see
+                `floodWaveEdge`. */}
+            {wave.wave.edge ? (
+              <path
+                d={wave.wave.edge}
+                fill="none"
+                stroke="rgba(255,255,255,0.2)"
+                strokeWidth={1.4}
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
           </motion.svg>
         ))}
         <div
@@ -728,25 +829,33 @@ function FloodLayer({ flood }: { flood: MotionValue<number> }) {
         style={{ y: bodyY, willChange: "transform" }}
       >
         <div
-          className="absolute inset-x-0 bottom-full h-[7%]"
+          className="absolute inset-x-0 bottom-full h-[11%]"
           style={{
             background:
-              "linear-gradient(to bottom, transparent, color-mix(in srgb, var(--landing-blue) 55%, transparent))",
+              "linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--landing-blue) 22%, transparent) 55%, color-mix(in srgb, var(--landing-blue) 62%, transparent) 100%)",
           }}
         />
-        {[
-          { d: WAVE_A, x: crestA, height: "6%" },
-          { d: WAVE_B, x: crestB, height: "4%" },
-        ].map((wave, i) => (
+        {layers.map((wave, i) => (
           <motion.svg
             key={i}
-            className="absolute bottom-full inset-x-[-30%] w-[160%]"
-            style={{ height: wave.height, x: wave.x, willChange: "transform" }}
-            viewBox="0 0 1000 100"
+            className="absolute inset-x-[-24%] bottom-full w-[148%]"
+            style={{ height: wave.span, x: wave.drift, willChange: "transform" }}
+            viewBox="0 0 120 1000"
             preserveAspectRatio="none"
           >
             {/* The same crest geometry, laid on its side. */}
-            <path d={wave.d} fill="var(--landing-blue)" transform="matrix(0,1,1,0,0,0)" />
+            <g transform="matrix(0,1,1,0,0,0)">
+              <path d={wave.wave.fill} fill="var(--landing-blue)" />
+              {wave.wave.edge ? (
+                <path
+                  d={wave.wave.edge}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.2)"
+                  strokeWidth={1.4}
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+            </g>
           </motion.svg>
         ))}
         <div
@@ -759,12 +868,14 @@ function FloodLayer({ flood }: { flood: MotionValue<number> }) {
 }
 
 /**
- * Two crest sets, in a 100x1000 box whose right edge is the water body. Each
- * runs the full height with a different wavelength and amplitude; they are
- * drawn one over the other, so what the visitor sees is the union of the two.
- * `preserveAspectRatio="none"` lets them stretch to whatever the viewport is.
+ * Three crest sets, generated ONCE at module load. Different phases,
+ * amplitudes and wave counts, so the union of the three never repeats down
+ * the height — and, because each one drifts at its own rate, never repeats in
+ * time either. See `floodWavePath` for why this is sampled rather than drawn.
  */
-const WAVE_A =
-  "M100,0 L100,1000 L46,1000 C6,880 92,760 46,640 C6,520 92,400 46,280 C6,160 92,80 46,0 Z";
-const WAVE_B =
-  "M100,0 L100,1000 L58,1000 C22,910 88,820 58,730 C22,640 88,550 58,460 C22,370 88,280 58,190 C22,100 88,60 58,0 Z";
+const FLOOD_WAVES = [
+  { fill: floodWavePath(0.0, 34, 1.6), edge: floodWaveEdge(0.0, 34, 1.6) },
+  { fill: floodWavePath(0.37, 22, 2.4), edge: null },
+  { fill: floodWavePath(0.71, 14, 3.3), edge: null },
+] as const;
+
