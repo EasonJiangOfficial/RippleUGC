@@ -36,8 +36,10 @@ const MAX_RIPPLES = 24;
 const RIPPLE_LIFE = 2.6;
 /** Wavefront travel, css px/s. */
 const RIPPLE_SPEED = 430;
-/** Peak sideways push of a fresh ripple, css px. */
-const RIPPLE_PUSH = 26;
+/** Peak sideways push of a fresh ripple, css px. At 26 the wake tore the
+ *  thumbnails apart and read as molten glass rather than as a film of water;
+ *  15 bends them and lets you still see what is underneath. */
+const RIPPLE_PUSH = 15;
 /** Minimum gap between spawns so a fast drag lays a trail, not a wall. */
 const SPAWN_INTERVAL_MS = 38;
 
@@ -109,7 +111,7 @@ void main() {
   vec2 pd = p - uPointer.xy;
   float pdist = length(pd) + 1e-4;
   float lens = exp(-pow(pdist / 170.0, 2.0)) * uPointer.z * uMotion;
-  disp += (pd / pdist) * lens * 15.0 * sin(pdist * 0.048 - uTime * 2.7);
+  disp += (pd / pdist) * lens * 10.0 * sin(pdist * 0.048 - uTime * 2.7);
 
   // ── The rivers, sampled THROUGH the surface ───────────────────
   vec2 sp = p + disp;
@@ -125,7 +127,7 @@ void main() {
   if (vy >= 0.0 && vy <= 1.0) {
     vec4 cfg = uRow[int(row)];
     float tileW = tileH * uTileAspect;
-    float stripW = tileW * ${TILES_PER_ROW}.0;
+    float stripW = tileW * ${TILES_PER_ROW.toFixed(1)};
     float travel = cfg.y * uTime * cfg.x * uMotion;
     float u = (sp.x + travel + cfg.z * stripW) / stripW;
     col = sampleRow(int(row), vec2(fract(u), vy)).rgb;
@@ -134,10 +136,10 @@ void main() {
   // Surface light: where the film is steep it catches the key light. This is
   // the only tint the GL layer adds — the blue and the copy scrim are DOM
   // layers above, so contrast is identical whether or not GL ever booted.
-  float slope = clamp(length(disp) / 26.0, 0.0, 1.0);
-  col += vec3(0.42, 0.63, 0.95) * slope * 0.20;
+  float slope = clamp(length(disp) / 18.0, 0.0, 1.0);
+  col += vec3(0.42, 0.63, 0.95) * slope * 0.13;
   // and a matching darkening in the troughs, so the glint has somewhere to sit
-  col *= 1.0 - slope * 0.10;
+  col *= 1.0 - slope * 0.07;
 
   fragColor = vec4(col, 1.0);
 }
@@ -149,6 +151,9 @@ function compile(gl: WebGL2RenderingContext, type: number, src: string) {
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
   if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    // Silent failure here means "the hero has no water and nobody knows why",
+    // which is exactly how this shipped broken once. Say so.
+    console.warn("[hero-water] shader did not compile", gl.getShaderInfoLog(sh));
     gl.deleteShader(sh);
     return null;
   }
@@ -225,7 +230,10 @@ export default function WaterRiverCanvas({
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      console.warn("[hero-water] link failed", gl.getProgramInfoLog(prog));
+      return;
+    }
     gl.useProgram(prog);
 
     // Fullscreen triangle — one vertex fewer than a quad and no diagonal seam.
@@ -270,10 +278,19 @@ export default function WaterRiverCanvas({
       parent.clientWidth < 640 ? MOBILE_ROW_COUNT : RIVER_ROWS.length;
     const textures: WebGLTexture[] = [];
     const rowImages = getRowImages();
+    // A strip is TILES_PER_ROW tiles wide, and TILES_PER_ROW grows with the
+    // thumbnail count. Past MAX_TEXTURE_SIZE the upload silently produces a
+    // blank texture, so shrink the tile instead — a slightly softer wall beats
+    // a black one, and this is the only failure mode that scales with content.
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const texScale = Math.min(1, maxTex / (TILE_TEX_W * TILES_PER_ROW));
+    const tileW = Math.floor(TILE_TEX_W * texScale);
+    const tileH = Math.floor(TILE_TEX_H * texScale);
+
     const bake = () => {
       const strip = document.createElement("canvas");
-      strip.width = TILE_TEX_W * TILES_PER_ROW;
-      strip.height = TILE_TEX_H;
+      strip.width = tileW * TILES_PER_ROW;
+      strip.height = tileH;
       const ctx = strip.getContext("2d");
       if (!ctx) return false;
 
@@ -285,15 +302,15 @@ export default function WaterRiverCanvas({
           if (!img || !img.naturalWidth) return false;
           // object-fit: cover, so mixed source aspects all read as 9:16 reels.
           const scale = Math.max(
-            TILE_TEX_W / img.naturalWidth,
-            TILE_TEX_H / img.naturalHeight,
+            tileW / img.naturalWidth,
+            tileH / img.naturalHeight,
           );
           const dw = img.naturalWidth * scale;
           const dh = img.naturalHeight * scale;
           ctx.drawImage(
             img,
-            k * TILE_TEX_W + (TILE_TEX_W - dw) / 2,
-            (TILE_TEX_H - dh) / 2,
+            k * tileW + (tileW - dw) / 2,
+            (tileH - dh) / 2,
             dw,
             dh,
           );
@@ -345,7 +362,10 @@ export default function WaterRiverCanvas({
       .slice(0, rowsUsed)
       .flat()
       .filter(Boolean) as HTMLImageElement[];
-    if (flat.length < rowsUsed * TILES_PER_ROW) return;
+    if (flat.length < rowsUsed * TILES_PER_ROW) {
+      console.warn("[hero-water] tiles missing", flat.length, "of", rowsUsed * TILES_PER_ROW);
+      return;
+    }
 
     let started = false;
     const start = () => {
@@ -381,8 +401,18 @@ export default function WaterRiverCanvas({
     // Declared before `start` runs so the loop's visibility gate is defined.
     let visible = true;
     start();
-    // Images still decoding: retry on each load.
-    const onLoad = () => start();
+    // Images still decoding: retry on each load. The poll is the backstop for
+    // the one race a `load` listener cannot cover — an image that finished
+    // between reading the refs and attaching the listener, when it happens to
+    // be the LAST one outstanding. Cleared the moment the strips are baked.
+    const onLoad = () => {
+      start();
+      if (started) clearInterval(poll);
+    };
+    const poll = setInterval(() => {
+      start();
+      if (started) clearInterval(poll);
+    }, 250);
     flat.forEach((img) => img.addEventListener("load", onLoad));
 
     const ro = new ResizeObserver(() => {
@@ -402,6 +432,7 @@ export default function WaterRiverCanvas({
 
     return () => {
       disposed = true;
+      clearInterval(poll);
       cancelAnimationFrame(raf);
       ro.disconnect();
       io.disconnect();

@@ -39,7 +39,7 @@ export const landing = {
   // ─── Hero ──────────────────────────────────────────────────────────────────
   "hero.heading": "10x ang UGC workflow mo",
   "hero.paragraph":
-    "Pagod ka nang maging alipin ng UGC? Ibigay mo na kay Ripple. Siya na ang bahala sa warmup ng mga account mo, magpo-post sa lahat ng platform, at kahit ang editing. Kung ginagawa mo pa rin lahat ng ito mag-isa, luto ka na *whip sounds*",
+    "Pagod ka nang maging alipin ng UGC? Si papa na ang bahala. Wa-warm up ng Ripple ang mga account mo, magpo-post sa lahat ng platform, at kahit ang editing. Kung ginagawa mo pa rin lahat ng ito mag-isa, luto ka na *whip sounds*",
   "hero.cta": "Simulan ang libreng trial mo",
 
   // ─── Logo bar ───────────────────────────────────────────────────────────

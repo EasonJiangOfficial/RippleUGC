@@ -49,7 +49,7 @@ export const landing = {
   // ─── Hero ──────────────────────────────────────────────────────────────────
   "hero.heading": "10x alur kerja UGC kamu",
   "hero.paragraph":
-    "Capek jadi budak UGC? Serahkan saja ke Ripple. Dia bakal warmup akun kamu, posting ke semua platform, bahkan mengurus editing. Kalau kamu masih mengerjakan semua ini sendiri, ya sudah tamat *whip sounds*",
+    "Capek jadi budak UGC? Biar papa yang urus. Ripple bakal warmup akun kamu, posting ke semua platform, bahkan mengurus editing. Kalau kamu masih mengerjakan semua ini sendiri, ya sudah tamat *whip sounds*",
   "hero.cta": "Mulai trial gratis kamu",
 
   // ─── Logo bar ───────────────────────────────────────────────────────────
