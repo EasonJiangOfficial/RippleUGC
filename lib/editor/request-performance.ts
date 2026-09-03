@@ -59,10 +59,17 @@ export type EditRequestPerformanceResult =
     };
 
 async function resolveScheduledPost(request: {
-  creatorUserId: string;
+  creatorUserId: string | null;
   scheduledPostId: string | null;
   deliveredAssetPath: string | null;
 }): Promise<{ id: string } | null> {
+  // A detached request (creator deleted, `onDelete: SetNull`) owns no planner
+  // row to resolve: both lookups below are scoped to `userId`, and the deleted
+  // creator's ScheduledPosts cascaded away with them. The caller renders this
+  // as NO_POST, which is exactly right — there is no performance to report.
+  // Reachable: an editor or staff member can still open a DELIVERED job whose
+  // creator has since left.
+  if (!request.creatorUserId) return null;
   // Composer-raised: the request already names its planner row.
   if (request.scheduledPostId) {
     const post = await prisma.scheduledPost.findFirst({

@@ -91,7 +91,7 @@ export interface AdminEditJobDto {
   cancelReason: string | null;
   claimDeadlineAt: string;
   deliveryDeadlineAt: string | null;
-  creator: AdminPersonDto;
+  creator: AdminPersonDto | null;
   editor: AdminPersonDto | null;
   revisionCount: number;
   escalationCount: number;
@@ -116,7 +116,7 @@ export interface AdminEditEscalationDto {
     claimedAt: string | null;
     deliveryDeadlineAt: string | null;
     creditsCharged: number;
-    creator: AdminPersonDto;
+    creator: AdminPersonDto | null;
     editor: AdminPersonDto | null;
     revisionCount: number;
     latestRevision: { revisionNumber: number; note: string; createdAt: string } | null;
@@ -212,7 +212,7 @@ export async function listAdminEditJobs(opts: {
       cancelReason: row.cancelReason,
       claimDeadlineAt: row.claimDeadlineAt.toISOString(),
       deliveryDeadlineAt: row.deliveryDeadlineAt?.toISOString() ?? null,
-      creator: personDto(row.creator)!,
+      creator: personDto(row.creator),
       editor: personDto(row.editor),
       revisionCount: row._count.revisions,
       escalationCount: row._count.issues,
@@ -313,7 +313,7 @@ export async function listAdminEditEscalations(opts: {
         claimedAt: issue.request.claimedAt?.toISOString() ?? null,
         deliveryDeadlineAt: issue.request.deliveryDeadlineAt?.toISOString() ?? null,
         creditsCharged: issue.request.creditsCharged,
-        creator: personDto(issue.request.creator)!,
+        creator: personDto(issue.request.creator),
         editor: personDto(issue.request.editor),
         revisionCount: issue.request._count.revisions,
         latestRevision: latest
@@ -437,7 +437,7 @@ export async function repoolAdminEditEscalation(
       brandId?: string | null;
       label?: string;
       loserUserId?: string | null;
-      creatorUserId?: string;
+      creatorUserId?: string | null;
     }
   >(async (tx) => {
     const row = await tx.editRequest.findFirst({

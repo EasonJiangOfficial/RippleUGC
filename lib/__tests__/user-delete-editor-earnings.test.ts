@@ -41,6 +41,21 @@ const h = vi.hoisted(() => ({
   escrowAccountFindUnique: vi.fn(),
   escrowReservationCount: vi.fn(),
   editorEarningCount: vi.fn(),
+  /**
+   * The CREATOR-side arm added by RUGC-B-P1-03, which counts EditorEarnings
+   * hanging off the user's OWN EditRequests. It shares the `editorEarning.count`
+   * delegate with the editor-side arm above, so the fake DISPATCHES ON `where`:
+   * a mock that answered one number for every shape could not tell a query
+   * scoped to `editorUserId` from one scoped to `request`, and every assertion
+   * about the editor-side predicate below would be satisfiable by the wrong
+   * query.
+   */
+  creatorRequestEarningCount: vi.fn(),
+  /** RUGC-B-P1-03 — the creator-side OUTSTANDING-editing-job guard. Present on
+   *  the fake because `assertNoInFlightPayouts` genuinely calls it; a fake that
+   *  omits a delegate the production code uses is not a lighter fake, it is a
+   *  fake that cannot run the code. */
+  editRequestCount: vi.fn(),
   editorWithdrawalRequestCount: vi.fn(),
 }));
 
@@ -54,7 +69,13 @@ vi.mock("@/lib/prisma", () => ({
     escrowReservation: {
       count: (...a: unknown[]) => h.escrowReservationCount(...a),
     },
-    editorEarning: { count: (...a: unknown[]) => h.editorEarningCount(...a) },
+    editorEarning: {
+      count: (args: { where: Record<string, unknown> }) =>
+        "request" in args.where
+          ? h.creatorRequestEarningCount(args)
+          : h.editorEarningCount(args),
+    },
+    editRequest: { count: (...a: unknown[]) => h.editRequestCount(...a) },
     editorWithdrawalRequest: {
       count: (...a: unknown[]) => h.editorWithdrawalRequestCount(...a),
     },
@@ -80,6 +101,8 @@ beforeEach(() => {
   h.escrowAccountFindUnique.mockResolvedValue(null);
   h.escrowReservationCount.mockResolvedValue(0);
   h.editorEarningCount.mockResolvedValue(0);
+  h.creatorRequestEarningCount.mockResolvedValue(0);
+  h.editRequestCount.mockResolvedValue(0);
   h.editorWithdrawalRequestCount.mockResolvedValue(0);
 });
 

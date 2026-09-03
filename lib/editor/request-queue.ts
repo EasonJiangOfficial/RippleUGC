@@ -67,7 +67,10 @@ export const LAPSED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface EditorRequestRow {
   id: string;
-  creatorUserId: string;
+  /** `null` once the creator has deleted their account — the request detaches
+   *  and survives (`EditRequest.creator` is `onDelete: SetNull`). Only ever
+   *  null on a DELIVERED or CANCELLED row: outstanding work blocks the delete. */
+  creatorUserId: string | null;
   creatorName: string | null;
   /** The creator's avatar, so the job card can carry a real byline. Owner,
    *  2026-08-27: *"it shoudnt say max creator it should have the creator name
@@ -239,7 +242,11 @@ const SELECT = {
 
 type Row = {
   id: string;
-  creatorUserId: string;
+  /** ⚠️ NULLABLE, and it MUST stay that way here. This type is applied with an
+   *  `as unknown as Row[]` cast below, so a non-null declaration would be a lie
+   *  `tsc` cannot see through — the compiler would stop reporting every
+   *  downstream consumer of a detached request. See EditorRequestRow. */
+  creatorUserId: string | null;
   brandId: string | null;
   campaignId: string | null;
   title: string | null;

@@ -86,13 +86,19 @@ on `main`):
 
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
-   `prisma/migrations/` directory count becomes **107**. The pending
-   set in §1 stays **33** (the new folder is already applied, not
-   pending). Update §1's "106" figure and
-   `EXPECTED_TOTAL_MIGRATION_DIRS` in
-   `prisma/__tests__/deploy-runbook-migration-drift.test.ts` in the
-   same commit as the merge. Do not bump the number alone.
-2. **The 33 pending V2 migrations in §1.** Load-bearing for boosted:
+   `prisma/migrations/` directory count and the pending set in §1
+   both move. **As of 2026-09-03 this tree carries 142 migration
+   directories and 52 pending** (the figures §1 states, and the two
+   constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
+   `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
+   ⚠️ **These numbers move again before deploy day.** Migration
+   repair work is in flight on `v2/migration-repair`, and every
+   forward-merge of `origin/main` can add more. Re-derive them from
+   §6's live `_prisma_migrations` query on the day, and update §1's
+   prose and the drift-test constants in the same commit as the
+   merge. Do not bump the number alone.
+2. **The pending V2 migrations in §1** (52 as of 2026-09-03).
+   Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
    `ScheduledPost.premiumRail`),
@@ -101,10 +107,23 @@ on `main`):
    this branch without those migrations and campaign-scoped post
    create 500s (`app/api/posts/route.ts` selects `fulfilment: true`
    with no try/catch). Deploy order is not optional.
-3. **Hold
-   `20260808170000_delete_in_app_warmup_product` out of the first
-   push.** `git rm -r` that folder from the launch PR before merge.
+3. **Hold BOTH warmup-drop migrations out of the first push.**
+   `git rm -r` **both** of these folders from the launch PR before
+   merge:
+
+   ```
+   20260808170000_delete_in_app_warmup_product
+   20260826120000_drop_in_app_warmup_product
+   ```
+
    A local `mv` does nothing. Vercel and Railway clone git. See §2.
+   ⚠️ Holding back only the first one is a trap that was live in this
+   runbook until 2026-09-03: the two drop the SAME four tables, so
+   leaving the second in the tree lets `prisma migrate deploy` drop
+   them on the step-5 push, while the previous deployment and all
+   three Railway workers are still serving and still querying them.
+   §5 step 7's "are the warmup tables still empty" count then errors
+   with `relation does not exist`.
 4. **Pre-flight the guild-unique migration**
    (`20260816110000_campaign_messaging_guild_unique`) against live
    production. Query is in §1. Zero duplicate `guildId` rows, or stop.
@@ -307,10 +326,14 @@ Pre-flight:
 - [ ] Confirm wave-2 `5650859f` and Unit 6 `edcefebe` are in the
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
-- [ ] Bump runbook §1 directory count 106 to 107 and the drift-test
-      constant in the same commit. Pending list stays 33 names.
-- [ ] `git rm -r prisma/migrations/20260808170000_delete_in_app_warmup_product`
-      and commit. Keep `migration.sql` available via `git show`.
+- [ ] Re-derive the §1 directory count and pending list from §6's
+      live query (142 dirs / 52 pending as of 2026-09-03, and both
+      WILL have moved), and update §1's prose plus the drift-test
+      constants in the same commit.
+- [ ] `git rm -r` **BOTH** warmup-drop folders and commit. Keep both
+      `migration.sql` files available via `git show`:
+      `prisma/migrations/20260808170000_delete_in_app_warmup_product`
+      `prisma/migrations/20260826120000_drop_in_app_warmup_product`
 - [ ] Live `SELECT` on production `_prisma_migrations`. Diff against
       `prisma/migrations/`. Pending set must still match §1.
 - [ ] Guild-unique pre-flight query in §1 returns 0 rows.
@@ -344,10 +367,11 @@ PR and promote:
 After (still not cutover):
 
 - [ ] Re-check warmup tables are empty.
-- [ ] Hand-apply the destructive migration only after the new code
-      is serving (§5 steps 8 to 10).
+- [ ] Hand-apply BOTH destructive migrations only after the new code
+      is serving (§5 steps 8 to 10), oldest first.
 - [ ] `npx prisma migrate resolve --applied 20260808170000_delete_in_app_warmup_product`
-- [ ] Commit the folder back to `main` and push.
+- [ ] `npx prisma migrate resolve --applied 20260826120000_drop_in_app_warmup_product`
+- [ ] Commit both folders back to `main` and push.
 - [ ] Watch `STRIPE_UNMAPPED_PRICE_ID` and
       `SHEET_HANDOFF_SWEEP_BLOCKED` if you also flipped Stripe
       or handoff env (§7).
@@ -449,7 +473,7 @@ changes the file's checksum: anyone who applied it locally gets `P3006` on their
 `npx prisma migrate resolve --applied 20260731140000_delete_ultra_plan_tier`. Production is
 unaffected by the edit itself, because `migrate deploy` does not validate checksums.
 
-`prisma/migrations/` on this branch has **141** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **142** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -562,6 +586,30 @@ backfill. NULL means "identity not yet resolved", which is the correct value for
 existing row, and the code treats NULL as "resolve it from a live lookup, or skip" — so this
 migration is SAFE TO APPLY AHEAD OF THE CODE: nothing reads a null and no existing row
 changes behaviour.
+
+⚠️ **2026-09-03 — a twenty-sixth directory (139 → 140):
+`20260903150000_edit_request_creator_set_null`. This one IS pending, and it is the only
+one in this batch that changes an existing CONSTRAINT rather than adding a column.**
+It makes `"EditRequest"."creatorUserId"` nullable and re-adds
+`EditRequest_creatorUserId_fkey` with `ON DELETE SET NULL` instead of `ON DELETE CASCADE`,
+so an editing request DETACHES from a creator who deletes their account rather than
+cascading with them. Owner, 2026-09-03: *"creators should be able to delete their account
+if they have no outstanding jobs pending, they can have editing jobs completed, fix the
+relations"*.
+
+Why it exists: the old pair could never complete. `EditorEarning.request` is
+`ON DELETE RESTRICT` on purpose (an accrual is the record that an editor was paid), so
+cascading a creator's requests ran straight into it and the whole DELETE failed with a
+P2003 — after the account-delete route had already cancelled that user's Stripe
+subscription. They lost the subscription and kept an account they could not delete.
+
+⛳ **NO PRE-FLIGHT QUERY, BUT DO CHECK THE ORDER.** No backfill and no data change: every
+existing row keeps the creator it has, and both statements are catalog-only (no table
+rewrite). It MUST sort after `20260730010000_editor_marketplace`, which is what creates
+`"EditRequest"` — the table does not exist on production yet, so an earlier timestamp
+would fail on apply. The `1500` slot also leaves room ahead of it for the repair
+migrations being authored on `v2/migration-repair`, which use earlier timestamps. Both
+statements are guarded, so it is replayable.
 
 ⚠️ **2026-09-01 — a twenty-fourth directory (134 → 135):
 `20260901120000_video_cover_crop`. This one IS pending.** How the creator framed their
@@ -701,7 +749,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**51 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**52 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -740,7 +788,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260818120000_editor_earning_forfeit   ← ⚠️ NOT PURELY ADDITIVE IN DDL — see below
 20260819120000_campaign_partner_call_booked_at
 20260820120000_user_editors_may_work_outside
-20260826120000_drop_in_app_warmup_product
+20260826120000_drop_in_app_warmup_product     ← THE DESTRUCTIVE ONE, TOO — see §2
 20260826230000_restore_edit_task_and_lite_plan
 20260827090000_user_admin_capabilities
 20260827120000_campaign_boost_requested_at
@@ -756,6 +804,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260902120000_public_creator_yt_channel_id
 20260903120000_connected_account_boosted_scan
 20260903130000_batch_operation_flow_check_widen   ← ⚠️ UNBRICKS BATCH WRITES — see below
+20260903150000_edit_request_creator_set_null
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL
@@ -864,12 +913,25 @@ nullable TIMESTAMP(3), NO DEFAULT, no index, no DROP/TRUNCATE/RENAME — also sa
   empty table takes a brief ACCESS EXCLUSIVE lock but converts nothing, so it's safe with
   the build — no hold-back needed.
 
-## 2. The destructive one — held out of `prisma migrate deploy`
+## 2. The destructive ones — held out of `prisma migrate deploy`
 
-`20260808170000_delete_in_app_warmup_product` drops **4 tables** (`VaWarmupTask`,
-`WarmupTask`, `WarmupEntitlement`, `VaTrendAlert`), **1 enum** (`WarmupTaskStatus`), and
-**3 columns** (`ConnectedAccount.autoWarmup`, `ScheduledPost.recordWarmup`,
-`ScheduledPost.warmupScheduled`). Confirmed still the only one of its kind among the 25.
+⚠️ **THERE ARE TWO, NOT ONE.** They drop the SAME four tables, so holding back
+only the first achieves nothing:
+
+| migration | drops |
+|---|---|
+| `20260808170000_delete_in_app_warmup_product` | 4 tables (`VaWarmupTask`, `WarmupTask`, `WarmupEntitlement`, `VaTrendAlert`), 1 enum (`WarmupTaskStatus`), 3 columns (`ConnectedAccount.autoWarmup`, `ScheduledPost.recordWarmup`, `ScheduledPost.warmupScheduled`) |
+| `20260826120000_drop_in_app_warmup_product` | the same 4 tables and the same enum, `IF EXISTS` throughout so it is replayable whether or not the 2026-08-08 deletion landed |
+
+The second one was authored on 2026-08-26 and this runbook was not re-read when
+it landed, so §5 removed the first from the tree and then applied the second
+automatically on the very next push. That is the whole defect: on Vercel
+`prisma migrate deploy` runs BEFORE `next build`, so the tables go while the
+PREVIOUS deployment (and all three Railway workers, whose `releaseCommand` runs
+first too) are still serving and still querying them.
+
+Everything below about the first migration applies to BOTH. Wherever a step
+names one folder, do it for both, oldest first.
 
 **Verified today, not assumed:**
 - `origin/main` (what's currently serving production) still has live routes selecting/
@@ -907,7 +969,7 @@ platform clones and builds.
    keep a copy of `migration.sql` somewhere outside git (or just `git show <sha>:path` later
    — it's in this branch's history) for the manual apply step. With the folder absent from
    the pushed tree, `prisma migrate deploy` on **both** Vercel and Railway simply never sees
-   it and applies the other 24 cleanly.
+   them and applies the rest of the pending set cleanly.
 2. Push to `main`. Confirm both deploys succeed and promote (§5 steps 3–4).
 3. Apply the destructive migration **by hand**, once, against production, using
    `npx prisma db execute` (see §5 step 6 for the exact command — needs `migration.sql`,
@@ -1083,12 +1145,39 @@ never truncate the list.
    `origin/main` in and re-run §6 before continuing. *Rollback: `git reset` the merge commit
    if not yet pushed — trivial before push, impossible after (never force-push a published
    branch).*
-3. **Remove the destructive migration from the tree.** `git rm -r
-   prisma/migrations/20260808170000_delete_in_app_warmup_product`, commit. Keep the deleted
-   `migration.sql` available locally (it's in git history — `git show
-   <pre-removal-sha>:prisma/migrations/20260808170000_delete_in_app_warmup_product/migration.sql`
-   works even after the `git rm` lands on `main`). *Rollback: `git revert` the removal commit
-   if caught before the next deploy — but see step 5's warning about doing this quickly.*
+3. **Remove the destructive migrations from the tree. THERE ARE TWO OF THEM.**
+
+   HELD-BACK MIGRATIONS — `git rm -r` every folder in this block, then commit:
+
+   ```
+   prisma/migrations/20260808170000_delete_in_app_warmup_product
+   prisma/migrations/20260826120000_drop_in_app_warmup_product
+   ```
+
+   ⚠️ Both drop the SAME four warmup tables. Removing only the first leaves the
+   second in the pushed tree, where `prisma migrate deploy` applies it at step 5
+   — BEFORE `next build` on Vercel and before the worker boots on every Railway
+   service — so the tables are dropped while the PREVIOUS deployment is still
+   serving and still reading them. Step 7's safety count then fails with
+   `relation does not exist`, which is the symptom, not the cause.
+
+   Keep both deleted `migration.sql` files available locally (they are in git
+   history — `git show <pre-removal-sha>:<path>` works even after the `git rm`
+   lands on `main`). *Rollback: `git revert` the removal commit if caught before
+   the next deploy — but see step 5's warning about doing this quickly.*
+
+   Verify before you push, and do not take git's word for the working tree:
+
+   ```bash
+   git ls-tree -r --name-only HEAD -- prisma/migrations | grep -i warmup_product
+   # must print NOTHING
+   ```
+
+   ⚠️ The drift test's `EXPECTED_TOTAL_MIGRATION_DIRS` and `EXPECTED_PENDING`
+   still name both folders, so this removal turns the suite red on purpose.
+   Do NOT "fix" it by editing the test on the launch branch: the removal is
+   temporary and step 10 puts both folders back. Land the removal as its own
+   commit and re-run the gate after step 10.
 4. **Add the four Stripe env vars** (Vercel + Scheduler-Poster, at minimum) for the new
    Pro/Max prices, **plus the legacy-price ids for the OLD $69/$99 prices** (§4) — do this
    in the same change as step 5, not after, or existing subscribers' renewals will fire
@@ -1096,7 +1185,7 @@ never truncate the list.
    renewal has already tried to sync against the wrong mapping — get this right before
    push, not after.*
 5. **Push to `main`.** This triggers both the Vercel production build and every Railway
-   service's release phase. ⚠️ **No rollback for the 24 additive migrations once applied**
+   service's release phase. ⚠️ **No rollback for the remaining additive migrations once applied**
    — they're additive, so "rollback" means a new forward migration, not `migrate
    reset`. Watch both platforms' deploy logs for `Applying migration` / `No pending
    migrations to apply` (`docs/RUNBOOK.md` §"Verifying both paths after a deploy").
@@ -1108,7 +1197,13 @@ never truncate the list.
    **stop, do not proceed to step 8** — investigate before dropping anything with rows in
    it. *No rollback for a drop that already ran against non-empty tables — this is why the
    check comes before, not after.*
-8. **Apply the destructive migration by hand:**
+   ⚠️ If this query errors with `relation "WarmupTask" does not exist` instead of
+   returning a count, **step 3 missed a hold-back and the tables are already
+   gone** — dropped by step 5's deploy while the old code was still serving.
+   That is a live incident, not a passing check: go to §7, confirm what the
+   previous deployment and the three Railway workers were doing when it landed,
+   and do not treat the missing relation as "already done".
+8. **Apply the destructive migrations by hand, OLDEST FIRST — both of them:**
    ```bash
    export DATABASE_URL="<pooler URL>"   # or DIRECT_URL per docs/RUNBOOK.md — this
    export DIRECT_URL="<direct URL>"     # migration has no prepared-statement-heavy SQL,
@@ -1117,24 +1212,31 @@ never truncate the list.
                               -- or pass it via a wrapper; do not let the DROP COLUMNs
                               -- queue indefinitely behind a long-running query on
                               -- ConnectedAccount/ScheduledPost
+   # 20260808170000 FIRST — it drops the three ConnectedAccount/ScheduledPost
+   # columns that 20260826120000 does not.
    npx prisma db execute --schema prisma/schema.prisma \
-     --file <path-to-restored-migration.sql-from-step-3>
+     --file <restored 20260808170000_delete_in_app_warmup_product/migration.sql>
+   npx prisma db execute --schema prisma/schema.prisma \
+     --file <restored 20260826120000_drop_in_app_warmup_product/migration.sql>
    ```
    ⛔ **No rollback** — this drops tables and columns. If it fails partway, the manual SQL in
-   the migration file is written to be safe to re-run (`DROP ... IF EXISTS` throughout) —
-   confirm that's still true by reading the file before re-running, don't assume.
-9. **Mark it resolved:**
+   both migration files is written to be safe to re-run (`DROP ... IF EXISTS` throughout) —
+   confirm that's still true by reading each file before re-running, don't assume. The
+   second file is a no-op once the first has run, by design.
+9. **Mark BOTH resolved:**
    ```bash
    npx prisma migrate resolve --applied 20260808170000_delete_in_app_warmup_product
+   npx prisma migrate resolve --applied 20260826120000_drop_in_app_warmup_product
    ```
-   (Needs the migration folder present locally — restore it to your working tree, don't
+   (Needs each migration folder present locally — restore both to your working tree, don't
    commit yet.) *Rollback: `prisma migrate resolve --rolled-back <name>` if you resolved by
    mistake before actually running the SQL — but if the SQL already ran, resolving is
    correct and required, not optional; skipping it makes the NEXT `migrate deploy` try to
    re-run already-dropped DDL and fail.*
-10. **Commit the migration folder back to `main`, push.** Now every future `migrate deploy`
-    on any platform sees it on disk, matches the checksum against the resolved record, and
-    skips it cleanly. *No rollback needed here — this step is purely additive to the repo.*
+10. **Commit BOTH migration folders back to `main`, push.** Now every future `migrate deploy`
+    on any platform sees them on disk, matches each checksum against the resolved record, and
+    skips them cleanly. This also puts the drift test back to green (see step 3's warning).
+    *No rollback needed here — this step is purely additive to the repo.*
 11. **Set the credit-pack Stripe products/prices** (§4 — these don't exist in Stripe yet,
     this is more than an env var change) and their four env vars, and the two handoff-sheet
     vars, on Vercel and Scheduler-Poster.

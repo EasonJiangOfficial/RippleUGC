@@ -188,6 +188,16 @@ async function sweepStrandedRefunds(
       creditsCharged: { gt: 0 },
       refundedAt: null,
       cancelledAt: { lte: cutoff },
+      // ⚠️ LOAD-BEARING, AND THE ONLY ONE OF THE THREE SWEEPS THAT NEEDS IT.
+      // CANCELLED is a TERMINAL status, so it does NOT block an account delete
+      // (lib/user-delete.ts) — a detached row (creator gone, `onDelete:
+      // SetNull`) can legitimately sit here with credits still unsettled. There
+      // is nobody to refund: the creator's CreditAccount cascaded away with
+      // them. Excluding it in SQL rather than skipping it in the loop matters,
+      // because `take: EDIT_REQUEST_SWEEP_BATCH` bounds this read — a row that
+      // can never settle would otherwise occupy a slot in every tick forever
+      // and crowd out refunds that CAN be paid.
+      creatorUserId: { not: null },
     },
     select: { id: true, creatorUserId: true, cancelReason: true },
     orderBy: { cancelledAt: "asc" },
@@ -199,6 +209,8 @@ async function sweepStrandedRefunds(
   let failed = 0;
 
   for (const row of stranded) {
+    // Excluded in SQL above; this is the type narrowing, not a second policy.
+    if (!row.creatorUserId) continue;
     try {
       const credits = await refundEditRequestCredits(row.id, row.creatorUserId);
       // 0 ⇒ the ledger says this was already settled and the call has just
@@ -245,6 +257,11 @@ async function sweepUnclaimedRequests(
   let failed = 0;
 
   for (const row of due) {
+    // UNREACHABLE: AVAILABLE is an OUTSTANDING status, so lib/user-delete.ts
+    // refuses the account delete that would detach this row. Narrowing rather
+    // than asserting, so that if the delete guard is ever relaxed this sweep
+    // skips the row instead of refunding a null user.
+    if (!row.creatorUserId) continue;
     try {
       // CAS: only the tick that actually flips the row proceeds to refund.
       const flip = await prisma.editRequest.updateMany({
@@ -358,6 +375,9 @@ async function sweepAbandonedClaims(
   let failed = 0;
 
   for (const row of due) {
+    // UNREACHABLE for the same reason as the unclaimed sweep above: CLAIMED is
+    // an OUTSTANDING status and blocks the account delete. Narrowed, not asserted.
+    if (!row.creatorUserId) continue;
     try {
       // ⚠️ THE FLIP AND THE FORFEIT COMMIT TOGETHER. A crash between them would
       // leave a CANCELLED job whose editor still holds live, withdrawable pay

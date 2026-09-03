@@ -75,8 +75,14 @@ export interface EnqueueEmailInput {
    * recipient (`to`) — e.g. a brand's action emailing a creator is owned by
    * the brand. Optional: omitting it means the drain meters the eventual
    * send as system:email-unattributed rather than guessing from `to`.
+   *
+   * Accepts an explicit `null` as well as being omitted, and they mean the same
+   * thing: unattributed. A producer that has a nullable owner in hand (an
+   * EditRequest detached from a deleted creator, say) can pass it straight
+   * through instead of laundering it into `undefined` at the call site. The
+   * write below already normalises both to NULL.
    */
-  costOwnerUserId?: string;
+  costOwnerUserId?: string | null;
 }
 
 export interface EnqueueEmailResult {
