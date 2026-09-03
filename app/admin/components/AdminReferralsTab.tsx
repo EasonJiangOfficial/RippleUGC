@@ -520,6 +520,7 @@ export default function AdminReferralsTab() {
         body: JSON.stringify({
           enabled: form.enabled,
           referrerRewardCents: form.referrerRewardCents,
+          referrerRewardLiteCents: form.referrerRewardLiteCents,
           referrerRewardProCents: form.referrerRewardProCents,
           referrerRewardMaxCents: form.referrerRewardMaxCents,
           attributionWindowDays: form.attributionWindowDays,
@@ -594,8 +595,18 @@ export default function AdminReferralsTab() {
               iconBg="bg-[var(--surface-secondary)]"
               iconColor="text-themed-muted"
               title="Referrer rewards"
-              hint="Paid when a referred creator subscribes (Pro vs Max)"
+              hint="Paid when a referred creator subscribes (Lite, Pro or Max)"
             >
+              <SettingField
+                label="Lite conversion (USD)"
+                value={centsToUsd(form.referrerRewardLiteCents)}
+                onChange={(v) =>
+                  setForm({
+                    ...form,
+                    referrerRewardLiteCents: usdToCents(Math.max(0, v)),
+                  })
+                }
+              />
               <SettingField
                 label="Pro conversion (USD)"
                 value={centsToUsd(form.referrerRewardProCents)}

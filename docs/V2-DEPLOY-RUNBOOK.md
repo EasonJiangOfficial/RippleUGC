@@ -87,8 +87,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-03 this tree carries 142 migration
-   directories and 52 pending** (the figures §1 states, and the two
+   both move. **As of 2026-09-03 this tree carries 143 migration
+   directories and 53 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -97,7 +97,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The pending V2 migrations in §1** (52 as of 2026-09-03).
+2. **The pending V2 migrations in §1** (53 as of 2026-09-03).
    Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -327,7 +327,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (142 dirs / 52 pending as of 2026-09-03, and both
+      live query (143 dirs / 53 pending as of 2026-09-03, and both
       WILL have moved), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] `git rm -r` **BOTH** warmup-drop folders and commit. Keep both
@@ -473,7 +473,7 @@ changes the file's checksum: anyone who applied it locally gets `P3006` on their
 `npx prisma migrate resolve --applied 20260731140000_delete_ultra_plan_tier`. Production is
 unaffected by the edit itself, because `migrate deploy` does not validate checksums.
 
-`prisma/migrations/` on this branch has **142** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **143** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -749,7 +749,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**52 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**53 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -805,6 +805,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260903120000_connected_account_boosted_scan
 20260903130000_batch_operation_flow_check_widen   ← ⚠️ UNBRICKS BATCH WRITES — see below
 20260903150000_edit_request_creator_set_null
+20260903170000_referral_reward_lite_cents
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

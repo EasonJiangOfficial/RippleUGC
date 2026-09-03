@@ -19,6 +19,7 @@ const rewardCentsSchema = z.number().int().min(0).max(100_000);
 const patchSchema = z.object({
   enabled: z.boolean().optional(),
   referrerRewardCents: rewardCentsSchema.optional(),
+  referrerRewardLiteCents: rewardCentsSchema.optional(),
   referrerRewardProCents: rewardCentsSchema.optional(),
   referrerRewardMaxCents: rewardCentsSchema.optional(),
   attributionWindowDays: z.number().int().min(1).max(90).optional(),
@@ -32,6 +33,7 @@ function toDto(row: Awaited<ReturnType<typeof getReferralProgramSettings>>): Ref
     id: row.id,
     enabled: row.enabled,
     referrerRewardCents: row.referrerRewardCents,
+    referrerRewardLiteCents: row.referrerRewardLiteCents,
     referrerRewardProCents: row.referrerRewardProCents,
     referrerRewardMaxCents: row.referrerRewardMaxCents,
     attributionWindowDays: row.attributionWindowDays,

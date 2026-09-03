@@ -8961,23 +8961,28 @@ model PostRevisionEvent {
 
 /// Single-row admin config for the creator→creator referral program.
 model ReferralProgramSettings {
-  id                     String   @id @default("default")
-  enabled                Boolean  @default(false)
+  id                      String   @id @default("default")
+  enabled                 Boolean  @default(false)
   /// Legacy fallback reward when plan tier cannot be resolved, in cents.
-  referrerRewardCents    Int      @default(2500)
+  referrerRewardCents     Int      @default(2500)
+  /// Referrer reward when referred creator subscribes to Lite, in cents.
+  /// Added with the V2 LITE/PRO/MAX restructure: without it LITE fell through
+  /// to `referrerRewardCents` (2500), paying MORE for a $49 Lite conversion
+  /// than for a $149 Pro one.
+  referrerRewardLiteCents Int      @default(1000)
   /// Referrer reward when referred creator subscribes to Pro, in cents.
-  referrerRewardProCents Int      @default(2000)
+  referrerRewardProCents  Int      @default(2000)
   /// Referrer reward when referred creator subscribes to Max, in cents.
-  referrerRewardMaxCents Int      @default(3000)
+  referrerRewardMaxCents  Int      @default(3000)
   /// Attribution cookie window in days.
-  attributionWindowDays  Int      @default(30)
+  attributionWindowDays   Int      @default(30)
   /// Minimum approved balance before a creator can withdraw, in cents.
-  minWithdrawalCents     Int      @default(2000)
+  minWithdrawalCents      Int      @default(2000)
   /// Stripe Coupon id (e.g. `coupon_xxx`) — admin creates in Stripe Dashboard.
-  stripeCouponId         String?
+  stripeCouponId          String?
   /// Optional Promotion Code id for auto-apply at checkout.
-  stripePromotionCodeId  String?
-  updatedAt              DateTime @updatedAt
+  stripePromotionCodeId   String?
+  updatedAt               DateTime @updatedAt
 }
 
 enum ReferralAttributionStatus {

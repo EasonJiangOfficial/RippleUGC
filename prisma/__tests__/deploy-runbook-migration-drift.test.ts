@@ -321,7 +321,17 @@ const RUNBOOK_PATH = fileURLToPath(
 // schema declaration AND that a migration actually applies it.
 // 141 -> 142 on 2026-09-03: the two branches above landed together in one
 // merge, so the count is the union of both explanations.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 142;
+// 142 -> 143 on 2026-09-03: 20260903170000_referral_reward_lite_cents adds ONE
+// column, "ReferralProgramSettings"."referrerRewardLiteCents" INTEGER NOT NULL
+// DEFAULT 1000 — the referrer commission for a LITE conversion. Until the V2
+// tier restructure `resolveReferrerRewardCents` mapped PRO and MAX only, so a
+// $49 Lite conversion fell through to `referrerRewardCents` (the LEGACY
+// single-plan fallback, $25) and paid a referrer MORE than a $149 Pro one.
+// ADD COLUMN IF NOT EXISTS with a NOT NULL default and NO BACKFILL: the table
+// holds exactly one row (id = "default"), the default IS the intended starting
+// value, and nothing reads the column until a conversion lands. It cannot fail
+// on apply and no existing commission is repriced.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 143;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -377,6 +387,7 @@ const EXPECTED_PENDING = [
   "20260903120000_connected_account_boosted_scan",
   "20260903130000_batch_operation_flow_check_widen",
   "20260903150000_edit_request_creator_set_null",
+  "20260903170000_referral_reward_lite_cents",
 ];
 
 function migrationDirs(): string[] {
