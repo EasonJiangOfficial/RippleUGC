@@ -1230,8 +1230,24 @@ export async function executeUnplanTool(
   // through /api/posts/[id], which destroys the storage object. Presence in
   // the broadened list is not enough — that list now includes filmed rows so
   // detach still works. Delete requires a fresh videoId of null.
+  //
+  // Re-read the PICKED rows BY ID. Asking for another top-N here was a
+  // different query from the one that produced the list the model saw (that
+  // one carried the named deal's `campaignIds` and a limit), so a legitimately
+  // picked row could be missing from the answer — and the filter below drops
+  // any pick it cannot find. The creator's request then silently did nothing,
+  // or less than it claimed, with no error to explain it.
+  const pickedIds = picked.map((p) => p.row.id);
   const freshById = new Map(
-    (await listRemovableRows(ctx.userId)).map((r) => [r.id, r]),
+    (
+      await listRemovableRows(
+        ctx.userId,
+        pickedIds.length,
+        new Date(),
+        undefined,
+        pickedIds,
+      )
+    ).map((r) => [r.id, r]),
   );
   const survivors = picked.flatMap((p) => {
     const fresh = freshById.get(p.row.id);
