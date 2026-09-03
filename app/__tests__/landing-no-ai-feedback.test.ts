@@ -118,7 +118,10 @@ describe("the shared landing bullet lists carry no disabled-feature copy", () =>
     // which resolves the SAME per-tier list through the reader's catalogue.
     // The wiring this pins is unchanged: one indexed call over the mapped
     // tier list, and no per-tier literal beside it.
-    expect(active).toContain("planIncluded(t, card.key).map");
+    // ⬅️ 2026-09-03: `planIncludedDelta` — Pro and Max print only what differs
+    // from the tier below. Still ONE indexed read for all three cards, which
+    // is the property this pins.
+    expect(active).toContain("planIncludedDelta(t, card.key).map");
     expect(active).not.toContain('planIncluded(t, "max")');
     expect(active).not.toContain('planIncluded(t, "pro")');
     expect(active).not.toContain("PLAN_LANDING_INCLUDED.max.map");

@@ -52,7 +52,13 @@ import {
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
-import type { SoldTier } from "@/lib/pricing-display";
+import {
+  PLAN_LANDING_INCLUDED,
+  TIER_BELOW,
+  TIER_SHORT_NAME,
+  tierDeltaBulletIndexes,
+  type SoldTier,
+} from "@/lib/pricing-display";
 import type { Translator, Vars } from "@/lib/i18n/catalogue";
 
 export const landingPricing = {
@@ -319,6 +325,19 @@ export const landingPricing = {
   "plan.tagline.max":
     "The API-posting ceiling money can't buy on Pro: 100 a day.",
 
+  // ⛳ THE INHERITANCE LINE (2026-09-03). Owner: *"Instead of restating
+  // everything that the previous plans have, they should just say 'everything
+  // in Lite' or 'everything in Pro' and then whatever is different, obviously
+  // list that."* The `{plan}` is a TOKEN, not a prefix concatenated in JSX —
+  // a translator has to be free to put the plan name somewhere other than the
+  // front. ⛔ LITE HAS NO KEY: it inherits from nothing and lists in full.
+  //
+  // ⚠️ The bullets under it are the DELTA against the tier below, computed by
+  // `tierDeltaBulletIndexes` from `PLAN_LANDING_INCLUDED` — the English
+  // source. Every locale therefore drops the SAME bullets, and a locale
+  // cannot decide for itself what Pro inherits.
+  "plan.inherit": "Everything in {plan}, plus:",
+
   "plan.included.lite.0": "{posts} video uploads per day",
   // ⛳ `{deals}` REPLACED "Unlimited" (2026-09-02). Owner: *"for the light
   // plan, limited to three"*. LITE carries NO ", boosted or normal" suffix —
@@ -468,6 +487,33 @@ export function planIncluded(t: LandingT, plan: SoldTier): string[] {
       PLAN_INCLUDED_VARS[plan],
     ),
   );
+}
+
+/**
+ * "Everything in Lite, plus:" — or `null` on LITE, which inherits nothing.
+ *
+ * The English sentence is `tierInheritLine`'s, so the two cannot drift; this
+ * only routes it through the catalogue so the landing page translates.
+ */
+export function planInheritLine(t: LandingT, plan: SoldTier): string | null {
+  const below = TIER_BELOW[plan];
+  return below
+    ? t("plan.inherit", { plan: TIER_SHORT_NAME[below] })
+    : null;
+}
+
+/**
+ * The tier's feature bullets MINUS the ones the tier below already states,
+ * translated, in card order.
+ *
+ * ⚠️ THE DELTA IS COMPUTED ON THE ENGLISH SOURCE and applied by INDEX, so
+ * every locale drops exactly the same bullets. Comparing translated strings
+ * would let a sloppy translation of "Google Drive batch import" survive on Pro
+ * in one language and not another.
+ */
+export function planIncludedDelta(t: LandingT, plan: SoldTier): string[] {
+  const all = planIncluded(t, plan);
+  return tierDeltaBulletIndexes(PLAN_LANDING_INCLUDED, plan).map((i) => all[i]);
 }
 
 /** Lite's two real absences, translated. Mirrors PLAN_LANDING_NOT_INCLUDED_LITE. */

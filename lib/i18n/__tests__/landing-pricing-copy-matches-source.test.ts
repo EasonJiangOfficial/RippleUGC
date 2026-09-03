@@ -45,6 +45,9 @@ import {
   PLAN_LANDING_NOT_INCLUDED_LITE,
   PLAN_RAILS_SUMMARY,
   SOLD_TIERS,
+  TIER_BELOW,
+  TIER_SHORT_NAME,
+  tierInheritLine,
   type SoldTier,
 } from "@/lib/pricing-display";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
@@ -138,6 +141,26 @@ describe("landing pricing catalogue mirrors the shared pricing modules", () => {
       expect(keys).toHaveLength(PLAN_LANDING_INCLUDED[plan].length);
     },
   );
+
+  /**
+   * The inheritance line the Pro and Max cards open with (2026-09-03). One
+   * key with a `{plan}` token, resolved against the SHORT plan name of the
+   * tier below — the same sentence `tierInheritLine` builds for `/pricing`.
+   */
+  it.each(["pro", "max"] as const)(
+    "%s's inheritance line matches tierInheritLine",
+    (plan) => {
+      const below = TIER_BELOW[plan]!;
+      expect(english("plan.inherit", { plan: TIER_SHORT_NAME[below] })).toBe(
+        tierInheritLine(plan),
+      );
+    },
+  );
+
+  it("Lite has no inheritance line — it inherits from nothing", () => {
+    expect(TIER_BELOW.lite).toBeNull();
+    expect(tierInheritLine("lite")).toBeNull();
+  });
 
   it("Lite's absences match PLAN_LANDING_NOT_INCLUDED_LITE", () => {
     const fromCatalogue = PLAN_LANDING_NOT_INCLUDED_LITE.map((_, i) =>

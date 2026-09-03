@@ -15,6 +15,8 @@ import {
 } from "@/lib/plan-features";
 import {
   PLAN_CARD_TAGLINES,
+  tierDeltaFeatures,
+  tierInheritLine,
   PRICING,
   UGC_VIDEO_RATE,
   vidsForPrice,
@@ -70,10 +72,15 @@ function tierValue(f: PlanFeature, tier: SoldTier): string | null {
  *
  * Both hold at once because THE SOLD TIERS ARE STRICTLY NESTED
  * (lite ⊆ pro ⊆ max). Order the rows ONCE by how many tiers include them —
- * all-three rows, then pro+max rows, then max-only rows — and every card gets
- * the SAME row at the SAME index while each card's own ✓ rows all land above
+ * all-three rows, then pro+max rows, then max-only rows — and every card reads
+ * its rows out of that ONE order while each card's own ✓ rows all land above
  * its own ✗ rows. `sort` is stable, so the canonical PLAN_FEATURES order
  * survives inside each group.
+ *
+ * ⬅️ "THE SAME ROW AT THE SAME INDEX" STOPPED BEING TRUE ON 2026-09-03, when
+ * Pro and Max stopped restating the rows they inherit (see DELTA_FEATURES
+ * below). The shared ORDER is what survives and is what still matters: a row
+ * a card does show is in the same relative position as on every other card.
  *
  * ⚠️ If a tier ever gains something a higher tier lacks, the nesting breaks
  * and a card would show a ✗ above a ✓. `app/pricing/__tests__/
@@ -85,6 +92,30 @@ const includedTierCount = (f: PlanFeature) =>
 const CARD_FEATURES: readonly PlanFeature[] = [...PLAN_FEATURES].sort(
   (a, b) => includedTierCount(b) - includedTierCount(a),
 );
+
+/**
+ * ═══ …AND EACH CARD NOW SHOWS ONLY WHAT IT CHANGES ════════════════════════
+ * Owner, 2026-09-03: *"There are too many items for Pro and Max. Instead of
+ * restating everything that the previous plans have, they should just say
+ * 'everything in Lite' or 'everything in Pro' and then whatever is different,
+ * obviously list that."* Pro and Max were restating nine rows that were
+ * word-for-word identical to the tier below, and the actual upgrade — 5 UGC
+ * Deals, 60 posts a day, 90 credits — was buried in the middle of them.
+ *
+ * `tierDeltaFeatures` (lib/pricing-display.ts) computes the difference from
+ * the SAME table this card renders, so a limit change in `PLAN_LIMITS` moves
+ * these lists without anyone editing three of them. A row whose NUMBER changed
+ * counts as a delta; a row identical to the tier below does not appear.
+ *
+ * ⚠️ THE SORT ABOVE STILL RUNS FIRST, so the ✗ rows are still last on every
+ * card (owner, 2026-08-31) and the rows a card does keep are still in the one
+ * canonical order.
+ */
+const DELTA_FEATURES: Readonly<Record<SoldTier, readonly PlanFeature[]>> = {
+  lite: tierDeltaFeatures(CARD_FEATURES, "lite"),
+  pro: tierDeltaFeatures(CARD_FEATURES, "pro"),
+  max: tierDeltaFeatures(CARD_FEATURES, "max"),
+};
 
 function PricingPageInner() {
   const router = useRouter();
@@ -352,35 +383,72 @@ function PricingPageInner() {
 
               <PlanEarningsBadge plan={c.key} className="mt-4" />
 
-              <ul className="mt-6 flex flex-1 flex-col gap-3 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45]">
-                {CARD_FEATURES.map((f) => {
-                  const line = tierValue(f, c.key);
+              {/* ── What this tier CHANGES, then what it still lacks ────
+                  The inheritance line is a promise about the ✓ group ONLY.
+                  A ✗ row directly under "Everything in Lite, plus:" reads as
+                  a contradiction, so the absences sit in their own labelled
+                  group beneath it. Lite gets no line (it inherits from
+                  nothing) and still lists in full. */}
+              <div className="mt-6 flex flex-1 flex-col border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45]">
+                {(() => {
+                  const rows = DELTA_FEATURES[c.key];
+                  const included = rows.filter((f) => f[c.key] !== false);
+                  const absent = rows.filter((f) => f[c.key] === false);
+                  const inherit = tierInheritLine(c.key);
                   return (
-                    <li
-                      key={f.name}
-                      className={cn(
-                        "flex items-start gap-2.5",
-                        line
-                          ? "text-[var(--text-body)]"
-                          : // Not in this plan is a LABEL, and a label has to
-                            // be readable: --text-faint (#62666d on dark) sits
-                            // under 4.5:1 on --surface. --text-muted is the
-                            // dimmest token that clears it in BOTH themes.
-                            "text-[var(--text-muted)]",
-                      )}
-                    >
-                      {line ? (
-                        <Check className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
-                      ) : (
-                        /* A cross here means "not in this plan" — a label, not
-                           a failure. Neutral, never the danger token. */
-                        <X className="mt-px h-3.5 w-3.5 shrink-0" />
-                      )}
-                      <span>{line ?? f.name}</span>
-                    </li>
+                    <>
+                      {inherit ? (
+                        <p
+                          data-testid="plan-inherit-line"
+                          className="mb-3 font-medium text-[var(--text-primary)]"
+                        >
+                          {inherit}
+                        </p>
+                      ) : null}
+                      <ul className="flex flex-col gap-3">
+                        {included.map((f) => (
+                          <li
+                            key={f.name}
+                            className="flex items-start gap-2.5 text-[var(--text-body)]"
+                          >
+                            <Check className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+                            <span>{tierValue(f, c.key)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      {absent.length > 0 ? (
+                        <>
+                          <p className="mt-5 text-[var(--text-muted)]">
+                            Not in this plan:
+                          </p>
+                          <ul className="mt-3 flex flex-col gap-3">
+                            {absent.map((f) => (
+                              <li
+                                key={f.name}
+                                className={cn(
+                                  "flex items-start gap-2.5",
+                                  // Not in this plan is a LABEL, and a label
+                                  // has to be readable: --text-faint (#62666d
+                                  // on dark) sits under 4.5:1 on --surface.
+                                  // --text-muted is the dimmest token that
+                                  // clears it in BOTH themes.
+                                  "text-[var(--text-muted)]",
+                                )}
+                              >
+                                {/* A cross here means "not in this plan" — a
+                                    label, not a failure. Neutral, never the
+                                    danger token. */}
+                                <X className="mt-px h-3.5 w-3.5 shrink-0" />
+                                <span>{f.name}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : null}
+                    </>
                   );
-                })}
-              </ul>
+                })()}
+              </div>
 
               <button
                 onClick={() => handleUpgrade(c.tier)}
