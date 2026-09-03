@@ -127,7 +127,7 @@ void main() {
   if (vy >= 0.0 && vy <= 1.0) {
     vec4 cfg = uRow[int(row)];
     float tileW = tileH * uTileAspect;
-    float stripW = tileW * ${TILES_PER_ROW}.0;
+    float stripW = tileW * ${TILES_PER_ROW.toFixed(1)};
     float travel = cfg.y * uTime * cfg.x * uMotion;
     float u = (sp.x + travel + cfg.z * stripW) / stripW;
     col = sampleRow(int(row), vec2(fract(u), vy)).rgb;
@@ -278,10 +278,19 @@ export default function WaterRiverCanvas({
       parent.clientWidth < 640 ? MOBILE_ROW_COUNT : RIVER_ROWS.length;
     const textures: WebGLTexture[] = [];
     const rowImages = getRowImages();
+    // A strip is TILES_PER_ROW tiles wide, and TILES_PER_ROW grows with the
+    // thumbnail count. Past MAX_TEXTURE_SIZE the upload silently produces a
+    // blank texture, so shrink the tile instead — a slightly softer wall beats
+    // a black one, and this is the only failure mode that scales with content.
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const texScale = Math.min(1, maxTex / (TILE_TEX_W * TILES_PER_ROW));
+    const tileW = Math.floor(TILE_TEX_W * texScale);
+    const tileH = Math.floor(TILE_TEX_H * texScale);
+
     const bake = () => {
       const strip = document.createElement("canvas");
-      strip.width = TILE_TEX_W * TILES_PER_ROW;
-      strip.height = TILE_TEX_H;
+      strip.width = tileW * TILES_PER_ROW;
+      strip.height = tileH;
       const ctx = strip.getContext("2d");
       if (!ctx) return false;
 
@@ -293,15 +302,15 @@ export default function WaterRiverCanvas({
           if (!img || !img.naturalWidth) return false;
           // object-fit: cover, so mixed source aspects all read as 9:16 reels.
           const scale = Math.max(
-            TILE_TEX_W / img.naturalWidth,
-            TILE_TEX_H / img.naturalHeight,
+            tileW / img.naturalWidth,
+            tileH / img.naturalHeight,
           );
           const dw = img.naturalWidth * scale;
           const dh = img.naturalHeight * scale;
           ctx.drawImage(
             img,
-            k * TILE_TEX_W + (TILE_TEX_W - dw) / 2,
-            (TILE_TEX_H - dh) / 2,
+            k * tileW + (tileW - dw) / 2,
+            (tileH - dh) / 2,
             dw,
             dh,
           );
