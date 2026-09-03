@@ -364,7 +364,7 @@ export function WordStack() {
                  left section with the animations and stuff"* — so this half
                  alone is allowed an inset, which `SceneLayer` carries. ── */}
           <motion.div
-            className="relative z-0 h-[36svh] w-full shrink-0 md:h-full md:w-1/2"
+            className="relative z-0 h-[40svh] w-full shrink-0 md:h-full md:w-1/2"
             style={{ background: PAPER }}
           >
             <motion.div

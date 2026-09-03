@@ -238,7 +238,16 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // and the Indonesian hero sentence has said *"Ripple bakal warmup akun
   // kamu"* since it was written. The differs-from-English proof below is a
   // SENTENCE sample precisely because single loanwords cannot carry it.
-  landing: 397,
+  //
+  // 397 -> 398 (2026-09-03): `brandRibbon.label` — "used by creators at:", the
+  // one string on the new brand-ribbon section (`components/landing/
+  // BrandRibbon.tsx`) that is copy rather than a proper noun. The thirty brand
+  // names on the band stay literals at their own sites. It renders TWICE and
+  // both must agree: once as an `<text>` on the SVG curve, and once in the
+  // `sr-only` list that gives a screen reader the band without thirty
+  // repeating logos. Translated in hi, tl, ur and id in the same commit;
+  // nothing parked as pending.
+  landing: 398,
 };
 
 describe("the Indonesian catalogue", () => {

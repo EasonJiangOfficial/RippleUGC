@@ -47,6 +47,9 @@ export const landing = {
   "wordStack.posting": "pag-post",
   "wordStack.inspo": "inspo",
 
+  // ─── The brand ribbon (section three) ───────────────────────────────────
+  "brandRibbon.label": "ginagamit ng mga creator sa:",
+
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "Magkano ba talaga ang",
   "pricing.headingAccent": "kita mo",

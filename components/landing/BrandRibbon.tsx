@@ -49,6 +49,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   useMotionValueEvent,
   useReducedMotion,
@@ -82,7 +83,22 @@ function sampleRibbon(path: SVGPathElement): {
   length: number;
 } {
   // jsdom implements neither of these; every caller must survive their absence.
-  if (typeof path.getTotalLength !== "function") {
+  /**
+   * ⚠️ BOTH GEOMETRY METHODS, NOT JUST THE FIRST ONE. jsdom implements
+   * `getTotalLength` and does NOT implement `getPointAtLength`, so a guard on
+   * `getTotalLength` alone passes and the very next line throws
+   * "path.getPointAtLength is not a function" — which is exactly what happened
+   * the moment this section was mounted into `app/LandingClient.tsx` and the
+   * landing page's own suites started rendering it.
+   *
+   * The empty-sample fallback below is the correct answer in that
+   * environment: with no layout engine there is no curve to walk, and the
+   * band renders as nothing rather than taking the page down with it.
+   */
+  if (
+    typeof path.getTotalLength !== "function" ||
+    typeof path.getPointAtLength !== "function"
+  ) {
     return { samples: [], length: 0 };
   }
   const length = path.getTotalLength();
@@ -104,6 +120,20 @@ function sampleRibbon(path: SVGPathElement): {
 }
 
 export default function BrandRibbon() {
+  /**
+   * ⬅️ THE LABEL WAS AN `i18n-exempt` LITERAL AND IS NOT ANY MORE. This
+   * file's own header said the key was "pending"; `brandRibbon.label` now
+   * exists in all five catalogues, so both render sites read it through the
+   * same `t` every other landing surface uses. `components/landing` is covered
+   * by `__tests__/design/editor-surface-is-translated.test.ts`, and a
+   * marketing band reading "used by creators at:" in English above translated
+   * copy is exactly what that guard is for.
+   *
+   * ⛔ THE THIRTY BRAND NAMES STAY LITERALS. They are proper nouns — the
+   * catalogue's own docblock exempts them by name — and a translator asked
+   * for the Urdu of a company is being asked the wrong question.
+   */
+  const t = useEditorT("landing");
   const prefersReduced = useReducedMotion() ?? false;
   /**
    * ⚠️ `useReducedMotion` DISAGREES WITH ITSELF ACROSS HYDRATION. It reads
@@ -270,8 +300,6 @@ export default function BrandRibbon() {
                   style={{ willChange: "transform" }}
                 >
                   {item.kind === "label" ? (
-                    // i18n-exempt: pending catalogue key `brandRibbon.label` in
-                    // lib/i18n/*/landing/page.ts — see this file's header.
                     <text
                       x="0"
                       y={frame.label * 0.36}
@@ -280,7 +308,7 @@ export default function BrandRibbon() {
                       fontSize={frame.label}
                       className="font-mono uppercase tracking-[0.12em]"
                     >
-                      used by creators at:{/* i18n-exempt: pending catalogue key brandRibbon.label */}
+                      {t("brandRibbon.label")}
                     </text>
                   ) : (
                     <image
@@ -302,8 +330,7 @@ export default function BrandRibbon() {
             screen reader has no use for thirty repeating logos on a curve —
             so the names live here once, off screen but in the tree. */}
         <ul className="sr-only">
-          {/* i18n-exempt: pending catalogue key `brandRibbon.label`. */}
-          <li>used by creators at:</li>
+          <li>{t("brandRibbon.label")}</li>
           {BRANDS.map((b) => (
             <li key={b.label}>{b.label}</li>
           ))}

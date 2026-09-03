@@ -101,10 +101,6 @@ export const WORD_STACK_INK = "#0B1220";
 export const WORD_STACK_EXTRUDE = "#C3CFE0";
 
 const WHITE = "#FFFFFF";
-/** Titanium, for the phone's outer band: a light edge, lit from the top. */
-const BAND = "#C9CCD1";
-const BAND_LIGHT = "#EEF0F3";
-const BAND_DARK = "#8D9299";
 /** A pale, honest chrome for the fake product surfaces. */
 const CHROME = "#F1F5F9";
 const HAIRLINE = "#DBE3EC";
@@ -152,111 +148,143 @@ function SceneWell({ children }: { children: React.ReactNode }) {
    The device frame, shared by the two phone scenes
    ═══════════════════════════════════════════════════════════════════════════ */
 
+/**
+ * ═══ THE DEVICE IS A PHOTOGRAPH NOW, NOT A DRAWING ═════════════════════════
+ * Owner, 2026-09-03: *"the phone graphic looks better but I can tell the
+ * buttons are fake make it actually photo realistic looking"*.
+ *
+ * He was right, and the tell was not the buttons' shape — it was that every
+ * part of the device was a flat fill. Real titanium has a gradient along each
+ * rail, a specular line where the light catches it and a shadow where it
+ * turns away; four grey rounded rectangles beside a flat band cannot have any
+ * of that, and a better-drawn rectangle is still a rectangle. So the frame is
+ * a rendered image and the app draws nothing but the screen.
+ *
+ * ═══ WHERE THE ASSET CAME FROM, AND ON WHAT TERMS ══════════════════════════
+ * `public/landing/devices/phone-frame.png` was GENERATED for RippleUGC through
+ * the owner's own Higgsfield account (model `nano_banana_pro`, generation
+ * `ab6e9637-6ba4-44c4-8fe0-65d0aea4e59e`, 2026-09-03), which he authorised:
+ * *"you have higgsfield make ripple custom ones"*. It is the project's own
+ * asset, with no third-party mockup licence attached to it and nothing to
+ * attribute.
+ *
+ * ⛔ THAT WAS THE POINT OF GENERATING IT RATHER THAN DOWNLOADING ONE. The
+ * free device-mockup kits are a licensing minefield — several are
+ * personal-use-only, several more require attribution, and the terms are
+ * routinely restated by the site hosting the file rather than by whoever made
+ * it. Shipping one on a commercial marketing page on the strength of a page
+ * that says "free" is a risk this does not need to take.
+ *
+ * ═══ HOW IT WAS PREPARED ═══════════════════════════════════════════════════
+ * It was rendered with the screen filled flat chroma green on a white ground,
+ * then processed: the background removed by a flood fill INWARD FROM THE
+ * BORDER (a plain near-white threshold would have eaten the titanium's own
+ * highlights), the green keyed to transparent, a despill pass over what
+ * survived so no lime rim is left around the cut-out, and the result trimmed
+ * to the device and resized to 820px wide — a 2x asset for a frame that
+ * renders around 410px at 1440.
+ *
+ * ⛔ EVERY NUMBER BELOW WAS MEASURED FROM THE PNG, NOT EYEBALLED. The keying
+ * script reports the screen's bounding box and its corner radius as
+ * percentages of the device, and those are the values here. Re-generate the
+ * asset and they change; nudging them by hand until it "looks right" is how a
+ * screen ends up a pixel proud of its own bezel at one breakpoint and a pixel
+ * shy at another.
+ */
+const DEVICE = {
+  src: "/landing/devices/phone-frame.png",
+  /** Intrinsic size of the trimmed asset, for the `<img>` and CLS. */
+  width: 820,
+  height: 1674,
+  aspectRatio: "1203 / 2456",
+  /** The screen cut-out, as percentages of the device. */
+  screen: {
+    left: "5.403%",
+    top: "2.199%",
+    width: "89.277%",
+    height: "95.521%",
+    /**
+     * ⚠️ TWO NUMBERS, NOT ONE. A percentage border-radius resolves against
+     * each axis separately, so a single value on a 9:19.5 box gives a corner
+     * twice as tall as it is wide. This pair is the SAME measured 172px
+     * expressed against the screen's own width and height, which is what
+     * keeps the corner circular at every render size.
+     */
+    borderRadius: "16.015% / 7.332%",
+  },
+} as const;
+
 function PhoneFrame({ children }: { children: React.ReactNode }) {
-  /**
-   * ═══ AN iPHONE 15, NOT "A DARK ROUNDED RECTANGLE" ═══════════════════════
-   * Owner, 2026-09-03, with the reference in hand: *"for the phone make the
-   * pill more thicker vertically and less wide — the phone should look like
-   * this"*. What he was looking at was a wide flat black bar on a plain dark
-   * slab. The device now has the four things that actually make one read as
-   * an iPhone rather than as a rectangle:
-   *
-   *   1. a LIGHT METALLIC OUTER BAND with a highlight along its top, so the
-   *      device has an edge that catches light instead of dissolving into a
-   *      dark page;
-   *   2. a THIN DARK INNER BEZEL inside that band — the two together are what
-   *      the eye reads as "thin bezels", which one flat border cannot say;
-   *   3. a DYNAMIC ISLAND at the real proportions: about a third of the screen
-   *      wide and about a third as tall as it is wide (roughly 120x36 on a
-   *      375-wide screen), fully rounded, with the camera as a slightly
-   *      lighter dot at its trailing end;
-   *   4. SIDE BUTTONS — action and two volume nubs on one edge, power on the
-   *      other.
-   *
-   * ⚠️ EVERY DIMENSION HERE IS A PERCENTAGE, NOT A PIXEL, AND THAT IS THE
-   * WHOLE REASON THIS RENDERS AT BOTH SIZES. The frame is height-driven, so
-   * its width is whatever the scene box leaves: about 390px on a 1440 desktop
-   * and about 135px on a 375 phone. A `14px` island offset is right at one of
-   * those and absurd at the other.
-   *
-   * ⚠️ THE THREE RADII ARE `x% / y%` PAIRS FOR THE SAME REASON. A percentage
-   * radius resolves against each axis separately, so a single `12%` on a 9:19.5
-   * box gives a corner nearly twice as tall as it is wide. Each pair below is
-   * that layer's own aspect ratio worked out so the corner comes out CIRCULAR
-   * — and it stays circular at every width, which a `rem` cannot do.
-   *
-   * ⚠️ THE THREE RADIUS ESCAPES IN THIS FILE ARE THESE, AND THEY ARE
-   * DELIBERATE. `__tests__/radius-vocabulary-guard.test.ts` allows this file
-   * exactly these literals, keyed by value. The vocabulary's largest role
-   * radius is `--radius-card` (0.75rem = 12px), which on a 390px-wide frame
-   * reads as a cheap tablet and kills the one thing these scenes have to be
-   * recognisable as.
-   *
-   * ⛔ ONE COMPONENT, BOTH PHONE SCENES. `editing` becomes `warmup` by the
-   * SCREEN changing inside a device that stays put, which is a far better
-   * transition than one object being swapped for another — and it is only
-   * true while there is exactly one frame.
-   */
   return (
     <div
-      className="relative h-full max-h-full w-auto max-w-full shadow-2xl"
-      style={{
-        aspectRatio: "9 / 19.5",
-        // The titanium band, with a highlight along the top edge.
-        background: `linear-gradient(160deg, ${BAND_LIGHT} 0%, ${BAND} 14%, ${BAND} 86%, ${BAND_DARK} 100%)`,
-        borderRadius: "12.5% / 5.77%",
-        padding: "1.1%",
-      }}
+      className="relative h-full max-h-full w-auto max-w-full"
+      style={{ aspectRatio: DEVICE.aspectRatio }}
     >
-      {/* ⬅️ THE CSS SIDE BUTTONS ARE GONE (2026-09-03). Owner: *"the phone
-          graphic looks better but I can tell the buttons are fake make it
-          actually photo realistic looking"*. Four flat grey rounded rectangles
-          floating beside the band were exactly the tell, and a better-drawn
-          rectangle is still a rectangle. A bezel with no buttons reads as a
-          clean device; a bezel with fake ones reads as a drawing of a device.
-          The photoreal frame that replaces this whole component is its own
-          piece of work. */}
-
-      {/* The dark inner bezel. */}
+      {/* ⚠️ THE SCREEN IS UNDER THE FRAME, AND IT IS CLIPPED TO THE CUT-OUT.
+          The PNG is transparent both inside the screen AND around the device,
+          so content placed behind it would otherwise show in the corners
+          outside the phone as well. The clip is what confines it to the glass
+          — and it is why the measurement above has to be exact rather than
+          close.
+          rtl-physical-ok: these coordinates address the frame IMAGE beneath
+          them. A photograph of a phone does not mirror for Urdu, and moving
+          the screen without moving the picture would put the glass through
+          the bezel. */}
       <div
-        className="relative h-full w-full"
+        className="absolute overflow-hidden"
         style={{
-          background: "#05070B",
-          borderRadius: "11.66% / 5.31%",
-          padding: "2.2%",
+          left: DEVICE.screen.left,
+          top: DEVICE.screen.top,
+          width: DEVICE.screen.width,
+          height: DEVICE.screen.height,
+          borderRadius: DEVICE.screen.borderRadius,
+          background: "#000",
+          /**
+           * ⚠️ THE SCREEN IS A CONTAINMENT CONTEXT, AND THIS IS WHAT MAKES THE
+           * TWO PHONE SCENES SCALE HONESTLY.
+           *
+           * Everything drawn on the screen — track heights, ruler ticks, the
+           * feed's like rail, the caption bars — is sized in `em` against the
+           * base set just inside. That base used to be `0.85vh`, i.e. a
+           * fraction of the VIEWPORT, which is only ever right at one size:
+           * the same 7px base was applied to a 390px-wide phone on a desktop
+           * and a 135px-wide one on a mobile, so the mobile timeline came out
+           * roughly three times too heavy for its device.
+           *
+           * `container-type: inline-size` makes `cqw` mean "1% of THIS
+           * element's width", so `3cqw` is 3% of the screen whatever the
+           * screen happens to be. It is a native CSS unit and needs no
+           * Tailwind plugin — this project is on 3.4 with no container-query
+           * plugin installed, and none is required.
+           */
+          containerType: "inline-size",
         }}
       >
-        {/* The screen. */}
-        <div
-          className="relative h-full w-full overflow-hidden"
-          style={{ background: "#000", borderRadius: "9.9% / 4.4%" }}
-        >
-          {children}
-
-          {/* ── The Dynamic Island, over the content ──
-              Owner: *"make the pill more thicker vertically and less wide"*.
-              A third of the screen wide; a third of THAT tall. It is rendered
-              last so the feed and the editor preview run behind it, which is
-              what a real screen does.
-          */}
-          <span
-            className="absolute left-1/2 top-[1.7%] flex h-[4.9%] w-[33%] -translate-x-1/2 items-center justify-end rounded-pill pe-[8%]" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */
-            style={{ background: "#000" }}
-          >
-            {/* The camera, at the island's trailing end. */}
-            <span
-              className="block h-[52%] rounded-pill"
-              style={{ aspectRatio: "1 / 1", background: "#131A26" }}
-            />
-          </span>
-
-          {/* The home indicator. */}
-          <span
-            className="absolute bottom-[0.9%] left-1/2 h-[0.4%] w-1/3 -translate-x-1/2 rounded-pill" /* rtl-physical-ok: horizontal centring, direction-independent */
-            style={{ background: "rgba(255,255,255,0.7)" }}
-          />
-        </div>
+        {children}
       </div>
+
+      {/* The device itself, over the glass. Its own Dynamic Island and camera
+          are part of the image, so the feed and the editor preview run behind
+          them exactly as they would on a real screen — which is why there is
+          no CSS island any more. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={DEVICE.src}
+        alt=""
+        width={DEVICE.width}
+        height={DEVICE.height}
+        loading="eager"
+        decoding="async"
+        className="pointer-events-none relative h-full w-full select-none"
+      />
+
+      {/* The home indicator. The render does not include one, and a lit screen
+          without it reads as a mock-up.
+          rtl-physical-ok: horizontal centring, direction-independent. */}
+      <span
+        className="absolute bottom-[1.6%] left-1/2 h-[0.35%] w-[28%] -translate-x-1/2 rounded-pill" /* rtl-physical-ok: horizontal centring, direction-independent */
+        style={{ background: "rgba(255,255,255,0.75)" }}
+      />
     </div>
   );
 }
@@ -316,7 +344,7 @@ export function EditingScene({ progress }: { progress: MotionValue<number> }) {
         style={{ y: phoneY, willChange: "transform" }}
       >
         <PhoneFrame>
-          <div className="flex h-full w-full flex-col text-[0.85vh]">
+          <div className="flex h-full w-full flex-col text-[3cqw]">
             {/* ── The preview ── */}
             <div className="relative w-full flex-1 overflow-hidden">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -519,7 +547,7 @@ export function WarmupScene({ progress }: { progress: MotionValue<number> }) {
       >
         <PhoneFrame>
           <motion.div
-            className="absolute inset-x-0 top-0 text-[0.85vh]"
+            className="absolute inset-x-0 top-0 text-[3cqw]"
             style={{ y: feedY, willChange: "transform" }}
           >
             {FEED.map((src) => (

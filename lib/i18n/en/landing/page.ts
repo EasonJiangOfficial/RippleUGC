@@ -8,7 +8,7 @@
  * key defined twice is a TYPE error rather than a silent last-one-wins.
  *
  * ⛔ PREFIXES THIS FILE OWNS, AND ONLY THESE: `nav.`, `hero.`, `wordStack.`,
- * `pricing.`, `footer.`, `contact.`. `demo.`, `flow.`, `badge.`, `plan.` and `trial.`
+ * `brandRibbon.`, `pricing.`, `footer.`, `contact.`. `demo.`, `flow.`, `badge.`, `plan.` and `trial.`
  * belong to the other two fragments.
  *
  * ═══ ⬅️ SEVEN PREFIXES WERE DELETED ON 2026-09-03 ═════════════════════════
@@ -123,6 +123,16 @@ export const landingPage = {
   "wordStack.warmup": "warmup",
   "wordStack.posting": "posting",
   "wordStack.inspo": "inspo",
+
+  // ─── The brand ribbon (section three) ───────────────────────────────────
+  // The one string on the ribbon that is COPY. The thirty brand names on the
+  // band are proper nouns and stay literals at their own sites — see the
+  // exemption note at the top of this file.
+  //
+  // ⚠️ IT IS RENDERED TWICE, and both must read the same: once inside the SVG
+  // as an `<text>` on the curve, and once in the `sr-only` list that gives a
+  // screen reader the band's content without thirty repeating logos.
+  "brandRibbon.label": "used by creators at:",
 
 
   // ─── Pricing ────────────────────────────────────────────────────────────

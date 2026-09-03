@@ -92,40 +92,37 @@ const ALLOWED_SITES: Record<string, string[]> = {
   // A hairline on a ~2px-wide heat cell; any vocabulary value rounds it to a dot.
   "components/sapient/ScanResults.tsx": ["1"],
   /**
-   * THE WARM-UP SCENE'S iPHONE. Owner, 2026-09-03, describing the second
-   * landing section: *"It could be like a phone, an iPhone, and then it's like
-   * scrolling on the actual TikTok or Instagram feed"*.
+   * THE SCREEN CUT-OUT IN THE WORD-STACK SECTION'S PHONE SCENES.
    *
-   * A real iPhone's corner is about 11% of the device width. The largest role
-   * radius in the vocabulary is `--radius-card` (0.75rem = 12px), which on a
-   * ~240px frame reads as a cheap tablet and destroys the one thing the scene
-   * has to be recognisable as. `2.1rem` is the frame; `1.75rem` is the screen
-   * inside it, the frame's radius minus the 7px bezel.
+   * ⬅️ THIS ENTRY SHRANK FROM THREE VALUES TO ONE ON 2026-09-03, and the
+   * reason is worth keeping: the phone used to be DRAWN in CSS — a band, a
+   * bezel and a screen, three nested boxes, three radii. Owner: *"the phone
+   * graphic looks better but I can tell the buttons are fake make it actually
+   * photo realistic looking"*. It is a rendered PNG now
+   * (`public/landing/devices/phone-frame.png`), so the only radius the app
+   * still owns is the one clipping the scene content to the screen hole in
+   * that image.
    *
-   * ⬅️ THE VALUES CHANGED SHAPE ON 2026-09-03, and the new ones are strictly
-   * better than the `2.1rem` / `1.75rem` they replace. Owner, with an iPhone
-   * 15 reference: *"the phone should look like this"*. The frame is
-   * HEIGHT-driven, so its width is whatever the scene box leaves — about
-   * 390px on a 1440 desktop and about 135px on a 375 phone. A fixed `rem`
-   * corner was therefore right at one size and wrong at the other.
-   *
-   * These are `x% / y%` pairs: a percentage radius resolves against each axis
-   * separately, so a single `12%` on a 9:19.5 box gives a corner nearly twice
-   * as tall as it is wide. Each pair is that layer's own aspect worked out so
-   * the corner is CIRCULAR, at every width — which is what a `rem` could not
-   * do. Three layers, three pairs: the titanium band, the dark bezel inside
-   * it, and the screen inside that.
-   *
-   * ⛔ THREE VALUES, IN ONE FILE, FOR ONE OBJECT. This is not a licence for
-   * the landing page: `ALLOWED_SITES` is keyed by literal, so this file still
-   * fails on a FOURTH value, and every other radius in the word-stack section
-   * (the clips, the badges, the moodboard tiles, the platform pills, the
-   * island) is a vocabulary role.
+   * ⛔ AND IT IS MEASURED FROM THE PNG, NOT CHOSEN. The keying script reports
+   * the cut-out's corner radius as a percentage of the screen's own width and
+   * height; those are these two numbers. It is a PAIR because a percentage
+   * radius resolves per axis, so one value on a 9:19.5 box gives an ellipse.
+   * `--radius-card` (0.75rem) would put a 12px corner inside a 55px hole and
+   * show the bezel through the gap.
+   * ⚠️ THE ALLOWLISTED TEXT IS THE EXPRESSION, NOT THE VALUE, because that is
+   * what the scanner captures — see the "An expression, not a literal" note in
+   * `radiusEscapes` above. The value itself lives once, in the `DEVICE`
+   * constant beside the asset's other measurements, which is where it belongs:
+   * re-generate the PNG and every number moves together.
    */
   "components/landing/WordStackScenes.tsx": [
-    "12.5% / 5.77%",
-    "11.66% / 5.31%",
-    "9.9% / 4.4%",
+    // The measurement itself, in the `DEVICE` constant…
+    "16.015% / 7.332%",
+    // …and the reference to it at the style site. The scanner captures both
+    // spellings, and an expression survives whole (see the "An expression, not
+    // a literal" note in `radiusEscapes`), so both have to be named. The VALUE
+    // still exists in exactly one place in the source.
+    "DEVICE.screen.borderRadius",
   ],
 };
 

@@ -9,6 +9,7 @@ import { useTheme } from "@/lib/theme-context";
 // do not delete it.)
 import { HeroRivers } from "@/components/landing/HeroRivers";
 import { WordStack } from "@/components/landing/WordStack";
+import BrandRibbon from "@/components/landing/BrandRibbon";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp } from "lucide-react";
@@ -384,6 +385,21 @@ function LandingPageBody() {
           `scroll-snap-align`, so it never competes with the typeform stage
           below for the page's `y proximity` snap. */}
       <WordStack />
+
+      {/* ── SECTION 4: the brand ribbon ────────────────────────────
+          A white band winding across a full page of the SAME Klein blue the
+          word stack floods to.
+
+          ⛔ IT MOUNTS IMMEDIATELY AFTER `<WordStack />`, WITH NOTHING BETWEEN
+          THEM, AND THAT ADJACENCY IS THE FEATURE. Owner: *"when you reach the
+          bottom of the second section the blue from the right section should
+          flood and cover the screen like water and thats the transition to the
+          3rd section"*. The flood ends on a full-bleed `var(--landing-blue)`
+          frame and this section opens on the same token, so there is no seam
+          to see — no wrapper, no margin, no padding and no second blue. Put a
+          section between the two, or give either one a background of its own,
+          and the transition the flood exists for is gone. */}
+      <BrandRibbon />
 
       {/* ═══ EVERYTHING BETWEEN THE HERO AND PRICING WAS DELETED ═══════════
           Owner, 2026-09-03, walking down his own landing page a screenshot at

@@ -44,6 +44,9 @@ export const landing = {
   "wordStack.posting": "پوسٹنگ",
   "wordStack.inspo": "انسپو",
 
+  // ─── The brand ribbon (section three) ───────────────────────────────────
+  "brandRibbon.label": "ان برانڈز کے کری ایٹرز استعمال کرتے ہیں:",
+
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "آپ اصل میں کتنا",
   "pricing.headingAccent": "کما رہے ہیں",

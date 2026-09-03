@@ -57,6 +57,9 @@ export const landing = {
   "wordStack.posting": "posting",
   "wordStack.inspo": "inspo",
 
+  // ─── The brand ribbon (section three) ───────────────────────────────────
+  "brandRibbon.label": "dipakai kreator di:",
+
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "Sebenarnya berapa yang kamu",
   "pricing.headingAccent": "hasilkan",

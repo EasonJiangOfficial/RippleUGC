@@ -66,6 +66,22 @@ vi.mock("framer-motion", async () => {
     useScroll: () => ({ scrollYProgress: { on: () => () => {}, get: () => 0 } }),
     useTransform: () => 0,
     useMotionValue: () => ({ set: () => {}, get: () => 0, on: () => () => {} }),
+    /**
+     * ⬅️ ADDED 2026-09-03, and it is a MOCK GAP being closed, not an
+     * assertion being relaxed. `app/LandingClient.tsx` now mounts
+     * `<BrandRibbon />`, which subscribes to its own scroll progress with
+     * `useMotionValueEvent`; this mock did not export it, so every case below
+     * died on "No `useMotionValueEvent` export is defined on the
+     * `framer-motion` mock" before reaching a single expectation.
+     *
+     * A no-op is the right shape here: this suite is about whether the plan
+     * cards render before the typeform is finished, and it deliberately fakes
+     * the whole motion layer (`useScroll` reports 0 forever, `useTransform`
+     * returns 0) so that nothing on the page depends on a real scroll
+     * position. Subscribing to a value that never changes has nothing to
+     * deliver.
+     */
+    useMotionValueEvent: () => {},
     useSpring: () => ({ set: () => {}, get: () => 0, on: () => () => {} }),
     useReducedMotion: () => true,
     useInView: () => true,
