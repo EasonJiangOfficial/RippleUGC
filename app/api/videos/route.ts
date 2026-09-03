@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { deleteStorageObject } from "@/lib/storage";
+import { deleteStorageObject, deleteVideoObject } from "@/lib/storage";
 import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
 
@@ -43,7 +43,12 @@ async function deleteHandler(req: NextRequest) {
 
   const video = await prisma.video.findFirst({
     where: { id, userId: userId! },
-    select: { id: true, storagePath: true, thumbnailPath: true },
+    select: {
+      id: true,
+      storagePath: true,
+      thumbnailPath: true,
+      coverImagePath: true,
+    },
   });
   if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
@@ -64,9 +69,17 @@ async function deleteHandler(req: NextRequest) {
   // catch — if we cannot close the public hole, we do not proceed to delete.
   await revokeReviewLinksForVideo(video.id);
 
-  await deleteStorageObject(video.storagePath);
+  // `deleteVideoObject`, not `deleteStorageObject`: an Instagram publish caches
+  // a compatible encode beside the original, and nothing else ever names that
+  // key — deleting only `storagePath` bills for it forever.
+  await deleteVideoObject(video.storagePath);
   if (video.thumbnailPath) {
     await deleteStorageObject(video.thumbnailPath).catch(() => {});
+  }
+  // An uploaded published cover is a third object under this video. Best
+  // effort like the thumbnail — a stray cover is wasted bytes, not a leak.
+  if (video.coverImagePath) {
+    await deleteStorageObject(video.coverImagePath).catch(() => {});
   }
   await prisma.video.delete({ where: { id } });
 

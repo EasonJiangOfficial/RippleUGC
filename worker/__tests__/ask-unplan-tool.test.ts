@@ -148,6 +148,9 @@ function plannerRow(n: number, over: Record<string, unknown> = {}) {
     creativePhase: "NOT_STARTED",
     videoId: null,
     editedVideoId: null,
+    // listRemovableRows selects this and reads it without a fallback, so the
+    // staged-clip count that gates deletion can never silently become 0.
+    _count: { editAssets: 0 },
     ...over,
   };
 }
@@ -268,11 +271,17 @@ describe("worker/inspiration-ask — unplan_planner_rows", () => {
     prismaMock.trendVideo.findMany.mockResolvedValue([]);
     prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
     prismaMock.campaign.findMany.mockResolvedValue([]);
-    prismaMock.scheduledPost.findMany.mockResolvedValue([
-      plannerRow(1),
-      plannerRow(2),
-      plannerRow(3),
-    ]);
+    // Applies the query's OWN `where.id` for real. A mock that returned every
+    // row regardless could not tell a re-read scoped to specific ids from an
+    // unscoped top-N — which is precisely the confusion that let the post-LLM
+    // re-check drop legitimately picked rows.
+    prismaMock.scheduledPost.findMany.mockImplementation(
+      async (args?: { where?: { id?: { in: string[] } } }) => {
+        const all = [plannerRow(1), plannerRow(2), plannerRow(3)];
+        const ids = args?.where?.id?.in;
+        return ids ? all.filter((r) => ids.includes(r.id)) : all;
+      },
+    );
     createAskRemovalProposalMock.mockResolvedValue({
       ok: true,
       proposalId: PROPOSAL_ID,
@@ -593,6 +602,62 @@ describe("worker/inspiration-ask — unplan_planner_rows", () => {
       expect(createAskRemovalProposalMock).not.toHaveBeenCalled();
       expect(toolOutput().error).toBe("gone");
       expect(writtenAnswer()).not.toContain("ripple-proposal");
+    });
+  });
+
+  // ─── the re-check asks about the rows the model actually picked ───────────────
+  //
+  // It used to take a SECOND top-N with no campaign scope, while the list the
+  // model saw was built WITH the named deal's campaignIds and a limit. Two
+  // different queries, so a legitimately picked row could be absent from the
+  // re-read — and the caller drops any pick it cannot find. The creator's
+  // "clear the empty rows on this deal" then silently did nothing.
+
+  describe("⛔ the post-LLM re-check re-reads BY ID", () => {
+    it("asks for exactly the picked rows, not another top-N", async () => {
+      respond(
+        { call: { name: UNPLAN, args: JSON.stringify({ removeRefs: [1, 3] }) } },
+        { text: "Cleared those two." },
+      );
+
+      await run(jobData({ canPropose: true }));
+
+      // The last findMany is the re-check; it must name the picked ids.
+      const calls = prismaMock.scheduledPost.findMany.mock.calls;
+      const recheck = calls[calls.length - 1][0] as {
+        where: { id?: { in: string[] } };
+      };
+      expect(recheck.where.id?.in.sort()).toEqual(["post-1", "post-3"]);
+      // And both survive — neither is dropped for being outside a second top-N.
+      expect(storedItems().map((i) => i.postId)).toEqual(["post-1", "post-3"]);
+    });
+
+    it("still drops a picked row that gained footage since the model saw it", async () => {
+      respond(
+        { call: { name: UNPLAN, args: JSON.stringify({ removeRefs: [1, 3] }) } },
+        { text: "Cleared those two." },
+      );
+      let seen = 0;
+      prismaMock.scheduledPost.findMany.mockImplementation(
+        async (args?: { where?: { id?: { in: string[] } } }) => {
+          seen += 1;
+          // First call builds the list the model sees; the re-check comes after
+          // and finds post-3 filmed in the meantime.
+          const filmed = seen > 1;
+          const all = [
+            plannerRow(1),
+            plannerRow(2),
+            plannerRow(3, filmed ? { videoId: "vid-now" } : {}),
+          ];
+          const ids = args?.where?.id?.in;
+          return ids ? all.filter((r) => ids.includes(r.id)) : all;
+        },
+      );
+
+      await run(jobData({ canPropose: true }));
+
+      // Re-reading by id did NOT weaken the staleness guard.
+      expect(storedItems().map((i) => i.postId)).toEqual(["post-1"]);
     });
   });
 });

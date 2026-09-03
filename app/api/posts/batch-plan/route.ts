@@ -272,6 +272,61 @@ export async function POST(req: NextRequest) {
     const claimedPostByRef = new Map(claims.map((c) => [c.ref, c.postId]));
     const newItems = items.filter((i) => !claimedPostByRef.has(i.ref));
 
+    // ── The video on each new row must belong to the caller ────────────────
+    //
+    // ⛳ SAME SHAPE AS THE UGC-DEAL BLOCK ABOVE, AND FOR THE SAME REASON.
+    // `videoId` is client input. Without this a caller could attach ANOTHER
+    // creator's video id to a row on their OWN account: every later ownership
+    // filter checks the POST's userId, which is theirs, so the foreign video
+    // rode through. `GET /api/posts/[id]` then served that creator's
+    // `videoUrl`, and `DELETE /api/posts/[id]` destroyed the storage object and
+    // the Video row — cascading to the victim's own planner rows.
+    //
+    // Both sibling writers already check this (`POST /api/posts` and
+    // `PATCH /api/posts/[id]`); only the batch door was open.
+    //
+    // Scoped to `newItems`: a replay returns an existing post and writes no
+    // videoId, so re-checking it could only refuse a legitimate retry whose
+    // video has since been deleted.
+    //
+    // ONE query for the batch, like the deal block: no per-item round trip, and
+    // every offending row is named at once rather than just the first.
+    const videoIdsInPlay = [
+      ...new Set(
+        newItems
+          .map((i) => i.videoId)
+          .filter((id): id is string => typeof id === "string" && id.length > 0),
+      ),
+    ];
+    if (videoIdsInPlay.length > 0) {
+      const ownedVideos = await prisma.video.findMany({
+        where: { id: { in: videoIdsInPlay }, userId: userId! },
+        select: { id: true },
+      });
+      const owned = new Set(ownedVideos.map((v) => v.id));
+      const refusedVideoIds = videoIdsInPlay.filter((id) => !owned.has(id));
+      if (refusedVideoIds.length > 0) {
+        // ONE neutral sentence for "not yours" and "does not exist" alike —
+        // those two must stay indistinguishable. `refusedRefs` echoes only refs
+        // the caller already sent, so this is not an enumeration oracle.
+        const refused = new Set(refusedVideoIds);
+        const refusedRefs = newItems
+          .filter((i) => typeof i.videoId === "string" && refused.has(i.videoId))
+          .map((i) => i.ref);
+        return NextResponse.json(
+          {
+            error:
+              refusedRefs.length === newItems.length
+                ? "Nothing was planned: that video isn't available any more. Re-pick it, then try again."
+                : `Nothing was planned: ${refusedRefs.length} of ${newItems.length} rows use a video that isn't available any more. Re-pick it on those rows, then try again.`,
+            reason: "VIDEO_UNAVAILABLE",
+            refusedRefs,
+          },
+          { status: 404 },
+        );
+      }
+    }
+
     // ── THE WHOLE-BATCH GATE ───────────────────────────────────────────────
     if (newItems.length > 0) {
       // `remainingPostsToday` is two queries, so it is only asked for when

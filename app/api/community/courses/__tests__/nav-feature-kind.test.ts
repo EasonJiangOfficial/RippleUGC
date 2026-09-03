@@ -99,7 +99,7 @@ function lessonOfKind(kind: "COURSE" | "RECORDED_CALLS") {
 }
 function playbackLessonOfKind(kind: "COURSE" | "RECORDED_CALLS") {
   return {
-    videoPath: "communities/comm-1/l1.mp4",
+    videoPath: `community-courses/${ORG}/l1/11111111-1111-4111-8111-111111111111.mp4`,
     pdfPath: null,
     transcodedPath: null,
     transcodeStatus: null,

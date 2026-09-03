@@ -73,6 +73,22 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ Advisory TikTok/YouTube notice (PLATFORM_DEGRADED) ═══════════════
+  // The REAL banner inside the REAL shell chrome. Two things are being
+  // judged: that it reads as "two platforms are unreliable" and never as the
+  // posting-paused kill switch, and that it sits IN FLOW above the sidebar
+  // header and the 390px mobile menu button rather than covering them.
+  {
+    slug: "platform-degraded-banner",
+    path: "/review/harness/app-chrome?banners=degraded",
+    settleMs: 400,
+  },
+  {
+    // The same shell with the flag unset: the row must be absent entirely.
+    slug: "platform-degraded-banner-off",
+    path: "/review/harness/app-chrome?banners=none",
+    settleMs: 400,
+  },
   // ═══ Settings → "What people see" (fix/settings-visibility-data-loss) ═══
   // The REAL AudienceVisibilityCard, loaded vs load-FAILED side by side. The
   // failed-load column is the state the data-loss bug lived in: Save must be
@@ -2265,6 +2281,19 @@ const SURFACES: Surface[] = [
         .getByRole("button", { name: "Over time" })
         .click();
     },
+  },
+  // ═══ Standalone inspiration transcription tool (feat/inspiration-transcribe) ═══
+  // The REAL TranscribeUrlPanel in six states at once: empty, the 202 poll,
+  // a returned transcript, an exhausted daily ASR budget (must read as
+  // "try later" and drop the Retry control), the TikTok download-quota
+  // refusal rendered verbatim (Retry KEPT), and a private/deleted post.
+  // `settleMs` covers the harness driving the real input + submit and the
+  // panel's two client-stubbed fetches settling — `networkidle` cannot see
+  // them because nothing reaches the network.
+  {
+    slug: "inspiration-transcribe-url",
+    path: "/review/harness/inspiration-transcribe-url",
+    settleMs: 700,
   },
 ];
 

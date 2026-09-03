@@ -6,11 +6,7 @@ import Link from "next/link";
 
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import {
-  TRIAL_FREE_POSTS,
-  trialPostsRemaining,
-  trialRemainingSentence,
-} from "@/app/trial-copy";
+import { trialRemainingSentence } from "@/app/trial-copy";
 import {
   LayoutDashboard,
   Share2,
@@ -149,6 +145,22 @@ const editingNavItem: CreatorNavItem = {
   name: "Editing",
   href: "/editing",
   icon: Film,
+};
+
+/**
+ * The teaser row every OTHER creator sees. Owner directive 2026-08-31:
+ * *"put editing in the navbar and grey it out and when someone clicks or
+ * hovers on it, it says coming soon"*. It reuses the existing `locked`
+ * affordance (greyed, lock icon, native title on hover, toast on click,
+ * sr-only reason, href neutralized to "#") rather than inventing a second
+ * disabled style — so it is announced and behaves exactly like an
+ * onboarding-locked row. NOT a plan gate: no upgrade unlocks it, which is
+ * why the copy promises a date-less "Coming soon" and nothing else.
+ */
+const editingComingSoonNavItem: CreatorNavItem = {
+  ...editingNavItem,
+  locked: true,
+  lockReason: "Coming soon",
 };
 
 // Referrals lives in the account dropdown (bottom of the sidebar), not the
@@ -329,8 +341,7 @@ interface PlanData {
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
-    trialPostsUsed: number;
-    trialPostsLimit: number;
+    daysLeft: number;
     trialEndsAt?: string | null;
     postsUsed: number;
     postsLimit: number;
@@ -624,7 +635,9 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     // Appended, not spliced into the module-level array: the array identity of
     // `creatorNavigation`/`creatorCoreNavigation` is compared elsewhere, and a
     // per-session item must not mutate a module-level constant.
-    ...(showEditingNav ? [editingNavItem] : []),
+    // Always present now — live for the few sessions the server says have an
+    // editor, a greyed "Coming soon" teaser for everyone else.
+    showEditingNav ? editingNavItem : editingComingSoonNavItem,
   ]
     .filter((item) => !item.proOnly || hasProAccess)
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps));
@@ -963,11 +976,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const userPlan = planData.plan;
   const isTrialUser = planData.trialUser ?? false;
   const trialExpired = planData.trial?.trialExpired ?? false;
-  // ⚠️ POSTS, NOT DAYS (owner ruling 2026-08-15). The trial ends after
-  // TRIAL_FREE_POSTS posted videos and has no clock, so this rail renders
-  // videos remaining. `trial.daysLeft` no longer exists in the payload.
-  const trialPostsUsed = planData.trial?.trialPostsUsed ?? 0;
-  const trialPostsLeft = trialPostsRemaining(trialPostsUsed);
+  const trialDaysLeft = planData.trial?.daysLeft ?? 0;
 
   // Pro expiry countdown — bar fills up as expiry approaches (more filled = less time left)
   const planExpiresAt = planData.planExpiresAt ? new Date(planData.planExpiresAt) : null;
@@ -979,11 +988,9 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   // Bar shows time remaining: full = lots of time, drains toward empty as expiry nears
   const expiryProgress = isExpiring ? Math.max(0, Math.min(1, daysLeft / totalDays)) : 0;
 
-  // Trial progress bar: full = all five videos left, drains as they are posted.
-  // Use isTrialUser (which implies isTrialing) to avoid stale-state issues.
-  const trialProgress = isTrialUser
-    ? Math.max(0, Math.min(1, trialPostsLeft / TRIAL_FREE_POSTS))
-    : 0;
+  // Trial progress bar: full = lots of time, drains as trial nears end
+  // Use isTrialUser (which implies isTrialing) to avoid stale-state issues
+  const trialProgress = isTrialUser ? Math.max(0, Math.min(1, trialDaysLeft / 7)) : 0;
 
   return (
     <TooltipProvider delayDuration={0}>
@@ -1280,7 +1287,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
         <div className="mx-3 mb-3 rounded-xl border border-themed bg-[var(--surface-secondary)] p-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-label font-medium text-themed">
-              {trialRemainingSentence(trialPostsUsed)}
+              {trialRemainingSentence(trialDaysLeft)}
             </span>
           </div>
           <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-hover)]">
@@ -1308,7 +1315,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           <div className="mb-2 flex items-center gap-1.5">
             <AlertTriangle className="h-3.5 w-3.5 text-[var(--color-danger)]" />
             <span className="text-label font-medium text-themed">
-              Free posts used up
+              Trial expired
             </span>
           </div>
           <p className="mb-2 text-label text-themed-dim">

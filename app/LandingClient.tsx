@@ -1,11 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import {
-  TRIAL_FREE_POSTS,
-  TRIAL_LIMIT_SENTENCE,
-  TRIAL_SHORT_LABEL,
-} from "@/app/trial-copy";
+import { TRIAL_LIMIT_SENTENCE, TRIAL_SHORT_LABEL } from "@/app/trial-copy";
 import dynamic from "next/dynamic";
 
 // Draggable 3D brain (react-three-fiber) — client-only, no SSR. Powers the
@@ -2525,7 +2521,7 @@ export default function LandingClient() {
             className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
           >
             <h3 className="text-3xl font-bold text-gray-900 leading-none">Free</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">After your {TRIAL_FREE_POSTS} free posts</p>
+            <p className="text-sm text-gray-400 mt-2 mb-6">After your {TRIAL_SHORT_LABEL} ends</p>
             <div className="flex items-baseline">
               <span className="text-6xl font-extrabold text-gray-900 leading-none tracking-tight">$0</span>
               <span className="text-gray-400 text-sm ml-2">/forever</span>
@@ -2672,7 +2668,7 @@ export default function LandingClient() {
               >
                 Start free trial
               </Link>
-              <p className="text-center text-xs text-gray-400 mt-3">Your {TRIAL_SHORT_LABEL} start on Max. Cancel anytime.</p>
+              <p className="text-center text-xs text-gray-400 mt-3">Your {TRIAL_SHORT_LABEL} starts on Max. Cancel anytime.</p>
             </div>
           </motion.div>
 

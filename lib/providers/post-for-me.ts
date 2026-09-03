@@ -53,6 +53,7 @@ import {
   type IncrementalSyncOptions,
 } from "@/lib/scrape/incremental-sync";
 import type {
+  MediaCover,
   PostingProvider,
   PublishOptions,
   PublishResult,
@@ -78,6 +79,8 @@ import {
 } from "./normalize-facebook-post-id";
 import {
   PHANTOM_MERGE_RACE_LOST,
+  PHANTOM_MERGE_PHANTOM_CHANGED,
+  causalIdRefusesPair,
   PHANTOM_MERGE_WINDOW_MS,
   inheritedPaySnapshot,
   phantomMergeSkipReason,
@@ -86,11 +89,16 @@ import {
 } from "./phantom-duplicate";
 import {
   buildBatchPublishBody,
+  buildPfmMediaItem,
   demuxBatchResults,
   type BatchPublishTarget,
   type DemuxedBatchResult,
   type PfmSocialPostResult as PfmBatchResult,
 } from "./pfm-batch";
+import {
+  pfmConnectPlatformSlug,
+  pfmPlatformSlug,
+} from "./pfm-tiktok-business";
 import { resolvePfmInstagramConnectionType } from "./pfm-instagram-connection";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -117,16 +125,22 @@ function pfmHeaders(): Record<string, string> {
   };
 }
 
+/**
+ * The outbound platform slug for one account.
+ *
+ * Verified against PFM OpenAPI CreateSocialAccountDto.platform enum
+ * (api.postforme.dev/docs, fetched 2026-06-09 for facebook, re-fetched
+ * 2026-09-01 for tiktok_business).
+ *
+ * ⚠️ TikTok is TWO slugs, picked PER ACCOUNT from the stored
+ * `providerPlatformSlug` — never globally. See lib/providers/pfm-tiktok-business.ts
+ * for why flipping it globally would break every connected account at once.
+ */
 function platformSlug(
   platform: Platform,
-): "instagram" | "tiktok" | "youtube" | "facebook" {
-  if (platform === "INSTAGRAM") return "instagram";
-  if (platform === "TIKTOK") return "tiktok";
-  if (platform === "YOUTUBE") return "youtube";
-  // Verified against PFM OpenAPI CreateSocialAccountDto.platform enum
-  // (api.postforme.dev/docs, fetched 2026-06-09): the slug is "facebook".
-  if (platform === "FACEBOOK") return "facebook";
-  throw new Error(`POST_FOR_ME does not support platform ${platform}`);
+  storedSlug?: string | null,
+): "instagram" | "tiktok" | "tiktok_business" | "youtube" | "facebook" {
+  return pfmPlatformSlug(platform, storedSlug);
 }
 
 /**
@@ -342,21 +356,28 @@ export function pfmFailureDetail(result: PfmSocialPostResult): string {
 }
 
 /**
- * True when a publish error is TikTok's rolling 24-hour active-creator cap
- * (`reached_active_user_cap`). This is a TRANSIENT TikTok platform limit on the
- * publishing API client (it applies to audited + unaudited clients and resets
- * within ~24h) — NOT a content, auth, or RippleUGC error. Retrying before the
- * window resets cannot succeed; the permanent lift is a TikTok quota-increase
- * request on the API client. Callers use this to surface an actionable message
- * + a rate-limit (429) instead of a generic hard failure.
+ * True when a publish error is TikTok's active-creator cap
+ * (`reached_active_user_cap`). This caps how many DISTINCT CREATORS may post
+ * through ONE API client in a rolling 24-hour window, and it is SHARED by every
+ * creator publishing through our provider's TikTok client — NOT a per-creator
+ * daily posting cap, and NOT a content, auth, or RippleUGC error. It does not
+ * clear on a clock: it is lifted by getting the client audited or its quota
+ * raised (TikTok only accepts a quota-increase request AFTER the cap is hit).
+ * Callers use this to surface a truthful message + a rate-limit (429) instead
+ * of a generic hard failure.
  */
 export function isTikTokRateCapError(message: string): boolean {
   return /reached_active_user_cap|active[_ ]user[_ ]cap/i.test(message);
 }
 
-/** User-facing copy for the TikTok daily-cap case. */
+/**
+ * User-facing copy for the shared active-creator cap. It must NOT call this a
+ * daily posting cap, promise a clock reset, or tell the creator there is
+ * nothing to do — none of that is true, and Ripple (not the creator) is the
+ * one who has to act. Pinned by lib/providers/__tests__/tiktok-rate-cap.test.ts.
+ */
 export const TIKTOK_RATE_CAP_MESSAGE =
-  "TikTok's daily posting cap was reached — this is a TikTok limit on the publishing app (not RippleUGC) that resets within ~24 hours. We'll automatically retry this post once the cap resets, so you don't need to do anything.";
+  "TikTok caps how many creators can post through Ripple's TikTok app in a 24-hour window, and that cap is full right now. Nothing is wrong with your account or your video. Ripple keeps retrying this post in the background. If it still can't get through, Ripple has to raise the cap with TikTok, which isn't something you can fix.";
 
 interface PfmSocialPostResponse {
   id: string;
@@ -418,7 +439,12 @@ export const postForMeProvider: PostingProvider = {
     if (returnUrl) callbackUrl.searchParams.set("returnUrl", returnUrl);
 
     const body: Record<string, unknown> = {
-      platform: platformSlug(platform),
+      // A NEW connect always starts on the current rail — for TikTok that is
+      // `tiktok_business`, which PFM requires be named at auth-url time
+      // ("You must specify the tiktok_business platform enum when generating
+      // the auth URL"). Existing accounts are untouched: they publish under
+      // the slug stored on their own row, resolved in `publish` below.
+      platform: pfmConnectPlatformSlug(platform),
       external_id: userId,
       // permissions=feeds enables sync of native posts (not just ones
       // published through Post for Me). Without it, GET feeds is empty.
@@ -486,7 +512,10 @@ export const postForMeProvider: PostingProvider = {
         `ConnectedAccount ${account.id} has no providerAccountId. Reconnect via Post for Me`,
       );
     }
-    const platform = platformSlug(account.platform);
+    // PER ACCOUNT, never global: a row connected under `tiktok` keeps
+    // publishing as `tiktok`; only a row reconnected onto TikTok Business
+    // carries `tiktok_business`.
+    const platform = platformSlug(account.platform, account.providerPlatformSlug);
 
     const platform_configurations: Record<string, unknown> = {};
     if (platform === "instagram") {
@@ -512,11 +541,14 @@ export const postForMeProvider: PostingProvider = {
           ? { trial_reel_type: trialReelType }
           : { share_to_feed: true }),
       };
-    } else if (platform === "tiktok") {
+    } else if (platform === "tiktok" || platform === "tiktok_business") {
       if (!options.tiktok) {
         throw new Error("TikTok publish requires options.tiktok");
       }
-      platform_configurations.tiktok = {
+      // Keyed by the account's OWN slug. PFM's PostConfigurationsDto carries a
+      // `tiktok` key and a separate `tiktok_business` key; sending the wrong
+      // one for the account's connection type silently drops the config.
+      platform_configurations[platform] = {
         caption: options.caption,
         // PFM only accepts "public" | "private" — see mapTikTokPrivacy
         // for why FRIENDS / FOLLOWERS collapse to public.
@@ -532,10 +564,18 @@ export const postForMeProvider: PostingProvider = {
         throw new Error("YouTube publish requires options.youtube");
       }
       // Field names verified against PFM OpenAPI YoutubeConfigurationDto
-      // (https://api.postforme.dev/docs, 2026-05-20): title, privacy_status
-      // ("public" | "private" | "unlisted"), made_for_kids (boolean). The
-      // video description rides on the top-level `caption`. PFM has NO
-      // category_id field — categoryId is honored only on the direct path.
+      // (https://api.postforme.dev/docs, re-verified 2026-08-31): title,
+      // privacy_status ("public" | "private" | "unlisted"), made_for_kids
+      // (boolean). The video description rides on the top-level `caption`.
+      //
+      // ⚠️ CORRECTED 2026-08-31: this comment used to claim "PFM has NO
+      // category_id field". That was true on 2026-05-20 and is FALSE now —
+      // the live DTO carries category_id, description, tags,
+      // default_language, localizations, embeddable, license,
+      // public_stats_viewable, publish_at and recording_date. We still send
+      // only the three fields below; wiring `categoryId` through to PFM is
+      // real work with its own decisions, not a comment fix, so it stays on
+      // the direct path only until someone picks it up deliberately.
       platform_configurations.youtube = {
         title: options.youtube.title,
         privacy_status: options.youtube.privacyStatus,
@@ -560,7 +600,7 @@ export const postForMeProvider: PostingProvider = {
           ? " "
           : options.caption,
       social_accounts: [providerAccountId],
-      media: [{ url: options.videoUrl }],
+      media: [buildPfmMediaItem(options.videoUrl, options.cover)],
       external_id: buildExternalId(account, options),
       platform_configurations,
     };
@@ -766,6 +806,11 @@ export const postForMeProvider: PostingProvider = {
           // survives someone widening that clause.
           viewCount: true,
           viewsSyncedAt: true,
+          // The CAUSAL id. `PostTarget.providerPostId` is the PFM
+          // `social_post_id` recorded when WE published this video; a feed
+          // item produced by that publish carries the same id. Both matching
+          // passes below use it as a REFUSAL — see `causalIdRefusesPair`.
+          scheduledPostTarget: { select: { providerPostId: true } },
         },
       })
     ).filter((p) => !seenPostIds.has(p.platformPostId));
@@ -884,23 +929,50 @@ export const postForMeProvider: PostingProvider = {
             }
           }
         }
-        // `posted_at` is OPTIONAL on PFM's PlatformPostDto, and an item without
-        // one has no time to measure a window against. The old
+        // Does this account already hold a row for this native id? Read
+        // BEFORE the timestamp guard below, because its stored `postedAt` is
+        // the fallback that guard uses, and again below to decide whether a
+        // phantom can be promoted onto this id.
+        const existingNative = await prisma.platformPost.findUnique({
+          where: {
+            connectedAccountId_platformPostId: {
+              connectedAccountId: account.id,
+              platformPostId,
+            },
+          },
+          select: { id: true, postedAt: true },
+        });
+        // `posted_at` is OPTIONAL on PFM's PlatformPostDto, and an item
+        // without one has no time to measure a window against. The old
         // `: new Date()` fallback read "unknown" as "posted NOW", which places
         // the row back INSIDE the freeze window: `isFrozen` computes false and
         // the update below UN-FREEZES a post whose views were already final,
         // resuming both view rewrites and pay counting on it. It also stamps
-        // that fabricated timestamp onto `postedAt` itself.
+        // that fabricated timestamp onto `postedAt` itself. Measured on
+        // production 2026-08-25: 22 non-Ripple rows carry the fabricated
+        // timestamp (postedAt within 2s of createdAt) and all 22 read
+        // `viewsFrozen=false`.
         //
-        // Skipped instead — the same convention #1554 applied to the
-        // phantom-merge pass below ("an item with NO posted_at has no time to
-        // compare"). Counted as an error, like an item with no id, so a
-        // provider that starts omitting the field shows up in the sync result
-        // instead of silently corrupting freeze state. Measured on production
-        // 2026-08-25: 22 non-Ripple rows carry the fabricated timestamp
-        // (postedAt within 2s of createdAt) and all 22 read `viewsFrozen=false`.
-        const postedAt = item.posted_at ? new Date(item.posted_at) : null;
-        if (!postedAt || !Number.isFinite(postedAt.getTime())) {
+        // The fix for that skipped the WHOLE item — which threw away good view
+        // data on the UPDATE path. An existing row already holds a
+        // trustworthy `postedAt`; a later response carrying a fresh view count
+        // but omitting the optional timestamp then updated nothing at all, and
+        // pay kept running on a stale count. Creators are paid on views, so a
+        // discarded reading is a money defect of its own.
+        //
+        // So: fall back to the STORED timestamp, never to `new Date()`. The
+        // CREATE path still refuses — there is no stored value to fall back
+        // to, `existingNative` is null, and the item is counted as an error
+        // exactly as before, so a provider that starts omitting the field
+        // still shows up in the sync result. `postedAt` is only ever WRITTEN
+        // on create and on promotion, both of which require `!existingNative`,
+        // so the fallback value can never be stamped onto a row.
+        const feedPostedAt = item.posted_at ? new Date(item.posted_at) : null;
+        const postedAt =
+          feedPostedAt && Number.isFinite(feedPostedAt.getTime())
+            ? feedPostedAt
+            : (existingNative?.postedAt ?? null);
+        if (!postedAt) {
           errors++;
           continue;
         }
@@ -943,15 +1015,6 @@ export const postForMeProvider: PostingProvider = {
         // unique key is taken). Remaining phantoms are merged onto their
         // twins AFTER the loop — see the post-loop pass below — so a split
         // pair heals on the next sync instead of staying stranded forever.
-        const existingNative = await prisma.platformPost.findUnique({
-          where: {
-            connectedAccountId_platformPostId: {
-              connectedAccountId: account.id,
-              platformPostId,
-            },
-          },
-          select: { id: true },
-        });
         if (!existingNative) {
           const itemCap = normCaption(item.caption);
           let bestPhantom: (typeof ripplePhantoms)[number] | null = null;
@@ -960,6 +1023,16 @@ export const postForMeProvider: PostingProvider = {
             for (const p of ripplePhantoms) {
               if (consumedPhantomIds.has(p.id)) continue;
               if (normCaption(p.caption) !== itemCap) continue;
+              // Proven different publishes — caption equality is a
+              // coincidence, not evidence.
+              if (
+                causalIdRefusesPair(
+                  item.social_post_id,
+                  p.scheduledPostTarget?.providerPostId,
+                )
+              ) {
+                continue;
+              }
               const diff = Math.abs(
                 (p.postedAt?.getTime() ?? 0) - postedAt.getTime(),
               );
@@ -1200,6 +1273,17 @@ export const postForMeProvider: PostingProvider = {
           );
           if (!canonical) continue;
           if (normCaption(item.caption) !== phantomCap) continue;
+          // Proven different publishes — see `causalIdRefusesPair`. This
+          // path DELETES a row, so a provable non-match must never reach the
+          // caption + window heuristic.
+          if (
+            causalIdRefusesPair(
+              item.social_post_id,
+              phantom.scheduledPostTarget?.providerPostId,
+            )
+          ) {
+            continue;
+          }
           // An item with NO posted_at has no time to compare. The old
           // `?? new Date()` fallback made "unknown" read as "right now",
           // which can only ever fabricate a match.
@@ -1271,11 +1355,11 @@ export const postForMeProvider: PostingProvider = {
         };
         const skip = phantomMergeSkipReason(pay);
         if (skip) {
-          if (skip === "phantom-is-paying") {
+          if (skip === "phantom-is-paying" || skip === "phantom-has-override") {
             console.warn(
               `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
                 `phantom=${c.phantom.id} twin=${c.twinId} ` +
-                `reason=phantom-is-paying pays=$${phantomPayoutDollars(pay)}`,
+                `reason=${skip} pays=$${phantomPayoutDollars(pay)}`,
             );
           }
           continue;
@@ -1283,7 +1367,30 @@ export const postForMeProvider: PostingProvider = {
         try {
           // Delete first so UNIQUE scheduledPostTargetId is free for the twin.
           await prisma.$transaction(async (tx) => {
-            await tx.platformPost.delete({ where: { id: c.phantom.id } });
+            // ⚠️ COMPARE-AND-SWAP, exactly like the twin's link write below.
+            // Every field named here is one the pre-flight guards read
+            // OUTSIDE this transaction, and all three worker services run
+            // this sync concurrently. In that gap a rival can promote this
+            // phantom onto the native id (`platformPostId` changes and it
+            // stops being a phantom), relink it to a different
+            // `scheduledPostTargetId`, or record real views onto it. A
+            // delete by primary key destroys that work AND writes the stale
+            // target + stale pay snapshot onto the twin — silently, because
+            // the twin is still unlinked so `linked.count === 1` and no
+            // P2002 is raised. Re-asserting the state inside the transaction
+            // is the only thing that closes it.
+            const removed = await tx.platformPost.deleteMany({
+              where: {
+                id: c.phantom.id,
+                platformPostId: c.phantom.platformPostId,
+                scheduledPostTargetId: c.phantom.scheduledPostTargetId,
+                viewCount: 0,
+                viewsSyncedAt: null,
+              },
+            });
+            if (removed.count === 0) {
+              throw new Error(PHANTOM_MERGE_PHANTOM_CHANGED);
+            }
             if (c.phantom.scheduledPostTargetId) {
               // ⚠️ COMPARE-AND-SWAP, not a bare update. `c.twinTargetId` was
               // read at candidate-collection time, outside this transaction,
@@ -1324,6 +1431,17 @@ export const postForMeProvider: PostingProvider = {
               `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
                 `phantom=${c.phantom.id} twin=${c.twinId} ` +
                 `reason=twin-linked-concurrently`,
+            );
+            continue;
+          }
+          if (
+            err instanceof Error &&
+            err.message === PHANTOM_MERGE_PHANTOM_CHANGED
+          ) {
+            console.warn(
+              `[POST_FOR_ME sync] account=${account.id} skip phantom merge ` +
+                `phantom=${c.phantom.id} twin=${c.twinId} ` +
+                `reason=phantom-changed-concurrently`,
             );
             continue;
           }
@@ -1562,6 +1680,7 @@ export async function publishBatchPostForMe(params: {
   caption: string;
   platformCaption?: string;
   videoUrl: string;
+  cover?: MediaCover;
   externalId: string;
   onProviderPostCreated?: (providerPostId: string) => Promise<void>;
 }): Promise<BatchPublishResult> {
@@ -1570,7 +1689,7 @@ export async function publishBatchPostForMe(params: {
     params.caption,
     params.videoUrl,
     params.externalId,
-    { platformCaption: params.platformCaption },
+    { platformCaption: params.platformCaption, cover: params.cover },
   );
 
   // Same non-idempotent create semantics as the single publish: retry ONLY on

@@ -91,7 +91,7 @@ beforeEach(() => {
 });
 
 const PROFILE_PIC = {
-  storagePath: "portfolio-assets/abc/pic.jpg",
+  storagePath: "portfolio-assets/abcpicasset0000000000000.jpg",
   mimeType: "image/jpeg",
   // Claimed size is tiny — the point of these tests is that this claim is
   // NEVER trusted for a size decision once headObject is available.
@@ -136,7 +136,7 @@ describe("POST /api/portfolio/submit re-derives asset size/type from S3", () => 
 
   it("applies the higher 100 MB video cap (not the 25 MB default) to an EXAMPLE_VIDEO asset", async () => {
     const video = {
-      storagePath: "portfolio-assets/vid/clip.mp4",
+      storagePath: "portfolio-assets/clipvideo000000000000000.mp4",
       mimeType: "video/mp4",
       sizeBytes: 1000, // claim irrelevant
     };
@@ -150,7 +150,7 @@ describe("POST /api/portfolio/submit re-derives asset size/type from S3", () => 
 
   it("still rejects an EXAMPLE_VIDEO whose REAL size is over its own 100 MB cap", async () => {
     const video = {
-      storagePath: "portfolio-assets/vid/clip.mp4",
+      storagePath: "portfolio-assets/clipvideo000000000000000.mp4",
       mimeType: "video/mp4",
       sizeBytes: 1000,
     };
@@ -168,7 +168,7 @@ describe("POST /api/portfolio/submit re-derives asset size/type from S3", () => 
     // total is 270 MB, over the 250 MB aggregate cap. The claimed total
     // (3000 bytes) would have sailed through the old check.
     const mkVideo = (i: number) => ({
-      storagePath: `portfolio-assets/vid/clip${i}.mp4`,
+      storagePath: `portfolio-assets/clipvideo00000000000000${i}.mp4`,
       mimeType: "video/mp4",
       sizeBytes: 1000,
     });

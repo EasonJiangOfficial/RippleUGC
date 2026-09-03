@@ -48,11 +48,22 @@ import {
   categoryEnvVarFor,
   discordCreatorRoleId,
   discordEditorRoleId,
-  resolveChannelCategoryId,
+  resolveChannelCategoryIds,
+  nextOverflowCategoryEnvVar,
   getDiscordProvisioningConfig,
   warnOnWideDiscordStaffGrant,
   type DiscordProvisioningConfig,
 } from "./community-config";
+import {
+  buildChannelCapacity,
+  describeCategoryRoom,
+  guildRoom,
+  pickCategoryWithRoom,
+  reserveChannelSlot,
+  DISCORD_GUILD_CHANNEL_CAP,
+  DISCORD_GUILD_WARN_ROOM,
+  type DiscordChannelCapacity,
+} from "./capacity";
 import {
   buildChannelCreatePayload,
   buildPrivateChannelOverwrites,
@@ -66,6 +77,7 @@ import {
   removeGuildMemberRole,
   replaceChannelOverwrites,
   createGuildChannel,
+  listGuildChannels,
   listGuildMembers,
   postChannelMessage,
   type DiscordFailure,
@@ -225,6 +237,16 @@ export interface ProvisionSummary {
   readonly roleWrites?: number;
   /** Channels whose permission overwrites were re-applied this tick. */
   readonly overwriteRepairs?: number;
+  /**
+   * Members skipped because every configured category (or the guild itself) is
+   * full. NOT counted in `failed` — nothing is wrong with these members and
+   * their `failedAttempts` is untouched; they need an operator to add a
+   * category, which the `stoppedReason` names by env var.
+   */
+  readonly capacityBlocked?: number;
+  /** Channels the guild holds, against Discord's 500 cap. Absent when the
+   *  channel listing failed this tick. */
+  readonly channelsUsed?: number;
 }
 
 const EMPTY_SUMMARY: ProvisionSummary = {
@@ -489,10 +511,24 @@ export async function provisionMemberChannels(
    * behaviour without having to know the budget exists.
    */
   roleBudget: number = 2,
+  /**
+   * The tick's live channel occupancy, from ONE `listGuildChannels` call (see
+   * `lib/discord/capacity.ts`). Omitted/null = no listing this tick, and the
+   * capacity checks are skipped entirely — exactly today's behaviour.
+   */
+  capacity: DiscordChannelCapacity | null = null,
 ): Promise<
   | { status: "created"; editorRoleGranted?: boolean; roleWrites?: number }
   | { status: "already"; editorRoleGranted?: boolean; roleWrites?: number }
-  | { status: "skipped"; reason: string; editorRoleGranted?: boolean; roleWrites?: number }
+  | {
+      status: "skipped";
+      reason: string;
+      /** Skipped because there is nowhere to put the channel, not because of
+       *  anything about this member. Counted separately by the tick. */
+      capacityBlocked?: boolean;
+      editorRoleGranted?: boolean;
+      roleWrites?: number;
+    }
   | { status: "failed"; failure: DiscordFailure; editorRoleGranted?: boolean; roleWrites?: number }
 > {
   const discordUserId = member.user?.id;
@@ -618,7 +654,7 @@ export async function provisionMemberChannels(
   // ── 2b. EVERY CHANNEL NEEDS A CATEGORY, AND THE TWO ARE NOT THE SAME ONE.
   //
   // Owner, 2026-08-15: a creator's support chat and their editor chat live in
-  // DIFFERENT categories. `resolveChannelCategoryId` is the only thing that
+  // DIFFERENT categories. `resolveChannelCategoryIds` is the only thing that
   // decides which, precisely so no caller has to choose between three
   // similarly-named ids ("Ripple-Creator", "Editor-chats", "Editors") — see
   // that function's docblock for the trap.
@@ -639,32 +675,84 @@ export async function provisionMemberChannels(
   // nothing is wrong with this member. The moment the id is set the next tick
   // provisions them normally, and nothing tells the
   // creator a channel is coming that is not.
-  const missingCategory = (["support", "editing"] as const).find(
-    (kind) => resolveChannelCategoryId(config, kind, isEditor) === null,
+  //
+  // ⚠️ ONLY THE KINDS STILL MISSING ARE CHECKED. A row with `supportChannelId`
+  // set and `editingChannelId` null is HALF PROVISIONED — a real production
+  // state, created when the support channel succeeded and the editing one hit
+  // the category ceiling — and it needs exactly one more channel. Judging it on
+  // both categories would let an unrelated support-side problem hold its
+  // missing channel hostage forever. "Refuse both or create both" still holds
+  // for a fresh row, where both kinds are missing and both are checked.
+  const plan: Array<{ kind: ProvisionedChannelKind; field: "supportChannelId" | "editingChannelId" }> = [
+    { kind: "support", field: "supportChannelId" },
+    { kind: "editing", field: "editingChannelId" },
+  ];
+  const needed = plan.filter((step) => !row[step.field]);
+
+  const missingCategory = needed.find(
+    (step) => resolveChannelCategoryIds(config, step.kind, isEditor).length === 0,
   );
   if (missingCategory) {
     return {
       status: "skipped",
       reason:
-        `no category configured for the ${missingCategory} channel — set ` +
-        `${categoryEnvVarFor(missingCategory, isEditor)} ` +
+        `no category configured for the ${missingCategory.kind} channel — set ` +
+        `${categoryEnvVarFor(missingCategory.kind, isEditor)} ` +
         "(refusing to create a loose channel at the guild root)",
       editorRoleGranted,
       roleWrites: roleResult.writes,
     };
   }
 
+  // ── 2c. IS THERE ANYWHERE TO PUT IT? Overflow categories buy 50 slots each;
+  //        the GUILD's own 500 cap they do not move at all. Both are refused
+  //        HERE, in a sentence naming the variable to set, rather than being
+  //        discovered as an opaque `[HTTP 400] Invalid Form Body` after one of
+  //        the pair has already been created.
+  //
+  // ⚠️ NOT A FAILURE, exactly like the missing-category branch above:
+  // `failedAttempts` is untouched, because nothing is wrong with this member.
+  // The tick that first has room provisions them, and nothing has to un-park.
+  if (capacity && guildRoom(capacity) < needed.length) {
+    return {
+      status: "skipped",
+      capacityBlocked: true,
+      reason:
+        `the SERVER is at Discord's ${DISCORD_GUILD_CHANNEL_CAP}-channel ceiling ` +
+        `(${capacity.guildTotal} used, ${guildRoom(capacity)} free, ${needed.length} needed). ` +
+        "Adding an overflow category does NOT raise this — delete channels the " +
+        "server no longer needs, or split into a second guild",
+      editorRoleGranted,
+      roleWrites: roleResult.writes,
+    };
+  }
+
+  const targets = new Map<ProvisionedChannelKind, string>();
+  for (const step of needed) {
+    const ids = resolveChannelCategoryIds(config, step.kind, isEditor);
+    const target = pickCategoryWithRoom(ids, capacity);
+    if (target === null) {
+      const rooms = capacity
+        ? ids.map((id) => `${id} (${describeCategoryRoom(capacity, id)})`).join(", ")
+        : ids.join(", ");
+      return {
+        status: "skipped",
+        capacityBlocked: true,
+        reason:
+          `every category for the ${step.kind} channel is at Discord's 50-channel ` +
+          `limit: ${rooms}. Create another category in Discord and set ` +
+          `${nextOverflowCategoryEnvVar(step.kind, isEditor)} to its id`,
+        editorRoleGranted,
+        roleWrites: roleResult.writes,
+      };
+    }
+    targets.set(step.kind, target);
+  }
+
   const displayName = memberDisplayName(member);
 
   // ── 3. Create only what is MISSING, persisting each id the instant it exists.
-  const plan: Array<{ kind: ProvisionedChannelKind; field: "supportChannelId" | "editingChannelId" }> = [
-    { kind: "support", field: "supportChannelId" },
-    { kind: "editing", field: "editingChannelId" },
-  ];
-
-  for (const step of plan) {
-    if (row[step.field]) continue;
-
+  for (const step of needed) {
     const created = await createGuildChannel(
       config.botToken,
       config.guildId,
@@ -687,7 +775,7 @@ export async function provisionMemberChannels(
         // The PRIVACY of a channel still comes from its permission overwrites
         // (`buildPrivateChannelOverwrites`), never from where it is filed —
         // the category decides findability, not who can read it.
-        categoryId: resolveChannelCategoryId(config, step.kind, isEditor),
+        categoryId: targets.get(step.kind) ?? null,
         botUserId: config.botUserId,
       }),
     );
@@ -696,6 +784,12 @@ export async function provisionMemberChannels(
       await recordFailure(row.id, created.failure);
       return { status: "failed", failure: created.failure, editorRoleGranted };
     }
+
+    // Book the slot BEFORE the next iteration reads it, so a tick that creates
+    // 40 channels does not measure all 40 against the count from before the
+    // first one and walk into the ceiling it just made room around.
+    const usedCategory = targets.get(step.kind);
+    if (capacity && usedCategory) reserveChannelSlot(capacity, usedCategory);
 
     row[step.field] = created.value.id;
     await prisma.discordMemberProvision.update({
@@ -1042,9 +1136,44 @@ export async function runDiscordMemberProvisioning(
     };
   }
 
+  // ── ONE channel listing for the whole tick — see lib/discord/capacity.ts.
+  //     This is the only new Discord request the ceiling fix adds, and it is
+  //     O(1) per tick rather than O(members) precisely because the sweep's
+  //     bucket is shared with the user-facing membership check.
+  //
+  // ⚠️ A FAILED LISTING DEGRADES, IT DOES NOT STOP THE TICK — except on a 429,
+  // which must propagate exactly like every other rate limit here. Without a
+  // listing `capacity` is null and every member is filed into the FIRST
+  // configured category, which is precisely today's behaviour: honest, and
+  // never a reason to deny somebody a channel over a read we could not make.
+  let capacity: DiscordChannelCapacity | null = null;
+  const channelListing = await listGuildChannels(config.value.botToken, config.value.guildId);
+  if (channelListing.ok) {
+    capacity = buildChannelCapacity(channelListing.value);
+  } else if (channelListing.failure.kind === "rate_limited") {
+    await setRetryDeadline(
+      RATE_LIMIT_DEADLINE_NAME,
+      now.getTime() + channelListing.failure.retryAfterMs,
+    );
+    return {
+      ...EMPTY_SUMMARY,
+      seen: listing.members.length,
+      stoppedReason: `rate limited by Discord while listing channels (retry after ~${Math.ceil(
+        channelListing.failure.retryAfterMs / 1000,
+      )}s)`,
+    };
+  } else {
+    console.warn(
+      `[discord/provisioning] could not read the guild's channel list (${channelListing.failure.kind}); ` +
+        "provisioning this tick without capacity checks.",
+    );
+  }
+
   // ONE query for the whole tick — see loadRippleEditorsByDiscordId.
   const editors = await loadRippleEditorsByDiscordId();
 
+  let capacityBlocked = 0;
+  let capacityReason: string | undefined;
   let provisioned = 0;
   let alreadyProvisioned = 0;
   let failed = 0;
@@ -1069,11 +1198,18 @@ export async function runDiscordMemberProvisioning(
       now,
       editors,
       Math.max(0, MAX_ROLE_WRITES_PER_TICK - roleWrites),
+      capacity,
     );
     roleWrites += result.roleWrites ?? 0;
     if (result.editorRoleGranted) editorRolesGranted++;
     if (result.status === "created") provisioned++;
     else if (result.status === "already") alreadyProvisioned++;
+    else if (result.status === "skipped" && result.capacityBlocked) {
+      capacityBlocked++;
+      // The FIRST one is the one that names the variable to set; later members
+      // repeat it verbatim, so keeping the first keeps the reason short.
+      capacityReason ??= result.reason;
+    }
     else if (result.status === "failed") {
       failed++;
       // A rate limit is guild-wide, not per-member: continuing would just burn
@@ -1128,6 +1264,21 @@ export async function runDiscordMemberProvisioning(
     departed = await markDepartedMembers(config.value.guildId, presentIds, now);
   }
 
+  // A full guild is not "nothing happened": it is an operator task with an
+  // exact env var attached, and the sweep's alert reads `stoppedReason`.
+  if (!stoppedReason && capacityBlocked > 0) {
+    stoppedReason = `${capacityBlocked} member(s) have nowhere to put a channel — ${capacityReason}`;
+  }
+
+  // The 500-per-GUILD cap is separate and overflow categories do NOT raise it.
+  if (capacity && guildRoom(capacity) <= DISCORD_GUILD_WARN_ROOM) {
+    console.warn(
+      `[discord/provisioning] this server holds ${capacity.guildTotal} of Discord's ` +
+        `${DISCORD_GUILD_CHANNEL_CAP} channels — only ${guildRoom(capacity)} left. ` +
+        "Adding an overflow category does NOT raise this ceiling.",
+    );
+  }
+
   return {
     seen: listing.members.length,
     provisioned,
@@ -1137,6 +1288,8 @@ export async function runDiscordMemberProvisioning(
     editorRolesGranted,
     roleWrites,
     overwriteRepairs,
+    capacityBlocked,
+    ...(capacity ? { channelsUsed: capacity.guildTotal } : {}),
     ...(stoppedReason ? { stoppedReason } : {}),
   };
 }

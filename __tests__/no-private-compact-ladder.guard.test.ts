@@ -59,15 +59,12 @@ const EXTENSIONS = [".ts", ".tsx"];
  */
 const ALLOWED_FILES: Record<string, string> = {
   // Strips a trailing ".0" ("1M", not "1.0M") — a different display contract.
-  // ⚠️ This one is NOT carry-correct and is a known outstanding defect, left
-  // alone deliberately on the 2026-08-26 sweep because the portfolio brief
-  // snapshots its output. See `deliberate variants stay carry-correct`.
-  "lib/portfolio/live-examples.ts": "documented .0-stripping variant",
-  // Carry-correct a different way: a single `999_500` cutoff chosen so the K
-  // branch can never round up into a full thousand. No B tier (Discord digests
-  // never show billions).
-  "lib/community/discord-digest.ts": "999_500 cutoff, not a unit ladder",
-  "lib/community/digest-card-image.ts": "999_500 cutoff, not a unit ladder",
+  // Carry fixed in place at the rounding boundary.
+  "lib/portfolio/live-examples.ts": ".0-stripping variant",
+  // Carry-correct a different way: `999_500` / `999_500_000` cutoffs chosen so
+  // a branch can never round up into a full thousand of the unit below. ONE
+  // copy now — discord-digest.ts and digest-card-image.ts both import it.
+  "lib/community/digest-compact.ts": "999_500 cutoffs, not a unit ladder",
   // Conditional decimals: exact multiples print "1M", everything else "1.5M".
   // Carry fixed in place at the rounding boundary.
   "components/accounts/AccountsContent.tsx": "conditional-decimal contract",
@@ -157,16 +154,18 @@ describe("no private compact-number ladder", () => {
   it("deliberate variants stay carry-correct, and the list cannot rot", () => {
     // Every allow-listed file must still exist AND still contain a ladder —
     // otherwise the entry is dead and belongs deleted, not carried forward.
+    // (This is what retired the discord-digest.ts / digest-card-image.ts pair
+    // when their duplicated ladders moved into digest-compact.ts.)
     for (const file of Object.keys(ALLOWED_FILES)) {
       expect(compactLadders(readFileSync(file, "utf8")), file).not.toEqual([]);
     }
     // The carry-correct ones must keep the evidence of their correctness: a
     // rounding-boundary threshold, or the 999_500 cutoff that does the same job.
     for (const file of [
-      "lib/community/discord-digest.ts",
-      "lib/community/digest-card-image.ts",
+      "lib/community/digest-compact.ts",
       "components/accounts/AccountsContent.tsx",
       "lib/planner/reference-video.ts",
+      "lib/portfolio/live-examples.ts",
     ]) {
       const src = readFileSync(file, "utf8");
       expect(/0\.99995|999_500|999500/.test(src), file).toBe(true);

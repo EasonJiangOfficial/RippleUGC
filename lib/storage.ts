@@ -407,6 +407,59 @@ export async function deleteStorageObject(path: string): Promise<void> {
   );
 }
 
+/** Suffix of the cached Instagram-compatible encode of a video object. */
+export const INSTAGRAM_COMPAT_SUFFIX = ".compat.mp4";
+
+/**
+ * The Instagram-compat cache key for a video key.
+ *
+ * DERIVED, not stored — exactly like `lessonRenditionPath` in
+ * lib/community/lesson-transcode.ts, and for the same reason: every path that
+ * destroys a video object has to be able to NAME the derived encode that sits
+ * beside it, without having read a column that may not exist yet.
+ *
+ * Lives HERE rather than in lib/posting/transcode-for-instagram.ts (where it
+ * used to be a private function) so the delete paths can import it without
+ * pulling that module's ffmpeg/child_process surface into a Next.js route
+ * bundle. A second copy of the ".compat.mp4" literal is what leaked objects in
+ * the first place, so there is exactly one.
+ *
+ * ⚠️ The stem rule is `lastIndexOf(".")` and MUST NOT be "improved". Every
+ * compat object already in the production bucket was named by this exact rule;
+ * changing it re-points the cache at a key that does not exist and orphans
+ * every object it can no longer name.
+ */
+export function instagramCompatPath(originalPath: string): string {
+  const dot = originalPath.lastIndexOf(".");
+  const stem = dot > 0 ? originalPath.slice(0, dot) : originalPath;
+  return `${stem}${INSTAGRAM_COMPAT_SUFFIX}`;
+}
+
+/**
+ * Delete a video object AND the derived encodes cached beside it.
+ *
+ * Publishing to Instagram caches a compatible copy at
+ * `instagramCompatPath(storagePath)`; nothing else in the codebase ever
+ * references that key, so a caller that deletes only `storagePath` orphans it
+ * in the bucket forever.
+ *
+ * Semantics deliberately match a bare `deleteStorageObject`: the ORIGINAL's
+ * failure throws (callers order storage-before-DB precisely so they can abort
+ * on it), while the sibling is best-effort. MOST videos are never published to
+ * Instagram and therefore have NO sibling, so an absent one is the normal case
+ * — and S3 `DeleteObject` is a no-op 204 for a missing key, so it is not even
+ * an error.
+ */
+export async function deleteVideoObject(path: string): Promise<void> {
+  await deleteStorageObject(path);
+  await deleteStorageObject(instagramCompatPath(path)).catch((e) =>
+    console.warn(
+      `[storage] Could not delete the Instagram-compat sibling of ${path}:`,
+      e instanceof Error ? e.message : e,
+    ),
+  );
+}
+
 /** A key S3 refused to delete, so the caller can log it as a known orphan. */
 export type StorageDeleteError = {
   path: string;

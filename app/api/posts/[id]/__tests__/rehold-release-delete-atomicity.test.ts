@@ -87,9 +87,22 @@ vi.mock("@/lib/va/warmup-reminder", () => ({
   scheduleVaWarmupRemindersForUltraPost: vi.fn(),
 }));
 vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
-vi.mock("@/lib/storage", () => ({
+vi.mock("@/lib/storage", async (importOriginal) => ({
   createSignedDownloadUrl: vi.fn(),
   deleteStorageObject: deleteStorageObjectMock,
+  // The route deletes a Video through `deleteVideoObject`, which is
+  // `deleteStorageObject` on the original PLUS a best-effort delete of the
+  // Instagram-compat sibling beside it. Wiring the real one onto the same spy
+  // keeps every assertion below meaning exactly what it did before — the
+  // original's key, and its failure still aborting the DB delete — while the
+  // sibling delete is exercised for real rather than stubbed away.
+  deleteVideoObject: async (path: string) => {
+    await deleteStorageObjectMock(path);
+    const { instagramCompatPath } = await importOriginal<
+      typeof import("@/lib/storage")
+    >();
+    await deleteStorageObjectMock(instagramCompatPath(path)).catch(() => {});
+  },
   getPublicUrl: vi.fn(),
 }));
 vi.mock("@/lib/plan", () => ({
@@ -155,7 +168,7 @@ type TargetRow = {
 // The honest in-memory store: the ACTUAL rows. Every mock reads/writes THIS, and
 // `history` records the (status, publishJobId) after each parent write so a test
 // can prove the row was never observable in a forbidden intermediate state.
-let db: { post: PostRow; targets: TargetRow[]; deleted: boolean };
+let db: { post: PostRow; targets: TargetRow[]; deleted: boolean; editAssets: number };
 let history: Array<{ status: string; publishJobId: string | null }>;
 
 const FUTURE = new Date(Date.now() + 60 * 60 * 1000);
@@ -214,7 +227,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
 
-  db = { post: makePost(), targets: [makeTarget()], deleted: false };
+  db = { post: makePost(), targets: [makeTarget()], deleted: false, editAssets: 0 };
   history = [];
 
   // Top-of-handler read — a superset that satisfies both PATCH (no include) and
@@ -225,7 +238,7 @@ beforeEach(() => {
       ? { id: db.post.videoId, storagePath: `videos/${db.post.videoId}.mp4` }
       : null,
     engagementSessions: [],
-    _count: { targets: db.targets.length },
+    _count: { targets: db.targets.length, editAssets: db.editAssets },
   }));
 
   // CAS: only writes (count 1) when the where-tuple still matches the live row.
@@ -545,6 +558,48 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
     expect(db.deleted).toBe(true);
   });
 
+  // REGRESSION: staged clips are footage.
+  //
+  // The guard used to read `post.videoId` alone. A row can hold up to
+  // MAX_EDIT_ASSET_TOTAL_BYTES of creator clips as PostEditAsset rows with
+  // `videoId` still null — ClipsHandoffPanel uploads them and only sets
+  // `videoId` at hand-off. PostEditAsset.post is `onDelete: Cascade`, so the
+  // delete took them with it, and the storage tail only unlinks
+  // `post.video.storagePath`, so the clip objects were orphaned with no path
+  // left in the database. Meanwhile the research agent had shown the creator a
+  // card reading "empty (no footage)".
+  it("emptyOnly=1 refuses a row holding staged clips, even with videoId null", async () => {
+    db.post = makePost({ status: "SCHEDULED", videoId: null, publishJobId: OLD_JOB });
+    db.editAssets = 6;
+    const req = new NextRequest(
+      `http://localhost/api/posts/${POST_ID}?emptyOnly=1`,
+      { method: "DELETE" },
+    );
+
+    const res = await DELETE(req, { params });
+
+    expect(res.status).toBe(403);
+    expect(spDeleteMock).not.toHaveBeenCalled();
+    expect(db.deleted).toBe(false);
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+  });
+
+  // The guard must still let a genuinely empty row through, or "refuse
+  // everything" would be a passing but useless fix.
+  it("emptyOnly=1 still deletes a row with no video and no staged clips", async () => {
+    db.post = makePost({ status: "SCHEDULED", videoId: null, publishJobId: OLD_JOB });
+    db.editAssets = 0;
+    const req = new NextRequest(
+      `http://localhost/api/posts/${POST_ID}?emptyOnly=1`,
+      { method: "DELETE" },
+    );
+
+    const res = await DELETE(req, { params });
+
+    expect(res.status).toBe(200);
+    expect(db.deleted).toBe(true);
+  });
+
   it("F7: a PUBLISHING parent (worker mid-flight) is refused — 409, NO storage delete, NO row delete, NO job removals", async () => {
     // Targets are still SCHEDULED (the worker flips the PARENT to PUBLISHING first,
     // then claims targets). This isolates the PARENT-status gate: no live target
@@ -597,8 +652,8 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
     db.targets = [makeTarget({ status: "SCHEDULED" })];
 
     const events: string[] = [];
-    deleteStorageObjectMock.mockImplementation(async () => {
-      events.push("storage");
+    deleteStorageObjectMock.mockImplementation(async (key: string) => {
+      events.push(`storage:${key}`);
     });
     prismaMock.scheduledPost.update.mockImplementation(async (a: {
       where: { id: string };
@@ -622,7 +677,15 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
     expect(res.status).toBe(200);
     // Neutralized to CANCELLED (unclaimable) BEFORE storage/DB deletion, then
     // hard-deleted. Storage delete precedes the row delete (existing ordering).
-    expect(events).toEqual(["neutralize", "storage", "delete"]);
+    // BOTH objects go: the original, and the Instagram-compat encode cached
+    // beside it, which nothing else in the codebase can ever name again once
+    // this row is gone.
+    expect(events).toEqual([
+      "neutralize",
+      "storage:videos/vid-1.mp4",
+      "storage:videos/vid-1.compat.mp4",
+      "delete",
+    ]);
     expect(spDeleteMock).toHaveBeenCalledTimes(1);
     expect(db.deleted).toBe(true);
     // Stale publish job removed from BullMQ.
@@ -655,7 +718,10 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
     const res = await DELETE(delReq(), { params });
 
     expect(res.status).toBe(200);
-    expect(deleteStorageObjectMock).toHaveBeenCalledTimes(1);
+    expect(deleteStorageObjectMock.mock.calls.map((c) => c[0])).toEqual([
+      "videos/vid-1.mp4",
+      "videos/vid-1.compat.mp4",
+    ]);
     expect(spDeleteMock).toHaveBeenCalledTimes(1);
     expect(db.deleted).toBe(true);
   });

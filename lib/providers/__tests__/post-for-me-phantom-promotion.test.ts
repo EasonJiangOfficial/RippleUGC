@@ -15,6 +15,7 @@
  * widened far enough to steal the identity of a row the feed DOES know.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Prisma } from "@prisma/client";
 import type { ConnectedAccount } from "@prisma/client";
 
 const ORIGINAL_ENV = process.env;
@@ -24,6 +25,7 @@ const mockPlatformPostFindMany = vi.fn();
 const mockPlatformPostFindUnique = vi.fn();
 const mockPlatformPostUpdateMany = vi.fn();
 const mockPlatformPostDelete = vi.fn();
+const mockPlatformPostDeleteMany = vi.fn();
 const mockPlatformPostUpdate = vi.fn();
 /**
  * The twin's link write inside the merge transaction. It is an `updateMany`
@@ -34,6 +36,7 @@ const mockTxUpdateMany = vi.fn();
 type MergeTx = {
   platformPost: {
     delete: typeof mockPlatformPostDelete;
+    deleteMany: typeof mockPlatformPostDeleteMany;
     update: typeof mockPlatformPostUpdate;
     updateMany: typeof mockTxUpdateMany;
   };
@@ -43,6 +46,7 @@ const mockTransaction = vi.fn(
     fn({
       platformPost: {
         delete: mockPlatformPostDelete,
+        deleteMany: mockPlatformPostDeleteMany,
         update: mockPlatformPostUpdate,
         updateMany: mockTxUpdateMany,
       },
@@ -74,6 +78,7 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: mockPlatformPostFindUnique,
       updateMany: mockPlatformPostUpdateMany,
       delete: mockPlatformPostDelete,
+      deleteMany: mockPlatformPostDeleteMany,
       update: mockPlatformPostUpdate,
     },
     connectedAccount: {
@@ -98,6 +103,11 @@ interface PhantomRow {
   manualEarningsOverride?: number | null;
   viewCount?: number;
   viewsSyncedAt?: Date | null;
+  /** The causal id: PostTarget.providerPostId = PFM's social_post_id. */
+  scheduledPostTarget?: { providerPostId: string | null } | null;
+  cpmRateSnapshot?: number | null;
+  cpmTiersSnapshot?: unknown;
+  viewBonusesSnapshot?: unknown;
 }
 
 /**
@@ -137,6 +147,22 @@ function readTwin(overrides: Record<string, unknown> = {}) {
     viewsSyncedAt: new Date(),
     ...overrides,
   };
+}
+
+/**
+ * No phantom row was removed — by EITHER call shape. The merge deletes with
+ * a compare-and-swap `deleteMany`; asserting only on the old bare `delete`
+ * would silently stop testing anything the day the call shape changed.
+ */
+function expectNoPhantomDelete(): void {
+  expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+  expect(mockPlatformPostDeleteMany).not.toHaveBeenCalled();
+}
+
+/** The CAS `where` the merge deleted a phantom with, if it deleted one. */
+function phantomDeleteWhere(): Record<string, unknown> | null {
+  const call = mockPlatformPostDeleteMany.mock.calls[0];
+  return call ? ((call[0] as { where: Record<string, unknown> }).where) : null;
 }
 
 function makeAccount(
@@ -180,6 +206,9 @@ function servePhantoms(rows: PhantomRow[]) {
       // A phantom is by definition never-read and at 0 views.
       viewCount: 0,
       viewsSyncedAt: null,
+      // No causal id by default — the caption + window heuristic is what
+      // every pre-existing case here exercises.
+      scheduledPostTarget: { providerPostId: null },
       ...r,
     }));
   });
@@ -212,6 +241,7 @@ beforeEach(() => {
   mockPlatformPostFindUnique.mockResolvedValue(null);
   mockPlatformPostUpdateMany.mockResolvedValue({ count: 1 });
   mockPlatformPostDelete.mockResolvedValue({});
+  mockPlatformPostDeleteMany.mockResolvedValue({ count: 1 });
   mockPlatformPostUpdate.mockResolvedValue({});
   mockTxUpdateMany.mockResolvedValue({ count: 1 });
   mockTransaction.mockImplementation(
@@ -219,6 +249,7 @@ beforeEach(() => {
       fn({
         platformPost: {
           delete: mockPlatformPostDelete,
+          deleteMany: mockPlatformPostDeleteMany,
           update: mockPlatformPostUpdate,
           updateMany: mockTxUpdateMany,
         },
@@ -307,6 +338,39 @@ describe("phantom promotion covers every publish-time id shape", () => {
     expect(mockPlatformPostUpsert).not.toHaveBeenCalled();
   });
 
+  it("never promotes a phantom whose CAUSAL id disagrees with the feed item", async () => {
+    // Promotion deletes nothing, but it still hands one video another's
+    // scheduledPostTargetId and publish-time pay snapshot.
+    servePhantoms([
+      {
+        id: "phantom-tt",
+        caption: "gym day",
+        postedAt: new Date(RECENT_MS),
+        platformPostId: "v_pub_file~v2-1.7674891042742618120",
+        scheduledPostTarget: { providerPostId: "sp_ours" },
+      },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        {
+          platform: "tiktok",
+          platform_post_id: "7677475666245340424",
+          social_post_id: "sp_someone_elses",
+          posted_at: recentIso(30),
+          caption: "gym day",
+          metrics: { view_count: 1451 },
+        },
+      ]),
+    );
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(promotionClaim()).toBeNull();
+    // The feed row is created on its own instead of stealing the phantom's.
+    expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
+  });
+
   it("never promotes a row whose id the feed DOES return, even on an identical caption", async () => {
     // Two posts, same caption, seconds apart. `known` is a healthy row the
     // feed still serves; `stuck` holds a publish handle. Only `stuck` may be
@@ -366,7 +430,7 @@ describe("phantom promotion covers every publish-time id shape", () => {
     expect(claim!.where.id).toBe("stuck");
     expect(claim!.data.platformPostId).toBe("7688888888888888888");
     // Promotion consumed the phantom; do not also merge it onto `known`.
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
   });
 });
 
@@ -399,8 +463,12 @@ describe("phantom merge retries when a native-id row already exists", () => {
 
     expect(promotionClaim()).toBeNull();
     expect(mockTransaction).toHaveBeenCalledTimes(1);
-    expect(mockPlatformPostDelete).toHaveBeenCalledWith({
-      where: { id: "phantom-tt" },
+    expect(phantomDeleteWhere()).toEqual({
+      id: "phantom-tt",
+      platformPostId: "v_pub_file~v2-1.7674891042742618120",
+      scheduledPostTargetId: "target-stuck",
+      viewCount: 0,
+      viewsSyncedAt: null,
     });
     // The link write is a compare-and-swap: `updateMany` guarded on the twin
     // still being unlinked, never a bare `update` (PHANTOM_MERGE_RACE_LOST).
@@ -440,7 +508,7 @@ describe("phantom merge retries when a native-id row already exists", () => {
 
     await postForMeProvider.syncPosts(makeAccount());
 
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
     expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
     expect(
@@ -482,7 +550,7 @@ describe("phantom merge retries when a native-id row already exists", () => {
 
     await postForMeProvider.syncPosts(makeAccount());
 
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
     expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(1);
   });
@@ -537,20 +605,18 @@ describe("the phantom merge deletes only on the NARROW vetted rule", () => {
 
   it("merges a pair 300s apart — the vetted boundary, inclusive", async () => {
     await syncWithGap(300);
-    expect(mockPlatformPostDelete).toHaveBeenCalledWith({
-      where: { id: "phantom-tt" },
-    });
+    expect(phantomDeleteWhere()?.id).toBe("phantom-tt");
   });
 
   it("REFUSES a pair 301s apart — one second past the boundary", async () => {
     await syncWithGap(301);
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
   it("REFUSES a same-caption repost hours later (the 24h-window bug)", async () => {
     await syncWithGap(6 * 60 * 60);
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
@@ -580,25 +646,25 @@ describe("the phantom merge deletes only on the NARROW vetted rule", () => {
     const { postForMeProvider } = await import("../post-for-me");
     await postForMeProvider.syncPosts(makeAccount());
 
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
   it("REFUSES a phantom that already holds views", async () => {
     await syncWithGap(30, { viewCount: 12 });
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
   it("REFUSES a twin nothing has ever read", async () => {
     await syncWithGap(30, {}, { viewsSyncedAt: null, viewCount: 0 });
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
   it("REFUSES a twin read but still at 0 views", async () => {
     await syncWithGap(30, {}, { viewCount: 0 });
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
@@ -627,7 +693,7 @@ describe("the phantom merge deletes only on the NARROW vetted rule", () => {
     const { postForMeProvider } = await import("../post-for-me");
     await postForMeProvider.syncPosts(makeAccount({ platform: "INSTAGRAM" }));
 
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 
@@ -655,7 +721,7 @@ describe("the phantom merge deletes only on the NARROW vetted rule", () => {
     const { postForMeProvider } = await import("../post-for-me");
     await postForMeProvider.syncPosts(makeAccount());
 
-    expect(mockPlatformPostDelete).not.toHaveBeenCalled();
+    expectNoPhantomDelete();
     expect(mockTransaction).not.toHaveBeenCalled();
   });
 });
@@ -758,7 +824,10 @@ describe("phantom promotion runs on the SHARED 300s window, not 24 hours", () =>
  */
 describe("the merge transaction survives a concurrent linker", () => {
   /** One aged, mergeable pair 30s apart — the shape the vetted rule admits. */
-  function aMergeablePair(phantom: Partial<PhantomRow> = {}) {
+  function aMergeablePair(
+    phantom: Partial<PhantomRow> = {},
+    item: Record<string, unknown> = {},
+  ) {
     servePhantoms([
       {
         id: "phantom-tt",
@@ -772,6 +841,7 @@ describe("the merge transaction survives a concurrent linker", () => {
     mockAxiosGet.mockResolvedValueOnce(
       feedResponse([
         {
+          ...item,
           platform: "tiktok",
           platform_post_id: "7677475666245340424",
           posted_at: agedIso(30),
@@ -830,9 +900,9 @@ describe("the merge transaction survives a concurrent linker", () => {
     // The rival worker commits its link in the gap between our delete and our
     // write. This is the whole race: the delete has already freed the
     // phantom's UNIQUE value, so nothing else stops us clobbering it.
-    mockPlatformPostDelete.mockImplementation(async () => {
+    mockPlatformPostDeleteMany.mockImplementation(async () => {
       twin.link = "target-rival";
-      return {};
+      return { count: 1 };
     });
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { postForMeProvider } = await import("../post-for-me");
@@ -863,9 +933,9 @@ describe("the merge transaction survives a concurrent linker", () => {
     // and destroy the phantom for nothing.
     aMergeablePair();
     const twin = twinRow(null);
-    mockPlatformPostDelete.mockImplementation(async () => {
+    mockPlatformPostDeleteMany.mockImplementation(async () => {
       twin.link = "target-rival";
-      return {};
+      return { count: 1 };
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
     let threw = false;
@@ -874,6 +944,7 @@ describe("the merge transaction survives a concurrent linker", () => {
         return await fn({
           platformPost: {
             delete: mockPlatformPostDelete,
+            deleteMany: mockPlatformPostDeleteMany,
             update: mockPlatformPostUpdate,
             updateMany: mockTxUpdateMany,
           },
@@ -890,6 +961,145 @@ describe("the merge transaction survives a concurrent linker", () => {
     expect(threw).toBe(true);
   });
 
+  /**
+   * A stand-in for the PHANTOM row, with a `deleteMany` that enforces its
+   * `where` the way Postgres would, and a bare `delete` that does NOT — so
+   * the delete-by-primary-key the merge used to do still "succeeds" here and
+   * the assertions below can tell the two apart.
+   */
+  function phantomRow(init: {
+    platformPostId: string;
+    targetId: string | null;
+    viewCount: number;
+    viewsSyncedAt: Date | null;
+  }) {
+    const state = { ...init, deleted: false };
+    mockPlatformPostDelete.mockImplementation(async (args: {
+      where: { id: string };
+    }) => {
+      if (args.where.id === "phantom-tt") state.deleted = true;
+      return {};
+    });
+    mockPlatformPostDeleteMany.mockImplementation(async (args: {
+      where: Record<string, unknown>;
+    }) => {
+      const w = args.where;
+      if (w.id !== "phantom-tt") return { count: 0 };
+      if ("platformPostId" in w && w.platformPostId !== state.platformPostId) {
+        return { count: 0 };
+      }
+      if (
+        "scheduledPostTargetId" in w &&
+        w.scheduledPostTargetId !== state.targetId
+      ) {
+        return { count: 0 };
+      }
+      if ("viewCount" in w && w.viewCount !== state.viewCount) {
+        return { count: 0 };
+      }
+      if (
+        "viewsSyncedAt" in w &&
+        (w.viewsSyncedAt === null) !== (state.viewsSyncedAt === null)
+      ) {
+        return { count: 0 };
+      }
+      state.deleted = true;
+      return { count: 1 };
+    });
+    return state;
+  }
+
+  /**
+   * Run the merge with a rival worker committing `mutate` on the PHANTOM in
+   * the gap between candidate collection and the merge transaction — the
+   * real interleaving, not an assertion about a where-clause.
+   */
+  async function mergeWithRivalPhantomWrite(
+    phantom: ReturnType<typeof phantomRow>,
+    mutate: () => void,
+  ): Promise<string[]> {
+    const warned: string[] = [];
+    const warnSpy = vi
+      .spyOn(console, "warn")
+      .mockImplementation((...args: unknown[]) => {
+        warned.push(args.map(String).join(" "));
+      });
+    const inner = mockTransaction.getMockImplementation()!;
+    mockTransaction.mockImplementation(async (fn: (tx: MergeTx) => Promise<unknown>) => {
+      mutate();
+      return inner(fn);
+    });
+    const { postForMeProvider } = await import("../post-for-me");
+    await postForMeProvider.syncPosts(makeAccount());
+    warnSpy.mockRestore();
+    void phantom;
+    return warned;
+  }
+
+  it("INTERLEAVING: a rival RELINKS the phantom mid-flight — the stale target is NOT written onto the twin", async () => {
+    aMergeablePair();
+    const twin = twinRow(null);
+    const phantom = phantomRow({
+      platformPostId: "v_pub_file~v2-1.7674891042742618120",
+      targetId: "target-stuck",
+      viewCount: 0,
+      viewsSyncedAt: null,
+    });
+
+    const warned = await mergeWithRivalPhantomWrite(phantom, () => {
+      phantom.targetId = "target-relinked";
+    });
+
+    // The phantom still holds its NEW link — it was not deleted by id.
+    expect(phantom.deleted).toBe(false);
+    expect(phantom.targetId).toBe("target-relinked");
+    // And the twin was never given the stale target.
+    expect(twin.link).toBeNull();
+    expect(
+      warned.some((w) => w.includes("reason=phantom-changed-concurrently")),
+    ).toBe(true);
+  });
+
+  it("INTERLEAVING: a rival records REAL VIEWS onto the phantom — it is not deleted", async () => {
+    aMergeablePair();
+    const twin = twinRow(null);
+    const phantom = phantomRow({
+      platformPostId: "v_pub_file~v2-1.7674891042742618120",
+      targetId: "target-stuck",
+      viewCount: 0,
+      viewsSyncedAt: null,
+    });
+
+    await mergeWithRivalPhantomWrite(phantom, () => {
+      phantom.viewCount = 8421;
+      phantom.viewsSyncedAt = new Date();
+    });
+
+    expect(phantom.deleted).toBe(false);
+    expect(phantom.viewCount).toBe(8421);
+    expect(twin.link).toBeNull();
+  });
+
+  it("INTERLEAVING: a rival PROMOTES the phantom onto the native id — it is not deleted", async () => {
+    // Promotion rewrites `platformPostId`: the row stops being a phantom and
+    // becomes the real post. Deleting it by id destroys the live row.
+    aMergeablePair();
+    const twin = twinRow(null);
+    const phantom = phantomRow({
+      platformPostId: "v_pub_file~v2-1.7674891042742618120",
+      targetId: "target-stuck",
+      viewCount: 0,
+      viewsSyncedAt: null,
+    });
+
+    await mergeWithRivalPhantomWrite(phantom, () => {
+      phantom.platformPostId = "7677475666245340424";
+    });
+
+    expect(phantom.deleted).toBe(false);
+    expect(twin.link).toBeNull();
+  });
+
   it("an UNCONTESTED merge still links the twin", async () => {
     aMergeablePair();
     const twin = twinRow(null);
@@ -898,9 +1108,120 @@ describe("the merge transaction survives a concurrent linker", () => {
     await postForMeProvider.syncPosts(makeAccount());
 
     expect(twin.link).toBe("target-stuck");
-    expect(mockPlatformPostDelete).toHaveBeenCalledWith({
-      where: { id: "phantom-tt" },
-    });
+    expect(phantomDeleteWhere()?.id).toBe("phantom-tt");
+  });
+
+  it("carries a NULL pay component across — CPM switched on AFTER publish does not reprice the video", async () => {
+    // The twin's snapshot was stamped at FEED-CREATE time. If CPM was OFF at
+    // publish and switched on before the twin was created, dropping the
+    // phantom's null left the twin's live CPM rate standing and paid the
+    // video under a rate that did not exist when it was published.
+    aMergeablePair({
+      paymentPerVideoSnapshot: 16.6,
+      cpmRateSnapshot: null,
+      cpmTiersSnapshot: null,
+      viewBonusesSnapshot: null,
+    } as Partial<PhantomRow>);
+    twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    const { data } = mockTxUpdateMany.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(data.cpmRateSnapshot).toBeNull();
+    expect(data.cpmTiersSnapshot).toBe(Prisma.JsonNull);
+    expect(data.viewBonusesSnapshot).toBe(Prisma.JsonNull);
+    expect(data.paymentPerVideoSnapshot).toBe(16.6);
+  });
+
+  /**
+   * ⚠️ THE CAUSAL ID. Caption equality + a 300-second window are BOTH
+   * creator-controllable: a creator can manually publish a different video
+   * with the same caption inside the window and, once the 7-day age gate
+   * expires, have the phantom deleted and its scheduled target plus
+   * publish-time pay snapshot handed to that manual post.
+   *
+   * `PostTarget.providerPostId` is the PFM `social_post_id` recorded when WE
+   * published; the feed item that publish produced carries the same id. All
+   * 295 merge-eligible phantoms on production carry one (measured
+   * 2026-08-26). Used strictly as a REFUSAL — a disagreement proves two
+   * different publishes; an absent id on either side changes nothing.
+   */
+  it("REFUSES a pair whose CAUSAL ids disagree, however well the caption and window match", async () => {
+    aMergeablePair(
+      { scheduledPostTarget: { providerPostId: "sp_ours" } },
+      { social_post_id: "sp_someone_elses" },
+    );
+    const twin = twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expectNoPhantomDelete();
+    expect(twin.link).toBeNull();
+  });
+
+  it("MERGES when the causal ids AGREE", async () => {
+    aMergeablePair(
+      { scheduledPostTarget: { providerPostId: "sp_ours" } },
+      { social_post_id: "sp_ours" },
+    );
+    const twin = twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(twin.link).toBe("target-stuck");
+  });
+
+  it("still merges on the heuristic when the feed omits social_post_id", async () => {
+    // The refusal must not become a de-facto requirement: PFM may not
+    // populate the field, and 295 stranded production pairs still need to
+    // heal.
+    aMergeablePair({ scheduledPostTarget: { providerPostId: "sp_ours" } });
+    const twin = twinRow(null);
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expect(twin.link).toBe("target-stuck");
+  });
+
+  it("REFUSES a phantom carrying a ZERO manual earnings override", async () => {
+    // $0 is a human deciding this row pays NOTHING. It is worth $0 so the
+    // pays-money guard never fired; the phantom was deleted, the override
+    // went with it, and the twin fell back to CALCULATED earnings — paying
+    // money a human decided not to pay.
+    aMergeablePair({ manualEarningsOverride: 0 } as Partial<PhantomRow>);
+    const twin = twinRow(null);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expectNoPhantomDelete();
+    expect(twin.link).toBeNull();
+    expect(
+      warnSpy.mock.calls.some((args) =>
+        args.some(
+          (a) => typeof a === "string" && a.includes("reason=phantom-has-override"),
+        ),
+      ),
+    ).toBe(true);
+    warnSpy.mockRestore();
+  });
+
+  it("REFUSES a phantom carrying a NEGATIVE manual earnings override too", async () => {
+    aMergeablePair({ manualEarningsOverride: -5 } as Partial<PhantomRow>);
+    twinRow(null);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    expectNoPhantomDelete();
   });
 
   it("carries the phantom's PUBLISH-TIME pay basis onto the twin", async () => {
@@ -930,8 +1251,13 @@ describe("the merge transaction survives a concurrent linker", () => {
     expect(data.cpmRateSnapshot).toBe(4);
     expect(data.cpmModeSnapshot).toBe("REPLACE");
     expect(data.viewBonusesSnapshot).toEqual([{ views: 10_000, bonus: 5 }]);
-    // Absent on the phantom → omitted entirely, never nulled out.
-    expect("cpmTiersSnapshot" in data).toBe(false);
+    // NULL on a Ripple-minted phantom means "this pay component was OFF at
+    // publish time", not "no snapshot" — `loadCampaignPaySnapshot` writes all
+    // eleven columns on every campaign-linked mint, and the merge only runs on
+    // a phantom that IS campaign-minted. Omitting it left the twin's LATER
+    // value standing and repriced the video at a rate that did not exist when
+    // it was published. It is copied across, as the Json null token.
+    expect(data.cpmTiersSnapshot).toBe(Prisma.JsonNull);
     // A per-row human decision, not a rate snapshot — deliberately not moved.
     expect("manualEarningsOverride" in data).toBe(false);
   });

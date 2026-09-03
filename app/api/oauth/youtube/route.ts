@@ -176,9 +176,19 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       "https://www.googleapis.com/auth/youtube.upload",
       "https://www.googleapis.com/auth/youtube.readonly",
     ].join(" "),
+    // ⚠️ `select_account` IS LOAD-BEARING — DO NOT REDUCE THIS BACK TO "consent".
+    //
+    // A creator connects a DIFFERENT social account per UGC deal, and the
+    // browser is usually already signed into one Google account. With
+    // prompt=consent alone Google silently reuses that signed-in account and
+    // never offers a chooser, so the creator can only ever connect the account
+    // their browser happens to hold. Reported from production 2026-08-26.
+    //
+    // Space-delimited prompt values compose: `select_account` restores the
+    // chooser, `consent` keeps the refresh_token guarantee below.
     // access_type=offline + prompt=consent guarantees a refresh_token on every connect
     access_type: "offline",
-    prompt: "consent",
+    prompt: "select_account consent",
     include_granted_scopes: "true",
     state,
   });

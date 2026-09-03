@@ -20,6 +20,7 @@
 import { useEffect, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { InlineReconnectButton } from "@/components/accounts/InlineReconnectButton";
 import { Toggle } from "@/components/ui/Toggle";
 import { formatHandle } from "@/lib/platform-display";
 
@@ -132,6 +133,12 @@ export function TikTokPostSettings({
 }: Props) {
   const [info, setInfo] = useState<CreatorInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Campaign this account is bound to, as the SERVER reports it on the error
+  // payload. Sourced there rather than threaded down as a prop so the inline
+  // Reconnect button below carries the right campaign on every host of this
+  // panel (composer, planner slideout, Drive auto-post defaults) without any
+  // of them having to know. null = the account genuinely has no campaign.
+  const [errorCampaignId, setErrorCampaignId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // Transient flag: true for one render cycle after enabling Branded
   // Content auto-cleared SELF_ONLY (so the user knows why their privacy
@@ -142,10 +149,14 @@ export function TikTokPostSettings({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setErrorCampaignId(null);
     fetch(`/api/accounts/${accountId}/tiktok-creator-info`)
       .then(async (r) => {
         if (!r.ok) {
           const body = await r.json().catch(() => ({}));
+          if (!cancelled && typeof body.campaignId === "string") {
+            setErrorCampaignId(body.campaignId);
+          }
           throw new Error(body.error ?? `HTTP ${r.status}`);
         }
         return r.json();
@@ -293,6 +304,17 @@ export function TikTokPostSettings({
           error stays, the problem is on our side and reconnecting will not fix
           it.
         </p>
+        {/* The copy above has always told the creator to reconnect and then
+            left them to go find the accounts page, losing the post they were
+            writing. The button starts the same connect right here, carrying
+            this account's campaign so the fresh row is re-attached to it. */}
+        <div className="mt-3">
+          <InlineReconnectButton
+            platform="tiktok"
+            campaignId={errorCampaignId}
+            label="Reconnect TikTok"
+          />
+        </div>
       </div>
     );
   }

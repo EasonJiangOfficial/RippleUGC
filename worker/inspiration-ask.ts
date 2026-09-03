@@ -76,6 +76,7 @@ import {
 import {
   listRemovableRows,
   formatPlannerRowsNote,
+  hasStagedFootage,
   type RemovablePlannerRow,
 } from "@/lib/inspiration/ask-planner-rows";
 import {
@@ -1210,7 +1211,7 @@ export async function executeUnplanTool(
   // so detachRefs can take its reference off. removeRefs on that row would
   // hit DELETE /api/posts/[id] and destroy the storage object. Refuse whole.
   const deleteWithFootage = picked.filter(
-    (p) => p.action === "delete" && p.row.videoId != null,
+    (p) => p.action === "delete" && hasStagedFootage(p.row),
   );
   if (deleteWithFootage.length > 0) {
     return {
@@ -1229,13 +1230,29 @@ export async function executeUnplanTool(
   // through /api/posts/[id], which destroys the storage object. Presence in
   // the broadened list is not enough — that list now includes filmed rows so
   // detach still works. Delete requires a fresh videoId of null.
+  //
+  // Re-read the PICKED rows BY ID. Asking for another top-N here was a
+  // different query from the one that produced the list the model saw (that
+  // one carried the named deal's `campaignIds` and a limit), so a legitimately
+  // picked row could be missing from the answer — and the filter below drops
+  // any pick it cannot find. The creator's request then silently did nothing,
+  // or less than it claimed, with no error to explain it.
+  const pickedIds = picked.map((p) => p.row.id);
   const freshById = new Map(
-    (await listRemovableRows(ctx.userId)).map((r) => [r.id, r]),
+    (
+      await listRemovableRows(
+        ctx.userId,
+        pickedIds.length,
+        new Date(),
+        undefined,
+        pickedIds,
+      )
+    ).map((r) => [r.id, r]),
   );
   const survivors = picked.flatMap((p) => {
     const fresh = freshById.get(p.row.id);
     if (!fresh) return [];
-    if (p.action === "delete" && fresh.videoId != null) return [];
+    if (p.action === "delete" && hasStagedFootage(fresh)) return [];
     if (p.action === "detach" && fresh.referenceVideoId == null) return [];
     return [{ row: fresh, action: p.action }];
   });

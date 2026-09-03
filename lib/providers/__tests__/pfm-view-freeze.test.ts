@@ -384,8 +384,19 @@ describe("the PER-CAMPAIGN override wins over the site default", () => {
  * Measured on production 2026-08-25: 22 non-Ripple rows carry the fabricated
  * timestamp (postedAt within 2s of createdAt) and all 22 read
  * `viewsFrozen = false`.
+ *
+ * The first fix skipped the WHOLE item, which threw away good view data: an
+ * EXISTING row already holds a trustworthy `postedAt`, and a later response
+ * carrying a fresh view count but omitting the optional timestamp updated
+ * nothing at all, leaving pay running on a stale count. The fallback is the
+ * STORED timestamp — never `new Date()` — and only on the UPDATE path.
  */
 describe("an item with no posted_at is skipped, not read as 'posted now'", () => {
+  // No stored timestamp to fall back to: these cases must still refuse.
+  beforeEach(() => {
+    mockFindUnique.mockResolvedValue({ id: "existing-dbid", postedAt: null });
+  });
+
   const noTimestamp = {
     platform: "instagram",
     platform_post_id: "ig_no_time",
@@ -410,6 +421,39 @@ describe("an item with no posted_at is skipped, not read as 'posted now'", () =>
 
     expect(mockUpsert).not.toHaveBeenCalled();
     expect(res).toEqual({ synced: 0, errors: 1 });
+  });
+
+  it("an EXISTING row falls back to its STORED postedAt — the fresh view count is NOT discarded", async () => {
+    // Creators are paid on views. Discarding a good reading because an
+    // OPTIONAL timestamp was missing keeps pay running on a stale count.
+    mockFindUnique.mockResolvedValue({
+      id: "existing-dbid",
+      postedAt: new Date(daysAgoIso(3)),
+    });
+    feedWith(noTimestamp);
+
+    const { res, update } = await syncOnce();
+
+    expect(res).toEqual({ synced: 1, errors: 0 });
+    expect(update!.viewCount).toBe(9000);
+    expect(update!.viewsFrozen).toBe(false);
+  });
+
+  it("the STORED timestamp still freezes a post past its window — the fallback never un-freezes", async () => {
+    // The whole point of refusing `new Date()`: a frozen post must stay
+    // frozen. The stored value is the real publish time, so it freezes.
+    mockFindUnique.mockResolvedValue({
+      id: "existing-dbid",
+      postedAt: new Date(daysAgoIso(40)),
+    });
+    feedWith(noTimestamp);
+
+    const { res, update } = await syncOnce();
+
+    expect(res).toEqual({ synced: 1, errors: 0 });
+    expect("viewCount" in update!).toBe(false);
+    expect("viewsSyncedAt" in update!).toBe(false);
+    expect(update!.viewsFrozen).toBe(true);
   });
 
   it("a well-formed item in the SAME feed still syncs", async () => {

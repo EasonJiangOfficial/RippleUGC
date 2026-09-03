@@ -1466,7 +1466,24 @@ export default function PostDetailPage() {
           isReconnectNoticeMootForPostStatus comment for the production
           scenario this guards. */}
       {!isReconnectNoticeMootForPostStatus(post.status) && (
-        <AccountReconnectBanner logs={post.logs} />
+        <AccountReconnectBanner
+          logs={post.logs}
+          /* Name the platform ONLY when the post has exactly one failing
+             target — with two, an inline button would have to guess which
+             account the creator meant, so the notice keeps its accounts link
+             instead. */
+          reconnectPlatform={(() => {
+            const failing = Array.from(
+              new Set(
+                post.targets
+                  .filter((t) => t.status === "FAILED")
+                  .map((t) => t.connectedAccount.platform),
+              ),
+            );
+            return failing.length === 1 ? failing[0] : null;
+          })()}
+          campaignId={post.campaignId ?? post.campaign?.id ?? null}
+        />
       )}
 
       {/* ─── Platform breakdown ───────────────────────────────────────────── */}
