@@ -131,8 +131,14 @@ describe("the hero renders every scraped thumbnail", () => {
 });
 
 describe("the hero copy is the owner's, verbatim", () => {
+  // ⚠️ REWRITTEN 2026-09-03 on the owner's word, not softened. He asked for
+  // the capital T (*"capitalize the t"*) and replaced the second sentence:
+  // *"Instead of Give it to Ripple it should be 'Let papa help u. Ripple will
+  // warmup your acctions... ect'"* — "acctions" is his typo for "accounts",
+  // which is what ships. Everything else, "shi" and "ur" and the "*whip
+  // sounds*" included, is untouched brand voice.
   const PARAGRAPH =
-    "tired of being a slave to UGC? Give it to Ripple. It'll warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*";
+    "Tired of being a slave to UGC? Let papa help u. Ripple will warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*";
 
   it("keeps the heading and the paragraph in the catalogue, unedited", () => {
     expect(en.landing["hero.heading"]).toBe("10x your UGC workflow");
@@ -155,11 +161,13 @@ describe("the hero copy is the owner's, verbatim", () => {
     expect(paras).toContain(PARAGRAPH);
   });
 
-  it("still offers the trial, which is the hero's only conversion path", async () => {
+  it("carries no button of its own — the owner removed it", async () => {
+    // 2026-09-03, pointing at the "Start your free trial" button this hero
+    // shipped with: *"remove this"*. The nav's "Get Started" is the path from
+    // the first viewport, so the hero is copy and water and nothing else.
     const { HeroRivers } = await import("@/components/landing/HeroRivers");
     render(<HeroRivers />);
-    const cta = screen.getByRole("link", { name: /start your free trial/i });
-    expect(cta.getAttribute("href")).toBe("/register");
+    expect(screen.queryAllByRole("link")).toEqual([]);
   });
 });
 

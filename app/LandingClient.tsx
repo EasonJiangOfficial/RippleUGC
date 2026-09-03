@@ -899,7 +899,18 @@ function LandingPageBody() {
   const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
 
   // ── Nav scroll state ─────────────────────────────────────────
+  //
+  // ⚠️ THE UNSCROLLED NAV IS NOW LIGHT-ON-DARK. Before the hero redesign the
+  // nav floated over a WHITE first viewport, so `text-gray-500` on transparent
+  // was correct. `<HeroRivers />` put a near-black wall of thumbnails under it
+  // and every link measured about 2:1 — the whole nav read as smudges. Over
+  // the hero the ink inverts (and the logo swaps to the white mark); the
+  // moment the page scrolls and the white plate slides in, it inverts back.
   const [navScrolled, setNavScrolled] = useState(false);
+  const navLinkClass = navScrolled ? "text-gray-500" : "text-white/80";
+  const navLinkHover = navScrolled
+    ? "hover:text-gray-900 transition-colors"
+    : "hover:text-white transition-colors";
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   useEffect(() => {
     const onScroll = () => setNavScrolled(window.scrollY > 20);
@@ -933,17 +944,17 @@ function LandingPageBody() {
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {/* i18n-exempt: brand name — the product's own name is its alt text. */}
-        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
+        <img src={navScrolled ? "/logo-black.webp" : "/logo-white.webp"} alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
 
         {/* `left-1/2 -translate-x-1/2` is the centring idiom, not a side. */}
-        <div className="hidden md:flex items-center gap-7 text-control text-gray-500 absolute left-1/2 -translate-x-1/2" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
-          <a href="#features" className="hover:text-gray-900 transition-colors">
+        <div className={`hidden md:flex items-center gap-7 text-control absolute left-1/2 -translate-x-1/2 ${navLinkClass}`} /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
+          <a href="#features" className={navLinkHover}>
             {t("nav.features")}
           </a>
-          <a href="#how-it-works" className="hover:text-gray-900 transition-colors">
+          <a href="#how-it-works" className={navLinkHover}>
             {t("nav.howItWorks")}
           </a>
-          <a href="#pricing" className="hover:text-gray-900 transition-colors">
+          <a href="#pricing" className={navLinkHover}>
             {t("nav.pricing")}
           </a>
           {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
@@ -997,22 +1008,26 @@ function LandingPageBody() {
                 audience switch belongs at its head. It is also the exact slot
                 the language selector just vacated, so the nav width is known
                 to hold it at every breakpoint. */}
-            <Link href="/editors" className="px-3 py-1.5 text-control text-gray-500 hover:text-gray-900 transition-colors">
+            <Link href="/editors" className={`px-3 py-1.5 text-control ${navLinkClass} ${navLinkHover}`}>
               {t("nav.forEditors")}
             </Link>
-            <Link href="/login" className="px-3 py-1.5 text-control text-gray-500 hover:text-gray-900 transition-colors">
+            <Link href="/login" className={`px-3 py-1.5 text-control ${navLinkClass} ${navLinkHover}`}>
               {t("nav.signIn")}
             </Link>
             <Link
               href="/register"
-              className="px-4 py-1.5 text-control font-semibold text-white bg-gray-900 rounded-xl hover:bg-gray-800 transition-colors"
+              className={`px-4 py-1.5 text-control font-semibold rounded-xl transition-colors ${
+                navScrolled
+                  ? "text-white bg-gray-900 hover:bg-gray-800"
+                  : "text-gray-900 bg-white hover:bg-gray-100"
+              }`}
             >
               {t("nav.getStarted")}
             </Link>
           </div>
           <button
             type="button"
-            className="md:hidden p-2 text-gray-500 hover:text-gray-900 transition-colors"
+            className={`md:hidden p-2 ${navLinkClass} ${navLinkHover}`}
             onClick={() => setMobileNavOpen(prev => !prev)}
             aria-label={t("nav.toggleMenu")}
           >

@@ -79,7 +79,7 @@ export const landingPage = {
   // `app/__tests__/landing-hero-rivers.test.tsx` pins the string character for
   // character. Do not "fix" it.
   "hero.paragraph":
-    "tired of being a slave to UGC? Give it to Ripple. It'll warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*",
+    "Tired of being a slave to UGC? Let papa help u. Ripple will warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*",
   "hero.cta": "Start your free trial",
 
   // ─── Logo bar ───────────────────────────────────────────────────────────

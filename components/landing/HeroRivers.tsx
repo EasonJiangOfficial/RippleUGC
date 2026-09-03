@@ -16,7 +16,6 @@
  */
 
 import Image from "next/image";
-import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
@@ -106,10 +105,21 @@ export function HeroRivers() {
                         alt=""
                         fill
                         sizes="(max-width: 640px) 30vw, 14vw"
-                        // Only the first row of the first strip is above the
-                        // fold in the LCP sense; the rest can wait a beat.
+                        // ⚠️ EVERY TILE IS EAGER, AND `loading="lazy"` HERE IS
+                        // A BUG, NOT A SAVING. The strip is ~2x the viewport
+                        // wide, so most tiles start off-screen HORIZONTALLY:
+                        // lazy never loads them, the marquee scrolls blanks
+                        // in, and the GL layer — which bakes its textures from
+                        // these very elements — waits forever for images that
+                        // will never arrive. Measured: 134 of 160 complete
+                        // after 12s, water layer permanently dark.
+                        //
+                        // It costs nothing anyway. 160 tiles are 30 DISTINCT
+                        // srcs, so the browser makes 30 requests (~1MB) either
+                        // way. Only row 1 of strip 1 takes fetchpriority high,
+                        // which is the part that is genuinely LCP.
                         priority={r === 0 && copy === 0}
-                        loading={r === 0 && copy === 0 ? "eager" : "lazy"}
+                        loading="eager"
                         decoding="async"
                         draggable={false}
                         className="object-cover"
@@ -150,7 +160,19 @@ export function HeroRivers() {
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            "linear-gradient(180deg, rgba(2,9,24,0.66) 0%, rgba(3,18,48,0.28) 34%, rgba(2,9,24,0.52) 100%)",
+            "linear-gradient(180deg, rgba(2,9,24,0.58) 0%, rgba(3,18,48,0.18) 34%, rgba(2,9,24,0.44) 100%)",
+        }}
+      />
+      {/* The nav band. The landing nav is fixed and floats ON this section, so
+          its links need a floor of their own: a bright thumbnail drifting under
+          "For Editors" took it to about 3:1 without this. Short and local, so it
+          costs the wall nothing. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-28"
+        style={{
+          background:
+            "linear-gradient(to bottom, rgba(2,8,22,0.78) 0%, rgba(2,8,22,0.34) 48%, rgba(2,8,22,0) 100%)",
         }}
       />
       {/* The copy scrim: two crossed gradients, so the bottom-left corner is
@@ -160,7 +182,7 @@ export function HeroRivers() {
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            "linear-gradient(to top, rgba(2,8,22,0.95) 0%, rgba(2,8,22,0.88) 24%, rgba(2,8,22,0.52) 46%, rgba(2,8,22,0) 70%)",
+            "linear-gradient(to top, rgba(2,8,22,0.94) 0%, rgba(2,8,22,0.82) 20%, rgba(2,8,22,0.44) 40%, rgba(2,8,22,0) 62%)",
         }}
       />
       <div
@@ -168,12 +190,12 @@ export function HeroRivers() {
         className="pointer-events-none absolute inset-0"
         style={{
           background:
-            "linear-gradient(to right, rgba(2,8,22,0.92) 0%, rgba(2,8,22,0.74) 32%, rgba(2,8,22,0.22) 56%, rgba(2,8,22,0) 78%)",
+            "linear-gradient(to right, rgba(2,8,22,0.89) 0%, rgba(2,8,22,0.64) 28%, rgba(2,8,22,0.18) 50%, rgba(2,8,22,0) 68%)",
         }}
       />
 
       {/* ── The copy, bottom-left ────────────────────────────────── */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-6 pb-[max(2.75rem,env(safe-area-inset-bottom))] sm:px-10 md:px-14 md:pb-16">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-5 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:px-10 md:px-14 md:pb-16">
         <div className="mx-auto w-full max-w-[1400px]">
           <h1
             id="hero-heading"
@@ -194,18 +216,17 @@ export function HeroRivers() {
                 ),
               )}
           </h1>
-          <p className="mt-5 max-w-[46ch] text-[0.95rem] leading-relaxed text-[#C6DAF7] md:text-lg">
+          {/* 0.875rem at 375 keeps this to four lines; anything larger runs
+              to five and starts eating the bottom row of the wall. */}
+          <p className="mt-5 max-w-[46ch] text-[0.875rem] leading-[1.55] text-[#C6DAF7] sm:text-[0.95rem] sm:leading-relaxed md:text-lg">
             {t("hero.paragraph")}
           </p>
-          <Link
-            href="/register"
-            className="pointer-events-auto mt-7 inline-flex items-center gap-2 rounded-full bg-[#FFFFFF] px-6 py-3 text-sm font-semibold text-[#041028] transition-transform duration-state ease-state hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFFFFF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#041028] md:text-base"
-          >
-            {t("hero.cta")}
-            <span className="transition-transform duration-state ease-state rtl:rotate-180">
-              &rarr;
-            </span>
-          </Link>
+          {/* ⛔ NO CTA IN THIS HERO. It shipped with a "Start your free trial"
+              button under the paragraph and the owner removed it by name on
+              2026-09-03: *"remove this"*. The nav's "Get Started" is the
+              conversion path from the first viewport. `hero.cta` stays in all
+              five catalogues, translated, so putting the button back is a JSX
+              change and not a translation round. */}
         </div>
       </div>
     </section>
