@@ -26,7 +26,7 @@
  * Refusing in the SHARED guard is the smaller, safer change: both the route
  * pre-check (`assertUserDeletable`) and the AUTHORITATIVE in-transaction check
  * inside `deleteUserPreservingFinancials` route through that one function, so
- * one guard covers every caller — `app/api/user/delete`, `app/api/brand/delete`,
+ * one guard covers every caller — `app/api/brand/delete`,
  * `app/api/admin/users` and `app/api/admin/brands` — with no edit to any of them.
  *
  * The new error SUBCLASSES `InFlightPayoutError` for exactly that reason: every

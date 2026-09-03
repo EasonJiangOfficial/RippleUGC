@@ -22,7 +22,6 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { fullLogout } from "@/lib/auth/logout";
 import { notifyOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -47,8 +46,7 @@ import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 import {
   User,
   Mail,
-  Shield,
-  Trash2,
+  LifeBuoy,
   Instagram,
   Share2,
   Crown,
@@ -154,10 +152,6 @@ export function CreatorSettingsSections() {
 
   // Avatar
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
-
-  // Delete account
-  const [deleteConfirm, setDeleteConfirm] = useState("");
-  const [isDeleting, setIsDeleting] = useState(false);
 
   // Per-channel email opt-outs. `savingPref` flips for the row currently
   // being persisted so the user gets immediate visual feedback without
@@ -315,30 +309,6 @@ export function CreatorSettingsSections() {
       setProfile((p) => (p ? { ...p, [key]: prev } : p));
     } finally {
       setSavingPref(null);
-    }
-  };
-
-  const handleDeleteAccount = async () => {
-    if (deleteConfirm !== "DELETE") return;
-    setIsDeleting(true);
-    try {
-      const res = await fetch("/api/user/delete", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm: "DELETE" }),
-      });
-      if (res.ok) {
-        toast.success("Account deleted");
-        fullLogout({ callbackUrl: "/" });
-      } else {
-        const data = await res.json();
-        toast.error(data.error ?? "Failed to delete account");
-      }
-    } catch (err) {
-      console.error("[Settings] Failed to delete account:", err);
-      toast.error("Failed to delete account");
-    } finally {
-      setIsDeleting(false);
     }
   };
 
@@ -1032,39 +1002,28 @@ export function CreatorSettingsSections() {
       </Card>
 
 
-      {/* ── Danger Zone ─────────────────────────────────────── */}
-      {/* The one card on this page that is allowed to carry a colour, because
-          what it does cannot be undone. On the danger TOKEN, and only on the
-          frame, the glyph and the heading. The dark override it used to carry
-          also made that heading semi-transparent, which is not a thing a
-          warning should ever be. */}
-      <Card className="border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] p-4">
-        <SettingsCardHeader icon={Shield} tone="danger" title="Danger Zone" />
+      {/* ── Closing your account ────────────────────────────── */}
+      {/* Owner ruling 2026-09-03: creators do not delete their own accounts.
+          There is no self-serve control here and no route behind one; the
+          request goes through support, on the same /support link the billing
+          and payout surfaces already use. The card stays so the stack does not
+          end on a dangling gap where the old red card was. */}
+      <Card className="p-4">
+        <SettingsCardHeader icon={LifeBuoy} title="Account help" />
 
-        <p className="mb-4 max-w-prose text-caption leading-relaxed text-themed-muted">
-          Permanently delete your account and all associated data. This action
-          cannot be undone.
-        </p>
-
-        <div className="flex gap-3">
-          <Input
-            value={deleteConfirm}
-            onChange={(e) => setDeleteConfirm(e.target.value)}
-            placeholder='Type "DELETE" to confirm'
-          />
-          <Button
-            variant="danger"
-            size="sm"
-            className="shrink-0 h-12"
-            onClick={handleDeleteAccount}
-            isLoading={isDeleting}
-            disabled={deleteConfirm !== "DELETE"}
+        <p className="max-w-prose text-caption leading-relaxed text-themed-muted">
+          Need to close your account, or change something you cannot change
+          here?{" "}
+          <Link
+            href="/support"
+            className="text-[var(--link)] hover:text-[var(--color-primary-hover)]"
           >
-            <Trash2 className="h-4 w-4 mr-1.5" />
-            Delete Account
-          </Button>
-        </div>
+            Contact support
+          </Link>{" "}
+          and the team will take it from there.
+        </p>
       </Card>
+
     </SettingsStack>
   );
 }

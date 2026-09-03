@@ -217,7 +217,7 @@ export class EscrowFundsInFlightError extends InFlightPayoutError {
  * put {@link EscrowFundsInFlightError} in front of the escrow cascades.
  *
  * SUBCLASSES {@link InFlightPayoutError} for the same reason that one does:
- * `app/api/user/delete`, `app/api/brand/delete`, `app/api/admin/users` and
+ * `app/api/brand/delete`, `app/api/admin/users` and
  * `app/api/admin/brands` all already narrow their catch on
  * `instanceof InFlightPayoutError` → 409, so this new failure mode is handled
  * correctly by every one of them with ZERO changes to those route files.

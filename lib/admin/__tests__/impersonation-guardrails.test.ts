@@ -11,7 +11,7 @@
  *
  * Guarded surface (the spec's list):
  *   - POST /api/auth/change-password         (credential change)
- *   - DELETE /api/user/delete                (account deletion)
+ *   (there is no creator self-delete route: owner ruling 2026-09-03 removed it)
  *   - DELETE /api/brand/delete               (account deletion)
  *   - POST /api/stripe/checkout              (billing)
  *   - POST /api/stripe/portal                (billing — portal can cancel)
@@ -93,7 +93,6 @@ vi.mock("@/lib/brand-auth", () => ({
 }));
 
 import { POST as changePassword } from "@/app/api/auth/change-password/route";
-import { DELETE as deleteUser } from "@/app/api/user/delete/route";
 import { DELETE as deleteBrand } from "@/app/api/brand/delete/route";
 import { POST as stripeCheckout } from "@/app/api/stripe/checkout/route";
 import { POST as stripePortal } from "@/app/api/stripe/portal/route";
@@ -161,14 +160,6 @@ describe("guardrails · blocked while impersonating (guard → 403)", () => {
     expect(mocks.checkRateLimit).not.toHaveBeenCalled();
   });
 
-  it("DELETE /api/user/delete → 403", async () => {
-    const res = await deleteUser(
-      jsonReq("/api/user/delete", "DELETE", { confirm: "DELETE" }),
-    );
-    await expectGuard403(res);
-    expect(mocks.prisma.user.delete).not.toHaveBeenCalled();
-  });
-
   it("DELETE /api/brand/delete → 403", async () => {
     const res = await deleteBrand(
       jsonReq("/api/brand/delete", "DELETE", { confirm: "DELETE" }),
@@ -232,13 +223,6 @@ describe("guardrails · normal users proceed (guard → null)", () => {
       }),
     );
     expect(res.status).toBe(429); // past the guard, into the limiter
-  });
-
-  it("user delete proceeds to body validation", async () => {
-    const res = await deleteUser(
-      jsonReq("/api/user/delete", "DELETE", { confirm: "nope" }),
-    );
-    expect(res.status).toBe(400); // past the guard, into zod validation
   });
 
   it("brand delete proceeds past the guard for an owner (into body validation)", async () => {
