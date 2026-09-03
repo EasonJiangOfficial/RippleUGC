@@ -1894,17 +1894,27 @@ export default function CampaignDetailPage() {
 
   // Both the banner's visibility AND the exposure its dismissal baselines
   // against come from one pass — see deal-view-window-dismiss.ts.
-  const viewWindowRisk = useMemo(() => {
-    if (!campaign) return { atRiskPosts: 0, atRiskViews: 0 };
-    const freezeDays =
+  //
+  // ONE resolved window feeds BOTH the banner and the per-row "Views final"
+  // tag in the Posted Videos gallery, so the page-level warning and the rows
+  // can never disagree about which videos have stopped counting.
+  const resolvedViewFreezeDays = useMemo(() => {
+    if (!campaign) return null;
+    return (
       effectiveViewFreezeDays ??
-      resolveViewFreezeDays(campaign.viewFreezeDays, null);
+      resolveViewFreezeDays(campaign.viewFreezeDays, null)
+    );
+  }, [campaign, effectiveViewFreezeDays]);
+  const viewWindowRisk = useMemo(() => {
+    if (!campaign || resolvedViewFreezeDays == null) {
+      return { atRiskPosts: 0, atRiskViews: 0 };
+    }
     return dealViewWindowRisk({
       posts: campaignVideos.flatMap((video) => video.posts),
       dealCreatedAt: campaign.createdAt,
-      freezeDays,
+      freezeDays: resolvedViewFreezeDays,
     });
-  }, [campaign, campaignVideos, effectiveViewFreezeDays]);
+  }, [campaign, campaignVideos, resolvedViewFreezeDays]);
   const showViewWindowBanner = viewWindowRisk.atRiskPosts > 0;
   // Retainer (Stack 2): the campaign's fixed PER-PAY-CYCLE amount, paid to
   // every active roster member regardless of views. retainerAmount arrives as
@@ -3360,6 +3370,7 @@ export default function CampaignDetailPage() {
                 onMatched={() => fetchCampaign()}
                 onChanged={() => fetchCampaign()}
                 refreshToken={galleryRefreshToken}
+                viewFreezeDays={resolvedViewFreezeDays}
               />
             </motion.div>
           )}
