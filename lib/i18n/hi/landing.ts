@@ -43,8 +43,6 @@ import type { Namespace } from "../catalogue";
 
 export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
-  "nav.features": "फ़ीचर",
-  "nav.howItWorks": "यह कैसे काम करता है",
   "nav.pricing": "कीमत",
   "nav.forEditors": "एडिटर्स के लिए",
   "nav.signIn": "साइन इन",
@@ -56,184 +54,6 @@ export const landing = {
   "hero.paragraph":
     "UGC का गुलाम बनकर थक गए? पापा को करने दीजिए. Ripple आपके अकाउंट वॉर्मअप करेगा, हर प्लेटफ़ॉर्म पर पोस्ट करेगा, और एडिटिंग भी संभाल लेगा. अगर आप ये सब खुद कर रहे हैं तो आप गए काम से *whip sounds*",
   "hero.cta": "अपना फ़्री ट्रायल शुरू करें",
-
-  // ─── Logo bar ───────────────────────────────────────────────────────────
-  "logos.heading": "इन ब्रांड के क्रिएटर इसे इस्तेमाल करते हैं",
-
-  // ─── Workflow strip ─────────────────────────────────────────────────────
-  "workflow.eyebrow": "वर्कफ़्लो",
-  "workflow.headingLead": "आप बनाइए. बाकी सब",
-  "workflow.headingAccent": "हम संभालेंगे.",
-  "workflow.subhead":
-    "क्रिएटिव हिस्से को छोड़कर आपके कंटेंट वर्कफ़्लो का हर कदम RippleUGC ऑटोमेट कर देता है, ताकि आप उसी पर ध्यान दें जो असल में मायने रखता है.",
-  "workflow.ofSix": "में से 6",
-  "workflow.hrs": "घंटे",
-  "workflow.automatedShort": "ऑटोमेटेड",
-  "workflow.savedShort": "बचे / महीना",
-  "workflow.extraShort": "अतिरिक्त / महीना",
-  "workflow.maxNote":
-    "Max प्लान: {brands} ब्रांड × {perDay}/दिन. व्यू बोनस इसमें शामिल नहीं है.",
-  "workflow.stepsAutomated": "कदम ऑटोमेट हुए",
-  "workflow.savedPerMonth": "हर महीने बचे",
-  "workflow.extraEarning": "अतिरिक्त कमाई की संभावना/महीना",
-  "workflow.maxEarningsNote":
-    "ज़्यादा से ज़्यादा कमाई: {brands} ब्रांड × {perBrandPerDay} वीडियो/दिन = {perDay}/दिन. अपलोड और पोस्टिंग ऑटोमेट होने से हर वीडियो पर करीब {minutes} मिनट बचते हैं. उसी समय को फ़िल्मिंग में लगाएँ तो महीने में करीब {extraVideos} वीडियो ज़्यादा, हर एक ${pay} का. व्यू बोनस इसमें शामिल नहीं है.",
-  "workflow.step.inspiration": "आइडिया ढूँढना",
-  "workflow.step.filming": "शूट करना",
-  "workflow.step.editing": "एडिटिंग",
-  "workflow.step.warmup": "अकाउंट वॉर्म अप करना",
-  "workflow.step.posting": "पोस्ट करना",
-  "workflow.step.payment": "पेमेंट ट्रैक करना",
-  "workflow.postingNote": "व्यूज़ पर कोई असर नहीं",
-  "workflow.tagAutomated": "ऑटोमेटेड",
-  "workflow.tagYou": "आप",
-
-  // ─── Solo 1: scheduling ─────────────────────────────────────────────────
-  "scheduling.eyebrow": "शेड्यूलिंग",
-  "scheduling.headingLead": "एक बार शेड्यूल करें, पब्लिश करें",
-  "scheduling.headingAccent": "हर जगह",
-  "scheduling.body":
-    "अपने सारे Instagram, TikTok, YouTube और Facebook अकाउंट जोड़ें. वीडियो चुनें, कैप्शन लिखें, समय तय करें, और RippleUGC उसे आपके चुने हुए हर अकाउंट पर अपने आप पोस्ट कर देगा. कैलेंडर में ड्रैग एंड ड्रॉप करके तुरंत समय बदलें. पोस्ट प्लेटफ़ॉर्म के आधिकारिक API से जाते हैं, इसलिए ऑटो पोस्टिंग",
-  "scheduling.bodyEmphasis": "आपके व्यू या रीच पर कभी असर नहीं डालती",
-  "scheduling.bullet1": "ऑटो पोस्टिंग आपके व्यू या रीच पर कभी असर नहीं डालती",
-  "scheduling.bullet2": "एक साथ कई अकाउंट पर पोस्ट करें",
-  "scheduling.bullet3": "महीना, हफ़्ता और दिन वाले व्यू के साथ विज़ुअल कैलेंडर",
-  "scheduling.bullet4": "पोस्ट का समय बदलने के लिए ड्रैग एंड ड्रॉप",
-  "scheduling.bullet5": "छोटी-मोटी गड़बड़ी पर अपने आप दोबारा कोशिश",
-  "scheduling.mock.newPost": "नई पोस्ट",
-  "scheduling.mock.caption": "कैप्शन",
-  "scheduling.mock.captionHint":
-    "यह Instagram, TikTok, YouTube और Facebook पर कैप्शन के रूप में जाएगा",
-  "scheduling.mock.captionPlaceholder": "एक दमदार कैप्शन लिखें...",
-  "scheduling.mock.script": "स्क्रिप्ट",
-  "scheduling.mock.scriptHint":
-    "सिर्फ़ आपके निजी नोट्स, पोस्ट करते समय शामिल नहीं होते",
-  "scheduling.mock.scriptPlaceholder": "आपके टॉकिंग पॉइंट, स्क्रिप्ट नोट्स...",
-  "scheduling.mock.hashtags": "# हैशटैग",
-  "scheduling.mock.hashtagsHint": "पोस्ट करते समय डिस्क्रिप्शन में जुड़ जाते हैं",
-  "scheduling.mock.video": "वीडियो",
-  "scheduling.mock.file": "फ़ाइल",
-  "scheduling.mock.uploadCta": "अपलोड करने के लिए क्लिक करें या खींचकर छोड़ें",
-  "scheduling.mock.uploadFormats": "MP4, MOV, WebM, 500MB तक",
-  "scheduling.mock.schedule": "शेड्यूल",
-  "scheduling.mock.scheduleValue": "1 अप्रैल 2026, सुबह 9:00 बजे",
-  "scheduling.mock.accounts": "अकाउंट",
-  "scheduling.mock.submit": "मंज़ूरी के लिए भेजें",
-  "scheduling.mock.schedulePost": "पोस्ट शेड्यूल करें",
-
-  // ─── Solo 2: earnings ───────────────────────────────────────────────────
-  "earningsSection.eyebrow": "कमाई",
-  "earningsSection.headingLead": "अपनी कमाई का",
-  "earningsSection.headingAccent": "हर",
-  "earningsSection.headingTail": "रुपया ट्रैक करें",
-  "earningsSection.subhead":
-    "देखें कि आपने कितना कमाया: हर वीडियो पर, हर UGC डील पर, हर महीने. RippleUGC बेस पे और व्यू के बोनस अपने आप जोड़ देता है, तो आपको हमेशा पता रहता है कि आपका कितना बनता है.",
-  "earningsSection.mock.title": "फ़ाइनेंस",
-  "earningsSection.mock.subtitle":
-    "अपनी सारी UGC डील और वीडियो की कमाई ट्रैक करें.",
-  "earningsSection.mock.exportCsv": "CSV एक्सपोर्ट करें",
-  "earningsSection.mock.totalEarned": "कुल कमाई",
-  "earningsSection.mock.thisMonth": "इस महीने",
-  "earningsSection.mock.avgPerVideo": "हर वीडियो पर औसत",
-  "earningsSection.mock.totalVideos": "कुल वीडियो",
-  "earningsSection.mock.chartTitle": "समय के साथ कमाई",
-  "earningsSection.mock.week": "हफ़्ता",
-  "earningsSection.mock.month": "महीना",
-  "earningsSection.mock.year": "साल",
-  "earningsSection.mock.basePay": "बेस पे",
-  "earningsSection.mock.viewBonus": "व्यू बोनस",
-  "earningsSection.mock.monthOct": "अक्तू",
-  "earningsSection.mock.monthNov": "नव",
-  "earningsSection.mock.monthDec": "दिस",
-  "earningsSection.mock.monthJan": "जन",
-  "earningsSection.mock.monthFeb": "फ़र",
-  "earningsSection.mock.monthMar": "मार्च",
-  "earningsSection.mock.monthApr": "अप्रैल",
-  "earningsSection.bullet1": "हर वीडियो पर बेस पे और व्यू बोनस की ट्रैकिंग",
-  "earningsSection.bullet2": "UGC डील, समय या प्लेटफ़ॉर्म के हिसाब से फ़िल्टर करें",
-  "earningsSection.bullet3": "जब चाहें अपनी कमाई CSV में एक्सपोर्ट करें",
-
-  // ─── Solo 3: dashboard ──────────────────────────────────────────────────
-  "dashboard.eyebrow": "डैशबोर्ड",
-  "dashboard.headingLead": "आपका",
-  "dashboard.headingAccent": "कमांड सेंटर",
-  "dashboard.headingTail": "एक ही नज़र में",
-  "dashboard.subhead":
-    "देखें कि कितनी पोस्ट शेड्यूल हैं, आज कितनी लाइव हुईं, और कोई फ़ेल हुई तो वह भी, सब एक ही डैशबोर्ड से. लाइव आँकड़े, हाल की गतिविधि और काम के इनसाइट, बिना मेन्यू खंगाले.",
-  "dashboard.bullet1": "शेड्यूल, पब्लिश और फ़ेल हुई पोस्ट की गिनती",
-  "dashboard.bullet2": "हाल की पोस्ट गतिविधि, लाइव स्टेटस के साथ",
-  "dashboard.bullet3": "फ़ेल होते ही अलर्ट, ताकि कुछ छूटे नहीं",
-  "dashboard.mock.totalPosted": "कुल पोस्ट",
-  "dashboard.mock.scheduled": "शेड्यूल",
-  "dashboard.mock.totalViews": "कुल व्यूज़",
-  "dashboard.mock.earnings": "कमाई",
-  "dashboard.mock.thisWeek": "इस हफ़्ते",
-  "dashboard.mock.failed": "फ़ेल",
-
-  // ─── Solo 4: Google Drive auto-schedule ─────────────────────────────────
-  "drive.eyebrow": "ऑटो शेड्यूल",
-  "drive.headingLine1": "वीडियो Drive में डालिए,",
-  "drive.headingLine2Lead": "बाकी सब",
-  "drive.headingLine2Accent": "हम संभालेंगे",
-  "drive.subhead":
-    "किसी भी UGC डील से एक Google Drive फ़ोल्डर जोड़ दें. जब भी आप नया वीडियो डालेंगे, RippleUGC उसे अपने आप पहचानेगा, अपलोड करेगा और आपके अकाउंट पर शेड्यूल कर देगा, आपके रोज़ के पोस्टिंग टारगेट के हिसाब से समय फैलाकर.",
-  "drive.bullet1": "हर 2 मिनट में नए वीडियो अपने आप पहचानता है",
-  "drive.bullet2": "आपके रोज़ के पोस्ट टारगेट के हिसाब से स्मार्ट शेड्यूलिंग",
-  "drive.bullet3":
-    "फ़ाइल का नाम कैप्शन बनता है, साथ में UGC डील के डिफ़ॉल्ट हैशटैग",
-  "drive.bullet4": "निजी और शेयर किए गए, दोनों Google Drive फ़ोल्डर चलते हैं",
-  "drive.mock.connected": "जुड़ा हुआ",
-  "drive.mock.slot": "{time} · अपने आप शेड्यूल",
-
-  // ─── And more (carousel) ────────────────────────────────────────────────
-  "more.eyebrow": "और भी बहुत कुछ",
-  "more.headingLead": "बाकी",
-  "more.headingAccent": "सब कुछ",
-  "more.headingTail": "जो आपको चाहिए",
-  "more.subhead": "दमदार टूल जो आपके कंटेंट वर्कफ़्लो को पूरा करते हैं.",
-
-  "more.calendar.title": "विज़ुअल कंटेंट कैलेंडर",
-  "more.calendar.desc":
-    "अपना पूरा कंटेंट शेड्यूल एक नज़र में देखें. महीना, हफ़्ता या दिन का व्यू. समय बदलने के लिए ड्रैग एंड ड्रॉप.",
-  "more.calendar.placeholder":
-    "विज़ुअल कंटेंट कैलेंडर, महीने के व्यू में शेड्यूल की गई Instagram और TikTok पोस्ट दिखाता हुआ",
-  "more.calendar.monthLabel": "अप्रैल 2026",
-  "more.calendar.week": "हफ़्ता",
-  "more.calendar.month": "महीना",
-
-  "more.scraper.title": "वीडियो इंस्पिरेशन स्क्रैपर",
-  "more.scraper.desc":
-    "कॉम्पिटिटर अकाउंट स्क्रैप करके देखें कि क्या वायरल हो रहा है. व्यू, लाइक, एंगेजमेंट. पता करें कि क्या चलता है.",
-  "more.scraper.placeholder":
-    "वीडियो इंस्पिरेशन स्क्रैपर, कॉम्पिटिटर के TikTok और Instagram वीडियो व्यू और एंगेजमेंट के साथ दिखाता हुआ",
-  "more.scraper.trending": "ट्रेंडिंग वीडियो",
-
-  "more.library.title": "क्लाउड वीडियो लाइब्रेरी",
-  "more.library.desc":
-    "एक बार अपलोड करें, हमेशा इस्तेमाल करें. आपके सारे वीडियो सुरक्षित रखे रहते हैं, किसी भी अकाउंट पर शेड्यूल करने के लिए तैयार.",
-  "more.library.placeholder":
-    "क्लाउड वीडियो लाइब्रेरी, सोशल अकाउंट पर शेड्यूल के लिए तैयार अपलोड किए गए UGC वीडियो के साथ",
-  "more.library.yourVideos": "आपके वीडियो",
-  "more.library.fileCount": "{count} फ़ाइलें",
-
-  "more.batch.title": "Google Drive से बैच अपलोड",
-  "more.batch.desc":
-    "Drive फ़ोल्डर का लिंक पेस्ट करें, सारे वीडियो स्कैन करें, और अपने आप फैले हुए समय के साथ एक साथ शेड्यूल कर दें.",
-  "more.batch.placeholder":
-    "Google Drive से बैच अपलोड, अपने आप फैले हुए शेड्यूल समय के साथ",
-  "more.batch.mockTitle": "बैच अपलोड",
-  "more.batch.uploadCta": "अपलोड और शेड्यूल करें ({count})",
-
-  "more.inspiration.title": "इंस्पिरेशन लाइब्रेरी और रिसर्च एजेंट",
-  "more.inspiration.desc":
-    "ट्रेंडिंग वीडियो अपनी लाइब्रेरी में सेव करें और AI रिसर्च एजेंट से पूछें कि इस समय क्या चल रहा है: असली क्रिएटर से निकाले गए जीतने वाले फ़ॉर्मैट, हुक और निश.",
-  "more.inspiration.placeholder":
-    "सेव किए गए ट्रेंडिंग वीडियो की इंस्पिरेशन लाइब्रेरी, साथ में AI रिसर्च एजेंट बता रहा है कि क्या चल रहा है",
-  "more.inspiration.aiBadge": "AI",
-  "more.inspiration.agent": "रिसर्च एजेंट",
-  "more.inspiration.views": "{count} व्यू",
-  "more.inspiration.quote":
-    "पहले 2 सेकंड का हुक और उसके साथ सवाल वाला कैप्शन, अभी आपकी निश में सबसे ज़्यादा सेव दिला रहा है.",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "असल में आप कितना",
@@ -262,20 +82,10 @@ export const landing = {
     "{count} वीडियो से आपको कितना मिलता है, यह वीडियो की लिमिट नहीं है",
   "pricing.choose": "{plan} चुनें",
 
-  // ─── Final CTA ──────────────────────────────────────────────────────────
-  "finalCta.headingLead": "हाथ से पोस्ट करना बंद करने को",
-  "finalCta.headingAccent": "तैयार हैं",
-  "finalCta.subhead":
-    "उन क्रिएटर के साथ जुड़ें जो RippleUGC से अपनी UGC कंटेंट पाइपलाइन ऑटोमेट कर रहे हैं.",
-  "finalCta.button": "फ़्री में शुरू करें",
-  "finalCta.fineprint": "क्रेडिट कार्ड की ज़रूरत नहीं · जब चाहें बंद करें",
-
   // ─── Footer ─────────────────────────────────────────────────────────────
   "footer.tagline": "अपना UGC कंटेंट वर्कफ़्लो ऑटोमेट करें.",
   "footer.product": "प्रोडक्ट",
-  "footer.features": "फ़ीचर",
   "footer.pricing": "कीमत",
-  "footer.howItWorks": "यह कैसे काम करता है",
   "footer.company": "कंपनी",
   "footer.contact": "संपर्क",
   "footer.legal": "कानूनी",
@@ -586,7 +396,6 @@ export const landing = {
     "जब तक आप दिन में {posts} से ज़्यादा पोस्ट नहीं करते, Max से कमाई Pro जितनी ही रहती है. उससे ऊपर Pro की सीमा आ जाती है और Max चलता रहता है.",
   "flow.reveal.seePlans": "देखें कि हर प्लान से आपको क्या मिलता है",
 
-
   "flow.back": "पीछे",
   "flow.next": "आगे",
   "flow.seeResult": "देखें आप कितना कमाते",
@@ -640,7 +449,6 @@ export const landing = {
   "plan.clip.ceiling": "Max हमारी छत है, हर दिन {postsPerDay}.",
   "plan.sameAsPro":
     "इस वॉल्यूम पर Pro जितना ही. Max आपको रोज़ {extraPosts} पोस्ट और देता है, उस दिन के लिए जब यह कम पड़ने लगे, और Pro के {proAccounts} के मुक़ाबले {maxAccounts} अकाउंट सेट वॉर्म अप करता है.",
-
 
   // ── The shared pricing prose ────────────────────────────────────────────
   "plan.tagline.lite":

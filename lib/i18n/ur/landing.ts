@@ -25,8 +25,6 @@ import type { Namespace } from "../catalogue";
 
 export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
-  "nav.features": "فیچرز",
-  "nav.howItWorks": "یہ کیسے کام کرتا ہے",
   "nav.pricing": "قیمتیں",
   "nav.forEditors": "ایڈیٹرز کے لیے",
   "nav.signIn": "سائن ان",
@@ -38,182 +36,6 @@ export const landing = {
   "hero.paragraph":
     "UGC کا غلام بن کر تھک گئے؟ پاپا کو کرنے دیں۔ Ripple آپ کے اکاؤنٹس وارم اپ کرے گا، ہر پلیٹ فارم پر پوسٹ کرے گا، اور ایڈیٹنگ بھی سنبھال لے گا۔ اگر آپ یہ سب خود کر رہے ہیں تو آپ گئے کام سے *whip sounds*",
   "hero.cta": "اپنا مفت ٹرائل شروع کریں",
-
-  // ─── Logo bar ───────────────────────────────────────────────────────────
-  "logos.heading": "ان برانڈز کے کریئٹرز اسے استعمال کرتے ہیں",
-
-  // ─── Workflow strip ─────────────────────────────────────────────────────
-  "workflow.eyebrow": "ورک فلو",
-  "workflow.headingLead": "آپ بنائیں۔ ہم سنبھالیں",
-  "workflow.headingAccent": "باقی سب۔",
-  "workflow.subhead":
-    "RippleUGC آپ کے کنٹینٹ ورک فلو کا ہر قدم آٹومیٹ کرتا ہے، سوائے تخلیقی حصے کے، تاکہ آپ اہم کام پر توجہ دے سکیں۔",
-  "workflow.ofSix": "از 6",
-  "workflow.hrs": "گھنٹے",
-  "workflow.automatedShort": "آٹومیٹڈ",
-  "workflow.savedShort": "بچت / ماہ",
-  "workflow.extraShort": "اضافی / ماہ",
-  "workflow.maxNote":
-    "Max پلان: {brands} برانڈز × {perDay}/دن۔ ویو بونس شامل نہیں۔",
-  "workflow.stepsAutomated": "مراحل آٹومیٹڈ",
-  "workflow.savedPerMonth": "ہر ماہ کی بچت",
-  "workflow.extraEarning": "اضافی کمائی کا امکان/ماہ",
-  "workflow.maxEarningsNote":
-    "زیادہ سے زیادہ کمائی: {brands} برانڈز × {perBrandPerDay} ویڈیوز/دن = {perDay}/دن۔ اپ لوڈ اور پوسٹنگ آٹومیٹ کرنے سے فی ویڈیو تقریباً {minutes} منٹ بچتے ہیں۔ یہ وقت فلمنگ میں لگائیں تو ہر ماہ تقریباً {extraVideos} مزید ویڈیوز، ہر ایک ${pay} کی۔ ویو بونس شامل نہیں۔",
-  "workflow.step.inspiration": "آئیڈیا ڈھونڈنا",
-  "workflow.step.filming": "فلمنگ",
-  "workflow.step.editing": "ایڈیٹنگ",
-  "workflow.step.warmup": "اکاؤنٹ وارم اپ کرنا",
-  "workflow.step.posting": "پوسٹنگ",
-  "workflow.step.payment": "پیمنٹ ٹریک کرنا",
-  "workflow.postingNote": "ویوز پر اثر نہیں پڑتا",
-  "workflow.tagAutomated": "آٹومیٹڈ",
-  "workflow.tagYou": "آپ",
-
-  // ─── Solo 1: scheduling ─────────────────────────────────────────────────
-  "scheduling.eyebrow": "شیڈولنگ",
-  "scheduling.headingLead": "ایک بار شیڈول کریں، پوسٹ ہو",
-  "scheduling.headingAccent": "ہر جگہ",
-  "scheduling.body":
-    "اپنے سارے Instagram، TikTok، YouTube اور Facebook اکاؤنٹس جوڑیں۔ ویڈیو چنیں، کیپشن لکھیں، وقت منتخب کریں، اور RippleUGC اسے خود بخود ہر منتخب اکاؤنٹ پر پوسٹ کر دیتا ہے۔ کیلنڈر میں ڈریگ اینڈ ڈراپ کر کے فوراً وقت بدلیں۔ پوسٹس پلیٹ فارمز کے سرکاری APIs سے جاتی ہیں، اس لیے آٹو پوسٹنگ",
-  "scheduling.bodyEmphasis": "آپ کے ویو کاؤنٹ یا ریچ پر کبھی اثر نہیں ڈالتی",
-  "scheduling.bullet1": "آٹو پوسٹنگ آپ کے ویو کاؤنٹ یا ریچ پر کبھی اثر نہیں ڈالتی",
-  "scheduling.bullet2": "ایک ساتھ کئی اکاؤنٹس پر پوسٹ کریں",
-  "scheduling.bullet3": "مہینہ، ہفتہ اور دن کے ویوز والا بصری کیلنڈر",
-  "scheduling.bullet4": "پوسٹ کا وقت بدلنے کے لیے ڈریگ اینڈ ڈراپ",
-  "scheduling.bullet5": "عارضی ناکامی پر خودکار دوبارہ کوشش",
-  "scheduling.mock.newPost": "نئی پوسٹ",
-  "scheduling.mock.caption": "کیپشن",
-  "scheduling.mock.captionHint":
-    "یہ Instagram، TikTok، YouTube اور Facebook پر کیپشن کے طور پر پوسٹ ہوگا",
-  "scheduling.mock.captionPlaceholder": "ایک دلچسپ کیپشن لکھیں...",
-  "scheduling.mock.script": "اسکرپٹ",
-  "scheduling.mock.scriptHint": "صرف ذاتی نوٹس، پوسٹ کرتے وقت شامل نہیں ہوتے",
-  "scheduling.mock.scriptPlaceholder": "آپ کے اہم نکات، اسکرپٹ نوٹس...",
-  "scheduling.mock.hashtags": "# ہیش ٹیگز",
-  "scheduling.mock.hashtagsHint": "پوسٹ کرتے وقت تفصیل کے آخر میں لگ جاتے ہیں",
-  "scheduling.mock.video": "ویڈیو",
-  "scheduling.mock.file": "فائل",
-  "scheduling.mock.uploadCta": "اپ لوڈ کے لیے کلک کریں یا ڈریگ کریں",
-  "scheduling.mock.uploadFormats": "MP4، MOV، WebM، 500MB تک",
-  "scheduling.mock.schedule": "شیڈول",
-  "scheduling.mock.scheduleValue": "1 اپریل 2026، صبح 9:00 بجے",
-  "scheduling.mock.accounts": "اکاؤنٹس",
-  "scheduling.mock.submit": "منظوری کے لیے بھیجیں",
-  "scheduling.mock.schedulePost": "پوسٹ شیڈول کریں",
-
-  // ─── Solo 2: earnings ───────────────────────────────────────────────────
-  "earningsSection.eyebrow": "کمائی",
-  "earningsSection.headingLead": "ٹریک کریں",
-  "earningsSection.headingAccent": "ہر",
-  "earningsSection.headingTail": "ڈالر جو آپ کماتے ہیں",
-  "earningsSection.subhead":
-    "دیکھیں کہ آپ نے کتنا کمایا: فی ویڈیو، فی UGC ڈیل، فی مہینہ۔ RippleUGC خود بخود بیس پے اور ویوز پر ملنے والے بونس کا حساب کرتا ہے، تو آپ کو ہمیشہ پتا ہوتا ہے کہ آپ کے کتنے بنتے ہیں۔",
-  "earningsSection.mock.title": "فنانسز",
-  "earningsSection.mock.subtitle":
-    "اپنی تمام UGC ڈیلز اور ویڈیوز کی کمائی ٹریک کریں۔",
-  "earningsSection.mock.exportCsv": "CSV ایکسپورٹ کریں",
-  "earningsSection.mock.totalEarned": "کل کمائی",
-  "earningsSection.mock.thisMonth": "اس مہینے",
-  "earningsSection.mock.avgPerVideo": "اوسط فی ویڈیو",
-  "earningsSection.mock.totalVideos": "کل ویڈیوز",
-  "earningsSection.mock.chartTitle": "وقت کے ساتھ کمائی",
-  "earningsSection.mock.week": "ہفتہ",
-  "earningsSection.mock.month": "مہینہ",
-  "earningsSection.mock.year": "سال",
-  "earningsSection.mock.basePay": "بیس پے",
-  "earningsSection.mock.viewBonus": "ویو بونس",
-  "earningsSection.mock.monthOct": "اکتوبر",
-  "earningsSection.mock.monthNov": "نومبر",
-  "earningsSection.mock.monthDec": "دسمبر",
-  "earningsSection.mock.monthJan": "جنوری",
-  "earningsSection.mock.monthFeb": "فروری",
-  "earningsSection.mock.monthMar": "مارچ",
-  "earningsSection.mock.monthApr": "اپریل",
-  "earningsSection.bullet1": "فی ویڈیو بیس پے اور ویو بونس کی ٹریکنگ",
-  "earningsSection.bullet2": "UGC ڈیل، مدت یا پلیٹ فارم کے حساب سے فلٹر کریں",
-  "earningsSection.bullet3": "جب چاہیں اپنی کمائی CSV میں ایکسپورٹ کریں",
-
-  // ─── Solo 3: dashboard ──────────────────────────────────────────────────
-  "dashboard.eyebrow": "ڈیش بورڈ",
-  "dashboard.headingLead": "آپ کا",
-  "dashboard.headingAccent": "کمانڈ سینٹر",
-  "dashboard.headingTail": "ایک نظر میں",
-  "dashboard.subhead":
-    "دیکھیں کہ کتنی پوسٹس شیڈول ہیں، آج کتنی لائیو ہوئیں، اور کہیں کوئی ناکامی تو نہیں، سب ایک ہی ڈیش بورڈ سے۔ ریئل ٹائم اعداد و شمار، حالیہ سرگرمی اور کام کی معلومات، بغیر مینو کھنگالے۔",
-  "dashboard.bullet1": "شیڈول، پبلش اور ناکام پوسٹس کی گنتی",
-  "dashboard.bullet2": "لائیو اسٹیٹس کے ساتھ حالیہ پوسٹ سرگرمی",
-  "dashboard.bullet3": "ناکامی کی فوری اطلاع، تاکہ کچھ نظر انداز نہ ہو",
-  "dashboard.mock.totalPosted": "کل پوسٹ",
-  "dashboard.mock.scheduled": "شیڈول شدہ",
-  "dashboard.mock.totalViews": "کل ویوز",
-  "dashboard.mock.earnings": "کمائی",
-  "dashboard.mock.thisWeek": "اس ہفتے",
-  "dashboard.mock.failed": "ناکام",
-
-  // ─── Solo 4: Google Drive auto-schedule ─────────────────────────────────
-  "drive.eyebrow": "آٹو شیڈول",
-  "drive.headingLine1": "ویڈیوز Drive میں ڈالیں،",
-  "drive.headingLine2Lead": "ہم سنبھالیں",
-  "drive.headingLine2Accent": "باقی سب",
-  "drive.subhead":
-    "کسی بھی UGC ڈیل کے ساتھ ایک Google Drive فولڈر جوڑیں۔ جب بھی آپ نئی ویڈیو ڈالیں، RippleUGC اسے خود پہچانتا ہے، اپ لوڈ کرتا ہے، اور آپ کے روزانہ پوسٹنگ ہدف کے مطابق وقت پھیلا کر آپ کے اکاؤنٹس پر شیڈول کر دیتا ہے۔",
-  "drive.bullet1": "ہر 2 منٹ بعد نئی ویڈیوز خود پہچان لیتا ہے",
-  "drive.bullet2": "آپ کے روزانہ پوسٹ ہدف کے مطابق سمجھدار شیڈولنگ",
-  "drive.bullet3": "فائل کا نام کیپشن بنتا ہے، ساتھ UGC ڈیل کے ڈیفالٹ ہیش ٹیگز",
-  "drive.bullet4": "ذاتی اور شیئرڈ، دونوں طرح کے Google Drive فولڈرز چلتے ہیں",
-  "drive.mock.connected": "منسلک",
-  "drive.mock.slot": "{time} · آٹو شیڈولڈ",
-
-  // ─── And more (carousel) ────────────────────────────────────────────────
-  "more.eyebrow": "اور بھی بہت کچھ",
-  "more.headingLead": "باقی",
-  "more.headingAccent": "ہر چیز",
-  "more.headingTail": "جو آپ کو چاہیے",
-  "more.subhead": "طاقتور ٹولز جو آپ کے کنٹینٹ ورک فلو کو مکمل کرتے ہیں۔",
-
-  "more.calendar.title": "بصری کنٹینٹ کیلنڈر",
-  "more.calendar.desc":
-    "اپنا پورا کنٹینٹ شیڈول ایک نظر میں دیکھیں۔ مہینہ، ہفتہ یا دن کا ویو۔ وقت بدلنے کے لیے ڈریگ اینڈ ڈراپ کریں۔",
-  "more.calendar.placeholder":
-    "بصری کنٹینٹ کیلنڈر، مہینے کے ویو میں شیڈول شدہ Instagram اور TikTok پوسٹس کے ساتھ",
-  "more.calendar.monthLabel": "اپریل 2026",
-  "more.calendar.week": "ہفتہ",
-  "more.calendar.month": "مہینہ",
-
-  "more.scraper.title": "ویڈیو انسپیریشن اسکریپر",
-  "more.scraper.desc":
-    "مقابل اکاؤنٹس اسکریپ کریں اور دیکھیں کیا وائرل ہو رہا ہے۔ ویو کاؤنٹ، لائکس، اینگیجمنٹ۔ جو چلتا ہے وہ ڈھونڈیں۔",
-  "more.scraper.placeholder":
-    "ویڈیو انسپیریشن اسکریپر، مقابل TikTok اور Instagram ویڈیوز ویو کاؤنٹ اور اینگیجمنٹ کے ساتھ",
-  "more.scraper.trending": "ٹرینڈنگ ویڈیوز",
-
-  "more.library.title": "کلاؤڈ ویڈیو لائبریری",
-  "more.library.desc":
-    "ایک بار اپ لوڈ کریں، ہمیشہ استعمال کریں۔ آپ کی ساری ویڈیوز محفوظ، کسی بھی اکاؤنٹ پر شیڈول کرنے کے لیے تیار۔",
-  "more.library.placeholder":
-    "کلاؤڈ ویڈیو لائبریری، اپ لوڈ کی گئی UGC ویڈیوز سوشل اکاؤنٹس پر شیڈول کرنے کے لیے تیار",
-  "more.library.yourVideos": "آپ کی ویڈیوز",
-  "more.library.fileCount": "{count} فائلیں",
-
-  "more.batch.title": "Google Drive سے بیچ اپ لوڈ",
-  "more.batch.desc":
-    "Drive فولڈر کا لنک پیسٹ کریں، ساری ویڈیوز اسکین کریں، اور خودکار وقفوں کے ساتھ ایک ساتھ شیڈول کریں۔",
-  "more.batch.placeholder":
-    "Google Drive سے بیچ ویڈیو اپ لوڈ، خودکار وقفوں والے شیڈول اوقات کے ساتھ",
-  "more.batch.mockTitle": "بیچ اپ لوڈ",
-  "more.batch.uploadCta": "اپ لوڈ اور شیڈول ({count})",
-
-  "more.inspiration.title": "انسپیریشن لائبریری اور ریسرچ ایجنٹ",
-  "more.inspiration.desc":
-    "ٹرینڈنگ ویڈیوز اپنی لائبریری میں محفوظ کریں اور AI ریسرچ ایجنٹ سے پوچھیں کہ کیا چل رہا ہے: جیتنے والے فارمیٹس، ہکس اور نِچ، اصلی کریئٹرز سے نکالے گئے۔",
-  "more.inspiration.placeholder":
-    "محفوظ ٹرینڈنگ ویڈیوز کی انسپیریشن لائبریری، اور AI ریسرچ ایجنٹ بتاتا ہوا کہ کیا چل رہا ہے",
-  "more.inspiration.aiBadge": "AI",
-  "more.inspiration.agent": "ریسرچ ایجنٹ",
-  "more.inspiration.views": "{count} ویوز",
-  "more.inspiration.quote":
-    "پہلے 2 سیکنڈ میں ہک اور ساتھ سوال والا کیپشن، ابھی آپ کے نِچ میں سب سے زیادہ سیو لا رہا ہے۔",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "آپ اصل میں کتنا",
@@ -240,20 +62,10 @@ export const landing = {
   "pricing.priceExplainer": "{count} ویڈیوز آپ کو کتنا دیتی ہیں، یہ ویڈیو کی حد نہیں",
   "pricing.choose": "{plan} منتخب کریں",
 
-  // ─── Final CTA ──────────────────────────────────────────────────────────
-  "finalCta.headingLead": "اب بس، ہاتھ سے پوسٹ کرنا",
-  "finalCta.headingAccent": "چھوڑ دیں",
-  "finalCta.subhead":
-    "ان کریئٹرز کے ساتھ شامل ہوں جو RippleUGC سے اپنی UGC کنٹینٹ پائپ لائن آٹومیٹ کر رہے ہیں۔",
-  "finalCta.button": "مفت شروع کریں",
-  "finalCta.fineprint": "کریڈٹ کارڈ کی ضرورت نہیں · جب چاہیں منسوخ کریں",
-
   // ─── Footer ─────────────────────────────────────────────────────────────
   "footer.tagline": "اپنا UGC کنٹینٹ ورک فلو آٹومیٹ کریں۔",
   "footer.product": "پروڈکٹ",
-  "footer.features": "فیچرز",
   "footer.pricing": "قیمتیں",
-  "footer.howItWorks": "یہ کیسے کام کرتا ہے",
   "footer.company": "کمپنی",
   "footer.contact": "رابطہ",
   "footer.legal": "قانونی",
@@ -548,7 +360,6 @@ export const landing = {
     "جب تک آپ دن میں {posts} سے زیادہ پوسٹ نہیں کرتے، Max کی کمائی Pro جتنی ہی رہتی ہے۔ اس سے اوپر Pro کی حد آ جاتی ہے اور Max چلتا رہتا ہے۔",
   "flow.reveal.seePlans": "دیکھیں ہر پلان سے آپ کو کیا ملتا ہے",
 
-
   "flow.back": "واپس",
   "flow.next": "آگے",
   "flow.seeResult": "دیکھیں آپ کتنا کمائیں گے",
@@ -599,7 +410,6 @@ export const landing = {
   "plan.clip.ceiling": "Max ہماری آخری حد ہے، روزانہ {postsPerDay}۔",
   "plan.sameAsPro":
     "اس حجم پر Pro جتنا ہی۔ Max آپ کو روزانہ {extraPosts} پوسٹس اور دیتا ہے، اس وقت کے لیے جب یہ کم پڑنے لگے، اور Pro کے {proAccounts} کے مقابلے {maxAccounts} اکاؤنٹ سیٹس وارم اپ کرتا ہے۔",
-
 
   "plan.tagline.lite":
     "آٹو پوسٹنگ اور مکمل انسپیریشن لائبریری۔ نہ کریڈٹس، نہ بوسٹڈ UGC ڈیلز۔",

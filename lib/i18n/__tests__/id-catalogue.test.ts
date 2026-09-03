@@ -178,7 +178,49 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // (`hero.heading`, `hero.paragraph`), translated in all four. This is
   // the one way the literal legally goes down: English itself shrank, so
   // the count still means "nothing disappeared silently".
-  landing: 538,
+  //
+  // ⬅️ 538 -> 392 (2026-09-03): the LARGEST legal fall this literal has taken,
+  // and it is the same one legal reason as every fall above it — THE ENGLISH
+  // SOURCE DELETED THE KEYS FIRST. 146 keys per locale, in hi, tl, ur and id
+  // in this commit, mirroring `lib/i18n/en/landing/page.ts`. Nothing was
+  // parked as pending; `PENDING_TRANSLATION.landing` is still `[]`.
+  //
+  // Owner, 2026-09-03, walking down his own landing page a screenshot at a
+  // time: *"get rid of this section"* (the WORKFLOW strip, "You create. We
+  // handle the rest."), *"get rid of this too"* (SCHEDULING, "Schedule once,
+  // publish everywhere"), *"get rid of this"* (EARNINGS, "Track every dollar
+  // you earn"), *"and this"* (DASHBOARD, "Your command center at a glance"),
+  // *"and this get rid of it"* (AUTO-SCHEDULE, "Drop videos in Drive, we
+  // handle the rest") — then, for what was left: *"lowkey get rid of
+  // everything ... except for the new sections im telling you to make"*.
+  //
+  // The eight prefixes that went, with the JSX that rendered them:
+  //   `logos.`          (1)  the "Now posting" brand strip
+  //   `workflow.`       (26) the 6-step automation timeline + 3 stat cards
+  //   `scheduling.`     (28) "Schedule once, publish everywhere" + New Post
+  //   `earningsSection.`(25) "Track every dollar you earn" + Finances chart
+  //   `dashboard.`      (14) "Your command center at a glance"
+  //   `drive.`          (11) "Drop videos in Drive, we handle the rest"
+  //   `more.`           (32) the "Everything else you need" carousel
+  //   `finalCta.`        (5) the closing "Ready to stop posting manually"
+  // plus four orphaned nav/footer links whose anchors died with the sections:
+  //   `nav.features`, `nav.howItWorks`, `footer.features`, `footer.howItWorks`.
+  //
+  // ⚠️ HOW THE 146 WERE PROVED DEAD, because "the section looks gone" is not
+  // proof: every key in `en/landing/page.ts` was matched, by its literal
+  // quoted name, against every `t(...)` call site under `app/**` and
+  // `components/**`. Exactly 147 had no call site; 146 were deleted and ONE
+  // was kept — `hero.cta`, which `components/landing/HeroRivers.tsx` holds
+  // deliberately (its own note explains why) so restoring the hero button is
+  // a JSX change and not a translation round.
+  //
+  // ⛔ THE RULE IS UNCHANGED AND THIS DOES NOT RELAX IT. Lowering this literal
+  // is correct ONLY alongside the English deletion in the SAME commit. Before
+  // you touch it: confirm `lib/i18n/en/**` no longer defines the key. A key
+  // vanishing from INDONESIAN while English still defines it is the exact
+  // regression this absolute number exists to catch, and the pending-filtered
+  // `missing` check above cannot see it.
+  landing: 392,
 };
 
 describe("the Indonesian catalogue", () => {

@@ -31,20 +31,40 @@ const source = readFileSync(new URL("../LandingClient.tsx", import.meta.url), "u
 const active = stripComments(source);
 
 describe("landing page renders no AI Video Feedback copy (feature UI disabled)", () => {
-  it("the raw source still contains the commented-out section (preserved for restore)", () => {
-    // Sanity: prove the copy wasn't deleted — it must remain, commented, so
-    // this guard is meaningful and the removal is restorable.
+  it("the raw source still records the two DISABLED-FEATURE bullets (restorable)", () => {
+    // Sanity: prove these two bullets were suppressed on purpose rather than
+    // forgotten. They must remain in the file, in a comment, so this guard is
+    // meaningful and re-enabling either feature is a revert.
     //
-    // RIPPLE x LINEAR redesign: what remains is the RESTORE NOTE block at the
-    // top of app/page.tsx rather than 130 commented-out lines of JSX. The
-    // markup was written in the design language that commit deleted, so
-    // pasting it back would be wrong; the note carries the copy, the CTA and
-    // the entry points, and `git log -p app/page.tsx` carries the rest. What
-    // this leg actually protects is unchanged: nobody can quietly forget that
-    // these three removals were deliberate.
+    // They live in the tombstone beside the plan cards in
+    // `app/LandingClient.tsx`, verbatim, next to the note that they are ABSENT
+    // from `PLAN_LANDING_INCLUDED.max` (which is what actually renders).
     expect(source).toContain("AI Video Feedback");
-    expect(source).toContain("Try AI Video Feedback");
     expect(source).toContain("Free creator portfolio website");
+  });
+
+  it("the AI Video Feedback SECTION is gone outright, CTA included", () => {
+    /**
+     * ⬅️ THIS LEG REPLACES A `toContain("Try AI Video Feedback")` SANITY
+     * CHECK, AND THE REPLACEMENT IS STRICTLY STRONGER, NOT A RELAXATION.
+     *
+     * That check required the dark flagship section's CTA string to still sit
+     * in this file, commented, so the removal stayed restorable. On
+     * 2026-09-03 the owner deleted the whole middle of the landing page —
+     * *"lowkey get rid of everything ... except for the new sections im
+     * telling you to make"* — and the already-commented `#ai-feedback` block
+     * went with the live sections around it.
+     *
+     * ⛔ SO THE STRING IS NOW REQUIRED TO BE ABSENT rather than present. The
+     * fact the old leg protected (nobody forgets the removal was deliberate)
+     * is carried by the case above and by the tombstone it reads. The copy
+     * itself is in `git log -p app/LandingClient.tsx`, which is where a
+     * deleted section belongs — a commented-out island silently rots against
+     * the current tokens and would be wrong to paste back anyway.
+     */
+    expect(source).not.toContain("Try AI Video Feedback");
+    expect(source).not.toContain('id="ai-feedback"');
+    expect(source).not.toContain('href="#ai-feedback"');
   });
 
   it("no ACTIVE 'AI Video Feedback' copy survives (section, CTA, feature-list entry)", () => {

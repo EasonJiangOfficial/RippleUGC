@@ -38,8 +38,6 @@ import type { Namespace } from "../catalogue";
 
 export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
-  "nav.features": "Fitur",
-  "nav.howItWorks": "Cara Kerja",
   "nav.pricing": "Harga",
   "nav.forEditors": "Untuk Editor",
   "nav.signIn": "Masuk",
@@ -51,187 +49,6 @@ export const landing = {
   "hero.paragraph":
     "Capek jadi budak UGC? Biar papa yang urus. Ripple bakal warmup akun kamu, posting ke semua platform, bahkan mengurus editing. Kalau kamu masih mengerjakan semua ini sendiri, ya sudah tamat *whip sounds*",
   "hero.cta": "Mulai trial gratis kamu",
-
-  // ─── Logo bar ───────────────────────────────────────────────────────────
-  "logos.heading": "Dipakai kreator dari brand-brand ini",
-
-  // ─── Workflow strip ─────────────────────────────────────────────────────
-  "workflow.eyebrow": "ALUR KERJA",
-  "workflow.headingLead": "Kamu berkarya. Kami urus",
-  "workflow.headingAccent": "sisanya.",
-  "workflow.subhead":
-    "RippleUGC mengotomatiskan setiap langkah alur kerja konten kamu kecuali bagian kreatifnya, jadi kamu bisa fokus ke yang penting.",
-  "workflow.ofSix": "dari 6",
-  "workflow.hrs": "jam",
-  "workflow.automatedShort": "otomatis",
-  "workflow.savedShort": "hemat / bln",
-  "workflow.extraShort": "tambahan / bln",
-  "workflow.maxNote":
-    "Paket Max: {brands} brand × {perDay}/hari. Belum termasuk bonus views.",
-  "workflow.stepsAutomated": "langkah diotomatiskan",
-  "workflow.savedPerMonth": "hemat per bulan",
-  "workflow.extraEarning": "potensi penghasilan tambahan/bln",
-  "workflow.maxEarningsNote":
-    "Penghasilan maksimal: {brands} brand × {perBrandPerDay} video/hari = {perDay}/hari. Unggah dan posting otomatis menghemat ~{minutes} menit/video. Kalau waktu itu dipakai syuting lagi, itu sekitar {extraVideos} video tambahan/bln dengan bayaran ${pay} per video. Belum termasuk bonus views.",
-  "workflow.step.inspiration": "Cari Inspirasi",
-  "workflow.step.filming": "Syuting",
-  "workflow.step.editing": "Editing",
-  "workflow.step.warmup": "Memanaskan Akun",
-  "workflow.step.posting": "Posting",
-  "workflow.step.payment": "Pantau Pembayaran",
-  "workflow.postingNote": "Tidak memengaruhi views",
-  "workflow.tagAutomated": "Otomatis",
-  "workflow.tagYou": "Kamu",
-
-  // ─── Solo 1: scheduling ─────────────────────────────────────────────────
-  "scheduling.eyebrow": "PENJADWALAN",
-  "scheduling.headingLead": "Jadwalkan sekali, tayang",
-  "scheduling.headingAccent": "di mana saja",
-  "scheduling.body":
-    "Hubungkan semua akun Instagram, TikTok, YouTube dan Facebook kamu. Pilih video, tulis caption, tentukan waktunya, dan RippleUGC memposting otomatis ke setiap akun yang kamu pilih. Geser dan lepas di kalender untuk mengubah jadwal seketika. Postingan tayang lewat API resmi tiap platform, jadi posting otomatis",
-  "scheduling.bodyEmphasis": "tidak pernah memengaruhi views atau jangkauan kamu",
-  "scheduling.bullet1":
-    "Posting otomatis tidak pernah memengaruhi views atau jangkauan kamu",
-  "scheduling.bullet2": "Posting ke banyak akun sekaligus",
-  "scheduling.bullet3": "Kalender visual dengan tampilan bulan, minggu, dan hari",
-  "scheduling.bullet4": "Geser dan lepas untuk mengubah jadwal postingan",
-  "scheduling.bullet5": "Percobaan ulang otomatis saat ada kegagalan sementara",
-  "scheduling.mock.newPost": "Postingan Baru",
-  "scheduling.mock.caption": "Caption",
-  "scheduling.mock.captionHint":
-    "Ini akan dipasang sebagai caption di Instagram, TikTok, YouTube & Facebook",
-  "scheduling.mock.captionPlaceholder": "Tulis caption yang menarik...",
-  "scheduling.mock.script": "Naskah",
-  "scheduling.mock.scriptHint":
-    "Catatan pribadi saja, tidak ikut terkirim saat posting",
-  "scheduling.mock.scriptPlaceholder": "Poin bicara kamu, catatan naskah...",
-  "scheduling.mock.hashtags": "# Hashtag",
-  "scheduling.mock.hashtagsHint": "Ditambahkan ke deskripsi saat posting",
-  "scheduling.mock.video": "Video",
-  "scheduling.mock.file": "Berkas",
-  "scheduling.mock.uploadCta": "Klik atau seret untuk mengunggah",
-  "scheduling.mock.uploadFormats": "MP4, MOV, WebM sampai 500MB",
-  "scheduling.mock.schedule": "Jadwal",
-  "scheduling.mock.scheduleValue": "1 Apr 2026 pukul 09.00",
-  "scheduling.mock.accounts": "Akun",
-  "scheduling.mock.submit": "Kirim untuk Disetujui",
-  "scheduling.mock.schedulePost": "Jadwalkan Postingan",
-
-  // ─── Solo 2: earnings ───────────────────────────────────────────────────
-  "earningsSection.eyebrow": "PENGHASILAN",
-  "earningsSection.headingLead": "Lacak",
-  "earningsSection.headingAccent": "setiap",
-  "earningsSection.headingTail": "dolar yang kamu hasilkan",
-  "earningsSection.subhead":
-    "Lihat persis berapa yang sudah kamu hasilkan: per video, per kerja sama UGC, per bulan. RippleUGC menghitung otomatis bayaran pokok plus bonus dari views, jadi kamu selalu tahu berapa hakmu.",
-  "earningsSection.mock.title": "Keuangan",
-  "earningsSection.mock.subtitle":
-    "Lacak penghasilan kamu dari semua kerja sama UGC dan video.",
-  "earningsSection.mock.exportCsv": "Ekspor CSV",
-  "earningsSection.mock.totalEarned": "Total Penghasilan",
-  "earningsSection.mock.thisMonth": "Bulan Ini",
-  "earningsSection.mock.avgPerVideo": "Rata-rata per Video",
-  "earningsSection.mock.totalVideos": "Total Video",
-  "earningsSection.mock.chartTitle": "Penghasilan dari Waktu ke Waktu",
-  "earningsSection.mock.week": "Minggu",
-  "earningsSection.mock.month": "Bulan",
-  "earningsSection.mock.year": "Tahun",
-  "earningsSection.mock.basePay": "Bayaran Pokok",
-  "earningsSection.mock.viewBonus": "Bonus Views",
-  "earningsSection.mock.monthOct": "Okt",
-  "earningsSection.mock.monthNov": "Nov",
-  "earningsSection.mock.monthDec": "Des",
-  "earningsSection.mock.monthJan": "Jan",
-  "earningsSection.mock.monthFeb": "Feb",
-  "earningsSection.mock.monthMar": "Mar",
-  "earningsSection.mock.monthApr": "Apr",
-  "earningsSection.bullet1": "Pantau bayaran pokok + bonus views per video",
-  "earningsSection.bullet2":
-    "Saring berdasarkan kerja sama UGC, periode waktu, atau platform",
-  "earningsSection.bullet3": "Ekspor penghasilan kamu ke CSV kapan saja",
-
-  // ─── Solo 3: dashboard ──────────────────────────────────────────────────
-  "dashboard.eyebrow": "DASBOR",
-  "dashboard.headingLead": "Lihat",
-  "dashboard.headingAccent": "pusat kendali",
-  "dashboard.headingTail": "kamu sekilas",
-  "dashboard.subhead":
-    "Lihat persis berapa postingan yang terjadwal, berapa yang sudah tayang hari ini, dan tandai kegagalan apa pun, semua dari satu dasbor. Statistik real-time, aktivitas terbaru, dan wawasan yang bisa langsung dipakai tanpa mengubek-ubek menu.",
-  "dashboard.bullet1": "Jumlah postingan terjadwal, terbit, dan gagal",
-  "dashboard.bullet2": "Aktivitas postingan terbaru dengan status langsung",
-  "dashboard.bullet3":
-    "Peringatan kegagalan seketika supaya tidak ada yang terlewat",
-  "dashboard.mock.totalPosted": "Total Diposting",
-  "dashboard.mock.scheduled": "Terjadwal",
-  "dashboard.mock.totalViews": "Total Views",
-  "dashboard.mock.earnings": "Penghasilan",
-  "dashboard.mock.thisWeek": "Minggu Ini",
-  "dashboard.mock.failed": "Gagal",
-
-  // ─── Solo 4: Google Drive auto-schedule ─────────────────────────────────
-  "drive.eyebrow": "JADWAL OTOMATIS",
-  "drive.headingLine1": "Taruh video di Drive,",
-  "drive.headingLine2Lead": "kami urus",
-  "drive.headingLine2Accent": "sisanya",
-  "drive.subhead":
-    "Hubungkan satu folder Google Drive ke kerja sama UGC mana pun. Setiap kali kamu menambah video baru, RippleUGC mendeteksinya otomatis, mengunggahnya, dan menjadwalkannya ke semua akun kamu, dengan jarak waktu cerdas sesuai target posting harian kamu.",
-  "drive.bullet1": "Mendeteksi video baru otomatis setiap 2 menit",
-  "drive.bullet2": "Penjadwalan cerdas sesuai target posting harian kamu",
-  "drive.bullet3":
-    "Memakai nama berkas sebagai caption + hashtag bawaan kerja sama UGC",
-  "drive.bullet4": "Mendukung folder Google Drive pribadi maupun bersama",
-  "drive.mock.connected": "Terhubung",
-  "drive.mock.slot": "{time} · Terjadwal otomatis",
-
-  // ─── And more (carousel) ────────────────────────────────────────────────
-  "more.eyebrow": "DAN LEBIH BANYAK LAGI",
-  "more.headingLead": "Semua hal",
-  "more.headingAccent": "lain",
-  "more.headingTail": "yang kamu butuhkan",
-  "more.subhead": "Alat ampuh yang melengkapi alur kerja konten kamu.",
-
-  "more.calendar.title": "Kalender Konten Visual",
-  "more.calendar.desc":
-    "Lihat seluruh jadwal konten kamu sekilas. Tampilan bulan, minggu, atau hari. Geser dan lepas untuk mengubah jadwal.",
-  "more.calendar.placeholder":
-    "Kalender konten visual dengan tampilan bulan yang menunjukkan postingan Instagram dan TikTok terjadwal",
-  "more.calendar.monthLabel": "April 2026",
-  "more.calendar.week": "Minggu",
-  "more.calendar.month": "Bulan",
-
-  "more.scraper.title": "Scraper Inspirasi Video",
-  "more.scraper.desc":
-    "Telusuri akun kompetitor untuk melihat apa yang lagi viral. Jumlah views, suka, interaksi. Temukan yang berhasil.",
-  "more.scraper.placeholder":
-    "Scraper inspirasi video yang menampilkan video TikTok dan Instagram kompetitor lengkap dengan jumlah views dan interaksi",
-  "more.scraper.trending": "Video Sedang Tren",
-
-  "more.library.title": "Pustaka Video Awan",
-  "more.library.desc":
-    "Unggah sekali, pakai selamanya. Semua video kamu tersimpan aman, siap dijadwalkan ke akun mana pun.",
-  "more.library.placeholder":
-    "Pustaka video awan berisi video UGC terunggah yang siap dijadwalkan ke akun sosial",
-  "more.library.yourVideos": "Video Kamu",
-  "more.library.fileCount": "{count} berkas",
-
-  "more.batch.title": "Unggah Massal dari Google Drive",
-  "more.batch.desc":
-    "Tempel tautan folder Drive, pindai semua video, dan jadwalkan sekaligus dengan waktu yang otomatis berjarak.",
-  "more.batch.placeholder":
-    "Unggah video secara massal dari Google Drive dengan waktu jadwal yang otomatis berjarak",
-  "more.batch.mockTitle": "Unggah Massal",
-  "more.batch.uploadCta": "Unggah & Jadwalkan ({count})",
-
-  "more.inspiration.title": "Pustaka Inspirasi & Agen Riset",
-  "more.inspiration.desc":
-    "Simpan video yang sedang tren ke pustaka kamu dan tanya agen riset AI apa yang sedang berhasil: format, hook, dan niche pemenang yang diambil dari kreator sungguhan.",
-  "more.inspiration.placeholder":
-    "Pustaka inspirasi berisi video tren tersimpan dengan agen riset AI yang menjawab apa yang sedang berhasil",
-  "more.inspiration.aiBadge": "AI",
-  "more.inspiration.agent": "Agen riset",
-  "more.inspiration.views": "{count} views",
-  "more.inspiration.quote":
-    "Hook di 2 detik pertama plus caption berupa pertanyaan paling banyak menghasilkan simpanan di niche kamu saat ini.",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "Sebenarnya berapa yang kamu",
@@ -259,20 +76,10 @@ export const landing = {
   "pricing.priceExplainer": "bayaran dari {count} video, bukan batas jumlah video",
   "pricing.choose": "Pilih {plan}",
 
-  // ─── Final CTA ──────────────────────────────────────────────────────────
-  "finalCta.headingLead": "Siap berhenti posting secara",
-  "finalCta.headingAccent": "manual",
-  "finalCta.subhead":
-    "Gabung dengan para kreator yang mengotomatiskan alur konten UGC mereka bersama RippleUGC.",
-  "finalCta.button": "Mulai gratis",
-  "finalCta.fineprint": "Tanpa kartu kredit · Batalkan kapan saja",
-
   // ─── Footer ─────────────────────────────────────────────────────────────
   "footer.tagline": "Otomatiskan alur kerja konten UGC kamu.",
   "footer.product": "Produk",
-  "footer.features": "Fitur",
   "footer.pricing": "Harga",
-  "footer.howItWorks": "Cara Kerja",
   "footer.company": "Perusahaan",
   "footer.contact": "Kontak",
   "footer.legal": "Hukum",
@@ -570,7 +377,6 @@ export const landing = {
     "Max menghasilkan sama seperti Pro sampai kamu posting lebih dari {posts} per hari. Di atas itu Pro sudah mentok dan Max terus jalan.",
   "flow.reveal.seePlans": "Lihat apa yang kamu dapat di tiap paket",
 
-
   "flow.back": "Kembali",
   "flow.next": "Lanjut",
   "flow.seeResult": "Lihat berapa yang kamu dapat",
@@ -621,7 +427,6 @@ export const landing = {
   "plan.clip.ceiling": "Max adalah batas tertinggi kami, {postsPerDay} per hari.",
   "plan.sameAsPro":
     "Sama seperti Pro di volume ini. Max menambah {extraPosts} posting per hari untuk saat kamu melewatinya, dan memanaskan {maxAccounts} set akun dibanding {proAccounts} milik Pro.",
-
 
   "plan.tagline.lite":
     "Posting otomatis dan pustaka inspirasi lengkap. Tanpa kredit, tanpa UGC Deal boosted.",
