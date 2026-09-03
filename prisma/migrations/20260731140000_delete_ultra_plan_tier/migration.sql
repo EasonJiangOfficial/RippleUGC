@@ -45,14 +45,66 @@
 -- clobbering it back to FREE against a subscription that does not exist.
 --
 -- A row that DOES hold a real `sub_` id is left untouched — Stripe owns it.
-UPDATE "User"
-SET "stripeSubscriptionId" = 'admin-override'
-WHERE "plan" = 'ULTRA'
-  AND "stripeSubscriptionId" IS NULL;
+--
+-- ═══ ⚠️ THIS FILE WAS EDITED AFTER IT WAS APPLIED LOCALLY (2026-09-03) ═════
+-- Both UPDATEs below now run through dynamic SQL. That is not style: it is the
+-- only place in this repair where an edit to an applied migration was
+-- unavoidable, because the failing statement lives INSIDE this file and no
+-- earlier migration can reach it.
+--
+-- WHAT BROKE. Production applied main's 20260820030443, which REBUILT the `Plan`
+-- enum as (FREE, PRO, MAX, ADMIN) — the `ULTRA` tombstone this file's header
+-- promises would stay forever is GONE from the physical type. Postgres coerces
+-- an enum literal at PARSE-ANALYSIS time, before a single row is read, so
+-- `WHERE "plan" = 'ULTRA'` raises
+--
+--   22P02  invalid input value for enum "Plan": "ULTRA"
+--
+-- EVEN THOUGH IT MATCHES ZERO ROWS. "Idempotent by construction" above was true
+-- of the database this file was written against and is false of production's.
+--
+-- WHY DYNAMIC SQL FIXES IT. A string handed to EXECUTE is parsed only if it is
+-- executed, so the `enum_range` test below decides whether the literal is ever
+-- parsed at all. On a database that still HAS the label the behaviour is
+-- byte-for-byte what it always was; on production's rebuilt enum both UPDATEs
+-- are skipped, which is correct — main's own 20260820030443 already re-homed
+-- every ULTRA row before dropping the label, so there is nothing left to move.
+--
+-- ⚠️ THIS CHANGES THE CHECKSUM. Anyone who already applied this migration
+-- locally will get P3006 on their next `prisma migrate dev`. Recover with:
+--
+--   npx prisma migrate resolve --applied 20260731140000_delete_ultra_plan_tier
+--
+-- (`migrate deploy` — what Vercel and the three Railway workers run — does no
+-- checksum validation, so production is unaffected by the edit itself.)
+-- ═══════════════════════════════════════════════════════════════════════════
+DO $$
+BEGIN
+  -- The guard. `enum_range(NULL::"Plan")` is the live label list; if 'ULTRA' is
+  -- not in it, no row can be holding it and neither UPDATE has anything to do.
+  IF 'ULTRA' = ANY (SELECT unnest(enum_range(NULL::"Plan"))::text) THEN
+    EXECUTE $sql$
+      UPDATE "User"
+      SET "stripeSubscriptionId" = 'admin-override'
+      WHERE "plan" = 'ULTRA'
+        AND "stripeSubscriptionId" IS NULL
+    $sql$;
+  END IF;
+END
+$$;
 
 -- ── STEP 2 — re-home the customers (spec Q5: ULTRA folds into MAX) ─────────
 -- MAX is the tier that carries the ULTRA entitlements after Q17, so this is a
 -- lateral move in access, not a downgrade.
-UPDATE "User"
-SET "plan" = 'MAX'
-WHERE "plan" = 'ULTRA';
+-- Same guard, same reason — see the block above.
+DO $$
+BEGIN
+  IF 'ULTRA' = ANY (SELECT unnest(enum_range(NULL::"Plan"))::text) THEN
+    EXECUTE $sql$
+      UPDATE "User"
+      SET "plan" = 'MAX'
+      WHERE "plan" = 'ULTRA'
+    $sql$;
+  END IF;
+END
+$$;

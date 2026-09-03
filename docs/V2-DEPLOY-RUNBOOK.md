@@ -383,7 +383,73 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **139** migration directories (98 at this doc's
+⚠️ **AND THE `IF NOT EXISTS` GUARDS THAT "RESOLVED" IT ARE WHAT BROKE THE DEPLOY.**
+`IF NOT EXISTS` guards an object's NAME and never its SHAPE. Production applied MAIN's
+authoring of `EditorProfile` and `BatchOperation`, so the earlier-sorting V2 `CREATE TABLE
+IF NOT EXISTS` for each one silently no-ops — and the statements after it in the SAME file
+then reference columns that were never created. A loud collision became a silent
+divergence, and the chain stopped deploying at all:
+
+| where | code | what |
+|---|---|---|
+| `20260730010000_editor_marketplace:74` | `42703` | `column "globalScope" does not exist` |
+| `20260731140000_delete_ultra_plan_tier:48` | `22P02` | `invalid input value for enum "Plan": "ULTRA"` — main's `20260820030443` rebuilt the enum without the label, and Postgres coerces the literal at PARSE time, so it raises with zero matching rows |
+| `20260902120000_public_creator_yt_channel_id` | `42701` | the column was applied to production BY HAND on 2026-09-03 with no `_prisma_migrations` row, so a plain `ADD COLUMN` re-runs against a database that has it |
+
+⚠️ **THE LEDGER HALF OF THAT ROW IS NOW FIXED, THE CODE HALF STILL MATTERS.** Later on
+2026-09-03 the owner ran `prisma migrate resolve --applied` for BOTH hand-applied names
+(`20260902120000_public_creator_yt_channel_id`, `20260903120000_connected_account_boosted_scan`),
+so production carries 0 failed or blocking rows and now reports **47 pending**, first
+`20260730000000_hyper_credits`. This document's list says 51 because it is derived from
+`origin/main` rather than from the ledger, and the gap is exactly four: those two resolved
+names, plus the two repair migrations this branch adds. `ADD COLUMN IF NOT EXISTS` stays on
+20260902120000 regardless — the resolve fixed one instance, not the class, and out-of-band
+DDL has happened on this database more than once.
+| `BatchOperation.flow` | `23514` | deploy-time GREEN, runtime broken — two CHECKs on one column INTERSECT to production's narrow two-value list, so `batch-post` and `draft-create` cannot be written |
+| `BatchOperation.editRequestId` | `P2022` | deploy-time GREEN, runtime broken — `schema.prisma` declares the column, the client names it in every `RETURNING`, and nothing on the production path creates it |
+
+**`prisma/__tests__/migration-apply-order.adversarial.test.ts` passes all five**, because it
+is a regex parse that models an EMPTY database, and every one of these needs production's
+ACTUAL applied state to appear. That gap is now closed by
+`integration/migration-chain-replay.integration.test.ts`, which builds a scratch Postgres
+from `origin/main`'s migration set (with main's OWN file contents — several already-applied
+files were later edited on this branch, and `migrate deploy` never re-runs them), replays
+this branch's pending set on top, and asserts a clean `migrate diff` plus a behavioural
+probe of the `flow` CHECKs. It asserts the empty-database case too, so a repair aimed at
+production cannot break a fresh install. Run it with:
+
+```bash
+DATABASE_URL=postgresql://postgres:postgres@localhost:5433/ripple_integration_test?schema=public \
+  npx vitest run --config vitest.integration.config.ts integration/migration-chain-replay.integration.test.ts
+```
+
+**The two new entries in the pending list below are that repair:**
+
+- **`20260730005000_repair_editor_profile_and_batch_operation_shape`** — adds the four
+  `EditorProfile` columns (`globalScope`, `active`, `grantedByUserId`, `grantedAt`) and
+  `BatchOperation.editRequestId` with `ADD COLUMN IF NOT EXISTS`, sorting BEFORE
+  `20260730010000_editor_marketplace` so its index has the columns it needs. Every `ALTER`
+  sits inside an `information_schema` table-existence guard: on a FRESH database neither
+  table exists yet at this point in the chain, and `ADD COLUMN IF NOT EXISTS` still raises
+  `42P01` on a missing TABLE. No-op from empty, repair against production.
+- **`20260903130000_batch_operation_flow_check_widen`** — `DROP CONSTRAINT IF EXISTS` +
+  re-add `BatchOperation_flow_check` with all four flows. Sorts LAST because both CHECKs
+  must exist before they can be reconciled. ⚠️ The widening written into
+  `20260822120000_batch_operation` on 2026-08-26 does NOTHING on production: that migration
+  is already applied, and `migrate deploy` does no checksum validation, so the edit is dead
+  text there. Only a new, unapplied migration can move an applied constraint.
+
+⚠️ **ONE APPLIED MIGRATION WAS EDITED, AND IT COULD NOT BE AVOIDED.** The `22P02` above
+fires INSIDE `20260731140000_delete_ultra_plan_tier`, so no earlier migration can reach it.
+Both of its `UPDATE`s now run through `EXECUTE` inside a `DO $$` block that first tests
+`'ULTRA' = ANY (enum_range(NULL::"Plan"))` — dynamic SQL is not parsed unless it is
+executed, so the literal is never coerced on a database that no longer has the label. This
+changes the file's checksum: anyone who applied it locally gets `P3006` on their next
+`prisma migrate dev` and recovers with
+`npx prisma migrate resolve --applied 20260731140000_delete_ultra_plan_tier`. Production is
+unaffected by the edit itself, because `migrate deploy` does not validate checksums.
+
+`prisma/migrations/` on this branch has **141** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -635,11 +701,12 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**49 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**51 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
 20260730000000_hyper_credits
+20260730005000_repair_editor_profile_and_batch_operation_shape   ← ⚠️ UNBRICKS THE DEPLOY — see below
 20260730010000_editor_marketplace
 20260731130000_publish_handoff_and_editor_payout
 20260731140000_delete_ultra_plan_tier
@@ -688,6 +755,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260901120000_video_cover_crop
 20260902120000_public_creator_yt_channel_id
 20260903120000_connected_account_boosted_scan
+20260903130000_batch_operation_flow_check_widen   ← ⚠️ UNBRICKS BATCH WRITES — see below
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

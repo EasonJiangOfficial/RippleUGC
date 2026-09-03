@@ -255,11 +255,57 @@ const RUNBOOK_PATH = fileURLToPath(
 // rows", which would re-trigger a full walk whenever rows are cleaned up. The
 // cost of NULL everywhere is one extra channel walk per boosted handle, once,
 // and there are four.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 139;
+// 139 -> 141 on 2026-09-03: THE V2 MIGRATION REPAIR. Two new directories, and
+// they are the reason `v2/catchup` can deploy at all — the chain previously
+// stopped dead at 42703 on the second pending migration, which writes a failed
+// `_prisma_migrations` row and P3009-blocks every later `migrate deploy` on
+// Vercel AND all three Railway workers until a human runs `migrate resolve`
+// against production.
+//
+//   20260730005000_repair_editor_profile_and_batch_operation_shape
+//     Production applied MAIN's authoring of "EditorProfile" (20260820180000)
+//     and "BatchOperation" (20260822120000). The earlier-sorting V2 files use
+//     `CREATE TABLE IF NOT EXISTS`, which guards a NAME and never a SHAPE, so
+//     against production they no-op and the next statement in the same file
+//     indexes columns that do not exist. This adds the four EditorProfile
+//     columns plus BatchOperation."editRequestId" with ADD COLUMN IF NOT
+//     EXISTS, sorting ahead of 20260730010000_editor_marketplace. Each ALTER is
+//     inside an information_schema table-existence guard, because on a FRESH
+//     database neither table exists yet at this point and ADD COLUMN IF NOT
+//     EXISTS still raises 42P01 on a missing TABLE. No-op from empty, repair
+//     against production; both cases asserted.
+//
+//   20260903130000_batch_operation_flow_check_widen
+//     DROP CONSTRAINT IF EXISTS + re-add "BatchOperation_flow_check" with all
+//     four flows. Production keeps main's two-value list, and the widening
+//     edited into the ALREADY-APPLIED 20260822120000 on 2026-08-26 is dead text
+//     there: `migrate deploy` does no checksum validation and never re-runs an
+//     applied migration. The still-pending 20260814120000 adds a SECOND,
+//     four-value CHECK, and two CHECKs on one column INTERSECT — so without
+//     this file 'batch-post' and 'draft-create' raise 23514 on every write.
+//     Sorts LAST because both constraints must exist before they can be
+//     reconciled. Widening only: nothing that inserts today stops inserting.
+//
+// ⚠️ NEITHER IS A "MIGRATION THAT LANDED WITH A FEATURE", and the count was not
+// bumped to make a red test go green. `20260731140000_delete_ultra_plan_tier`
+// and `20260902120000_public_creator_yt_channel_id` were ALSO changed in the
+// same repair (a `DO $$ ... EXECUTE` enum guard and an `IF NOT EXISTS`
+// respectively); they are edits to existing directories, so they move neither
+// constant.
+//
+// ⚠️ AND THE REASON NOTHING CAUGHT THIS: `migration-apply-order.adversarial.test.ts`
+// is a regex parse that models an EMPTY database, so every one of these defects
+// passes it. The real check is now
+// `integration/migration-chain-replay.integration.test.ts`, which builds a
+// scratch Postgres from `origin/main`'s migration set and replays the pending
+// set on top. It is NOT in the default `vitest run` project — it needs a real
+// Postgres — so it runs under `vitest.integration.config.ts`.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 141;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
   "20260730000000_hyper_credits",
+  "20260730005000_repair_editor_profile_and_batch_operation_shape",
   "20260730010000_editor_marketplace",
   "20260731130000_publish_handoff_and_editor_payout",
   "20260731140000_delete_ultra_plan_tier",
@@ -308,6 +354,7 @@ const EXPECTED_PENDING = [
   "20260901120000_video_cover_crop",
   "20260902120000_public_creator_yt_channel_id",
   "20260903120000_connected_account_boosted_scan",
+  "20260903130000_batch_operation_flow_check_widen",
 ];
 
 function migrationDirs(): string[] {
