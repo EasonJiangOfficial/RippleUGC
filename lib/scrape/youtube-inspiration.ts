@@ -172,7 +172,7 @@ interface YtChannelItem {
 }
 
 interface YtPlaylistItem {
-  contentDetails?: { videoId?: string };
+  contentDetails?: { videoId?: string; videoPublishedAt?: string };
 }
 
 interface YtVideoItem {
@@ -443,16 +443,43 @@ function mapVideos(
 
 /**
  * Refresh ONE YouTube creator: resolve identity, read the uploads playlist,
- * hydrate stats. 3 quota units on the happy path, fewer on a skip.
+ * hydrate stats. 3 quota units on the happy path (channels + playlistItems +
+ * videos), fewer on a skip. A multi-page `scan` costs 1 more unit per extra
+ * playlist page and 1 more per extra 50 hydrated videos.
  *
  * Never throws for a "this creator can't be refreshed" condition — those come
  * back as `skipped` with an empty `videos` array so the caller writes nothing.
  * Budget exhaustion and genuine transport errors DO throw, so the caller can
  * tell "nothing to do" apart from "we failed".
  */
+export interface YouTubeCreatorScanOptions {
+  /**
+   * How many `playlistItems` pages (50 uploads each, 1 unit each) this scan
+   * may walk. Default 1 — the historical behaviour, and what every
+   * inspiration-corpus caller wants.
+   */
+  maxPages?: number;
+  /**
+   * Bound the scan by upload date. Uploads come back NEWEST-FIRST, so paging
+   * stops after the first page whose LAST item was published before this
+   * instant, and only videos at or after it are hydrated with `videos.list`.
+   *
+   * ⚠️ IT IS A PAGE-LEVEL STOP, NOT AN ITEM-LEVEL ONE, on purpose. A video
+   * whose `videoPublishedAt` does not follow the playlist's order (a private
+   * upload made public later is the real case) can sit out of sequence; a
+   * per-item early stop would end the walk on it and lose the newer videos
+   * behind it. Stopping only at a page boundary means the whole 50-item page
+   * is still examined, and an item with NO date is kept rather than dropped.
+   * The residual failure mode is "an out-of-order video published more than a
+   * page back is not refreshed this run", never "a wrong row is minted".
+   */
+  publishedAfter?: Date;
+}
+
 export async function fetchYouTubeCreatorVideos(
   creator: YouTubeRefreshCreator,
   tier: YouTubeDataTier = "bulk",
+  scan: YouTubeCreatorScanOptions = {},
 ): Promise<YouTubeCreatorRefresh> {
   const apiKey = process.env.GOOGLE_API_KEY;
   if (!apiKey) {
@@ -479,22 +506,53 @@ export async function fetchYouTubeCreatorVideos(
     return { videos: [], channel, skipped: "no-uploads", unitsSpent };
   }
 
-  const playlist = await ytGet<{ items?: YtPlaylistItem[] }>(
-    "playlistItems",
-    {
-      part: "contentDetails",
-      playlistId: channel.uploadsPlaylistId,
-      maxResults: String(PAGE_SIZE),
-    },
-    tier,
-    apiKey,
-  );
-  unitsSpent += YT_UNIT_COST.playlistItems;
+  const maxPages = Math.max(1, scan.maxPages ?? 1);
+  const cutoffMs = scan.publishedAfter?.getTime() ?? null;
+  const videoIds: string[] = [];
+  let pageToken: string | undefined;
 
-  const videoIds = (playlist.items ?? [])
-    .map((i) => i.contentDetails?.videoId)
-    .filter((id): id is string => Boolean(id))
-    .slice(0, PAGE_SIZE);
+  for (let page = 0; page < maxPages; page++) {
+    const playlist = await ytGet<{
+      items?: YtPlaylistItem[];
+      nextPageToken?: string;
+    }>(
+      "playlistItems",
+      {
+        part: "contentDetails",
+        playlistId: channel.uploadsPlaylistId,
+        maxResults: String(PAGE_SIZE),
+        ...(pageToken ? { pageToken } : {}),
+      },
+      tier,
+      apiKey,
+    );
+    unitsSpent += YT_UNIT_COST.playlistItems;
+
+    const items = playlist.items ?? [];
+    for (const item of items) {
+      const id = item.contentDetails?.videoId;
+      if (!id) continue;
+      if (cutoffMs !== null) {
+        const at = item.contentDetails?.videoPublishedAt;
+        const ms = at ? Date.parse(at) : Number.NaN;
+        // An unparseable date is KEPT — hydrating one extra video costs
+        // nothing, dropping a real one loses a refresh.
+        if (Number.isFinite(ms) && ms < cutoffMs) continue;
+      }
+      videoIds.push(id);
+    }
+
+    // Page-level early stop: the last upload on this page is already past the
+    // cutoff, so every later page is older still.
+    if (cutoffMs !== null && items.length > 0) {
+      const lastAt = items[items.length - 1].contentDetails?.videoPublishedAt;
+      const lastMs = lastAt ? Date.parse(lastAt) : Number.NaN;
+      if (Number.isFinite(lastMs) && lastMs < cutoffMs) break;
+    }
+
+    pageToken = playlist.nextPageToken;
+    if (!pageToken) break;
+  }
 
   if (videoIds.length === 0) {
     return { videos: [], channel, skipped: "no-uploads", unitsSpent };
@@ -522,16 +580,25 @@ export async function fetchYouTubeCreatorVideos(
     ]),
   );
 
-  const detail = await ytGet<{ items?: YtVideoItem[] }>(
-    "videos",
-    { part: "snippet,statistics", id: videoIds.join(",") },
-    tier,
-    apiKey,
-  );
-  unitsSpent += YT_UNIT_COST.videos;
+  // videos.list takes at most 50 ids per call (1 unit each), so a multi-page
+  // scan hydrates in chunks rather than one oversized request.
+  const detailItems: YtVideoItem[] = [];
+  for (let i = 0; i < videoIds.length; i += PAGE_SIZE) {
+    const detail = await ytGet<{ items?: YtVideoItem[] }>(
+      "videos",
+      {
+        part: "snippet,statistics",
+        id: videoIds.slice(i, i + PAGE_SIZE).join(","),
+      },
+      tier,
+      apiKey,
+    );
+    unitsSpent += YT_UNIT_COST.videos;
+    detailItems.push(...(detail.items ?? []));
+  }
 
   return {
-    videos: mapVideos(detail.items ?? [], stored),
+    videos: mapVideos(detailItems, stored),
     channel,
     skipped: null,
     unitsSpent,

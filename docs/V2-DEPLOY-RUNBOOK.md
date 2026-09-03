@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **138** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **139** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -471,7 +471,15 @@ row — including the merge-day cohort this discount exists for. Nothing reads t
 `STRIPE_V2_LOYALTY_COUPON_ID` is set, so applying it early changes no behaviour.
 
 ⚠️ **2026-09-02 — a twenty-fifth directory (137 → 138):
-`20260902120000_public_creator_yt_channel_id`. This one IS pending.** The permanent YouTube
+`20260902120000_public_creator_yt_channel_id`. This one IS pending. So is
+`20260903120000_connected_account_boosted_scan` (2026-09-03): one nullable, defaultless
+`TIMESTAMP(3)` on `ConnectedAccount`, `boostedScanCompletedAt` — the marker that a boosted
+YouTube handle's FULL uploads history has been walked once, after which
+`worker/boosted-youtube-refresh.ts` bounds every scan by the deal's view-freeze window.
+ADD COLUMN IF NOT EXISTS, no index, no constraint, no FK and NO BACKFILL: NULL ("the full
+walk has not happened yet") is correct for every existing row, so it cannot fail on apply.
+The cost of NULL everywhere is one extra full channel walk per boosted YouTube handle,
+once.** The permanent YouTube
 `UC…` channel id for a `PublicCreator` row, written by the new YouTube Data API v3 source
 (`lib/scrape/youtube-inspiration.ts`). ONE statement:
 `ALTER TABLE "PublicCreator" ADD COLUMN "ytChannelId" TEXT`.
@@ -627,7 +635,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**48 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**49 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -679,6 +687,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260901090000_v2_loyalty_claimed_at
 20260901120000_video_cover_crop
 20260902120000_public_creator_yt_channel_id
+20260903120000_connected_account_boosted_scan
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

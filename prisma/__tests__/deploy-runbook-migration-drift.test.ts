@@ -244,7 +244,18 @@ const RUNBOOK_PATH = fileURLToPath(
 // ⚠️ A LIVE §6 PRE-FLIGHT IS STILL OWED. This entry was written from the migration itself,
 // NOT from a fresh production `_prisma_migrations` query — the pending list below is
 // unchanged apart from this one append. Re-run §6 before the deploy.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 138;
+// 138 -> 139 on 2026-09-03: 20260903120000_connected_account_boosted_scan adds
+// ONE column, "ConnectedAccount"."boostedScanCompletedAt" TIMESTAMP(3) — the
+// durable marker that a boosted YouTube handle's FULL uploads history has been
+// walked (owner: *"for initial scan of all accounts it should scrape all posts,
+// afterwards it should only scrape posts within the freeze window"*). ADD COLUMN
+// IF NOT EXISTS, nullable, no default and NO BACKFILL: NULL ("the full walk has
+// not happened yet") is correct for every existing row, so it cannot fail on
+// apply. It is deliberately NOT inferred from "this account has no PlatformPost
+// rows", which would re-trigger a full walk whenever rows are cleaned up. The
+// cost of NULL everywhere is one extra channel walk per boosted handle, once,
+// and there are four.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 139;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -296,6 +307,7 @@ const EXPECTED_PENDING = [
   "20260901090000_v2_loyalty_claimed_at",
   "20260901120000_video_cover_crop",
   "20260902120000_public_creator_yt_channel_id",
+  "20260903120000_connected_account_boosted_scan",
 ];
 
 function migrationDirs(): string[] {

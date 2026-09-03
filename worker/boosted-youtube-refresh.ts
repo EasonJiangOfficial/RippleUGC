@@ -36,46 +36,64 @@
  * fallback — `resolveViewFreezeDays` already terminates at
  * `lib/view-freeze-defaults.ts`.
  *
- * ═══ ⛔ THE MONEY DETAIL — WHY "SCRAPE ALL" ≠ "ATTRIBUTE ALL" ══════════════
- * `PlatformPost.viewCount` feeds earnings (`lib/video-earnings.ts`). The
- * freeze window stops UPDATES to a count; it does NOT stop the FIRST count
- * from being written. So the naive reading of "scrape everything, then freeze
- * what is old" would mint a row for the creator's ENTIRE back catalogue, each
- * at its full lifetime view total, credit all of it once, and then freeze it
- * there. A single silent overpayment, larger than the problem it solves.
+ * ═══ TWO SCAN MODES ═══════════════════════════════════════════════════════
+ * Owner, 2026-09-03: *"for initial scan of all accounts it should scrape all
+ * posts, afterwards it should only scrape posts within the freeze window"*.
  *
- * ⛳ THE RULE THIS MODULE IMPLEMENTS, THEREFORE:
+ *   FIRST SCAN    `ConnectedAccount.boostedScanCompletedAt` is null. Page
+ *                 through the WHOLE uploads playlist (capped at
+ *                 MAX_FIRST_SCAN_PAGES) and attribute every video, however
+ *                 old. The marker is stamped afterwards, so this happens once
+ *                 per handle.
+ *   STEADY STATE  the marker is set. The scan is bounded by the deal's window:
+ *                 paging stops at the first page whose last upload is older
+ *                 than the window, and only in-window videos are hydrated. A
+ *                 999-video channel costs the same as a 20-video one.
  *
- *   SCAN        every video on the channel — the whole uploads page. Cheap,
- *               and it is what discovers posts staff never pasted a link for.
- *   ATTRIBUTE   only a video that is INSIDE the deal's window the first time
- *               we see it. An out-of-window video we have never seen before
- *               mints NOTHING: no `PlatformPost`, no view count, no earning
- *               row. It is counted in `videosOutsideWindow` and logged, so
- *               the scan's knowledge is visible without being payable.
- *   REFRESH     a row that already exists and is still inside the window gets
- *               its counts refreshed (monotone — see `applyCounts`).
- *   FREEZE      a row that already exists and has LEFT the window is stamped
- *               `viewsFrozen: true` and its `viewCount` is never rewritten.
- *               Freeze state is DERIVED from the window here; it is never
- *               asserted. (Before 2026-09-03 this module wrote
- *               `viewsFrozen: false` unconditionally, which un-froze posts
- *               the sync paths had correctly frozen.) Un-FREEZING is not a
- *               thing this module does, matching post-for-me.ts where the
- *               reset to `false` is Facebook-gated.
+ * Early-stop correctness: uploads come back NEWEST-FIRST, and the stop is at a
+ * PAGE boundary, not per item — see `YouTubeCreatorScanOptions.publishedAfter`
+ * in lib/scrape/youtube-inspiration.ts. If a video's publish date is out of
+ * order with the playlist's (a private upload made public later), the worst
+ * case is that a video more than a page back is not refreshed this run. It can
+ * never mint a wrong row.
  *
- * A video published 60 days ago on a boosted channel with the default 14-day
- * window: SEEN by the scan, never minted, never attributed, earns nothing. If
- * a row for it already exists — because it was inside the window when Ripple
- * first saw it, or staff pasted its link — it is frozen at its stored count.
+ * ═══ SCRAPE ALL, ATTRIBUTE ALL — AND THE WINDOW GOVERNS REFRESH ════════════
+ * Every video the scan returns becomes a `PlatformPost`, exactly as
+ * `lib/sync/instagram-sync.ts` mints every post on an owned account. There is
+ * NO age gate on creation.
  *
- * ⚠️ TRADE THE OWNER CHOSE. Because the join is now time and not title, ANY
- * video the boosted channel publishes inside the window becomes an earning
- * row, including one Ripple never briefed. That is the same contract every
- * OWNED account already has (instagram-sync / tiktok-sync mint every post on
- * the account), and it uses the same escape hatch: staff set
- * `excludeFromEarnings` or `markedIrrelevantAt` on the row, both of which
- * this module's write guards honour.
+ * The window governs the REFRESH:
+ *
+ *   ATTRIBUTE   every scanned video, once, at the counts we read.
+ *   REFRESH     a post INSIDE its deal's window keeps having its counts
+ *               pulled (monotone — see `applyCounts`).
+ *   FREEZE      a post OUTSIDE the window is stamped `viewsFrozen: true` and
+ *               its `viewCount` is never rewritten again. Freeze state is
+ *               DERIVED from the window; it is never asserted. (Before
+ *               2026-09-03 this module wrote `viewsFrozen: false`
+ *               unconditionally, which un-froze posts the sync paths had
+ *               correctly frozen.) Un-FREEZING is not a thing this module
+ *               does, matching post-for-me.ts where the reset to `false` is
+ *               Facebook-gated. A video already past the window when it is
+ *               first attributed is born frozen.
+ *
+ * ⛳ WHY AN OLD VIDEO IS ALLOWED TO EARN (owner ruling, 2026-09-03). A video
+ * published 60 days ago DOES become an earning row on the first scan. It is
+ * attributed once at its current lifetime views and immediately frozen there.
+ * The product already decided this and already discloses it: `lib/campaigns/
+ * deal-view-window.ts#shouldShowDealViewWindowBanner` fires for a post older
+ * than the deal OR outside the window, and
+ * `components/campaigns/DealViewWindowBanner.tsx` tells the user in words —
+ * "View refresh pulls the latest lifetime views, not the views from payout
+ * time. Payout and earnings numbers for those older videos can be off."
+ * Refusing to mint the row would make boosted YouTube behave unlike every
+ * other rail and would silently drop data the owner wants.
+ *
+ * ⚠️ THE OTHER HALF OF THE SAME TRADE. Because the join is time and not
+ * title, ANY video the boosted channel publishes becomes an earning row,
+ * including one Ripple never briefed. Same contract every owned account has,
+ * same escape hatch: staff set `excludeFromEarnings` or `markedIrrelevantAt`
+ * on the row, both of which this module's write guards honour.
  *
  * ═══ COEXISTENCE WITH THE PARTNER-ANALYTICS RAIL ═══════════════════════════
  * Nothing in `worker/partner-analytics-refresh.ts` or `lib/partner-analytics/*`
@@ -89,9 +107,14 @@
  * ═══ QUOTA ════════════════════════════════════════════════════════════════
  * Every call goes through the ONE client (`lib/scrape/youtube-inspiration.ts`)
  * and the ONE accountant (`lib/scrape/youtube-data-budget.ts`). `search.list`
- * (100 units) stays structurally unreachable. Cost is 4 units per boosted
- * handle per run: 1 to resolve the handle to a `UC…` id, then 3 for the
- * refresh (channels + playlistItems + videos).
+ * (100 units) stays structurally unreachable.
+ *
+ *   STEADY STATE  4 units per handle per run: 1 to resolve the handle to a
+ *                 `UC…` id, then channels + playlistItems + videos. Flat,
+ *                 whatever the channel's size — that is the whole point of
+ *                 bounding the scan.
+ *   FIRST SCAN    2 + ceil(N/50) playlist pages + ceil(N/50) hydrate calls.
+ *                 A 500-video channel costs 2 + 10 + 10 = 22 units, once.
  *
  * ponytail: the handle→channel resolve is re-paid every run because a PARTNER
  * `ConnectedAccount` has nowhere to cache a `UC…` id (`platformUserId` is
@@ -103,7 +126,7 @@
  * Tests: worker/__tests__/boosted-youtube-refresh.test.ts.
  * No schema change.
  */
-import { differenceInDays } from "date-fns";
+import { differenceInDays, subDays } from "date-fns";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
@@ -125,18 +148,31 @@ import {
 } from "@/lib/scrape/youtube-inspiration";
 import { YouTubeUnitBudgetExhaustedError } from "@/lib/scrape/youtube-data-budget";
 
-/** Bounds a single run's quota spend (4 units each). */
+/** Bounds a single run's quota spend. */
 export const MAX_ACCOUNTS_PER_RUN = 100;
+
+/**
+ * How many uploads pages (50 videos, 1 unit each) a FIRST scan may walk.
+ *
+ * ponytail: a hard ceiling instead of a resumable cursor. 20 pages is 1,000
+ * uploads, more than any boosted partner channel we have, and the marker is
+ * still stamped afterwards — so a channel bigger than this attributes its
+ * newest 1,000 videos and never re-walks. If a real channel ever exceeds it,
+ * page from the marker instead of raising this number.
+ */
+export const MAX_FIRST_SCAN_PAGES = 20;
 
 export interface BoostedYouTubeRefreshResult {
   status: "ok" | "skipped-no-api-key" | "quota-exhausted";
   accountsConsidered: number;
   /** Every video the channel scan returned, across all handles. */
   videosSeen: number;
-  /** Videos the scan saw that are older than the deal's window and have no
-   *  row — deliberately NOT attributed. The back catalogue. */
+  /** Videos the scan saw that are older than the deal's window. Attributed
+   *  like any other, then frozen — see the docblock. */
   videosOutsideWindow: number;
-  /** In-window videos newly minted as a PlatformPost. */
+  /** Handles whose FULL back-catalogue walk ran on this pass. */
+  firstScans: number;
+  /** Videos newly minted as a PlatformPost. */
   postsDiscovered: number;
   /** PlatformPost rows whose view count actually moved. */
   postsUpdated: number;
@@ -153,6 +189,7 @@ function emptyResult(
     accountsConsidered: 0,
     videosSeen: 0,
     videosOutsideWindow: 0,
+    firstScans: 0,
     postsDiscovered: 0,
     postsUpdated: 0,
     postsFrozen: 0,
@@ -188,6 +225,8 @@ function isOursToTouch(row: {
 interface BoostedAccount {
   id: string;
   handle: string;
+  /** null = the FULL uploads history has never been walked for this handle. */
+  scanCompletedAt: Date | null;
 }
 
 async function collectBoostedYouTubeAccounts(): Promise<BoostedAccount[]> {
@@ -202,12 +241,16 @@ async function collectBoostedYouTubeAccounts(): Promise<BoostedAccount[]> {
       // "scrape all of the posts initially" true on day one.
       campaign: { isNot: null },
     },
-    select: { id: true, username: true },
+    select: { id: true, username: true, boostedScanCompletedAt: true },
     orderBy: { id: "asc" },
     take: MAX_ACCOUNTS_PER_RUN,
   });
   return accounts
-    .map((a) => ({ id: a.id, handle: (a.username ?? "").trim() }))
+    .map((a) => ({
+      id: a.id,
+      handle: (a.username ?? "").trim(),
+      scanCompletedAt: a.boostedScanCompletedAt,
+    }))
     .filter((a) => a.handle.length > 0);
 }
 
@@ -265,6 +308,19 @@ async function applyCounts(
   return true;
 }
 
+/**
+ * Stamp "the full uploads walk finished for this handle". Written only after a
+ * scan that actually reached the API and completed without throwing, so a
+ * quota stop, a transport error or a missing key leaves the marker null and
+ * the next run walks the history again.
+ */
+async function markScanCompleted(accountId: string): Promise<void> {
+  await prisma.connectedAccount.update({
+    where: { id: accountId },
+    data: { boostedScanCompletedAt: new Date() },
+  });
+}
+
 // ─── The pass ───────────────────────────────────────────────────────────────
 
 function isQuotaStop(err: unknown): boolean {
@@ -311,6 +367,47 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
         continue;
       }
 
+      // The deal's window + the pay snapshot in ONE query — `loadCampaignPaySnapshot`
+      // rides `campaignViewFreezeDays` along for exactly this reason, and every
+      // sync path resolves it the same way. `campaignViewFreezeDays` must be
+      // destructured OFF before the rest is spread into a create block: it is
+      // not a Prisma column. Resolved BEFORE the fetch because it now bounds
+      // the scan itself, not just the writes.
+      const { campaignViewFreezeDays, ...paySnapshot } =
+        await loadCampaignPaySnapshot(account.id);
+      const freezeDays = resolveViewFreezeDays(
+        campaignViewFreezeDays ?? null,
+        siteFreezeDays,
+      );
+      const now = new Date();
+      // One day of slack on the live rule (`differenceInDays > freezeDays`,
+      // which truncates): anything at or after this instant is unambiguously
+      // still inside the window. Being generous here costs at most one extra
+      // hydrated video; being tight would drop a refresh.
+      const windowStart = subDays(now, freezeDays + 1);
+
+      // ⛳ THE FREEZE SWEEP, and it runs BEFORE the fetch on purpose — it must
+      // not depend on what the scan returns. In steady state the scan no
+      // longer returns out-of-window videos at all (a handle whose newest
+      // upload has aged out even comes back as "no-uploads"), so a post that
+      // left the window since the last run would never be visited. One query
+      // catches every such row on the handle. `windowStart` (not the exact
+      // live boundary) keeps it CONSERVATIVE: it can lag a post by a day, it
+      // can never freeze one that is still inside the window.
+      const swept = await prisma.platformPost.updateMany({
+        where: {
+          connectedAccountId: account.id,
+          viewsFrozen: false,
+          postedAt: { lt: windowStart },
+        },
+        data: { viewsFrozen: true },
+      });
+      result.postsFrozen += swept.count;
+
+      // ── TWO MODES (owner ruling 2026-09-03) ─────────────────────────────
+      //   FIRST SCAN   walk the whole channel, attribute everything.
+      //   STEADY STATE stop at the deal's window; never re-walk the history.
+      const firstScan = account.scanCompletedAt === null;
       const refresh = await fetchYouTubeCreatorVideos(
         {
           // ⛳ NOT a PublicCreator id. The client reads
@@ -324,21 +421,21 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
           ytChannelId: resolved.channel.channelId,
         },
         "bulk",
+        firstScan
+          ? { maxPages: MAX_FIRST_SCAN_PAGES }
+          : { publishedAfter: windowStart },
       );
-      if (refresh.skipped !== null || refresh.videos.length === 0) continue;
+      if (firstScan) result.firstScans++;
+      if (refresh.skipped !== null || refresh.videos.length === 0) {
+        // A first scan that reached the API and found nothing is still a
+        // completed walk; one that was SKIPPED (no key, no uploads, handle
+        // unresolvable) is not, and must be retried.
+        if (firstScan && refresh.skipped === null) {
+          await markScanCompleted(account.id);
+        }
+        continue;
+      }
       result.videosSeen += refresh.videos.length;
-
-      // The deal's window + the pay snapshot in ONE query — `loadCampaignPaySnapshot`
-      // rides `campaignViewFreezeDays` along for exactly this reason, and every
-      // sync path resolves it the same way. `campaignViewFreezeDays` must be
-      // destructured OFF before the rest is spread into a create block: it is
-      // not a Prisma column.
-      const { campaignViewFreezeDays, ...paySnapshot } =
-        await loadCampaignPaySnapshot(account.id);
-      const freezeDays = resolveViewFreezeDays(
-        campaignViewFreezeDays ?? null,
-        siteFreezeDays,
-      );
 
       const videoIds = refresh.videos.map((v) => v.platformVideoId);
       const rows = await prisma.platformPost.findMany({
@@ -364,18 +461,13 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
       });
       const rowByVideoId = new Map(rows.map((r) => [r.platformPostId, r]));
 
-      const now = new Date();
-
       // Mirror thumbnails ONLY for the videos this pass will actually mint —
-      // a create is the only write here that stores one, and the back
-      // catalogue must not cost S3 work it will never use. `mediaUrl` and its
+      // a create is the only write here that stores one. `mediaUrl` and its
       // `thumbnailMirroredAt` stamp are written together through
       // `platformPostThumbnailFields` so they can never disagree
       // (lib/inspiration/__tests__/thumbnail-write-sites.test.ts).
       const toMint = refresh.videos.filter(
-        (v) =>
-          !rowByVideoId.has(v.platformVideoId) &&
-          differenceInDays(now, v.postedAt) <= freezeDays,
+        (v) => !rowByVideoId.has(v.platformVideoId),
       );
       const mirrored = await mirrorThumbnails(
         toMint.map((v) => ({
@@ -393,13 +485,12 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
         const row = rowByVideoId.get(video.platformVideoId);
 
         if (!row) {
-          // ⛔ THE BACK-CATALOGUE GUARD. First sighting, already outside the
-          // deal's window: seen, logged, NOT attributed. Minting here is the
-          // one-off overpayment this module exists to avoid.
-          if (outsideWindow) {
-            result.videosOutsideWindow++;
-            continue;
-          }
+          // No age gate: an out-of-window video is attributed like any other,
+          // at the counts we just read, and is born FROZEN so this is the only
+          // time its number is ever written. The deal page's
+          // DealViewWindowBanner is what tells the user those older videos'
+          // payout numbers can be off.
+          if (outsideWindow) result.videosOutsideWindow++;
           // The row genuinely does not exist (we just read it). A plain
           // create makes that explicit; the only way it can fail is a
           // concurrent writer minting the same (account, video) pair, which
@@ -421,7 +512,9 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
                 likeCount: video.likeCount,
                 commentCount: video.commentCount,
                 postedAt: video.postedAt,
-                viewsFrozen: false,
+                // DERIVED, not asserted — a video already past its deal's
+                // window is frozen at the count this create just wrote.
+                viewsFrozen: outsideWindow,
                 viewsSyncedAt: now,
                 // A post FIRST SEEN at high views is history, not a fresh
                 // crossing — seed the marker at its current tier so the
@@ -453,19 +546,15 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
         // A normal-rail post that happens to sit on this handle is not ours.
         if (!isOursToTouch(row)) continue;
 
-        if (outsideWindow) {
-          if (!row.viewsFrozen) {
-            const frozen = await prisma.platformPost.updateMany({
-              where: { id: row.id, viewsFrozen: false },
-              data: { viewsFrozen: true },
-            });
-            result.postsFrozen += frozen.count;
-          }
-          continue;
-        }
+        // Out of the deal's window: the freeze sweep above already stamped it,
+        // and its stored count is final. (`applyCounts`' own
+        // `viewsFrozen: false` WHERE is the second line of defence.)
+        if (outsideWindow) continue;
 
         if (await applyCounts(row, video)) result.postsUpdated++;
       }
+
+      if (firstScan) await markScanCompleted(account.id);
     } catch (err) {
       if (isQuotaStop(err)) {
         console.warn(
@@ -484,10 +573,11 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
 
   console.log(
     `[boosted-youtube] done: ${result.videosSeen} videos seen, ` +
-      `${result.postsDiscovered} in-window rows minted, ` +
-      `${result.videosOutsideWindow} out-of-window videos left unattributed, ` +
+      `${result.postsDiscovered} rows minted ` +
+      `(${result.videosOutsideWindow} of them already past the deal's window), ` +
       `${result.postsUpdated} updated, ${result.postsFrozen} frozen, ` +
-      `${result.accountsConsidered} handles, ${result.errors} errors.`,
+      `${result.accountsConsidered} handles (${result.firstScans} first scans), ` +
+      `${result.errors} errors.`,
   );
   return result;
 }

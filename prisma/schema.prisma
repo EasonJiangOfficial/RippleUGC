@@ -1718,6 +1718,22 @@ model ConnectedAccount {
   /// once. See pfmPlatformSlug() in lib/providers/pfm-tiktok-business.ts.
   providerPlatformSlug String?
 
+  /// BOOSTED YOUTUBE ONLY — when worker/boosted-youtube-refresh.ts finished
+  /// walking this handle's WHOLE uploads history. Owner ruling 2026-09-03:
+  /// *"for initial scan of all accounts it should scrape all posts, afterwards
+  /// it should only scrape posts within the freeze window"*. NULL = the full
+  /// walk has not happened yet, so the next run pages through the entire
+  /// channel; non-null = steady state, and the scan stops at the deal's
+  /// view-freeze window instead of re-walking the back catalogue every six
+  /// hours.
+  ///
+  /// ⚠️ IT IS DELIBERATELY NOT INFERRED FROM "this account has zero
+  /// PlatformPost rows". That would silently re-trigger a full walk whenever
+  /// rows are cleaned up, deleted, or excluded from earnings. NULL on every
+  /// existing row is the correct and safe direction: one extra full walk per
+  /// boosted handle, once.
+  boostedScanCompletedAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

@@ -99,6 +99,7 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     fingerprintSeed: null,
     needsReauthAt: null,
     providerPlatformSlug: null,
+    boostedScanCompletedAt: null,
     ...overrides,
   };
 }

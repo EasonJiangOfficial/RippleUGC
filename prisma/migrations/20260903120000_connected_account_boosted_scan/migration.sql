@@ -1,0 +1,14 @@
+-- Boosted YouTube: mark when a handle's FULL back-catalogue scan finished.
+--
+-- Owner ruling 2026-09-03: the first scan of a boosted account walks every
+-- upload; every scan after it is bounded by the deal's view-freeze window.
+-- This column is the durable, explicit marker for "the first walk is done" —
+-- deliberately NOT inferred from "the account has no PlatformPost rows",
+-- which would re-trigger a full walk whenever rows are cleaned up.
+--
+-- Additive only: one nullable, defaultless TIMESTAMP(3). No index, no
+-- constraint, no FK and NO BACKFILL. NULL ("the full walk has not happened
+-- yet") is correct for every existing row, so it cannot fail on apply; the
+-- cost of NULL everywhere is one extra full walk per boosted YouTube handle,
+-- once, and there are four.
+ALTER TABLE "ConnectedAccount" ADD COLUMN IF NOT EXISTS "boostedScanCompletedAt" TIMESTAMP(3);

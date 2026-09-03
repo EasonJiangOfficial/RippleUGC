@@ -4138,10 +4138,12 @@ if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
 // uploads and their statistics are public, so the admin-set handle is enough.
 // Offset 30 min from the partner job purely to spread the enrich hour.
 //
-// ⛔ It scans the WHOLE channel but attributes only what is INSIDE the deal's
-// view-freeze window (Campaign.viewFreezeDays → SiteSettings → 14). A video
-// first seen outside that window mints no row at all, so a boosted creator's
-// back catalogue can never become earnings. See the module docblock.
+// TWO MODES: a handle's FIRST scan walks the whole uploads history and
+// attributes everything; every scan after it is bounded by the deal's
+// view-freeze window (Campaign.viewFreezeDays → SiteSettings → 14), so a
+// 999-video channel costs the same 4 units as a 20-video one. An old video
+// IS attributed, once, and stamped frozen — DealViewWindowBanner is what
+// discloses that its payout numbers can be off. See the module docblock.
 // Coexists with the partner rail: both write through buildPartnerMetricsUpdate
 // under a keep-higher guard and both apply the SAME resolved window, so
 // running both is order-independent.
