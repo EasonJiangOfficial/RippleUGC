@@ -141,6 +141,63 @@ describe("cover route", () => {
     expect(mockPrisma.video.update).not.toHaveBeenCalled();
   });
 
+  // REGRESSION: a rejected frame must not destroy the uploaded cover.
+  //
+  // The route used to delete the stored object BEFORE validating the frame, so
+  // this 400 returned with the bytes already gone and `coverImagePath` still
+  // pointing at them. Storage is not versioned, so the creator's image was
+  // unrecoverable. It was reachable by ordinary use: the picker clamps to the
+  // BROWSER-decoded duration while the route checks `durationSec` recorded at
+  // upload, and those disagree by a frame or two on real videos.
+  //
+  // The older test above could not catch it — its video has no cover at all,
+  // so there was nothing to destroy. The cover has to be PRESENT for the
+  // destructive path to exist.
+  it("keeps the uploaded cover when the requested frame is rejected", async () => {
+    mockPrisma.video.findFirst.mockResolvedValue({
+      id: "vid-1",
+      coverImagePath: "covers/u1/vid-1.jpg",
+      coverFrameMs: null,
+      durationSec: 30,
+    });
+
+    const res = await POST(jsonReq({ frameMs: 30_001 }), ctx);
+
+    expect(res.status).toBe(400);
+    // The row is untouched...
+    expect(mockPrisma.video.update).not.toHaveBeenCalled();
+    // ...so the object it still references must survive.
+    expect(mockStorage.deleteStorageObject).not.toHaveBeenCalled();
+  });
+
+  // The delete still has to HAPPEN on the paths that legitimately orphan the
+  // object — otherwise "never delete" would be a passing but useless fix.
+  it("drops the old cover only after the clear is committed", async () => {
+    mockPrisma.video.findFirst.mockResolvedValue({
+      id: "vid-1",
+      coverImagePath: "covers/u1/vid-1.jpg",
+      coverFrameMs: null,
+      durationSec: 30,
+    });
+    const order: string[] = [];
+    mockPrisma.video.update.mockImplementation(async () => {
+      order.push("update");
+      return { coverImagePath: null, coverFrameMs: null };
+    });
+    mockStorage.deleteStorageObject.mockImplementation(async () => {
+      order.push("delete");
+    });
+
+    const res = await POST(jsonReq({ clear: true }), ctx);
+
+    expect(res.status).toBe(200);
+    expect(mockStorage.deleteStorageObject).toHaveBeenCalledWith(
+      "covers/u1/vid-1.jpg",
+    );
+    // Commit first, delete second. Reversing these is the defect.
+    expect(order).toEqual(["update", "delete"]);
+  });
+
   it("refuses a non-image upload", async () => {
     const form = new FormData();
     form.append("cover", new Blob([new Uint8Array([1])], { type: "video/mp4" }), "x.mp4");

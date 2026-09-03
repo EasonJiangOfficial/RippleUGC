@@ -162,12 +162,14 @@ async function postHandler(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Invalid cover request" }, { status: 400 });
   }
 
-  // Dropping the image column means the object is now unreferenced. Best
-  // effort — a stray object costs bytes, a failed delete must not fail the
-  // creator's edit.
-  if (video.coverImagePath) {
-    await deleteStorageObject(video.coverImagePath).catch(() => {});
-  }
+  // ⚠️ ORDER IS LOAD-BEARING: validate, then commit the row, and only THEN drop
+  // the old object. Deleting first destroyed the creator's uploaded cover on a
+  // REJECTED frame — the 400 below returns without touching the row, so the
+  // bytes were gone while `coverImagePath` still pointed at them. Storage is
+  // not versioned, so nothing could restore it. The picker clamps `frameMs` to
+  // the BROWSER-decoded duration while this checks `durationSec` recorded at
+  // upload; those disagree routinely, so an ordinary creator hit it.
+  const previousImagePath = video.coverImagePath;
 
   if ("clear" in parsed.data) {
     const updated = await prisma.video.update({
@@ -175,6 +177,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
       data: { coverImagePath: null, coverFrameMs: null },
       select: { coverImagePath: true, coverFrameMs: true },
     });
+    await dropUnreferencedCover(previousImagePath);
     return NextResponse.json(coverState(updated));
   }
 
@@ -197,7 +200,18 @@ async function postHandler(req: NextRequest, { params }: Params) {
     data: { coverFrameMs: parsed.data.frameMs, coverImagePath: null },
     select: { coverImagePath: true, coverFrameMs: true },
   });
+  await dropUnreferencedCover(previousImagePath);
   return NextResponse.json(coverState(updated));
+}
+
+/**
+ * Delete a cover object the row no longer references. Call this only AFTER the
+ * row is committed: until then the path is still live data. Best effort — a
+ * stray object costs bytes, a failed delete must not fail the creator's edit.
+ */
+async function dropUnreferencedCover(path: string | null): Promise<void> {
+  if (!path) return;
+  await deleteStorageObject(path).catch(() => {});
 }
 
 export const GET = withJsonErrorBoundary("video cover GET", getHandler);
