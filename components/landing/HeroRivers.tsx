@@ -17,7 +17,7 @@
 
 import Image from "next/image";
 import dynamic from "next/dynamic";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
@@ -40,7 +40,16 @@ const GL_REMOUNT_DELAY_MS = 1500;
 
 export function HeroRivers() {
   const t = useEditorT("landing");
-  const reduced = useReducedMotion() ?? false;
+  // `useReducedMotion` is null on the server and the real answer on the
+  // client's FIRST render, so a reduced-motion visitor hydrated with
+  // `animationPlayState`/`animationDelay` that differed from the markup
+  // (measured: a hydration mismatch on every reduced-motion capture). Gate it
+  // behind mount so the first client render matches the server exactly; the
+  // reduced state applies one frame later.
+  const prefersReduced = useReducedMotion() ?? false;
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const reduced = mounted && prefersReduced;
   const [glReady, setGlReady] = useState(false);
   const rows = useMemo(() => allRowFiles(), []);
 
