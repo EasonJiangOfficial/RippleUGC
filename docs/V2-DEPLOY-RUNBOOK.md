@@ -383,7 +383,7 @@ those objects and will fail with "already exists". This MUST be resolved (idempo
 or a squash/baseline) before this branch is deployed. Pinned by
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`.
 
-`prisma/migrations/` on this branch has **137** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **138** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -469,6 +469,25 @@ with us before v2"*). ONE statement:
 backfill. NULL means "never claimed the 30%", which is the correct value for every existing
 row — including the merge-day cohort this discount exists for. Nothing reads the column until
 `STRIPE_V2_LOYALTY_COUPON_ID` is set, so applying it early changes no behaviour.
+
+⚠️ **2026-09-02 — a twenty-fifth directory (137 → 138):
+`20260902120000_public_creator_yt_channel_id`. This one IS pending.** The permanent YouTube
+`UC…` channel id for a `PublicCreator` row, written by the new YouTube Data API v3 source
+(`lib/scrape/youtube-inspiration.ts`). ONE statement:
+`ALTER TABLE "PublicCreator" ADD COLUMN "ytChannelId" TEXT`.
+
+Why it exists: a YouTube `PublicCreator.username` holds the channel TITLE, not a handle (the
+OAuth callback stores `snippet.title`), and production measured one canonical title worn by
+up to FIVE distinct real channels. Without a real id column every YouTube path had to skip
+the row or risk attaching one channel's videos to another's. The channel id is that identity
+— it is exactly the `platformUserId`-shaped column `lib/scrape/pfm-preferred.ts:49-52`
+flagged as the correct fix.
+
+⛳ **NO PRE-FLIGHT QUERY.** Nullable, no default, no index, no constraint, no FK and no
+backfill. NULL means "identity not yet resolved", which is the correct value for every
+existing row, and the code treats NULL as "resolve it from a live lookup, or skip" — so this
+migration is SAFE TO APPLY AHEAD OF THE CODE: nothing reads a null and no existing row
+changes behaviour.
 
 ⚠️ **2026-09-01 — a twenty-fourth directory (134 → 135):
 `20260901120000_video_cover_crop`. This one IS pending.** How the creator framed their
@@ -608,7 +627,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**47 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**48 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -659,6 +678,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260831140000_edit_request_asset_clips_deleted_at
 20260901090000_v2_loyalty_claimed_at
 20260901120000_video_cover_crop
+20260902120000_public_creator_yt_channel_id
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

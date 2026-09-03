@@ -174,6 +174,7 @@ export interface InspirationStats {
     withErrors: number;
     igCreators: number;
     ttCreators: number;
+    ytCreators: number;
     campaignsUsingInspiration: number;
   };
   creators: {

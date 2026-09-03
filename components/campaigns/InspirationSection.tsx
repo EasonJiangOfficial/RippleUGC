@@ -11,7 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Instagram,
-
+  Youtube,
   AlertCircle,
   Clock,
   RefreshCw,
@@ -57,7 +57,7 @@ interface InspirationSourceData {
   id: string;
   /** MANUAL = creator-added; CAMPAIGN = auto-synced campaign-mate. Omitted → CAMPAIGN. */
   origin?: InspirationOrigin;
-  platform: "INSTAGRAM" | "TIKTOK";
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
   username: string;
   publicCreatorId?: string;
   /** Drives the Same niche filter — matches campaignNicheId when set. */
@@ -129,6 +129,8 @@ function renderSourceChip(
     >
       {source.platform === "INSTAGRAM" ? (
         <Instagram className="w-3.5 h-3.5 text-[var(--color-instagram)]" />
+      ) : source.platform === "YOUTUBE" ? (
+        <Youtube className="w-3.5 h-3.5 text-[var(--color-danger)]" />
       ) : (
         <TikTokIcon className="w-3.5 h-3.5 text-themed" />
       )}
@@ -240,7 +242,9 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
 
   // Add source form
   const [newUsername, setNewUsername] = useState("");
-  const [newPlatform, setNewPlatform] = useState<"INSTAGRAM" | "TIKTOK">("INSTAGRAM");
+  const [newPlatform, setNewPlatform] = useState<
+    "INSTAGRAM" | "TIKTOK" | "YOUTUBE"
+  >("INSTAGRAM");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
@@ -586,12 +590,18 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     <select
                       value={newPlatform}
                       onChange={(e) =>
-                        setNewPlatform(e.target.value as "INSTAGRAM" | "TIKTOK")
+                        setNewPlatform(
+                          e.target.value as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+                        )
                       }
                       className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                     >
                       <option value="INSTAGRAM">Instagram</option>
                       <option value="TIKTOK">TikTok</option>
+                      {/* YouTube added 2026-09-02 — it has a real data source
+                          now (YouTube Data API v3). FACEBOOK is deliberately
+                          absent: it still has none. */}
+                      <option value="YOUTUBE">YouTube</option>
                     </select>
                     <button
                       type="button"

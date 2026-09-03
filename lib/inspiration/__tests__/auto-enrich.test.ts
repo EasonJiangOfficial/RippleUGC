@@ -79,10 +79,10 @@ describe("enqueueAutoEnrich — happy path", () => {
 });
 
 describe("enqueueAutoEnrich — never queue doomed work", () => {
-  it("enqueues NOTHING for YOUTUBE (no scraper, no enricher, ever)", async () => {
+  it("enqueues NOTHING for FACEBOOK (no source, no enricher, ever)", async () => {
     const res = await enqueueAutoEnrich({
       ...base,
-      platform: "YOUTUBE",
+      platform: "FACEBOOK",
       videoIds: ["v1"],
     });
 
@@ -91,9 +91,14 @@ describe("enqueueAutoEnrich — never queue doomed work", () => {
     expect(addMock).not.toHaveBeenCalled();
   });
 
-  it("enqueues NOTHING for FACEBOOK", async () => {
-    await enqueueAutoEnrich({ ...base, platform: "FACEBOOK", videoIds: ["v1"] });
-    expect(addMock).not.toHaveBeenCalled();
+  it("DOES enqueue for YOUTUBE — it has a source as of 2026-09-02", async () => {
+    const res = await enqueueAutoEnrich({
+      ...base,
+      platform: "YOUTUBE",
+      videoIds: ["v1"],
+    });
+    expect(res.enqueued).toBe(true);
+    expect(addMock).toHaveBeenCalledTimes(1);
   });
 
   it("enqueues NOTHING when no new rows were created (a re-scrape that found nothing)", async () => {
@@ -115,7 +120,7 @@ describe("enqueueAutoEnrich — never queue doomed work", () => {
     for (let i = 0; i < 100; i++) {
       await enqueueAutoEnrich({
         ...base,
-        platform: "YOUTUBE",
+        platform: "FACEBOOK",
         videoIds: [`v${i}`],
       });
     }

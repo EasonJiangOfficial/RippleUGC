@@ -42,6 +42,15 @@ vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
 }));
 
+// YouTube Data API v3 source (2026-09-02). Mocked at the module boundary like
+// the other two so these tests exercise syncCreator's WIRING, not the network
+// or the ambient GOOGLE_API_KEY.
+const ytFetchMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/scrape/youtube-inspiration", () => ({
+  fetchYouTubeCreatorVideos: (...args: unknown[]) => ytFetchMock(...args),
+  youtubeChannelCreatorFields: () => ({}),
+}));
+
 // ─── Prisma mock — minimal surface used by syncCreator + the test driver ──
 const prismaMock = vi.hoisted(() => ({
   publicCreator: {
@@ -185,6 +194,14 @@ beforeEach(() => {
   // existing-rows lookup. resetAllMocks wipes queues AND implementations, so
   // we re-install the persistent ones below.
   vi.resetAllMocks();
+  // Default: a YouTube row whose identity cannot be pinned to ONE channel —
+  // the honest default for the legacy title-keyed rows these tests model.
+  ytFetchMock.mockResolvedValue({
+    videos: [],
+    channel: null,
+    skipped: "ambiguous-title",
+    unitsSpent: 0,
+  });
   // Default: upsert returns a new row id derived from the platformVideoId.
   prismaMock.publicCreatorVideo.upsert.mockImplementation(
     async ({
@@ -448,22 +465,56 @@ describe("syncCreator", () => {
     );
   });
 
-  it("still skips YouTube even when the creator is campaign-linked (linked does not unlock YouTube)", async () => {
+  it("skips a campaign-linked YouTube row whose title matches several channels", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ platform: "YOUTUBE", isPopular: false, refreshTargets: LINKED }),
     );
     const result = await syncCreator("c1");
     expect(result.skipped).toBe(true);
-    expect(result.skipReason).toBe("youtube-not-implemented");
+    expect(result.skipReason).toBe("youtube-ambiguous-title");
+    expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
   });
 
-  it("skips YouTube creators with TODO marker", async () => {
+  it("skips a YouTube row the source cannot resolve, writing nothing", async () => {
     prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
       creator({ platform: "YOUTUBE" }),
     );
     const result = await syncCreator("c1");
     expect(result.skipped).toBe(true);
-    expect(result.skipReason).toBe("youtube-not-implemented");
+    expect(result.skipReason).toBe("youtube-ambiguous-title");
+  });
+
+  it("SYNCS a YouTube row the Data API resolves — no IG/TikTok scraper touched", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ platform: "YOUTUBE" }),
+    );
+    ytFetchMock.mockResolvedValue({
+      videos: [
+        {
+          platformVideoId: "yt1",
+          caption: "A real YouTube video",
+          thumbnailUrl: "https://yt/1.jpg",
+          mediaUrl: null,
+          postUrl: "https://www.youtube.com/watch?v=yt1",
+          viewCount: 1000,
+          likeCount: 10,
+          commentCount: 1,
+          postedAt: new Date(),
+        },
+      ],
+      channel: { channelId: "UC1", title: "T", subscriberCount: 5, uploadsPlaylistId: "UU1", thumbnailUrl: null },
+      skipped: null,
+      unitsSpent: 3,
+    });
+
+    const result = await syncCreator("c1");
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.newVideoCount).toBe(1);
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
+    // "bulk" tier — the daily sync is deferrable work, not a user click.
+    expect(ytFetchMock.mock.calls[0][1]).toBe("bulk");
   });
 
   it("YouTube WITH a live Post-for-Me source account syncs from PlatformPost — no scraper call", async () => {
@@ -531,7 +582,9 @@ describe("syncCreator", () => {
     const result = await syncCreator("c1");
 
     expect(result.skipped).toBe(true);
-    expect(result.skipReason).toBe("youtube-not-implemented");
+    // Falls through to the Data API source, which itself refuses to resolve a
+    // title to one of several channels — never a title match.
+    expect(result.skipReason).toBe("youtube-ambiguous-title");
     expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
     expect(igScrapeMock).not.toHaveBeenCalled();
     expect(tiktokScrapeMock).not.toHaveBeenCalled();

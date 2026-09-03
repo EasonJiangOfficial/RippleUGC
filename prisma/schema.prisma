@@ -3098,6 +3098,24 @@ model PublicCreator {
   igUserId                 String?
   igUserIdResolvedAt       DateTime?
 
+  // ─── YouTube channel id (the real identity) ───────────────────────────────
+  // The permanent `UC…` channel id, from YouTube Data API v3 channels.list
+  // (lib/scrape/youtube-inspiration.ts). YOUTUBE-only — unused for
+  // INSTAGRAM/TIKTOK, which have no equivalent stable public id in this
+  // pipeline.
+  //
+  // WHY IT EXISTS: `username` on a YouTube row is the channel TITLE, not a
+  // handle (the OAuth callback stores `snippet.title`), and a title is not an
+  // identity — production measured canonical "maria" worn by 5 distinct
+  // channels and "jake" by 4. Every YouTube path in this repo had to either
+  // skip such a row or risk attaching one channel's videos to another's
+  // (see lib/inspiration/creator-identity.ts and the deferral note at
+  // lib/scrape/pfm-preferred.ts:49-52 asking for exactly this column).
+  // Once populated, a refresh is anchored to the channel id and the title
+  // collision stops mattering. NULL means "identity not yet resolved" — such
+  // a row is refreshed only when the title resolves to exactly ONE channel.
+  ytChannelId              String?
+
   // ─── Connected-account auto-sourcing (owner ruling 2026-07-23) ────────────
   // Every social account a platform creator connects joins this corpus
   // automatically — see lib/inspiration/connected-account-popular-sync.ts.

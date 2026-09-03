@@ -75,6 +75,10 @@ import {
   PFM_SOURCED_CREATOR_WHERE,
   tryPfmPreferredRefresh,
 } from "@/lib/scrape/pfm-preferred";
+import {
+  fetchYouTubeCreatorVideos,
+  youtubeChannelCreatorFields,
+} from "@/lib/scrape/youtube-inspiration";
 import type { InspirationVideoData } from "@/lib/scrape/instagram-inspiration";
 import {
   mirrorThumbnails,
@@ -128,15 +132,20 @@ export const CAMPAIGN_LINKED_INSPIRATION_WHERE: Prisma.PublicCreatorWhereInput =
 };
 
 /**
- * Platforms syncCreator can NEVER actually scrape. YOUTUBE falls through to
- * an explicit skip inside syncCreator; FACEBOOK falls through to the
- * defensive `unsupported-platform:` fallback. Excluding them at the
- * selection where-level stops the daily tick from re-selecting + re-pacing
- * (2s per creator) through creators that can never do anything but skip.
- * Purely an efficiency change: behavior for those creators is unchanged
- * (they were always skipped downstream), just no longer re-selected.
+ * Platforms syncCreator can NEVER actually scrape. FACEBOOK falls through to
+ * the defensive `unsupported-platform:` fallback — no data source exists for
+ * it and none is planned. Excluding it at the selection where-level stops the
+ * daily tick from re-selecting + re-pacing (2s per creator) through creators
+ * that can never do anything but skip.
+ *
+ * ⚠️ YOUTUBE WAS REMOVED FROM THIS LIST (2026-09-02) and must not come back:
+ * it now has a real source, the official YouTube Data API v3
+ * (lib/scrape/youtube-inspiration.ts, 3 quota units per creator). While it
+ * sat here, every YouTube selector filtered it out and 66 YouTube
+ * PublicCreator rows had never been scraped once. FACEBOOK is the ONLY
+ * member, and a guard test asserts exactly that.
  */
-const UNSYNCABLE_PLATFORMS = ["YOUTUBE", "FACEBOOK"] as const;
+const UNSYNCABLE_PLATFORMS = ["FACEBOOK"] as const;
 
 /**
  * "This row has SOME way to refresh." Either its platform has a scraper, OR
@@ -642,23 +651,39 @@ export async function syncCreator(
   // an empty row is strictly better than a row holding another channel's
   // videos. Mirrors the same branch in refresh-public-creator.ts.
   let pfmVideos: InspirationVideoData[] | null = null;
+  let youtubeVideos: InspirationVideoData[] | null = null;
+  let youtubeCreatorFields: Record<string, unknown> = {};
   if (creator.platform === "YOUTUBE") {
     const attempt = await tryPfmPreferredRefresh(creator, new Set());
-    if (!attempt.usedPfm) {
-      return {
-        creatorId: creator.id,
-        platform: creator.platform,
-        username: creator.username,
-        newVideoCount: 0,
-        updatedVideoCount: 0,
-        newVideoIds: [],
-        initialSync: false,
-        retiredVideoCount: 0,
-        skipped: true,
-        skipReason: "youtube-not-implemented",
-      };
+    if (attempt.usedPfm) {
+      pfmVideos = attempt.videos;
+    } else {
+      // YouTube Data API v3 — 3 quota units per creator, run AFTER the free
+      // PFM path above. A `skipped` result means this row could not be
+      // resolved to exactly ONE channel (a YouTube `username` is a channel
+      // TITLE, and production has one title worn by up to 5 real channels),
+      // or the channel has no uploads. Skipping is correct: a row holding
+      // another channel's videos is silent corpus corruption.
+      const yt = await fetchYouTubeCreatorVideos(creator, "bulk");
+      if (yt.skipped) {
+        return {
+          creatorId: creator.id,
+          platform: creator.platform,
+          username: creator.username,
+          newVideoCount: 0,
+          updatedVideoCount: 0,
+          newVideoIds: [],
+          initialSync: false,
+          retiredVideoCount: 0,
+          skipped: true,
+          skipReason: `youtube-${yt.skipped}`,
+        };
+      }
+      youtubeVideos = yt.videos;
+      if (yt.channel) {
+        youtubeCreatorFields = youtubeChannelCreatorFields(yt.channel, creator);
+      }
     }
-    pfmVideos = attempt.videos;
   }
 
   // INITIAL vs SUBSEQUENT detection. The first time we sync a creator we have
@@ -700,6 +725,11 @@ export async function syncCreator(
       // comment), not a user-triggered scrape, regardless of whether the
       // caller is the 24h cron tick or the admin one-shot trigger route.
       scraped = await scrapeTikTokInspiration(creator.username, videoLimit, "bulk");
+    } else if (youtubeVideos) {
+      // Already fetched above from the YouTube Data API — the fetch had to
+      // happen there so an unresolvable identity could return a clean skip
+      // before any of this function's cursor/retention bookkeeping ran.
+      scraped = youtubeVideos;
     } else {
       // Defensive fallback — should never hit thanks to the explicit checks above.
       return {
@@ -789,6 +819,9 @@ export async function syncCreator(
         // pick one up.
         ...feedDisplayNameFill(creator.displayName, scraped),
         ...(handleDeadEmpty ?? {}),
+        // YouTube channel-level fields (ytChannelId / followerCount /
+        // displayName / profilePicUrl); an empty object on every other platform.
+        ...youtubeCreatorFields,
       },
     });
     // Still age out on a SUBSEQUENT sync: a creator who simply posted nothing
@@ -929,6 +962,9 @@ export async function syncCreator(
       // lib/inspiration/creator-display-name.ts for the precedence order.
       ...feedDisplayNameFill(creator.displayName, scraped),
       ...(handleDeadOk ?? {}),
+      // YouTube channel-level fields (ytChannelId / followerCount /
+      // displayName / profilePicUrl); an empty object on every other platform.
+      ...youtubeCreatorFields,
     },
   });
 

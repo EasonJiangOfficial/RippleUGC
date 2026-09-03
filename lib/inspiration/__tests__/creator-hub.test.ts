@@ -227,9 +227,16 @@ describe("creatorTags", () => {
     expect(creatorTags(row())).toEqual([]);
   });
 
-  it("tags a YouTube creator as having no scraper", () => {
-    const tags = creatorTags(row({ platform: "YOUTUBE" }));
+  it("tags a Facebook creator as having no scraper", () => {
+    const tags = creatorTags(row({ platform: "FACEBOOK" }));
     expect(tags.map((t) => t.key)).toContain("no-scraper");
+  });
+
+  it("does NOT tag a YouTube creator as having no scraper any more", () => {
+    // The Data API v3 source landed 2026-09-02; the badge would now be lying.
+    expect(creatorTags(row({ platform: "YOUTUBE" })).map((t) => t.key)).not.toContain(
+      "no-scraper",
+    );
   });
 
   it("does not tag an Instagram creator as having no scraper", () => {
@@ -311,9 +318,12 @@ describe("refresh eligibility", () => {
     );
   });
 
-  it("refuses platforms the worker has no scraper for", () => {
-    expect(canRefreshCreator({ platform: "YOUTUBE" })).toBe(false);
+  it("refuses platforms the worker has no source for", () => {
     expect(canRefreshCreator({ platform: "FACEBOOK" })).toBe(false);
+  });
+
+  it("ALLOWS YouTube — it has the Data API v3 source", () => {
+    expect(canRefreshCreator({ platform: "YOUTUBE" })).toBe(true);
   });
 
   it("takes the batch from the FRONT of the current order", () => {
@@ -330,16 +340,24 @@ describe("refresh eligibility", () => {
 
   it("skips unrefreshable rows instead of letting them eat the batch budget", () => {
     const rows = [
-      row({ id: "yt1", username: "y1", platform: "YOUTUBE" }),
-      row({ id: "yt2", username: "y2", platform: "FACEBOOK" }),
+      row({ id: "fb1", username: "f1", platform: "FACEBOOK" }),
+      row({ id: "fb2", username: "f2", platform: "FACEBOOK" }),
       row({ id: "tt", username: "t", platform: "TIKTOK" }),
       row({ id: "ig", username: "i", platform: "INSTAGRAM" }),
     ];
     expect(refreshableIds(rows, 2)).toEqual(["tt", "ig"]);
   });
 
+  it("includes YouTube rows in the batch now that they can refresh", () => {
+    const rows = [
+      row({ id: "yt", username: "y", platform: "YOUTUBE" }),
+      row({ id: "tt", username: "t", platform: "TIKTOK" }),
+    ];
+    expect(refreshableIds(rows, 2)).toEqual(["yt", "tt"]);
+  });
+
   it("returns an empty batch when nothing is refreshable", () => {
-    expect(refreshableIds([row({ platform: "YOUTUBE" })], 10)).toEqual([]);
+    expect(refreshableIds([row({ platform: "FACEBOOK" })], 10)).toEqual([]);
   });
 });
 
@@ -371,18 +389,24 @@ describe("canPromoteCreator", () => {
 });
 
 describe("promotionEmptyCardWarning", () => {
-  it("warns for a no-scraper platform with zero videos (a permanently empty card)", () => {
+  it("warns for a no-source platform with zero videos (a permanently empty card)", () => {
     const warning = promotionEmptyCardWarning(
-      row({ platform: "YOUTUBE", videoCount: 0 }),
+      row({ platform: "FACEBOOK", videoCount: 0 }),
     );
     expect(warning).toBeTruthy();
-    expect(warning).toMatch(/YOUTUBE/);
+    expect(warning).toMatch(/FACEBOOK/);
     expect(warning).toMatch(/0 videos/);
   });
 
-  it("does NOT warn for a no-scraper platform that already has videos", () => {
+  it("does NOT warn for a no-source platform that already has videos", () => {
     expect(
-      promotionEmptyCardWarning(row({ platform: "YOUTUBE", videoCount: 7 })),
+      promotionEmptyCardWarning(row({ platform: "FACEBOOK", videoCount: 7 })),
+    ).toBeNull();
+  });
+
+  it("does NOT warn for a zero-video YouTube row — the API source will fill it", () => {
+    expect(
+      promotionEmptyCardWarning(row({ platform: "YOUTUBE", videoCount: 0 })),
     ).toBeNull();
   });
 

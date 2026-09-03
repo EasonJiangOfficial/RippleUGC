@@ -121,7 +121,7 @@ const EXPECTED_SELECTION_WHERE = {
   AND: [
     {
       OR: [
-        { platform: { notIn: ["YOUTUBE", "FACEBOOK"] } },
+        { platform: { notIn: ["FACEBOOK"] } },
         {
           platform: { in: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] },
           sourcedFromConnectedAccount: {

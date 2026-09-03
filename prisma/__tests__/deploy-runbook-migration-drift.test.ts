@@ -231,7 +231,20 @@ const RUNBOOK_PATH = fileURLToPath(
 // ⚠️ ALSO DELIBERATELY *NOT* IN `EXPECTED_PENDING` — same reason as the two
 // above: it came FROM main (PR #1588, `dc5677893`) and is already deployed to
 // production on main's own deploy, not at the V2 cutover.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 137;
+// 137 -> 138 on 2026-09-02: 20260902120000_public_creator_yt_channel_id adds ONE
+// column, "PublicCreator"."ytChannelId" TEXT — the permanent YouTube `UC…` channel
+// id, written by the new YouTube Data API v3 source (lib/scrape/youtube-inspiration.ts).
+// A YouTube `username` is the channel TITLE, not a handle, and production measured one
+// canonical title worn by up to five distinct real channels, so the id is the only real
+// identity a YouTube row can carry. Nullable, no default, no index and NO BACKFILL: NULL
+// ("identity not yet resolved") is correct for every existing row and the code treats it
+// as "resolve from a live lookup, or skip", so it cannot fail on apply and is safe to
+// apply ahead of the code.
+//
+// ⚠️ A LIVE §6 PRE-FLIGHT IS STILL OWED. This entry was written from the migration itself,
+// NOT from a fresh production `_prisma_migrations` query — the pending list below is
+// unchanged apart from this one append. Re-run §6 before the deploy.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 138;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -282,6 +295,7 @@ const EXPECTED_PENDING = [
   "20260831140000_edit_request_asset_clips_deleted_at",
   "20260901090000_v2_loyalty_claimed_at",
   "20260901120000_video_cover_crop",
+  "20260902120000_public_creator_yt_channel_id",
 ];
 
 function migrationDirs(): string[] {
