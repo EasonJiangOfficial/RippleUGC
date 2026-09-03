@@ -20,24 +20,31 @@
  *     row DETACHES (`creatorUserId → null`) and the EditorEarning under it is
  *     never touched, so the editor still gets paid.
  *
- * The test drives the REAL `lib/user-delete` guard through the REAL route
+ * ═══ WHERE THE RULE LIVES NOW (owner, 2026-09-03, later the same day) ══════
+ * *"Just get rid of the account deletion feature in its entirety. Creators
+ * shouldn't be able to delete their accounts by themselves."* — so the creator
+ * self-delete route is GONE (see `__tests__/no-creator-self-delete.guard.test.ts`).
+ * The guard and the detach are in `lib/user-delete`, and the surviving caller
+ * is the ADMIN delete (`DELETE /api/admin/users?id=`), which runs the same
+ * order: guard → Stripe → delete. So this file drives that route: an admin
+ * deleting a creator with an outstanding job must still be refused BEFORE
+ * Stripe is touched, and a creator with only finished jobs must still detach
+ * them rather than cascade into the editor's earning.
+ *
+ * The test drives the REAL `lib/user-delete` guard through the REAL admin route
  * against a prisma fake that reads its own `where` on every call, so a query
  * scoped to the editor role cannot be mistaken for one scoped to the creator
- * role, and an unscoped count cannot pass for a status-scoped one. Only Stripe,
- * the session and the impersonation guard are stubbed.
+ * role, and an unscoped count cannot pass for a status-scoped one. Only Stripe
+ * and the admin session are stubbed.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 
-const requireSessionMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/session", () => ({
-  requireSession: (...a: unknown[]) => requireSessionMock(...a),
-}));
-
-const guardMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/admin/impersonation", () => ({
-  guardAdminImpersonation: (...a: unknown[]) => guardMock(...a),
+const requireAdminMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/admin-auth", () => ({
+  requireAdmin: (...a: unknown[]) => requireAdminMock(...a),
+  callerAdminGrants: async () => null,
 }));
 
 const cancelStripeSubscriptionMock = vi.hoisted(() => vi.fn());
@@ -117,14 +124,12 @@ vi.mock("@/lib/prisma", () => {
   };
 });
 
-import { DELETE } from "@/app/api/user/delete/route";
+import { DELETE } from "@/app/api/admin/users/route";
 import { EDIT_REQUEST_STATUS } from "@/lib/editor/requests";
 
 function delReq(): NextRequest {
-  return new NextRequest("http://localhost/api/user/delete", {
+  return new NextRequest("http://localhost/api/admin/users?id=creator-1", {
     method: "DELETE",
-    body: JSON.stringify({ confirm: "DELETE" }),
-    headers: { "Content-Type": "application/json" },
   });
 }
 
@@ -135,8 +140,7 @@ beforeEach(() => {
   db.editRequests = [];
   db.earningsAsEditor = 0;
   db.inFlightTransfers = 0;
-  requireSessionMock.mockResolvedValue({ userId: "creator-1", error: null });
-  guardMock.mockResolvedValue(null);
+  requireAdminMock.mockResolvedValue({ error: null });
   cancelStripeSubscriptionMock.mockResolvedValue(undefined);
   userDeleteMock.mockResolvedValue({ id: "creator-1" });
 });

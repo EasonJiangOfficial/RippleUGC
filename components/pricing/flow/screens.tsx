@@ -31,14 +31,58 @@ import {
   type EarningsFlowInput,
   type VideoLeg,
 } from "@/lib/landing/earnings-flow";
+import { PLAN_LIMITS } from "@/lib/plan-features";
+import {
+  NEED_DEFAULTS,
+  NEED_LIMITS,
+  type NeedKey,
+  type PlanNeeds,
+} from "./recommend";
 
-export type ScreenId = "volume" | "pay" | VideoLeg;
+export type ScreenId = "volume" | "pay" | VideoLeg | NeedKey;
 
 /** Which field of the answer set a screen writes. */
 export type ScreenField =
   | { kind: "videosPerDay" }
   | { kind: "basePayPerVideo" }
-  | { kind: "leg"; leg: VideoLeg };
+  | { kind: "leg"; leg: VideoLeg }
+  | { kind: "need"; need: NeedKey };
+
+/**
+ * ONE ANSWER SET, TWO HALVES, AND EVERY SCREEN WRITES INTO IT.
+ *
+ * `earnings` is the owner's original three questions (what they make today).
+ * `needs` is the four the recommender asks (what they want Ripple to do).
+ * They are kept as separate objects rather than one flat bag because
+ * `lib/landing/earnings-flow.ts` owns the first shape and computes money from
+ * it; widening ITS type to carry plan questions would put pricing inputs
+ * inside the earnings model, which is not what that module is.
+ */
+export interface FlowAnswers {
+  earnings: EarningsFlowInput;
+  needs: PlanNeeds;
+}
+
+/** Every control's opening value. "Next" all the way through is a valid run. */
+export const FLOW_ANSWER_DEFAULTS: FlowAnswers = {
+  earnings: FLOW_DEFAULTS,
+  needs: NEED_DEFAULTS,
+};
+
+/**
+ * The slider track's top end.
+ *
+ * OWNER, 2026-09-01: *"I don't think you understand the scale of how many
+ * videos UGC creators post. Some posts like 300 videos a month."* So the track
+ * has to REACH the heaviest real customer, or the biggest bill is the one the
+ * form cannot express.
+ *
+ * IT IS A TRACK LENGTH, NOT A CEILING. `NEED_LIMITS` (which reaches
+ * `MAX_VIDEOS_PER_MONTH`) is the real bound, and the typed number field beside
+ * each slider is how anything past 300 is entered - the same split /credits
+ * uses. A slider you cannot aim is worse than a slider that stops.
+ */
+export const NEED_SLIDER_MAX = 300;
 
 export interface FlowScreen {
   id: ScreenId;
@@ -48,15 +92,37 @@ export interface FlowScreen {
   questionKey: MessageKey<"landing">;
   /** `landing` catalogue key for the hint under it. */
   hintKey: MessageKey<"landing">;
-  /** Preset answers, as chips. See the docblock — these are DERIVED copy. */
+  /**
+   * Preset answers, as chips. See the docblock — these are DERIVED copy.
+   * Empty on a slider screen, where the track IS the preset list.
+   */
   chips: readonly number[];
+  /**
+   * `chips` (a small set of named answers) or `slider` (a range nobody has
+   * four opinions about). 0-300 videos a month is not four chips, and four
+   * chips would anchor the answer to whichever four somebody typed.
+   */
+  control: "chips" | "slider";
+  /** Slider track end. See {@link NEED_SLIDER_MAX}. Absent on chip screens. */
+  sliderMax?: number;
   min: number;
   max: number;
   /** `$` before the value (pay) or `min` after it (the four legs). */
   prefix?: "$";
+  /**
+   * The label beside the "Other" number field.
+   *
+   * ⚠️ IT DEFAULTS TO "Minutes", WHICH IS ONLY TRUE FOR THE FOUR LEG SCREENS.
+   * The deal question shipped a box labelled "Minutes" in the first screenshot
+   * pass — a unit from a different question, sitting beside a real answer. A
+   * screen whose unit is not minutes must say what its unit IS.
+   */
+  otherLabelKey?: MessageKey<"landing">;
   suffixKey?: MessageKey<"landing">;
   /** Screens 3–6 carry the "How long does one video actually take you?" bar. */
   inTimeChapter: boolean;
+  /** Screens 7–10 carry the "What do you want Ripple to do?" chapter bar. */
+  inPlanChapter?: boolean;
 }
 
 const MIN = INPUT_LIMITS.minutesPerLeg;
@@ -68,6 +134,7 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
     questionKey: "flow.question.volume",
     hintKey: "flow.hint.volume",
     chips: [1, 3, 5, 10],
+    control: "chips",
     min: INPUT_LIMITS.videosPerDay.min,
     max: INPUT_LIMITS.videosPerDay.max,
     inTimeChapter: false,
@@ -78,6 +145,7 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
     questionKey: "flow.question.pay",
     hintKey: "flow.hint.pay",
     chips: [15, 25, 50, 100],
+    control: "chips",
     min: INPUT_LIMITS.basePayPerVideo.min,
     max: INPUT_LIMITS.basePayPerVideo.max,
     prefix: "$",
@@ -89,6 +157,7 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
     questionKey: "flow.question.ideate",
     hintKey: "flow.hint.ideate",
     chips: [5, 10, 20, 30],
+    control: "chips",
     min: MIN.min,
     max: MIN.max,
     suffixKey: "flow.field.minutes.suffix",
@@ -100,6 +169,7 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
     questionKey: "flow.question.film",
     hintKey: "flow.hint.film",
     chips: [5, 10, 20, 45],
+    control: "chips",
     min: MIN.min,
     max: MIN.max,
     suffixKey: "flow.field.minutes.suffix",
@@ -111,6 +181,7 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
     questionKey: "flow.question.edit",
     hintKey: "flow.hint.edit",
     chips: [10, 15, 30, 60],
+    control: "chips",
     min: MIN.min,
     max: MIN.max,
     suffixKey: "flow.field.minutes.suffix",
@@ -122,10 +193,93 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
     questionKey: "flow.question.post",
     hintKey: "flow.hint.post",
     chips: [5, 10, 15, 30],
+    control: "chips",
     min: MIN.min,
     max: MIN.max,
     suffixKey: "flow.field.minutes.suffix",
     inTimeChapter: true,
+  },
+
+  /* ══ THE PLAN CHAPTER — what they want RIPPLE to do ══════════════════════
+     Owner: *"I want questions asking about how many videos these creators
+     want edited for them and also posted and automatically warmed up for
+     them."* Four screens, one question each, same rule as the chapter above.
+
+     ⛔ THEY LEAK NO PRICE. Not a plan name, not a credit, not a dollar — the
+     recommendation is the REVEAL's job and a hint that says "Pro covers this"
+     would undo the whole flow. `EarningsFlow.test.tsx` asserts that on the
+     rendered text of every pre-reveal screen.
+
+     ⚠️ THREE SLIDERS, ONE CHIP SET, and the split is the question's shape:
+     a monthly video count is a continuum from 0 to 300 and chips would anchor
+     it, while a deal count is three or four real answers and a slider you
+     have to aim at "5" is worse than a button that says 5. The deal chips are
+     DERIVED from the tier caps themselves, so a cap change moves them. */
+  {
+    id: "posted",
+    field: { kind: "need", need: "posted" },
+    questionKey: "flow.question.posted",
+    hintKey: "flow.hint.posted",
+    chips: [],
+    control: "slider",
+    sliderMax: NEED_SLIDER_MAX,
+    min: NEED_LIMITS.posted.min,
+    max: NEED_LIMITS.posted.max,
+    suffixKey: "flow.field.videos.suffix",
+    inTimeChapter: false,
+    inPlanChapter: true,
+  },
+  {
+    id: "edited",
+    field: { kind: "need", need: "edited" },
+    questionKey: "flow.question.edited",
+    hintKey: "flow.hint.edited",
+    chips: [],
+    control: "slider",
+    sliderMax: NEED_SLIDER_MAX,
+    min: NEED_LIMITS.edited.min,
+    max: NEED_LIMITS.edited.max,
+    suffixKey: "flow.field.videos.suffix",
+    inTimeChapter: false,
+    inPlanChapter: true,
+  },
+  {
+    id: "boosted",
+    field: { kind: "need", need: "boosted" },
+    questionKey: "flow.question.boosted",
+    hintKey: "flow.hint.boosted",
+    chips: [],
+    control: "slider",
+    sliderMax: NEED_SLIDER_MAX,
+    min: NEED_LIMITS.boosted.min,
+    max: NEED_LIMITS.boosted.max,
+    suffixKey: "flow.field.videos.suffix",
+    inTimeChapter: false,
+    inPlanChapter: true,
+  },
+  {
+    id: "deals",
+    field: { kind: "need", need: "deals" },
+    questionKey: "flow.question.deals",
+    hintKey: "flow.hint.deals",
+    // ⛔ NOT [1, 3, 5, 10]. Every one of these is READ from the tier caps, so
+    // the presets cannot advertise a shape the product no longer sells. The
+    // top chip is the two capped tiers added together — the "more than any
+    // capped tier" answer, expressed without typing a number of its own.
+    chips: [
+      NEED_LIMITS.deals.min,
+      PLAN_LIMITS.lite.campaigns,
+      PLAN_LIMITS.pro.campaigns,
+      PLAN_LIMITS.lite.campaigns + PLAN_LIMITS.pro.campaigns,
+    ],
+    control: "chips",
+    // ⛔ NOT "Minutes" — see `otherLabelKey`. Reuses the reveal's own label for
+    // the same quantity rather than adding a fifth spelling of "UGC deals".
+    otherLabelKey: "flow.plan.col.deals",
+    min: NEED_LIMITS.deals.min,
+    max: NEED_LIMITS.deals.max,
+    inTimeChapter: false,
+    inPlanChapter: true,
   },
 ];
 
@@ -134,42 +288,47 @@ export const REVEAL_STEP = FLOW_SCREENS.length;
 export const TOTAL_SCREENS = FLOW_SCREENS.length + 1;
 
 /** Read one screen's current answer out of the answer set. */
-export function readField(
-  answers: EarningsFlowInput,
-  field: ScreenField,
-): number {
+export function readField(all: FlowAnswers, field: ScreenField): number {
   switch (field.kind) {
     case "videosPerDay":
-      return answers.videosPerDay;
+      return all.earnings.videosPerDay;
     case "basePayPerVideo":
-      return answers.basePayPerVideo;
+      return all.earnings.basePayPerVideo;
     case "leg":
-      return answers.minutesPerLeg[field.leg];
+      return all.earnings.minutesPerLeg[field.leg];
+    case "need":
+      return all.needs[field.need];
   }
 }
 
 /** Write one screen's answer, returning a new answer set. */
 export function writeField(
-  answers: EarningsFlowInput,
+  all: FlowAnswers,
   field: ScreenField,
   value: number,
-): EarningsFlowInput {
+): FlowAnswers {
+  const e = all.earnings;
   switch (field.kind) {
     case "videosPerDay":
-      return { ...answers, videosPerDay: value };
+      return { ...all, earnings: { ...e, videosPerDay: value } };
     case "basePayPerVideo":
-      return { ...answers, basePayPerVideo: value };
+      return { ...all, earnings: { ...e, basePayPerVideo: value } };
     case "leg":
       return {
-        ...answers,
-        minutesPerLeg: { ...answers.minutesPerLeg, [field.leg]: value },
+        ...all,
+        earnings: {
+          ...e,
+          minutesPerLeg: { ...e.minutesPerLeg, [field.leg]: value },
+        },
       };
+    case "need":
+      return { ...all, needs: { ...all.needs, [field.need]: value } };
   }
 }
 
 /** The default answer for a screen — the chip that is checked on entry. */
 export function defaultFor(field: ScreenField): number {
-  return readField(FLOW_DEFAULTS, field);
+  return readField(FLOW_ANSWER_DEFAULTS, field);
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -302,6 +461,64 @@ const PostGraphic = () => (
   <Signal points="0,100 36,100 48,56 60,100 96,100 108,64 120,100 156,100 168,60 180,100 208,100 218,70 228,100 240,100" />
 );
 
+/** How many videos a month this screen's answer describes, as a 0-1 dial. */
+function needIntensity(value: number): number {
+  return Math.max(0, Math.min(1, value / NEED_SLIDER_MAX));
+}
+
+/**
+ * The plan chapter's graphic: a BLOCK of impulses, one row per rail, whose
+ * density follows the answer. It is the same SIGNAL motif as every screen
+ * above it — the point of the chapter is that the same work is now being done
+ * by somebody else, so it must not look like a different product.
+ *
+ * 24 columns is the ceiling on drawn marks, for the same reason
+ * {@link VolumeGraphic} caps at 12: past that a diagram becomes a fill.
+ */
+function NeedGraphic({ value, filled }: { value: number; filled: boolean }) {
+  const columns = 24;
+  const lit = Math.round(needIntensity(value) * columns);
+  const step = 240 / columns;
+  return (
+    <svg
+      viewBox="0 0 240 120"
+      role="presentation"
+      aria-hidden="true"
+      className="h-auto w-full max-w-[420px]"
+    >
+      <line
+        x1="0"
+        y1="100"
+        x2="240"
+        y2="100"
+        stroke="var(--loud-hairline)"
+        strokeWidth="1"
+      />
+      {Array.from({ length: columns }, (_, i) => {
+        const on = i < lit;
+        const x = (i + 0.5) * step;
+        // A deterministic height ladder, not Math.random(): a graphic that
+        // redraws differently on every keystroke reads as noise, and a random
+        // value in render is also a hydration mismatch.
+        const h = 20 + ((i * 37) % 56);
+        return (
+          <line
+            key={i}
+            x1={x.toFixed(1)}
+            y1="100"
+            x2={x.toFixed(1)}
+            y2={(100 - (on ? h : 6)).toFixed(1)}
+            stroke={on && filled ? "var(--loud-link)" : "var(--loud-hairline)"}
+            strokeWidth="2"
+            vectorEffect="non-scaling-stroke"
+            className="transition-[opacity] duration-state ease-state"
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
 /** The one graphic for a screen, chosen by id. */
 export function ScreenGraphic({
   screen,
@@ -327,5 +544,88 @@ export function ScreenGraphic({
       return <EditGraphic />;
     case "post":
       return <PostGraphic />;
+    // The plan chapter. `deals` is drawn UNLIT because a deal count is not a
+    // volume — lighting it on the same scale as 300 videos would say "you run
+    // almost no deals" to somebody running five.
+    case "posted":
+    case "edited":
+    case "boosted":
+      return <NeedGraphic value={value} filled />;
+    case "deals":
+      return <NeedGraphic value={value} filled={false} />;
   }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   STATEMENT MOMENT 1 OF 3 — THE BACKGROUND THAT ANSWERS BACK
+   ══════════════════════════════════════════════════════════════════════════
+   Owner: *"There should be background animations, there should be cool
+   graphical stuff that happens."* And the brief's rule: it must *"change
+   shape/density/speed as the numbers go up"* — 300 videos a month has to LOOK
+   busier than 10.
+
+   THREE LAYERS, THREE RATES, one motif. Rates are 0.1 / 0.3 / 0.7 of a common
+   period, expressed as multipliers on `--flow-bg-period` so the whole field
+   can be retimed from one place — and so the `prefers-reduced-motion` block in
+   app/globals.css can stop all three by stopping one.
+
+   ⛔ TRANSFORM AND OPACITY ONLY. Every layer moves with `translate3d` inside a
+   keyframe; nothing here animates a size, a position property or a colour.
+   `will-change` is added by the CSS while the field is live and dropped under
+   reduced motion, so it never outlives the animation.
+
+   IT IS DECORATION AND IT SAYS NOTHING ON ITS OWN. `aria-hidden`, behind
+   everything, and every fact it hints at is stated in real text beside it.
+   Its ink is `--loud-hairline` (white 16%), which is the surface's own
+   decorative hairline value and is deliberately BELOW text contrast — it must
+   never be mistaken for something to read. */
+export function FlowBackground({ intensity }: { intensity: number }) {
+  // Clamped, because it is fed by user-typed numbers.
+  const dial = Math.max(0, Math.min(1, intensity));
+  // 8 columns at rest, 40 flat out. The density IS the message.
+  const columns = Math.round(8 + dial * 32);
+  const step = 100 / columns;
+  const layers = [
+    { rate: "0.1", opacity: 0.5, height: 34 },
+    { rate: "0.3", opacity: 0.75, height: 58 },
+    { rate: "0.7", opacity: 1, height: 82 },
+  ] as const;
+
+  return (
+    <div
+      data-flow-field=""
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 overflow-hidden"
+    >
+      {layers.map((layer, li) => (
+        <svg
+          key={layer.rate}
+          data-flow-field-layer={layer.rate}
+          viewBox="0 0 200 100"
+          preserveAspectRatio="none"
+          className="absolute inset-y-0 start-0 h-full w-[200%]"
+          style={{ opacity: layer.opacity }}
+        >
+          {Array.from({ length: columns * 2 }, (_, i) => {
+            const x = i * step;
+            // Deterministic, and different per layer, so the three do not
+            // stack into one thick comb.
+            const h = (layer.height * (((i * 29 + li * 13) % 100) + 20)) / 120;
+            return (
+              <line
+                key={i}
+                x1={x.toFixed(2)}
+                y1="100"
+                x2={x.toFixed(2)}
+                y2={(100 - h).toFixed(2)}
+                stroke="var(--loud-hairline)"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+              />
+            );
+          })}
+        </svg>
+      ))}
+    </div>
+  );
 }

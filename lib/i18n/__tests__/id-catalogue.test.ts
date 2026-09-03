@@ -164,7 +164,14 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // have, they should just say 'everything in Lite' or 'everything in Pro'"*).
   // ONE key for both tiers — the plan name is a token. Translated in hi, tl,
   // ur and id in the same commit; nothing parked as pending.
-  landing: 513,
+  // 513 -> 544 (2026-09-03): the plan chapter and the recommendation it feeds.
+  // The four question/hint pairs that ask what the creator wants posted,
+  // edited, warmed up and how many UGC deals they run, plus the whole
+  // `flow.plan.*` reveal (heading, pick line, the five "what you need" lines,
+  // the five comparison columns, the tick/cross accessible names, the top-up
+  // sentence and the boosted-deal assumption). Translated in hi, tl, ur and id
+  // in the same commit; nothing parked as pending.
+  landing: 544,
 };
 
 describe("the Indonesian catalogue", () => {

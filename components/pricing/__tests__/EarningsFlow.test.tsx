@@ -22,9 +22,15 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { EarningsFlow } from "@/components/pricing/EarningsFlow";
 import {
   FLOW_SCREENS,
+  NEED_SLIDER_MAX,
   TOTAL_SCREENS,
   defaultFor,
 } from "@/components/pricing/flow/screens";
+import {
+  NEED_DEFAULTS,
+  recommendPlan,
+  type PlanNeeds,
+} from "@/components/pricing/flow/recommend";
 import { ANSWERS_KEY, readAnswers } from "@/components/pricing/flow/storage";
 import {
   FLOW_DEFAULTS,
@@ -77,18 +83,53 @@ function activeQuestion(container: HTMLElement): string {
   return fs?.textContent ?? "";
 }
 
-describe("it is SIX screens for THREE questions, and it opens on the defaults", () => {
-  it("has six question screens plus the reveal", () => {
-    expect(FLOW_SCREENS).toHaveLength(6);
-    expect(TOTAL_SCREENS).toBe(7);
+describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
+  /*
+   * ⬅️ WAS SIX (2026-09-03). The owner's three earnings questions are
+   * untouched; four PLAN questions joined them so a plan can be recommended
+   * rather than guessed at. Every assertion the six-screen version made has a
+   * descendant here — the defaults are still pre-filled, the price is still
+   * absent before the reveal, and the reveal still agrees with the module.
+   */
+  it("has ten question screens plus the reveal", () => {
+    expect(FLOW_SCREENS).toHaveLength(10);
+    expect(TOTAL_SCREENS).toBe(11);
   });
 
-  it("every screen's preset chips CONTAIN its own default, so Next x6 is a complete run", () => {
+  it("every CHIP screen's presets contain its own default, so Next-through is a complete run", () => {
     // This is what preserves "no typing required". A preset list that lost its
     // default would silently make the first Next change the visitor's answer.
+    // ⚠️ A SLIDER SCREEN HAS THE SAME PROPERTY BY CONSTRUCTION — its track
+    // opens ON the default rather than offering a list that could omit it — so
+    // it is asserted separately below rather than exempted.
     for (const s of FLOW_SCREENS) {
+      if (s.control !== "chips") continue;
       expect(s.chips, `${s.id} presets`).toContain(defaultFor(s.field));
     }
+  });
+
+  it("every SLIDER screen's default is inside its own track", () => {
+    for (const s of FLOW_SCREENS) {
+      if (s.control !== "slider") continue;
+      const value = defaultFor(s.field);
+      expect(value, `${s.id} default`).toBeGreaterThanOrEqual(s.min);
+      expect(value, `${s.id} default`).toBeLessThanOrEqual(s.sliderMax!);
+      expect(s.sliderMax, `${s.id} track`).toBe(NEED_SLIDER_MAX);
+    }
+  });
+
+  it("⛳ THE PLAN CHAPTER IS FOUR QUESTIONS, one per thing Ripple can do", () => {
+    const plan = FLOW_SCREENS.filter((s) => s.inPlanChapter);
+    expect(plan.map((s) => s.id)).toEqual([
+      "posted",
+      "edited",
+      "boosted",
+      "deals",
+    ]);
+    // ⛔ And they come AFTER the earnings questions. The earnings reveal is a
+    // ruling the owner already made; the plan questions extend the form, they
+    // do not reorder it.
+    expect(FLOW_SCREENS.slice(0, 6).every((s) => !s.inPlanChapter)).toBe(true);
   });
 
   it("shows ONE question at a time and every other screen is inert", () => {
@@ -110,7 +151,7 @@ describe("it is SIX screens for THREE questions, and it opens on the defaults", 
     const { container } = render(<EarningsFlow />);
     const active = container.querySelector('[data-flow-screen][data-active="true"]');
     expect(active?.getAttribute("aria-label")).toBe(
-      "Question 1 of 7: How many videos do you make in a day?",
+      `Question 1 of ${TOTAL_SCREENS}: How many videos do you make in a day?`,
     );
     // ⛔ `aria-hidden` may never sit on the element that takes focus: it is
     // prohibited, and it focuses "nothing" for a screen reader.
@@ -130,9 +171,17 @@ describe("it is SIX screens for THREE questions, and it opens on the defaults", 
     expect(seen[1]).toContain("What's your base pay per video?");
     // …and the third is a chapter, so its sentence is the eyebrow above the
     // four leg screens rather than being discarded.
-    for (const leg of seen.slice(2)) {
+    for (const leg of seen.slice(2, 6)) {
       expect(leg).toContain("How long does one video actually take you?");
     }
+    // The plan chapter is its own four screens under its own eyebrow.
+    for (const plan of seen.slice(6)) {
+      expect(plan).toContain("What do you want Ripple to do for you?");
+    }
+    expect(seen[6]).toContain("posted for you");
+    expect(seen[7]).toContain("edited for you");
+    expect(seen[8]).toContain("warmed up and posted for you");
+    expect(seen[9]).toContain("UGC deals");
   });
 
   it("keeps the four APPROVED leg labels as the four leg screens", () => {
@@ -387,7 +436,22 @@ describe("the reveal", () => {
     for (const p of Object.values(MONTHLY_LIST_PRICE)) {
       expect(text).not.toContain(`$${p}`);
     }
-    expect(text).not.toMatch(/\bcredits?\b/i);
+    /*
+     * ⬅️ THE "credits" BAN NARROWED TO THE QUESTION SCREENS (2026-09-03), and
+     * only because the owner moved the requirement: *"They saw how many
+     * credits they need, how many campaigns they need."* Saying so is now the
+     * reveal's job.
+     *
+     * ⛔ WHAT DID NOT CHANGE. The ban is UNTOUCHED on every pre-reveal screen
+     * (see "NO PRICE, PLAN NAME OR PLAN COST BEFORE THE REVEAL" above, which
+     * still lists /credits?/ among the forbidden patterns and asserts it on
+     * rendered text). And the reveal is still PRICE-free: the subscription
+     * prices above, and the top-up below, are both asserted absent. A credit
+     * ALLOWANCE is not a price, and there is no dollar amount attached to it —
+     * a pack's price lives in Stripe and is not available on this surface at
+     * all (lib/credits/packs.ts).
+     */
+    expect(text).not.toMatch(/\$\s?\d+\s*(?:\/\s?mo|per month|a month, billed)/i);
   });
 
   it("states the Pro/Max tie instead of inventing a difference", () => {
@@ -593,6 +657,208 @@ describe("⛔ NO SCROLL-JACKING — asserted on the source, because it is a ban"
     // blanks the field and silently clamps to `min`.
     expect(source).not.toMatch(/type="number"/);
     expect(source).toContain('inputMode="numeric"');
+  });
+});
+
+describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
+  /** Answer the ten screens, overriding the four plan sliders on the way. */
+  function runWith(needs: PlanNeeds) {
+    const utils = render(<EarningsFlow initialNeeds={needs} />);
+    advanceToReveal();
+    return utils;
+  }
+
+  it("names a tier, and it is the one the pure function picks", () => {
+    const needs: PlanNeeds = { posted: 150, edited: 60, boosted: 30, deals: 4 };
+    const { container } = runWith(needs);
+    const expected = recommendPlan(needs);
+    const block = container.querySelector("[data-flow-recommendation]");
+    expect(block).not.toBeNull();
+    expect(
+      container.querySelector("[data-flow-pick]")?.textContent?.toLowerCase(),
+    ).toContain(expected.recommended);
+    // ⛔ AND IT IS MARKED ON THE COLUMN TOO, so the verdict and the table
+    // cannot disagree about which tier is being recommended.
+    expect(
+      container
+        .querySelector(`[data-tier-fit="${expected.recommended}"]`)
+        ?.getAttribute("data-recommended"),
+    ).toBe("true");
+  });
+
+  it("SHOWS THE WORKING — the month restated, and every tier against it", () => {
+    // A bare verdict is an assertion the reader has to take on faith. The
+    // point of this screen is that Pro-over-Lite is CHECKABLE.
+    const needs: PlanNeeds = { posted: 150, edited: 60, boosted: 30, deals: 4 };
+    const { container } = runWith(needs);
+    const rec = recommendPlan(needs);
+    const text = container.querySelector("[data-flow-recommendation]")!
+      .textContent!;
+    expect(text).toContain(String(rec.needs.posted));
+    expect(text).toContain(String(rec.postsPerDay));
+    expect(text).toContain(String(rec.needs.deals));
+    const pick = rec.tiers.find((row) => row.tier === rec.recommended)!;
+    expect(text).toContain(String(pick.creditsNeeded));
+    // One column per sold tier, not just the winner.
+    expect(container.querySelectorAll("[data-tier-fit]")).toHaveLength(
+      rec.tiers.length,
+    );
+  });
+
+  it("offers the top-up pack when the tier's included credits fall short", () => {
+    const needs: PlanNeeds = { posted: 300, edited: 300, boosted: 120, deals: 3 };
+    const rec = recommendPlan(needs);
+    expect(rec.shortfall).toBeGreaterThan(0);
+    const { container } = runWith(needs);
+    const text = container.querySelector("[data-flow-recommendation]")!
+      .textContent!;
+    expect(text).toContain(rec.topUp!.name);
+    expect(text).toContain(String(rec.topUp!.credits));
+    // ⛔ NAMED BY SIZE, NEVER BY PRICE. `CreditPack` deliberately carries no
+    // amount; Stripe is the only place a pack price lives.
+    expect(text).not.toMatch(/\$\d/);
+  });
+
+  it("says nothing at all when the visitor described no work", () => {
+    // "We recommend Lite" to somebody who asked for nothing is noise, and it
+    // is also a recommendation made from an absence of information.
+    const { container } = runWith({ posted: 0, edited: 0, boosted: 0, deals: 0 });
+    expect(container.querySelector("[data-flow-recommendation]")).toBeNull();
+  });
+
+  it("keeps the earnings hero ABOVE it — the owner-approved figure still leads", () => {
+    const { container } = runWith(NEED_DEFAULTS);
+    const html = container.innerHTML;
+    expect(html.indexOf("data-reveal-hero")).toBeGreaterThan(-1);
+    expect(html.indexOf("data-reveal-hero")).toBeLessThan(
+      html.indexOf("data-flow-recommendation"),
+    );
+  });
+});
+
+describe("the store carries BOTH halves, and the parent is handed both", () => {
+  it("writes the plan answers alongside the earnings ones on completion", () => {
+    const needs: PlanNeeds = { posted: 90, edited: 30, boosted: 0, deals: 2 };
+    render(<EarningsFlow initialNeeds={needs} />);
+    expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
+    advanceToReveal();
+    const saved = readAnswers();
+    expect(saved?.needs).toEqual(needs);
+    expect(saved?.answers).toEqual(FLOW_DEFAULTS);
+  });
+
+  it("hands the parent both halves, so the cards never reach into the flow", () => {
+    const onComplete = vi.fn();
+    const needs: PlanNeeds = { posted: 90, edited: 30, boosted: 0, deals: 2 };
+    render(<EarningsFlow initialNeeds={needs} onComplete={onComplete} />);
+    advanceToReveal();
+    expect(onComplete).toHaveBeenCalledWith(FLOW_DEFAULTS, needs);
+  });
+
+  it("a RELOAD re-derives the same recommendation", () => {
+    const needs: PlanNeeds = { posted: 210, edited: 90, boosted: 45, deals: 4 };
+    render(<EarningsFlow initialNeeds={needs} />);
+    advanceToReveal();
+    // The reload: nothing in the module caches, so a fresh read IS the reload.
+    const restored = readAnswers()!;
+    expect(recommendPlan(restored.needs)).toEqual(recommendPlan(needs));
+  });
+});
+
+describe("⛳ REDUCED MOTION COLLAPSES EVERY MOTION TO INSTANT", () => {
+  /*
+   * The look stays; the motion budget goes to zero. Asserted on the SOURCE for
+   * the CSS half, because jsdom has no cascade and no `@media` evaluation, and
+   * a component test that "passes" against a stylesheet jsdom never parsed
+   * would be worse than no test.
+   */
+  const css = stripComments(
+    readFileSync(join(process.cwd(), "app/globals.css"), "utf8"),
+  );
+
+  it("zeroes the duration token every flow animation is written against", () => {
+    const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+    expect(reduced).toContain("--duration-state: 0ms");
+  });
+
+  it("stops the three directions' fields outright, loops included", () => {
+    // ⛔ A LOOPING animation at 0ms is not a defined stop, so the field needs
+    // its own rule rather than inheriting the zeroed token.
+    const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+    expect(reduced).toContain("[data-flow-field]");
+    expect(reduced).toContain("[data-morph-rank]");
+    expect(reduced).toMatch(/\[data-morph-rank\][\s\S]{0,200}animation: none !important/);
+    // And no compositor layer is retained for motion that will never happen.
+    expect(reduced).toContain("will-change: auto !important");
+    // No page-wide View Transition capture either: that is motion too.
+    expect(reduced).toContain("view-transition-name: none !important");
+  });
+
+  it("renders the reveal's figure at its final value, never counting to it", () => {
+    // `CountUp` owns a JS branch because a CSS duration cannot express
+    // "do not count".
+    const media = vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    vi.stubGlobal("matchMedia", media);
+    const { container } = render(<EarningsFlow />);
+    advanceToReveal();
+    const expected = formatMoney(
+      computePersonalizedPlanProjection(FLOW_DEFAULTS, "pro")
+        .totalMonthlyEarnings,
+    );
+    expect(container.querySelector("[data-reveal-hero]")?.textContent).toBe(
+      expected,
+    );
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("⛔ THE MOTION LAYER ANIMATES NOTHING BUT transform AND opacity", () => {
+  const css = stripComments(
+    readFileSync(join(process.cwd(), "app/globals.css"), "utf8"),
+  );
+
+  it("names no layout-triggering property in any flow transition or keyframe", () => {
+    /*
+     * `width`, `height`, `top`, `left`, `padding` and `margin` in a transition
+     * force layout on every frame and are the single most reliable way to turn
+     * a designed motion into jank. `filter` is banned from ANIMATION too (a
+     * per-frame raster) while remaining legal as a STATIC value — the
+     * blur-stack behind the reveal figure is painted once and never moves.
+     */
+    // ⚠️ ANCHORED ON CODE, NOT ON A COMMENT. The comments are stripped above,
+    // so a prose anchor slices from index -1 and silently tests nothing — the
+    // `length` assertion below is what caught exactly that.
+    const region = css.slice(
+      css.indexOf('[data-flow-screen][data-active="true"] {'),
+      css.indexOf("@media (prefers-reduced-motion: reduce)"),
+    );
+    expect(region.length).toBeGreaterThan(2000); // not a vacuous slice
+
+    const animated: string[] = [];
+    for (const match of region.matchAll(/(?:transition|animation):[^;]*;/g)) {
+      animated.push(match[0]);
+    }
+    for (const match of region.matchAll(/@keyframes[^{]*\{[\s\S]*?\n  \}/g)) {
+      animated.push(match[0]);
+    }
+    expect(animated.length).toBeGreaterThan(4);
+    for (const block of animated) {
+      for (const banned of [
+        "width",
+        "height",
+        "top:",
+        "left:",
+        "padding",
+        "margin",
+        "filter",
+      ]) {
+        expect(block, `animates ${banned}: ${block}`).not.toContain(banned);
+      }
+    }
   });
 });
 

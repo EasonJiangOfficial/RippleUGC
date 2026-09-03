@@ -25,6 +25,12 @@ import {
   type SavedAnswers,
 } from "@/components/pricing/flow/storage";
 import {
+  DEFAULT_FLOW_DIRECTION,
+  isFlowDirection,
+  type FlowDirection,
+} from "@/components/pricing/flow/directions";
+import type { PlanNeeds } from "@/components/pricing/flow/recommend";
+import {
   computePersonalizedPlanProjection,
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
@@ -242,6 +248,23 @@ export default function PricingDecidePage() {
   const [gate, setGate] = useState<"reading" | "form" | "cards">("reading");
   /** Their stale answers, pre-filled into the form for a re-consent. */
   const [prefill, setPrefill] = useState<EarningsFlowInput | undefined>();
+  const [prefillNeeds, setPrefillNeeds] = useState<PlanNeeds | undefined>();
+
+  /*
+   * ⚠️ THREE VISUAL DIRECTIONS SHIP AT ONCE, AND THIS IS THE ONLY SWITCH.
+   * Owner, 2026-09-03: *"for the design can you execute all 3 and i'll see
+   * which one looks good in the end."* The questions, the recommender and the
+   * store are shared and built once; only the ambience layer varies. An
+   * unknown or absent `?direction=` resolves to DEFAULT_FLOW_DIRECTION, so the
+   * page has exactly one behaviour for every visitor who did not ask.
+   *
+   * ⛔ TEMPORARY BY CONSTRUCTION. When he picks, two directories go and this
+   * prop goes with them - see components/pricing/flow/directions/index.ts.
+   */
+  const directionParam = searchParams?.get("direction");
+  const direction: FlowDirection = isFlowDirection(directionParam)
+    ? directionParam
+    : DEFAULT_FLOW_DIRECTION;
 
   useEffect(() => {
     // Every failure mode of localStorage — blocked, private window, corrupt,
@@ -251,6 +274,7 @@ export default function PricingDecidePage() {
     const saved = readAnswers();
     if (!saved) return setGate("form");
     if (isStale(saved.answeredAt)) {
+      setPrefillNeeds(saved.needs);
       // ⛔ An old projection is never presented as current. The form leads,
       // PRE-FILLED, and one pass of Next confirms it. A re-consent, not a
       // re-interrogation.
@@ -531,19 +555,22 @@ export default function PricingDecidePage() {
       {gate === "form" ? (
         <div className="mt-8">
           <EarningsFlow
+            direction={direction}
             initialAnswers={prefill}
+            initialNeeds={prefillNeeds}
             prefilledNote={
               prefill
                 ? "Still about right? Update anything that has changed."
                 : null
             }
             onExit={() => setGate("cards")}
-            onComplete={(completed) => {
+            onComplete={(completed, completedNeeds) => {
               // `<EarningsFlow />` has already written them to localStorage.
               // ONE WRITER, so the two surfaces cannot disagree about shape.
               setAnswers({
-                v: 1,
+                v: 2,
                 answers: completed,
+                needs: completedNeeds,
                 answeredAt: new Date().toISOString(),
               });
               setGate("cards");
@@ -562,6 +589,7 @@ export default function PricingDecidePage() {
             type="button"
             onClick={() => {
               setPrefill(answers.answers);
+              setPrefillNeeds(answers.needs);
               setGate("form");
             }}
             className="text-[var(--link)] underline underline-offset-2"

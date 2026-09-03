@@ -70,7 +70,18 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowLeft, ArrowRight, Check, RotateCcw } from "lucide-react";
+import { flushSync } from "react-dom";
+import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
+
+/**
+ * The View Transitions API is not in this project's TS lib target yet, and it
+ * is OPTIONAL at runtime by design (Firefox has no implementation, nor does
+ * jsdom). Declaring it as optional here is what forces every call site to
+ * feature-detect instead of assuming.
+ */
+type DocumentWithViewTransition = Document & {
+  startViewTransition?: (callback: () => void) => { finished: Promise<void> };
+};
 
 import {
   AUTOMATED_CAPABILITIES,
@@ -93,14 +104,23 @@ import type { SoldTier } from "@/lib/pricing-display";
 import type { Translator } from "@/lib/i18n/catalogue";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
+  FLOW_ANSWER_DEFAULTS,
   FLOW_SCREENS,
+  NEED_SLIDER_MAX,
   REVEAL_STEP,
   ScreenGraphic,
   TOTAL_SCREENS,
   readField,
   writeField,
+  type FlowAnswers,
 } from "./flow/screens";
 import { writeAnswers } from "./flow/storage";
+import { recommendPlan, type PlanNeeds, type TierFit } from "./flow/recommend";
+import {
+  DEFAULT_FLOW_DIRECTION,
+  flowBackgroundFor,
+  type FlowDirection,
+} from "./flow/directions";
 
 /**
  * The height of the page's fixed nav, in pixels. ONE constant, not typed
@@ -137,11 +157,17 @@ export interface EarningsFlowProps {
    * The parent holds `completed` + the answers and hands the projection down
    * to the cards — the cards never reach into this component's state.
    */
-  onComplete?: (answers: EarningsFlowInput) => void;
+  onComplete?: (answers: EarningsFlowInput, needs: PlanNeeds) => void;
   /** Fires on Start over, so the parent can revert the cards' badges. */
   onReset?: () => void;
   /** Pre-fill, for a redo of stale answers. Defaults to `FLOW_DEFAULTS`. */
   initialAnswers?: EarningsFlowInput;
+  /**
+   * Pre-fill for the PLAN half. Separate from `initialAnswers` because the two
+   * halves are stored as separate objects (see `FlowAnswers`), and because an
+   * older answer set can legitimately carry one and not the other.
+   */
+  initialNeeds?: PlanNeeds;
   /** Open directly on the reveal — a restored, still-fresh answer set. */
   startOnReveal?: boolean;
   /** A caption above screen 1: "Still about right? These are from 12 Mar." */
@@ -151,6 +177,12 @@ export interface EarningsFlowProps {
    * shared handler, and on the landing page it is a real in-page anchor.
    */
   plansHref?: string;
+  /**
+   * WHICH VISUAL DIRECTION TO PAINT. Ambience only — it cannot change a
+   * question, a number or the DOM order. See flow/directions/index.ts.
+   * ⛔ Temporary: two of the three are deleted once the owner picks.
+   */
+  direction?: FlowDirection;
   /**
    * `/pricing/decide` has no `#plans` section to scroll to — it swaps its own
    * view instead. When supplied, the two controls call this rather than
@@ -163,15 +195,30 @@ export function EarningsFlow({
   onComplete,
   onReset,
   initialAnswers,
+  initialNeeds,
   startOnReveal = false,
   prefilledNote = null,
   plansHref = "#plans",
   onExit,
+  direction = DEFAULT_FLOW_DIRECTION,
 }: EarningsFlowProps = {}) {
   const t = useEditorT("landing");
   const uid = useId();
-  const [answers, setAnswers] = useState<EarningsFlowInput>(
-    initialAnswers ?? FLOW_DEFAULTS,
+  /**
+   * ONE state object for BOTH halves of the form. `answers` below is a read of
+   * its earnings half and is what every existing line keeps using; the plan
+   * half is `all.needs`. Two `useState`s would let a screen write one and the
+   * completion handler read the other.
+   */
+  const [all, setAll] = useState<FlowAnswers>({
+    earnings: initialAnswers ?? FLOW_ANSWER_DEFAULTS.earnings,
+    needs: initialNeeds ?? FLOW_ANSWER_DEFAULTS.needs,
+  });
+  const answers = all.earnings;
+  const setAnswers = useCallback(
+    (update: (prev: EarningsFlowInput) => EarningsFlowInput) =>
+      setAll((prev) => ({ ...prev, earnings: update(prev.earnings) })),
+    [],
   );
   const [step, setStep] = useState(startOnReveal ? REVEAL_STEP : 0);
   /** Screens where the visitor chose "other" and is typing their own number. */
@@ -297,10 +344,50 @@ export function EarningsFlow({
       // ⛔ NOT inside a `setStep` updater. Updaters must stay pure — React
       // double-invokes them in Strict Mode — and a cosmetic comparison against
       // the rendered `step` is both correct here and one line.
-      setDir(next < step ? "back" : "forward");
-      setStep(next);
+      const apply = () => {
+        setDir(next < step ? "back" : "forward");
+        setStep(next);
+      };
+
+      /*
+       * ═══ DIRECTION B ONLY: THE SHARED-ELEMENT MORPH ════════════════════
+       * The View Transitions API captures the outgoing and incoming question
+       * and morphs one into the other. `flushSync` is REQUIRED and is not
+       * optional decoration: `startViewTransition` snapshots the DOM when its
+       * callback returns, and a React state update scheduled inside it would
+       * not have committed yet, so the "after" snapshot would be identical to
+       * the "before" one and nothing would morph.
+       *
+       * ⛔ THREE GUARDS, AND ALL THREE MATTER:
+       *   1. the direction — the other two skins never take this path;
+       *   2. `startViewTransition` exists — Firefox does not have it today,
+       *      and neither does jsdom, so both fall to the plain `apply()` and
+       *      keep the existing slide-and-stagger;
+       *   3. reduced motion — a page-wide capture IS motion, so a visitor who
+       *      asked for none does not get one.
+       * The flow is identical in behaviour with or without it. It decorates
+       * an advance; it can never gate one.
+       */
+      const doc = typeof document === "undefined" ? null : document;
+      const canMorph =
+        direction === "morph" &&
+        doc !== null &&
+        typeof (doc as DocumentWithViewTransition).startViewTransition ===
+          "function" &&
+        !(
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        );
+
+      if (canMorph && doc) {
+        (doc as DocumentWithViewTransition).startViewTransition?.(() =>
+          flushSync(apply),
+        );
+        return;
+      }
+      apply();
     },
-    [step],
+    [direction, step],
   );
 
   const advance = useCallback(() => {
@@ -311,18 +398,63 @@ export function EarningsFlow({
       // ⚠️ localStorage IS the store for this feature (owner ruling — see
       // components/pricing/flow/storage.ts). Completion is the only moment it
       // is written, and it is stamped with the time the visitor said it.
-      writeAnswers(answers);
-      onComplete?.(answers);
+      writeAnswers(all.earnings, all.needs);
+      onComplete?.(all.earnings, all.needs);
     }
-  }, [answers, goTo, onComplete, step]);
+  }, [all, goTo, onComplete, step]);
 
   const startOver = useCallback(() => {
-    setAnswers(FLOW_DEFAULTS);
+    setAll(FLOW_ANSWER_DEFAULTS);
     setOthersOpen({});
     setOtherText({});
     goTo(0);
     onReset?.();
   }, [goTo, onReset]);
+
+  /**
+   * THE ONE DIAL THE BACKGROUND READS. It is a MONTH of work expressed against
+   * the slider's own top end, so the field genuinely gets busier as the answers
+   * get bigger — the brief's *"300 videos a month should look busier than 10"*.
+   * Both halves feed it: before the plan chapter it follows the videos-a-day
+   * answer, after it the stated monthly volume, whichever is larger.
+   */
+  const fieldIntensity = useMemo(() => {
+    const monthly = Math.max(
+      all.needs.posted,
+      all.earnings.videosPerDay * DAYS_PER_MONTH,
+    );
+    return Math.max(0, Math.min(1, monthly / NEED_SLIDER_MAX));
+  }, [all]);
+
+  /**
+   * The other two dials a direction may read. Both are SHARES of the month, so
+   * "half my videos edited" looks the same whether that is 5 videos or 150.
+   */
+  const editingDial = useMemo(
+    () =>
+      all.needs.posted > 0
+        ? Math.min(1, all.needs.edited / all.needs.posted)
+        : 0,
+    [all.needs],
+  );
+  const boostingDial = useMemo(
+    () =>
+      all.needs.posted > 0
+        ? Math.min(1, all.needs.boosted / all.needs.posted)
+        : 0,
+    [all.needs],
+  );
+
+  /*
+   * ⚠️ RESOLVED ONCE PER RENDER, NOT INSIDE THE JSX. `flowBackgroundFor`
+   * returns a component TYPE; calling it inline would hand React a new type on
+   * every render of the stage and remount the canvas (and its WebGL context)
+   * on every keystroke.
+   */
+  const DirectionBackground = useMemo(
+    () => flowBackgroundFor(direction),
+    [direction],
+  );
 
   /**
    * ONE shared handler for BOTH in-page anchors — the X and "See what each
@@ -382,6 +514,9 @@ export function EarningsFlow({
       aria-labelledby={`${uid}-stage`}
       /* Read only by CSS — see `--flow-shift` in app/globals.css. */
       data-flow-dir={dir}
+      /* Read only by CSS. Each direction's block in app/globals.css is fenced
+         by this attribute, so removing a direction is deleting one block. */
+      data-flow-direction={direction}
       className="surface-display graticule relative w-full"
       style={
         {
@@ -402,6 +537,18 @@ export function EarningsFlow({
       <h2 id={`${uid}-stage`} className="sr-only">
         {t("flow.stage.label")}
       </h2>
+      {/* STATEMENT MOMENT 1 of 3 (in every direction) — the ambience, and it
+          responds to the answers. `aria-hidden`, behind everything, carries no
+          information, and collapses to one static frame under reduced motion.
+          Which one is painted is the `direction` prop's only job. */}
+      <DirectionBackground
+        intensity={fieldIntensity}
+        editing={editingDial}
+        boosting={boostingDial}
+        screenId={isReveal ? "reveal" : screen.id}
+        stepLabel={String(Math.min(step + 1, TOTAL_SCREENS)).padStart(2, "0")}
+        isReveal={isReveal}
+      />
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -464,8 +611,33 @@ export function EarningsFlow({
         </div>
 
         {/* ── The body ──────────────────────────────────────────────────── */}
-        <div className="flex flex-1 items-center py-8">
-          <div className="grid w-full grid-cols-1 items-center gap-10 md:grid-cols-12">
+        <div className="relative flex flex-1 items-center py-8">
+          {/*
+            STATEMENT MOMENT 2 of 3 — THE GHOST NUMERAL.
+            The step count, set as a background ornament rather than only as
+            the 4px rail at the top. It is what makes a ten-question form feel
+            like a sequence you are moving THROUGH instead of a queue you are
+            stuck in, and it costs one element and no motion of its own.
+
+            ⛔ DECORATION, AND NOT THE ONLY CARRIER. `aria-hidden`; the real
+            count rides in each fieldset's accessible name (see below) and the
+            visible rail is unchanged. Its ink is --loud-text at 0.07, which
+            is deliberately far below text contrast — a reader must never
+            mistake it for something to read, and nothing is lost if it is
+            invisible on a dim screen.
+
+            ⛔ It never renders on the reveal, where the money is.
+          */}
+          {!isReveal ? (
+            <p
+              aria-hidden="true"
+              dir="ltr"
+              className="nums pointer-events-none absolute -top-2 end-0 select-none font-[700] leading-[0.72] tracking-[-0.04em] text-[clamp(8rem,24vw,24rem)] text-[color-mix(in_srgb,var(--loud-text)_7%,transparent)]"
+            >
+              {String(step + 1).padStart(2, "0")}
+            </p>
+          ) : null}
+          <div className="relative grid w-full grid-cols-1 items-center gap-10 md:grid-cols-12">
             <div className={isReveal ? "md:col-span-12" : "md:col-span-7"}>
               {prefilledNote && !isReveal ? (
                 <p className="nums mb-5 font-mono text-micro uppercase text-[var(--loud-muted)]">
@@ -475,7 +647,7 @@ export function EarningsFlow({
 
               {FLOW_SCREENS.map((s, i) => {
                 const active = !isReveal && i === step;
-                const value = readField(answers, s.field);
+                const value = readField(all, s.field);
                 const otherOpen = othersOpen[s.id] ?? !s.chips.includes(value);
                 const question = t(s.questionKey);
                 return (
@@ -538,10 +710,39 @@ export function EarningsFlow({
                       `leading-[0.95]` and `-0.02em` are the tight half;
                       `tracking-[0.18em]` on the eyebrow is the loose half.
                     */}
-                    <legend className="font-bold leading-[0.95] tracking-[-0.02em] text-[clamp(2.25rem,5.2vw,3.75rem)] text-[var(--loud-text)] [text-wrap:balance]">
-                      {s.inTimeChapter ? (
+                    {/*
+                      ⚠️ THE SCALE MOVED UP (2026-09-03, /overdrive): floor
+                      2.25rem → 2.75rem (44px at 375px) and ceiling 3.75rem →
+                      5.5rem (88px at 1440px).
+
+                      ⛔ AND IT STOPS THERE, DELIBERATELY. The /overdrive
+                      recipe's `clamp(3rem, 12vw, 14rem)` is 173px at 1440 and
+                      it is right for the reveal's HERO — which is six
+                      characters of money and is set at exactly that below.
+                      It is wrong here for a measurable reason, not a timid
+                      one: a question is a SENTENCE. "How many videos do you
+                      want warmed up and posted for you every month?" at 173px
+                      is five lines of 147px leading, i.e. ~735px of type, and
+                      the stage is `100svh - 56px` with a progress bar and a
+                      sticky Back/Next bar inside it. It would push Continue
+                      off-screen, which is the exact regression 094cd6cb1
+                      fixed and which the owner already hit once on this flow.
+                      Display scale that the reader has to scroll to finish is
+                      not bolder, it is broken.
+
+                      WEIGHT STAYS 700. tailwind.config.ts clamps every weight
+                      utility at 590 and permits 700 only at display sizes.
+                      900 would be the first thing in the product past a
+                      documented cap.
+                    */}
+                    <legend className="font-bold leading-[0.9] tracking-[-0.02em] text-[clamp(2.75rem,6.5vw,5.5rem)] text-[var(--loud-text)] [text-wrap:balance]">
+                      {s.inTimeChapter || s.inPlanChapter ? (
                         <span className="mb-4 block font-mono text-micro font-semibold uppercase leading-normal tracking-[0.18em] text-[var(--loud-muted)]">
-                          {t("flow.question.time")}
+                          {t(
+                            s.inTimeChapter
+                              ? "flow.question.time"
+                              : "flow.question.plan",
+                          )}
                         </span>
                       ) : null}
                       {question}
@@ -562,6 +763,85 @@ export function EarningsFlow({
                       selection is a screen-reader trap and steals the
                       visitor's chance to change their mind.
                     */}
+                    {s.control === "slider" ? (
+                      /*
+                        A RANGE PLUS A TYPED NUMBER, mirroring app/credits.
+                        The track is capped at `NEED_SLIDER_MAX` so it can be
+                        aimed; the text field is how the full `NEED_LIMITS`
+                        range stays reachable. `step=1` for the same reason
+                        /credits gives: a coarser step puts the page's own
+                        default off the grid.
+
+                        ⚠️ `type="text" inputMode="numeric"`, never
+                        `type="number"` — same reasons as the "other" field
+                        below, and a guard test asserts the absence.
+                        ⚠️ `accent-color` is the native way to paint a range
+                        in the one accent this plate has. No custom thumb, so
+                        forced-colors and every platform's own focus ring keep
+                        working.
+                      */
+                      <div className="mt-8 max-w-[26rem]">
+                        <div className="flex items-end justify-between gap-4">
+                          <output
+                            aria-hidden="true"
+                            dir="ltr"
+                            className="nums font-[700] leading-[0.85] tracking-[-0.02em] text-[clamp(2.5rem,7vw,4rem)] text-[var(--loud-text)]"
+                          >
+                            {value}
+                          </output>
+                          <input
+                            id={`${uid}-${s.id}-exact`}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            aria-label={t("flow.field.exact")}
+                            value={otherText[s.id] ?? String(value)}
+                            onChange={(e) => {
+                              const text = e.target.value;
+                              setOtherText((o) => ({ ...o, [s.id]: text }));
+                              const parsed = Number.parseInt(
+                                text.replace(/[^\d]/g, ""),
+                                10,
+                              );
+                              if (Number.isFinite(parsed)) {
+                                setAll((a) =>
+                                  writeField(
+                                    a,
+                                    s.field,
+                                    Math.min(s.max, Math.max(s.min, parsed)),
+                                  ),
+                                );
+                              }
+                            }}
+                            onBlur={() =>
+                              setOtherText((o) => ({
+                                ...o,
+                                [s.id]: String(readField(all, s.field)),
+                              }))
+                            }
+                            className="nums w-24 border border-[var(--loud-hairline)] bg-transparent px-3 py-2.5 text-end text-[16px] text-[var(--loud-text)] outline-none transition-colors duration-state ease-state focus:border-[var(--loud-link)]"
+                            dir="ltr"
+                          />
+                        </div>
+                        <input
+                          type="range"
+                          min={s.min}
+                          max={s.sliderMax ?? s.max}
+                          step={1}
+                          value={Math.min(value, s.sliderMax ?? s.max)}
+                          aria-label={question}
+                          onChange={(e) => {
+                            const next = Number(e.target.value);
+                            setOtherText((o) => ({ ...o, [s.id]: String(next) }));
+                            setAll((a) => writeField(a, s.field, next));
+                          }}
+                          className="mt-5 h-11 w-full cursor-pointer bg-transparent accent-[var(--loud-link)]"
+                        />
+                        <p className="nums mt-1 font-mono text-micro uppercase tracking-[0.18em] text-[var(--loud-muted)]">
+                          {s.suffixKey ? t(s.suffixKey) : null}
+                        </p>
+                      </div>
+                    ) : (
                     <div className="mt-8 grid max-w-[26rem] grid-cols-2 gap-2.5 sm:flex sm:flex-wrap">
                       {s.chips.map((chip) => {
                         const on = !otherOpen && value === chip;
@@ -577,7 +857,7 @@ export function EarningsFlow({
                               checked={on}
                               onChange={() => {
                                 setOthersOpen((o) => ({ ...o, [s.id]: false }));
-                                setAnswers((a) => writeField(a, s.field, chip));
+                                setAll((a) => writeField(a, s.field, chip));
                               }}
                             />
                             {/* `inline-block`: the pop in app/globals.css is a
@@ -610,8 +890,9 @@ export function EarningsFlow({
                         {t("flow.other")}
                       </label>
                     </div>
+                    )}
 
-                    {otherOpen ? (
+                    {otherOpen && s.control === "chips" ? (
                       <div className="mt-5 flex max-w-[16rem] items-center gap-2">
                         <label
                           htmlFor={`${uid}-${s.id}-other`}
@@ -620,7 +901,7 @@ export function EarningsFlow({
                           {/* i18n-exempt: a bare `$` is the same glyph in every
                               language this page ships, and the field it marks
                               holds the visitor's OWN number. */}
-                          {s.prefix ?? t("flow.otherLabel")}
+                          {s.prefix ?? t(s.otherLabelKey ?? "flow.otherLabel")}
                         </label>
                         {/*
                           ⚠️ `type="text" inputMode="numeric"`, NOT
@@ -650,7 +931,7 @@ export function EarningsFlow({
                               10,
                             );
                             if (Number.isFinite(parsed)) {
-                              setAnswers((a) => writeField(a, s.field, parsed));
+                              setAll((a) => writeField(a, s.field, parsed));
                             }
                           }}
                           onBlur={() => {
@@ -658,10 +939,10 @@ export function EarningsFlow({
                             // was actually used. A pasted `1e9` cannot produce
                             // a headline.
                             const clamped = readField(
-                              computeEarningsFlow(answers).input,
+                              { ...all, earnings: computeEarningsFlow(answers).input },
                               s.field,
                             );
-                            setAnswers((a) => writeField(a, s.field, clamped));
+                            setAll((a) => writeField(a, s.field, clamped));
                             setOtherText((o) => ({
                               ...o,
                               [s.id]: String(clamped),
@@ -701,6 +982,7 @@ export function EarningsFlow({
                 <Reveal
                   t={t}
                   answers={answers}
+                  needs={all.needs}
                   result={result}
                   revealRef={revealRef}
                 />
@@ -725,7 +1007,7 @@ export function EarningsFlow({
               >
                 <ScreenGraphic
                   screen={screen}
-                  value={readField(answers, screen.field)}
+                  value={readField(all, screen.field)}
                   payLabel={formatMoney(answers.basePayPerVideo)}
                   filmLabel={t("flow.graphic.filmStays")}
                 />
@@ -818,11 +1100,13 @@ export function EarningsFlow({
 function Reveal({
   t,
   answers,
+  needs,
   result,
   revealRef,
 }: {
   t: Translator<"landing">;
   answers: EarningsFlowInput;
+  needs: PlanNeeds;
   result: ReturnType<typeof computeEarningsFlow>;
   revealRef: React.RefObject<HTMLDivElement | null>;
 }) {
@@ -924,7 +1208,27 @@ function Reveal({
             classes). This is a display size, so 700 is legal here; 900 would
             be the first thing in the product past a documented cap.
           */}
-          <p className="nums mt-3 text-[clamp(3rem,11vw,7rem)] font-[700] leading-[0.85] tracking-[-0.03em] text-[var(--loud-text)]">
+          {/*
+            ═══ THE HERO, AT /overdrive SCALE ═══════════════════════════════
+            `clamp(3rem, 12vw, 14rem)` — 173px at 1440, 48px at 375. It is the
+            recipe's own display ramp, and it is legal HERE and not on the
+            question legends for one measurable reason: this is six characters
+            of money on one line, and a question is a sentence that would
+            become five lines of 147px leading and push Continue off-screen.
+
+            WEIGHT STAYS 700. tailwind.config.ts clamps weight utilities at 590
+            and allows 700 only at display sizes. 900 would be past a
+            documented cap.
+
+            `data-reveal-hero` + `data-blur-text` are the hook for direction
+            B's blur-stack (app/globals.css). In the other two directions the
+            attributes are inert, which is the point: one DOM, three skins.
+          */}
+          <p
+            data-reveal-hero=""
+            data-blur-text={formatMoney(proProjection.totalMonthlyEarnings)}
+            className="nums relative mt-3 text-[clamp(3rem,12vw,14rem)] font-[700] leading-[0.85] tracking-[-0.02em] text-[var(--loud-text)]"
+          >
             <CountUp value={proProjection.totalMonthlyEarnings} />
           </p>
           {/* The delta, in the ONE accent this plate has. ⛔ Not
@@ -979,6 +1283,11 @@ function Reveal({
           </p>
         </div>
       </div>
+
+      {/* THE RECOMMENDATION. It sits under the earnings hero, not above it:
+          the owner already ruled that the with-Ripple figure leads the screen,
+          and this answers the question that number provokes ("so which plan?"). */}
+      <PlanRecommendation t={t} needs={needs} />
 
       <p className="nums mt-6 border-t border-[var(--loud-hairline)] pt-6 text-body text-[var(--loud-text)]">
         {t("flow.reveal.takes", {
@@ -1114,6 +1423,193 @@ function Reveal({
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * ═══ THE PLAN RECOMMENDER, ON SCREEN ═══════════════════════════════════════
+ *
+ * Owner: *"based on all this information on the form, obviously choose,
+ * suggest, recommend a plan for them. They saw how many credits they need, how
+ * many campaigns they need, how many videos they need to get done."*
+ *
+ * ⚠️ IT SHOWS THE WORKING, NOT A VERDICT. A bare "we recommend Pro" is an
+ * assertion the reader has to take on faith on a page that is asking for their
+ * card. So the month they described is restated as four facts, and each tier is
+ * printed against those same four facts with a tick or a cross. A reader can
+ * see WHY it is Pro and not Lite without being told.
+ *
+ * ⛔ EVERY NUMBER COMES FROM `recommendPlan`. No arithmetic in this JSX and no
+ * rate or limit typed here — `recommend.ts` reads them all from the modules the
+ * ledger and the publisher read, and a guard test asserts it has no literals.
+ *
+ * ⛔ STILL NO PRICE ON THIS SCREEN, and the top-up is named by its SIZE.
+ * `CreditPack` deliberately carries no amount (lib/credits/packs.ts: the money
+ * lives in Stripe, and a second copy would drift from what the customer is
+ * actually charged), so a dollar figure is not available here at all — and the
+ * reveal being price-free is a test in this file's suite, not a preference.
+ */
+function PlanRecommendation({
+  t,
+  needs,
+}: {
+  t: Translator<"landing">;
+  needs: PlanNeeds;
+}) {
+  const rec = useMemo(() => recommendPlan(needs), [needs]);
+  const pick = rec.tiers.find((row) => row.tier === rec.recommended);
+  // Nothing to recommend from: they asked for no posting, no editing, no
+  // boosting and no deals. Saying "we recommend Lite" to that is noise.
+  if (!pick || (needs.posted === 0 && needs.deals === 0)) return null;
+
+  const cap = (value: number) =>
+    Number.isFinite(value) ? String(value) : t("flow.plan.unlimited");
+
+  return (
+    <section
+      data-flow-recommendation=""
+      className="mt-8 border-t border-[var(--loud-hairline)] pt-8"
+      aria-label={t("flow.plan.heading")}
+    >
+      <p className="font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]">
+        {t("flow.plan.heading")}
+      </p>
+      <p
+        data-flow-pick=""
+        className="mt-3 font-bold leading-[0.9] tracking-[-0.02em] text-[clamp(2.25rem,5vw,4rem)] text-[var(--loud-text)]"
+      >
+        {t("flow.plan.pick", { plan: TIER_NAME[rec.recommended] })}
+      </p>
+
+      {/* THE MONTH THEY DESCRIBED, restated so the verdict is checkable. */}
+      <ul className="nums mt-5 flex flex-wrap gap-2" dir="ltr">
+        {[
+          t("flow.plan.needPosts", {
+            posts: rec.needs.posted,
+            perDay: rec.postsPerDay,
+          }),
+          t("flow.plan.needEdits", { edits: rec.needs.edited }),
+          t("flow.plan.needBoosted", {
+            boosted: rec.needs.boosted,
+            deals: rec.boostedDeals,
+          }),
+          t("flow.plan.needDeals", { deals: rec.needs.deals }),
+          t("flow.plan.needCredits", { credits: pick.creditsNeeded }),
+        ].map((line) => (
+          <li
+            key={line}
+            className="border border-[var(--loud-hairline)] px-2.5 py-1.5 text-body-sm text-[var(--loud-muted)]"
+          >
+            {line}
+          </li>
+        ))}
+      </ul>
+
+      {/* EACH TIER AGAINST THOSE SAME FACTS. */}
+      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {rec.tiers.map((row) => (
+          <TierColumn
+            key={row.tier}
+            t={t}
+            row={row}
+            cap={cap}
+            recommended={row.tier === rec.recommended}
+          />
+        ))}
+      </div>
+
+      {rec.shortfall > 0 && rec.topUp ? (
+        <p className="nums mt-4 text-body text-[var(--loud-link)]" dir="ltr">
+          {t("flow.plan.topUp", {
+            pack: rec.topUp.name,
+            credits: rec.topUp.credits,
+            short: rec.shortfall,
+          })}
+        </p>
+      ) : null}
+
+      <p className="nums mt-3 max-w-[62ch] text-body-sm text-[var(--loud-muted)]">
+        {t("flow.plan.assumption", { platforms: rec.platforms })}
+      </p>
+    </section>
+  );
+}
+
+/** One tier, printed against the month the visitor described. */
+function TierColumn({
+  t,
+  row,
+  cap,
+  recommended,
+}: {
+  t: Translator<"landing">;
+  row: TierFit;
+  cap: (value: number) => string;
+  recommended: boolean;
+}) {
+  const rows: [string, string, boolean][] = [
+    [t("flow.plan.col.deals"), cap(row.dealCap), row.dealsFit],
+    [t("flow.plan.col.posts"), cap(row.postCap), row.postsFit],
+    [
+      t("flow.plan.col.boosted"),
+      row.boostedCeiling > 0 ? cap(row.boostedCeiling) : t("flow.plan.none"),
+      row.boostedFit,
+    ],
+    [
+      t("flow.plan.col.editing"),
+      row.editingFit ? t("flow.plan.yes") : t("flow.plan.none"),
+      row.editingFit,
+    ],
+    [t("flow.plan.col.credits"), String(row.creditsIncluded), row.creditsFit],
+  ];
+  return (
+    <div
+      data-tier-fit={row.tier}
+      data-recommended={recommended ? "true" : "false"}
+      /* The recommended column is marked with the ONE accent this plate has.
+         ⛔ Not a second colour, and not a fill: --loud-border is the audited
+         edge for this surface (5.96:1 on --loud) and the plate stays --loud. */
+      className={`border px-4 py-4 ${
+        recommended
+          ? "border-[var(--loud-border)]"
+          : "border-[var(--loud-hairline)]"
+      }`}
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-body font-bold text-[var(--loud-text)]">
+          {TIER_NAME[row.tier]}
+        </p>
+        {recommended ? (
+          <span className="font-mono text-micro uppercase tracking-[0.18em] text-[var(--loud-link)]">
+            {t("flow.plan.recommended")}
+          </span>
+        ) : null}
+      </div>
+      <dl className="mt-3 space-y-1.5">
+        {rows.map(([label, value, ok]) => (
+          <div key={label} className="flex items-baseline justify-between gap-3">
+            <dt className="text-body-sm text-[var(--loud-muted)]">{label}</dt>
+            <dd className="nums flex items-center gap-1.5 text-body-sm text-[var(--loud-text)]" dir="ltr">
+              {value}
+              {/* ⚠️ NEVER COLOUR ALONE. The glyph differs (a tick or a cross)
+                  and both carry a text alternative, so the pass/fail survives
+                  monochrome, forced-colors and colour blindness. */}
+              {ok ? (
+                <Check
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--loud-link)]"
+                  aria-label={t("flow.plan.fits")}
+                />
+              ) : (
+                <X
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--loud-muted)]"
+                  aria-label={t("flow.plan.doesNotFit")}
+                />
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

@@ -535,6 +535,45 @@ export const landing = {
   "flow.graphic.filmStays": "आपकी ही रहती है",
 
   // ── The reveal ──────────────────────────────────────────────────────────
+  // ── प्लान वाला चैप्टर, और उससे बनने वाला सुझाव ──────────────────────────
+  "flow.question.plan": "आप Ripple से क्या करवाना चाहते हैं?",
+  "flow.question.posted": "महीने में कितने वीडियो आपके लिए पोस्ट हों?",
+  "flow.hint.posted": "हर ब्रांड, हर प्लेटफ़ॉर्म, सब जोड़कर.",
+  "flow.question.edited": "इनमें से कितने आपके लिए एडिट हों?",
+  "flow.hint.edited":
+    "कट्स, कैप्शन, साउंड, एक्सपोर्ट. यह काम आप नहीं करते, हमें सौंप देते हैं.",
+  "flow.question.boosted":
+    "कितने वीडियो वॉर्म अप करके आपके लिए पोस्ट किए जाएँ?",
+  "flow.hint.boosted":
+    "हमारी टीम असली फ़ोन पर आपके अकाउंट वॉर्म अप करती है, फिर आपके लिए पोस्ट करती है.",
+  "flow.question.deals": "आप एक साथ कितनी UGC डील चलाते हैं?",
+  "flow.hint.deals": "वे ब्रांड जिनके साथ अभी आपका कॉन्ट्रैक्ट है.",
+  "flow.field.videos.suffix": "वीडियो / महीना",
+  "flow.field.exact": "सटीक संख्या",
+
+  "flow.plan.heading": "आपके महीने पर फिट बैठने वाला प्लान",
+  "flow.plan.pick": "{plan} सही रहेगा.",
+  "flow.plan.needPosts": "महीने में {posts} पोस्ट, दिन में {perDay}",
+  "flow.plan.needEdits": "{edits} आपके लिए एडिट होंगे",
+  "flow.plan.needBoosted": "{boosted} बूस्टेड, {deals} बूस्टेड डील में",
+  "flow.plan.needDeals": "{deals} UGC डील",
+  "flow.plan.needCredits": "महीने में {credits} क्रेडिट",
+  "flow.plan.col.deals": "UGC डील",
+  "flow.plan.col.posts": "दिन में पोस्ट",
+  "flow.plan.col.boosted": "बूस्टेड डील",
+  "flow.plan.col.editing": "आपके लिए एडिटिंग",
+  "flow.plan.col.credits": "शामिल क्रेडिट",
+  "flow.plan.unlimited": "अनलिमिटेड",
+  "flow.plan.none": "इस प्लान में नहीं",
+  "flow.plan.yes": "शामिल है",
+  "flow.plan.recommended": "सुझाया गया",
+  "flow.plan.fits": "आपका महीना कवर करता है",
+  "flow.plan.doesNotFit": "आपका महीना कवर नहीं करता",
+  "flow.plan.topUp":
+    "आपके पास {short} क्रेडिट कम हैं. {pack} टॉप-अप {credits} जोड़ देता है और काम बन जाता है.",
+  "flow.plan.assumption":
+    "बूस्टेड डील का हिसाब आपके उन वीडियो के हिस्से से लगाया जाता है जिन्हें आप बूस्ट कराना चाहते हैं, और हर बूस्टेड पोस्ट की कीमत {platforms} प्लेटफ़ॉर्म पर लगाई जाती है.",
+
   "flow.reveal.withEyebrow": "Ripple के साथ आप {plan} पर जो कमाएँगे",
   "flow.reveal.delta": "हर महीने {amount} ज़्यादा",
   "flow.reveal.eyebrow": "आज आप जो कमाते हैं, Ripple से पहले",
