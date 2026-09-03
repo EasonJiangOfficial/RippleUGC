@@ -38,7 +38,12 @@ function seedAnswers() {
   window.localStorage.setItem(
     "ripple.earnings.answers",
     JSON.stringify({
-      v: 1,
+      // ⬅️ v2 (2026-09-03): the stored answer set carries BOTH halves of the
+      // form now, and `readAnswers()` rejects a payload missing either -
+      // that rejection IS the "has this visitor finished?" predicate this
+      // page gates on, so a v1 fixture correctly means "run the form".
+      v: 2,
+      needs: { posted: 150, edited: 0, boosted: 0, deals: 2 },
       answers: {
         videosPerDay: 5,
         basePayPerVideo: 25,

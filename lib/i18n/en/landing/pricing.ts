@@ -180,7 +180,12 @@ export const landingPricing = {
   "flow.plan.pick": "{plan} is the one.",
   "flow.plan.needPosts": "{posts} posts a month, {perDay} a day",
   "flow.plan.needEdits": "{edits} edited for you",
-  "flow.plan.needBoosted": "{boosted} boosted, across {deals} boosted deals",
+  // ⚠️ "on {deals} of your deals", NOT "across {deals} boosted deals". There
+  // is no plural engine in this catalogue by design, and the second phrasing
+  // shipped "across 1 boosted deals" in the first screenshot pass. A partitive
+  // is grammatical at every count, which is how a one-key string stays
+  // correct without one.
+  "flow.plan.needBoosted": "{boosted} boosted, on {deals} of your deals",
   "flow.plan.needDeals": "{deals} UGC deals",
   "flow.plan.needCredits": "{credits} credits a month",
   "flow.plan.col.deals": "UGC deals",

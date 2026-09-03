@@ -89,9 +89,20 @@ describe("⛔ NO SCROLL-JACKING, at the page level", () => {
      * literal `240ms` and a visitor who asked for no motion gets motion, with
      * nothing else in the app to catch it.
      */
+    /*
+     * ⬅️ THE SLICE NOW ENDS AT THE DIRECTION FENCE (2026-09-03), and the
+     * blocks past it are held to a DIFFERENT and equally explicit rule — see
+     * the test below. The three visual directions the owner asked to compare
+     * side by side include an ambient loop, and a LOOP cannot honour this
+     * rule: an infinite animation at 0ms is not a defined stop, so it needs a
+     * real `animation: none` rather than a zeroed duration.
+     *
+     * ⛔ NOTHING WAS RELAXED FOR THE SHARED FLOW. Every rule that was inside
+     * this slice yesterday is still inside it, and still bans a literal.
+     */
     const flow = cssCode.slice(
       cssCode.indexOf('[data-flow-screen][data-active="true"]'),
-      cssCode.indexOf("@media (prefers-reduced-motion: reduce)"),
+      cssCode.indexOf('[data-flow-direction="signal"]'),
     );
     expect(flow.length).toBeGreaterThan(500); // the slice itself is real
     expect(flow).toMatch(
@@ -103,6 +114,54 @@ describe("⛔ NO SCROLL-JACKING, at the page level", () => {
       expect(decl).toContain("--duration-state");
     }
     expect(cssCode).not.toContain("animation-iteration-count: infinite");
+  });
+
+  it("⛳ THE THREE DIRECTIONS' AMBIENT MOTION IS STOPPED OUTRIGHT, NOT ZEROED", () => {
+    /*
+     * The direction blocks may carry a literal duration, because the one
+     * animation among them LOOPS and a looping animation is not stopped by a
+     * 0ms duration. The price of that permission is that their motion must be
+     * cancelled EXPLICITLY in the reduced-motion block, by selector, with
+     * `!important` — which is what this asserts. If a direction ever adds a
+     * timing without adding its stop, this fails.
+     *
+     * ⚠️ TWO OF THE THREE DIRECTIONS DO NOT APPEAR HERE AT ALL, and that is
+     * correct: their motion is a `requestAnimationFrame` loop inside a canvas,
+     * so CSS cannot stop it. Each reads `prefers-reduced-motion` itself and
+     * draws exactly one frame — asserted in
+     * `components/pricing/__tests__/EarningsFlow.test.tsx`.
+     */
+    const directions = cssCode.slice(
+      cssCode.indexOf('[data-flow-direction="signal"]'),
+      cssCode.indexOf("@media (prefers-reduced-motion: reduce)"),
+    );
+    expect(directions.length).toBeGreaterThan(500);
+
+    const reduced = cssCode.slice(
+      cssCode.indexOf("@media (prefers-reduced-motion: reduce)"),
+    );
+    for (const selector of ["[data-flow-field]", "[data-morph-rank]"]) {
+      expect(directions, `${selector} must exist to be stopped`).toContain(
+        selector,
+      );
+      expect(reduced, `${selector} must be stopped explicitly`).toContain(
+        selector,
+      );
+    }
+    expect(reduced).toContain("animation: none !important");
+    expect(reduced).toContain("will-change: auto !important");
+    // The shared-element morph is a page-wide capture, i.e. motion too.
+    expect(reduced).toContain("view-transition-name: none !important");
+
+    // ⛔ AND NOTHING LAYOUT-TRIGGERING IS ANIMATED IN ANY OF THEM. `filter` is
+    // legal as a STATIC value here (the blur-stack is painted once) and
+    // banned from every transition and keyframe.
+    for (const decl of directions.match(/(?:transition|animation):[^;]+;/g) ??
+      []) {
+      for (const banned of ["width", "height", "top:", "left:", "padding", "margin", "filter"]) {
+        expect(decl, `animates ${banned}: ${decl}`).not.toContain(banned);
+      }
+    }
   });
 
   it("the transition is DIRECTIONAL, and logical rather than physical", () => {
