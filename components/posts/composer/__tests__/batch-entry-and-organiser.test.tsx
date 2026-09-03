@@ -1551,3 +1551,68 @@ describe("the Post batch still publishes", () => {
     expect(advance()).toBeDisabled();
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛳ THE REFERENCE STEP IS ON POST TOO — AND IT HAS TO ACTUALLY SAVE.
+ *
+ * The reference is picked before any row exists, so it is replayed against the
+ * row afterwards. That replay lived inline inside `runPlanItem` only, so the
+ * POST batch silently discarded every pick: the button showed the reference's
+ * title, the creator pressed Schedule, and nothing was ever written. Both paths
+ * now call one `attachPendingReference`.
+ */
+describe("a Post batch saves the reference it was told to", () => {
+  const referencePatches = () =>
+    fetchMock.mock.calls.filter(
+      (c) =>
+        String(c[0]).includes("/reference-video") &&
+        (c[1] as RequestInit)?.method === "PATCH",
+    );
+
+  it("attaches the picked reference to the created post", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Post", "Many at once");
+    await user.click(advance()); // videos -> reference
+    await pickReferenceFor(user, "video-1");
+    await user.click(advance()); // -> the file step
+    fireEvent.change(screen.getByTestId("batch-video-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("batch-queue-when-video-1")).toBeTruthy(),
+    );
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    await user.click(advance()); // -> schedule
+    await user.click(screen.getByRole("button", { name: /Schedule 1 video/ }));
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    const patches = referencePatches();
+    expect(patches).toHaveLength(1);
+    // Aimed at the row the create returned, not at some other id.
+    expect(String(patches[0]![0])).toBe("/api/posts/post-1/reference-video");
+  });
+
+  it("asks for no reference when the creator picked none", async () => {
+    const user = userEvent.setup();
+    await enter(user, "Post", "Many at once");
+    await user.click(advance()); // videos -> reference
+    await user.click(advance()); // straight past it -> the file step
+    fireEvent.change(screen.getByTestId("batch-video-input"), {
+      target: { files: [videoFile("a.mp4")] },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("batch-queue-when-video-1")).toBeTruthy(),
+    );
+    await user.click(advance()); // -> caption
+    await user.click(advance()); // -> platforms
+    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    await user.click(advance()); // -> schedule
+    await user.click(screen.getByRole("button", { name: /Schedule 1 video/ }));
+    await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
+
+    expect(referencePatches()).toHaveLength(0);
+  });
+});

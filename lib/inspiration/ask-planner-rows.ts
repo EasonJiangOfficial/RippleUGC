@@ -93,6 +93,23 @@ export async function listRemovableRows(
   limit: number = MAX_ASK_PROPOSAL_ROWS,
   now: Date = new Date(),
   campaignIds?: readonly string[],
+  /**
+   * Re-read THESE EXACT ROWS rather than taking another top-N.
+   *
+   * ⛳ WHY THIS EXISTS. The post-LLM re-check used to call this with no
+   * arguments beyond the user, while the list the model was SHOWN had been
+   * built with `campaignIds` and a limit. A second top-N over a different
+   * filter is a different set: a row the model legitimately picked could be
+   * absent from the re-read, and the caller drops any pick it cannot find —
+   * so the creator's "clear the empty rows for this deal" silently did
+   * nothing, or did less than it said, with no error.
+   *
+   * Passing ids makes the re-check answer the only question it is asking:
+   * "are THESE rows still removable?" The staleness guard is unaffected — the
+   * rows are still re-read from the database, and a row that gained footage
+   * still fails `hasStagedFootage` on the fresh copy.
+   */
+  ids?: readonly string[],
 ): Promise<RemovablePlannerRow[]> {
   void now;
   const rows = await prisma.scheduledPost.findMany({
@@ -100,6 +117,7 @@ export async function listRemovableRows(
       userId,
       status: { in: [...REMOVABLE_POST_STATUSES] },
       OR: [{ videoId: null }, { referenceVideoId: { not: null } }],
+      ...(ids && ids.length > 0 ? { id: { in: [...ids] } } : {}),
       ...(campaignIds && campaignIds.length > 0
         ? { campaignId: { in: [...campaignIds] } }
         : {}),

@@ -263,7 +263,12 @@ beforeEach(() => {
     campaignId: null,
     hashtags: null,
     description: "hello",
-    video: { storagePath: "v/clip.mp4", thumbnailPath: null },
+    video: {
+      storagePath: "v/clip.mp4",
+      thumbnailPath: null,
+      coverImagePath: null,
+      coverFrameMs: null,
+    },
   };
   store.target = makeTarget();
 });
@@ -924,5 +929,72 @@ describe("retryPublishTarget — terminal precheck when needsReauthAt is already
       expect(r.error).not.toMatch(/session was invalidated/);
     }
     expect(mockPublishForAccount).not.toHaveBeenCalled();
+  });
+});
+
+// ─── the creator's chosen cover must survive a retry ──────────────────────────
+//
+// The worker resolves `cover` and passes it to publishForAccount; this path did
+// not, so any replay republished with NO cover fields at all — `thumbnail_url`
+// and `thumbnail_timestamp_ms` absent, platform picks its own frame, the
+// creator's choice silently gone. Every replay lands here: the cap sweep, the
+// transient auto-retry, "Post again", the emailed retry link, the worker retry
+// job. A cover survived only if the FIRST attempt happened to succeed.
+
+describe("retryPublishTarget — the chosen cover survives the replay", () => {
+  it("sends a frame cover", async () => {
+    store.post = {
+      ...store.post,
+      video: {
+        storagePath: "v/clip.mp4",
+        thumbnailPath: null,
+        coverImagePath: null,
+        coverFrameMs: 1500,
+      },
+    };
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({ platformPostId: "tt_new" });
+
+    await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    expect(mockPublishForAccount).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ cover: { frameMs: 1500 } }),
+    );
+  });
+
+  it("sends an uploaded image cover", async () => {
+    store.post = {
+      ...store.post,
+      video: {
+        storagePath: "v/clip.mp4",
+        thumbnailPath: null,
+        coverImagePath: "covers/user-1/vid.jpg",
+        coverFrameMs: null,
+      },
+    };
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({ platformPostId: "tt_new" });
+
+    await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    const opts = mockPublishForAccount.mock.calls.at(-1)![1] as {
+      cover?: { imageUrl?: string };
+    };
+    expect(opts.cover?.imageUrl).toContain("covers/user-1/vid.jpg");
+  });
+
+  it("sends no cover when the creator never chose one", async () => {
+    store.target = makeTarget({ providerPostId: null });
+    mockPublishForAccount.mockResolvedValue({ platformPostId: "tt_new" });
+
+    await retryPublishTarget({ postId: "sp_1", targetId: "pt_1" });
+
+    // `undefined` is the pre-feature default: send no cover fields at all and
+    // let the platform pick. It must NOT become a null or an empty object.
+    const opts = mockPublishForAccount.mock.calls.at(-1)![1] as {
+      cover?: unknown;
+    };
+    expect(opts.cover).toBeUndefined();
   });
 });

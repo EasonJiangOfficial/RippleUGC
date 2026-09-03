@@ -164,6 +164,7 @@ import {
   type ComposerPath,
   type ComposerStepId,
   type PlatformSettingsGap,
+  batchRelaxesPlatforms,
 } from "@/lib/planner/composer-steps";
 import type { ReferenceVideoSnapshot } from "@/lib/planner/reference-video";
 
@@ -1348,7 +1349,14 @@ export function NewVideoComposer({
     // Relaxes exactly one rule — "pick at least one account" on the platforms
     // step. It is how the retired third card's rows (no caption, no accounts)
     // survive inside the step machine. See `ComposerState.batch`.
-    batch,
+    //
+    // ⛳ PLAN PATH ONLY. Planning a row with no accounts is the whole point —
+    // the creator aims it later on the row. POSTING one is not: POST /api/posts
+    // refuses an item with no targets, so relaxing it here enabled Continue on
+    // an empty platforms step and then refused EVERY item at the end of the
+    // flow, after the creator had picked files, written a caption and set a
+    // time. The gate exists to catch that on the screen that fixes it.
+    batch: batchRelaxesPlatforms(path, batch),
     referenceGaps,
   };
   const isLastStep = path !== null && nextStep(path, step, flowOptions) === null;
@@ -1893,6 +1901,58 @@ export function NewVideoComposer({
    * retry cannot duplicate anything. That is why this path does not use the
    * draft-then-PATCH sequence the Plan batch below has to use.
    */
+  /**
+   * Attach the reference the creator picked on the reference step, to the row
+   * that now exists.
+   *
+   * ⛳ SHARED BY BOTH BATCH PATHS. It used to live inline inside `runPlanItem`
+   * only, so a POST batch silently discarded every per-video reference pick:
+   * the picker showed the reference's title, the creator pressed Schedule, and
+   * nothing was ever written. `runPostItem` now calls the same code.
+   *
+   * ⚠️ MUST RUN BEFORE THE CAPTION PATCH. Attaching a reference auto-fills an
+   * empty script and caption from it; running it afterwards would either lose
+   * the creator's caption or be silently dropped.
+   *
+   * Returns a sentence when the attach failed and `null` when it did not. A
+   * failure is CARRIED, never thrown: the row is already committed, so aborting
+   * here would skip the caption, the accounts and the hand-off for a video
+   * whose only problem is its reference.
+   */
+  const attachPendingReference = useCallback(
+    async (postId: string, ref: string): Promise<string | null> => {
+      const wanted = referenceByRef[ref];
+      if (!wanted) return null;
+      try {
+        const res =
+          wanted.kind === "catalogue"
+            ? await fetch(`/api/posts/${postId}/reference-video`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  type: wanted.type,
+                  referenceVideoId: wanted.referenceVideoId,
+                }),
+              })
+            : await fetch(`/api/posts/${postId}/reference-video/from-url`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ url: wanted.url }),
+              });
+        if (res.ok) return null;
+        const body = await safeJson<{ error?: unknown }>(res);
+        return res.status === 403
+          ? "This one was planned, but reference videos are a Pro feature so its reference did not attach."
+          : typeof body?.error === "string"
+            ? body.error
+            : "This one was planned but its reference did not attach. Open it to add it.";
+      } catch {
+        return "This one was planned but its reference did not attach. Open it to add it.";
+      }
+    },
+    [referenceByRef],
+  );
+
   const runPostItem = useCallback(
     async (
       item: { readonly ref: string; readonly videoId: string | null },
@@ -1926,7 +1986,20 @@ export function NewVideoComposer({
         });
         if (res.ok) {
           const created = await safeJson<{ id?: string }>(res);
-          return { ref: item.ref, status: "created", postId: created?.id ?? "" };
+          const postId = created?.id ?? "";
+          // The reference was picked before any row existed, so it attaches
+          // here — the same replay the Plan path does. A failure is carried on
+          // the row, never returned as `failed`: the post is committed, and a
+          // retry would mint a second one.
+          const referenceFailure = postId
+            ? await attachPendingReference(postId, item.ref)
+            : null;
+          return {
+            ref: item.ref,
+            status: "created",
+            postId,
+            ...(referenceFailure ? { handoffFailure: referenceFailure } : {}),
+          };
         }
         const body = await safeJson<{ error?: unknown }>(res);
         // A 400 answers with `fieldErrors`, an OBJECT — never render it as a
@@ -1950,7 +2023,7 @@ export function NewVideoComposer({
         );
       }
     },
-    [accountIds, batchCommonBody, requireApproval],
+    [accountIds, attachPendingReference, batchCommonBody, requireApproval],
   );
 
   /**
@@ -2105,39 +2178,7 @@ export function NewVideoComposer({
        * committed, and returning early would skip the caption, the accounts and
        * the hand-off for a video whose only problem is its reference.
        */
-      let softFailure: string | null = null;
-      const wanted = referenceByRef[item.ref];
-      if (wanted) {
-        try {
-          const res =
-            wanted.kind === "catalogue"
-              ? await fetch(`/api/posts/${id}/reference-video`, {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    type: wanted.type,
-                    referenceVideoId: wanted.referenceVideoId,
-                  }),
-                })
-              : await fetch(`/api/posts/${id}/reference-video/from-url`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ url: wanted.url }),
-                });
-          if (!res.ok) {
-            const body = await safeJson<{ error?: unknown }>(res);
-            softFailure =
-              res.status === 403
-                ? "This one was planned, but reference videos are a Pro feature so its reference did not attach."
-                : typeof body?.error === "string"
-                  ? body.error
-                  : "This one was planned but its reference did not attach. Open it to add it.";
-          }
-        } catch {
-          softFailure =
-            "This one was planned but its reference did not attach. Open it to add it.";
-        }
-      }
+      const softFailure = await attachPendingReference(id, item.ref);
 
       /**
        * ⚠️ AN UPLOAD FAILURE IS CARRIED, NEVER RETURNED — the same contract the
@@ -2722,12 +2763,15 @@ export function NewVideoComposer({
                 batchCanHandOff
                 ? "A video going to your editor needs a reference to cut toward."
                 : "Optional. Pick a video to model each one on, or skip it."
-            : step === "platforms"
-              ? // ⛳ SAYS THE STEP IS OPTIONAL, because as of the batch merge it
-                // is — `ComposerState.batch` drops the "pick at least one" rule
-                // so a video can be planned now and aimed later. A Continue
-                // that is enabled with nothing picked, on a screen that does
-                // not say why, reads as a bug.
+            : step === "platforms" && path === "plan"
+              ? // ⛳ SAYS THE STEP IS OPTIONAL, because on the PLAN path it is —
+                // `ComposerState.batch` drops the "pick at least one" rule so a
+                // video can be planned now and aimed later. A Continue that is
+                // enabled with nothing picked, on a screen that does not say
+                // why, reads as a bug.
+                //
+                // Not shown on the POST path, where the step is required: the
+                // copy would be a promise the create call then breaks.
                 "Optional. Pick the accounts now, or leave it and choose them on each video later."
               : null;
 
