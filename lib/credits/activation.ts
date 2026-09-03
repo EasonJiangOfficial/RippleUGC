@@ -47,7 +47,33 @@
  *     webhook replay, a MAX→PRO→MAX flip inside one cycle, a cancel/resubscribe
  *     — re-derives the same key and the ledger acks it as a duplicate;
  *   - a downgrade produces a negative delta and posts nothing. Credits roll
- *     over, so there is deliberately no claw-back.
+ *     over, so there is deliberately no claw-back. THAT IS THE DECISION, not an
+ *     oversight: a claw-back can push a PAID account's balance negative (the
+ *     creator may already have spent the MAX allotment before stepping down to
+ *     PRO), and the next renewal already sizes itself to the new plan. Owner,
+ *     2026-09-03, asked only that an UPGRADE compute the difference.
+ *
+ * ═══ TRIAL → PAID IS NOT AN UPGRADE, AND ITS "OLD ALLOWANCE" IS ZERO ═══════
+ * A converting trialist gets the FULL allotment of the plan they just bought —
+ * the 27.5-credit trial grant is NOT subtracted. Two independent reasons, both
+ * structural rather than generous:
+ *
+ *   - the trial grant is not a cycle grant at all. It carries `refType: "TRIAL"`
+ *     and NO `cycleKey` (see `grantTrialCredits` below), so it never creates the
+ *     `CreditCycleEvent` this delta is measured against. `grant.grantedCredits`
+ *     for a converting trialist is therefore 0, and the FIRST leg above — the
+ *     ordinary cycle grant — is what fires, not the top-up leg;
+ *   - it is a different currency of promise. TRIAL_CREDIT_GRANT funds a 7-day
+ *     window (`isTrialOver`, lib/trial-gate.ts); the monthly allotment funds a
+ *     BILLING PERIOD the creator has now paid for. Netting the trial off the
+ *     first paid month would charge a subscriber for credits they were given
+ *     before they were a subscriber.
+ *
+ * The size of that first paid grant still follows the MONEY, not the trial
+ * entitlement — `allotmentPlan` (./effective-plan.ts) reads the paid column, so
+ * a $149 PRO subscriber whose trial window is still open gets PRO's allotment
+ * and not MAX's. That is a separate defect with its own suite
+ * (__tests__/u06-credit-allotment.test.ts).
  *
  * It follows that a cycle can hold at most one base grant plus one top-up per
  * distinct target allotment, and with two metered tiers that is a hard ceiling
