@@ -7,8 +7,8 @@
  * All three are spread into ONE flat `landing` namespace by `./index.ts`, so a
  * key defined twice is a TYPE error rather than a silent last-one-wins.
  *
- * ⛔ PREFIXES THIS FILE OWNS, AND ONLY THESE: `nav.`, `hero.`, `pricing.`,
- * `footer.`, `contact.`. `demo.`, `flow.`, `badge.`, `plan.` and `trial.`
+ * ⛔ PREFIXES THIS FILE OWNS, AND ONLY THESE: `nav.`, `hero.`, `wordStack.`,
+ * `pricing.`, `footer.`, `contact.`. `demo.`, `flow.`, `badge.`, `plan.` and `trial.`
  * belong to the other two fragments.
  *
  * ═══ ⬅️ SEVEN PREFIXES WERE DELETED ON 2026-09-03 ═════════════════════════
@@ -100,6 +100,29 @@ export const landingPage = {
   "hero.paragraph":
     "Tired of being a slave to UGC? Let papa help u. Ripple will warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*",
   "hero.cta": "Start your free trial",
+
+  // ─── The word stack (the second section) ────────────────────────────────
+  // Owner, 2026-09-03: *"the words should be editing, warmup, posting,
+  // inspo"*. Four words, in the order the work happens to a creator's video,
+  // rendered at display size in alternating Ripple blue and black.
+  //
+  // ⚠️ THEY ARE KEYS, NOT LITERALS, AND THAT WAS A DECISION. The obvious
+  // shortcut was to call them product vocabulary and mark them `i18n-exempt`
+  // beside TikTok and MP4. They are not that: "editing" is an ordinary verb
+  // in every language this page ships in, and four of the biggest words on
+  // the marketing page rendering in English to an Urdu reader is exactly the
+  // half-translated outcome `lib/i18n/__tests__/pending-translations.ts`
+  // refuses to allow to happen quietly.
+  //
+  // ⛔ ONE WORD EACH, AND KEEP THEM SHORT. They are set at
+  // `clamp(2.5rem, 6.2vw, 5.4rem)` in a half-width column; a translation that
+  // runs to two words wraps and breaks the stack's rhythm. If a language has
+  // no short form, the creator loanword is the right answer.
+  "wordStack.heading": "The four things Ripple does while you film",
+  "wordStack.editing": "editing",
+  "wordStack.warmup": "warmup",
+  "wordStack.posting": "posting",
+  "wordStack.inspo": "inspo",
 
 
   // ─── Pricing ────────────────────────────────────────────────────────────

@@ -1539,6 +1539,49 @@
     }
   }
 
+  /* ═══ LENIS AND THE SNAP TAKE TURNS ════════════════════════════════════
+     Owner, 2026-09-03: *"Also implement ease scrolling on the site"*.
+     `components/landing/SmoothScroll.tsx` mounts Lenis on the landing page.
+
+     ⛔ LENIS AND NATIVE SCROLL-SNAP CANNOT SHARE ONE SCROLLER. Lenis animates
+     the window's scroll position frame by frame; the browser's snap engine
+     waits for scrolling to come to REST and then corrects it, and every frame
+     Lenis writes looks like a fresh rest. The two fight, so the typeform stage
+     jitters and at low velocity never settles.
+
+     ⚠️ THE RULE ABOVE IS UNCHANGED, AND THAT IS THE POINT. `y proximity`,
+     `scroll-padding-top`, no `mandatory`, no `scroll-snap-stop: always` — the
+     declaration `app/__tests__/landing-typeform.test.ts` reads is still
+     exactly what it was, and nothing about the "⛔ NO SCROLL-JACKING" contract
+     is relaxed. Lenis adds `lenis-smooth` to `<html>` only while it is
+     actually running, so this suspends the snap for precisely that window and
+     hands it straight back:
+
+       · JavaScript off, or Lenis still loading  -> native snap, as before.
+       · `prefers-reduced-motion`                -> no Lenis at all, native
+                                                    snap, as before.
+       · any page that is not the landing page   -> no Lenis, as before.
+
+     ⛔ AND NOT THE OTHER WAY ROUND. Deleting the snap rule and re-implementing
+     the landing on `lenis/snap` would put the stage's resting position back
+     under JavaScript, which IS the scroll-jack the guard is named for: a
+     visitor who flicks past the typeform must reach the plans, not be pulled
+     back to a question. */
+  html.lenis-smooth,
+  html.lenis-smooth body {
+    scroll-snap-type: none;
+  }
+
+  /* Lenis's own base rule (`node_modules/lenis/dist/lenis.css`), inlined
+     rather than imported: the package stylesheet also ships `overflow: clip`
+     and iframe rules for features this page does not use, and a global CSS
+     import from `node_modules` can only live in the root layout, which would
+     load it on every route including the ones that never mount Lenis. */
+  html.lenis,
+  html.lenis body {
+    height: auto;
+  }
+
   /* ═══ THE TYPEFORM'S QUESTION-TO-QUESTION TRANSITION ═══════════════════
      Owner, twice: *"for the typefrom I told you to go crazy artistic on
      animatoins, grpahics and stuff for transitions to the next question it

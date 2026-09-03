@@ -40,6 +40,13 @@ export const landing = {
     "Pagod ka nang maging alipin ng UGC? Si papa na ang bahala. Wa-warm up ng Ripple ang mga account mo, magpo-post sa lahat ng platform, at kahit ang editing. Kung ginagawa mo pa rin lahat ng ito mag-isa, luto ka na *whip sounds*",
   "hero.cta": "Simulan ang libreng trial mo",
 
+  // ─── The word stack (the second section) ────────────────────────────────
+  "wordStack.heading": "Apat na ginagawa ng Ripple habang nagshu-shoot ka",
+  "wordStack.editing": "pag-edit",
+  "wordStack.warmup": "warmup",
+  "wordStack.posting": "pag-post",
+  "wordStack.inspo": "inspo",
+
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "Magkano ba talaga ang",
   "pricing.headingAccent": "kita mo",

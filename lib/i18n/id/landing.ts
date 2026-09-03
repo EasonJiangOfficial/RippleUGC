@@ -50,6 +50,13 @@ export const landing = {
     "Capek jadi budak UGC? Biar papa yang urus. Ripple bakal warmup akun kamu, posting ke semua platform, bahkan mengurus editing. Kalau kamu masih mengerjakan semua ini sendiri, ya sudah tamat *whip sounds*",
   "hero.cta": "Mulai trial gratis kamu",
 
+  // ─── The word stack (the second section) ────────────────────────────────
+  "wordStack.heading": "Empat hal yang dikerjakan Ripple sementara kamu syuting",
+  "wordStack.editing": "editing",
+  "wordStack.warmup": "warmup",
+  "wordStack.posting": "posting",
+  "wordStack.inspo": "inspo",
+
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "Sebenarnya berapa yang kamu",
   "pricing.headingAccent": "hasilkan",

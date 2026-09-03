@@ -220,7 +220,25 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // vanishing from INDONESIAN while English still defines it is the exact
   // regression this absolute number exists to catch, and the pending-filtered
   // `missing` check above cannot see it.
-  landing: 392,
+  //
+  // 392 -> 397 (2026-09-03): the WORD-STACK section, the one thing the owner
+  // asked to be BUILT in the same instruction that deleted everything above.
+  // Five keys RAISED because English added them: `wordStack.heading` (the
+  // section's screen-reader heading) and the four display words —
+  // `wordStack.editing`, `wordStack.warmup`, `wordStack.posting`,
+  // `wordStack.inspo` (*"the words should be editing, warmup, posting,
+  // inspo"*). Translated in hi, tl, ur and id in the same commit; nothing
+  // parked as pending.
+  //
+  // ⚠️ id AND tl KEEP THE ENGLISH FORM FOR SOME OF THE FOUR ("editing",
+  // "warmup", "posting", "inspo"), AND THAT IS A TRANSLATION, NOT AN
+  // OVERSIGHT. They are the words Indonesian and Filipino creators actually
+  // use in this niche — this file's own glossary already lists `video`,
+  // `konten`, `caption`, `hook` and `views` as the ordinary Indonesian words,
+  // and the Indonesian hero sentence has said *"Ripple bakal warmup akun
+  // kamu"* since it was written. The differs-from-English proof below is a
+  // SENTENCE sample precisely because single loanwords cannot carry it.
+  landing: 397,
 };
 
 describe("the Indonesian catalogue", () => {

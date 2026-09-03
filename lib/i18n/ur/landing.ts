@@ -37,6 +37,13 @@ export const landing = {
     "UGC کا غلام بن کر تھک گئے؟ پاپا کو کرنے دیں۔ Ripple آپ کے اکاؤنٹس وارم اپ کرے گا، ہر پلیٹ فارم پر پوسٹ کرے گا، اور ایڈیٹنگ بھی سنبھال لے گا۔ اگر آپ یہ سب خود کر رہے ہیں تو آپ گئے کام سے *whip sounds*",
   "hero.cta": "اپنا مفت ٹرائل شروع کریں",
 
+  // ─── The word stack (the second section) ────────────────────────────────
+  "wordStack.heading": "آپ شوٹ کریں، Ripple یہ چار کام کرتا ہے",
+  "wordStack.editing": "ایڈیٹنگ",
+  "wordStack.warmup": "وارم اپ",
+  "wordStack.posting": "پوسٹنگ",
+  "wordStack.inspo": "انسپو",
+
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "آپ اصل میں کتنا",
   "pricing.headingAccent": "کما رہے ہیں",

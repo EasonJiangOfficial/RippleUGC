@@ -8,6 +8,8 @@ import { useTheme } from "@/lib/theme-context";
 // stays in the tree and is still imported/rendered by app/pricing/page.tsx;
 // do not delete it.)
 import { HeroRivers } from "@/components/landing/HeroRivers";
+import { WordStack } from "@/components/landing/WordStack";
+import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp } from "lucide-react";
 import { Toggle } from "@/components/ui/Toggle";
@@ -220,6 +222,14 @@ function LandingPageBody() {
 
   return (
     <div className="min-h-screen text-gray-900 bg-white">
+      {/* ── Ease scrolling, for the whole page ─────────────────────
+          Owner, 2026-09-03: *"Also implement ease scrolling on the site"*.
+          Renders nothing; mounts Lenis and tears it down on unmount. Skipped
+          entirely under `prefers-reduced-motion`. Read the docblock in
+          SmoothScroll.tsx before touching the page's scroll-snap rule: the
+          two are deliberately arranged to take turns rather than overlap. */}
+      <SmoothScroll />
+
       {/* ── SECTION 1: Nav (scroll-aware) ────────────────────────── */}
       <nav
         className={`fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 h-14 transition-all duration-300 ${
@@ -359,6 +369,21 @@ function LandingPageBody() {
           bottom-left. Everything it needs lives in the component; the landing
           page just mounts it. */}
       <HeroRivers />
+
+      {/* ── SECTION 3: the word stack ──────────────────────────────
+          Owner, 2026-09-03: *"the second section on ripple after the hero, I
+          want you to do this cool scrolling effect where, as you scroll, big
+          words should come down and kind of stack on top of each other ... the
+          words should be editing, warmup, posting, inspo, and have cool
+          graphics with animations too"*, and: *"Have the words on the right
+          side of the screen and then on the left should be like a Cool
+          animated graphic of the thing."*
+
+          A 400svh scroll track with one pinned stage inside it. Everything it
+          needs lives in the component; the page just mounts it. It adds NO
+          `scroll-snap-align`, so it never competes with the typeform stage
+          below for the page's `y proximity` snap. */}
+      <WordStack />
 
       {/* ═══ EVERYTHING BETWEEN THE HERO AND PRICING WAS DELETED ═══════════
           Owner, 2026-09-03, walking down his own landing page a screenshot at

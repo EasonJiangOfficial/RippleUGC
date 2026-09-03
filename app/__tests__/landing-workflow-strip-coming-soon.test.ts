@@ -173,14 +173,18 @@ describe("the landing workflow strip is deleted (owner, 2026-09-03)", () => {
      * of the instruction as the delete list, and it is pinned here by source
      * ORDER, not merely by presence.
      */
-    // ⚠️ `<WordStack />` — the new second section — is NOT in this list yet.
-    // It lands in the next commit, and adding its name here before the
-    // component exists would make this suite red for a section nobody has
-    // written. Its own guard (`landing-word-stack.test.tsx`) owns it, and its
-    // position in this order list goes in WITH it.
+    // ⚠️ `<WordStack />` IS IN THIS LIST NOW. It is the one thing the owner
+    // asked to be BUILT in the same instruction that deleted everything else
+    // (*"except for the new sections im telling you to make"*), so a deletion
+    // sweep that took it out with the rest would satisfy every absence above
+    // and still be wrong. Its own behaviour is pinned by
+    // `components/landing/__tests__/word-stack-motion.test.ts`; what this
+    // line pins is that it is MOUNTED, and mounted between the hero and the
+    // pricing block rather than anywhere else.
     const order = [
       "<nav",
       "<HeroRivers />",
+      "<WordStack />",
       'id="pricing"',
       "<footer",
     ].map((needle) => {

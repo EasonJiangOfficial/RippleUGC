@@ -91,6 +91,24 @@ const ALLOWED_SITES: Record<string, string[]> = {
   "components/ui/Confetti.tsx": ['Math.random() > 0.5 ? "50%" : "2px"'],
   // A hairline on a ~2px-wide heat cell; any vocabulary value rounds it to a dot.
   "components/sapient/ScanResults.tsx": ["1"],
+  /**
+   * THE WARM-UP SCENE'S iPHONE. Owner, 2026-09-03, describing the second
+   * landing section: *"It could be like a phone, an iPhone, and then it's like
+   * scrolling on the actual TikTok or Instagram feed"*.
+   *
+   * A real iPhone's corner is about 11% of the device width. The largest role
+   * radius in the vocabulary is `--radius-card` (0.75rem = 12px), which on a
+   * ~240px frame reads as a cheap tablet and destroys the one thing the scene
+   * has to be recognisable as. `2.1rem` is the frame; `1.75rem` is the screen
+   * inside it, the frame's radius minus the 7px bezel.
+   *
+   * ⛔ TWO VALUES, IN ONE FILE, FOR ONE OBJECT. This is not a licence for the
+   * landing page: `ALLOWED_SITES` is keyed by literal, so this file still
+   * fails on a THIRD value, and every other radius in the word-stack section
+   * (the timeline panel, the clips, the badges, the moodboard tiles, the
+   * platform pills) is a vocabulary role.
+   */
+  "components/landing/WordStackScenes.tsx": ["2.1rem", "1.75rem"],
 };
 
 function sourceFiles(dir: string): string[] {

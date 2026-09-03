@@ -55,6 +55,13 @@ export const landing = {
     "UGC का गुलाम बनकर थक गए? पापा को करने दीजिए. Ripple आपके अकाउंट वॉर्मअप करेगा, हर प्लेटफ़ॉर्म पर पोस्ट करेगा, और एडिटिंग भी संभाल लेगा. अगर आप ये सब खुद कर रहे हैं तो आप गए काम से *whip sounds*",
   "hero.cta": "अपना फ़्री ट्रायल शुरू करें",
 
+  // ─── The word stack (the second section) ────────────────────────────────
+  "wordStack.heading": "आप शूट करते हैं, Ripple ये चार काम करता है",
+  "wordStack.editing": "एडिटिंग",
+  "wordStack.warmup": "वॉर्मअप",
+  "wordStack.posting": "पोस्टिंग",
+  "wordStack.inspo": "इंस्पो",
+
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.headingLead": "असल में आप कितना",
   "pricing.headingAccent": "कमा रहे हैं",
