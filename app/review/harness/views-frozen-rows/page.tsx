@@ -23,8 +23,8 @@ export default function ViewsFrozenRowsHarness() {
             The real <code>ManualMatchPanel</code>, creator lens, with a 14-day
             view window. In the matched group the Instagram row was posted 2
             days ago and still counts; the TikTok row was posted 60 days ago
-            and carries the tag. The Unmatched tab holds the same pair
-            standalone.
+            and carries the tag. The Unmatched tab holds four standalone posts,
+            one per platform.
           </p>
         </div>
         <ViewsFrozenRows />

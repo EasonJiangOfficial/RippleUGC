@@ -96,8 +96,35 @@ const UNMATCHED = {
       postedAt: daysAgo(45),
       hashStatus: "hashed",
     },
+    // YouTube and Facebook fill the other two platform columns, so the
+    // unmatched builder is screenshotted with all four columns populated —
+    // the state that broke at phone width.
+    {
+      id: "up-yt",
+      platform: "YOUTUBE",
+      username: "ripple.creator",
+      caption: "Full review: three weeks with the kit",
+      mediaUrl: null,
+      viewCount: 210340,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: daysAgo(70),
+      hashStatus: "hashed",
+    },
+    {
+      id: "up-fb",
+      platform: "FACEBOOK",
+      username: "ripple.creator",
+      caption: "Shared to the community page",
+      mediaUrl: null,
+      viewCount: 8890,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: daysAgo(5),
+      hashStatus: "hashed",
+    },
   ],
-  total: 2,
+  total: 4,
   page: 1,
   limit: 100,
 };

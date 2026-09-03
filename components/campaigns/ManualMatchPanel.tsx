@@ -2028,15 +2028,28 @@ function UnmatchedTab({
         </div>
       )}
 
-      {/* One column per platform — each sorted by the shared panel sort. */}
-      <div className="grid grid-cols-4 gap-3 flex-1 min-h-0">
+      {/* One column per platform — each sorted by the shared panel sort.
+          THE FOUR COLUMNS ARE THE FOUR PLATFORMS, so the grouping is the
+          meaning and it survives every width; only the ARRANGEMENT changes.
+          Below `lg` four columns put a card at ~80px, which clipped the
+          handle, the caption, the view count and the "Views final" tag away
+          entirely and overlapped the platform headers into each other — the
+          whole surface was unreadable on a phone. So the buckets stack (one
+          full-width section per platform, header included) and pair up at
+          `sm`; the shipped 4-across returns at `lg`, where the slideout is
+          its full max-w-4xl and each column is the ~205px it always was.
+          The per-column scroller is `lg`-only for the same reason: stacked,
+          four equal-height rows would each get a quarter of the panel, so
+          below `lg` the sections size to their content and the panel body
+          (SlideoutPanel's `flex-1 overflow-y-auto`) does the scrolling. */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 lg:flex-1 lg:min-h-0">
         {PLATFORM_ORDER.map((platform) => {
           const posts = sortUnmatchedPosts(
             unmatchedByPlatform[platform],
             sortOption,
           );
           return (
-            <div key={platform} className="flex flex-col min-h-0">
+            <div key={platform} className="flex flex-col lg:min-h-0">
               <div className="flex items-center gap-1.5 mb-3 pb-2 border-b border-themed">
                 <PlatformIcon platform={platform} className="w-4 h-4" />
                 <h3 className="text-sm font-semibold text-themed">
@@ -2049,7 +2062,7 @@ function UnmatchedTab({
                   None unmatched
                 </p>
               ) : (
-                <div className="space-y-2 overflow-y-auto flex-1 pr-1">
+                <div className="space-y-2 lg:overflow-y-auto lg:flex-1 pr-1">
                   {posts.map((post) => (
                     <PostCard
                       key={post.id}
