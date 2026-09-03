@@ -1,5 +1,5 @@
 /**
- * worker/boosted-youtube-refresh.ts — VIEW COUNTS FOR BOOSTED **YOUTUBE** POSTS.
+ * worker/boosted-youtube-refresh.ts — VIEW COUNTS FOR BOOSTED **YOUTUBE** DEALS.
  *
  * ═══ WHY THIS EXISTS ═══════════════════════════════════════════════════════
  * A boosted (partner-delivered) account is a `ConnectedAccount` with a handle
@@ -10,7 +10,7 @@
  * on `PARTNER_ANALYTICS_API_URL` / `PARTNER_ANALYTICS_API_TOKEN` — absent on
  * every environment, with an API shape that is still a guess.
  *
- * Boosted YouTube posts therefore have no view counts and no way to get them.
+ * Boosted YouTube deals therefore have no view counts and no way to get them.
  * YouTube is the one boosted platform we CAN serve today, because a channel's
  * uploads and their statistics are public: given the handle an admin already
  * typed in, the YouTube Data API answers with no token and no consent.
@@ -18,39 +18,73 @@
  * TikTok, Instagram and Facebook boosted handles still have no public source
  * and are deliberately untouched by this module.
  *
- * ═══ ⛔ THE HAZARD THIS MODULE IS SHAPED AROUND ════════════════════════════
- * A boosted creator's channel holds their WHOLE history — videos from long
- * before they joined Ripple, and videos posted outside it. `PlatformPost.
- * viewCount` feeds earnings and payout surfaces, so minting a `PlatformPost`
- * for every video on the channel would pay the creator for work Ripple never
- * did. That is strictly worse than having no view counts at all.
+ * ═══ THE RULE (owner, 2026-09-03) ══════════════════════════════════════════
+ * "A boosted UGC deal that has a YouTube channel connected: it should scrape
+ *  all of the posts initially… the view refresh adheres to the post-freeze
+ *  window that's set for each UGC deal. The default is 14 days, so it should
+ *  scrape posts within the last 14 days."
  *
- * ⛳ SO THE CHANNEL SCAN IS FOR **MATCHING**, NEVER FOR CLAIMING. A view count
- * only ever lands on a post Ripple actually handed off, and the join is
- * {@link matchHandoffsToChannelVideos} — see its docblock for the rule and for
- * what it refuses. When a match is not confident, this module does NOTHING:
- * no row, no view count, no guess.
+ * So the join is TIME, per deal — not a title match. The window is the ONE
+ * live rule the rest of the system already uses:
  *
- * ═══ THE TWO RAILS INSIDE ONE PASS ═════════════════════════════════════════
- *   REFRESH   a handed-off post that ALREADY has a `PlatformPost` (staff
- *             pasted the link into the Sheet's `post_link` column and
- *             `lib/sheets/handoff-writeback.ts` minted the row). The join is
- *             the exact `platformPostId` — no guessing at all.
- *   DISCOVERY a handed-off post staff never pasted a link for has NO
- *             `PlatformPost` row anywhere. This is the value the channel scan
- *             adds: find the video that scheduled post became, without waiting
- *             on a human to paste a URL. Confident matches only.
+ *   differenceInDays(now, postedAt) > resolveViewFreezeDays(
+ *     Campaign.viewFreezeDays, SiteSettings.viewFreezeDays)   // default 14
+ *
+ * imported from `lib/view-freeze.ts`, exactly as `lib/sync/{instagram,tiktok,
+ * youtube}-sync.ts` and `lib/providers/post-for-me.ts` do. This module does
+ * not derive a second window, and there is deliberately no local numeric
+ * fallback — `resolveViewFreezeDays` already terminates at
+ * `lib/view-freeze-defaults.ts`.
+ *
+ * ═══ ⛔ THE MONEY DETAIL — WHY "SCRAPE ALL" ≠ "ATTRIBUTE ALL" ══════════════
+ * `PlatformPost.viewCount` feeds earnings (`lib/video-earnings.ts`). The
+ * freeze window stops UPDATES to a count; it does NOT stop the FIRST count
+ * from being written. So the naive reading of "scrape everything, then freeze
+ * what is old" would mint a row for the creator's ENTIRE back catalogue, each
+ * at its full lifetime view total, credit all of it once, and then freeze it
+ * there. A single silent overpayment, larger than the problem it solves.
+ *
+ * ⛳ THE RULE THIS MODULE IMPLEMENTS, THEREFORE:
+ *
+ *   SCAN        every video on the channel — the whole uploads page. Cheap,
+ *               and it is what discovers posts staff never pasted a link for.
+ *   ATTRIBUTE   only a video that is INSIDE the deal's window the first time
+ *               we see it. An out-of-window video we have never seen before
+ *               mints NOTHING: no `PlatformPost`, no view count, no earning
+ *               row. It is counted in `videosOutsideWindow` and logged, so
+ *               the scan's knowledge is visible without being payable.
+ *   REFRESH     a row that already exists and is still inside the window gets
+ *               its counts refreshed (monotone — see `applyCounts`).
+ *   FREEZE      a row that already exists and has LEFT the window is stamped
+ *               `viewsFrozen: true` and its `viewCount` is never rewritten.
+ *               Freeze state is DERIVED from the window here; it is never
+ *               asserted. (Before 2026-09-03 this module wrote
+ *               `viewsFrozen: false` unconditionally, which un-froze posts
+ *               the sync paths had correctly frozen.) Un-FREEZING is not a
+ *               thing this module does, matching post-for-me.ts where the
+ *               reset to `false` is Facebook-gated.
+ *
+ * A video published 60 days ago on a boosted channel with the default 14-day
+ * window: SEEN by the scan, never minted, never attributed, earns nothing. If
+ * a row for it already exists — because it was inside the window when Ripple
+ * first saw it, or staff pasted its link — it is frozen at its stored count.
+ *
+ * ⚠️ TRADE THE OWNER CHOSE. Because the join is now time and not title, ANY
+ * video the boosted channel publishes inside the window becomes an earning
+ * row, including one Ripple never briefed. That is the same contract every
+ * OWNED account already has (instagram-sync / tiktok-sync mint every post on
+ * the account), and it uses the same escape hatch: staff set
+ * `excludeFromEarnings` or `markedIrrelevantAt` on the row, both of which
+ * this module's write guards honour.
  *
  * ═══ COEXISTENCE WITH THE PARTNER-ANALYTICS RAIL ═══════════════════════════
- * Nothing in `worker/partner-analytics-refresh.ts` or
- * `lib/partner-analytics/*` is touched, and `syncPostsForAccount`'s no-API-rail
- * early return is left exactly as it is. If the partner API ever arrives, both
- * jobs will select the same YouTube `PlatformPost` rows and both will write
- * through `buildPartnerMetricsUpdate` + a `viewCount: { lte: … }` guard, which
- * is monotone: whichever source read the higher number wins, the loser writes
- * nothing, and the outcome does not depend on which ran first or how often.
- * The only division of labour worth adding later is a platform filter on one
- * of them; it is not needed for correctness.
+ * Nothing in `worker/partner-analytics-refresh.ts` or `lib/partner-analytics/*`
+ * is touched, and `syncPostsForAccount`'s no-API-rail early return is left
+ * exactly as it is. Both jobs select the same YouTube `PlatformPost` rows and
+ * both write through `buildPartnerMetricsUpdate` + a `viewCount: { lte: … }`
+ * guard, which is monotone: whichever source read the higher number wins, the
+ * loser writes nothing, and the outcome does not depend on order or frequency.
+ * Both now apply the SAME resolved freeze window.
  *
  * ═══ QUOTA ════════════════════════════════════════════════════════════════
  * Every call goes through the ONE client (`lib/scrape/youtube-inspiration.ts`)
@@ -69,10 +103,21 @@
  * Tests: worker/__tests__/boosted-youtube-refresh.test.ts.
  * No schema change.
  */
+import { differenceInDays } from "date-fns";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
 import { buildPartnerMetricsUpdate } from "@/lib/partner-analytics/metrics";
-import { trackPublishedPost } from "@/lib/sync/track-published-post";
+import { highestTierReached } from "@/lib/milestones/select";
+import {
+  mirrorThumbnails,
+  platformPostThumbnailFields,
+  NO_THUMBNAIL_MIRROR,
+  type ThumbnailMirrorResult,
+} from "@/lib/inspiration/thumbnail-mirror";
+import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import { getSiteSettings } from "@/lib/site-settings";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import {
   fetchYouTubeCreatorVideos,
   resolveYouTubeChannelByHandle,
@@ -80,29 +125,23 @@ import {
 } from "@/lib/scrape/youtube-inspiration";
 import { YouTubeUnitBudgetExhaustedError } from "@/lib/scrape/youtube-data-budget";
 
-/**
- * How long AFTER the scheduled time a staff-published video may appear and
- * still be accepted as that post. Staff publish by hand and can run late; a
- * week is generous without being a licence to sweep up the back catalogue.
- */
-export const MATCH_WINDOW_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
-/**
- * …and how long BEFORE. Small on purpose: publishing early is possible, but
- * every hour of slack here is an hour of the creator's pre-Ripple history
- * that becomes eligible to be claimed.
- */
-export const MATCH_WINDOW_BEFORE_MS = 24 * 60 * 60 * 1000;
-
 /** Bounds a single run's quota spend (4 units each). */
 export const MAX_ACCOUNTS_PER_RUN = 100;
 
 export interface BoostedYouTubeRefreshResult {
   status: "ok" | "skipped-no-api-key" | "quota-exhausted";
   accountsConsidered: number;
-  /** Handed-off posts newly joined to a channel video by the title+window rule. */
+  /** Every video the channel scan returned, across all handles. */
+  videosSeen: number;
+  /** Videos the scan saw that are older than the deal's window and have no
+   *  row — deliberately NOT attributed. The back catalogue. */
+  videosOutsideWindow: number;
+  /** In-window videos newly minted as a PlatformPost. */
   postsDiscovered: number;
   /** PlatformPost rows whose view count actually moved. */
   postsUpdated: number;
+  /** Rows stamped `viewsFrozen` because they left the deal's window. */
+  postsFrozen: number;
   errors: number;
 }
 
@@ -112,126 +151,13 @@ function emptyResult(
   return {
     status,
     accountsConsidered: 0,
+    videosSeen: 0,
+    videosOutsideWindow: 0,
     postsDiscovered: 0,
     postsUpdated: 0,
+    postsFrozen: 0,
     errors: 0,
   };
-}
-
-// ─── The matching rule ──────────────────────────────────────────────────────
-
-/**
- * Fold a video title to a comparison key: NFKC, lowercase, every run of
- * non-alphanumerics to one space. Absorbs the punctuation and casing drift of
- * a title retyped by a human, and nothing else — two DIFFERENT titles never
- * fold together.
- */
-export function normalizeVideoTitle(
-  raw: string | null | undefined,
-): string | null {
-  if (typeof raw !== "string") return null;
-  const folded = raw
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-  return folded.length > 0 ? folded : null;
-}
-
-/** One handed-off boosted YouTube post, as the matcher sees it. */
-export interface HandoffCandidate {
-  targetId: string;
-  /** `PostTarget.youtubeTitle` — the exact title Ripple asked them to use. */
-  title: string | null;
-  /** `ScheduledPost.scheduledAt` — when Ripple asked them to publish. */
-  scheduledAt: Date;
-}
-
-/** One video found on the boosted channel. */
-export interface ChannelVideo {
-  platformVideoId: string;
-  /** The video's YouTube title (`InspirationVideoData.caption`). */
-  caption: string | null;
-  postedAt: Date;
-}
-
-/**
- * Join handed-off posts to channel videos — the whole safety argument of this
- * module lives here.
- *
- * A candidate is matched to a video ONLY when ALL of these hold:
- *
- *   1. TITLE. The video's title folds to the same key as the `youtubeTitle`
- *      Ripple sent for that post. A post with no title we can fold is never
- *      matched — the sheet carries `yt_title` (column V) for exactly this
- *      post, so an absent one means we never told anyone what to call it.
- *   2. TIME. The video was published inside
- *      [scheduledAt − 24 h, scheduledAt + 7 d].
- *   3. UNIQUENESS, BOTH WAYS. Exactly one video satisfies 1+2 for that
- *      candidate, AND that video is the sole match of exactly one candidate.
- *      Two posts asking for the same title in overlapping windows resolve to
- *      NOTHING rather than to a coin flip.
- *   4. UNCLAIMED. No `PlatformPost` on this account already holds that video.
- *
- * ⛔ WHY THIS CANNOT CREDIT A VIDEO RIPPLE NEVER SENT. The creator's own
- * uploads fail on time (they predate the handoff) or on title (Ripple did not
- * write them). Both conditions must hold at once, and a coincidence would
- * additionally have to be unique on both sides. The residual risk is a video
- * the creator genuinely published from Ripple's brief and then re-uploaded, or
- * two identical briefs a few days apart — rule 3 refuses both.
- *
- * A FALSE POSITIVE pays a creator for someone else's work and flows into
- * earnings and payouts. A FALSE NEGATIVE leaves the post exactly where it is
- * today: no view count, waiting for a staff member to paste the link. The
- * asymmetry is why every rule above is a conjunction and every tie is a
- * refusal.
- *
- * Pure — no I/O, no clock. `targetId → platformVideoId`.
- */
-export function matchHandoffsToChannelVideos(
-  candidates: readonly HandoffCandidate[],
-  videos: readonly ChannelVideo[],
-  claimedVideoIds: ReadonlySet<string>,
-): Map<string, string> {
-  const byTitle = new Map<string, ChannelVideo[]>();
-  for (const video of videos) {
-    if (claimedVideoIds.has(video.platformVideoId)) continue;
-    const key = normalizeVideoTitle(video.caption);
-    if (!key) continue;
-    const bucket = byTitle.get(key);
-    if (bucket) bucket.push(video);
-    else byTitle.set(key, [video]);
-  }
-
-  // Pass 1 — each candidate's unique in-window title match, or nothing.
-  const proposed = new Map<string, string>();
-  for (const candidate of candidates) {
-    const key = normalizeVideoTitle(candidate.title);
-    if (!key) continue;
-    const scheduled = candidate.scheduledAt.getTime();
-    if (!Number.isFinite(scheduled)) continue;
-    const hits = (byTitle.get(key) ?? []).filter((video) => {
-      const posted = video.postedAt.getTime();
-      if (!Number.isFinite(posted)) return false;
-      return (
-        posted >= scheduled - MATCH_WINDOW_BEFORE_MS &&
-        posted <= scheduled + MATCH_WINDOW_AFTER_MS
-      );
-    });
-    if (hits.length !== 1) continue;
-    proposed.set(candidate.targetId, hits[0].platformVideoId);
-  }
-
-  // Pass 2 — a video claimed by more than one candidate is nobody's.
-  const claimants = new Map<string, number>();
-  for (const videoId of proposed.values()) {
-    claimants.set(videoId, (claimants.get(videoId) ?? 0) + 1);
-  }
-  const matched = new Map<string, string>();
-  for (const [targetId, videoId] of proposed) {
-    if ((claimants.get(videoId) ?? 0) === 1) matched.set(targetId, videoId);
-  }
-  return matched;
 }
 
 // ─── Selection ──────────────────────────────────────────────────────────────
@@ -243,11 +169,21 @@ export function matchHandoffsToChannelVideos(
  * evidence that Ripple handed a post to a human is two columns together:
  * `premiumRail = true` (the creator chose and paid for the partner rail) AND
  * `publishHandoff` non-null (it actually reached the staff Sheet).
+ *
+ * A row with NO originating target (`scheduledPostTargetId` null) is a
+ * SCRAPED row — the same shape every feed sync mints — and belongs to this
+ * module by construction: it can only exist on a PARTNER handle, which has no
+ * API rail for anything else to write through.
  */
-const HANDED_OFF_PREMIUM_POST = {
-  premiumRail: true,
-  publishHandoff: { not: null },
-} as const;
+function isOursToTouch(row: {
+  scheduledPostTarget: {
+    scheduledPost: { premiumRail: boolean; publishHandoff: unknown } | null;
+  } | null;
+}): boolean {
+  const post = row.scheduledPostTarget?.scheduledPost;
+  if (!post) return true;
+  return post.premiumRail === true && post.publishHandoff != null;
+}
 
 interface BoostedAccount {
   id: string;
@@ -260,9 +196,11 @@ async function collectBoostedYouTubeAccounts(): Promise<BoostedAccount[]> {
       platform: "YOUTUBE",
       provider: "PARTNER",
       disconnectedAt: null,
-      // ⛳ `scheduledPosts` is ConnectedAccount's PostTarget[] back-relation
-      // (schema.prisma:1730) — the name says posts, the rows are targets.
-      scheduledPosts: { some: { scheduledPost: HANDED_OFF_PREMIUM_POST } },
+      // The owner's trigger is "a boosted UGC deal that HAS a YouTube channel
+      // connected" — not "…that already has a handed-off post". A channel is
+      // scanned from the moment it is attached to a deal, which is what makes
+      // "scrape all of the posts initially" true on day one.
+      campaign: { isNot: null },
     },
     select: { id: true, username: true },
     orderBy: { id: "asc" },
@@ -286,7 +224,9 @@ interface StoredCounts {
  * Apply one video's public counts to one `PlatformPost`, under exactly the
  * partner rail's guards: `toPositiveCount` refuses 0 (a video with hidden
  * statistics writes nothing at all) and `keepHigherCount` plus the
- * `viewCount: { lte: … }` WHERE refuse to lower a stored number.
+ * `viewCount: { lte: … }` WHERE refuse to lower a stored number. The
+ * `viewsFrozen: false` WHERE is the second line of defence behind the caller's
+ * own window check.
  */
 async function applyCounts(
   stored: StoredCounts,
@@ -335,19 +275,23 @@ function isQuotaStop(err: unknown): boolean {
 }
 
 /**
- * One pass over every boosted YouTube handle that has at least one handed-off
- * premium-rail post. Never throws for a "this handle cannot be read" condition
- * — those are logged and counted. Quota exhaustion stops the whole run (there
- * is no point re-learning it once per handle).
+ * One pass over every boosted YouTube handle attached to a deal. Never throws
+ * for a "this handle cannot be read" condition — those are logged and counted.
+ * Quota exhaustion stops the whole run (there is no point re-learning it once
+ * per handle).
  */
 export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshResult> {
   const result = emptyResult("ok");
   const accounts = await collectBoostedYouTubeAccounts();
   result.accountsConsidered = accounts.length;
   if (accounts.length === 0) {
-    console.log("[boosted-youtube] no boosted YouTube handles have handed-off posts.");
+    console.log("[boosted-youtube] no boosted YouTube handles are attached to a deal.");
     return result;
   }
+
+  // Read once per run, not once per handle (getSiteSettings is 30s-cached, but
+  // the per-deal override below is what actually decides each window).
+  const siteFreezeDays = (await getSiteSettings()).viewFreezeDays;
 
   for (const account of accounts) {
     try {
@@ -382,19 +326,25 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
         "bulk",
       );
       if (refresh.skipped !== null || refresh.videos.length === 0) continue;
+      result.videosSeen += refresh.videos.length;
 
-      const videosById = new Map(
-        refresh.videos.map((v) => [v.platformVideoId, v]),
+      // The deal's window + the pay snapshot in ONE query — `loadCampaignPaySnapshot`
+      // rides `campaignViewFreezeDays` along for exactly this reason, and every
+      // sync path resolves it the same way. `campaignViewFreezeDays` must be
+      // destructured OFF before the rest is spread into a create block: it is
+      // not a Prisma column.
+      const { campaignViewFreezeDays, ...paySnapshot } =
+        await loadCampaignPaySnapshot(account.id);
+      const freezeDays = resolveViewFreezeDays(
+        campaignViewFreezeDays ?? null,
+        siteFreezeDays,
       );
 
-      // ── Rail 1: refresh what is already tracked (exact id join) ──────────
-      const tracked = await prisma.platformPost.findMany({
+      const videoIds = refresh.videos.map((v) => v.platformVideoId);
+      const rows = await prisma.platformPost.findMany({
         where: {
           connectedAccountId: account.id,
-          viewsFrozen: false,
-          markedIrrelevantAt: null,
-          excludeFromEarnings: false,
-          scheduledPostTarget: { scheduledPost: HANDED_OFF_PREMIUM_POST },
+          platformPostId: { in: videoIds },
         },
         select: {
           id: true,
@@ -402,89 +352,119 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
           viewCount: true,
           likeCount: true,
           commentCount: true,
-          scheduledPostTargetId: true,
-        },
-      });
-      for (const row of tracked) {
-        const video = videosById.get(row.platformPostId);
-        if (!video) continue;
-        if (await applyCounts(row, video)) result.postsUpdated++;
-      }
-
-      // ── Rail 2: discover the video a handed-off post became ──────────────
-      const trackedTargetIds = new Set(
-        tracked
-          .map((r) => r.scheduledPostTargetId)
-          .filter((id): id is string => Boolean(id)),
-      );
-      const targets = await prisma.postTarget.findMany({
-        where: {
-          connectedAccountId: account.id,
-          scheduledPost: HANDED_OFF_PREMIUM_POST,
-        },
-        select: {
-          id: true,
-          youtubeTitle: true,
-          scheduledPost: { select: { scheduledAt: true, description: true } },
-          platformPost: { select: { id: true } },
-        },
-      });
-      const candidates: HandoffCandidate[] = targets
-        .filter((t) => !t.platformPost && !trackedTargetIds.has(t.id))
-        .map((t) => ({
-          targetId: t.id,
-          title: t.youtubeTitle,
-          scheduledAt: t.scheduledPost.scheduledAt,
-        }));
-      if (candidates.length === 0) continue;
-
-      // Every video already spoken for on this account, whatever minted it.
-      const claimed = new Set(
-        (
-          await prisma.platformPost.findMany({
-            where: { connectedAccountId: account.id },
-            select: { platformPostId: true },
-          })
-        ).map((r) => r.platformPostId),
-      );
-
-      const matched = matchHandoffsToChannelVideos(
-        candidates,
-        refresh.videos.map((v) => ({
-          platformVideoId: v.platformVideoId,
-          caption: v.caption,
-          postedAt: v.postedAt,
-        })),
-        claimed,
-      );
-
-      const byTargetId = new Map(targets.map((t) => [t.id, t]));
-      for (const [targetId, videoId] of matched) {
-        const video = videosById.get(videoId);
-        const target = byTargetId.get(targetId);
-        if (!video || !target) continue;
-        const { platformPostRowId } = await trackPublishedPost({
-          postTargetId: targetId,
-          connectedAccountId: account.id,
-          platform: "YOUTUBE",
-          platformPostId: videoId,
-          caption: target.scheduledPost.description ?? null,
-          permalinkUrl: video.postUrl,
-          postedAt: video.postedAt,
-        });
-        result.postsDiscovered++;
-        // A freshly minted row starts at 0/0/0 (track-published-post's
-        // contract), so this is the first real read of its counts.
-        const applied = await applyCounts(
-          {
-            id: platformPostRowId,
-            viewCount: 0,
-            likeCount: 0,
-            commentCount: 0,
+          viewsFrozen: true,
+          scheduledPostTarget: {
+            select: {
+              scheduledPost: {
+                select: { premiumRail: true, publishHandoff: true },
+              },
+            },
           },
-          video,
-        );
-        if (applied) result.postsUpdated++;
+        },
+      });
+      const rowByVideoId = new Map(rows.map((r) => [r.platformPostId, r]));
+
+      const now = new Date();
+
+      // Mirror thumbnails ONLY for the videos this pass will actually mint —
+      // a create is the only write here that stores one, and the back
+      // catalogue must not cost S3 work it will never use. `mediaUrl` and its
+      // `thumbnailMirroredAt` stamp are written together through
+      // `platformPostThumbnailFields` so they can never disagree
+      // (lib/inspiration/__tests__/thumbnail-write-sites.test.ts).
+      const toMint = refresh.videos.filter(
+        (v) =>
+          !rowByVideoId.has(v.platformVideoId) &&
+          differenceInDays(now, v.postedAt) <= freezeDays,
+      );
+      const mirrored = await mirrorThumbnails(
+        toMint.map((v) => ({
+          key: v.platformVideoId,
+          url: v.thumbnailUrl,
+        })),
+      );
+      const mirrorByVideoId = new Map<string, ThumbnailMirrorResult>(
+        toMint.map((v, i) => [v.platformVideoId, mirrored[i]]),
+      );
+
+      for (const video of refresh.videos) {
+        const outsideWindow =
+          differenceInDays(now, video.postedAt) > freezeDays;
+        const row = rowByVideoId.get(video.platformVideoId);
+
+        if (!row) {
+          // ⛔ THE BACK-CATALOGUE GUARD. First sighting, already outside the
+          // deal's window: seen, logged, NOT attributed. Minting here is the
+          // one-off overpayment this module exists to avoid.
+          if (outsideWindow) {
+            result.videosOutsideWindow++;
+            continue;
+          }
+          // The row genuinely does not exist (we just read it). A plain
+          // create makes that explicit; the only way it can fail is a
+          // concurrent writer minting the same (account, video) pair, which
+          // P2002 reports and which the next run refreshes.
+          try {
+            const created = await prisma.platformPost.create({
+              data: {
+                connectedAccountId: account.id,
+                platformPostId: video.platformVideoId,
+                platform: "YOUTUBE",
+                caption: video.caption,
+                ...platformPostThumbnailFields(
+                  mirrorByVideoId.get(video.platformVideoId) ??
+                    NO_THUMBNAIL_MIRROR,
+                ),
+                permalinkUrl: video.postUrl,
+                mediaType: "VIDEO",
+                viewCount: video.viewCount,
+                likeCount: video.likeCount,
+                commentCount: video.commentCount,
+                postedAt: video.postedAt,
+                viewsFrozen: false,
+                viewsSyncedAt: now,
+                // A post FIRST SEEN at high views is history, not a fresh
+                // crossing — seed the marker at its current tier so the
+                // congrats cron only emails FUTURE growth. CREATE only, like
+                // every other PlatformPost producer.
+                milestoneEmailedViews: highestTierReached(video.viewCount),
+                ...paySnapshot,
+              },
+              select: { id: true },
+            });
+            result.postsDiscovered++;
+            await appendViewSnapshot(created.id, {
+              views: video.viewCount,
+              likes: video.likeCount,
+              comments: video.commentCount,
+            });
+          } catch (err) {
+            if (
+              err instanceof Prisma.PrismaClientKnownRequestError &&
+              err.code === "P2002"
+            ) {
+              continue;
+            }
+            throw err;
+          }
+          continue;
+        }
+
+        // A normal-rail post that happens to sit on this handle is not ours.
+        if (!isOursToTouch(row)) continue;
+
+        if (outsideWindow) {
+          if (!row.viewsFrozen) {
+            const frozen = await prisma.platformPost.updateMany({
+              where: { id: row.id, viewsFrozen: false },
+              data: { viewsFrozen: true },
+            });
+            result.postsFrozen += frozen.count;
+          }
+          continue;
+        }
+
+        if (await applyCounts(row, video)) result.postsUpdated++;
       }
     } catch (err) {
       if (isQuotaStop(err)) {
@@ -503,9 +483,11 @@ export async function runBoostedYouTubeRefresh(): Promise<BoostedYouTubeRefreshR
   }
 
   console.log(
-    `[boosted-youtube] done: ${result.postsDiscovered} discovered, ` +
-      `${result.postsUpdated} updated, ${result.accountsConsidered} handles, ` +
-      `${result.errors} errors.`,
+    `[boosted-youtube] done: ${result.videosSeen} videos seen, ` +
+      `${result.postsDiscovered} in-window rows minted, ` +
+      `${result.videosOutsideWindow} out-of-window videos left unattributed, ` +
+      `${result.postsUpdated} updated, ${result.postsFrozen} frozen, ` +
+      `${result.accountsConsidered} handles, ${result.errors} errors.`,
   );
   return result;
 }

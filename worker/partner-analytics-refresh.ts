@@ -6,10 +6,22 @@
  * no-overwrite / never-write-0 guard, snapshot when views move, skip with
  * `skipped-no-token` when the env is unset.
  *
+ * ── The per-deal view-freeze window ────────────────────────────────────────
+ * Since 2026-09-03 this job applies the SAME live window every other refresh
+ * path uses — `resolveViewFreezeDays(Campaign.viewFreezeDays,
+ * SiteSettings.viewFreezeDays)`, default 14 — in `collectAccountGroups`. It
+ * had only ever READ the `viewsFrozen` flag, and nothing stamps that flag for
+ * a partner-managed post (`syncPostsForAccount` returns early for a handle
+ * with no API rail, so the sync paths that stamp it never see these rows), so
+ * a boosted post took view updates forever, well past its deal's window.
+ *
  * Callers: worker/index.ts (6-hourly enrich cron). Tests: worker/__tests__/partner-analytics-refresh.test.ts.
  * No schema. User: "Build partner scrape refresh + permalink passthrough on writeback."
  */
+import { differenceInDays } from "date-fns";
 import { prisma } from "@/lib/prisma";
+import { getSiteSettings } from "@/lib/site-settings";
+import { resolveViewFreezeDays } from "@/lib/view-freeze";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { appendViewSnapshot } from "@/lib/analytics/view-snapshots";
@@ -122,6 +134,7 @@ async function collectAccountGroups(): Promise<AccountGroup[]> {
       viewCount: true,
       likeCount: true,
       commentCount: true,
+      postedAt: true,
       connectedAccountId: true,
       connectedAccount: {
         select: {
@@ -131,16 +144,43 @@ async function collectAccountGroups(): Promise<AccountGroup[]> {
           platformUserId: true,
           provider: true,
           user: { select: { name: true, email: true } },
-          campaign: { select: { id: true, name: true } },
+          campaign: { select: { id: true, name: true, viewFreezeDays: true } },
         },
       },
     },
     orderBy: { viewsSyncedAt: { sort: "asc", nulls: "first" } },
   });
 
+  // ── The per-deal view-freeze window (owner, 2026-09-03) ─────────────────
+  // `viewsFrozen: false` in the WHERE above is only the FLAG. Nothing stamps
+  // that flag for a partner-managed post: `syncPostsForAccount` returns early
+  // for a no-API-rail handle, so the sync paths that DO stamp it
+  // (lib/sync/{instagram,tiktok,youtube}-sync.ts, lib/providers/post-for-me.ts)
+  // never see these rows. Before this block a boosted IG/TikTok post kept
+  // taking view updates forever, long past the window its deal had set —
+  // exactly the earnings drift the window exists to stop.
+  //
+  // Same LIVE rule as everywhere else, no local copy:
+  //   differenceInDays(now, postedAt) > resolveViewFreezeDays(campaign, site)
+  const siteFreezeDays = (await getSiteSettings()).viewFreezeDays;
+  const now = new Date();
+  const newlyFrozen: string[] = [];
+
   const byAccount = new Map<string, AccountGroup>();
   for (const post of posts) {
     const account = post.connectedAccount;
+    const freezeDays = resolveViewFreezeDays(
+      account.campaign?.viewFreezeDays ?? null,
+      siteFreezeDays,
+    );
+    if (differenceInDays(now, post.postedAt) > freezeDays) {
+      // Derived, never asserted: the row has left its deal's window, so its
+      // stored count is final. Stamp the flag so every other surface
+      // (earnings, the deal-page drift banner, the next run's WHERE) agrees,
+      // and drop it from this run.
+      newlyFrozen.push(post.id);
+      continue;
+    }
     let group = byAccount.get(account.id);
     if (!group) {
       group = {
@@ -161,6 +201,15 @@ async function collectAccountGroups(): Promise<AccountGroup[]> {
       likeCount: post.likeCount,
       commentCount: post.commentCount,
     });
+  }
+  if (newlyFrozen.length > 0) {
+    await prisma.platformPost.updateMany({
+      where: { id: { in: newlyFrozen }, viewsFrozen: false },
+      data: { viewsFrozen: true },
+    });
+    console.log(
+      `[partner-analytics] froze ${newlyFrozen.length} post(s) past their deal's view-freeze window.`,
+    );
   }
   return [...byAccount.values()].filter((g) => g.handle.length > 0 && g.posts.length > 0);
 }

@@ -4138,10 +4138,13 @@ if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
 // uploads and their statistics are public, so the admin-set handle is enough.
 // Offset 30 min from the partner job purely to spread the enrich hour.
 //
-// ⛔ It scans the channel to MATCH, never to CLAIM — a view count only ever
-// lands on a post Ripple actually handed off. See the module docblock.
+// ⛔ It scans the WHOLE channel but attributes only what is INSIDE the deal's
+// view-freeze window (Campaign.viewFreezeDays → SiteSettings → 14). A video
+// first seen outside that window mints no row at all, so a boosted creator's
+// back catalogue can never become earnings. See the module docblock.
 // Coexists with the partner rail: both write through buildPartnerMetricsUpdate
-// under a keep-higher guard, so running both is order-independent.
+// under a keep-higher guard and both apply the SAME resolved window, so
+// running both is order-independent.
 if (roles.has("enrich")) cron.schedule("30 */6 * * *", () => {
   void safeWithCronLock("boosted-youtube-refresh", 55 * 60 * 1000, async () => {
     await runBoostedYouTubeRefresh();

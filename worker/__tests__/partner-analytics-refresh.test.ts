@@ -34,6 +34,11 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+const getSiteSettings = vi.fn(async () => ({ viewFreezeDays: 14 }));
+vi.mock("@/lib/site-settings", () => ({
+  getSiteSettings: () => getSiteSettings(),
+}));
+
 import { prisma } from "@/lib/prisma";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import {
@@ -59,6 +64,7 @@ interface PostRow {
   viewCount: number;
   likeCount: number;
   commentCount: number;
+  postedAt: Date;
   platform: string;
   connectedAccountId: string;
   connectedAccount: {
@@ -70,8 +76,17 @@ interface PostRow {
     provider: string;
     campaignId: string | null;
     user: { name: string | null; email: string };
-    campaign: { id: string; name: string } | null;
+    campaign: {
+      id: string;
+      name: string;
+      viewFreezeDays: number | null;
+    } | null;
   };
+}
+
+/** A timestamp `days` days before now — the freeze window is time-based. */
+function daysAgo(days: number): Date {
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 }
 
 function makePost(overrides: Partial<PostRow> = {}): PostRow {
@@ -82,6 +97,8 @@ function makePost(overrides: Partial<PostRow> = {}): PostRow {
     viewCount: 10,
     likeCount: 1,
     commentCount: 0,
+    // Inside the default 14-day window unless a test says otherwise.
+    postedAt: daysAgo(2),
     platform: "TIKTOK",
     connectedAccountId: "acc-1",
     connectedAccount: {
@@ -93,7 +110,7 @@ function makePost(overrides: Partial<PostRow> = {}): PostRow {
       provider: "PARTNER",
       campaignId: "camp-1",
       user: { name: "Ada Lovelace", email: "ada@example.com" },
-      campaign: { id: "camp-1", name: "Summer Launch" },
+      campaign: { id: "camp-1", name: "Summer Launch", viewFreezeDays: null },
     },
     ...overrides,
   };
@@ -107,6 +124,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetPartnerHandleMissCounts();
   updateMany.mockResolvedValue({ count: 1 } as never);
+  getSiteSettings.mockResolvedValue({ viewFreezeDays: 14 });
   vi.stubEnv("PARTNER_ANALYTICS_API_URL", "https://partner.example/api");
   vi.stubEnv("PARTNER_ANALYTICS_API_TOKEN", "tok");
 });
@@ -129,6 +147,81 @@ describe("env-absent skip path", () => {
       expect(updateMany).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("the deal's view-freeze window (owner, 2026-09-03)", () => {
+  // Nothing else stamps `viewsFrozen` for a partner-managed post — the sync
+  // paths that do never see a no-API-rail handle — so before this rule a
+  // boosted post kept taking view updates forever, past its deal's window.
+  const inWindowResponse = okFetch({
+    results: [
+      {
+        handle: "foo",
+        platform: "TIKTOK",
+        posts: [
+          { id: "7412345678901234567", views: 88, likes: 4, comments: 2 },
+        ],
+      },
+    ],
+  });
+
+  it("freezes a post past the window instead of refreshing it", async () => {
+    findMany.mockResolvedValue([makePost({ postedAt: daysAgo(40) })] as never);
+
+    const res = await runPartnerAnalyticsRefresh({
+      fetchAnalytics: inWindowResponse,
+    });
+
+    expect(res.postsUpdated).toBe(0);
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["pp-1"] }, viewsFrozen: false },
+      data: { viewsFrozen: true },
+    });
+  });
+
+  it("honours an explicit per-deal viewFreezeDays over the 14-day default", async () => {
+    const post = makePost({ postedAt: daysAgo(20) });
+    post.connectedAccount.campaign = {
+      id: "camp-1",
+      name: "Summer Launch",
+      viewFreezeDays: 30,
+    };
+    findMany.mockResolvedValue([post] as never);
+
+    const res = await runPartnerAnalyticsRefresh({
+      fetchAnalytics: inWindowResponse,
+    });
+
+    expect(res.postsUpdated).toBe(1);
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ viewCount: 88 }),
+      }),
+    );
+  });
+
+  it("a deal with a null window inherits the site setting", async () => {
+    getSiteSettings.mockResolvedValue({ viewFreezeDays: 21 });
+    findMany.mockResolvedValue([makePost({ postedAt: daysAgo(20) })] as never);
+
+    const res = await runPartnerAnalyticsRefresh({
+      fetchAnalytics: inWindowResponse,
+    });
+
+    expect(res.postsUpdated).toBe(1);
+  });
+
+  it("the boundary day is INSIDE the window", async () => {
+    // `differenceInDays(now, postedAt) > freezeDays` — 14 days old still counts.
+    findMany.mockResolvedValue([makePost({ postedAt: daysAgo(14) })] as never);
+
+    const res = await runPartnerAnalyticsRefresh({
+      fetchAnalytics: inWindowResponse,
+    });
+
+    expect(res.postsUpdated).toBe(1);
+  });
 });
 
 describe("happy path", () => {
