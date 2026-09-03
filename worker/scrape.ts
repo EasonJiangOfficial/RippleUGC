@@ -19,6 +19,7 @@ import {
 } from "@/lib/scrape/looter2";
 import { classifyScrapeError } from "@/lib/scrape/scrape-alert-severity";
 import { transcribeFromMedia } from "@/lib/transcription";
+import { publishTranscriptEvent } from "@/lib/redis-pubsub";
 import type { ScrapeJobData, TranscribeJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
@@ -330,8 +331,22 @@ const transcribeWorker = new Worker<TranscribeJobData>(
       // to the default) so a Railway log line always names the source table.
       const typeLabel = referenceType ?? "PUBLIC_CREATOR_VIDEO";
       console.log(`[transcribe] Processing video ${videoId} (${typeLabel})`);
-      await transcribeFromMedia(videoId, referenceType);
+      try {
+        await transcribeFromMedia(videoId, referenceType);
+      } catch (err) {
+        // Push the FAILURE too, so a waiting client re-POSTs at once and gets
+        // the route's real verdict (502, or the 429 a budget denial deserves)
+        // instead of polling out its whole window against a dead job. The
+        // publish must not change how the job itself fails, so the original
+        // error is rethrown untouched for withWorkerAlerts / BullMQ retry.
+        publishTranscriptEvent(videoId, typeLabel, { status: "failed" });
+        throw err;
+      }
       console.log(`[transcribe] Video ${videoId} transcribed (${typeLabel})`);
+      // Replaces the client's WAIT with a PUSH — see lib/redis-pubsub.ts's
+      // publishTranscriptEvent. Fire-and-forget: the poll is still the
+      // fallback, so a Redis hiccup costs latency, never a transcript.
+      publishTranscriptEvent(videoId, typeLabel, { status: "ready" });
     },
   ),
   {

@@ -194,6 +194,8 @@ The BullMQ worker (`worker/index.ts`) runs as a **separate long-lived Node.js pr
 
 > **Note:** The `npm run worker` script uses `dotenv -e .env.local` which is only for local dev. On Railway, env vars are injected automatically, so use `npx tsx worker/index.ts` directly.
 
+> **Local transcription:** run `npm run dev:worker` — it starts ONLY `worker/scrape.ts` (which owns the `transcribe-video` queue) with `.env.local` loaded. Use this and not `npm run worker`: the full `worker/index.ts` also polls the LIVE staff Google Sheet and would publish real posts from a laptop. Without it running, a local transcribe job is enqueued and nothing ever picks it up, so the UI polls until it gives up.
+
 ### Required Environment Variables (Worker)
 
 The worker only needs a subset of the main app's variables. Set these in Railway's **Variables** tab:

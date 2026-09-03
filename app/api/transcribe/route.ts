@@ -63,12 +63,13 @@ import { ReferenceVideoType } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
-  downloadMediaBytes,
+  resolveTranscriptionBytes,
   transcribeBufferWithGroqDetailed,
   attributionReasonForReferenceType,
   loadReferenceVideoMedia,
   persistTranscript,
 } from "@/lib/transcription";
+import { fetchNativeCaptionTranscript } from "@/lib/inspiration/native-captions";
 import {
   enqueueTranscription,
   transcribeQueue,
@@ -92,6 +93,24 @@ import {
   transcribeFailureCopy,
   TRANSCRIBE_FAILURE_NOT_FOUND,
 } from "@/lib/inspiration/transcribe-failure-copy";
+
+/**
+ * The inline path now RESOLVES media over HTTP (a RapidAPI lookup, then a CDN
+ * download) and runs Whisper, so it needs more than the platform's short
+ * default. Sized from the measured worst case, not guessed: the TikTok rung
+ * takes up to 2 resolve attempts with a retry delay (~15 s each on timeout),
+ * the download is capped at MAX_MEDIA_BYTES, and Groq returns in 0.4–0.9 s for
+ * a reel-length clip. Typical end-to-end is ~3 s.
+ *
+ * 120 s is roughly 10x that worst case while staying well under Vercel Pro's
+ * 300 s ceiling — deliberately the SMALLEST value with real headroom rather
+ * than the maximum, because a hung request holds a function slot for exactly
+ * this long before the client falls back to the 202/poll path.
+ */
+export const maxDuration = 120;
+
+/** Downloads and spawns; never Edge. */
+export const runtime = "nodejs";
 
 const bodySchema = z.object({
   videoId: z.string().min(1, "videoId is required"),
@@ -271,14 +290,37 @@ export async function POST(req: NextRequest) {
     throw err;
   }
 
-  // Inline fast path — preserves today's working inspiration-library case.
-  // If the stored mediaUrl downloads to real (non-HTML) bytes ON VERCEL, we
-  // can transcribe right here without the yt-dlp binary. This path is
-  // mediaUrl-only: resolving a pasted post URL needs yt-dlp, which the worker
-  // owns. A null mediaUrl or an HTML/expired response yields no bytes and
-  // falls through to the worker enqueue below.
-  if (video.mediaUrl) {
-    const videoBuffer = await downloadMediaBytes(video.mediaUrl);
+  // (3a) The platform's OWN transcript — TikTok auto-captions, fetched over
+  // plain HTTP, so this rung works on Vercel. Ahead of every download because
+  // a hit is a ~2 KB text fetch instead of a media transfer plus a Groq call.
+  // It spends no ASR at all, so the reservation taken above is RELEASED, not
+  // reconciled — booking minutes for a transcription that never ran would
+  // shrink the shared daily ceiling for everyone else. Never throws.
+  const captions = await fetchNativeCaptionTranscript(video.postUrl, {
+    // No yt-dlp binary on Vercel; YouTube captions stay a worker rung.
+    allowYtDlp: false,
+  });
+  if (captions) {
+    await reservation.release();
+    await persistTranscript(videoId, referenceType, captions).catch(() => {});
+    await saveCachedTranscript(video.postUrl, captions, referenceType, videoId);
+    return NextResponse.json({ transcript: captions });
+  }
+
+  // (3b) Inline fast path. Runs the SHARED byte ladder
+  // (lib/transcription.ts's resolveTranscriptionBytes) with yt-dlp disabled —
+  // no binary here, and spawning it would be a guaranteed ENOENT. That ladder
+  // is what makes a pasted Instagram or TikTok link finish on the FIRST
+  // request: the stored Instagram CDN mediaUrl has always expired by the time
+  // anyone clicks Transcribe (0 bytes in 0.7 s, every time), so this route
+  // used to enqueue a worker job for work it could do itself in ~3 s. It now
+  // resolves a FRESH media URL over HTTP instead. YouTube (yt-dlp only) and
+  // any rung that yields nothing still fall through to the 202 + enqueue
+  // below, unchanged.
+  {
+    const { bytes: videoBuffer } = await resolveTranscriptionBytes(video, {
+      allowYtDlp: false,
+    });
     if (videoBuffer) {
       try {
         const { text: transcript, durationSec } =

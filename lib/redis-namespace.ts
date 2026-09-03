@@ -73,3 +73,23 @@ export function getKeyPrefix(): string {
 export function postEventsChannel(postId: string): string {
   return `${getKeyPrefix()}post-events:${postId}`;
 }
+
+/**
+ * The pub/sub channel a reference video's transcript result travels on.
+ *
+ * Same rule as {@link postEventsChannel} and for the same reason: `keyPrefix`
+ * does NOT cover channel names, so BOTH sides must call this function — the
+ * worker (`publishTranscriptEvent` in lib/redis-pubsub.ts) and the SSE relay
+ * in `app/api/transcribe/events/route.ts`. A publisher and a subscriber that
+ * disagreed would be a transcript that silently never arrives, falling back to
+ * the 5 s poll and looking exactly like the slowness this replaced.
+ *
+ * `referenceType` is part of the channel because a PublicCreatorVideo id and a
+ * TrendVideo id are drawn from different tables and could collide.
+ */
+export function transcriptEventsChannel(
+  videoId: string,
+  referenceType: string,
+): string {
+  return `${getKeyPrefix()}transcript-events:${referenceType}:${videoId}`;
+}

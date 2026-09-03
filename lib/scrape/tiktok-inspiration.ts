@@ -345,6 +345,28 @@ export async function fetchTikTokPostDetailViaRapidApi(
   apiKey: string,
   tier: TikTokApi23Tier = "interactive",
 ): Promise<InspirationVideoData | null> {
+  const item = await fetchTikTokItemStruct(platformVideoId, apiKey, tier);
+  if (!item) return null;
+  const username = item.author?.uniqueId ?? "unknown";
+  return mapTikTokItem(item, username);
+}
+
+/**
+ * The raw `itemInfo.itemStruct` from `/api/post/detail`, budget-gated exactly
+ * as before — {@link fetchTikTokPostDetailViaRapidApi} is now a thin mapper
+ * over this. Split out because the transcript path needs a field the
+ * {@link InspirationVideoData} mapping deliberately drops
+ * (`video.subtitleInfos` — see {@link fetchTikTokCaptionTrackUrl}), and
+ * duplicating the axios call would let the two budget gates drift apart.
+ *
+ * Never throws: every failure resolves to `null`.
+ */
+async function fetchTikTokItemStruct(
+  platformVideoId: string,
+  apiKey: string,
+  tier: TikTokApi23Tier,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<any | null> {
   try {
     await ensureTikTokApi23Budget(tier);
   } catch (err) {
@@ -379,8 +401,7 @@ export async function fetchTikTokPostDetailViaRapidApi(
       );
       return null;
     }
-    const username = item.author?.uniqueId ?? "unknown";
-    return mapTikTokItem(item, username);
+    return item;
   } catch (err) {
     console.warn(
       `[TikTok Inspiration] fetchTikTokPostDetailViaRapidApi failed for videoId=${platformVideoId}: ${
@@ -389,6 +410,67 @@ export async function fetchTikTokPostDetailViaRapidApi(
     );
     return null;
   }
+}
+
+/**
+ * One entry of TikTok's `video.subtitleInfos` — an ALREADY-TRANSCRIBED caption
+ * track TikTok produced with its own ASR and serves as public WebVTT.
+ *
+ * Verified against live `/api/post/detail` responses on 2026-09-03: 5 of 10
+ * sampled library videos carried exactly one entry, shaped
+ * `{ Url, UrlExpire, Size, LanguageID, LanguageCodeName: "eng-US",
+ *    Format: "webvtt", Version: "1:big_caption", Source: "ASR" }`.
+ * The other 5 had `subtitleInfos: []` (`claInfo.noCaptionReason = 3`) — so
+ * "absent" is the common case and MUST fall through to the download rungs,
+ * never fail.
+ *
+ * The `Url` is an unauthenticated tiktokcdn GET (verified with curl, same
+ * date) — no proxy, no special headers, ~300 ms — which is why this rung can
+ * run on Vercel as well as on the worker.
+ */
+export interface TikTokCaptionTrack {
+  readonly url: string;
+  /** e.g. "eng-US". */
+  readonly languageCodeName: string;
+  /** "webvtt" in every observed response. */
+  readonly format: string;
+}
+
+/**
+ * The caption track for a TikTok video, or null when it has none (the ~50%
+ * case) or anything at all goes wrong.
+ *
+ * Costs ONE plan-wide tiktok-api23 call and — deliberately — zero calls
+ * against the scarce `/api/download/*` quota. That is the whole point: a hit
+ * here replaces a download-quota call AND a Groq call with a ~2 KB text fetch.
+ */
+export async function fetchTikTokCaptionTrackUrl(
+  platformVideoId: string,
+  apiKey: string,
+  tier: TikTokApi23Tier = "interactive",
+): Promise<TikTokCaptionTrack | null> {
+  const item = await fetchTikTokItemStruct(platformVideoId, apiKey, tier);
+  const infos = item?.video?.subtitleInfos;
+  if (!Array.isArray(infos) || infos.length === 0) return null;
+
+  const usable = infos.filter(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (i: any) => typeof i?.Url === "string" && i.Url.length > 0,
+  );
+  if (usable.length === 0) return null;
+  // Prefer an English track when several exist; otherwise take the first.
+  // Language is informational — the transcript is whatever TikTok's own ASR
+  // heard, in the video's own language, exactly like Whisper's output.
+  const picked =
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    usable.find((i: any) => String(i.LanguageCodeName ?? "").startsWith("eng")) ??
+    usable[0];
+
+  return {
+    url: String(picked.Url),
+    languageCodeName: String(picked.LanguageCodeName ?? "unknown"),
+    format: String(picked.Format ?? "webvtt"),
+  };
 }
 
 /** A directly-fetchable (no proxy) TikTok video URL, resolved close to play time. */

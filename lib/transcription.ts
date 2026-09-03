@@ -41,6 +41,8 @@ import {
   TIKTOK_RESOLVE_RETRY_DELAY_MS,
 } from "@/lib/inspiration/video-mirror";
 import { checkTikTokDownloadBudget } from "@/lib/scrape/tiktok-download-budget";
+import { fetchInstagramPostViaRapidApiDetailed } from "@/lib/scrape/instagram-inspiration";
+import { fetchNativeCaptionTranscript } from "@/lib/inspiration/native-captions";
 import { NOMINAL_ASR_SEC } from "@/lib/inspiration/asr-budget";
 
 /**
@@ -163,6 +165,14 @@ export async function downloadMediaBytes(
         }
         chunks.push(value);
       }
+      // An EMPTY 200 is not usable media. It is what an expired Instagram CDN
+      // link actually returns (measured: 0 bytes in 0.7 s, every time), and a
+      // zero-length ArrayBuffer is TRUTHY — so without this every caller's
+      // `if (bytes)` accepted it, skipped the remaining rungs, and posted an
+      // empty file to Groq. The yt-dlp rung has always had this check
+      // (`buf.byteLength > 0`); this makes the HTTP rung agree with it.
+      if (received === 0) return null;
+
       const out = new Uint8Array(received);
       let offset = 0;
       for (const chunk of chunks) {
@@ -175,6 +185,7 @@ export async function downloadMediaBytes(
     // No readable stream (e.g. a mocked Response) — buffer fully, then enforce
     // the cap as a post-download backstop.
     const buffer = await response.arrayBuffer();
+    if (buffer.byteLength === 0) return null; // see the streaming path above
     if (buffer.byteLength > maxBytes) {
       console.warn(
         `[transcription] media ${buffer.byteLength} bytes exceeds ${maxBytes}-byte cap; discarding`,
@@ -306,6 +317,114 @@ export async function persistTranscript(
   await prisma.publicCreatorVideo.update({ where: { id: videoId }, data: { transcript } });
 }
 
+/** What {@link resolveTranscriptionBytes} found, and where. */
+export interface ResolvedTranscriptionBytes {
+  readonly bytes: ArrayBuffer | null;
+  /** Which rung produced the bytes — the `rung=` field of the timing log. */
+  readonly rung: string;
+  /** Set only when the TikTok download-endpoint quota refused this tier. */
+  readonly quotaRefusal: string | null;
+}
+
+/**
+ * The media-bytes ladder, shared by the worker (`transcribeFromMedia`) and the
+ * Vercel inline path (`app/api/transcribe/route.ts`).
+ *
+ * It lives in ONE place because the two callers used to disagree: the route
+ * only ever tried the STORED `mediaUrl`, which for Instagram is a CDN link
+ * that has always expired by the time anyone clicks Transcribe (measured
+ * 2026-09-01: 0 bytes in 0.7 s, every time). So every Instagram paste fell to
+ * the queue and paid a worker hop for a job the route could have finished
+ * itself in about three seconds. Resolving a FRESH URL over HTTP is the whole
+ * fix, and doing it here means the worker cannot drift away from it.
+ *
+ * Rungs, in order:
+ *   1. the stored `mediaUrl` — free when it is still fresh;
+ *   2. TikTok via RapidAPI (`downloadTikTokViaRapidApi`) — the only TikTok
+ *      path that works from a datacenter IP;
+ *   3. yt-dlp downloading the post page — the robust Instagram/YouTube path,
+ *      but it needs a BINARY. `allowYtDlp: false` skips it entirely on Vercel,
+ *      where spawning it is a guaranteed ENOENT and pure added latency;
+ *   4. Instagram via RapidAPI — a fresh `video_versions[0].url` from the same
+ *      single-post endpoint the paste-and-attach route already uses, then a
+ *      plain download. LAST so the worker's behaviour is byte-identical to
+ *      what it does today plus a new final fallback; on Vercel, where rung 3
+ *      is skipped, this is the Instagram path.
+ *
+ * `MAX_MEDIA_BYTES` is enforced by every rung's own downloader, unchanged.
+ * Never throws — an exhausted rung yields null bytes and the caller reports an
+ * honest failure.
+ */
+export async function resolveTranscriptionBytes(
+  video: { readonly mediaUrl: string | null; readonly postUrl: string },
+  { allowYtDlp }: { allowYtDlp: boolean },
+): Promise<ResolvedTranscriptionBytes> {
+  let bytes: ArrayBuffer | null = null;
+  let rung = "none";
+  let quotaRefusal: string | null = null;
+
+  if (video.mediaUrl) {
+    bytes = await downloadMediaBytes(video.mediaUrl);
+    if (bytes) rung = "mediaUrl";
+  }
+
+  if (!bytes && video.postUrl && isMirrorableTikTokPageUrl(video.postUrl)) {
+    const attempt = await downloadTikTokViaRapidApi(video.postUrl);
+    bytes = attempt.bytes;
+    if (bytes) rung = "rapidapi";
+    quotaRefusal = attempt.quotaRefusal;
+  }
+
+  // yt-dlp applies the platform-specific Referer/headers/cookies a bare
+  // fetch() does not — which is why `--get-url` + fetch used to 403. TikTok
+  // reaches this rung only after the one above failed and will almost
+  // certainly fail here too (datacenter IP), but it costs nothing then and
+  // still covers local/dev runs on a residential network.
+  if (!bytes && allowYtDlp && video.postUrl) {
+    bytes = await downloadViaYtDlp(video.postUrl);
+    if (bytes) rung = "yt-dlp";
+  }
+
+  if (!bytes && video.postUrl && isInstagramPostUrl(video.postUrl)) {
+    const fresh = await resolveInstagramMediaUrl(video.postUrl);
+    if (fresh) {
+      bytes = await downloadMediaBytes(fresh);
+      if (bytes) rung = "ig-rapidapi";
+    }
+  }
+
+  return { bytes, rung, quotaRefusal };
+}
+
+/** A public instagram.com post / reel / IGTV permalink. */
+function isInstagramPostUrl(url: string): boolean {
+  return /instagram\.com\/(p|reel|reels|tv)\//.test(url);
+}
+
+/**
+ * A FRESH Instagram CDN media URL for a post, via the same single billed
+ * RapidAPI call `lib/scrape/fetch-single-video.ts` already makes for a pasted
+ * link. Gated by that module's own budget/tier logic; null on every failure
+ * (missing key, budget exhausted, private post, no video field).
+ *
+ * "interactive" tier: someone is waiting on this transcript.
+ */
+async function resolveInstagramMediaUrl(postUrl: string): Promise<string | null> {
+  if (!process.env.RAPIDAPI_KEY) return null;
+  try {
+    const outcome = await fetchInstagramPostViaRapidApiDetailed(postUrl, {
+      tier: "interactive",
+    });
+    if (outcome.kind !== "ok") return null;
+    return outcome.result.mediaUrl ?? null;
+  } catch {
+    // Budget exhaustion and vendor errors are both "no fresh URL" here — the
+    // caller has already tried every other rung and will report an honest
+    // download failure.
+    return null;
+  }
+}
+
 /**
  * The HEAVY transcription path — runs ON THE WORKER (which has yt-dlp).
  *
@@ -373,47 +492,32 @@ export async function transcribeFromMedia(
   // hand-timing runs. One log line per job makes the real distribution
   // readable from the worker logs. Cheap: two Date.now() calls per stage.
   const startedAt = Date.now();
-  let downloadRung = "none";
 
-  let videoBuffer: ArrayBuffer | null = null;
-
-  // 1) Try the stored mediaUrl directly — only accept real media bytes. Works
-  //    when the stored CDN URL is fresh AND servable with a bare fetch (e.g.
-  //    Instagram's CDN). Often null/expired, so it's just a fast-path attempt.
-  if (video.mediaUrl) {
-    videoBuffer = await downloadMediaBytes(video.mediaUrl);
-    if (videoBuffer) downloadRung = "mediaUrl";
+  // 0) The platform's OWN transcript, when it has one (TikTok auto-captions,
+  //    YouTube auto-subs). Ahead of every download because a hit costs one
+  //    small text fetch instead of a media transfer plus a Groq call — and
+  //    spends NO ASR budget, which is why it sits ahead of the reservation
+  //    below too. Instagram has no track and always falls through. Never
+  //    throws; see lib/inspiration/native-captions.ts.
+  const captions = await fetchNativeCaptionTranscript(video.postUrl, {
+    allowYtDlp: true,
+  });
+  if (captions) {
+    await persistTranscript(videoId, referenceType, captions);
+    await saveCachedTranscript(video.postUrl, captions, referenceType, videoId);
+    console.log(
+      `[transcribe] timing videoId=${videoId} rung=captions ` +
+        `bytes=${captions.length} downloadMs=${Date.now() - startedAt} ` +
+        `asrMs=0 totalMs=${Date.now() - startedAt} mediaSec=?`,
+    );
+    return captions;
   }
 
-  // 1b) TikTok ONLY — resolve directly-fetchable bytes via RapidAPI. Sits
-  //     AHEAD of the yt-dlp rung because yt-dlp cannot reach TikTok from the
-  //     worker's datacenter IP at all; see downloadTikTokViaRapidApi.
-  let downloadQuotaRefusal: string | null = null;
-  if (!videoBuffer && video.postUrl && isMirrorableTikTokPageUrl(video.postUrl)) {
-    const attempt = await downloadTikTokViaRapidApi(video.postUrl);
-    videoBuffer = attempt.bytes;
-    if (videoBuffer) downloadRung = "rapidapi";
-    downloadQuotaRefusal = attempt.quotaRefusal;
-  }
-
-  // 2) Fall back to letting yt-dlp DOWNLOAD the video from the post page.
-  //    NOT `--get-url` + a manual fetch: a bare fetch of a resolved CDN link
-  //    403s (the CDN requires the Referer/headers yt-dlp itself sends), so that
-  //    old path silently failed regardless of IP. Having yt-dlp download the
-  //    file applies the correct per-platform headers/cookies + ffmpeg merge —
-  //    the robust path for Instagram and YouTube.
-  //
-  //    TikTok reaches this rung only after 1b above has already failed, and it
-  //    will almost certainly fail here too: yt-dlp works against TikTok ONLY
-  //    from a residential IP (verified 2026-08-21 — the pinned binary
-  //    downloads this repo's reported failing URL fine from a laptop), and the
-  //    residential proxy it used to ride is gone by owner decision. It is kept
-  //    as a last rung rather than skipped because it costs nothing when 1b
-  //    succeeded and it still covers local/dev runs on a residential network.
-  if (!videoBuffer && video.postUrl) {
-    videoBuffer = await downloadViaYtDlp(video.postUrl);
-    if (videoBuffer) downloadRung = "yt-dlp";
-  }
+  const {
+    bytes: videoBuffer,
+    rung: downloadRung,
+    quotaRefusal: downloadQuotaRefusal,
+  } = await resolveTranscriptionBytes(video, { allowYtDlp: true });
 
   const downloadMs = Date.now() - startedAt;
 
