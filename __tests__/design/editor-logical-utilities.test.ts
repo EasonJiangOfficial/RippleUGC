@@ -79,7 +79,7 @@ const SCAN_ROOTS = [
    * pages are never right-to-left" was true until this line. It is still true
    * of `/pricing`, `/dashboard` and the rest — only `/` moved.
    */
-  "app/page.tsx",
+  "app/LandingClient.tsx",
   "components/landing",
   "components/pricing",
   "components/i18n",

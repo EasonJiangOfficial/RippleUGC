@@ -265,7 +265,7 @@ const NOT_YET_CONVERTED = [
   "app/community/dashboard/charts/ContentSection.tsx",
   "app/fable/guide/page.tsx",
   // TODO(contrast): in Night every marketing CTA (Get Started, the pricing buy button, contact submit) goes blank on hover — 2.19:1 — and the TikTok glyph in the account mockup vanishes into a white dot
-  "app/page.tsx",
+  "app/LandingClient.tsx",
   // TODO(contrast): the “You” badge marking the viewer’s own row is 2.74:1 in Night
   "components/campaigns/CampaignCreatorLeaderboard.tsx",
   "components/campaigns/CampaignLeaderboard.tsx",

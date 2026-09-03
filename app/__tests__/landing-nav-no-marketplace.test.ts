@@ -26,7 +26,7 @@ function stripComments(src: string): string {
 }
 
 const source = readFileSync(
-  new URL("../page.tsx", import.meta.url),
+  new URL("../LandingClient.tsx", import.meta.url),
   "utf8",
 );
 const active = stripComments(source);

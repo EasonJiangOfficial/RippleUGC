@@ -29,7 +29,7 @@ import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { stripComments } from "../../__tests__/design/strip-comments";
 
-const raw = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+const raw = readFileSync(new URL("../LandingClient.tsx", import.meta.url), "utf8");
 // Comments are stripped for every LIVE-code assertion: the docblock above the
 // step list, and this suite's own explanation, legitimately name the retired
 // flag while explaining why it is retired. Matching raw text would fail on

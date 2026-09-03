@@ -28,7 +28,7 @@ const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
 
 /** Every file that states the trial's bound to a user. */
 const COPY_SURFACES = [
-  "app/page.tsx",
+  "app/LandingClient.tsx",
   "app/pricing/page.tsx",
   "app/pricing/decide/page.tsx",
   "components/layout/Sidebar.tsx",

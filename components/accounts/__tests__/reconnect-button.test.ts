@@ -62,3 +62,36 @@ describe("shouldShowReconnectButton — provider is irrelevant", () => {
     expect(shouldShowReconnectButton({ tokenExpired: true })).toBe(true);
   });
 });
+
+/**
+ * The TikTok Business rail (2026-09-01) is the SECOND reason to reconnect, and
+ * it folds onto this same predicate rather than growing a control of its own.
+ *
+ * WHY IT MATTERS BEYOND TIDINESS: the card's Reconnect button sets
+ * `connectCampaignIdRef` from `account.campaignId` before launching OAuth. The
+ * TikTok notice's own inline link did not, so reconnecting through it detached
+ * the account from its UGC deal. One predicate, one button, one code path.
+ */
+describe("shouldShowReconnectButton — the TikTok Business rail", () => {
+  it("is true for a healthy credential that is on the old connection type", () => {
+    expect(
+      shouldShowReconnectButton({
+        tokenExpired: false,
+        needsTikTokBusinessReconnect: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("is false once the account has been moved onto the Business rail", () => {
+    expect(
+      shouldShowReconnectButton({
+        tokenExpired: false,
+        needsTikTokBusinessReconnect: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("is false when the flag is absent (every non-TikTok account)", () => {
+    expect(shouldShowReconnectButton({ tokenExpired: false })).toBe(false);
+  });
+});

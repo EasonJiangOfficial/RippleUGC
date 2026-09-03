@@ -490,6 +490,31 @@ export function platformGapMessage(gap: PlatformSettingsGap): string {
 }
 
 /** The fields the step machine reads to decide whether a step is satisfied. */
+/**
+ * Does the batch relaxation on the platforms step apply?
+ *
+ * `ComposerState.batch` drops the "pick at least one account" rule. That is
+ * right when PLANNING — a planner row with no accounts is the whole point, and
+ * the creator aims it on the row later — and wrong when POSTING, because
+ * `POST /api/posts` refuses an item with no targets.
+ *
+ * Setting `batch: true` on the post path enabled Continue on an empty
+ * platforms step and then refused EVERY item at the end of the flow, after the
+ * creator had picked files, written a caption and chosen a time. The gate
+ * exists to catch that on the screen that fixes it, so the relaxation is
+ * scoped to the path that wants it.
+ *
+ * A named rule rather than an inline `&&` in the composer: this is the second
+ * place the plan/post distinction decides whether a step blocks, and an
+ * unnamed boolean in a 4,000-line component is where the first one drifted.
+ */
+export function batchRelaxesPlatforms(
+  path: "plan" | "post" | null,
+  batch: boolean,
+): boolean {
+  return batch && path === "plan";
+}
+
 export interface ComposerState {
   readonly campaignId: string;
   readonly videoId: string | null;

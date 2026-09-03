@@ -205,3 +205,17 @@ e2e/.auth/
 # Scratch file seeded into agent worktrees during the V2 catch-up sweep.
 MY-FILES.txt
 .env*
+# Scratch probes written at the repo root during debugging sessions.
+# Named for the thing they checked once; none is a supported entry point.
+/cap-m.mjs
+/cap1-critic.mjs
+/connchk-tmp.mjs
+
+# Session scratch space. Never part of a build or a test run.
+/tmp/
+
+# Vendored third-party agent skills, installed from `skills-lock.json`.
+# The LOCKFILE is committed (source + path + content hash, so a restore is
+# reproducible); the 1.2MB of fetched markdown is not, exactly as a lockfile
+# is committed and node_modules is not.
+/.agents/

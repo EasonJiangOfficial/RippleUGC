@@ -101,11 +101,21 @@ export function useTikTokBusinessReconnect(): TikTokBusinessAccount[] {
 export function TikTokBusinessReconnectNotice({
   handles = [],
   onReconnect,
+  hideAction = false,
   className = "",
 }: {
   /** Handles of the affected accounts, for a notice that names them. */
   handles?: readonly string[];
   onReconnect?: () => void;
+  /**
+   * Render the explanation with NO action of its own.
+   *
+   * For a host that already shows a Reconnect control for the same account —
+   * the accounts card, where the card's own button is the one that carries the
+   * account's UGC deal. Two reconnect controls on one card drift apart, and
+   * the one that drifted here launched OAuth with no deal attached.
+   */
+  hideAction?: boolean;
   className?: string;
 }) {
   const named =
@@ -129,8 +139,9 @@ export function TikTokBusinessReconnectNotice({
           Reconnect your TikTok{named}.
         </span>{" "}
         {TIKTOK_BUSINESS_RECONNECT_REASON}{" "}
-        {TIKTOK_BUSINESS_RECONNECT_CONSEQUENCE}{" "}
-        {onReconnect ? (
+        {TIKTOK_BUSINESS_RECONNECT_CONSEQUENCE}
+        {hideAction ? "" : " "}
+        {hideAction ? null : onReconnect ? (
           <button
             type="button"
             onClick={onReconnect}

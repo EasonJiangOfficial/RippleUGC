@@ -43,6 +43,9 @@ vi.mock("@/lib/oauth-popup", () => ({
     window: { closed: false } as Window,
   }),
   isPopupDefinitelyOpen: () => true,
+  // Added with the popup-cancel watchdog: AccountsContent now subscribes to
+  // the popup closing. No-op unsubscribe; this suite is not its subject.
+  watchPopupClosed: () => () => {},
 }));
 
 import { AccountsContent } from "@/components/accounts/AccountsContent";

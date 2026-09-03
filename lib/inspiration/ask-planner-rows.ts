@@ -50,6 +50,30 @@ export interface RemovablePlannerRow extends EditorHoldRow {
   referenceVideoId: string | null;
   campaignId: string | null;
   campaignName: string | null;
+  /// Staged clips on this row. Part of {@link hasStagedFootage} — a row can
+  /// carry a gigabyte of creator clips with `videoId` still null.
+  editAssetCount: number;
+}
+
+/**
+ * Does this row hold footage the creator would lose if it were deleted?
+ *
+ * A VIDEO **or** STAGED CLIPS. `videoId` alone is not the answer: clips
+ * uploaded through ClipsHandoffPanel land as `PostEditAsset` rows and leave
+ * `videoId` null until hand-off, and `PostEditAsset.post` is `onDelete:
+ * Cascade`, so deleting the row destroys them — with no stored path left to
+ * find the storage objects by.
+ *
+ * This exists as ONE predicate because the same question is asked in four
+ * places (the prompt block, the pre-LLM refusal, the post-LLM re-check, and
+ * the emptyOnly guard in DELETE /api/posts/[id]). They drifted apart once and
+ * the creator lost clips the agent had called "empty (no footage)".
+ */
+export function hasStagedFootage(row: {
+  videoId?: string | null;
+  editAssetCount?: number;
+}): boolean {
+  return row.videoId != null || (row.editAssetCount ?? 0) > 0;
 }
 
 /**
@@ -69,6 +93,23 @@ export async function listRemovableRows(
   limit: number = MAX_ASK_PROPOSAL_ROWS,
   now: Date = new Date(),
   campaignIds?: readonly string[],
+  /**
+   * Re-read THESE EXACT ROWS rather than taking another top-N.
+   *
+   * ⛳ WHY THIS EXISTS. The post-LLM re-check used to call this with no
+   * arguments beyond the user, while the list the model was SHOWN had been
+   * built with `campaignIds` and a limit. A second top-N over a different
+   * filter is a different set: a row the model legitimately picked could be
+   * absent from the re-read, and the caller drops any pick it cannot find —
+   * so the creator's "clear the empty rows for this deal" silently did
+   * nothing, or did less than it said, with no error.
+   *
+   * Passing ids makes the re-check answer the only question it is asking:
+   * "are THESE rows still removable?" The staleness guard is unaffected — the
+   * rows are still re-read from the database, and a row that gained footage
+   * still fails `hasStagedFootage` on the fresh copy.
+   */
+  ids?: readonly string[],
 ): Promise<RemovablePlannerRow[]> {
   void now;
   const rows = await prisma.scheduledPost.findMany({
@@ -76,6 +117,7 @@ export async function listRemovableRows(
       userId,
       status: { in: [...REMOVABLE_POST_STATUSES] },
       OR: [{ videoId: null }, { referenceVideoId: { not: null } }],
+      ...(ids && ids.length > 0 ? { id: { in: [...ids] } } : {}),
       ...(campaignIds && campaignIds.length > 0
         ? { campaignId: { in: [...campaignIds] } }
         : {}),
@@ -93,6 +135,7 @@ export async function listRemovableRows(
       creativePhase: true,
       videoId: true,
       editedVideoId: true,
+      _count: { select: { editAssets: true } },
     },
   });
   return rows
@@ -108,6 +151,7 @@ export async function listRemovableRows(
       creativePhase: r.creativePhase,
       videoId: r.videoId,
       editedVideoId: r.editedVideoId,
+      editAssetCount: r._count.editAssets,
     }));
 }
 
@@ -120,11 +164,12 @@ export function formatPlannerRowBlock(
   row: Pick<RemovablePlannerRow, "scheduledAt" | "description" | "referenceVideoId"> & {
     campaignName?: string | null;
     videoId?: string | null;
+    editAssetCount?: number;
   },
   n: number,
 ): string {
   const caption = row.description.trim().replace(/\s+/g, " ").slice(0, 80);
-  const empty = row.videoId == null;
+  const empty = !hasStagedFootage(row);
   return [
     `[Planner row ${n}]`,
     `scheduled ${row.scheduledAt.toISOString()}`,

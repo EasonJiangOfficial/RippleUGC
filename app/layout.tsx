@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
 import { Inter, JetBrains_Mono, Libre_Caslon_Display } from "next/font/google";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -8,7 +7,6 @@ import { isPlatformDegraded } from "@/lib/posting/platform-degraded";
 import { PostingPausedProvider } from "@/components/PostingPausedGate";
 import { ThemeProvider } from "@/lib/theme-context";
 import { MotionProvider } from "@/components/providers/MotionProvider";
-import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
@@ -70,61 +68,9 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // CSP nonce (audit P2-9). middleware.ts sets it on the x-nonce request
-  // header; with script-src 'strict-dynamic' an inline <script> without the
-  // nonce is blocked, so the JSON-LD block below must carry it.
-  const nonce = (await headers()).get("x-nonce") ?? undefined;
-
   return (
     <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable}`} suppressHydrationWarning>
       <body className={`${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable} antialiased`} suppressHydrationWarning>
-        <script
-          type="application/ld+json"
-          nonce={nonce}
-          // Browsers blank the nonce content attribute after parsing, so client
-          // hydration always sees "" here — the mismatch is expected and benign.
-          suppressHydrationWarning
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
-              "@context": "https://schema.org",
-              "@type": "SoftwareApplication",
-              name: "RippleUGC",
-              applicationCategory: "BusinessApplication",
-              operatingSystem: "Web",
-              url: "https://rippleugc.com",
-              description:
-                "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals.",
-              // ⚠️ READ FROM `MONTHLY_LIST_PRICE`, NEVER HAND-TYPED. This tag is
-              // emitted in the head of EVERY page, /pricing included, so a stale
-              // figure here is a price we publish to search engines and never
-              // charge. It used to say `price: "0"` and "Pro starts at $20/month"
-              // long after the V2 restructure (Lite $49 / Pro $149 / Max $349).
-              //
-              // AggregateOffer, not Offer: three sold tiers cannot honestly
-              // collapse into one `price`, and low/high is the schema.org way to
-              // say "a range" without inventing a figure.
-              offers: {
-                "@type": "AggregateOffer",
-                priceCurrency: "USD",
-                lowPrice: String(MONTHLY_LIST_PRICE.lite),
-                highPrice: String(MONTHLY_LIST_PRICE.max),
-                offerCount: 3,
-                description:
-                  `Free trial available. Monthly plans: Lite $${MONTHLY_LIST_PRICE.lite}, ` +
-                  `Pro $${MONTHLY_LIST_PRICE.pro}, Max $${MONTHLY_LIST_PRICE.max}.`,
-              },
-              publisher: {
-                "@type": "Organization",
-                name: "RippleUGC",
-                url: "https://rippleugc.com",
-                logo: {
-                  "@type": "ImageObject",
-                  url: "https://rippleugc.com/icon.png",
-                },
-              },
-            }),
-          }}
-        />
         <ThemeProvider>
           <MotionProvider>
             <AuthProvider>

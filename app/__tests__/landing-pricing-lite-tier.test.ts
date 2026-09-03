@@ -50,7 +50,7 @@ import {
  */
 import { landing } from "@/lib/i18n/en/landing";
 
-const source = readFileSync(join(process.cwd(), "app/page.tsx"), "utf8");
+const source = readFileSync(join(process.cwd(), "app/LandingClient.tsx"), "utf8");
 
 const pricingSection = source.slice(
   source.indexOf("{/* ── Pricing ─"),

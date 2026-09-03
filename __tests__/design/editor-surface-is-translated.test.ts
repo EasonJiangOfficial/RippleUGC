@@ -156,7 +156,7 @@ const SURFACE_ROOTS = [
    * reachable in a language on the landing page, which is the honest state of
    * things until somebody asks for `/pricing` too.
    */
-  "app/page.tsx",
+  "app/LandingClient.tsx",
   "components/landing",
   "components/pricing",
   "components/i18n",
@@ -423,7 +423,7 @@ describe("every translated surface renders no hard-coded English", () => {
     // Pinned by name for the same reason as the two above: these are the
     // files the owner reads in Hindi, and dropping one from SURFACE_ROOTS
     // must be a failure rather than a quietly smaller scope.
-    expect(files).toContain("app/page.tsx");
+    expect(files).toContain("app/LandingClient.tsx");
     expect(files).toContain("components/landing/InteractiveDemo.tsx");
     expect(files).toContain("components/pricing/EarningsFlow.tsx");
     expect(files).toContain("components/pricing/PlanEarningsBadge.tsx");

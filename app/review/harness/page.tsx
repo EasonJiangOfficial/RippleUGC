@@ -123,6 +123,10 @@ export default function HarnessIndex() {
         "Batch plan vids — ① no Discord link (optional nudge, auto-edit toggle still live)",
     },
     {
+      href: "/review/harness/inline-reconnect",
+      label: "Inline Reconnect — composer panel + post-detail notice",
+    },
+    {
       href: "/review/harness/account-reconnect-banner",
       label:
         "AccountReconnectBanner — identity checkpoint vs. reconnect classes",

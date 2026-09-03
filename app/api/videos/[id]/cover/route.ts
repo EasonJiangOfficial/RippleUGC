@@ -298,15 +298,14 @@ async function postHandler(req: NextRequest, { params }: Params) {
     return NextResponse.json(coverState(updated, userId!, video.id));
   }
 
-  // Dropping the image column means the object is now unreferenced. Best
-  // effort — a stray object costs bytes, a failed delete must not fail the
-  // creator's edit.
-  if (video.coverImagePath) {
-    await deleteStorageObject(video.coverImagePath).catch(() => {});
-    await deleteStorageObject(coverSourceStoragePath(userId!, video.id)).catch(
-      () => {},
-    );
-  }
+  // ORDER IS LOAD-BEARING: validate, then commit the row, and only THEN drop
+  // the old objects. Deleting first destroyed the creator's uploaded cover on a
+  // REJECTED frame - the 400 below returns without touching the row, so the
+  // bytes were gone while `coverImagePath` still pointed at them. Storage is
+  // not versioned, so nothing could restore it. The picker clamps `frameMs` to
+  // the BROWSER-decoded duration while this checks `durationSec` recorded at
+  // upload; those disagree routinely, so an ordinary creator hit it.
+  const previousImagePath = video.coverImagePath;
 
   if ("clear" in body) {
     const updated = await prisma.video.update({
@@ -318,6 +317,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
       },
       select: { coverImagePath: true, coverFrameMs: true, coverCrop: true },
     });
+    await dropUnreferencedCover(previousImagePath, userId!, video.id);
     return NextResponse.json(coverState(updated, userId!, video.id));
   }
 
@@ -344,7 +344,26 @@ async function postHandler(req: NextRequest, { params }: Params) {
     },
     select: { coverImagePath: true, coverFrameMs: true, coverCrop: true },
   });
+  await dropUnreferencedCover(previousImagePath, userId!, video.id);
   return NextResponse.json(coverState(updated, userId!, video.id));
+}
+
+/**
+ * Delete the cover objects the row no longer references - the published key
+ * AND the untouched original beside it. Call this only AFTER the row is
+ * committed: until then the path is still live data. Best effort - a stray
+ * object costs bytes, a failed delete must not fail the creator's edit.
+ */
+async function dropUnreferencedCover(
+  path: string | null,
+  userId: string,
+  videoId: string,
+): Promise<void> {
+  if (!path) return;
+  await deleteStorageObject(path).catch(() => {});
+  await deleteStorageObject(coverSourceStoragePath(userId, videoId)).catch(
+    () => {},
+  );
 }
 
 /** `JSON.parse` that answers `null` instead of throwing, for a form field. */

@@ -112,7 +112,7 @@ const KNOWN_UNFIXED: ReadonlyArray<{ file: string; match: string; why: string }>
   // buy button, the contact submit — loses its label the moment the pointer
   // touches it (2.19:1 on hover). Needs an `--accent-fill-hover` token, which
   // does not exist yet. app/page.tsx is owned by another agent right now.
-  { file: "app/page.tsx", match: "hover:bg-[var(--color-primary-hover)]", why: "accent-fill hover pairing; needs --accent-fill-hover" },
+  { file: "app/LandingClient.tsx", match: "hover:bg-[var(--color-primary-hover)]", why: "accent-fill hover pairing; needs --accent-fill-hover" },
   // TODO(contrast): same defect, and this one is that flow's ONLY forward CTA —
   // owner-facing symptom: in dark mode the earnings-calculator's single "next"
   // button goes blank on hover, so a creator hovering it sees an empty blue

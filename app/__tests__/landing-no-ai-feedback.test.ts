@@ -27,7 +27,7 @@ function stripComments(src: string): string {
     .replace(/(^|[^:])\/\/[^\n]*/g, "$1"); // // line comments (skip URLs' `://`)
 }
 
-const source = readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+const source = readFileSync(new URL("../LandingClient.tsx", import.meta.url), "utf8");
 const active = stripComments(source);
 
 describe("landing page renders no AI Video Feedback copy (feature UI disabled)", () => {

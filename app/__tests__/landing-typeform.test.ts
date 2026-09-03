@@ -18,7 +18,7 @@ import { describe, it, expect } from "vitest";
 import { NAV_HEIGHT_PX } from "@/components/pricing/EarningsFlow";
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
-const page = read("app/page.tsx");
+const page = read("app/LandingClient.tsx");
 const css = read("app/globals.css");
 
 const stripComments = (s: string) =>

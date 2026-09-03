@@ -48,7 +48,7 @@ const REPO_ROOT = path.resolve(__dirname, "../..");
 
 /** The three surfaces that quote a price to a customer. */
 const PRICING_SURFACES = [
-  "app/page.tsx",
+  "app/LandingClient.tsx",
   "app/pricing/page.tsx",
   "app/pricing/decide/page.tsx",
 ] as const;
@@ -90,7 +90,7 @@ describe("every pricing surface states the two-rail rule, from ONE source", () =
   // what customers are charged for. So the "ONE source" rule is enforced a
   // second way below - the catalogue string must equal the constant EXACTLY -
   // which is stricter than what this file asserted before, not looser.
-  const I18N_SOURCED = new Set(["app/page.tsx"]);
+  const I18N_SOURCED = new Set(["app/LandingClient.tsx"]);
 
   // ═══ 2026-08-31: THE ASSERTION IS "THE FACT SURVIVES", NOT "THIS SENTENCE
   // RENDERS" ════════════════════════════════════════════════════════════════

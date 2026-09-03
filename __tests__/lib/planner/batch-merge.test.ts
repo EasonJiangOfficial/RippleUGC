@@ -29,7 +29,11 @@ import {
   evaluateBatchHandoff,
   type BatchHandoffGate,
 } from "@/lib/planner/batch-handoff";
-import { canAdvance, type ComposerState } from "@/lib/planner/composer-steps";
+import {
+  canAdvance,
+  batchRelaxesPlatforms,
+  type ComposerState,
+} from "@/lib/planner/composer-steps";
 import type { MaterialVideo, StagedMaterial } from "@/lib/planner/material-groups";
 
 const OPEN: BatchHandoffGate = { allowed: true, remainingPostsToday: null };
@@ -152,5 +156,52 @@ describe("a batch may be planned before its accounts are chosen", () => {
         }),
       ),
     ).toBe(false);
+  });
+});
+
+// ─── the batch relaxation belongs to the PLAN path only ───────────────────────
+//
+// `ComposerState.batch` drops "pick at least one account". Right when planning
+// — the creator aims the row later — and wrong when posting, because
+// POST /api/posts refuses an item with no targets. The composer claimed
+// `batch: true` on BOTH paths, so on a Post batch Continue lit up on an empty
+// platforms step and every item was then refused at the END of the flow, after
+// files, caption and schedule had already been chosen. The gate exists to catch
+// that on the screen that fixes it.
+
+describe("batchRelaxesPlatforms — which path may skip account selection", () => {
+  it("relaxes a PLAN batch", () => {
+    expect(batchRelaxesPlatforms("plan", true)).toBe(true);
+  });
+
+  it("does NOT relax a POST batch — those items need targets to publish", () => {
+    expect(batchRelaxesPlatforms("post", true)).toBe(false);
+  });
+
+  it("never relaxes a single post on either path", () => {
+    expect(batchRelaxesPlatforms("plan", false)).toBe(false);
+    expect(batchRelaxesPlatforms("post", false)).toBe(false);
+  });
+
+  it("does not relax before a path is chosen", () => {
+    expect(batchRelaxesPlatforms(null, true)).toBe(false);
+  });
+
+  it("a POST batch with no accounts is blocked on the platforms step", () => {
+    expect(
+      canAdvance(
+        "platforms",
+        state({ batch: batchRelaxesPlatforms("post", true), accountIds: [] }),
+      ),
+    ).toBe(false);
+  });
+
+  it("a PLAN batch with no accounts still walks through", () => {
+    expect(
+      canAdvance(
+        "platforms",
+        state({ batch: batchRelaxesPlatforms("plan", true), accountIds: [] }),
+      ),
+    ).toBe(true);
   });
 });
