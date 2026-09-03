@@ -29,6 +29,7 @@ import {
   listRemovableRows,
   formatPlannerRowBlock,
   formatPlannerRowsNote,
+  hasStagedFootage,
   REMOVABLE_POST_STATUSES,
 } from "@/lib/inspiration/ask-planner-rows";
 import { MAX_ASK_PROPOSAL_ROWS } from "@/lib/inspiration/ask-proposal";
@@ -47,6 +48,11 @@ function row(over: Record<string, unknown> = {}) {
     creativePhase: "NOT_STARTED",
     videoId: null,
     editedVideoId: null,
+    // The real query selects this; the mapping reads it WITHOUT a fallback on
+    // purpose, so dropping the select from the query reddens these tests
+    // instead of silently zeroing the staged-clip count and weakening the
+    // delete guard that depends on it.
+    _count: { editAssets: 0 },
     ...over,
   };
 }
@@ -225,5 +231,67 @@ describe("what the model is shown", () => {
     );
     expect(block).toContain("UGC Deal: Phrasly");
     expect(block).not.toContain("camp-");
+  });
+});
+
+// ─── staged clips are footage ─────────────────────────────────────────────────
+//
+// A row can carry up to MAX_EDIT_ASSET_TOTAL_BYTES of creator clips with
+// `videoId` still null: ClipsHandoffPanel uploads PostEditAsset rows and only
+// sets `videoId` at hand-off. Four places asked "is this row empty?" and all
+// four tested `videoId` alone, so the agent offered a clip-bearing row as
+// "empty (no footage)" and Confirm cascade-deleted the clips.
+
+describe("hasStagedFootage — the one definition of footage", () => {
+  it("counts an attached video", () => {
+    expect(hasStagedFootage({ videoId: "vid-1", editAssetCount: 0 })).toBe(true);
+  });
+
+  it("counts staged clips even when videoId is null", () => {
+    expect(hasStagedFootage({ videoId: null, editAssetCount: 6 })).toBe(true);
+  });
+
+  it("is false only when there is neither", () => {
+    expect(hasStagedFootage({ videoId: null, editAssetCount: 0 })).toBe(false);
+  });
+});
+
+describe("the prompt block never calls a clip-bearing row empty", () => {
+  it("says 'has footage' for a row with staged clips and no video", () => {
+    const block = formatPlannerRowBlock(
+      {
+        scheduledAt: new Date("2026-08-25T09:00:00.000Z"),
+        description: "six clips staged, never handed off",
+        referenceVideoId: null,
+        videoId: null,
+        editAssetCount: 6,
+      },
+      1,
+    );
+    expect(block).toContain("has footage");
+    expect(block).not.toContain("empty (no footage)");
+  });
+
+  it("still says empty for a genuinely empty row", () => {
+    const block = formatPlannerRowBlock(
+      {
+        scheduledAt: new Date("2026-08-25T09:00:00.000Z"),
+        description: "nothing on this one",
+        referenceVideoId: null,
+        videoId: null,
+        editAssetCount: 0,
+      },
+      1,
+    );
+    expect(block).toContain("empty (no footage)");
+  });
+});
+
+describe("listRemovableRows carries the staged-clip count", () => {
+  it("maps _count.editAssets onto the row so callers can judge", async () => {
+    findManyMock.mockResolvedValue([row({ _count: { editAssets: 3 } })]);
+    const rows = await listRemovableRows("u1", 10, NOW);
+    expect(rows[0].editAssetCount).toBe(3);
+    expect(hasStagedFootage(rows[0])).toBe(true);
   });
 });

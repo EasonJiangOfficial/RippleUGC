@@ -168,7 +168,7 @@ type TargetRow = {
 // The honest in-memory store: the ACTUAL rows. Every mock reads/writes THIS, and
 // `history` records the (status, publishJobId) after each parent write so a test
 // can prove the row was never observable in a forbidden intermediate state.
-let db: { post: PostRow; targets: TargetRow[]; deleted: boolean };
+let db: { post: PostRow; targets: TargetRow[]; deleted: boolean; editAssets: number };
 let history: Array<{ status: string; publishJobId: string | null }>;
 
 const FUTURE = new Date(Date.now() + 60 * 60 * 1000);
@@ -227,7 +227,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
 
-  db = { post: makePost(), targets: [makeTarget()], deleted: false };
+  db = { post: makePost(), targets: [makeTarget()], deleted: false, editAssets: 0 };
   history = [];
 
   // Top-of-handler read — a superset that satisfies both PATCH (no include) and
@@ -238,7 +238,7 @@ beforeEach(() => {
       ? { id: db.post.videoId, storagePath: `videos/${db.post.videoId}.mp4` }
       : null,
     engagementSessions: [],
-    _count: { targets: db.targets.length },
+    _count: { targets: db.targets.length, editAssets: db.editAssets },
   }));
 
   // CAS: only writes (count 1) when the where-tuple still matches the live row.
@@ -554,6 +554,48 @@ describe("DELETE — parent-first locked cancellation gate (Codex F7)", () => {
     db.post = makePost({ status: "SCHEDULED", videoId: "vid-1", publishJobId: OLD_JOB });
     db.targets = [makeTarget({ status: "SCHEDULED" })];
     const res = await DELETE(delReq(), { params });
+    expect(res.status).toBe(200);
+    expect(db.deleted).toBe(true);
+  });
+
+  // REGRESSION: staged clips are footage.
+  //
+  // The guard used to read `post.videoId` alone. A row can hold up to
+  // MAX_EDIT_ASSET_TOTAL_BYTES of creator clips as PostEditAsset rows with
+  // `videoId` still null — ClipsHandoffPanel uploads them and only sets
+  // `videoId` at hand-off. PostEditAsset.post is `onDelete: Cascade`, so the
+  // delete took them with it, and the storage tail only unlinks
+  // `post.video.storagePath`, so the clip objects were orphaned with no path
+  // left in the database. Meanwhile the research agent had shown the creator a
+  // card reading "empty (no footage)".
+  it("emptyOnly=1 refuses a row holding staged clips, even with videoId null", async () => {
+    db.post = makePost({ status: "SCHEDULED", videoId: null, publishJobId: OLD_JOB });
+    db.editAssets = 6;
+    const req = new NextRequest(
+      `http://localhost/api/posts/${POST_ID}?emptyOnly=1`,
+      { method: "DELETE" },
+    );
+
+    const res = await DELETE(req, { params });
+
+    expect(res.status).toBe(403);
+    expect(spDeleteMock).not.toHaveBeenCalled();
+    expect(db.deleted).toBe(false);
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+  });
+
+  // The guard must still let a genuinely empty row through, or "refuse
+  // everything" would be a passing but useless fix.
+  it("emptyOnly=1 still deletes a row with no video and no staged clips", async () => {
+    db.post = makePost({ status: "SCHEDULED", videoId: null, publishJobId: OLD_JOB });
+    db.editAssets = 0;
+    const req = new NextRequest(
+      `http://localhost/api/posts/${POST_ID}?emptyOnly=1`,
+      { method: "DELETE" },
+    );
+
+    const res = await DELETE(req, { params });
+
     expect(res.status).toBe(200);
     expect(db.deleted).toBe(true);
   });

@@ -50,6 +50,30 @@ export interface RemovablePlannerRow extends EditorHoldRow {
   referenceVideoId: string | null;
   campaignId: string | null;
   campaignName: string | null;
+  /// Staged clips on this row. Part of {@link hasStagedFootage} — a row can
+  /// carry a gigabyte of creator clips with `videoId` still null.
+  editAssetCount: number;
+}
+
+/**
+ * Does this row hold footage the creator would lose if it were deleted?
+ *
+ * A VIDEO **or** STAGED CLIPS. `videoId` alone is not the answer: clips
+ * uploaded through ClipsHandoffPanel land as `PostEditAsset` rows and leave
+ * `videoId` null until hand-off, and `PostEditAsset.post` is `onDelete:
+ * Cascade`, so deleting the row destroys them — with no stored path left to
+ * find the storage objects by.
+ *
+ * This exists as ONE predicate because the same question is asked in four
+ * places (the prompt block, the pre-LLM refusal, the post-LLM re-check, and
+ * the emptyOnly guard in DELETE /api/posts/[id]). They drifted apart once and
+ * the creator lost clips the agent had called "empty (no footage)".
+ */
+export function hasStagedFootage(row: {
+  videoId?: string | null;
+  editAssetCount?: number;
+}): boolean {
+  return row.videoId != null || (row.editAssetCount ?? 0) > 0;
 }
 
 /**
@@ -93,6 +117,7 @@ export async function listRemovableRows(
       creativePhase: true,
       videoId: true,
       editedVideoId: true,
+      _count: { select: { editAssets: true } },
     },
   });
   return rows
@@ -108,6 +133,7 @@ export async function listRemovableRows(
       creativePhase: r.creativePhase,
       videoId: r.videoId,
       editedVideoId: r.editedVideoId,
+      editAssetCount: r._count.editAssets,
     }));
 }
 
@@ -120,11 +146,12 @@ export function formatPlannerRowBlock(
   row: Pick<RemovablePlannerRow, "scheduledAt" | "description" | "referenceVideoId"> & {
     campaignName?: string | null;
     videoId?: string | null;
+    editAssetCount?: number;
   },
   n: number,
 ): string {
   const caption = row.description.trim().replace(/\s+/g, " ").slice(0, 80);
-  const empty = row.videoId == null;
+  const empty = !hasStagedFootage(row);
   return [
     `[Planner row ${n}]`,
     `scheduled ${row.scheduledAt.toISOString()}`,

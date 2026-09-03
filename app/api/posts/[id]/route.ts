@@ -3855,7 +3855,9 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
     include: {
       video: { select: { id: true, storagePath: true } },
       engagementSessions: { select: { id: true } },
-      _count: { select: { targets: true } },
+      // `editAssets` is counted because STAGED CLIPS ARE FOOTAGE — see the
+      // emptyOnly guard below.
+      _count: { select: { targets: true, editAssets: true } },
     },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -3864,7 +3866,19 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // land an hour later; if footage was attached since then, refuse rather
   // than destroy it. The planner UI omits this flag and can still delete
   // filmed rows on purpose.
-  if (_req.nextUrl.searchParams.get("emptyOnly") === "1" && post.videoId) {
+  //
+  // ⚠️ "Footage" is a video OR staged clips — the same definition the PATCH
+  // handler uses for the hand-off gate ("hasStagedClips" above). Testing
+  // `videoId` alone let this delete a row holding up to MAX_EDIT_ASSET_TOTAL_BYTES
+  // of creator clips: `PostEditAsset.post` is `onDelete: Cascade`, so the rows
+  // went with the post, and the delete tail below only unlinks
+  // `post.video.storagePath` — the clip objects were orphaned in storage with
+  // no path left in the database to find them by. The agent had meanwhile told
+  // the creator the row was "empty (no footage)".
+  if (
+    _req.nextUrl.searchParams.get("emptyOnly") === "1" &&
+    (post.videoId || post._count.editAssets > 0)
+  ) {
     return NextResponse.json(
       { error: "This row has footage now, so it was left alone." },
       { status: 403 },

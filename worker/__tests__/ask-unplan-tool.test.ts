@@ -148,6 +148,9 @@ function plannerRow(n: number, over: Record<string, unknown> = {}) {
     creativePhase: "NOT_STARTED",
     videoId: null,
     editedVideoId: null,
+    // listRemovableRows selects this and reads it without a fallback, so the
+    // staged-clip count that gates deletion can never silently become 0.
+    _count: { editAssets: 0 },
     ...over,
   };
 }

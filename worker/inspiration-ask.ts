@@ -76,6 +76,7 @@ import {
 import {
   listRemovableRows,
   formatPlannerRowsNote,
+  hasStagedFootage,
   type RemovablePlannerRow,
 } from "@/lib/inspiration/ask-planner-rows";
 import {
@@ -1210,7 +1211,7 @@ export async function executeUnplanTool(
   // so detachRefs can take its reference off. removeRefs on that row would
   // hit DELETE /api/posts/[id] and destroy the storage object. Refuse whole.
   const deleteWithFootage = picked.filter(
-    (p) => p.action === "delete" && p.row.videoId != null,
+    (p) => p.action === "delete" && hasStagedFootage(p.row),
   );
   if (deleteWithFootage.length > 0) {
     return {
@@ -1235,7 +1236,7 @@ export async function executeUnplanTool(
   const survivors = picked.flatMap((p) => {
     const fresh = freshById.get(p.row.id);
     if (!fresh) return [];
-    if (p.action === "delete" && fresh.videoId != null) return [];
+    if (p.action === "delete" && hasStagedFootage(fresh)) return [];
     if (p.action === "detach" && fresh.referenceVideoId == null) return [];
     return [{ row: fresh, action: p.action }];
   });
