@@ -197,7 +197,7 @@ describe("RUGC-B-P1-03 — a creator whose editing jobs are all COMPLETED", () =
       const res = await DELETE(delReq());
 
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ success: true });
+      expect(await res.json()).toEqual({ ok: true });
       expect(userDeleteMock).toHaveBeenCalledOnce();
 
       // Order still holds: guard, THEN the irreversible Stripe call, THEN the
@@ -254,6 +254,8 @@ describe("RUGC-B-P1-03 — the guards this change did NOT touch still hold", () 
   it("maps a P2003 that slips past the guard to 409, never a 500", async () => {
     // Belt-and-braces: any FUTURE Restrict added under the User cascade must not
     // be able to repeat the irreversible-then-fail sequence as an unmapped 500.
+    // The mapping lives in `lib/user-delete` (RecordsMustBeKeptError) so every
+    // delete route gets it, not only the one this test happens to drive.
     userDeleteMock.mockImplementation(() => {
       throw new Prisma.PrismaClientKnownRequestError(
         'Foreign key constraint violated on the constraint: "SomeFuture_fkey"',

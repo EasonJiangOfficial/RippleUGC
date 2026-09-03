@@ -257,6 +257,28 @@ export class EditorEarningsUnpaidError extends InFlightPayoutError {
  * catch on the base class → 409, so this failure mode is handled correctly in
  * routes this change never touched.
  */
+/**
+ * A `Restrict` relation under the User cascade refused the delete (Postgres
+ * P2003) AFTER every guard passed. The guards are the real fix; this is the
+ * belt-and-braces mapping that stops any FUTURE Restrict from re-arming the
+ * irreversible-then-fail sequence (Stripe already cancelled, then a 500).
+ *
+ * Lived in the creator self-delete route until that route was removed
+ * (owner, 2026-09-03: *"Just get rid of the account deletion feature in its
+ * entirety"*). It sits in the shared function now, so the admin user delete,
+ * the admin brand delete and the brand self-delete all map it to 409 through
+ * the {@link InFlightPayoutError} narrowing they already have.
+ */
+export class RecordsMustBeKeptError extends InFlightPayoutError {
+  constructor(userId: string) {
+    super(userId);
+    this.name = "RecordsMustBeKeptError";
+    this.message =
+      "This account still has records that must be kept, so it cannot be " +
+      "deleted automatically. Please contact support.";
+  }
+}
+
 export class OutstandingEditRequestsError extends InFlightPayoutError {
   constructor(
     userId: string,
@@ -621,6 +643,12 @@ export async function deleteUserPreservingFinancials(
       err.code === "P2025"
     ) {
       throw new UserNotFoundError(userId);
+    }
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2003"
+    ) {
+      throw new RecordsMustBeKeptError(userId);
     }
     throw err;
   }
