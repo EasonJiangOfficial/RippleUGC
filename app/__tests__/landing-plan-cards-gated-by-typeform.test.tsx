@@ -28,6 +28,7 @@ import { render, screen, cleanup, waitFor } from "@testing-library/react";
 
 import { ANSWERS_KEY } from "@/components/pricing/flow/storage";
 import { FLOW_DEFAULTS } from "@/lib/landing/earnings-flow";
+import { NEED_DEFAULTS } from "@/components/pricing/flow/recommend";
 
 /* ── The decorative half of the page, stubbed ──────────────────────────── */
 vi.mock("next/dynamic", () => ({
@@ -150,9 +151,14 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
   it("renders the cards on load when the answers are already saved", async () => {
     window.localStorage.setItem(
       ANSWERS_KEY,
+      // `v: 2` with `needs`: since the plan chapter landed, a `v: 1` payload
+      // is an INCOMPLETE run (it predates the plan questions) and readAnswers
+      // discards it — so a v1 fixture here would be testing the stale/locked
+      // branch, not the "already saved" one.
       JSON.stringify({
-        v: 1,
+        v: 2,
         answers: FLOW_DEFAULTS,
+        needs: NEED_DEFAULTS,
         answeredAt: new Date().toISOString(),
       }),
     );
@@ -179,8 +185,9 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
     window.localStorage.setItem(
       ANSWERS_KEY,
       JSON.stringify({
-        v: 1,
+        v: 2,
         answers: FLOW_DEFAULTS,
+        needs: NEED_DEFAULTS,
         answeredAt: longAgo.toISOString(),
       }),
     );
