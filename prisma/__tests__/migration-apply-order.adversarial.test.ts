@@ -88,10 +88,57 @@ function tablesRequired(sql: string): Map<string, string> {
   for (const m of sql.matchAll(/REFERENCES\s+(?:"public"\s*\.\s*)?"([^"]+)"/gi)) {
     out.set(m[1], `REFERENCES "${m[1]}"`);
   }
+  const guarded = tablesBehindAnExistenceGuard(sql);
   for (const m of sql.matchAll(
     /ALTER\s+TABLE\s+(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?(?:"public"\s*\.\s*)?"([^"]+)"/gi,
   )) {
+    // An ALTER that only ever runs when the table is already there cannot raise
+    // 42P01, so it is not a REQUIREMENT on apply order — see below.
+    if (guarded.has(m[1])) continue;
     if (!out.has(m[1])) out.set(m[1], `ALTER TABLE "${m[1]}"`);
+  }
+  return out;
+}
+
+/**
+ * Tables this migration explicitly tests for EXISTENCE before touching, via a
+ * `DO $$ ... IF EXISTS (SELECT 1 FROM information_schema.tables ... table_name =
+ * 'X') ... $$` block.
+ *
+ * ⚠️ WHY THIS EXEMPTION EXISTS, AND WHY IT IS NARROW.
+ * `20260730005000_repair_editor_profile_and_batch_operation_shape` deliberately
+ * sorts BEFORE the migrations that CREATE "EditorProfile" and "BatchOperation":
+ * its whole job is to reconcile the SHAPE those tables already have ON
+ * PRODUCTION, ahead of a pending index that needs the columns. On an empty
+ * database the tables do not exist yet at that point, which is exactly why every
+ * ALTER in it sits inside one of these guards and the file is a complete no-op
+ * from zero.
+ *
+ * Without this, the check above reports a 42P01 that provably does not happen:
+ * `integration/migration-chain-replay.integration.test.ts` replays the whole
+ * chain from an EMPTY database against a real Postgres and it applies clean. A
+ * heuristic that contradicts an executed replay is the thing that is wrong, so
+ * the heuristic is what gets fixed — the migration is not weakened to satisfy it.
+ *
+ * The exemption is keyed on the table NAME the guard itself mentions, so a DO
+ * block that checks for table X and then alters table Y still reports Y. Only
+ * `information_schema.tables` is recognised — `to_regclass` guards elsewhere in
+ * the chain are for CONSTRAINTS on tables that already exist by then, and are
+ * deliberately left subject to the ordering check.
+ */
+function tablesBehindAnExistenceGuard(sql: string): Set<string> {
+  const out = new Set<string>();
+  for (const block of sql.matchAll(/DO\s+\$\$([\s\S]*?)\$\$/gi)) {
+    const body = block[1];
+    if (!/information_schema\.tables/i.test(body)) continue;
+    for (const m of body.matchAll(/table_name\s*=\s*'([^']+)'/gi)) {
+      // Only if this block's ALTERs actually target the guarded table.
+      const altersIt = new RegExp(
+        `ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(?:IF\\s+EXISTS\\s+)?(?:"public"\\s*\\.\\s*)?"${m[1]}"`,
+        "i",
+      ).test(body);
+      if (altersIt) out.add(m[1]);
+    }
   }
   return out;
 }
