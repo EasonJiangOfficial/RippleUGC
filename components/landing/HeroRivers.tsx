@@ -33,6 +33,11 @@ const WaterRiverCanvas = dynamic(() => import("./WaterRiverCanvas"), {
   ssr: false,
 });
 
+/** Remounts allowed after a lost WebGL context, and the (growing) pause
+ *  before each one. */
+const GL_REMOUNT_CAP = 3;
+const GL_REMOUNT_DELAY_MS = 1500;
+
 export function HeroRivers() {
   const t = useEditorT("landing");
   const reduced = useReducedMotion() ?? false;
@@ -52,11 +57,21 @@ export function HeroRivers() {
   );
   const onReady = useCallback(() => setGlReady(true), []);
   // A lost GPU context: show the DOM rivers again and remount the canvas under
-  // a new key so it rebuilds its context and textures from scratch.
+  // a new key so it rebuilds its context and textures from scratch — after a
+  // pause, and at most a few times. Right after a loss the browser can hand
+  // out contexts that are born lost; remounting instantly on each one looped
+  // forever (measured: hundreds of lost/remount pairs in 3s). Past the cap the
+  // DOM rivers simply stay, which is the same picture as "no WebGL".
   const [canvasKey, setCanvasKey] = useState(0);
+  const lossCount = useRef(0);
   const onLost = useCallback(() => {
     setGlReady(false);
-    setCanvasKey((k) => k + 1);
+    lossCount.current += 1;
+    if (lossCount.current > GL_REMOUNT_CAP) return;
+    window.setTimeout(
+      () => setCanvasKey((k) => k + 1),
+      GL_REMOUNT_DELAY_MS * lossCount.current,
+    );
   }, []);
 
   return (
