@@ -79,24 +79,6 @@ const config: Config = {
   				'Georgia',
   				'serif'
   			],
-  			// ANTON, the block face. Opt-in per element (`font-block`) and used
-  			// by exactly one surface: the landing page's word-stack section.
-  			// Owner, 2026-09-03, on a Druk-style reference: *"the words should
-  			// be huge and all caps bold like this"*.
-  			//
-  			// ⛔ NOT IN THE `sans` STACK, AND NOT A HEADING FACE. It is an
-  			// ultra-condensed display cut with one weight (400) and no italic:
-  			// legible at 10rem in caps, unreadable as body copy. Impact is the
-  			// fallback because it is the only ultra-condensed face that is
-  			// actually installed everywhere; the generic keyword is last so a
-  			// system with neither still gets something narrow.
-  			block: [
-  				'var(--font-block)',
-  				'Anton',
-  				'Impact',
-  				'Haettenschweiler',
-  				'sans-serif'
-  			],
   			// PP Mondwest, the pixel serif. Opt-in per element (`font-pixel`).
   			pixel: [
   				'var(--font-pixel)',

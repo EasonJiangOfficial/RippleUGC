@@ -7,28 +7,40 @@
  * to do this cool scrolling effect where, as you scroll, big words should come
  * down and kind of stack on top of each other, Also implement ease scrolling on
  * the site, the words should be editing, warmup, posting, inspo, and have cool
- * graphics with animations too … The section should be the full viewport and it
- * should be like a white background and then some words come down as blue and
- * some black."*
+ * graphics with animations too"*, and *"Have the words on the right side of the
+ * screen and then on the left should be like a Cool animated graphic of the
+ * thing."*
  *
- * …and, on the layout: *"Have the words on the right side of the screen and
- * then on the left should be like a Cool animated graphic of the thing."*
- *
- * Then, having seen it running (*"I like the second section"*), two more:
+ * Then, watching it run on his own dev server (*"I like the second section"*),
+ * three more rounds of direction. In order, and all of them load-bearing:
  *
  *   · *"i want the text to be like huge and bold and stack on top of eachother
- *     like blocks almost, like it should feel 3dish and the text is on th
- *     right half while the left half of the screen is the animations and
- *     effects fully it should cover the full left half of the viewport while
- *     the right is the text, fill the screen"*
- *   · *"the words should be huge and all caps bold like this"* — with a
- *     reference of ultra-condensed Druk-style display type.
+ *     like blocks almost ... it should cover the full left half of the viewport
+ *     while the right is the text, fill the screen"*
+ *   · *"the words should be huge and all caps bold like this"*
+ *   · *"for the second section there should be no margin and there should be a
+ *     clear division from left and right section, make the right side all blue
+ *     and left side white, and the words stack bottom left also remove the
+ *     shadow and use the old font I dont like this new font, there can be
+ *     margin in the left section with the animations and stuff"*
+ *   · *"as you scroll and it moves onto the next word in the second section it
+ *     should get crossed out"*
+ *
+ * ═══ WHAT THE LAST ROUND CHANGED, AND WHAT IT DELETED ══════════════════════
+ * The panel is a hard 50/50 with a seam, not a centred column: WHITE left,
+ * SOLID BLUE right, edge to edge, no gutter between them and no margin around
+ * the section. The words sit in the BOTTOM-LEFT of the blue panel.
+ *
+ * ⛔ THREE THINGS FROM THE PREVIOUS ROUND ARE GONE, NOT DISABLED:
+ *   · the 3D extrude (*"remove the shadow"*). It was nine offset copies in a
+ *     pale blue-grey; on a solid blue panel it had nothing to sit on anyway.
+ *   · the blue/black alternation, which the blue panel made impossible.
  *
  * ═══ HOW IT WORKS ══════════════════════════════════════════════════════════
  * The `<section>` is a 400svh SCROLL TRACK containing one PINNED stage
  * (`position: sticky`). The visitor scrolls the track; the stage does not
- * move; `useScroll` turns the track's progress into 0..1 and every word and
- * every scene is a pure function of that number
+ * move; `useScroll` turns the track's progress into 0..1 and every word, every
+ * strike and every scene is a pure function of that number
  * (`components/landing/word-stack-motion.ts`).
  *
  * ⛔ THIS IS NOT SCROLL-JACKING, AND THE DISTINCTION IS THE WHOLE DESIGN.
@@ -65,109 +77,118 @@ import {
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   WORD_STACK_TRACK_VH,
+  contentProgress,
+  floodProgress,
   WORD_STACK_WORDS,
   sceneOpacity,
   sceneProgress,
   wordOffsetPercent,
   wordOpacity,
+  wordStrike,
 } from "./word-stack-motion";
-import {
-  WORD_STACK_BLUE,
-  WORD_STACK_EXTRUDE,
-  WORD_STACK_INK,
-  WORD_STACK_SCENES,
-} from "./WordStackScenes";
+import { WORD_STACK_SCENES } from "./WordStackScenes";
+
+/**
+ * The two panels. Owner: *"make the right side all blue and left side white"*.
+ *
+ * ⛔ CONSTANTS, NOT `bg-white` / `bg-blue-600`.
+ * `__tests__/design/no-hardcoded-palette.test.ts` bans both families, and not
+ * out of tidiness: its `white`/`black` alternation was added after a
+ * severity-1 sweep found a Bio textarea painted `border-white/10 bg-white/5`
+ * on a #FFFFFF card, measuring 1.00:1 — a field that was literally not there.
+ *
+ */
+const PAPER = "#FFFFFF";
+/**
+ * ⚠️ THE PANEL IS INTERNATIONAL KLEIN BLUE, AND IT IS A TOKEN BECAUSE THE
+ * HAND-OFF DEPENDS ON IT. Owner: *"when you reach the bottom of the second
+ * section the blue from the right section should flood and cover the screen
+ * like water and thats the transition to the 3rd section"*. Section three is
+ * a full page of this colour, so the two read as one surface — and two
+ * hard-coded hexes in two files drift by a digit and put a visible band
+ * between them. `--landing-blue` is declared once in `app/globals.css`.
+ *
+ * ⛔ NOT Ripple blue (`#2563eb`), which this panel was for one round. That is
+ * the PRODUCT's blue — every button and link in the app — and a marketing
+ * ground is not the same job.
+ */
+const PANEL = "var(--landing-blue)";
+
+/**
+ * ⛔ ALL FOUR WORDS ARE WHITE, AND THE ALTERNATION IS GONE BECAUSE THE BLUE
+ * PANEL KILLED IT — this is a measurement, not a preference.
+ *
+ * The words used to alternate Ripple blue and near-black on white, which the
+ * owner asked for when the panel was white (*"some words come down as blue and
+ * some black"*). Then: *"all the text stacking on top should be white since
+ * the background is blue"*. On Klein `#002FA7` (relative luminance 0.0645):
+ *
+ *   · white  #FFFFFF -> 9.19:1  ✓ passes AAA at any size
+ *   · ink    #0B1220 -> 1.24:1  ✗ effectively invisible
+ *   · tint   #BFDBFE -> 6.51:1  ✓ passes, but reads as a faded white
+ *
+ * So the alternation is not a preference that was dropped, it is a
+ * measurement: on this ground the second colour is either unreadable or looks
+ * like a mistake. The progression through the four is carried by the
+ * STRIKE-THROUGH instead, which says more than a colour change did.
+ */
+const WORD_ON_BLUE = PAPER;
 
 /**
  * ═══ THE TYPE ══════════════════════════════════════════════════════════════
- * Owner, with a Druk-style reference: *"the words should be huge and all caps
- * bold like this"*, and *"huge and bold and stack on top of eachother like
- * blocks almost"*.
+ * Owner, 2026-09-03, pointing at eindhovendesigndistrict.com: *"use this font
+ * on this website instead for section 2"*, and then *"dont make it all caps
+ * anymore"*.
  *
- * ⛔ INTER CANNOT DO THIS, WHICH IS WHY A FACE WAS ADDED. Inter Black is a
- * text face at its heaviest: upright, open counters, generous sidebearings.
- * Set four short words in it at 10rem and you get four wide, airy lines, not
- * blocks. `font-block` is ANTON (`app/layout.tsx`, `--font-block`) — an
- * ultra-condensed display cut whose caps are tall, narrow and nearly
- * counterless, so a stack of four reads as a masonry wall.
+ * ⚠️ THIS SETTING HAS BEEN THROUGH FOUR ROUNDS AND THE HISTORY IS THE POINT,
+ * because the obvious next move is to reach for another display face and it
+ * has already been tried twice:
  *
- * ⛔ CAPS, AND THE `<span>` DOES IT, NOT THE CATALOGUE. The four keys hold
- * "editing" / "warmup" / … in lower case in every locale; `text-transform`
- * makes them shout. That way a translator is never asked to type in caps, a
- * language with no case (none of the five, but the rule is free) degrades to
- * its own forms, and the SPOKEN string a screen reader gets is the ordinary
- * word rather than an initialism.
+ *   1. Inter `font-extrabold`, lower case — the first build.
+ *   2. ANTON, caps, on a Druk-style reference (*"huge and all caps bold like
+ *      this"*).
+ *   3. Inter `font-black`, caps (*"use the old font I dont like this new
+ *      font"*) — then *"this is so ugly"*, so Anton came back.
+ *   4. Here. That Eindhoven site sets Helvetica Now Display Bold, which is
+ *      Monotype, paid, and not on this machine or licensed for it. INTER is
+ *      the closest free face to it — a neo-grotesque with the same upright
+ *      skeleton — and it is already the site font, so this costs ZERO extra
+ *      font bytes. Anton's `next/font` import, its `--font-block` variable
+ *      and its `tailwind.config.ts` family are removed rather than left
+ *      dangling: an unused webfont is a real download for a face nothing
+ *      renders.
  *
- * ⚠️ CAPS IS ALSO WHAT MAKES THE 0.82 LINE HEIGHT SAFE. Latin capitals have
- * no descenders, so the clipping mask each word sits in (see `StackedWord`)
- * can be tight against the cap height without cutting anything. The same
- * setting in lower case would have eaten the tails of "editing", "posting"
- * and "inspo".
+ * ⛔ LOWER CASE, EXACTLY AS THE CATALOGUE STORES IT. No `text-transform` any
+ * more; the keys hold "editing" / "warmup" / "posting" / "inspo" and that is
+ * what renders, which is also what the owner first wrote them as.
  *
- * ⚠️ TWO SIZES, BECAUSE `vw` IS THE VIEWPORT AND THE COLUMN IS NOT. Below
- * `md` the stack has the WHOLE width; at `md` and up it has half of it. One
- * `clamp` cannot serve both: tuned to fill the half at 1440 it overflows the
- * full width at 375, and tuned for 375 it leaves a third of the desktop half
- * empty — which is what the first build did, and what *"fill the screen"*
- * rules out.
+ * ⚠️ AND THAT IS WHY THE MASK NEEDS PADDING AGAIN. Capitals have no
+ * descenders, which is what made a 0.82 line box safe in round 3. Lower case
+ * puts a tail under "editing", "posting" and "inspo", so the slot each word is
+ * clipped to has to be TALLER than the line spacing — see `StackedWord`.
  *
- *   · mobile  `clamp(3.2rem, 24vw, 6.5rem)` — 24vw is 90px at 375, where
- *     "WARMUP" (the widest of the four, about 3.4em in this face) is 305px
- *     inside 335px of usable width. The stack then runs to about 42% of the
- *     viewport with the scene above it, which is as much as both can have.
- *   · `md` up `clamp(2.6rem, 11.2vw, 12rem)` — 161px at 1440, so "WARMUP" is
- *     about 546px inside the 624px the half leaves after its padding, and the
- *     four masked boxes come to roughly 590px of an 844px stage.
- *
- * The `12rem` ceiling stops the words outgrowing the half on a very wide
- * display, where 11.2vw would otherwise run past 200px.
+ * ⚠️ TWO SIZES, BECAUSE `vw` IS THE VIEWPORT AND THE PANEL IS NOT. Below `md`
+ * the stack has the whole width; at `md` and up it has half of it. One
+ * `clamp` cannot serve both: tuned to fill the half at 1440 it overflows at
+ * 375, and tuned for 375 it leaves a third of the desktop panel empty — which
+ * is what an earlier build did, and what *"fill the screen"* rules out.
+ * Both stops are down from the Anton round: Inter's lower case is
+ * substantially wider than an ultra-condensed cap, and "posting" is the word
+ * that decides it.
  */
 const WORD_TYPE_CLASS =
-  "text-[clamp(3.2rem,24vw,6.5rem)] md:text-[clamp(2.6rem,11.2vw,12rem)]";
-/** Cap-tight. Safe only because the words are set in capitals — see above. */
-const WORD_LEADING = 0.82;
-
+  "text-[clamp(3rem,22vw,6rem)] md:text-[clamp(2.4rem,10.5vw,11rem)]";
 /**
- * The section's ground. Owner: *"it should be like a white background"*.
- *
- * ⛔ A CONSTANT, NOT `bg-white`. `__tests__/design/no-hardcoded-palette.test.ts`
- * bans the whole `bg-white` / `text-white/N` family, and not out of tidiness:
- * that alternation was added after a severity-1 sweep found a Bio textarea
- * painted `border-white/10 bg-white/5` on a #FFFFFF card, measuring 1.00:1 —
- * a field that was literally not there. The ground is stated once, here, and
- * the pinned stage repeats it because a `position: sticky` element with a
- * transparent background shows the track scrolling behind it.
+ * Owner: line spacing around 0.9. This is the LINE SPACING, not the box the
+ * word is clipped to — `StackedWord` explains why those are two numbers now.
  */
-const PAPER = "#FFFFFF";
-
-const toneColor = (tone: "blue" | "ink") =>
-  tone === "blue" ? WORD_STACK_BLUE : WORD_STACK_INK;
-
+const WORD_LEADING = 0.9;
 /**
- * THE 3D. Owner: *"stack on top of eachother like blocks almost, like it
- * should feel 3dish"*.
- *
- * ⛔ NOT A BLUR, AND NOT A GRADIENT. A soft drop shadow makes type look like
- * it is floating above paper; the owner asked for BLOCKS. This is a hard
- * extrude: a run of offset copies with no blur at all, stepping down and to
- * the right, so each word reads as a solid slab with a visible side.
- *
- * ⚠️ ONE LIGHT SOURCE FOR THE WHOLE SECTION, which is why the side is a
- * single pale constant rather than a tint of each word's own colour. Extruding
- * the blue word in dark blue and the black word in grey would light the two
- * from opposite directions — a detail nobody names and everybody feels.
- *
- * ⚠️ IT COSTS NOTHING TO ANIMATE. `text-shadow` is painted once per word and
- * never changes; the fall is a `transform` on the same element, so the extrude
- * rides along on the compositor rather than being re-rasterised per frame.
- * Expressed in `em` so it scales with the `clamp()` instead of turning into a
- * hairline at 1440 and a slab at 375.
+ * The slack under the baseline, for the descenders in "editing", "posting"
+ * and "inspo" plus the settle (a word overshoots its slot by 8% and is shoved
+ * up to 5% further when the next one lands on it).
  */
-const EXTRUDE_STEPS = 9;
-const BLOCK_SHADOW = Array.from({ length: EXTRUDE_STEPS }, (_, i) => {
-  const d = ((i + 1) * 0.014).toFixed(3);
-  return `${d}em ${d}em 0 ${WORD_STACK_EXTRUDE}`;
-}).join(", ");
+const WORD_TAIL = "0.24em";
 
 /* ─────────────────────────────────────────────────────────────────────────── */
 
@@ -193,7 +214,7 @@ export function WordStack() {
   });
 
   /**
-   * ⚠️ A REAL `MotionValue`, AND THE FIRST DRAFT'S BUG. The reduced-motion
+   * ⚠️ A REAL `MotionValue`, AND AN EARLIER DRAFT'S BUG. The reduced-motion
    * branch needs a value that never moves, and the obvious shortcut —
    * `{ get: () => 1 } as unknown as MotionValue<number>` — TYPE-CHECKS AND
    * THEN THROWS: `useTransform` SUBSCRIBES to what it is given, and a stub
@@ -209,11 +230,30 @@ export function WordStack() {
    */
   const frozen = useMotionValue(0.999);
 
-  const words = WORD_STACK_WORDS.map(({ key, tone }) => ({
-    tone,
+  /**
+   * ⚠️ TWO TIMELINES OUT OF ONE TRACK. The last viewport of the 500svh track
+   * belongs to the flood, so the words and the scenes run on `contentScroll`
+   * (the first 80% re-mapped to a full 0..1) and the flood runs on `flood`
+   * (the last 20%, likewise). Without the split, adding the flood would have
+   * stretched every word landing across it — the same animation, 25% slower,
+   * with the last word arriving mid-flood.
+   */
+  const contentScroll = useTransform(scrollYProgress, contentProgress);
+  const flood = useTransform(scrollYProgress, floodProgress);
+  /**
+   * ⚠️ HOISTED ABOVE THE REDUCED-MOTION EARLY RETURN, BECAUSE HOOKS ARE. These
+   * two were written inline in the animated branch's JSX, which puts a
+   * `useTransform` call AFTER a conditional `return` — the Rules of Hooks
+   * violation that `next build` fails on, and one that would also have
+   * changed the hook count the first time a visitor's media query flipped.
+   */
+  const sinkY = useTransform(flood, [0, 1], [0, 46]);
+  const sinkScale = useTransform(flood, [0, 1], [1, 0.93]);
+
+  const words = WORD_STACK_WORDS.map(({ key }) => ({
     // i18n: the four words ARE copy and are translated in all five locales —
     // see the `wordStack.*` block in lib/i18n/en/landing/page.ts. They are
-    // stored lower case and shouted by CSS; see the WORD_TYPE docblock.
+    // stored lower case and shouted by CSS; see the type docblock.
     text: t(`wordStack.${key}`),
   }));
 
@@ -224,47 +264,54 @@ export function WordStack() {
      ⛔ NOT "the same section with the animations switched off". A pinned
      400svh track whose contents never change is four blank viewports of
      scrolling, which is worse than the animation it replaces. The track, the
-     pin and the cross-fade all go: each word sits beside its own scene, at
-     rest, in one ordinary column. Nothing is hidden and nothing is skipped. */
+     pin and the cross-fade all go: each word sits on its own blue panel beside
+     its own scene, at rest. Nothing is hidden and nothing is skipped — the
+     three passed words arrive already crossed out, which is the END STATE of
+     the animation rather than an omission of it. */
   if (still) {
     return (
-      <section
-        id="word-stack"
-        aria-labelledby="word-stack-heading"
-        className="py-16 md:py-24"
-        style={{ background: PAPER }}
-      >
+      <section id="word-stack" aria-labelledby="word-stack-heading">
         <h2 id="word-stack-heading" className="sr-only">
           {t("wordStack.heading")}
         </h2>
-        <ol className="mx-auto flex w-[90vw] max-w-[1200px] flex-col gap-20">
+        <ol>
           {words.map((word, i) => {
             const Scene = WORD_STACK_SCENES[i];
             return (
-              <li
-                key={word.text}
-                className="flex flex-col items-center gap-8 md:flex-row md:gap-12"
-              >
-                <div className="h-[46svh] w-full md:w-1/2">
+              <li key={word.text} className="flex flex-col md:flex-row">
+                <div
+                  className="h-[46svh] w-full p-5 md:h-[70svh] md:w-1/2 md:p-10"
+                  style={{ background: PAPER }}
+                >
                   {/* A frozen MotionValue: the scenes take one, and at a fixed
                       value each renders its own finished state. */}
                   <Scene progress={frozen} />
                 </div>
-                <p
-                  className={`w-full font-block uppercase md:w-1/2 ${WORD_TYPE_CLASS}`}
-                  style={{
-                    lineHeight: WORD_LEADING,
-                    letterSpacing: "-0.01em",
-                    color: toneColor(word.tone),
-                    textShadow: BLOCK_SHADOW,
-                  }}
+                <div
+                  className="flex w-full items-end px-5 py-10 md:h-[70svh] md:w-1/2 md:px-10"
+                  style={{ background: PANEL }}
                 >
-                  {word.text}
-                </p>
+                  <p
+                    className={`font-extrabold ${WORD_TYPE_CLASS}`}
+                    style={{
+                      lineHeight: WORD_LEADING,
+                      letterSpacing: "-0.035em",
+                      color: WORD_ON_BLUE,
+                    }}
+                  >
+                    <StrikeableWord text={word.text} strike={wordStrike(1, i)} />
+                  </p>
+                </div>
               </li>
             );
           })}
         </ol>
+        {/* ⚠️ THE HAND-OFF STILL HAS TO BE SEAMLESS WITHOUT THE FLOOD. A
+            reduced-motion visitor gets no sweeping water, but they must not
+            get a white band between this section and the blue one below it
+            either. The last row already ends on the panel colour; this band
+            guarantees it spans the full width rather than half. */}
+        <div className="h-[12svh] w-full" style={{ background: PANEL }} />
       </section>
     );
   }
@@ -278,7 +325,12 @@ export function WordStack() {
       // ⛔ NO `scroll-snap-align` HERE. The page is a `y proximity` snap
       // container for the typeform stage below; a second opt-in would make
       // this section compete with it for the same gesture.
-      style={{ background: PAPER, height: `${WORD_STACK_TRACK_VH}svh` }}
+      // ⚠️ THE TRACK'S OWN GROUND IS THE BLUE, NOT WHITE. The pinned stage
+      // covers the viewport, so this is only ever seen in the 56px strip
+      // behind the fixed nav and for the instant the stage unpins at the very
+      // bottom. Both of those moments are AFTER the flood, so white there is
+      // the one visible seam between this section and the blue one below it.
+      style={{ background: PANEL, height: `${WORD_STACK_TRACK_VH}svh` }}
     >
       <h2 id="word-stack-heading" className="sr-only">
         {t("wordStack.heading")}
@@ -287,64 +339,102 @@ export function WordStack() {
       <div
         className="sticky overflow-hidden"
         style={{
-          background: PAPER,
           top: "var(--nav-height)",
           height: "calc(100svh - var(--nav-height))",
         }}
       >
-        {/* ⚠️ A TRUE 50/50 OF THE VIEWPORT, EDGE TO EDGE, AND NO COLUMN.
-            Owner: *"the text is on th right half while the left half of the
-            screen is the animations and effects fully it should cover the full
-            left half of the viewport while the right is the text, fill the
-            screen"*.
+        {/* ⚠️ A TRUE 50/50 OF THE VIEWPORT, EDGE TO EDGE, WITH A HARD SEAM.
+            Owner: *"there should be no margin and there should be a clear
+            division from left and right section"*.
 
-            This is why there is no `max-w-[1200px] mx-auto` here and no card
-            around the scene. The first build put both halves inside the same
-            1180px column the rest of the page uses, which on a 1440 display
-            left 130px of white down each edge and made a "full viewport"
-            section read as a boxed figure. The stage is `w-full` and the two
-            halves are exactly half of it.
+            So there is no `max-w` column here, no `mx-auto`, no gutter and no
+            border between the halves — the division IS the colour change, and
+            a 1px rule or a gap would only soften the one thing he asked to be
+            clear. An earlier build put both halves inside the same 1180px
+            column the rest of the page uses, which on a 1440 display left
+            130px of white down each edge and made a full-viewport section read
+            as a boxed figure.
 
-            Below `md` it stacks: scene above at a capped height, words below,
-            both still inside one viewport. */}
+            Below `md` it stacks: the white scene panel above at a capped
+            height, the blue word panel filling the rest, both in one viewport
+            and still edge to edge. */}
         <div className="flex h-full w-full flex-col md:flex-row">
-          {/* ── LEFT HALF: one container, four scenes, cross-faded in step
-                 with the landings. `py` only, so a scene is never cut off by
-                 the viewport edge while still filling the half. ── */}
-          {/* ⚠️ NO PADDING ON THIS BOX — IT WOULD DO NOTHING. Its children
-                 are `absolute inset-0`, and `inset-0` resolves against the
-                 PADDING BOX, so padding here is simply ignored. The first
-                 build put `py-8` here and the 1440 capture showed the phone
-                 running off both the top and the bottom of the viewport. The
-                 inset lives on `SceneLayer` instead. */}
-          <div className="relative h-[36svh] w-full shrink-0 md:h-full md:w-1/2">
-            {WORD_STACK_SCENES.map((Scene, i) => (
-              <SceneLayer
-                key={i}
-                index={i}
-                progress={scrollYProgress}
-                Scene={Scene}
-              />
-            ))}
-          </div>
+          {/* ── LEFT PANEL, WHITE: one container, four scenes, cross-faded in
+                 step with the landings. Owner: *"there can be margin in the
+                 left section with the animations and stuff"* — so this half
+                 alone is allowed an inset, which `SceneLayer` carries. ── */}
+          <motion.div
+            className="relative z-0 h-[36svh] w-full shrink-0 md:h-full md:w-1/2"
+            style={{ background: PAPER }}
+          >
+            <motion.div
+              className="absolute inset-0"
+              // The scene SINKS as the water reaches it, rather than simply
+              // being painted over. Transform only: the flood layer above is
+              // opaque, so this is the last thing the visitor sees of it.
+              style={{
+                y: sinkY,
+                scale: sinkScale,
+                willChange: "transform",
+              }}
+            >
+              {WORD_STACK_SCENES.map((Scene, i) => (
+                <SceneLayer
+                  key={i}
+                  index={i}
+                  progress={contentScroll}
+                  Scene={Scene}
+                />
+              ))}
+            </motion.div>
+          </motion.div>
 
-          {/* ── RIGHT HALF: the stack.
+          {/* ── THE FLOOD. It sits ABOVE the white panel and BELOW the blue
+                 one (z-10 against z-0 and z-20), which is the whole trick: it
+                 sweeps in from the seam, is invisible while it is over the
+                 blue half because it IS that blue, and emerges over the white
+                 half without ever painting over the words. ── */}
+          <FloodLayer flood={flood} />
+
+          {/* ── RIGHT PANEL, BLUE: the stack, in its BOTTOM-RIGHT corner,
+                 PILING UPWARD. Owner: *"the text should stack from the bottom
+                 up and on the far right bottom my bad"*.
+
+              ⚠️ `flex-col-reverse` IS THE WHOLE MECHANISM, AND IT IS NOT A
+              REORDERING OF THE CONTENT. The `<li>`s stay in the owner's order
+              in the DOM — editing, warmup, posting, inspo — so a screen reader
+              and the page source still read the pipeline forwards. What
+              reverses is only which end of the column each one is PAINTED at,
+              so the first word lands lowest and every later one lands on top
+              of the pile.
+
+              ⛔ AND THAT IS WHAT FINALLY MAKES THE PHYSICS RIGHT. Piling
+              DOWNWARD meant each new word landed UNDER the ones already
+              there, which is not a thing that happens; the impact shove in
+              `wordOffsetPercent` was pushing the pile the wrong way too. Now a
+              block lands on the top of the stack and drives the ones beneath
+              it down, which is what the shove was always modelling.
+
+              `items-end` is the bottom edge; `text-end` and `pe-` are the
+              right in a language that reads left to right — and the left for
+              an Urdu reader, which is what "far right" means to them.
 
               ⚠️ EVERY SLOT IS RESERVED FROM THE FIRST FRAME. The four `<li>`s
               are always in the layout at full height and only their TRANSFORM
               and OPACITY change, so the stack never reflows mid-scroll — the
-              one thing that would guarantee dropped frames on a 400svh track.
-              It is also why they are still a real ordered list to a screen
-              reader before a single pixel has moved. ── */}
-          <div className="flex w-full flex-1 items-center px-5 md:w-1/2 md:px-8 lg:px-12">
-            <ol className="w-full">
+              one thing that would guarantee dropped frames on a 500svh
+              track. ── */}
+          <div
+            className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-4 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-6"
+            style={{ background: PANEL }}
+          >
+            <ol className="flex w-full flex-col-reverse text-end">
               {words.map((word, i) => (
                 <StackedWord
                   key={word.text}
                   index={i}
                   text={word.text}
-                  tone={word.tone}
-                  progress={scrollYProgress}
+                  progress={contentScroll}
                 />
               ))}
             </ol>
@@ -358,23 +448,71 @@ export function WordStack() {
 /* ─── One word ────────────────────────────────────────────────────────────── */
 
 /**
- * Split out because it owns two `useTransform` calls, and a hook inside a
+ * The word plus the rule that crosses it out. Shared by the animated and the
+ * reduced-motion branches so there is one piece of markup to keep in step.
+ *
+ * Owner, 2026-09-03: *"as you scroll and it moves onto the next word in the
+ * second section it should get crossed out"*.
+ *
+ * ⚠️ `scaleX`, NOT A WIDTH. The rule is full width from the first frame and is
+ * squashed to nothing; growing a `width` would lay the line out again on every
+ * scroll frame, which is the one thing a 400svh scrubbed section cannot
+ * afford. Where it grows FROM is set in `app/globals.css` on
+ * `[data-word-strike]`, not inline, so an RTL reader gets a line that draws
+ * from the start of the word rather than backwards into it — an inline
+ * `transformOrigin` would beat the `[dir="rtl"]` override.
+ *
+ * ⛔ NOT `text-decoration: line-through`. It cannot be animated, its thickness
+ * is at the font's discretion, and at this size the browser's rule is a
+ * hairline lost against 200px of white capital.
+ */
+function StrikeableWord({
+  text,
+  strike,
+}: {
+  text: string;
+  strike: number | MotionValue<number>;
+}) {
+  return (
+    <span className="relative inline-block align-top">
+      {text}
+      <motion.span
+        data-word-strike
+        aria-hidden="true"
+        // ⚠️ 0.5em, MEASURED, NOT CENTRED ON THE BOX. In a 0.9em line box
+        // Inter's baseline sits about 0.815em down and its x-height is about
+        // 0.52em, so the middle of the lower-case letterforms is near 0.55em
+        // — not 0.45em, which is where "centre the rule in its box" would put
+        // it. The first pass used 0.4em and the capture showed the line
+        // cutting across the TOP of the x-height rather than through it.
+        className="pointer-events-none absolute inset-x-0 top-[0.5em] block h-[0.075em]"
+        style={{
+          background: WORD_ON_BLUE,
+          scaleX: strike,
+          willChange: "transform",
+        }}
+      />
+    </span>
+  );
+}
+
+/**
+ * Split out because it owns three `useTransform` calls, and a hook inside a
  * `.map()` callback breaks the Rules of Hooks — an error, not a warning, in
  * this repo's `next build`.
  */
 function StackedWord({
   index,
   text,
-  tone,
   progress,
 }: {
   index: number;
   text: string;
-  tone: "blue" | "ink";
   progress: MotionValue<number>;
 }) {
   const y = useTransform(progress, (p) => `${wordOffsetPercent(p, index)}%`);
   const opacity = useTransform(progress, (p) => wordOpacity(p, index));
+  const strike = useTransform(progress, (p) => wordStrike(p, index));
 
   /**
    * ⛔ EVERY WORD IS CLIPPED TO ITS OWN LINE BOX, AND THIS IS THE FIX FOR A
@@ -392,39 +530,54 @@ function StackedWord({
    * outside its own row. It also gives the drop a hard edge to arrive at,
    * which is what makes it read as landing rather than as fading in.
    *
-   * ⛔ AND THE BOXES MUST NOT OVERLAP EACH OTHER — a second bug, from the
-   * first attempt at this mask. It set `line-height: 1.25` and then pulled the
-   * rows back together with `margin-bottom: -0.25em` to buy a tight stack.
-   * That defeats the whole mechanism: a box can only clip its OWN content, so
-   * two boxes overlapping by a quarter of an em let a falling word paint a
-   * quarter of an em into the row above, which the second capture showed with
-   * "warmup" sitting in the descender of "editing".
+   * ═══ THE BOX IS TALLER THAN THE LINE SPACING, AND THE MARGIN IS EXACTLY
+   *     THE DIFFERENCE ═══════════════════════════════════════════════════
+   * Three numbers, and getting the relationship between them wrong has broken
+   * this section twice:
    *
-   * ⚠️ SO THE LINE SPACING IS THE BOX HEIGHT, AND CAPITALS ARE WHAT MAKE THAT
-   * AFFORDABLE. Latin capitals have no descenders, so a 0.82 line box is
-   * tight against the cap height without cutting a tail off anything —
-   * `padding-bottom` covers only the settle, where a word overshoots its slot
-   * by 8% and is shoved up to 5% further when the next one lands on it. The
-   * same setting in lower case would have clipped "editing", "posting" and
-   * "inspo". See the `WORD_TYPE` docblock.
+   *   line-height     0.9em   — the spacing the owner asked for
+   *   padding-bottom  0.24em  — descender room + the settle
+   *   margin-bottom  -0.24em  — cancels the padding, so spacing stays 0.9em
+   *
+   * ⛔ THE NEGATIVE MARGIN MAY NEVER EXCEED THE PADDING. The first attempt at
+   * this mask set `line-height: 1.25` with `margin-bottom: -0.25em`, eating a
+   * quarter of an em of the LINE BOX itself — so two slots overlapped where
+   * their CONTENT lives, and a falling word painted straight into the row
+   * above. The second capture showed "warmup" sitting in the descender of
+   * "editing". Here the reclaimed strip is only the padding: a falling word is
+   * clipped at exactly the previous line's content bottom and can never reach
+   * its glyphs. What the two boxes do share is the descender zone, where one
+   * word's tail and the next word's cap sit — which at 0.9 line spacing is
+   * ordinary tight typography, not the bug.
    */
   return (
     <li
       className={`overflow-hidden ${WORD_TYPE_CLASS}`}
-      style={{ lineHeight: WORD_LEADING, paddingBottom: "0.1em" }}
+      style={{
+        lineHeight: WORD_LEADING,
+        paddingBottom: WORD_TAIL,
+        // ⚠️ ON EVERY WORD, INCLUDING THE BOTTOM ONE. `flex-col-reverse`
+        // paints the first `<li>` lowest, but flex reverses the MAIN AXIS
+        // without moving which physical edge a margin sits on — so each item's
+        // bottom margin still closes the gap between it and the item painted
+        // beneath it. The bottom-most word has no neighbour there, and its
+        // margin reclaims the tail strip against the panel's own `pb-` inset,
+        // which is what keeps the stack's optical bottom edge where the
+        // padding says it is rather than a quarter of an em above it.
+        marginBottom: `-${WORD_TAIL}`,
+      }}
     >
       <motion.span
-        className="block font-block uppercase"
+        className="block font-extrabold"
         style={{
-          letterSpacing: "-0.01em",
-          color: toneColor(tone),
-          textShadow: BLOCK_SHADOW,
+          letterSpacing: "-0.035em",
+          color: WORD_ON_BLUE,
           y,
           opacity,
           willChange: "transform, opacity",
         }}
       >
-        {text}
+        <StrikeableWord text={text} strike={strike} />
       </motion.span>
     </li>
   );
@@ -452,13 +605,166 @@ function SceneLayer({
 
   return (
     <motion.div
-      // The inset that the parent cannot carry — see the note at the call
-      // site. It keeps every scene clear of the viewport edge while still
-      // filling the half.
-      className="pointer-events-none absolute inset-0 px-4 py-3 md:px-8 md:py-10"
+      /**
+       * ⚠️ THE INSET LIVES HERE, NOT ON THE PARENT PANEL, AND IT HAS TO.
+       * These layers are `absolute inset-0`, and `inset-0` resolves against
+       * the padding box — so padding on the panel is simply ignored. An
+       * earlier build put `py-8` there and the 1440 capture showed the phone
+       * running off both the top and the bottom of the viewport.
+       *
+       * Owner: *"there can be margin in the left section with the animations
+       * and stuff"* — this is that margin, and it is the only one in the
+       * section. It is UNIFORM (`p-`, never `px-`/`py-` pairs): owner, on the
+       * round that had `px-4 py-3`, *"for some reason the unequal margin looks
+       * ass"*. The scene's own size cap lives in `SceneWell`.
+       */
+      className="pointer-events-none absolute inset-0 p-5 md:p-10"
       style={{ opacity, visibility: visible, willChange: "opacity" }}
     >
       <Scene progress={own} />
     </motion.div>
   );
 }
+
+/* ─── The flood ───────────────────────────────────────────────────────────── */
+
+/**
+ * THE TRANSITION INTO SECTION THREE.
+ *
+ * Owner, 2026-09-03: *"when you reach the bottom of the second section the
+ * blue from the right section should flood and cover the screen like water and
+ * thats the transition to the 3rd section"*.
+ *
+ * ═══ THE STACKING ORDER IS THE WHOLE TRICK ═════════════════════════════════
+ * This layer sits at `z-10`, ABOVE the white scene panel (`z-0`) and BELOW the
+ * blue word panel (`z-20`). So it can be a plain full-viewport rectangle of
+ * the panel colour that slides in from off-screen: while it is over the blue
+ * half it is invisible, because it IS that blue; it becomes visible only as it
+ * crosses the seam onto the white; and it never paints over the words, which
+ * are above it. No clip-path against a moving boundary, no mask, no second
+ * copy of the type.
+ *
+ * ═══ WHY THE EDGE IS TWO PATHS AND NOT ONE ═════════════════════════════════
+ * One sine edge translating sideways reads as a piece of card being pushed
+ * across the screen — the shape never changes, so the eye reads it as a rigid
+ * object. Two crest sets of different amplitude and wavelength, sliding
+ * ALONG the edge at different rates as the flood advances, never repeat the
+ * same silhouette twice. Both are the same solid colour, so the overlap is
+ * invisible and only the union — the leading edge — is ever seen.
+ *
+ * ⛔ TRANSFORM ONLY. The paths are static geometry; what moves is a
+ * `translate` on each wave group and one on the body. Re-generating a `d`
+ * attribute per frame would put path parsing on the scroll thread, which is
+ * the one thing a scrubbed 500svh section cannot afford.
+ *
+ * ⚠️ TWO ORIENTATIONS, CHOSEN IN CSS AND NOT IN JAVASCRIPT. At `md` and up the
+ * panels are side by side, so the water comes in from the side; below `md`
+ * they are stacked with the blue underneath, so it comes up from the bottom —
+ * owner: the same flood, from where the blue actually is. `hidden md:block`
+ * and `md:hidden` pick between them, which means no `matchMedia`, no
+ * hydration branch and no resize listener.
+ */
+function FloodLayer({ flood }: { flood: MotionValue<number> }) {
+  // The body travels from entirely off the trailing edge to entirely across.
+  // The overshoot at each end is the wave's own amplitude, so the crests are
+  // parked out of sight at rest and clear the far edge at the finish.
+  const bodyX = useTransform(flood, [0, 1], ["108%", "-14%"]);
+  const bodyY = useTransform(flood, [0, 1], ["108%", "-14%"]);
+  // The two crest sets slide along the edge at different rates, so the
+  // silhouette is never the same twice.
+  const crestA = useTransform(flood, [0, 1], ["0%", "-38%"]);
+  const crestB = useTransform(flood, [0, 1], ["0%", "26%"]);
+
+  return (
+    <>
+      {/* ── Side to side, at `md` and up ── */}
+      <motion.div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 hidden md:block"
+        style={{ x: bodyX, willChange: "transform" }}
+      >
+        {/* The feathered leading edge: a short gradient just ahead of the
+            crests, so the water does not arrive as a hard cut. */}
+        <div
+          className="absolute inset-y-0 w-[10%]"
+          style={{
+            // rtl-physical-ok: the flood advances across the physical
+            // viewport, and its own geometry is what these offsets address.
+            right: "100%",
+            background:
+              "linear-gradient(to right, transparent, color-mix(in srgb, var(--landing-blue) 55%, transparent))",
+          }}
+        />
+        {[
+          { d: WAVE_A, y: crestA, width: "9%" },
+          { d: WAVE_B, y: crestB, width: "6%" },
+        ].map((wave, i) => (
+          <motion.svg
+            key={i}
+            className="absolute inset-y-[-30%] h-[160%]"
+            style={{
+              // rtl-physical-ok: see above.
+              right: "100%",
+              width: wave.width,
+              y: wave.y,
+              willChange: "transform",
+            }}
+            viewBox="0 0 100 1000"
+            preserveAspectRatio="none"
+          >
+            <path d={wave.d} fill="var(--landing-blue)" />
+          </motion.svg>
+        ))}
+        <div
+          className="absolute inset-y-0 start-0 w-[200%]"
+          style={{ background: "var(--landing-blue)" }}
+        />
+      </motion.div>
+
+      {/* ── Bottom to top, below `md`, where the blue panel is underneath ── */}
+      <motion.div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 md:hidden"
+        style={{ y: bodyY, willChange: "transform" }}
+      >
+        <div
+          className="absolute inset-x-0 bottom-full h-[7%]"
+          style={{
+            background:
+              "linear-gradient(to bottom, transparent, color-mix(in srgb, var(--landing-blue) 55%, transparent))",
+          }}
+        />
+        {[
+          { d: WAVE_A, x: crestA, height: "6%" },
+          { d: WAVE_B, x: crestB, height: "4%" },
+        ].map((wave, i) => (
+          <motion.svg
+            key={i}
+            className="absolute bottom-full inset-x-[-30%] w-[160%]"
+            style={{ height: wave.height, x: wave.x, willChange: "transform" }}
+            viewBox="0 0 1000 100"
+            preserveAspectRatio="none"
+          >
+            {/* The same crest geometry, laid on its side. */}
+            <path d={wave.d} fill="var(--landing-blue)" transform="matrix(0,1,1,0,0,0)" />
+          </motion.svg>
+        ))}
+        <div
+          className="absolute inset-x-0 top-0 h-[200%]"
+          style={{ background: "var(--landing-blue)" }}
+        />
+      </motion.div>
+    </>
+  );
+}
+
+/**
+ * Two crest sets, in a 100x1000 box whose right edge is the water body. Each
+ * runs the full height with a different wavelength and amplitude; they are
+ * drawn one over the other, so what the visitor sees is the union of the two.
+ * `preserveAspectRatio="none"` lets them stretch to whatever the viewport is.
+ */
+const WAVE_A =
+  "M100,0 L100,1000 L46,1000 C6,880 92,760 46,640 C6,520 92,400 46,280 C6,160 92,80 46,0 Z";
+const WAVE_B =
+  "M100,0 L100,1000 L58,1000 C22,910 88,820 58,730 C22,640 88,550 58,460 C22,370 88,280 58,190 C22,100 88,60 58,0 Z";

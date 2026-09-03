@@ -102,13 +102,31 @@ const ALLOWED_SITES: Record<string, string[]> = {
    * has to be recognisable as. `2.1rem` is the frame; `1.75rem` is the screen
    * inside it, the frame's radius minus the 7px bezel.
    *
-   * ⛔ TWO VALUES, IN ONE FILE, FOR ONE OBJECT. This is not a licence for the
-   * landing page: `ALLOWED_SITES` is keyed by literal, so this file still
-   * fails on a THIRD value, and every other radius in the word-stack section
-   * (the timeline panel, the clips, the badges, the moodboard tiles, the
-   * platform pills) is a vocabulary role.
+   * ⬅️ THE VALUES CHANGED SHAPE ON 2026-09-03, and the new ones are strictly
+   * better than the `2.1rem` / `1.75rem` they replace. Owner, with an iPhone
+   * 15 reference: *"the phone should look like this"*. The frame is
+   * HEIGHT-driven, so its width is whatever the scene box leaves — about
+   * 390px on a 1440 desktop and about 135px on a 375 phone. A fixed `rem`
+   * corner was therefore right at one size and wrong at the other.
+   *
+   * These are `x% / y%` pairs: a percentage radius resolves against each axis
+   * separately, so a single `12%` on a 9:19.5 box gives a corner nearly twice
+   * as tall as it is wide. Each pair is that layer's own aspect worked out so
+   * the corner is CIRCULAR, at every width — which is what a `rem` could not
+   * do. Three layers, three pairs: the titanium band, the dark bezel inside
+   * it, and the screen inside that.
+   *
+   * ⛔ THREE VALUES, IN ONE FILE, FOR ONE OBJECT. This is not a licence for
+   * the landing page: `ALLOWED_SITES` is keyed by literal, so this file still
+   * fails on a FOURTH value, and every other radius in the word-stack section
+   * (the clips, the badges, the moodboard tiles, the platform pills, the
+   * island) is a vocabulary role.
    */
-  "components/landing/WordStackScenes.tsx": ["2.1rem", "1.75rem"],
+  "components/landing/WordStackScenes.tsx": [
+    "12.5% / 5.77%",
+    "11.66% / 5.31%",
+    "9.9% / 4.4%",
+  ],
 };
 
 function sourceFiles(dir: string): string[] {

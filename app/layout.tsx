@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Anton, Inter, JetBrains_Mono } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import localFont from "next/font/local";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -20,32 +20,6 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 // readouts only (RIPPLE-LINEAR-SPEC §3). `font-mono` (128 call sites) and
 // the two workspace charts' `var(--font-geist-mono)` both resolve here.
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
-
-/**
- * ANTON — the block face, and the ONLY thing that uses it is the landing
- * page's word-stack section (`components/landing/WordStack.tsx`).
- *
- * Owner, 2026-09-03, with a reference of ultra-condensed Druk-style display
- * type: *"the words should be huge and all caps bold like this"*. Inter Black
- * cannot get there — it is a text face and its widest weight is still upright
- * and open. Anton is the closest free match to that reference: tall, narrow,
- * almost no counter, one weight, built to be set at display sizes in caps.
- *
- * ⚠️ ONE WEIGHT, AND THAT IS THE FACE, NOT AN OMISSION. Anton ships 400 only.
- * `font-block` therefore never takes a `font-bold`; asking for one gets a
- * synthesised smear. Every call site sets the SIZE and lets the face be heavy.
- *
- * ⛔ CAPS ONLY. Its lowercase exists but the reference is caps, its counters
- * close up badly at text sizes, and it has no italic. It is not a body face
- * and must not become one: `tailwind.config.ts` exposes it as the opt-in
- * `font-block`, never in the `sans` stack.
- */
-const anton = Anton({
-  subsets: ["latin"],
-  weight: "400",
-  variable: "--font-block",
-  display: "swap",
-});
 // PP Editorial New — the serif the owner pointed at on newformcap.com
 // (2026-09-03: "I like their serif font, use that instead"). Licensed files in
 // lib/fonts/pp/ — NOT app/fonts/: the middleware matcher treats app/<static dir>
@@ -120,7 +94,7 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`light ${inter.variable} ${anton.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable}`} suppressHydrationWarning>
       <body className={`${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} antialiased`} suppressHydrationWarning>
         <ThemeProvider>
           <MotionProvider>

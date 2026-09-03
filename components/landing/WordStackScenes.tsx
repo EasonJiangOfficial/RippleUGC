@@ -101,6 +101,10 @@ export const WORD_STACK_INK = "#0B1220";
 export const WORD_STACK_EXTRUDE = "#C3CFE0";
 
 const WHITE = "#FFFFFF";
+/** Titanium, for the phone's outer band: a light edge, lit from the top. */
+const BAND = "#C9CCD1";
+const BAND_LIGHT = "#EEF0F3";
+const BAND_DARK = "#8D9299";
 /** A pale, honest chrome for the fake product surfaces. */
 const CHROME = "#F1F5F9";
 const HAIRLINE = "#DBE3EC";
@@ -114,14 +118,32 @@ const HAIRLINE = "#DBE3EC";
 const thumbs = (from: number, count: number) =>
   RIVER_FILES.slice(from, from + count).map((f) => `${RIVER_DIR}/${f}`);
 
-/** Every scene sits in the same full-height, full-width, centred well. */
+/**
+ * Every scene sits in the same centred well.
+ *
+ * ⚠️ THE `h-[82%]` IS THE "MAKE IT SMALLER" FIX, AND IT IS NOT ARBITRARY.
+ * Owner, on the round where the phone ran the full height of the white panel:
+ * *"for the thing on the left side for second section make it smaller, for
+ * some reason the unequal margin looks ass"*.
+ *
+ * What he was seeing is geometry, not a padding bug: the panel is roughly
+ * 720x844 and the phone is 9:19.5, so a phone filling the panel's HEIGHT is
+ * only 390 wide and leaves 165px down each side against 40px top and bottom.
+ * Truly equal margins are unreachable for a portrait object in a landscape
+ * box — the phone would have to shrink to about 106px wide — so the fix is to
+ * close the gap rather than chase it: at 82% the vertical margin roughly
+ * doubles and the two read as one inset. The panel's own padding is uniform
+ * (`p-5 md:p-10` on `SceneLayer`); this is the size cap on top of it.
+ */
 function SceneWell({ children }: { children: React.ReactNode }) {
   return (
     <div
       aria-hidden="true"
       className="flex h-full w-full items-center justify-center"
     >
-      {children}
+      <div className="flex h-[82%] max-h-full w-full items-center justify-center">
+        {children}
+      </div>
     </div>
   );
 }
@@ -131,38 +153,109 @@ function SceneWell({ children }: { children: React.ReactNode }) {
    ═══════════════════════════════════════════════════════════════════════════ */
 
 function PhoneFrame({ children }: { children: React.ReactNode }) {
+  /**
+   * ═══ AN iPHONE 15, NOT "A DARK ROUNDED RECTANGLE" ═══════════════════════
+   * Owner, 2026-09-03, with the reference in hand: *"for the phone make the
+   * pill more thicker vertically and less wide — the phone should look like
+   * this"*. What he was looking at was a wide flat black bar on a plain dark
+   * slab. The device now has the four things that actually make one read as
+   * an iPhone rather than as a rectangle:
+   *
+   *   1. a LIGHT METALLIC OUTER BAND with a highlight along its top, so the
+   *      device has an edge that catches light instead of dissolving into a
+   *      dark page;
+   *   2. a THIN DARK INNER BEZEL inside that band — the two together are what
+   *      the eye reads as "thin bezels", which one flat border cannot say;
+   *   3. a DYNAMIC ISLAND at the real proportions: about a third of the screen
+   *      wide and about a third as tall as it is wide (roughly 120x36 on a
+   *      375-wide screen), fully rounded, with the camera as a slightly
+   *      lighter dot at its trailing end;
+   *   4. SIDE BUTTONS — action and two volume nubs on one edge, power on the
+   *      other.
+   *
+   * ⚠️ EVERY DIMENSION HERE IS A PERCENTAGE, NOT A PIXEL, AND THAT IS THE
+   * WHOLE REASON THIS RENDERS AT BOTH SIZES. The frame is height-driven, so
+   * its width is whatever the scene box leaves: about 390px on a 1440 desktop
+   * and about 135px on a 375 phone. A `14px` island offset is right at one of
+   * those and absurd at the other.
+   *
+   * ⚠️ THE THREE RADII ARE `x% / y%` PAIRS FOR THE SAME REASON. A percentage
+   * radius resolves against each axis separately, so a single `12%` on a 9:19.5
+   * box gives a corner nearly twice as tall as it is wide. Each pair below is
+   * that layer's own aspect ratio worked out so the corner comes out CIRCULAR
+   * — and it stays circular at every width, which a `rem` cannot do.
+   *
+   * ⚠️ THE THREE RADIUS ESCAPES IN THIS FILE ARE THESE, AND THEY ARE
+   * DELIBERATE. `__tests__/radius-vocabulary-guard.test.ts` allows this file
+   * exactly these literals, keyed by value. The vocabulary's largest role
+   * radius is `--radius-card` (0.75rem = 12px), which on a 390px-wide frame
+   * reads as a cheap tablet and kills the one thing these scenes have to be
+   * recognisable as.
+   *
+   * ⛔ ONE COMPONENT, BOTH PHONE SCENES. `editing` becomes `warmup` by the
+   * SCREEN changing inside a device that stays put, which is a far better
+   * transition than one object being swapped for another — and it is only
+   * true while there is exactly one frame.
+   */
   return (
-    /* ⚠️ THE TWO RADIUS ESCAPES IN THIS FILE, AND THEY ARE DELIBERATE.
-       `__tests__/radius-vocabulary-guard.test.ts` allows this file exactly
-       these two values, keyed by literal. An iPhone's corner is ~11% of the
-       device width; the vocabulary's largest role radius is `--radius-card`
-       (0.75rem = 12px), which on a 360px-wide frame reads as a cheap tablet
-       and kills the one thing these scenes have to be recognisable as. The
-       screen radius is the frame's minus the bezel.
-
-       ⚠️ HEIGHT-DRIVEN. `h-full w-auto` plus the aspect ratio makes the frame
-       exactly as tall as the box it is handed and lets the WIDTH follow, so
-       the tallest of the four scenes can never decide how tall the section
-       is. `max-w-full` is the guard for a very short, very narrow viewport. */
     <div
-      className="relative h-full max-h-full w-auto max-w-full rounded-[2.1rem] p-[0.9%] shadow-2xl"
-      style={{ background: WORD_STACK_INK, aspectRatio: "9 / 19.5" }}
+      className="relative h-full max-h-full w-auto max-w-full shadow-2xl"
+      style={{
+        aspectRatio: "9 / 19.5",
+        // The titanium band, with a highlight along the top edge.
+        background: `linear-gradient(160deg, ${BAND_LIGHT} 0%, ${BAND} 14%, ${BAND} 86%, ${BAND_DARK} 100%)`,
+        borderRadius: "12.5% / 5.77%",
+        padding: "1.1%",
+      }}
     >
+      {/* ⬅️ THE CSS SIDE BUTTONS ARE GONE (2026-09-03). Owner: *"the phone
+          graphic looks better but I can tell the buttons are fake make it
+          actually photo realistic looking"*. Four flat grey rounded rectangles
+          floating beside the band were exactly the tell, and a better-drawn
+          rectangle is still a rectangle. A bezel with no buttons reads as a
+          clean device; a bezel with fake ones reads as a drawing of a device.
+          The photoreal frame that replaces this whole component is its own
+          piece of work. */}
+
+      {/* The dark inner bezel. */}
       <div
-        className="relative h-full w-full overflow-hidden rounded-[1.75rem]"
-        style={{ background: "#000" }}
+        className="relative h-full w-full"
+        style={{
+          background: "#05070B",
+          borderRadius: "11.66% / 5.31%",
+          padding: "2.2%",
+        }}
       >
-        {children}
-        {/* The dynamic island. */}
-        <span
-          className="absolute left-1/2 top-[1.4%] h-[2%] w-[30%] -translate-x-1/2 rounded-pill" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */
-          style={{ background: "#000" }}
-        />
-        {/* The home indicator. */}
-        <span
-          className="absolute bottom-[0.9%] left-1/2 h-[0.4%] w-1/3 -translate-x-1/2 rounded-pill" /* rtl-physical-ok: horizontal centring, direction-independent */
-          style={{ background: "rgba(255,255,255,0.7)" }}
-        />
+        {/* The screen. */}
+        <div
+          className="relative h-full w-full overflow-hidden"
+          style={{ background: "#000", borderRadius: "9.9% / 4.4%" }}
+        >
+          {children}
+
+          {/* ── The Dynamic Island, over the content ──
+              Owner: *"make the pill more thicker vertically and less wide"*.
+              A third of the screen wide; a third of THAT tall. It is rendered
+              last so the feed and the editor preview run behind it, which is
+              what a real screen does.
+          */}
+          <span
+            className="absolute left-1/2 top-[1.7%] flex h-[4.9%] w-[33%] -translate-x-1/2 items-center justify-end rounded-pill pe-[8%]" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */
+            style={{ background: "#000" }}
+          >
+            {/* The camera, at the island's trailing end. */}
+            <span
+              className="block h-[52%] rounded-pill"
+              style={{ aspectRatio: "1 / 1", background: "#131A26" }}
+            />
+          </span>
+
+          {/* The home indicator. */}
+          <span
+            className="absolute bottom-[0.9%] left-1/2 h-[0.4%] w-1/3 -translate-x-1/2 rounded-pill" /* rtl-physical-ok: horizontal centring, direction-independent */
+            style={{ background: "rgba(255,255,255,0.7)" }}
+          />
+        </div>
       </div>
     </div>
   );

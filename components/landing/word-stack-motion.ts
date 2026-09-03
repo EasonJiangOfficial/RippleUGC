@@ -42,8 +42,41 @@ export const WORD_STACK_WORDS = [
 
 export type WordStackTone = (typeof WORD_STACK_WORDS)[number]["tone"];
 
-/** How many viewport heights of scroll the pinned section consumes. */
-export const WORD_STACK_TRACK_VH = 400;
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/**
+ * How many viewport heights of scroll the pinned section consumes: one per
+ * word, plus one for the flood that hands off to the next section.
+ */
+export const WORD_STACK_TRACK_VH = 500;
+
+/**
+ * Where the words are finished and the FLOOD begins, as a fraction of the
+ * track. Owner, 2026-09-03: *"when you reach the bottom of the second section
+ * the blue from the right section should flood and cover the screen like
+ * water and thats the transition to the 3rd section"*.
+ *
+ * ⚠️ THIS IS WHY THERE ARE TWO PROGRESS VALUES AND NOT ONE. Adding a viewport
+ * of flood to the end of the track would otherwise have stretched every word
+ * landing and every scene window across it too — the same animation, 25%
+ * slower, with the last word arriving in the middle of the flood. `content`
+ * and `flood` below re-map the raw track progress into the two independent
+ * 0..1 timelines the section actually has, so `WORD_STACK_LANDINGS` and every
+ * scene window keep meaning exactly what they meant before the flood existed.
+ */
+export const WORD_STACK_FLOOD_START = 0.8;
+
+/** Raw track progress -> the 0..1 the words and the scenes run on. */
+export function contentProgress(p: number): number {
+  return clamp01(p / WORD_STACK_FLOOD_START);
+}
+
+/** Raw track progress -> the 0..1 the flood runs on. */
+export function floodProgress(p: number): number {
+  return clamp01(
+    (p - WORD_STACK_FLOOD_START) / (1 - WORD_STACK_FLOOD_START),
+  );
+}
 
 /**
  * Track progress (0..1) at which each word has fully come to rest.
@@ -76,7 +109,6 @@ const OVERSHOOT_AT = 0.76;
 /** Where a word starts, in percent of its own line height, above its slot. */
 const START_PERCENT = -130;
 
-const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /**
@@ -233,6 +265,30 @@ export function sceneStackCoverage(p: number): number {
     clear *= 1 - sceneOpacity(p, i);
   }
   return 1 - clear;
+}
+
+/**
+ * How far word `i`'s STRIKE-THROUGH is drawn, 0..1.
+ *
+ * Owner, 2026-09-03: *"as you scroll and it moves onto the next word in the
+ * second section it should get crossed out"*.
+ *
+ * A word is struck as the NEXT one starts falling, and the line draws across
+ * it over that next word's fall — so the two read as one gesture: the new
+ * block lands, the finished job is crossed off. The LAST word is never
+ * struck: there is no next word, and crossing out the whole list would say
+ * the section had nothing left to show.
+ *
+ * ⚠️ THIS IS A FUNCTION OF SCROLL, NOT A ONE-WAY EVENT, WHICH IS WHY IT
+ * UNDOES ITSELF. Scrolling back up runs the same arithmetic backwards and the
+ * line retracts. Latching "already crossed" in state would leave a visitor who
+ * scrolled up looking at four struck words above an unfinished stack.
+ */
+export function wordStrike(p: number, i: number): number {
+  if (i + 1 >= WORD_STACK_LANDINGS.length) return 0;
+  const start = wordFallStart(i + 1);
+  const end = WORD_STACK_LANDINGS[i + 1];
+  return clamp01((p - start) / (end - start));
 }
 
 /** The scene that is most visible at `p` — what a screenshot would show. */

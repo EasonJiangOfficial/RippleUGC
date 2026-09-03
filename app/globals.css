@@ -84,6 +84,26 @@
        `fixed top-0 z-50` nav at the exact moment a scroll-snap succeeds. */
     --nav-height: 56px;
 
+    /* ═══ THE LANDING'S DEEP BLUE — ONE TOKEN, TWO SECTIONS ═══════════════
+       International Klein Blue. Owner, 2026-09-03: *"when you reach the
+       bottom of the second section the blue from the right section should
+       flood and cover the screen like water and thats the transition to the
+       3rd section"*.
+
+       ⛔ A TOKEN BECAUSE THE SEAM DEPENDS ON IT. The word-stack section
+       (`components/landing/WordStack.tsx`) floods to this colour and section
+       three (`components/landing/BrandRibbon.tsx`) is a full page of it. The
+       whole point of the transition is that a visitor cannot tell where one
+       ends and the other begins, and two hard-coded hexes in two files drift
+       by one digit and put a visible band between them.
+
+       ⚠️ NOT `--color-primary` (#0a66ed), which is the PRODUCT's blue: every
+       button, link and accent in the app. This is a marketing GROUND, used
+       full-bleed behind white display type at 8:1, and giving the two the
+       same name would mean a brand-blue tweak silently repainting a landing
+       page — or worse, the reverse. */
+    --landing-blue: #002FA7;
+
     /* Alias: components/workspace/dashboard/WorkspaceTrendChart.tsx and
        WorkspaceDistributionChart.tsx set `fontFamily: "var(--font-geist-mono),
        ui-monospace, monospace"` inline against a name nothing ever defined,
@@ -1570,6 +1590,24 @@
   html.lenis-smooth,
   html.lenis-smooth body {
     scroll-snap-type: none;
+  }
+
+  /* ═══ THE WORD-STACK STRIKE-THROUGH DRAWS FROM THE READING EDGE ═══════
+     Owner, 2026-09-03: *"as you scroll and it moves onto the next word in the
+     second section it should get crossed out"*.
+
+     `components/landing/WordStack.tsx` animates the rule's `scaleX` from 0 to
+     1; where it grows FROM is this rule's job, and it is here rather than
+     inline for one reason: an inline `transformOrigin` would beat any
+     `[dir="rtl"]` override, so a line that draws left-to-right in English
+     would draw backwards — from the end of the word to its start — for an
+     Urdu reader. `transform-origin` is a separate property from `transform`,
+     so framer-motion setting the latter inline leaves this free. */
+  [data-word-strike] {
+    transform-origin: left center;
+  }
+  [dir="rtl"] [data-word-strike] {
+    transform-origin: right center;
   }
 
   /* Lenis's own base rule (`node_modules/lenis/dist/lenis.css`), inlined

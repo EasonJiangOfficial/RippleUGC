@@ -18,8 +18,11 @@ import { describe, it, expect } from "vitest";
 import {
   WORD_STACK_FALL,
   WORD_STACK_LANDINGS,
+  WORD_STACK_FLOOD_START,
   WORD_STACK_TRACK_VH,
   WORD_STACK_WORDS,
+  contentProgress,
+  floodProgress,
   activeSceneIndex,
   sceneOpacity,
   sceneProgress,
@@ -28,6 +31,7 @@ import {
   wordFallStart,
   wordOffsetPercent,
   wordOpacity,
+  wordStrike,
 } from "../word-stack-motion";
 
 const COUNT = WORD_STACK_WORDS.length;
@@ -237,13 +241,106 @@ describe("the scenes on the left", () => {
 });
 
 describe("the track itself", () => {
-  it("is four viewports, one per word", () => {
-    expect(WORD_STACK_TRACK_VH).toBe(100 * COUNT);
+  it("is one viewport per word, plus one for the flood", () => {
+    // Owner: *"when you reach the bottom of the second section the blue from
+    // the right section should flood and cover the screen like water and
+    // thats the transition to the 3rd section"*.
+    expect(WORD_STACK_TRACK_VH).toBe(100 * (COUNT + 1));
+  });
+
+  it("gives the flood exactly the last viewport of the track", () => {
+    expect(WORD_STACK_FLOOD_START).toBeCloseTo(COUNT / (COUNT + 1), 6);
+  });
+
+  it("re-maps the track into two independent 0..1 timelines", () => {
+    /**
+     * ⛔ THE ASSERTION THAT KEEPS THE FLOOD FROM STRETCHING THE WORDS. Adding
+     * a viewport of flood to the end of the track would otherwise have spread
+     * every landing and every scene window across it too — the same animation,
+     * 25% slower, with the last word arriving in the middle of the flood.
+     * `contentProgress` must therefore reach 1 exactly where the flood starts,
+     * and the flood must be untouched until then.
+     */
+    expect(contentProgress(0)).toBe(0);
+    expect(contentProgress(WORD_STACK_FLOOD_START)).toBe(1);
+    expect(contentProgress(1)).toBe(1);
+
+    expect(floodProgress(0)).toBe(0);
+    expect(floodProgress(WORD_STACK_FLOOD_START)).toBe(0);
+    expect(floodProgress(1)).toBe(1);
+
+    // Both are monotonic and stay in range across the whole track.
+    let lastContent = -1;
+    let lastFlood = -1;
+    for (const p of SWEEP) {
+      const c = contentProgress(p);
+      const f = floodProgress(p);
+      expect(c).toBeGreaterThanOrEqual(lastContent);
+      expect(f).toBeGreaterThanOrEqual(lastFlood);
+      expect(c).toBeLessThanOrEqual(1);
+      expect(f).toBeLessThanOrEqual(1);
+      lastContent = c;
+      lastFlood = f;
+    }
+  });
+
+  it("has the whole stack landed and struck before the flood starts", () => {
+    // The water must not arrive over an unfinished stack.
+    for (let i = 0; i < COUNT; i++) {
+      expect(wordOffsetPercent(contentProgress(WORD_STACK_FLOOD_START), i)).toBeCloseTo(0, 6);
+      expect(wordOpacity(contentProgress(WORD_STACK_FLOOD_START), i)).toBe(1);
+    }
   });
 
   it("spends less than a quarter of the track on any single fall", () => {
     // A fall that occupied a whole viewport of scroll would read as a stall.
     expect(WORD_STACK_FALL).toBeLessThan(1 / COUNT);
     expect(WORD_STACK_FALL).toBeGreaterThan(0.05);
+  });
+});
+
+describe("the strike-through", () => {
+  /**
+   * Owner, 2026-09-03: *"as you scroll and it moves onto the next word in the
+   * second section it should get crossed out"*.
+   */
+  it("crosses a word out only once the NEXT one has started falling", () => {
+    for (let i = 0; i + 1 < COUNT; i++) {
+      // Clean while it is the current word.
+      expect(wordStrike(WORD_STACK_LANDINGS[i], i)).toBe(0);
+      expect(wordStrike(wordFallStart(i + 1), i)).toBe(0);
+      // Fully struck by the time the next word has landed.
+      expect(wordStrike(WORD_STACK_LANDINGS[i + 1], i)).toBe(1);
+    }
+  });
+
+  it("never crosses out the last word", () => {
+    // There is no next word, and a fully struck list says the section had
+    // nothing to show.
+    for (const p of SWEEP) {
+      expect(wordStrike(p, COUNT - 1)).toBe(0);
+    }
+  });
+
+  it("draws in one direction and undoes itself on the way back up", () => {
+    // ⛔ A FUNCTION OF SCROLL, NOT A LATCHED EVENT. Monotonic in `p` means
+    // scrolling up retracts the line rather than leaving four struck words
+    // above an unfinished stack.
+    for (let i = 0; i < COUNT; i++) {
+      let previous = -1;
+      for (const p of SWEEP) {
+        const now = wordStrike(p, i);
+        expect(now).toBeGreaterThanOrEqual(previous);
+        expect(now).toBeGreaterThanOrEqual(0);
+        expect(now).toBeLessThanOrEqual(1);
+        previous = now;
+      }
+    }
+  });
+
+  it("leaves exactly one word un-struck and landed at the end of the track", () => {
+    const struck = Array.from({ length: COUNT }, (_, i) => wordStrike(1, i));
+    expect(struck.filter((v) => v === 1)).toHaveLength(COUNT - 1);
+    expect(struck[COUNT - 1]).toBe(0);
   });
 });
