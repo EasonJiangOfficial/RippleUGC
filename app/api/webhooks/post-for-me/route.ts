@@ -52,9 +52,14 @@ function secretsMatch(provided: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+// ⚠️ KEEP IN SYNC WITH `PFM_PLATFORM_MAP` in lib/providers/pfm-reconcile.ts.
+// Without the `tiktok_business` row a freshly-connected Business account is
+// acked-and-dropped here — and since buildAuthRedirectUrl starts EVERY new
+// TikTok connection as `tiktok_business`, that is every new creator's TikTok.
 const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
   instagram: "INSTAGRAM",
   tiktok: "TIKTOK",
+  tiktok_business: "TIKTOK",
   youtube: "YOUTUBE",
   facebook: "FACEBOOK",
 };
@@ -212,6 +217,14 @@ async function handleAccountEvent(
       platformUserId,
       provider: "POST_FOR_ME",
       providerAccountId: sa.id,
+      // PFM's own platform enum for this account, stamped at CONNECT time and
+      // taken verbatim (same source as lib/providers/pfm-reconcile.ts, so the
+      // two connect paths cannot disagree). Without it a row this webhook
+      // created sat at NULL until the next reconcile, and NULL means "legacy,
+      // pre-column" — which is what told a creator who had JUST connected on
+      // the Business rail to reconnect. `sa.platform` is already narrowed to a
+      // known slug by PLATFORM_SLUG_TO_ENUM above, so garbage cannot land here.
+      providerPlatformSlug: sa.platform,
       username: sa.username ?? sa.id.slice(0, 16),
       profilePictureUrl: sa.profile_photo_url ?? null,
       accessToken: placeholderToken,
@@ -224,6 +237,11 @@ async function handleAccountEvent(
     update: {
       provider: "POST_FOR_ME",
       providerAccountId: sa.id,
+      // Re-asserted on every event. For a legacy row this writes "tiktok",
+      // which is exactly what NULL already meant. For a row the creator has
+      // just reconnected it writes "tiktok_business", which is what moves that
+      // account onto the Business rail without waiting for a reconcile.
+      providerPlatformSlug: sa.platform,
       // Don't clobber a manual TikTok @handle override — PFM ships
       // TikTok's display_name in `username`, not the real handle.
       ...(platform === "TIKTOK"
