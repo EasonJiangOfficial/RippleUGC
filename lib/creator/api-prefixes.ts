@@ -52,9 +52,12 @@
  *                                             leaks the org's whole comment thread;
  *                                             the creator's own-post thread degrades
  *                                             to empty in PostCommentThread, no crash)
- *   /api/user/delete                          destructive whole-account delete; the
- *                                             creator side must NOT reach it (a
- *                                             staff-vs-creator split delete is round 3)
+ *   /api/user/delete                          the creator self-delete route itself
+ *                                             was REMOVED on 2026-09-03 (owner:
+ *                                             creators do not delete their own
+ *                                             accounts). The exclusion stays as
+ *                                             defence in depth so the path can
+ *                                             never be re-admitted by a prefix.
  *   /api/creator/preferred-editor             disabled (410); not called
  *   /api/posts/[id]/retry-link                public email-token GET, not a
  *                                             session-authed dashboard call
