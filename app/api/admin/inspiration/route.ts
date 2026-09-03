@@ -20,6 +20,7 @@ import {
 } from "@/lib/inspiration/popular-creators";
 import { invalidateCachedTranscriptsForSource } from "@/lib/inspiration/transcript-lookup";
 import { formatHandle } from "@/lib/platform-display";
+import { hasLivePfmSourceAccount } from "@/lib/scrape/pfm-preferred";
 
 // codex-review-P1-v3: the Railway scrape worker only handles Instagram + TikTok.
 // For YOUTUBE rows we skip the enqueue and write an explanatory scrapeError so
@@ -244,7 +245,13 @@ export async function PATCH(req: NextRequest) {
 
   const creator = await prisma.publicCreator.findUnique({
     where: { id: creatorId },
-    select: { id: true, platform: true },
+    select: {
+      id: true,
+      platform: true,
+      sourcedFromConnectedAccount: {
+        select: { provider: true, disconnectedAt: true },
+      },
+    },
   });
 
   if (!creator) {
@@ -254,8 +261,10 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  // YouTube rescrape short-circuit (same reason as PUT).
-  if (creator.platform === "YOUTUBE") {
+  // YouTube rescrape short-circuit (same reason as PUT) — EXCEPT when the row
+  // carries a live Post-for-Me source account, in which case the worker's
+  // PFM-preferred branch refreshes it out of PlatformPost with no scrape.
+  if (creator.platform === "YOUTUBE" && !hasLivePfmSourceAccount(creator)) {
     return NextResponse.json(
       { error: YOUTUBE_SCRAPER_PENDING_MESSAGE },
       { status: 501 },

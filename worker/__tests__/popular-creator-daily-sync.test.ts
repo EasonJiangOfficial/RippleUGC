@@ -63,6 +63,16 @@ const prismaMock = vi.hoisted(() => ({
   scheduledPost: {
     findMany: vi.fn(),
   },
+  // Read-only surface for the PFM-preferred path syncCreator now tries for
+  // YOUTUBE rows (lib/scrape/pfm-preferred.ts). No PFM call and no RapidAPI
+  // call reaches these — they only read already-synced rows.
+  connectedAccount: {
+    findFirst: vi.fn(),
+  },
+  platformPost: {
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+  },
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -128,6 +138,8 @@ interface CreatorFixture {
   username: string;
   isPopular: boolean;
   lastScrapedAt: Date | null;
+  /** Identity anchor for the PFM-preferred path — see syncCreator's YouTube branch. */
+  sourcedFromConnectedAccountId?: string | null;
   // Mirrors syncCreator's `select: { refreshTargets: { select: { campaignLinks
   // ... } } }` shape. The REAL query applies a `where: { campaign:
   // ELIGIBLE_CAMPAIGN_LINK_WHERE }` filter on campaignLinks server-side
@@ -452,6 +464,77 @@ describe("syncCreator", () => {
     const result = await syncCreator("c1");
     expect(result.skipped).toBe(true);
     expect(result.skipReason).toBe("youtube-not-implemented");
+  });
+
+  it("YouTube WITH a live Post-for-Me source account syncs from PlatformPost — no scraper call", async () => {
+    // The only safe YouTube identity signal: the sourcedFromConnectedAccountId
+    // FK. A YouTube `username` is a channel TITLE, so the title-matching path
+    // is refused outright (see pfm-preferred-youtube-identity.test.ts) — this
+    // row refreshes because it names ONE account, not because it matched a
+    // name.
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({
+        platform: "YOUTUBE",
+        username: "maria",
+        sourcedFromConnectedAccountId: "ca-live",
+      }),
+    );
+    prismaMock.connectedAccount.findFirst.mockResolvedValueOnce({
+      id: "ca-live",
+      username: "maria",
+      platform: "YOUTUBE",
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+    });
+    prismaMock.platformPost.findFirst.mockResolvedValueOnce({
+      viewsSyncedAt: new Date(Date.now() - 60 * 60 * 1000), // 1h ago — fresh
+    });
+    prismaMock.platformPost.findMany.mockResolvedValueOnce([
+      {
+        platformPostId: "dQw4w9WgXcQ",
+        caption: "a real video",
+        mediaUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        permalinkUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        viewCount: 4321,
+        likeCount: 21,
+        commentCount: 3,
+        postedAt: RECENT(),
+      },
+    ]);
+    prismaMock.publicCreatorVideo.count.mockResolvedValueOnce(0);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+    prismaMock.publicCreatorVideo.aggregate.mockResolvedValueOnce({
+      _max: { viewCount: 4321 },
+    });
+
+    const result = await syncCreator("c1");
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.error).toBeUndefined();
+    expect(result.newVideoCount).toBe(1);
+    // Zero paid provider calls — the whole point.
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
+  });
+
+  it("YouTube whose PFM source account is DISCONNECTED still skips — never falls back to a title match", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({
+        platform: "YOUTUBE",
+        username: "maria",
+        sourcedFromConnectedAccountId: "ca-gone",
+      }),
+    );
+    // The FK lookup filters `disconnectedAt: null`, so it finds nothing.
+    prismaMock.connectedAccount.findFirst.mockResolvedValue(null);
+
+    const result = await syncCreator("c1");
+
+    expect(result.skipped).toBe(true);
+    expect(result.skipReason).toBe("youtube-not-implemented");
+    expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
   });
 
   it("FACEBOOK creators (even campaign-linked) fall through to the defensive unsupported-platform skip — no scrape attempt, no error (documents current behavior; FB support is NOT implemented by this change)", async () => {

@@ -90,7 +90,10 @@ import {
 } from "@/lib/worker-heartbeat";
 import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
-import { POPULAR_OR_LINKED_SELECTION_WHERE } from "@/lib/popular-creator-sync";
+import {
+  POPULAR_OR_LINKED_SELECTION_WHERE,
+  SCRAPE_ELIGIBLE_CREATOR_WHERE,
+} from "@/lib/popular-creator-sync";
 import { HANDLE_ALIVE_WHERE } from "@/lib/inspiration/handle-dead-state";
 import { utcDateKey } from "@/lib/date-utc";
 import {
@@ -480,7 +483,12 @@ async function runAutoRefreshViewsJob(
  * sorting oldest-first forever.
  */
 export const STRAY_ROTATION_WHERE: Prisma.PublicCreatorWhereInput = {
-  platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
+  // YOUTUBE/FACEBOOK are excluded UNLESS the row carries a live Post-for-Me
+  // source account, which refreshPublicCreator's PFM-preferred branch can
+  // refresh out of PlatformPost for free (see SCRAPE_ELIGIBLE_CREATOR_WHERE,
+  // the same object the daily-sync selection uses so the two cannot drift).
+  // FACEBOOK can never qualify — that predicate's platform arm excludes it.
+  AND: [SCRAPE_ELIGIBLE_CREATOR_WHERE],
   ...HANDLE_ALIVE_WHERE,
   NOT: { OR: POPULAR_OR_LINKED_SELECTION_WHERE.OR },
 };
