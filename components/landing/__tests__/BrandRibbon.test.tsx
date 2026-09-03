@@ -34,6 +34,14 @@ import {
   ribbonItems,
   spacingForLength,
 } from "../brand-ribbon-path";
+import {
+  COMPACT_HELIX,
+  DESKTOP_HELIX,
+  drawRunAtlas,
+  helixOffset,
+  helixScale,
+  sortedSegmentIndices,
+} from "../brand-ribbon-helix";
 
 describe("BrandRibbon — the brand marks", () => {
   it("every logo resolves to a real file under public/", () => {
@@ -237,5 +245,85 @@ describe("BrandRibbon — the render", () => {
     // The items live in a sibling group with no filter of their own.
     const image = container.querySelector("image");
     expect(image?.closest("g[filter]")).toBeNull();
+  });
+});
+
+describe("BrandRibbon — the helix", () => {
+  const frames = [
+    ["desktop", DESKTOP_HELIX, 1440, 900] as const,
+    ["compact", COMPACT_HELIX, 375, 812] as const,
+  ];
+
+  it.each(frames)("%s: the camera sits outside the cylinder", (_n, cfg) => {
+    // p.z reaches +radius on the near pass; a camera at or inside that divides
+    // by zero in the projection and the band explodes across the screen.
+    expect(cfg.cameraDistance).toBeGreaterThan(cfg.radius * 1.2);
+  });
+
+  /**
+   * ⛔ THE TWIST MUST NEVER TURN THE COPY OVER. A roll past π/2 starts showing
+   * the strip's back, and past π every logo below that point renders upside
+   * down — which is exactly what an accumulating roll did before this became a
+   * sine. The amplitude is the whole guarantee.
+   */
+  it.each(frames)("%s: the roll never turns the band past its edge", (_n, cfg) => {
+    expect(cfg.rollAmplitude).toBeGreaterThan(0);
+    expect(cfg.rollAmplitude).toBeLessThan(Math.PI / 2);
+  });
+
+  it.each(frames)("%s: the loop spans the viewport width", (_n, cfg, vw) => {
+    // Screen half-width of the loop is radius x scale, at z = 0 where w = 1.
+    expect(cfg.radius * helixScale(vw, cfg)).toBeCloseTo(vw / 2, 6);
+  });
+
+  /**
+   * The owner's two complaints about the descent, as numbers: *"it should come
+   * from the top of the screen as the next section starts"* and, on the first
+   * build, that the band was "cut off".
+   */
+  it.each(frames)("%s: enters from above and is gone by the end", (_n, cfg, vw, vh) => {
+    const scale = helixScale(vw, cfg);
+    const at = (p: number) => helixOffset(p, cfg, vh, scale);
+    const span = cfg.turns * cfg.pitch;
+    // World half-height of the frame, measured on the FAR side where one screen
+    // pixel covers the most world.
+    const farHalf =
+      ((vh / 2) * ((cfg.cameraDistance + cfg.radius) / cfg.cameraDistance)) / scale;
+
+    // Progress 0: the head is far above, and the TAIL (head - span) is at or
+    // above the top edge — nothing has reached the lower half of the frame.
+    expect(at(0) - span).toBeGreaterThan(0);
+    // Progress 1: the head is below the bottom edge, so no band is left.
+    expect(at(1)).toBeLessThan(0);
+    expect(at(1)).toBeGreaterThan(-farHalf);
+    // And it only ever goes down.
+    expect(at(1)).toBeLessThan(at(0.5));
+    expect(at(0.5)).toBeLessThan(at(0));
+  });
+
+  it.each(frames)("%s: the band outruns the frame at both ends", (_n, cfg, vw, vh) => {
+    // The band must be longer than the travel it makes, or there is a stretch
+    // of the track with no band in frame at all.
+    const scale = helixScale(vw, cfg);
+    expect(cfg.turns * cfg.pitch).toBeGreaterThan(vh / scale);
+  });
+
+  /** Back to front: alpha blending is only correct in this order. */
+  it("draws the far half of the helix before the near half", () => {
+    const segments = 64;
+    const tOf = (i: number) => (i / segments) * Math.PI * 4;
+    const idx = sortedSegmentIndices(segments, tOf);
+    expect(idx).toHaveLength(segments * 6);
+    const depthOf = (n: number) => Math.cos(tOf(idx[n * 6] / 2));
+    for (let n = 1; n < segments; n++) {
+      expect(depthOf(n)).toBeGreaterThanOrEqual(depthOf(n - 1) - 1e-9);
+    }
+  });
+
+  /** jsdom has no 2D context; the atlas must decline, not throw. */
+  it("returns no atlas rather than throwing where canvas has no 2D context", () => {
+    expect(() =>
+      drawRunAtlas([], BRANDS, "used by creators at:", DESKTOP_HELIX),
+    ).not.toThrow();
   });
 });
