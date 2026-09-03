@@ -36,18 +36,10 @@ export const landing = {
   "nav.getStarted": "Magsimula na",
   "nav.toggleMenu": "Buksan o isara ang menu",
 
-  // ─── Hero ───────────────────────────────────────────────────────────────
-  // Binabasa kasama ang hero.headlineLine1 at hero.headlineLine2:
-  // "I-automate ang UGC content workflow mo."
-  "hero.morph1": "I-automate",
-  "hero.morph2": "Palakihin",
-  "hero.morph3": "Pasimplehin",
-  "hero.morph4": "Pagkakitaan",
-  "hero.pill": "Nagpo-post na sa Instagram, TikTok, YouTube at Facebook",
-  "hero.headlineLine1": "ang UGC",
-  "hero.headlineLine2": "content workflow mo.",
-  "hero.subhead":
-    "I-schedule ang mga video mo sa Instagram, TikTok, YouTube at Facebook sa lahat ng account mo. Mag-upload nang isang beses, piliin ang oras, at ang RippleUGC na ang bahala sa iba, kahit tulog ka.",
+  // ─── Hero ──────────────────────────────────────────────────────────────────
+  "hero.heading": "10x ang UGC workflow mo",
+  "hero.paragraph":
+    "Pagod ka nang maging alipin ng UGC? Ibigay mo na kay Ripple. Siya na ang bahala sa warmup ng mga account mo, magpo-post sa lahat ng platform, at kahit ang editing. Kung ginagawa mo pa rin lahat ng ito mag-isa, luto ka na *whip sounds*",
   "hero.cta": "Simulan ang libreng trial mo",
 
   // ─── Logo bar ───────────────────────────────────────────────────────────

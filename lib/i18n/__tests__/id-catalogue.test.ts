@@ -164,7 +164,14 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // have, they should just say 'everything in Lite' or 'everything in Pro'"*).
   // ONE key for both tiers — the plan name is a token. Translated in hi, tl,
   // ur and id in the same commit; nothing parked as pending.
-  landing: 513,
+  // 513 -> 507 (2026-09-03): the launch hero replaced the old one, so
+  // eight `hero.*` keys were DELETED from English and from all four
+  // locales (the pill, the four morphing accent words, the two headline
+  // lines and the schedule-videos subhead) and two were added
+  // (`hero.heading`, `hero.paragraph`), translated in all four. This is
+  // the one way the literal legally goes down: English itself shrank, so
+  // the count still means "nothing disappeared silently".
+  landing: 507,
 };
 
 describe("the Indonesian catalogue", () => {
