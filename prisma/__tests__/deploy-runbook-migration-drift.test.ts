@@ -388,3 +388,111 @@ describe("docs/V2-DEPLOY-RUNBOOK.md migration list", () => {
     expect(runbook).toContain("THE DESTRUCTIVE ONE");
   });
 });
+
+/**
+ * RUGC-B-P1-04 — the tests above only ever read §1, and §1 is the section an
+ * operator does NOT execute. §0 and §5 are the ones they run at 3am, and both
+ * had gone stale without failing anything: §0 still quoted 106/107 directories
+ * and 33 pending against a tree with 139 and 49, and §5 step 3 held back ONE of
+ * the TWO migrations that drop the warmup tables.
+ *
+ * That second one is the whole defect. On Vercel `prisma migrate deploy` runs
+ * BEFORE `next build` (and a Railway `releaseCommand` runs before the worker
+ * boots), so a drop left in the pushed tree removes the tables while the
+ * PREVIOUS deployment is still serving and still querying them. §5's own step 7
+ * safety count then errors with `relation does not exist`.
+ *
+ * So: derive the set of PENDING migrations that drop a table straight from the
+ * SQL, and require §5's hold-back block to name every one. A future migration
+ * that drops a table turns this red until the runbook step an operator actually
+ * executes has been updated to hold it back. Nothing here can go stale, because
+ * nothing here is a hand-copied number.
+ */
+const HELD_BACK_MARKER = "HELD-BACK MIGRATIONS";
+
+/** Strip `--` line comments so a DROP TABLE inside prose does not count. */
+function executableSql(name: string): string {
+  return readFileSync(join(MIGRATIONS_DIR, name, "migration.sql"), "utf8")
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n");
+}
+
+/** Pending migrations whose SQL actually drops a table. */
+function pendingTableDroppers(): string[] {
+  return EXPECTED_PENDING.filter((name) => /\bDROP\s+TABLE\b/i.test(executableSql(name)));
+}
+
+/** The fenced block immediately after the §5 hold-back marker. */
+function heldBackBlock(runbook: string): string {
+  const markerAt = runbook.indexOf(HELD_BACK_MARKER);
+  if (markerAt === -1) return "";
+  const open = runbook.indexOf("```", markerAt);
+  if (open === -1) return "";
+  const bodyAt = runbook.indexOf("\n", open) + 1;
+  const close = runbook.indexOf("```", bodyAt);
+  if (close === -1) return "";
+  return runbook.slice(bodyAt, close);
+}
+
+describe("docs/V2-DEPLOY-RUNBOOK.md §5 — the section an operator executes", () => {
+  it("§5 carries a machine-checkable hold-back block", () => {
+    const runbook = readFileSync(RUNBOOK_PATH, "utf8");
+    expect(
+      runbook,
+      `docs/V2-DEPLOY-RUNBOOK.md §5 step 3 must label its hold-back list with the ` +
+        `literal marker "${HELD_BACK_MARKER}", immediately followed by a fenced block ` +
+        `of migration paths. Without it nothing can check the list an operator runs.`,
+    ).toContain(HELD_BACK_MARKER);
+    expect(heldBackBlock(runbook).trim().length).toBeGreaterThan(0);
+  });
+
+  it("§5's hold-back list names EVERY pending migration that drops a table", () => {
+    const runbook = readFileSync(RUNBOOK_PATH, "utf8");
+    const block = heldBackBlock(runbook);
+    const droppers = pendingTableDroppers();
+
+    // Sanity: if this ever empties, the derivation broke rather than the risk
+    // going away. Two warmup-drop migrations are pending as of 2026-09-03.
+    expect(
+      droppers.length,
+      "No pending migration was detected as dropping a table. That is almost " +
+        "certainly a broken derivation, not a safe deploy — check EXPECTED_PENDING " +
+        "and executableSql() before believing it.",
+    ).toBeGreaterThan(0);
+
+    const unheld = droppers.filter((name) => !block.includes(name));
+    expect(
+      unheld,
+      `These PENDING migrations drop a table but are not in §5 step 3's ` +
+        `"${HELD_BACK_MARKER}" block, so an operator following the runbook would push ` +
+        `them and let prisma migrate deploy drop those tables BEFORE the new build is ` +
+        `promoted — while the previous deployment and all three Railway workers are ` +
+        `still querying them. Add each one to §5's hold-back block (and to §0.8's ` +
+        `checklist and §2's table) rather than to this test.`,
+    ).toEqual([]);
+  });
+
+  it("§0's figures are not the stale ones the guard used to miss", () => {
+    // §0 quoted a directory count and a pending count of its own, and nothing
+    // checked them: they described a 107-directory tree for weeks. §0 must now
+    // state the same figures §1 does.
+    const runbook = readFileSync(RUNBOOK_PATH, "utf8");
+    const zero = runbook.slice(
+      runbook.indexOf("## 0. First deploy"),
+      runbook.indexOf("## 1. The exact ordered migration list"),
+    );
+    expect(zero.length).toBeGreaterThan(0);
+    expect(
+      zero,
+      `docs/V2-DEPLOY-RUNBOOK.md §0 does not state the current directory count ` +
+        `(${EXPECTED_TOTAL_MIGRATION_DIRS}). §0 is the section read under pressure; it ` +
+        `must not carry its own stale copy of the figure.`,
+    ).toContain(String(EXPECTED_TOTAL_MIGRATION_DIRS));
+    expect(
+      zero,
+      `docs/V2-DEPLOY-RUNBOOK.md §0 does not state the current pending count ` +
+        `(${EXPECTED_PENDING.length}).`,
+    ).toContain(String(EXPECTED_PENDING.length));
+  });
+});
