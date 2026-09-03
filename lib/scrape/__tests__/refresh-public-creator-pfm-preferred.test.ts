@@ -184,6 +184,10 @@ describe("refreshPublicCreator — PFM-preferred path (happy paths)", () => {
         id: "c1",
         platform: "YOUTUBE",
         username: "channelhandle",
+        // The identity anchor. A YouTube `username` is a channel TITLE, so
+        // the account can only ever be resolved through this FK — see
+        // pfm-preferred-youtube-identity.test.ts for the refusal cases.
+        sourcedFromConnectedAccountId: "ca1",
       });
       findManyVideos.mockResolvedValueOnce([]);
       connectedAccountFindFirst.mockResolvedValueOnce(

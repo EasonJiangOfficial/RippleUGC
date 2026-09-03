@@ -202,6 +202,51 @@ describe("POST /api/admin/creators", () => {
     });
   });
 
+  it("ENQUEUES a YouTube row that carries a live Post-for-Me source account", async () => {
+    // No scraper exists for YouTube and none is being added — but this row
+    // can refresh out of already-synced PlatformPost data at zero provider
+    // cost (see lib/scrape/pfm-preferred.ts). Its ambiguity-free identity is
+    // the sourcedFromConnectedAccount FK, never the channel title.
+    findManyMock.mockResolvedValueOnce([
+      {
+        id: "yt-live",
+        platform: "YOUTUBE",
+        sourcedFromConnectedAccount: {
+          provider: "POST_FOR_ME",
+          disconnectedAt: null,
+        },
+      },
+      {
+        id: "yt-orphan",
+        platform: "YOUTUBE",
+        sourcedFromConnectedAccount: null,
+      },
+      {
+        // Facebook can never qualify — PFM does not support it at all.
+        id: "fb",
+        platform: "FACEBOOK",
+        sourcedFromConnectedAccount: {
+          provider: "POST_FOR_ME",
+          disconnectedAt: null,
+        },
+      },
+    ]);
+
+    const body = await (
+      await POST(postReq({ creatorIds: ["yt-live", "yt-orphan", "fb"] }))
+    ).json();
+
+    expect(body.queued).toBe(1);
+    expect(body.skipped).toContainEqual({
+      creatorId: "yt-orphan",
+      reason: "no-scraper:YOUTUBE",
+    });
+    expect(body.skipped).toContainEqual({
+      creatorId: "fb",
+      reason: "no-scraper:FACEBOOK",
+    });
+  });
+
   it("drops ids that are not in the corpus rather than enqueueing them", async () => {
     findManyMock.mockResolvedValueOnce([{ id: "real", platform: "TIKTOK" }]);
 

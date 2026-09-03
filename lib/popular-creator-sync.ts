@@ -71,6 +71,10 @@ import type { Prisma } from "@prisma/client";
 import { scrapeInstagramViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
+import {
+  PFM_SOURCED_CREATOR_WHERE,
+  tryPfmPreferredRefresh,
+} from "@/lib/scrape/pfm-preferred";
 import type { InspirationVideoData } from "@/lib/scrape/instagram-inspiration";
 import {
   mirrorThumbnails,
@@ -135,6 +139,34 @@ export const CAMPAIGN_LINKED_INSPIRATION_WHERE: Prisma.PublicCreatorWhereInput =
 const UNSYNCABLE_PLATFORMS = ["YOUTUBE", "FACEBOOK"] as const;
 
 /**
+ * "This row has SOME way to refresh." Either its platform has a scraper, OR
+ * the row carries a live Post-for-Me source account, which
+ * `tryPfmPreferredRefresh` can read already-synced `PlatformPost` rows from
+ * for free (see PFM_SOURCED_CREATOR_WHERE).
+ *
+ * The second arm is why the YouTube half of the corpus stopped syncing: rows
+ * were minted for YOUTUBE/FACEBOOK that every selector then filtered out
+ * before a job could be enqueued, so `refreshPublicCreator` never once ran on
+ * them (all 85 had `lastScrapedAt = NULL`, and its unsupported-platform skip
+ * stamps that column). Measured 2026-09-02 against the local snapshot: 32 of
+ * 66 YouTube rows carry a live PFM source account and become refreshable; the
+ * other 34 (and ALL 19 FACEBOOK rows, none of which has the FK at all, and
+ * which the first arm of PFM_SOURCED_CREATOR_WHERE excludes structurally)
+ * stay inert, which is correct — there is no YouTube or Facebook provider
+ * anywhere in this repo.
+ *
+ * Exported so the stray-rotation selector in
+ * worker/refresh-orchestrator-tick.ts uses this SAME object and the two
+ * selections cannot drift.
+ */
+export const SCRAPE_ELIGIBLE_CREATOR_WHERE: Prisma.PublicCreatorWhereInput = {
+  OR: [
+    { platform: { notIn: [...UNSYNCABLE_PLATFORMS] } },
+    PFM_SOURCED_CREATOR_WHERE,
+  ],
+};
+
+/**
  * A PublicCreator auto-sourced from a creator's own connected account
  * (lib/inspiration/connected-account-popular-sync.ts) whose backing account
  * is still live. MUST be in the daily-sync target set even while
@@ -172,7 +204,10 @@ function handleDeadSnapshot(row: Partial<HandleDeadStateSnapshot>): HandleDeadSt
 }
 
 export const POPULAR_OR_LINKED_SELECTION_WHERE: Prisma.PublicCreatorWhereInput = {
-  platform: { notIn: [...UNSYNCABLE_PLATFORMS] },
+  // `AND` rather than a second top-level `platform` key: this object already
+  // owns `OR` (the popular/linked/auto-sourced arms) and Prisma allows only
+  // one per level.
+  AND: [SCRAPE_ELIGIBLE_CREATOR_WHERE],
   // Dead handles stay out of every scrape selection — see
   // lib/inspiration/handle-dead-state.ts. Reuses HANDLE_ALIVE_WHERE by
   // reference so this filter cannot drift from other selection sites.
@@ -504,6 +539,10 @@ export async function syncCreator(
       // guard arm below) and recomputeAutoPopularity (the post-scrape
       // qualification derivation at the bottom of this function).
       source: true,
+      // Identity anchor for the PFM-preferred path (the YouTube branch
+      // below). A pointer to ONE ConnectedAccount — never the ambiguous
+      // username/channel-title proxy.
+      sourcedFromConnectedAccountId: true,
       excludedByAdmin: true,
       promotedByAdmin: true,
       autoActive: true,
@@ -592,22 +631,34 @@ export async function syncCreator(
     };
   }
 
-  // TODO: implement YouTube scrape path — for now, skip to avoid silently
-  // falling through to a different platform's scraper. Mirrors the guard in
-  // refresh-public-creator.ts.
+  // YouTube has no scraper and never will here — but a row that carries a
+  // live Post-for-Me source account can still refresh, for free, out of the
+  // already-synced `PlatformPost` table. `tryPfmPreferredRefresh` is
+  // read-only: no PFM call, no RapidAPI call, no budget counter touched.
+  //
+  // A row with no such account (or whose account has no fresh sync) still
+  // skips exactly as before. That is deliberate: a YouTube `username` is a
+  // channel TITLE, so there is no safe way to guess an account for it, and
+  // an empty row is strictly better than a row holding another channel's
+  // videos. Mirrors the same branch in refresh-public-creator.ts.
+  let pfmVideos: InspirationVideoData[] | null = null;
   if (creator.platform === "YOUTUBE") {
-    return {
-      creatorId: creator.id,
-      platform: creator.platform,
-      username: creator.username,
-      newVideoCount: 0,
-      updatedVideoCount: 0,
-      newVideoIds: [],
-      initialSync: false,
-      retiredVideoCount: 0,
-      skipped: true,
-      skipReason: "youtube-not-implemented",
-    };
+    const attempt = await tryPfmPreferredRefresh(creator, new Set());
+    if (!attempt.usedPfm) {
+      return {
+        creatorId: creator.id,
+        platform: creator.platform,
+        username: creator.username,
+        newVideoCount: 0,
+        updatedVideoCount: 0,
+        newVideoIds: [],
+        initialSync: false,
+        retiredVideoCount: 0,
+        skipped: true,
+        skipReason: "youtube-not-implemented",
+      };
+    }
+    pfmVideos = attempt.videos;
   }
 
   // INITIAL vs SUBSEQUENT detection. The first time we sync a creator we have
@@ -635,7 +686,10 @@ export async function syncCreator(
 
   let scraped: InspirationVideoData[] = [];
   try {
-    if (creator.platform === "INSTAGRAM") {
+    if (pfmVideos) {
+      // Sourced from PlatformPost above — no provider call of any kind.
+      scraped = pfmVideos;
+    } else if (creator.platform === "INSTAGRAM") {
       // RapidAPI (Looter2) only — see scrapeInstagramForSync's doc comment.
       // Throws on any failure/empty result, so a real provider error reaches
       // the catch below and writes scrapeError (never a silent 0).

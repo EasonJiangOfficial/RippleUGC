@@ -113,7 +113,25 @@ import { runDailySync } from "../popular-creator-daily-sync";
 /** The exact where-shape the tick is expected to pass for the non-scoped tick. */
 const EXPECTED_SELECTION_WHERE = {
   handleDeadAt: null,
-  platform: { notIn: ["YOUTUBE", "FACEBOOK"] },
+  // YOUTUBE/FACEBOOK stay excluded by the first arm. The second arm is the
+  // narrow readmission added 2026-09-02: a row carrying a LIVE Post-for-Me
+  // source account refreshes out of already-synced PlatformPost rows at zero
+  // provider cost (lib/scrape/pfm-preferred.ts). Its `platform in` list is
+  // exactly what PFM supports, so FACEBOOK can never take that arm.
+  AND: [
+    {
+      OR: [
+        { platform: { notIn: ["YOUTUBE", "FACEBOOK"] } },
+        {
+          platform: { in: ["INSTAGRAM", "TIKTOK", "YOUTUBE"] },
+          sourcedFromConnectedAccount: {
+            provider: "POST_FOR_ME",
+            disconnectedAt: null,
+          },
+        },
+      ],
+    },
+  ],
   OR: [
     { isPopular: true },
     {
@@ -171,7 +189,7 @@ beforeEach(() => {
 });
 
 describe("runDailySync — creator selection where-shape", () => {
-  it("non-scoped tick queries with platform-notIn(YOUTUBE,FACEBOOK) AND OR(isPopular, linked-to-active-campaign) where-shape", async () => {
+  it("non-scoped tick queries with scrape-eligible-platform AND OR(isPopular, linked-to-active-campaign) where-shape", async () => {
     prismaMock.publicCreator.findMany.mockResolvedValueOnce([]);
 
     await runDailySync();
