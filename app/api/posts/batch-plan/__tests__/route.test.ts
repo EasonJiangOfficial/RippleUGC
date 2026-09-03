@@ -26,6 +26,11 @@ const store = vi.hoisted(() => ({
   }>,
   /** Set to a ref that should blow up mid-transaction. */
   failOnRef: null as string | null,
+  /**
+   * The creator's videos, filtered by the REAL ownership where clause below,
+   * so this suite exercises the door rather than a stub that always says yes.
+   */
+  videos: [] as Array<{ id: string; userId: string }>,
   remaining: null as number | null,
   /**
    * The creator's campaign rows, filtered by the REAL admission where clause
@@ -91,6 +96,22 @@ vi.mock("@/lib/prisma", () => ({
                 ? c.archivedAt === null
                 : c.archivedAt !== null),
           ),
+      ),
+    },
+    video: {
+      // Applies the route's own `where` for real: a mock that ignored `userId`
+      // would pass whether the door checked ownership or not.
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: { id: { in: string[] }; userId: string };
+        }) =>
+          store.videos
+            .filter(
+              (v) => where.id.in.includes(v.id) && v.userId === where.userId,
+            )
+            .map((v) => ({ id: v.id })),
       ),
     },
     batchOperation: {
@@ -204,6 +225,11 @@ beforeEach(() => {
   store.failOnRef = null;
   store.remaining = null;
   store.campaigns = [...DEFAULT_CAMPAIGNS];
+  // body() sends vid-0..vid-N; every one belongs to the caller by default.
+  store.videos = Array.from({ length: 60 }, (_, i) => ({
+    id: `vid-${i}`,
+    userId: "u1",
+  }));
   vi.clearAllMocks();
 });
 
@@ -565,5 +591,80 @@ describe("the wire contract", () => {
     expect(store.posts.every((p) => p.creativePhase === "NOT_STARTED")).toBe(
       true,
     );
+  });
+});
+
+// ─── the video on a row must belong to the caller ─────────────────────────────
+//
+// `videoId` is client input and was written straight onto the new row with no
+// ownership check, while both sibling writers (POST /api/posts,
+// PATCH /api/posts/[id]) already checked. A row on the CALLER'S account
+// carrying someone else's video id passes every later ownership filter — those
+// check the POST's userId — so GET /api/posts/[id] served the victim's
+// videoUrl and DELETE destroyed their storage object and Video row, cascading
+// to their own planner rows.
+
+describe("a row may not carry someone else's video", () => {
+  it("refuses the whole batch and names the offending rows", async () => {
+    // vid-1 belongs to another creator.
+    store.videos = store.videos.map((v) =>
+      v.id === "vid-1" ? { ...v, userId: "someone-else" } : v,
+    );
+
+    const res = await post(body(3));
+
+    expect(res.status).toBe(404);
+    const json = (await res.json()) as {
+      reason: string;
+      refusedRefs: string[];
+    };
+    expect(json.reason).toBe("VIDEO_UNAVAILABLE");
+    expect(json.refusedRefs).toEqual(["item-1"]);
+    // All or nothing: the two legitimate rows are not planned either.
+    expect(store.posts).toHaveLength(0);
+    expect(store.claims).toHaveLength(0);
+  });
+
+  it("refuses a video id that does not exist, with the SAME wording", async () => {
+    store.videos = store.videos.filter((v) => v.id !== "vid-0");
+
+    const res = await post(body(1));
+
+    expect(res.status).toBe(404);
+    const json = (await res.json()) as { reason: string; error: string };
+    // "not yours" and "does not exist" must stay indistinguishable.
+    expect(json.reason).toBe("VIDEO_UNAVAILABLE");
+    expect(json.error).toContain("isn't available any more");
+    expect(store.posts).toHaveLength(0);
+  });
+
+  it("still plans a batch whose videos are all the caller's own", async () => {
+    const res = await post(body(3));
+    expect(res.status).toBe(201);
+    expect(store.posts).toHaveLength(3);
+  });
+
+  it("asks nothing of the video table when no row carries a videoId", async () => {
+    // Built without `videoId` at all rather than set to undefined — a videoless
+    // planning row simply omits the field.
+    const payload = {
+      batchRunId: "run-1",
+      items: [0, 1].map((i) => ({
+        ref: `item-${i}`,
+        description: "",
+        scheduledAt: new Date(
+          Date.UTC(2026, 8, 1, 9) + i * 4 * 3_600_000,
+        ).toISOString(),
+      })),
+    };
+
+    const res = await post(payload);
+
+    expect(res.status).toBe(201);
+    // A videoless planning batch stays free — no extra query.
+    const { prisma } = (await import("@/lib/prisma")) as unknown as {
+      prisma: { video: { findMany: { mock: { calls: unknown[] } } } };
+    };
+    expect(prisma.video.findMany.mock.calls).toHaveLength(0);
   });
 });
