@@ -49,6 +49,7 @@ vi.mock("@/lib/oauth-popup", () => ({
 }));
 
 import { AccountsContent } from "@/components/accounts/AccountsContent";
+import { BOOSTED_MANAGED_BY_RIPPLE } from "@/lib/plan/boosted-campaigns";
 
 function partnerAccount(over: Record<string, unknown> = {}) {
   return {
@@ -132,13 +133,31 @@ afterEach(() => {
 });
 
 describe("AccountsContent — partner handles are read-only", () => {
-  it("shows the linked handle and the managed-by-Ripple chip", async () => {
+  it("shows the linked handle and the shared boosted mark, not a text pill", async () => {
     installFetch([partnerAccount()]);
     render(<AccountsContent hideHeading />);
 
     const card = await screen.findByTestId("account-card-acc-partner");
     expect(within(card).getByText("@ripple_ig")).toBeTruthy();
-    expect(within(card).getByText("Managed by the Ripple team")).toBeTruthy();
+    // ⛳ Owner, 2026-08-31: *"instead of managed by ripple team put the
+    // boosted tag graphic on the card"*. The SHARED mark
+    // (components/posts/BoostedMark.tsx), by its testid — a hand-rolled
+    // look-alike must not satisfy this.
+    const mark = within(card).getByTestId("boosted-mark");
+    expect(mark).toBeTruthy();
+    // The sentence is gone from the card, but the fact it carried is not: it
+    // is the hover copy on the mark.
+    expect(mark.getAttribute("title")).toBe(BOOSTED_MANAGED_BY_RIPPLE);
+    expect(card.textContent).not.toMatch(/Managed by the Ripple team/);
+  });
+
+  it("does not put the boosted mark on a normal OAuth card", async () => {
+    installFetch([oauthAccount()]);
+    render(<AccountsContent hideHeading />);
+    const card = await screen.findByTestId("account-card-acc-oauth");
+    expect(within(card).queryByTestId("boosted-mark")).toBeNull();
+    // and that card keeps its own status pill exactly as it was
+    expect(within(card).getByText("Active")).toBeTruthy();
   });
 
   it("hides Reconnect and Disconnect on a partner row", async () => {

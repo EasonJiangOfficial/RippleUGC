@@ -4,6 +4,9 @@ import { Badge } from "@/components/ui/Badge";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { formatHandle } from "@/lib/platform-display";
+import { BoostedMark } from "@/components/posts/BoostedMark";
+import { isPartnerRailAccount } from "@/lib/connected-account/rails";
+import { BOOSTED_MANAGED_BY_RIPPLE } from "@/lib/plan/boosted-campaigns";
 
 /**
  * Visual-verification harness — the campaign detail page's connected-account
@@ -59,6 +62,16 @@ export default function CampaignAccountStatusHarness() {
       expired: false,
       username: "creator_tt",
     },
+    {
+      // The partner/boosted handle. It wears the SHARED BoostedMark, the same
+      // graphic the Your Accounts card shows, and never an expiry label —
+      // `expired: true` here is the proof of that second half.
+      label:
+        "PARTNER handle, flagged (must still show the boosted mark, never an expiry)",
+      provider: "PARTNER",
+      expired: true,
+      username: "ripple.partner.handle",
+    },
   ];
 
   return (
@@ -109,7 +122,14 @@ export default function CampaignAccountStatusHarness() {
                     Accounts page
                   </p>
                   <div className="p-3 rounded-xl surface-secondary border border-themed flex justify-start sm:justify-end">
-                    {row.expired ? (
+                    {isPartnerRailAccount(row) ? (
+                      /* The accounts card reads the SAME display predicate and
+                         shows the SAME mark, so this column has to as well —
+                         otherwise the comparison manufactures a disagreement
+                         (a partner row rendering "Token Expired" here) that
+                         the real page does not have. */
+                      <BoostedMark title={BOOSTED_MANAGED_BY_RIPPLE} />
+                    ) : row.expired ? (
                       <Badge variant="error" className="animate-pulse">
                         <ShieldAlert className="w-3 h-3 mr-1" />
                         {reconnectBadgeLabel(row.provider)}

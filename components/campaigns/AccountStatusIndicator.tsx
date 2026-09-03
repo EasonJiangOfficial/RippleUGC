@@ -2,6 +2,9 @@
 
 import { ShieldAlert } from "lucide-react";
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
+import { BoostedMark } from "@/components/posts/BoostedMark";
+import { isPartnerRailAccount } from "@/lib/connected-account/rails";
+import { BOOSTED_MANAGED_BY_RIPPLE } from "@/lib/plan/boosted-campaigns";
 
 interface AccountStatusIndicatorProps {
   /** Already platform-aware — see app/api/campaigns/[id]/route.ts's
@@ -36,7 +39,8 @@ export function AccountStatusIndicator({
   provider,
   usernameLabel,
 }: AccountStatusIndicatorProps) {
-  const partnerManaged = provider === "PARTNER";
+  // The shared display predicate, not a second literal comparison.
+  const partnerManaged = isPartnerRailAccount({ provider });
   return (
     <div className="flex items-center gap-2">
       <div
@@ -49,11 +53,13 @@ export function AccountStatusIndicator({
       <span className="text-sm text-themed-muted">{usernameLabel}</span>
       {/* A PARTNER handle is run by the Ripple team, not the creator: there is
           no credential of theirs to expire and no reconnect they could do, so
-          `expired` is never surfaced on one. */}
+          `expired` is never surfaced on one. It is a BOOSTED handle, and it
+          wears the same mark here as on the Your Accounts card — one visual
+          language for "boosted" on both surfaces. The label is not part of a
+          sentence (it trails a dot and a handle), so the mark drops straight
+          in; who runs it moves to the hover copy. */}
       {partnerManaged ? (
-        <span className="text-xs text-themed-muted">
-          Managed by the Ripple team
-        </span>
+        <BoostedMark className="shrink-0" title={BOOSTED_MANAGED_BY_RIPPLE} />
       ) : (
         expired && (
           <div className="flex items-center gap-1 text-xs text-[var(--color-danger)]">

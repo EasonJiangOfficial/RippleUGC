@@ -99,11 +99,23 @@ export function BoostedRailNote({
   );
 }
 
-export function BoostedMark({ className }: { readonly className?: string }) {
+export function BoostedMark({
+  className,
+  title,
+}: {
+  readonly className?: string;
+  /**
+   * Overrides the default hover copy. Only for a surface where the mark
+   * REPLACED a sentence that said something the mark does not — the Your
+   * Accounts / deal-page partner handle, where the old pill named who runs
+   * the account (`BOOSTED_MANAGED_BY_RIPPLE`). Not a styling knob.
+   */
+  readonly title?: string;
+}) {
   return (
     <span
       data-testid="boosted-mark"
-      title={BOOSTED_BENEFIT_HEADLINE}
+      title={title ?? BOOSTED_BENEFIT_HEADLINE}
       className={cn(
         "inline-flex items-center gap-1 rounded-sm border border-[var(--color-primary)] px-1.5 py-0.5 text-micro font-mono font-semibold uppercase text-[var(--color-primary)]",
         className,
