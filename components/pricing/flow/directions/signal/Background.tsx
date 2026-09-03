@@ -80,15 +80,21 @@ export function SignalBackground({
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    // The trace ink is the surface's own decorative hairline, read from the
-    // stylesheet rather than typed here, so the canvas cannot hold a colour
-    // the token no longer has. Falls back to the token's own value.
+    /*
+     * The trace ink is the surface's own decorative hairline and the glow is
+     * its one accent, both READ FROM THE STYLESHEET.
+     *
+     * ⛔ NO HEX FALLBACK. `__tests__/design/no-hardcoded-palette.test.ts` bans
+     * naming the lifted Klein anywhere but `--loud-link`, and it is right to:
+     * a hex here is a second copy of a token that can move. If a token cannot
+     * be resolved (no stylesheet, a test renderer) the canvas falls back to
+     * plain white at low alpha, which is a NEUTRAL, not a palette colour.
+     */
+    const styles = getComputedStyle(canvas);
     const ink =
-      getComputedStyle(canvas).getPropertyValue("--loud-hairline").trim() ||
+      styles.getPropertyValue("--loud-hairline").trim() ||
       "rgba(255,255,255,0.16)";
-    const accent =
-      getComputedStyle(canvas).getPropertyValue("--loud-link").trim() ||
-      "#7C96FF";
+    const accent = styles.getPropertyValue("--loud-link").trim() || ink;
 
     let raf = 0;
     let width = 0;

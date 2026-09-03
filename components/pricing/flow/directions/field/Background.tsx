@@ -152,9 +152,17 @@ export function FieldBackground({ intensity, boosting }: FlowBackgroundProps) {
     const uInk = gl.getUniformLocation(program, "uInk");
     const uAlpha = gl.getUniformLocation(program, "uAlpha");
 
-    // The one accent, read from the stylesheet rather than typed here.
-    const accent =
-      getComputedStyle(canvas).getPropertyValue("--loud-link").trim() || "#7C96FF";
+    /*
+     * The one accent, READ FROM THE STYLESHEET.
+     *
+     * ⛔ NO HEX FALLBACK — `__tests__/design/no-hardcoded-palette.test.ts`
+     * bans naming the lifted Klein outside `--loud-link`, because a copy here
+     * is a token that can silently stop tracking. An unresolvable token falls
+     * back to white, a neutral rather than a second palette entry.
+     */
+    const accent = getComputedStyle(canvas)
+      .getPropertyValue("--loud-link")
+      .trim();
     const hex = accent.replace("#", "");
     const rgb =
       hex.length === 6

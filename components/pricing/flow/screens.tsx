@@ -109,6 +109,15 @@ export interface FlowScreen {
   max: number;
   /** `$` before the value (pay) or `min` after it (the four legs). */
   prefix?: "$";
+  /**
+   * The label beside the "Other" number field.
+   *
+   * ⚠️ IT DEFAULTS TO "Minutes", WHICH IS ONLY TRUE FOR THE FOUR LEG SCREENS.
+   * The deal question shipped a box labelled "Minutes" in the first screenshot
+   * pass — a unit from a different question, sitting beside a real answer. A
+   * screen whose unit is not minutes must say what its unit IS.
+   */
+  otherLabelKey?: MessageKey<"landing">;
   suffixKey?: MessageKey<"landing">;
   /** Screens 3–6 carry the "How long does one video actually take you?" bar. */
   inTimeChapter: boolean;
@@ -264,6 +273,9 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
       PLAN_LIMITS.lite.campaigns + PLAN_LIMITS.pro.campaigns,
     ],
     control: "chips",
+    // ⛔ NOT "Minutes" — see `otherLabelKey`. Reuses the reveal's own label for
+    // the same quantity rather than adding a fifth spelling of "UGC deals".
+    otherLabelKey: "flow.plan.col.deals",
     min: NEED_LIMITS.deals.min,
     max: NEED_LIMITS.deals.max,
     inTimeChapter: false,
@@ -591,7 +603,7 @@ export function FlowBackground({ intensity }: { intensity: number }) {
           data-flow-field-layer={layer.rate}
           viewBox="0 0 200 100"
           preserveAspectRatio="none"
-          className="absolute inset-y-0 left-0 h-full w-[200%]"
+          className="absolute inset-y-0 start-0 h-full w-[200%]"
           style={{ opacity: layer.opacity }}
         >
           {Array.from({ length: columns * 2 }, (_, i) => {

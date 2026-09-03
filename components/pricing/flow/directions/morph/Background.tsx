@@ -38,12 +38,18 @@ const RANKS = [
   { rate: "0.7", blur: 9, alpha: 0.09, size: "18vw", top: "68%" },
 ] as const;
 
-export function MorphBackground({ intensity, screenId }: FlowBackgroundProps) {
-  // The glyphs are the screen's own name, repeated. More of them at higher
-  // intensity, so a heavier month is a denser field - the same rule direction
-  // A applies to its waveform, applied to type.
+export function MorphBackground({ intensity, stepLabel }: FlowBackgroundProps) {
+  /*
+   * ⛔ THE GLYPHS ARE THE STEP NUMERAL, NOT LETTERS FROM THE SCREEN'S NAME.
+   * The first draft took three letters off the screen id and tiled them, which
+   * on the UGC-deals question rendered "DEA" "DEA" "DEA" across a pricing page
+   * and read as DEAD. Cropped words tile into other words; digits cannot.
+   * They are also the SAME two characters the ghost numeral in the foreground
+   * shows, so the background is a soft echo of the step rather than a second
+   * unrelated motif.
+   */
   const repeats = Math.round(3 + Math.max(0, Math.min(1, intensity)) * 5);
-  const word = screenId.slice(0, 3).toUpperCase();
+  const word = stepLabel;
 
   return (
     <div
@@ -55,7 +61,7 @@ export function MorphBackground({ intensity, screenId }: FlowBackgroundProps) {
         <div
           key={rank.rate}
           data-morph-rank={rank.rate}
-          className="absolute left-0 whitespace-nowrap font-[700] leading-none tracking-[-0.04em]"
+          className="absolute start-0 whitespace-nowrap font-[700] leading-none tracking-[-0.04em]"
           style={{
             top: rank.top,
             fontSize: rank.size,
@@ -66,7 +72,7 @@ export function MorphBackground({ intensity, screenId }: FlowBackgroundProps) {
           {/* Two copies back to back: the drift keyframe translates by exactly
               -50%, so the rank loops with no seam and no JS. */}
           {Array.from({ length: repeats * 2 }, (_, i) => (
-            <span key={i} className="mr-[0.25em] inline-block">
+            <span key={i} className="me-[0.25em] inline-block">
               {word}
             </span>
           ))}

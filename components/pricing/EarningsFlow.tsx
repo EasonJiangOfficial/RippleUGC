@@ -546,6 +546,7 @@ export function EarningsFlow({
         editing={editingDial}
         boosting={boostingDial}
         screenId={isReveal ? "reveal" : screen.id}
+        stepLabel={String(Math.min(step + 1, TOTAL_SCREENS)).padStart(2, "0")}
         isReveal={isReveal}
       />
       <form
@@ -631,7 +632,7 @@ export function EarningsFlow({
             <p
               aria-hidden="true"
               dir="ltr"
-              className="nums pointer-events-none absolute -top-2 right-0 select-none font-[700] leading-[0.72] tracking-[-0.04em] text-[clamp(8rem,24vw,24rem)] text-[color-mix(in_srgb,var(--loud-text)_7%,transparent)]"
+              className="nums pointer-events-none absolute -top-2 end-0 select-none font-[700] leading-[0.72] tracking-[-0.04em] text-[clamp(8rem,24vw,24rem)] text-[color-mix(in_srgb,var(--loud-text)_7%,transparent)]"
             >
               {String(step + 1).padStart(2, "0")}
             </p>
@@ -818,7 +819,7 @@ export function EarningsFlow({
                                 [s.id]: String(readField(all, s.field)),
                               }))
                             }
-                            className="nums w-24 border border-[var(--loud-hairline)] bg-transparent px-3 py-2.5 text-right text-[16px] text-[var(--loud-text)] outline-none transition-colors duration-state ease-state focus:border-[var(--loud-link)]"
+                            className="nums w-24 border border-[var(--loud-hairline)] bg-transparent px-3 py-2.5 text-end text-[16px] text-[var(--loud-text)] outline-none transition-colors duration-state ease-state focus:border-[var(--loud-link)]"
                             dir="ltr"
                           />
                         </div>
@@ -900,7 +901,7 @@ export function EarningsFlow({
                           {/* i18n-exempt: a bare `$` is the same glyph in every
                               language this page ships, and the field it marks
                               holds the visitor's OWN number. */}
-                          {s.prefix ?? t("flow.otherLabel")}
+                          {s.prefix ?? t(s.otherLabelKey ?? "flow.otherLabel")}
                         </label>
                         {/*
                           ⚠️ `type="text" inputMode="numeric"`, NOT

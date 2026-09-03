@@ -74,6 +74,8 @@ export interface FlowBackgroundProps {
   boosting: number;
   /** The screen showing, so a direction can react to WHERE the visitor is. */
   screenId: string;
+  /** "01".."11" — the SAME string the ghost numeral shows. */
+  stepLabel: string;
   isReveal: boolean;
 }
 
