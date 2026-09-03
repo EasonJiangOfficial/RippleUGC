@@ -108,3 +108,57 @@ export function publishPostEvent(
     console.error("[redis-pubsub] Could not publish:", err);
   }
 }
+
+/**
+ * The pub/sub channel a reference video's transcript result travels on.
+ *
+ * BOTH sides call this — `publishTranscriptEvent` below and the SSE relay in
+ * `app/api/transcribe/events/route.ts`. A publisher and a subscriber that
+ * disagreed would be a transcript that silently never arrives, falling back to
+ * the poll and looking exactly like the slowness this replaced.
+ *
+ * `referenceType` is part of the name because a PublicCreatorVideo id and a
+ * TrendVideo id come from different tables and could collide.
+ */
+export function transcriptEventsChannel(
+  videoId: string,
+  referenceType: string,
+): string {
+  return `transcript-events:${referenceType}:${videoId}`;
+}
+
+/**
+ * Announce that a reference video's transcript job finished.
+ *
+ * Published by the transcribe worker; consumed by the SSE relay in
+ * `app/api/transcribe/events/route.ts`, which the client opens the moment
+ * `/api/transcribe` answers 202. It replaces a WAIT with a PUSH: the poll
+ * schedule (`components/posts/transcript-poll.ts`) can sit on an
+ * already-finished transcript for a whole backoff interval, which on a
+ * 3-second job is most of the latency the user actually feels.
+ *
+ * The payload deliberately carries NO transcript text — only "go read it".
+ * The client re-POSTs `/api/transcribe`, which returns the persisted row
+ * through the SAME authenticated, cache- and budget-aware contract it already
+ * trusts. So this channel can never become a side door that hands transcript
+ * text to a subscriber the route itself would not have served.
+ *
+ * Fire-and-forget, exactly like {@link publishPostEvent}: the poll stays as
+ * the fallback, so a Redis hiccup here costs latency, never a result.
+ */
+export function publishTranscriptEvent(
+  videoId: string,
+  referenceType: string,
+  data: { status: "ready" | "failed" },
+): void {
+  try {
+    const pub = getPublisher();
+    pub
+      .publish(transcriptEventsChannel(videoId, referenceType), JSON.stringify(data))
+      .catch((err) => {
+        console.error("[redis-pubsub] Transcript publish failed:", err);
+      });
+  } catch (err) {
+    console.error("[redis-pubsub] Could not publish transcript event:", err);
+  }
+}

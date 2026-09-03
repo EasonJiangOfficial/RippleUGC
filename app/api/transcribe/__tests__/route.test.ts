@@ -29,7 +29,8 @@ const {
   enqueueTranscriptionMock,
   loadReferenceVideoMediaMock,
   persistTranscriptMock,
-  downloadMediaBytesMock,
+  resolveTranscriptionBytesMock,
+  fetchNativeCaptionTranscriptMock,
   transcribeBufferWithGroqDetailedMock,
   findCachedTranscriptMock,
   saveCachedTranscriptMock,
@@ -43,7 +44,8 @@ const {
   enqueueTranscriptionMock: vi.fn(),
   loadReferenceVideoMediaMock: vi.fn(),
   persistTranscriptMock: vi.fn(),
-  downloadMediaBytesMock: vi.fn(),
+  resolveTranscriptionBytesMock: vi.fn(),
+  fetchNativeCaptionTranscriptMock: vi.fn(),
   transcribeBufferWithGroqDetailedMock: vi.fn(),
   findCachedTranscriptMock: vi.fn(),
   saveCachedTranscriptMock: vi.fn(),
@@ -70,13 +72,16 @@ vi.mock("@/lib/transcription", async () => {
     ...actual,
     loadReferenceVideoMedia: loadReferenceVideoMediaMock,
     persistTranscript: persistTranscriptMock,
-    downloadMediaBytes: downloadMediaBytesMock,
+    resolveTranscriptionBytes: resolveTranscriptionBytesMock,
     transcribeBufferWithGroqDetailed: transcribeBufferWithGroqDetailedMock,
   };
 });
 vi.mock("@/lib/inspiration/transcript-lookup", () => ({
   findCachedTranscript: findCachedTranscriptMock,
   saveCachedTranscript: saveCachedTranscriptMock,
+}));
+vi.mock("@/lib/inspiration/native-captions", () => ({
+  fetchNativeCaptionTranscript: fetchNativeCaptionTranscriptMock,
 }));
 vi.mock("@/lib/transcribe-budget", async () => {
   const actual = await vi.importActual<typeof import("@/lib/transcribe-budget")>(
@@ -114,7 +119,11 @@ beforeEach(() => {
   loadReferenceVideoMediaMock.mockResolvedValue({ ...VIDEO });
   findCachedTranscriptMock.mockResolvedValue(null);
   saveCachedTranscriptMock.mockResolvedValue(undefined);
-  downloadMediaBytesMock.mockResolvedValue(new ArrayBuffer(8));
+  // Default: no platform caption track (Instagram, and the ~50% of TikToks
+  // with `subtitleInfos: []`), so every pre-existing test still exercises the
+  // download → Groq path it was written for.
+  fetchNativeCaptionTranscriptMock.mockResolvedValue(null);
+  resolveTranscriptionBytesMock.mockResolvedValue({ bytes: new ArrayBuffer(8), rung: "mediaUrl", quotaRefusal: null });
   transcribeBufferWithGroqDetailedMock.mockResolvedValue({
     text: "fresh transcript",
     durationSec: 30,
@@ -195,7 +204,7 @@ describe("POST /api/transcribe — rate limit vs budget: distinct codes", () => 
     );
     await POST(makeReq({ videoId: "v1" }));
     expect(checkRateLimitMock).toHaveBeenCalledTimes(1); // rate limit DID run
-    expect(downloadMediaBytesMock).not.toHaveBeenCalled();
+    expect(resolveTranscriptionBytesMock).not.toHaveBeenCalled();
     expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
     expect(enqueueTranscriptionMock).not.toHaveBeenCalled();
     // Exhaustion must poison NOTHING: no cache write, no row mutation.
@@ -262,9 +271,87 @@ describe("POST /api/transcribe — inline success reconciles + caches", () => {
   });
 });
 
+/**
+ * The two speed changes this route gained, both of which must obey the SAME
+ * gates the old inline path did.
+ */
+describe("POST /api/transcribe — native captions rung", () => {
+  it("returns the platform's own transcript with no download and no Groq call", async () => {
+    fetchNativeCaptionTranscriptMock.mockResolvedValue("platform transcript");
+
+    const res = await POST(makeReq({ videoId: "v1" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ transcript: "platform transcript" });
+
+    // The whole point: neither half of the expensive path ran.
+    expect(resolveTranscriptionBytesMock).not.toHaveBeenCalled();
+    expect(transcribeBufferWithGroqDetailedMock).not.toHaveBeenCalled();
+
+    // Persisted on the row AND written through the cross-table cache, exactly
+    // like an ASR result, so the next request for the same media is free.
+    expect(persistTranscriptMock).toHaveBeenCalledWith(
+      "v1",
+      "PUBLIC_CREATOR_VIDEO",
+      "platform transcript",
+    );
+    expect(saveCachedTranscriptMock).toHaveBeenCalled();
+  });
+
+  it("RELEASES the ASR reservation instead of reconciling it — no ASR ran", async () => {
+    fetchNativeCaptionTranscriptMock.mockResolvedValue("platform transcript");
+    await POST(makeReq({ videoId: "v1" }));
+    // Booking minutes for a transcription that never happened would shrink
+    // the shared daily ceiling for every other user.
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+    expect(reconcileMock).not.toHaveBeenCalled();
+  });
+
+  it("still runs AFTER the rate limit and the budget gate, never around them", async () => {
+    fetchNativeCaptionTranscriptMock.mockResolvedValue("platform transcript");
+    checkRateLimitMock.mockResolvedValue({ allowed: false, remaining: 0, retryAfterSec: 60 });
+
+    const res = await POST(makeReq({ videoId: "v1" }));
+    expect(res.status).toBe(429);
+    expect((await res.json()).code).toBe("rate_limited");
+    expect(fetchNativeCaptionTranscriptMock).not.toHaveBeenCalled();
+  });
+
+  it("falls through to the download ladder when there is no track", async () => {
+    fetchNativeCaptionTranscriptMock.mockResolvedValue(null);
+    const res = await POST(makeReq({ videoId: "v1" }));
+    expect(res.status).toBe(200);
+    expect(resolveTranscriptionBytesMock).toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/transcribe — inline resolve without yt-dlp", () => {
+  it("asks the shared ladder for bytes with yt-dlp DISABLED (no binary on Vercel)", async () => {
+    await POST(makeReq({ videoId: "v1" }));
+    expect(resolveTranscriptionBytesMock).toHaveBeenCalledWith(
+      expect.objectContaining({ postUrl: VIDEO.postUrl }),
+      { allowYtDlp: false },
+    );
+  });
+
+  it("finishes a pasted Instagram reel on the FIRST request when a fresh URL yields bytes", async () => {
+    // The stored Instagram CDN mediaUrl is always expired by click time, so
+    // rung 1 gives nothing and the fresh-URL rung is what produces the bytes.
+    // Before this change the same case could only ever return 202.
+    resolveTranscriptionBytesMock.mockResolvedValue({
+      bytes: new ArrayBuffer(64),
+      rung: "ig-rapidapi",
+      quotaRefusal: null,
+    });
+    const res = await POST(makeReq({ videoId: "v1" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ transcript: "fresh transcript" });
+    expect(enqueueTranscriptionMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/transcribe — enqueue path", () => {
   it("enqueues, returns 202, and RELEASES the admission hold so the worker's own reservation isn't double-counted", async () => {
-    downloadMediaBytesMock.mockResolvedValue(null); // no inline bytes
+    resolveTranscriptionBytesMock.mockResolvedValue({ bytes: null, rung: "none", quotaRefusal: null }); // no inline bytes
     const res = await POST(makeReq({ videoId: "v1" }));
     expect(res.status).toBe(202);
     expect(enqueueTranscriptionMock).toHaveBeenCalledWith("v1", "PUBLIC_CREATOR_VIDEO");
@@ -280,7 +367,7 @@ describe("POST /api/transcribe — enqueue path", () => {
   });
 
   it("releases the reservation when enqueueTranscription itself throws", async () => {
-    downloadMediaBytesMock.mockResolvedValue(null);
+    resolveTranscriptionBytesMock.mockResolvedValue({ bytes: null, rung: "none", quotaRefusal: null });
     enqueueTranscriptionMock.mockRejectedValue(new Error("redis down"));
     await expect(POST(makeReq({ videoId: "v1" }))).rejects.toThrow("redis down");
     expect(releaseMock).toHaveBeenCalledTimes(1);
