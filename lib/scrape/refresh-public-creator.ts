@@ -16,7 +16,13 @@ import type { InspirationVideoData } from "./instagram-inspiration";
 import { Looter2BudgetExhaustedError, type Looter2Tier } from "./looter2-budget";
 import { TikTokApi23BudgetExhaustedError } from "./tiktok-api23-budget";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
-import type { IncrementalSyncOptions } from "./incremental-sync";
+import { isValidTikTokUsername } from "./tiktok-username";
+import {
+  cutoffDateFor,
+  shouldTakeForInspiration,
+  INSPIRATION_DISCOVERY_DAYS,
+  type IncrementalSyncOptions,
+} from "./incremental-sync";
 import {
   Looter2RateLimitError,
   Looter2PaymentRequiredError,
@@ -29,7 +35,10 @@ import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { fastFields } from "@/lib/inspiration/fast-fields";
 import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
 import { warmMirrorPublicCreatorVideos } from "@/lib/inspiration/warm-mirror";
-import { tryPfmPreferredRefresh } from "./pfm-preferred";
+import {
+  tryPfmPreferredRefresh,
+  PFM_FALLBACK_USERNAME_PREFIX,
+} from "./pfm-preferred";
 import {
   fetchYouTubeCreatorVideos,
   youtubeChannelCreatorFields,
@@ -369,7 +378,18 @@ export async function refreshPublicCreator(
     const knownPlatformPostIds = new Set(
       knownVideoRows.map((r) => r.platformVideoId),
     );
-    const incrementalSync: IncrementalSyncOptions = { knownPlatformPostIds };
+    // `cutoffDays: null` — the library never lets a SOURCE drop a post for
+    // its age. Age is decided once, here, by `shouldTakeForInspiration` below,
+    // and its rule keeps every already-known video at any age so the numbers
+    // on old library rows stay current. Letting the Looter2 helper pre-skip
+    // known-old posts (its historical 30-day behaviour) is precisely how they
+    // went stale. See lib/scrape/incremental-sync.ts.
+    const incrementalSync: IncrementalSyncOptions = {
+      knownPlatformPostIds,
+      cutoffDays: null,
+    };
+    /** The 14-day DISCOVERY boundary — see INSPIRATION_DISCOVERY_DAYS. */
+    const discoveryCutoff = cutoffDateFor(INSPIRATION_DISCOVERY_DAYS);
 
     // PFM-preferred branch (PR-B, owner directive: "if the account is
     // connected with PostForMe it should just use that to refresh instead
@@ -387,12 +407,14 @@ export async function refreshPublicCreator(
     // a YouTube refresh is still exactly one creator-row write.
     let youtubeCreatorFields: Record<string, unknown> = {};
     const pfmAttempt = await tryPfmPreferredRefresh(creator, knownPlatformPostIds);
+    /** PFM rows to fold in. Empty unless the PFM path actually ran. */
+    const pfmVideos = pfmAttempt.usedPfm ? pfmAttempt.videos : [];
     if (pfmAttempt.usedPfm) {
-      scrapedVideos = pfmAttempt.videos;
+      scrapedVideos = pfmVideos;
       sourcedFrom = "pfm";
       console.log(
         `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
-          `PFM-preferred path — sourced ${pfmAttempt.videos.length} video(s) from ` +
+          `PFM-preferred path — sourced ${pfmVideos.length} video(s) from ` +
           `PlatformPost (connectedAccount=${pfmAttempt.connectedAccountId})`,
       );
     } else {
@@ -402,9 +424,53 @@ export async function refreshPublicCreator(
       );
     }
 
-    if (sourcedFrom === "pfm") {
+    // ─── Frozen-views escape hatch (owner directive) ──────────────────────
+    //
+    // The PFM path is preferred because PlatformPost is free AND current —
+    // but only while a post is inside its deal's `viewFreezeDays` window.
+    // Past it, post-for-me.ts deliberately stops writing `viewCount` so a
+    // payout number cannot move, and the library inherits that frozen number.
+    // The result the owner spotted: the creators we know best show the
+    // STALEST research data, while a stranger we scrape shows live numbers.
+    //
+    // The freeze stays exactly as it is — PlatformPost is accounting and
+    // nothing here writes to it. The library just needs another source for
+    // the frozen rows, so when there are any we ALSO run the normal scrape
+    // and let it win on metrics (merged below). Videos still inside the
+    // window keep coming from PFM for free, with no extra fetch.
+    //
+    // Cost: this is the only thing here that can bill money. A connected
+    // creator with frozen rows now costs the SAME scrape as any other
+    // creator on that platform (Instagram and TikTok are RapidAPI; YouTube is
+    // quota-only), routed through `tier` so the existing per-provider daily
+    // budget gates meter and can defer it exactly as they do a stranger's.
+    // No new call site, no ungated caller.
+    const needsLiveMetrics =
+      pfmAttempt.usedPfm &&
+      pfmAttempt.frozenVideoIds.size > 0 &&
+      // A row whose handle is not a real scrapable identity cannot be
+      // scraped at all — falling through would turn a creator that never
+      // errors into a red "Couldn't fetch" chip. Keep the free PFM data.
+      // Two ways that happens: PFM's `spc_*` stand-in (stamped when the
+      // platform gave no handle), and a TikTok username that fails the
+      // scraper's own junk-handle guard.
+      !creator.username.startsWith(PFM_FALLBACK_USERNAME_PREFIX) &&
+      (creator.platform !== "TIKTOK" || isValidTikTokUsername(creator.username));
+    if (needsLiveMetrics) {
+      // Observability: a scrape really does happen on this path, so do not
+      // keep reporting it as the free PFM source.
+      sourcedFrom = "scrape";
+      console.log(
+        `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+          `${pfmAttempt.frozenVideoIds.size} PFM row(s) past their view-freeze ` +
+          `window — also scraping for live metrics (PlatformPost is not written)`,
+      );
+    }
+
+    if (sourcedFrom === "pfm" && !needsLiveMetrics) {
       // scrapedVideos already populated above — skip the scrape dispatch
       // entirely (no RapidAPI/tiktok-api23 call, no budget-counter touch).
+      // Every PFM row is inside its freeze window, so it is free AND current.
     } else if (creator.platform === "INSTAGRAM") {
       if (!process.env.RAPIDAPI_KEY) {
         throw new Error(
@@ -435,6 +501,10 @@ export async function refreshPublicCreator(
       // tiktok-api23 fallback strategy inside scrapeTikTokInspiration (see
       // its own daily-budget guard in lib/scrape/tiktok-api23-budget.ts) —
       // structurally the same "interactive" | "bulk" shape as Looter2Tier.
+      // tiktok-api23 has no date parameter at all and returns ONE fixed-size
+      // page, so there is no history walk here for the discovery window to
+      // bound and no per-post filtering that could save a RapidAPI call. The
+      // window is applied uniformly below, after this branch.
       scrapedVideos = await scrapeTikTokInspiration(
         creator.username,
         undefined,
@@ -455,8 +525,28 @@ export async function refreshPublicCreator(
       // a channel TITLE, not a handle), or the channel has no uploads. Falls
       // through to the same clean no-op return the unsupported-platform
       // branch uses, so nothing is written and no red error reaches a user.
+      //
+      // Deliberately NOT passing this scan a `publishedAfter` bound. That
+      // option (lib/scrape/youtube-inspiration.ts) stops `videos.list` from
+      // hydrating uploads older than the cutoff, which would leave every
+      // library video past 14 days permanently stale — the exact complaint
+      // this refresh exists to fix. It costs nothing to hydrate them: this
+      // path walks ONE playlist page and `videos.list` bills 1 unit for up to
+      // 50 ids, so refreshing the whole page is the same 3 units either way.
+      // The 14-day window is a discovery bound, and there is no multi-page
+      // history walk here for it to bound.
       const yt = await fetchYouTubeCreatorVideos(creator, tier);
-      if (yt.skipped) {
+      if (yt.skipped && pfmVideos.length > 0) {
+        // Identity could not be resolved to one channel, but the PFM path
+        // already handed us this creator's videos. Keep them rather than
+        // returning empty — a failed live-metric top-up must never be worse
+        // than not attempting one.
+        console.log(
+          `[PublicCreator Refresh] YOUTUBE @${creator.username}: scan skipped ` +
+            `(${yt.skipped}) — keeping the ${pfmVideos.length} PFM-sourced video(s)`,
+        );
+        scrapedVideos = pfmVideos;
+      } else if (yt.skipped) {
         console.log(
           `[PublicCreator Refresh] YOUTUBE @${creator.username}: skipped (${yt.skipped}) — ` +
             `${yt.unitsSpent} quota unit(s) spent, nothing written`,
@@ -530,7 +620,41 @@ export async function refreshPublicCreator(
     // Upsert videos into the shared PublicCreatorVideo table.
     // Capture a concrete array after the platform branch. A successful
     // provider response may legitimately contain zero videos.
-    const videosToUpsert: InspirationVideoData[] = scrapedVideos ?? [];
+    //
+    // Two things happen here, once, for EVERY platform and every source — so
+    // a future Facebook scraper inherits both by existing at all:
+    //
+    //  1. MERGE. When the frozen-views escape hatch above ran a scrape on top
+    //     of the PFM rows, the live scrape wins per video id and the PFM rows
+    //     fill in anything the scrape's single page did not return. That is
+    //     what gives an already-known 90-day-old library video a CURRENT view
+    //     count while its PlatformPost row stays frozen.
+    //  2. THE 14-DAY DISCOVERY WINDOW. `shouldTakeForInspiration` keeps every
+    //     video we already have at any age (the refresh half) and drops only
+    //     NEW posts older than 14 days (the discovery half). A creator's first
+    //     scrape is exempt so the library fills with a usable backlog.
+    const mergedBySource = new Map<string, InspirationVideoData>();
+    for (const video of pfmVideos) mergedBySource.set(video.platformVideoId, video);
+    for (const video of scrapedVideos ?? []) {
+      mergedBySource.set(video.platformVideoId, video);
+    }
+    const sourcedVideos = [...mergedBySource.values()];
+    const videosToUpsert: InspirationVideoData[] = sourcedVideos.filter((video) =>
+      shouldTakeForInspiration(
+        video.postedAt,
+        video.platformVideoId,
+        knownPlatformPostIds,
+        discoveryCutoff,
+      ),
+    );
+    if (videosToUpsert.length !== sourcedVideos.length) {
+      console.log(
+        `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ` +
+          `${sourcedVideos.length - videosToUpsert.length} post(s) are new AND older ` +
+          `than the ${INSPIRATION_DISCOVERY_DAYS}d discovery window — not added ` +
+          `(already-known videos of any age are still refreshed)`,
+      );
+    }
 
     // Mirror each scraped thumbnail to durable storage BEFORE the upsert loop.
     // This is a parallel writer to the same PublicCreatorVideo table that

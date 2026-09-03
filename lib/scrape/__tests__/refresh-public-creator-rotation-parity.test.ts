@@ -130,7 +130,14 @@ function tiktokVideo(id: string) {
     viewCount: 1000,
     likeCount: 50,
     commentCount: 5,
-    postedAt: new Date("2026-06-01T00:00:00.000Z"),
+    // Relative, not the frozen "2026-06-01" this used to hard-code (changed
+    // 2026-09-03). The inspiration library now bounds DISCOVERY to 14 days
+    // (lib/scrape/incremental-sync.ts#INSPIRATION_DISCOVERY_DAYS), so a
+    // wall-clock date silently aged out of the window and made this fixture
+    // a brand-new 3-month-old post. Neither this test nor the ones below
+    // are about post age, so the fixture is kept recent; the window itself
+    // is asserted in inspiration-window.test.ts.
+    postedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
   };
 }
 

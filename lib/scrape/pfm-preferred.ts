@@ -81,7 +81,16 @@ import type { InspirationVideoData } from "./instagram-inspiration";
  */
 export const PLATFORM_POST_STALE_MS = 6 * 60 * 60 * 1000;
 
-const PFM_FALLBACK_USERNAME_PREFIX = "spc_";
+/**
+ * PFM stamps `spc_<id>` as a stand-in when the platform gave it no real handle
+ * (TikTok is the live case — see resolvePfmStoredUsername in
+ * pfm-reconcile.ts). It is never a scrapable identity, so it is excluded from
+ * username matching here and refused as a scrape handle by callers.
+ */
+export const PFM_FALLBACK_USERNAME_PREFIX = "spc_";
+
+/** Shared empty set for the early-return paths — nothing was sourced, so nothing is frozen. */
+const EMPTY_FROZEN: ReadonlySet<string> = new Set<string>();
 
 /** Platforms PR-B's PFM-preferred path can ever apply to (matches PFM's own platform support). */
 const PFM_PREFERRED_PLATFORMS: ReadonlySet<Platform> = new Set([
@@ -154,6 +163,27 @@ export interface PfmPreferredAttempt {
   videos: InspirationVideoData[];
   reason?: PfmPreferredSkipReason;
   connectedAccountId?: string;
+  /**
+   * The `platformVideoId`s among {@link videos} whose `viewCount` came off a
+   * FROZEN `PlatformPost` row (`viewsFrozen` — the post is past its deal's
+   * `viewFreezeDays` window, so post-for-me.ts deliberately stopped writing
+   * its view count).
+   *
+   * That freeze is CORRECT for accounting and must never be lifted: it is
+   * what stops a payout number moving after the deal is counted. It is wrong
+   * for research. Owner: "if youre that creator connected to ripple you dont
+   * want views to be refreshed on old videos but if youre trying to refresh
+   * that creator in inspo library then it would be useful to see up to date
+   * views on more older videos."
+   *
+   * Both are satisfiable because these are two different tables —
+   * `PlatformPost` is accounting, `PublicCreatorVideo` is research. This set
+   * is how the library refresh learns that reusing PFM alone would show a
+   * frozen number, so it can source a live one instead. Empty means every
+   * PFM row handed over is still inside its window: free AND current, and
+   * the caller should keep taking the free path with no extra fetch.
+   */
+  frozenVideoIds: ReadonlySet<string>;
 }
 
 // ─── Instagram shortcode <-> pk (media id) transform ────────────────────────
@@ -324,6 +354,7 @@ interface PlatformPostForMapping {
   likeCount: number;
   commentCount: number;
   postedAt: Date;
+  viewsFrozen: boolean;
 }
 
 /**
@@ -382,12 +413,13 @@ async function buildVideosFromPlatformPosts(
   creator: Pick<PublicCreator, "id" | "platform">,
   account: ConnectedAccount,
   knownPlatformPostIds: ReadonlySet<string>,
-): Promise<InspirationVideoData[]> {
+): Promise<{ videos: InspirationVideoData[]; frozenVideoIds: ReadonlySet<string> }> {
   const posts = await prisma.platformPost.findMany({
     where: { connectedAccountId: account.id },
   });
 
-  return posts.map((post) => {
+  const frozenVideoIds = new Set<string>();
+  const videos = posts.map((post) => {
     const platformVideoId = resolvePlatformVideoId(
       creator.platform,
       post,
@@ -420,6 +452,15 @@ async function buildVideosFromPlatformPosts(
       postedAt: post.postedAt,
     } satisfies InspirationVideoData;
   });
+
+  for (const post of posts) {
+    if (!post.viewsFrozen) continue;
+    frozenVideoIds.add(
+      resolvePlatformVideoId(creator.platform, post, knownPlatformPostIds),
+    );
+  }
+
+  return { videos, frozenVideoIds };
 }
 
 // ─── Orchestration entry point ───────────────────────────────────────────────
@@ -437,12 +478,22 @@ export async function tryPfmPreferredRefresh(
   knownPlatformPostIds: ReadonlySet<string>,
 ): Promise<PfmPreferredAttempt> {
   if (!PFM_PREFERRED_PLATFORMS.has(creator.platform)) {
-    return { usedPfm: false, videos: [], reason: "unsupported-platform" };
+    return {
+      usedPfm: false,
+      videos: [],
+      reason: "unsupported-platform",
+      frozenVideoIds: EMPTY_FROZEN,
+    };
   }
 
   const account = await findConnectedPfmAccount(creator, knownPlatformPostIds);
   if (!account) {
-    return { usedPfm: false, videos: [], reason: "no-linked-account" };
+    return {
+      usedPfm: false,
+      videos: [],
+      reason: "no-linked-account",
+      frozenVideoIds: EMPTY_FROZEN,
+    };
   }
 
   const fresh = await isPlatformPostSyncFresh(account.id);
@@ -452,13 +503,19 @@ export async function tryPfmPreferredRefresh(
       videos: [],
       reason: "stale-or-empty-sync",
       connectedAccountId: account.id,
+      frozenVideoIds: EMPTY_FROZEN,
     };
   }
 
-  const videos = await buildVideosFromPlatformPosts(
+  const { videos, frozenVideoIds } = await buildVideosFromPlatformPosts(
     creator,
     account,
     knownPlatformPostIds,
   );
-  return { usedPfm: true, videos, connectedAccountId: account.id };
+  return {
+    usedPfm: true,
+    videos,
+    connectedAccountId: account.id,
+    frozenVideoIds,
+  };
 }
