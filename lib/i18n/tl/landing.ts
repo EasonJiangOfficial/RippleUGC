@@ -542,6 +542,46 @@ export const landing = {
   "flow.graphic.filmStays": "sa iyo pa rin",
 
   // ── Ang reveal ─────────────────────────────────────────────────────────
+  // ── Ang kabanata ng plan, at ang rekomendasyong hinuhugot dito ──────────
+  "flow.question.plan": "Ano ang gusto mong gawin ng Ripple para sa iyo?",
+  "flow.question.posted":
+    "Ilang video kada buwan ang gusto mong i-post para sa iyo?",
+  "flow.hint.posted": "Lahat ng brand, lahat ng platform, pinagsama-sama.",
+  "flow.question.edited": "Ilan doon ang gusto mong i-edit para sa iyo?",
+  "flow.hint.edited":
+    "Mga cut, caption, tunog, export. Ipinapasa sa amin, hindi ikaw ang gagawa.",
+  "flow.question.boosted":
+    "Ilan ang gusto mong i-warm-up at i-post para sa iyo?",
+  "flow.hint.boosted":
+    "Pinapainit ng team namin ang mga account mo sa totoong telepono, tapos kami na ang nagpo-post para sa iyo.",
+  "flow.question.deals": "Ilang UGC deal ang sabay mong hawak?",
+  "flow.hint.deals": "Mga brand na may kontrata ka ngayon.",
+  "flow.field.videos.suffix": "video kada buwan",
+  "flow.field.exact": "Eksaktong bilang",
+
+  "flow.plan.heading": "Ang plan na kasya sa buwan mo",
+  "flow.plan.pick": "{plan} ang bagay sa iyo.",
+  "flow.plan.needPosts": "{posts} post kada buwan, {perDay} kada araw",
+  "flow.plan.needEdits": "{edits} ang ie-edit para sa iyo",
+  "flow.plan.needBoosted": "{boosted} ang boosted, sa {deals} boosted deal",
+  "flow.plan.needDeals": "{deals} UGC deal",
+  "flow.plan.needCredits": "{credits} credit kada buwan",
+  "flow.plan.col.deals": "UGC deal",
+  "flow.plan.col.posts": "Post kada araw",
+  "flow.plan.col.boosted": "Boosted deal",
+  "flow.plan.col.editing": "Pag-edit para sa iyo",
+  "flow.plan.col.credits": "Kasamang credit",
+  "flow.plan.unlimited": "Walang limitasyon",
+  "flow.plan.none": "Wala sa plan na ito",
+  "flow.plan.yes": "Kasama",
+  "flow.plan.recommended": "Rekomendado",
+  "flow.plan.fits": "Kasya ang buwan mo",
+  "flow.plan.doesNotFit": "Hindi kasya ang buwan mo",
+  "flow.plan.topUp":
+    "Kulang ka ng {short} credit. Nagdaragdag ng {credits} ang {pack} top-up at sapat na iyon.",
+  "flow.plan.assumption":
+    "Ang boosted deal ay hinahango sa bahagi ng mga video mong gusto mong i-boost, at ang bawat boosted post ay pinepresyo sa {platforms} platform.",
+
   "flow.reveal.withEyebrow": "Ang kikitain mo sa Ripple, sa {plan}",
   "flow.reveal.delta": "{amount} na dagdag bawat buwan",
   "flow.reveal.eyebrow": "Ang kinikita mo ngayon, bago ang Ripple",

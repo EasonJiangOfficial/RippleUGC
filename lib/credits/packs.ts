@@ -124,7 +124,44 @@ export function estimateCredits(
   platforms: number = DEFAULT_PLATFORM_COUNT,
 ): UsageEstimate {
   const v = Math.max(0, Math.min(MAX_VIDEOS_PER_MONTH, Math.floor(videos || 0)));
-  const e = Math.max(0, Math.min(v, Math.floor(edited || 0)));
+  // The /credits slider's own rule: you cannot edit more videos than you post.
+  return estimateCreditsFor({ premiumPosts: v, edits: Math.min(v, edited), platforms });
+}
+
+/** The two metered volumes, stated INDEPENDENTLY. See {@link estimateCreditsFor}. */
+export interface UsageVolumes {
+  /** Videos going out on the PREMIUM rail (each carrying its own warm-up). */
+  premiumPosts: number;
+  /** Videos handed to the editor pool. NOT bounded by `premiumPosts`. */
+  edits: number;
+  /** Platforms per premium post. Defaults to {@link DEFAULT_PLATFORM_COUNT}. */
+  platforms?: number;
+}
+
+/**
+ * The arithmetic {@link estimateCredits} is built on, with the two volumes
+ * UNCOUPLED.
+ *
+ * ⬅️ EXTRACTED 2026-09-03, not duplicated: `estimateCredits` now delegates
+ * here, so there is still exactly one place a credit price is applied to a
+ * month of work.
+ *
+ * ⚠️ WHY THE UNCOUPLING IS NEEDED. `estimateCredits` clamps `edited` to
+ * `videos`, and on /credits that is right — its two sliders are "premium
+ * posts" and "how many of those are edited". The plan recommender
+ * (components/pricing/flow/recommend.ts) asks a DIFFERENT pair: total videos
+ * posted (mostly on the FREE API rail) and how many are edited. There, edits
+ * legitimately exceed premium posts — somebody can have every video edited and
+ * none boosted — and the old clamp silently quoted them ZERO editing credits.
+ * Both callers price through the same rate table either way.
+ */
+export function estimateCreditsFor({
+  premiumPosts,
+  edits,
+  platforms = DEFAULT_PLATFORM_COUNT,
+}: UsageVolumes): UsageEstimate {
+  const v = Math.max(0, Math.min(MAX_VIDEOS_PER_MONTH, Math.floor(premiumPosts || 0)));
+  const e = Math.max(0, Math.min(MAX_VIDEOS_PER_MONTH, Math.floor(edits || 0)));
   const rawPlatforms = Math.floor(platforms || 0);
   const p =
     rawPlatforms > 0 ? Math.min(MAX_PLATFORMS_PER_POST, rawPlatforms) : DEFAULT_PLATFORM_COUNT;

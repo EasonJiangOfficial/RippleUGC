@@ -518,6 +518,46 @@ export const landing = {
 
   "flow.graphic.filmStays": "tetap urusan kamu",
 
+  // ── Bab paket, dan rekomendasi yang lahir darinya ───────────────────────
+  "flow.question.plan": "Kamu mau Ripple mengerjakan apa untuk kamu?",
+  "flow.question.posted":
+    "Berapa video sebulan yang mau diposting untuk kamu?",
+  "flow.hint.posted": "Semua brand, semua platform, dijumlahkan.",
+  "flow.question.edited": "Berapa di antaranya yang mau diedit untuk kamu?",
+  "flow.hint.edited":
+    "Potongan, teks, suara, ekspor. Diserahkan ke kami, bukan kamu yang mengerjakan.",
+  "flow.question.boosted":
+    "Berapa yang mau dipanaskan lalu diposting untuk kamu?",
+  "flow.hint.boosted":
+    "Tim kami memanaskan akun kamu di ponsel sungguhan, lalu memposting untuk kamu.",
+  "flow.question.deals": "Berapa deal UGC yang kamu jalankan sekaligus?",
+  "flow.hint.deals": "Brand yang sedang terikat kontrak dengan kamu sekarang.",
+  "flow.field.videos.suffix": "video sebulan",
+  "flow.field.exact": "Jumlah pasti",
+
+  "flow.plan.heading": "Paket yang pas untuk sebulan kamu",
+  "flow.plan.pick": "{plan} pilihannya.",
+  "flow.plan.needPosts": "{posts} posting sebulan, {perDay} sehari",
+  "flow.plan.needEdits": "{edits} diedit untuk kamu",
+  "flow.plan.needBoosted": "{boosted} di-boost, tersebar di {deals} deal boosted",
+  "flow.plan.needDeals": "{deals} deal UGC",
+  "flow.plan.needCredits": "{credits} kredit sebulan",
+  "flow.plan.col.deals": "Deal UGC",
+  "flow.plan.col.posts": "Posting sehari",
+  "flow.plan.col.boosted": "Deal boosted",
+  "flow.plan.col.editing": "Editing untuk kamu",
+  "flow.plan.col.credits": "Kredit termasuk",
+  "flow.plan.unlimited": "Tanpa batas",
+  "flow.plan.none": "Tidak ada di paket ini",
+  "flow.plan.yes": "Termasuk",
+  "flow.plan.recommended": "Direkomendasikan",
+  "flow.plan.fits": "Cukup untuk sebulan kamu",
+  "flow.plan.doesNotFit": "Tidak cukup untuk sebulan kamu",
+  "flow.plan.topUp":
+    "Kredit kamu kurang {short}. Top-up {pack} menambah {credits} dan itu sudah menutupinya.",
+  "flow.plan.assumption":
+    "Deal boosted dihitung dari porsi video kamu yang mau di-boost, dan tiap posting boosted dihargai di {platforms} platform.",
+
   "flow.reveal.withEyebrow": "Yang kamu hasilkan dengan Ripple, di {plan}",
   "flow.reveal.delta": "{amount} lebih setiap bulan",
   "flow.reveal.eyebrow": "Yang kamu hasilkan hari ini, sebelum Ripple",

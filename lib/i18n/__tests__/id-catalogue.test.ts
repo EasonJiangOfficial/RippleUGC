@@ -157,7 +157,15 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // until the flow is finished (*"I already told you I shouldnt be able to
   // see this unless I finish the typeform"*). Translated in hi, tl, ur and id
   // in the same commit; nothing parked as pending.
-  landing: 512,
+  //
+  // 512 -> 543 (2026-09-03): the plan chapter and the recommendation it feeds.
+  // The four question/hint pairs that ask what the creator wants posted,
+  // edited, warmed up and how many UGC deals they run, plus the whole
+  // `flow.plan.*` reveal (heading, pick line, the five "what you need" lines,
+  // the five comparison columns, the tick/cross accessible names, the top-up
+  // sentence and the boosted-deal assumption). Translated in hi, tl, ur and id
+  // in the same commit; nothing parked as pending.
+  landing: 543,
 };
 
 describe("the Indonesian catalogue", () => {

@@ -1772,6 +1772,112 @@
     --flow-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   }
 
+
+  /* ══════════════════════════════════════════════════════════════════════
+     ⛔ THREE VISUAL DIRECTIONS, THREE FENCED BLOCKS. TEMPORARY.
+     ══════════════════════════════════════════════════════════════════════
+     Owner, 2026-09-03: *"for the design can you execute all 3 and i'll see
+     which one looks good in the end."* Each block below is selected by
+     `[data-flow-direction]` on the stage and belongs to exactly one folder
+     under components/pricing/flow/directions/. When he picks, two folders and
+     two blocks are deleted together; nothing else untangles.
+
+     ⚠️ EVERY RULE HERE IS `transform`, `opacity` OR A STATIC `filter`. No
+     width, height, top, left, padding or margin is animated anywhere in these
+     blocks, and no `filter` is inside a transition or a keyframe (an animated
+     blur is a per-frame raster, which is the jank the discipline forbids).
+     ══════════════════════════════════════════════════════════════════════ */
+
+  /* ── DIRECTION A — THE SIGNAL ──────────────────────────────────────────
+     Its motion is entirely inside a canvas (directions/signal/Background.tsx),
+     so there is nothing to declare here but the compositor hint, added while
+     the field is live and dropped under reduced motion below. */
+  [data-flow-direction="signal"] [data-flow-field] {
+    will-change: opacity;
+  }
+
+  /* ── DIRECTION B — CINEMATIC MORPH ─────────────────────────────────────
+     THREE RANKS, THREE RATES. One period, three multipliers: the far rank
+     takes 10x the base period (rate 0.1), the middle 3.33x (0.3), the near
+     1.43x (0.7). Each rank renders its glyphs twice back to back and travels
+     exactly -50%, so it loops with no seam and no JS. */
+  [data-flow-direction="morph"] {
+    --morph-period: 24s;
+  }
+  [data-flow-direction="morph"] [data-morph-rank] {
+    animation: morph-drift linear infinite;
+    will-change: transform;
+  }
+  [data-flow-direction="morph"] [data-morph-rank="0.1"] {
+    animation-duration: calc(var(--morph-period) / 0.1);
+  }
+  [data-flow-direction="morph"] [data-morph-rank="0.3"] {
+    animation-duration: calc(var(--morph-period) / 0.3);
+  }
+  [data-flow-direction="morph"] [data-morph-rank="0.7"] {
+    animation-duration: calc(var(--morph-period) / 0.7);
+  }
+  @keyframes morph-drift {
+    from {
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      transform: translate3d(-50%, 0, 0);
+    }
+  }
+
+  /* THE BLUR-STACK — direction B's statement moment on the reveal. A blurred
+     copy of the figure sits behind the sharp one, offset and dimmed, so the
+     number reads as type-as-poster rather than as text with a shadow.
+     ⚠️ STATIC. It never animates: the blur is painted once. And it is
+     `aria-hidden` by construction (generated content is not in the a11y tree),
+     so a screen reader hears the figure once. */
+  [data-flow-direction="morph"] [data-reveal-hero]::before {
+    content: attr(data-blur-text);
+    position: absolute;
+    inset: 0;
+    filter: blur(18px);
+    opacity: 0.3;
+    transform: translate3d(8px, 8px, 0);
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  /* THE SHARED-ELEMENT MORPH. Progressive enhancement, twice over: the
+     `@supports` guard means a browser without the View Transitions API
+     (Firefox today) never gets the name, and EarningsFlow.tsx feature-detects
+     `document.startViewTransition` before it ever calls it. Without both, the
+     flow keeps its existing slide-and-stagger and nothing is missing. */
+  @supports (view-transition-name: none) {
+    [data-flow-direction="morph"]
+      [data-flow-screen][data-active="true"]
+      > legend {
+      view-transition-name: flow-question;
+    }
+  }
+
+  /* ── DIRECTION C — THE GENERATIVE FIELD ────────────────────────────────
+     Also entirely canvas-side (directions/field/Background.tsx). The one rule
+     it needs is a soft top edge so the particle field does not butt into the
+     progress rail. `mask-image` is static and is never animated. */
+  [data-flow-direction="field"] [data-flow-field] {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      black 12%,
+      black 88%,
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      black 12%,
+      black 88%,
+      transparent 100%
+    );
+    will-change: opacity;
+  }
+
   /* ── Reduced motion ─────────────────────────────────────
      Zeroing --duration-state here is what makes the new 200ms default safe
      to hand to every hover and state transition in the app at once: the
@@ -1788,6 +1894,36 @@
     .animate-scroll,
     .animate-blob {
       animation: none !important;
+    }
+
+    /* ⛔ THE THREE DIRECTIONS COLLAPSE TO INSTANT, AND THEY DO IT EXPLICITLY.
+       Zeroing --duration-state is not enough for these: a LOOPING animation at
+       0ms is not a defined "stop", and the two canvas directions run on rAF
+       rather than on CSS at all (each reads the same media query itself and
+       draws exactly one frame). This block is the CSS half, and it also drops
+       every `will-change` so no compositor layer is retained for motion that
+       will never happen.
+
+       ⚠️ THE LOOK SURVIVES. The blur-stack, the ghost numerals, the display
+       scale, the contrast and the layout are all untouched here. Only movement
+       goes. */
+    [data-flow-field],
+    [data-flow-field] *,
+    [data-morph-rank] {
+      animation: none !important;
+      transform: none !important;
+      will-change: auto !important;
+    }
+    [data-flow-screen][data-active="true"],
+    [data-flow-screen][data-active="true"] > *,
+    [data-flow-graphic] {
+      will-change: auto !important;
+    }
+    /* No shared-element morph either: a page-wide capture is motion. */
+    [data-flow-direction="morph"]
+      [data-flow-screen][data-active="true"]
+      > legend {
+      view-transition-name: none !important;
     }
     .skeleton-shimmer::after {
       animation: none !important;

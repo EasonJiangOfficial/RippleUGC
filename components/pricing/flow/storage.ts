@@ -58,14 +58,27 @@ import {
   type EarningsFlowInput,
   type VideoLeg,
 } from "@/lib/landing/earnings-flow";
+import { parseNeeds, type PlanNeeds } from "./recommend";
 
 /** The one key. Precedent: `ripple.editor.locale`. */
 export const ANSWERS_KEY = "ripple.earnings.answers";
 
+/**
+ * ⚠️ VERSION 2 — the recommender's four questions joined the form (2026-09-03).
+ *
+ * A `v: 1` payload is DISCARDED, not migrated, and that is the whole
+ * "the form is complete" contract other surfaces depend on: a stored set that
+ * predates the plan questions has no answer for them, so it is not a completed
+ * run and {@link readAnswers} must say so. Migrating it with zeroes would
+ * invent an answer the visitor never gave and then recommend a plan from it.
+ * The cost is one re-run of the form, once.
+ */
 export interface SavedAnswers {
-  /** Schema version. A value that is not `1` is discarded, never migrated. */
-  v: 1;
+  /** Schema version. A value that is not `2` is discarded, never migrated. */
+  v: 2;
   answers: EarningsFlowInput;
+  /** What they want Ripple to do for them in a month. Drives the plan pick. */
+  needs: PlanNeeds;
   /** ISO 8601 — the moment the visitor last stated these numbers. */
   answeredAt: string;
 }
@@ -116,11 +129,21 @@ export function parseAnswers(raw: unknown): EarningsFlowInput | null {
 }
 
 /**
- * The stored answers, or `null` for "run the form".
+ * ⛳ THE ONE PREDICATE: the stored answers, or `null` for "run the form".
+ *
+ * ⚠️ OTHER SURFACES GATE ON THIS. `/pricing/decide` and the landing page both
+ * ask exactly this question — "has this visitor completed the form?" — and a
+ * non-null return is the ONLY answer to it. Its name and its contract are
+ * fixed: **non-null means EVERY question has an answer, the earnings three and
+ * the plan four.** A payload missing either half comes back `null`.
+ *
+ * ⛔ Do not add a second, looser predicate beside it. Two ways to ask "is it
+ * complete?" is exactly how one surface shows plan cards to somebody the other
+ * is still questioning.
  *
  * `null` covers every failure identically and on purpose: no key, blocked
- * storage, unparseable JSON, wrong version, bad shape. There is exactly one
- * fallback behaviour and it is the safe one.
+ * storage, unparseable JSON, wrong version, bad shape, missing half. There is
+ * exactly one fallback behaviour and it is the safe one.
  */
 export function readAnswers(): SavedAnswers | null {
   let raw: string | null = null;
@@ -141,24 +164,33 @@ export function readAnswers(): SavedAnswers | null {
   }
   if (!parsed || typeof parsed !== "object") return null;
   const o = parsed as Record<string, unknown>;
-  if (o.v !== 1) return null;
+  if (o.v !== 2) return null;
   if (typeof o.answeredAt !== "string" || Number.isNaN(Date.parse(o.answeredAt))) {
     return null;
   }
   const answers = parseAnswers(o.answers);
   if (!answers) return null;
-  return { v: 1, answers, answeredAt: o.answeredAt };
+  const needs = parseNeeds(o.needs);
+  if (!needs) return null;
+  return { v: 2, answers, needs, answeredAt: o.answeredAt };
 }
 
-/** Write a COMPLETED answer set, stamped now. Silent on failure by design. */
+/**
+ * Write a COMPLETED answer set, stamped now. Silent on failure by design.
+ *
+ * ⚠️ `needs` IS REQUIRED, not optional. An optional argument here would let a
+ * caller write a half-form that {@link readAnswers} then rejects, which reads
+ * to the visitor as "it forgot my answers" rather than as the bug it is.
+ */
 export function writeAnswers(
   answers: EarningsFlowInput,
+  needs: PlanNeeds,
   answeredAt: string = new Date().toISOString(),
 ): void {
   try {
     window.localStorage.setItem(
       ANSWERS_KEY,
-      JSON.stringify({ v: 1, answers, answeredAt } satisfies SavedAnswers),
+      JSON.stringify({ v: 2, answers, needs, answeredAt } satisfies SavedAnswers),
     );
   } catch {
     // Quota, a blocked store, a private window. The flow still works; the

@@ -497,6 +497,45 @@ export const landing = {
 
   "flow.graphic.filmStays": "آپ کی رہتی ہے",
 
+  // ── پلان والا باب، اور اس سے بننے والی تجویز ────────────────────────────
+  "flow.question.plan": "آپ Ripple سے کیا کروانا چاہتے ہیں؟",
+  "flow.question.posted": "مہینے میں کتنی ویڈیوز آپ کے لیے پوسٹ ہوں؟",
+  "flow.hint.posted": "ہر برانڈ، ہر پلیٹ فارم، سب ملا کر۔",
+  "flow.question.edited": "ان میں سے کتنی آپ کے لیے ایڈٹ ہوں؟",
+  "flow.hint.edited":
+    "کٹس، کیپشنز، آواز، ایکسپورٹ۔ یہ کام آپ نہیں کرتے، ہمیں سونپ دیتے ہیں۔",
+  "flow.question.boosted":
+    "کتنی ویڈیوز وارم اپ کر کے آپ کے لیے پوسٹ کی جائیں؟",
+  "flow.hint.boosted":
+    "ہماری ٹیم اصلی فونز پر آپ کے اکاؤنٹس وارم اپ کرتی ہے، پھر آپ کے لیے پوسٹ کرتی ہے۔",
+  "flow.question.deals": "آپ ایک ساتھ کتنی UGC ڈیلز چلاتے ہیں؟",
+  "flow.hint.deals": "وہ برانڈز جن کے ساتھ ابھی آپ کا کنٹریکٹ ہے۔",
+  "flow.field.videos.suffix": "ویڈیوز فی مہینہ",
+  "flow.field.exact": "درست تعداد",
+
+  "flow.plan.heading": "وہ پلان جو آپ کے مہینے پر پورا اترتا ہے",
+  "flow.plan.pick": "{plan} ہی ٹھیک رہے گا۔",
+  "flow.plan.needPosts": "مہینے میں {posts} پوسٹس، دن میں {perDay}",
+  "flow.plan.needEdits": "{edits} آپ کے لیے ایڈٹ ہوں گی",
+  "flow.plan.needBoosted": "{boosted} بوسٹڈ، {deals} بوسٹڈ ڈیلز میں",
+  "flow.plan.needDeals": "{deals} UGC ڈیلز",
+  "flow.plan.needCredits": "مہینے میں {credits} کریڈٹس",
+  "flow.plan.col.deals": "UGC ڈیلز",
+  "flow.plan.col.posts": "روزانہ پوسٹس",
+  "flow.plan.col.boosted": "بوسٹڈ ڈیلز",
+  "flow.plan.col.editing": "آپ کے لیے ایڈیٹنگ",
+  "flow.plan.col.credits": "شامل کریڈٹس",
+  "flow.plan.unlimited": "لامحدود",
+  "flow.plan.none": "اس پلان میں نہیں",
+  "flow.plan.yes": "شامل ہے",
+  "flow.plan.recommended": "تجویز کردہ",
+  "flow.plan.fits": "آپ کا مہینہ پورا کرتا ہے",
+  "flow.plan.doesNotFit": "آپ کا مہینہ پورا نہیں کرتا",
+  "flow.plan.topUp":
+    "آپ کے پاس {short} کریڈٹس کم ہیں۔ {pack} ٹاپ اپ {credits} بڑھا دیتا ہے اور کام بن جاتا ہے۔",
+  "flow.plan.assumption":
+    "بوسٹڈ ڈیلز کا حساب آپ کی ان ویڈیوز کے تناسب سے لگایا جاتا ہے جنہیں آپ بوسٹ کرانا چاہتے ہیں، اور ہر بوسٹڈ پوسٹ کی قیمت {platforms} پلیٹ فارمز پر لگائی جاتی ہے۔",
+
   "flow.reveal.withEyebrow": "Ripple کے ساتھ آپ {plan} پر جو کمائیں گے",
   "flow.reveal.delta": "ہر مہینے {amount} زیادہ",
   "flow.reveal.eyebrow": "آج آپ جو کماتے ہیں، Ripple سے پہلے",

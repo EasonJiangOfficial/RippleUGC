@@ -1,0 +1,301 @@
+/**
+ * THE PLAN RECOMMENDER — one pure function, and NOT ONE NUMBER OF ITS OWN.
+ *
+ * Owner: *"I want questions asking about how many videos these creators want
+ * edited for them and also posted and automatically warmed up for them. And
+ * then based on all this information on the form, obviously choose, suggest,
+ * recommend a plan for them. They saw how many credits they need, how many
+ * campaigns they need, how many videos they need to get done, etc."*
+ *
+ * ═══ EVERY RATE AND EVERY LIMIT IS IMPORTED, NEVER TYPED ═══════════════════
+ * A pricing recommender that restates a rate is a second price list, and the
+ * one it disagrees with is the one the ledger charges. So:
+ *
+ *   EDIT, PREMIUM_POST, BOOSTED_CAMPAIGN   lib/credits/rates.ts, through
+ *                                          `estimateCreditsFor` and
+ *                                          `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`
+ *   deal caps, posts/day                   lib/plan-features.ts `PLAN_LIMITS`
+ *   boosted included / ceiling             lib/plan/boosted-campaigns.ts
+ *   monthly included credits               lib/credits/plans.ts
+ *   who may be handed off for editing      lib/plan/publish-routing.ts
+ *   the top-up that closes a gap           lib/credits/packs.ts `recommendPack`
+ *
+ * `__tests__/flow-recommender-has-no-literals.guard.test.ts` asserts this file
+ * carries no bare numeric literal past 0/1/2 and imports each module above.
+ *
+ * ═══ THE ASYMMETRY THE RATE TABLE'S OWN DOCBLOCK STATES ════════════════════
+ * Normal API posting costs NO credits — it is bounded by
+ * `PLAN_LIMITS[tier].postsPerDay` and nothing else. Only three things spend:
+ *   • a BOOSTED (premium-rail) post, at PREMIUM_POST per PLATFORM,
+ *   • an EDIT, at EDIT each,
+ *   • a boosted DEAL past the tier's included count, at
+ *     BOOSTED_CAMPAIGN_CREDITS_PER_MONTH a month.
+ *
+ * ═══ HOW A BOOSTED **DEAL** IS DERIVED FROM BOOSTED **VIDEOS** ═════════════
+ * The form asks for boosted VIDEOS; the product bills boosted DEALS. Boosting
+ * is a campaign-level setting, so the bridge is the boosted SHARE of their
+ * month applied to their deals:
+ *
+ *     boostedDeals = ceil(deals * boosted / posted), capped at `deals`
+ *
+ * Someone who boosts a third of their videos is assumed to have a third of
+ * their deals boosted, rounded UP so the quote is never short. The two honest
+ * alternatives are both worse: "every deal is boosted" over-quotes everyone
+ * who boosts a little, and "one deal is boosted" under-quotes an agency.
+ * ⚠️ `clampNeeds` guarantees `deals >= 1` whenever `boosted > 0`, because a
+ * boosted video with no deal to sit in is not an input the product has.
+ */
+import {
+  BOOSTED_CAMPAIGN_CEILING,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  INCLUDED_BOOSTED_CAMPAIGNS,
+} from "@/lib/plan/boosted-campaigns";
+import { PLAN_PUBLISH_ROUTING } from "@/lib/plan/publish-routing";
+import { PLAN_LIMITS } from "@/lib/plan-features";
+import { monthlyCreditAllotment } from "@/lib/credits/plans";
+import {
+  DEFAULT_PLATFORM_COUNT,
+  MAX_VIDEOS_PER_MONTH,
+  estimateCreditsFor,
+  recommendPack,
+  type CreditPack,
+} from "@/lib/credits/packs";
+import { DAYS_PER_MONTH } from "@/lib/landing/earnings-flow";
+import { SOLD_TIERS, type SoldTier } from "@/lib/pricing-display";
+import type { PlanTier } from "@/lib/plan-tiers";
+import type { Plan as PrismaPlan } from "@prisma/client";
+
+/** `"pro"` on a card, `"PRO"` in every limits table. One conversion, here. */
+function tierKey(tier: SoldTier): PlanTier {
+  return tier.toUpperCase() as PlanTier;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   THE FOUR NEW ANSWERS
+   ══════════════════════════════════════════════════════════════════════════ */
+
+export const NEED_KEYS = ["posted", "edited", "boosted", "deals"] as const;
+export type NeedKey = (typeof NEED_KEYS)[number];
+
+/** A month of intended work, as the visitor states it. */
+export interface PlanNeeds {
+  /** Videos they want POSTED for them in a month — every rail, the total. */
+  posted: number;
+  /** How many of those they want EDITED for them. A subset of `posted`. */
+  edited: number;
+  /** How many they want WARMED UP AND POSTED for them. A subset of `posted`. */
+  boosted: number;
+  /** UGC deals (campaigns) they run at once. */
+  deals: number;
+}
+
+/**
+ * Bounds. `posted` reaches `MAX_VIDEOS_PER_MONTH` — the same ceiling
+ * /credits sizes against, so the two surfaces cannot quote different maxima.
+ * ⛔ These are RANGE bounds for an input, never plan limits. The plan limits
+ * are `PLAN_LIMITS` and they are consulted below, not here.
+ */
+export const NEED_LIMITS: Readonly<Record<NeedKey, { min: number; max: number }>> =
+  Object.freeze({
+    posted: { min: 0, max: MAX_VIDEOS_PER_MONTH },
+    edited: { min: 0, max: MAX_VIDEOS_PER_MONTH },
+    boosted: { min: 0, max: MAX_VIDEOS_PER_MONTH },
+    // A deal count above the largest FINITE cap is expressible, because MAX is
+    // uncapped and somebody has to be able to say so.
+    deals: { min: 0, max: PLAN_LIMITS.pro.campaigns * DAYS_PER_MONTH },
+  });
+
+/**
+ * Where every slider opens. `posted` is the LITE posting cap for one day
+ * across a month — a real creator's floor, and derived, so it moves if the cap
+ * does. The rest open at zero: the visitor states what they want, and a
+ * pre-filled "yes, edit 30 for me" would put words in their mouth.
+ */
+export const NEED_DEFAULTS: PlanNeeds = Object.freeze({
+  posted: PLAN_LIMITS.lite.postsPerDay,
+  edited: 0,
+  boosted: 0,
+  deals: PLAN_LIMITS.lite.campaigns,
+});
+
+function whole(value: unknown, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+/**
+ * Arithmetic protection, and the two structural truths of the shape:
+ * `edited` and `boosted` are both SUBSETS of `posted`, and a boosted video
+ * needs a deal to live in.
+ *
+ * ⚠️ NOT schema validation — see {@link parseNeeds}, which is.
+ */
+export function clampNeeds(needs: PlanNeeds): PlanNeeds {
+  const posted = whole(needs.posted, NEED_LIMITS.posted.min, NEED_LIMITS.posted.max);
+  const edited = Math.min(posted, whole(needs.edited, NEED_LIMITS.edited.min, NEED_LIMITS.edited.max));
+  const boosted = Math.min(posted, whole(needs.boosted, NEED_LIMITS.boosted.min, NEED_LIMITS.boosted.max));
+  let deals = whole(needs.deals, NEED_LIMITS.deals.min, NEED_LIMITS.deals.max);
+  if (boosted > 0 && deals < 1) deals = 1;
+  return { posted, edited, boosted, deals };
+}
+
+/**
+ * Shape check for a stored answer set, field by field. A missing or non-finite
+ * field is CORRUPTION, not a default: it returns null and the form re-runs.
+ * ⛔ Do not use `clampNeeds` for this — it would turn `{posted: "banana"}`
+ * into a confident 0 instead of a fresh start.
+ */
+export function parseNeeds(raw: unknown): PlanNeeds | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  for (const key of NEED_KEYS) {
+    if (typeof o[key] !== "number" || !Number.isFinite(o[key] as number)) {
+      return null;
+    }
+  }
+  return clampNeeds({
+    posted: o.posted as number,
+    edited: o.edited as number,
+    boosted: o.boosted as number,
+    deals: o.deals as number,
+  });
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   THE RULE
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/** How one tier measures up against one month of stated need. */
+export interface TierFit {
+  tier: SoldTier;
+  /** `PLAN_LIMITS[tier].campaigns` — `Infinity` for MAX. */
+  dealCap: number;
+  dealsFit: boolean;
+  /** `PLAN_LIMITS[tier].postsPerDay`. */
+  postCap: number;
+  postsFit: boolean;
+  /** `BOOSTED_CAMPAIGN_CEILING` — 0 means the tier cannot boost at all. */
+  boostedCeiling: number;
+  boostedIncluded: number;
+  boostedFit: boolean;
+  /** May this tier hand a video to the editors at all? */
+  editingFit: boolean;
+  /** `MONTHLY_CREDIT_ALLOTMENT`, or 0 for a tier that is not credit-metered. */
+  creditsIncluded: number;
+  /** Credits this month costs ON THIS TIER (extra boosted deals differ). */
+  creditsNeeded: number;
+  creditsFit: boolean;
+  /** Everything except the credit budget. */
+  capsFit: boolean;
+  /** Everything, credits included. */
+  fits: boolean;
+  /** Credits past what the tier includes. 0 when it covers them. */
+  shortfall: number;
+}
+
+export interface Recommendation {
+  /** The answers after clamping, so the screen echoes what was actually used. */
+  needs: PlanNeeds;
+  /** Posts a day, rounded up — what `postsPerDay` is compared against. */
+  postsPerDay: number;
+  /** Deals that must be boosted. See the module header for the derivation. */
+  boostedDeals: number;
+  /** Platforms assumed per boosted post, so the screen can label it. */
+  platforms: number;
+  /** One row per sold tier, in ascending order. The screen shows all three. */
+  tiers: readonly TierFit[];
+  /** The pick. */
+  recommended: SoldTier;
+  /** The top-up that closes the recommended tier's gap, or null if none. */
+  topUp: CreditPack | null;
+  /** Credits the recommended tier does not include. 0 when it covers them. */
+  shortfall: number;
+}
+
+/**
+ * THE SMALLEST TIER THAT FITS.
+ *
+ * A tier fits when ALL of these hold:
+ *   1. the deal count is within `PLAN_LIMITS[tier].campaigns`
+ *   2. posts a day is within `PLAN_LIMITS[tier].postsPerDay`
+ *   3. if they want any boosting, the tier may boost, and the derived boosted
+ *      DEAL count is within `BOOSTED_CAMPAIGN_CEILING`
+ *   4. if they want any editing, the tier may hand off to the editors
+ *      (`PLAN_PUBLISH_ROUTING` — the same predicate the publisher routes on)
+ *   5. the tier's included monthly credits cover the month
+ *
+ * If no tier clears 5, the pick is the smallest tier clearing 1-4 and the gap
+ * is closed with `recommendPack`. If nothing clears 1-4 either — an input past
+ * MAX's own caps — the pick is the largest tier, because "we cannot help you"
+ * is never the right answer to somebody describing more work than anyone else.
+ */
+export function recommendPlan(input: PlanNeeds): Recommendation {
+  const needs = clampNeeds(input);
+  const postsPerDay = Math.ceil(needs.posted / DAYS_PER_MONTH);
+  const boostedDeals =
+    needs.posted > 0 && needs.boosted > 0
+      ? Math.min(needs.deals, Math.ceil((needs.deals * needs.boosted) / needs.posted))
+      : 0;
+  const platforms = DEFAULT_PLATFORM_COUNT;
+
+  const tiers: TierFit[] = SOLD_TIERS.map((tier) => {
+    const key = tierKey(tier);
+    const limits = PLAN_LIMITS[tier];
+    const boostedCeiling = BOOSTED_CAMPAIGN_CEILING[key];
+    const boostedIncluded = INCLUDED_BOOSTED_CAMPAIGNS[key];
+    // `null` for a tier that is not credit-metered at all (LITE), which is
+    // exactly "includes no credits" for this comparison.
+    const creditsIncluded = monthlyCreditAllotment(key as PrismaPlan) ?? 0;
+    const editingFit =
+      needs.edited === 0 || PLAN_PUBLISH_ROUTING[key] === "EXTERNAL_HANDOFF";
+
+    // The metered actions, priced through the SAME table the ledger charges.
+    const usage = estimateCreditsFor({
+      premiumPosts: needs.boosted,
+      edits: needs.edited,
+      platforms,
+    });
+    const extraBoostedDeals = Math.max(0, boostedDeals - boostedIncluded);
+    const creditsNeeded =
+      usage.totalCredits + extraBoostedDeals * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
+
+    const dealsFit = needs.deals <= limits.campaigns;
+    const postsFit = postsPerDay <= limits.postsPerDay;
+    const boostedFit = needs.boosted === 0 || boostedDeals <= boostedCeiling;
+    const creditsFit = creditsNeeded <= creditsIncluded;
+    const capsFit = dealsFit && postsFit && boostedFit && editingFit;
+
+    return {
+      tier,
+      dealCap: limits.campaigns,
+      dealsFit,
+      postCap: limits.postsPerDay,
+      postsFit,
+      boostedCeiling,
+      boostedIncluded,
+      boostedFit,
+      editingFit,
+      creditsIncluded,
+      creditsNeeded,
+      creditsFit,
+      capsFit,
+      fits: capsFit && creditsFit,
+      shortfall: Math.max(0, creditsNeeded - creditsIncluded),
+    };
+  });
+
+  const last = tiers[tiers.length - 1];
+  const pick =
+    tiers.find((t) => t.fits) ?? tiers.find((t) => t.capsFit) ?? last;
+
+  return {
+    needs,
+    postsPerDay,
+    boostedDeals,
+    platforms,
+    tiers,
+    recommended: pick.tier,
+    topUp: pick.shortfall > 0 ? recommendPack(pick.shortfall) : null,
+    shortfall: pick.shortfall,
+  };
+}

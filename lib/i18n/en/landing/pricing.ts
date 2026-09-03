@@ -152,6 +152,57 @@ export const landingPricing = {
   // The label on the filming graphic: it is the one leg Ripple never takes.
   "flow.graphic.filmStays": "stays yours",
 
+  // ── The plan chapter, and the recommendation it feeds ───────────────────
+  // Owner: *"I want questions asking about how many videos these creators want
+  // edited for them and also posted and automatically warmed up for them. And
+  // then based on all this information on the form, obviously choose, suggest,
+  // recommend a plan for them."*
+  //
+  // ⛔ NOT ONE OF THESE NAMES A PRICE, A PLAN OR A CREDIT before the reveal.
+  // The four question/hint pairs run BEFORE the result, and the rule that the
+  // price comes after the flow applies to them exactly as it does to the six
+  // above. Everything under `flow.plan.` is REVEAL copy.
+  "flow.question.plan": "What do you want Ripple to do for you?",
+  "flow.question.posted": "How many videos a month do you want posted for you?",
+  "flow.hint.posted": "Every brand, every platform, added up.",
+  "flow.question.edited": "How many of those do you want edited for you?",
+  "flow.hint.edited": "Cuts, captions, sound, export. Handed over, not done by you.",
+  "flow.question.boosted":
+    "How many do you want warmed up and posted for you?",
+  "flow.hint.boosted":
+    "Our team warms your accounts on real phones, then posts for you.",
+  "flow.question.deals": "How many UGC deals do you run at once?",
+  "flow.hint.deals": "Brands you are under contract with right now.",
+  "flow.field.videos.suffix": "videos a month",
+  "flow.field.exact": "Exact number",
+
+  "flow.plan.heading": "The plan that fits your month",
+  "flow.plan.pick": "{plan} is the one.",
+  "flow.plan.needPosts": "{posts} posts a month, {perDay} a day",
+  "flow.plan.needEdits": "{edits} edited for you",
+  "flow.plan.needBoosted": "{boosted} boosted, across {deals} boosted deals",
+  "flow.plan.needDeals": "{deals} UGC deals",
+  "flow.plan.needCredits": "{credits} credits a month",
+  "flow.plan.col.deals": "UGC deals",
+  "flow.plan.col.posts": "Posts a day",
+  "flow.plan.col.boosted": "Boosted deals",
+  "flow.plan.col.editing": "Editing for you",
+  "flow.plan.col.credits": "Credits included",
+  "flow.plan.unlimited": "Unlimited",
+  "flow.plan.none": "Not on this plan",
+  "flow.plan.yes": "Included",
+  "flow.plan.recommended": "Recommended",
+  // Read out beside a tick or a cross. Colour is never the only signal, so
+  // both glyphs carry one of these as their accessible name.
+  "flow.plan.fits": "Covers your month",
+  "flow.plan.doesNotFit": "Does not cover your month",
+  // ⛔ NO DOLLAR FIGURE. A pack's price lives in Stripe and nowhere else
+  // (lib/credits/packs.ts), so the pack is named by the credits it carries.
+  "flow.plan.topUp":
+    "You are {short} credits short. The {pack} top-up adds {credits} and covers it.",
+  "flow.plan.assumption":
+    "Boosted deals are worked out from the share of your videos you want boosted, and each boosted post is priced across {platforms} platforms.",
+
   // ── The reveal ─────────────────────────────────────────────────────────
   // ⬅️ 2026-09-01. Owner on the old "Your month, as it stands" + "$3,750" +
   // "for 112.5 hours of work": *"what does this mean, is it potential earnings
