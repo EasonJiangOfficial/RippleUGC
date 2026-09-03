@@ -75,9 +75,15 @@ const config: Config = {
   			// and the direction is a precision instrument.
   			display: [
   				'var(--font-display)',
-  				'Libre Caslon Display',
+  				'PP Editorial New',
   				'Georgia',
   				'serif'
+  			],
+  			// PP Mondwest, the pixel serif. Opt-in per element (`font-pixel`).
+  			pixel: [
+  				'var(--font-pixel)',
+  				'PP Mondwest',
+  				'monospace'
   			],
   			// Mono is for IDs, keyboard shortcuts, technical metadata and
   			// metric readouts ONLY (spec §3) — never headings, never

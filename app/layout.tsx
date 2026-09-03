@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono, Instrument_Serif } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { isPostingPaused } from "@/lib/posting/maintenance";
@@ -19,11 +20,30 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 // readouts only (RIPPLE-LINEAR-SPEC §3). `font-mono` (128 call sites) and
 // the two workspace charts' `var(--font-geist-mono)` both resolve here.
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
-// Instrument Serif is the closest free match to PP Editorial New, the serif the
-// owner pointed at on newformcap.com (2026-09-03: "I like their serif font, use
-// that instead"). Editorial New itself is a paid Pangram Pangram licence; swap
-// the family here once it is bought — every consumer reads `--font-display`.
-const displaySerif = Instrument_Serif({ subsets: ["latin"], variable: "--font-display", weight: ["400"], style: ["normal", "italic"] });
+// PP Editorial New — the serif the owner pointed at on newformcap.com
+// (2026-09-03: "I like their serif font, use that instead"). Licensed files in
+// app/fonts/. Regular/Italic carry the display work; Ultralight and Ultrabold
+// are there for when a weight is asked for. Every consumer reads `--font-display`.
+const displaySerif = localFont({
+  variable: "--font-display",
+  display: "swap",
+  src: [
+    { path: "./fonts/PPEditorialNew-Ultralight.otf", weight: "200", style: "normal" },
+    { path: "./fonts/PPEditorialNew-UltralightItalic.otf", weight: "200", style: "italic" },
+    { path: "./fonts/PPEditorialNew-Regular.otf", weight: "400", style: "normal" },
+    { path: "./fonts/PPEditorialNew-Italic.otf", weight: "400", style: "italic" },
+    { path: "./fonts/PPEditorialNew-Ultrabold.otf", weight: "800", style: "normal" },
+    { path: "./fonts/PPEditorialNew-UltraboldItalic.otf", weight: "800", style: "italic" },
+  ],
+});
+// PP Mondwest — the pixel serif from the same site ("I also really like this
+// pixelated font"). Exposed as `font-pixel`; where it is used is the owner's
+// call per surface, so nothing reads it by default.
+const pixelSerif = localFont({
+  variable: "--font-pixel",
+  display: "swap",
+  src: [{ path: "./fonts/PPMondwest-Regular.otf", weight: "400", style: "normal" }],
+});
 
 export const metadata: Metadata = {
   title: {
@@ -73,8 +93,8 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable}`} suppressHydrationWarning>
-      <body className={`${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable}`} suppressHydrationWarning>
+      <body className={`${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} antialiased`} suppressHydrationWarning>
         <ThemeProvider>
           <MotionProvider>
             <AuthProvider>
