@@ -171,7 +171,14 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // the five comparison columns, the tick/cross accessible names, the top-up
   // sentence and the boosted-deal assumption). Translated in hi, tl, ur and id
   // in the same commit; nothing parked as pending.
-  landing: 544,
+  // 544 -> 538 (2026-09-03): the launch hero replaced the old one, so
+  // eight `hero.*` keys were DELETED from English and from all four
+  // locales (the pill, the four morphing accent words, the two headline
+  // lines and the schedule-videos subhead) and two were added
+  // (`hero.heading`, `hero.paragraph`), translated in all four. This is
+  // the one way the literal legally goes down: English itself shrank, so
+  // the count still means "nothing disappeared silently".
+  landing: 538,
 };
 
 describe("the Indonesian catalogue", () => {

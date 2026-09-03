@@ -63,21 +63,23 @@ export const landingPage = {
   "nav.toggleMenu": "Toggle navigation menu",
 
   // ─── Hero ───────────────────────────────────────────────────────────────
-  // The four morphing accent words. One key each, because they are cycled by
-  // index and a comma-joined single key would make a translator guess the
-  // separator.
-  "hero.morph1": "Automate",
-  "hero.morph2": "Scale",
-  "hero.morph3": "Simplify",
-  "hero.morph4": "Monetize",
-  "hero.pill": "Now posting to Instagram, TikTok, YouTube & Facebook",
-  // The headline animates WORD BY WORD, so each line is split on whitespace at
-  // render time. Two keys, one per visual line, never one key per word: a
-  // translator must be able to reorder inside the line.
-  "hero.headlineLine1": "your UGC",
-  "hero.headlineLine2": "content workflow.",
-  "hero.subhead":
-    "Schedule videos to Instagram, TikTok, YouTube and Facebook across all your accounts. Upload once, set your time, and let RippleUGC handle the rest, even while you sleep.",
+  // Owner, 2026-09-03, on the pre-launch hero: *"get rid of this entirely it's
+  // ass redo the hero section to my description"*. The status pill, the four
+  // morphing accent words, the two-line headline and the schedule-videos
+  // subhead went with it — their keys are gone from all five catalogues.
+  //
+  // `hero.heading` is ONE key on purpose. The old headline was split per visual
+  // line, which forced a translator to fit an English line break; this one is a
+  // sentence they can order freely. "10x" is picked out in the display face by
+  // SUBSTRING at render time, so a locale that keeps the numeral keeps the
+  // flourish and one that drops it simply renders flat.
+  "hero.heading": "10x your UGC workflow",
+  // ⚠️ VERBATIM OWNER COPY, INCLUDING THE SPELLING. "shi", "ur", "urself" and
+  // the "*whip sounds*" stage direction are the brand voice, not typos, and
+  // `app/__tests__/landing-hero-rivers.test.tsx` pins the string character for
+  // character. Do not "fix" it.
+  "hero.paragraph":
+    "tired of being a slave to UGC? Give it to Ripple. It'll warmup your accounts, post across all platforms, and even handle the editing. If ur doing all this shi urself ur cooked *whip sounds*",
   "hero.cta": "Start your free trial",
 
   // ─── Logo bar ───────────────────────────────────────────────────────────

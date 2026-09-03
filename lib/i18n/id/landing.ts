@@ -46,16 +46,10 @@ export const landing = {
   "nav.getStarted": "Mulai Sekarang",
   "nav.toggleMenu": "Buka atau tutup menu navigasi",
 
-  // ─── Hero ───────────────────────────────────────────────────────────────
-  "hero.morph1": "Otomatiskan",
-  "hero.morph2": "Kembangkan",
-  "hero.morph3": "Sederhanakan",
-  "hero.morph4": "Uangkan",
-  "hero.pill": "Kini posting ke Instagram, TikTok, YouTube & Facebook",
-  "hero.headlineLine1": "alur kerja",
-  "hero.headlineLine2": "konten UGC kamu.",
-  "hero.subhead":
-    "Jadwalkan video ke Instagram, TikTok, YouTube dan Facebook di semua akun kamu. Unggah sekali, tentukan waktunya, dan biarkan RippleUGC mengurus sisanya, bahkan saat kamu tidur.",
+  // ─── Hero ──────────────────────────────────────────────────────────────────
+  "hero.heading": "10x alur kerja UGC kamu",
+  "hero.paragraph":
+    "Capek jadi budak UGC? Serahkan saja ke Ripple. Dia bakal warmup akun kamu, posting ke semua platform, bahkan mengurus editing. Kalau kamu masih mengerjakan semua ini sendiri, ya sudah tamat *whip sounds*",
   "hero.cta": "Mulai trial gratis kamu",
 
   // ─── Logo bar ───────────────────────────────────────────────────────────

@@ -2120,6 +2120,27 @@
   line-height: 2;
 }
 
+/* ─── Landing hero: the thumbnail rivers ──────────────────────────────────
+   The strip is rendered twice inside one flex track, so translating it by
+   exactly -50% lands tile 1 of copy 2 where tile 1 of copy 1 started — the
+   loop is seamless with no JS. Direction is the whole difference between the
+   two keyframes; per-row speed and start offset are an inline
+   animation-duration and a NEGATIVE animation-delay.
+
+   `prefers-reduced-motion` is handled in the component (animation-play-state),
+   not here, because the same component also has to switch the WebGL layer off
+   and one source of that decision is enough.
+
+   Composited only: transform on a will-change:transform element, never left. */
+@keyframes hero-river-left {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-50%, 0, 0); }
+}
+@keyframes hero-river-right {
+  from { transform: translate3d(-50%, 0, 0); }
+  to   { transform: translate3d(0, 0, 0); }
+}
+
 /* ── The focus halo must NEVER fade in ────────────────────────────────
    The halo above is a box-shadow, so any control carrying Tailwind's
    `transition-all` (119 call sites) animates it: the ring eases in over
@@ -2143,4 +2164,5 @@
     text-decoration-color, fill, stroke, opacity, transform, filter,
     backdrop-filter;
 }
+
 

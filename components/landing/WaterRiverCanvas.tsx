@@ -1,0 +1,434 @@
+"use client";
+
+/**
+ * The hero's water surface.
+ *
+ * WHY THIS SHAPE. A displacement-only overlay cannot refract the DOM — CSS has
+ * no displacement primitive and SVG `feDisplacementMap` needs a live raster for
+ * `in2`, which means re-encoding a data URL every frame. So the rivers are
+ * DRAWN INSIDE the GL layer instead: each row's 16-tile strip is baked ONCE
+ * onto a 2D canvas and uploaded as one texture (5 textures total), and a single
+ * fullscreen fragment pass scrolls, displaces and lights them. One draw call
+ * per frame, no framebuffer ping-pong, no per-tile draws — it holds 60fps with
+ * room to spare on a MacBook.
+ *
+ * The tiles come from the `<img>` elements the DOM river layer already
+ * rendered (`next/image`, same-origin), so the textures cost ZERO extra
+ * requests and the GL layer inherits next/image's resizing.
+ *
+ * Until the strips are baked — and forever, if WebGL2 is missing or the visitor
+ * asked for reduced motion — the DOM layer stays visible and this renders
+ * nothing. `onReady` is what fades the DOM layer out.
+ */
+
+import { useCallback, useEffect, useRef } from "react";
+import {
+  MOBILE_ROW_COUNT,
+  RIVER_ROWS,
+  TILES_PER_ROW,
+  TILE_TEX_H,
+  TILE_TEX_W,
+} from "./hero-rivers-data";
+
+/** Concurrent ripples the shader carries. Each is one pointer flick. */
+const MAX_RIPPLES = 24;
+/** Seconds a ripple lives before its slot is reusable. */
+const RIPPLE_LIFE = 2.6;
+/** Wavefront travel, css px/s. */
+const RIPPLE_SPEED = 430;
+/** Peak sideways push of a fresh ripple, css px. */
+const RIPPLE_PUSH = 26;
+/** Minimum gap between spawns so a fast drag lays a trail, not a wall. */
+const SPAWN_INTERVAL_MS = 38;
+
+const VERT = `#version 300 es
+in vec2 aPos;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); }
+`;
+
+const FRAG = `#version 300 es
+precision highp float;
+out vec4 fragColor;
+
+uniform sampler2D uRow0;
+uniform sampler2D uRow1;
+uniform sampler2D uRow2;
+uniform sampler2D uRow3;
+uniform sampler2D uRow4;
+
+uniform vec2  uRes;          // css pixels
+uniform float uDpr;
+uniform float uTime;         // seconds
+uniform float uRowCount;
+uniform float uTileAspect;   // tile w / tile h
+uniform float uGap;          // css px between rows
+uniform vec4  uRow[5];       // x = px/sec, y = dir, z = phase (0..1), w = unused
+uniform vec4  uRipple[${MAX_RIPPLES}];  // xy = origin px, z = birth sec, w = amplitude
+uniform vec3  uPointer;      // xy = smoothed pointer px, z = 0..1 presence
+uniform float uMotion;       // 0 = reduced motion (rivers frozen, no ripples)
+
+vec4 sampleRow(int row, vec2 uv) {
+  if (row == 0) return texture(uRow0, uv);
+  if (row == 1) return texture(uRow1, uv);
+  if (row == 2) return texture(uRow2, uv);
+  if (row == 3) return texture(uRow3, uv);
+  return texture(uRow4, uv);
+}
+
+void main() {
+  // Work in CSS pixels with y DOWN, so JS pointer coords need no flipping.
+  vec2 p = vec2(gl_FragCoord.x / uDpr, uRes.y - gl_FragCoord.y / uDpr);
+
+  // ── The surface ───────────────────────────────────────────────
+  vec2 disp = vec2(0.0);
+
+  // Ambient swell: the film reads as water before anyone touches it.
+  float amb = 2.6 * uMotion;
+  disp += vec2(
+    sin(p.y * 0.017 + uTime * 0.85) + 0.6 * sin(p.x * 0.009 - uTime * 0.5),
+    cos(p.x * 0.021 + uTime * 0.62) + 0.6 * cos(p.y * 0.011 + uTime * 0.4)
+  ) * amb;
+
+  // Pointer-flick ripples: expanding rings that decay.
+  for (int i = 0; i < ${MAX_RIPPLES}; i++) {
+    vec4 r = uRipple[i];
+    float age = uTime - r.z;
+    if (r.w <= 0.0 || age < 0.0 || age > ${RIPPLE_LIFE.toFixed(1)}) continue;
+    vec2 d = p - r.xy;
+    float dist = length(d) + 1e-4;
+    float front = age * ${RIPPLE_SPEED.toFixed(1)};
+    // Gaussian band riding the wavefront, so the ring is thin and travels.
+    float band = exp(-pow((dist - front) / 74.0, 2.0));
+    float decay = exp(-age * 1.55) * (1.0 - age / ${RIPPLE_LIFE.toFixed(1)});
+    float wave = sin((dist - front) * 0.155) * band * decay * r.w;
+    disp += (d / dist) * wave * ${RIPPLE_PUSH.toFixed(1)};
+  }
+
+  // The drag lens: a soft standing dimple under the pointer, so a slow drag
+  // still bends the rivers instead of only fast flicks doing anything.
+  vec2 pd = p - uPointer.xy;
+  float pdist = length(pd) + 1e-4;
+  float lens = exp(-pow(pdist / 170.0, 2.0)) * uPointer.z * uMotion;
+  disp += (pd / pdist) * lens * 15.0 * sin(pdist * 0.048 - uTime * 2.7);
+
+  // ── The rivers, sampled THROUGH the surface ───────────────────
+  vec2 sp = p + disp;
+
+  float bandH = uRes.y / uRowCount;
+  float row = clamp(floor(sp.y / bandH), 0.0, uRowCount - 1.0);
+  float tileH = bandH - uGap;
+  float vy = (sp.y - row * bandH - uGap * 0.5) / tileH;
+
+  vec3 ink = vec3(0.008, 0.031, 0.082);
+  vec3 col = ink;
+
+  if (vy >= 0.0 && vy <= 1.0) {
+    vec4 cfg = uRow[int(row)];
+    float tileW = tileH * uTileAspect;
+    float stripW = tileW * ${TILES_PER_ROW}.0;
+    float travel = cfg.y * uTime * cfg.x * uMotion;
+    float u = (sp.x + travel + cfg.z * stripW) / stripW;
+    col = sampleRow(int(row), vec2(fract(u), vy)).rgb;
+  }
+
+  // Surface light: where the film is steep it catches the key light. This is
+  // the only tint the GL layer adds — the blue and the copy scrim are DOM
+  // layers above, so contrast is identical whether or not GL ever booted.
+  float slope = clamp(length(disp) / 26.0, 0.0, 1.0);
+  col += vec3(0.42, 0.63, 0.95) * slope * 0.20;
+  // and a matching darkening in the troughs, so the glint has somewhere to sit
+  col *= 1.0 - slope * 0.10;
+
+  fragColor = vec4(col, 1.0);
+}
+`;
+
+function compile(gl: WebGL2RenderingContext, type: number, src: string) {
+  const sh = gl.createShader(type);
+  if (!sh) return null;
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    gl.deleteShader(sh);
+    return null;
+  }
+  return sh;
+}
+
+export interface WaterRiverCanvasProps {
+  /** Rows of `<img>` elements the DOM layer rendered, in strip order. */
+  getRowImages: () => (HTMLImageElement | null)[][];
+  /** Fired once the strips are baked and the first frame is on screen. */
+  onReady: () => void;
+  /** Reduced motion: rivers frozen, no ripples, no ambient swell. */
+  reducedMotion: boolean;
+}
+
+export default function WaterRiverCanvas({
+  getRowImages,
+  onReady,
+  reducedMotion,
+}: WaterRiverCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Ripple ring buffer, shared with the render loop.
+  const ripples = useRef(new Float32Array(MAX_RIPPLES * 4));
+  const rippleSlot = useRef(0);
+  const lastSpawn = useRef(0);
+  const pointer = useRef({ x: -9999, y: -9999, presence: 0, target: 0 });
+  const lastPointer = useRef({ x: 0, y: 0, t: 0, seen: false });
+
+  /** Spawn a ripple sized by pointer velocity. */
+  const track = useCallback(
+    (x: number, y: number) => {
+      pointer.current.x = x;
+      pointer.current.y = y;
+      pointer.current.target = 1;
+      if (reducedMotion) return;
+
+      const now = performance.now();
+      const prev = lastPointer.current;
+      if (prev.seen) {
+        const dt = Math.max(now - prev.t, 1);
+        const speed = Math.hypot(x - prev.x, y - prev.y) / dt; // px/ms
+        if (now - lastSpawn.current >= SPAWN_INTERVAL_MS && speed > 0.02) {
+          lastSpawn.current = now;
+          const i = rippleSlot.current;
+          rippleSlot.current = (i + 1) % MAX_RIPPLES;
+          const amp = Math.min(0.25 + speed * 0.55, 1.15);
+          ripples.current.set([x, y, now / 1000, amp], i * 4);
+        }
+      }
+      lastPointer.current = { x, y, t: now, seen: true };
+    },
+    [reducedMotion],
+  );
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const parent = canvas?.parentElement;
+    if (!canvas || !parent) return;
+
+    const gl = canvas.getContext("webgl2", {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: "high-performance",
+    });
+    // No WebGL2 (or a blocked context): the DOM river layer stays as-is.
+    if (!gl) return;
+
+    const vs = compile(gl, gl.VERTEX_SHADER, VERT);
+    const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG);
+    const prog = vs && fs ? gl.createProgram() : null;
+    if (!vs || !fs || !prog) return;
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+    gl.useProgram(prog);
+
+    // Fullscreen triangle — one vertex fewer than a quad and no diagonal seam.
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 3, -1, -1, 3]),
+      gl.STATIC_DRAW,
+    );
+    const loc = gl.getAttribLocation(prog, "aPos");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    const U = (name: string) => gl.getUniformLocation(prog, name);
+    const uRes = U("uRes");
+    const uDpr = U("uDpr");
+    const uTime = U("uTime");
+    const uRowCount = U("uRowCount");
+    const uTileAspect = U("uTileAspect");
+    const uGap = U("uGap");
+    const uRow = U("uRow[0]");
+    const uRipple = U("uRipple[0]");
+    const uPointer = U("uPointer");
+    const uMotion = U("uMotion");
+
+    gl.uniform1f(uTileAspect, TILE_TEX_W / TILE_TEX_H);
+    for (let i = 0; i < 5; i++) {
+      gl.uniform1i(U(`uRow${i}`), i);
+    }
+
+    // ── Bake one strip texture per row ───────────────────────────
+    //
+    // How many rows this visit will ever draw is decided ONCE, here. The DOM
+    // layer hides rows 4-5 below 640px (`display:none`, so their lazy tiles
+    // never load and there is nothing to bake), and a viewport that crosses
+    // 640px mid-visit is not worth a re-bake — it just keeps the row count it
+    // booted with, which reads as taller rows rather than as a defect.
+    const rowsUsed =
+      parent.clientWidth < 640 ? MOBILE_ROW_COUNT : RIVER_ROWS.length;
+    const textures: WebGLTexture[] = [];
+    const rowImages = getRowImages();
+    const bake = () => {
+      const strip = document.createElement("canvas");
+      strip.width = TILE_TEX_W * TILES_PER_ROW;
+      strip.height = TILE_TEX_H;
+      const ctx = strip.getContext("2d");
+      if (!ctx) return false;
+
+      for (let r = 0; r < rowsUsed; r++) {
+        ctx.clearRect(0, 0, strip.width, strip.height);
+        const imgs = rowImages[r] ?? [];
+        for (let k = 0; k < TILES_PER_ROW; k++) {
+          const img = imgs[k];
+          if (!img || !img.naturalWidth) return false;
+          // object-fit: cover, so mixed source aspects all read as 9:16 reels.
+          const scale = Math.max(
+            TILE_TEX_W / img.naturalWidth,
+            TILE_TEX_H / img.naturalHeight,
+          );
+          const dw = img.naturalWidth * scale;
+          const dh = img.naturalHeight * scale;
+          ctx.drawImage(
+            img,
+            k * TILE_TEX_W + (TILE_TEX_W - dw) / 2,
+            (TILE_TEX_H - dh) / 2,
+            dw,
+            dh,
+          );
+        }
+        const tex = gl.createTexture();
+        if (!tex) return false;
+        gl.activeTexture(gl.TEXTURE0 + r);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, strip);
+        textures.push(tex);
+      }
+      return true;
+    };
+
+    let raf = 0;
+    let disposed = false;
+    let cssW = 0;
+    let cssH = 0;
+    let rowCount = rowsUsed;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const resize = () => {
+      cssW = parent.clientWidth;
+      cssH = parent.clientHeight;
+      rowCount = rowsUsed;
+      canvas.width = Math.max(1, Math.round(cssW * dpr));
+      canvas.height = Math.max(1, Math.round(cssH * dpr));
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(uRes, cssW, cssH);
+      gl.uniform1f(uDpr, dpr);
+      gl.uniform1f(uRowCount, rowCount);
+      gl.uniform1f(uGap, cssW < 640 ? 6 : 10);
+      // px/sec from the row's loop duration: one loop = one full strip width.
+      const bandH = cssH / rowCount;
+      const stripW = (bandH - 10) * (TILE_TEX_W / TILE_TEX_H) * TILES_PER_ROW;
+      const cfg = new Float32Array(5 * 4);
+      RIVER_ROWS.forEach((r, i) => {
+        cfg.set([stripW / r.durationSec, r.dir, r.phase, 0], i * 4);
+      });
+      gl.uniform4fv(uRow, cfg);
+    };
+
+    // Wait for every tile image the DOM layer rendered, then bake once.
+    const flat = rowImages
+      .slice(0, rowsUsed)
+      .flat()
+      .filter(Boolean) as HTMLImageElement[];
+    if (flat.length < rowsUsed * TILES_PER_ROW) return;
+
+    let started = false;
+    const start = () => {
+      if (started || disposed) return;
+      if (!flat.every((img) => img.complete && img.naturalWidth > 0)) return;
+      if (!bake()) return;
+      started = true;
+      resize();
+      let firstFrame = true;
+      const loop = (now: number) => {
+        raf = requestAnimationFrame(loop);
+        // Scrolled past the hero: keep the rAF alive but skip the GPU work.
+        if (!visible) return;
+        const t = now / 1000;
+        // Ease pointer presence so leaving the hero drains the lens smoothly.
+        const pt = pointer.current;
+        pt.presence += (pt.target - pt.presence) * 0.08;
+        gl.uniform3f(uPointer, pt.x, pt.y, pt.presence);
+        gl.uniform1f(uTime, reducedMotion ? 0 : t);
+        gl.uniform1f(uMotion, reducedMotion ? 0 : 1);
+        gl.uniform4fv(uRipple, ripples.current);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (firstFrame) {
+          firstFrame = false;
+          onReady();
+        }
+        // Reduced motion draws exactly one frame and stops.
+        if (reducedMotion) cancelAnimationFrame(raf);
+      };
+      raf = requestAnimationFrame(loop);
+    };
+
+    // Declared before `start` runs so the loop's visibility gate is defined.
+    let visible = true;
+    start();
+    // Images still decoding: retry on each load.
+    const onLoad = () => start();
+    flat.forEach((img) => img.addEventListener("load", onLoad));
+
+    const ro = new ResizeObserver(() => {
+      if (started) resize();
+    });
+    ro.observe(parent);
+
+    // Pause off-screen: the hero is at the top, so this matters the moment
+    // someone scrolls to pricing.
+    const io = new IntersectionObserver(
+      ([e]) => {
+        visible = e.isIntersecting;
+      },
+      { threshold: 0 },
+    );
+    io.observe(parent);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      io.disconnect();
+      flat.forEach((img) => img.removeEventListener("load", onLoad));
+      textures.forEach((t) => gl.deleteTexture(t));
+      gl.deleteBuffer(buf);
+      gl.deleteVertexArray(vao);
+      gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    };
+  }, [getRowImages, onReady, reducedMotion]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="absolute inset-0 h-full w-full"
+      onPointerMove={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        track(e.clientX - r.left, e.clientY - r.top);
+      }}
+      onPointerLeave={() => {
+        pointer.current.target = 0;
+        lastPointer.current.seen = false;
+      }}
+    />
+  );
+}
