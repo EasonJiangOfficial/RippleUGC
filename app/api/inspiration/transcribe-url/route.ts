@@ -33,7 +33,7 @@
  * message is the resolver's per-mode user copy, never a vendor detail) ·
  * 429 rate limit · 500 unexpected.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { z } from "zod";
 import { requireProUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -42,6 +42,7 @@ import {
   InvalidReferenceUrlError,
   ReferenceScrapeError,
 } from "@/lib/posts/reference-from-url";
+import { prewarmTranscription } from "@/lib/inspiration/prewarm-transcription";
 
 const bodySchema = z
   .object({
@@ -84,6 +85,20 @@ export async function POST(req: NextRequest) {
 
   try {
     const resolved = await resolvePublicCreatorVideoFromUrl(parsed.data.url);
+    // Pre-warm: the user's next action is ALWAYS "Transcribe", so start the
+    // job now instead of waiting for the click. By the time they click, the
+    // POST usually returns 200 from the persisted row rather than 202 + a
+    // wait. `after()` runs it once the response is already on its way, so the
+    // paste itself is not slowed down at all.
+    // Guarded: `after()` throws outside a request scope, and a pre-warm must
+    // never be able to turn a successful resolve into an error response.
+    try {
+      after(() =>
+        prewarmTranscription(resolved.referenceVideoId, resolved.type, userId!),
+      );
+    } catch {
+      // No `after()` here — the user's click still drives the real request.
+    }
     return NextResponse.json({
       referenceVideoId: resolved.referenceVideoId,
       referenceType: resolved.type,
