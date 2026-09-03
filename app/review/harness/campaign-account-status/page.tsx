@@ -5,6 +5,14 @@ import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndi
 import { reconnectBadgeLabel } from "@/lib/posts/needs-reauth";
 import { formatHandle } from "@/lib/platform-display";
 
+// This page itself only uses the PURE `reconnectBadgeLabel` helper, but
+// `@/lib/posts/needs-reauth` imports `@/lib/prisma`, so the module graph pulls
+// the client in. Stated explicitly rather than allowlisted, because "the import
+// is pure today" is exactly the assumption a refactor breaks. Already dynamic
+// (this harness 404s off-flag), so nothing is lost.
+// See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 /**
  * Visual-verification harness — the campaign detail page's connected-account
  * badge now agrees with components/accounts/AccountsContent.tsx for the same account state.

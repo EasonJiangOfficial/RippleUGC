@@ -35,6 +35,13 @@ import { AlertTriangle, CheckCircle2, Mail } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { KeepLiveForm } from "@/components/portfolio/KeepLiveForm";
 
+// Reads the portfolio row for `slug` from Postgres. A dynamic segment with no
+// `generateStaticParams` is not prerendered today, but that is an implicit
+// property of the route shape — stated explicitly so adding
+// `generateStaticParams` later cannot silently move this query into
+// `next build`. See __tests__/no-db-at-build-time.guard.test.ts.
+export const dynamic = "force-dynamic";
+
 interface PageProps {
   params: Promise<{ slug: string }>;
 }
