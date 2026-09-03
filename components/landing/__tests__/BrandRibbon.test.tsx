@@ -22,6 +22,7 @@ import BrandRibbon from "../BrandRibbon";
 import {
   BRANDS,
   CONTENT_TRAVEL,
+  FALLBACK_BRANDS,
   ITEMS_PER_RUN,
   COMPACT_FRAME,
   CONTENT_START,
@@ -66,6 +67,31 @@ describe("BrandRibbon — the brand marks", () => {
     expect(BRANDS.some((b) => b.src.includes(" "))).toBe(false);
   });
 
+  /**
+   * Owner: *"add more logos to make the ribbon not repeat logos, use the open
+   * ugc deal logos"*. A visible stretch of the near band holds five or six
+   * slots, so the roster has to be several times that before a repeat can land
+   * in one frame.
+   */
+  it("carries enough brands that a frame cannot show one twice", () => {
+    expect(BRANDS.length).toBeGreaterThanOrEqual(15);
+    expect(new Set(BRANDS.map((b) => b.src)).size).toBe(BRANDS.length);
+    expect(new Set(BRANDS.map((b) => b.label)).size).toBe(BRANDS.length);
+  });
+
+  /**
+   * The open-deal logos are square app icons on their own solid grounds; the
+   * original seven are wordmarks on transparency. Drawing an icon the way a
+   * wordmark is drawn paints a hard rectangle of navy across the white band.
+   */
+  it("marks the app-icon logos so they are drawn as tiles", () => {
+    const tiles = BRANDS.filter((b) => b.tile);
+    const marks = BRANDS.filter((b) => !b.tile);
+    expect(tiles.length).toBeGreaterThanOrEqual(10);
+    expect(marks.length).toBeGreaterThanOrEqual(7);
+    expect(tiles.every((b) => b.src.startsWith("/slider/deal-"))).toBe(true);
+  });
+
   it("gives every mark an accessible name", () => {
     expect(BRANDS.every((b) => b.label.trim().length > 0)).toBe(true);
   });
@@ -77,7 +103,7 @@ describe("BrandRibbon — the item train", () => {
     expect(run).toHaveLength(ITEMS_PER_RUN);
     expect(run[0]?.kind).toBe("label");
     expect(run.slice(1).map((i) => (i.kind === "brand" ? i.brand.label : null))).toEqual(
-      BRANDS.map((b) => b.label),
+      FALLBACK_BRANDS.map((b) => b.label),
     );
   });
 
@@ -86,7 +112,7 @@ describe("BrandRibbon — the item train", () => {
    * drawn straight through the logo behind it. Measured in a browser: 374 path
    * units at the desktop size, 547 at the phone size.
    */
-  it("leaves a gap wider than the widest label can be", () => {
+  it("leaves the FALLBACK a gap wider than its widest label can be", () => {
     const length = 4874; // the real path, measured with getTotalLength
     const items = ribbonItems(repeatsForLength(length));
     expect(spacingForLength(length, items.length)).toBeGreaterThan(547);
@@ -290,12 +316,18 @@ describe("BrandRibbon — the helix", () => {
     const farHalf =
       ((vh / 2) * ((cfg.cameraDistance + cfg.radius) / cfg.cameraDistance)) / scale;
 
-    // Progress 0: the head is far above, and the TAIL (head - span) is at or
-    // above the top edge — nothing has reached the lower half of the frame.
-    expect(at(0) - span).toBeGreaterThan(0);
-    // Progress 1: the head is below the bottom edge, so no band is left.
-    expect(at(1)).toBeLessThan(0);
-    expect(at(1)).toBeGreaterThan(-farHalf);
+    /**
+     * ⛔ AT PROGRESS 0 THE BAND IS OFF THE TOP EDGE, NOT PEEKING IN. The
+     * section pins ~840px BEFORE `scrollYProgress` leaves 0, and for that whole
+     * window the sticky child is still rising with the page — so anything drawn
+     * inside the frame at progress 0 enters at the BOTTOM and travels UP at
+     * page speed. That is the owner's *"it looks like the banner starts from
+     * the bottom but is going up"*, and this assertion is what stops it coming
+     * back: the tail must be at or above the frame's top edge.
+     */
+    expect(at(0) - span).toBeCloseTo(farHalf, 6);
+    // Progress 1: the head is at or below the bottom edge, so no band is left.
+    expect(at(1)).toBeCloseTo(-farHalf, 6);
     // And it only ever goes down.
     expect(at(1)).toBeLessThan(at(0.5));
     expect(at(0.5)).toBeLessThan(at(0));

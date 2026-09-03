@@ -182,6 +182,17 @@ export type Brand = {
   readonly src: string;
   /** Read out by a screen reader in place of the image. */
   readonly label: string;
+  /**
+   * True for a square app icon that carries its OWN background.
+   *
+   * ⚠️ THE TWO KINDS CANNOT BE DRAWN THE SAME WAY. The seven original marks are
+   * dark wordmarks on transparency, so they are simply fitted onto the white
+   * band. Every logo the open UGC deals supply is a square app icon on a solid
+   * or gradient ground — fitting one of those the same way paints a hard
+   * rectangle of navy or purple across the band. They are drawn clipped to a
+   * rounded square instead, which is the shape they were designed as.
+   */
+  readonly tile?: boolean;
 };
 
 /**
@@ -205,14 +216,53 @@ export const BRANDS: readonly Brand[] = [
   { src: "/slider/turbolearn-logo.webp", label: "Turbolearn" },
   { src: "/slider/methods-logo.webp", label: "Methods" },
   { src: "/slider/polymarket-logo.webp", label: "Polymarket" },
+
+  /**
+   * ═══ THE OPEN UGC DEALS, 2026-09-03 ═══════════════════════════════════
+   * Owner: *"add more logos to make the ribbon not repeat logos, use the open
+   * ugc deal logos"*. Every `Campaign` row with `isJoinable = true`, no
+   * `archivedAt` and a `logo` — eleven of them, deduplicated by brand (the
+   * table holds 50 rows with a logo, but most are repeat campaigns for the
+   * same brand pointing at the same object key). Pulled from
+   * `https://media.rippleugc.com/campaign-logos/<campaignId>/logo.jpg` — the
+   * same CDN origin `lib/storage-url.ts` resolves — and converted to webp at
+   * 256px, 1–15 kB each.
+   *
+   * ⚠️ THEY ARE ICONS, NOT WORDMARKS. See `Brand.tile`.
+   */
+  { src: "/slider/deal-baio.webp", label: "BAiO", tile: true },
+  { src: "/slider/deal-halo-ai.webp", label: "Halo AI", tile: true },
+  { src: "/slider/deal-invo.webp", label: "Invo", tile: true },
+  { src: "/slider/deal-launchpoint.webp", label: "Launchpoint", tile: true },
+  { src: "/slider/deal-medeo.webp", label: "Medeo", tile: true },
+  { src: "/slider/deal-meshy.webp", label: "Meshy AI", tile: true },
+  { src: "/slider/deal-motion.webp", label: "Motion", tile: true },
+  { src: "/slider/deal-nook.webp", label: "Nook", tile: true },
+  { src: "/slider/deal-replit.webp", label: "Replit", tile: true },
+  { src: "/slider/deal-shogo.webp", label: "Shogo", tile: true },
+  { src: "/slider/deal-voice-cursor.webp", label: "Voice Cursor", tile: true },
 ];
 
 export type RibbonItem =
   | { readonly kind: "label"; readonly key: string }
   | { readonly kind: "brand"; readonly key: string; readonly brand: Brand };
 
+/**
+ * What the SVG FALLBACK puts on its band — the seven wordmarks only.
+ *
+ * ⚠️ NOT THE WHOLE ROSTER, AND THE REASON IS ARITHMETIC. The fallback's items
+ * are spaced by dividing a 4874-unit path between them, so every brand added to
+ * `BRANDS` makes that gap smaller: at eighteen it falls to 256 units against a
+ * label 547 units wide, and the label is drawn straight through a logo. The
+ * WebGL band has no such limit — its run length is set by the helix, not by a
+ * fixed path — so the roster grew there and this list did not.
+ *
+ * The screen reader still gets every brand: the off-screen list reads `BRANDS`.
+ */
+export const FALLBACK_BRANDS: readonly Brand[] = BRANDS.filter((b) => !b.tile);
+
 /** Items in one run: the "used by creators at:" label, then every brand. */
-export const ITEMS_PER_RUN = BRANDS.length + 1;
+export const ITEMS_PER_RUN = FALLBACK_BRANDS.length + 1;
 
 /**
  * `repeats` runs of [label, ...brands], concatenated.
@@ -225,7 +275,7 @@ export function ribbonItems(repeats: number): RibbonItem[] {
   const out: RibbonItem[] = [];
   for (let r = 0; r < repeats; r++) {
     out.push({ kind: "label", key: `label-${r}` });
-    for (const brand of BRANDS) {
+    for (const brand of FALLBACK_BRANDS) {
       out.push({ kind: "brand", key: `${brand.label}-${r}`, brand });
     }
   }

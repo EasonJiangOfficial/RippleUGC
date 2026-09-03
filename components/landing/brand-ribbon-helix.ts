@@ -38,6 +38,29 @@
  * vertex further than that (a bigger band, a smaller radius, a wobble on the
  * axis) invalidates this and needs a real per-frame sort or a depth buffer.
  *
+ * ═══ WHY NOTHING IS VISIBLE AT PROGRESS 0 ══════════════════════════════════
+ * ⛔ AT PROGRESS 0 THE BAND SITS EXACTLY ON THE TOP EDGE, NOT PEEKING IN, AND
+ * THAT IS A BUG FIX AND NOT A TASTE CALL.
+ *
+ * The section is a 2700px track whose child is `position: sticky`. It PINS at
+ * `scrollY = sectionTop - navHeight`, but `scrollYProgress` for
+ * `offset: ["start start", "end end"]` does not leave 0 until `scrollY =
+ * sectionTop` — and for the ~840px BEFORE the pin, the section is on screen and
+ * still rising, carrying its sticky child with it. Anything drawn near the top
+ * of that child therefore enters at the BOTTOM of the viewport and travels
+ * UPWARD, at exactly page speed, while `progress` is pinned at 0 and the helix
+ * is not animating at all. That is precisely what the owner reported twice:
+ * *"section 3 ribbon still doesnt start at the top"*, then *"it looks like the
+ * banner starts from the bottom but is going up while it's supposed to look
+ * like it's going in the opposite direction up to down"*.
+ *
+ * It was never a sign error in the shader or in the scroll mapping; the helix
+ * was already descending correctly once the section pinned. The fix is to put
+ * the band OFF the top edge at progress 0, so the whole pre-pin window renders
+ * plain Klein blue — continuous with the flood that hands off into it — and the
+ * band's first appearance is it coming down from the top of a frame that has
+ * already stopped moving.
+ *
  * ⛔ NO GAUSSIAN BLUR ANYWHERE. The owner's word on the first attempt was "the
  * band is low res and cut off". Edges are a `smoothstep` on the across-band
  * coordinate — about eight device pixels of falloff — and everything else is
@@ -90,6 +113,14 @@ export type HelixConfig = {
   readonly rollDrift: number;
   /** Runs of content the band slides along itself across the track. */
   readonly contentDrift: number;
+  /**
+   * Atlas width for one run, in texels.
+   *
+   * ⚠️ IT TRACKS THE RUN'S LENGTH, NOT THE SCREEN. One run has to hold the
+   * label plus every brand, so lengthening the run to fit more marks without
+   * widening the atlas is exactly how the band goes soft again.
+   */
+  readonly atlasWidth: number;
 };
 
 /**
@@ -109,7 +140,8 @@ export const DESKTOP_HELIX: HelixConfig = {
   pitch: 410,
   halfWidth: 46,
   turns: 7,
-  runsPerTurn: 3,
+  runsPerTurn: 1.36,
+  atlasWidth: 8192,
   cameraDistance: 2200,
   labelScale: 0.26,
   rollAmplitude: 0.95,
@@ -130,7 +162,8 @@ export const COMPACT_HELIX: HelixConfig = {
   pitch: 700,
   halfWidth: 66,
   turns: 7,
-  runsPerTurn: 2,
+  runsPerTurn: 0.9,
+  atlasWidth: 6144,
   cameraDistance: 1200,
   labelScale: 0.3,
   rollAmplitude: 0.8,
@@ -146,18 +179,22 @@ const SEGMENTS_PER_TURN = 128;
 const EDGE_FEATHER = 0.045;
 
 /**
- * Atlas width for one run of content; height follows the world aspect.
- *
- * ⚠️ SIZED FOR THE NEAREST PASS AT DPR 2, NOT FOR THE AVERAGE. One run spans
- * ~1720 world units, magnified 1.59× and scaled 0.878 at 1440 — so the near
- * band wants ~2400 CSS px, i.e. ~4800 device pixels on a retina screen. An
- * atlas narrower than that is undersampled exactly where the visitor is
- * looking, which is what "low res" means here.
+ * Atlas widths are per frame — see `HelixConfig.atlasWidth`. They are sized for
+ * the NEAREST pass at DPR 2, not for the average: a run is magnified 1.59× and
+ * scaled 0.878 at 1440, so the near band wants roughly two device pixels per
+ * atlas texel. Anything less is undersampled exactly where the visitor looks,
+ * which is what "low res" means here.
  */
-const ATLAS_WIDTH = 4096;
 
-/** Slots per run: the label takes two, then one per brand. */
-const LABEL_SLOTS = 2;
+/**
+ * Slots the label occupies; every brand takes one.
+ *
+ * Three, not two: the run got much longer when the eleven open-deal logos were
+ * added, so each slot got narrower — and the label, which auto-shrinks to fit
+ * its slot, came out at 14% of the band's height on a phone. Widening its share
+ * puts it back to something you can read at arm's length.
+ */
+const LABEL_SLOTS = 3;
 
 const VERT = `#version 300 es
 precision highp float;
@@ -254,17 +291,17 @@ export function drawRunAtlas(
 ): HTMLCanvasElement | null {
   const arcPerTurn = Math.hypot(2 * Math.PI * cfg.radius, cfg.pitch);
   const runLength = arcPerTurn / cfg.runsPerTurn;
-  const height = Math.round((ATLAS_WIDTH * 2 * cfg.halfWidth) / runLength);
+  const height = Math.round((cfg.atlasWidth * 2 * cfg.halfWidth) / runLength);
   const canvas = document.createElement("canvas");
-  canvas.width = ATLAS_WIDTH;
+  canvas.width = cfg.atlasWidth;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
   const slots = LABEL_SLOTS + brands.length;
-  const slotW = ATLAS_WIDTH / slots;
+  const slotW = cfg.atlasWidth / slots;
 
-  ctx.clearRect(0, 0, ATLAS_WIDTH, height);
+  ctx.clearRect(0, 0, cfg.atlasWidth, height);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#04123B";
@@ -295,14 +332,32 @@ export function drawRunAtlas(
   // Logos are fitted, never stretched: the shorter of the two limits wins.
   const boxW = slotW * 0.74;
   const boxH = height * 0.5;
-  brands.forEach((_, i) => {
+  brands.forEach((brand, i) => {
     const img = images[i];
     if (!img || !img.naturalWidth) return;
+    const cx = slotW * (LABEL_SLOTS + i + 0.5);
+    const cy = height / 2;
+    if (brand.tile) {
+      // An app icon: drawn as the rounded square it was designed as, clipped
+      // so its own background never lands on the band as a hard rectangle.
+      const side = Math.min(boxW, height * 0.62);
+      const r = side * 0.22;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(cx - side / 2, cy - side / 2, side, side, r);
+      ctx.clip();
+      // Cover, so a non-square source fills the tile instead of letterboxing.
+      const k = Math.max(side / img.naturalWidth, side / img.naturalHeight);
+      const w = img.naturalWidth * k;
+      const h = img.naturalHeight * k;
+      ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+      ctx.restore();
+      return;
+    }
     const k = Math.min(boxW / img.naturalWidth, boxH / img.naturalHeight);
     const w = img.naturalWidth * k;
     const h = img.naturalHeight * k;
-    const cx = slotW * (LABEL_SLOTS + i + 0.5);
-    ctx.drawImage(img, cx - w / 2, height / 2 - h / 2, w, h);
+    ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
   });
   return canvas;
 }
@@ -342,24 +397,16 @@ export function helixOffset(
   viewportHeight: number,
   scale: number,
 ): number {
-  // ⚠️ THE MARGIN IS MEASURED AT THE FAR SIDE, NOT THE NEAR ONE. Perspective
-  // makes the back of the cylinder cover MORE world units per screen pixel, so
-  // sizing the overhang off the near pass leaves the far pass clipped at the
-  // top and bottom of the frame — the "cut off" the owner saw. `(D + R) / D`
-  // is exactly that ratio.
-  const farSpread =
-    (cfg.cameraDistance + cfg.radius) / cfg.cameraDistance;
-  const margin = ((viewportHeight / 2) * farSpread) / scale + cfg.pitch * 0.25;
+  // ⚠️ MEASURED AT THE FAR SIDE, NOT THE NEAR ONE. Perspective makes the back
+  // of the cylinder cover MORE world units per screen pixel, so sizing the
+  // overhang off the near pass leaves the far pass clipped at the top and
+  // bottom of the frame.
+  const farSpread = (cfg.cameraDistance + cfg.radius) / cfg.cameraDistance;
+  const frameHalf = ((viewportHeight / 2) * farSpread) / scale;
   // The band spans y0 (head) down to y0 - turns·pitch (tail). At progress 0 the
-  // TAIL is just above the top edge; at 1 the HEAD is just below the bottom.
-  // ⚠️ THE ENTER MARGIN IS DELIBERATELY SHORT OF A FULL CLEARANCE. A full one
-  // leaves the frame flat empty at progress 0, and the owner's note was that
-  // the band should "come from the top of the screen as the next section
-  // starts" — so the leading crest sits just inside the top edge instead of
-  // one viewport above it. The EXIT margin stays full: a tail still on screen
-  // when the section unpins is the "cut off" complaint.
-  const enter = cfg.turns * cfg.pitch + margin * 0.3;
-  const exit = -margin * 0.5;
+  // TAIL sits exactly on the top edge; at 1 the HEAD sits on the bottom edge.
+  const enter = cfg.turns * cfg.pitch + frameHalf;
+  const exit = -frameHalf;
   return enter + (exit - enter) * progress;
 }
 
@@ -432,6 +479,11 @@ export function createHelix(
   const ibo = gl.createBuffer();
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+
+  // A run this long can ask for an 8192-wide atlas; a weak GPU that cannot
+  // take it would otherwise give a black band with no error at all.
+  const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+  if (atlas.width > maxTex || atlas.height > maxTex) return null;
 
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
