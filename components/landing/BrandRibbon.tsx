@@ -36,17 +36,13 @@
  * with `WaterRiverCanvas`.
  *
  * ═══ i18n ══════════════════════════════════════════════════════════════════
- * ⛔ THE LABEL IS HARD-CODED AND THAT IS TEMPORARY. `components/landing` is on
- * the surface guarded by `__tests__/design/editor-surface-is-translated.test.ts`,
- * so this string must come through `useEditorT("landing")` — but the catalogues
- * (`lib/i18n/{en,hi,id,tl,ur}/landing/page.ts`) are owned by another change
- * this round and `MessageKey<"landing">` is a typed union, so a key that is not
- * in them yet is a compile error rather than a fallback. The key to add is
- * `brandRibbon.label` → "used by creators at:", after which the annotations
- * below come off and both sites read `{t("brandRibbon.label")}`.
+ * The label comes through `useEditorT("landing")` as `brandRibbon.label`
+ * (all five catalogues), and feeds the atlas, the SVG fallback and the
+ * screen-reader list from ONE value — so the three can never disagree.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   useMotionValueEvent,
   useReducedMotion,
@@ -82,8 +78,8 @@ type Sample = { x: number; y: number; angle: number };
 /** Sampling step for the fallback path, in path units. */
 const SAMPLE_STEP = 3;
 
-/** The label, in one place, for the atlas and the two DOM copies. */
-const LABEL = "used by creators at:";
+/** The label's catalogue key: the atlas and the two DOM copies all read it. */
+const LABEL_KEY = "brandRibbon.label";
 
 /** Klein blue as the shader sees it, for the far pass to sink toward. */
 const KLEIN_RGB = [0x00 / 255, 0x2f / 255, 0xa7 / 255] as const;
@@ -150,6 +146,8 @@ function loadBrandImages(): Promise<(HTMLImageElement | null)[]> {
 }
 
 export default function BrandRibbon() {
+  const t = useEditorT("landing");
+  const label = t(LABEL_KEY);
   const prefersReduced = useReducedMotion() ?? false;
   /**
    * ⚠️ `useReducedMotion` DISAGREES WITH ITSELF ACROSS HYDRATION. It reads
@@ -194,7 +192,7 @@ export default function BrandRibbon() {
 
     loadBrandImages().then((images) => {
       if (cancelled) return;
-      const atlas = drawRunAtlas(images, BRANDS, LABEL, cfg);
+      const atlas = drawRunAtlas(images, BRANDS, label, cfg);
       if (!atlas) return;
       handle = createHelix(canvas, atlas, cfg, KLEIN_RGB);
       if (!handle) return;
@@ -212,7 +210,7 @@ export default function BrandRibbon() {
       handle?.destroy();
       setGlReady(false);
     };
-  }, [compact, mounted, reduced, scrollYProgress]);
+  }, [compact, label, mounted, reduced, scrollYProgress]);
 
   // ── The SVG fallback ─────────────────────────────────────────────────────
   const pathRef = useRef<SVGPathElement | null>(null);
@@ -360,7 +358,7 @@ export default function BrandRibbon() {
                       fontSize={frame.label}
                       className="font-mono uppercase tracking-[0.12em]"
                     >
-                      used by creators at:{/* i18n-exempt: pending catalogue key brandRibbon.label */}
+                      {label}
                     </text>
                   ) : (
                     <image
@@ -383,8 +381,7 @@ export default function BrandRibbon() {
             repeating logos — so the names live here once, off screen but in
             the tree. */}
         <ul className="sr-only">
-          {/* i18n-exempt: pending catalogue key brandRibbon.label. */}
-          <li>used by creators at:</li>
+          <li>{label}</li>
           {BRANDS.map((b) => (
             <li key={b.label}>{b.label}</li>
           ))}
