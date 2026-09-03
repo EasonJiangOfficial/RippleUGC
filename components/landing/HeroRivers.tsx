@@ -196,7 +196,11 @@ export function HeroRivers() {
 
       {/* ── The copy, bottom-left ────────────────────────────────── */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-5 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:px-10 md:px-14 md:pb-16">
-        <div className="mx-auto w-full max-w-[1400px]">
+        {/* Pinned to the LEFT gutter, never centred: in a centred max-width box
+            the copy drifted toward the middle on wide screens (owner, 2026-09-03:
+            "if I extend the screen size on the hero the heading and paragraph
+            text dont get placed left enough it looks weird"). */}
+        <div className="w-full">
           <h1
             id="hero-heading"
             className="max-w-[15ch] text-[clamp(2.4rem,7.2vw,5.6rem)] font-extrabold leading-[1.02] tracking-[-0.035em] text-[#FFFFFF]"
