@@ -36,7 +36,12 @@ import {
   WORD_STACK_OUTRO,
   floodAdvance,
   floodEase,
-  floodWavePath,
+  waterLevel,
+  waterPaths,
+  waterPhase,
+  waterRipple,
+  waterSurfaceAt,
+  waterTilt,
   sceneOutroOpacity,
   wordsClearOpacity,
 } from "../word-stack-motion";
@@ -248,15 +253,31 @@ describe("the scenes on the left", () => {
 });
 
 describe("the track itself", () => {
-  it("is one viewport per word, plus one for the flood", () => {
-    // Owner: *"when you reach the bottom of the second section the blue from
-    // the right section should flood and cover the screen like water and
-    // thats the transition to the 3rd section"*.
-    expect(WORD_STACK_TRACK_VH).toBe(100 * (COUNT + 1));
+  it("gives the WORDS exactly one viewport each, whatever the exit costs", () => {
+    /**
+     * ⬅️ THIS PAIR WAS REWRITTEN WHEN THE TRACK GREW 500 -> 640svh. Owner:
+     * *"the wave effect goes by too fast while scrolling"*.
+     *
+     * The old assertions pinned the track at `100 * (COUNT + 1)` and the flood
+     * at exactly the last viewport — which would have made lengthening the
+     * exit look like a regression. What actually matters, and what these pin
+     * now, is that the extra scroll went to the EXIT and not to the words:
+     * `contentProgress` still maps 400svh onto a full 0..1, so every landing
+     * occupies the scroll it always did.
+     */
+    const contentVh = WORD_STACK_FLOOD_START * WORD_STACK_TRACK_VH;
+    expect(contentVh).toBeCloseTo(100 * COUNT, 6);
   });
 
-  it("gives the flood exactly the last viewport of the track", () => {
-    expect(WORD_STACK_FLOOD_START).toBeCloseTo(COUNT / (COUNT + 1), 6);
+  it("gives the exit enough track that the water does not fly past", () => {
+    const exitVh = (1 - WORD_STACK_FLOOD_START) * WORD_STACK_TRACK_VH;
+    // Comfortably more than the one viewport it had when the owner said it
+    // went by too fast, and the advance alone is worth more than that.
+    expect(exitVh).toBeGreaterThan(200);
+    expect(exitVh * WORD_STACK_FLOOD.cover).toBeGreaterThan(120);
+    // …but the exit is still the minority of the section: the words are the
+    // content, and a section that is mostly transition is a loading screen.
+    expect(exitVh).toBeLessThan(WORD_STACK_FLOOD_START * WORD_STACK_TRACK_VH);
   });
 
   it("re-maps the track into two independent 0..1 timelines", () => {
@@ -460,83 +481,168 @@ describe("the exit: strike, then fade, then flood, then clear", () => {
   });
 });
 
-describe("the flood's edge is fluid", () => {
-  /** Owner: *"the wave effect transition is kinda bad it needs to be fluid"*. */
-  const path = floodWavePath(0.2, 30, 2);
+describe("the water is ONE body with one surface", () => {
   /**
-   * ⚠️ ONLY THE SAMPLED EDGE. The path closes with ` L120,1000 L120,0 Z` —
-   * the straight right-hand side that makes the curve a filled BODY of water
-   * rather than a line. Those two points are not part of the front, and
-   * leaving them in the sample made the first draft of this suite report a
-   * 51-unit "kink" and a broken taper: it was measuring the corner of the
-   * rectangle, not the wave.
+   * Owner, 2026-09-03, rejecting two earlier attempts: *"you got this
+   * transition effect completely wrong I mean the blue on the right should
+   * turn into liquid and swish around and level itself out until it fills to
+   * the top and everything is blue"*.
+   *
+   * ⛔ THE FIRST TWO VERSIONS TREATED THE WATER AS SOMETHING ARRIVING — a
+   * painted front sliding in, then a pouring tongue plus a rising pool. Both
+   * were two objects, or a rigid one; this suite pins the properties that make
+   * it one body instead.
    */
-  const edge = path.slice(0, path.indexOf(" L120,"));
-  const points = [...edge.matchAll(/([\d.]+),([\d.]+)/g)].map((m) => ({
-    x: +m[1],
-    y: +m[2],
-  }));
+  const XS = Array.from({ length: 101 }, (_, i) => i / 100);
 
-  it("is sampled finely enough that no segment reads as a straight line", () => {
-    // ⬅️ THE OLD EDGE WAS FOUR CUBICS AND HAD VISIBLE CORNERS. Over a 1000
-    // unit box, 200+ samples is under 5 units a segment — under 4px on a
-    // 900px viewport, which is below the threshold at which a polyline reads
-    // as a polygon.
-    expect(points.length).toBeGreaterThan(200);
-    for (let i = 1; i < points.length; i++) {
-      expect(points[i].y - points[i - 1].y).toBeLessThan(6);
+  it("draws NOTHING left of the seam at progress 0", () => {
+    /**
+     * ⛔ THE "CORNER POKING OUT". Owner, looking at the section four viewports
+     * ABOVE the transition: *"also why is there already a corner poking out"*.
+     *
+     * The level started at 0.06, so the surface crossed the seam six percent
+     * of a viewport above the floor and put a blue wedge into the bottom-right
+     * of the white panel — on screen for the whole word section, before the
+     * effect it belongs to had started. At progress 0 the water must be at or
+     * below the floor everywhere left of the seam.
+     */
+    const [l, t, r, p] = [
+      waterLevel(0),
+      waterTilt(0),
+      waterRipple(0),
+      waterPhase(0),
+    ];
+    expect(l).toBe(0);
+    expect(r).toBe(0);
+    for (let x = 0; x <= 0.5; x += 0.01) {
+      expect(waterSurfaceAt(x, l, t, r, p)).toBeLessThanOrEqual(0);
     }
   });
 
-  it("has no kinks — the edge never changes direction abruptly", () => {
-    // A kink is a large second difference. Water has none; four spliced
-    // cubics have one at every join.
-    let worst = 0;
-    for (let i = 2; i < points.length - 1; i++) {
-      const d2 = Math.abs(
-        points[i].x - 2 * points[i - 1].x + points[i - 2].x,
-      );
-      if (d2 > worst) worst = d2;
-    }
-    expect(worst).toBeLessThan(0.5);
+  it("starts as the right half and nothing else", () => {
+    // At advance 0 the surface is below the bottom-left corner and above the
+    // top-right one, so the water is exactly coincident with the blue panel
+    // already painted there and nothing appears to happen yet.
+    const [l, t, r, p] = [
+      waterLevel(0),
+      waterTilt(0),
+      waterRipple(0),
+      waterPhase(0),
+    ];
+    expect(waterSurfaceAt(0, l, t, r, p)).toBeLessThan(0);
+    expect(waterSurfaceAt(1, l, t, r, p)).toBeGreaterThan(1);
+    // …and the crossing is exactly AT the seam, not above it.
+    expect(waterSurfaceAt(0.5, l, t, r, p)).toBe(0);
   });
 
-  it("does not repeat down its own height", () => {
-    // Three incommensurable components: the silhouette in the top third must
-    // not be the silhouette in the bottom third.
-    const third = Math.floor(points.length / 3);
-    let diff = 0;
-    for (let i = 0; i < third; i++) {
-      diff += Math.abs(points[i].x - points[i + third].x);
+  it("ends flat, level, and entirely above the top of the screen", () => {
+    /**
+     * ⛔ THE HAND-OFF DEPENDS ON THIS. Section three overlaps its own frame
+     * onto the tail of this one, so the last frame must be plain blue: no
+     * surface, no tilt, no ripple. A surface still rocking by a fraction of a
+     * percent puts a visible wedge across the seam between the two sections.
+     */
+    expect(waterTilt(1)).toBe(0);
+    expect(waterRipple(1)).toBe(0);
+    for (const x of XS) {
+      expect(waterSurfaceAt(x, waterLevel(1), 0, 0, waterPhase(1))).toBeGreaterThan(1);
     }
-    expect(diff / third).toBeGreaterThan(2);
   });
 
-  it("tapers to the mid-line at both ends, so no crest is cut off", () => {
-    const mid = points[Math.floor(points.length / 2)].x;
-    const spread = Math.max(...points.map((p) => Math.abs(p.x - mid)));
-    expect(Math.abs(points[0].x - points[points.length - 1].x)).toBeLessThan(
-      spread * 0.35,
-    );
+  it("levels out: the tilt decays monotonically once the swish is spent", () => {
+    // It rocks — so it is not monotonic early — but from the moment the
+    // oscillation dies it only ever gets flatter.
+    let previous = Infinity;
+    for (const a of SWEEP.filter((v) => v >= 0.9)) {
+      const t = Math.abs(waterTilt(a));
+      expect(t).toBeLessThanOrEqual(previous + 1e-9);
+      previous = t;
+    }
+    expect(Math.abs(waterTilt(0.95))).toBeLessThan(0.02);
   });
 
-  it("stays inside its own box and closes into a body", () => {
-    for (const p of points) {
-      expect(p.x).toBeGreaterThanOrEqual(0);
-      expect(p.x).toBeLessThanOrEqual(120);
+  it("rocks past level before it settles — that is the swish", () => {
+    // A tilt that only decayed would be a lid closing. It must cross zero.
+    const tilts = SWEEP.map(waterTilt);
+    expect(Math.min(...tilts)).toBeLessThan(0);
+    expect(Math.max(...tilts)).toBeGreaterThan(1);
+  });
+
+  it("rises: the level never goes down", () => {
+    let previous = -Infinity;
+    for (const a of SWEEP) {
+      const l = waterLevel(a);
+      expect(l).toBeGreaterThanOrEqual(previous - 1e-9);
+      previous = l;
     }
-    expect(path.startsWith("M")).toBe(true);
-    expect(path.endsWith("Z")).toBe(true);
+  });
+
+  it("ripples, then calms", () => {
+    expect(waterRipple(0)).toBe(0);
+    expect(waterRipple(0.3)).toBeGreaterThan(0.02);
+    expect(waterRipple(1)).toBe(0);
+    // The travelling phase never reverses, so the ripples cannot swim
+    // backwards mid-scroll.
+    let previous = -Infinity;
+    for (const a of SWEEP) {
+      const p = waterPhase(a);
+      expect(p).toBeGreaterThanOrEqual(previous);
+      previous = p;
+    }
+  });
+
+  it("is a single continuous curve with no step anywhere across the width", () => {
+    /**
+     * ⬅️ THE NOTCH. An earlier version drew the front as three stacked SVG
+     * layers, and a layer that had drifted up ran OUT two thirds of the way
+     * down the viewport — the front stepped sideways to whatever layer was
+     * still covering, and the owner photographed it. One `y(x)` cannot have
+     * that failure mode, and this is what says so.
+     */
+    for (const a of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
+      const [l, t, r, p] = [
+        waterLevel(a),
+        waterTilt(a),
+        waterRipple(a),
+        waterPhase(a),
+      ];
+      let previous = waterSurfaceAt(0, l, t, r, p);
+      for (const x of XS.slice(1)) {
+        const now = waterSurfaceAt(x, l, t, r, p);
+        // A whole viewport height of tilt across the width is 0.024 per 1%
+        // step; nothing may jump more than a few times that.
+        expect(Math.abs(now - previous)).toBeLessThan(0.09);
+        previous = now;
+      }
+    }
+  });
+
+  it("emits a closed body, an open crest, a band and foam", () => {
+    const d = waterPaths(0.4, 0.3, 0.03, 0.2);
+    // ⛔ THE BODY IS CLOSED AND THE CREST IS NOT. Stroking a closed path draws
+    // its closing edge as a bright line through the middle of the water — the
+    // exact defect an earlier version shipped.
+    expect(d.body.endsWith("Z")).toBe(true);
+    expect(d.crest.endsWith("Z")).toBe(false);
+    expect(d.crest.startsWith("M")).toBe(true);
+    expect(d.band.startsWith("M")).toBe(true);
+    // Sampled finely enough that no segment reads as a straight line.
+    expect(d.crest.split(" L").length).toBeGreaterThan(60);
+    expect(Number.isNaN(Number.parseFloat(d.crest.slice(1)))).toBe(false);
+  });
+
+  it("draws no foam once the surface has left the screen", () => {
+    // A blob clamped to the edge of a finished frame reads as a sticker, and
+    // the hand-off tail has to be plain.
+    expect(waterPaths(waterLevel(1), 0, 0, waterPhase(1)).foam).toBe("");
   });
 
   it("advances with an ease-in-out, not linearly", () => {
     expect(floodEase(0)).toBe(0);
     expect(floodEase(1)).toBe(1);
     expect(floodEase(0.5)).toBeCloseTo(0.5, 6);
-    // Slow to break, quick across the middle.
     expect(floodEase(0.2)).toBeLessThan(0.2);
     expect(floodEase(0.8)).toBeGreaterThan(0.8);
-    // Monotonic and clamped, so a spring overshoot cannot send it backwards.
     let previous = -1;
     for (const p of SWEEP) {
       const v = floodEase(p);

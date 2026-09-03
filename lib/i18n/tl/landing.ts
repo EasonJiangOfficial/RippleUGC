@@ -47,6 +47,13 @@ export const landing = {
   "wordStack.posting": "pag-post",
   "wordStack.inspo": "inspo",
 
+  // ─── The word stack's phone screens ─────────────────────────────────────
+  "wordStack.scene.newPost": "Bagong post",
+  "wordStack.scene.post": "I-post",
+  "wordStack.scene.posted": "Na-post na",
+  "wordStack.scene.caption": "3 araw sa Tulum, puro phone ang gamit",
+  "wordStack.scene.saved": "Naka-save",
+
   // ─── The brand ribbon (section three) ───────────────────────────────────
   "brandRibbon.label": "ginagamit ng mga creator sa:",
 

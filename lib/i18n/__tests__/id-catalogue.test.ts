@@ -250,7 +250,21 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // 398 -> 397 (2026-09-03): the inspiration-library gate removed Lite's
   // "Video inspiration scraper" bullet, `plan.included.lite.5` (owner: *"limit
   // the inspiration page to pro and max plan no lite"*).
-  landing: 397,
+  //
+  // 397 -> 402 (2026-09-03): the five `wordStack.scene.*` keys, the only words
+  // in the word-stack section's four phone screens. Owner, on the posting
+  // screen: *"this graphic doesnt look good I dont like the pill stuff,
+  // actually have usernames for each platform card and button should say
+  // post"*, and on the saved grid: *"should say saved posts at the top or
+  // something the icon of posts is too subtle"*. Those scenes had been built
+  // out of grey placeholder bars precisely so they carried no untranslated
+  // copy; the bars became real text, so the text became keys. Translated in
+  // hi, tl, ur and id in the same commit; nothing parked as pending.
+  //
+  // ⛔ THE CREATOR HANDLE AND THE PLATFORM FORMAT NAMES (Reels, Shorts, Feed)
+  // ARE NOT KEYS. They are proper nouns, annotated `i18n-exempt` at their
+  // sites — the same rule this file's docblock applies to TikTok and MP4.
+  landing: 402,
 };
 
 describe("the Indonesian catalogue", () => {

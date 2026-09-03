@@ -84,6 +84,7 @@ import { motion, useTransform, type MotionValue } from "framer-motion";
 import {
   Bookmark,
   Check,
+  ChevronLeft,
   Heart,
   MessageCircle,
   Scissors,
@@ -95,6 +96,7 @@ import {
   YouTubeIcon,
   FacebookIcon,
 } from "@/components/ui/PlatformIcon";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { RIVER_DIR, RIVER_FILES } from "./hero-rivers-data";
 
 /**
@@ -637,27 +639,41 @@ export function WarmupScene({ progress }: { progress: MotionValue<number> }) {
    the reconnect banners and the post previews render. A hand-drawn fifth copy
    of the TikTok glyph on the marketing page is how a brand mark drifts. */
 
+/**
+ * ⛔ THE HANDLE AND THE FORMAT NAMES ARE LITERALS ON PURPOSE, and each is
+ * annotated at its render site. `@writingwitheason` is the demo handle this
+ * repo has used since the first product mock — a proper noun — and Reels,
+ * Shorts and Feed are the platforms' own product names. Nobody needs the Urdu
+ * for "Reels", and a catalogue entry that can only ever hold one value is a
+ * translator being asked the wrong question.
+ *
+ * ⚠️ ONE HANDLE ACROSS ALL FOUR ROWS. It is the same creator posting the same
+ * video to four accounts, which is the whole product; four different handles
+ * would say something the product does not do.
+ */
+const HANDLE = "@writingwitheason";
+
 const PLATFORMS = [
-  { name: "Instagram", Icon: InstagramIcon, tint: "#C13584" },
-  { name: "TikTok", Icon: TikTokIcon, tint: "#FFFFFF" },
-  { name: "YouTube", Icon: YouTubeIcon, tint: "#FF0000" },
-  { name: "Facebook", Icon: FacebookIcon, tint: "#1877F2" },
+  { name: "Instagram", Icon: InstagramIcon, tint: "#C13584", format: "Reels" },
+  { name: "TikTok", Icon: TikTokIcon, tint: "#FFFFFF", format: "For You" },
+  { name: "YouTube", Icon: YouTubeIcon, tint: "#FF0000", format: "Shorts" },
+  { name: "Facebook", Icon: FacebookIcon, tint: "#1877F2", format: "Feed" },
 ] as const;
 
 export function PostingScene({ progress }: { progress: MotionValue<number> }) {
+  const t = useEditorT("landing");
   const phoneY = useTransform(progress, [0, 0.18], [16, 0]);
   /**
-   * The primary button crosses from "Post to 4 accounts" to "Scheduled" once
-   * every row has gone green. Two layers cross-fading in place, so the button
-   * never changes size and the layout never moves.
+   * The primary button crosses from "Post" to "Posted" once every row has gone
+   * green. Two layers cross-fading in place, so the button never changes size
+   * and the layout never moves.
    */
   const ctaIdle = useTransform(progress, [0.78, 0.88], [1, 0]);
   const ctaDone = useTransform(progress, [0.8, 0.9], [0, 1]);
   // ⚠️ `scaleX` FROM A LEFT ORIGIN, NOT A WIDTH. A progress bar is the most
   // tempting place in a scrubbed section to animate a layout property, and it
-  // is the worst: a width change relays out the row on every frame of a 500svh
-  // scroll. Hoisted out of the JSX with the rest, so every hook in this
-  // component is one unconditional call in one place.
+  // is the worst: a width change relays out the row on every frame of a 640svh
+  // scroll.
   const uploadBar = useTransform(progress, [0.05, 0.75], [0.04, 1]);
 
   return (
@@ -667,18 +683,23 @@ export function PostingScene({ progress }: { progress: MotionValue<number> }) {
         style={{ y: phoneY, willChange: "transform" }}
       >
         <PhoneFrame>
-          <div className="flex h-full w-full flex-col gap-[4%] px-[7%] pb-[6%] pt-[13%] text-[3cqw]">
-            {/* The composer's own header bar: a back chevron and a title, as
-                shapes. No words — see this file's docblock. */}
+          <div
+            className="flex h-full w-full flex-col gap-[4%] px-[7%] pb-[6%] pt-[13%] text-[3cqw]"
+            style={{ color: WHITE }}
+          >
+            {/* ⬅️ THE GREY PLACEHOLDER BARS ARE GONE FROM THIS SCREEN. Owner:
+                *"this graphic doesnt look good I dont like the pill stuff,
+                actually have usernames for each platform card and button
+                should say post"*. Every bar that stood for a word is now the
+                word. */}
             <div className="flex items-center gap-[4%]">
-              <span
-                className="block h-[1.6em] w-[1.6em] rounded-badge"
-                style={{ background: "rgba(255,255,255,0.14)" }}
+              <ChevronLeft
+                className="h-[1.7em] w-[1.7em] shrink-0"
+                style={{ color: "rgba(255,255,255,0.65)" }}
               />
-              <span
-                className="block h-[0.8em] w-[42%] rounded-pill"
-                style={{ background: "rgba(255,255,255,0.4)" }}
-              />
+              <span className="text-[1.15em] font-semibold">
+                {t("wordStack.scene.newPost")}
+              </span>
             </div>
 
             {/* The video being posted, with the upload bar running under it. */}
@@ -718,6 +739,14 @@ export function PostingScene({ progress }: { progress: MotionValue<number> }) {
               </span>
             </div>
 
+            {/* The caption. */}
+            <p
+              className="line-clamp-1 text-[0.95em]"
+              style={{ color: "rgba(255,255,255,0.75)" }}
+            >
+              {t("wordStack.scene.caption")}
+            </p>
+
             {/* The four accounts, ticking over one at a time. */}
             <div className="flex flex-col gap-[3%]">
               {PLATFORMS.map((platform, i) => (
@@ -733,23 +762,17 @@ export function PostingScene({ progress }: { progress: MotionValue<number> }) {
             {/* The primary action, in two states. */}
             <div className="relative mt-auto h-[3.2em] w-full">
               <motion.span
-                className="absolute inset-0 flex items-center justify-center rounded-control"
-                style={{ background: WORD_STACK_BLUE, opacity: ctaIdle }}
+                className="absolute inset-0 flex items-center justify-center rounded-control text-[1.1em] font-semibold"
+                style={{ background: WORD_STACK_BLUE, opacity: ctaIdle, color: WHITE }}
               >
-                <span
-                  className="block h-[0.8em] w-[46%] rounded-pill"
-                  style={{ background: "rgba(255,255,255,0.85)" }}
-                />
+                {t("wordStack.scene.post")}
               </motion.span>
               <motion.span
-                className="absolute inset-0 flex items-center justify-center gap-[3%] rounded-control"
-                style={{ background: SENT, opacity: ctaDone }}
+                className="absolute inset-0 flex items-center justify-center gap-[3%] rounded-control text-[1.1em] font-semibold"
+                style={{ background: SENT, opacity: ctaDone, color: "#04210F" }}
               >
-                <Check className="h-[1.3em] w-[1.3em]" style={{ color: "#04210F" }} />
-                <span
-                  className="block h-[0.8em] w-[34%] rounded-pill"
-                  style={{ background: "rgba(4,33,15,0.85)" }}
-                />
+                <Check className="h-[1.2em] w-[1.2em]" />
+                {t("wordStack.scene.posted")}
               </motion.span>
             </div>
           </div>
@@ -805,15 +828,16 @@ function PlatformRow({
       >
         <Icon className="h-[1.3em] w-[1.3em]" />
       </span>
-      <span className="flex flex-1 flex-col gap-[0.35em]">
+      <span className="flex min-w-0 flex-1 flex-col leading-tight">
+        {/* i18n-exempt: the demo creator handle, a proper noun. */}
+        <span className="truncate text-[0.95em] font-medium">{HANDLE}</span>
+        {/* i18n-exempt: the platform's own product name for the surface. */}
         <span
-          className="block h-[0.7em] w-[62%] rounded-pill"
-          style={{ background: "rgba(255,255,255,0.55)" }}
-        />
-        <span
-          className="block h-[0.55em] w-[38%] rounded-pill"
-          style={{ background: "rgba(255,255,255,0.28)" }}
-        />
+          className="truncate text-[0.8em]"
+          style={{ color: "rgba(255,255,255,0.5)" }}
+        >
+          {platform.format}
+        </span>
       </span>
       <motion.span
         className="flex h-[1.9em] w-[1.9em] shrink-0 items-center justify-center rounded-pill"
@@ -855,6 +879,7 @@ const BOARD = thumbs(60, 12);
 const BOARD_ORDER: readonly number[] = [4, 7, 1, 5, 10, 3, 8, 0, 6, 11, 2, 9];
 
 export function InspoScene({ progress }: { progress: MotionValue<number> }) {
+  const t = useEditorT("landing");
   const phoneY = useTransform(progress, [0, 0.18], [16, 0]);
 
   return (
@@ -865,23 +890,22 @@ export function InspoScene({ progress }: { progress: MotionValue<number> }) {
       >
         <PhoneFrame>
           <div className="flex h-full w-full flex-col gap-[3%] px-[4%] pb-[5%] pt-[13%] text-[3cqw]">
-            {/* The collection header: a back chevron, a title bar and the
-                bookmark that names the screen. Shapes, plus the one mark that
-                actually says "saved". */}
-            <div className="flex items-center gap-[4%] px-[3%]">
-              <span
-                className="block h-[1.5em] w-[1.5em] rounded-badge"
-                style={{ background: "rgba(255,255,255,0.14)" }}
-              />
-              <span
-                className="block h-[0.8em] w-[38%] rounded-pill"
-                style={{ background: "rgba(255,255,255,0.45)" }}
-              />
-              <Bookmark
-                className="ms-auto h-[1.4em] w-[1.4em]"
+            {/* ⬅️ THE HEADER SAYS WHAT THE SCREEN IS. Owner: *"should say
+                saved posts at the top or something the icon of posts is too
+                subtle"*. It was a chevron shape, a grey bar and a small
+                outline bookmark — three things that each hinted at "saved" and
+                none of which said it. */}
+            <div className="flex items-center gap-[3%] px-[3%]">
+              <ChevronLeft
+                className="h-[1.7em] w-[1.7em] shrink-0"
                 style={{ color: "rgba(255,255,255,0.75)" }}
-                fill="currentColor"
               />
+              <span
+                className="text-[1.15em] font-semibold"
+                style={{ color: WHITE }}
+              >
+                {t("wordStack.scene.saved")}
+              </span>
             </div>
 
             {/* The grid. Three columns, the shape Instagram's saved
@@ -945,9 +969,17 @@ function BoardTile({
         decoding="async"
         className="h-full w-full object-cover"
       />
+      {/* ⬅️ BIGGER, FILLED, AND ON A DARK DISC. Owner: *"the icon of posts is
+          too subtle"*. A white outline bookmark on a photograph is invisible
+          against anything pale, which is most of these thumbnails; the disc
+          gives it a floor to sit on at any brightness. */}
       <motion.span
-        className="absolute end-[8%] top-[6%]"
-        style={{ opacity: mark, willChange: "opacity" }}
+        className="absolute end-[7%] top-[5%] flex h-[1.9em] w-[1.9em] items-center justify-center rounded-pill"
+        style={{
+          background: "rgba(0,0,0,0.45)",
+          opacity: mark,
+          willChange: "opacity",
+        }}
       >
         <Bookmark
           className="h-[1.1em] w-[1.1em]"

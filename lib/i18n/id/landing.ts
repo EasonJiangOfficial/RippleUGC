@@ -57,6 +57,13 @@ export const landing = {
   "wordStack.posting": "posting",
   "wordStack.inspo": "inspo",
 
+  // ─── The word stack's phone screens ─────────────────────────────────────
+  "wordStack.scene.newPost": "Postingan baru",
+  "wordStack.scene.post": "Posting",
+  "wordStack.scene.posted": "Sudah diposting",
+  "wordStack.scene.caption": "3 hari di Tulum, semua direkam pakai HP",
+  "wordStack.scene.saved": "Tersimpan",
+
   // ─── The brand ribbon (section three) ───────────────────────────────────
   "brandRibbon.label": "dipakai kreator di:",
 

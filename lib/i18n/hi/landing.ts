@@ -62,6 +62,13 @@ export const landing = {
   "wordStack.posting": "पोस्टिंग",
   "wordStack.inspo": "इंस्पो",
 
+  // ─── The word stack's phone screens ─────────────────────────────────────
+  "wordStack.scene.newPost": "नई पोस्ट",
+  "wordStack.scene.post": "पोस्ट करें",
+  "wordStack.scene.posted": "पोस्ट हो गया",
+  "wordStack.scene.caption": "Tulum में 3 दिन, सब फ़ोन से शूट किया",
+  "wordStack.scene.saved": "सेव किए गए",
+
   // ─── The brand ribbon (section three) ───────────────────────────────────
   "brandRibbon.label": "इन ब्रांड्स के क्रिएटर्स इस्तेमाल करते हैं:",
 

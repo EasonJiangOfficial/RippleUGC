@@ -46,9 +46,27 @@ const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 /**
  * How many viewport heights of scroll the pinned section consumes: one per
- * word, plus one for the flood that hands off to the next section.
+ * word (400), plus the exit (240).
+ *
+ * ⬅️ 500 -> 640 -> 740 (2026-09-03), in two steps and for two reasons.
+ *
+ * 500 -> 640: owner, *"the wave effect goes by too fast while scrolling"*. The
+ * flood had one viewport of track, and one viewport is about three wheel
+ * notches — the water crossed the screen faster than the eye could follow it.
+ *
+ * 640 -> 740: the HAND-OFF. Section three overlaps its own pinned frame onto
+ * the end of this one, so the tail it lands on has to be long enough to
+ * overlap into: at least ~100svh of plain blue with nothing drawn on it. See
+ * `WORD_STACK_FLOOD` for how the exit's 340svh is spent.
+ *
+ * ⚠️ THE 140svh WENT ENTIRELY TO THE EXIT. The word section is untouched at
+ * 400svh: `contentProgress` re-maps the first `WORD_STACK_FLOOD_START` of the
+ * track onto its own full 0..1, so every landing and every scene window still
+ * occupies exactly the scroll it did before. Lengthening the track without
+ * that split would have slowed the whole section down by 28% to fix the last
+ * fifth of it.
  */
-export const WORD_STACK_TRACK_VH = 500;
+export const WORD_STACK_TRACK_VH = 740;
 
 /**
  * Where the words are finished and the FLOOD begins, as a fraction of the
@@ -64,7 +82,7 @@ export const WORD_STACK_TRACK_VH = 500;
  * 0..1 timelines the section actually has, so `WORD_STACK_LANDINGS` and every
  * scene window keep meaning exactly what they meant before the flood existed.
  */
-export const WORD_STACK_FLOOD_START = 0.8;
+export const WORD_STACK_FLOOD_START = 400 / WORD_STACK_TRACK_VH;
 
 /** Raw track progress -> the 0..1 the words and the scenes run on. */
 export function contentProgress(p: number): number {
@@ -365,11 +383,28 @@ export function sceneOutroOpacity(p: number): number {
  * the top of the screen, and it needs a frame of plain blue to come down ONTO.
  * Shortening it puts the helix on screen while the words are still fading.
  */
+/**
+ * ⚠️ THE THREE BEATS, AND WHAT THEY ARE WORTH IN SCROLL. The flood owns
+ * `WORD_STACK_TRACK_VH - 400` = 240svh, so at these fractions:
+ *
+ *   advance   0    .. 0.50   ~170svh   the water slumps, swishes and fills
+ *   clear     0.53 .. 0.64   ~37svh    the words fade off the blue
+ *   hand-off  0.64 .. 1      ~122svh   plain blue, nothing drawn on it
+ *
+ * The advance used to be worth 62svh, which is where *"the wave effect goes by
+ * too fast while scrolling"* came from.
+ *
+ * ⛔ THE HAND-OFF TAIL IS NOT SLACK, AND IT IS THE LONGEST OF THE THREE. It is
+ * what section three overlaps its own pinned frame onto: 122svh of settled,
+ * flat, full-bleed `--landing-blue` with the words gone, the surface off the
+ * top of the screen and no foam left anywhere. Shortening it puts the ribbon's
+ * helix on screen while this section is still moving.
+ */
 export const WORD_STACK_FLOOD = {
   /** The water has covered the whole viewport by here. */
-  cover: 0.62,
+  cover: 0.5,
   /** …and only then do the words fade, across this window. */
-  clear: [0.66, 0.92] as const,
+  clear: [0.53, 0.64] as const,
 };
 
 /**
@@ -416,96 +451,141 @@ export function activeSceneIndex(p: number): number {
   return best;
 }
 
-/* ─── The flood's edge ────────────────────────────────────────────────────── */
+/* ─── The water ───────────────────────────────────────────────────────────── */
 
 /**
- * THE WATER'S LEADING EDGE, AS A PATH.
+ * ═══ ONE BODY OF LIQUID, WITH ONE SURFACE ═════════════════════════════════
  *
- * Owner, 2026-09-03: *"the wave effect transition is kinda bad it needs to be
- * fluid"*.
+ * Owner, 2026-09-03, rejecting the previous two attempts outright: *"you got
+ * this transition effect completely wrong I mean the blue on the right should
+ * turn into liquid and swish around and level itself out until it fills to
+ * the top and everything is blue"*.
  *
- * ⬅️ WHAT WAS WRONG. The old edge was two hand-written `d` strings of four
- * cubics each. Four control points cannot describe a wave: the curve had
- * visible corners where the segments met, the amplitude was constant down the
- * whole height so it read as a repeating scallop, and — worst — the shape
- * NEVER CHANGED. A rigid silhouette translating sideways is a piece of card
- * being pushed across the screen, whatever colour it is.
+ * ⬅️ WHAT BOTH EARLIER VERSIONS GOT WRONG, because the mistake is the same one
+ * twice and it is worth naming:
  *
- * ⚠️ SO THE EDGE IS SAMPLED, NOT DRAWN. `floodWavePath` walks a sum of three
- * sines at 240 points down a 1000-unit box. Three components with
- * incommensurable wavelengths never repeat within the height, so there is no
- * scallop; 240 samples over a ~900px edge is under 4px a segment, so there is
- * no visible polygon. The amplitude is also tapered towards the ends, which
- * is what stops the crests looking clipped where they leave the viewport.
+ *   1. A painted FRONT sliding left. A vertical wall of water translating
+ *      sideways at constant height is a wipe. Water falls.
+ *   2. A POUR: a diagonal tongue running down-left plus a pool rising from the
+ *      bottom. Better physics, still wrong — it was TWO objects, so it read as
+ *      a striped waterfall next to a puddle while the right panel sat there as
+ *      a hard rectangle behind them.
  *
- * ⛔ IT IS STILL STATIC GEOMETRY. Three of these are generated ONCE at module
- * load, at different phases, and the animation is a `translate` on each. The
- * alternative — regenerating `d` per frame — puts 240 points of string
- * building and path parsing on the scroll thread, which is exactly the budget
- * a scrubbed 500svh section does not have.
+ * Both treated the water as something ARRIVING. It is not: the right panel's
+ * blue IS the water. Nothing new comes on screen — the mass that is already
+ * there stops being a rectangle, slumps, spreads and settles.
  *
- * @param phase  0..1, where this layer's crests sit.
- * @param amp    crest height, in the 0..100 box's own units.
- * @param waves  roughly how many crests fill the height.
+ * ⚠️ SO THERE IS EXACTLY ONE SHAPE, and it is a function `y(x)` across the
+ * FULL width of the viewport:
+ *
+ *     surface(x) = level + tilt · (x − ½) + ripples(x)
+ *
+ * At progress 0 the tilt is enormous (about 2.4 viewport heights across the
+ * width), which puts the surface below the bottom-left corner and above the
+ * top-right one — so the water covers the right half and nothing else, exactly
+ * coincident with the panel that is already painted there. Nothing appears to
+ * happen. As progress runs, the tilt decays through a damped oscillation (the
+ * swish), the level rises, and the ripples flatten: the same body of water
+ * spreads left, rocks, and levels out until its surface leaves the top of the
+ * screen.
+ *
+ * ⛔ A SINGLE-VALUED `y(x)` CANNOT DESCRIBE A VERTICAL SEAM, and that is
+ * accepted rather than worked around. At progress 0 the boundary is a very
+ * steep diagonal, not a vertical line — invisible, because the static blue
+ * panel is behind it and the diagonal only becomes visible once it has moved
+ * off that panel and onto the white. The alternative (a real fluid solver, or
+ * a shape that is not a function of x) buys nothing a visitor can see.
  */
-export function floodWavePath(
+
+/** The painted tones, lightest at the crest. Flat, never a gradient — flat
+ *  colour inside a drawn line is the whole visual grammar of illustration. */
+export const FLOOD_TONES = {
+  foam: "#FFFFFF",
+  crest: "#7FA5F2",
+  band: "#2A5BD0",
+} as const;
+
+/** Where the water's surface sits at `x` (0..1 across the viewport), as a
+ *  fraction of the viewport height measured UP from the bottom. */
+export function waterSurfaceAt(
+  x: number,
+  level: number,
+  tilt: number,
+  ripple: number,
   phase: number,
-  amp: number,
-  waves: number,
-  samples = 240,
-): string {
-  const H = 1000;
-  const mid = 100 - amp;
-  const points: string[] = [];
-  for (let i = 0; i <= samples; i++) {
-    const t = i / samples;
-    // Three components, deliberately not harmonics of each other, so the
-    // silhouette does not repeat down the height.
-    const w =
-      Math.sin(2 * Math.PI * (waves * t + phase)) * 0.6 +
-      Math.sin(2 * Math.PI * (waves * 1.73 * t + phase * 2.1)) * 0.28 +
-      Math.sin(2 * Math.PI * (waves * 0.41 * t + phase * 0.7)) * 0.12;
-    /**
-     * Taper to the mid-line at both ends: a crest cut off by the top of the
-     * viewport reads as a mistake, not as water.
-     *
-     * ⚠️ EXPONENT 1, AND NOT LESS. The first draft used `** 0.45` to keep the
-     * crests nearer full height for longer. `t^0.45` has an INFINITE
-     * derivative at 0 and 1, so the amplitude ramped vertically at both ends
-     * and put a genuine corner in the curve — in a wave whose entire purpose
-     * is that it has no corners. The no-kink guard in
-     * `word-stack-motion.test.ts` measured it at 2.21 against a 0.5 ceiling.
-     * A plain half-sine has a finite slope everywhere.
-     */
-    const taper = Math.sin(Math.PI * t);
-    const x = mid + w * amp * taper;
-    points.push(`${x.toFixed(2)},${(t * H).toFixed(1)}`);
-  }
-  // Down the wavy edge, then out to the right and back — the body of the
-  // water is everything to the right of the curve.
-  return `M${points.join(" L")} L120,${H} L120,0 Z`;
+): number {
+  const waves =
+    Math.sin(2 * Math.PI * (2.3 * x + phase)) * 0.6 +
+    Math.sin(2 * Math.PI * (4.1 * x - phase * 1.4)) * 0.28 +
+    Math.sin(2 * Math.PI * (7.3 * x + phase * 0.6)) * 0.12;
+  return level + tilt * (x - 0.5) + waves * ripple;
 }
 
 /**
- * The SAME curve as an OPEN polyline, for stroking the crest line.
+ * The surface as SVG paths in a 100x100 box (y down), closed to the bottom.
  *
- * ⛔ A CLOSED PATH MUST NOT BE STROKED, and the first capture showed exactly
- * why: `floodWavePath` closes with `L120,H L120,0 Z`, the straight right-hand
- * side that turns the curve into a filled body. Stroking that path drew a
- * bright vertical hairline down the middle of the water where the closure
- * runs — a seam in the one element whose whole job is to have no seam.
+ * ⚠️ THIS `d` IS REBUILT EVERY FRAME, AND THAT IS A DELIBERATE EXCEPTION TO
+ * THIS FILE'S "transform and opacity only" RULE. A surface that LEVELS OUT
+ * cannot be a static path being moved: the shape itself has to change, because
+ * flattening a curve is not a translation, a rotation or a scale. Two previous
+ * attempts respected the rule by animating rigid shapes, and both read as
+ * cardboard — which is exactly what the owner said.
  *
- * ⚠️ IT SHARES THE GENERATOR RATHER THAN REPEATING THE MATHS, so the line can
- * never drift off the edge it is meant to sit on.
+ * The cost is bounded and small: `SAMPLES` points, one `d` attribute write per
+ * frame on three paths, and no layout or style recalculation of anything else.
+ * 72 samples is under 1.4% of the width per segment, which is smooth at 1440
+ * and well under a millisecond to build.
  */
-export function floodWaveEdge(
+const SAMPLES = 72;
+
+export function waterPaths(
+  level: number,
+  tilt: number,
+  ripple: number,
   phase: number,
-  amp: number,
-  waves: number,
-  samples = 240,
-): string {
-  const filled = floodWavePath(phase, amp, waves, samples);
-  return filled.slice(0, filled.indexOf(" L120,"));
+): { body: string; crest: string; band: string; foam: string } {
+  const top: string[] = [];
+  const under: string[] = [];
+  for (let i = 0; i <= SAMPLES; i++) {
+    const x = i / SAMPLES;
+    const h = waterSurfaceAt(x, level, tilt, ripple, phase);
+    // 100 - h*100 converts "height up from the bottom" into SVG's y-down.
+    const y = 100 - h * 100;
+    top.push(`${(x * 100).toFixed(2)},${y.toFixed(2)}`);
+    under.push(`${(x * 100).toFixed(2)},${(y + 3.2).toFixed(2)}`);
+  }
+  const crest = `M${top.join(" L")}`;
+
+  /**
+   * Foam where the water hits the walls and where it is steepest — the
+   * splashes. A handful of discs drawn as one path, so the whole treatment is
+   * four attribute writes rather than a dozen elements.
+   */
+  const blobs: string[] = [];
+  for (const [x, r] of [
+    [0.02, 2.4],
+    [0.07, 1.5],
+    [0.31, 1.9],
+    [0.63, 1.6],
+    [0.93, 1.5],
+    [0.98, 2.2],
+  ] as const) {
+    const y = 100 - waterSurfaceAt(x, level, tilt, ripple, phase) * 100;
+    // Only draw a blob that is actually on screen; one clamped to the edge
+    // reads as a sticker, not as spray.
+    if (y < -6 || y > 106) continue;
+    const cx = x * 100;
+    blobs.push(
+      `M${(cx - r).toFixed(2)},${y.toFixed(2)}a${r},${r} 0 1,0 ${(r * 2).toFixed(2)},0a${r},${r} 0 1,0 ${(-r * 2).toFixed(2)},0`,
+    );
+  }
+
+  return {
+    body: `${crest} L100,110 L0,110 Z`,
+    crest,
+    band: `M${under.join(" L")}`,
+    foam: blobs.join(" "),
+  };
 }
 
 /**
@@ -524,4 +604,78 @@ export function floodWaveEdge(
 export function floodEase(t: number): number {
   const v = clamp01(t);
   return v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2;
+}
+
+/* ─── The water's choreography ────────────────────────────────────────────── */
+
+/**
+ * The three numbers the surface is made of, each a pure function of the eased
+ * advance so the whole thing runs backwards on a scroll up.
+ *
+ *   MELT   the tilt collapses from 2.4 (the right panel, effectively vertical)
+ *          toward level, so the mass slumps left
+ *   SLOSH  a damped oscillation rides on the tilt: the surface rocks past
+ *          level and back, decaying
+ *   FILL   the level rises until the surface leaves the top of the screen
+ */
+
+/** How much higher the right edge sits than the left, in viewport heights. */
+export function waterTilt(advance: number): number {
+  // The steep start decays fast; what is left is the rocking.
+  const settle = Math.pow(1 - clamp01(advance / 0.55), 2.2) * 2.4;
+  return settle + swish(advance) * 0.42;
+}
+
+/** The surface's height at mid-screen, in viewport heights. */
+export function waterLevel(advance: number): number {
+  /**
+   * ⛔ IT STARTS AT EXACTLY ZERO, AND THE 0.06 THAT USED TO BE HERE WAS A
+   * VISIBLE BUG. Owner, looking at the section long before the transition:
+   * *"also why is there already a corner poking out"*.
+   *
+   * With a level of 0.06 and the opening tilt, the surface crossed the seam
+   * six percent of a viewport ABOVE the bottom — so a blue wedge sat in the
+   * bottom-right of the white panel through the whole word section, four
+   * viewports before the flood it belonged to. At 0 the surface passes exactly
+   * through the seam's foot and everything left of it is below the floor.
+   */
+  const u = clamp01((advance - 0.12) / 0.88);
+  return (1 - Math.pow(1 - u, 2.05)) * 1.2;
+}
+
+/** Ripple amplitude, in viewport heights. Gone by the time it is flat. */
+export function waterRipple(advance: number): number {
+  const grow = clamp01(advance / 0.18);
+  const calm = 1 - clamp01((advance - 0.42) / 0.5);
+  return grow * calm * 0.035;
+}
+
+/** The travelling phase of the ripples. Monotonic, so they never reverse. */
+export function waterPhase(advance: number): number {
+  return advance * 1.15;
+}
+
+/**
+ * THE SWISH. A damped oscillation: the body rocks after it slumps and settles
+ * as it fills.
+ *
+ * ⛔ IT DECAYS TO EXACTLY ZERO BEFORE THE END, and that is not a detail: the
+ * section has to settle to a FLAT full-bleed frame for section three to
+ * continue without a seam. A surface still rocking by a fraction of a percent
+ * at `advance = 1` puts a visible wedge across the hand-off. The trailing
+ * `(1 - u)` is what guarantees the exact zero, rather than the exponential's
+ * merely-very-small tail.
+ */
+const SWISH_START = 0.16;
+const SWISH_CYCLES = 1.75;
+const SWISH_DECAY = 3.4;
+
+function swish(advance: number): number {
+  const u = clamp01((advance - SWISH_START) / (0.9 - SWISH_START));
+  if (u <= 0 || u >= 1) return 0;
+  return (
+    Math.sin(2 * Math.PI * SWISH_CYCLES * u) *
+    Math.exp(-SWISH_DECAY * u) *
+    (1 - u)
+  );
 }

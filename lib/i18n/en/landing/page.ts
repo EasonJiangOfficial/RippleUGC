@@ -124,6 +124,28 @@ export const landingPage = {
   "wordStack.posting": "posting",
   "wordStack.inspo": "inspo",
 
+  // ─── The word stack's phone screens ─────────────────────────────────────
+  // ⚠️ THESE ARE THE ONLY WORDS IN THE FOUR SCENES, and they are here rather
+  // than as literals because `__tests__/design/editor-surface-is-translated.test.ts`
+  // covers `components/landing` and this page renders in five languages. The
+  // scenes were built entirely out of shapes for exactly that reason; the
+  // owner then asked for real copy on two of them — *"I dont like the pill
+  // stuff, actually have usernames for each platform card and button should
+  // say post"* and *"should say saved posts at the top or something"* — so the
+  // grey placeholder bars became text, and text belongs in a catalogue.
+  //
+  // ⛔ WHAT STAYED A LITERAL, AND WHY: the creator handle and the platform
+  // FORMAT names (Reels, Shorts, Feed) are proper nouns, annotated
+  // `i18n-exempt` at their sites. Nobody needs the Urdu for "Reels".
+  "wordStack.scene.newPost": "New post",
+  "wordStack.scene.post": "Post",
+  "wordStack.scene.posted": "Posted",
+  // The caption on the fake composer. Short on purpose: it sits under a video
+  // in a phone about a third of the viewport wide, and a second line would
+  // push the account rows off the screen at 375.
+  "wordStack.scene.caption": "3 days in Tulum, filmed on my phone",
+  "wordStack.scene.saved": "Saved",
+
   // ─── The brand ribbon (section three) ───────────────────────────────────
   // The one string on the ribbon that is COPY. The thirty brand names on the
   // band are proper nouns and stay literals at their own sites — see the
