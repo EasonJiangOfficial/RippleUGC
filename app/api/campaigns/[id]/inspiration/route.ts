@@ -26,6 +26,7 @@ import {
   listCampaignInspirationSources,
 } from "@/lib/refresh/inspiration-read";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { resolveYouTubeChannelByHandle } from "@/lib/scrape/youtube-inspiration";
 import {
   canonicalCreatorUsername,
   isHandleShapedUsername,
@@ -37,6 +38,18 @@ import {
  */
 export const INVALID_INSPIRATION_HANDLE_ERROR =
   "Enter the creator's @handle only — not a URL, a display name, or a link";
+
+/** Shown when a typed YouTube @handle matches no channel. */
+export const YOUTUBE_CHANNEL_NOT_FOUND_ERROR =
+  "No YouTube channel has that @handle. Open the channel on YouTube and copy the @handle from its page.";
+
+/** Shown when a typed YouTube @handle is not unique — we refuse to guess. */
+export const YOUTUBE_CHANNEL_AMBIGUOUS_ERROR =
+  "That name matches more than one YouTube channel. Use the exact @handle shown on the channel page so we track the right one.";
+
+/** Shown when the YouTube API key is not configured on this runtime. */
+export const YOUTUBE_LOOKUP_UNAVAILABLE_ERROR =
+  "YouTube lookups are temporarily unavailable. Try again shortly.";
 
 /**
  * Exported so `lib/__tests__/inspiration-add-source-schema.test.ts` asserts
@@ -79,7 +92,15 @@ export const addSourceSchema = z.object({
     .refine(isHandleShapedUsername, {
       message: INVALID_INSPIRATION_HANDLE_ERROR,
     }),
-  platform: z.enum(["INSTAGRAM", "TIKTOK"]),
+  // YOUTUBE added 2026-09-02 (owner: *"allow creators to add YouTube creators
+  // now ... because the scraping works for that"*). The handle rules above
+  // apply UNCHANGED and matter MORE here: for YouTube the route additionally
+  // resolves the handle to a real `UC…` channel id before saving the row (see
+  // the POST handler), so a display title that slips past the shape guard
+  // still fails loudly at resolution instead of becoming an unfillable row.
+  //
+  // ⛔ FACEBOOK is absent and must stay absent — it has no data source at all.
+  platform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE"]),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -181,6 +202,39 @@ async function postHandler(req: NextRequest, { params }: Params) {
 
   const { username, platform } = parsed.data;
 
+  // ─── YouTube: resolve identity BEFORE creating anything ──────────────────
+  //
+  // A YouTube `PublicCreator.username` is historically a channel TITLE, and a
+  // title is not an identity (production has one canonical title worn by five
+  // distinct real channels). Resolving the typed @handle to a real `UC…`
+  // channel id here — 1 quota unit — means every row this route creates is
+  // unambiguous from birth. If it resolves to none, or to more than one, we
+  // REFUSE with a plain message rather than saving a row that can never fill
+  // or, worse, one that fills with someone else's videos.
+  let ytChannelId: string | null = null;
+  if (platform === "YOUTUBE") {
+    const resolution = await resolveYouTubeChannelByHandle(username);
+    if (resolution.status === "not-found") {
+      return NextResponse.json(
+        { error: YOUTUBE_CHANNEL_NOT_FOUND_ERROR },
+        { status: 400 },
+      );
+    }
+    if (resolution.status === "ambiguous") {
+      return NextResponse.json(
+        { error: YOUTUBE_CHANNEL_AMBIGUOUS_ERROR },
+        { status: 400 },
+      );
+    }
+    if (resolution.status === "unavailable") {
+      return NextResponse.json(
+        { error: YOUTUBE_LOOKUP_UNAVAILABLE_ERROR },
+        { status: 503 },
+      );
+    }
+    ytChannelId = resolution.channel.channelId;
+  }
+
   // Resolve the shared PublicCreator IDENTITY FIRST (target-first, then a
   // case-insensitive adopt), so every step below — the duplicate check, the
   // scrape, the link, the niche stamp — operates on the row the campaign link
@@ -211,9 +265,17 @@ async function postHandler(req: NextRequest, { params }: Params) {
   // would no-op. Including scrapeError lets a re-add re-trigger the scrape.
   const needsScrape = isNewCreator || !creator.lastScrapedAt || !!creator.scrapeError;
 
-  // NOTE: YouTube can never reach this enqueue — `addSourceSchema` restricts
-  // `platform` to INSTAGRAM | TIKTOK, so the campaign-add flow never queues a
-  // YouTube scrape (the per-account scraper is not implemented for YouTube).
+  // Stamp the resolved channel id onto the row BEFORE the scrape is queued, so
+  // the worker refreshes an identity-anchored row instead of re-resolving a
+  // title. Written unconditionally for YouTube (the value is authoritative and
+  // permanent) but never blanked for any other platform.
+  if (ytChannelId && creator.ytChannelId !== ytChannelId) {
+    await prisma.publicCreator.update({
+      where: { id: creator.id },
+      data: { ytChannelId },
+    });
+  }
+
   if (needsScrape) {
     // Clear previous scrape error before retrying
     if (!isNewCreator && creator.scrapeError) {

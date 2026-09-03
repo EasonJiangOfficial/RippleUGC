@@ -17,15 +17,16 @@
  * to "does this platform have a scraper", and it is the source the admin
  * **NO SCRAPER** badge already renders from (`lib/inspiration/creator-hub.ts`).
  *
- * YouTube is the live case. It genuinely has no backend — four independent
- * places say so (`app/api/admin/inspiration/route.ts`'s
- * YOUTUBE_SCRAPER_PENDING_MESSAGE, that route's PUT short-circuit and its
- * PATCH **501**, and `syncCreator`'s `skipReason="youtube-not-implemented"`) —
- * and production agrees: 127 YouTube `PublicCreator` rows, **0**
- * `PublicCreatorVideo` rows, 0 `TrendVideo` rows. Those rows are not a
- * backlog; 61 of them are manufactured by
- * `lib/inspiration/connected-account-popular-sync.ts` every time a creator
- * connects a YouTube account. FACEBOOK is the same shape (20 rows, 0 videos).
+ * FACEBOOK is the live case: it genuinely has no backend and none is planned
+ * (20 rows, 0 videos), so enqueueing enrichment for it is pure waste.
+ *
+ * YouTube USED to be in the same bucket — four places said "no scraper", and
+ * production agreed (127 rows, 0 `PublicCreatorVideo`, 0 `TrendVideo`). That
+ * changed on 2026-09-02 when `lib/scrape/youtube-inspiration.ts` landed the
+ * official YouTube Data API v3 source, so YouTube rows now acquire real
+ * videos with captions and belong in the enrichable set (caption-only, same
+ * shape as TikTok — the Data API exposes no downloadable media file, so ASR
+ * is still never possible).
  *
  * So enrichment enqueues are gated on {@link isEnrichablePlatform}.
  *
@@ -89,10 +90,11 @@ import { isScrapablePlatform } from "@/lib/platform-display";
  * |-----------|----------------------------|--------------------|--------------|
  * | INSTAGRAM | RapidAPI instagram-looter2 | yes (9,930/10,135) | yes          |
  * | TIKTOK    | RapidAPI tiktok-api23      | no — Akamai 403    | caption-only |
- * | YOUTUBE   | **none**                   | n/a                | **never**    |
+ * | YOUTUBE   | YouTube Data API v3        | no — no media file | caption-only |
  * | FACEBOOK  | **none**                   | n/a                | **never**    |
  *
- * TikTok is included deliberately even though it yields no transcript today:
+ * TikTok and YouTube are included deliberately even though they yield no
+ * transcript today:
  * the enrich pass still writes a caption embedding (~$0.00002) that the
  * pgvector retrieval path needs, and the mediaUrl gap is a *mirror* concern
  * (`lib/inspiration/video-mirror.ts`, "mirror on first play, never in bulk"),
@@ -101,7 +103,7 @@ import { isScrapablePlatform } from "@/lib/platform-display";
  * `lib/scrape/tiktok-inspiration.ts` as ~15x spend — and this module never
  * does it.
  */
-export const ENRICHABLE_PLATFORMS = ["INSTAGRAM", "TIKTOK"] as const;
+export const ENRICHABLE_PLATFORMS = ["INSTAGRAM", "TIKTOK", "YOUTUBE"] as const;
 
 /**
  * True when queueing enrichment for a row on `platform` can possibly do work.

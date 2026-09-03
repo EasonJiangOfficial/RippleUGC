@@ -54,6 +54,21 @@ export function captureRapidApiHeaders(host: string, headers: unknown): void {
     .catch(() => {});
 }
 
+/**
+ * Count `units` of YouTube Data API v3 quota — monthly bucket (capacity
+ * watcher) PLUS a per-day bucket (48 h TTL) that feeds the daily unit gate
+ * in lib/scrape/youtube-data-budget.ts.
+ *
+ * ⚠️ UNITS, NOT CALLS. YouTube prices endpoints unevenly (channels/
+ * playlistItems/videos = 1 unit, search = 100), so callers pass the
+ * endpoint's real cost. Fire-and-forget.
+ */
+export function meterYouTubeApiUnits(units: number): void {
+  if (!Number.isFinite(units) || units <= 0) return;
+  void incrUsage("google:youtube-data-v3", units, "month");
+  void incrUsage("google:youtube-data-v3", units, "day");
+}
+
 /** Count Post-for-Me publish (monthly bucket). Fire-and-forget. */
 export function meterPostForMePublish(): void {
   void incrUsage("post-for-me", 1, "month");

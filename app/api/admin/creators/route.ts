@@ -154,9 +154,11 @@ export async function POST(req: NextRequest) {
     select: {
       id: true,
       platform: true,
-      // A YouTube row backed by a live Post-for-Me account CAN refresh (out of
-      // already-synced PlatformPost rows, at zero provider cost) even though
-      // its platform has no scraper — see hasLivePfmSourceAccount.
+      // FACEBOOK is the only platform with no source at all. A FACEBOOK row
+      // backed by a live Post-for-Me account could still refresh out of
+      // already-synced PlatformPost rows at zero provider cost — see
+      // hasLivePfmSourceAccount (which, by its own platform arm, in practice
+      // never admits FACEBOOK, so this is belt-and-braces).
       sourcedFromConnectedAccount: {
         select: { provider: true, disconnectedAt: true },
       },
@@ -174,9 +176,10 @@ export async function POST(req: NextRequest) {
     }
     const platform = row.platform as string;
     if (!isScrapablePlatform(platform) && !hasLivePfmSourceAccount(row)) {
-      // YouTube/Facebook have no worker scraper, and this row has no live PFM
-      // account to source from either — enqueueing would 501 or fall through
-      // to `unsupported-platform:`. Reported, not silently dropped.
+      // This platform has no source (FACEBOOK as of 2026-09-02 — YouTube now
+      // has the Data API v3 path), and the row has no live PFM account to
+      // source from either, so enqueueing would fall through to
+      // `unsupported-platform:`. Reported, not silently dropped.
       skipped.push({ creatorId: id, reason: `no-scraper:${platform}` });
       continue;
     }

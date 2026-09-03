@@ -167,8 +167,10 @@ describe("POST inspiration — identity resolved first, scrape hits the adopted 
     expect(linkPublicCreatorToCampaign).not.toHaveBeenCalled();
   });
 
-  it("rejects an invalid platform (400) before touching identity resolution", async () => {
-    const res = await POST(req({ username: "foo", platform: "YOUTUBE" }), params());
+  it("rejects an unsupported platform (400) before touching identity resolution", async () => {
+    // FACEBOOK is the only platform with no data source, so it is the only one
+    // the add schema still refuses. YOUTUBE was accepted on 2026-09-02.
+    const res = await POST(req({ username: "foo", platform: "FACEBOOK" }), params());
 
     expect(res.status).toBe(400);
     expect(resolvePublicCreatorIdentity).not.toHaveBeenCalled();

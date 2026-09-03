@@ -30,6 +30,10 @@ import { fastFields } from "@/lib/inspiration/fast-fields";
 import { enqueueAutoEnrich } from "@/lib/inspiration/auto-enrich";
 import { warmMirrorPublicCreatorVideos } from "@/lib/inspiration/warm-mirror";
 import { tryPfmPreferredRefresh } from "./pfm-preferred";
+import {
+  fetchYouTubeCreatorVideos,
+  youtubeChannelCreatorFields,
+} from "./youtube-inspiration";
 import { recomputeAutoPopularity } from "@/lib/popular-creator-sync";
 import { syncPublicCreatorProfile } from "./public-creator-profile-sync";
 import { feedDisplayNameFill } from "@/lib/inspiration/creator-display-name";
@@ -377,6 +381,11 @@ export async function refreshPublicCreator(
     // (thumbnail mirroring, upsert, enrichment enqueue) runs unchanged
     // regardless of source.
     let sourcedFrom: "pfm" | "scrape" = "scrape";
+    // Channel-level columns the YouTube branch resolves (ytChannelId,
+    // followerCount, displayName, profilePicUrl). Spread into the SAME
+    // success `publicCreator.update` below rather than written separately, so
+    // a YouTube refresh is still exactly one creator-row write.
+    let youtubeCreatorFields: Record<string, unknown> = {};
     const pfmAttempt = await tryPfmPreferredRefresh(creator, knownPlatformPostIds);
     if (pfmAttempt.usedPfm) {
       scrapedVideos = pfmAttempt.videos;
@@ -431,17 +440,63 @@ export async function refreshPublicCreator(
         undefined,
         tier,
       );
+    } else if (creator.platform === "YOUTUBE") {
+      // YOUTUBE — the official Data API v3, keyed by GOOGLE_API_KEY (public
+      // data, no OAuth). 3 quota units per creator: channels.list +
+      // playlistItems.list + videos.list. `search.list` (100 units) is never
+      // called — see lib/scrape/youtube-inspiration.ts.
+      //
+      // Deliberately AFTER the PFM-preferred branch above: PFM sources the
+      // same videos out of already-synced PlatformPost rows for free, and
+      // this path costs quota from a hard 10,000/day grant.
+      //
+      // A `skipped` result is NOT an error — it means this row's identity
+      // could not be resolved to exactly one channel (a YouTube `username` is
+      // a channel TITLE, not a handle), or the channel has no uploads. Falls
+      // through to the same clean no-op return the unsupported-platform
+      // branch uses, so nothing is written and no red error reaches a user.
+      const yt = await fetchYouTubeCreatorVideos(creator, tier);
+      if (yt.skipped) {
+        console.log(
+          `[PublicCreator Refresh] YOUTUBE @${creator.username}: skipped (${yt.skipped}) — ` +
+            `${yt.unitsSpent} quota unit(s) spent, nothing written`,
+        );
+        await prisma.publicCreator
+          .update({
+            where: { id: creator.id },
+            data: { lastScrapedAt: new Date() },
+          })
+          .catch((err: unknown) => {
+            console.warn(
+              `[PublicCreator Refresh] Failed to stamp lastScrapedAt on YouTube skip for @${creator.username}:`,
+              err instanceof Error ? err.message : String(err),
+            );
+          });
+        return {
+          creatorId: creator.id,
+          username: creator.username,
+          platform: creator.platform,
+          videosFound: 0,
+        };
+      }
+      scrapedVideos = yt.videos;
+      if (yt.channel) {
+        youtubeCreatorFields = youtubeChannelCreatorFields(yt.channel, creator);
+      }
+      console.log(
+        `[PublicCreator Refresh] YOUTUBE @${creator.username}: ` +
+          `${yt.videos.length} video(s) from channel ${yt.channel?.channelId} ` +
+          `(${yt.unitsSpent} quota units)`,
+      );
     } else {
-      // YOUTUBE (or any future platform) — the per-account scraper is not
-      // implemented for YouTube. Skip gracefully instead of throwing: a thrown
+      // FACEBOOK (or any future platform) — no data source exists and none is
+      // planned. Skip gracefully instead of throwing: a thrown
       // error here bubbles up to the worker (job marked failed) and to the
-      // synchronous API routes (500 surfaced to the user). YouTube view counts
-      // are kept current via the official API view-sync path
-      // (PlatformPost.viewCount), NOT via this scraper — so skipping here loses
-      // nothing. We intentionally do NOT fall through to another platform's
-      // scraper. Returns a clean success-shaped result (no `error`, no
-      // scrapeError write) so already-queued YOUTUBE jobs drain silently and no
-      // red error surfaces in the UI.
+      // synchronous API routes (500 surfaced to the user). We intentionally do
+      // NOT fall through to another platform's scraper. Returns a clean
+      // success-shaped result (no `error`, no scrapeError write) so any
+      // already-queued FACEBOOK job drains silently and no red error surfaces
+      // in the UI.
       console.log(
         `[PublicCreator Refresh] Skipping ${creator.platform} @${creator.username} — per-account scraping is not implemented for this platform`,
       );
@@ -657,6 +712,10 @@ export async function refreshPublicCreator(
         // Both are fill-if-null, so neither can clobber an existing name.
         ...feedDisplayNameFill(creator.displayName, videosToUpsert),
         ...(profileFields ?? {}),
+        // YouTube channel-level fields (empty {} for every other platform).
+        // LAST so the channel's own subscriberCount/title win over a feed
+        // guess — they come from the authoritative channels.list response.
+        ...youtubeCreatorFields,
         ...(handleDeadOk ?? {}),
       },
     });

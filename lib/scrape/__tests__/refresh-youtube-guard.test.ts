@@ -1,24 +1,23 @@
 /**
- * Guard test: refreshPublicCreator must SKIP a YOUTUBE creator gracefully and
- * must NEVER fall through to scrapeTikTokInspiration() on it.
+ * Guard test: refreshPublicCreator's platform branching.
  *
- * Background: the original implementation was `if INSTAGRAM { ... } else { TikTok }`,
- * which meant a YOUTUBE PublicCreator row would be silently scraped as TikTok.
- * That was first fixed by an explicit YOUTUBE branch that THREW. The throw,
- * however, surfaced a red error to users (worker job failure / 500 from the
- * scrape routes) for a platform we never intend to scrape per-account. The
- * current behavior is a graceful no-op SKIP: YouTube returns a clean
- * success-shaped result (no `error`, no scrapeError write, 0 videos) so any
- * already-queued YOUTUBE jobs drain silently. YouTube view counts stay current
- * via the official-API view-sync path, not via this scraper.
+ * History, because the failure mode keeps changing shape:
+ *   1. The original implementation was `if INSTAGRAM { … } else { TikTok }`,
+ *      so a YOUTUBE row was silently scraped as TikTok.
+ *   2. That was fixed with a YOUTUBE branch that THREW — which surfaced a red
+ *      error to users for a platform we could not scrape at all.
+ *   3. Then a graceful no-op skip, which also stamped `lastScrapedAt` (PR-A
+ *      item 2) so an unscrapable row rotated out instead of sorting
+ *      oldest-first forever.
+ *   4. 2026-09-02: YouTube gained a REAL source — the official YouTube Data
+ *      API v3 (lib/scrape/youtube-inspiration.ts). So the branch now fetches.
  *
- * PR-A item 2 (Facebook starvation fix, platform-generic) — the skip path now
- * DOES stamp `lastScrapedAt` (and nothing else) before returning, so any
- * unsupported-platform row (originally targeting FACEBOOK, but the branch is
- * shared by YOUTUBE too) rotates out of an `orderBy: lastScrapedAt asc`
- * selection instead of sorting oldest-first forever. See
- * lib/scrape/__tests__/refresh-public-creator-rotation-parity.test.ts for the
- * FACEBOOK-specific coverage of that fix.
+ * What must still hold, and is asserted below:
+ *   - a YouTube row NEVER reaches the Instagram or TikTok scraper;
+ *   - a YouTube row the source cannot resolve to ONE channel writes NOTHING
+ *     but its `lastScrapedAt` — no videos, no scrapeError, no red error;
+ *   - FACEBOOK, which still has no source at all, takes the unchanged
+ *     unsupported-platform skip.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -35,7 +34,11 @@ vi.mock("@/lib/prisma", () => ({
       // known-ids set; the YOUTUBE guard runs BEFORE we touch the scraper,
       // but the findMany still executes so it needs a stub.
       findMany: vi.fn(async () => []),
-      upsert: vi.fn(async () => ({})),
+      upsert: vi.fn(async () => ({ id: "row-1" })),
+      // recomputeAutoPopularity's MAX(viewCount), folded into the success
+      // write. Only reached now that YouTube has a source and can succeed.
+      aggregate: vi.fn(async () => ({ _max: { viewCount: null } })),
+      updateMany: vi.fn(async () => ({ count: 0 })),
     },
     connectedAccount: { findFirst: vi.fn(async () => null) },
   },
@@ -57,6 +60,15 @@ vi.mock("@/lib/scrape/instagram-inspiration", () => ({
 const tiktokScrape = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
 vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
   scrapeTikTokInspiration: tiktokScrape,
+}));
+
+// The YouTube Data API v3 source, mocked at the module boundary so this suite
+// asserts refreshPublicCreator's WIRING and never makes a real quota-spending
+// call. Its own behaviour is covered by youtube-inspiration.test.ts.
+const ytFetch = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/scrape/youtube-inspiration", () => ({
+  fetchYouTubeCreatorVideos: (...args: unknown[]) => ytFetch(...args),
+  youtubeChannelCreatorFields: () => ({ ytChannelId: "UC1", followerCount: 42 }),
 }));
 // Profile-endpoint sync (followerCount/profilePicUrl) is a separate billed
 // RapidAPI call — stub it out so this suite never reaches for a real network
@@ -101,7 +113,13 @@ beforeEach(() => {
 });
 
 describe("refreshPublicCreator — platform guard", () => {
-  it("SKIPS a YOUTUBE creator gracefully: no error, no scraper call, stamps lastScrapedAt only (PR-A item 2)", async () => {
+  it("SKIPS an unresolvable YOUTUBE creator: no error, no scraper call, stamps lastScrapedAt only", async () => {
+    ytFetch.mockResolvedValueOnce({
+      videos: [],
+      channel: null,
+      skipped: "ambiguous-title",
+      unitsSpent: 0,
+    });
     findUniqueMock.mockResolvedValueOnce({
       id: "c-yt",
       platform: "YOUTUBE",
@@ -117,19 +135,87 @@ describe("refreshPublicCreator — platform guard", () => {
     expect(result.username).toBe("mkbhd");
     expect(result.videosFound).toBe(0);
 
-    // No platform scraper is ever invoked for YouTube.
+    // No OTHER platform's scraper is ever invoked for YouTube.
     expect(tiktokScrape).not.toHaveBeenCalled();
     expect(igRapid).not.toHaveBeenCalled();
     expect(igGraph).not.toHaveBeenCalled();
     expect(igCreatorPostsRapid).not.toHaveBeenCalled();
 
     // The skip returns early — it must NOT write a scrapeError (which would
-    // render as a red error), but per PR-A item 2 it DOES stamp
-    // lastScrapedAt (and nothing else) so the row rotates out of an
-    // orderBy: lastScrapedAt asc selection.
+    // render as a red error), but it DOES stamp lastScrapedAt (and nothing
+    // else) so the row rotates out of an orderBy: lastScrapedAt asc selection.
     expect(updateMock).toHaveBeenCalledTimes(1);
     expect(updateMock).toHaveBeenCalledWith({
       where: { id: "c-yt" },
+      data: { lastScrapedAt: expect.any(Date) },
+    });
+  });
+
+  it("ROUTES a YOUTUBE creator to the Data API source and upserts what it returns", async () => {
+    ytFetch.mockResolvedValueOnce({
+      videos: [
+        {
+          platformVideoId: "yt1",
+          caption: "A real video",
+          thumbnailUrl: "https://yt/1.jpg",
+          mediaUrl: null,
+          postUrl: "https://www.youtube.com/watch?v=yt1",
+          viewCount: 1000,
+          likeCount: 10,
+          commentCount: 1,
+          postedAt: new Date("2026-08-01T00:00:00Z"),
+        },
+      ],
+      channel: {
+        channelId: "UC1",
+        title: "MKBHD",
+        subscriberCount: 42,
+        uploadsPlaylistId: "UU1",
+        thumbnailUrl: null,
+      },
+      skipped: null,
+      unitsSpent: 3,
+    });
+    findUniqueMock.mockResolvedValueOnce({
+      id: "c-yt",
+      platform: "YOUTUBE",
+      username: "mkbhd",
+      graphApiUnavailable: false,
+    });
+
+    const result = await refreshPublicCreator("c-yt");
+
+    expect(result.error).toBeUndefined();
+    expect(result.videosFound).toBe(1);
+    expect(ytFetch).toHaveBeenCalledTimes(1);
+    expect(tiktokScrape).not.toHaveBeenCalled();
+    expect(igCreatorPostsRapidWithCutoff).not.toHaveBeenCalled();
+    // The resolved channel id lands on the creator row in the success write.
+    const lastUpdate = updateMock.mock.calls.at(-1) as unknown as
+      | [{ data: Record<string, unknown> }]
+      | undefined;
+    expect(lastUpdate?.[0].data).toMatchObject({
+      ytChannelId: "UC1",
+      followerCount: 42,
+    });
+  });
+
+  it("still SKIPS FACEBOOK — it has no source at all", async () => {
+    findUniqueMock.mockResolvedValueOnce({
+      id: "c-fb",
+      platform: "FACEBOOK",
+      username: "brandpage",
+      graphApiUnavailable: false,
+    });
+
+    const result = await refreshPublicCreator("c-fb");
+
+    expect(result.error).toBeUndefined();
+    expect(result.videosFound).toBe(0);
+    expect(ytFetch).not.toHaveBeenCalled();
+    expect(tiktokScrape).not.toHaveBeenCalled();
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: "c-fb" },
       data: { lastScrapedAt: expect.any(Date) },
     });
   });

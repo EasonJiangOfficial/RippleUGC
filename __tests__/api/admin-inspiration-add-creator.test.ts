@@ -330,11 +330,11 @@ describe("PUT /api/admin/inspiration — add creator by URL or handle", () => {
     expect(scrapeQueueAdd).not.toHaveBeenCalled();
   });
 
-  // YouTube creators are saved but NOT enqueued (per-account scraping is not
-  // implemented for YouTube). We no longer write a scrapeError — that field
-  // renders as a red error on the creator card, and a not-scraped-by-design
-  // YouTube row is not an error. The `note` carries the admin context instead.
-  it("YouTube creators are saved without a scrapeError and are never enqueued", async () => {
+  // 2026-09-02: YouTube gained the Data API v3 source, so a YouTube row is
+  // saved AND enqueued like any other. The old "scraping is not yet
+  // implemented" note and its no-enqueue short-circuit are gone; the worker
+  // decides, and skips cleanly if the row cannot be resolved to one channel.
+  it("YouTube creators are saved without a scrapeError and ARE enqueued", async () => {
     const res = await PUT(makeReq({ url: "https://youtube.com/@mkbhd" }));
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -342,26 +342,23 @@ describe("PUT /api/admin/inspiration — add creator by URL or handle", () => {
       platform: "YOUTUBE",
       username: "mkbhd",
     });
-    expect(body.queued).toBe(false);
+    expect(body.queued).toBe(true);
     // No red error surfaced for a YouTube row.
     expect(body.creator.scrapeError ?? null).toBeNull();
-    // Informational note still returned for admin context.
-    expect(body.note).toMatch(/YouTube scraping is not yet/);
-    // The TikTok/IG scrape queue must NEVER be called for a YouTube row —
-    // otherwise the worker would fall through to scrapeTikTokInspiration().
-    expect(scrapeQueueAdd).not.toHaveBeenCalled();
-    // Row should be persisted so admins can still curate niche/popular flags.
+    // The stale "not yet implemented" note must not come back.
+    expect(body.note ?? "").not.toMatch(/not yet/);
+    expect(scrapeQueueAdd).toHaveBeenCalledTimes(1);
     expect(store.creators.size).toBe(1);
   });
 
-  it("YouTube creators created via handle+platform also short-circuit (no enqueue)", async () => {
+  it("YouTube creators created via handle+platform are enqueued too", async () => {
     const res = await PUT(
       makeReq({ handle: "mkbhd", platform: "YOUTUBE" }),
     );
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.creator.platform).toBe("YOUTUBE");
-    expect(body.queued).toBe(false);
-    expect(scrapeQueueAdd).not.toHaveBeenCalled();
+    expect(body.queued).toBe(true);
+    expect(scrapeQueueAdd).toHaveBeenCalledTimes(1);
   });
 });

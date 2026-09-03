@@ -240,7 +240,7 @@ describe("pickRefreshBatch", () => {
     // provider cost. FACEBOOK can never take that arm — its own platform
     // filter lists only the platforms PFM supports.
     expect(SCRAPE_ELIGIBLE_CREATOR_WHERE.OR).toEqual([
-      { platform: { notIn: ["YOUTUBE", "FACEBOOK"] } },
+      { platform: { notIn: ["FACEBOOK"] } },
       PFM_SOURCED_CREATOR_WHERE,
     ]);
     expect(

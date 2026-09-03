@@ -16,6 +16,7 @@ import {
 
   X,
   Link as LinkIcon,
+  Youtube,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
@@ -32,7 +33,7 @@ interface InspirationCardProps {
   id: string;
   campaignId: string;
   thumbnailUrl: string | null;
-  platform: "INSTAGRAM" | "TIKTOK";
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
   viewCount: number;
   likeCount: number;
   commentCount: number;
@@ -164,9 +165,22 @@ export function InspirationCard({
   const PlatformIcon =
     platform === "INSTAGRAM" ? (
       <Instagram className="w-3.5 h-3.5 text-[var(--color-instagram)]" />
+    ) : platform === "YOUTUBE" ? (
+      <Youtube className="w-3.5 h-3.5 text-[var(--color-danger)]" />
     ) : (
       <TikTokIcon className="w-3 h-3 text-themed-muted" />
     );
+
+  // One label for all three platforms — the old inline
+  // `platform === "INSTAGRAM" ? "Instagram" : "TikTok"` ternaries silently
+  // relabelled anything that was not Instagram as TikTok, which is exactly the
+  // badge-lying bug lib/platform-display.ts#platformShortLabel documents.
+  const platformLabel =
+    platform === "INSTAGRAM"
+      ? "Instagram"
+      : platform === "YOUTUBE"
+        ? "YouTube"
+        : "TikTok";
 
   return (
     <>
@@ -244,7 +258,7 @@ export function InspirationCard({
               <div className="flex items-center gap-1 text-xs text-themed-muted">
                 {PlatformIcon}
                 <span>
-                  {platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
+                  {platformLabel}
                 </span>
               </div>
               <span className="text-[10px] text-themed-dim">
@@ -347,7 +361,7 @@ export function InspirationCard({
                   </div>
                   <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-black/60 backdrop-blur-sm text-white text-xs px-2.5 py-1 rounded-full">
                     <ExternalLink className="w-3 h-3" />
-                    Open in {platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
+                    Open in {platformLabel}
                   </div>
                 </a>
 
@@ -356,7 +370,7 @@ export function InspirationCard({
                   <div className="flex items-center gap-1.5 text-sm text-themed-muted">
                     {PlatformIcon}
                     <span>
-                      {platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
+                      {platformLabel}
                     </span>
                   </div>
                   <span className="text-xs text-themed-dim">
@@ -381,7 +395,7 @@ export function InspirationCard({
                     ) : (
                       <>
                         <LinkIcon className="w-4 h-4" />
-                        Copy {platform === "INSTAGRAM" ? "Instagram" : "TikTok"} link
+                        Copy {platformLabel} link
                       </>
                     )}
                   </button>

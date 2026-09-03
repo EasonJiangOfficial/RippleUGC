@@ -184,22 +184,33 @@ describe("POST /api/admin/creators", () => {
     expect(queueAddMock.mock.calls[0][1]).toEqual({ creatorId: "plat1" });
   });
 
-  it("skips platforms with no scraper and says which", async () => {
+  it("skips platforms with no source and says which", async () => {
     findManyMock.mockResolvedValueOnce([
-      { id: "yt", platform: "YOUTUBE" },
+      { id: "fb", platform: "FACEBOOK" },
       { id: "tt", platform: "TIKTOK" },
     ]);
 
     const body = await (
-      await POST(postReq({ creatorIds: ["yt", "tt"] }))
+      await POST(postReq({ creatorIds: ["fb", "tt"] }))
     ).json();
 
     expect(body.queued).toBe(1);
     expect(queueAddMock).toHaveBeenCalledTimes(1);
     expect(body.skipped).toContainEqual({
-      creatorId: "yt",
-      reason: "no-scraper:YOUTUBE",
+      creatorId: "fb",
+      reason: "no-scraper:FACEBOOK",
     });
+  });
+
+  it("ENQUEUES a plain YouTube row — it has the Data API v3 source now", async () => {
+    findManyMock.mockResolvedValueOnce([
+      { id: "yt", platform: "YOUTUBE", sourcedFromConnectedAccount: null },
+    ]);
+
+    const body = await (await POST(postReq({ creatorIds: ["yt"] }))).json();
+
+    expect(body.queued).toBe(1);
+    expect(body.skipped).toEqual([]);
   });
 
   it("ENQUEUES a YouTube row that carries a live Post-for-Me source account", async () => {
@@ -236,15 +247,13 @@ describe("POST /api/admin/creators", () => {
       await POST(postReq({ creatorIds: ["yt-live", "yt-orphan", "fb"] }))
     ).json();
 
-    expect(body.queued).toBe(1);
-    expect(body.skipped).toContainEqual({
-      creatorId: "yt-orphan",
-      reason: "no-scraper:YOUTUBE",
-    });
-    expect(body.skipped).toContainEqual({
-      creatorId: "fb",
-      reason: "no-scraper:FACEBOOK",
-    });
+    // Both YouTube rows are enqueued now — the FK one refreshes for free out
+    // of PlatformPost, the orphan one through the Data API v3 source. Only
+    // FACEBOOK, which still has no source at all, is skipped.
+    expect(body.queued).toBe(2);
+    expect(body.skipped).toEqual([
+      { creatorId: "fb", reason: "no-scraper:FACEBOOK" },
+    ]);
   });
 
   it("drops ids that are not in the corpus rather than enqueueing them", async () => {
@@ -311,9 +320,9 @@ describe("POST /api/admin/creators", () => {
   });
 
   it("returns queued: 0 without touching the queue when nothing is eligible", async () => {
-    findManyMock.mockResolvedValueOnce([{ id: "yt", platform: "YOUTUBE" }]);
+    findManyMock.mockResolvedValueOnce([{ id: "fb", platform: "FACEBOOK" }]);
 
-    const body = await (await POST(postReq({ creatorIds: ["yt"] }))).json();
+    const body = await (await POST(postReq({ creatorIds: ["fb"] }))).json();
 
     expect(body.queued).toBe(0);
     expect(queueAddMock).not.toHaveBeenCalled();
