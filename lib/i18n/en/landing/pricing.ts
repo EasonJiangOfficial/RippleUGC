@@ -318,10 +318,15 @@ export const landingPricing = {
   // ── The shared pricing prose (mirrored — see the docblock) ──────────────
   // ⬅️ RETRANSLATED 2026-08-31 to byte-match PLAN_CARD_TAGLINES.lite, which
   // stopped saying "Every feature." when the research agent became MAX-only.
+  // ⬅️ RETRANSLATED AGAIN 2026-09-03 to byte-match PLAN_CARD_TAGLINES.lite,
+  // which stopped promising the inspiration library when the owner moved it to
+  // PRO. Same mechanism as the 2026-08-31 pass one line up.
   "plan.tagline.lite":
-    "Auto-posting and the full inspiration library. No credits, no boosted UGC Deals.",
+    "Auto-posting and Google Drive batch import. No credits, no boosted UGC Deals.",
+  // ⬅️ RETRANSLATED 2026-09-03: PRO's tagline gained the library, which is the
+  // headline thing it now adds over Lite.
   "plan.tagline.pro":
-    "Boosted UGC Deals, plus the credits for hands-on posting and editing.",
+    "The full inspiration library, boosted UGC Deals, and credits for editing.",
   "plan.tagline.max":
     "The API-posting ceiling money can't buy on Pro: 100 a day.",
 
@@ -346,9 +351,13 @@ export const landingPricing = {
   "plan.included.lite.2": "Auto-post to Instagram, TikTok, YouTube & Facebook",
   "plan.included.lite.3": "{refreshes} view refresh per day",
   "plan.included.lite.4": "Google Drive batch import",
-  "plan.included.lite.5": "Video inspiration scraper",
-  // ⛔ NO `lite.6`. "AI research agent" was deleted 2026-08-31 with the bullet
-  // it mirrored (PLAN_LANDING_INCLUDED.lite) — the agent is MAX-only now.
+  // ⛔ NO `lite.5` ANY MORE. "Video inspiration scraper" was deleted 2026-09-03
+  // with the bullet it mirrored (PLAN_LANDING_INCLUDED.lite) — the library is
+  // PRO+ now (owner: *"limit the inspiration page to pro and max plan no
+  // lite"*). `pro.6` and `max.6` are UNTOUCHED and must stay: PRO keeps the
+  // library, so the bullet is now Pro's delta over Lite.
+  // ⛔ AND NO `lite.6`. "AI research agent" was deleted 2026-08-31 with the
+  // bullet it mirrored — the agent is MAX-only, a separate ruling.
 
   "plan.included.pro.0": "{posts} API posts per day, credit-free",
   // ⛳⛳ THE ORDER OF `pro.1` AND `pro.2` IS THE FIX THE OWNER ASKED FOR
@@ -462,7 +471,10 @@ const PLAN_INCLUDED_VARS: Record<SoldTier, Vars> = {
 const PLAN_INCLUDED_COUNT: Record<SoldTier, number> = {
   // ⬅️ lite 7→6 and pro 8→7 on 2026-08-31: both lost their "AI research agent"
   // bullet when the owner narrowed the agent to MAX. `max` is unchanged at 9.
-  lite: 6,
+  // ⬅️ lite 6→5 on 2026-09-03: it lost "Video inspiration scraper" when the
+  // owner narrowed the LIBRARY to PRO. `pro` stays at 7 — PRO keeps that
+  // bullet, and keeping it is what puts the row in Pro's delta over Lite.
+  lite: 5,
   pro: 7,
   max: 9,
 };

@@ -127,6 +127,9 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
           // 2026-08-15: FREE gets neither field — see the note on `stubPlan`
           // below for what this field now gates.
           softwareFeaturesAvailable: false,
+          // 2026-09-03: FREE gets the library field too, and it is false for
+          // the same reason — FREE is in no entitlement set at all.
+          inspirationAvailable: false,
         }),
     });
   }
@@ -148,15 +151,23 @@ function stubPlan(plan: string) {
             // mirrors real PRO/MAX/ADMIN tier membership exactly like the
             // server's isProTierFeatureEligible would for a non-trial user.
             proFeaturesAvailable: plan === "PRO" || plan === "MAX" || plan === "ADMIN",
-            // 2026-08-15: the Sidebar's `proOnly` nav filter (Inspiration) was
-            // repointed at `hasSoftwareFeatureAccess` (`softwareFeaturesAvailable`)
-            // when the owner ruled LITE gets every SOFTWARE feature — only
-            // boosted campaigns and credit-metered work stay PRO+. A paying
-            // LITE subscriber is `softwareFeaturesAvailable: true` even though
-            // `proFeaturesAvailable` (narrowed to VA seats) is false for them,
-            // so this is deliberately a DIFFERENT predicate from the one above.
+            // 2026-08-15: LITE gets every SOFTWARE feature — only boosted
+            // campaigns and credit-metered work stay PRO+. A paying LITE
+            // subscriber is `softwareFeaturesAvailable: true` even though
+            // `proFeaturesAvailable` (narrowed to VA seats) is false, so this
+            // is deliberately a DIFFERENT predicate from the one above. Still
+            // shipped, still true for LITE — it now answers for Drive batch
+            // import, AI Video Feedback and view refreshes.
             softwareFeaturesAvailable:
               plan === "LITE" || plan === "PRO" || plan === "MAX" || plan === "ADMIN",
+            // ⛳ 2026-09-03: the `proOnly` nav filter (Inspiration) moved OFF
+            // the field above and onto this one. Owner: *"limit the inspiration
+            // page to pro and max plan no lite"*. LITE is deliberately excluded
+            // here and deliberately included above — that difference IS the
+            // ruling, and a fixture that sets both the same way would stop
+            // testing it.
+            inspirationAvailable:
+              plan === "PRO" || plan === "MAX" || plan === "ADMIN",
           }),
       });
     }

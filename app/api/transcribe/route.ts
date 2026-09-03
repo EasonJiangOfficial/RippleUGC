@@ -60,7 +60,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ReferenceVideoType } from "@prisma/client";
-import { requireSession } from "@/lib/session";
+import { requireInspirationUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   downloadMediaBytes,
@@ -104,7 +104,16 @@ const bodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const { error: authError, userId } = await requireSession();
+  // ⬅️ WAS `requireSession()` (2026-09-03). Both `referenceType` values it
+  // accepts — TREND_VIDEO and PUBLIC_CREATOR_VIDEO — are INSPIRATION-corpus
+  // rows (see `loadReferenceVideoMedia` below: "both are shared inspiration
+  // content, not user-owned"), so this route is a transcript read path INTO
+  // the library. It was session-only on the reasoning that the corpus behind
+  // it was open to every sold tier; the owner ended that on 2026-09-03
+  // (*"limit the inspiration page to pro and max plan no lite"*), and an
+  // ungated replay would have handed LITE the transcripts of a library it
+  // cannot open — while spending real ASR budget to do it.
+  const { error: authError, userId } = await requireInspirationUser();
   if (authError) return authError;
 
   let body: z.infer<typeof bodySchema>;

@@ -583,18 +583,46 @@ describe("the pricing table does not advertise a difference that no longer exist
     expect(researchRow!.max).toBe(true);
   });
 
-  it("but PRO and LITE keep the inspiration LIBRARY — the corpus is not what narrowed", () => {
-    // The failure this guards against is over-correcting ruling 2 into "Pro
-    // loses inspiration". The owner said the opposite in the same sentence.
-    for (const name of ["Video inspiration scraper", "Google Drive batch auto-import"]) {
-      const row = PLAN_FEATURES.find((r) => r.name === name);
-      expect(row, name).toBeDefined();
-      expect(row!.lite, name).toBe(true);
-      expect(row!.pro, name).toBe(true);
-      expect(row!.max, name).toBe(true);
-    }
+  it("but PRO keeps the inspiration LIBRARY — the corpus is not what the AGENT ruling narrowed", () => {
+    // The failure this guards against is over-correcting ruling 2 ("don't allow
+    // them to have the ripple agent") into "Pro loses inspiration". The owner
+    // said the opposite in the same sentence — *"allow the new pro plan to have
+    // the inspiration page"* — and that half is untouched.
+    //
+    // ⬅️ LITE LEFT THIS ASSERTION ON 2026-09-03, BY A DIFFERENT RULING. Owner,
+    // verbatim: *"limit the inspiration page to pro and max plan no lite,
+    // adjust the pricing cards throughout the interface to reflect this"*. That
+    // is a separate, later decision about a separate tier; it does not touch
+    // ruling 2, and PRO's row is what proves the two were not conflated.
+    // LITE's `false` is pinned in lib/__tests__/pricing-v2-tiers.test.ts, so
+    // nothing here is merely dropped.
+    const inspiration = PLAN_FEATURES.find(
+      (r) => r.name === "Video inspiration scraper",
+    );
+    expect(inspiration, "Video inspiration scraper").toBeDefined();
+    expect(inspiration!.pro, "PRO keeps the library").toBe(true);
+    expect(inspiration!.max, "MAX keeps the library").toBe(true);
+
+    // Drive batch import is untouched by BOTH rulings and still runs the full
+    // ladder — the control that shows how narrow each ruling was.
+    const drive = PLAN_FEATURES.find(
+      (r) => r.name === "Google Drive batch auto-import",
+    );
+    expect(drive, "Google Drive batch auto-import").toBeDefined();
+    expect(drive!.lite).toBe(true);
+    expect(drive!.pro).toBe(true);
+    expect(drive!.max).toBe(true);
+
+    // ⬅️ WAS `expect(liteClaims).toContain("inspiration")`. Inverted, not
+    // deleted: the LITE card must now NOT claim the library, and a revert that
+    // puts the bullet back is the same class of "card and gate disagree" bug
+    // this line has always caught.
     const liteClaims = PLAN_LANDING_INCLUDED.lite.join(" | ").toLowerCase();
-    expect(liteClaims).toContain("inspiration");
+    expect(liteClaims).not.toContain("inspiration");
+    // PRO's card still says it out loud — the positive half of ruling 2.
+    expect(
+      PLAN_LANDING_INCLUDED.pro.join(" | ").toLowerCase(),
+    ).toContain("inspiration");
   });
 });
 

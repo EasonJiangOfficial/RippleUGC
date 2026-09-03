@@ -3078,12 +3078,21 @@ function LandingPageBody() {
                   list that."*
 
                   `planIncludedDelta` drops only the bullets the tier below
-                  states WORD FOR WORD ("Google Drive batch import", "Video
-                  inspiration scraper"). A bullet whose NUMBER moved — 5 UGC
-                  Deals, 60 API posts, 3 refreshes — is a difference and stays,
+                  states WORD FOR WORD ("Google Drive batch import"). A bullet
+                  whose NUMBER moved — 5 UGC Deals, 60 API posts, 3 refreshes —
+                  is a difference and stays,
                   because "everything in Lite" would otherwise promise Lite's
                   numbers. The delta is computed on the ENGLISH source and
-                  applied by index, so every locale drops the same bullets. */}
+                  applied by index, so every locale drops the same bullets.
+
+                  ⬅️ "Video inspiration scraper" USED TO BE IN THAT LIST OF
+                  DROPPED BULLETS and is now the clearest example of the
+                  opposite case (2026-09-03). The owner moved the library to Pro
+                  — *"limit the inspiration page to pro and max plan no lite"* —
+                  so Lite no longer states it, Pro still does, and the delta
+                  PRINTS it under "Everything in Lite, plus:". Nothing here
+                  changed to make that happen: one `false` in PLAN_FEATURES and
+                  one deleted bullet in PLAN_LANDING_INCLUDED.lite did it. */}
               {planInheritLine(t, card.key) ? (
                 <p
                   data-testid="plan-inherit-line"

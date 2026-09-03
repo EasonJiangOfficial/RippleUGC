@@ -3,11 +3,11 @@
  * for the public Inspiration page. Pro-gated.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSoftwareFeatureUser } from "@/lib/plan";
+import { requireInspirationUser } from "@/lib/plan";
 import { listPublishedTrendingFormats } from "@/lib/inspiration/trending-formats";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireSoftwareFeatureUser();
+  const { error } = await requireInspirationUser();
   if (error) return error;
 
   const nicheId = req.nextUrl.searchParams.get("nicheId")?.trim() || undefined;

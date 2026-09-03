@@ -48,15 +48,19 @@ interface PlanState {
   loaded: boolean;
   /**
    * Which Ripple agent this creator gets. `isPro` above is the LIBRARY gate
-   * (software features, LITE included) and stays exactly as it was; this is
-   * the AGENT tier, and the two genuinely differ for a paying LITE
-   * subscriber — who sees the whole library and a limited agent inside it.
+   * (`inspirationAvailable` since 2026-09-03 — PRO / MAX / ADMIN / trial);
+   * this is the AGENT tier, which stops at MAX. The two genuinely differ for a
+   * PRO subscriber, who sees the whole library and the help bot inside it.
+   *
+   * ⬅️ THE COHORT THAT SPLITS THEM CHANGED. It used to be a paying LITE
+   * subscriber (library yes, capped agent); LITE now has neither, so PRO is
+   * the cohort these two fields disagree on.
    *
    * Derived from the SAME `/api/user/plan` payload this component already
    * fetches, through `rippleAgentAccess`, so the page never re-derives an
-   * entitlement the server already computed (`proFeaturesAvailable` is
-   * `isProTierFeatureEligible`, `softwareFeaturesAvailable` is
-   * `isSoftwareFeatureEligible`).
+   * entitlement the server already computed (`inspirationAvailable` is
+   * `isInspirationEligible`, `researchAgentAvailable` is
+   * `isResearchAgentEligible`).
    */
   access: RippleAgentAccess;
 }
@@ -78,7 +82,9 @@ interface NicheApiItem {
  *  3. Discovery sections: Trending Now, Tracked Competitors, Popular
  *     Creators, Trending Formats — each with a distinct accent identity.
  *
- * Free users see a greyed preview with an upgrade CTA (never hidden).
+ * FREE **and LITE** accounts see a greyed preview with an upgrade CTA (never
+ * hidden, never redirected) — see `ProUpgradeGate` at the foot of this file for
+ * why LITE joined that cohort on 2026-09-03.
  */
 export function InspirationCreatorsPage() {
   const [plan, setPlan] = useState<PlanState>({
@@ -93,25 +99,35 @@ export function InspirationCreatorsPage() {
 
   // Fetch plan status to decide gating.
   //
-  // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`, NOT `proFeaturesAvailable`.
-  // The owner named this page first: *"make sure the lite plan has the
-  // inspiration library"*. Every /api/inspiration/* route moved to
-  // `requireSoftwareFeatureUser` in the same commit, so reading the PRO field
-  // here would show a paying LITE creator a greyed upgrade wall in front of a
-  // library the server serves them.
+  // ⚠️ 2026-09-03 — `inspirationAvailable`, AND NOTHING ELSE.
   //
-  // The trial exclusion is UNCHANGED: `isSoftwareFeatureEligible` is the
-  // server's own answer and still EXCLUDES a trial-funded account (the research
-  // agent is not one of the trial's three capabilities), while a genuinely
-  // paying LITE/PRO/MAX/ADMIN account is included. `isMax` is deliberately NOT
-  // read: nothing on this page is Max-only.
+  // Owner, verbatim: *"limit the inspiration page to pro and max plan no lite,
+  // adjust the pricing cards throughout the interface to reflect this"* and
+  // *"also adjust the gating"*. This page is the surface he named.
+  //
+  // ⬅️ IT READ `softwareFeaturesAvailable` FROM 2026-08-15 UNTIL TODAY, under
+  // the opposite ruling (*"make sure the lite plan has the inspiration
+  // library"*). That field still exists and still admits LITE — it now answers
+  // for Drive batch import, AI Video Feedback, Discord/Slack auto-feedback and
+  // view refreshes, which did NOT move. Reading it here would show a LITE
+  // creator the full workspace in front of routes that now 403, which is the
+  // "enabled button that 403s" bug this file's header already warns about,
+  // pointing the other way.
+  //
+  // ⛔ AND NOT `proFeaturesAvailable` EITHER, even though the two agree today.
+  // That field answers the PRO+ human-fulfilment question; this one is the
+  // library's own gate and is the exact predicate `requireInspirationUser`
+  // enforces server-side. See `INSPIRATION_PLANS` (lib/plan-entitlement.ts).
+  //
+  // A TRIAL IS INCLUDED (it resolves to MAX — owner, 2026-08-31: *"Trial gets
+  // max feature set"*). `isMax` is still deliberately not read.
   useEffect(() => {
     let cancelled = false;
     fetch("/api/user/plan")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
-        const hasAccess = Boolean(data?.softwareFeaturesAvailable);
+        const hasAccess = Boolean(data?.inspirationAvailable);
         setPlan({
           isPro: hasAccess,
           loaded: true,
@@ -302,7 +318,24 @@ function ProContent({
  * `NOT_YET_CONVERTED` allowlist in __tests__/design/no-hardcoded-palette.ts.
  */
 
-/** Greyed-out preview + upgrade CTA shown to free users. */
+/**
+ * Greyed-out preview + "Upgrade to Pro" CTA — the page's ONE refusal surface.
+ *
+ * ⚠️ ITS AUDIENCE CHANGED ON 2026-09-03 AND THE COMPONENT DID NOT. It used to
+ * be read only by FREE (lapsed) accounts; a paying LITE subscriber now lands
+ * here too (owner: *"limit the inspiration page to pro and max plan no lite"*).
+ * That is deliberate reuse, not an oversight — this is the existing pattern for
+ * a plan-refused page in this app (greyed preview + CTA, never a hidden nav row
+ * and never a hard redirect), and inventing a second one for LITE would leave
+ * two upsells to keep in step.
+ *
+ * ⛔ ITS COPY MAY NOT PROMISE THE RESEARCH AGENT. It said "The research agent,
+ * live trend feed, competitor tracking..." until today, which was written when
+ * PRO had the agent. PRO has not had it since 2026-08-31 (owner: *"allow the
+ * new pro plan to have the inspiration page but don't allow them to have the
+ * ripple agent"*), so an "Upgrade to Pro" button under that sentence sold a
+ * feature the upgrade does not deliver — a 403 one purchase later.
+ */
 function ProUpgradeGate() {
   return (
     <div className="relative">
@@ -345,8 +378,8 @@ function ProUpgradeGate() {
               Unlock the research desk
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-themed-muted">
-              The research agent, live trend feed, competitor tracking, and
-              niche-curated creators and formats are part of Pro.
+              The live trend feed, competitor tracking, and niche-curated
+              creators and formats are part of Pro.
             </p>
             <Link
               href="/pricing"

@@ -428,6 +428,12 @@ interface PlanData {
   trialUser?: boolean;
   /** Every SOLD tier including LITE — see `hasSoftwareFeatureAccess` below. */
   softwareFeaturesAvailable?: boolean;
+  /**
+   * PRO / MAX / ADMIN / active trial — the inspiration library's own gate
+   * (owner, 2026-09-03). This, not `softwareFeaturesAvailable`, is what the
+   * `proOnly` filter reads; see `hasInspirationAccess` below.
+   */
+  inspirationAvailable?: boolean;
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
@@ -669,14 +675,34 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
   // ⚠️ SEPARATE FROM `hasProAccess` ABOVE, ON PURPOSE (owner, 2026-08-15:
-  // "give LITE everything except boosted"). The SOFTWARE feature set —
-  // inspiration library, research agent, Drive batch import, auto-editing — is
-  // sold on every paid tier INCLUDING LITE, while `hasProAccess` is the
-  // narrower PRO/MAX/ADMIN tier test. Gating a `proOnly` nav row on
-  // `hasProAccess` greys the row out for a paying LITE subscriber whom the
-  // server would happily serve. `/api/user/plan` carries the field (see
-  // lib/plan.ts `softwareFeaturesAvailable`).
-  const hasSoftwareFeatureAccess = Boolean(planData.softwareFeaturesAvailable);
+  // "give LITE everything except boosted"). `hasProAccess` is a TIER test;
+  // the SOFTWARE feature set — Drive batch import, AI Video Feedback,
+  // Discord/Slack auto-feedback, daily view refreshes — is sold on every paid
+  // tier INCLUDING LITE, and gating one of those on `hasProAccess` greys the
+  // control out for a paying LITE subscriber whom the server would happily
+  // serve. `PlanData.softwareFeaturesAvailable` is kept for exactly that next
+  // reader; do not reach for `hasProAccess` instead.
+  //
+  // ⬅️ THE LOCAL THAT USED TO SIT HERE IS GONE (2026-09-03) BECAUSE ITS ONE
+  // READER MOVED, not because the rule changed. It filtered the `proOnly`
+  // Inspiration row; the inspiration library left the software set today
+  // (owner: *"limit the inspiration page to pro and max plan no lite"*) and
+  // that filter now reads `hasInspirationAccess` just below.
+
+  // ⛳ THE `proOnly` FILTER'S FIELD SINCE 2026-09-03, AND ITS ONLY READER.
+  // Owner: *"limit the inspiration page to pro and max plan no lite"*. Exactly
+  // one nav row is `proOnly` — Inspiration — and its gate is now the library's
+  // own boolean, so the flag's NAME is finally accurate: PRO / MAX / ADMIN,
+  // plus a trial (which resolves to MAX server-side, so it is inside the
+  // boolean and needs no `|| trial.isTrialing` here — adding one would
+  // reintroduce the tier-vs-entitlement confusion `hasProAccess` above still
+  // carries for its own callers).
+  //
+  // ⚠️ `hasSoftwareFeatureAccess` IS STILL RIGHT FOR EVERYTHING ELSE and is
+  // deliberately left alone: Drive batch import, AI Video Feedback,
+  // Discord/Slack auto-feedback and view refreshes did NOT move to PRO, so a
+  // future `proOnly`-style row for one of those must read that field, not this.
+  const hasInspirationAccess = Boolean(planData.inspirationAvailable);
   // Coach-ONLY nav (provisioned coaching accounts with no creator life): the
   // org workspace nav everywhere — the org IS their home. The flavor pick is
   // the SAME deterministic home rule as the /login landing
@@ -778,7 +804,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const creatorCoreItems: CreatorNavItem[] = [
     ...creatorCoreNavigation,
   ]
-    .filter((item) => !item.proOnly || hasSoftwareFeatureAccess)
+    .filter((item) => !item.proOnly || hasInspirationAccess)
     /* Onboarding, put away. Owner, 2026-08-28: *"there should be a button to
        basically dismiss onboarding or something That gets rid of the page"* —
        and the nav entry is half of "the page" going away.

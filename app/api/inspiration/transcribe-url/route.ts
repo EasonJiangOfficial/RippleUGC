@@ -9,17 +9,27 @@
  *
  * ## Why this route exists at all
  *
- * `/api/transcribe` takes a `videoId` — a library ROW id — never a URL, and it
- * is deliberately `requireSession()`-only because it merely replays inspiration
- * rows we already hold. That reasoning does NOT survive a URL box, where the
- * user picks arbitrary new media: bolting a resolver onto the session-only
- * route would hand every FREE account unlimited arbitrary-URL scraping plus
- * ASR that paying users fund. So the URL→row step lives here, behind
- * `requireProUser()` and its own per-user rate limit, and hands the resolved
- * row id back to the client, which then drives the unchanged /api/transcribe
- * contract. Every cache and budget on that path (the cross-table transcript
- * cache, the per-user hourly ASR rate limit, and the shared daily ASR budget)
- * stays exactly where it is.
+ * `/api/transcribe` takes a `videoId` — a library ROW id — never a URL. It was
+ * `requireSession()`-only on the reasoning that it merely replays inspiration
+ * rows we already hold; it is `requireInspirationUser()` since 2026-09-03, when
+ * the library itself moved to PRO. That reasoning never survived a URL box
+ * anyway, where the user picks arbitrary NEW media: bolting a resolver onto a
+ * session-only route would have handed every account unlimited arbitrary-URL
+ * scraping plus ASR that paying users fund. So the URL→row step lives here,
+ * behind its own gate and per-user rate limit, and hands the resolved row id
+ * back to the client, which then drives the unchanged /api/transcribe contract.
+ * Every cache and budget on that path (the cross-table transcript cache, the
+ * per-user hourly ASR rate limit, and the shared daily ASR budget) stays
+ * exactly where it is.
+ *
+ * ⬅️ THE GATE IS `requireInspirationUser()` NOW, NOT `requireProUser()`
+ * (2026-09-03). The two admit the identical three plans today, so this is not
+ * a behaviour change — it is a NAMING one, and it is the point: this route is
+ * the inspiration library's URL intake, so it must move with the LIBRARY's
+ * rule and not with the unrelated PRO+ human-fulfilment rule that
+ * `requireProUser` exists to express. See `INSPIRATION_PLANS`
+ * (lib/plan-entitlement.ts) for why the two sets are kept apart even though
+ * they currently hold the same three strings.
  *
  * ## This route WRITES
  *
@@ -35,7 +45,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireProUser } from "@/lib/plan";
+import { requireInspirationUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   resolvePublicCreatorVideoFromUrl,
@@ -50,7 +60,7 @@ const bodySchema = z
   .strict();
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireInspirationUser();
   if (error) return error;
 
   const rl = await checkRateLimit(`inspiration-transcribe-url:${userId}`, {

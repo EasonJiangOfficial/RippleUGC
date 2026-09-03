@@ -19,7 +19,7 @@ const requireProUserMock = vi.fn();
 const listInspirationVideosMock = vi.fn();
 
 vi.mock("@/lib/plan", () => ({
-  requireSoftwareFeatureUser: () => requireProUserMock(),
+  requireInspirationUser: () => requireProUserMock(),
 }));
 
 vi.mock("@/lib/inspiration/videos-list", () => ({

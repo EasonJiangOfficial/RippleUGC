@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const {
-  requireSessionMock,
+  requireGateMock,
   checkRateLimitMock,
   resolvePlayableVideoUrlMock,
   trendVideoFindUniqueMock,
@@ -25,7 +25,7 @@ const {
   trendingFormatExampleVideoFindUniqueMock,
   trendingFormatExampleVideoUpdateMock,
 } = vi.hoisted(() => ({
-  requireSessionMock: vi.fn(),
+  requireGateMock: vi.fn(),
   checkRateLimitMock: vi.fn(),
   resolvePlayableVideoUrlMock: vi.fn(),
   trendVideoFindUniqueMock: vi.fn(),
@@ -36,7 +36,7 @@ const {
   trendingFormatExampleVideoUpdateMock: vi.fn(),
 }));
 
-vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
+vi.mock("@/lib/plan", () => ({ requireInspirationUser: requireGateMock }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
 // Same isolation this file already applies to session / rate-limit / prisma:
 // importing the real module would construct live BullMQ Queues (and therefore
@@ -77,7 +77,7 @@ function ctx(id: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+  requireGateMock.mockResolvedValue({ userId: "u1", error: null });
   checkRateLimitMock.mockResolvedValue({ allowed: true });
 });
 
@@ -85,7 +85,7 @@ describe("GET /api/inspiration/video/[id]/play — auth + input gating", () => {
   it("returns the session error unmodified when not authed", async () => {
     const NextResponse = (await import("next/server")).NextResponse;
     const authError = NextResponse.json({ error: "unauthorized" }, { status: 401 });
-    requireSessionMock.mockResolvedValue({ userId: null, error: authError });
+    requireGateMock.mockResolvedValue({ userId: null, error: authError });
     const res = await GET(makeReq("v1", "source=TREND_VIDEO"), ctx("v1"));
     expect(res.status).toBe(401);
     expect(trendVideoFindUniqueMock).not.toHaveBeenCalled();

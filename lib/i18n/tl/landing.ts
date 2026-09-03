@@ -618,10 +618,13 @@ export const landing = {
 
 
   // ── Ang pinagsasaluhang pricing prose ──────────────────────────────────
+  // ⬅️ BOTH RETRANSLATED 2026-09-03: the inspiration library moved from Lite to
+  // Pro, so Lite's tagline names Drive batch import instead and Pro's leads
+  // with the library. Mirrors PLAN_CARD_TAGLINES in lib/pricing-display.ts.
   "plan.tagline.lite":
-    "Auto-posting at ang buong inspiration library. Walang credits, walang boosted UGC Deal.",
+    "Auto-posting at batch import mula sa Google Drive. Walang credits, walang boosted UGC Deal.",
   "plan.tagline.pro":
-    "Mga boosted UGC Deal, kasama ang credits para sa hands-on na pag-post at pag-edit.",
+    "Ang buong inspiration library, mga boosted UGC Deal, at credits para sa pag-edit.",
   "plan.tagline.max":
     "Ang API-posting na hangganan na hindi mabibili sa Pro: 100 kada araw.",
 
@@ -640,7 +643,8 @@ export const landing = {
     "Auto-post sa Instagram, TikTok, YouTube at Facebook",
   "plan.included.lite.3": "{refreshes} view refresh kada araw",
   "plan.included.lite.4": "Batch import mula sa Google Drive",
-  "plan.included.lite.5": "Scraper ng video na pagkukunan ng ideya",
+  // ⛔ `lite.5` DELETED 2026-09-03, mirroring the English source: the video
+  // inspiration scraper is PRO+ now. `pro.6` keeps it.
 
   "plan.included.pro.0": "{posts} API post kada araw, walang credit",
   "plan.included.pro.1": "{deals} UGC Deal, boosted o normal",

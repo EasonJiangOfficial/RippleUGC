@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const {
-  requireSessionMock,
+  requireGateMock,
   checkRateLimitMock,
   transcribeQueueGetJobMock,
   loadReferenceVideoMediaMock,
@@ -27,7 +27,7 @@ const {
   downloadMediaBytesMock,
   transcribeBufferWithGroqDetailedMock,
 } = vi.hoisted(() => ({
-  requireSessionMock: vi.fn(),
+  requireGateMock: vi.fn(),
   checkRateLimitMock: vi.fn(),
   transcribeQueueGetJobMock: vi.fn(),
   loadReferenceVideoMediaMock: vi.fn(),
@@ -36,7 +36,7 @@ const {
   transcribeBufferWithGroqDetailedMock: vi.fn(),
 }));
 
-vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
+vi.mock("@/lib/plan", () => ({ requireInspirationUser: requireGateMock }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
 vi.mock("@/lib/queue", () => ({
   transcribeQueue: { getJob: transcribeQueueGetJobMock },
@@ -128,7 +128,7 @@ function makeReq(body: unknown): NextRequest {
 beforeEach(() => {
   vi.clearAllMocks();
   transcriptCacheStore.clear();
-  requireSessionMock.mockResolvedValue({ userId: "user-1", error: null });
+  requireGateMock.mockResolvedValue({ userId: "user-1", error: null });
   checkRateLimitMock.mockResolvedValue({ allowed: true, remaining: 19, retryAfterSec: 0 });
   transcribeQueueGetJobMock.mockResolvedValue(null);
   process.env.GROQ_API_KEY = "gsk_test";

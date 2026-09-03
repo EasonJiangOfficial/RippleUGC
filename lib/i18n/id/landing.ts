@@ -589,10 +589,13 @@ export const landing = {
     "Sama seperti Pro di volume ini. Max menambah {extraPosts} posting per hari untuk saat kamu melewatinya, dan memanaskan {maxAccounts} set akun dibanding {proAccounts} milik Pro.",
 
 
+  // ⬅️ BOTH RETRANSLATED 2026-09-03: the inspiration library moved from Lite to
+  // Pro, so Lite's tagline names Drive batch import instead and Pro's leads
+  // with the library. Mirrors PLAN_CARD_TAGLINES in lib/pricing-display.ts.
   "plan.tagline.lite":
-    "Posting otomatis dan pustaka inspirasi lengkap. Tanpa kredit, tanpa UGC Deal boosted.",
+    "Posting otomatis dan impor massal dari Google Drive. Tanpa kredit, tanpa UGC Deal boosted.",
   "plan.tagline.pro":
-    "UGC Deal boosted, plus kredit untuk posting dan editing yang dikerjakan tim.",
+    "Pustaka inspirasi lengkap, UGC Deal boosted, dan kredit untuk editing.",
   "plan.tagline.max":
     "Batas posting lewat API yang tidak bisa dibeli di Pro: 100 per hari.",
 
@@ -611,7 +614,8 @@ export const landing = {
     "Posting otomatis ke Instagram, TikTok, YouTube & Facebook",
   "plan.included.lite.3": "{refreshes} pembaruan views per hari",
   "plan.included.lite.4": "Impor massal dari Google Drive",
-  "plan.included.lite.5": "Scraper inspirasi video",
+  // ⛔ `lite.5` DELETED 2026-09-03, mirroring the English source: the video
+  // inspiration scraper is PRO+ now. `pro.6` keeps it.
 
   "plan.included.pro.0": "{posts} posting lewat API per hari, tanpa kredit",
   "plan.included.pro.1": "{deals} Kerja Sama UGC, boosted atau normal",

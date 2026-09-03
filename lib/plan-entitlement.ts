@@ -399,3 +399,58 @@ export function isResearchAgentPlan(plan: Plan): boolean {
 export function isResearchAgentEligible(user: EffectivePlanUser): boolean {
   return isResearchAgentPlan(effectivePlan(user));
 }
+
+/**
+ * ═══ THE INSPIRATION LIBRARY IS A PRO FEATURE (owner, 2026-09-03) ══════════
+ * Verbatim: *"limit the inspiration page to pro and max plan no lite, adjust
+ * the pricing cards throughout the interface to reflect this"*, and *"also
+ * adjust the gating"*.
+ *
+ * ⚠️ THIS CARVES INSPIRATION OUT OF {@link SOFTWARE_FEATURE_PLANS}, WHICH IS
+ * OTHERWISE UNCHANGED. The 2026-08-15 ruling (*"give LITE everything except
+ * boosted"*) named the inspiration library FIRST — *"make sure the lite plan
+ * has the inspiration library"* — and today's ruling reverses that ONE row.
+ * Everything else LITE gained in that pass (Drive batch import, AI Video
+ * Feedback, Discord/Slack auto-feedback, daily view refreshes) stays on LITE,
+ * so `SOFTWARE_FEATURE_PLANS` keeps LITE and keeps its other callers.
+ *
+ * ⛔ IT IS NOT `PRO_TIER_PLANS`, EVEN THOUGH IT HOLDS THE SAME THREE STRINGS.
+ * That set answers "is this a human-fulfilment or credit-metered PRO+ thing?"
+ * and its own docblock forbids widening it to fix a LITE denial. This one
+ * answers "may this account open the inspiration library?". Two different
+ * questions, two named sets — the same discipline `RESEARCH_AGENT_PLANS`
+ * follows one block up, and the reason a future re-widening of either cannot
+ * silently move the other.
+ *
+ * ⚠️ THE AGENT IS STILL STRICTER, AND BOTH RULINGS ARE LIVE.
+ * `RESEARCH_AGENT_PLANS` (MAX / ADMIN) is a strict SUBSET of this set: PRO may
+ * browse the library but may not run the Ask agent (owner, 2026-08-31). They
+ * compose in `rippleAgentAccess` (lib/agent/ripple-agent-route.ts), which
+ * refuses "full" unless BOTH booleans are true.
+ *
+ * A trial resolves to `"MAX"` in `effectivePlan` and therefore keeps the
+ * library — ruling 1 of 2026-08-31 (*"Trial gets max feature set"*) landing
+ * here unchanged. FREE, the terminal lapsed state, is absent, so a spent trial
+ * loses the library along with everything else.
+ */
+export const INSPIRATION_PLANS: readonly Plan[] = ["PRO", "MAX", "ADMIN"];
+
+/** True when an already-resolved effective plan may open the inspiration library. */
+export function isInspirationPlan(plan: Plan): boolean {
+  return INSPIRATION_PLANS.includes(plan);
+}
+
+/**
+ * Is this account entitled to the inspiration library — the page, the corpus,
+ * search, trending, formats, niches, popular creators, video playback and
+ * insights, and the transcript replays that serve them?
+ *
+ * Shipped to the client as `inspirationAvailable` on `GET /api/user/plan` and
+ * `GET /api/user/profile`. The client MIRRORS that boolean rather than
+ * re-deriving a plan name — the same property that stopped the client and
+ * server drifting apart on 2026-08-29, and the reason `researchAgentAvailable`
+ * is shaped this way too.
+ */
+export function isInspirationEligible(user: EffectivePlanUser): boolean {
+  return isInspirationPlan(effectivePlan(user));
+}

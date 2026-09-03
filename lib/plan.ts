@@ -30,6 +30,9 @@ import {
   EFFECTIVE_PLAN_SELECT,
   effectivePlan,
   type EffectivePlanUser,
+  INSPIRATION_PLANS,
+  isInspirationEligible,
+  isInspirationPlan,
   isMaxTierPlan,
   isProTierFeatureEligible,
   isProTierPlan,
@@ -209,6 +212,9 @@ export const PLAN_LIMITS = {
 export {
   EFFECTIVE_PLAN_SELECT,
   effectivePlan,
+  INSPIRATION_PLANS,
+  isInspirationEligible,
+  isInspirationPlan,
   isMaxTierPlan,
   isProTierFeatureEligible,
   isProTierPlan,
@@ -1016,6 +1022,43 @@ export async function requireResearchAgentUser(): Promise<{
 }
 
 /**
+ * The route guard for the INSPIRATION LIBRARY — PRO, MAX, ADMIN and an active
+ * trial (owner, 2026-09-03: *"limit the inspiration page to pro and max plan
+ * no lite"*, *"also adjust the gating"*).
+ *
+ * ⛔ NOT `requireSoftwareFeatureUser`, which is what every one of these routes
+ * called until today and which admits LITE. That guard is still the DEFAULT
+ * for a new software feature and still correct for Drive batch import, AI
+ * Video Feedback, Discord/Slack auto-feedback and view refreshes — the
+ * inspiration library is the one row the owner carved back out of it.
+ *
+ * ⛔ AND NOT `requireProUser`, whose set happens to hold the same three
+ * strings. See {@link INSPIRATION_PLANS} (lib/plan-entitlement.ts) for why the
+ * rule gets its own named set rather than borrowing one that answers a
+ * different question.
+ *
+ * THIS IS THE SINGLE SERVER GATE FOR THE WHOLE LIBRARY. Every route under
+ * `app/api/inspiration/**` calls it, and so does `POST /api/transcribe`, which
+ * replays inspiration rows (`TrendVideo` / `PublicCreatorVideo`) and was
+ * `requireSession()`-only on the reasoning that the corpus behind it was
+ * already open to every sold tier. That reasoning expired today.
+ *
+ * ⚠️ THE ASK ROUTES STAY STRICTER. They keep `requireResearchAgentUser`
+ * (MAX / ADMIN / trial) — PRO gets the library but not the agent (owner,
+ * 2026-08-31). Do not "simplify" the three Ask routes onto this guard.
+ *
+ * Its client twin is `inspirationAvailable` on `GET /api/user/plan` and
+ * `GET /api/user/profile`. Both come from `isInspirationEligible`, so
+ * admission and the rendered page cannot disagree.
+ */
+export async function requireInspirationUser(): Promise<{
+  userId: string | null;
+  error: NextResponse | null;
+}> {
+  return requirePlanAccess(INSPIRATION_PLANS, "Pro");
+}
+
+/**
  * ⚠️ TOMBSTONE — NO FEATURE GATE MAY CALL THIS (2026-08).
  *
  * As of the PRO/MAX feature-parity pass this has ZERO non-test callers, and
@@ -1443,6 +1486,21 @@ export async function getPlanStatus(userId: string) {
   // `requireResearchAgentUser` route guard uses, computed once here.
   const researchAgentAvailable = isResearchAgentEligible(entitlementUser);
 
+  // ⚠️ NEW 2026-09-03 — THE INSPIRATION LIBRARY'S OWN FIELD. The library left
+  // the software set today (owner: *"limit the inspiration page to pro and max
+  // plan no lite"*), so it is no longer answerable by
+  // `softwareFeaturesAvailable` — that field still admits LITE and must, for
+  // the five OTHER features in the set. Any client surface that renders
+  // inspiration content reads THIS.
+  //
+  // The three booleans now form a strict ladder on the same account:
+  //   softwareFeaturesAvailable  LITE / PRO / MAX / ADMIN / trial
+  //   inspirationAvailable              PRO / MAX / ADMIN / trial
+  //   researchAgentAvailable                  MAX / ADMIN / trial
+  // Reading the wrong rung is the drift this file keeps paying for; each one
+  // is the exact predicate its matching route guard enforces.
+  const inspirationAvailable = isInspirationEligible(entitlementUser);
+
   const creditMetered = isCreditMeteredUser({ ...user, plan });
 
   // Best-effort, one-time "you have free boosted campaign slots" nudge — see
@@ -1469,6 +1527,7 @@ export async function getPlanStatus(userId: string) {
     isMax,
     proFeaturesAvailable,
     softwareFeaturesAvailable,
+    inspirationAvailable,
     researchAgentAvailable,
     isVaManaged,
     isAdmin,
@@ -1662,8 +1721,11 @@ export function impersonationViewPlanStatus() {
     // 2026-08-15) does not silently see `undefined` and grey itself out inside
     // a view-as session.
     softwareFeaturesAvailable: true,
+    // A MAX-level render has the inspiration library (2026-09-03), so a leader
+    // viewing-as sees the library the creator would. Same reasoning as above.
+    inspirationAvailable: true,
     // A MAX-level render has the research agent, so a leader viewing-as sees
-    // the same agent the creator would. Same reasoning as the two fields above.
+    // the same agent the creator would. Same reasoning as the fields above.
     researchAgentAvailable: true,
     // MAX is credit-metered (lib/credits/plans.ts) — kept consistent with the
     // real getPlanStatus field rather than hand-picking `true`, so a future

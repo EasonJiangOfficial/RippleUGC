@@ -97,7 +97,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
+import { requireInspirationUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   resolvePlayableVideoUrl,
@@ -241,7 +241,13 @@ interface ProbeBody {
 }
 
 export async function GET(req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  // ⬅️ WAS `requireSession()` (2026-09-03) — see the insights sibling for the
+  // full note. Playback resolves an inspiration-corpus row and can trigger a
+  // PAID RapidAPI re-scrape on a cache miss, so leaving it session-only after
+  // the library moved to PRO would have let a LITE account spend provider
+  // budget on a library it can no longer open. `userId` still comes back from
+  // the guard, so both rate-limit buckets below are unchanged.
+  const { userId, error } = await requireInspirationUser();
   if (error) return error;
 
   const probe = req.nextUrl.searchParams.get("probe") === "1";

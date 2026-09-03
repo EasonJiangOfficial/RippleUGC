@@ -164,7 +164,18 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // have, they should just say 'everything in Lite' or 'everything in Pro'"*).
   // ONE key for both tiers — the plan name is a token. Translated in hi, tl,
   // ur and id in the same commit; nothing parked as pending.
-  landing: 513,
+  //
+  // ⬅️ 513 -> 512 (2026-09-03). THE SAME LEGITIMATE CASE AS 461 -> 459 ABOVE:
+  // the ENGLISH source deleted the key, so Indonesian mirrored a deletion
+  // rather than shrinking. `plan.included.lite.5` was "Video inspiration
+  // scraper", removed from the LITE card when the owner narrowed the library to
+  // PRO (*"limit the inspiration page to pro and max plan no lite, adjust the
+  // pricing cards throughout the interface to reflect this"*).
+  // `plan.included.pro.6` and `plan.included.max.6` are UNTOUCHED — PRO keeps
+  // the library, which is what puts the bullet in Pro's delta over Lite.
+  // Lowering this literal for any OTHER reason is the exact regression it
+  // exists to catch: check `lib/i18n/en/**` no longer defines the key first.
+  landing: 512,
 };
 
 describe("the Indonesian catalogue", () => {

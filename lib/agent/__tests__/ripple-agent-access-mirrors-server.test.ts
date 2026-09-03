@@ -31,8 +31,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { rippleAgentAccess } from "@/lib/agent/ripple-agent-route";
 import {
+  INSPIRATION_PLANS,
   RESEARCH_AGENT_PLANS,
   SOFTWARE_FEATURE_PLANS,
+  isInspirationEligible,
   isProTierFeatureEligible,
   isResearchAgentEligible,
   isSoftwareFeatureEligible,
@@ -84,9 +86,21 @@ describe("the ask route's ADMISSION gate is the RESEARCH-AGENT set", () => {
     }
   });
 
-  it("the LIBRARY is NOT gated by it — PRO and LITE keep the inspiration page", () => {
-    // The owner's ruling is about the AGENT, not the corpus. Every other
-    // /api/inspiration/* route stays on the software gate.
+  it("the LIBRARY is NOT gated by it — PRO keeps the inspiration page", () => {
+    // The 2026-08-31 ruling is about the AGENT, not the corpus, and that is
+    // still true: no library route may borrow the agent's guard, or PRO loses
+    // the page the owner explicitly gave it.
+    //
+    // ⬅️ THE ASSERTED GUARD CHANGED 2026-09-03. It was
+    // `requireSoftwareFeatureUser` (which admits LITE); it is now
+    // `requireInspirationUser` (PRO / MAX / ADMIN / trial), because the owner
+    // moved the library one rung up: *"limit the inspiration page to pro and
+    // max plan no lite"*, *"also adjust the gating"*.
+    //
+    // ⚠️ THE POINT OF THE CASE IS UNCHANGED AND IS THE `not` LINE. The library
+    // and the agent must sit on DIFFERENT guards; PRO is the tier that proves
+    // it, and collapsing these routes onto `requireResearchAgentUser` would
+    // silently take the page off PRO again.
     for (const rel of [
       "app/api/inspiration/search/route.ts",
       "app/api/inspiration/videos/route.ts",
@@ -94,19 +108,76 @@ describe("the ask route's ADMISSION gate is the RESEARCH-AGENT set", () => {
       "app/api/inspiration/popular-creators/route.ts",
     ]) {
       const src = read(rel);
-      expect(src, rel).toContain("requireSoftwareFeatureUser");
+      expect(src, rel).toContain("requireInspirationUser");
       expect(src, rel).not.toContain("requireResearchAgentUser");
     }
   });
 
-  it("RESEARCH_AGENT_PLANS is MAX + ADMIN, and LITE/PRO are still in the software set", () => {
+  it("EVERY library route is on the ONE named library guard — no session-only holes", () => {
+    // ⬅️ NEW 2026-09-03. Owner: *"also adjust the gating"*. The routes below
+    // were NOT on a plan gate before today — three were `requireSession()`-only
+    // and one was `requireProUser()` — each for a reason that was correct while
+    // the corpus was open to every sold tier and expired the moment it was not.
+    // Enumerated by name because that reasoning ("it only replays rows the
+    // caller can already list") is exactly the argument that will be made again
+    // for the next route, and it is only ever as true as the listing gate.
+    for (const rel of [
+      // was requireSession()
+      "app/api/inspiration/video/[id]/insights/route.ts",
+      "app/api/inspiration/video/[id]/play/route.ts",
+      "app/api/transcribe/route.ts",
+      // was requireProUser() — same three plans, wrong question
+      "app/api/inspiration/transcribe-url/route.ts",
+      // library-wide listing reached through a campaign id
+      "app/api/campaigns/[id]/inspiration/niche-videos/route.ts",
+    ]) {
+      const src = read(rel);
+      expect(src, rel).toContain("await requireInspirationUser()");
+      expect(src, `${rel} must not fall back to a session-only gate`).not.toContain(
+        "await requireSession()",
+      );
+    }
+  });
+
+  it("CAMPAIGN inspiration did NOT move — a UGC Deal's own sources stay on LITE", () => {
+    // ⬅️ NEW 2026-09-03, and it is the scope fence for today's ruling. The
+    // owner narrowed the shared LIBRARY. A campaign's own scraped reference
+    // videos are a different feature that LITE pays for with its UGC Deals, and
+    // "finish the job by moving every route with `inspiration` in its path"
+    // would take those away from a paying tier without anybody asking.
+    for (const rel of [
+      "app/api/campaigns/[id]/inspiration/route.ts",
+      "app/api/campaigns/[id]/inspiration/scrape-all/route.ts",
+      "app/api/campaigns/[id]/inspiration/[sourceId]/scrape/route.ts",
+      "app/api/campaigns/[id]/inspiration/[sourceId]/retry/route.ts",
+    ]) {
+      const src = read(rel);
+      expect(src, rel).toContain("requireSoftwareFeatureUser");
+      expect(src, rel).not.toContain("requireInspirationUser");
+    }
+  });
+
+  it("the three sets are a strict LADDER, and LITE sits on exactly one rung", () => {
     expect([...RESEARCH_AGENT_PLANS].sort()).toEqual(["ADMIN", "MAX"]);
+    // ⛳ NEW RUNG, 2026-09-03 (owner: *"limit the inspiration page to pro and
+    // max plan no lite"*). It sits BETWEEN the two that already existed.
+    expect([...INSPIRATION_PLANS].sort()).toEqual(["ADMIN", "MAX", "PRO"]);
+    // ⚠️ AND LITE IS STILL HERE. Today's ruling took ONE feature out of the
+    // software set's marketed list; it did not take LITE out of the set. If
+    // this line ever has to change, four other paid features moved with it.
     expect([...SOFTWARE_FEATURE_PLANS].sort()).toEqual([
       "ADMIN",
       "LITE",
       "MAX",
       "PRO",
     ]);
+    // The containments the resolver's admission-then-depth order depends on.
+    for (const p of RESEARCH_AGENT_PLANS) {
+      expect(INSPIRATION_PLANS).toContain(p);
+    }
+    for (const p of INSPIRATION_PLANS) {
+      expect(SOFTWARE_FEATURE_PLANS).toContain(p);
+    }
   });
 
   it("the depth split inside the route is still a PREDICATE, not a hard-coded true", () => {
@@ -118,14 +189,24 @@ describe("the ask route's ADMISSION gate is the RESEARCH-AGENT set", () => {
 describe("the client resolver mirrors the server predicates, field for field", () => {
   it("reads the payload fields getPlanStatus computes FROM them", () => {
     // The link that makes the mirror hold without re-deriving a plan name.
+    // ⬅️ THE ADMISSION FIELD IS `inspirationAvailable` SINCE 2026-09-03. The
+    // resolver's door is the LIBRARY's, and the library left the software set
+    // that day, so pinning `softwareFeaturesAvailable` here would pin the
+    // client to a boolean that still admits LITE.
     expect(PLAN).toContain(
-      "const softwareFeaturesAvailable = isSoftwareFeatureEligible(",
+      "const inspirationAvailable = isInspirationEligible(",
     );
     expect(PLAN).toContain(
       "const researchAgentAvailable = isResearchAgentEligible(",
     );
+    // The software field is still computed and still shipped — it answers for
+    // the four features that did NOT move — so its absence would be a real
+    // regression even though the resolver no longer reads it.
+    expect(PLAN).toContain(
+      "const softwareFeaturesAvailable = isSoftwareFeatureEligible(",
+    );
     expect(CLIENT_GATE).toContain("researchAgentAvailable");
-    expect(CLIENT_GATE).toContain("softwareFeaturesAvailable");
+    expect(CLIENT_GATE).toContain("inspirationAvailable");
   });
 
   it("⛔ names no plan anywhere in its body — that is the anti-drift property", () => {
@@ -136,7 +217,7 @@ describe("the client resolver mirrors the server predicates, field for field", (
       /\/\/[^\n]*/g,
       "",
     );
-    expect(body).toContain("softwareFeaturesAvailable");
+    expect(body).toContain("inspirationAvailable");
     for (const name of ["MAX", "PRO", "LITE", "ADMIN", "isMax"]) {
       expect(body, `rippleAgentAccess must not read ${name}`).not.toContain(
         name,
@@ -170,32 +251,61 @@ describe("the client resolver mirrors the server predicates, field for field", (
   };
 
   it.each([
-    // tier, software (library), research agent, client level
+    // tier, library (inspiration), research agent, client level
     ["FREE", false, false, "help"],
-    // ⚠️ LITE MOVED 2026-08-31. It used to resolve to "limited" — a capped
-    // research agent. PRO is now denied the agent outright, and the cheaper
-    // tier cannot keep a feature the tier above it is refused, so LITE moves
-    // with it. Nothing resolves to "limited" today.
-    ["LITE", true, false, "help"],
-    // ⚠️ PRO IS THE RULING: *"Allow the new pro plan to have the inspiration
-    // page but don't allow them to have the ripple agent"* (owner, 2026-08-31).
+    // ⚠️ LITE'S LIBRARY COLUMN FLIPPED true -> false ON 2026-09-03. Owner,
+    // verbatim: *"limit the inspiration page to pro and max plan no lite"*.
+    // The row already read `false` for the agent (2026-08-31, when the agent
+    // stopped at MAX and LITE moved with PRO rather than keep a feature the
+    // tier above it is refused); today LITE loses the corpus underneath it too,
+    // so it is refused at the door rather than admitted and handed the help bot.
+    //
+    // ⛳ THE COLUMN ITSELF CHANGED MEANING. It was `isSoftwareFeatureEligible`
+    // — which still admits LITE and still must, for Drive batch import, AI
+    // Video Feedback, Discord/Slack auto-feedback and view refreshes. The
+    // resolver's admission question is the LIBRARY's, so the column is
+    // `isInspirationEligible` now and the two are asserted separately below.
+    ["LITE", false, false, "help"],
+    // ⚠️ PRO IS THE 2026-08-31 RULING, AND IT SURVIVES TODAY'S: *"Allow the new
+    // pro plan to have the inspiration page but don't allow them to have the
+    // ripple agent"*. PRO is now the ONLY tier where the two columns disagree.
     ["PRO", true, false, "help"],
     ["MAX", true, true, "full"],
     ["ADMIN", true, true, "full"],
   ] as const)(
-    "a paying %s account: software=%s research=%s -> %s",
-    (plan, software, research, expected) => {
+    "a paying %s account: library=%s research=%s -> %s",
+    (plan, library, research, expected) => {
       const user = paying(plan);
-      expect(isSoftwareFeatureEligible(user)).toBe(software);
+      expect(isInspirationEligible(user)).toBe(library);
       expect(isResearchAgentEligible(user)).toBe(research);
       expect(
         rippleAgentAccess({
           researchAgentAvailable: isResearchAgentEligible(user),
-          softwareFeaturesAvailable: isSoftwareFeatureEligible(user),
+          inspirationAvailable: isInspirationEligible(user),
         }),
       ).toBe(expected);
     },
   );
+
+  /**
+   * ⛳ THE SOFTWARE SET DID NOT MOVE, AND LITE STILL HAS IT (2026-09-03).
+   *
+   * Pinned as its own case because the row above stopped asserting it, and an
+   * absent assertion is how a scoped ruling silently becomes a broad one. The
+   * owner narrowed ONE feature out of `SOFTWARE_FEATURE_PLANS`; if a later
+   * change drops LITE from that set entirely, Drive batch import, AI Video
+   * Feedback, Discord/Slack auto-feedback and daily view refreshes all vanish
+   * for a paying subscriber at once, and nothing else in the tree would say so.
+   */
+  it.each([
+    ["FREE", false],
+    ["LITE", true],
+    ["PRO", true],
+    ["MAX", true],
+    ["ADMIN", true],
+  ] as const)("a paying %s account keeps software features: %s", (plan, ok) => {
+    expect(isSoftwareFeatureEligible(paying(plan))).toBe(ok);
+  });
 
   it("a TRIAL account gets the FULL agent — owner, 2026-08-31: 'Trial gets max feature set'", () => {
     // ⚠️ THIS REVERSES THE 2026-08-14 RULING recorded in lib/plan-entitlement.ts.
@@ -205,11 +315,17 @@ describe("the client resolver mirrors the server predicates, field for field", (
     // agrees with it.
     expect(isSoftwareFeatureEligible(TRIAL)).toBe(true);
     expect(isProTierFeatureEligible(TRIAL)).toBe(true);
+    // ⛳ ADDED 2026-09-03: the trial keeps the LIBRARY through the same
+    // mechanism — `effectivePlan` resolves it to MAX, and MAX is in
+    // INSPIRATION_PLANS. Pinned because today's narrowing is the exact kind of
+    // change that re-hides the Inspiration row from a trialling account, which
+    // is the live bug the 2026-08-31 ruling was reported against.
+    expect(isInspirationEligible(TRIAL)).toBe(true);
     expect(isResearchAgentEligible(TRIAL)).toBe(true);
     expect(
       rippleAgentAccess({
         researchAgentAvailable: isResearchAgentEligible(TRIAL),
-        softwareFeaturesAvailable: isSoftwareFeatureEligible(TRIAL),
+        inspirationAvailable: isInspirationEligible(TRIAL),
       }),
     ).toBe("full");
   });
@@ -225,6 +341,7 @@ describe("the client resolver mirrors the server predicates, field for field", (
     // ⛳ THE OWNER'S CASE first: five published, days left, full access.
     const fiveOut: EffectivePlanUser = { ...TRIAL, trialPostsPublished: 5 };
     expect(isSoftwareFeatureEligible(fiveOut)).toBe(true);
+    expect(isInspirationEligible(fiveOut)).toBe(true);
     expect(isResearchAgentEligible(fiveOut)).toBe(true);
 
     const spent: EffectivePlanUser = {
@@ -232,11 +349,15 @@ describe("the client resolver mirrors the server predicates, field for field", (
       trialEndsAt: new Date(Date.now() - 86_400_000),
     };
     expect(isSoftwareFeatureEligible(spent)).toBe(false);
+    // FREE is in no set in lib/plan-entitlement.ts, INSPIRATION_PLANS included,
+    // so a lapsed trial loses the library with everything else — it does not
+    // fall back to LITE's (now smaller) entitlement.
+    expect(isInspirationEligible(spent)).toBe(false);
     expect(isResearchAgentEligible(spent)).toBe(false);
     expect(
       rippleAgentAccess({
         researchAgentAvailable: isResearchAgentEligible(spent),
-        softwareFeaturesAvailable: isSoftwareFeatureEligible(spent),
+        inspirationAvailable: isInspirationEligible(spent),
       }),
     ).toBe("help");
   });
@@ -244,19 +365,19 @@ describe("the client resolver mirrors the server predicates, field for field", (
   it("⛔ the client can never be WIDER than the server's admission gate", () => {
     // An incoherent payload — research entitlement without library admission —
     // must fall to "help", never "full". Unreachable today
-    // (RESEARCH_AGENT_PLANS ⊂ SOFTWARE_FEATURE_PLANS), and pinned so the day it
+    // (RESEARCH_AGENT_PLANS ⊂ INSPIRATION_PLANS), and pinned so the day it
     // becomes reachable is a failure here rather than a silent grant of a
     // metered LLM feature. That ordering is the whole shape of the resolver.
     expect(
       rippleAgentAccess({
         researchAgentAvailable: true,
-        softwareFeaturesAvailable: false,
+        inspirationAvailable: false,
       }),
     ).toBe("help");
     expect(
       rippleAgentAccess({
         researchAgentAvailable: false,
-        softwareFeaturesAvailable: false,
+        inspirationAvailable: false,
       }),
     ).toBe("help");
     // And a payload with neither field (an unreadable /api/user/plan) fails
