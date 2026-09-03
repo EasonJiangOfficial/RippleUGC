@@ -295,3 +295,47 @@ describe("listRemovableRows carries the staged-clip count", () => {
     expect(hasStagedFootage(rows[0])).toBe(true);
   });
 });
+
+// ─── re-reading specific rows, not another top-N ──────────────────────────────
+//
+// The post-LLM re-check asks "are THESE rows still removable?". It used to ask
+// by taking a second top-N with no campaign scope, which is a DIFFERENT set
+// from the scoped, limited list the model was shown — so a legitimately picked
+// row could be missing from the answer, and the caller drops any pick it cannot
+// find. The creator's "clear the empty rows on this deal" then silently did
+// nothing, with no error.
+
+describe("listRemovableRows — re-reading by id", () => {
+  it("narrows the query to the ids it was given", async () => {
+    findManyMock.mockResolvedValue([row({ id: "p2" })]);
+
+    await listRemovableRows("u1", 2, NOW, undefined, ["p2", "p7"]);
+
+    expect(whereClause().id).toEqual({ in: ["p2", "p7"] });
+  });
+
+  it("adds no id filter when none are given, so existing callers are unchanged", async () => {
+    await listRemovableRows("u1", 10, NOW);
+    expect(whereClause().id).toBeUndefined();
+  });
+
+  it("still applies the campaign scope alongside ids", async () => {
+    await listRemovableRows("u1", 5, NOW, ["camp-1"], ["p3"]);
+    const w = whereClause();
+    expect(w.id).toEqual({ in: ["p3"] });
+    expect(w.campaignId).toEqual({ in: ["camp-1"] });
+  });
+
+  // The staleness guard must survive: these rows are still READ FRESH, so a
+  // row that gained footage since the model saw it is still caught.
+  it("returns the fresh database state for those ids, not the caller's copy", async () => {
+    findManyMock.mockResolvedValue([
+      row({ id: "p2", videoId: "vid-now-filmed" }),
+    ]);
+
+    const rows = await listRemovableRows("u1", 1, NOW, undefined, ["p2"]);
+
+    expect(rows[0].videoId).toBe("vid-now-filmed");
+    expect(hasStagedFootage(rows[0])).toBe(true);
+  });
+});
