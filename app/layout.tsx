@@ -22,18 +22,19 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 // PP Editorial New — the serif the owner pointed at on newformcap.com
 // (2026-09-03: "I like their serif font, use that instead"). Licensed files in
-// app/fonts/. Regular/Italic carry the display work; Ultralight and Ultrabold
+// lib/fonts/pp/ — NOT app/fonts/: the middleware matcher treats app/<static dir>
+// as ungated, and a guard test refuses any app/ directory named like one. Regular/Italic carry the display work; Ultralight and Ultrabold
 // are there for when a weight is asked for. Every consumer reads `--font-display`.
 const displaySerif = localFont({
   variable: "--font-display",
   display: "swap",
   src: [
-    { path: "./fonts/PPEditorialNew-Ultralight.otf", weight: "200", style: "normal" },
-    { path: "./fonts/PPEditorialNew-UltralightItalic.otf", weight: "200", style: "italic" },
-    { path: "./fonts/PPEditorialNew-Regular.otf", weight: "400", style: "normal" },
-    { path: "./fonts/PPEditorialNew-Italic.otf", weight: "400", style: "italic" },
-    { path: "./fonts/PPEditorialNew-Ultrabold.otf", weight: "800", style: "normal" },
-    { path: "./fonts/PPEditorialNew-UltraboldItalic.otf", weight: "800", style: "italic" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Ultralight.otf", weight: "200", style: "normal" },
+    { path: "../lib/fonts/pp/PPEditorialNew-UltralightItalic.otf", weight: "200", style: "italic" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Regular.otf", weight: "400", style: "normal" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Italic.otf", weight: "400", style: "italic" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Ultrabold.otf", weight: "800", style: "normal" },
+    { path: "../lib/fonts/pp/PPEditorialNew-UltraboldItalic.otf", weight: "800", style: "italic" },
   ],
 });
 // PP Mondwest — the pixel serif from the same site ("I also really like this
@@ -42,7 +43,7 @@ const displaySerif = localFont({
 const pixelSerif = localFont({
   variable: "--font-pixel",
   display: "swap",
-  src: [{ path: "./fonts/PPMondwest-Regular.otf", weight: "400", style: "normal" }],
+  src: [{ path: "../lib/fonts/pp/PPMondwest-Regular.otf", weight: "400", style: "normal" }],
 });
 
 export const metadata: Metadata = {
