@@ -381,6 +381,17 @@ export const landing = {
   "flow.plan.boostedTipLabel": "Apa itu deal boosted?",
   "flow.plan.boostedTip":
     "Deal boosted adalah deal UGC yang dijalankan Ripple untuk kamu: tim kami memanaskan akun kamu di ponsel asli dan memposting videomu, jadi kamu cukup syuting. Editing terpisah — ikut di Pro dan Max, bukan di boost.",
+  // 2026-09-04, owner: "next to the credits have an i that breaks down how
+  // many videos those credits will get you". Every {token} is derived by
+  // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
+  // Stripe. See en/landing/pricing.ts.
+  "flow.plan.creditsTipLabel": "Kredit kamu bisa apa",
+  "flow.plan.creditsTip.videos":
+    "Kredit {credits} kamu cukup untuk sekitar {full} video yang diedit penuh, dipanaskan, dan diposting ke {platforms} platform, atau sekitar {boostOnly} video yang dipanaskan dan diposting ke {platforms} platform tanpa editing.",
+  "flow.plan.creditsTip.free":
+    "Memposting ke semua platform tanpa warm-up dan tanpa editing itu gratis sampai batas harian paket kamu dan tidak memakai kredit.",
+  "flow.plan.creditsTip.packs":
+    "Butuh lebih? Makin besar paket kredit, makin murah harga per kreditnya.",
   "flow.plan.recommended": "Direkomendasikan",
   "flow.plan.fits": "Cukup untuk sebulan kamu",
   "flow.plan.doesNotFit": "Tidak cukup untuk sebulan kamu",

@@ -1,0 +1,132 @@
+/**
+ * WHAT A PLAN'S CREDITS ACTUALLY BUY, IN VIDEOS.
+ *
+ * Owner, 2026-09-04: *"next to the credits have an i that breaks down how many
+ * videos those credits will get you in terms of videos fully edited and posted
+ * to 3 platforms and warmed up and only warmup and posting to 3 platforms, also
+ * mention how you can buy more credits at a discount"* · *"and how you can post
+ * normally to all platforms without warmup and editing for free up to posting
+ * limit"* · *"and it doesn't cost any credits"*.
+ *
+ * ═══ EVERY NUMBER IS PRICED THROUGH THE LEDGER'S OWN TABLE ═════════════════
+ * Nothing here re-types 4, 0.5 or 3. `priceCredits()` (lib/credits/rates.ts) is
+ * the same function the DEBIT goes through, so a rate table v4 moves the
+ * tooltip and the charge together or moves neither. The allotments come from
+ * `MONTHLY_CREDIT_ALLOTMENT` and the free daily ceiling from `PLAN_LIMITS`,
+ * which are the records the grant and the publisher enforce.
+ *
+ * ═══ THE TWO RAILS, RESTATED BECAUSE THIS TOOLTIP IS WHERE THEY MEET ═══════
+ *   API RAIL      Post-for-Me. Every sold plan. Bounded ONLY by
+ *                 `PLAN_LIMITS[plan].postsPerDay`, and priced at NOTHING —
+ *                 the current rate table does not price `POST` at all
+ *                 (lib/credits/rates.ts, "THE TWO FULFILMENT RAILS"). That is
+ *                 the owner's *"it doesn't cost any credits"*, and it is why
+ *                 {@link CreditBreakdown.freePostsPerDay} is a plain plan limit
+ *                 with no credit figure beside it.
+ *   PREMIUM RAIL  the partner's phones: warm the account up, then post.
+ *                 `PREMIUM_POST`, priced PER PLATFORM TARGET since rate v3.
+ *
+ * And `EDIT` is a third, per-VIDEO charge that does NOT multiply by platform —
+ * one edit is one unit of human work on one video however many platforms it
+ * later lands on. So a "fully done" video is one EDIT plus N platform targets,
+ * and a "boosted only" video is just the N targets.
+ *
+ * ⛔ WHAT IS DELIBERATELY ABSENT: A DISCOUNT PERCENT. The owner also asked to
+ * *"mention how you can buy more credits at a discount"*. The pack SIZES are in
+ * this repo (`CREDIT_PACKS`, lib/credits/packs.ts) but the PRICES are not and
+ * cannot be — they live in Stripe and are read per request by
+ * lib/stripe/pack-prices.ts, behind `GET /api/credits/packs`, which requires an
+ * authenticated credit-metered creator. A landing visitor is anonymous, so no
+ * percent is derivable for them, and `packSavingPercent` on unpriced packs
+ * correctly returns 0. The copy therefore states the SHAPE of the ladder
+ * ("cheaper per credit the bigger the pack") and quotes no figure. ⛔ Do not
+ * "fix" this by typing $25 / $100 / $300 / $750 in here: that is the exact
+ * second-source-of-truth lib/credits/packs.ts refuses to create.
+ *
+ * This module is PURE: no React, no I/O, no Prisma.
+ */
+import { MONTHLY_CREDIT_ALLOTMENT, type CreditMeteredPlan } from "@/lib/credits/plans";
+import { DEFAULT_PLATFORM_COUNT, MAX_PLATFORMS_PER_POST } from "@/lib/credits/packs";
+import { priceCredits } from "@/lib/credits/rates";
+import { PLAN_LIMITS } from "@/lib/plan-features";
+
+/**
+ * The platform count the tooltip quotes. The owner said "3 platforms" and
+ * `DEFAULT_PLATFORM_COUNT` IS 3 — the measured median fan-out that
+ * /credits and the plan recommender already price against. Read, not retyped,
+ * so the sentence and the quote can never disagree.
+ */
+export const BREAKDOWN_PLATFORMS = DEFAULT_PLATFORM_COUNT;
+
+/** Clamp to the range `priceCredits` will accept: a whole 1..4 platforms. */
+function platformsOrDefault(platforms: number): number {
+  const p = Math.floor(platforms);
+  return p > 0 ? Math.min(MAX_PLATFORMS_PER_POST, p) : DEFAULT_PLATFORM_COUNT;
+}
+
+/**
+ * Warm-up + posting on the partner's phones, across `platforms` platforms.
+ * NOT editing. This is the owner's second case: *"only warmup and posting to
+ * 3 platforms"*.
+ */
+export function creditsPerBoostedVideo(
+  platforms: number = DEFAULT_PLATFORM_COUNT,
+): number {
+  return priceCredits("PREMIUM_POST", platformsOrDefault(platforms));
+}
+
+/**
+ * The whole job on one video: edited, warmed up, posted across `platforms`.
+ *
+ * ⚠️ THE EDIT IS ADDED ONCE, NOT PER PLATFORM. `EDIT` does not multiply by
+ * fan-out (lib/credits/rates.ts, "FAN-OUT: WHICH ACTIONS MULTIPLY"), so
+ * multiplying it here would over-quote a 3-platform video by 8 credits and
+ * understate what a plan covers by a factor of nearly three.
+ */
+export function creditsPerFullVideo(
+  platforms: number = DEFAULT_PLATFORM_COUNT,
+): number {
+  return priceCredits("EDIT") + creditsPerBoostedVideo(platforms);
+}
+
+export interface CreditBreakdown {
+  plan: CreditMeteredPlan;
+  /** The plan's monthly allotment. */
+  credits: number;
+  /** Platforms each premium post fans out to. */
+  platforms: number;
+  /** Videos edited AND warmed up AND posted, if every credit went there. */
+  fullVideos: number;
+  /** Videos warmed up and posted, no editing, if every credit went there. */
+  boostOnlyVideos: number;
+  /** API posts a day — free, credit-free, and the ceiling on that rail. */
+  freePostsPerDay: number;
+}
+
+/**
+ * A plan's credits, said in videos.
+ *
+ * ⚠️ FLOORED, NEVER ROUNDED. "About 17 videos" on a budget that pays for 16.36
+ * of them is a number the customer cannot reach; flooring makes every figure
+ * one the allotment genuinely covers. The copy says "about" because the two
+ * counts are alternatives, not a plan a creator has to pick between.
+ */
+export function creditBreakdown(
+  plan: CreditMeteredPlan,
+  platforms: number = DEFAULT_PLATFORM_COUNT,
+): CreditBreakdown {
+  const p = platformsOrDefault(platforms);
+  const credits = MONTHLY_CREDIT_ALLOTMENT[plan];
+  return {
+    plan,
+    credits,
+    platforms: p,
+    fullVideos: Math.floor(credits / creditsPerFullVideo(p)),
+    boostOnlyVideos: Math.floor(credits / creditsPerBoostedVideo(p)),
+    // ⚠️ LOWER-CASED because `PLAN_LIMITS` is keyed by the lower-case tier name
+    // while the credit records are keyed by the upper-case `Plan`. One record
+    // per domain, and this is the one place the two meet.
+    freePostsPerDay:
+      PLAN_LIMITS[plan.toLowerCase() as "pro" | "max"].postsPerDay,
+  };
+}

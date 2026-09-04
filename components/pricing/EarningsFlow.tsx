@@ -72,6 +72,14 @@ import {
   type ReactNode,
 } from "react";
 import { InfoTip } from "@/components/ui/InfoTip";
+import { CreditsTip } from "./CreditsTip";
+/*
+ * ⚠️ RE-EXPORTED ON PURPOSE. `app/LandingClient.tsx` already imports
+ * `BoostedTip` from this module for the plan cards' boosted row; the credits
+ * row wants the same treatment, and a second import path for a sibling
+ * tooltip is how two surfaces start disagreeing about which `i` is which.
+ */
+export { CreditsTip };
 import { flushSync } from "react-dom";
 import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
 
@@ -1653,14 +1661,21 @@ function TierColumn({
   cap: (value: number) => string;
   recommended: boolean;
 }) {
-  const rows: [string, string, boolean, boolean?][] = [
+  /*
+   * ⚠️ THE FOURTH SLOT IS A NAMED TIP, NOT A BOOLEAN, since 2026-09-04. It was
+   * `true`/absent and meant "boosted"; the credits row now wants its own `i`
+   * (owner: *"next to the credits have an i that breaks down how many videos
+   * those credits will get you"*), and a second bare boolean would have made
+   * which tooltip renders a question about column ORDER.
+   */
+  const rows: [string, string, boolean, ("boosted" | "credits")?][] = [
     [t("flow.plan.col.deals"), cap(row.dealCap), row.dealsFit],
     [t("flow.plan.col.posts"), cap(row.postCap), row.postsFit],
     [
       t("flow.plan.col.boosted"),
       row.boostedCeiling > 0 ? cap(row.boostedCeiling) : t("flow.plan.none"),
       row.boostedFit,
-      true,
+      "boosted",
     ],
     // ⚠️ THE VALUE IS THE PLAN FACT, THE TICK IS THE FIT. This cell used to
     // print `editingFit`, which is true for a Lite month that needs no edits
@@ -1672,7 +1687,19 @@ function TierColumn({
       row.editingIncluded ? t("flow.plan.yes") : t("flow.plan.none"),
       row.editingFit,
     ],
-    [t("flow.plan.col.credits"), String(row.creditsIncluded), row.creditsFit],
+    /*
+     * ⛔ THE `i` IS GATED ON THE TIER HOLDING CREDITS AT ALL, not on the row
+     * existing. LITE is OUTSIDE the credit system (lib/credits/plans.ts) — it
+     * is not a zero balance — so an icon here would open a breakdown of a
+     * budget that tier can never hold. `creditsIncluded` is 0 for exactly that
+     * tier, which is why the gate reads as it does.
+     */
+    [
+      t("flow.plan.col.credits"),
+      String(row.creditsIncluded),
+      row.creditsFit,
+      row.creditsIncluded > 0 ? "credits" : undefined,
+    ],
   ];
   return (
     <div
@@ -1702,7 +1729,10 @@ function TierColumn({
           <div key={label} className="flex items-baseline justify-between gap-3">
             <dt className="inline-flex items-center gap-1.5 text-body-sm text-[var(--loud-muted)]">
               {label}
-              {tip ? <BoostedTip t={t} /> : null}
+              {tip === "boosted" ? <BoostedTip t={t} /> : null}
+              {tip === "credits" && row.tier !== "lite" ? (
+                <CreditsTip t={t} plan={row.tier === "max" ? "MAX" : "PRO"} />
+              ) : null}
             </dt>
             <dd className="nums flex items-center gap-1.5 text-body-sm text-[var(--loud-text)]" dir="ltr">
               {value}

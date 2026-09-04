@@ -396,6 +396,17 @@ export const landing = {
   "flow.plan.boostedTipLabel": "Ano ang boosted deal?",
   "flow.plan.boostedTip":
     "Ang boosted deal ay UGC deal na Ripple ang nagpapatakbo para sa iyo: ang team namin ang nagwa-warm up ng mga account mo sa totoong phone at nagpo-post ng mga video mo, kaya pag-film lang ang gagawin mo. Hiwalay ang pag-edit — kasama ito sa Pro at Max, hindi sa boost.",
+  // 2026-09-04, owner: "next to the credits have an i that breaks down how
+  // many videos those credits will get you". Every {token} is derived by
+  // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
+  // Stripe. See en/landing/pricing.ts.
+  "flow.plan.creditsTipLabel": "Ano ang nabibili ng credits mo",
+  "flow.plan.creditsTip.videos":
+    "Ang {credits} credits mo ay sapat para sa mga {full} video na fully edited, na-warm up, at na-post sa {platforms} platform, o mga {boostOnly} video na na-warm up at na-post sa {platforms} platform na walang pag-edit.",
+  "flow.plan.creditsTip.free":
+    "Libre ang pag-post sa lahat ng platform nang walang warm-up at walang pag-edit hanggang sa pang-araw-araw na limit ng plan mo, at hindi ito kumakain ng credits.",
+  "flow.plan.creditsTip.packs":
+    "Kailangan pa? Mas malaki ang credit pack, mas mura ang bawat credit.",
   "flow.plan.recommended": "Rekomendado",
   "flow.plan.fits": "Kasya ang buwan mo",
   "flow.plan.doesNotFit": "Hindi kasya ang buwan mo",

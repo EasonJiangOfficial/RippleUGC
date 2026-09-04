@@ -216,6 +216,30 @@ export const landingPricing = {
   // tip names what a boost IS and then says where editing actually comes from.
   "flow.plan.boostedTip":
     "A boosted deal is a UGC deal Ripple runs for you: our team warms up your accounts on real phones and posts your videos, so you only film. Editing is separate: it comes with Pro and Max, not with a boost.",
+  // ── The credits `i` (owner, 2026-09-04) ────────────────────────────────
+  // *"next to the credits have an i that breaks down how many videos those
+  // credits will get you in terms of videos fully edited and posted to 3
+  // platforms and warmed up and only warmup and posting to 3 platforms, also
+  // mention how you can buy more credits at a discount"*, *"and how you can
+  // post normally to all platforms without warmup and editing for free up to
+  // posting limit"*, *"and it doesn't cost any credits"*.
+  //
+  // ⚠️ EVERY {token} IS PRICED THROUGH THE LEDGER'S RATE TABLE by
+  // lib/pricing/credit-breakdown.ts. `{platforms}` is `DEFAULT_PLATFORM_COUNT`
+  // (3) rather than a typed digit, so the sentence moves with the quote.
+  //
+  // ⛔ NO PERCENT IN THE PACKS LINE, AND THAT IS DELIBERATE. Pack PRICES live
+  // in Stripe (lib/stripe/pack-prices.ts) behind an authenticated route, so an
+  // anonymous landing visitor has no number to be shown. The ladder is stated
+  // by its shape; inventing "up to 20% off" here would advertise a saving the
+  // checkout has never agreed to.
+  "flow.plan.creditsTipLabel": "What your credits buy",
+  "flow.plan.creditsTip.videos":
+    "Your {credits} credits cover about {full} videos fully edited, warmed up and posted to {platforms} platforms, or about {boostOnly} videos warmed up and posted to {platforms} platforms without editing.",
+  "flow.plan.creditsTip.free":
+    "Posting to every platform without warm-up or editing is free up to your plan's daily limit and costs no credits.",
+  "flow.plan.creditsTip.packs":
+    "Need more? Credit packs get cheaper per credit the bigger the pack.",
   // Read out beside a tick or a cross. Colour is never the only signal, so
   // both glyphs carry one of these as their accessible name.
   "flow.plan.fits": "Covers your month",

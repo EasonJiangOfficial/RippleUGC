@@ -399,6 +399,17 @@ export const landing = {
   "flow.plan.boostedTipLabel": "बूस्टेड डील क्या है?",
   "flow.plan.boostedTip":
     "बूस्टेड डील वह UGC डील है जिसे Ripple आपके लिए चलाता है: हमारी टीम असली फ़ोन पर आपके अकाउंट वॉर्म अप करती है और आपके वीडियो पोस्ट करती है, आप सिर्फ़ फ़िल्म करते हैं। एडिटिंग अलग है — यह Pro और Max के साथ आती है, बूस्ट के साथ नहीं।",
+  // 2026-09-04, owner: "next to the credits have an i that breaks down how
+  // many videos those credits will get you". Every {token} is derived by
+  // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
+  // Stripe. See en/landing/pricing.ts.
+  "flow.plan.creditsTipLabel": "आपके क्रेडिट क्या खरीदते हैं",
+  "flow.plan.creditsTip.videos":
+    "आपके {credits} क्रेडिट लगभग {full} वीडियो कवर करते हैं जो पूरी तरह एडिट, वॉर्म अप और {platforms} प्लेटफ़ॉर्म पर पोस्ट होते हैं, या लगभग {boostOnly} वीडियो जो बिना एडिटिंग के वॉर्म अप और {platforms} प्लेटफ़ॉर्म पर पोस्ट होते हैं.",
+  "flow.plan.creditsTip.free":
+    "बिना वॉर्म अप और बिना एडिटिंग के हर प्लेटफ़ॉर्म पर पोस्ट करना आपके प्लान की रोज़ाना सीमा तक मुफ़्त है और इसमें कोई क्रेडिट नहीं लगता.",
+  "flow.plan.creditsTip.packs":
+    "और चाहिए? क्रेडिट पैक जितना बड़ा होगा, प्रति क्रेडिट उतना ही सस्ता पड़ेगा.",
   "flow.plan.recommended": "सुझाया गया",
   "flow.plan.fits": "आपका महीना कवर करता है",
   "flow.plan.doesNotFit": "आपका महीना कवर नहीं करता",

@@ -351,7 +351,19 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // {lite,pro,max}.0-4` and `plan.not.{lite,pro}.0-1`, the short lists the
   // cards render (PLAN_CARD_LINES). Translated in hi, tl, ur and id in the
   // same commit; nothing parked as pending.
-  landing: 406,
+  // 406 -> 410 (2026-09-04): the credits `i`. Owner: "next to the credits have
+  // an i that breaks down how many videos those credits will get you in terms
+  // of videos fully edited and posted to 3 platforms and warmed up and only
+  // warmup and posting to 3 platforms, also mention how you can buy more
+  // credits at a discount", "and how you can post normally to all platforms
+  // without warmup and editing for free up to posting limit", "and it doesn't
+  // cost any credits". Four keys (`flow.plan.creditsTipLabel` and
+  // `flow.plan.creditsTip.{videos,free,packs}`), translated in hi, tl, ur and
+  // id in the same commit; nothing parked as pending. Every figure the first
+  // sentence interpolates is priced through the ledger's own rate table by
+  // lib/pricing/credit-breakdown.ts, and the packs line quotes NO percent
+  // because pack prices live in Stripe, not in this repo.
+  landing: 410,
 };
 
 describe("the Indonesian catalogue", () => {
