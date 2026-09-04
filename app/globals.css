@@ -2389,6 +2389,44 @@
   }
 }
 
+
+/* ── landing footer ─────────────────────────────────────────────────────
+   The seabed's rock (DESIGN.md § The water story, 7; app/LandingClient.tsx
+   § THE FLOOR). The wordmark is the nav's own raster, public/logo-white.webp,
+   used as a MASK: the raster's alpha is the shape, so the blue wave icon
+   and the white word come out as ONE flat colour — the owner's *"enlarged
+   and one color"*. There is no SVG of the mark in the repo; the mask is
+   what makes the raster behave like one.
+
+   The fill is the ground lifted 12% toward white, picked by capture: at 8%
+   it vanished against the navy, at 18% it read as a second colour with its
+   own edge. 12% is relief — rock under rock — which is the owner's
+   *"lighter color slightly"*.
+
+   Width is 115% of the content column (`--landing-max`), capped at the
+   viewport so it scales with the phone below md and is never cut at the
+   sides — at 375 the 115% box lost the icon's edge and the `e`, which read
+   as a wrong crop, not a big mark. The only clip is the vertical one. `translate: 0 50%`
+   sinks it by half its own height: the top half shows, the footer's
+   `overflow: clip` takes the bottom half. Logical insets only. */
+.landing-footer-mark {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  margin-inline: auto;
+  width: min(100vw, calc(var(--landing-max) * 1.15));
+  aspect-ratio: 1353 / 341;
+  translate: 0 50%;
+  background: color-mix(in srgb, var(--loud), white 12%);
+  -webkit-mask-image: url("/logo-white.webp");
+  mask-image: url("/logo-white.webp");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+}
+
 /* ── The focus floor ───────────────────────────────────────────
    The audit found SEVEN focus idioms in the rendered product against a
    contract that allows two. The worst was not one of ours at all: interactive
@@ -2587,5 +2625,3 @@
     text-decoration-color, fill, stroke, opacity, transform, filter,
     backdrop-filter;
 }
-
-

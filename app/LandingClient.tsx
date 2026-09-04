@@ -936,26 +936,31 @@ function LandingPageBody() {
           app/pricing/page.tsx still renders CompetitorComparisonTable.) */}
 
       {/* ── Footer ─────────────────────────────────────────────────── */}
-      {/* ═══ THE LAST KLEIN-BLUE FRAME (E3) ═══════════════════════════════
-          ⬅️ THIS WAS THE OLD SITE, VERBATIM: four grey columns on white,
-          `text-gray-500` links, `border-gray-200` rules and a centred ©
-          line under another hairline. Nothing about it had been touched by
-          the redesign above it, so a page that spends fifteen viewports
-          establishing two grounds and a Klein-blue statement colour ended on
-          a generic SaaS footer — the last thing a visitor sees, in the voice
-          of the site this one replaced.
+      {/* ═══ THE FLOOR (E3, re-grounded 2026-09-04) ═══════════════════════
+          This band was the last Klein-blue frame. It is now the seabed's
+          rock — DESIGN.md § The water story, 7: the page is a descent, and
+          the footer is where the water stops. Owner: *"Change the color of
+          the footer to dark navy blue or something. I want the footer to
+          signify rock, like the bottom of the ocean or something."* The
+          ground is `--loud` (#02093a), the one sanctioned exception to the
+          page's two grounds, and its ink is the `--loud-*` pair measured in
+          globals.css: white 19.04:1, `--loud-muted` 9.88:1.
 
-          DESIGN.md § Colour: "Landing sections are either white or Klein
-          blue." The footer is the closing statement, so it takes the blue.
-          That also gives the page a symmetry it did not have: it OPENS on
-          blue (the hero's film of water) and now CLOSES on it.
-
-          Contrast on the blue, measured: white labels 10.69:1, the tagline
-          and © line on `--landing-on-blue-muted` 7.30:1. Both clear 4.5:1,
-          where the old `text-gray-500` on white sat at 4.6:1 and the `©` line
-          shared it — so nothing lost legibility in the move. */}
-      <footer className="bg-[var(--landing-blue)] pb-14 pt-20 md:pb-16 md:pt-28">
-        <div className="landing-container">
+          Behind the copy sits the wordmark, half-sunk. Owner: *"I want the
+          Ripple UGC logo, but all dark, with half of it showing vertically at
+          the bottom of the footer. It should be a big background item …
+          enlarged and one color"* and *"the ripple big text with the icon …
+          should be a lighter color slightly."* `.landing-footer-mark`
+          (globals.css) masks the nav's own raster onto a flat
+          `color-mix(--loud, white 12%)` fill — one colour, icon and word —
+          at 115% of the content width, translated down by half its own
+          height so the TOP half shows and `overflow: clip` on the footer
+          takes the rest. It is decoration: aria-hidden, no pointer events.
+          `overflow: clip` is safe here because the footer is not a pinned
+          section (DESIGN.md's overflow trap is about scrollports). */}
+      <footer className="relative overflow-clip bg-[var(--loud)] pb-14 pt-20 md:pb-16 md:pt-28">
+        <div aria-hidden="true" className="landing-footer-mark" />
+        <div className="landing-container relative">
           {/* ⚠️ THE BRAND BLOCK IS ITS OWN ROW, WHICH IS WHAT FIXES THE
               ORPHAN AT 375. The old grid was `grid-cols-2 md:grid-cols-4`
               with the brand spanning both mobile columns, so the three link
@@ -966,12 +971,12 @@ function LandingPageBody() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {/* i18n-exempt: brand name — the product's own name is its alt text. */}
           <img src="/logo-white.webp" alt="RippleUGC logo" className="mb-5 h-8 w-auto" width={1353} height={341} />
-          <p className="max-w-[38ch] text-sm text-[var(--landing-on-blue-muted)]">
+          <p className="max-w-[38ch] text-sm text-[var(--loud-muted)]">
             {t("footer.tagline")}
           </p>
           {/* CC BY 4.0 attribution for the 3D phone — see DESIGN.md "The 3D
               phone" and components/landing/Phone3D.tsx. */}
-          <p className="mt-3 max-w-[48ch] text-xs text-[var(--landing-on-blue-muted)]">
+          <p className="mt-3 max-w-[48ch] text-xs text-[var(--loud-muted)]">
             <a
               href="https://sketchfab.com/3d-models/iphone-air-66dd43c1660d430593a31652bd265531"
               rel="noopener noreferrer license"
@@ -993,9 +998,9 @@ function LandingPageBody() {
                 {t("footer.product")}
               </h4>
               <ul className="flex flex-col gap-2.5 text-sm">
-                <li><a href="#pricing" className="text-[var(--landing-on-blue-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.pricing")}</a></li>
+                <li><a href="#pricing" className="text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.pricing")}</a></li>
                 {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
-                <li><Link href="/marketplace" className="text-[var(--landing-on-blue-muted)] hover:text-white">Marketplace</Link></li>
+                <li><Link href="/marketplace" className="text-[var(--loud-muted)] hover:text-white">Marketplace</Link></li>
                 */}
               </ul>
             </div>
@@ -1005,10 +1010,10 @@ function LandingPageBody() {
               </h4>
               <ul className="flex flex-col gap-2.5 text-sm">
                 {/* COMING SOON */}
-                {/* <li><a href="/about" className="text-[var(--landing-on-blue-muted)] hover:text-white">About</a></li> */}
-                {/* <li><a href="/blog" className="text-[var(--landing-on-blue-muted)] hover:text-white">Blog</a></li> */}
+                {/* <li><a href="/about" className="text-[var(--loud-muted)] hover:text-white">About</a></li> */}
+                {/* <li><a href="/blog" className="text-[var(--loud-muted)] hover:text-white">Blog</a></li> */}
                 <li>
-                  <button onClick={() => setShowContact(true)} className="cursor-pointer text-start text-[var(--landing-on-blue-muted)] transition-colors duration-state ease-state hover:text-white">
+                  <button onClick={() => setShowContact(true)} className="cursor-pointer text-start text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-white">
                     {t("footer.contact")}
                   </button>
                 </li>
@@ -1019,8 +1024,8 @@ function LandingPageBody() {
                 {t("footer.legal")}
               </h4>
               <ul className="flex flex-col gap-2.5 text-sm">
-                <li><a href="/privacy" className="text-[var(--landing-on-blue-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.privacy")}</a></li>
-                <li><a href="/terms" className="text-[var(--landing-on-blue-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.terms")}</a></li>
+                <li><a href="/privacy" className="text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.privacy")}</a></li>
+                <li><a href="/terms" className="text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.terms")}</a></li>
               </ul>
             </div>
           </div>
@@ -1030,7 +1035,7 @@ function LandingPageBody() {
               draws a line. Space does the separating, and the line sits on the
               page's own axis with everything else rather than on a second one
               of its own. */}
-          <p className="mt-16 text-sm text-[var(--landing-on-blue-muted)] md:mt-20">
+          <p className="mt-16 text-sm text-[var(--loud-muted)] md:mt-20">
             {t("footer.copyright", { year: new Date().getFullYear() })}
           </p>
         </div>
