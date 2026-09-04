@@ -76,6 +76,7 @@ import {
   cellAxis,
   cellFlip,
   columnsForWidth,
+  flipProgress,
   rowsForFrame,
 } from "./checker-flip-grid";
 
@@ -88,9 +89,16 @@ import {
  */
 const SECTION_OVERLAP = "calc(var(--nav-height) - 100svh)";
 
-/** Scroll track length. Long enough that the diagonal front is legible, short
- *  enough that nobody has to scroll through a wall of squares to reach pricing. */
-const TRACK_HEIGHT = "220svh";
+/**
+ * Scroll track length.
+ *
+ * Owner, 2026-09-03: *"the 3rd transition going onto the new section too
+ * fast"*. At 220svh both phases fit in about 120svh of wheel travel, which is
+ * one flick — the wave front was there and gone. 560svh gives the choreography
+ * ~253svh, more than twice the travel, and still leaves the ~207svh frozen tail
+ * `FLIP_SHARE` carves out of the end.
+ */
+const TRACK_HEIGHT = "560svh";
 
 const BLUE = "var(--landing-blue, #002FA7)";
 const WHITE = "#FFFFFF";
@@ -208,10 +216,12 @@ export default function CheckerFlip({
 
   /** Writes every transform for one progress. No React involved. */
   const paint = useCallback(
-    (progress: number) => {
+    (trackProgress: number) => {
+      // Everything past `FLIP_SHARE` is the frozen white tail, and maps to 1.
+      const progress = flipProgress(trackProgress);
       if (fadeRef.current) {
         // Reduced motion: one crossfade, no cards.
-        fadeRef.current.style.opacity = String(Math.min(1, Math.max(0, progress)));
+        fadeRef.current.style.opacity = String(progress);
         return;
       }
       if (!grid) return;

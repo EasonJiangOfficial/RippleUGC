@@ -33,6 +33,48 @@
 export const PHASE1_END = 0.6;
 
 /**
+ * Share of the SCROLL TRACK the choreography gets. The rest is a frozen tail.
+ *
+ * ⚠️ THE FLIP MUST NOT STILL BE RUNNING WHEN THE FRAME UNPINS, AND BEFORE THIS
+ * CONSTANT IT WAS. Measured on the real page at 1440×900: the frame unpinned at
+ * scrollY 9652 with 4–6 of 96 sampled cells still blue, and the last cell did
+ * not turn until 10272 — the section handed off at ~95% of its own animation.
+ * Owner: *"why is the animation not finishing and then the next section loads
+ * in it should be like the frame is frozen"*.
+ *
+ * ⛔ AND ALIGNING THE UNPIN WITH PROGRESS 1 IS NOT THE FIX, because they cannot
+ * be aligned. `useScroll`'s `start start`/`end end` offsets are measured from
+ * the SECTION box; the pin is a property of the STICKY CHILD, which sits
+ * `--nav-height` lower — the same 56px disagreement `BrandRibbon`'s pin watcher
+ * documents at the head of its track, reappearing at the tail. `100svh` and the
+ * layout viewport are also not the same number on a phone with a retracting URL
+ * bar. Chasing that equality means chasing two moving targets.
+ *
+ * So the animation simply ENDS EARLY and the frame holds. A 560svh track lets
+ * the pinned frame scroll about 460svh, so 0.55 spends ~253svh on the flip and
+ * leaves ~207svh of flat, frozen, all-white frame after the last card turns.
+ *
+ * ⚠️ THE TAIL IS SIZED AGAINST THE SECTION BELOW, NOT AGAINST THE UNPIN. First
+ * try was 440svh/0.7, which put 1160px of pinned frame after the last cell — a
+ * tail that satisfied "≥ one viewport" on paper and still failed on the page,
+ * because `FeatureCards` has a pinned entrance of its own and a later sticky
+ * element paints OVER an earlier one. Measured at 1440×900, its heading crossed
+ * into the frame ~700px before its own section box began, which left one single
+ * all-white frame. The tail has to outlast that entrance, not just the unpin.
+ */
+export const FLIP_SHARE = 0.55;
+
+/**
+ * Track progress → choreography progress. Everything past {@link FLIP_SHARE}
+ * is the frozen tail and maps to 1.
+ */
+export function flipProgress(trackProgress: number): number {
+  if (trackProgress <= 0) return 0;
+  if (trackProgress >= FLIP_SHARE) return 1;
+  return trackProgress / FLIP_SHARE;
+}
+
+/**
  * Share of a phase spent LAUNCHING cells, the rest being the flip itself.
  *
  * The two have to be traded against each other inside one fixed phase length:

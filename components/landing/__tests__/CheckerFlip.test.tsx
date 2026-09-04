@@ -18,8 +18,9 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import CheckerFlip from "../CheckerFlip";
+import CheckerFlip, { TRACK_HEIGHT } from "../CheckerFlip";
 import {
+  FLIP_SHARE,
   PHASE1_END,
   cellAngle,
   cellAxis,
@@ -29,6 +30,7 @@ import {
   cellWindow,
   columnsForWidth,
   easeOutBack,
+  flipProgress,
   rowsForFrame,
 } from "../checker-flip-grid";
 
@@ -224,6 +226,39 @@ describe("CheckerFlip — the two phases", () => {
     }
   });
 
+  /**
+   * ⛔ THE TRACK ENDS ON A FROZEN FRAME, AND THAT IS THE OWNER'S BUG.
+   *
+   * Measured on the real page before `FLIP_SHARE` existed: the pinned frame
+   * unpinned at scrollY 9652 with 4–6 of 96 cells still blue, and the last one
+   * did not turn until 10272 — the section handed off mid-animation. Owner:
+   * *"why is the animation not finishing and then the next section loads in it
+   * should be like the frame is frozen"*.
+   *
+   * The unpin cannot be aligned with progress 1 (the offsets are measured from
+   * the section, the pin from the sticky child a nav-height lower), so the
+   * animation ends EARLY instead and the frame holds. Every track position from
+   * `FLIP_SHARE` on must therefore be the identical all-white frame.
+   */
+  it("finishes the flip with a whole frozen white tail of track left", () => {
+    expect(FLIP_SHARE).toBeLessThanOrEqual(0.75);
+    for (const track of [FLIP_SHARE, 0.8, 0.9, 0.99, 1]) {
+      expect(flipProgress(track)).toBe(1);
+      for (const { row, col } of everyCell()) {
+        expect(cellAngle(flipProgress(track), row, col, ROWS, COLS)).toBe(180);
+      }
+    }
+  });
+
+  /** And the tail is the ONLY part that is frozen — the flip still runs before it. */
+  it("keeps the choreography moving right up to the start of the tail", () => {
+    expect(flipProgress(0)).toBe(0);
+    expect(flipProgress(FLIP_SHARE / 2)).toBeCloseTo(0.5, 10);
+    expect(flipProgress(FLIP_SHARE - 0.01)).toBeLessThan(1);
+    // The checkerboard moment is inside the flip, not in the tail.
+    expect(PHASE1_END * FLIP_SHARE).toBeLessThan(FLIP_SHARE);
+  });
+
   /** Progress is clamped by the browser, but a spring can overshoot it. */
   it("holds the flat frames outside 0..1", () => {
     expect(cellAngle(-0.4, 3, 4, ROWS, COLS)).toBe(0);
@@ -350,6 +385,18 @@ describe("CheckerFlip — the component", () => {
     } finally {
       rect.mockRestore();
     }
+  });
+
+  /**
+   * The tail has to be worth something: at least a full viewport of frozen
+   * frame for the feature cards to load into. A pinned frame of `100svh - nav`
+   * inside a track of `T` can scroll `T - 100svh`, so the tail is
+   * `(1 - FLIP_SHARE) * (T - 100)` svh.
+   */
+  it("leaves at least one viewport of frozen frame at the end of the track", () => {
+    const track = Number.parseFloat(TRACK_HEIGHT);
+    expect(TRACK_HEIGHT.endsWith("svh")).toBe(true);
+    expect((1 - FLIP_SHARE) * (track - 100)).toBeGreaterThanOrEqual(100);
   });
 
   /** The harness path drops the track and the pin so a frame can be captured. */
