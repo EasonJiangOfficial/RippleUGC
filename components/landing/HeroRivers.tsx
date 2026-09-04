@@ -126,7 +126,18 @@ function TideClip({
   children: React.ReactNode;
 }) {
   const back = useTransform(line, (v) => -v);
-  const fade = `linear-gradient(to bottom, transparent 0px, #000 ${
+  /**
+   * ⛔ THE RAMP STARTS AT THE LINE, NOT AT THE BOX'S EDGE. The clip box is
+   * inset by `HERO_WAVE_MARGIN` so its hard edge sits clear of the surface, so
+   * the water line is `HERO_WAVE_MARGIN` DOWN in box-local coordinates — and a
+   * ramp measured from 0 puts the dark scrims at ~60% strength by the time
+   * they reach the line. Measured at tide 0.5: a 90px grey smear bleeding down
+   * out of the white panel, which read as the panel melting rather than as
+   * water lying on top of it. From here the tint is nothing above the line and
+   * feathers in over `HERO_TINT_FEATHER` below it, which is also what shallow
+   * water does.
+   */
+  const fade = `linear-gradient(to bottom, transparent ${HERO_WAVE_MARGIN}px, #000 ${
     HERO_WAVE_MARGIN + HERO_TINT_FEATHER
   }px)`;
   return (
@@ -244,9 +255,25 @@ export function HeroRivers() {
   const heroFade = useTransform(reduced ? smoothed : still, (v) =>
     reduced ? 1 - smoothstep01(v / 0.35) : 1,
   );
-  /** The husk: glue the replica to the viewport while it fades to the real
-   *  frame underneath it. Both transforms, both exact. */
-  const handoffY = useTransform(unpin, (u) => u * stageH);
+  /**
+   * The husk fades to the real frame underneath it over a sliver of the slide.
+   *
+   * ⛔ NO TRANSFORM ON THE REPLICA, AND THAT IS A MEASUREMENT. It used to also
+   * counter-translate (`y: unpin * stageH`) to stay glued to the viewport while
+   * it faded. But a transform — even `translateY(0px)`, which is what it writes
+   * for the whole pinned phase — promotes the subtree to its own composited
+   * layer, and Chromium's `backdrop-filter` cannot sample through one. The
+   * fixed nav is `bg-white/80 backdrop-blur-xl`, so over the replica its plate
+   * came out FLAT `204,213,237` (white/80 over pure `--landing-blue`, exactly)
+   * while over the word stack's untransformed panel the blur pulled the white
+   * band up under it and graded to `244,245,246` by y=56. A 36/255 step in the
+   * nav plate, on the one boundary that is supposed to have none.
+   *
+   * Without the transform the replica is an ordinary painted layer, the blur
+   * treats it exactly as it treats the panel it is standing in for, and the
+   * fade is short enough that the few px the husk slides during it never
+   * separate visibly.
+   */
   const handoffFade = useTransform(unpin, handoffOpacity);
 
   /**
@@ -320,7 +347,7 @@ export function HeroRivers() {
         <motion.div
           aria-hidden="true"
           className="absolute inset-0"
-          style={{ y: handoffY, opacity: handoffFade }}
+          style={{ opacity: handoffFade }}
         >
           <div
             className="absolute inset-0"
@@ -436,8 +463,24 @@ export function HeroRivers() {
           {!reduced && (
             <div
               className="absolute inset-0 transition-opacity duration-700"
+              /**
+               * ⛔ IT GOES DARK THE MOMENT THE TIDE IS OUT, AND NOT ONLY TO
+               * SAVE THE GPU. Past `tideOut` this canvas is drawing nothing
+               * but the two flat panels — the same picture the DOM replica
+               * underneath it is already painting — but it is drawing them on
+               * a COMPOSITED CANVAS LAYER, and the fixed nav's
+               * `backdrop-blur-xl` samples one of those differently from plain
+               * DOM. Measured at 375 across the hand-off: with the canvas
+               * still up, the nav plate read a flat `204,213,237` (white/80
+               * over pure `--landing-blue`); one frame later, over the word
+               * stack's DOM panels, the blur pulled the white band up under it
+               * and graded to `244,245,246`. Same geometry — the white starts
+               * on the same row in both — but a 36/255 step inside the nav.
+               * Handing the last frames to the DOM replica removes it,
+               * because then both sides of the hand-off ARE plain DOM.
+               */
               style={{
-                opacity: glReady ? 1 : 0,
+                opacity: glReady && !tideOut ? 1 : 0,
                 pointerEvents: tideOut ? "none" : "auto",
               }}
             >

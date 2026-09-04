@@ -31,12 +31,25 @@
  * The arithmetic, with the hero's stage `H` tall and pinned at `top: 0`:
  *
  *   hero track spans document [0, T]        hero unpins at scrollY = T - H
- *   WordStack track starts at   T + M       it pins at    scrollY = T + M - nav
+ *   WordStack track starts at   T + M       its top reaches the viewport top
+ *                                           at scrollY = T + M, and its stage
+ *                                           pins `nav` px of scroll earlier
  *
- * Setting `M = nav - H` makes those two the SAME scroll position, so the
- * word-stack frame pins on the exact pixel the hero's frame lets go. From then
- * on the hero's husk is transparent and slides away over a frame that is
- * already pinned and already correct.
+ * Setting `M = -H` puts the word stack's track top at the viewport top on the
+ * exact pixel this frame lets go — so its own progress starts at 0 there and
+ * none of its timeline is spent hidden, while its stage has ALREADY been
+ * pinned for the last `--nav-height` of scroll. The husk then fades out over a
+ * frame that is already pinned, already correct and already still.
+ *
+ * ⛔ AND `M = -H`, NOT `nav - H`, WHICH IS WHAT THIS SHIPPED AS FIRST. The
+ * shorter overlap pins the word stack's STAGE on the right pixel but leaves
+ * its TRACK starting `--nav-height` down the viewport, so the strip above it
+ * fell through this section's transparent track to the white page body.
+ * Measured at 375: the band behind the translucent nav flipped blue -> white
+ * one pixel after the hand-off, which reads as the nav plate lightening. And
+ * there is no "just give the hero track a blue ground" version of the fix —
+ * this track paints ABOVE the word stack (see the `z-10` in `HeroRivers`), so
+ * an opaque ground would hide the very frame it is handing over to.
  *
  * ⚠️ `max(100svh, 560px)`, NOT `100svh`. The hero keeps its short-viewport
  * floor, and the overlap has to be the stage's REAL height or the two frames
@@ -81,7 +94,7 @@ export const HERO_TRACK_HEIGHT = `max(${HERO_TRACK_VH}svh, ${
  * finished draining — which is the "no transition" the owner complained about,
  * moved one section down.
  */
-export const HERO_SECTION_OVERLAP = `calc(var(--nav-height) - ${HERO_STAGE_HEIGHT})`;
+export const HERO_SECTION_OVERLAP = `calc(-1 * ${HERO_STAGE_HEIGHT})`;
 
 /**
  * Where in the PINNED range the tide starts, as a fraction. The hero holds
@@ -148,12 +161,25 @@ export function waterlineY(tide: number, height: number): number {
   );
 }
 
-/** The trickle down the seam: nothing, then the last of the water, then dry. */
+/**
+ * The trickle down the seam: nothing, then the last of the water, then dry.
+ *
+ * ⚠️ IT IS DRY WELL BEFORE THE HAND-OFF, AND THAT MARGIN IS THE POINT. The
+ * first version faded to nothing at tide 1.0, which is the exact scroll
+ * position the word-stack frame pins on — and because the tide runs through a
+ * spring, "tide 1.0" arrives a few frames after the scroll that asks for it.
+ * Measured: at 20px before the unpin the trickle was still at 74% and then
+ * vanished, a thin bright line popping off the word stack's first frame.
+ * Ending at 0.975 leaves the spring room to catch up on nothing.
+ */
 export function drainStrength(tide: number): number {
-  const rise = smoothstep01((tide - 0.88) / 0.06);
-  const fall = 1 - smoothstep01((tide - 0.96) / 0.04);
+  const rise = smoothstep01((tide - 0.87) / 0.05);
+  const fall = 1 - smoothstep01((tide - 0.93) / 0.045);
   return rise * fall;
 }
+
+/** Past this the frame is section two's and nothing of the water is drawn. */
+export const HERO_DRAIN_END = 0.975;
 
 /**
  * The copy sinks WITH the surface rather than being wiped by it: it rides down
@@ -184,7 +210,7 @@ export function copyOpacity(tide: number): number {
  * on the stacked layout — where the white panel is a BAND and not a column —
  * is a white edge visibly sliding against itself.
  */
-export const HERO_HANDOFF_FADE = 0.02;
+export const HERO_HANDOFF_FADE = 0.01;
 
 export function handoffOpacity(unpin: number): number {
   return 1 - clamp01(unpin / HERO_HANDOFF_FADE);

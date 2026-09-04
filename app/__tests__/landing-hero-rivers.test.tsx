@@ -50,6 +50,7 @@ import {
 } from "@/components/landing/hero-rivers-data";
 
 import {
+  HERO_DRAIN_END,
   HERO_DRAIN_START,
   HERO_HANDOFF_FADE,
   HERO_HANDOFF_PANEL,
@@ -328,10 +329,15 @@ describe("the tide's choreography", () => {
     expect(drainStrength(0)).toBe(0);
     expect(drainStrength(0.5)).toBe(0);
     expect(drainStrength(0.85)).toBe(0);
-    expect(drainStrength(0.93)).toBeGreaterThan(0.2);
-    // ⛔ AND IT IS GONE AT 1. A trickle still drawn on the last frame is a
-    // stripe down the middle of the word stack's first frame.
+    expect(drainStrength(0.92)).toBeGreaterThan(0.2);
+    // ⛔ AND IT IS GONE WITH ROOM TO SPARE. A trickle still drawn on the last
+    // frame is a bright stripe popping off the word stack's first one — and
+    // "the last frame" arrives late, because the tide runs through a spring.
+    // Measured before this margin existed: 74% strength 20px before the
+    // hand-off, then nothing.
+    expect(drainStrength(HERO_DRAIN_END)).toBe(0);
     expect(drainStrength(1)).toBe(0);
+    expect(HERO_DRAIN_END).toBeLessThan(1);
   });
 
   it("sinks the copy with the water and submerges it before the drain", () => {
@@ -375,9 +381,14 @@ describe("the hand-off to the word stack is invisible", () => {
     // second is near enough its own `top` to pin. The overlap is what removes
     // that, and it has to be the stage's REAL height (floor included) or the
     // two frames miss each other by whatever the floor added.
-    expect(HERO_SECTION_OVERLAP).toBe(
-      `calc(var(--nav-height) - ${HERO_STAGE_HEIGHT})`,
-    );
+    // ⛔ THE FULL STAGE HEIGHT, NOT `nav - stage`. The shorter overlap pins the
+    // word stack's STAGE on the right pixel but starts its TRACK a nav-height
+    // down the viewport, and the strip above it falls through this section's
+    // transparent track to the white page body. Measured at 375: the band
+    // behind the translucent nav flipped blue -> white one pixel after the
+    // hand-off.
+    expect(HERO_SECTION_OVERLAP).toBe(`calc(-1 * ${HERO_STAGE_HEIGHT})`);
+    expect(HERO_SECTION_OVERLAP).not.toContain("var(--nav-height)");
     expect(HERO_STAGE_HEIGHT).toContain(`${HERO_STAGE_VH}svh`);
     expect(HERO_STAGE_HEIGHT).toContain(`${HERO_STAGE_MIN_PX}px`);
     // And it is actually applied, as a NEGATIVE bottom margin on the track.
