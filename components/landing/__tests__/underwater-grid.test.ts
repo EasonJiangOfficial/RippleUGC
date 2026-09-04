@@ -27,6 +27,11 @@ import {
   WOBBLE_MAX_PX,
   WOBBLE_PEAK_PX_PER_FRAME,
   GRID_FADE_SVH,
+  REFRACT_ENERGY_MIN,
+  REFRACT_FPS,
+  REFRACT_NEUTRAL,
+  REFRACT_SCALE_PX,
+  REFRACT_TILE,
   buildGridFrag,
   buildSponge,
   deadTravelSvh,
@@ -348,5 +353,61 @@ describe("the hand-off", () => {
 
   it("answers 0 rather than NaN before the viewport is measured", () => {
     expect(gridOpacity(0, 0, 0, dead)).toBe(0);
+  });
+});
+
+/**
+ * ═══ DELIVERABLE THREE: THE CARDS ARE UNDER THE WATER ══════════════════════
+ * Owner: *"the cards look like they're above the water when they should be
+ * below the water, me moving the cursor over them should distort how they
+ * look"*. The warp itself is a browser filter and is proved by capture; what
+ * is pinned here is that the wiring exists and that it can switch OFF.
+ */
+describe("the refraction filter", () => {
+  const src = readFileSync(
+    path.join(process.cwd(), "components/landing/UnderwaterGrid.tsx"),
+    "utf8",
+  );
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const cards = readFileSync(
+    path.join(process.cwd(), "components/landing/FeatureCards.tsx"),
+    "utf8",
+  );
+
+  it("is a displacement map on R and G, at a scale a card can be seen to bend by", () => {
+    expect(code).toContain("feDisplacementMap");
+    expect(code).toContain('xChannelSelector="R"');
+    expect(code).toContain('yChannelSelector="G"');
+    expect(REFRACT_SCALE_PX).toBeGreaterThanOrEqual(10);
+    expect(REFRACT_SCALE_PX).toBeLessThanOrEqual(14);
+  });
+
+  it("is fed by an feImage from a small tile at a capped rate", () => {
+    expect(code).toContain("feImage");
+    // ⚠️ THE TILE COVERS ONE VIEWPORT AND THE REST OF THE GRID IS FLOODED
+    // NEUTRAL. Captured at 375x812, a tile stretched over the whole 13-
+    // viewport-tall column came back melted rather than refracted.
+    expect(code).toContain('primitiveUnits="userSpaceOnUse"');
+    expect(code).toContain("feFlood");
+    expect(REFRACT_NEUTRAL).toBe("rgb(128,128,128)");
+    expect([64, 96]).toContain(REFRACT_TILE);
+    expect(REFRACT_FPS).toBeLessThanOrEqual(15);
+    expect(REFRACT_ENERGY_MIN).toBeGreaterThan(0);
+  });
+
+  it("comes off entirely when the water is still", () => {
+    // The filter is a CSS rule gated on an attribute the loop only sets while
+    // the field carries energy — never an inline style that is always on.
+    expect(code).toContain("[data-underwater-grid][data-refract] [data-underwater-refract]");
+    expect(code).toContain("energy > REFRACT_ENERGY_MIN");
+    expect(code).toContain('host.removeAttribute("data-refract")');
+  });
+
+  it("is hung on the cards' GRID, never on the sticky stage", () => {
+    // A filter creates a containing block for fixed descendants and a
+    // stacking context; on the stage that is the pinned-entrance bug the
+    // cards' own file documents twice.
+    expect(cards).toContain('data-underwater-refract=""');
+    expect(cards).not.toMatch(/ref=\{stageRef\}[\s\S]{0,200}data-underwater-refract/);
   });
 });

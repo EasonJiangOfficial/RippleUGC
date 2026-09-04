@@ -185,6 +185,63 @@ export function gridOpacity(
   return Math.max(0, Math.min(1, Math.min(rising, falling)));
 }
 
+/* ── the cards, seen through the water ─────────────────────────────────── */
+
+/**
+ * Owner, 2026-09-04: *"the cards look like they're above the water when they
+ * should be below the water, me moving the cursor over them should distort
+ * how they look"*.
+ *
+ * So the SAME height field that bends the grid drives an SVG
+ * `feDisplacementMap` on the cards' grid. `feImage` cannot point at a canvas
+ * object, only at a URL, so a small tile is painted from the field's gradient
+ * and handed over as a data URL — which is why the tile is small and the
+ * refresh rate is capped: a 96×96 PNG encode is nothing, sixty of them a
+ * second is not.
+ */
+
+/** Tile edge, px. Coarse on purpose: upscaled smoothly over the whole card
+ *  grid it becomes a soft lens rather than a per-pixel scramble, which is
+ *  what an object under moving water actually looks like. */
+export const REFRACT_TILE = 96;
+/** `feDisplacementMap` scale, px. The channel range is ±0.5, so this is a
+ *  ±(scale/2) = ±7px shift at full deflection. */
+export const REFRACT_SCALE_PX = 14;
+/** Tile refreshes per second. The filter is the expensive half of this
+ *  effect; the water is slow enough that 15 is indistinguishable from 60. */
+export const REFRACT_FPS = 15;
+/** Height-field gradient → channel offset from 128. Tuned so an ordinary
+ *  drag (|grad| ≈ 0.22) reaches most of the range. */
+export const REFRACT_ENCODE = 500;
+/** Below this peak |height| the water is still and the filter comes OFF
+ *  entirely — a static page pays nothing for this. */
+export const REFRACT_ENERGY_MIN = 0.02;
+/**
+ * ⛔ THE TILE MAPS TO THE VIEWPORT, NOT TO THE FILTERED ELEMENT, and the first
+ * build of this got it the other way round.
+ *
+ * Stretching a 96×96 tile across the element's own box is fine at 1440, where
+ * the cards' grid is 1240×1614. At 375 the same grid is 335 wide and ~4400
+ * tall — thirteen viewports — so the slice of tile actually on screen was
+ * about 18 rows, upscaled, and the captures came back melted rather than
+ * refracted: "7 rows written to your planner" smeared into a swirl.
+ *
+ * The height field only ever exists for ONE viewport, so that is the region
+ * the tile should describe. `feImage` is therefore given a `userSpaceOnUse`
+ * subregion tracking the viewport within the element, laid over an `feFlood`
+ * of {@link REFRACT_NEUTRAL} — the "displace by nothing" colour — which fills
+ * the rest of the filter region. Everything off screen is displaced by zero,
+ * everything on screen gets the full 96×96, at every element height.
+ */
+export const REFRACT_NEUTRAL = "rgb(128,128,128)";
+
+/** The caustic pass drawn ABOVE the cards. On a white ground light cannot be
+ *  added (DESIGN.md, "the still deep"), so the pass is ink gained in the
+ *  troughs and along the steep flanks — ripple shadow moving over the glass.
+ *  Alpha only; the colour is `--landing-blue`. */
+export const CAUSTIC_TROUGH_ALPHA = 0.06;
+export const CAUSTIC_SLOPE_ALPHA = 0.05;
+export const CAUSTIC_MAX_ALPHA = 0.1;
 
 /** Distance from `coord` to the nearest gridline, css px — always in
  *  [0, cell/2]. This is the whole reason no line geometry exists: every

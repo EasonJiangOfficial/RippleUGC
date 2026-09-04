@@ -1026,7 +1026,32 @@ export default function FeatureCards({
             is ever mis-specified, the hole gets filled instead of leaving the
             band the owner is looking at. */}
         {/* gap 20/24 — Ramp's bento gap, down from 24/28. */}
-        <ul className="grid list-none grid-cols-1 grid-flow-row-dense gap-5 p-0 md:grid-cols-2 lg:grid-cols-12 lg:gap-6">
+        {/* ⚠️ `data-underwater-refract` IS THE HOOK, AND IT IS ON THE GRID
+            RATHER THAN ON THE STAGE. Owner, 2026-09-04: *"the cards look like
+            they're above the water when they should be below the water, me
+            moving the cursor over them should distort how they look"*.
+            `UnderwaterGrid` matches this attribute and hangs an SVG
+            `feDisplacementMap`, fed from the same height field that bends the
+            grid, on it — but only while there is water in the field, so a page
+            nobody has touched carries no filter at all.
+
+            ⛔ NOT ON THE STAGE, AND NOT ON THE SECTION. A `filter` creates a
+            containing block for FIXED descendants and a stacking context; put
+            it on the sticky stage and the pinned entrance is back in the class
+            of bugs this file already documents twice. On the grid it is a leaf
+            subtree with nothing sticky, nothing fixed and nothing below it in
+            the paint order that matters.
+
+            ⚠️ ONE MEASURED COST: a filter is also a BACKDROP ROOT, so while
+            the water is moving the cards' own `backdrop-filter` samples the
+            filtered subtree instead of the grid behind them. The plate keeps
+            its fill, border, highlight and shadow — the four layers the note
+            above says carry the glass — and loses only the blur of the ruling
+            for the seconds the pointer is actually in the water. */}
+        <ul
+          data-underwater-refract=""
+          className="grid list-none grid-cols-1 grid-flow-row-dense gap-5 p-0 md:grid-cols-2 lg:grid-cols-12 lg:gap-6"
+        >
           {FEATURE_CARDS.map((card, i) => (
             <WaveCard
               key={card.id}

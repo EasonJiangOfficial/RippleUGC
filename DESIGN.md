@@ -156,21 +156,6 @@ Rules that follow: every transition is a water motion (flood, ripple, calm),
 never a fade or a slide; the wave mark is the only ornament; anything new on
 the page should answer "where is this in the water?" before it is built.
 
-**The typeform is the floor: the still deep before the price (owner ruling,
-2026-09-04, on the first build: *"the animations right now look amateur"*).**
-One move per Next, and every part of the stage is a beat of it: a drop in the
-next ground's colour lands on the answer that was chosen, and where it lands
-one ring expands until it covers the stage and IS the next ground — Klein, the
-seabed's navy, a pale shallows blue, white — so the colour change and the
-ripple are one event and the colour can never arrive late. The outgoing
-question sinks a few pixels and dissolves under the ring's edge in the ink it
-had; the incoming one surfaces from below once the ring has passed, headline,
-hint, chips, on an 80ms stagger, with the step numeral on the headline's beat;
-three fainter crests trail the ring, then the water is still. Back drains the
-same ring into the button. The whole move is 800ms, never awaited, one ease
-(quick start, long settle), transform and opacity only, and under reduced
-motion it is a clean cut with ground and ink switching in one frame.
-
 **The interludes (owner ruling, 2026-09-04).** Three times inside the plunge
 the visitor is held under: *"a dark overlay that starts from the bottom going
 up till the entire screen is kind of dark, with the paragraph in white text
@@ -253,7 +238,7 @@ top edge riding up through a blank white viewport — *"there's still this
 transition problem, freeze the frame or something"*, then *"also those wiggly
 lines should move"* and *"the cards look like they're above the water when they
 should be below the water, me moving the cursor over them should distort how
-they look"*. Two rulings follow, and both are a number rather than a taste:
+they look"*. Three rulings follow, and each is a number rather than a taste:
 
 - **The water has no edge, because it is not placed on the page.** The grid's
   canvas is `position: fixed` over the whole viewport and its opacity is a pure
@@ -271,7 +256,18 @@ they look"*. Two rulings follow, and both are a number rather than a taste:
   now 0.36px/frame at peak, ~0.20 typical, with the crest travelling 222px/s
   along each line: a current passing through the ruling rather than the ruling
   wagging in place.
-
+- **Under the water means refracted, not tinted.** The same height field that
+  bends the grid drives an SVG `feDisplacementMap` (scale 14px, R/G) on the
+  cards' grid, fed by a 96x96 tile painted from the field's gradient at 15fps
+  and switched off entirely below a height threshold — a page nobody has
+  touched carries no filter at all. The tile describes ONE VIEWPORT laid over a
+  neutral flood, because the height field only exists for one viewport and a
+  tile stretched over the mobile column's thirteen came back melted. The
+  caustic above the cards is ink gained in the troughs, never light added: the
+  white-ground rule above still holds. Two costs are accepted and measured: the
+  cards' `backdrop-filter` is switched off while the filter is on (a filter is
+  a backdrop root, and leaving it laid a fog over the copy), and the section
+  heading, which sits outside the grid, does not bend.
 
 **The testimonial band (owner ruling, 2026-09-04).** *"Create a testimonial
 section after the pixel field... These cards should be different shades of blue
