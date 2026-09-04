@@ -3,17 +3,30 @@
  * CHECKER FLIP — the parts a screenshot cannot prove.
  *
  * A capture at progress 0.3 shows A wave front. It cannot show that the front
- * starts at the BOTTOM-LEFT rather than the bottom-right, that phase 1 left
- * every odd cell alone, or that scrolling back up returns the frame to exactly
- * the blue it started on — and each of those fails silently and looks fine.
- * So the choreography is asserted here, on the pure functions, and only the
- * LOOK is judged from the harness.
+ * starts at the BOTTOM-LEFT, that the ring never lets a far cell turn before a
+ * near one, that every cell has finished before the hold, or that scrolling
+ * back up returns the frame to exactly the blue it started on — and each of
+ * those fails silently and looks fine. So the choreography is asserted here, on
+ * the pure functions, and only the LOOK is judged from the harness.
+ *
+ * ⚠️ THE CHECKERBOARD ASSERTIONS THAT USED TO LIVE HERE WERE AMENDED, NOT
+ * WEAKENED. They pinned the 2026-09-03 brief (*"until it's alternating blue and
+ * white"*). The owner replaced it on 2026-09-04: *"On the square section are
+ * you able to use my logo icon instead of these squares? And then once
+ * everything flips over to the logo, it should look like waves ... The
+ * animation should stagger all the different blocks and stuff and make it look
+ * like actual waves"* — and, after seeing the diagonal wipe, *"it doesn't look
+ * wave-like. I don't think they're staggered diagonally."* There is no
+ * checkerboard moment any more; the frame the owner named is the finished wave
+ * field, and the tests below pin that instead. A checkered FIRST PASS was asked
+ * for and then taken back the same day — *"I don't like the checkered
+ * turnaround thing anymore. Revert it to what you had before. Like the diagonal
+ * staggering stuff."* — so one front over every cell is what is pinned.
  *
  * The render cases exist for a different reason: this section mounts on the
  * landing page, so every landing suite renders it too, and jsdom has no
- * `ResizeObserver` and no layout. A component that throws there takes those
- * suites down before their first expectation — the exact failure mode
- * `BrandRibbon` shipped twice.
+ * `ResizeObserver`, no layout and no canvas context. A component that throws
+ * there takes those suites down before their first expectation.
  */
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -21,17 +34,36 @@ import { describe, expect, it, vi } from "vitest";
 import CheckerFlip, { TRACK_HEIGHT } from "../CheckerFlip";
 import {
   FLIP_SHARE,
-  PHASE1_END,
-  cellAngle,
-  cellAxis,
-  cellFlip,
-  cellIsWhite,
-  cellPhase,
-  cellWindow,
+  FRONT_SHARE_A,
+  FRONT_SHARE_B,
+  TURN_SHARE_A,
+  TURN_SHARE_B,
+  MARK_BANDS,
+  MARK_RISE,
+  MARK_STROKE,
+  PHASE_A_END,
+  PHASE_B_START,
+  RIPPLE,
+  RIPPLE_MARK_D,
+  SWELL,
+  calmState,
+  calmWindow,
+  cellBearing,
+  cellCalm,
+  cellJitter,
+  cellMirrorX,
+  cellRadius,
+  cellReveal,
+  cellSwell,
   columnsForWidth,
-  easeOutBack,
   flipProgress,
+  markBands,
+  markPathD,
+  revealWindow,
+  ringArrival,
+  rippleDelay,
   rowsForFrame,
+  turnEase,
 } from "../checker-flip-grid";
 
 /** The desktop frame: 1440 wide, 900 tall minus the 56px nav. */
@@ -49,10 +81,9 @@ function everyCell(rows = ROWS, cols = COLS) {
 
 describe("CheckerFlip — the grid", () => {
   /**
-   * The cells must divide the width EXACTLY. A checkerboard with a ragged last
-   * column is the one artefact the eye finds instantly, so the column COUNT is
-   * chosen per breakpoint and the cell size falls out of it — never the other
-   * way round.
+   * The cells must divide the width EXACTLY. A grid with a ragged last column
+   * is the one artefact the eye finds instantly, so the column COUNT is chosen
+   * per breakpoint and the cell size falls out of it.
    */
   it("covers the frame width exactly at every width, with square cells", () => {
     for (const width of [375, 390, 414, 640, 768, 1024, 1280, 1440, 1920]) {
@@ -80,229 +111,389 @@ describe("CheckerFlip — the grid", () => {
     expect(rowsForFrame(844, 0)).toBe(1);
     expect(rowsForFrame(0, 80)).toBe(1);
   });
-
-  /**
-   * Every row flips about the SAME (vertical) axis — left to right. Owner,
-   * 2026-09-03: *"the rotations should be same direction"*; the earlier
-   * row-alternating axis was rejected.
-   */
-  it("flips every row about the same vertical axis", () => {
-    expect(cellAxis(0)).toBe("Y");
-    expect(cellAxis(1)).toBe("Y");
-    expect(cellAxis(2)).toBe("Y");
-  });
 });
 
-describe("CheckerFlip — the diagonal wave", () => {
+describe("CheckerFlip — the mark", () => {
   /**
-   * THE HEADLINE CLAUSE OF THE BRIEF: *"from the bottom left corner of the
-   * screen to the top right"*. Bottom-left is `row = rows-1, col = 0`;
-   * top-right is `row = 0, col = cols-1`. Both are phase-0 cells only when the
-   * parities line up, so the assertion is made WITHIN each phase.
+   * THE TILING MUST JOIN. A band leaving a cell's right edge has to arrive at
+   * exactly the height a band enters the neighbour — that is what turns a grid
+   * of icons into continuous lines. AMENDED: this used to pin the rise of a band
+   * to ONE pitch so band k joined band k-1 across a plain seam. The logo's bands
+   * climb more than a pitch (owner: *"my logo is basically a square but with
+   * waves in it"*), so the join is now made by MIRRORING odd columns — the
+   * neighbour's edge carries the very same heights — and the rise is free to
+   * match the mark. Both halves of that are pinned here.
    */
-  it("starts the phase-1 wave at the bottom-left and ends it at the top-right", () => {
-    const phase0 = everyCell().filter(({ row, col }) => cellPhase(row, col) === 0);
-    const starts = phase0.map(({ row, col }) => ({
-      row,
-      col,
-      start: cellWindow(row, col, ROWS, COLS).start,
-    }));
-
-    const first = starts.reduce((a, b) => (b.start < a.start ? b : a));
-    const last = starts.reduce((a, b) => (b.start > a.start ? b : a));
-
-    // Bottom-left: the largest row index, the smallest column index.
-    expect(first.col).toBe(0);
-    expect(first.row).toBe(ROWS - 1);
-    // Top-right: row 0, the largest column index of that parity.
-    expect(last.row).toBe(0);
-    expect(last.col).toBeGreaterThanOrEqual(COLS - 2);
+  it("rises more than a pitch, as the logo does, and joins across the mirrored seam", () => {
+    expect(MARK_RISE).toBeGreaterThan(1);
+    const bands = markBands(1);
+    // The mirrored neighbour reads its left edge from this cell's right edge:
+    // for every band that leaves at y1, one enters at exactly y1.
+    const rightEnds = new Set(bands.map((b) => b.y1.toFixed(10)));
+    for (const b of bands) expect(rightEnds.has(b.y1.toFixed(10))).toBe(true);
+    // And every band that touches the cell is drawn: the first band omitted on
+    // each side lies wholly outside the unit box, stroke included.
+    const pitch = 1 / MARK_BANDS;
+    const above = bands[0].y1 - pitch; // the next band up, its lowest point
+    const below = bands[bands.length - 1].y0 + pitch; // the next band down, its highest
+    expect(above).toBeLessThan(-MARK_STROKE / 2);
+    expect(below).toBeGreaterThan(1 + MARK_STROKE / 2);
+    for (const b of bands) expect(b.y0 - b.y1).toBeCloseTo(MARK_RISE * pitch, 10);
   });
 
-  it("starts the phase-2 wave at the bottom-left and ends it at the top-right", () => {
-    const phase1 = everyCell().filter(({ row, col }) => cellPhase(row, col) === 1);
-    const starts = phase1.map(({ row, col }) => ({
-      row,
-      col,
-      start: cellWindow(row, col, ROWS, COLS).start,
-    }));
-
-    const first = starts.reduce((a, b) => (b.start < a.start ? b : a));
-    const last = starts.reduce((a, b) => (b.start > a.start ? b : a));
-
-    expect(first.col).toBeLessThanOrEqual(1);
-    expect(first.row).toBeGreaterThanOrEqual(ROWS - 2);
-    expect(last.row).toBeLessThanOrEqual(1);
-    expect(last.col).toBeGreaterThanOrEqual(COLS - 2);
+  /** And the family repeats every whole cell in y, so stacked rows join too. */
+  it("repeats with period 1 vertically", () => {
+    const bands = markBands(1);
+    const first = bands[0];
+    const wrapped = bands[MARK_BANDS];
+    expect(wrapped.y0).toBeCloseTo(first.y0 + 1, 10);
+    expect(wrapped.y1).toBeCloseTo(first.y1 + 1, 10);
   });
 
-  /**
-   * The front is an ANTI-DIAGONAL, not a column wipe: every cell on one
-   * bottom-left→top-right line launches together, and a cell one step further
-   * out always launches later. A column-ordered sweep would satisfy "left
-   * before right" and still look like a wipe, so the ordering key itself is
-   * what gets asserted.
-   */
-  it("launches cells in anti-diagonal order, ties included", () => {
-    for (const phase of [0, 1] as const) {
-      const cells = everyCell().filter(({ row, col }) => cellPhase(row, col) === phase);
-      for (const a of cells) {
-        for (const b of cells) {
-          const da = a.col + (ROWS - 1 - a.row);
-          const db = b.col + (ROWS - 1 - b.row);
-          const sa = cellWindow(a.row, a.col, ROWS, COLS).start;
-          const sb = cellWindow(b.row, b.col, ROWS, COLS).start;
-          if (da === db) expect(sa).toBeCloseTo(sb, 10);
-          if (da < db) expect(sa).toBeLessThan(sb);
-        }
-      }
+  /** Odd columns are mirrored, so the joined lines are sinusoids, not a staircase. */
+  it("mirrors alternate columns", () => {
+    expect(cellMirrorX(0, 0)).toBe(false);
+    expect(cellMirrorX(0, 1)).toBe(true);
+    expect(cellMirrorX(3, 2)).toBe(false);
+    expect(cellMirrorX(5, 7)).toBe(true);
+  });
+
+  /** The bands rise from lower-left to upper-right, as the logo does. */
+  it("rises to the right at full amplitude and is flat at amplitude 0", () => {
+    for (const { y0, y1 } of markBands(1)) expect(y1).toBeLessThan(y0);
+    for (const { y0, y1 } of markBands(0)) expect(y1).toBe(y0);
+  });
+
+  /** Neighbouring bands never touch: the gap between strokes stays open. */
+  it("keeps clear water between the bands", () => {
+    expect(MARK_STROKE).toBeLessThan(1 / MARK_BANDS);
+  });
+
+  /** The asset: one cubic per band, in a unit box, every band touching the cell. */
+  it("exports the mark as a unit-box SVG path of cubics", () => {
+    expect(RIPPLE_MARK_D).toBe(markPathD(1));
+    const moves = RIPPLE_MARK_D.match(/M /g) ?? [];
+    const curves = RIPPLE_MARK_D.match(/C /g) ?? [];
+    expect(moves.length).toBe(markBands(1).length);
+    expect(curves.length).toBe(markBands(1).length);
+    expect(moves.length).toBeGreaterThan(MARK_BANDS);
+    for (const n of RIPPLE_MARK_D.match(/-?\d+(\.\d+)?/g) ?? []) {
+      const v = Number(n);
+      expect(v).toBeGreaterThanOrEqual(-1);
+      expect(v).toBeLessThanOrEqual(2);
     }
   });
-
-  /** A 1×1 grid makes the anti-diagonal span zero. It must not divide by it. */
-  it("survives a one-cell grid without producing NaN", () => {
-    const w = cellWindow(0, 0, 1, 1);
-    expect(Number.isFinite(w.start)).toBe(true);
-    expect(Number.isFinite(w.end)).toBe(true);
-  });
 });
 
-describe("CheckerFlip — the two phases", () => {
-  /** Phase 1 touches ONLY the even cells. Nothing else may move before 0.6. */
-  it("moves only the even cells during phase 1", () => {
-    const moved = everyCell().filter(
-      ({ row, col }) => cellFlip(PHASE1_END - 1e-9, row, col, ROWS, COLS) > 0,
-    );
-    expect(moved.length).toBeGreaterThan(0);
-    expect(moved.every(({ row, col }) => cellPhase(row, col) === 0)).toBe(true);
-  });
-
+describe("CheckerFlip — the ripple front", () => {
   /**
-   * AND IT FINISHES THEM. The frame at 0.6 is the one the owner named — *"until
-   * it's alternating blue and white"* — so every even cell must be fully turned
-   * by then, not merely started. A launch window that overran the phase would
-   * leave the checkerboard mid-flip and the moment would never exist.
+   * THE HEADLINE CLAUSE: the front spreads from the BOTTOM-LEFT corner. The
+   * ring's origin sits just outside that corner, so the bottom-left cell is
+   * the nearest and the top-right cell the farthest.
    */
-  it("lands a perfect checkerboard exactly at the end of phase 1", () => {
+  it("measures radius 0-ish at the bottom-left and 1 at the top-right", () => {
+    expect(cellRadius(ROWS - 1, 0, ROWS, COLS)).toBeLessThan(0.1);
+    expect(cellRadius(0, COLS - 1, ROWS, COLS)).toBeCloseTo(1, 10);
     for (const { row, col } of everyCell()) {
-      const white = cellIsWhite(PHASE1_END, row, col, ROWS, COLS);
-      expect(white).toBe(cellPhase(row, col) === 0);
+      const r = cellRadius(row, col, ROWS, COLS);
+      expect(r).toBeGreaterThan(0);
+      expect(r).toBeLessThanOrEqual(1);
     }
   });
 
-  /** No two orthogonal neighbours share a face at the checkerboard moment. */
-  it("leaves no two adjacent cells the same colour at the checkerboard", () => {
-    for (let row = 0; row < ROWS; row++) {
-      for (let col = 0; col < COLS; col++) {
-        const me = cellIsWhite(PHASE1_END, row, col, ROWS, COLS);
-        if (col + 1 < COLS) {
-          expect(cellIsWhite(PHASE1_END, row, col + 1, ROWS, COLS)).toBe(!me);
-        }
-        if (row + 1 < ROWS) {
-          expect(cellIsWhite(PHASE1_END, row + 1, col, ROWS, COLS)).toBe(!me);
-        }
+  it("bears between 0 (along the bottom) and a quarter turn (up the left edge)", () => {
+    for (const { row, col } of everyCell()) {
+      const b = cellBearing(row, col, ROWS, COLS);
+      expect(b).toBeGreaterThan(0);
+      expect(b).toBeLessThan(Math.PI / 2);
+    }
+  });
+
+  /**
+   * MONOTONIC IN RADIUS. The sine along the ring must never make a farther
+   * point arrive before a nearer one at the same bearing — otherwise the front
+   * has holes. The bound `undulation * travel < 1` is what guarantees it, and
+   * both the bound and the behaviour are asserted.
+   */
+  it("arrives later the farther out a point is, at every bearing", () => {
+    expect(RIPPLE.undulation * RIPPLE.travel).toBeLessThan(1);
+    for (let b = 0; b <= Math.PI / 2; b += Math.PI / 64) {
+      let prev = -Infinity;
+      for (let r = 0; r <= 1; r += 1 / 400) {
+        const t = ringArrival(r, b);
+        expect(t).toBeGreaterThanOrEqual(prev);
+        prev = t;
       }
     }
   });
 
-  /** Phase 2 moves only the cells phase 1 left standing. */
-  it("moves only the odd cells during phase 2", () => {
-    const moved = everyCell().filter(({ row, col }) => {
-      const a = cellFlip(PHASE1_END, row, col, ROWS, COLS);
-      const b = cellFlip(1, row, col, ROWS, COLS);
-      return b !== a;
-    });
-    expect(moved.length).toBeGreaterThan(0);
-    expect(moved.every(({ row, col }) => cellPhase(row, col) === 1)).toBe(true);
+  /** And it does undulate: the arrival at a fixed radius varies with bearing. */
+  it("undulates along the ring", () => {
+    const along = Array.from({ length: 33 }, (_, i) => ringArrival(0.5, (i / 32) * (Math.PI / 2)));
+    expect(Math.max(...along) - Math.min(...along)).toBeGreaterThan(RIPPLE.undulation);
+    expect(Math.max(...along) - Math.min(...along)).toBeLessThanOrEqual(2 * RIPPLE.undulation + 1e-9);
+  });
+
+  /** Jitter is deterministic and bounded — a few percent, never a scatter. */
+  it("jitters each cell by a bounded, repeatable amount", () => {
+    for (const { row, col } of everyCell()) {
+      const j = cellJitter(row, col);
+      expect(j).toBeGreaterThanOrEqual(-1);
+      expect(j).toBeLessThanOrEqual(1);
+      expect(cellJitter(row, col)).toBe(j);
+    }
+    expect(RIPPLE.jitter).toBeLessThanOrEqual(0.05);
+    // It is noise, not a constant: some cells lead, some lag.
+    const signs = new Set(everyCell().map(({ row, col }) => Math.sign(cellJitter(row, col))));
+    expect(signs.has(1)).toBe(true);
+    expect(signs.has(-1)).toBe(true);
+  });
+
+  it("normalises every cell's delay into 0..1", () => {
+    for (const { row, col } of everyCell()) {
+      const d = rippleDelay(row, col, ROWS, COLS);
+      expect(d).toBeGreaterThanOrEqual(0);
+      expect(d).toBeLessThanOrEqual(1);
+    }
+    // The phone grid too.
+    const rows = rowsForFrame(756, 375 / 8);
+    for (const { row, col } of everyCell(rows, 8)) {
+      const d = rippleDelay(row, col, rows, 8);
+      expect(d).toBeGreaterThanOrEqual(0);
+      expect(d).toBeLessThanOrEqual(1);
+    }
+  });
+
+  /**
+   * Owner: *"from the bottom left corner of the screen to the top right"*.
+   * With undulation and jitter the very first cell may be a neighbour of the
+   * corner, never something across the frame.
+   */
+  it("starts within two cells of the bottom-left and ends within two of the top-right", () => {
+    const delays = everyCell().map((c) => ({ ...c, d: rippleDelay(c.row, c.col, ROWS, COLS) }));
+    const first = delays.reduce((a, b) => (b.d < a.d ? b : a));
+    const last = delays.reduce((a, b) => (b.d > a.d ? b : a));
+    expect(first.col).toBeLessThanOrEqual(2);
+    expect(first.row).toBeGreaterThanOrEqual(ROWS - 3);
+    expect(last.row).toBeLessThanOrEqual(2);
+    expect(last.col).toBeGreaterThanOrEqual(COLS - 3);
+  });
+
+  /**
+   * DIAGONAL, NOT A COLUMN WIPE. Owner: *"I don't think they're staggered
+   * diagonally. Maybe try that."* Cells along the bottom edge and up the left
+   * edge at the same distance from the corner arrive at about the same time;
+   * a column-ordered sweep would put the left edge far ahead of the bottom.
+   */
+  it("treats the bottom edge and the left edge alike — the front is an arc, not a column", () => {
+    const along = rippleDelay(ROWS - 1, 6, ROWS, COLS); // 6 cells along the bottom
+    const up = rippleDelay(ROWS - 7, 0, ROWS, COLS); // 6 cells up the left
+    expect(Math.abs(along - up)).toBeLessThan(0.15);
+    const acrossTop = rippleDelay(0, 6, ROWS, COLS);
+    expect(acrossTop).toBeGreaterThan(along);
+  });
+});
+
+describe("CheckerFlip — the three beats", () => {
+  it("orders the beats: reveal, hold, calm, and leaves room for each", () => {
+    expect(PHASE_A_END).toBeGreaterThan(0.3);
+    expect(PHASE_B_START).toBeGreaterThan(PHASE_A_END);
+    expect(PHASE_B_START - PHASE_A_END).toBeGreaterThanOrEqual(0.08);
+    expect(1 - PHASE_B_START).toBeGreaterThan(0.3);
+  });
+
+  /** Owner: *"ring speed such that the front crosses the frame in ~60% of phase A"*. */
+  it("lets the first front cross the frame in about 60% of phase A", () => {
+    expect(FRONT_SHARE_A).toBeCloseTo(0.6, 10);
+    const starts = everyCell().map(({ row, col }) => revealWindow(row, col, ROWS, COLS).start);
+    expect(Math.max(...starts)).toBeLessThanOrEqual(FRONT_SHARE_A * PHASE_A_END + 1e-9);
+    expect(Math.max(...starts)).toBeGreaterThan(0.5 * FRONT_SHARE_A * PHASE_A_END);
+  });
+
+  /**
+   * THE FRONT IS A CREST, NOT A SMEAR. The band of cells mid-turn at once is
+   * `TURN_SHARE / FRONT_SHARE` of the diagonal; when a cell's turn ran for the
+   * whole remainder of the phase, two thirds of the frame was turning at once
+   * and the capture read as ragged vertical bars — the state the owner saw and
+   * called *"staggered but it doesn't look wave-like"*.
+   */
+  it("keeps the band of turning cells under a third of the diagonal, and inside the phase", () => {
+    expect(TURN_SHARE_A / FRONT_SHARE_A).toBeLessThanOrEqual(1 / 3);
+    expect(TURN_SHARE_B / FRONT_SHARE_B).toBeLessThanOrEqual(0.4);
+    expect(FRONT_SHARE_A + TURN_SHARE_A).toBeLessThanOrEqual(1);
+    expect(FRONT_SHARE_B + TURN_SHARE_B).toBeLessThanOrEqual(1);
+  });
+
+  /** EVERY cell finishes turning by the end of phase A — the field is complete before the hold. */
+  it("finishes every reveal by the end of phase A and starts none before 0", () => {
+    for (const { row, col } of everyCell()) {
+      const w = revealWindow(row, col, ROWS, COLS);
+      expect(w.start).toBeGreaterThanOrEqual(0);
+      expect(w.end).toBeLessThanOrEqual(PHASE_A_END + 1e-9);
+      expect(cellReveal(PHASE_A_END, row, col, ROWS, COLS)).toBe(1);
+    }
+  });
+
+  /** The hold is a hold: from the end of A to the start of B nothing calms. */
+  it("holds the finished wave field untouched between the phases", () => {
+    for (const p of [PHASE_A_END, (PHASE_A_END + PHASE_B_START) / 2, PHASE_B_START]) {
+      for (const { row, col } of everyCell()) {
+        expect(cellReveal(p, row, col, ROWS, COLS)).toBe(1);
+        expect(cellCalm(p, row, col, ROWS, COLS)).toBe(0);
+      }
+    }
+  });
+
+  /** And every cell is calm — white — by 1, none starting before phase B. */
+  it("finishes every calming by 1 and starts none before phase B", () => {
+    for (const { row, col } of everyCell()) {
+      const w = calmWindow(row, col, ROWS, COLS);
+      expect(w.start).toBeGreaterThanOrEqual(PHASE_B_START);
+      expect(w.end).toBeLessThanOrEqual(1 + 1e-9);
+      expect(cellCalm(1, row, col, ROWS, COLS)).toBe(1);
+    }
   });
 
   /** The two ends of the track are the two flat frames the neighbours need. */
   it("starts every cell blue and ends every cell white", () => {
     for (const { row, col } of everyCell()) {
-      expect(cellAngle(0, row, col, ROWS, COLS)).toBe(0);
-      expect(cellIsWhite(0, row, col, ROWS, COLS)).toBe(false);
-      expect(cellAngle(1, row, col, ROWS, COLS)).toBe(180);
-      expect(cellIsWhite(1, row, col, ROWS, COLS)).toBe(true);
+      expect(cellReveal(0, row, col, ROWS, COLS)).toBe(0);
+      expect(calmState(cellCalm(1, row, col, ROWS, COLS)).alpha).toBe(0);
     }
   });
 
   /**
-   * ⛔ THE TRACK ENDS ON A FROZEN FRAME, AND THAT IS THE OWNER'S BUG.
-   *
-   * Measured on the real page before `FLIP_SHARE` existed: the pinned frame
-   * unpinned at scrollY 9652 with 4–6 of 96 cells still blue, and the last one
-   * did not turn until 10272 — the section handed off mid-animation. Owner:
-   * *"why is the animation not finishing and then the next section loads in it
-   * should be like the frame is frozen"*.
-   *
-   * The unpin cannot be aligned with progress 1 (the offsets are measured from
-   * the section, the pin from the sticky child a nav-height lower), so the
-   * animation ends EARLY instead and the frame holds. Every track position from
-   * `FLIP_SHARE` on must therefore be the identical all-white frame.
+   * "WATER CALMS." Owner: *"you would need a way to resolve that to white"*.
+   * The lines flatten FIRST, then thin, and only then fade — so the tile
+   * passes through still water on its way to white, and never a hairline.
    */
-  it("finishes the flip with a whole frozen white tail of track left", () => {
+  it("flattens the waves before it thins the lines, and fades last", () => {
+    expect(calmState(0)).toEqual({ amp: 1, width: 1, alpha: 1 });
+    expect(calmState(1)).toEqual({ amp: 0, width: 0, alpha: 0 });
+    const mid = calmState(0.5);
+    expect(mid.amp).toBeLessThan(0.2);
+    expect(mid.width).toBeGreaterThan(0.9);
+    expect(mid.alpha).toBe(1);
+    expect(calmState(0.6).amp).toBe(0);
+    expect(calmState(0.8).alpha).toBe(1);
+    // Every channel is monotone non-increasing.
+    let prev = calmState(0);
+    for (let u = 0.01; u <= 1; u += 0.01) {
+      const s = calmState(u);
+      expect(s.amp).toBeLessThanOrEqual(prev.amp + 1e-12);
+      expect(s.width).toBeLessThanOrEqual(prev.width + 1e-12);
+      expect(s.alpha).toBeLessThanOrEqual(prev.alpha + 1e-12);
+      prev = s;
+    }
+  });
+
+  /** The second, fainter ring: a bounded swell that trails the reveal and is gone before the calm. */
+  it("swells each cell once after it turns, bounded, and never during its calming", () => {
+    for (const { row, col } of everyCell()) {
+      const { end } = revealWindow(row, col, ROWS, COLS);
+      expect(cellSwell(end, row, col, ROWS, COLS)).toBe(1);
+      const peak = cellSwell(end + SWELL.lag + SWELL.width / 2, row, col, ROWS, COLS);
+      expect(peak).toBeCloseTo(1 + SWELL.amount, 6);
+      expect(cellSwell(end + SWELL.lag + SWELL.width, row, col, ROWS, COLS)).toBeCloseTo(1, 10);
+      const calmStart = calmWindow(row, col, ROWS, COLS).start;
+      expect(end + SWELL.lag + SWELL.width).toBeLessThan(calmStart);
+    }
+    expect(SWELL.amount).toBeLessThanOrEqual(0.5);
+  });
+
+  /**
+   * ⛔ THE TRACK ENDS ON A FROZEN FRAME. Owner: *"why is the animation not
+   * finishing and then the next section loads in it should be like the frame
+   * is frozen"*. Every track position from `FLIP_SHARE` on is the identical
+   * all-white frame.
+   */
+  it("finishes the choreography with a whole frozen white tail of track left", () => {
     expect(FLIP_SHARE).toBeLessThanOrEqual(0.75);
     for (const track of [FLIP_SHARE, 0.8, 0.9, 0.99, 1]) {
       expect(flipProgress(track)).toBe(1);
       for (const { row, col } of everyCell()) {
-        expect(cellAngle(flipProgress(track), row, col, ROWS, COLS)).toBe(180);
+        expect(calmState(cellCalm(flipProgress(track), row, col, ROWS, COLS)).alpha).toBe(0);
       }
     }
   });
 
-  /** And the tail is the ONLY part that is frozen — the flip still runs before it. */
+  /** And the tail is the ONLY part that is frozen — the choreography runs right up to it. */
   it("keeps the choreography moving right up to the start of the tail", () => {
     expect(flipProgress(0)).toBe(0);
     expect(flipProgress(FLIP_SHARE / 2)).toBeCloseTo(0.5, 10);
     expect(flipProgress(FLIP_SHARE - 0.01)).toBeLessThan(1);
-    // The checkerboard moment is inside the flip, not in the tail.
-    expect(PHASE1_END * FLIP_SHARE).toBeLessThan(FLIP_SHARE);
   });
 
   /** Progress is clamped by the browser, but a spring can overshoot it. */
   it("holds the flat frames outside 0..1", () => {
-    expect(cellAngle(-0.4, 3, 4, ROWS, COLS)).toBe(0);
-    expect(cellAngle(1.4, 3, 4, ROWS, COLS)).toBe(180);
+    expect(cellReveal(-0.4, 3, 4, ROWS, COLS)).toBe(0);
+    expect(cellCalm(-0.4, 3, 4, ROWS, COLS)).toBe(0);
+    expect(cellReveal(1.4, 3, 4, ROWS, COLS)).toBe(1);
+    expect(cellCalm(1.4, 3, 4, ROWS, COLS)).toBe(1);
   });
 
   /**
    * Scroll-driven means REVERSIBLE. The section holds no animation state, so
-   * the same progress must always give the same frame — asserted by walking
-   * up and back down and comparing.
+   * the same progress must always give the same frame — asserted by walking up
+   * and back down and comparing.
    */
   it("gives the identical frame going back up as coming down", () => {
     const steps = Array.from({ length: 41 }, (_, i) => i / 40);
-    const down = steps.map((p) =>
-      everyCell().map(({ row, col }) => cellAngle(p, row, col, ROWS, COLS)),
-    );
-    // Re-evaluate in the reverse order. A stateless section cannot notice.
-    const up = [...steps]
-      .reverse()
-      .map((p) => everyCell().map(({ row, col }) => cellAngle(p, row, col, ROWS, COLS)))
-      .reverse();
+    const frame = (p: number) =>
+      everyCell().map(({ row, col }) => [
+        cellReveal(p, row, col, ROWS, COLS),
+        cellCalm(p, row, col, ROWS, COLS),
+        cellSwell(p, row, col, ROWS, COLS),
+      ]);
+    const down = steps.map(frame);
+    const up = [...steps].reverse().map(frame).reverse();
     expect(up).toEqual(down);
   });
 
-  /** The overshoot is real, bounded, and never shows the front face again. */
-  it("overshoots past a half turn and settles back on it", () => {
-    const peak = Math.max(
-      ...Array.from({ length: 101 }, (_, i) => easeOutBack(i / 100)),
-    );
-    expect(peak).toBeGreaterThan(1.02);
-    expect(peak).toBeLessThan(1.15);
-    expect(easeOutBack(0)).toBe(0);
-    expect(easeOutBack(1)).toBe(1);
-    expect(180 * peak).toBeLessThan(270);
+  /**
+   * AMENDED, NOT DELETED: this used to pin an `easeOutBack` overshoot on the
+   * ANGLE. On the seamless tiling that overshoot opened hairline slits of
+   * ground at both edges of every landing cell — measured on the 1440 capture
+   * as thin vertical white lines across the finished field. Owner's brief:
+   * *"cells flip about Y with a liquid ease (small overshoot ...)"*; the
+   * overshoot is kept, but in the water — the angle now eases out and stops
+   * exactly flat, and the tile's waves heave once as it lands (`cellSwell`).
+   */
+  it("eases the turn without overshooting flat, and puts the liquid overshoot in the water", () => {
+    expect(turnEase(0)).toBe(0);
+    expect(turnEase(1)).toBe(1);
+    let prev = 0;
+    for (let u = 0.01; u <= 1; u += 0.01) {
+      const v = turnEase(u);
+      expect(v).toBeGreaterThanOrEqual(prev);
+      expect(v).toBeLessThanOrEqual(1);
+      prev = v;
+    }
+    // And it does not HANG a pixel short of flat: an ease-out cubic spent 46%
+    // of every turn on the last 10° and left a band of hairline slots behind
+    // the crest (thin dark vertical lines on the 1440 capture). The last 10%
+    // of angle gets at most a quarter of the turn.
+    let reach = 0;
+    while (turnEase(reach) < 0.9) reach += 0.001;
+    expect(1 - reach).toBeLessThanOrEqual(0.25);
+    // Never past flat: no cell ever reports a reveal above 1.
+    for (const p of [0.1, 0.2, 0.3, 0.44, 0.6, 1]) {
+      for (const { row, col } of everyCell()) {
+        expect(cellReveal(p, row, col, ROWS, COLS)).toBeLessThanOrEqual(1);
+      }
+    }
+    // The heave starts the moment the face lands.
+    expect(SWELL.lag).toBe(0);
+    expect(SWELL.amount).toBeGreaterThan(0.1);
   });
 });
 
 describe("CheckerFlip — the component", () => {
   /**
-   * ⚠️ jsdom HAS NO `ResizeObserver`. The landing page mounts this section, so
-   * every landing suite renders it; an unguarded `new ResizeObserver` throws
-   * and takes those suites down before their first expectation. The stub here
-   * is what a real browser provides, and the render must survive its absence
-   * of layout (every rect is 0×0, so no grid is ever measured).
+   * ⚠️ jsdom HAS NO `ResizeObserver`, NO LAYOUT AND NO CANVAS CONTEXT. The
+   * landing page mounts this section, so every landing suite renders it; an
+   * unguarded `new ResizeObserver` or `getContext` call there takes those
+   * suites down before their first expectation.
    */
   const stubResizeObserver = () => {
     vi.stubGlobal(
@@ -315,9 +506,15 @@ describe("CheckerFlip — the component", () => {
     );
   };
 
-  it("renders in a DOM with no layout and no ResizeObserver support", () => {
+  it("renders in a DOM with no layout, no ResizeObserver and no canvas context", () => {
     stubResizeObserver();
     expect(() => render(<CheckerFlip />)).not.toThrow();
+  });
+
+  it("draws on one canvas, not a grid of nodes", () => {
+    stubResizeObserver();
+    const { container } = render(<CheckerFlip />);
+    expect(container.querySelectorAll("canvas").length).toBe(1);
   });
 
   /**
@@ -335,10 +532,9 @@ describe("CheckerFlip — the component", () => {
 
   /**
    * ⛔ THE BLUE IS ON THE FRAME AND THE SECTION IS TRANSPARENT, AND SWAPPING
-   * THEM BACK IS A REGRESSION — the same rule `BrandRibbon` records. The
-   * section carries a negative top margin so it overlaps the tail of the
-   * ribbon; a background on the section would slide up over the ribbon and
-   * wipe it out from the bottom.
+   * THEM BACK IS A REGRESSION — the section carries a negative top margin so it
+   * overlaps the tail of the ribbon; a background on the section would slide up
+   * over the ribbon and wipe it out from the bottom.
    */
   it("keeps the section transparent and overlaps the section above", () => {
     stubResizeObserver();
@@ -350,10 +546,7 @@ describe("CheckerFlip — the component", () => {
     expect(style).toContain("--nav-height");
   });
 
-  /**
-   * The pin handoff only works if this frame is the same height as the one
-   * above it and pins to the same offset. Both are read from the one nav token.
-   */
+  /** The pin handoff only works if this frame is the same height as the one above it. */
   it("pins one frame tall, under the nav", () => {
     stubResizeObserver();
     const { container } = render(<CheckerFlip />);
@@ -364,14 +557,10 @@ describe("CheckerFlip — the component", () => {
   });
 
   /**
-   * ⛔ AND IT PAINTS NOTHING UNTIL IT IS PINNED. The overlap puts this box over
-   * the tail of the ribbon and this element paints later, so blue here before
-   * the pin would slide UP over the ribbon and wipe it out from the bottom.
-   * The watcher's test is the frame's OWN RECT — `top <= nav` — because
-   * `scrollYProgress` is still clamped to 0 for the 56px after the pin.
-   *
-   * jsdom reports every rect as 0×0, i.e. permanently pinned, so the approach
-   * state is only reachable with the rect stubbed.
+   * ⛔ AND IT PAINTS NOTHING UNTIL IT IS PINNED. The watcher's test is the
+   * frame's OWN RECT — `top <= nav` — because `scrollYProgress` is still
+   * clamped to 0 for the 56px after the pin. jsdom reports every rect as 0×0,
+   * i.e. permanently pinned, so the approach state needs the rect stubbed.
    */
   it("holds the frame invisible while it is still approaching the pin", () => {
     stubResizeObserver();
@@ -388,15 +577,15 @@ describe("CheckerFlip — the component", () => {
   });
 
   /**
-   * The tail has to be worth something: at least a full viewport of frozen
-   * frame for the feature cards to load into. A pinned frame of `100svh - nav`
-   * inside a track of `T` can scroll `T - 100svh`, so the tail is
-   * `(1 - FLIP_SHARE) * (T - 100)` svh.
+   * ⛔ THE TAIL IS WHAT `FeatureCards` STANDS ON. It derives its 190svh overlap
+   * ceiling from these two exports and pulls itself up onto the frozen frame by
+   * that much; the tail must stay ≥ 190svh plus the margin that guarantees the
+   * last cell has calmed before the first card lands.
    */
-  it("leaves at least one viewport of frozen frame at the end of the track", () => {
+  it("leaves a frozen white tail long enough for the cards' 190svh overlap, with margin", () => {
     const track = Number.parseFloat(TRACK_HEIGHT);
     expect(TRACK_HEIGHT.endsWith("svh")).toBe(true);
-    expect((1 - FLIP_SHARE) * (track - 100)).toBeGreaterThanOrEqual(100);
+    expect((1 - FLIP_SHARE) * (track - 100)).toBeGreaterThanOrEqual(205);
   });
 
   /** The harness path drops the track and the pin so a frame can be captured. */
@@ -410,7 +599,7 @@ describe("CheckerFlip — the component", () => {
     expect(frame?.getAttribute("style")).toContain("opacity: 1");
   });
 
-  /** Decorative by definition: ~200 blank squares are noise to a screen reader. */
+  /** Decorative by definition: ~200 turning tiles are noise to a screen reader. */
   it("is hidden from assistive technology", () => {
     stubResizeObserver();
     const { container } = render(<CheckerFlip />);

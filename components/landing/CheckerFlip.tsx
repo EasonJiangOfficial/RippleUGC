@@ -1,70 +1,64 @@
 "use client";
 
 /**
- * CHECKER FLIP — the still frame between the brand ribbon and the typeform.
+ * CHECKER FLIP — the still frame between the brand ribbon and the feature cards.
  *
- * Owner, 2026-09-03: *"after the 3rd section have a transition effect where the
- * frame is still and as you see squares flip around in a checkered pattern from
- * the bottom left corner of the screen to the top right until it's alternating
- * blue and white and then all the other blue squares flip at the end in a wave
- * like timing"*.
+ * Owner, 2026-09-04: *"On the square section are you able to use my logo icon
+ * instead of these squares? And then once everything flips over to the logo, it
+ * should look like waves. ... I want it to look like a water effect throughout
+ * this page. ... Ripple itself is named after water so this effect should
+ * trigger a staggered effect to make it look like waves."*
  *
  * ═══ THE FRAME IS STILL. NOTHING TRANSLATES ════════════════════════════════
- * That is the first clause of the brief and it is also the hard part. Section 3
- * ends on a full-bleed International Klein Blue and section 5 begins on white,
- * so this section's whole job is to get from one to the other WITHOUT the page
- * appearing to move: the viewport is pinned, and the only thing that changes is
- * which face of each square is pointing at you.
+ * Section 3 ends on a full-bleed International Klein Blue and the cards begin
+ * on white, so this section's whole job is to get from one to the other WITHOUT
+ * the page appearing to move: the viewport is pinned, and the only thing that
+ * changes is which face of each tile is pointing at you, and how much its water
+ * is moving.
  *
- * ⚠️ SO THE PIN HANDOFF IS COPIED FROM `BrandRibbon.tsx`, DELIBERATELY, AND
- * MUST STAY IN STEP WITH IT. That file solved this exact problem for the 2→3
- * boundary and its docblock records why: between one sticky frame unpinning and
- * the next one pinning there is a whole viewport of UNPINNED page, and the eye
- * reads any full-bleed translation as "a new section arriving" even when both
- * sections are the same colour. The fix is two halves and neither works alone:
+ * ⚠️ THE PIN HANDOFF IS COPIED FROM `BrandRibbon.tsx`, DELIBERATELY, AND MUST
+ * STAY IN STEP WITH IT. Between one sticky frame unpinning and the next one
+ * pinning there is a whole viewport of UNPINNED page, and the eye reads any
+ * full-bleed translation as "a new section arriving". Two halves, neither
+ * works alone:
  *
  *   1. {@link SECTION_OVERLAP} pulls this section up by exactly one frame
- *      height, so it pins on the same pixel the ribbon's frame unpins. There is
- *      no unpinned stretch left to slide.
- *   2. The frame paints NOTHING until it is pinned. The overlap means this box
- *      now covers the tail of the ribbon and this element comes later in the
- *      DOM, so an opaque background here would slide up over the ribbon and
- *      wipe it out from the bottom — trading one visible translation for a
- *      worse one.
+ *      height, so it pins on the pixel the ribbon's frame unpins.
+ *   2. The frame paints NOTHING until it is pinned — the overlap means this box
+ *      covers the tail of the ribbon and comes later in the DOM, so an opaque
+ *      background here would slide up over the ribbon and wipe it out.
  *
- * Change the frame height in one file and it must change in both.
+ * ═══ ONE CANVAS, NOT TWO HUNDRED NODES ═════════════════════════════════════
+ * The first build was a DOM grid with two faces per cell. A face that carries
+ * the MARK — four stroked wave bands whose amplitude and width animate — is not
+ * a background colour, so the grid is now one `<canvas>` at device pixel ratio
+ * and every frame is drawn from `checker-flip-grid.ts`'s pure functions. The
+ * whole grid is redrawn on each progress change (≤ 200 cells, a few hundred
+ * curves — well under a millisecond) and NOT redrawn when progress has not
+ * moved; there are no per-frame allocations: the one Path2D of the settled mark
+ * is built once, and cells mid-calm trace their bands straight onto the
+ * context.
  *
- * ═══ THE GROUND UNDER THE CARDS IS ITSELF A CHECKERBOARD ═══════════════════
- * ⚠️ AND IT HAS TO BE. The first build put the cards on a flat Klein ground,
- * which is right for phase 1 and visibly wrong for phase 2: a card passing
- * through 90° has no width, so what you see through it is the ground — and in
- * phase 2 the ground was blue while every neighbour had already turned white.
- * Measured at 1440 and at 375, progress 0.75 and 0.9, the phase-2 wave front
- * read as a scatter of thin blue rectangles and part-drawn outlines lying on a
- * white field. Debris, not cards turning.
+ * ═══ HOW A TILE TURNS: A TWO-FACED CARD ════════════════════════════════════
+ * Owner, from a capture of a live state: *"when the square turns it looks like
+ * the logo/icon is turning but it's just a white square behind the icon that
+ * shouldn't be happening"*. So a turning cell is a CARD with two faces and
+ * nothing else: below 90° only the FRONT face is visible — a blue face
+ * narrowing over the blue field it is still part of, which is simply blue; past
+ * 90° only the BACK face — white with the mark, both scaled by the same |cos θ|
+ * in a perspective trapezoid (the edge swinging toward the viewer taller and
+ * further out) and CLIPPED to that trapezoid — over the blue slot it is turning
+ * in. The white ground under a still-turning cell is never drawn: the first
+ * canvas build drew the blue face narrowing over a WHITE ground and it read as a
+ * picket fence of white bars, not as cards.
  *
- * The ground each cell needs is the colour that cell STARTED on for its
- * neighbours' purposes — blue under the cells that turn in phase 1, white under
- * the ones that turn in phase 2 — which is exactly a checkerboard offset from
- * the cards by nothing at all. So it is painted as ONE `conic-gradient` on the
- * grid container, tiled at twice the cell size: no extra element, no extra
- * work per frame, and an edge-on card now vanishes into its own ground in both
- * phases instead of punching a hole in the frame.
- *
- * ═══ NO REACT PER FRAME ════════════════════════════════════════════════════
- * One motion subscription writes every cell's transform straight onto the DOM
- * node through a ref, exactly as `BrandRibbon` does. React re-renders only when
- * the GRID changes — a resize, a breakpoint — which is a handful of times in a
- * session. `will-change` is raised only on the cells actually mid-flip: putting
- * it on all ~200 permanently promotes 200 layers and costs more GPU memory than
- * the animation saves.
- *
- * All timing lives in `checker-flip-grid.ts` as pure functions of progress, so
- * the section is exactly reversible and the choreography is testable without a
- * browser.
+ * ⚠️ NO OVERSHOOT ON THE ANGLE. A face that swings past flat and back opens a
+ * hairline slit of ground at both its edges on every cell, and on a seamless
+ * tiling those slits were visible across the finished field. The liquid
+ * settle is in the water instead — each tile's waves heave once as it lands.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   useMotionValueEvent,
   useReducedMotion,
@@ -73,19 +67,25 @@ import {
 } from "framer-motion";
 
 import {
-  cellAxis,
-  cellFlip,
+  MARK_STROKE,
+  PHASE_A_END,
+  RIPPLE_MARK_D,
+  calmState,
+  cellCalm,
+  cellMirrorX,
+  cellReveal,
+  cellSwell,
   columnsForWidth,
   flipProgress,
+  markBands,
   rowsForFrame,
 } from "./checker-flip-grid";
 
 /**
- * How far this section is pulled up over the one above it.
- *
- * Identical to `BrandRibbon`'s constant and for the identical reason: the
- * sticky child is `100svh - nav-height` tall, so pulling the section up by that
- * much makes it pin on the pixel the frame above unpins.
+ * How far this section is pulled up over the one above it. Identical to
+ * `BrandRibbon`'s constant and for the identical reason: the sticky child is
+ * `100svh - nav-height` tall, so pulling the section up by that much makes it
+ * pin on the pixel the frame above unpins.
  */
 const SECTION_OVERLAP = "calc(var(--nav-height) - 100svh)";
 
@@ -93,29 +93,38 @@ const SECTION_OVERLAP = "calc(var(--nav-height) - 100svh)";
  * Scroll track length.
  *
  * Owner, 2026-09-03: *"the 3rd transition going onto the new section too
- * fast"*. At 220svh both phases fit in about 120svh of wheel travel, which is
- * one flick — the wave front was there and gone. 560svh gives the choreography
- * ~253svh, more than twice the travel, and still leaves the ~207svh frozen tail
- * `FLIP_SHARE` carves out of the end.
+ * fast"*. The choreography has three beats — ONE ripple that turns every tile
+ * to the mark (*"Like the diagonal staggering stuff"*), a hold so the wave field
+ * reads, and the calming to white — so it gets 760svh: `FLIP_SHARE` gives the
+ * beats 452svh of wheel and leaves a 208svh frozen white tail, which is what
+ * `FeatureCards` measures its 190svh overlap against.
  */
-const TRACK_HEIGHT = "560svh";
+const TRACK_HEIGHT = "760svh";
 
 const BLUE = "var(--landing-blue, #002FA7)";
+const BLUE_FALLBACK = "#002FA7";
 const WHITE = "#FFFFFF";
 
 /**
- * Card faces bleed half a pixel past their cell on every side.
- *
- * A grid of fractional cells (1440/18 is clean, 375/8 is not) puts face edges
- * on sub-pixel boundaries, and a white face that rounds one way next to a
- * neighbour that rounds the other leaves a one-pixel blue hairline — a visible
- * grid drawn across the flat white frame the section is supposed to END on.
- * Overlapping the faces removes the seam in both axes; at half a pixel it is
- * invisible during the flip itself.
+ * Settled faces bleed half a pixel past their cell on every side. Fractional
+ * cells (375/8 is not clean) put edges on sub-pixel boundaries, and a stroke
+ * clipped at one and continued in the neighbour leaves a lighter pixel column
+ * at the seam. Overlapping the clips by 0.5px removes it; a turning face is
+ * narrower than its cell anyway and needs none.
  */
-const FACE_BLEED = "-0.5px";
+const FACE_BLEED = 0.5;
 
-type Grid = { cols: number; rows: number; cell: number };
+/** Perspective distance for a turning card, in cell sides. Five is a card held at arm's length. */
+const PERSPECTIVE = 5;
+
+type Grid = {
+  cols: number;
+  rows: number;
+  cell: number;
+  width: number;
+  height: number;
+  dpr: number;
+};
 
 export default function CheckerFlip({
   progressOverride,
@@ -123,9 +132,7 @@ export default function CheckerFlip({
   /**
    * Drives the section from a value instead of from scroll, for
    * `/review/harness/checker-flip`. Production never passes it; when it is set
-   * the section drops its scroll track and its pin and renders one static
-   * frame, because a harness that has to be scrolled cannot be screenshotted at
-   * a named progress.
+   * the section drops its scroll track and its pin and renders one static frame.
    */
   progressOverride?: number;
 } = {}) {
@@ -134,10 +141,9 @@ export default function CheckerFlip({
   const prefersReduced = useReducedMotion() ?? false;
   /**
    * ⚠️ `useReducedMotion` DISAGREES WITH ITSELF ACROSS HYDRATION — it reads
-   * `matchMedia` in a state initialiser, so on a machine asking for reduced
-   * motion the first CLIENT render says true while the SERVER render said
-   * false. The track's height depends on it, which makes that a hydration
-   * error rather than a cosmetic one. Same guard as `BrandRibbon`.
+   * `matchMedia` in a state initialiser, so the first CLIENT render says true
+   * while the SERVER render said false. The track's height depends on it, which
+   * makes that a hydration error. Same guard as `BrandRibbon`.
    */
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -145,13 +151,11 @@ export default function CheckerFlip({
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
-  const fadeRef = useRef<HTMLDivElement | null>(null);
-  const cellRefs = useRef<(HTMLDivElement | null)[]>([]);
-
-  /** Last angle written per cell, and whether it was promoted. Change detection
-   *  keeps a still frame free: at rest the loop writes nothing at all. */
-  const lastAngle = useRef<Float32Array>(new Float32Array(0));
-  const lastLive = useRef<Uint8Array>(new Uint8Array(0));
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const markRef = useRef<Path2D | null>(null);
+  const blueRef = useRef(BLUE_FALLBACK);
+  const lastProgress = useRef(Number.NaN);
 
   // ── The grid, measured from the frame ────────────────────────────────────
   const [grid, setGrid] = useState<Grid | null>(null);
@@ -165,10 +169,16 @@ export default function CheckerFlip({
       const cols = columnsForWidth(rect.width);
       const cell = rect.width / cols;
       const rows = rowsForFrame(rect.height, cell);
+      const dpr = Math.min(3, window.devicePixelRatio || 1);
       setGrid((prev) =>
-        prev && prev.cols === cols && prev.rows === rows && prev.cell === cell
+        prev &&
+        prev.cols === cols &&
+        prev.rows === rows &&
+        prev.width === rect.width &&
+        prev.height === rect.height &&
+        prev.dpr === dpr
           ? prev
-          : { cols, rows, cell },
+          : { cols, rows, cell, width: rect.width, height: rect.height, dpr },
       );
     };
 
@@ -178,23 +188,25 @@ export default function CheckerFlip({
     return () => ro.disconnect();
   }, [reduced]);
 
-  /** One entry per cell, in DOM order. Rebuilt only when the grid changes. */
-  const cells = useMemo(() => {
-    if (!grid) return [];
-    const out: { row: number; col: number; axis: "X" | "Y" }[] = [];
-    for (let row = 0; row < grid.rows; row++) {
-      for (let col = 0; col < grid.cols; col++) {
-        out.push({ row, col, axis: cellAxis(row) });
-      }
-    }
-    return out;
-  }, [grid]);
-
+  // Size the bitmap to the grid, at device pixels, and resolve the blue once.
   useEffect(() => {
-    cellRefs.current.length = cells.length;
-    lastAngle.current = new Float32Array(cells.length).fill(Number.NaN);
-    lastLive.current = new Uint8Array(cells.length);
-  }, [cells.length]);
+    const canvas = canvasRef.current;
+    if (!canvas || !grid) return;
+    canvas.width = Math.round(grid.width * grid.dpr);
+    canvas.height = Math.round(grid.height * grid.dpr);
+    canvas.style.width = `${grid.width}px`;
+    canvas.style.height = `${grid.height}px`;
+    const ctx = canvas.getContext("2d");
+    ctxRef.current = ctx;
+    if (!ctx) return;
+    ctx.setTransform(grid.dpr, 0, 0, grid.dpr, 0, 0);
+    if (typeof Path2D !== "undefined" && !markRef.current) {
+      markRef.current = new Path2D(RIPPLE_MARK_D);
+    }
+    const token = getComputedStyle(canvas).getPropertyValue("--landing-blue").trim();
+    if (token) blueRef.current = token;
+    lastProgress.current = Number.NaN;
+  }, [grid]);
 
   // ── Progress ─────────────────────────────────────────────────────────────
   const { scrollYProgress } = useScroll({
@@ -204,9 +216,8 @@ export default function CheckerFlip({
 
   /**
    * Spring-smoothed, because Lenis delivers scroll in variable-sized jumps and
-   * a wave front that steps unevenly reads as dropped frames rather than as
-   * motion. Critically damped-ish and stiff: this must FOLLOW the scroll, not
-   * lag behind it, or scrubbing back and forth feels rubbery.
+   * a wave front that steps unevenly reads as dropped frames. Stiff: this must
+   * FOLLOW the scroll, not lag behind it.
    */
   const smooth = useSpring(scrollYProgress, {
     stiffness: 160,
@@ -214,45 +225,119 @@ export default function CheckerFlip({
     restDelta: 0.0005,
   });
 
-  /** Writes every transform for one progress. No React involved. */
+  /** Draws the whole frame for one progress. No React involved. */
   const paint = useCallback(
     (trackProgress: number) => {
-      // Everything past `FLIP_SHARE` is the frozen white tail, and maps to 1.
+      const ctx = ctxRef.current;
+      if (!ctx || !grid) return;
       const progress = flipProgress(trackProgress);
-      if (fadeRef.current) {
-        // Reduced motion: one crossfade, no cards.
-        fadeRef.current.style.opacity = String(progress);
-        return;
-      }
-      if (!grid) return;
+      // A still frame costs nothing: redraw only when progress has moved.
+      if (Math.abs(progress - lastProgress.current) < 1e-4) return;
+      lastProgress.current = progress;
 
-      const angles = lastAngle.current;
-      const live = lastLive.current;
-      for (let i = 0; i < cells.length; i++) {
-        const node = cellRefs.current[i];
-        if (!node) continue;
-        const { row, col, axis } = cells[i];
-        const flip = cellFlip(progress, row, col, grid.rows, grid.cols);
-        const angle = 180 * flip;
-        // Sub-tenth-of-a-degree changes are below a pixel on an 80px card.
-        if (Math.abs(angle - angles[i]) < 0.05) continue;
-        angles[i] = angle;
-        node.style.transform = `perspective(760px) rotate${axis}(${angle.toFixed(2)}deg)`;
+      const { cols, rows, cell, width, height } = grid;
+      const blue = blueRef.current;
+      const mark = markRef.current;
 
-        const isLive = flip > 0 && flip < 1 ? 1 : 0;
-        if (isLive !== live[i]) {
-          live[i] = isLive;
-          node.style.willChange = isLive ? "transform" : "";
+      // ⚠️ THE GROUND IS THE FIELD'S COLOUR, NOT ALWAYS WHITE. While any cell is
+      // still turning the ground is blue: a turning card draws only its faces,
+      // and the slot around a narrowed face is the field it belongs to. The
+      // first canvas build gave each turning cell its own blue ground fill
+      // with the half-pixel bleed, and that bleed painted a blue hairline
+      // across the white face of every settled neighbour — the thin dark
+      // vertical lines on the 1440 capture of the crest. Once every cell has
+      // settled (progress ≥ PHASE_A_END) the ground is white; the switch
+      // happens under faces that cover every pixel, so it is invisible.
+      ctx.fillStyle = progress < PHASE_A_END ? blue : WHITE;
+      ctx.fillRect(0, 0, width, height);
+      ctx.lineCap = "butt";
+      ctx.strokeStyle = blue;
+
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+          const x = col * cell;
+          const y = row * cell;
+          const reveal = cellReveal(progress, row, col, rows, cols);
+
+          // Below 90°: ONLY the front face. A blue face narrowing over the
+          // blue ground is indistinguishable from the ground, so the cell is
+          // simply the ground until the back face shows. Drawing it would be
+          // drawing nothing — and drawing a white ground here is the "white
+          // square behind the icon" the owner rejected.
+          if (reveal < 0.5) continue;
+
+          // The mark face, unfolding out of the centre line, then calming.
+          const calm = calmState(cellCalm(progress, row, col, rows, cols));
+          if (calm.alpha <= 0 || calm.width <= 0) continue;
+          const amp = calm.amp * cellSwell(progress, row, col, rows, cols);
+          const settled = reveal >= 1;
+
+          ctx.save();
+          ctx.translate(x + cell / 2, y + cell / 2);
+          let faceScale = 1;
+          if (settled) {
+            // The settled back face: white, bled half a pixel over the seams,
+            // and the mark clipped to it. The fill is not optional — during
+            // phase A the ground under it is blue.
+            ctx.beginPath();
+            ctx.rect(-cell / 2 - FACE_BLEED, -cell / 2 - FACE_BLEED, cell + 2 * FACE_BLEED, cell + 2 * FACE_BLEED);
+            ctx.fillStyle = WHITE;
+            ctx.fill();
+            ctx.clip();
+          } else {
+            // Past 90°: ONLY the back face, scaled by |cos θ| and clipped.
+            // A card turning about its vertical axis, seen in perspective:
+            // the edge swinging toward the viewer is taller and further out,
+            // the edge swinging away shorter and nearer the centre. Without
+            // this the turn reads as a bar chart, not a card.
+            const theta = Math.PI * reveal;
+            const hw = cell / 2;
+            const z = hw * Math.sin(theta);
+            const sL = PERSPECTIVE / (PERSPECTIVE + z / cell);
+            const sR = PERSPECTIVE / (PERSPECTIVE - z / cell);
+            const c = Math.abs(Math.cos(theta));
+            const xL = -hw * c * sL;
+            const xR = hw * c * sR;
+            // The part of the cell the card does not yet cover is the blue
+            // ground — the slot it is turning in. Nothing is drawn there.
+            ctx.beginPath();
+            ctx.moveTo(xL, -hw * sL);
+            ctx.lineTo(xR, -hw * sR);
+            ctx.lineTo(xR, hw * sR);
+            ctx.lineTo(xL, hw * sL);
+            ctx.closePath();
+            ctx.fillStyle = WHITE;
+            ctx.fill();
+            ctx.clip();
+            ctx.translate((xL + xR) / 2, 0);
+            faceScale = (xR - xL) / cell;
+          }
+          ctx.scale(faceScale * cell, cell);
+          if (cellMirrorX(row, col)) ctx.scale(-1, 1);
+          ctx.translate(-0.5, -0.5);
+          ctx.lineWidth = MARK_STROKE * calm.width;
+          ctx.globalAlpha = calm.alpha;
+          if (amp === 1 && mark) {
+            ctx.stroke(mark);
+          } else {
+            ctx.beginPath();
+            for (const { y0, y1 } of markBands(amp)) {
+              ctx.moveTo(0, y0);
+              ctx.bezierCurveTo(0.5, y0, 0.5, y1, 1, y1);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
         }
       }
     },
-    [cells, grid],
+    [grid],
   );
 
   // Repaint whenever the grid is rebuilt, and hold the harness at its value.
   useEffect(() => {
-    paint(isHarness ? (progressOverride as number) : reduced ? 0 : smooth.get());
-  }, [isHarness, paint, progressOverride, reduced, smooth]);
+    paint(isHarness ? (progressOverride as number) : smooth.get());
+  }, [isHarness, paint, progressOverride, smooth]);
 
   useMotionValueEvent(smooth, "change", (p) => {
     if (isHarness) return;
@@ -264,13 +349,11 @@ export default function CheckerFlip({
    * Copied from `BrandRibbon`, including both of its measured lessons: the nav
    * token is read ONCE (a `getComputedStyle` inside a scroll handler is a
    * forced style recalculation on the busiest event the page has) and the write
-   * is CONDITIONAL (assigning `opacity` every frame costs the same again).
+   * is CONDITIONAL.
    *
    * ⚠️ THE TEST IS THE ELEMENT'S OWN RECT, NOT `scrollYProgress`. Progress is
    * clamped to 0 until the section's top meets the VIEWPORT top, which is
-   * `nav-height` px after the frame has already pinned — driving this from
-   * progress leaves a 56px window with the frame still invisible and the page
-   * already sliding.
+   * `nav-height` px after the frame has already pinned.
    */
   useEffect(() => {
     if (isHarness || reduced) return;
@@ -321,9 +404,7 @@ export default function CheckerFlip({
          paints later, so a background here would cover the ribbon as it scrolls
          past. See the pin watcher above. */
       style={{
-        height: staticFrame
-          ? "calc(100svh - var(--nav-height))"
-          : TRACK_HEIGHT,
+        height: staticFrame ? "calc(100svh - var(--nav-height))" : TRACK_HEIGHT,
         marginTop: staticFrame ? undefined : SECTION_OVERLAP,
       }}
     >
@@ -336,82 +417,19 @@ export default function CheckerFlip({
         }
         /* ⚠️ ONE BLUE, SHARED WITH THE RIBBON. The section above ends by
            flooding the viewport with the same International Klein Blue, so the
-           two read as one continuous ground and any drift between them is a
-           seam across the full width. The value lives in `app/globals.css` as
-           `--landing-blue`; the literal is the fallback, not a second source of
-           truth. It is a style rather than a Tailwind arbitrary class so the
-           `var()` cannot be lost to a JIT scan of a class string.
+           two read as one continuous ground. The value lives in
+           `app/globals.css` as `--landing-blue`; the literal is the fallback.
 
-           `opacity` starts at 0 and the pin watcher raises it; the harness and
-           reduced motion have no approach to hide, so they start visible. */
+           Reduced motion gets the destination, not the journey: the static
+           end frame, white. `opacity` starts at 0 and the pin watcher raises
+           it; the harness and reduced motion have no approach to hide. */
         style={{
-          backgroundColor: BLUE,
+          backgroundColor: reduced ? WHITE : BLUE,
           opacity: staticFrame ? 1 : 0,
         }}
       >
-        {reduced ? (
-          /* Reduced motion gets the destination, not the journey: one plain
-             crossfade from the ribbon's blue to the typeform's white. No cards,
-             no perspective, no per-frame writes. */
-          <div
-            ref={fadeRef}
-            className="absolute inset-0"
-            style={{ backgroundColor: WHITE, opacity: 0 }}
-          />
-        ) : (
-          grid && (
-            <div
-              className="absolute inset-0"
-              style={{
-                display: "grid",
-                gridTemplateColumns: `repeat(${grid.cols}, 1fr)`,
-                gridAutoRows: `${grid.cell}px`,
-                /* The rows over-fill the frame (the last one is clipped), and a
-                   background only paints inside its own box — so the box is the
-                   GRID's height, not the frame's, or the clipped strip would
-                   have no ground of its own. */
-                height: `${grid.rows * grid.cell}px`,
-                /* The checkerboard ground. Quadrants run clockwise from 12
-                   o'clock, so this is top-right white, bottom-right blue,
-                   bottom-left white, top-left blue — i.e. blue wherever
-                   `(row + col)` is even, which is `cellPhase`'s first set. */
-                backgroundImage: `conic-gradient(${WHITE} 0 25%, ${BLUE} 0 50%, ${WHITE} 0 75%, ${BLUE} 0)`,
-                backgroundSize: `${grid.cell * 2}px ${grid.cell * 2}px`,
-              }}
-            >
-              {cells.map((c, i) => (
-                <div
-                  key={`${c.row}-${c.col}`}
-                  ref={(el) => {
-                    cellRefs.current[i] = el;
-                  }}
-                  style={{
-                    position: "relative",
-                    transformStyle: "preserve-3d",
-                    transform: `perspective(760px) rotate${c.axis}(0deg)`,
-                  }}
-                >
-                  <span
-                    className="absolute"
-                    style={{
-                      inset: FACE_BLEED,
-                      backfaceVisibility: "hidden",
-                      backgroundColor: BLUE,
-                    }}
-                  />
-                  <span
-                    className="absolute"
-                    style={{
-                      inset: FACE_BLEED,
-                      backfaceVisibility: "hidden",
-                      backgroundColor: WHITE,
-                      transform: `rotate${c.axis}(180deg)`,
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
-          )
+        {!reduced && (
+          <canvas ref={canvasRef} className="absolute inset-0 block" />
         )}
       </div>
     </section>
