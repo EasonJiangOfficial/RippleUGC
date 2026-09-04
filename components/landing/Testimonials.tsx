@@ -491,11 +491,24 @@ export default function Testimonials() {
             pointing at "IN THEIR OWN WORDS" and "Five people who post with
             Ripple every week, on what changed.": *"remove these"*. The heading
             is the whole header now, and `testimonials.eyebrow` and
-            `testimonials.caption` are deleted from all five catalogues. */}
+            `testimonials.caption` are deleted from all five catalogues.
+
+            AND THE HEADING GREW TO FILL THE COLUMN THE SUB LINE USED TO SHARE.
+            Deleting the sub line also deleted the two column grid, so a
+            `max-w-[16ch]` heading at clamp(2.1rem, 5vw, 4rem) ended at x=694
+            of 1440 and left the right half of the band empty navy, which is
+            the blank half the owner keeps sending back. Measured in the
+            browser at 1440: the column is 1240px wide, and "Creators who run
+            on Ripple" sets in ONE line at 1183px, 95% of it, at 96px. So the
+            cap is 6rem and the growth term is 6.7vw, and the character cap is
+            gone. The floor is untouched, so 390 still sets at 33.6px over two
+            lines. The four translated headings are longer and simply wrap:
+            Tagalog is 1541px at this size and takes two lines, and nothing is
+            clipped, because the heading was never given a nowrap. */}
         <header className="landing-container">
           <h2
             id="testimonials-heading"
-            className="max-w-[16ch] text-[clamp(2.1rem,5vw,4rem)] font-extrabold leading-[1.02] tracking-[-0.03em]"
+            className="text-[clamp(2.1rem,6.7vw,6rem)] font-extrabold leading-[1.02] tracking-[-0.03em]"
             style={{ color: "var(--loud-text)" }}
           >
             {t("testimonials.heading")}

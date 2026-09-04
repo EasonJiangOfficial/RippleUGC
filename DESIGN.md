@@ -347,6 +347,29 @@ in either direction, back to the resting wave inside a second. The header is
 the heading alone now; `testimonials.eyebrow` and `testimonials.caption` are
 deleted from all five catalogues (the ledger falls 416 to 414).
 
+**Deleting the sub line left a blank half, so the heading took the column
+(2026-09-04).** *"remove these"* also removed the two column header grid the
+sub line lived in, and the heading kept the `max-w-[16ch]` cap it had been
+given to share that row. Measured at 1440: the heading ended at x=694 of a
+1440 viewport and the right half of the band was empty navy, which is the
+blank half the owner keeps sending back. The column inside `.landing-container`
+is 1240px wide there, and "Creators who run on Ripple" sets in ONE line at
+1183px, 95% of it, at 96px. So the cap is gone and the type is
+`clamp(2.1rem, 6.7vw, 6rem)`: one line filling the band at 1440, and an
+untouched 33.6px floor at 390, where it still wraps to two lines. The four
+translated headings are longer and simply wrap, because the heading was never
+given a nowrap.
+
+**The quote card's corner is `var(--radius-card)` (12px) and cannot be 24px
+here.** The first build set `calc(var(--radius-card) * 2)` through a named
+constant because 12px reads mean on a 380px quote plate, and it was red the day
+it landed: `__tests__/radius-vocabulary-guard` reads the EXPRESSION at the call
+site, so neither arithmetic on a token nor a constant holding one is
+vocabulary. A 24px corner would need a fifth token in `app/globals.css` or an
+allowlist entry in the guard, and both files belong to other lanes. The token
+is the ruling, so the token is what the card gets, written where the guard can
+see it.
+
 **The bottom seam was a white crescent, and "transparent means the neighbour
 shows through" was only ever half true (2026-09-04).** A verifier's capture at
 1440 found a bright band up to 15px tall sitting between the navy and the Klein
