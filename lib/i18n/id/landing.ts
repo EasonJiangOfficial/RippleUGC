@@ -363,19 +363,22 @@ export const landing = {
 
   "flow.plan.heading": "Paket yang pas untuk sebulan kamu",
   "flow.plan.pick": "{plan} pilihannya.",
-  "flow.plan.needPosts": "{posts} posting sebulan, {perDay} sehari",
-  "flow.plan.needEdits": "{edits} diedit untuk kamu",
-  "flow.plan.needBoosted": "{boosted} di-boost, tersebar di {deals} deal boosted",
-  "flow.plan.needDeals": "{deals} deal UGC",
-  "flow.plan.needCredits": "{credits} kredit sebulan",
+  "flow.plan.needPosts": "Kamu posting {posts} video sebulan, sekitar {perDay} sehari",
+  "flow.plan.needEdits": "{edits} di antaranya diedit untuk kamu oleh Ripple",
+  "flow.plan.needBoosted": "{boosted} di antaranya diposting lewat deal boosted ({deals} deal)",
+  "flow.plan.needDeals": "{deals} deal UGC (kampanye brand yang kamu posting)",
+  "flow.plan.needCredits": "Sekitar {credits} kredit sebulan (kredit membayar editing dan deal boosted)",
   "flow.plan.col.deals": "Deal UGC",
   "flow.plan.col.posts": "Posting sehari",
   "flow.plan.col.boosted": "Deal boosted",
-  "flow.plan.col.editing": "Editing untuk kamu",
-  "flow.plan.col.credits": "Kredit termasuk",
+  "flow.plan.col.editing": "Editing dikerjakan untuk kamu",
+  "flow.plan.col.credits": "Kredit sebulan",
   "flow.plan.unlimited": "Tanpa batas",
   "flow.plan.none": "Tidak ada di paket ini",
   "flow.plan.yes": "Termasuk",
+  "flow.plan.boostedTipLabel": "Apa itu deal boosted?",
+  "flow.plan.boostedTip":
+    "Deal boosted adalah deal UGC yang dijalankan Ripple untuk kamu: tim kami memanaskan akun di ponsel asli dan memposting videonya, jadi kamu cukup syuting. Editing dikerjakan untuk kamu di Pro dan Max, dibayar dengan kredit yang termasuk di paket itu.",
   "flow.plan.recommended": "Direkomendasikan",
   "flow.plan.fits": "Cukup untuk sebulan kamu",
   "flow.plan.doesNotFit": "Tidak cukup untuk sebulan kamu",
@@ -504,6 +507,12 @@ export const landing = {
   "plan.notIncludedLite.1":
     "UGC Deal boosted (dipanaskan & diposting untuk kamu)",
 
+  "plan.notIncludedLite.2": "Pustaka inspirasi video",
+  "plan.notIncludedPro.0": "Agen riset AI",
+  "plan.notIncludedPro.1": "Runway planner (slot terbuka per Deal UGC)",
+  "plan.getHeading": "Yang kamu dapat di {plan}",
+  "plan.notHeading": "Tidak ada di {plan}",
+  "plan.recommendedForYou": "Direkomendasikan untukmu",
   "plan.railsSummary":
     "Posting otomatis gratis di semua paket, dan butuh akun yang sudah dipanaskan, karena fitur ini tidak memanaskan akun untuk kamu. Tim Ripple memanaskan akun kamu di HP sungguhan dan memposting untuk kamu. Kredit hanya untuk posting yang dikerjakan tim dan untuk editing.",
 

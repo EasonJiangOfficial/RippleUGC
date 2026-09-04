@@ -197,7 +197,12 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     // is the dishonest option, whatever the list currently holds.
     // Asserted on comment-STRIPPED code: the JSX note beside this list names
     // the old constant, so matching the raw section would pass on prose.
-    expect(pricingCode).toContain("planNotIncludedLite(t).map");
+    // 2026-09-03: every tier prints its own "Not on {plan}" list now (owner:
+    // *"on the screen should be where all the benefits and stuff are on each
+    // plan and then what each plan does not include"*), so the card reads the
+    // per-tier helper; Lite's list is still the non-empty one.
+    expect(pricingCode).toContain("planNotIncluded(t, card.key).map");
+    expect(pricingCode).toContain('t("plan.notHeading", { plan: card.name })');
   });
 });
 
@@ -414,7 +419,16 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
     expect(source).toContain(
       "const [flowAnswers, setFlowAnswers] = useState<EarningsFlowInput | null>(null)",
     );
-    expect(stripComments(source)).toContain("onComplete={setFlowAnswers}");
+    // 2026-09-03: the handler also keeps the plan half of the answers (for the
+    // "Recommended for you" badge), so it is a block now — but `flowAnswers`
+    // is still set ONLY inside `onComplete` and cleared only in `onReset`.
+    const code = stripComments(source);
+    expect(code).toMatch(
+      /onComplete=\{\(answers, needs\) => \{\s*setFlowAnswers\(answers\);\s*setFlowNeeds\(needs\);/,
+    );
+    const setters = code.match(/setFlowAnswers\(/g) ?? [];
+    // the boot restore of a fresh saved set, onComplete, onReset — nothing else
+    expect(setters).toHaveLength(3);
   });
 
   it("puts EVERY price, plan name and plan bullet BEHIND the gate", () => {
@@ -673,10 +687,16 @@ describe("the numbers those cards will print", () => {
      */
     expect(absences).toContain("editing");
     expect(absences).not.toContain("credit");
-    for (const nowIncluded of ["drive", "inspiration", "research agent"]) {
+    for (const nowIncluded of ["drive", "research agent"]) {
       expect(absences, `LITE has ${nowIncluded} — it must not be listed as absent`)
         .not.toContain(nowIncluded);
     }
+    // ⬅️ "inspiration" LEFT that list on 2026-09-03. The library is PRO+ now
+    // (owner: *"limit the inspiration page to pro and max plan no lite"*;
+    // PLAN_FEATURES' "Video inspiration scraper" row is `lite: false`), and
+    // the owner then asked every card to say *"what each plan does not
+    // include"* — so Lite's list names it, and this asserts it does.
+    expect(absences).toContain("inspiration");
   });
 });
 

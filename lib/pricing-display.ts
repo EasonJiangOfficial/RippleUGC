@@ -819,6 +819,21 @@ export { PLAN_RAILS_SUMMARY };
 export const PLAN_LANDING_NOT_INCLUDED_LITE = [
   "Video editing (auto-editing and editor requests)",
   "Boosted UGC Deals (warmed up and posted for you)",
+  // ⬅️ 2026-09-03: a third absence, and it is a capability the buyer misses.
+  // The library moved to PRO on 2026-09-03 (*"limit the inspiration page to
+  // pro and max plan no lite"*), and the owner then asked every card to state
+  // "what each plan does not include". The agent line stays out (see above).
+  "Video inspiration library",
+] as const;
+
+/**
+ * What PRO does not include — the two MAX-only rows of PLAN_FEATURES. Owner,
+ * 2026-09-03: *"on the screen should be where all the benefits and stuff are
+ * on each plan and then what each plan does not include."* MAX has no list.
+ */
+export const PLAN_LANDING_NOT_INCLUDED_PRO = [
+  "AI research agent",
+  "Planner runway (open slots held per UGC Deal)",
 ] as const;
 
 /**

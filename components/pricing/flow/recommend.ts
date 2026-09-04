@@ -188,6 +188,15 @@ export interface TierFit {
   boostedFit: boolean;
   /** May this tier hand a video to the editors at all? */
   editingFit: boolean;
+  /**
+   * Does the TIER include editing, regardless of what the visitor asked for?
+   * `editingFit` is true for a Lite month that needs no edits — the month
+   * fits — but a results table that then printed "Editing: Included" on
+   * Lite was lying (owner, 2026-09-03: *"Editing is also not included in the
+   * Lite plan. Editing is only included in the Pro and Max plans"*). This is
+   * the plan fact; `editingFit` stays the fit.
+   */
+  editingIncluded: boolean;
   /** `MONTHLY_CREDIT_ALLOTMENT`, or 0 for a tier that is not credit-metered. */
   creditsIncluded: number;
   /** Credits this month costs ON THIS TIER (extra boosted deals differ). */
@@ -254,8 +263,8 @@ export function recommendPlan(input: PlanNeeds): Recommendation {
     // `null` for a tier that is not credit-metered at all (LITE), which is
     // exactly "includes no credits" for this comparison.
     const creditsIncluded = monthlyCreditAllotment(key as PrismaPlan) ?? 0;
-    const editingFit =
-      needs.edited === 0 || PLAN_PUBLISH_ROUTING[key] === "EXTERNAL_HANDOFF";
+    const editingIncluded = PLAN_PUBLISH_ROUTING[key] === "EXTERNAL_HANDOFF";
+    const editingFit = needs.edited === 0 || editingIncluded;
 
     // The metered actions, priced through the SAME table the ledger charges.
     const usage = estimateCreditsFor({
@@ -283,6 +292,7 @@ export function recommendPlan(input: PlanNeeds): Recommendation {
       boostedIncluded,
       boostedFit,
       editingFit,
+      editingIncluded,
       creditsIncluded,
       creditsNeeded,
       creditsFit,

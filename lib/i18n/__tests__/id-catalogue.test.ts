@@ -322,7 +322,14 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // (LOREM IPSUM in every locale by the owner's order: "Just put whatever
   // lorem ipsum in the paragraph right now. I'll fill it in later.") and
   // `hallOfFame.fieldLabel` (the particle field's accessible name).
-  landing: 408,
+  // 408 -> 416 (2026-09-03): the pricing reveal in plain English — the boosted
+  // deal tooltip (`flow.plan.boostedTipLabel/boostedTip`), every plan's own
+  // "Not on {plan}" list (`plan.notIncludedLite.2`, `plan.notIncludedPro.0/1`,
+  // `plan.notHeading`), Lite's benefits heading (`plan.getHeading`) and the
+  // recommended card's badge (`plan.recommendedForYou`). Owner: "Make this
+  // breakdown easier to understand for someone who doesn't even know what a
+  // boosted deal is."
+  landing: 416,
 };
 
 describe("the Indonesian catalogue", () => {

@@ -69,7 +69,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
+import { InfoTip } from "@/components/ui/InfoTip";
 import { flushSync } from "react-dom";
 import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
 
@@ -189,6 +191,15 @@ export interface EarningsFlowProps {
    * navigating.
    */
   onExit?: () => void;
+  /**
+   * The plan cards, rendered INSIDE the reveal under the recommendation.
+   * Owner, 2026-09-03, on a second pricing block below the typeform: *"Why
+   * does this pricing section still exist? I just want you to combine it with
+   * the previous type form and screen section."* The landing passes its cards
+   * here; the per-tier fit table renders only when nothing is passed (the
+   * /pricing/decide page and the tests).
+   */
+  plans?: ReactNode;
 }
 
 export function EarningsFlow({
@@ -201,6 +212,7 @@ export function EarningsFlow({
   plansHref = "#plans",
   onExit,
   direction = DEFAULT_FLOW_DIRECTION,
+  plans,
 }: EarningsFlowProps = {}) {
   const t = useEditorT("landing");
   const uid = useId();
@@ -985,6 +997,7 @@ export function EarningsFlow({
                   needs={all.needs}
                   result={result}
                   revealRef={revealRef}
+                  plans={plans}
                 />
               ) : null}
             </div>
@@ -1108,12 +1121,14 @@ function Reveal({
   needs,
   result,
   revealRef,
+  plans,
 }: {
   t: Translator<"landing">;
   answers: EarningsFlowInput;
   needs: PlanNeeds;
   result: ReturnType<typeof computeEarningsFlow>;
   revealRef: React.RefObject<HTMLDivElement | null>;
+  plans?: ReactNode;
 }) {
   /**
    * PRO and MAX, in that order — the two tiers the owner asked to list, and
@@ -1292,7 +1307,7 @@ function Reveal({
       {/* THE RECOMMENDATION. It sits under the earnings hero, not above it:
           the owner already ruled that the with-Ripple figure leads the screen,
           and this answers the question that number provokes ("so which plan?"). */}
-      <PlanRecommendation t={t} needs={needs} />
+      <PlanRecommendation t={t} needs={needs} plans={plans} />
 
       <p className="nums mt-6 border-t border-[var(--loud-hairline)] pt-6 text-body text-[var(--loud-text)]">
         {t("flow.reveal.takes", {
@@ -1458,9 +1473,11 @@ function Reveal({
 function PlanRecommendation({
   t,
   needs,
+  plans,
 }: {
   t: Translator<"landing">;
   needs: PlanNeeds;
+  plans?: ReactNode;
 }) {
   const rec = useMemo(() => recommendPlan(needs), [needs]);
   const pick = rec.tiers.find((row) => row.tier === rec.recommended);
@@ -1487,42 +1504,68 @@ function PlanRecommendation({
         {t("flow.plan.pick", { plan: TIER_NAME[rec.recommended] })}
       </p>
 
-      {/* THE MONTH THEY DESCRIBED, restated so the verdict is checkable. */}
+      {/* THE MONTH THEY DESCRIBED, restated so the verdict is checkable.
+          ⚠️ IN SENTENCES A FIRST-TIMER GETS. Owner, 2026-09-03: *"Make this
+          breakdown easier to understand for someone who doesn't even know
+          what a boosted deal is."* The numbers are unchanged; the words
+          around them say what each one is, and the boosted line carries the
+          info icon he asked for (`BoostedTip`). */}
       <ul className="nums mt-5 flex flex-wrap gap-2" dir="ltr">
         {[
-          t("flow.plan.needPosts", {
-            posts: rec.needs.posted,
-            perDay: rec.postsPerDay,
-          }),
-          t("flow.plan.needEdits", { edits: rec.needs.edited }),
-          t("flow.plan.needBoosted", {
-            boosted: rec.needs.boosted,
-            deals: rec.boostedDeals,
-          }),
-          t("flow.plan.needDeals", { deals: rec.needs.deals }),
-          t("flow.plan.needCredits", { credits: pick.creditsNeeded }),
-        ].map((line) => (
+          {
+            key: "posts",
+            line: t("flow.plan.needPosts", {
+              posts: rec.needs.posted,
+              perDay: rec.postsPerDay,
+            }),
+          },
+          {
+            key: "edits",
+            line: t("flow.plan.needEdits", { edits: rec.needs.edited }),
+          },
+          {
+            key: "boosted",
+            line: t("flow.plan.needBoosted", {
+              boosted: rec.needs.boosted,
+              deals: rec.boostedDeals,
+            }),
+            tip: true,
+          },
+          {
+            key: "deals",
+            line: t("flow.plan.needDeals", { deals: rec.needs.deals }),
+          },
+          {
+            key: "credits",
+            line: t("flow.plan.needCredits", { credits: pick.creditsNeeded }),
+          },
+        ].map(({ key, line, tip }) => (
           <li
-            key={line}
-            className="border border-[var(--loud-hairline)] px-2.5 py-1.5 text-body-sm text-[var(--loud-muted)]"
+            key={key}
+            className="inline-flex items-center gap-1.5 border border-[var(--loud-hairline)] px-2.5 py-1.5 text-body-sm text-[var(--loud-muted)]"
           >
             {line}
+            {tip ? <BoostedTip t={t} /> : null}
           </li>
         ))}
       </ul>
 
-      {/* EACH TIER AGAINST THOSE SAME FACTS. */}
-      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {rec.tiers.map((row) => (
-          <TierColumn
-            key={row.tier}
-            t={t}
-            row={row}
-            cap={cap}
-            recommended={row.tier === rec.recommended}
-          />
-        ))}
-      </div>
+      {/* EACH TIER AGAINST THOSE SAME FACTS — or, on the landing, the plan
+          cards themselves (see `plans` in `EarningsFlowProps`): one section,
+          not a table here and a second pricing block below it. */}
+      {plans ?? (
+        <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {rec.tiers.map((row) => (
+            <TierColumn
+              key={row.tier}
+              t={t}
+              row={row}
+              cap={cap}
+              recommended={row.tier === rec.recommended}
+            />
+          ))}
+        </div>
+      )}
 
       {rec.shortfall > 0 && rec.topUp ? (
         <p className="nums mt-4 text-body text-[var(--loud-link)]" dir="ltr">
@@ -1541,6 +1584,34 @@ function PlanRecommendation({
   );
 }
 
+/**
+ * The info icon beside every "boosted" mention. Owner, 2026-09-03: *"for
+ * boosted deals you can say that but there should be an informational icon
+ * next to it that, when you hover over it, explains what a boosted deal is."*
+ * The wording is the model in lib/plan/boosted-campaigns.ts — the partner
+ * warms the accounts up and posts by hand — said plainly; editing is named
+ * with the plans that actually include it, so the tip never promises Lite
+ * something it does not have.
+ */
+export function BoostedTip({
+  t,
+  className = "text-[var(--loud-link)]",
+}: {
+  t: Translator<"landing">;
+  /** The icon's colour: the loud plate's link by default, the page blue on a card. */
+  className?: string;
+}) {
+  return (
+    <InfoTip
+      label={t("flow.plan.boostedTipLabel")}
+      testId="boosted-tip"
+      className={className}
+    >
+      {t("flow.plan.boostedTip")}
+    </InfoTip>
+  );
+}
+
 /** One tier, printed against the month the visitor described. */
 function TierColumn({
   t,
@@ -1553,17 +1624,23 @@ function TierColumn({
   cap: (value: number) => string;
   recommended: boolean;
 }) {
-  const rows: [string, string, boolean][] = [
+  const rows: [string, string, boolean, boolean?][] = [
     [t("flow.plan.col.deals"), cap(row.dealCap), row.dealsFit],
     [t("flow.plan.col.posts"), cap(row.postCap), row.postsFit],
     [
       t("flow.plan.col.boosted"),
       row.boostedCeiling > 0 ? cap(row.boostedCeiling) : t("flow.plan.none"),
       row.boostedFit,
+      true,
     ],
+    // ⚠️ THE VALUE IS THE PLAN FACT, THE TICK IS THE FIT. This cell used to
+    // print `editingFit`, which is true for a Lite month that needs no edits
+    // — so Lite read "Editing: Included". Owner, 2026-09-03: *"Editing is
+    // also not included in the Lite plan. Editing is only included in the Pro
+    // and Max plans."* `editingIncluded` is the tier's own truth.
     [
       t("flow.plan.col.editing"),
-      row.editingFit ? t("flow.plan.yes") : t("flow.plan.none"),
+      row.editingIncluded ? t("flow.plan.yes") : t("flow.plan.none"),
       row.editingFit,
     ],
     [t("flow.plan.col.credits"), String(row.creditsIncluded), row.creditsFit],
@@ -1592,9 +1669,12 @@ function TierColumn({
         ) : null}
       </div>
       <dl className="mt-3 space-y-1.5">
-        {rows.map(([label, value, ok]) => (
+        {rows.map(([label, value, ok, tip]) => (
           <div key={label} className="flex items-baseline justify-between gap-3">
-            <dt className="text-body-sm text-[var(--loud-muted)]">{label}</dt>
+            <dt className="inline-flex items-center gap-1.5 text-body-sm text-[var(--loud-muted)]">
+              {label}
+              {tip ? <BoostedTip t={t} /> : null}
+            </dt>
             <dd className="nums flex items-center gap-1.5 text-body-sm text-[var(--loud-text)]" dir="ltr">
               {value}
               {/* ⚠️ NEVER COLOUR ALONE. The glyph differs (a tick or a cross)
