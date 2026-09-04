@@ -404,7 +404,7 @@ export const landing = {
   "flow.plan.creditsTip.videos":
     "Ang {credits} credits mo ay sapat para sa mga {full} video na fully edited, na-warm up, at na-post sa {platforms} platform, o mga {boostOnly} video na na-warm up at na-post sa {platforms} platform na walang pag-edit.",
   "flow.plan.creditsTip.free":
-    "Libre ang pag-post sa lahat ng platform nang walang warm-up at walang pag-edit hanggang sa pang-araw-araw na limit ng plan mo, at hindi ito kumakain ng credits.",
+    "Libre ang pag-post sa lahat ng platform nang walang warm-up at walang pag-edit hanggang {posts} post kada araw, at hindi ito kumakain ng credits.",
   "flow.plan.creditsTip.packs":
     "Kailangan pa? Mas malaki ang credit pack, mas mura ang bawat credit.",
   "flow.plan.recommended": "Rekomendado",

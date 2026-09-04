@@ -237,7 +237,7 @@ export const landingPricing = {
   "flow.plan.creditsTip.videos":
     "Your {credits} credits cover about {full} videos fully edited, warmed up and posted to {platforms} platforms, or about {boostOnly} videos warmed up and posted to {platforms} platforms without editing.",
   "flow.plan.creditsTip.free":
-    "Posting to every platform without warm-up or editing is free up to your plan's daily limit and costs no credits.",
+    "Posting to every platform without warm-up or editing is free up to {posts} posts a day and costs no credits.",
   "flow.plan.creditsTip.packs":
     "Need more? Credit packs get cheaper per credit the bigger the pack.",
   // Read out beside a tick or a cross. Colour is never the only signal, so

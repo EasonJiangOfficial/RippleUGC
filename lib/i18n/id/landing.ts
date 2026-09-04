@@ -389,7 +389,7 @@ export const landing = {
   "flow.plan.creditsTip.videos":
     "Kredit {credits} kamu cukup untuk sekitar {full} video yang diedit penuh, dipanaskan, dan diposting ke {platforms} platform, atau sekitar {boostOnly} video yang dipanaskan dan diposting ke {platforms} platform tanpa editing.",
   "flow.plan.creditsTip.free":
-    "Memposting ke semua platform tanpa warm-up dan tanpa editing itu gratis sampai batas harian paket kamu dan tidak memakai kredit.",
+    "Memposting ke semua platform tanpa warm-up dan tanpa editing itu gratis sampai {posts} posting per hari dan tidak memakai kredit.",
   "flow.plan.creditsTip.packs":
     "Butuh lebih? Makin besar paket kredit, makin murah harga per kreditnya.",
   "flow.plan.recommended": "Direkomendasikan",

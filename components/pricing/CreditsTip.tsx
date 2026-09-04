@@ -61,7 +61,15 @@ export function CreditsTip({
           platforms: b.platforms,
         })}
       </span>
-      <span className="mt-2 block">{t("flow.plan.creditsTip.free")}</span>
+      {/* ⚠️ `{posts}` IS THE PLAN'S OWN CEILING, NOT THE WORDS "your daily
+          limit". Owner: *"how you can post normally to all platforms without
+          warmup and editing for free up to posting limit"* — a sentence that
+          names the limit without saying it makes the reader go and look. It
+          comes from `PLAN_LIMITS` through `creditBreakdown`, same as every
+          other figure here. */}
+      <span className="mt-2 block">
+        {t("flow.plan.creditsTip.free", { posts: b.freePostsPerDay })}
+      </span>
       <span className="mt-2 block">{t("flow.plan.creditsTip.packs")}</span>
     </InfoTip>
   );

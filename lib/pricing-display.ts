@@ -913,6 +913,29 @@ export const PLAN_CARD_LINES: Readonly<
 };
 
 /**
+ * WHICH "What you get" ROW CARRIES THE CREDITS `i`, PER TIER. `-1` on a tier
+ * that has no credits row at all.
+ *
+ * Owner, 2026-09-04: *"next to the credits have an i that breaks down how many
+ * videos those credits will get you"*. The first build put that icon on the
+ * reveal's comparison table only, so the PLAN CARDS — the surface a visitor
+ * actually buys from — still showed a bare "90 credits a month".
+ *
+ * ⚠️ IT MATCHES THE ENGLISH SOURCE ROW, NOT THE RENDERED ONE. The boosted `i`
+ * beside it tests the TRANSLATED text (`/boosted/i`), which quietly finds
+ * nothing in Hindi, Indonesian, Tagalog or Urdu. `PLAN_CARD_LINES` is the
+ * English source of the same list in the same order, so an index taken from it
+ * lands on the right row in all five locales.
+ *
+ * ⛔ LITE IS `-1` BY CONSTRUCTION, not by a special case: that tier is outside
+ * the credit system entirely (lib/credits/plans.ts) and its rows say nothing
+ * about credits, so `findIndex` returns -1 on its own.
+ */
+export function creditsLineIndex(plan: SoldTier): number {
+  return PLAN_CARD_LINES[plan].get.findIndex((line) => /credits/i.test(line));
+}
+
+/**
  * ⛳ PRODUCTION'S LANDING-PAGE EARNINGS ASSUMPTIONS, KEPT.
  *
  * V2 replaced this record with the richer flow in lib/landing/earnings-flow.ts

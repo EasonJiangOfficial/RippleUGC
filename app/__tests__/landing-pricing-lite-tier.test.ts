@@ -36,6 +36,7 @@ import {
   SOLD_TIERS,
   YEARLY_MONTHLY_PRICE,
   computePlanEarnings,
+  creditsLineIndex,
 } from "@/lib/pricing-display";
 /**
  * ⬅️ 2026-08-31, THE LANDING PAGE WAS TRANSLATED. Every user-visible sentence
@@ -213,6 +214,39 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     expect(pricingCode).toContain("planNotLines(t, card.key).map");
     expect(pricingCode).toContain('t("plan.notHeading")');
     expect(PLAN_CARD_LINES.lite.not.length).toBeGreaterThan(0);
+  });
+
+  it("⛳ THE CREDITS ROW ON A CARD CARRIES THE `i`, AND IT FINDS THAT ROW BY INDEX", () => {
+    /*
+     * Owner, 2026-09-04: *"next to the credits have an i that breaks down how
+     * many videos those credits will get you in terms of videos fully edited
+     * and posted to 3 platforms and warmed up and only warmup and posting to 3
+     * platforms"*.
+     *
+     * ⬅️ ADDED 2026-09-04 AFTER A VERIFIER FOUND THE REQUIREMENT HALF-BUILT.
+     * The first build put `CreditsTip` on the reveal's comparison table only,
+     * so the PLAN CARDS — the surface a visitor buys from — still showed a
+     * bare "90 credits a month" with no icon beside it. Nothing was red,
+     * because no test named the card.
+     *
+     * ⛔ IT MUST NOT BE MATCHED ON THE RENDERED STRING. The boosted `i` next to
+     * it tests `/boosted/i` against TRANSLATED text, which finds nothing in
+     * hi / id / tl / ur — a defect this row is not allowed to repeat. The
+     * index comes from `PLAN_CARD_LINES`, the English source list, in the same
+     * order the card renders.
+     */
+    expect(pricingCode).toContain("i === creditsLineIndex(card.key)");
+    expect(pricingCode).toContain("<CreditsTip");
+    // ⛔ NOT the fragile `/credits/i.test(item)` shape.
+    expect(pricingCode).not.toContain("/credits/i.test(item)");
+
+    // The index is real on both metered tiers and absent on Lite, which is
+    // outside the credit system entirely (lib/credits/plans.ts).
+    expect(creditsLineIndex("pro")).toBeGreaterThanOrEqual(0);
+    expect(creditsLineIndex("max")).toBeGreaterThanOrEqual(0);
+    expect(creditsLineIndex("lite")).toBe(-1);
+    expect(PLAN_CARD_LINES.pro.get[creditsLineIndex("pro")]).toMatch(/credits/i);
+    expect(PLAN_CARD_LINES.max.get[creditsLineIndex("max")]).toMatch(/credits/i);
   });
 });
 

@@ -22,12 +22,22 @@ import UnderwaterGrid from "@/components/landing/UnderwaterGrid";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp, Star } from "lucide-react";
-import { PRICING, computePlanEarnings, formatPrice } from "@/lib/pricing-display";
+import {
+  PRICING,
+  computePlanEarnings,
+  creditsLineIndex,
+  formatPrice,
+} from "@/lib/pricing-display";
 // The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
 // fragment). These helpers read it through the SAME `t`, so there is still one
 // shared source per tier and no per-card literal can come back.
 import { planLines, planNotLines, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
-import { BoostedTip, EarningsFlow, NAV_HEIGHT_PX } from "@/components/pricing/EarningsFlow";
+import {
+  BoostedTip,
+  CreditsTip,
+  EarningsFlow,
+  NAV_HEIGHT_PX,
+} from "@/components/pricing/EarningsFlow";
 import { recommendPlan, type PlanNeeds } from "@/components/pricing/flow/recommend";
 import {
   computePersonalizedPlanProjection,
@@ -870,7 +880,7 @@ function LandingPageBody() {
                 {t("plan.getHeading")}
               </p>
               <ul className="mt-3 flex flex-col gap-2 text-sm text-themed">
-                {planLines(t, card.key).map((item) => (
+                {planLines(t, card.key).map((item, i) => (
                   <li key={item} className="flex items-center gap-2.5">
                     <Check className="h-4 w-4 shrink-0 text-[var(--landing-blue)]" />
                     <span className="inline-flex items-center gap-1.5">
@@ -879,6 +889,31 @@ function LandingPageBody() {
                           (see BoostedTip). Matched on the word. */}
                       {/boosted/i.test(item) ? (
                         <BoostedTip t={t} className="text-[var(--landing-blue)]" />
+                      ) : null}
+                      {/* …AND THE ONE ROW THAT SAYS "credits", ON THE TWO
+                          CREDIT-METERED TIERS. Owner, 2026-09-04: *"next to
+                          the credits have an i that breaks down how many videos
+                          those credits will get you"*. The card is the surface
+                          the visitor buys from, so the same tip that sits on
+                          the reveal's comparison table sits here too.
+                          ⚠️ Matched by INDEX against the ENGLISH source row
+                          (`creditsLineIndex`), not by testing the rendered
+                          string: the `/boosted/i` test above finds nothing in
+                          the four non-English catalogues, and this row must not
+                          repeat that. Lite returns -1 and never matches.
+                          ⚠️ The tier is narrowed on `"pro"`, NOT on `"max"`:
+                          the trial guard in
+                          app/__tests__/landing-pricing-lite-tier.test.ts counts
+                          `card.key === "max"` as its tripwire for "something
+                          new got attached to the Max card", and this is not
+                          that. Writing it the other way round would have spent
+                          the tripwire on an unrelated change. */}
+                      {card.key !== "lite" && i === creditsLineIndex(card.key) ? (
+                        <CreditsTip
+                          t={t}
+                          plan={card.key === "pro" ? "PRO" : "MAX"}
+                          className="text-[var(--landing-blue)]"
+                        />
                       ) : null}
                     </span>
                   </li>
