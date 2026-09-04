@@ -373,7 +373,17 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // creator never said inside their quotation marks under their real name.
   // Translated in hi, tl, ur and id in the same commit; nothing parked as
   // pending.
-  landing: 416,
+  //
+  // ⬅️ 416 -> 414 (2026-09-04): the testimonial band's eyebrow and sub line.
+  // The same one legal reason as every other fall in this ledger: ENGLISH
+  // deleted the keys first and hi, tl, ur and id followed in the same commit,
+  // so Indonesian is tracking a deletion, not drifting. Owner, pointing at
+  // "IN THEIR OWN WORDS" over the heading and at "Five people who post with
+  // Ripple every week, on what changed." beside it: "remove these". Both are
+  // gone from lib/i18n/en/landing/testimonials.ts, and the band's header is
+  // the heading alone. `testimonials.heading` is untouched.
+  //   -2: `testimonials.eyebrow`, `testimonials.caption`
+  landing: 414,
 };
 
 describe("the Indonesian catalogue", () => {

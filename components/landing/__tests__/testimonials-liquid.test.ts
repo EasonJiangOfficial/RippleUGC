@@ -14,18 +14,21 @@
 import { describe, it, expect } from "vitest";
 import {
   EDGE_AMP,
-  EDGE_BASE,
+  EDGE_PHASE_REST,
+  EDGE_REST_AMP,
   EDGE_SPRING_REST,
   EDGE_STRIP,
+  EDGE_SWELL_MAX,
+  SPRING_MAX_DT,
   EDGE_VIEW_H,
   EDGE_VIEW_W,
   ROW_GAIN,
   bottomEdgePath,
-  edgePhase,
-  edgeTarget,
+  edgeSwell,
   edgeY,
   rowRaw,
   rowTranslate,
+  stepPhase,
   stepSpring,
   topEdgePath,
   wrapOffset,
@@ -38,37 +41,100 @@ import {
   needsExpansion,
 } from "../testimonials-data";
 
-describe("velocity -> edge amplitude", () => {
-  it("is exactly zero at rest, which is what 'only react when scrolling' means", () => {
-    // Not "small at rest", not "under a threshold". Zero, so a parked page
-    // cannot show a wobble however long it is left alone.
-    expect(edgeTarget(0)).toBe(0);
+/**
+ * The 24 columns the Playwright capture samples the navy/white boundary at, so
+ * a number asserted here is the number a screenshot measures. Crest to trough,
+ * in px, because the strip is 160px tall against a 160 unit viewBox at every
+ * viewport width.
+ */
+function span(swell: number, phase: number, columns = 24): number {
+  const ys: number[] = [];
+  for (let k = 0; k < columns; k++) ys.push(edgeY((k + 0.5) / columns, swell, phase));
+  return Math.max(...ys) - Math.min(...ys);
+}
+
+/** Every phase the wave walks through, sampled fine enough to catch a null. */
+const PHASES = Array.from({ length: 200 }, (_, i) => (i * 2) / 200);
+
+describe("velocity -> the swell", () => {
+  it("is exactly zero at rest, so a parked page carries the resting wave and nothing more", () => {
+    expect(edgeSwell(0)).toBe(0);
   });
 
-  it("is strictly increasing in velocity", () => {
-    let previous = -Infinity;
-    for (let v = -6000; v <= 6000; v += 100) {
-      const amp = edgeTarget(v);
-      expect(amp).toBeGreaterThan(previous);
-      previous = amp;
+  it("is EVEN: scrolling down swells the edge exactly as much as scrolling up", () => {
+    // OWNER RULING 1, and the whole point of the rewrite: *"scrolling down
+    // should make the border between these 2 sections flow not just scrolling
+    // up"*. The old map was ODD, so the two directions pushed the curve
+    // opposite ways and only one of them uncovered anything.
+    for (const v of [180, 640, 2000, 5200]) {
+      expect(edgeSwell(-v)).toBeCloseTo(edgeSwell(v), 10);
     }
   });
 
-  it("is odd: scrolling up bulges the same amount the other way", () => {
-    for (const v of [180, 640, 2000, 5200]) {
-      expect(edgeTarget(-v)).toBeCloseTo(-edgeTarget(v), 10);
+  it("never asks for a negative swell", () => {
+    for (const v of [-1e6, -2400, -1, 0, 1, 2400, 1e6]) {
+      expect(edgeSwell(v)).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("is strictly increasing in the MAGNITUDE of the velocity", () => {
+    let previous = -Infinity;
+    for (let v = 0; v <= 6000; v += 100) {
+      const swell = edgeSwell(v);
+      expect(swell).toBeGreaterThan(previous);
+      expect(edgeSwell(-v)).toBeCloseTo(swell, 10);
+      previous = swell;
     }
   });
 
   it("is bounded by EDGE_AMP however violent the flick", () => {
     for (const v of [1e3, 1e4, 1e6, Number.MAX_SAFE_INTEGER]) {
-      expect(Math.abs(edgeTarget(v))).toBeLessThanOrEqual(EDGE_AMP);
-      expect(Math.abs(edgeTarget(-v))).toBeLessThanOrEqual(EDGE_AMP);
+      expect(edgeSwell(v)).toBeLessThanOrEqual(EDGE_AMP);
+      expect(edgeSwell(-v)).toBeLessThanOrEqual(EDGE_AMP);
     }
   });
 
   it("never bulges past its own strip, so a crest cannot be clipped square", () => {
-    expect(EDGE_AMP).toBeLessThan(EDGE_STRIP);
+    expect(EDGE_REST_AMP + EDGE_AMP).toBeLessThan(EDGE_STRIP);
+  });
+});
+
+describe("the phase walk", () => {
+  it("never stops, because the resting edge has to breathe", () => {
+    // OWNER RULING 2: *"the defualt state of the border of this section needs
+    // to be more wavy and not flat"*. A shape that is merely not flat but
+    // frozen is a decoration; this one keeps moving on a parked page.
+    // `dt` is clamped to 1/30, so a second is sixty frames, not one big step.
+    expect(EDGE_PHASE_REST).toBeGreaterThan(0);
+    let phase = 0;
+    for (let i = 0; i < 60; i++) phase = stepPhase(phase, 1 / 60, 0);
+    expect(phase).toBeCloseTo(EDGE_PHASE_REST, 10);
+  });
+
+  it("walks the crests the way the page is going, which is the ONLY place the sign survives", () => {
+    const rest = stepPhase(0, 1 / 60, 0);
+    expect(stepPhase(0, 1 / 60, 2400)).toBeGreaterThan(rest);
+    expect(stepPhase(0, 1 / 60, -2400)).toBeLessThan(rest);
+  });
+
+  it("drifts a few px per second at rest, not a visible animation", () => {
+    let fastest = 0;
+    for (const phase of PHASES) {
+      for (let i = 0; i <= 100; i++) {
+        const t = i / 100;
+        const dy =
+          (edgeY(t, 0, phase + EDGE_PHASE_REST * 0.001) -
+            edgeY(t, 0, phase - EDGE_PHASE_REST * 0.001)) /
+          0.002;
+        fastest = Math.max(fastest, Math.abs(dy));
+      }
+    }
+    expect(fastest).toBeGreaterThan(1);
+    expect(fastest).toBeLessThan(8);
+  });
+
+  it("caps a huge frame gap like the spring does, and at the same cap", () => {
+    expect(stepPhase(0, 12, 0)).toBeCloseTo(EDGE_PHASE_REST * SPRING_MAX_DT, 10);
   });
 });
 
@@ -108,66 +174,146 @@ describe("the spring", () => {
     for (const later of overshoots.slice(1)) expect(later).toBeLessThan(1);
   });
 
-  it("settles to within 2% of flat inside 600ms after the scroll stops", () => {
-    // Wind it up to the cap, then release: this is the "300ms overshoot,
-    // 900ms settled" pair the captures show.
+  it("is back to the RESTING wave, not to flat, inside the second the ruling allows", () => {
+    // Wind it up to the cap, then release. What it returns to is a swell of
+    // zero, which is the resting wave at full amplitude, never a flat edge.
     let s = EDGE_SPRING_REST;
     for (let i = 0; i < 120; i++) s = stepSpring(s, EDGE_AMP, 1 / 60);
     expect(s.value).toBeCloseTo(EDGE_AMP, 1);
     for (let i = 0; i < 36; i++) s = stepSpring(s, 0, 1 / 60); // 600ms
     expect(Math.abs(s.value)).toBeLessThan(EDGE_AMP * 0.02);
+    expect(span(s.value, 0.4)).toBeCloseTo(span(0, 0.4), 0);
+    expect(span(s.value, 0.4)).toBeGreaterThan(12);
   });
 
-  it("clamps a huge frame gap instead of exploding", () => {
-    // A backgrounded tab hands back a delta of seconds. Explicit integration
-    // of that step would fling the edge off screen and never come back.
+  it("never passes EDGE_SWELL_MAX on the way up, which is what the strip is sized for", () => {
+    let s = EDGE_SPRING_REST;
+    let highest = 0;
+    for (let i = 0; i < 240; i++) {
+      s = stepSpring(s, EDGE_AMP, 1 / 60);
+      highest = Math.max(highest, s.value);
+    }
+    expect(highest).toBeGreaterThan(EDGE_AMP);
+    expect(highest).toBeLessThanOrEqual(EDGE_SWELL_MAX);
+  });
+
+  it("rebounds below zero without ever inverting the resting wave", () => {
+    // Releasing from the cap the under-damped spring dips past zero. A dip
+    // deeper than the resting amplitude would turn the wave inside out, so the
+    // bound is asserted rather than the value clamped: the dip is the bounce.
+    let s = EDGE_SPRING_REST;
+    for (let i = 0; i < 120; i++) s = stepSpring(s, EDGE_AMP, 1 / 60);
+    let deepest = 0;
+    for (let i = 0; i < 180; i++) {
+      s = stepSpring(s, 0, 1 / 60);
+      deepest = Math.min(deepest, s.value);
+    }
+    expect(deepest).toBeLessThan(0);
+    expect(deepest).toBeGreaterThan(-EDGE_REST_AMP);
+  });
+
+  it("caps a huge frame gap instead of exploding", () => {
+    // A backgrounded tab hands back a delta of seconds. Simulating all of it
+    // would be half a minute of arithmetic for one frame nobody watched.
+    // 0.25s is past the rise time and into the first overshoot, so the bound
+    // is the overshoot, not the target: a capped frame must not do anything a
+    // quarter second of ordinary frames would not have done.
     const s = stepSpring({ value: 0, velocity: 0 }, EDGE_AMP, 12);
     expect(Number.isFinite(s.value)).toBe(true);
-    expect(Math.abs(s.value)).toBeLessThan(EDGE_AMP);
+    expect(s.value).toBeLessThanOrEqual(EDGE_SWELL_MAX);
+  });
+
+  it("reaches the same place at 15fps as at 120fps, which is what 'about a second' means", () => {
+    // ⬅️ THE OLD INTEGRATOR CLAMPED dt TO 1/30 AND TOOK ONE STEP, so a frame
+    // arriving 300ms late advanced the spring by 33ms and the settle stretched
+    // with the frame budget. Measured on the page in headless Chromium: a
+    // wheel at 1818 px/s moved the swell 6px in 300ms. Sub-stepping makes the
+    // clock the only thing that decides where the spring is.
+    const run = (dt: number, seconds: number) => {
+      let s = EDGE_SPRING_REST;
+      for (let i = 0; i < Math.round(seconds / dt); i++) s = stepSpring(s, EDGE_AMP, dt);
+      return s.value;
+    };
+    expect(run(1 / 15, 0.5)).toBeCloseTo(run(1 / 120, 0.5), 0);
+    expect(run(1 / 15, 0.25)).toBeCloseTo(run(1 / 120, 0.25), 0);
   });
 });
 
 describe("the edge curve", () => {
-  it("is STILL at rest, not straight: one fixed swell the phase cannot move", () => {
-    // A dead-flat edge is a section boundary, not water (the first capture
-    // proved it). What must never move is the resting SHAPE, so the same
-    // curve has to come back at any phase, forever.
-    for (let i = 0; i <= 20; i++) {
-      const t = i / 20;
-      expect(edgeY(t, 0, 0.4)).toBe(edgeY(t, 0, 3.1));
-      expect(edgeY(t, 0, 812.5)).toBe(edgeY(t, 0, 0));
-    }
-    // And it is a WAVE, not a rule: crest to trough spans most of EDGE_BASE,
-    // which is the difference between water and a section boundary. A single
-    // shallow dome measured fine here and looked like a straight line.
-    const ys = Array.from({ length: 201 }, (_, i) => edgeY(i / 200, 0, 0));
-    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(EDGE_BASE);
-    // Both a crest and a trough, i.e. it crosses the midline inside the span.
-    expect(Math.min(...ys)).toBeLessThan(EDGE_STRIP);
-    expect(Math.max(...ys)).toBeGreaterThan(EDGE_STRIP);
-  });
-
-  it("pins both corners to the midline at any amplitude, swell included", () => {
-    for (const bulge of [-EDGE_AMP, -7, 0, 13, EDGE_AMP]) {
-      expect(edgeY(0, bulge, 0.7)).toBeCloseTo(EDGE_STRIP, 9);
-      expect(edgeY(1, bulge, 0.7)).toBeCloseTo(EDGE_STRIP, 9);
+  it("is WAVY at rest, past the floor a capture has to clear, at every phase", () => {
+    // OWNER RULING 2 AND 3: *"the defualt state of the border of this section
+    // needs to be more wavy and not flat"*, *"same with the bottom border"*.
+    // The floors are the capture's: 12px crest to trough at 1440 and 8px at
+    // 390. One assertion covers both, because the strip is 160px tall against
+    // a 160 unit viewBox at EVERY width, so one vertical unit is one pixel
+    // wherever the band is rendered.
+    //
+    // ⚠️ THE CURVE WAS ALREADY 22px WHEN THE OWNER CALLED IT FLAT. What was
+    // wrong lived in Testimonials.tsx: the ground plate was inset by half a
+    // strip, so it filled in every trough and the capture measured 5px. This
+    // assertion is the arithmetic half; the plate's inset is the other half.
+    for (const phase of PHASES) {
+      expect(span(0, phase)).toBeGreaterThan(12);
     }
   });
 
-  it("lifts the edge for a downward scroll and drops it for an upward one", () => {
-    // Smaller y is higher up the page. Positive velocity is scrolling down.
-    // Measured against the RESTING swell, not against the midline, which is
-    // where the swell would otherwise hide an upward bulge that never came.
-    const rest = edgeY(0.5, 0, 0);
-    expect(edgeY(0.5, edgeTarget(2400), 0)).toBeLessThan(rest);
-    expect(edgeY(0.5, edgeTarget(-2400), 0)).toBeGreaterThan(rest);
+  it("carries three to five crests across the width, whatever the phase", () => {
+    for (const phase of PHASES) {
+      let crests = 0;
+      for (let i = 1; i < 300; i++) {
+        const before = edgeY((i - 1) / 300, 0, phase);
+        const here = edgeY(i / 300, 0, phase);
+        const after = edgeY((i + 1) / 300, 0, phase);
+        if (here < before && here <= after) crests++;
+      }
+      expect(crests).toBeGreaterThanOrEqual(3);
+      expect(crests).toBeLessThanOrEqual(5);
+    }
   });
 
-  it("keeps the whole curve inside its own strip", () => {
-    for (const bulge of [-EDGE_AMP, EDGE_AMP]) {
-      for (let phase = 0; phase < 2; phase += 0.05) {
+  it("never settles into the same picture: the phase moves the resting curve", () => {
+    // ⬅️ THIS ASSERTION IS INVERTED FROM THE ONE IT REPLACES, BY RULING. The
+    // first build tested that `edgeY(t, 0, anyPhase)` was one fixed shape, so
+    // that "only reacts when scrolling" held by construction. The owner asked
+    // for a default state that is alive, so the resting wave now walks and the
+    // guard proves it walks.
+    const moved = [0.1, 0.4, 0.9, 1.6].some(
+      (phase) => Math.abs(edgeY(0.5, 0, phase) - edgeY(0.5, 0, 0)) > 1,
+    );
+    expect(moved).toBe(true);
+  });
+
+  it("pins both corners to the midline at any swell and any phase", () => {
+    for (const swell of [0, 7, 13, EDGE_AMP]) {
+      for (const phase of [0, 0.7, 1.3, 812.5]) {
+        expect(edgeY(0, swell, phase)).toBeCloseTo(EDGE_STRIP, 9);
+        expect(edgeY(1, swell, phase)).toBeCloseTo(EDGE_STRIP, 9);
+      }
+    }
+  });
+
+  it("SWELLS in either scroll direction, and the swell is unmistakable", () => {
+    // The capture has to show a bigger crest to trough scrolling down AND
+    // scrolling up. Both directions land on the same swell, so the assertion
+    // is that the swollen span beats the resting one at every phase, by a
+    // margin no capture noise can eat.
+    for (const phase of PHASES) {
+      const rest = span(0, phase);
+      const down = span(edgeSwell(2400), phase);
+      const up = span(edgeSwell(-2400), phase);
+      expect(down).toBeCloseTo(up, 10);
+      expect(down).toBeGreaterThan(rest + 10);
+    }
+    expect(span(edgeSwell(-2400), 0)).toBeGreaterThan(span(0, 0));
+  });
+
+  it("keeps the whole curve inside its own strip, at any swell and any phase", () => {
+    // `EDGE_SWELL_MAX` and not `EDGE_AMP`: the spring is under-damped, so it
+    // passes its target once on the way up and the strip has to hold THAT.
+    for (const swell of [0, EDGE_AMP / 2, EDGE_AMP, EDGE_SWELL_MAX]) {
+      for (const phase of PHASES) {
         for (let i = 0; i <= 200; i++) {
-          const y = edgeY(i / 200, bulge, phase);
+          const y = edgeY(i / 200, swell, phase);
           expect(y).toBeGreaterThanOrEqual(0);
           expect(y).toBeLessThanOrEqual(EDGE_VIEW_H);
         }
@@ -183,15 +329,6 @@ describe("the edge curve", () => {
     expect(bottom.endsWith(`L${EDGE_VIEW_W},0 L0,0 Z`)).toBe(true);
     expect(top).not.toContain("NaN");
     expect(bottom).not.toContain("NaN");
-  });
-
-  it("all but stops phasing once the edge is flat", () => {
-    // The crests may not crawl on a page nobody is scrolling: that would be
-    // "reacting at rest" wearing a different hat.
-    const still = edgePhase(10, 0) - edgePhase(0, 0);
-    const moving = edgePhase(10, EDGE_AMP) - edgePhase(0, 0);
-    expect(moving).toBeGreaterThan(still);
-    expect(still).toBeLessThan(0.6);
   });
 });
 

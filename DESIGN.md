@@ -317,8 +317,55 @@ still at rest and settle inside 600 ms. Still, not straight: they carry a fixed
 measured correctly and read as a section boundary. The band overlaps each
 neighbour by its own edge strip in PAINT only (`margin-block: -80px` against an
 equal `padding-block`), and the strips paint the navy on one side of the curve
-and leave the other side TRANSPARENT, so a neighbour is never covered and there
-is no seam to hide at any amplitude or any neighbour colour. The quotes are not
+and leave the other side TRANSPARENT, so a neighbour is never covered. Half of
+each strip overlaps a neighbour and needs nothing behind it; the other half is
+the band's own padding, and that half carries a plate in the neighbour's ground
+colour (see the seam paragraph below). The quotes are not
 in the catalogue and never will be: a testimonial is a quotation, so the five
 live in `testimonials-data.ts` and render `lang="en"`, and only Ripple's own
 words around them are translated.
+
+**The testimonial band, four rulings later (owner, 2026-09-04).** *"scrolling
+down should make the border between these 2 sections flow not just scrolling
+up"*, *"the defualt state of the border of this section needs to be more wavy
+and not flat"*, *"same with the bottom border"*, and, pointing at the eyebrow
+"IN THEIR OWN WORDS" and the sub line "Five people who post with Ripple every
+week, on what changed.": *"remove these"*. Three things changed and one number
+was the whole of the flat edge. **The ground plate is inset by a WHOLE strip
+height (160px), not by half of one.** Inset by 80px it began exactly at the
+curve's midline, so it painted flat navy across every trough and left only the
+crests visible: a 22px resting wave measured 5px at the top edge in a capture,
+which is precisely what the owner was looking at. **The velocity map is even.**
+`edgeSwell` reads the MAGNITUDE of the scroll speed, so a flick either way
+grows the same wave; the sign survives only in `stepPhase`, as the direction
+the crests travel. **The resting wave is three low-frequency terms whose phases
+walk at different rates**, 3 to 5 crests across the width, drifting a few px a
+second forever, so the boundary breathes on a parked page instead of freezing
+into a rule; reduced motion keeps that shape, static. Measured at 24 columns:
+24px crest to trough at rest at 1440 and 26px at 390, over 60px while scrolling
+in either direction, back to the resting wave inside a second. The header is
+the heading alone now; `testimonials.eyebrow` and `testimonials.caption` are
+deleted from all five catalogues (the ledger falls 416 to 414).
+
+**The bottom seam was a white crescent, and "transparent means the neighbour
+shows through" was only ever half true (2026-09-04).** A verifier's capture at
+1440 found a bright band up to 15px tall sitting between the navy and the Klein
+pricing stage, right where the band claimed it could not have a seam. The
+reasoning that shipped with the first build was wrong by exactly one half: each
+160px edge strip overlaps its neighbour for 80px, and behind THAT half the
+neighbour really does show through, but the other 80px is the band's own
+padding, and behind it there is no neighbour at all, only `document.body` at
+`#F7F7F5`. At the top the Hall of Fame is `#FFFFFF`, so off-white on white was a
+1.03:1 hairline nobody could see. At the bottom the pricing section paints no
+ground of its own (`rgba(0,0,0,0)`; the Klein comes from the stage inside it),
+so wherever the curve rose above the midline the page painted body white where
+Klein belonged, and the real boundary read as a dead straight rule 80px lower.
+The fix is two plates, each covering only the INNER 80px of its strip, in the
+neighbour's own ground: `#FFFFFF` above (the `PAPER` every white landing section
+uses) and `var(--landing-blue)` below (the measured `rgb(0, 47, 167)` of the
+pricing stage). They stop at the band's padding edge, so neither neighbour is
+covered by a pixel. Measured over the seam rows of a capture: 3186 near-white
+pixels before, 0 after at 1440 and 0 at 375, and a column walk crosses straight
+from `2,9,58` to `0,47,167` with no intermediate value at any x. ⚠️ The two
+colours are now a contract with the neighbours: if either ever changes ground,
+the crescent comes back in that colour.

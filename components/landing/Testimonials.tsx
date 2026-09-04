@@ -26,17 +26,40 @@
  * CONTENT box, and therefore every other section's layout, does not move by a
  * pixel. Inside that box:
  *
- *   · a ground plate inset by `EDGE_STRIP` at both ends paints the navy body;
+ *   · a ground plate inset by a whole strip height at both ends paints the
+ *     navy body (see the warning below: this is NOT `EDGE_STRIP`);
  *   · two 160px strips, one at each end, paint the navy on ONE side of a
- *     scroll-driven curve and leave the other side TRANSPARENT.
+ *     scroll-driven curve and leave the other side TRANSPARENT;
+ *   · under the INNER 80px of each strip, a plate in the neighbour's own
+ *     ground colour (see `NEIGHBOUR_ABOVE`). Half of each strip overlaps a
+ *     neighbour and needs nothing; the other half is this band's own padding,
+ *     and behind that half there is only `document.body`. Leaving it bare is
+ *     what put a bright white crescent between the navy and the Klein pricing
+ *     stage in the first build.
  *
- * So the white above and the pricing ground below are never painted over, they
- * are simply not covered, and the boundary between the two is the curve
- * itself. There is nothing to line up, which is why there is no seam to see at
- * any amplitude and why this band does not care what colour its neighbours
- * are. At rest the curve is the strip's midline, i.e. exactly the band's own
- * natural edge, and it carries a fixed 22px two-crest wave so the boundary
- * reads as liquid and not as a rule. Nothing there moves until the page does.
+ * So the white above and the pricing ground below are never painted over: the
+ * neighbours' own 80px show through untouched, the band's own 80px carry a
+ * matching plate, and the boundary between navy and neighbour is the curve at
+ * every amplitude.
+ *
+ * ⚠️ THE GROUND PLATE IS INSET BY A WHOLE STRIP HEIGHT (160px), NOT BY HALF
+ * OF ONE, AND THAT ONE NUMBER WAS THE FLAT EDGE. Inset by 80px the plate began
+ * exactly at the curve's midline, so it painted flat navy across every trough
+ * and left only the crests above the midline visible. A capture of the top
+ * edge at rest measured a 5px span for a curve whose real span was 22px, which
+ * is the owner's *"the defualt state of the border of this section needs to be
+ * more wavy and not flat"* and *"same with the bottom border"*. With the plate
+ * out of the way both halves of the wave are the boundary, and the resting
+ * span measures 24px at 1440 and 26px at 390.
+ *
+ * ═══ THE EDGE REACTS BOTH WAYS NOW ════════════════════════════════════════
+ * Owner: *"scrolling down should make the border between these 2 sections flow
+ * not just scrolling up"*. The velocity map is `edgeSwell`, which reads the
+ * MAGNITUDE of the scroll speed, so either direction grows the same wave; the
+ * sign of the scroll survives only in `stepPhase`, as the direction the crests
+ * travel. The resting wave itself walks its phase slowly and forever, at a few
+ * px per second, so the boundary breathes on a parked page instead of freezing
+ * into a rule.
  *
  * ⚠️ `pointer-events` IS OFF ON THE SECTION AND BACK ON FOR THE CONTENT. The
  * overlapping 80px at each end sit ON TOP of a neighbour, and a decorative
@@ -65,9 +88,9 @@ import {
   EDGE_VIEW_H,
   EDGE_VIEW_W,
   bottomEdgePath,
-  edgePhase,
-  edgeTarget,
+  edgeSwell,
   rowTranslate,
+  stepPhase,
   stepSpring,
   topEdgePath,
   type SpringState,
@@ -84,11 +107,37 @@ import {
 const GROUND = "var(--loud)";
 
 /**
- * The card radius. `--radius-card` is 12px, which is the CONTROL radius for a
- * 320px settings card and reads mean on a 380px quote plate floating in water;
- * doubled it is 24px, still the repo's token and not a new number.
+ * THE TWO NEIGHBOUR PLATES, AND THE WHITE CRESCENT THAT MADE THEM NECESSARY.
+ *
+ * The strips paint navy on ONE side of the curve and leave the other side
+ * transparent, and the docblock above used to claim that meant "the neighbour
+ * shows through, so there is nothing to line up". That is only true for the
+ * HALF of each strip that actually overlaps a neighbour. The other half sits
+ * inside this band's own padding, and behind THAT half there is no neighbour
+ * at all: there is `document.body`, which is `#F7F7F5`.
+ *
+ * At the top nobody could see it, because the Hall of Fame is `#FFFFFF` and
+ * off-white against white is a 1.03:1 hairline. At the BOTTOM it was a bright
+ * crescent up to 13px tall, measured off a capture at x=500, between the navy
+ * and the pricing stage's Klein: wherever the curve rose above the midline,
+ * body white was painted where Klein belonged, and the real boundary read as a
+ * dead straight rule 80px lower. It was in the first shipped build and the
+ * caveat that shipped with it ("navy on Klein, subtle by design") was wrong.
+ *
+ * So each strip's INNER half gets a plate in its neighbour's ground colour.
+ * The plates stop at the band's own padding edge and never reach into a
+ * neighbour's 80px, so nothing above or below this band is covered: the Hall
+ * of Fame's last 80px and the pricing stage's first 80px still paint
+ * themselves, graticule and all.
+ *
+ * ⚠️ THESE TWO VALUES ARE A CONTRACT WITH THE NEIGHBOURS. `#FFFFFF` is the
+ * `PAPER` every white landing section is painted in (`HallOfFame.tsx`,
+ * `UnderwaterGrid.tsx`, `StatementWaves.tsx`), and `--landing-blue` is the
+ * measured computed background of the pricing stage (`rgb(0, 47, 167)`). If a
+ * neighbour ever changes ground, the crescent comes back in that colour.
  */
-const CARD_RADIUS = "calc(var(--radius-card) * 2)";
+const NEIGHBOUR_ABOVE = "#FFFFFF";
+const NEIGHBOUR_BELOW = "var(--landing-blue)";
 
 /** How opaque the role line is against its card's ink. Worst case measures 5.0:1. */
 const ROLE_ALPHA = 0.84;
@@ -117,7 +166,16 @@ function TestimonialCard({
       style={{
         background: card.ground,
         color: card.ink,
-        borderRadius: CARD_RADIUS,
+        /* ⬅️ IT WAS `calc(var(--radius-card) * 2)` HELD IN A CONSTANT, AND
+           IT WAS RED THE DAY IT LANDED. `__tests__/radius-vocabulary-guard`
+           does not police literals, it polices a VOCABULARY, and it reads the
+           EXPRESSION at the call site: the only thing it accepts is one of the
+           four tokens spelled out here, so neither arithmetic on a token nor a
+           named constant holding one gets through. The commit that created
+           this band (c05466a3c) shipped both and left the guard failing on
+           this one line. The token is the ruling, so the token is what the
+           card gets, written where the guard can see it. */
+        borderRadius: "var(--radius-card)",
         /* The glass: a bright top lip, a hairline rim all round, and the shadow
            the card casts into the water below it. The rim recipe flips with the
            ink, because a white lip is invisible on a pale blue plate.
@@ -260,6 +318,7 @@ export default function Testimonials() {
     let raf = 0;
     let running = false;
     let spring: SpringState = EDGE_SPRING_REST;
+    let phase = 0;
     let smoothed = 0;
     let last = 0;
     let lastY = 0;
@@ -280,8 +339,9 @@ export default function Testimonials() {
       lastY = y;
       smoothed += (instant - smoothed) * Math.min(1, dt * 30);
 
-      spring = stepSpring(spring, edgeTarget(smoothed), dt);
-      const phase = edgePhase(seconds, spring.value);
+      /* Magnitude to the spring, sign to the phase. Ruling 1 in two lines. */
+      spring = stepSpring(spring, edgeSwell(smoothed), dt);
+      phase = stepPhase(phase, dt, smoothed);
       topPathRef.current?.setAttribute("d", topEdgePath(spring.value, phase));
       bottomPathRef.current?.setAttribute("d", bottomEdgePath(spring.value, phase));
 
@@ -345,8 +405,26 @@ export default function Testimonials() {
         pointerEvents: "none",
       }}
     >
-      {/* The navy body, inset by one strip at each end so a curve that dips
-          INTO the band uncovers the neighbour instead of finding more navy. */}
+      {/* The navy body, inset by a WHOLE strip at each end so the strips own
+          the entire 160px band the curve can move in. See the docblock: inset
+          by half a strip this plate began at the midline and filled in every
+          trough, which is exactly how a 22px wave measured 5px. */}
+      <div
+        aria-hidden
+        className="absolute"
+        style={{
+          insetInlineStart: 0,
+          insetInlineEnd: 0,
+          top: `${EDGE_VIEW_H}px`,
+          bottom: `${EDGE_VIEW_H}px`,
+          background: GROUND,
+          zIndex: 0,
+        }}
+      />
+      {/* The two neighbour plates. See `NEIGHBOUR_ABOVE`: each covers only the
+          INNER 80px of its strip, which is this band's own padding, so it
+          paints the ground behind the transparent side of the curve without
+          covering one pixel of the neighbour it borrows the colour from. */}
       <div
         aria-hidden
         className="absolute"
@@ -354,8 +432,20 @@ export default function Testimonials() {
           insetInlineStart: 0,
           insetInlineEnd: 0,
           top: `${EDGE_STRIP}px`,
+          blockSize: `${EDGE_STRIP}px`,
+          background: NEIGHBOUR_ABOVE,
+          zIndex: 0,
+        }}
+      />
+      <div
+        aria-hidden
+        className="absolute"
+        style={{
+          insetInlineStart: 0,
+          insetInlineEnd: 0,
           bottom: `${EDGE_STRIP}px`,
-          background: GROUND,
+          blockSize: `${EDGE_STRIP}px`,
+          background: NEIGHBOUR_BELOW,
           zIndex: 0,
         }}
       />
@@ -396,32 +486,20 @@ export default function Testimonials() {
         className="relative flex min-h-[110svh] flex-col justify-center gap-10 py-20 md:gap-14 md:py-28"
         style={{ zIndex: 2, pointerEvents: "auto" }}
       >
-        {/* Two columns from `md` up, and not a stack with a ragged right half:
-            the heading is 16ch and the caption 46ch, so a single column leaves
-            most of a 1440 viewport empty beside them. The caption sits on the
-            end side, bottom-aligned to the heading's last line. */}
-        <header className="landing-container md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] md:items-end md:gap-x-16">
-          <div>
-            <p
-              className="text-[11px] font-semibold uppercase tracking-[0.14em]"
-              style={{ color: "var(--loud-muted)" }}
-            >
-              {t("testimonials.eyebrow")}
-            </p>
-            <h2
-              id="testimonials-heading"
-              className="mt-4 max-w-[16ch] text-[clamp(2.1rem,5vw,4rem)] font-extrabold leading-[1.02] tracking-[-0.03em]"
-              style={{ color: "var(--loud-text)" }}
-            >
-              {t("testimonials.heading")}
-            </h2>
-          </div>
-          <p
-            className="mt-5 max-w-[46ch] text-[16px] leading-[1.6] md:mt-0 md:pb-2 md:text-[17px]"
-            style={{ color: "var(--loud-muted)" }}
+        {/* ⬅️ THE EYEBROW AND THE SUB LINE ARE GONE, and so is the two column
+            header that existed to give the sub line a home. Owner, 2026-09-04,
+            pointing at "IN THEIR OWN WORDS" and "Five people who post with
+            Ripple every week, on what changed.": *"remove these"*. The heading
+            is the whole header now, and `testimonials.eyebrow` and
+            `testimonials.caption` are deleted from all five catalogues. */}
+        <header className="landing-container">
+          <h2
+            id="testimonials-heading"
+            className="max-w-[16ch] text-[clamp(2.1rem,5vw,4rem)] font-extrabold leading-[1.02] tracking-[-0.03em]"
+            style={{ color: "var(--loud-text)" }}
           >
-            {t("testimonials.caption")}
-          </p>
+            {t("testimonials.heading")}
+          </h2>
         </header>
 
         <div className="flex flex-col gap-6">
