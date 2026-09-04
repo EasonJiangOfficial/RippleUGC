@@ -255,7 +255,7 @@ export function HeroRivers() {
           </h1>
           {/* 0.875rem at 375 keeps this to four lines; anything larger runs
               to five and starts eating the bottom row of the wall. */}
-          <p className="mt-5 max-w-[46ch] text-[0.875rem] leading-[1.55] text-[#C6DAF7] sm:text-[0.95rem] sm:leading-relaxed md:text-lg">
+          <p className="mt-5 max-w-[46ch] text-[0.875rem] leading-[1.55] text-[var(--landing-ink-on-blue-muted)] sm:text-[0.95rem] sm:leading-relaxed md:text-lg">
             {t("hero.paragraph")}
           </p>
           {/* ⛔ NO CTA IN THIS HERO. It shipped with a "Start your free trial"

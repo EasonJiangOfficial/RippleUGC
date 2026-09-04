@@ -169,6 +169,8 @@
     --landing-blue-hover: #00248A;
     --landing-ink: #1a1815;
     --landing-ink-muted: #6b6862;
+    /* Muted copy on the hero's dark water and the Klein-blue grounds. */
+    --landing-ink-on-blue-muted: #C6DAF7;
     --landing-on-blue: #ffffff;
     --landing-on-blue-muted: #c9d5f7;
 
