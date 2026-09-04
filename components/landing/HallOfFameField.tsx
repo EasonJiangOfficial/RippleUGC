@@ -883,13 +883,25 @@ export default function HallOfFameField({ label }: { label: string }) {
       />
       {/* The creator's name, over the field's lower start corner. Proper
           nouns from the manifest, not the catalogues: `lang="zxx"` (no
-          linguistic content) so no translation layer touches them. */}
+          linguistic content) so no translation layer touches them.
+
+          ⚠️ THE INSET IS THE GUTTER, NEVER `--landing-edge`, AND THAT IS A
+          CORRECTION. `--landing-edge` is the distance from the VIEWPORT edge
+          to the page's centred content axis, so it is only right for a box
+          that spans the whole viewport. This caption lives inside the field
+          COLUMN, which is half the viewport (owner, 2026-09-04: *"half of the
+          viewport to be the pixel field"*), and at 2000px the edge is 380px —
+          a measured capture put the name 380px into a 1000px column, a third
+          of the way across the portrait instead of against its start edge.
+          The gutter is the column's own inset and is what the copy column
+          reads on the other side, so both halves sit on the same rhythm.
+          `-3rem` cancels the `p-12` the white halo needs. */}
       <div
         data-hall-of-fame-caption=""
         aria-live="polite"
         lang="zxx"
         translate="no"
-        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9-3rem)] start-[calc(var(--landing-gutter)-3rem)] p-12 md:start-[calc(var(--landing-edge)-3rem)]"
+        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9-3rem)] start-[calc(var(--landing-gutter)-3rem)] p-12"
         style={{
           opacity: status === "live" ? 1 : 0,
           transition: "opacity 700ms",

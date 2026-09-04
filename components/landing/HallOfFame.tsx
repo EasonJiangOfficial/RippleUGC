@@ -11,15 +11,37 @@
  * there should be a particle field..."*
  *
  * Normal flow, not pinned: the feature cards end in flow and this follows.
- * Owner, 2026-09-04: *"Make the image size literally the entire left-hand
- * side of the screen"* — so at `md` and up the field IS the start half of
- * the viewport: a 50vw column as tall as the section (at least one screen),
- * with the portrait fitted inside it at the cards' 941×1672 aspect, centred,
- * using the full height; the copy takes the end half. Below `md` the field is
- * full width and about 70svh tall, and the copy follows. Nothing sits under
- * the canvas (owner, 2026-09-04: *"there shouldn't be an empty pixel grid on
- * the section"*): without WebGL2 the start side is plain white and the copy
- * stands alone.
+ *
+ * ── EXACT HALVES, FULL BLEED (owner, 2026-09-04) ─────────────────────────
+ * *"For the pixel field section I need half of the viewport to be the pixel
+ * field, half to be the container for text, and there should be no padding or
+ * margin when it comes to the pixel field, it should cover the entire width
+ * and height of that left half of the screen."*
+ *
+ * So at `md` and up this section is the two-column grid ITSELF — there is no
+ * `.landing-container` on it, and there must never be one: a container would
+ * cap the section at `--landing-max` and inset it by the gutter, which is
+ * exactly the "padding" the owner is pointing at. Column 1 is the field: one
+ * `1fr` of a `grid-cols-2` on a full-bleed section, i.e. 50vw, stretched to
+ * the section's own `min-h-[100svh]`, with NO padding, margin, max-width or
+ * rounded inset of its own, and the canvas absolutely filling it edge to edge
+ * and top to bottom. Column 2 is the copy, inset by the page's normal inline
+ * padding so its type sits on the same rhythm as the rest of the page's end
+ * column, and vertically centred on the field.
+ *
+ * Below `md` there is no grid: the field is full width and about 70svh tall,
+ * and the copy follows it.
+ *
+ * ⚠️ THE PORTRAIT IS FITTED TO THE COLUMN'S HEIGHT, NOT TO BOTH AXES. The
+ * cards are 941×1672 (aspect 0.5628) and a half-viewport column is wider than
+ * that in proportion, so filling the column's WIDTH too would crop 379px of a
+ * 900px column at 1440 — the top of the creator's head. The canvas covers the
+ * half; the ink inside it fills the height and centres. `HallOfFameField`'s
+ * `resize()` owns that fit.
+ *
+ * Nothing sits under the canvas (owner, 2026-09-04: *"there shouldn't be an
+ * empty pixel grid on the section"*): without WebGL2 the start side is plain
+ * white and the copy stands alone.
  */
 
 import dynamic from "next/dynamic";
@@ -39,15 +61,23 @@ export default function HallOfFame() {
       className="relative w-full text-[var(--landing-ink)] md:grid md:min-h-[100svh] md:grid-cols-2"
       style={{ background: PAPER }}
     >
-      {/* ── The field: the whole start half ──────────────────────────── */}
-      <div className="relative h-[70svh] w-full md:h-auto md:min-h-[100svh]">
+      {/* ── The field: the whole start half, edge to edge ─────────────
+          ⛔ NO padding, margin, max-width or rounding here, ever. This box is
+          the grid's first `1fr` and nothing may inset it. */}
+      <div
+        data-hall-of-fame-field-col=""
+        className="relative h-[70svh] w-full md:h-auto md:min-h-[100svh]"
+      >
         <div className="absolute inset-0">
           <HallOfFameField label={t("hallOfFame.fieldLabel")} />
         </div>
       </div>
 
       {/* ── The note: the end half, centred on the field ─────────────── */}
-      <div className="flex items-center px-[var(--landing-gutter)] py-16 md:py-24 md:ps-[max(3rem,var(--landing-gutter))] md:pe-[var(--landing-edge)]">
+      <div
+        data-hall-of-fame-copy=""
+        className="flex items-center px-[var(--landing-gutter)] py-16 md:py-24 md:ps-[max(3rem,var(--landing-gutter))] md:pe-[var(--landing-edge)]"
+      >
         <div className="max-w-[34rem]">
           <h2
             id="hall-of-fame-heading"
