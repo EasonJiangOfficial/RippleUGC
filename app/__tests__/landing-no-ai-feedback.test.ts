@@ -17,7 +17,7 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 
-import { PLAN_LANDING_INCLUDED } from "@/lib/pricing-display";
+import { PLAN_CARD_LINES, PLAN_LANDING_INCLUDED } from "@/lib/pricing-display";
 
 /** Strip JSX comments {/* … *​/}, block comments, and // line comments. */
 function stripComments(src: string): string {
@@ -122,7 +122,22 @@ describe("the shared landing bullet lists carry no disabled-feature copy", () =>
     },
   );
 
+  it.each(TIERS_ON_THE_LANDING_PAGE)(
+    "PLAN_CARD_LINES.%s (what the cards render since 2026-09-04) advertises no disabled feature",
+    (tier) => {
+      const lines = PLAN_CARD_LINES[tier].get.join(" | ").toLowerCase();
+      for (const phrase of DISABLED_FEATURE_PHRASES) {
+        expect(lines, `${tier} lines must not mention "${phrase}"`).not.toContain(phrase);
+      }
+    },
+  );
+
   it("every card renders from the shared list rather than a second literal", () => {
+    // ⬅️ 2026-09-04: the cards map `planLines` (the short PLAN_CARD_LINES)
+    // instead of `planIncludedDelta` (the long PLAN_LANDING_INCLUDED). Owner:
+    // *"there's just so much reiteration of everything. There are so many
+    // fucking words. It's so wordy."* The property is unchanged: one shared
+    // list per tier, never a per-tier literal in this file.
     // The consolidation itself. If someone re-inlines a literal here, the
     // assertions above stop covering what renders — so pin the wiring.
     //
@@ -141,9 +156,9 @@ describe("the shared landing bullet lists carry no disabled-feature copy", () =>
     // ⬅️ 2026-09-03: `planIncludedDelta` — Pro and Max print only what differs
     // from the tier below. Still ONE indexed read for all three cards, which
     // is the property this pins.
-    expect(active).toContain("planIncludedDelta(t, card.key).map");
-    expect(active).not.toContain('planIncluded(t, "max")');
-    expect(active).not.toContain('planIncluded(t, "pro")');
+    expect(active).toContain("planLines(t, card.key).map");
+    expect(active).not.toContain('planLines(t, "max")');
+    expect(active).not.toContain('planLines(t, "pro")');
     expect(active).not.toContain("PLAN_LANDING_INCLUDED.max.map");
     expect(active).not.toContain("PLAN_LANDING_INCLUDED.pro.map");
   });

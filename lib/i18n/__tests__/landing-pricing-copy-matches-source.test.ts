@@ -40,23 +40,13 @@ import { describe, expect, it } from "vitest";
 import { landingPricing } from "@/lib/i18n/en/landing/pricing";
 import { interpolate } from "@/lib/i18n/catalogue";
 import {
-  PLAN_CARD_TAGLINES,
-  PLAN_LANDING_INCLUDED,
-  PLAN_LANDING_NOT_INCLUDED_LITE,
-  PLAN_LANDING_NOT_INCLUDED_PRO,
+  PLAN_CARD_LINES,
   PLAN_RAILS_SUMMARY,
   SOLD_TIERS,
-  TIER_BELOW,
-  TIER_SHORT_NAME,
-  tierInheritLine,
   type SoldTier,
 } from "@/lib/pricing-display";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import {
-  BOOSTED_CAMPAIGN_CEILING,
-  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
-  INCLUDED_BOOSTED_CAMPAIGNS,
-} from "@/lib/plan/boosted-campaigns";
+import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import {
   TRIAL_FREE_POSTS,
@@ -75,23 +65,18 @@ const PLAN_VARS: Record<SoldTier, Record<string, string | number>> = {
   lite: {
     posts: PLAN_LIMITS.lite.postsPerDay,
     refreshes: PLAN_LIMITS.lite.refreshesPerDay,
-    // `{deals}` joined on 2026-09-02 with the owner's LITE 3 / PRO 5 caps.
     deals: PLAN_LIMITS.lite.campaigns,
   },
   pro: {
     posts: PLAN_LIMITS.pro.postsPerDay,
-    refreshes: PLAN_LIMITS.pro.refreshesPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.PRO,
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
-    ceiling: BOOSTED_CAMPAIGN_CEILING.PRO,
     deals: PLAN_LIMITS.pro.campaigns,
   },
   max: {
     posts: PLAN_LIMITS.max.postsPerDay,
-    refreshes: PLAN_LIMITS.max.refreshesPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.MAX,
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
-    boostedCredits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   },
 };
 
@@ -109,82 +94,63 @@ function english(
 }
 
 describe("landing pricing catalogue mirrors the shared pricing modules", () => {
-  it.each(SOLD_TIERS)("%s tagline matches PLAN_CARD_TAGLINES", (plan) => {
-    expect(english(`plan.tagline.${plan}`)).toBe(PLAN_CARD_TAGLINES[plan]);
-  });
-
+  // ⛳ 2026-09-04. The cards render PLAN_CARD_LINES now — owner: *"there's
+  // just so much reiteration of everything. There are so many fucking words.
+  // It's so wordy. No one wants to read all this."* The tagline, the
+  // "Everything in {plan}, plus:" line, the long PLAN_LANDING_INCLUDED
+  // bullets and the notIncludedLite/Pro lists left the catalogue with their
+  // elements, so the mirror tests for them left with them. What is pinned is
+  // the same property for the new lists: byte-identical to the source, in
+  // order, with exactly as many keys as source lines.
   it.each(SOLD_TIERS)(
-    "%s feature bullets match PLAN_LANDING_INCLUDED, in order",
+    "%s 'What you get' lines match PLAN_CARD_LINES[tier].get, in order",
     (plan) => {
-      const source = PLAN_LANDING_INCLUDED[plan];
+      const source = PLAN_CARD_LINES[plan].get;
       const fromCatalogue = source.map((_, i) =>
         english(
-          `plan.included.${plan}.${i}` as keyof typeof landingPricing,
+          `plan.line.${plan}.${i}` as keyof typeof landingPricing,
           PLAN_VARS[plan],
         ),
       );
       expect(fromCatalogue).toEqual([...source]);
+      expect(
+        Object.keys(landingPricing).filter((k) =>
+          k.startsWith(`plan.line.${plan}.`),
+        ),
+      ).toHaveLength(source.length);
     },
   );
 
-  /**
-   * A bullet ADDED to a tier would otherwise pass the test above — the map is
-   * driven by the source array, so an un-mirrored extra key is invisible and
-   * an un-mirrored extra BULLET renders as a humanised key on the landing
-   * page. Counting both directions is what makes the mirror total.
-   */
   it.each(SOLD_TIERS)(
-    "%s has exactly as many catalogue bullets as source bullets",
+    "%s 'Not included' lines match PLAN_CARD_LINES[tier].not, in order",
     (plan) => {
-      const keys = Object.keys(landingPricing).filter((k) =>
-        k.startsWith(`plan.included.${plan}.`),
+      const source = PLAN_CARD_LINES[plan].not;
+      const fromCatalogue = source.map((_, i) =>
+        english(`plan.not.${plan}.${i}` as keyof typeof landingPricing),
       );
-      expect(keys).toHaveLength(PLAN_LANDING_INCLUDED[plan].length);
+      expect(fromCatalogue).toEqual([...source]);
+      expect(
+        Object.keys(landingPricing).filter((k) =>
+          k.startsWith(`plan.not.${plan}.`),
+        ),
+      ).toHaveLength(source.length);
     },
   );
 
-  /**
-   * The inheritance line the Pro and Max cards open with (2026-09-03). One
-   * key with a `{plan}` token, resolved against the SHORT plan name of the
-   * tier below — the same sentence `tierInheritLine` builds for `/pricing`.
-   */
-  it.each(["pro", "max"] as const)(
-    "%s's inheritance line matches tierInheritLine",
-    (plan) => {
-      const below = TIER_BELOW[plan]!;
-      expect(english("plan.inherit", { plan: TIER_SHORT_NAME[below] })).toBe(
-        tierInheritLine(plan),
-      );
-    },
-  );
-
-  it("Lite has no inheritance line — it inherits from nothing", () => {
-    expect(TIER_BELOW.lite).toBeNull();
-    expect(tierInheritLine("lite")).toBeNull();
+  it("no plan.line string hand-types a cap, a credit count or a boosted count", () => {
+    // Every number is a token. A digit in the English template is a number a
+    // translator would copy and the ledger would not. "4x planner runway" is
+    // copy (lib/plan/max-benefits.ts writes "Four times" out too).
+    for (const [key, value] of Object.entries(landingPricing)) {
+      if (!key.startsWith("plan.line.")) continue;
+      expect(value.replace(/4x/, ""), key).not.toMatch(/\d/);
+    }
   });
 
-  it("Pro's absences match PLAN_LANDING_NOT_INCLUDED_PRO", () => {
-    const fromCatalogue = PLAN_LANDING_NOT_INCLUDED_PRO.map((_, i) =>
-      english(`plan.notIncludedPro.${i}` as keyof typeof landingPricing),
-    );
-    expect(fromCatalogue).toEqual([...PLAN_LANDING_NOT_INCLUDED_PRO]);
-    expect(
-      Object.keys(landingPricing).filter((k) =>
-        k.startsWith("plan.notIncludedPro."),
-      ),
-    ).toHaveLength(PLAN_LANDING_NOT_INCLUDED_PRO.length);
-  });
-
-  it("Lite's absences match PLAN_LANDING_NOT_INCLUDED_LITE", () => {
-    const fromCatalogue = PLAN_LANDING_NOT_INCLUDED_LITE.map((_, i) =>
-      english(`plan.notIncludedLite.${i}` as keyof typeof landingPricing),
-    );
-    expect(fromCatalogue).toEqual([...PLAN_LANDING_NOT_INCLUDED_LITE]);
-    expect(
-      Object.keys(landingPricing).filter((k) =>
-        k.startsWith("plan.notIncludedLite."),
-      ),
-    ).toHaveLength(PLAN_LANDING_NOT_INCLUDED_LITE.length);
+  it("the deleted card copy is gone from the catalogue, not parked", () => {
+    for (const key of Object.keys(landingPricing)) {
+      expect(key).not.toMatch(/^plan\.(tagline|inherit|included|notIncluded)/);
+    }
   });
 
   it("the two-rails sentence matches PLAN_RAILS_SUMMARY", () => {

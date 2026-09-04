@@ -87,23 +87,14 @@ export const landing = {
 
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.costEyebrow": "और इसकी कीमत क्या है",
-  "pricing.monthly": "मासिक",
-  "pricing.yearly": "सालाना",
-  "pricing.saveUpTo": "{percent}% तक बचाएँ",
-  "pricing.toggleAria": "सालाना बिलिंग चालू या बंद करें",
   "pricing.trialCtaMax": "अपना फ़्री ट्रायल शुरू करें",
   "pricing.trialNoCard": "कार्ड की ज़रूरत नहीं.",
   "pricing.trialFinePrint":
     "{days} दिन तक फ़्री. जब चाहें बंद कर दें.",
   "pricing.badgeMostPopular": "सबसे लोकप्रिय",
   "pricing.badgePowerCreator": "पावर क्रिएटर",
-  "pricing.ugcVideos": "UGC वीडियो",
   "pricing.perMonthUnit": "/माह",
-  "pricing.perMonth": "${price}/माह",
-  "pricing.yearlyBilling": "${total}/साल, सालाना बिल · {percent}% छूट",
-  "pricing.billedMonthly": "हर महीने बिल",
-  "pricing.priceExplainer":
-    "{count} वीडियो से आपको कितना मिलता है, यह वीडियो की लिमिट नहीं है",
+  "pricing.yearlyBilling": "या सालाना बिल पर ${monthly}/माह, साल के ${total}, {percent}% छूट",
   "pricing.choose": "{plan} चुनें",
 
   // ─── Footer ─────────────────────────────────────────────────────────────
@@ -485,65 +476,45 @@ export const landing = {
   // ⬅️ BOTH RETRANSLATED 2026-09-03: the inspiration library moved from Lite to
   // Pro, so Lite's tagline names Drive batch import instead and Pro's leads
   // with the library. Mirrors PLAN_CARD_TAGLINES in lib/pricing-display.ts.
-  "plan.tagline.lite":
-    "ऑटो-पोस्टिंग और Google Drive बैच इम्पोर्ट. न क्रेडिट, न बूस्टेड UGC डील.",
-  "plan.tagline.pro":
-    "पूरी इंस्पिरेशन लाइब्रेरी, बूस्टेड UGC डील, और एडिटिंग के लिए क्रेडिट.",
-  "plan.tagline.max":
-    "API पोस्टिंग की वह छत जो Pro पर पैसे से भी नहीं मिलती: दिन के 100.",
 
   // ⛳ THE INHERITANCE LINE (2026-09-03). Pro and Max stopped restating
   // the rows they inherit; `{plan}` is the SHORT plan name of the tier
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
-  "plan.inherit": "{plan} का सब कुछ, साथ में:",
 
-  "plan.included.lite.0": "हर दिन {posts} वीडियो अपलोड",
   // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
   // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
   // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
-  "plan.included.lite.1": "{deals} UGC डील",
-  "plan.included.lite.2":
-    "Instagram, TikTok, YouTube और Facebook पर ऑटो पोस्ट",
-  "plan.included.lite.3": "हर दिन {refreshes} व्यू रिफ़्रेश",
-  "plan.included.lite.4": "Google Drive से बैच इम्पोर्ट",
   // ⛔ `lite.5` DELETED 2026-09-03, mirroring the English source: the video
   // inspiration scraper is PRO+ now. `pro.6` keeps it.
 
-  "plan.included.pro.0": "हर दिन {posts} API पोस्ट, बिना क्रेडिट के",
-  "plan.included.pro.1": "{deals} UGC डील, बूस्टेड या नॉर्मल",
-  "plan.included.pro.2":
-    "{boosted} बूस्टेड UGC डील शामिल, {deals} में से अधिकतम {ceiling} बूस्टेड हो सकती हैं",
-  "plan.included.pro.3": "हर दिन {refreshes} व्यू रिफ़्रेश",
-  "plan.included.pro.4":
-    "प्रीमियम पोस्टिंग और एडिटिंग के लिए हर महीने {credits} क्रेडिट",
-  "plan.included.pro.5": "Google Drive से बैच इम्पोर्ट",
-  "plan.included.pro.6": "वीडियो इंस्पिरेशन स्क्रैपर",
 
-  "plan.included.max.0": "हर दिन {posts} API पोस्ट, बिना क्रेडिट के",
-  "plan.included.max.1": "बेहिसाब UGC डील, बूस्टेड या नॉर्मल",
-  "plan.included.max.2":
-    "{boosted} बूस्टेड UGC डील शामिल, उसके बाद जितनी चाहें जोड़ें",
-  "plan.included.max.3": "हर दिन {refreshes} व्यू रिफ़्रेश",
-  "plan.included.max.4":
-    "प्रीमियम पोस्टिंग और एडिटिंग के लिए हर महीने {credits} क्रेडिट",
-  "plan.included.max.5": "Google Drive से बैच इम्पोर्ट",
-  "plan.included.max.6": "वीडियो इंस्पिरेशन स्क्रैपर",
-  "plan.included.max.7": "AI रिसर्च एजेंट",
-  "plan.included.max.8":
-    "प्लानर की चार गुना लंबी रनवे: हर UGC डील पर 120 खुले स्लॉट, 30 नहीं",
 
-  "plan.included.pro.7": "आपके लिए वीडियो एडिटिंग (ऑटो-एडिटिंग और एडिटर रिक्वेस्ट)",
-  "plan.included.max.9": "आपके लिए वीडियो एडिटिंग (ऑटो-एडिटिंग और एडिटर रिक्वेस्ट)",
 
-  "plan.notIncludedLite.0": "वीडियो एडिटिंग (ऑटो-एडिटिंग और एडिटर रिक्वेस्ट)",
-  "plan.notIncludedLite.1": "बूस्टेड UGC डील (आपके लिए वॉर्म अप और पोस्ट)",
 
-  "plan.notIncludedLite.2": "वीडियो इंस्पिरेशन लाइब्रेरी",
-  "plan.notIncludedPro.0": "AI रिसर्च एजेंट",
-  "plan.notIncludedPro.1": "प्लानर रनवे (हर UGC डील के लिए खुले स्लॉट)",
-  "plan.getHeading": "{plan} में आपको क्या मिलता है",
-  "plan.notHeading": "{plan} में नहीं",
+  // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
+  // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
+  "plan.line.lite.0": "हर दिन {posts} अपलोड",
+  "plan.line.lite.1": "{deals} UGC डील",
+  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
+  "plan.line.lite.3": "हर दिन {refreshes} व्यू रिफ़्रेश",
+  "plan.line.lite.4": "Google Drive से बैच इम्पोर्ट",
+  "plan.line.pro.0": "हर दिन {posts} API पोस्ट",
+  "plan.line.pro.1": "{deals} UGC डील, {boosted} बूस्टेड शामिल",
+  "plan.line.pro.2": "वीडियो एडिटिंग आपके लिए",
+  "plan.line.pro.3": "हर महीने {credits} क्रेडिट",
+  "plan.line.pro.4": "इंस्पिरेशन लाइब्रेरी",
+  "plan.line.max.0": "हर दिन {posts} API पोस्ट",
+  "plan.line.max.1": "अनलिमिटेड UGC डील, {boosted} बूस्टेड शामिल",
+  "plan.line.max.2": "वीडियो एडिटिंग आपके लिए",
+  "plan.line.max.3": "हर महीने {credits} क्रेडिट",
+  "plan.line.max.4": "AI रिसर्च एजेंट, 4x प्लानर रनवे",
+  "plan.not.lite.0": "वीडियो एडिटिंग",
+  "plan.not.lite.1": "बूस्टेड डील",
+  "plan.not.pro.0": "AI रिसर्च एजेंट",
+  "plan.not.pro.1": "प्लानर रनवे",
+  "plan.getHeading": "आपको क्या मिलता है",
+  "plan.notHeading": "शामिल नहीं",
   "plan.recommendedForYou": "आपके लिए सुझाया गया",
   "plan.railsSummary":
     "ऑटोमैटिक पोस्टिंग हर प्लान पर फ़्री है, और इसके लिए अकाउंट पहले से वॉर्म अप होना चाहिए, क्योंकि यह आपके लिए अकाउंट वॉर्म अप नहीं करती. Ripple की टीम असली फ़ोन पर आपके अकाउंट वॉर्म अप करती है और आपके लिए पोस्ट करती है. क्रेडिट सिर्फ़ हाथों-हाथ पोस्टिंग और एडिटिंग के लिए हैं.",

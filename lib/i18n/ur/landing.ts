@@ -69,21 +69,13 @@ export const landing = {
 
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.costEyebrow": "اور اس کی قیمت کیا ہے",
-  "pricing.monthly": "ماہانہ",
-  "pricing.yearly": "سالانہ",
-  "pricing.saveUpTo": "{percent}% تک بچت",
-  "pricing.toggleAria": "سالانہ بلنگ آن یا آف کریں",
   "pricing.trialCtaMax": "اپنا مفت ٹرائل شروع کریں",
   "pricing.trialNoCard": "کارڈ کی ضرورت نہیں۔",
   "pricing.trialFinePrint": "{days} دن تک مفت۔ جب چاہیں منسوخ کریں۔",
   "pricing.badgeMostPopular": "سب سے مقبول",
   "pricing.badgePowerCreator": "پاور کریئٹر",
-  "pricing.ugcVideos": "UGC ویڈیوز",
   "pricing.perMonthUnit": "/ماہ",
-  "pricing.perMonth": "${price}/ماہ",
-  "pricing.yearlyBilling": "${total}/سال سالانہ بل · {percent}% رعایت",
-  "pricing.billedMonthly": "ماہانہ بل",
-  "pricing.priceExplainer": "{count} ویڈیوز آپ کو کتنا دیتی ہیں، یہ ویڈیو کی حد نہیں",
+  "pricing.yearlyBilling": "یا سالانہ بل پر ${monthly}/ماہ، سال کے ${total}، {percent}% رعایت",
   "pricing.choose": "{plan} منتخب کریں",
 
   // ─── Footer ─────────────────────────────────────────────────────────────
@@ -442,62 +434,43 @@ export const landing = {
   "plan.sameAsPro":
     "اس حجم پر Pro جتنا ہی۔ Max آپ کو روزانہ {extraPosts} پوسٹس اور دیتا ہے، اس وقت کے لیے جب یہ کم پڑنے لگے، اور Pro کے {proAccounts} کے مقابلے {maxAccounts} اکاؤنٹ سیٹس وارم اپ کرتا ہے۔",
 
-  "plan.tagline.lite":
-    "آٹو پوسٹنگ اور Google Drive بیچ امپورٹ۔ نہ کریڈٹس، نہ بوسٹڈ UGC ڈیلز۔",
-  "plan.tagline.pro":
-    "مکمل انسپیریشن لائبریری، بوسٹڈ UGC ڈیلز، اور ایڈیٹنگ کے لیے کریڈٹس۔",
-  "plan.tagline.max":
-    "API پوسٹنگ کی وہ حد جو Pro پر پیسوں سے بھی نہیں ملتی: دن میں 100۔",
 
   // ⛳ THE INHERITANCE LINE (2026-09-03). Pro and Max stopped restating
   // the rows they inherit; `{plan}` is the SHORT plan name of the tier
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
-  "plan.inherit": "{plan} کا سب کچھ، مزید:",
 
-  "plan.included.lite.0": "روزانہ {posts} ویڈیو اپ لوڈز",
   // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
   // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
   // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
-  "plan.included.lite.1": "{deals} UGC ڈیلز",
-  "plan.included.lite.2": "Instagram، TikTok، YouTube اور Facebook پر آٹو پوسٹ",
-  "plan.included.lite.3": "روزانہ {refreshes} ویو ریفریش",
-  "plan.included.lite.4": "Google Drive بیچ امپورٹ",
 
-  "plan.included.pro.0": "روزانہ {posts} API پوسٹس، کریڈٹ کے بغیر",
-  "plan.included.pro.1": "{deals} UGC ڈیلز، بوسٹڈ یا نارمل",
-  "plan.included.pro.2":
-    "{boosted} بوسٹڈ UGC ڈیل شامل، {deals} میں سے زیادہ سے زیادہ {ceiling} بوسٹڈ ہو سکتی ہیں",
-  "plan.included.pro.3": "روزانہ {refreshes} ویو ریفریشز",
-  "plan.included.pro.4":
-    "پریمیم پوسٹنگ اور ایڈیٹنگ کے لیے ہر ماہ {credits} کریڈٹس",
-  "plan.included.pro.5": "Google Drive بیچ امپورٹ",
-  "plan.included.pro.6": "ویڈیو انسپیریشن اسکریپر",
 
-  "plan.included.max.0": "روزانہ {posts} API پوسٹس، کریڈٹ کے بغیر",
-  "plan.included.max.1": "لامحدود UGC ڈیلز، بوسٹڈ یا نارمل",
-  "plan.included.max.2":
-    "{boosted} بوسٹڈ UGC ڈیلز شامل، اس کے بعد جتنی چاہیں شامل کریں",
-  "plan.included.max.3": "روزانہ {refreshes} ویو ریفریشز",
-  "plan.included.max.4":
-    "پریمیم پوسٹنگ اور ایڈیٹنگ کے لیے ہر ماہ {credits} کریڈٹس",
-  "plan.included.max.5": "Google Drive بیچ امپورٹ",
-  "plan.included.max.6": "ویڈیو انسپیریشن اسکریپر",
-  "plan.included.max.7": "AI ریسرچ ایجنٹ",
-  "plan.included.max.8":
-    "پلانر کی چار گنا رینج: فی UGC ڈیل 120 کھلے سلاٹس، 30 نہیں",
 
-  "plan.included.pro.7": "آپ کے لیے ویڈیو ایڈیٹنگ (آٹو ایڈیٹنگ اور ایڈیٹر ریکویسٹ)",
-  "plan.included.max.9": "آپ کے لیے ویڈیو ایڈیٹنگ (آٹو ایڈیٹنگ اور ایڈیٹر ریکویسٹ)",
 
-  "plan.notIncludedLite.0": "ویڈیو ایڈیٹنگ (آٹو ایڈیٹنگ اور ایڈیٹر ریکویسٹ)",
-  "plan.notIncludedLite.1": "بوسٹڈ UGC ڈیلز (آپ کے لیے وارم اپ اور پوسٹ)",
 
-  "plan.notIncludedLite.2": "ویڈیو انسپریشن لائبریری",
-  "plan.notIncludedPro.0": "AI ریسرچ ایجنٹ",
-  "plan.notIncludedPro.1": "پلانر رن وے (ہر UGC ڈیل کے لیے کھلے سلاٹس)",
-  "plan.getHeading": "{plan} میں آپ کو کیا ملتا ہے",
-  "plan.notHeading": "{plan} میں نہیں",
+  // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
+  // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
+  "plan.line.lite.0": "روزانہ {posts} اپ لوڈ",
+  "plan.line.lite.1": "{deals} UGC ڈیلز",
+  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
+  "plan.line.lite.3": "روزانہ {refreshes} ویو ریفریش",
+  "plan.line.lite.4": "Google Drive سے بیچ امپورٹ",
+  "plan.line.pro.0": "روزانہ {posts} API پوسٹس",
+  "plan.line.pro.1": "{deals} UGC ڈیلز، {boosted} بوسٹڈ شامل",
+  "plan.line.pro.2": "ویڈیو ایڈیٹنگ آپ کے لیے",
+  "plan.line.pro.3": "ہر ماہ {credits} کریڈٹس",
+  "plan.line.pro.4": "انسپریشن لائبریری",
+  "plan.line.max.0": "روزانہ {posts} API پوسٹس",
+  "plan.line.max.1": "لامحدود UGC ڈیلز، {boosted} بوسٹڈ شامل",
+  "plan.line.max.2": "ویڈیو ایڈیٹنگ آپ کے لیے",
+  "plan.line.max.3": "ہر ماہ {credits} کریڈٹس",
+  "plan.line.max.4": "AI ریسرچ ایجنٹ، 4x پلانر رن وے",
+  "plan.not.lite.0": "ویڈیو ایڈیٹنگ",
+  "plan.not.lite.1": "بوسٹڈ ڈیلز",
+  "plan.not.pro.0": "AI ریسرچ ایجنٹ",
+  "plan.not.pro.1": "پلانر رن وے",
+  "plan.getHeading": "آپ کو کیا ملتا ہے",
+  "plan.notHeading": "شامل نہیں",
   "plan.recommendedForYou": "آپ کے لیے تجویز کردہ",
   "plan.railsSummary":
     "خودکار پوسٹنگ ہر پلان پر مفت ہے، اور اس کے لیے اکاؤنٹ کا پہلے سے وارم اپ ہونا ضروری ہے، کیونکہ یہ آپ کے لیے اکاؤنٹ وارم اپ نہیں کرتی۔ Ripple ٹیم آپ کے اکاؤنٹس اصلی فونز پر وارم اپ کرتی ہے اور آپ کے لیے پوسٹ کرتی ہے۔ کریڈٹس صرف ہینڈز آن پوسٹنگ اور ایڈیٹنگ کے لیے ہیں۔",

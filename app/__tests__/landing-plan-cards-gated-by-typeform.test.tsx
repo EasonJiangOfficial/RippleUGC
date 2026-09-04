@@ -29,6 +29,7 @@ import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import { ANSWERS_KEY } from "@/components/pricing/flow/storage";
 import { FLOW_DEFAULTS } from "@/lib/landing/earnings-flow";
 import { NEED_DEFAULTS } from "@/components/pricing/flow/recommend";
+import { PRICING } from "@/lib/pricing-display";
 
 /* ── The decorative half of the page, stubbed ──────────────────────────── */
 vi.mock("next/dynamic", () => ({
@@ -193,7 +194,10 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
     await renderLanding();
 
     // The gate's own face is what stands there instead.
-    expect(screen.queryByTestId("plan-inherit-line")).toBeNull();
+    // ⬅️ 2026-09-04: `plan-inherit-line` ("Everything in Lite, plus:") is gone
+    // with the owner's ruling (*"so much reiteration … It's so wordy"*); the
+    // cards themselves (`plan-card`) are the marker now.
+    expect(screen.queryAllByTestId("plan-card")).toHaveLength(0);
     expect(plansSection()).not.toMatch(PRICE_TEXT);
     // ⬅️ THIS USED TO ASSERT THE GATE BAND'S "Take me to the questions" LINK.
     // The band is deleted: the pricing section and the quiz are one section
@@ -208,7 +212,7 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
     // Not hidden — ABSENT. `hidden`/`aria-hidden` would still be in the DOM
     // and still be tab-stopped, which satisfies a screenshot and none of the
     // instruction.
-    expect(document.body.textContent).not.toMatch(/Everything in (Lite|Pro)/);
+    expect(document.body.textContent).not.toMatch(/Choose (Lite|Pro)/);
   });
 
   it("renders the cards on load when the answers are already saved", async () => {
@@ -228,10 +232,15 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
 
     await renderLanding();
 
-    // Both inheritance lines — Pro's and Max's — so all three cards mounted.
-    expect(await screen.findAllByTestId("plan-inherit-line")).toHaveLength(2);
-    expect(document.body.textContent).toMatch(/Everything in Lite, plus:/);
-    expect(document.body.textContent).toMatch(/Everything in Pro, plus:/);
+    // All three cards mounted, each with its ACTUAL PRICE as the big number
+    // (owner, 2026-09-04: *"just use the actual price"*), and no inheritance
+    // preamble anywhere.
+    expect(await screen.findAllByTestId("plan-card")).toHaveLength(3);
+    expect(plansSection()).toContain(`$${PRICING.lite.monthly}`);
+    expect(plansSection()).toContain(`$${PRICING.pro.monthly}`);
+    expect(plansSection()).toContain(`$${PRICING.max.monthly}`);
+    expect(document.body.textContent).not.toMatch(/Everything in (Lite|Pro)/);
+    expect(document.body.textContent).toMatch(/Choose Lite/);
 
     // ⚠️ THE HALF THAT WAS ACTUALLY BROKEN. The cards unlocked correctly and
     // the form beside them still opened on QUESTION ONE, so the section
@@ -269,7 +278,7 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
 
     await renderLanding();
 
-    expect(screen.queryByTestId("plan-inherit-line")).toBeNull();
+    expect(screen.queryAllByTestId("plan-card")).toHaveLength(0);
     expect(plansSection()).not.toMatch(PRICE_TEXT);
     // ⬅️ THIS USED TO ASSERT THE GATE BAND'S "Take me to the questions" LINK.
     // The band is deleted: the pricing section and the quiz are one section

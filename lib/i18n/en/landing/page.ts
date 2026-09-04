@@ -245,10 +245,6 @@ export const landingPage = {
   // per language rather than at the same word index: Hindi and Urdu put the
   // verb last, so the natural accent there is the closing clause, not a
   // translated "see it" bolted onto a foreign word order.
-  "pricing.monthly": "Monthly",
-  "pricing.yearly": "Yearly",
-  "pricing.saveUpTo": "save up to {percent}%",
-  "pricing.toggleAria": "Toggle yearly billing",
   // ⬅️ DELETED 2026-09-01 with the START HERE card they belonged to (owner:
   // *"get rid of this card and change button on max to 7 day free trial of
   // max"*): `pricing.startHere`, `pricing.trialHeading`, `pricing.trialBody`,
@@ -284,14 +280,30 @@ export const landingPage = {
   "pricing.trialFinePrint": "Free for {days} days. Cancel anytime.",
   "pricing.badgeMostPopular": "MOST POPULAR",
   "pricing.badgePowerCreator": "POWER CREATOR",
-  "pricing.ugcVideos": "UGC videos",
+  /* ═══ TOMBSTONE: EIGHT KEYS DELETED 2026-09-04, WHEN THE CARDS GOT SIMPLE ═══
+     Owner: *"Honestly instead of framing it as charging per UGC video, just
+     use the actual price because if they filled out the form they can see
+     the potential earnings they have. They can easily just compare the
+     potential earnings to the cost of the subscription."*
+
+       "pricing.ugcVideos"       "UGC videos"        the "6 UGC videos /mo"
+       "pricing.priceExplainer"  "what {count} videos pay you, not a video limit"
+         The headline priced the plan in video units. The big number is the
+         dollar price now, so both went.
+       "pricing.perMonth"        "${price}/mo"       folded into the big number
+       "pricing.billedMonthly"   "Billed monthly"    the toggle's off-state line
+       "pricing.monthly" / "pricing.yearly" / "pricing.saveUpTo" /
+       "pricing.toggleAria"
+         The monthly/yearly toggle. Every card now prints BOTH prices — the
+         monthly as the big number and the yearly as the line under it — so
+         a control that swapped one for the other had nothing left to do.
+
+     Deleted from all five catalogues in the same commit. `pricing.perMonthUnit`
+     ("/mo") and `pricing.yearlyBilling` survive and are the two the card uses. */
   "pricing.perMonthUnit": "/mo",
   // The `$` lives INSIDE the value, beside the token, so the bidi isolate
   // `translate()` adds keeps it on the correct side for Urdu.
-  "pricing.perMonth": "${price}/mo",
-  "pricing.yearlyBilling": "${total}/year billed annually · {percent}% off",
-  "pricing.billedMonthly": "Billed monthly",
-  "pricing.priceExplainer": "what {count} videos pay you, not a video limit",
+  "pricing.yearlyBilling": "or ${monthly}/mo billed yearly, ${total} a year, {percent}% off",
   "pricing.choose": "Choose {plan}",
 
   // ─── Footer ─────────────────────────────────────────────────────────────

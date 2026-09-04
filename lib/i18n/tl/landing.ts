@@ -75,24 +75,14 @@ export const landing = {
 
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.costEyebrow": "At kung magkano ang halaga",
-  "pricing.monthly": "Buwanan",
-  "pricing.yearly": "Taunan",
-  "pricing.saveUpTo": "makatipid ng hanggang {percent}%",
-  "pricing.toggleAria": "Palitan ang taunang billing",
   "pricing.trialCtaMax": "Simulan ang libreng trial mo",
   "pricing.trialNoCard": "Walang kailangang card.",
   "pricing.trialFinePrint":
     "Libre sa loob ng {days} araw. Puwedeng i-cancel kahit kailan.",
   "pricing.badgeMostPopular": "PINAKASIKAT",
   "pricing.badgePowerCreator": "POWER CREATOR",
-  "pricing.ugcVideos": "UGC na video",
   "pricing.perMonthUnit": "/buwan",
-  "pricing.perMonth": "${price}/buwan",
-  "pricing.yearlyBilling":
-    "${total}/taon na sinisingil taun-taon · {percent}% off",
-  "pricing.billedMonthly": "Sinisingil buwan-buwan",
-  "pricing.priceExplainer":
-    "kung magkano ang ibabayad sa iyo ng {count} video, hindi limitasyon sa video",
+  "pricing.yearlyBilling": "o ${monthly}/buwan kung taunan ang bayad, ${total} sa isang taon, {percent}% off",
   "pricing.choose": "Piliin ang {plan}",
 
   // ─── Footer ─────────────────────────────────────────────────────────────
@@ -484,67 +474,45 @@ export const landing = {
   // ⬅️ BOTH RETRANSLATED 2026-09-03: the inspiration library moved from Lite to
   // Pro, so Lite's tagline names Drive batch import instead and Pro's leads
   // with the library. Mirrors PLAN_CARD_TAGLINES in lib/pricing-display.ts.
-  "plan.tagline.lite":
-    "Auto-posting at batch import mula sa Google Drive. Walang credits, walang boosted UGC Deal.",
-  "plan.tagline.pro":
-    "Ang buong inspiration library, mga boosted UGC Deal, at credits para sa pag-edit.",
-  "plan.tagline.max":
-    "Ang API-posting na hangganan na hindi mabibili sa Pro: 100 kada araw.",
 
   // ⛳ THE INHERITANCE LINE (2026-09-03). Pro and Max stopped restating
   // the rows they inherit; `{plan}` is the SHORT plan name of the tier
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
-  "plan.inherit": "Lahat ng nasa {plan}, plus:",
 
-  "plan.included.lite.0": "{posts} video upload kada araw",
   // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
   // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
   // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
-  "plan.included.lite.1": "{deals} UGC Deal",
-  "plan.included.lite.2":
-    "Auto-post sa Instagram, TikTok, YouTube at Facebook",
-  "plan.included.lite.3": "{refreshes} view refresh kada araw",
-  "plan.included.lite.4": "Batch import mula sa Google Drive",
   // ⛔ `lite.5` DELETED 2026-09-03, mirroring the English source: the video
   // inspiration scraper is PRO+ now. `pro.6` keeps it.
 
-  "plan.included.pro.0": "{posts} API post kada araw, walang credit",
-  "plan.included.pro.1": "{deals} UGC Deal, boosted o normal",
-  "plan.included.pro.2":
-    "{boosted} boosted UGC Deal na kasama na, hanggang {ceiling} sa {deals} ang puwedeng boosted",
-  "plan.included.pro.3": "{refreshes} view refresh kada araw",
-  "plan.included.pro.4":
-    "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
-  "plan.included.pro.5": "Batch import mula sa Google Drive",
-  "plan.included.pro.6": "Scraper ng video na pagkukunan ng ideya",
 
-  "plan.included.max.0": "{posts} API post kada araw, walang credit",
-  "plan.included.max.1": "Walang limitasyong UGC Deal, boosted o normal",
-  "plan.included.max.2":
-    "{boosted} boosted UGC Deal na kasama na, magdagdag pa nang walang limitasyon",
-  "plan.included.max.3": "{refreshes} view refresh kada araw",
-  "plan.included.max.4":
-    "{credits} credits kada buwan para sa premium na pag-post at pag-edit",
-  "plan.included.max.5": "Batch import mula sa Google Drive",
-  "plan.included.max.6": "Scraper ng video na pagkukunan ng ideya",
-  "plan.included.max.7": "AI research agent",
-  "plan.included.max.8":
-    "Apat na beses ang runway ng planner: 120 bukas na slot kada UGC Deal, hindi 30",
 
-  "plan.included.pro.7": "Pag-edit ng video na ginagawa para sa iyo (auto-editing at mga editor request)",
-  "plan.included.max.9": "Pag-edit ng video na ginagawa para sa iyo (auto-editing at mga editor request)",
 
-  "plan.notIncludedLite.0":
-    "Pag-edit ng video (auto-editing at mga request sa editor)",
-  "plan.notIncludedLite.1":
-    "Mga boosted UGC Deal (wina-warm up at ipino-post para sa iyo)",
 
-  "plan.notIncludedLite.2": "Video inspiration library",
-  "plan.notIncludedPro.0": "AI research agent",
-  "plan.notIncludedPro.1": "Planner runway (mga bukas na slot kada UGC Deal)",
-  "plan.getHeading": "Ang makukuha mo sa {plan}",
-  "plan.notHeading": "Wala sa {plan}",
+  // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
+  // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
+  "plan.line.lite.0": "{posts} upload kada araw",
+  "plan.line.lite.1": "{deals} UGC deal",
+  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
+  "plan.line.lite.3": "{refreshes} view refresh kada araw",
+  "plan.line.lite.4": "Batch import mula sa Google Drive",
+  "plan.line.pro.0": "{posts} API post kada araw",
+  "plan.line.pro.1": "{deals} UGC deal, {boosted} boosted kasama",
+  "plan.line.pro.2": "Video editing na gawa para sa iyo",
+  "plan.line.pro.3": "{credits} credits kada buwan",
+  "plan.line.pro.4": "Inspiration library",
+  "plan.line.max.0": "{posts} API post kada araw",
+  "plan.line.max.1": "Unlimited UGC deal, {boosted} boosted kasama",
+  "plan.line.max.2": "Video editing na gawa para sa iyo",
+  "plan.line.max.3": "{credits} credits kada buwan",
+  "plan.line.max.4": "AI research agent, 4x planner runway",
+  "plan.not.lite.0": "Video editing",
+  "plan.not.lite.1": "Boosted deal",
+  "plan.not.pro.0": "AI research agent",
+  "plan.not.pro.1": "Planner runway",
+  "plan.getHeading": "Ang makukuha mo",
+  "plan.notHeading": "Hindi kasama",
   "plan.recommendedForYou": "Inirerekomenda para sa iyo",
   "plan.railsSummary":
     "Libre ang automatic na pag-post sa bawat plan, at kailangan nito ng account na naka-warm up na, dahil hindi nito wina-warm up ang account para sa iyo. Ang Ripple team ang nagwa-warm up ng mga account mo sa totoong mga telepono at nagpo-post para sa iyo. Para lang sa hands-on na pag-post at sa pag-edit ang credits.",

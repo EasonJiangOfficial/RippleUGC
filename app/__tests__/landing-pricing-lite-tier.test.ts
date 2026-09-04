@@ -30,13 +30,12 @@ import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 
 import {
-  PLAN_LANDING_INCLUDED,
+  PLAN_CARD_LINES,
   PLAN_LANDING_NOT_INCLUDED_LITE,
   PRICING,
   SOLD_TIERS,
   YEARLY_MONTHLY_PRICE,
   computePlanEarnings,
-  vidsForPrice,
 } from "@/lib/pricing-display";
 /**
  * ⬅️ 2026-08-31, THE LANDING PAGE WAS TRANSLATED. Every user-visible sentence
@@ -72,8 +71,10 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     // If the section markers are ever renamed, every other test here would
     // vacuously pass against an empty string. Fail loudly instead.
     expect(pricingSection.length).toBeGreaterThan(1000);
-    expect(pricingSection).toContain('ariaLabel={t("pricing.toggleAria")}');
-    expect(landing["pricing.toggleAria"]).toBe("Toggle yearly billing");
+    // ⬅️ Was the billing toggle's aria label; the toggle is gone (see the
+    // "actual price" test below). The cost eyebrow is the other fixed marker.
+    expect(pricingSection).toContain('t("pricing.costEyebrow")');
+    expect(landing["pricing.costEyebrow"]).toBe("And what it costs");
   });
 
   it("sells Lite, Pro and Max — the entry tier is a card again", () => {
@@ -102,35 +103,37 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     expect(pricingSection).toContain("md:grid-cols-3");
     expect(pricingSection).not.toContain("md:grid-cols-2 gap-6");
     // One card body, mapped — not three hand-written ones that can drift.
-    // ⬅️ The shared record is now read through `planIncludedDelta(t, tier)`
-    // (2026-09-03 — Pro and Max list only what differs from the tier below),
-    // which still resolves ONE list per tier from ONE place. The property
-    // this pins is unchanged: a single indexed read, never a per-tier literal.
-    expect(
-      pricingCode.match(/planIncludedDelta\(t, card\.key\)/g),
-    ).toHaveLength(1);
-    expect(pricingCode).not.toContain('planIncludedDelta(t, "pro")');
-    expect(pricingCode).not.toContain('planIncludedDelta(t, "max")');
-    expect(pricingCode).not.toContain('planIncluded(t, "pro")');
-    expect(pricingCode).not.toContain('planIncluded(t, "max")');
-    expect(pricingCode).not.toContain("PLAN_LANDING_INCLUDED.pro");
-    expect(pricingCode).not.toContain("PLAN_LANDING_INCLUDED.max");
+    // ⬅️ The shared record is read through `planLines(t, tier)` now
+    // (2026-09-04 — the short PLAN_CARD_LINES; see the "actual price" test
+    // below for the ruling), which still resolves ONE list per tier from ONE
+    // place. The property this pins is unchanged: a single indexed read,
+    // never a per-tier literal.
+    expect(pricingCode.match(/planLines\(t, card\.key\)/g)).toHaveLength(1);
+    expect(pricingCode).not.toContain('planLines(t, "pro")');
+    expect(pricingCode).not.toContain('planLines(t, "max")');
+    expect(pricingCode).not.toContain("PLAN_CARD_LINES.pro");
+    expect(pricingCode).not.toContain("PLAN_CARD_LINES.max");
+    expect(pricingCode).not.toContain("PLAN_LANDING_INCLUDED");
+    // THE GRID IS AS WIDE AS THE SECTION. Owner: *"make them simpler and
+    // wider"*. Three equal columns, 24px gap, and no max-w on the grid — the
+    // width is .landing-container's.
+    const grid = pricingCode.match(/className="[^"]*md:grid-cols-3[^"]*"/)![0];
+    expect(grid).toContain("gap-6");
+    expect(grid).not.toMatch(/max-w-|mx-auto/);
   });
 
-  it("gives every card an earnings figure from the module, not a literal", () => {
-    // `plan={card.key}` over the mapped list = all three, no exceptions.
-    // ⬅️ The element gained a `projection` prop and wrapped onto several
-    // lines, so this matches the two attributes rather than one source line.
-    expect(pricingCode).toContain("<PlanEarningsBadge");
-    expect(pricingCode).toContain("plan={card.key}");
-    // THE PERSONALISED FIGURE IS OPTIONAL AND THE GENERIC ONE IS NOT BEHIND
-    // IT. `projection` is `undefined` until the visitor completes the
-    // typeform, so every card still shows an earnings figure to somebody who
-    // never answers a question.
-    expect(pricingCode).toContain(
-      "computePersonalizedPlanProjection(flowAnswers, card.key)",
-    );
-    expect(pricingCode).toContain(": undefined");
+  it("⬅️ INVERTED 2026-09-04 — no per-card earnings badge; the reveal above says what each plan saves", () => {
+    // ⛳ 2026-09-04, owner: *"For these pricing cards make them simpler and wider
+    // as well. Bro, there's just so much reiteration of everything. There are so
+    // many fucking words. It's so wordy. No one wants to read all this. Honestly
+    // instead of framing it as charging per UGC video, just use the actual price
+    // because if they filled out the form they can see the potential earnings
+    // they have. They can easily just compare the potential earnings to the cost
+    // of the subscription. Get rid of the subtext under the subscription name."*
+    // The reveal's breakdown ("What each plan saves you") carries the
+    // earnings claim now, ABOVE the cards. The card carries the price.
+    expect(pricingCode).not.toContain("<PlanEarningsBadge");
+    expect(pricingCode).not.toContain("computePersonalizedPlanProjection");
     // The stale headlines must not be anywhere on the page as literals.
     expect(source).not.toContain("$1,500");
     expect(source).not.toContain("$5,000+");
@@ -178,7 +181,11 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     expect(pricingSection).not.toContain("Save up to 29%");
     expect(pricingSection).not.toContain("ANNUAL_MONTHS_FREE");
     expect(pricingSection).not.toContain("months free");
-    expect(pricingSection).toContain("ANNUAL_DISCOUNT_PERCENT_MAX");
+    // ⬅️ 2026-09-04: the "save up to N%" toggle badge went with the toggle
+    // (owner: *"just use the actual price"*). Every card now states its OWN
+    // discount on its own yearly line, and nothing claims a shared ceiling.
+    expect(pricingSection).not.toContain("ANNUAL_DISCOUNT_PERCENT_MAX");
+    expect(pricingSection).not.toContain("pricing.saveUpTo");
     expect(pricingSection).toContain("annualDiscountPercent");
   });
 
@@ -201,8 +208,11 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     // *"on the screen should be where all the benefits and stuff are on each
     // plan and then what each plan does not include"*), so the card reads the
     // per-tier helper; Lite's list is still the non-empty one.
-    expect(pricingCode).toContain("planNotIncluded(t, card.key).map");
-    expect(pricingCode).toContain('t("plan.notHeading", { plan: card.name })');
+    // 2026-09-04: two short lines under "Not included" (owner: *"It's so
+    // wordy"*), read through the per-tier helper; Lite's is still non-empty.
+    expect(pricingCode).toContain("planNotLines(t, card.key).map");
+    expect(pricingCode).toContain('t("plan.notHeading")');
+    expect(PLAN_CARD_LINES.lite.not.length).toBeGreaterThan(0);
   });
 });
 
@@ -438,17 +448,15 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
     expect(behindTheGate).toContain('name: "Pro"');
     expect(behindTheGate).toContain('name: "Max"');
     expect(behindTheGate).toContain("PRICING[card.key]");
-    expect(behindTheGate).toContain("vidsForPrice");
     expect(behindTheGate).toContain("formatPrice");
-    expect(behindTheGate).toContain("<PlanEarningsBadge");
-    expect(behindTheGate).toContain("planIncludedDelta(t, card.key)");
-    // The inheritance line is a plan CLAIM ("Everything in Lite, plus:") and
-    // belongs behind the gate with the bullets it introduces.
-    expect(behindTheGate).toContain("planInheritLine(t, card.key)");
+    // ⬅️ 2026-09-04: the cards are the price, the short lists and the button
+    // now (owner: *"just use the actual price"*); the badge, the video-unit
+    // headline, the inheritance line and the toggle are gone, not moved.
+    expect(behindTheGate).toContain('t("pricing.perMonthUnit")');
+    expect(behindTheGate).toContain('t("pricing.yearlyBilling"');
+    expect(behindTheGate).toContain("planLines(t, card.key)");
+    expect(behindTheGate).toContain("planNotLines(t, card.key)");
     expect(behindTheGate).toContain('t("pricing.trialCtaMax", TRIAL_VARS)');
-    // The billing toggle rewrites every price, so it belongs with them —
-    // a lone toggle above a locked band controls nothing.
-    expect(behindTheGate).toContain('ariaLabel={t("pricing.toggleAria")}');
   });
 
   it("shows NONE of them before it — this is the assertion he had to make twice", () => {
@@ -457,8 +465,9 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
       "vidsForPrice",
       "formatPrice",
       "PlanEarningsBadge",
-      "planIncluded",
-      "planNotIncludedLite",
+      "planLines",
+      "planNotLines",
+      "pricing.yearlyBilling",
       "pricing.trialCtaMax",
       "pricing.trialNoCard",
       "pricing.trialFinePrint",
@@ -647,21 +656,80 @@ describe("the numbers those cards will print", () => {
     expect(PRICING.lite.yearlyTotal).toBe(YEARLY_MONTHLY_PRICE.lite * 12);
   });
 
-  it("the UGC-video headline is a PRICE in video units, not a capacity", () => {
-    // `vidsForPrice` divides the monthly PRICE by $25 — "Pro costs about what
-    // 6 videos pay you". It is not a cap on output, which is why "6 UGC videos
-    // /mo" and "5 videos a day" are not in conflict: they are different
-    // quantities. The real output ceiling is PLAN_LIMITS[tier].postsPerDay.
-    expect(vidsForPrice(PRICING.lite.monthly)).toBe(2);
-    expect(vidsForPrice(PRICING.pro.monthly)).toBe(6);
-    expect(vidsForPrice(PRICING.max.monthly)).toBe(14);
-    // The disambiguating line the card now prints beside it.
-    expect(pricingSection).toContain('t("pricing.priceExplainer"');
-    expect(landing["pricing.priceExplainer"]).toContain("not a video limit");
+  it("⬅️ INVERTED 2026-09-04 — the big number is the ACTUAL PRICE, not a count of UGC videos", () => {
+    // ⛳ 2026-09-04, owner: *"For these pricing cards make them simpler and wider
+    // as well. Bro, there's just so much reiteration of everything. There are so
+    // many fucking words. It's so wordy. No one wants to read all this. Honestly
+    // instead of framing it as charging per UGC video, just use the actual price
+    // because if they filled out the form they can see the potential earnings
+    // they have. They can easily just compare the potential earnings to the cost
+    // of the subscription. Get rid of the subtext under the subscription name."*
+    // The "N UGC videos /mo" headline, its "what N videos pay you, not a video
+    // limit" caption and `vidsForPrice` are gone from this page. (The helper
+    // still exists for /pricing, which is untouched.)
+    expect(pricingCode).not.toContain("vidsForPrice");
+    expect(pricingCode).not.toContain("pricing.ugcVideos");
+    expect(pricingCode).not.toContain("pricing.priceExplainer");
+    for (const key of [
+      "pricing.ugcVideos",
+      "pricing.priceExplainer",
+      "pricing.perMonth",
+      "pricing.billedMonthly",
+      "pricing.monthly",
+      "pricing.yearly",
+      "pricing.saveUpTo",
+      "pricing.toggleAria",
+    ]) {
+      expect(landing, key).not.toHaveProperty(key);
+    }
+    // The monthly list price is the big number, with "/mo" beside it, and the
+    // yearly price is the one line under it — both from PRICING.
+    expect(pricingCode).toContain("formatPrice(PRICING[card.key].monthly)");
+    expect(pricingCode).toContain("formatPrice(PRICING[card.key].yearlyMonthly)");
+    expect(landing["pricing.perMonthUnit"]).toBe("/mo");
+    expect(landing["pricing.yearlyBilling"]).toContain("{monthly}");
+    expect(landing["pricing.yearlyBilling"]).toContain("{total}");
+    expect(landing["pricing.yearlyBilling"]).toContain("{percent}");
+    // No sentence under the name: the tagline key is gone with its element.
+    expect(pricingCode).not.toContain("planTagline");
+    expect(landing).not.toHaveProperty("plan.tagline.lite");
+    // No "Everything in Lite, plus:" preamble either.
+    expect(pricingCode).not.toContain("planInheritLine");
+    expect(landing).not.toHaveProperty("plan.inherit");
+  });
+
+  it("each card's lists are SHORT: at most five noun lines, at most two absences, no sentences", () => {
+    // Owner: *"There are so many fucking words. It's so wordy. No one wants
+    // to read all this."* PLAN_CARD_LINES is what the cards render.
+    for (const tier of SOLD_TIERS) {
+      const { get, not } = PLAN_CARD_LINES[tier];
+      expect(get.length, tier).toBeGreaterThan(0);
+      expect(get.length, tier).toBeLessThanOrEqual(5);
+      expect(not.length, tier).toBeLessThanOrEqual(2);
+      for (const line of [...get, ...not]) {
+        expect(line, `${tier}: "${line}"`).not.toMatch(/[.!?]$/);
+        expect(line.length, `${tier}: "${line}"`).toBeLessThanOrEqual(48);
+        expect(line.toLowerCase(), `${tier}: "${line}"`).not.toMatch(/ugc video|per video|videos pay/);
+      }
+      // ONE row per card says "boosted" (it carries the info icon).
+      expect(
+        [...get, ...not].filter((l) => /boosted/i.test(l)),
+        `${tier}: exactly one boosted row`,
+      ).toHaveLength(1);
+    }
+    expect(PLAN_CARD_LINES.max.not).toEqual([]);
+    // Lite's two absences are the owner's two: editing and boosted deals.
+    expect(PLAN_CARD_LINES.lite.not.join(" | ").toLowerCase()).toContain("editing");
+    expect(PLAN_CARD_LINES.lite.not.join(" | ").toLowerCase()).toContain("boosted");
+    // Pro lacks what Max adds — the agent and the planner runway.
+    expect(PLAN_CARD_LINES.pro.not.join(" | ").toLowerCase()).toContain("research agent");
+    expect(PLAN_CARD_LINES.pro.not.join(" | ").toLowerCase()).toContain("planner");
+    expect(PLAN_CARD_LINES.max.get.join(" | ").toLowerCase()).toContain("research agent");
+    expect(PLAN_CARD_LINES.max.get.join(" | ").toLowerCase()).toContain("planner");
   });
 
   it("the Lite bullet list is non-empty, and its absences are the two real ones", () => {
-    expect(PLAN_LANDING_INCLUDED.lite.length).toBeGreaterThan(2);
+    expect(PLAN_CARD_LINES.lite.get.length).toBeGreaterThan(2);
     // ⬅️ INVERTED 2026-08-15. The "not included" list used to hold Drive batch
     // import, the inspiration scraper and the research agent. LITE HAS all
     // three now (owner: "give LITE everything except boosted"), so listing them

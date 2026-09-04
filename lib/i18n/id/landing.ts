@@ -82,22 +82,14 @@ export const landing = {
 
   // ─── Pricing ────────────────────────────────────────────────────────────
   "pricing.costEyebrow": "Dan berapa biayanya",
-  "pricing.monthly": "Bulanan",
-  "pricing.yearly": "Tahunan",
-  "pricing.saveUpTo": "hemat sampai {percent}%",
-  "pricing.toggleAria": "Ubah ke penagihan tahunan",
   "pricing.trialCtaMax": "Mulai uji coba gratismu",
   "pricing.trialNoCard": "Tanpa perlu kartu.",
   "pricing.trialFinePrint":
     "Gratis selama {days} hari. Batalkan kapan saja.",
   "pricing.badgeMostPopular": "PALING POPULER",
   "pricing.badgePowerCreator": "KREATOR SERIUS",
-  "pricing.ugcVideos": "video UGC",
   "pricing.perMonthUnit": "/bln",
-  "pricing.perMonth": "${price}/bln",
-  "pricing.yearlyBilling": "${total}/tahun ditagih setahun sekali · diskon {percent}%",
-  "pricing.billedMonthly": "Ditagih bulanan",
-  "pricing.priceExplainer": "bayaran dari {count} video, bukan batas jumlah video",
+  "pricing.yearlyBilling": "atau ${monthly}/bln ditagih tahunan, ${total} setahun, diskon {percent}%",
   "pricing.choose": "Pilih {plan}",
 
   // ─── Footer ─────────────────────────────────────────────────────────────
@@ -459,65 +451,43 @@ export const landing = {
   "plan.sameAsPro":
     "Sama seperti Pro di volume ini. Max menambah {extraPosts} posting per hari untuk saat kamu melewatinya, dan memanaskan {maxAccounts} set akun dibanding {proAccounts} milik Pro.",
 
-  "plan.tagline.lite":
-    "Posting otomatis dan impor massal dari Google Drive. Tanpa kredit, tanpa UGC Deal boosted.",
-  "plan.tagline.pro":
-    "Pustaka inspirasi lengkap, UGC Deal boosted, dan kredit untuk editing.",
-  "plan.tagline.max":
-    "Batas posting lewat API yang tidak bisa dibeli di Pro: 100 per hari.",
 
   // ⛳ THE INHERITANCE LINE (2026-09-03). Pro and Max stopped restating
   // the rows they inherit; `{plan}` is the SHORT plan name of the tier
   // below, which is the same word in every language. Mirrors
   // `plan.inherit` in lib/i18n/en/landing/pricing.ts.
-  "plan.inherit": "Semua yang ada di {plan}, plus:",
 
-  "plan.included.lite.0": "{posts} unggahan video per hari",
   // ⛳ 2026-09-02: the TOTAL deal count and its BOOSTED slice are adjacent now
   // (owner: put the two next to each other), and LITE/PRO carry a real `{deals}`
   // number instead of "unlimited". Indices shifted; values follow en/landing/pricing.ts.
-  "plan.included.lite.1": "{deals} Kerja Sama UGC",
-  "plan.included.lite.2":
-    "Posting otomatis ke Instagram, TikTok, YouTube & Facebook",
-  "plan.included.lite.3": "{refreshes} pembaruan views per hari",
-  "plan.included.lite.4": "Impor massal dari Google Drive",
 
-  "plan.included.pro.0": "{posts} posting lewat API per hari, tanpa kredit",
-  "plan.included.pro.1": "{deals} Kerja Sama UGC, boosted atau normal",
-  "plan.included.pro.2":
-    "{boosted} Kerja Sama UGC boosted termasuk, hingga {ceiling} dari {deals} boleh boosted",
-  "plan.included.pro.3": "{refreshes} pembaruan views per hari",
-  "plan.included.pro.4":
-    "{credits} kredit sebulan untuk posting & editing premium",
-  "plan.included.pro.5": "Impor massal dari Google Drive",
-  "plan.included.pro.6": "Scraper inspirasi video",
 
-  "plan.included.max.0": "{posts} posting lewat API per hari, tanpa kredit",
-  "plan.included.max.1": "Kerja Sama UGC tanpa batas, boosted atau normal",
-  "plan.included.max.2":
-    "{boosted} Kerja Sama UGC boosted termasuk, tambah sebanyak yang kamu mau",
-  "plan.included.max.3": "{refreshes} pembaruan views per hari",
-  "plan.included.max.4":
-    "{credits} kredit sebulan untuk posting & editing premium",
-  "plan.included.max.5": "Impor massal dari Google Drive",
-  "plan.included.max.6": "Scraper inspirasi video",
-  "plan.included.max.7": "Agen riset AI",
-  "plan.included.max.8":
-    "Ruang perencanaan empat kali lipat: 120 slot terbuka per Kerja Sama UGC, bukan 30",
 
-  "plan.included.pro.7": "Editing video dikerjakan untuk kamu (auto-editing dan permintaan editor)",
-  "plan.included.max.9": "Editing video dikerjakan untuk kamu (auto-editing dan permintaan editor)",
 
-  "plan.notIncludedLite.0":
-    "Editing video (auto-editing dan permintaan ke editor)",
-  "plan.notIncludedLite.1":
-    "UGC Deal boosted (dipanaskan & diposting untuk kamu)",
 
-  "plan.notIncludedLite.2": "Pustaka inspirasi video",
-  "plan.notIncludedPro.0": "Agen riset AI",
-  "plan.notIncludedPro.1": "Runway planner (slot terbuka per Deal UGC)",
-  "plan.getHeading": "Yang kamu dapat di {plan}",
-  "plan.notHeading": "Tidak ada di {plan}",
+  // ── The plan cards (2026-09-04): the short lists. Owner: "It's so wordy.
+  // No one wants to read all this." Mirrors PLAN_CARD_LINES via en/landing/pricing.ts.
+  "plan.line.lite.0": "{posts} unggahan sehari",
+  "plan.line.lite.1": "{deals} deal UGC",
+  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
+  "plan.line.lite.3": "{refreshes} refresh tayangan sehari",
+  "plan.line.lite.4": "Impor batch Google Drive",
+  "plan.line.pro.0": "{posts} posting API sehari",
+  "plan.line.pro.1": "{deals} deal UGC, {boosted} boosted termasuk",
+  "plan.line.pro.2": "Editing video dikerjakan untukmu",
+  "plan.line.pro.3": "{credits} kredit sebulan",
+  "plan.line.pro.4": "Pustaka inspirasi",
+  "plan.line.max.0": "{posts} posting API sehari",
+  "plan.line.max.1": "Deal UGC tanpa batas, {boosted} boosted termasuk",
+  "plan.line.max.2": "Editing video dikerjakan untukmu",
+  "plan.line.max.3": "{credits} kredit sebulan",
+  "plan.line.max.4": "Agen riset AI, runway planner 4x",
+  "plan.not.lite.0": "Editing video",
+  "plan.not.lite.1": "Deal boosted",
+  "plan.not.pro.0": "Agen riset AI",
+  "plan.not.pro.1": "Runway planner",
+  "plan.getHeading": "Yang kamu dapat",
+  "plan.notHeading": "Tidak termasuk",
   "plan.recommendedForYou": "Direkomendasikan untukmu",
   "plan.railsSummary":
     "Posting otomatis gratis di semua paket, dan butuh akun yang sudah dipanaskan, karena fitur ini tidak memanaskan akun untuk kamu. Tim Ripple memanaskan akun kamu di HP sungguhan dan memposting untuk kamu. Kredit hanya untuk posting yang dikerjakan tim dan untuk editing.",

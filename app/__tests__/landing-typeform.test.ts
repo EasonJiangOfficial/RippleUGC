@@ -255,25 +255,30 @@ describe("the stage is FULL BLEED and the price block is not behind it", () => {
     expect(sectionCode).toContain("id={`plan-${card.key}`}");
   });
 
-  it("does NOT restate the volume above the cards, but keeps the billing toggle", () => {
-    /*
-     * ⬅️ INVERTED 2026-09-01. This used to require a bridge line above the
-     * grid ("You'd post 5 a day. Here's what each plan actually gets you.").
-     * Owner, pointing at that band: *"get rid of this sectoin since the
-     * teypform is covering it"* — it restated an answer given four questions
-     * earlier.
-     *
-     * ⚠️ THE TOGGLE IS THE HALF THAT MUST SURVIVE, and that is the assertion
-     * worth having: it is a functional control that rewrites every price on
-     * the page, and the typeform never asks about billing period. Deleting it
-     * alongside the copy would have been the easy misread of one screenshot.
-     */
+  it("does NOT restate the volume above the cards, and the billing toggle is gone too", () => {
+    // ⬅️ INVERTED 2026-09-01: the bridge line above the grid ("You'd post 5 a
+    // day…") went — owner: *"get rid of this sectoin since the teypform is
+    // covering it"*. The toggle was kept then as the functional half.
     expect(sectionCode).not.toContain("plan.bridge");
-    expect(sectionCode).toContain('ariaLabel={t("pricing.toggleAria")}');
-    expect(sectionCode).toContain('t("pricing.yearly")');
-    // ⛔ And the volume is still disclosed where a figure rests on it: inside
-    // each card's own badge, which has no branch that omits its assumption.
-    expect(sectionCode).toContain("<PlanEarningsBadge");
+    // ⬅️ 2026-09-04. The toggle and the per-card earnings badge went with the
+    // owner's ruling on the cards: *"instead of framing it as charging per UGC
+    // video, just use the actual price because if they filled out the form
+    // they can see the potential earnings they have. They can easily just
+    // compare the potential earnings to the cost of the subscription."* Every
+    // card prints its monthly price as the big number and its yearly price on
+    // the line under it, so nothing is left for a toggle to switch.
+    expect(sectionCode).not.toContain("pricing.toggleAria");
+    expect(sectionCode).not.toContain('t("pricing.yearly")');
+    expect(sectionCode).not.toContain("<PlanEarningsBadge");
+    expect(sectionCode).toContain('t("pricing.yearlyBilling"');
+  });
+
+  it("the three cards span the section's content width — no max-w on the grid", () => {
+    // Owner: *"make them simpler and wider as well"*. The grid is inside
+    // .landing-container and is that wide: three equal columns, gap-6.
+    const grid = sectionCode.match(/className="[^"]*md:grid-cols-3[^"]*"/)![0];
+    expect(grid).toContain("grid-cols-1 md:grid-cols-3 gap-6");
+    expect(grid).not.toMatch(/max-w-|mx-auto/);
   });
 });
 

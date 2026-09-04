@@ -847,6 +847,72 @@ export const PLAN_LANDING_NOT_INCLUDED_PRO = [
 ] as const;
 
 /**
+ * ═══ THE LANDING PLAN CARDS' LISTS (2026-09-04) ════════════════════════════
+ *
+ * Owner, on the cards as they stood: *"For these pricing cards make them
+ * simpler and wider as well. Bro, there's just so much reiteration of
+ * everything. There are so many fucking words. It's so wordy. No one wants to
+ * read all this."* — and on the price: *"instead of framing it as charging per
+ * UGC video, just use the actual price because if they filled out the form
+ * they can see the potential earnings they have."*
+ *
+ * So a card is: the name, the monthly price, at most FIVE short noun lines,
+ * and for Lite and Pro the two things the tier above adds. No sentences, no
+ * "Everything in Lite, plus:", nothing the reveal's breakdown already said
+ * (minutes saved, hours back, what each plan saves).
+ *
+ * ⚠️ EVERY NUMBER IS DERIVED. `PLAN_LIMITS`, `MONTHLY_CREDIT_ALLOTMENT` and
+ * `INCLUDED_BOOSTED_CAMPAIGNS` are the same records the ledger and the
+ * publisher enforce, so a card cannot advertise a cap the app does not keep.
+ *
+ * ⚠️ `PLAN_LANDING_INCLUDED` above STAYS as the long-form record: the visual
+ * harnesses (e2e/visual/harness-components) and lib/__tests__ read it, and
+ * `lib/i18n/en/landing/pricing.ts` no longer mirrors it. The landing cards
+ * render THIS, through `planLines` / `planNotLines` in that catalogue.
+ *
+ * "Not included" is the OWNER'S two per tier (*"Lite: video editing, boosted
+ * deals"*; Pro: what Max adds — the agent and the planner runway, see
+ * `PLAN_LANDING_NOT_INCLUDED_PRO`). Max lacks nothing and prints no list.
+ */
+export const PLAN_CARD_LINES: Readonly<
+  Record<SoldTier, { get: readonly string[]; not: readonly string[] }>
+> = {
+  lite: {
+    get: [
+      `${PLAN_LIMITS.lite.postsPerDay} uploads a day`,
+      `${PLAN_LIMITS.lite.campaigns} UGC deals`,
+      "Instagram, TikTok, YouTube, Facebook",
+      `${PLAN_LIMITS.lite.refreshesPerDay} view refresh a day`,
+      "Google Drive batch import",
+    ],
+    not: ["Video editing", "Boosted deals"],
+  },
+  pro: {
+    get: [
+      `${PLAN_LIMITS.pro.postsPerDay} API posts a day`,
+      // The ONE row on the card that says "boosted": the info icon sits here.
+      `${PLAN_LIMITS.pro.campaigns} UGC deals, ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted included`,
+      "Video editing done for you",
+      `${MONTHLY_CREDIT_ALLOTMENT.PRO} credits a month`,
+      "Inspiration library",
+    ],
+    not: ["AI research agent", "Planner runway"],
+  },
+  max: {
+    get: [
+      `${PLAN_LIMITS.max.postsPerDay} API posts a day`,
+      // MAX's total is genuinely unlimited (PLAN_LIMITS.max.campaigns is
+      // Infinity) and is said in a word, never interpolated.
+      `Unlimited UGC deals, ${INCLUDED_BOOSTED_CAMPAIGNS.MAX} boosted included`,
+      "Video editing done for you",
+      `${MONTHLY_CREDIT_ALLOTMENT.MAX} credits a month`,
+      "AI research agent, 4x planner runway",
+    ],
+    not: [],
+  },
+};
+
+/**
  * ⛳ PRODUCTION'S LANDING-PAGE EARNINGS ASSUMPTIONS, KEPT.
  *
  * V2 replaced this record with the richer flow in lib/landing/earnings-flow.ts

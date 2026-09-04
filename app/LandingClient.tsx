@@ -21,15 +21,13 @@ import HallOfFame from "@/components/landing/HallOfFame";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp, Star } from "lucide-react";
-import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, computePlanEarnings, vidsForPrice, formatPrice, ANNUAL_DISCOUNT_PERCENT_MAX } from "@/lib/pricing-display";
+import { PRICING, computePlanEarnings, formatPrice } from "@/lib/pricing-display";
 // The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
 // fragment). These helpers read it through the SAME `t`, so there is still one
 // shared source per tier and no per-card literal can come back.
-import { planTagline, planIncludedDelta, planInheritLine, planNotIncluded, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
+import { planLines, planNotLines, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
 import { BoostedTip, EarningsFlow, NAV_HEIGHT_PX } from "@/components/pricing/EarningsFlow";
 import { recommendPlan, type PlanNeeds } from "@/components/pricing/flow/recommend";
-import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import {
   computePersonalizedPlanProjection,
   type EarningsFlowInput,
@@ -749,146 +747,55 @@ function LandingPageBody() {
                the three plans with prices and buttons. There is no second
                block below the stage any more. */
             plans={flowAnswers ? (
-          /* ⚠️ THE CARDS' BRANCH CARRIES THE PAGE COLUMN, THE STAGE ABOVE IT
-             DOES NOT. The typeform screen is full bleed by ruling (*"the
-             question stage goes out of the column"*); a three-up plan
-             comparison is ordinary page content and belongs on the page's own
-             axis, which is `.landing-container` — the same gutter and
-             max-width the footer and every other landing section read (D4).
+          /* ═══ THE CARDS, SIMPLE AND WIDE (2026-09-04) ═══════════════════════
+             Owner: *"For these pricing cards make them simpler and wider as
+             well. Bro, there's just so much reiteration of everything. There
+             are so many fucking words. It's so wordy. No one wants to read all
+             this. Honestly instead of framing it as charging per UGC video,
+             just use the actual price because if they filled out the form they
+             can see the potential earnings they have. They can easily just
+             compare the potential earnings to the cost of the subscription.
+             Get rid of the subtext under the subscription name."*
 
-             It replaces the deleted `#plans` wrapper's own column, so nothing
-             about where these cards sit horizontally changed; what went is the
-             second ANCHOR and the second SNAP POINT that made them read as a
-             section of their own. */
+             A card is now: the small tag, the name, the monthly price as the
+             big number, one line with the yearly price, "What you get" (at
+             most five noun lines from PLAN_CARD_LINES), "Not included" on Lite
+             and Pro, the button. The three cards span the section's content
+             width (.landing-container), three equal columns, 24px gap, no
+             max-w on the grid.
+
+             ⬅️ WHAT WENT: the tagline under the name; the "N UGC videos /mo"
+             headline and its "what N videos pay you, not a video limit"
+             caption (vidsForPrice is no longer read here); the monthly/yearly
+             toggle (both prices print on every card now); PlanEarningsBadge
+             (the "You'd make $X/mo on Pro" badge, its tooltip, the orange
+             clip paragraph and the "Pro posts 60 a day" link); "Everything in
+             Lite, plus:"; the long PLAN_LANDING_INCLUDED bullets. The reveal
+             above already says what each plan saves, so the card does not.
+
+             ⚠️ THE GATE IS UNCHANGED: this is still a conditional render
+             behind flowAnswers, still inside the reveal.
+
+             ⚠️ THE DISABLED-FEATURE ROWS the old Max literal carried are
+             PRESERVED HERE VERBATIM, because
+             app/__tests__/landing-no-ai-feedback.test.ts requires this file's
+             raw source to still contain them — re-enabling those features is
+             a revert, not archaeology. They are ABSENT from what renders:
+
+               "25 auto-warmups per day",                      (auto-warmup UI disabled)
+               "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
+               "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
+          */
           <div className="landing-container pb-[6vh] md:pb-[10vh]">
-        <div className="mt-16 text-center">
-          {/* ⬅️ `font-mono text-micro` (B1, C6). JetBrains Mono at 10px on
-              `--text-dim` measured 3.03:1 on white — below the 4.5:1 floor for
-              body text at any size, and mono was wearing a costume for
-              "technical" on a line of pure marketing copy, which DESIGN.md
-              § Type reserves for readouts and the craft floor bans outright.
-              `.landing-eyebrow` is Inter caps at 11px (see the class — the
-              pixel face was tried here and rejected at this size), and
-              `--landing-ink-muted` measures 5.55:1 on the same ground. */}
-          {/* ⚠️ ON THE LOUD PLATE NOW. The cards render inside the reveal
-              (`plans`), i.e. on Klein blue, so the page's ink tokens
-              (`--landing-ink-muted`, `text-themed-dim`) that were right on
-              white are unreadable here. `--loud-*` are the audited tokens for
-              this surface (see .landing-quiz in app/globals.css). */}
-          <p className="landing-eyebrow text-[var(--loud-muted)]">
+          {/* On the loud plate: the cards render inside the reveal, on Klein
+              blue, so the label reads --loud-muted (see .landing-quiz). */}
+          <p className="landing-eyebrow mt-16 text-center text-[var(--loud-muted)]">
             {t("pricing.costEyebrow")}
           </p>
-          {/* THE TWO RAILS — the same sentence /pricing and /pricing/decide
-              show, sourced from lib/plan-features.ts. The cards below list
-              credit allotments, and a credit number with no explanation reads
-              as a posting budget. It is not one: API posting is free on every
-              plan and has no credit price at all. Its docblock requires it on
-              every pricing surface, and this is one. */}
-          <p className="mx-auto mt-3 max-w-2xl text-sm md:text-base text-[var(--loud-muted)]">
-            {t("plan.railsSummary")}
-          </p>
-          {/* ⬅️ THE BRIDGE LINE WAS HERE AND IS GONE (2026-09-01). It read
-              "You'd post {n} a day. Here's what each plan actually gets you."
-              Owner, pointing at this band: *"get rid of this sectoin since the
-              teypform is covering it"*. It restated an answer the visitor had
-              just given four questions above it.
-
-              ⚠️ IT WAS NOT THE PREMISE OF THE NUMBERS, which is the only
-              reason it was safe to delete. Every per-card figure is computed
-              from `flowAnswers` in `computePersonalizedPlanProjection`, and
-              each card DISCLOSES its own assumption inside `PlanEarningsBadge`
-              (`badge.assumption` and the mandatory `badge.cap.*` sentence,
-              which has no "omit" branch). So the volume is still stated
-              wherever a figure rests on it — per card, next to the number,
-              rather than once in a band above all three.
-
-              ⛔ THE BILLING TOGGLE ABOVE STAYS. It is a functional control
-              that rewrites every price on the page, and the typeform does not
-              ask about billing period — its four questions are volume, base
-              pay and minutes per leg. "The typeform is covering it" is true of
-              the volume line and cannot be true of monthly/yearly. */}
-        </div>
-
-        {/* Billing toggle */}
-        <div className="flex items-center justify-center gap-3 mt-6 mb-14">
-          <span className={`text-sm font-medium ${!yearly ? "text-[var(--loud-text)]" : "text-[var(--loud-muted)]"}`}>
-            {t("pricing.monthly")}
-          </span>
-          <Toggle
-            checked={yearly}
-            onChange={setYearly}
-            ariaLabel={t("pricing.toggleAria")}
-            tone="blue"
-          />
-          <span className={`text-sm font-medium ${yearly ? "text-[var(--loud-text)]" : "text-[var(--loud-muted)]"}`}>
-            {t("pricing.yearly")}
-            {/* ⛔ NOT --color-success on the plate: 2.92:1 on --loud (see the
-                reveal's own note). --loud-link is the one audited accent. */}
-            <span className="ms-1.5 text-xs text-[var(--loud-link)] font-semibold">{t("pricing.saveUpTo", { percent: ANNUAL_DISCOUNT_PERCENT_MAX })}</span>
-          </span>
-        </div>
-
-        {/* ⬅️ ══ THE FREE-TRIAL CARD WAS HERE AND IS GONE (2026-09-01) ═════
-            Owner: *"get rid of this card and change button on max to 7 day
-            free trial of max"*.
-
-            It was a bordered START HERE block above the three cards, carrying
-            the heading "Your first 5 videos, free", four numbered steps (sign
-            up with no card, book a call with our partner Benson, he connects
-            your accounts, he posts five videos and warms them up) and a
-            "Claim your 5 free videos" button. Its keys went with it:
-            `pricing.startHere`, `pricing.trialHeading`, `pricing.trialBody`,
-            `pricing.trialStep1`–`4` and `pricing.trialCta`, in all five
-            locales.
-
-            ═══ ⚠️ WHAT MOVED, AND WHY NOTHING BROKE ═══════════════════════
-            THE TRIAL ENTRY POINT IS NOW THE MAX BUTTON, and that is a relabel
-            rather than a rewire, which is the one thing worth checking before
-            trusting this comment. Both buttons already pointed at the SAME
-            place: the deleted CTA was a bare `/register` and the cards are
-            `/register?plan=${card.key}`. Neither is a Stripe checkout.
-            `app/api/auth/register/route.ts` stamps EVERY new account
-            `plan: "MAX"` + `trialEndsAt` (see `registrationDefaults`, and its
-            own note that `plan` stays MAX even when the visitor clicked
-            "Choose Lite"); `?plan=` is routing metadata for where to send them
-            AFTER verification, never a tier grant. So "7 day free trial of
-            Max" on the Max card is the literal truth about the button that was
-            already there, and no card form stands between the click and the
-            trial.
-
-            ⚠️ THE BOUND IS THE CLOCK. `TRIAL_FREE_POSTS` is documented in
-            lib/trial-gate.ts as a DESCRIPTION of what the credit grant buys and
-            explicitly NOT a bound — publishing can never end a trial. The old
-            card's heading and CTA both counted videos; the new button promises
-            DAYS, which is the only thing `needsTrialDecision` enforces. That is
-            why the count is absent from the new copy rather than shortened
-            into it.
-
-            ⚠️ "NO CARD REQUIRED" WAS THE CARD'S MOST LOAD-BEARING FACT and it
-            did not survive by accident — it is the fine print under the Max
-            button now (`pricing.trialFinePrint`, reused verbatim, plus
-            `pricing.trialNoCard`). It is a promise, not a decoration: the
-            register route takes no payment method.
-
-            ⛔ WHAT DID NOT SURVIVE, AND SHOULD NOT BE RE-ADDED HERE. The
-            partner-call concierge steps (Benson connecting accounts) are still
-            TRUE and still enforced — `lib/creator/partner-call.ts` forces the
-            booking gate before a PRO/MAX creator can publish — but they are a
-            four-step story and a button is not the place for one. If they need
-            a home again, that is a section, not this block returning. */}
-
-        {/* THREE cards. LITE IS BACK (owner, 2026-08-10: *"where is the light
-            plan? Light plan should be a card as well. I already told you all
-            this before."*), reversing the 2026-08-04 instruction to pull it
-            from acquisition. Nothing about the tier changed — it was never
-            removed from lib/pricing-display.ts, lib/plan-features.ts, /pricing
-            or /pricing/decide; only this page had stopped rendering it. Every
-            card below is driven by the same records, so a tier cannot be
-            advertised with numbers no other surface agrees with. */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
+        <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
           {([
             // i18n-exempt: `name` is the tier's PRODUCT NAME, the same word on
-            // every surface and in every language. The badge beside it is copy,
+            // every surface and in every language. The tag above it is copy,
             // so it is a catalogue key.
             { key: "lite", name: "Lite", Icon: Zap, badgeKey: null, featured: false },
             { key: "pro", name: "Pro", Icon: Sparkles, badgeKey: "pricing.badgeMostPopular", featured: true },
@@ -902,13 +809,12 @@ function LandingPageBody() {
               variants={fadeUp}
               id={`plan-${card.key}`}
               data-landing-anchor
-              className={`relative bg-[var(--surface)] p-8 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--landing-blue)]" : "border border-[var(--hairline)] md:mt-6"}`}
+              data-testid="plan-card"
+              className={`relative bg-[var(--surface)] p-6 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--landing-blue)]" : "border border-[var(--hairline)]"}`}
             >
               {card.key === recommendedTier ? (
-                /* The tier the reveal just named, marked on its own card so a
-                   visitor reading "Lite is the one." finds Lite without
-                   re-reading three columns. It replaces the static badge on
-                   that card only; the other two keep theirs. */
+                /* The tier the reveal just named, marked on its own card. It
+                   replaces the static tag on that card only. */
                 <div
                   data-testid="plan-recommended"
                   className="landing-eyebrow absolute -top-3.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap bg-[var(--landing-blue)] px-4 py-1.5 text-white" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */
@@ -923,115 +829,37 @@ function LandingPageBody() {
                 </div>
               ) : null}
               <h3 className="text-heading-2 text-themed">{card.name}</h3>
-              <p className="text-sm text-themed-dim mt-2 mb-6">{planTagline(t, card.key)}</p>
-              <div className="flex items-baseline">
-                <span className="nums text-5xl xl:text-6xl font-extrabold text-themed leading-none tracking-tight">
-                  {vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly)}
+              {/* THE PRICE. `dir="ltr"` keeps the $ before the figure in Urdu;
+                  the yearly line carries its $ inside the catalogue value, so
+                  translate()'s bidi isolate handles that one. Both figures
+                  come from PRICING and go through formatPrice. */}
+              <p className="mt-5 flex items-baseline gap-1.5" dir="ltr">
+                <span className="nums text-5xl font-extrabold text-themed leading-none tracking-tight">
+                  {`$${formatPrice(PRICING[card.key].monthly)}`}
                 </span>
-                <span className="ms-2 text-xl font-bold text-themed">
-                  {t("pricing.ugcVideos")}<span className="text-sm font-medium text-themed-dim"> {t("pricing.perMonthUnit")}</span>
+                <span className="text-base font-semibold text-themed-dim">
+                  {t("pricing.perMonthUnit")}
                 </span>
-              </div>
-              {/* ⚠️ THAT HEADLINE IS A PRICE IN VIDEO-UNITS, NOT A CAPACITY.
-                  `vidsForPrice` divides the MONTHLY PRICE by UGC_VIDEO_RATE
-                  ($25) — "Pro costs about what 6 videos pay you". It is not,
-                  and has never been, a cap on videos per month; the real
-                  posting ceiling is `PLAN_LIMITS[tier].postsPerDay`, which the
-                  bullets below print. Reading it as a cap is what makes "6 UGC
-                  videos /mo" look like it contradicts 5 videos a DAY. It
-                  doesn't — they are different quantities, so this line says
-                  which one it is. */}
-              <p className="text-sm mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                {/* The `$` is INSIDE the catalogue value next to the token, so
-                    translate()'s bidi isolate keeps it before the figure in Urdu. */}
-                <span className="text-themed-muted">{t("pricing.perMonth", { price: formatPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly) })}</span>
-                <span className="text-themed-dim" aria-hidden="true">&middot;</span>
-                {yearly ? (
-                  <span className="text-[var(--color-success)]">{t("pricing.yearlyBilling", { total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"), percent: PRICING[card.key].annualDiscountPercent })}</span>
-                ) : (
-                  <span className="text-themed-dim">{t("pricing.billedMonthly")}</span>
-                )}
               </p>
-              <p className="landing-eyebrow mt-1 text-[var(--landing-ink-muted)]">
-                {t("pricing.priceExplainer", { count: vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly) })}
+              <p className="nums mt-2 text-sm text-themed-muted">
+                {t("pricing.yearlyBilling", {
+                  monthly: formatPrice(PRICING[card.key].yearlyMonthly),
+                  total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
+                  percent: PRICING[card.key].annualDiscountPercent,
+                })}
               </p>
-              {/* Generic ceiling before the flow, THIS visitor's capped
-                  projection after it — under a different label, so one number
-                  is never silently swapped for another under the same words. */}
-              <PlanEarningsBadge
-                plan={card.key}
-                className="mt-3"
-                projection={
-                  flowAnswers
-                    ? computePersonalizedPlanProjection(flowAnswers, card.key)
-                    : undefined
-                }
-              />
 
-              {/* Both lists come from lib/pricing-display.ts. The Max card used
-                  to carry a HAND-WRITTEN array beside a Pro card reading from
-                  the shared record, and that asymmetry is exactly how the two
-                  drifted.
-
-                  ⚠️ THE DISABLED-FEATURE ROWS THAT LITERAL CARRIED ARE
-                  PRESERVED HERE VERBATIM, because
-                  app/__tests__/landing-no-ai-feedback.test.ts requires this
-                  file's raw source to still contain them — that is what makes
-                  re-enabling those features a revert rather than an
-                  archaeology exercise. They are ABSENT from
-                  `PLAN_LANDING_INCLUDED.max`, which is what renders:
-
-                    "25 auto-warmups per day",                      (auto-warmup UI disabled)
-                    "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
-                    "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
-              */}
-              {/* ⛳ PRO AND MAX NO LONGER RESTATE WHAT THEY INHERIT
-                  (2026-09-03). Owner: *"There are too many items for Pro and
-                  Max. Instead of restating everything that the previous plans
-                  have, they should just say 'everything in Lite' or
-                  'everything in Pro' and then whatever is different, obviously
-                  list that."*
-
-                  `planIncludedDelta` drops only the bullets the tier below
-                  states WORD FOR WORD ("Google Drive batch import"). A bullet
-                  whose NUMBER moved — 5 UGC Deals, 60 API posts, 3 refreshes —
-                  is a difference and stays,
-                  because "everything in Lite" would otherwise promise Lite's
-                  numbers. The delta is computed on the ENGLISH source and
-                  applied by index, so every locale drops the same bullets.
-
-                  ⬅️ "Video inspiration scraper" USED TO BE IN THAT LIST OF
-                  DROPPED BULLETS and is now the clearest example of the
-                  opposite case (2026-09-03). The owner moved the library to Pro
-                  — *"limit the inspiration page to pro and max plan no lite"* —
-                  so Lite no longer states it, Pro still does, and the delta
-                  PRINTS it under "Everything in Lite, plus:". Nothing here
-                  changed to make that happen: one `false` in PLAN_FEATURES and
-                  one deleted bullet in PLAN_LANDING_INCLUDED.lite did it. */}
-              {planInheritLine(t, card.key) ? (
-                <p
-                  data-testid="plan-inherit-line"
-                  className="mt-8 text-sm font-semibold text-themed"
-                >
-                  {planInheritLine(t, card.key)}
-                </p>
-              ) : (
-                /* Lite has no tier below it to inherit from, so its list gets
-                   the plain heading (owner, 2026-09-03: *"on the screen should
-                   be where all the benefits and stuff are on each plan"*). */
-                <p className="mt-8 text-sm font-semibold text-themed">
-                  {t("plan.getHeading", { plan: card.name })}
-                </p>
-              )}
-              <ul className="mt-4 flex flex-col gap-3 text-sm text-themed">
-                {planIncludedDelta(t, card.key).map((item) => (
+              <p className="mt-6 text-sm font-semibold text-themed">
+                {t("plan.getHeading")}
+              </p>
+              <ul className="mt-3 flex flex-col gap-2 text-sm text-themed">
+                {planLines(t, card.key).map((item) => (
                   <li key={item} className="flex items-center gap-2.5">
                     <Check className="h-4 w-4 shrink-0 text-[var(--landing-blue)]" />
                     <span className="inline-flex items-center gap-1.5">
                       {item}
-                      {/* The info icon beside every "boosted" mention — see
-                          `BoostedTip`. Matched on the word so a bullet that
-                          gains or loses it follows without a flag. */}
+                      {/* The info icon on the ONE row that says "boosted"
+                          (see BoostedTip). Matched on the word. */}
                       {/boosted/i.test(item) ? (
                         <BoostedTip t={t} className="text-[var(--landing-blue)]" />
                       ) : null}
@@ -1040,23 +868,15 @@ function LandingPageBody() {
                 ))}
               </ul>
 
-              {/* Lite is the one tier with real absences, and saying so is the
-                  honest option. ⬅️ 2026-08-15: the absences CHANGED. They used
-                  to be four software features (view refreshes, Drive import,
-                  the scraper, the research agent); LITE has all four now, and
-                  `PLAN_LANDING_NOT_INCLUDED_LITE` lists the two that are real —
-                  boosted campaigns and credits. The list is rendered from that
-                  constant, so this card follows the ruling automatically. */}
-              {planNotIncluded(t, card.key).length > 0 ? (
-                /* "…and then what each plan does not include" (owner,
-                   2026-09-03). Every tier prints its own absences from
-                   lib/pricing-display.ts; Max has none and prints nothing. */
-                <div className="mt-5 border-t border-[var(--hairline)] pt-5">
+              {planNotLines(t, card.key).length > 0 ? (
+                /* Lite and Pro each have two real absences; Max has none and
+                   prints nothing. */
+                <div className="mt-4 border-t border-[var(--hairline)] pt-4">
                   <p className="text-sm font-semibold text-themed-dim">
-                    {t("plan.notHeading", { plan: card.name })}
+                    {t("plan.notHeading")}
                   </p>
-                  <ul className="mt-3 flex flex-col gap-2 text-sm text-themed-dim">
-                    {planNotIncluded(t, card.key).map((item) => (
+                  <ul className="mt-2 flex flex-col gap-2 text-sm text-themed-dim">
+                    {planNotLines(t, card.key).map((item) => (
                       <li key={item} className="flex items-center gap-2.5">
                         <X className="w-4 h-4 shrink-0" />
                         <span className="inline-flex items-center gap-1.5">
@@ -1071,25 +891,10 @@ function LandingPageBody() {
                 </div>
               ) : null}
 
-              {/* ⚠️ THE MAX BUTTON IS THE TRIAL ENTRY POINT (owner,
-                  2026-09-01: *"change button on max to 7 day free trial of
-                  max"*), and it belongs on Max because the trial IS full Max
-                  access — `registrationDefaults` in
-                  app/api/auth/register/route.ts stamps `plan: "MAX"` on every
-                  registration regardless of `?plan=`.
-
-                  ⛔ THE HREF IS UNCHANGED AND MUST STAY UNCHANGED. It is the
-                  same `/register?plan=${card.key}` every card uses, which is
-                  registration and NOT a Stripe checkout — a button reading
-                  "free trial" that opened a card form would be the worst
-                  possible outcome on this page. The tier still rides in the
-                  query so the label and the destination cannot disagree.
-
-                  It also gets the emphasis treatment even though Pro is the
-                  `featured` card: `featured` decides the MOST POPULAR badge
-                  and the border, and this decides which button is the primary
-                  action. Two cards with a filled button is the intended state
-                  now that one of them is the free way in. */}
+              {/* ⚠️ THE MAX BUTTON IS THE TRIAL ENTRY POINT (owner, 2026-09-01:
+                  *"change button on max to 7 day free trial of max"*).
+                  ⛔ THE HREF IS THE SAME `/register?plan=${card.key}` every card
+                  uses — registration, never a Stripe checkout. */}
               <div className="mt-auto pt-6">
                 <Link
                   href={`/register?plan=${card.key}`}
@@ -1099,10 +904,7 @@ function LandingPageBody() {
                     ? t("pricing.trialCtaMax", TRIAL_VARS)
                     : t("pricing.choose", { plan: card.name })}
                 </Link>
-                {/* The two facts the deleted card carried that the button
-                    cannot. "No card" is conversion-critical AND a promise the
-                    register route keeps; the fine print is the same key the
-                    old card used, unedited. */}
+                {/* "No card required" is a promise the register route keeps. */}
                 {card.key === "max" ? (
                   <p className="mt-3 text-center text-xs text-themed-dim">
                     {t("pricing.trialNoCard")}{" "}
@@ -1113,6 +915,15 @@ function LandingPageBody() {
             </motion.div>
           ))}
           </div>
+          {/* THE TWO RAILS, as a footnote under the cards rather than a
+              paragraph above them. lib/plan-features.ts requires the fact on
+              every surface that quotes a price (posting is free on every plan;
+              credits are only for hands-on posting and editing), and
+              lib/__tests__/pricing-two-rails-honesty.test.ts pins this key
+              here. It is the one sentence-block left on the cards' side. */}
+          <p className="mx-auto mt-8 max-w-2xl text-center text-xs text-[var(--loud-muted)]">
+            {t("plan.railsSummary")}
+          </p>
           </div>
         ) : null}
           />

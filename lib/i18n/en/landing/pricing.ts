@@ -45,20 +45,11 @@
  * translates.
  */
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
-import {
-  BOOSTED_CAMPAIGN_CEILING,
-  INCLUDED_BOOSTED_CAMPAIGNS,
-} from "@/lib/plan/boosted-campaigns";
+import { INCLUDED_BOOSTED_CAMPAIGNS } from "@/lib/plan/boosted-campaigns";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";
 import { TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
-import {
-  PLAN_LANDING_INCLUDED,
-  TIER_BELOW,
-  TIER_SHORT_NAME,
-  tierDeltaBulletIndexes,
-  type SoldTier,
-} from "@/lib/pricing-display";
+import { PLAN_CARD_LINES, type SoldTier } from "@/lib/pricing-display";
 import type { Translator, Vars } from "@/lib/i18n/catalogue";
 
 export const landingPricing = {
@@ -393,117 +384,43 @@ export const landingPricing = {
   // why deleting it does not leave the per-card figures without a stated
   // premise.
 
-  // ── The shared pricing prose (mirrored — see the docblock) ──────────────
-  // ⬅️ RETRANSLATED 2026-08-31 to byte-match PLAN_CARD_TAGLINES.lite, which
-  // stopped saying "Every feature." when the research agent became MAX-only.
-  // ⬅️ RETRANSLATED AGAIN 2026-09-03 to byte-match PLAN_CARD_TAGLINES.lite,
-  // which stopped promising the inspiration library when the owner moved it to
-  // PRO. Same mechanism as the 2026-08-31 pass one line up.
-  "plan.tagline.lite":
-    "Auto-posting and Google Drive batch import. No credits, no boosted UGC Deals.",
-  // ⬅️ RETRANSLATED 2026-09-03: PRO's tagline gained the library, which is the
-  // headline thing it now adds over Lite.
-  "plan.tagline.pro":
-    "The full inspiration library, boosted UGC Deals, and credits for editing.",
-  "plan.tagline.max":
-    "The API-posting ceiling money can't buy on Pro: 100 a day.",
-
-  // ⛳ THE INHERITANCE LINE (2026-09-03). Owner: *"Instead of restating
-  // everything that the previous plans have, they should just say 'everything
-  // in Lite' or 'everything in Pro' and then whatever is different, obviously
-  // list that."* The `{plan}` is a TOKEN, not a prefix concatenated in JSX —
-  // a translator has to be free to put the plan name somewhere other than the
-  // front. ⛔ LITE HAS NO KEY: it inherits from nothing and lists in full.
+  // ── The plan cards (2026-09-04) ──────────────────────────────────────────
+  // Owner, on the cards as they stood: *"there's just so much reiteration of
+  // everything. There are so many fucking words. It's so wordy. No one wants
+  // to read all this."* Each card is now the plan name, the price, at most
+  // five short noun lines, and for Lite and Pro two lines it does not have.
+  // The source is `PLAN_CARD_LINES` in lib/pricing-display.ts and the drift
+  // test pins every line; every number is a token, never typed.
   //
-  // ⚠️ The bullets under it are the DELTA against the tier below, computed by
-  // `tierDeltaBulletIndexes` from `PLAN_LANDING_INCLUDED` — the English
-  // source. Every locale therefore drops the SAME bullets, and a locale
-  // cannot decide for itself what Pro inherits.
-  "plan.inherit": "Everything in {plan}, plus:",
-
-  "plan.included.lite.0": "{posts} video uploads per day",
-  // ⛳ `{deals}` REPLACED "Unlimited" (2026-09-02). Owner: *"for the light
-  // plan, limited to three"*. LITE carries NO ", boosted or normal" suffix —
-  // its boosted ceiling is 0, so the phrase would offer a rail it cannot buy.
-  "plan.included.lite.1": "{deals} UGC Deals",
-  "plan.included.lite.2": "Auto-post to Instagram, TikTok, YouTube & Facebook",
-  "plan.included.lite.3": "{refreshes} view refresh per day",
-  "plan.included.lite.4": "Google Drive batch import",
-  // ⛔ NO `lite.5` ANY MORE. "Video inspiration scraper" was deleted 2026-09-03
-  // with the bullet it mirrored (PLAN_LANDING_INCLUDED.lite) — the library is
-  // PRO+ now (owner: *"limit the inspiration page to pro and max plan no
-  // lite"*). `pro.6` and `max.6` are UNTOUCHED and must stay: PRO keeps the
-  // library, so the bullet is now Pro's delta over Lite.
-  // ⛔ AND NO `lite.6`. "AI research agent" was deleted 2026-08-31 with the
-  // bullet it mirrored — the agent is MAX-only, a separate ruling.
-
-  "plan.included.pro.0": "{posts} API posts per day, credit-free",
-  // ⛳⛳ THE ORDER OF `pro.1` AND `pro.2` IS THE FIX THE OWNER ASKED FOR
-  // (2026-09-02): *"it says 'unlimited UGC deals' and then it says 'three UGC
-  // deals'. Make sure to put these next to each other"*. The total and the
-  // boosted slice of it are now adjacent in every locale. Do not re-separate
-  // them, here or in PLAN_CARD_TAGLINES.pro, which this mirrors.
-  "plan.included.pro.1": "{deals} UGC Deals, boosted or normal",
-  // ⛳ THREE NUMBERS NOW: `{boosted}` is what the price includes free,
-  // `{ceiling}` is the most that may be BOOSTED, `{deals}` is the TOTAL they
-  // slice (owner, 2026-08-31: *"no for pro it's 1 boosted campaign included,
-  // with a ceiling of 3"*; 2026-09-02: *"Just Five total"*). "of the {deals}"
-  // is the subset statement: 3 of the 5, never 5 + 3.
-  "plan.included.pro.2":
-    "{boosted} boosted UGC Deal included, up to {ceiling} of the {deals} may be boosted",
-  "plan.included.pro.3": "{refreshes} view refreshes per day",
-  "plan.included.pro.4":
-    "{credits} credits a month for premium posting & editing",
-  "plan.included.pro.5": "Google Drive batch import",
-  "plan.included.pro.6": "Video inspiration scraper",
-  // ⛔ NO `pro.7` either, same date, same ruling. `max.7` STAYS — MAX is the
-  // only tier that keeps the agent.
-
-  "plan.included.max.0": "{posts} API posts per day, credit-free",
-  // ⛳ SAME ADJACENCY RULE AS PRO (2026-09-02) — the total and its boosted
-  // slice sit together. MAX's total is genuinely unlimited and is UNCHANGED;
-  // the owner capped LITE and PRO only.
-  "plan.included.max.1": "Unlimited UGC Deals, boosted or normal",
-  "plan.included.max.2":
-    "{boosted} boosted UGC Deals included, add as many more as you want",
-  "plan.included.max.3": "{refreshes} view refreshes per day",
-  "plan.included.max.4":
-    "{credits} credits a month for premium posting & editing",
-  // ⛳ `{boosted}` IS A PLAIN 3 (it moved to `max.2` on 2026-09-02). MAX's
-  // INCLUSION stopped being `Infinity` on 2026-08-31 (owner: *"3 boosted ugc
-  // deals are included in the subscription, and the user can spend credits to
-  // do new ones for unlimited amount after that theres no cap"*). Only the
-  // CEILING is unbounded, and it is said in WORDS ("no cap") precisely because
-  // `Infinity` must never be interpolated into copy.
-  "plan.included.max.5": "Google Drive batch import",
-  "plan.included.max.6": "Video inspiration scraper",
-  "plan.included.max.7": "AI research agent",
-  // No token: MAX_ONLY_BENEFIT_LABELS writes this one out as a literal, so
-  // there is no constant to interpolate. The drift test still pins it.
-  "plan.included.max.8":
-    "Four times the planner runway: 120 open slots per UGC Deal, not 30",
-
-  // ⬅️ 2026-09-04: the editing bullet Pro and Max now state outright (owner:
-  // *"Editing is only included in the Pro and Max plans"*). Same words on
-  // both, so Max inherits it — see PLAN_LANDING_INCLUDED.
-  "plan.included.pro.7": "Video editing done for you (auto-editing and editor requests)",
-  "plan.included.max.9": "Video editing done for you (auto-editing and editor requests)",
-
-  "plan.notIncludedLite.0": "Video editing (auto-editing and editor requests)",
-  "plan.notIncludedLite.1": "Boosted UGC Deals (warmed up and posted for you)",
-  // ⬅️ 2026-09-03, owner: *"on the screen should be where all the benefits
-  // and stuff are on each plan and then what each plan does not include"*.
-  // Every plan now prints its own "Not on {plan}" list, sourced from the
-  // `false` cells in lib/plan-features.ts: Lite lacks the library as well
-  // (⛔ not the agent — owner, 2026-09-02: *"It should not mention not having
-  // the ripple agent."*); Pro lacks the agent and the planner runway; Max
-  // lacks nothing and prints no list. `PLAN_LANDING_NOT_INCLUDED_*` in
-  // lib/pricing-display.ts is the source these mirror.
-  "plan.notIncludedLite.2": "Video inspiration library",
-  "plan.notIncludedPro.0": "AI research agent",
-  "plan.notIncludedPro.1": "Planner runway (open slots held per UGC Deal)",
-  "plan.getHeading": "What you get on {plan}",
-  "plan.notHeading": "Not on {plan}",
+  // ⬅️ WHAT WENT WITH IT, from all five catalogues: plan.tagline.* (the
+  // sentence under the name: *"Get rid of the subtext under the subscription
+  // name"*), plan.inherit ("Everything in {plan}, plus:"), the long
+  // plan.included.* bullets, and plan.notIncludedLite.* / plan.notIncludedPro.*.
+  // PLAN_LANDING_INCLUDED itself stays in lib/pricing-display.ts as the
+  // long-form record the harnesses and the lib tests read; the landing no
+  // longer renders it.
+  "plan.line.lite.0": "{posts} uploads a day",
+  "plan.line.lite.1": "{deals} UGC deals",
+  "plan.line.lite.2": "Instagram, TikTok, YouTube, Facebook",
+  "plan.line.lite.3": "{refreshes} view refresh a day",
+  "plan.line.lite.4": "Google Drive batch import",
+  "plan.line.pro.0": "{posts} API posts a day",
+  // The one row on each card that says "boosted" carries the info icon.
+  "plan.line.pro.1": "{deals} UGC deals, {boosted} boosted included",
+  "plan.line.pro.2": "Video editing done for you",
+  "plan.line.pro.3": "{credits} credits a month",
+  "plan.line.pro.4": "Inspiration library",
+  "plan.line.max.0": "{posts} API posts a day",
+  "plan.line.max.1": "Unlimited UGC deals, {boosted} boosted included",
+  "plan.line.max.2": "Video editing done for you",
+  "plan.line.max.3": "{credits} credits a month",
+  "plan.line.max.4": "AI research agent, 4x planner runway",
+  "plan.not.lite.0": "Video editing",
+  "plan.not.lite.1": "Boosted deals",
+  "plan.not.pro.0": "AI research agent",
+  "plan.not.pro.1": "Planner runway",
+  "plan.getHeading": "What you get",
+  "plan.notHeading": "Not included",
   "plan.recommendedForYou": "Recommended for you",
 
   "plan.railsSummary":
@@ -515,135 +432,50 @@ export const landingPricing = {
 } as const;
 
 /**
- * ═══ THE HELPERS `app/page.tsx` CALLS ═════════════════════════════════════
+ * ═══ THE HELPERS app/LandingClient.tsx CALLS ═══════════════════════════════
  *
- * The landing page renders `PLAN_LANDING_INCLUDED[tier]` etc. straight from
- * `lib/pricing-display.ts`. These four helpers are the translated stand-ins:
- * same order, same count, same English text, resolved through `t`.
- *
- * They take the translator as their first argument rather than calling
- * `useEditorT` themselves, because they are not hooks and `app/page.tsx`
- * already holds one `t` for the whole page.
- *
- *   const t = useEditorT("landing");
- *   planTagline(t, "lite")        -> "Every feature. No credits, …"
- *   planIncluded(t, "lite")       -> string[7], in card order
- *   planNotIncludedLite(t)        -> string[2]
- *
- * `plan.railsSummary` needs no wrapper at all — it is one key with no token:
- * `t("plan.railsSummary")`. The three `trial.*` keys share one variable bag,
- * exported below: `t("trial.shortLabel", TRIAL_VARS)`.
+ * The landing cards render PLAN_CARD_LINES[tier] from lib/pricing-display.ts.
+ * These two are the translated stand-ins: same order, same count, same
+ * English text, resolved through t. They take the translator as their first
+ * argument because they are not hooks and the page already holds one.
  */
 export type LandingT = Translator<"landing">;
 
-/** Every number the `plan.included.*` strings can interpolate, per tier. */
-const PLAN_INCLUDED_VARS: Record<SoldTier, Vars> = {
+/** Every number the plan.line.* strings can interpolate, per tier. */
+const PLAN_LINE_VARS: Record<SoldTier, Vars> = {
   lite: {
     posts: PLAN_LIMITS.lite.postsPerDay,
     refreshes: PLAN_LIMITS.lite.refreshesPerDay,
-    // ⛳ `{deals}` — the owner's 2026-09-02 cap, DERIVED. LITE and PRO are
-    // finite now, so this interpolates a real number; MAX is still `Infinity`
-    // and says "Unlimited" in words instead (never `${Infinity}`, which prints
-    // the literal word "Infinity" on a pricing card).
     deals: PLAN_LIMITS.lite.campaigns,
   },
   pro: {
     posts: PLAN_LIMITS.pro.postsPerDay,
-    refreshes: PLAN_LIMITS.pro.refreshesPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.PRO,
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
-    ceiling: BOOSTED_CAMPAIGN_CEILING.PRO,
     deals: PLAN_LIMITS.pro.campaigns,
   },
   max: {
     posts: PLAN_LIMITS.max.postsPerDay,
-    refreshes: PLAN_LIMITS.max.refreshesPerDay,
     credits: MONTHLY_CREDIT_ALLOTMENT.MAX,
-    // RAW, because MAX's inclusion is a plain 3 since 2026-08-31. Its CEILING
-    // is the unbounded one and no card interpolates that.
     boosted: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
   },
 };
 
-/** How many bullets each tier's card shows. Mirrors PLAN_LANDING_INCLUDED. */
-const PLAN_INCLUDED_COUNT: Record<SoldTier, number> = {
-  // ⬅️ lite 7→6 and pro 8→7 on 2026-08-31: both lost their "AI research agent"
-  // bullet when the owner narrowed the agent to MAX. `max` is unchanged at 9.
-  // ⬅️ lite 6→5 on 2026-09-03: it lost "Video inspiration scraper" when the
-  // owner narrowed the LIBRARY to PRO. `pro` stays at 7 — PRO keeps that
-  // bullet, and keeping it is what puts the row in Pro's delta over Lite.
-  // ⬅️ pro 7→8 and max 9→10 on 2026-09-04: both gained an explicit editing
-  // bullet (owner: *"Editing is only included in the Pro and Max plans"*).
-  lite: 5,
-  pro: 8,
-  max: 10,
-};
-
-/** The tier's one-line tagline, translated. Mirrors PLAN_CARD_TAGLINES. */
-export function planTagline(t: LandingT, plan: SoldTier): string {
-  return t(`plan.tagline.${plan}`);
-}
-
-/**
- * The tier's feature bullets, translated, in card order. Mirrors
- * `PLAN_LANDING_INCLUDED[plan]`.
- *
- * The key is built from `plan` and the index, which types cannot check, so it
- * is cast once here rather than at every call site. The drift test is what
- * actually proves the count and the order match the source array.
- */
-export function planIncluded(t: LandingT, plan: SoldTier): string[] {
-  return Array.from({ length: PLAN_INCLUDED_COUNT[plan] }, (_, i) =>
+/** The card's "What you get" lines, translated, in card order. */
+export function planLines(t: LandingT, plan: SoldTier): string[] {
+  return PLAN_CARD_LINES[plan].get.map((_, i) =>
     t(
-      `plan.included.${plan}.${i}` as keyof typeof landingPricing,
-      PLAN_INCLUDED_VARS[plan],
+      `plan.line.${plan}.${i}` as keyof typeof landingPricing,
+      PLAN_LINE_VARS[plan],
     ),
   );
 }
 
-/**
- * "Everything in Lite, plus:" — or `null` on LITE, which inherits nothing.
- *
- * The English sentence is `tierInheritLine`'s, so the two cannot drift; this
- * only routes it through the catalogue so the landing page translates.
- */
-export function planInheritLine(t: LandingT, plan: SoldTier): string | null {
-  const below = TIER_BELOW[plan];
-  return below
-    ? t("plan.inherit", { plan: TIER_SHORT_NAME[below] })
-    : null;
-}
-
-/**
- * The tier's feature bullets MINUS the ones the tier below already states,
- * translated, in card order.
- *
- * ⚠️ THE DELTA IS COMPUTED ON THE ENGLISH SOURCE and applied by INDEX, so
- * every locale drops exactly the same bullets. Comparing translated strings
- * would let a sloppy translation of "Google Drive batch import" survive on Pro
- * in one language and not another.
- */
-export function planIncludedDelta(t: LandingT, plan: SoldTier): string[] {
-  const all = planIncluded(t, plan);
-  return tierDeltaBulletIndexes(PLAN_LANDING_INCLUDED, plan).map((i) => all[i]);
-}
-
-/** Lite's two real absences, translated. Mirrors PLAN_LANDING_NOT_INCLUDED_LITE. */
-export function planNotIncludedLite(t: LandingT): string[] {
-  return [
-    t("plan.notIncludedLite.0"),
-    t("plan.notIncludedLite.1"),
-    t("plan.notIncludedLite.2"),
-  ];
-}
-
-/** What a tier does NOT include — empty for Max, which lacks nothing. */
-export function planNotIncluded(t: LandingT, plan: SoldTier): string[] {
-  if (plan === "lite") return planNotIncludedLite(t);
-  if (plan === "pro") {
-    return [t("plan.notIncludedPro.0"), t("plan.notIncludedPro.1")];
-  }
-  return [];
+/** The card's "Not included" lines, translated. Empty on Max. */
+export function planNotLines(t: LandingT, plan: SoldTier): string[] {
+  return PLAN_CARD_LINES[plan].not.map((_, i) =>
+    t(`plan.not.${plan}.${i}` as keyof typeof landingPricing),
+  );
 }
 
 /**

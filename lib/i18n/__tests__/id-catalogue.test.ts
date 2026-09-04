@@ -334,7 +334,18 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // edited for you" is arithmetic, not English) and the explicit editing
   // bullet on Pro and Max (`plan.included.pro.7`, `plan.included.max.9`).
   // Owner: "Editing is only included in the Pro and Max plans."
-  landing: 421,
+  // 421 -> 400 (2026-09-04): the plan cards got simple. Owner: "there's just
+  // so much reiteration of everything. There are so many fucking words. It's
+  // so wordy. No one wants to read all this. Honestly instead of framing it
+  // as charging per UGC video, just use the actual price." -40: the eight
+  // toggle / per-video keys in en/landing/page.ts (`pricing.monthly/yearly/
+  // saveUpTo/toggleAria/ugcVideos/perMonth/billedMonthly/priceExplainer`),
+  // `plan.tagline.*` (3), `plan.inherit`, the 23 `plan.included.*` bullets
+  // and the five `plan.notIncludedLite/Pro.*` lines. +19: `plan.line.
+  // {lite,pro,max}.0-4` and `plan.not.{lite,pro}.0-1`, the short lists the
+  // cards render (PLAN_CARD_LINES). Translated in hi, tl, ur and id in the
+  // same commit; nothing parked as pending.
+  landing: 400,
 };
 
 describe("the Indonesian catalogue", () => {

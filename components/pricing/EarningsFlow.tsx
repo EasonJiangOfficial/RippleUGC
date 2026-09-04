@@ -998,7 +998,6 @@ export function EarningsFlow({
                   needs={all.needs}
                   result={result}
                   revealRef={revealRef}
-                  plans={plans}
                 />
               ) : null}
             </div>
@@ -1087,6 +1086,19 @@ export function EarningsFlow({
           )}
         </div>
       </form>
+      {/* ═══ THE PLANS, LAST — AND OUTSIDE THE FORM'S 1200px COLUMN ═════════
+          Owner, 2026-09-04: *"For these pricing cards make them simpler and
+          wider as well"* and, of the breakdown above, *"Put this information
+          above the pricing cards."* The cards used to render INSIDE the
+          reveal (2026-09-03: one section, results and cards), which put them
+          inside this form's 1200px column: 314px a card at 1440, every list
+          wrapping. They still live in this one section and still only
+          appear on the reveal — the gate is the landing's `flowAnswers` and
+          is unchanged — but they render after the form's bar, so the
+          landing can put them on the page's own column (.landing-container,
+          1240 + gutters) and they come last of all, after "Start over".
+          `/pricing/decide` passes nothing and this renders nothing. */}
+      {isReveal ? plans ?? null : null}
     </section>
   );
 
@@ -1122,14 +1134,12 @@ function Reveal({
   needs,
   result,
   revealRef,
-  plans,
 }: {
   t: Translator<"landing">;
   answers: EarningsFlowInput;
   needs: PlanNeeds;
   result: ReturnType<typeof computeEarningsFlow>;
   revealRef: React.RefObject<HTMLDivElement | null>;
-  plans?: ReactNode;
 }) {
   /**
    * PRO and MAX, in that order — the two tiers the owner asked to list, and
@@ -1449,15 +1459,6 @@ function Reveal({
           leads the screen, as ruled earlier. */}
       <PlanRecommendation t={t} needs={needs} />
 
-      {/* ═══ THE PLANS, LAST — the landing's cards, inside the reveal ═══════
-          Owner, 2026-09-03: *"Why does this pricing section still exist? I
-          just want you to combine it with the previous type form and screen
-          section."* The landing hands its three cards in through `plans` and
-          they render HERE, after the numbers, the recommendation and the
-          savings — so the completed state is one screen that ends on the
-          offer and its buttons, and there is no second block below the stage.
-          `/pricing/decide` passes nothing and this renders nothing. */}
-      {plans ?? null}
     </div>
   );
 }
