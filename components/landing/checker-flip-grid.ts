@@ -489,3 +489,29 @@ function swellFrom(progress: number, revealEnd: number): number {
   if (u <= 0 || u >= 1) return 1;
   return 1 + SWELL.amount * Math.sin(Math.PI * u);
 }
+
+// ─── The settled field's edges ───────────────────────────────────────────────
+
+/**
+ * A cell edge, in whole DEVICE pixels.
+ *
+ * ⚠️ THIS IS THE WHOLE REASON THE SEAMS ARE GONE, AND IT IS ONE `Math.round`.
+ * The settled cells are not painted one at a time any more; `CheckerFlip`
+ * unions their rects into ONE clip region, fills it white once and strokes the
+ * wave pattern across it once. That only works if the union has no interior
+ * boundary — and it has none precisely because the right edge of cell `k` and
+ * the left edge of cell `k + 1` are BOTH `snapEdge(k + 1, …)`, the identical
+ * expression on the identical inputs, so they are the identical integer.
+ *
+ * Cell widths are routinely fractional (375 / 8 = 46.875 css, 93.75 device
+ * pixels at DPR 2) and that is what defeated three earlier attempts: a rect
+ * ending at x.75 and the next starting at x.75 are composited as two shapes,
+ * and the antialiasing writes a lighter pixel between them however far they are
+ * bled into one another. Snapped to integers they are one shape.
+ *
+ * `index` is the edge's column (or row) index, 0..cols; `cell` is the cell side
+ * in CSS pixels; `dpr` is the canvas's device pixel ratio.
+ */
+export function snapEdge(index: number, cell: number, dpr: number): number {
+  return Math.round(index * cell * dpr);
+}

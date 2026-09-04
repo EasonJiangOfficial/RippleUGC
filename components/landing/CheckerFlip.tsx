@@ -35,9 +35,41 @@
  * and every frame is drawn from `checker-flip-grid.ts`'s pure functions. The
  * whole grid is redrawn on each progress change (≤ 200 cells, a few hundred
  * curves — well under a millisecond) and NOT redrawn when progress has not
- * moved; there are no per-frame allocations: the one Path2D of the settled mark
- * is built once, and cells mid-calm trace their bands straight onto the
- * context.
+ * moved; there are no per-frame allocations.
+ *
+ * ═══ A SETTLED CELL IS NOT A CELL ANY MORE ═════════════════════════════════
+ * Owner: *"once everything flips over to the logo, it should look like waves
+ * ... make it look like actual waves."* A wave does not stop at a tile edge, and
+ * for three builds this one did: every settled cell drew its own white fill and
+ * its own four band segments, clipped to its own rect, and however carefully the
+ * rects were bled into one another (a half-pixel of overlap, square caps to
+ * re-stroke what the neighbour's fill covered) the review still measured a light
+ * 1px line down every seam at devicePixelRatio 1 and on the phone. Sub-pixel
+ * cell edges cannot be made to vanish by overlapping paint; each seam is a
+ * COMPOSITING boundary, and antialiasing writes a lighter pixel there whatever
+ * is on both sides of it.
+ *
+ * So there are no settled cells. There is ONE FIELD:
+ *
+ *   1. the union of every settled cell's rect, each edge snapped to a whole
+ *      DEVICE pixel by the identical expression on both sides, so the rects
+ *      share exact edges and the union is a single region with no interior
+ *      boundary at all;
+ *   2. filled white ONCE, and clipped to;
+ *   3. the wave pattern stroked ONCE across the whole canvas — each band is one
+ *      continuous chain of cubics from x=0 to x=cols, phase-continuous across
+ *      every column, so a band crosses a former seam as a single stroked path
+ *      and there is nothing at the seam to antialias.
+ *
+ * There is no bleed constant left, and no butt-cap gap, because there is no
+ * per-cell paint to join up. Once every cell has settled the union is the whole
+ * frame and even the clip is skipped.
+ *
+ * Only a cell that is CURRENTLY TURNING is drawn on its own — it has to be, it
+ * is a card at an angle. It samples the SAME global pattern (its bands' heights
+ * come from the same `amplitudeAt(pointDelay(...))` at the same global cell
+ * boundaries), so a cell arriving at its back face is the field it is about to
+ * join.
  *
  * ═══ HOW A TILE TURNS: A TWO-FACED CARD ════════════════════════════════════
  * Owner, from a capture of a live state: *"when the square turns it looks like
@@ -66,7 +98,6 @@ import {
   MARK_RISE,
   MARK_STROKE,
   PHASE_A_END,
-  RIPPLE_MARK_D,
   amplitudeAt,
   cellMirrorX,
   cellReveal,
@@ -75,6 +106,7 @@ import {
   markBands,
   pointDelay,
   rowsForFrame,
+  snapEdge,
   stillWater,
 } from "./checker-flip-grid";
 
@@ -105,26 +137,6 @@ const BLUE = "var(--landing-blue, #002FA7)";
 const BLUE_FALLBACK = "#002FA7";
 const WHITE = "#FFFFFF";
 
-/**
- * Settled faces bleed half a pixel past their cell on every side. Fractional
- * cells (375/8 is not clean) put edges on sub-pixel boundaries, and a stroke
- * clipped at one and continued in the neighbour leaves a lighter pixel column
- * at the seam. Overlapping the clips by 0.5px removes it; a turning face is
- * narrower than its cell anyway and needs none.
- *
- * ⚠️ THE STROKES MUST REACH INTO THE BLEED TOO, OR THE BLEED IS THE HAIRLINE.
- * Cells paint left to right, so a cell's white fill covers the last half-pixel
- * of the cell before it — including that cell's bands — and its own bands,
- * drawn from its edge with butt caps, left the strip white: a 1-device-pixel
- * white line down every seam, through every blue band, measured on the review
- * capture at all 17 interior seams. The caps are SQUARE now: each band
- * overhangs its cell by half a stroke width, horizontally (the bands are flat
- * at the edges), and the clip trims that to the bleed. The half-pixel a
- * neighbour paints over is re-stroked by the neighbour's own overhang at the
- * same height.
- */
-const FACE_BLEED = 0.5;
-
 /** Perspective distance for a turning card, in cell sides. Five is a card held at arm's length. */
 const PERSPECTIVE = 5;
 
@@ -133,8 +145,22 @@ const PITCH = 1 / MARK_BANDS;
 const RISE = MARK_RISE * PITCH;
 const BAND_COUNT = markBands(1).length;
 const BAND_FIRST = -(BAND_COUNT - MARK_BANDS) / 2;
-/** Scratch for one cell's endpoint amplitudes: `[x0, x1]` per band. Module-level so a frame allocates nothing. */
-const AMP = new Float64Array(2 * BAND_COUNT);
+/**
+ * How many band centres lie outside the frame but still lean into it. The same
+ * number the per-cell family spills by, so the global chain and a turning cell
+ * draw the identical set of bands.
+ */
+const BAND_SPILL = -BAND_FIRST;
+
+/** Scratch for one turning cell's endpoint amplitudes: `[x0, x1]` per band. Module-level so a frame allocates nothing. */
+const CELL_AMP = new Float64Array(2 * BAND_COUNT);
+
+/**
+ * Scratch for ONE global band's height at every column boundary, `cols + 1`
+ * entries. {@link columnsForWidth} returns at most 18, so 32 is a ceiling no
+ * viewport can reach; the paint loop asserts nothing and simply reuses it.
+ */
+const EDGE_Y = new Float64Array(32);
 
 type Grid = {
   cols: number;
@@ -172,7 +198,6 @@ export default function CheckerFlip({
   const frameRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
-  const markRef = useRef<Path2D | null>(null);
   const blueRef = useRef(BLUE_FALLBACK);
   const lastProgress = useRef(Number.NaN);
 
@@ -219,9 +244,6 @@ export default function CheckerFlip({
     ctxRef.current = ctx;
     if (!ctx) return;
     ctx.setTransform(grid.dpr, 0, 0, grid.dpr, 0, 0);
-    if (typeof Path2D !== "undefined" && !markRef.current) {
-      markRef.current = new Path2D(RIPPLE_MARK_D);
-    }
     const token = getComputedStyle(canvas).getPropertyValue("--landing-blue").trim();
     if (token) blueRef.current = token;
     lastProgress.current = Number.NaN;
@@ -252,9 +274,8 @@ export default function CheckerFlip({
       if (Math.abs(progress - lastProgress.current) < 1e-4) return;
       lastProgress.current = progress;
 
-      const { cols, rows, cell, width, height } = grid;
+      const { cols, rows, cell, width, height, dpr } = grid;
       const blue = blueRef.current;
-      const mark = markRef.current;
 
       // ⚠️ THE GROUND IS THE FIELD'S COLOUR, NOT ALWAYS WHITE. While any cell is
       // still turning the ground is blue: a turning card draws only its faces,
@@ -272,99 +293,151 @@ export default function CheckerFlip({
       // `stillWater`): once both are gone the frame is white and stays so.
       const still = stillWater(progress);
       if (still.alpha <= 0 || still.width <= 0) return;
-      ctx.lineCap = "square";
+      // ⚠️ `lineCap` IS "butt", NOT "square". A global band is ONE path from the
+      // left edge of the frame to the right, so the only caps in the whole
+      // frame are the two off-canvas ones; the square caps the per-cell build
+      // needed (to re-paint the half-pixel a neighbour's fill had covered) no
+      // longer have anything to repair, and inside a turning card they would
+      // print a stub of stroke past the card's edge.
+      ctx.lineCap = "butt";
+      ctx.lineJoin = "round";
       ctx.strokeStyle = blue;
       ctx.lineWidth = MARK_STROKE * still.width;
+      // Safe before the white fills below: `stillWater` holds alpha at 1 until
+      // STILL_AT (0.9), long after the last cell settles, so no fill is ever
+      // translucent over blue.
       ctx.globalAlpha = still.alpha;
 
+      // ── THE SETTLED FIELD: ONE REGION, ONE PATTERN ─────────────────────────
+      // Not one region per cell. See the header: a per-cell seam is a
+      // compositing boundary and antialiasing writes a light pixel down it at
+      // DPR 1 and on a phone's fractional cell, however the paint is bled.
+      const everySettled = progress >= PHASE_A_END;
+      ctx.save();
+      let fieldExists = everySettled;
+      if (!everySettled) {
+        // The union of the settled cells' rects, in DEVICE pixels. Both sides
+        // of a shared edge round the identical expression, so the edge is the
+        // same whole pixel from both cells: the union has no interior boundary.
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.beginPath();
+        for (let row = 0; row < rows; row++) {
+          for (let col = 0; col < cols; col++) {
+            if (cellReveal(progress, row, col, rows, cols) < 1) continue;
+            const x0 = snapEdge(col, cell, dpr);
+            const x1 = snapEdge(col + 1, cell, dpr);
+            const y0 = snapEdge(row, cell, dpr);
+            const y1 = snapEdge(row + 1, cell, dpr);
+            ctx.rect(x0, y0, x1 - x0, y1 - y0);
+            fieldExists = true;
+          }
+        }
+        if (fieldExists) {
+          ctx.fillStyle = WHITE;
+          ctx.fill();
+          ctx.clip();
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      if (fieldExists) {
+        // One cell = one unit, so the band family is the same numbers a cell
+        // uses and the stroke width is in cell units, as it always was.
+        ctx.scale(cell, cell);
+        ctx.beginPath();
+        const lastBand = rows * MARK_BANDS + BAND_SPILL - 1;
+        for (let m = -BAND_SPILL; m <= lastBand; m++) {
+          const centre = (m + 0.5) * PITCH;
+          // The band's height at every column boundary. The sign alternates
+          // because odd columns show the mark mirrored (`cellMirrorX`): a band
+          // climbs across an even column and descends across an odd one, which
+          // is what makes the family a sinusoid two cells long rather than a
+          // row of icons. The amplitude is the CONTINUOUS field at that
+          // boundary, so the calming never steps from one column to the next.
+          for (let j = 0; j <= cols; j++) {
+            const amp = amplitudeAt(progress, pointDelay(j, centre, rows, cols));
+            EDGE_Y[j] = centre + (j % 2 === 0 ? amp : -amp) * RISE * 0.5;
+          }
+          ctx.moveTo(0, EDGE_Y[0]);
+          for (let j = 0; j < cols; j++) {
+            // Flat at both ends (both control points share their endpoint's
+            // height), so consecutive segments meet with matching slope and
+            // the chain is smooth through every former seam.
+            ctx.bezierCurveTo(j + 0.5, EDGE_Y[j], j + 0.5, EDGE_Y[j + 1], j + 1, EDGE_Y[j + 1]);
+          }
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // ── THE CELLS STILL TURNING ────────────────────────────────────────────
+      // Only these are drawn one at a time, because only these are at an angle.
+      if (everySettled) return;
       for (let row = 0; row < rows; row++) {
         for (let col = 0; col < cols; col++) {
-          const x = col * cell;
-          const y = row * cell;
           const reveal = cellReveal(progress, row, col, rows, cols);
 
           // Below 90°: ONLY the front face. A blue face narrowing over the
           // blue ground is indistinguishable from the ground, so the cell is
           // simply the ground until the back face shows. Drawing it would be
           // drawing nothing — and drawing a white ground here is the "white
-          // square behind the icon" the owner rejected.
-          if (reveal < 0.5) continue;
+          // square behind the icon" the owner rejected. At or past 1 the cell
+          // is part of the field above and is not a cell any more.
+          if (reveal < 0.5 || reveal >= 1) continue;
 
-          // The amplitude of each band, sampled at ITS TWO ENDPOINTS on the
-          // cell's left and right edges, at the band's own height. Neighbours
-          // sample the same points, so every band is continuous across every
-          // seam at every instant (see `amplitudeAt`). No allocation: the
-          // scratch array is module-level.
+          // The amplitude of each band at ITS TWO ENDPOINTS, on the cell's own
+          // global column boundaries — the SAME samples the global chain takes
+          // there, so the card lands on the field it joins.
           const mirrored = cellMirrorX(row, col);
-          let plain = true;
           for (let i = 0; i < BAND_COUNT; i++) {
             const py = row + (BAND_FIRST + i + 0.5) * PITCH;
             const left = amplitudeAt(progress, pointDelay(col, py, rows, cols));
             const right = amplitudeAt(progress, pointDelay(col + 1, py, rows, cols));
             // In unit coordinates x=0 is the screen-left edge — unless the
             // cell is mirrored, in which case it is the screen-right edge.
-            AMP[2 * i] = mirrored ? right : left;
-            AMP[2 * i + 1] = mirrored ? left : right;
-            if (left !== 1 || right !== 1) plain = false;
+            CELL_AMP[2 * i] = mirrored ? right : left;
+            CELL_AMP[2 * i + 1] = mirrored ? left : right;
           }
-          const settled = reveal >= 1;
 
           ctx.save();
-          ctx.translate(x + cell / 2, y + cell / 2);
-          let faceScale = 1;
-          if (settled) {
-            // The settled back face: white, bled half a pixel over the seams,
-            // and the mark clipped to it. The fill is not optional — during
-            // phase A the ground under it is blue.
-            ctx.beginPath();
-            ctx.rect(-cell / 2 - FACE_BLEED, -cell / 2 - FACE_BLEED, cell + 2 * FACE_BLEED, cell + 2 * FACE_BLEED);
-            ctx.fillStyle = WHITE;
-            ctx.fill();
-            ctx.clip();
-          } else {
-            // Past 90°: ONLY the back face, scaled by |cos θ| and clipped.
-            // A card turning about its vertical axis, seen in perspective:
-            // the edge swinging toward the viewer is taller and further out,
-            // the edge swinging away shorter and nearer the centre. Without
-            // this the turn reads as a bar chart, not a card.
-            const theta = Math.PI * reveal;
-            const hw = cell / 2;
-            const z = hw * Math.sin(theta);
-            const sL = PERSPECTIVE / (PERSPECTIVE + z / cell);
-            const sR = PERSPECTIVE / (PERSPECTIVE - z / cell);
-            const c = Math.abs(Math.cos(theta));
-            const xL = -hw * c * sL;
-            const xR = hw * c * sR;
-            // The part of the cell the card does not yet cover is the blue
-            // ground — the slot it is turning in. Nothing is drawn there.
-            ctx.beginPath();
-            ctx.moveTo(xL, -hw * sL);
-            ctx.lineTo(xR, -hw * sR);
-            ctx.lineTo(xR, hw * sR);
-            ctx.lineTo(xL, hw * sL);
-            ctx.closePath();
-            ctx.fillStyle = WHITE;
-            ctx.fill();
-            ctx.clip();
-            ctx.translate((xL + xR) / 2, 0);
-            faceScale = (xR - xL) / cell;
-          }
-          ctx.scale(faceScale * cell, cell);
+          ctx.translate(col * cell + cell / 2, row * cell + cell / 2);
+          // Past 90°: ONLY the back face, scaled by |cos θ| and clipped.
+          // A card turning about its vertical axis, seen in perspective:
+          // the edge swinging toward the viewer is taller and further out,
+          // the edge swinging away shorter and nearer the centre. Without
+          // this the turn reads as a bar chart, not a card.
+          const theta = Math.PI * reveal;
+          const hw = cell / 2;
+          const z = hw * Math.sin(theta);
+          const sL = PERSPECTIVE / (PERSPECTIVE + z / cell);
+          const sR = PERSPECTIVE / (PERSPECTIVE - z / cell);
+          const c = Math.abs(Math.cos(theta));
+          const xL = -hw * c * sL;
+          const xR = hw * c * sR;
+          // The part of the cell the card does not yet cover is the blue
+          // ground — the slot it is turning in. Nothing is drawn there.
+          ctx.beginPath();
+          ctx.moveTo(xL, -hw * sL);
+          ctx.lineTo(xR, -hw * sR);
+          ctx.lineTo(xR, hw * sR);
+          ctx.lineTo(xL, hw * sL);
+          ctx.closePath();
+          ctx.fillStyle = WHITE;
+          ctx.fill();
+          ctx.clip();
+          ctx.translate((xL + xR) / 2, 0);
+          ctx.scale(xR - xL, cell);
           if (mirrored) ctx.scale(-1, 1);
           ctx.translate(-0.5, -0.5);
-          if (plain && mark) {
-            ctx.stroke(mark);
-          } else {
-            ctx.beginPath();
-            for (let i = 0; i < BAND_COUNT; i++) {
-              const centre = (BAND_FIRST + i + 0.5) * PITCH;
-              const y0 = centre + (AMP[2 * i] * RISE) / 2;
-              const y1 = centre - (AMP[2 * i + 1] * RISE) / 2;
-              ctx.moveTo(0, y0);
-              ctx.bezierCurveTo(0.5, y0, 0.5, y1, 1, y1);
-            }
-            ctx.stroke();
+          ctx.beginPath();
+          for (let i = 0; i < BAND_COUNT; i++) {
+            const centre = (BAND_FIRST + i + 0.5) * PITCH;
+            const y0 = centre + (CELL_AMP[2 * i] * RISE) / 2;
+            const y1 = centre - (CELL_AMP[2 * i + 1] * RISE) / 2;
+            ctx.moveTo(0, y0);
+            ctx.bezierCurveTo(0.5, y0, 0.5, y1, 1, y1);
           }
+          ctx.stroke();
           ctx.restore();
         }
       }

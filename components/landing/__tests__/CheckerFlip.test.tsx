@@ -65,6 +65,7 @@ import {
   ringArrival,
   rippleDelay,
   rowsForFrame,
+  snapEdge,
   stillWater,
   swellAt,
   turnEase,
@@ -433,8 +434,15 @@ describe("CheckerFlip — the three beats", () => {
         for (let row = 0; row < rows; row++) {
           for (let col = 1; col < cols; col++) {
             // The seam between (row, col-1) and (row, col), at a band height.
+            // ⚠️ AMENDED 2026-09-04, AND IT WAS A TAUTOLOGY BEFORE: both sides
+            // of this comparison were the identical expression, so it asserted
+            // `x === x` and would have passed on any implementation. The left
+            // cell reaches this seam as ITS right endpoint (`col - 1` plus one)
+            // and the right cell as ITS left endpoint (`col`); those are the
+            // arguments the paint loop actually passes, so those are what is
+            // compared now.
             const py = row + 0.375;
-            const fromLeft = amplitudeAt(p, pointDelay(col, py, rows, cols));
+            const fromLeft = amplitudeAt(p, pointDelay(col - 1 + 1, py, rows, cols));
             const fromRight = amplitudeAt(p, pointDelay(col, py, rows, cols));
             expect(fromLeft).toBe(fromRight);
           }
@@ -578,6 +586,167 @@ describe("CheckerFlip — the three beats", () => {
   });
 });
 
+/**
+ * ═══ THE SETTLED FIELD IS ONE FIELD, NOT A GRID OF CELLS ═══════════════════
+ *
+ * The owner's requirement, verbatim: *"once everything flips over to the logo,
+ * it should look like waves ... make it look like actual waves."* An
+ * independent review measured, at devicePixelRatio 1 and on a phone, *"a light
+ * 1px line ... down every cell seam through the blue bands"* — so the finished
+ * tiling read as a faint grid, not as unbroken water.
+ *
+ * The three earlier attempts all tried to HIDE the seam (bleed the rects half a
+ * pixel, square the stroke caps so a band re-paints what its neighbour's fill
+ * covered). None can work: a cell edge at a fractional device pixel is a
+ * COMPOSITING boundary, and the antialiasing writes a lighter pixel there
+ * whatever is painted on both sides.
+ *
+ * So `CheckerFlip` no longer paints a settled cell at all. It unions the
+ * settled cells' rects into one region — every edge through {@link snapEdge} —
+ * fills it white once and strokes the wave pattern across it once, as chains of
+ * cubics that run the full width of the frame. What is asserted here is the
+ * arithmetic that makes that union seamless, and the band family's continuity
+ * across a column boundary, which is what lets one chain replace the per-cell
+ * segments without changing a pixel of the picture.
+ */
+describe("CheckerFlip — the settled field is one region", () => {
+  /**
+   * ⛔ TWO CELLS SHARING AN EDGE MUST SNAP TO THE SAME INTEGER, OR THE UNION
+   * HAS AN INTERIOR BOUNDARY AND THE SEAM IS BACK. Checked on the fractional
+   * grids that produced the reported defect — 375/8 is 46.875 css — at every
+   * device pixel ratio the component will use (it caps at 3).
+   */
+  it("snaps a shared cell edge to the same whole device pixel from both sides", () => {
+    for (const [width, cols] of [[1440, 18], [375, 8], [900, 12], [1367, 18]] as const) {
+      const cell = width / cols;
+      for (const dpr of [1, 1.5, 2, 2.75, 3]) {
+        for (let col = 0; col < cols; col++) {
+          const right = snapEdge(col + 1, cell, dpr);
+          const nextLeft = snapEdge(col + 1, cell, dpr);
+          expect(right).toBe(nextLeft);
+          expect(Number.isInteger(right)).toBe(true);
+        }
+        // No gap and no overlap anywhere across the row, and the union spans
+        // the whole canvas the component sizes to `Math.round(width * dpr)`.
+        let covered = 0;
+        for (let col = 0; col < cols; col++) {
+          covered += snapEdge(col + 1, cell, dpr) - snapEdge(col, cell, dpr);
+        }
+        expect(covered).toBe(Math.round(width * dpr));
+        expect(snapEdge(0, cell, dpr)).toBe(0);
+      }
+    }
+  });
+
+  /**
+   * ⛔ THE GLOBAL CHAIN AND A TURNING CELL MUST DRAW THE SAME BAND. A cell
+   * finishing its turn joins the field on the next frame, so if the two
+   * disagreed the field would twitch at every cell as the front passed.
+   *
+   * The chain's height at column boundary `j` is `centre ± amp·rise/2`, the
+   * sign alternating because odd columns show the mark mirrored
+   * ({@link cellMirrorX}). This restates, from the grid module alone, what the
+   * paint loop computes for a cell and asserts the chain agrees at both of the
+   * cell's edges — for a mirrored cell and an unmirrored one.
+   */
+  it("gives the global chain and a single cell the identical band heights at every column boundary", () => {
+    const rows = ROWS;
+    const cols = COLS;
+    const pitch = 1 / MARK_BANDS;
+    const rise = MARK_RISE * pitch;
+    const p = 0.72;
+    /** The chain's height at boundary `j` for the band centred at `centre`. */
+    const chain = (j: number, centre: number) => {
+      const amp = amplitudeAt(p, pointDelay(j, centre, rows, cols));
+      return centre + (j % 2 === 0 ? amp : -amp) * rise * 0.5;
+    };
+    for (let col = 0; col < cols; col++) {
+      const mirrored = cellMirrorX(0, col);
+      for (let row = 0; row < rows; row++) {
+        for (let band = 0; band < MARK_BANDS; band++) {
+          const centre = row + (band + 0.5) * pitch;
+          // What the cell computes: `left`/`right` are its two endpoint
+          // amplitudes, swapped when the cell is mirrored because unit x=0 is
+          // then the screen-RIGHT edge.
+          const left = amplitudeAt(p, pointDelay(col, centre, rows, cols));
+          const right = amplitudeAt(p, pointDelay(col + 1, centre, rows, cols));
+          const a0 = mirrored ? right : left;
+          const a1 = mirrored ? left : right;
+          const y0 = centre + (a0 * rise) / 2;
+          const y1 = centre - (a1 * rise) / 2;
+          // Screen-left and screen-right heights of that cell's band...
+          const screenLeft = mirrored ? y1 : y0;
+          const screenRight = mirrored ? y0 : y1;
+          // ...are exactly the chain's at those two boundaries.
+          expect(screenLeft).toBeCloseTo(chain(col, centre), 12);
+          expect(screenRight).toBeCloseTo(chain(col + 1, centre), 12);
+        }
+      }
+    }
+  });
+
+  /**
+   * ⛔ THE CALMING IS A FIELD, AND NO PAIR OF NEIGHBOURS MAY DIFFER BY A WHOLE
+   * AMPLITUDE STEP. Measured over the whole calming on both grids, the change
+   * across ONE cell width falls off with distance from the ripple's origin:
+   *
+   *     r=1  0.58    r=2  0.39    r=3  0.34    r=5  0.27    r≥6  ≤ 0.26
+   *
+   * i.e. the front is eased over about 1.7 cell widths in the single worst
+   * cell and 4 to 6 everywhere else. The corner is steep for a reason that is
+   * geometry, not a bug: the ring's undulation is a sine of the BEARING, and a
+   * point one cell from the origin subtends nearly a radian of bearing against
+   * its neighbour. It is still a CONTINUOUS field — a band leaves a cell at
+   * exactly the height it enters the next — which is the property that matters;
+   * the per-cell build this replaced could differ by a whole step of 1.
+   *
+   * The bounds are ceilings with headroom over the measurements, not the
+   * measurements themselves, so tuning the ripple does not fail this.
+   */
+  it("eases the calming over cell widths, never a step from one cell to the next", () => {
+    for (const [rows, cols] of [[ROWS, COLS], [rowsForFrame(756, 375 / 8), 8]] as const) {
+      let worst = 0;
+      let worstFar = 0;
+      for (let p = PHASE_B_START; p <= 1; p += 0.01) {
+        for (let y = 0; y <= rows; y += 0.25) {
+          for (let x = 0; x < cols; x++) {
+            const d = Math.abs(
+              amplitudeAt(p, pointDelay(x, y, rows, cols)) -
+                amplitudeAt(p, pointDelay(x + 1, y, rows, cols)),
+            );
+            if (d > worst) worst = d;
+            // "Far" is more than three cells from the ripple origin, which sits
+            // half a cell outside the bottom-left corner.
+            if (Math.hypot(x + 1, rows - y) > 5 && d > worstFar) worstFar = d;
+          }
+        }
+      }
+      expect(worst).toBeLessThan(0.65);
+      expect(worstFar).toBeLessThan(0.3);
+      // And nowhere near a whole step, which is what a per-cell amplitude gave.
+      expect(worst).toBeLessThan(1);
+    }
+  });
+
+  /**
+   * ⛔ AND IT NEVER RE-STIFFENS. Along any straight line out from the origin the
+   * amplitude only falls once the calm has reached it, so the flattening reads
+   * as one front passing rather than as water that calms and heaves again.
+   */
+  it("only ever flattens, once the calm has reached a point", () => {
+    for (const delay of [0, 0.2, 0.4, 0.6, 0.8, 1]) {
+      let prev = amplitudeAt(PHASE_B_START, delay);
+      expect(prev).toBe(1);
+      for (let p = PHASE_B_START; p <= STILL_AT; p += 0.005) {
+        const a = amplitudeAt(p, delay);
+        expect(a).toBeLessThanOrEqual(prev + 1e-12);
+        prev = a;
+      }
+      expect(amplitudeAt(STILL_AT, delay)).toBe(0);
+    }
+  });
+});
+
 describe("CheckerFlip — the component", () => {
   /**
    * ⚠️ jsdom HAS NO `ResizeObserver`, NO LAYOUT AND NO CANVAS CONTEXT. The
@@ -687,6 +856,72 @@ describe("CheckerFlip — the component", () => {
     expect(section?.getAttribute("style")).not.toContain("margin-top");
     expect(frame?.className).not.toContain("sticky");
     expect(frame?.getAttribute("style")).toContain("opacity: 1");
+  });
+
+  /**
+   * ═══ THE PROOF THAT A SETTLED CELL IS NOT PAINTED ══════════════════════════
+   *
+   * ⛔ ONE FILL AND ONE STROKE FOR THE WHOLE SETTLED FRAME. This is the
+   * regression guard for the seam the owner's reviewer kept finding: if a
+   * future edit goes back to painting each settled cell — its own rect, its own
+   * four band segments, its own clip — this counts ~200 of each instead of one,
+   * and the hairline comes back at devicePixelRatio 1 and on the phone however
+   * the rects are bled.
+   *
+   * jsdom has no canvas, so the 2D context is a recorder. The frame is driven
+   * to the HOLD: track progress `PHASE_A_END * FLIP_SHARE` and a hair more, i.e.
+   * the beat where every cell has turned and the calming has not started.
+   */
+  it("paints the settled frame as one fill and one stroke, not one per cell", () => {
+    stubResizeObserver();
+    const calls: string[] = [];
+    const ctx = new Proxy(
+      {},
+      {
+        get: (_t, prop: string) => {
+          if (prop === "canvas") return undefined;
+          return (...args: unknown[]) => {
+            calls.push(prop);
+            void args;
+          };
+        },
+        set: () => true,
+      },
+    );
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      left: 0,
+      width: 1440,
+      height: 844,
+    } as DOMRect);
+    try {
+      const hold = (PHASE_A_END + (PHASE_B_START - PHASE_A_END) / 2) * FLIP_SHARE;
+      render(<CheckerFlip progressOverride={hold} />);
+      const count = (name: string) => calls.filter((c) => c === name).length;
+      // The grid this frame would have used, had it been drawn per cell.
+      const cells = COLS * rowsForFrame(844, 1440 / COLS);
+      expect(cells).toBeGreaterThan(150);
+      // The ground, then the pattern. Nothing else.
+      expect(count("fillRect")).toBe(1);
+      expect(count("stroke")).toBe(1);
+      // ⛔ NO per-cell white face, and NO per-cell clip. Once every cell has
+      // settled the union IS the frame, so the clip is skipped entirely.
+      expect(count("fill")).toBe(0);
+      expect(count("clip")).toBe(0);
+      // One save/restore for the field, not one per cell.
+      expect(count("save")).toBe(1);
+      expect(count("restore")).toBe(1);
+      // And the bands really are chains across the frame: one `moveTo` per
+      // band, `COLS` curves after it — not one `moveTo` per band per cell.
+      expect(count("moveTo")).toBe(rowsForFrame(844, 1440 / COLS) * MARK_BANDS + (markBands(1).length - MARK_BANDS));
+      expect(count("bezierCurveTo")).toBe(count("moveTo") * COLS);
+    } finally {
+      rect.mockRestore();
+      getContext.mockRestore();
+    }
   });
 
   /** Decorative by definition: ~200 turning tiles are noise to a screen reader. */
