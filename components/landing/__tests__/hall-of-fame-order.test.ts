@@ -63,6 +63,11 @@ describe("hall of fame — the shipped point file", () => {
     const bin = readFileSync(join(dir, "points.bin"));
     expect(bin.length).toBe(m.images * m.points * 5);
     expect(m.images).toBe(18);
+    // 2026-09-04, owner: "for the pixel field there needs to be more pixels ...
+    // the images the pixels are creating don't have enough detail" — the budget
+    // went 7,000 → 17,000 a card, so the file is 18 × 17,000 × 5 = 1,530,000 B.
+    expect(m.points).toBe(17000);
+    expect(bin.length).toBe(1_530_000);
     expect(m.aspect).toBeGreaterThan(0.4);
     expect(m.aspect).toBeLessThan(0.8);
     // The owner's photos must not ship: nothing but the two data files here.

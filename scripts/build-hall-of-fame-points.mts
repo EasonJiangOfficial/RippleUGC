@@ -6,13 +6,13 @@
  * reference images in terms of what to form into."*
  *
  * So the photos never ship. Each card (a blue-on-white engraving, 941×1672)
- * becomes exactly `N` points placed by error-diffusion dithering over its INK
+ * becomes exactly `N` (17,000) points placed by error-diffusion dithering over its INK
  * map (darkness, with the edges boosted so a face reads, not just its
  * silhouette), jittered off the grid, shuffled, and packed as
  *   x  uint16 (0..65535 → 0..1 of the card width)
  *   y  uint16 (0..65535 → 0..1 of the card height)
  *   ink uint8 (0..255 → how dark the ink is there; the field's alpha)
- * → `public/landing/hall-of-fame/points.bin` (18 × N × 5 bytes) plus a tiny
+ * → `public/landing/hall-of-fame/points.bin` (18 × N × 5 bytes = 1,530,000) plus a tiny
  * manifest. Same N per card, so a morph is a 1:1 point mapping.
  *
  * Run:  npx tsx scripts/build-hall-of-fame-points.mts
@@ -25,9 +25,18 @@ import sharp from "sharp";
 
 const SRC = process.env.SRC ?? "/Users/easonjiangabc/Downloads/Ripple Hall of Fame";
 const OUT = join(process.cwd(), "public/landing/hall-of-fame");
-const N = 7000;
-/** Working raster width; height follows the card's aspect. */
-const W = 176;
+/**
+ * 2026-09-04, owner: *"for the pixel field there needs to be more pixels ...
+ * the images the pixels are creating don't have enough detail"* — 7,000 → 17,000
+ * points per card. Same N for every card, so a morph stays a 1:1 mapping.
+ */
+const N = 17000;
+/**
+ * Working raster width; height follows the card's aspect. Raised with N
+ * (176 → 264) so the dither has ~7 cells per point to place detail in; at the
+ * old width the eyes and jaw of a 17,000-point face landed on the same cells.
+ */
+const W = 264;
 /**
  * The frame every card is placed in (16 of the 18 are 941×1672; two are a
  * little wider). A wider card fits the frame's width and is centred
