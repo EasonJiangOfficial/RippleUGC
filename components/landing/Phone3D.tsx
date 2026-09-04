@@ -635,10 +635,18 @@ async function loadModel(): Promise<{ group: THREE.Group; screen: ScreenSpec; fr
         // front of the model's face"* — it was; it is not any more.
         if (m === front) return std;
         if ("envMapIntensity" in std) std.envMapIntensity = 0.45;
-        if (/glass/i.test(x.name) && "transmission" in std) {
-          (std as THREE.MeshPhysicalMaterial).transmission = 0;
-          std.transparent = false;
-          std.opacity = 1;
+        if (/glass/i.test(x.name)) {
+          // The lenses and the camera glass: dark, glossy, no transmission
+          // (a transmissive material under this environment rendered as a
+          // white sheet and, on the lens, as noise).
+          return new THREE.MeshPhysicalMaterial({
+            color: /blue/i.test(x.name) ? 0x0a1626 : 0x05070a,
+            metalness: 0.3,
+            roughness: 0.08,
+            clearcoat: 1,
+            clearcoatRoughness: 0.05,
+            envMapIntensity: 1.2,
+          });
         }
         return std;
       });
@@ -776,10 +784,11 @@ function poseAt(
   hover: { y: number; rz: number },
 ): Pose {
   const hidden: Pose = { visible: false, x: 0, y: 0, h: 1, rx: 0, ry: 0, rz: 0, t: 0, screen: "video", interactive: false };
-  // ⛔ THE HARD WINDOW. Outside the statement's track and the ribbon's track
-  // the phone does not exist, whatever the phases below would compute: never
-  // over the hero, the checkerboard, the cards or the pricing.
-  if (scrollY < L.stTop || scrollY >= L.rbTop + L.rbH - H) return hidden;
+  // ⛔ THE HARD WINDOW. Past the ribbon's track the phone does not exist,
+  // whatever the phases below would compute: never over the checkerboard,
+  // the cards or the pricing. Its start is the sticker slot coming on screen
+  // (phase 1), never the hero.
+  if (scrollY >= L.rbTop + L.rbH - H) return hidden;
   const restH = H * (W <= COMPACT_MAX_WIDTH ? RIBBON_HEIGHT.compact : RIBBON_HEIGHT.wide);
   const centre = { x: W / 2, y: L.nav + (H - L.nav) / 2 };
 
@@ -859,8 +868,13 @@ function poseAt(
     const exit = Number.parseFloat(
       L.sticker.closest("[data-statement-progress]")?.getAttribute("data-statement-progress") ?? "",
     );
-    if (!Number.isFinite(exit) || exit <= 0) return hidden;
     const a = rectOf(L.sticker);
+    // Drawn in the slot from the moment the slot is on screen — the photo
+    // sticker hides itself while this canvas is live, so an empty slot is the
+    // one thing that must never happen. Owner: *"Why isn't the phone sticker
+    // there?"*
+    if (a.y + a.h / 2 < 0 || a.y - a.h / 2 > H) return hidden;
+    if (!Number.isFinite(exit)) return hidden;
     const ph = L.scenePhone.getBoundingClientRect();
     const st = L.stage.getBoundingClientRect();
     const b = {
@@ -1003,9 +1017,15 @@ export default function Phone3D() {
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMappingExposure = 0.9;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(renderer.domElement);
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      // Without a GPU the sticker photo is the phone again.
+      delete document.documentElement.dataset.phone3d;
+    };
+    renderer.domElement.addEventListener("webglcontextlost", onLost);
 
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -1013,7 +1033,7 @@ export default function Phone3D() {
     // Owner: *"There should be more dramatic lighting on the 3D model."* A
     // strong key from the top-left with a visible falloff across the back, a
     // cool rim on the right edge, and little ambient so the shadows are deep.
-    const key = new THREE.DirectionalLight(0xfff1e0, 3.4);
+    const key = new THREE.DirectionalLight(0xfff1e0, 2.0);
     key.position.set(-1.2, 1.4, 1.0);
     scene.add(key);
     const rim = new THREE.DirectionalLight(0xbcd4ff, 2.0);
@@ -1040,17 +1060,64 @@ export default function Phone3D() {
     let frontMesh: THREE.Mesh | null = null;
     let currentTex: THREE.Texture | null = null;
     let outline: THREE.Group | null = null;
-    const orient = (tex: THREE.Texture) => {
-      // The model's front-glass UVs are upside down relative to the texture:
-      // measured on the page 2026-09-03, an un-mirror (`repeat.x = -1`) left
-      // the recording's status bar at the bottom, and a half turn on top of
-      // it left the text backwards. A half turn ALONE reads right on both
-      // the recording and the reels — the glass is not mirrored, only
-      // inverted.
-      tex.center.set(0.5, 0.5);
-      tex.rotation = Math.PI;
+    let modelReady = false;
+    /**
+     * Fit the texture to the model's front glass WITHOUT stretching. The
+     * glass's UVs are a clean 0..1 rect over a 7.234 × 15.386 face (aspect
+     * 0.470); the recording is 720 × 1566 (0.460) and the reels canvas 540 ×
+     * 1170 (0.462), so the glass is a hair wider — the texture is cropped
+     * top and bottom to keep its own aspect (`repeat`/`offset`), never scaled
+     * unevenly. Then the half turn: the glass's UVs run inverted relative to
+     * the texture (measured with a test pattern: the "R" and the up-arrow read
+     * right after a 180° turn about the centre; no mirror).
+     */
+    /**
+     * ═══ THE FACE'S UV RECT, MEASURED, NOT ASSUMED ════════════════════════
+     * A ruler texture (columns 0–9 across u, rows A–J up v) drawn onto the
+     * front glass at the identity transform read, 2026-09-03: columns 4→0
+     * from the glass's LEFT edge to its RIGHT (u runs 0.5 → 0, mirrored),
+     * rows A→I from the BOTTOM to the top (v runs 0 → ~0.87, inverted). So
+     * the visible face is u ∈ [0, 0.5], v ∈ [0, 0.87], both axes reversed —
+     * which is why "un-mirror" and "half turn" each fixed one axis and left
+     * the picture cut in half. The transform is written straight into the
+     * texture matrix: t = (1 − 2u, 1 − v / 0.87). Owner: *"the video footage
+     * is being stretched and upside down"* / *"mirror the footage
+     * horizontally"* — both are this rect.
+     */
+    const FACE_U_SPAN = 0.5;
+    const FACE_V_SPAN = 0.87;
+    const fit = (tex: THREE.Texture, texAspect: number, glassAspect: number) => {
+      // Keep the picture's own aspect: crop the axis the glass has less of.
+      let sx = 1;
+      let sy = 1;
+      let ox = 0;
+      let oy = 0;
+      if (glassAspect > texAspect) {
+        sy = texAspect / glassAspect;
+        oy = (1 - sy) / 2;
+      } else {
+        sx = glassAspect / texAspect;
+        ox = (1 - sx) / 2;
+      }
+      tex.matrixAutoUpdate = false;
+      // t = crop( face → [0,1] ), with face u reversed over its span and v
+      // reversed over its span.
+      tex.matrix.set(
+        -sx / FACE_U_SPAN, 0, ox + sx,
+        0, -sy / FACE_V_SPAN, oy + sy,
+        0, 0, 1,
+      );
+      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.needsUpdate = true;
     };
+    let glassAspect = ASPECT;
+    const texAspectOf = (tex: THREE.Texture) => {
+      const im = tex.image as { videoWidth?: number; videoHeight?: number; width?: number; height?: number } | undefined;
+      const w = im?.videoWidth || im?.width || 0;
+      const h = im?.videoHeight || im?.height || 0;
+      return w && h ? w / h : 720 / 1566;
+    };
+    const orient = (tex: THREE.Texture) => fit(tex, texAspectOf(tex), glassAspect);
     const applyScreen = (tex: THREE.Texture) => {
       if (frontMesh) {
         orient(tex);
@@ -1084,14 +1151,22 @@ export default function Phone3D() {
           outline = stickerOutline(glb.group);
           phone.add(outline);
           if (glb.front) {
+            const fbox = new THREE.Box3().setFromObject(glb.front);
+            const fsz = new THREE.Vector3();
+            fbox.getSize(fsz);
+            if (fsz.y > 0) glassAspect = fsz.x / fsz.y;
             // The screen IS the model's front glass: flush, clipped by the
             // mesh's own outline, no slab. The plane path is only for the slab.
             if (screenGroup) phone.remove(screenGroup);
             screenGroup = null;
             screenMat = null;
             frontMesh = glb.front;
+            if (process.env.NODE_ENV !== "production") {
+              (window as unknown as { __phone3dFront?: THREE.Mesh }).__phone3dFront = frontMesh;
+            }
             frontMesh.material = screenMaterial(videoTex ?? reelsTex);
             applyScreen(videoTex ?? reelsTex);
+            modelReady = true;
           } else {
             mountScreen(glb.screen);
           }
@@ -1230,9 +1305,29 @@ export default function Phone3D() {
       // reel per `REEL_SECONDS` from the `reels` cue.
       if (p.screen === "reels" && reels) reels.step((p.t - SCREEN_CUES.reels) / REEL_SECONDS, dt);
       renderer.render(scene, camera);
+      // The statement's sticker <img> hides itself while this is set — and it
+      // is set only after the loaded model has actually been drawn, so the
+      // photo stays until the 3D phone is really there. Owner: *"why is the
+      // phone image still there"* (both showing) and *"Why isn't the phone
+      // sticker there?"* (neither).
+      if (modelReady && document.documentElement.dataset.phone3d !== "live") {
+        document.documentElement.dataset.phone3d = "live";
+      }
     };
     raf = requestAnimationFrame(frame);
     if (process.env.NODE_ENV !== "production") {
+      // Dev only: poke the screen texture's UV transform to settle orientation.
+      (window as unknown as { __phone3dUV?: (o: { rotation: number; rx: number; ry: number; ox: number; oy: number }) => void }).__phone3dUV = (o) => {
+        const tex = currentTex;
+        if (!tex) return;
+        tex.matrixAutoUpdate = true;
+        tex.center.set(0.5, 0.5);
+        tex.rotation = o.rotation;
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(o.rx, o.ry);
+        tex.offset.set(o.ox, o.oy);
+        tex.needsUpdate = true;
+      };
       // Dev only: the drawn phone's bounding box in viewport px, from the
       // canvas's alpha — what the proof harness compares to the target rect.
       (window as unknown as { __phone3dBBox?: () => number[] | null }).__phone3dBBox = () => {
@@ -1275,6 +1370,8 @@ export default function Phone3D() {
 
     return () => {
       disposed = true;
+      delete document.documentElement.dataset.phone3d;
+      renderer.domElement.removeEventListener("webglcontextlost", onLost);
       cancelAnimationFrame(raf);
       window.clearTimeout(relayout);
       window.removeEventListener("resize", resize);
