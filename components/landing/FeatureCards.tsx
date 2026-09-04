@@ -185,10 +185,15 @@ function CardBody({
                     //
                     // `backdrop-filter` stays: it costs nothing here and keeps
                     // the plate honest if anything is ever scrolled under it.
-                    backdropFilter: "blur(20px) saturate(150%)",
-                    WebkitBackdropFilter: "blur(20px) saturate(150%)",
+                    // 2026-09-04, owner: "make the feature cards more
+                    // translucent glass, they're too see-through right now"
+                    // — frosted, not clear: a milky white fill and a deeper
+                    // blur so the water grid reads THROUGH the plate rather
+                    // than the plate vanishing into it.
+                    backdropFilter: "blur(28px) saturate(140%)",
+                    WebkitBackdropFilter: "blur(28px) saturate(140%)",
                     background:
-                      "linear-gradient(160deg, rgba(9, 9, 11, 0.034), rgba(9, 9, 11, 0.014))",
+                      "linear-gradient(160deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.6))",
                     border: "1px solid rgba(255, 255, 255, 0.9)",
                     boxShadow: [
                       "inset 0 1px 0 rgba(255, 255, 255, 0.95)",
@@ -526,9 +531,19 @@ function WaveCard({
    * spring after the gate is what makes the release an arrival rather than a
    * pop — by the time it opens, `selfScroll` may already read 1.
    */
-  const gatedRaw = useTransform([selfScroll, progress], ([s, st]) =>
-    (st as number) >= 0.995 ? (s as number) : 0,
-  );
+  // 2026-09-04, owner: "there's a breakpoint at the first feature card that
+  // hits, then the rest of the cards appear — that shouldn't be happening,
+  // the first card yes appears first but the others should come in soon
+  // after." The gate used to open only when the stage had fully finished and
+  // then wait for each card's own scroll trigger, which read as a stop. Now
+  // the later cards ride the stage's own last 40% (the hero card is mostly in
+  // by 0.6), cascading straight behind it on their bento delays, and a card
+  // still below the fold on a short viewport keeps its own scroll trigger.
+  const gatedRaw = useTransform([selfScroll, progress], ([s, st]) => {
+    const stage = st as number;
+    if (stage < 0.6) return 0;
+    return Math.max(s as number, (stage - 0.6) / 0.4);
+  });
   const selfProgress = useSpring(gatedRaw, WAVE_SPRING_CONFIG);
 
   const driver = staged ? progress : selfProgress;
