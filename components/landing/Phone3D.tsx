@@ -232,64 +232,10 @@ function buildBody(): THREE.Group {
   return g;
 }
 
-/** The apple mark, drawn: a bitten apple with a leaf, white on transparent. */
-function appleMark(): THREE.Texture {
-  const W = 256;
-  const H = 300;
-  const c = document.createElement("canvas");
-  c.width = W;
-  c.height = H;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#fff";
-  ctx.beginPath();
-  ctx.ellipse(96, 178, 84, 96, 0, 0, Math.PI * 2);
-  ctx.ellipse(160, 178, 84, 96, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalCompositeOperation = "destination-out";
-  ctx.beginPath();
-  ctx.ellipse(128, 86, 22, 18, 0, 0, Math.PI * 2);
-  ctx.ellipse(128, 276, 16, 14, 0, 0, Math.PI * 2);
-  ctx.ellipse(232, 150, 46, 50, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalCompositeOperation = "source-over";
-  ctx.beginPath();
-  ctx.moveTo(136, 78);
-  ctx.quadraticCurveTo(150, 30, 196, 24);
-  ctx.quadraticCurveTo(190, 70, 136, 78);
-  ctx.fill();
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
 
-/**
- * The logo on the back of the loaded model, as a decal that CATCHES THE KEY.
- * Owner: *"I can't even see the Apple logo, which is so light."* The model's
- * own mark is baked into a texture at the back's tone, so a dark mirror-like
- * decal is laid over it, centred, at the model's back plane.
- */
-function logoDecal(backZ: number): THREE.Mesh {
-  const mm = 1 / 147.6;
-  const logo = new THREE.Mesh(
-    new THREE.PlaneGeometry(14 * mm, 17 * mm),
-    new THREE.MeshPhysicalMaterial({
-      map: appleMark(),
-      transparent: true,
-      color: 0x6f7a86,
-      metalness: 1,
-      roughness: 0.12,
-      clearcoat: 1,
-      clearcoatRoughness: 0.05,
-      envMapIntensity: 1.6,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    }),
-  );
-  logo.rotation.y = Math.PI;
-  logo.position.set(0, 0.06, backZ - 0.0008);
-  return logo;
-}
+/* 2026-09-04, owner: "what is this weird fake apple logo on top of the real
+   one" — the mirror-dark logo decal that used to be laid over the model's own
+   embossed mark is gone; the Air GLB carries the logo itself. */
 
 /**
  * THE STICKER IS THE MODEL. Owner: *"the sticker for the iPhone obviously
@@ -1341,7 +1287,6 @@ export default function Phone3D() {
           body = glb.group;
           phone.add(body);
           const bb = new THREE.Box3().setFromObject(glb.group);
-          phone.add(logoDecal(bb.min.z));
           outline = stickerOutline(glb.group);
           phone.add(outline);
           if (glb.front) {

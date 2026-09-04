@@ -43,11 +43,8 @@ export default function HallOfFame() {
               style={{
                 aspectRatio: "941 / 1672",
                 maxHeight: "min(78svh, 760px)",
-                // Faint dot grid: the no-WebGL2 picture and the fade-in ground.
-                backgroundImage:
-                  "radial-gradient(circle, color-mix(in srgb, var(--landing-blue) 22%, transparent) 1px, transparent 1.2px)",
-                backgroundSize: "14px 14px",
-                backgroundPosition: "center",
+                // 2026-09-04, owner: "there shouldn't be an empty pixel grid on
+                // the section" — no dot-grid ground; the field alone paints here.
               }}
             >
               <div className="absolute inset-0">
