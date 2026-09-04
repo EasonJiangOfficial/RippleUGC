@@ -101,9 +101,9 @@ type Sticker = { file: string; rest: number; twist: number; overlapEm: number; d
 const STICKERS: Record<"instagram" | "phone" | "coin" | "dollar", Sticker> = {
   // Sits low and barely over the ellipsis so all three dots stay visible.
   instagram: { file: "instagram.webp", rest: -6, twist: 7, overlapEm: 0.1, dropEm: 0.22 },
-  // The phone render already leans ~15°; a near-zero rest keeps it a phone,
-  // not a black slash.
-  phone: { file: "phone.webp", rest: -3, twist: -7, overlapEm: 0.1 },
+  // Owner: *"the right one... iphone 15 blue"* — a flat front-and-back pair
+  // in the Blue finish (Higgsfield), our outline baked on like the others.
+  phone: { file: "phone.webp", rest: -5, twist: -7, overlapEm: 0.1 },
   coin: { file: "coin.webp", rest: -4, twist: 8, overlapEm: 0.14 },
   dollar: { file: "dollar.webp", rest: 6, twist: -6, overlapEm: 0.2 },
 };
