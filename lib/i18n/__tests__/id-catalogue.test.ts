@@ -314,7 +314,10 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // ⚠️ THE GATE'S GUARANTEE DID NOT GO WITH ITS COPY — the cards are still a
   // conditional render behind `flowAnswers`, and there is no second block to
   // scroll to at all now. See the tombstone in lib/i18n/en/landing/page.ts.
-  landing: 402,
+  // 402 -> 403 (2026-09-03): `footer.modelCredit` — the CC BY 4.0 attribution
+  // for the 3D phone ("iPhone Air" by rtql8d on Sketchfab), translated in all
+  // five locales; the owner's licence obligation for shipping the model.
+  landing: 403,
 };
 
 describe("the Indonesian catalogue", () => {

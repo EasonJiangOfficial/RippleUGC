@@ -86,6 +86,7 @@ export const landing = {
 
   // ─── Footer ─────────────────────────────────────────────────────────────
   "footer.tagline": "I-automate ang UGC content workflow mo.",
+  "footer.modelCredit": "3D na modelo ng iPhone Air ni rtql8d sa Sketchfab, CC BY 4.0.",
   "footer.product": "Produkto",
   "footer.pricing": "Presyo",
   "footer.company": "Kumpanya",

@@ -95,3 +95,22 @@ statement's *filming* (*"the word 'film' should be blue and should be in the
 Sloop BD font"*). Never body, never labels, never two words in one line.
 Licensing: the file came from the owner's machine (`lib/fonts/sloop/`); confirm
 a web licence before it ships on the public site, as with the PP faces.
+
+## The 3D phone (owner ruling, 2026-09-03)
+
+- One real model, one canvas: `components/landing/Phone3D.tsx` renders the
+  phone in three.js in a single fixed full-viewport canvas (z-40) and drives it
+  from `scrollY` alone — sticker → word-stack scene → ribbon axis → out of the
+  bottom. The DOM scene phones (`WordStackScenes.tsx`) are stills of the same
+  object (`public/landing/devices/phone-frame.png`, rendered front-on from the
+  model) so the hand-offs swap like for like.
+- **Model and licence.** *iPhone Air* by **rtql8d** on Sketchfab, **CC BY 4.0**
+  — https://sketchfab.com/3d-models/iphone-air-66dd43c1660d430593a31652bd265531
+  — shipped unpacked as `public/landing/devices/iphone-air/model.gltf` + bin + textures — the CSP refuses the blob: URLs a .glb’s embedded textures need (Draco; the decoder is in
+  `public/landing/devices/draco/`). The GLB's `asset.extras` carry the
+  author/licence/source; keep them. The attribution line lives in the landing
+  footer. Owner: *"Use this file… It's the iPhone Air. I'm switching to that
+  instead of the 15."*
+- The screen is ours: a rounded plane over the model's front glass carrying
+  the drawn reels (swiping, spring-smoothed) or, once the owner's recording
+  lands at `public/landing/devices/phone-screen.mp4`, a scroll-scrubbed video.
