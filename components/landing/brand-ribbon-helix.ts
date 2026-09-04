@@ -70,6 +70,23 @@
  */
 
 import type { Brand } from "./brand-ribbon-path";
+import {
+  CAUSTIC_PEAK,
+  PARTICLE_SCROLL_SPAN,
+  SHAFTS,
+  SHAFT_PEAK,
+  TINT_TOWARD_WATER,
+  VIGNETTE_PEAK,
+  buildParticles,
+  causticIntensity,
+  layerScale,
+  lightDepth,
+  lightEnvelope,
+  moteBrightness,
+  particleParallax,
+  shaftIntensity,
+  shaftReach,
+} from "./brand-ribbon-light";
 
 export type HelixConfig = {
   /** Cylinder radius, world units. Sets how wide the loop swings. */
@@ -284,6 +301,360 @@ void main() {
   col = mix(mix(u_ground, col, 0.62), col, near);
   outColor = vec4(col, edge);
 }`;
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * LIGHT FROM ABOVE — an extra pass in this same context, under the band.
+ *
+ * Owner, 2026-09-04: *"the phone in the ribbon looks 3D but the background is
+ * a completely flat color"*, then, picking the option: *"Light from above.
+ * Soft light shafts fall from the top and fade as you go deeper. Slow caustic
+ * light patterns drift across the water. A few small motes and bubbles float,
+ * moving a little with scroll. All of this lives in the ribbon's existing
+ * WebGL layer, so it costs nothing new."*
+ *
+ * ⛔ NO NEW CANVAS AND NO NEW CONTEXT. The page already sits near Chrome's cap
+ * on live WebGL contexts, and the thing evicted when it is crossed is the
+ * hero's water (see `destroy()` below). So this paints into the FAR half's
+ * context, first in the same frame, and the far band, the phone and the near
+ * band all still land on top of it untouched.
+ *
+ * ═══ WHY THE LAYER IS ONE ALPHA BLEND AND NOT AN ADDITIVE ONE ══════════════
+ * The canvas is transparent over the frame's CSS background, and that
+ * background is the water's colour — `--landing-blue` mixing to
+ * `--landing-deep` on `--ribbon-depth`. The browser composites this canvas as
+ *
+ *     out = C·A + bg·(1 − A)
+ *
+ * so there is no additive route to the page's own background, and no way to
+ * DARKEN one (the vignette) by adding to it. Both fall out of one un-
+ * premultiplied pixel if the layer is expressed as "blend the water toward the
+ * light colour by `l`, then darken the result by `v`":
+ *
+ *     A = l·(1 − v) + v          C = tint · l·(1 − v) / A
+ *     ⇒ out = (1 − v) · ( tint·l + bg·(1 − l) )
+ *
+ * which is exactly that, and needs no knowledge of `bg` at all — so the light
+ * keeps working while the water darkens underneath it.
+ *
+ * ⛔ AND IT IS EXACTLY NOTHING AT BOTH SEAMS. `lightEnvelope` is zero at
+ * progress 0 and 1, so `A` is zero, so the fragment is discarded and the frame
+ * composites as flat Klein at the top and flat `--landing-deep` at the bottom.
+ * The word stack hands over the first; `CheckerFlip` opens on the second. A
+ * layer that only faded CLOSE to zero would be a full-width step at a hand-off.
+ */
+
+/** The phase reduced motion freezes at: shafts and caustics mid-sway. */
+const FROZEN_PHASE = 12.5;
+
+/** One run of the caustic net, CSS px at a 1440 frame. */
+const CAUSTIC_CELL = 220 / 1440;
+/** How far that net drifts per second, as a fraction of the frame's width. */
+const CAUSTIC_DRIFT = 8 / 1440;
+
+const LIGHT_VERT = `#version 300 es
+void main() {
+  // A fullscreen triangle from gl_VertexID: no attributes, no buffer, no VAO
+  // state to get wrong between this pass and the band's.
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+function lightFragSource(): string {
+  const beams = SHAFTS.map((s) => {
+    const lean = Math.tan((s.leanDeg * Math.PI) / 180).toFixed(6);
+    const halfW = (s.widthPx / 2 / 1440).toFixed(6);
+    const rate = ((Math.PI * 2) / s.swayPeriod).toFixed(6);
+    return `  beam(uv, yt, ar, ${s.cx.toFixed(4)}, ${lean}, ${halfW}, ${s.end.toFixed(4)}, ${rate}, ${s.swayAmp.toFixed(5)}, ${s.phase.toFixed(4)}, sum);`;
+  }).join("\n");
+
+  return `#version 300 es
+precision highp float;
+uniform vec2 u_res;      // the drawing buffer, device px
+uniform float u_time;    // seconds; frozen for reduced motion
+uniform float u_fade;    // lightEnvelope(progress): 0 at both seams
+uniform float u_reach;   // shaftReach(depth)
+uniform float u_shaft;   // shaftIntensity(depth)
+uniform float u_caustic; // causticIntensity(depth)
+uniform vec3 u_tint;     // white, pulled a little toward the water
+out vec4 outColor;
+
+const float SHAFT_PEAK = ${SHAFT_PEAK.toFixed(4)};
+const float CAUSTIC_PEAK = ${CAUSTIC_PEAK.toFixed(4)};
+const float VIGNETTE_PEAK = ${VIGNETTE_PEAK.toFixed(4)};
+const float CELL = ${CAUSTIC_CELL.toFixed(6)};
+const float DRIFT = ${CAUSTIC_DRIFT.toFixed(6)};
+
+/**
+ * One beam. Gaussian across its width — soft edge to edge, never a stripe —
+ * brightest at the top edge and gone by \`end\`, which \`u_reach\` shortens as
+ * the water gets deeper. \`lean\` is measured in the frame's own width so a
+ * narrow viewport gets the same angle on screen, and every beam leans the same
+ * way because there is one sun.
+ */
+void beam(vec2 uv, float yt, float ar, float cx, float lean, float halfW,
+          float end, float rate, float swayAmp, float phase, inout float sum) {
+  float along = smoothstep(end * u_reach, 0.0, yt);
+  if (along <= 0.0) return;
+  float bx = cx + lean * yt / ar + swayAmp * sin(u_time * rate + phase);
+  // A beam SPREADS as it goes down, the way a shaft from a point above does.
+  // Constant-width beams are what make a light layer read as stripes.
+  float d = (uv.x - bx) / (halfW * (1.0 + yt * 0.9));
+  // 2.772589 = 4·ln2, so the beam is at 1/16 of peak one half-width out.
+  float across = exp(-d * d * 2.772589);
+  float shimmer = 1.0 + 0.035 * sin(u_time * 0.41 + phase * 1.7);
+  sum += across * along * shimmer;
+}
+
+void main() {
+  if (u_fade <= 0.0) discard;
+  vec2 uv = gl_FragCoord.xy / u_res;
+  float yt = 1.0 - uv.y;          // 0 at the top edge, 1 at the bottom
+  float ar = u_res.x / u_res.y;
+
+  float sum = 0.0;
+${beams}
+  // Saturating rather than summing: two beams that cross stay light, they do
+  // not stack into a white patch, and no pixel ever passes SHAFT_PEAK.
+  float shaft = (1.0 - exp(-sum * 1.8)) * SHAFT_PEAK * u_shaft;
+
+  // The classic two-layer sine caustic: four sines, no loop, sharpened into a
+  // thin bright net by the power.
+  vec2 q = vec2(uv.x, uv.y / ar) * (6.2831853 / CELL);
+  float dr = u_time * DRIFT * (6.2831853 / CELL);
+  float c = sin(q.x + dr) * sin(q.y * 1.07 - dr * 0.8)
+          + sin((q.x + q.y) * 0.68 - dr * 0.6) * sin((q.x - q.y) * 0.61 + dr * 0.9);
+  c = clamp(c * 0.25 + 0.5, 0.0, 1.0);
+  /* ⚠️ THE POWER IS THE WHOLE LOOK OF A CAUSTIC AND IT IS EASY TO OVERDO. At
+     5 the net is a scatter of dots nobody can see at 6% of white; at 3.2 it is
+     the linked ribs a pool floor actually shows, and still nothing like a
+     pattern. */
+  float caust = pow(c, 3.2) * smoothstep(u_reach, 0.0, yt)
+              * CAUSTIC_PEAK * u_caustic;
+
+  // A pocket of light for the phone: centred a little ABOVE the frame's middle
+  // so the darkening reads as the corners going away, not as a spotlight.
+  vec2 dv = vec2(uv.x - 0.5, (uv.y - 0.56) / ar);
+  // A long ramp, not a ring: it has to read as the frame having depth, never
+  // as a circle drawn on it.
+  float vig = smoothstep(0.18, 0.66, length(dv)) * VIGNETTE_PEAK * u_fade;
+
+  float l = clamp(shaft + caust, 0.0, 1.0) * u_fade;
+  float lit = l * (1.0 - vig);
+  float a = lit + vig;
+  if (a <= 0.0008) discard;
+  outColor = vec4(u_tint * (lit / a), a);
+}`;
+}
+
+function particleVertSource(): string {
+  const nearLo = layerScale(0).toFixed(4);
+  const nearSpan = (layerScale(1) - layerScale(0)).toFixed(4);
+  const parLo = particleParallax(0).toFixed(4);
+  const parSpan = (particleParallax(1) - particleParallax(0)).toFixed(4);
+  return `#version 300 es
+precision highp float;
+in vec4 a_p;      // x, y (fractions of the frame), layer, size in CSS px
+in float a_kind;  // 0 mote, 1 bubble
+uniform vec2 u_res;
+uniform float u_time, u_scroll, u_fade, u_bright, u_dpr;
+out float v_a;
+out float v_kind;
+void main() {
+  float layer = a_p.z;
+  float near = ${nearLo} + ${nearSpan} * layer;
+  // Motes hang and sway; bubbles also rise, 10 to 25 CSS px a second.
+  float sway = sin(u_time * (0.30 + layer * 0.45) + a_p.x * 23.0)
+             * (0.004 + layer * 0.006);
+  float rise = a_kind > 0.5
+    ? u_time * (10.0 + layer * 15.0) * u_dpr / u_res.y
+    : 0.0;
+  /* ⚠️ THE PAGE GOES DOWN, SO THESE GO UP. That is the whole read: the visitor
+     sinks PAST them. The share is per particle — nearer things move more. */
+  float par = u_scroll * ${PARTICLE_SCROLL_SPAN.toFixed(1)}
+            * (${parLo} + ${parSpan} * layer);
+  float y = fract(a_p.y + rise + par);
+  float x = fract(a_p.x + sway);
+  // Fade at the wrap so a recycled particle does not pop into the frame.
+  float edge = smoothstep(0.0, 0.05, y) * smoothstep(0.0, 0.05, 1.0 - y);
+  gl_Position = vec4(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = a_p.w * near * u_dpr;
+  v_a = u_fade * u_bright * edge * near * (a_kind > 0.5 ? 0.50 : 0.40);
+  v_kind = a_kind;
+}`;
+}
+
+const PARTICLE_FRAG = `#version 300 es
+precision highp float;
+in float v_a;
+in float v_kind;
+uniform vec3 u_tint;
+out vec4 outColor;
+void main() {
+  vec2 d = gl_PointCoord - 0.5;
+  float r = length(d) * 2.0;
+  float core = 1.0 - smoothstep(0.25, 1.0, r);
+  // A bubble is a shell, not a dot: dim inside, bright on the rim.
+  float rim = v_kind > 0.5
+    ? smoothstep(0.55, 0.78, r) * (1.0 - smoothstep(0.78, 1.0, r))
+    : 0.0;
+  float a = v_a * (core * 0.75 + rim * 1.4);
+  if (a <= 0.002) discard;
+  outColor = vec4(u_tint, a);
+}`;
+
+/** `#rrggbb` to 0..1 rgb. Returns null on anything else. */
+function parseHexRgb(value: string): [number, number, number] | null {
+  const m = /^#([0-9a-f]{6})$/i.exec(value.trim());
+  if (!m) return null;
+  const n = Number.parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+export type LightPass = {
+  draw: (progress: number, seconds: number) => void;
+  resize: (deviceW: number, deviceH: number, dpr: number) => void;
+  destroy: () => void;
+};
+
+/**
+ * Builds the light layer in an existing context. `ground` is the fallback for
+ * the water's colour if the token cannot be read.
+ *
+ * ⚠️ THE LIGHT'S COLOUR COMES FROM THE TOKENS, like the checker's blue: white
+ * pulled a little toward `--landing-blue`, because pure white on Klein reads
+ * grey and cold rather than like sun through water.
+ */
+function createLightPass(
+  gl: WebGL2RenderingContext,
+  ground: readonly [number, number, number],
+): LightPass | null {
+  const lv = compile(gl, gl.VERTEX_SHADER, LIGHT_VERT);
+  const lf = compile(gl, gl.FRAGMENT_SHADER, lightFragSource());
+  const pv = compile(gl, gl.VERTEX_SHADER, particleVertSource());
+  const pf = compile(gl, gl.FRAGMENT_SHADER, PARTICLE_FRAG);
+  const lightProg = lv && lf ? gl.createProgram() : null;
+  const dotProg = pv && pf ? gl.createProgram() : null;
+  if (!lv || !lf || !pv || !pf || !lightProg || !dotProg) return null;
+  gl.attachShader(lightProg, lv);
+  gl.attachShader(lightProg, lf);
+  gl.linkProgram(lightProg);
+  gl.attachShader(dotProg, pv);
+  gl.attachShader(dotProg, pf);
+  gl.linkProgram(dotProg);
+  if (
+    !gl.getProgramParameter(lightProg, gl.LINK_STATUS) ||
+    !gl.getProgramParameter(dotProg, gl.LINK_STATUS)
+  ) {
+    return null;
+  }
+
+  const water =
+    (typeof getComputedStyle === "function"
+      ? parseHexRgb(
+          getComputedStyle(document.documentElement).getPropertyValue(
+            "--landing-blue",
+          ),
+        )
+      : null) ?? ground;
+  const tint: [number, number, number] = [
+    1 - (1 - water[0]) * TINT_TOWARD_WATER,
+    1 - (1 - water[1]) * TINT_TOWARD_WATER,
+    1 - (1 - water[2]) * TINT_TOWARD_WATER,
+  ];
+
+  const emptyVao = gl.createVertexArray();
+
+  const particles = buildParticles();
+  const dotVao = gl.createVertexArray();
+  gl.bindVertexArray(dotVao);
+  const dotVbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, dotVbo);
+  gl.bufferData(gl.ARRAY_BUFFER, particles, gl.STATIC_DRAW);
+  const aP = gl.getAttribLocation(dotProg, "a_p");
+  const aKind = gl.getAttribLocation(dotProg, "a_kind");
+  gl.enableVertexAttribArray(aP);
+  gl.vertexAttribPointer(aP, 4, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(aKind);
+  gl.vertexAttribPointer(aKind, 1, gl.FLOAT, false, 20, 16);
+  gl.bindVertexArray(null);
+  const dotCount = particles.length / 5;
+
+  const lu = (n: string) => gl.getUniformLocation(lightProg, n);
+  const du = (n: string) => gl.getUniformLocation(dotProg, n);
+  const uL = {
+    res: lu("u_res"),
+    time: lu("u_time"),
+    fade: lu("u_fade"),
+    reach: lu("u_reach"),
+    shaft: lu("u_shaft"),
+    caustic: lu("u_caustic"),
+  };
+  const uD = {
+    res: du("u_res"),
+    time: du("u_time"),
+    scroll: du("u_scroll"),
+    fade: du("u_fade"),
+    bright: du("u_bright"),
+    dpr: du("u_dpr"),
+  };
+  gl.useProgram(lightProg);
+  gl.uniform3f(lu("u_tint"), tint[0], tint[1], tint[2]);
+  gl.useProgram(dotProg);
+  gl.uniform3f(du("u_tint"), tint[0], tint[1], tint[2]);
+
+  let devW = 1;
+  let devH = 1;
+  let dpr = 1;
+
+  return {
+    resize(w, h, ratio) {
+      devW = w;
+      devH = h;
+      dpr = ratio;
+    },
+    draw(progress, seconds) {
+      const fade = lightEnvelope(progress);
+      if (fade <= 0) return;
+      const depth = lightDepth(progress);
+
+      /* ⛔ THE FULLSCREEN PASS REPLACES, IT DOES NOT BLEND. The context is
+         `premultipliedAlpha: false`, so what this canvas stores is composited
+         as `C·A + bg·(1 − A)` — and that is exactly the pixel the shader
+         solves for. Blending it into a cleared framebuffer first would
+         pre-multiply the colour a second time and throw the answer away. It is
+         the first draw of the frame and covers the frame, so there is nothing
+         under it to blend WITH. */
+      gl.disable(gl.BLEND);
+      gl.useProgram(lightProg);
+      gl.bindVertexArray(emptyVao);
+      gl.uniform2f(uL.res, devW, devH);
+      gl.uniform1f(uL.time, seconds);
+      gl.uniform1f(uL.fade, fade);
+      gl.uniform1f(uL.reach, shaftReach(depth));
+      gl.uniform1f(uL.shaft, shaftIntensity(depth));
+      gl.uniform1f(uL.caustic, causticIntensity(depth));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.BLEND);
+
+      gl.useProgram(dotProg);
+      gl.bindVertexArray(dotVao);
+      gl.uniform2f(uD.res, devW, devH);
+      gl.uniform1f(uD.time, seconds);
+      gl.uniform1f(uD.scroll, progress);
+      gl.uniform1f(uD.fade, fade);
+      gl.uniform1f(uD.bright, moteBrightness(depth));
+      gl.uniform1f(uD.dpr, dpr);
+      gl.drawArrays(gl.POINTS, 0, dotCount);
+    },
+    destroy() {
+      gl.deleteProgram(lightProg);
+      gl.deleteProgram(dotProg);
+      gl.deleteBuffer(dotVbo);
+      gl.deleteVertexArray(dotVao);
+      gl.deleteVertexArray(emptyVao);
+    },
+  };
+}
 
 function compile(gl: WebGL2RenderingContext, type: number, src: string) {
   const sh = gl.createShader(type);
@@ -561,9 +932,42 @@ export function createHelix(
   gl.uniform1i(u("u_atlas"), 0);
 
   gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  /* ⚠️ SEPARATE ALPHA, AND IT IS NOT COSMETIC. `blendFunc(SRC_ALPHA,
+     ONE_MINUS_SRC_ALPHA)` applies to the ALPHA channel too, so a translucent
+     draw over a cleared framebuffer stores `a·a`, not `a` — a 12% layer lands
+     at 1.6% and the browser then composites that. The band never noticed
+     because it is opaque where it matters; the water layer is nothing but
+     translucent, and this cost a full debugging round. `ONE, ONE_MINUS_SRC_ALPHA`
+     is the standard accumulate, and it is identical for an opaque source. */
+  gl.blendFuncSeparate(
+    gl.SRC_ALPHA,
+    gl.ONE_MINUS_SRC_ALPHA,
+    gl.ONE,
+    gl.ONE_MINUS_SRC_ALPHA,
+  );
   gl.disable(gl.DEPTH_TEST);
   gl.clearColor(0, 0, 0, 0);
+
+  /* ⚠️ THE LIGHT BELONGS TO THE FAR HALF, AND ONLY TO IT. The near half is
+     drawn OVER the phone (portalled to <body> at z-41), so a fullscreen layer
+     there would wash across the phone and put the water in front of it. The
+     far canvas sits behind everything in the frame, which is where water with
+     light in it goes. `side === -1` is exactly that canvas.
+
+     ⛔ AND IT SHARES THIS CONTEXT. See `createLightPass`: a second canvas here
+     would cost a WebGL context the page does not have to give. */
+  const light = side === -1 ? createLightPass(gl, ground) : null;
+
+  /**
+   * Reduced motion freezes the shafts, the caustics and the drift of the motes
+   * at one phase. The DEPTH coupling still applies — that is scroll position,
+   * not animation, and a visitor who asked for no motion still gets the light
+   * dimming as the water gets deeper.
+   */
+  const frozen =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   let cssW = 1;
   let cssH = 1;
@@ -581,6 +985,7 @@ export function createHelix(
   let seeded = false;
   let raf = 0;
   let dirty = true;
+  let t0 = 0;
   let frames = 0;
   let fpsWindowStart = 0;
   let fps = 0;
@@ -598,6 +1003,11 @@ export function createHelix(
     }
     scale = helixScale(cssW, cfg);
     gl.viewport(0, 0, w, h);
+    light?.resize(w, h, dpr);
+    // ⚠️ `resize` runs from a listener, not from `frame`, so the current
+    // program is whichever one the last frame left bound — the light's, not
+    // the band's. Uniforms go to the CURRENT program, so say which.
+    gl.useProgram(prog);
     gl.uniform1f(uScale, scale);
     gl.uniform2f(uHalf, cssW / 2, cssH / 2);
     dirty = true;
@@ -624,14 +1034,26 @@ export function createHelix(
       shown = progress;
       dirty = true;
     }
-    if (!dirty) return;
+    /* ⚠️ THE BAND ALONE REDRAWS ONLY WHEN THE SCROLL MOVES, AND THE WATER
+       CANNOT. Shafts sway, caustics drift and bubbles rise with the page
+       standing still, so the far canvas keeps drawing for as long as the light
+       is up — and stops again the moment the envelope closes, which is at both
+       seams and everywhere outside the track. Reduced motion never animates:
+       its phase is frozen, so the dirty flag is the whole schedule again. */
+    const lit = light !== null && !frozen && lightEnvelope(progress) > 0;
+    if (!dirty && !lit) return;
     dirty = false;
+    if (t0 === 0) t0 = now;
+    const seconds = frozen ? FROZEN_PHASE : (now - t0) / 1000;
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    // First in the frame, under the far half of the band: the water itself.
+    light?.draw(progress, seconds);
+    gl.useProgram(prog);
     gl.uniform1f(uYOffset, helixOffset(shown, cfg, cssH, scale));
     // Roll and content slide are driven by the SAME lagged value, so the twist
     // and the descent stay in phase with each other while both lag the page.
     gl.uniform1f(uRoll, shown * cfg.rollDrift);
     gl.uniform1f(uUOffset, shown * cfg.contentDrift);
-    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindVertexArray(vao);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -649,6 +1071,7 @@ export function createHelix(
     resize,
     destroy() {
       cancelAnimationFrame(raf);
+      light?.destroy();
       gl.deleteProgram(prog);
       gl.deleteTexture(tex);
       gl.deleteBuffer(vbo);
