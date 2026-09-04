@@ -898,16 +898,19 @@ export default function HallOfFameField({ label }: { label: string }) {
           `-3rem` cancels the `p-12` the white halo needs.
 
           Owner, 2026-09-04, once the portrait went back to fitted-to-height
-          inside the half: *"move this back to the original position"* — the
-          gutter put the name in the white margin BESIDE the portrait. On md+
-          it is back at the page's content axis (`--landing-edge`), which at
-          1440 lands over the portrait's bottom-start corner, on the art. */}
+          inside the half: *"move this back to the original position"* and
+          then, on seeing it at the content axis, *"center this horizontally"*.
+          So the box is centred on the field column (start 50%, pulled back by
+          half its own width; the rtl variant pulls the other way) and the
+          words are centred inside it, under the portrait's middle. The halo
+          keeps its shrink-wrapped box, so `closest-side` stays a small
+          ellipse and does not become a white band across the half. */}
       <div
         data-hall-of-fame-caption=""
         aria-live="polite"
         lang="zxx"
         translate="no"
-        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9-3rem)] start-[calc(var(--landing-gutter)-3rem)] p-12 md:start-[calc(var(--landing-edge)-3rem)]"
+        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9-3rem)] start-1/2 -translate-x-1/2 p-12 text-center rtl:translate-x-1/2"
         style={{
           opacity: status === "live" ? 1 : 0,
           transition: "opacity 700ms",
