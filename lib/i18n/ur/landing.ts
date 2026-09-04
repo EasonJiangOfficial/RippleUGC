@@ -43,6 +43,11 @@ export const landing = {
   "wordStack.warmup": "وارم اپ",
   "wordStack.posting": "پوسٹنگ",
   "wordStack.inspo": "انسپو",
+  "statement.heading": "فلمنگ آپ سنبھالیں، باقی ہم…",
+  "statement.l1": "آپ سنبھالیں",
+  "statement.accent": "فلمنگ",
+  "statement.l2": "، باقی سب",
+  "statement.l3": "ہم…",
 
   // ─── The word stack's phone screens ─────────────────────────────────────
   "wordStack.scene.newPost": "نئی پوسٹ",

@@ -102,6 +102,13 @@ const config: Config = {
   				'PP Mondwest',
   				'monospace'
   			],
+  			// Sloop Script Bold Two, the script accent. One word per heading
+  			// (`font-script`), never body — see app/layout.tsx.
+  			script: [
+  				'var(--font-script)',
+  				'Sloop Script Bold Two',
+  				'cursive'
+  			],
   			// Mono is for IDs, keyboard shortcuts, technical metadata and
   			// metric readouts ONLY (spec §3) — never headings, never
   			// marketing copy. Wired in app/layout.tsx; `--font-geist-mono`

@@ -46,6 +46,11 @@ export const landing = {
   "wordStack.warmup": "warmup",
   "wordStack.posting": "pag-post",
   "wordStack.inspo": "inspo",
+  "statement.heading": "Ikaw ang bahala sa filming, kami na sa…",
+  "statement.l1": "ikaw ang bahala sa",
+  "statement.accent": "pag-film",
+  "statement.l2": ", kami na",
+  "statement.l3": "sa…",
 
   // ─── The word stack's phone screens ─────────────────────────────────────
   "wordStack.scene.newPost": "Bagong post",

@@ -56,6 +56,11 @@ export const landing = {
   "wordStack.warmup": "warmup",
   "wordStack.posting": "posting",
   "wordStack.inspo": "inspo",
+  "statement.heading": "Kamu urus syuting, sisanya kami…",
+  "statement.l1": "kamu urus",
+  "statement.accent": "syuting",
+  "statement.l2": ", sisanya",
+  "statement.l3": "kami…",
 
   // ─── The word stack's phone screens ─────────────────────────────────────
   "wordStack.scene.newPost": "Postingan baru",

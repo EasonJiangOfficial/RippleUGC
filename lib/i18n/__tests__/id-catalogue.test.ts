@@ -247,6 +247,18 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // `sr-only` list that gives a screen reader the band without thirty
   // repeating logos. Translated in hi, tl, ur and id in the same commit;
   // nothing parked as pending.
+  // 397 -> 404 (2026-09-03): the STATEMENT section between the hero and the
+  // word stack (owner: *"large text on screen ... 'you handle the filming,
+  // we handle the'"*). Seven keys RAISED because English added them:
+  // `statement.heading` (screen-reader heading) and the pieces the line
+  // breaks are built from. Translated in hi, tl, ur and id in the same commit.
+  //
+  // 404 -> 402 (2026-09-03, same day): the owner restructured the lines —
+  // *"move the word 'we' onto the same line as 'filming' and then 'handle
+  // the' is on the same line"* — so the sentence is now `statement.l1` /
+  // `accent` / `l2` / `l3`: two pieces (`l2Pre`, `l2Post`, `l4` → `l2`, `l3`)
+  // deleted from English AND every locale in the same commit.
+  //
   // 398 -> 397 (2026-09-03): the inspiration-library gate removed Lite's
   // "Video inspiration scraper" bullet, `plan.included.lite.5` (owner: *"limit
   // the inspiration page to pro and max plan no lite"*).
@@ -302,7 +314,7 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // ⚠️ THE GATE'S GUARANTEE DID NOT GO WITH ITS COPY — the cards are still a
   // conditional render behind `flowAnswers`, and there is no second block to
   // scroll to at all now. See the tombstone in lib/i18n/en/landing/page.ts.
-  landing: 397,
+  landing: 402,
 };
 
 describe("the Indonesian catalogue", () => {

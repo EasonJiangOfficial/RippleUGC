@@ -86,3 +86,12 @@ file is which.
   opacity (≈6.3:1 on the tint, ≈9.4:1 on white), never the muted grey token.
 - `prefers-reduced-transparency: reduce` → opaque white / opaque navy plates.
 - The mobile sheet shares the same class and only changes its radius.
+
+## Script accent (owner ruling, 2026-09-03)
+
+Sloop Script Bold Two (`--font-script`, `font-script`) is the fourth accent
+face: ONE word inside a sans statement, painted `--landing-blue` — the hero
+statement's *filming* (*"the word 'film' should be blue and should be in the
+Sloop BD font"*). Never body, never labels, never two words in one line.
+Licensing: the file came from the owner's machine (`lib/fonts/sloop/`); confirm
+a web licence before it ships on the public site, as with the PP faces.

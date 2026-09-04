@@ -46,6 +46,18 @@ const pixelSerif = localFont({
   src: [{ path: "../lib/fonts/pp/PPMondwest-Regular.otf", weight: "400", style: "normal" }],
 });
 
+// Sloop Script Bold Two — the script accent. Owner, 2026-09-03, on the
+// statement section under the hero: *"the word 'film' should be blue and
+// should be in the Sloop BD font"*. Exposed as `font-script`; ONE word per
+// heading, never body. Same licensing caveat as the PP faces above: the file
+// came from the owner's machine (~/Library/Fonts), and a web licence has to be
+// confirmed before it ships on the public site.
+const scriptAccent = localFont({
+  variable: "--font-script",
+  display: "swap",
+  src: [{ path: "../lib/fonts/sloop/SloopScriptBoldTwo.ttf", weight: "700", style: "normal" }],
+});
+
 export const metadata: Metadata = {
   title: {
     default: "RippleUGC: Schedule & Auto-Post Videos to Instagram, TikTok, YouTube & Facebook",
@@ -94,8 +106,8 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable}`} suppressHydrationWarning>
-      <body className={`${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} ${scriptAccent.variable}`} suppressHydrationWarning>
+      <body className={`${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} ${scriptAccent.variable} antialiased`} suppressHydrationWarning>
         <ThemeProvider>
           <MotionProvider>
             <AuthProvider>

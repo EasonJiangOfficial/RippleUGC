@@ -7,8 +7,10 @@ import { useEffect, useRef, useState } from "react";
 // stays in the tree and is still imported/rendered by app/pricing/page.tsx;
 // do not delete it.)
 import { HeroRivers } from "@/components/landing/HeroRivers";
+import { StatementWaves } from "@/components/landing/StatementWaves";
 import { WordStack } from "@/components/landing/WordStack";
 import BrandRibbon from "@/components/landing/BrandRibbon";
+import dynamic from "next/dynamic";
 // ⚠️ `SECTION_OVERLAP` IS IMPORTED, NOT RETYPED. It is the one frame height
 // every pinned hand-off on this page is built on, and the FeatureCards mount
 // below reads the same constant so the checker's exit and the cards' entrance
@@ -36,6 +38,9 @@ import {
   EditorLocaleProvider,
   useEditorT,
 } from "@/lib/i18n/useEditorLocale";
+
+// three.js touches `window` on import paths; keep it out of the server bundle.
+const Phone3D = dynamic(() => import("@/components/landing/Phone3D"), { ssr: false });
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -466,6 +471,13 @@ function LandingPageBody() {
           page just mounts it. */}
       <HeroRivers />
 
+      {/* ── The statement: "you handle the filming, we handle the…" ──
+          Owner, 2026-09-03: *"Put a new section in between the hero and the
+          second section. The background should be completely white. with
+          textured waves in the background, And large text on screen"*. Plain
+          flow, white ground; everything it needs lives in the component. */}
+      <StatementWaves />
+
       {/* ── SECTION 3: the word stack ──────────────────────────────
           Owner, 2026-09-03: *"the second section on ripple after the hero, I
           want you to do this cool scrolling effect where, as you scroll, big
@@ -495,6 +507,9 @@ function LandingPageBody() {
           section between the two, or give either one a background of its own,
           and the transition the flood exists for is gone. */}
       <BrandRibbon />
+      {/* The one real 3D phone: a fixed canvas above every section, driven by
+          scrollY. See components/landing/Phone3D.tsx. */}
+      <Phone3D />
       {/* Blue → white: the checkerboard flip (owner, 2026-09-03). Pins on the
           pixel the ribbon unpins and ends on flat white for the pricing section. */}
       <CheckerFlip />

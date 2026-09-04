@@ -7,7 +7,7 @@
  * All three are spread into ONE flat `landing` namespace by `./index.ts`, so a
  * key defined twice is a TYPE error rather than a silent last-one-wins.
  *
- * ⛔ PREFIXES THIS FILE OWNS, AND ONLY THESE: `nav.`, `hero.`, `wordStack.`,
+ * ⛔ PREFIXES THIS FILE OWNS, AND ONLY THESE: `nav.`, `hero.`, `statement.`, `wordStack.`,
  * `brandRibbon.`, `pricing.`, `footer.`, `contact.`. `demo.`, `flow.`, `badge.`, `plan.` and `trial.`
  * belong to the other two fragments.
  *
@@ -126,6 +126,17 @@ export const landingPage = {
   "wordStack.warmup": "warmup",
   "wordStack.posting": "posting",
   "wordStack.inspo": "inspo",
+  // ═══ THE STATEMENT — the white section between the hero and the word stack
+  // (owner, 2026-09-03: *"large text on screen ... 'you handle the filming,
+  // we handle the' and then..."*, then *"the text should say we handle the dot
+  // dot dot not rest"* — so the last line ends on an ellipsis). Split
+  // into pieces so a translator can re-order them around the accent word,
+  // which is set in the script face and painted Klein blue.
+  "statement.heading": "You handle the filming, we handle the…",
+  "statement.l1": "you handle the",
+  "statement.accent": "filming",
+  "statement.l2": ", we",
+  "statement.l3": "handle the…",
 
   // ─── The word stack's phone screens ─────────────────────────────────────
   // ⚠️ THESE ARE THE ONLY WORDS IN THE FOUR SCENES, and they are here rather
