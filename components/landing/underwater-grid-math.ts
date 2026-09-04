@@ -21,6 +21,8 @@
  * apart: there is one copy of each constant.
  */
 
+import { STILL_AT, stillWater } from "./checker-flip-grid";
+
 /* ── the grid ───────────────────────────────────────────────────────────── */
 
 /** Cell size, css px. Firecrawl's is ~90; ours is a touch wider so the six
@@ -119,34 +121,63 @@ export const WOBBLE_PEAK_PX_PER_FRAME = WOBBLE_PEAK_PX_PER_S / 60;
  * scroll that reaches 1 while the checkerboard's own frozen white is still
  * the only thing under it. The calm settles INTO the grid on the spot,
  * instead of the grid arriving from below.
+ *
+ * ⛔ AND THE SECOND PASS STILL LEFT A 160px BLANK WINDOW, BECAUSE IT ANCHORED
+ * THE FADE TO THE WRONG EVENT. It started the rise at the moment the checker's
+ * track reaches `FLIP_SHARE` — "the flip is over". But the checker's ink
+ * is gone BEFORE that: {@link stillWater} thins the settled water to zero
+ * width at choreography progress {@link CHECKER_INK_GONE} ≈ 0.97, which at
+ * 1440×900 is ~112px of wheel EARLIER. Measured over nine horizontal bands at
+ * that width, the middle seven read 0% ink from flip-end −120 all the way to
+ * flip-end +20: a fully blank white viewport, nav and nothing else, for about
+ * 160px. Anchoring "the transition has cleared" to a constant that describes
+ * the TRACK rather than the PICTURE is the whole of that bug.
+ *
+ * So the fade is now anchored to the checker's own two picture events, both
+ * read out of `checker-flip-grid.ts` rather than retyped:
+ *
+ *   · it STARTS at {@link STILL_AT} — the instant the last point of the field
+ *     has gone flat and the still water begins to thin. Full-strength straight
+ *     blue lines are still on screen, so opacity 0 there is invisible.
+ *   · it REACHES 1 at {@link CHECKER_INK_GONE} — the instant that water has
+ *     thinned to nothing.
+ *
+ * The grid is therefore at ~95% while the checker still has its last visible
+ * ink, and there is no scroll position at which the viewport carries neither.
+ * The calm does not hand over to the grid; it dissolves into it.
  */
 
 /**
- * svh the fade takes.
+ * Choreography progress at which the checkerboard's last ink leaves the frame.
  *
- * ⚠️ 16, AND THE CEILING IS ARITHMETIC RATHER THAN TASTE. It has to fit
- * INSIDE {@link deadTravelSvh} — the 17.7svh of frozen white between the last
- * cell turning and the cards' wrapper reaching the fold — or the grid is
- * still arriving when the wrapper's own top edge enters the frame, which is
- * the *"huge white gap"* in reverse. 16 leaves 1.7svh of margin and is one
- * long beat of wheel: long enough that the grid is never "switched on",
- * short enough that it is fully in on the frozen frame.
- *
- * `underwater-grid.test.ts` asserts the fit against the two sections' own
- * numbers, so raising the cards' overlap goes red here rather than on screen.
+ * ⚠️ FOUND BY ASKING {@link stillWater}, NEVER BY RETYPING ITS SHAPE. That
+ * function's `1 - smooth(u / 0.7)` is the checkerboard's business and has been
+ * retuned twice; a 0.97 written here would be a copy that goes quietly stale
+ * and puts the white gap back. Bisection is exact to 1e-12 and costs 40
+ * multiplications once at module load.
  */
-export const GRID_FADE_SVH = 16;
+export const CHECKER_INK_GONE = (() => {
+  const ink = (p: number) => {
+    const { width, alpha } = stillWater(p);
+    return Math.max(0, width) * Math.max(0, alpha);
+  };
+  let lo = STILL_AT;
+  let hi = 1;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (ink(mid) > 0) lo = mid;
+    else hi = mid;
+  }
+  return hi;
+})();
 
 /**
- * The scroll, in svh, that the wrapper's top edge still has to travel to
- * reach the bottom of the viewport AT THE MOMENT the checkerboard's calming
- * finishes.
+ * The scroll, in svh, that the wrapper's top edge still has to travel to reach
+ * the bottom of the viewport AT THE MOMENT the checkerboard's flip track ends.
  *
  * The checker's flip ends `checkerTailSvh` before the end of its own track;
- * the cards' section is pulled up onto that tail by `sectionOverlapSvh`.
- * The difference is the dead white travel FeatureCards' own note measures at
- * 17svh — and it is exactly the head start the grid needs, because the fade
- * has to be finished before the wrapper's top could be seen.
+ * the cards' section is pulled up onto that tail by `sectionOverlapSvh`. The
+ * difference is the dead white travel FeatureCards' own note measures at 17svh.
  */
 export function deadTravelSvh(
   checkerTailSvh: number,
@@ -156,17 +187,38 @@ export function deadTravelSvh(
 }
 
 /**
+ * How much EARLIER than the end of the flip track a given choreography
+ * progress happens, in svh of wheel.
+ *
+ * The checker's scrollable track is `TRACK_HEIGHT - 100svh`, of which
+ * `flipShare` is choreography; the tail is the rest, so the track length is
+ * recovered as `checkerTailSvh / (1 - flipShare)` and nothing new has to be
+ * exported from `CheckerFlip.tsx` for this to be exact.
+ */
+export function checkerLeadSvh(
+  choreoProgress: number,
+  flipShare: number,
+  checkerTailSvh: number,
+): number {
+  if (!(flipShare > 0) || flipShare >= 1) return 0;
+  const trackSvh = checkerTailSvh / (1 - flipShare);
+  return flipShare * (1 - choreoProgress) * trackSvh;
+}
+
+/**
  * The canvas's opacity — a pure, reversible map of scroll and nothing else.
  *
- *  · IN: 0 the instant before the checker's calming finishes, 1 exactly
- *    {@link GRID_FADE_SVH} later. At that point the wrapper's top is still
- *    `deadTravel - GRID_FADE_SVH` svh below the fold, so every pixel on
- *    screen is the checkerboard's frozen white with the grid drawn on it.
- *  · OUT: back to 0 over the last {@link GRID_FADE_SVH} before the wrapper's
- *    BOTTOM reaches the fold. A fixed canvas is not clipped by its wrapper,
- *    and the section after this one (pricing) paints its background in the
- *    block-background layer, i.e. UNDER every positioned element — so without
- *    this the grid would be drawn over the pricing section.
+ * Both bounds are given as a LEAD: how many svh the wrapper's top edge still
+ * has to fall before it reaches the fold. Bigger lead = earlier in the scroll.
+ *
+ *  · IN: 0 at `fadeStartLeadSvh`, 1 at `fadeEndLeadSvh`. Both are still below
+ *    the fold, so every pixel on screen through the whole rise is the
+ *    checkerboard's own frame with the grid drawn onto it.
+ *  · OUT: back to 0 over the same span before the wrapper's BOTTOM reaches the
+ *    fold. A fixed canvas is not clipped by its wrapper, and the section after
+ *    this one (pricing) paints its background in the block-background layer,
+ *    i.e. UNDER every positioned element — so without this the grid would be
+ *    drawn over the pricing section.
  *
  * `top`/`bottom` are the wrapper's viewport-space rect, px; `vh` the viewport
  * height, px.
@@ -175,13 +227,16 @@ export function gridOpacity(
   top: number,
   bottom: number,
   vh: number,
-  deadTravel: number,
+  fadeStartLeadSvh: number,
+  fadeEndLeadSvh: number,
 ): number {
   if (vh <= 0) return 0;
-  const fade = (GRID_FADE_SVH / 100) * vh;
-  const flipDoneAt = vh + (deadTravel / 100) * vh;
-  const rising = (flipDoneAt - top) / fade;
-  const falling = (bottom - vh) / fade;
+  const span = fadeStartLeadSvh - fadeEndLeadSvh;
+  if (!(span > 0)) return 0;
+  // svh the wrapper's top still has to travel to reach the fold.
+  const lead = ((top - vh) / vh) * 100;
+  const rising = (fadeStartLeadSvh - lead) / span;
+  const falling = (bottom - vh) / ((span / 100) * vh);
   return Math.max(0, Math.min(1, Math.min(rising, falling)));
 }
 
@@ -204,9 +259,39 @@ export function gridOpacity(
  *  grid it becomes a soft lens rather than a per-pixel scramble, which is
  *  what an object under moving water actually looks like. */
 export const REFRACT_TILE = 96;
-/** `feDisplacementMap` scale, px. The channel range is ±0.5, so this is a
- *  ±(scale/2) = ±7px shift at full deflection. */
+/** `feDisplacementMap` scale, px, AT THE REFERENCE WIDTH. The channel range is
+ *  ±0.5, so this is a ±(scale/2) = ±7px shift at full deflection. Read it
+ *  through {@link refractScalePx}; it is only ever the ceiling. */
 export const REFRACT_SCALE_PX = 14;
+
+/**
+ * ⛔ 14px IS NOT ONE NUMBER FOR EVERY WIDTH, AND THE FIRST BUILD SHIPPED IT AS
+ * ONE. `feDisplacementMap`'s `scale` is an absolute length in the filtered
+ * element's user space, so the SAME 14px is 1.1% of the cards' grid at 1440
+ * (1240px wide) and 4.2% of it at 375 (335px wide). Measured on a synthetic
+ * 20-step drag, clipped at dpr 2: 7.96% of pixels moved more than 8 grey
+ * levels at 1440 and 34.15% at 375, and in the 375 capture the card's own body
+ * copy — *"read a brief, or fix a caption without leaving the page"* — was
+ * sheared past reading and the green planner pill tore. At 1440 the identical
+ * drag reads as a gentle lens, which is the look that was signed off.
+ *
+ * On a phone the drag IS the only way to see this effect at all, so the answer
+ * is to keep the warp the same FRACTION of the card rather than the same
+ * number of pixels: the scale is {@link REFRACT_SCALE_PX} at
+ * {@link REFRACT_REF_WIDTH_PX} and falls with the element's width, floored at
+ * {@link REFRACT_MIN_SCALE_PX} so a narrow screen still bends visibly.
+ */
+/** The cards' grid width at 1440, the width 14px was tuned and captured on. */
+export const REFRACT_REF_WIDTH_PX = 1240;
+/** Below this the warp stops reading as water at all. */
+export const REFRACT_MIN_SCALE_PX = 4;
+
+/** The displacement scale for a filtered element this wide, css px. */
+export function refractScalePx(elementWidthPx: number): number {
+  if (!(elementWidthPx > 0)) return REFRACT_SCALE_PX;
+  const scaled = (REFRACT_SCALE_PX * elementWidthPx) / REFRACT_REF_WIDTH_PX;
+  return Math.max(REFRACT_MIN_SCALE_PX, Math.min(REFRACT_SCALE_PX, scaled));
+}
 /** Tile refreshes per second. The filter is the expensive half of this
  *  effect; the water is slow enough that 15 is indistinguishable from 60. */
 export const REFRACT_FPS = 15;

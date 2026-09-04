@@ -42,8 +42,8 @@
  * So the canvas is now `position: fixed; inset: 0`. It has no top edge to see;
  * it covers the viewport, sits above the checkerboard's frozen white frame
  * (later in the DOM, no stacking context anywhere between) and below every
- * card; and {@link gridOpacity} takes it from 0 to 1 over
- * {@link GRID_FADE_SVH} starting the instant the checker's calming finishes.
+ * card; and {@link gridOpacity} takes it from 0 to 1 across the
+ * checkerboard's own thinning, from `STILL_AT` to `CHECKER_INK_GONE`.
  * The calm settles INTO the grid on the spot. Three consequences follow and
  * all three are load-bearing:
  *
@@ -62,8 +62,8 @@
  * ⚠️ AND A FIXED CANVAS IS NOT CLIPPED BY ITS WRAPPER. The section after this
  * one paints its background in the block-background layer, i.e. UNDER every
  * positioned element, so the grid has to take itself off the screen: the same
- * pure map fades it back to 0 over the last {@link GRID_FADE_SVH} before this
- * wrapper's bottom reaches the fold.
+ * pure map fades it back to 0 over the same span before this wrapper's bottom
+ * reaches the fold.
  *
  * ═══ WHY THIS WRAPPER OWNS THE WHITE ══════════════════════════════════════
  * Both sections paint their own opaque `#FFFFFF`. A canvas mounted BEHIND them
@@ -123,10 +123,14 @@ import {
   REFRACT_TILE,
   buildGridFrag,
   buildSponge,
+  checkerLeadSvh,
+  CHECKER_INK_GONE,
   deadTravelSvh,
   gridOpacity,
+  refractScalePx,
 } from "./underwater-grid-math";
 import { CHECKER_TAIL_SVH, SECTION_OVERLAP_SVH } from "./FeatureCards";
+import { FLIP_SHARE, STILL_AT } from "./checker-flip-grid";
 
 /** The ground the checkerboard hands over, and the ground both sections used
  *  to paint themselves. A constant, not `bg-white`: the palette guard bans raw
@@ -153,9 +157,29 @@ const GL_REMOUNT_CAP = 3;
 const GL_REMOUNT_DELAY_MS = 1500;
 const GL_STABLE_RESET_MS = 10_000;
 
-/** How far the wrapper's top still has to fall when the checker stops calming.
- *  Derived from the two sections' own exported numbers, never retyped. */
+/** How far the wrapper's top still has to fall when the checker's flip TRACK
+ *  ends. Derived from the two sections' own exported numbers, never retyped. */
 const DEAD_TRAVEL_SVH = deadTravelSvh(CHECKER_TAIL_SVH, SECTION_OVERLAP_SVH);
+
+/**
+ * ⛔ THE FADE IS ANCHORED TO THE PICTURE, NOT TO THE TRACK, AND THAT IS THE
+ * FIX FOR THE OWNER'S *"huge white gap"*. The second pass started the rise at
+ * {@link DEAD_TRAVEL_SVH} — the end of the flip TRACK — and a capture at
+ * 1440×900 then showed ~160px of a completely blank white viewport before the
+ * grid read at all, because the checkerboard's last ink is gone ~112px of
+ * wheel EARLIER than the track ends. See `underwater-grid-math.ts`.
+ *
+ * So both bounds are leads measured back from the same event the sections
+ * agree on, and both come from the checker's own choreography:
+ *   START  {@link STILL_AT}          — the field has gone flat and begins to thin
+ *   FULL   {@link CHECKER_INK_GONE}  — that water has thinned to nothing
+ * At 1440×900 that is 58.9svh → 30.1svh of lead, a 28.9svh rise, and the grid
+ * is at ~95% at the moment the checker's last ink leaves the frame.
+ */
+const FADE_START_LEAD_SVH =
+  DEAD_TRAVEL_SVH + checkerLeadSvh(STILL_AT, FLIP_SHARE, CHECKER_TAIL_SVH);
+const FADE_FULL_LEAD_SVH =
+  DEAD_TRAVEL_SVH + checkerLeadSvh(CHECKER_INK_GONE, FLIP_SHARE, CHECKER_TAIL_SVH);
 
 function compile(gl: WebGL2RenderingContext, type: number, src: string) {
   const sh = gl.createShader(type);
@@ -189,6 +213,7 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const causticRef = useRef<HTMLCanvasElement | null>(null);
   const feImageRef = useRef<SVGFEImageElement | null>(null);
+  const feDispRef = useRef<SVGFEDisplacementMapElement | null>(null);
   const reduced = useReducedMotion() ?? false;
 
   /** Motion accumulated since the last rendered frame, drained into the sim as
@@ -360,6 +385,7 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
     const tileData = tctx ? tctx.createImageData(REFRACT_TILE, REFRACT_TILE) : null;
     let refractTarget: HTMLElement | null = null;
     let lastRefractAt = 0;
+    let lastScale = -1;
     let refracting = false;
     let causticDirty = false;
     // A flat 128/128 tile means "no displacement anywhere". Setting it once at
@@ -500,6 +526,17 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       fe.setAttribute("width", String(cssW));
       fe.setAttribute("height", String(cssH));
       fe.setAttribute("href", tile.toDataURL("image/png"));
+
+      // ⛔ THE SCALE IS A FRACTION OF THE CARD, NOT A FIXED 14px. `scale` is an
+      // absolute length in the filtered element's user space, so one number
+      // for every width made the phone four times stronger than the desktop —
+      // measured at 34.15% of pixels moved vs 7.96%, with the card's own body
+      // copy sheared past reading at 375. See `refractScalePx`.
+      const scale = refractScalePx(r.width);
+      if (scale !== lastScale) {
+        lastScale = scale;
+        feDispRef.current?.setAttribute("scale", String(scale));
+      }
     };
 
     /**
@@ -569,7 +606,13 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       // landing page's standing rule.
       const rect = host.getBoundingClientRect();
       const vh = window.innerHeight;
-      const op = gridOpacity(rect.top, rect.bottom, vh, DEAD_TRAVEL_SVH);
+      const op = gridOpacity(
+        rect.top,
+        rect.bottom,
+        vh,
+        FADE_START_LEAD_SVH,
+        FADE_FULL_LEAD_SVH,
+      );
       setOpacity(op);
       if (op <= 0) {
         setRefracting(false);
@@ -635,15 +678,18 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
     const onResize = () => resize();
     window.addEventListener("resize", onResize);
 
-    // ⚠️ THE ROOT IS EXTENDED A FULL VIEWPORT DOWNWARD. The fade STARTS while
-    // the wrapper is still `DEAD_TRAVEL_SVH` below the fold, so a plain
-    // threshold-0 observer would arm the loop after the grid was already due
-    // on screen — the blank-viewport frame all over again.
+    // ⚠️ THE ROOT IS EXTENDED DOWNWARD BY THE FADE'S OWN HEAD START. The rise
+    // begins while the wrapper is still `FADE_START_LEAD_SVH` (≈59svh) below
+    // the fold, so a plain threshold-0 observer — or the 100% this used while
+    // the head start was only 17.7svh — would arm the loop after the grid was
+    // already due on screen, which is the blank-viewport frame all over again.
+    // Rounded up to whole viewports so the margin can never be short.
+    const armVh = Math.max(1, Math.ceil(FADE_START_LEAD_SVH / 100));
     const io = new IntersectionObserver(
       ([e]) => {
         inPlay = e.isIntersecting;
       },
-      { threshold: 0, rootMargin: "0px 0px 100% 0px" },
+      { threshold: 0, rootMargin: `0px 0px ${armVh * 100}% 0px` },
     );
     io.observe(host);
 
@@ -773,8 +819,12 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
             <feMergeNode in="tile" />
           </feMerge>
           <feDisplacementMap
+            ref={feDispRef}
             in="SourceGraphic"
             in2="water"
+            /* Overwritten every refresh by `refractScalePx(cardGridWidth)`.
+               The ceiling is the value here so a filter applied before the
+               first tile is painted can never be STRONGER than intended. */
             scale={REFRACT_SCALE_PX}
             xChannelSelector="R"
             yChannelSelector="G"

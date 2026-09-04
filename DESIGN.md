@@ -258,15 +258,33 @@ they look"*. Three rulings follow, and each is a number rather than a taste:
 
 - **The water has no edge, because it is not placed on the page.** The grid's
   canvas is `position: fixed` over the whole viewport and its opacity is a pure
-  map of scroll: 0 until the checkerboard's calming finishes, 1 sixteen svh
-  later — while the frame underneath is still the checker's own frozen white,
-  and before the cards' wrapper has reached the fold at all. The calm settles
-  INTO the grid on the spot; nothing arrives from below. The fade must fit
-  inside `CHECKER_TAIL_SVH - SECTION_OVERLAP_SVH` (17.7svh of dead white) and a
-  test asserts that, so raising the cards' overlap goes red rather than
-  bringing the gap back. The grid is anchored to the VIEWPORT, not the page,
-  for the same reason: a ruling that slid would be the only thing moving on a
-  frame whose job is to be still, and it would then slide under pinned cards.
+  map of scroll — while the frame underneath is still the checker's own frozen
+  white, and before the cards' wrapper has reached the fold at all. The calm
+  settles INTO the grid on the spot; nothing arrives from below. The grid is
+  anchored to the VIEWPORT, not the page, for the same reason: a ruling that
+  slid would be the only thing moving on a frame whose job is to be still, and
+  it would then slide under pinned cards.
+- **A hand-off is anchored to the PICTURE, never to the track that drives it.**
+  The first fix for the white gap tied the fade to the end of the checkerboard's
+  scroll track, and left ~160px of a completely blank white viewport, because the
+  checkerboard's ink is gone *before* its track ends: `stillWater()` thins the
+  settled water to zero width at choreography progress ≈0.97, which is ~112px of
+  wheel earlier. Anchor to the track and you are describing the machine; anchor
+  to the picture and you are describing what the reader sees. So the rise now
+  runs between the checkerboard's own two picture events — it starts at
+  `STILL_AT` (the field has gone flat and begins to thin) and reaches 1 at
+  `CHECKER_INK_GONE` (that water is gone), both read out of `checker-flip-grid.ts`
+  rather than retyped. 58.9svh → 30.1svh of lead, a 28.9svh rise; the grid is at
+  95% while the checker still has its last visible ink, so there is no scroll
+  position at which the viewport carries neither. Measured across nine bands at
+  1440×900 and 375×812: minimum ink 3.7% and 2.4%, never 0.
+- **A displacement scale is a fraction of the thing it bends, not a length.**
+  `feDisplacementMap`'s `scale` is absolute in the filtered element's user space,
+  so one 14px number made a 335px-wide phone card warp four times as hard as a
+  1240px desktop one and sheared its body copy past reading. The scale now falls
+  with the element's width from that reference, floored so a narrow screen still
+  bends visibly. On touch the drag is the only way to see this effect at all, so
+  it has to survive the small width rather than be switched off there.
 - **"Slow" is a velocity, not a period.** The wobble drifted a full cycle a
   minute and moved 0.012px per frame, which is not motion anyone can see. It is
   now 0.36px/frame at peak, ~0.20 typical, with the crest travelling 222px/s

@@ -26,21 +26,25 @@ import {
   WOBBLE,
   WOBBLE_MAX_PX,
   WOBBLE_PEAK_PX_PER_FRAME,
-  GRID_FADE_SVH,
+  CHECKER_INK_GONE,
   REFRACT_ENERGY_MIN,
   REFRACT_FPS,
   REFRACT_NEUTRAL,
   REFRACT_SCALE_PX,
+  REFRACT_MIN_SCALE_PX,
+  REFRACT_REF_WIDTH_PX,
   REFRACT_TILE,
   buildGridFrag,
   buildSponge,
+  checkerLeadSvh,
   deadTravelSvh,
   gridLineDistance,
   gridOpacity,
+  refractScalePx,
   wobbleAt,
   wobbleVelocityAt,
 } from "../underwater-grid-math";
-import { FLIP_SHARE } from "../checker-flip-grid";
+import { FLIP_SHARE, STILL_AT, stillWater } from "../checker-flip-grid";
 
 describe("the wobble", () => {
   it("bends every line at rest — a straight grid is the thing being avoided", () => {
@@ -290,6 +294,15 @@ describe("the hand-off", () => {
   const tailSvh = (1 - FLIP_SHARE) * (trackSvh - 100);
   const dead = deadTravelSvh(tailSvh, overlapSvh);
 
+  /** The two anchors the fade actually runs between, as leads on the wrapper's
+   *  top edge: bigger = earlier in the scroll. */
+  const startLead = dead + checkerLeadSvh(STILL_AT, FLIP_SHARE, tailSvh);
+  const fullLead = dead + checkerLeadSvh(CHECKER_INK_GONE, FLIP_SHARE, tailSvh);
+  const op = (top: number, bottom: number, vh: number) =>
+    gridOpacity(top, bottom, vh, startLead, fullLead);
+  /** Wrapper top for a given lead, at viewport height `vh`. */
+  const topAt = (lead: number, vh: number) => vh + (lead / 100) * vh;
+
   it("reads the real numbers (so none of this passes vacuously)", () => {
     expect(trackSvh).toBeGreaterThan(100);
     expect(overlapSvh).toBeGreaterThan(0);
@@ -297,30 +310,58 @@ describe("the hand-off", () => {
     expect(FLIP_SHARE).toBeLessThan(1);
   });
 
+  it("finds the checker's last ink where stillWater actually loses it", () => {
+    // ⛔ THE FIX FOR THE 160px BLANK WINDOW, AND IT IS THE ONLY THING THAT
+    // MAKES THE REST OF THIS BLOCK TRUE. Measured at 1440x900, the middle
+    // seven of nine horizontal bands read 0% ink from flip-end -120 through
+    // flip-end +20 — nav on empty white — because the fade was anchored to
+    // the end of the flip TRACK while the picture had cleared ~112px earlier.
+    expect(CHECKER_INK_GONE).toBeGreaterThan(STILL_AT);
+    expect(CHECKER_INK_GONE).toBeLessThan(1);
+    // Ink either side of the boundary, asked of the checkerboard's own
+    // function rather than asserted against a retyped 0.97.
+    const ink = (p: number) => {
+      const { width, alpha } = stillWater(p);
+      return Math.max(0, width) * Math.max(0, alpha);
+    };
+    expect(ink(CHECKER_INK_GONE - 1e-6)).toBeGreaterThan(0);
+    expect(ink(CHECKER_INK_GONE + 1e-6)).toBe(0);
+  });
+
+  it("is fully in BEFORE the checkerboard's last ink leaves the frame", () => {
+    // ⛔ THIS IS THE DELIVERABLE. There must be no scroll position at which
+    // the viewport carries neither the checker's water nor the grid — that
+    // blank frame is the owner's *"huge white gap"*.
+    expect(fullLead).toBeGreaterThan(dead);
+    expect(startLead).toBeGreaterThan(fullLead);
+    const vh = 900;
+    // At the instant the ink goes, the grid is essentially all the way in.
+    expect(op(topAt(fullLead, vh), vh * 6, vh)).toBeCloseTo(1, 6);
+    // And it was already most of the way there a good beat before that.
+    const half = (startLead + fullLead) / 2;
+    expect(op(topAt(half, vh), vh * 6, vh)).toBeCloseTo(0.5, 6);
+  });
+
   it("leaves dead white travel for the fade to happen in, and the fade fits inside it", () => {
     // ⛔ THIS IS THE GUARD. If the cards' overlap is ever raised past the
-    // checker's tail minus the fade, the grid finishes arriving AFTER the
-    // wrapper's own top edge has entered the frame — which is the *"huge
-    // white gap"* the owner reported, in reverse.
+    // checker's tail, the grid finishes arriving AFTER the wrapper's own top
+    // edge has entered the frame — the *"huge white gap"* in reverse.
     expect(dead).toBeGreaterThan(0);
-    expect(GRID_FADE_SVH).toBeLessThanOrEqual(dead);
+    expect(fullLead).toBeGreaterThan(0);
   });
 
-  it("is 0 while the checkerboard is still calming", () => {
+  it("is 0 while the checkerboard's water is still full strength", () => {
     const vh = 900;
-    // Wrapper top well below the fold: the flip has not finished.
-    expect(gridOpacity(vh * 3, vh * 8, vh, dead)).toBe(0);
-    // One svh before the flip ends, still nothing.
-    const flipDone = vh + (dead / 100) * vh;
-    expect(gridOpacity(flipDone + 0.01 * vh, vh * 6, vh, dead)).toBe(0);
-    expect(gridOpacity(flipDone, vh * 6, vh, dead)).toBe(0);
+    // Wrapper top well below the fold: the field has not even gone flat.
+    expect(op(vh * 8, vh * 14, vh)).toBe(0);
+    expect(op(topAt(startLead + 0.01, vh), vh * 10, vh)).toBe(0);
+    expect(op(topAt(startLead, vh), vh * 10, vh)).toBe(0);
   });
 
-  it("reaches 1 while the frame under it is STILL the checker's frozen white", () => {
+  it("reaches 1 while the frame under it is STILL the checker's own frame", () => {
     const vh = 900;
-    const flipDone = vh + (dead / 100) * vh;
-    const full = flipDone - (GRID_FADE_SVH / 100) * vh;
-    expect(gridOpacity(full, vh * 6, vh, dead)).toBeCloseTo(1, 6);
+    const full = topAt(fullLead, vh);
+    expect(op(full, vh * 6, vh)).toBeCloseTo(1, 6);
     // …and `full` is still at or below the fold, i.e. the wrapper's own top
     // edge has not entered the viewport yet. That is the whole deliverable:
     // the grid arrives ON the frozen frame, not by scrolling into it.
@@ -330,13 +371,13 @@ describe("the hand-off", () => {
   it("rises monotonically, and is a pure function of the rect", () => {
     const vh = 900;
     let prev = -1;
-    for (let top = vh * 2; top >= 0; top -= 4) {
-      const v = gridOpacity(top, top + vh * 6, vh, dead);
+    for (let top = topAt(startLead + 10, vh); top >= 0; top -= 4) {
+      const v = op(top, top + vh * 8, vh);
       expect(v).toBeGreaterThanOrEqual(prev - 1e-9);
       prev = v;
       // Called twice with the same input it must answer the same thing —
       // there is no time term, so the transition is reversible to the pixel.
-      expect(gridOpacity(top, top + vh * 6, vh, dead)).toBe(v);
+      expect(op(top, top + vh * 8, vh)).toBe(v);
     }
     expect(prev).toBeCloseTo(1, 6);
   });
@@ -346,13 +387,27 @@ describe("the hand-off", () => {
     // ⚠️ A FIXED CANVAS IS NOT CLIPPED BY ITS WRAPPER, and the pricing section
     // paints its ground in the block-background layer — under every positioned
     // element. Without this the grid would be drawn over pricing.
-    expect(gridOpacity(-vh * 4, vh, vh, dead)).toBe(0);
-    expect(gridOpacity(-vh * 4, vh + (GRID_FADE_SVH / 100) * vh, vh, dead)).toBeCloseTo(1, 6);
-    expect(gridOpacity(-vh * 4, vh * 0.5, vh, dead)).toBe(0);
+    const span = startLead - fullLead;
+    expect(op(-vh * 4, vh, vh)).toBe(0);
+    expect(op(-vh * 4, vh + (span / 100) * vh, vh)).toBeCloseTo(1, 6);
+    expect(op(-vh * 4, vh * 0.5, vh)).toBe(0);
   });
 
   it("answers 0 rather than NaN before the viewport is measured", () => {
-    expect(gridOpacity(0, 0, 0, dead)).toBe(0);
+    expect(op(0, 0, 0)).toBe(0);
+    // A degenerate span (the two anchors collapsed) is 0, never a divide.
+    expect(gridOpacity(900, 9000, 900, 20, 20)).toBe(0);
+  });
+
+  it("the wrapper arms its observer early enough to cover the head start", () => {
+    // ⚠️ THE FADE NOW STARTS ~59svh BELOW THE FOLD. The IntersectionObserver
+    // that arms the render loop used a flat 100% bottom margin, which was
+    // sized for the old 17.7svh head start; short and the first frames of the
+    // rise simply do not run.
+    const grid = read("components/landing/UnderwaterGrid.tsx");
+    const armed = /Math\.ceil\(FADE_START_LEAD_SVH \/ 100\)/.test(grid);
+    expect(armed).toBe(true);
+    expect(grid).toContain("${armVh * 100}%");
   });
 });
 
@@ -380,6 +435,38 @@ describe("the refraction filter", () => {
     expect(code).toContain('yChannelSelector="G"');
     expect(REFRACT_SCALE_PX).toBeGreaterThanOrEqual(10);
     expect(REFRACT_SCALE_PX).toBeLessThanOrEqual(14);
+  });
+
+  it("bends a phone's card by the same FRACTION as a desktop's, not the same px", () => {
+    // ⛔ A FLAT 14px SHIPPED ONCE AND WAS FOUR TIMES TOO STRONG ON A PHONE.
+    // `scale` is an absolute length in the filtered element's user space, so
+    // 14px is 1.1% of the cards' grid at 1440 (1240px wide) and 4.2% of it at
+    // 375 (335px). Measured on a 20-step synthetic drag at dpr 2: 7.96% of
+    // pixels moved >8 grey levels at 1440 against 34.15% at 375, with the
+    // card's own body copy sheared past reading at the narrow width.
+    expect(refractScalePx(REFRACT_REF_WIDTH_PX)).toBeCloseTo(REFRACT_SCALE_PX, 6);
+    // The same fraction of the element, until the floor.
+    expect(refractScalePx(REFRACT_REF_WIDTH_PX / 2)).toBeCloseTo(REFRACT_SCALE_PX / 2, 6);
+    // A phone's card grid: strictly gentler, and still visible.
+    const phone = refractScalePx(335);
+    expect(phone).toBeLessThan(REFRACT_SCALE_PX / 3);
+    expect(phone).toBeGreaterThanOrEqual(REFRACT_MIN_SCALE_PX);
+    // Never stronger than the value the desktop capture was signed off at,
+    // however wide the element gets, and never a NaN before layout.
+    expect(refractScalePx(4000)).toBe(REFRACT_SCALE_PX);
+    expect(refractScalePx(0)).toBe(REFRACT_SCALE_PX);
+    expect(refractScalePx(Number.NaN)).toBe(REFRACT_SCALE_PX);
+    // Monotonic in width, so there is no width at which it jumps.
+    for (let w = 60; w < 2000; w += 37) {
+      expect(refractScalePx(w + 37)).toBeGreaterThanOrEqual(refractScalePx(w));
+    }
+  });
+
+  it("writes that scale onto the live filter, not just into a constant", () => {
+    // The JSX value is only the ceiling; the running value is set per refresh
+    // from the filtered element's measured width.
+    expect(code).toContain("refractScalePx(r.width)");
+    expect(code).toContain('feDispRef.current?.setAttribute("scale"');
   });
 
   it("is fed by an feImage from a small tile at a capped rate", () => {
