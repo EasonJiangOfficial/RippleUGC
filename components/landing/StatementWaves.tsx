@@ -90,7 +90,7 @@ export function statementExit(trackProgress: number): number {
 /** One sticker: the file, its resting tilt, and the direction it twists. */
 /** `overlapEm`: how far the sticker sits over its neighbouring letter — a
  *  third of a glyph reads as "on the word"; a whole glyph reads as a typo. */
-type Sticker = { file: string; rest: number; twist: number; overlapEm: number };
+type Sticker = { file: string; rest: number; twist: number; overlapEm: number; dropEm?: number };
 
 // Owner: *"The stickers look too 3D... The cash one is fine. The iPhone one
 // is fine. The play button, actually, turn it into an Instagram sticker. Also
@@ -99,11 +99,12 @@ type Sticker = { file: string; rest: number; twist: number; overlapEm: number };
 // `public/credits/pack-*.webp` coin, one disc, straight on); every sticker
 // then gets the same baked die-cut white border and soft shadow.
 const STICKERS: Record<"instagram" | "phone" | "coin" | "dollar", Sticker> = {
-  instagram: { file: "instagram.webp", rest: -6, twist: 7, overlapEm: 0.36 },
+  // Sits low and barely over the ellipsis so all three dots stay visible.
+  instagram: { file: "instagram.webp", rest: -6, twist: 7, overlapEm: 0.1, dropEm: 0.22 },
   // The phone render already leans ~15°; a near-zero rest keeps it a phone,
   // not a black slash.
   phone: { file: "phone.webp", rest: -3, twist: -7, overlapEm: 0.1 },
-  coin: { file: "coin.webp", rest: -4, twist: 8, overlapEm: 0.3 },
+  coin: { file: "coin.webp", rest: -4, twist: 8, overlapEm: 0.14 },
   dollar: { file: "dollar.webp", rest: 6, twist: -6, overlapEm: 0.2 },
 };
 
@@ -189,6 +190,7 @@ function StickerImg({
         rotate: sticker.rest,
         opacity: hidden ? 0 : 1,
         [overlap === "start" ? "marginInlineStart" : "marginInlineEnd"]: `-${sticker.overlapEm}em`,
+        verticalAlign: sticker.dropEm ? `-${sticker.dropEm}em` : undefined,
         willChange: reduced ? undefined : "transform",
       }}
       whileHover={reduced || hidden ? undefined : twisted}
