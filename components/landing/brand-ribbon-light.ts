@@ -48,16 +48,27 @@ export const LIGHT_FADE_OUT = 0.06;
  */
 export const PARTICLE_SCROLL_SPAN = 2;
 
-/** Particles in the pass. The brief's range is 60 to 110. */
-export const PARTICLE_COUNT = 96;
+/** Particles in the pass. The brief's range is 90 to 120. */
+export const PARTICLE_COUNT = 104;
 /** Of those, the soft rising bubbles. The rest are motes. */
-export const BUBBLE_COUNT = 12;
+export const BUBBLE_COUNT = 16;
 
-/** Peak lift over the ground, as a fraction of white. */
-export const SHAFT_PEAK = 0.14;
-export const CAUSTIC_PEAK = 0.06;
+/**
+ * Peak lift over the ground, as a fraction of white.
+ *
+ * ⚠️ THESE WERE RAISED ON 2026-09-04 AND THE REASON IS NOT TASTE. At the first
+ * pass a beam peaked 6.6 to 8.6% of white over the ground on the y=120 scan of
+ * a 1440 frame, which clears an arithmetic threshold and still fails a person:
+ * the read was one soft haze along the top edge, no beam separable from its
+ * neighbour, and the caustic net invisible at a glance. Measured after, same
+ * scan, same page: six beams at 17.0 to 22.9% over a floor that is still the
+ * bare ground, and caustic ribs at 8.3% (p90 10.2%). The ceiling is 28%,
+ * because past that the top of the frame washes out and stops being water.
+ */
+export const SHAFT_PEAK = 0.32;
+export const CAUSTIC_PEAK = 0.17;
 /** Peak darkening at the frame's corners. */
-export const VIGNETTE_PEAK = 0.08;
+export const VIGNETTE_PEAK = 0.1;
 
 /** How far the light colour is pulled off pure white toward the water. */
 export const TINT_TOWARD_WATER = 0.12;
@@ -119,9 +130,17 @@ export function particleParallax(layer: number): number {
   return 0.15 + 0.2 * clamp01(layer);
 }
 
-/** Near things are bigger, brighter and faster; far things are none of those. */
+/**
+ * Near things are bigger, brighter and faster; far things are none of those.
+ *
+ * ⚠️ THE FLOOR IS 0.8 AND IT IS A SIZE FLOOR, not a taste one. This value
+ * multiplies `gl_PointSize`, so at the old 0.45 a bubble authored at 8px
+ * rendered 3.6px on the far layer: a speck, at the size the brief calls for a
+ * legible bubble. The layers still separate by size, sway and parallax; they
+ * just no longer separate by "visible" and "not".
+ */
 export function layerScale(layer: number): number {
-  return 0.45 + 0.55 * clamp01(layer);
+  return 0.8 + 0.3 * clamp01(layer);
 }
 
 export type Shaft = {
@@ -145,14 +164,22 @@ export type Shaft = {
  * Six beams. Widths, leans and reaches are varied by hand rather than
  * generated: a beam every `width/6` with the same width reads as a pattern,
  * and the whole point is that it must not read as stripes.
+ *
+ * ⚠️ `widthPx` IS THE WIDTH AT THE TOP EDGE, NOT THE AVERAGE, and it was
+ * roughly halved on 2026-09-04. The first pass started every beam 96 to 236px
+ * wide and spread it by only 1.9x over the whole descent, so six beams 245px
+ * apart overlapped from the top edge down and merged into one band of haze.
+ * The separation existed in the arithmetic and not in the picture. Starting
+ * narrow and spreading hard (see `1.0 + yt * 1.8` in the shader) is what makes
+ * each one read as a cone from a single sun instead of a wash.
  */
 export const SHAFTS: readonly Shaft[] = [
-  { cx: 0.07, leanDeg: 6.5, widthPx: 150, end: 0.62, swayPeriod: 11.5, swayAmp: 0.011, phase: 0.0 },
-  { cx: 0.24, leanDeg: 9.0, widthPx: 96, end: 0.56, swayPeriod: 9.4, swayAmp: 0.015, phase: 1.9 },
-  { cx: 0.41, leanDeg: 4.5, widthPx: 236, end: 0.7, swayPeriod: 13.6, swayAmp: 0.008, phase: 3.4 },
-  { cx: 0.6, leanDeg: 11.0, widthPx: 118, end: 0.58, swayPeriod: 10.2, swayAmp: 0.014, phase: 5.1 },
-  { cx: 0.78, leanDeg: 7.5, widthPx: 196, end: 0.67, swayPeriod: 12.8, swayAmp: 0.009, phase: 2.6 },
-  { cx: 0.93, leanDeg: 5.5, widthPx: 128, end: 0.6, swayPeriod: 10.9, swayAmp: 0.012, phase: 4.4 },
+  { cx: 0.07, leanDeg: 6.5, widthPx: 92, end: 0.62, swayPeriod: 11.5, swayAmp: 0.011, phase: 0.0 },
+  { cx: 0.24, leanDeg: 9.0, widthPx: 58, end: 0.61, swayPeriod: 9.4, swayAmp: 0.015, phase: 1.9 },
+  { cx: 0.41, leanDeg: 4.5, widthPx: 128, end: 0.7, swayPeriod: 13.6, swayAmp: 0.008, phase: 3.4 },
+  { cx: 0.6, leanDeg: 11.0, widthPx: 70, end: 0.63, swayPeriod: 10.2, swayAmp: 0.014, phase: 5.1 },
+  { cx: 0.78, leanDeg: 7.5, widthPx: 108, end: 0.67, swayPeriod: 12.8, swayAmp: 0.009, phase: 2.6 },
+  { cx: 0.93, leanDeg: 5.5, widthPx: 64, end: 0.6, swayPeriod: 10.9, swayAmp: 0.012, phase: 4.4 },
 ];
 
 /** Deterministic, so a capture at one scroll position is the same every run. */
@@ -184,8 +211,10 @@ export function buildParticles(
     data[i * 5] = rnd();
     data[i * 5 + 1] = rnd();
     data[i * 5 + 2] = layer;
-    // Motes 1–3px, bubbles 4–8px, before the layer's own scaling.
-    data[i * 5 + 3] = bubble ? 4 + rnd() * 4 : 1 + rnd() * 2;
+    /* Authored so that AFTER `layerScale` (0.8 to 1.1) a bubble lands at 6 to
+       10 CSS px and a mote at 1.5 to 3, which are the sizes the brief names on
+       screen, and the screen is the only place a size can be judged. */
+    data[i * 5 + 3] = bubble ? 7.5 + rnd() * 1.6 : 1.9 + rnd() * 0.8;
     data[i * 5 + 4] = bubble ? 1 : 0;
   }
   return data;

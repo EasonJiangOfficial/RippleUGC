@@ -125,11 +125,33 @@ describe("particles", () => {
     expect(layerScale(0)).toBeGreaterThan(0);
   });
 
+  /**
+   * ⛔ THE ONE THAT WOULD HAVE CAUGHT IT. The brief asks for bubbles 6 to 10
+   * CSS px and motes 1.5 to 3, and what decides that is `size * layerScale`,
+   * never `size` alone. At `layerScale(0) = 0.45` a bubble on the far layer
+   * drew at 3.6px: inside every constant's range, and invisible in a 1440
+   * capture. Assert the product, on every particle, at both layers.
+   */
+  it("renders every bubble and mote at the brief's size ON SCREEN", () => {
+    const a = buildParticles();
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const size = a[i * 5 + 3];
+      const bubble = a[i * 5 + 4] === 1;
+      // The layer is per particle, but the FLOOR and the ceiling of the scale
+      // are what bound the whole set, so check both ends for every one.
+      for (const layer of [0, 1]) {
+        const onScreen = size * layerScale(layer);
+        expect(onScreen).toBeGreaterThanOrEqual(bubble ? 6 : 1.5);
+        expect(onScreen).toBeLessThanOrEqual(bubble ? 10 : 3);
+      }
+    }
+  });
+
   it("builds a deterministic buffer inside the brief's counts and sizes", () => {
-    expect(PARTICLE_COUNT).toBeGreaterThanOrEqual(60);
-    expect(PARTICLE_COUNT).toBeLessThanOrEqual(110);
-    expect(BUBBLE_COUNT).toBeGreaterThanOrEqual(8);
-    expect(BUBBLE_COUNT).toBeLessThanOrEqual(16);
+    expect(PARTICLE_COUNT).toBeGreaterThanOrEqual(90);
+    expect(PARTICLE_COUNT).toBeLessThanOrEqual(120);
+    expect(BUBBLE_COUNT).toBeGreaterThanOrEqual(12);
+    expect(BUBBLE_COUNT).toBeLessThanOrEqual(20);
 
     const a = buildParticles();
     const b = buildParticles();
@@ -145,14 +167,19 @@ describe("particles", () => {
       expect(y).toBeLessThan(1);
       expect(layer).toBeGreaterThanOrEqual(0);
       expect(layer).toBeLessThan(1);
+      /* ⚠️ THE SIZE IN THE BUFFER IS NOT THE SIZE ON SCREEN. The vertex shader
+         renders `size * layerScale(layer)`, so the buffer numbers are only
+         meaningful through that multiply, which is exactly how the first pass
+         shipped 8px bubbles that drew at 3.6px and read as specks. The screen
+         size is asserted below and it is the assertion that matters. */
       if (kind === 1) {
         bubbles++;
-        expect(size).toBeGreaterThanOrEqual(4);
-        expect(size).toBeLessThanOrEqual(8);
+        expect(size).toBeGreaterThanOrEqual(7);
+        expect(size).toBeLessThanOrEqual(10);
       } else {
         expect(kind).toBe(0);
-        expect(size).toBeGreaterThanOrEqual(1);
-        expect(size).toBeLessThanOrEqual(3);
+        expect(size).toBeGreaterThanOrEqual(1.8);
+        expect(size).toBeLessThanOrEqual(2.8);
       }
     }
     expect(bubbles).toBe(BUBBLE_COUNT);
@@ -170,9 +197,12 @@ describe("the shafts", () => {
     for (const s of SHAFTS) {
       expect(s.leanDeg).toBeGreaterThanOrEqual(4);
       expect(s.leanDeg).toBeLessThanOrEqual(12);
-      expect(s.widthPx).toBeGreaterThanOrEqual(90);
-      expect(s.widthPx).toBeLessThanOrEqual(260);
-      expect(s.end).toBeGreaterThanOrEqual(0.55);
+      // The width at the TOP EDGE. The shader spreads it 2.8x on the way down,
+      // so these are narrow on purpose; see the note on SHAFTS.
+      expect(s.widthPx).toBeGreaterThanOrEqual(50);
+      expect(s.widthPx).toBeLessThanOrEqual(140);
+      // "Gone by 60 to 70% of the frame height at depth 0."
+      expect(s.end).toBeGreaterThanOrEqual(0.6);
       expect(s.end).toBeLessThanOrEqual(0.7);
       expect(s.swayPeriod).toBeGreaterThanOrEqual(9);
       expect(s.swayPeriod).toBeLessThanOrEqual(14);
@@ -182,10 +212,25 @@ describe("the shafts", () => {
     expect(new Set(SHAFTS.map((s) => s.phase)).size).toBe(SHAFTS.length);
   });
 
-  it("keeps the peaks pale enough to read as light and not as paint", () => {
-    expect(SHAFT_PEAK).toBeLessThanOrEqual(0.14);
-    expect(CAUSTIC_PEAK).toBeLessThanOrEqual(0.06);
-    expect(VIGNETTE_PEAK).toBeGreaterThanOrEqual(0.06);
-    expect(VIGNETTE_PEAK).toBeLessThanOrEqual(0.1);
+  /**
+   * ⚠️ THIS TEST USED TO HAVE ONLY A CEILING AND THAT IS HOW THE TIMID BUILD
+   * PASSED IT. `SHAFT_PEAK <= 0.14` and `CAUSTIC_PEAK <= 0.06` were both green
+   * on a frame a person read as flat colour: no beam separable from its
+   * neighbour, no caustic net at a glance. A light layer fails in BOTH
+   * directions, so both directions are pinned now. The floors are the
+   * measured 2026-09-04 values less a little headroom, and the ceilings are
+   * where the top of the water starts to wash out and stop being water.
+   */
+  it("keeps the peaks bright enough to read and pale enough to stay water", () => {
+    expect(SHAFT_PEAK).toBeGreaterThanOrEqual(0.24);
+    expect(SHAFT_PEAK).toBeLessThanOrEqual(0.36);
+    expect(CAUSTIC_PEAK).toBeGreaterThanOrEqual(0.14);
+    expect(CAUSTIC_PEAK).toBeLessThanOrEqual(0.24);
+    // A shaft crossing a caustic rib is the brightest pixel in the frame, and
+    // the brief caps it at 28% of white over the ground. The shader fades the
+    // net to 45% inside a beam, so this is the sum that can actually land.
+    expect(SHAFT_PEAK + CAUSTIC_PEAK * 0.45).toBeLessThanOrEqual(0.42);
+    expect(VIGNETTE_PEAK).toBeGreaterThanOrEqual(0.08);
+    expect(VIGNETTE_PEAK).toBeLessThanOrEqual(0.12);
   });
 });

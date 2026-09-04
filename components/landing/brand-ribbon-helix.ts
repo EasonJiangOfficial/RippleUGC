@@ -396,9 +396,12 @@ void beam(vec2 uv, float yt, float ar, float cx, float lean, float halfW,
   float along = smoothstep(end * u_reach, 0.0, yt);
   if (along <= 0.0) return;
   float bx = cx + lean * yt / ar + swayAmp * sin(u_time * rate + phase);
-  // A beam SPREADS as it goes down, the way a shaft from a point above does.
-  // Constant-width beams are what make a light layer read as stripes.
-  float d = (uv.x - bx) / (halfW * (1.0 + yt * 0.9));
+  /* A beam SPREADS as it goes down, the way a shaft from a point above does,
+     and it spreads HARD: 1.9x over the descent left six beams overlapping from
+     the top edge, which is how a set of shafts turns into one band of haze.
+     2.8x, from a narrow top, is the cone. Constant-width beams are the other
+     failure and are what make a light layer read as stripes. */
+  float d = (uv.x - bx) / (halfW * (1.0 + yt * 1.8));
   // 2.772589 = 4·ln2, so the beam is at 1/16 of peak one half-width out.
   float across = exp(-d * d * 2.772589);
   float shimmer = 1.0 + 0.035 * sin(u_time * 0.41 + phase * 1.7);
@@ -413,23 +416,51 @@ void main() {
 
   float sum = 0.0;
 ${beams}
-  // Saturating rather than summing: two beams that cross stay light, they do
-  // not stack into a white patch, and no pixel ever passes SHAFT_PEAK.
-  float shaft = (1.0 - exp(-sum * 1.8)) * SHAFT_PEAK * u_shaft;
+  /* Saturating rather than summing: two beams that cross stay light, they do
+     not stack into a white patch, and no pixel ever passes SHAFT_PEAK. The
+     rate is 2.6 rather than 1.8 so that ONE beam alone already sits near its
+     own peak. A lone shaft has to be as bright as a crossing, or the picture
+     rewards the crowded middle and starves the edges. */
+  float shaftN = 1.0 - exp(-sum * 2.6);
+  float shaft = shaftN * SHAFT_PEAK * u_shaft;
 
-  // The classic two-layer sine caustic: four sines, no loop, sharpened into a
-  // thin bright net by the power.
+  /* ⛔ THE NET IS THE ZERO SET OF THE WAVES, NOT THEIR BRIGHT HALF. Two
+     earlier shapes both failed the same way and it is worth naming why. A
+     PRODUCT of sines raised to a power scales the whole field by whatever its
+     real crest happens to be (never 1), so the net came out at 3.7% of white
+     and could not be seen. A smoothstep over the crests fixed the brightness
+     and produced round blotches, because the LEVEL SETS of a smooth
+     low-frequency field are blobs: clouds, not caustics.
+
+     A caustic is a CURVE: light folded onto a line. Sum four plane waves and
+     take the thin band around where the sum crosses zero, and the curves
+     interlock into the net a pool floor shows, at the cell size the waves set.
+     The 0.55 is the rib's width in wave units and the cube is its edge. */
   vec2 q = vec2(uv.x, uv.y / ar) * (6.2831853 / CELL);
   float dr = u_time * DRIFT * (6.2831853 / CELL);
-  float c = sin(q.x + dr) * sin(q.y * 1.07 - dr * 0.8)
-          + sin((q.x + q.y) * 0.68 - dr * 0.6) * sin((q.x - q.y) * 0.61 + dr * 0.9);
-  c = clamp(c * 0.25 + 0.5, 0.0, 1.0);
-  /* ⚠️ THE POWER IS THE WHOLE LOOK OF A CAUSTIC AND IT IS EASY TO OVERDO. At
-     5 the net is a scatter of dots nobody can see at 6% of white; at 3.2 it is
-     the linked ribs a pool floor actually shows, and still nothing like a
-     pattern. */
-  float caust = pow(c, 3.2) * smoothstep(u_reach, 0.0, yt)
-              * CAUSTIC_PEAK * u_caustic;
+  float w = sin(q.x + dr)
+          + sin(q.y * 1.07 - dr * 0.8)
+          + sin((q.x + q.y) * 0.68 - dr * 0.6)
+          + sin((q.x - q.y) * 0.61 + dr * 0.9);
+  float rib = max(0.0, 1.0 - abs(w) * 0.55);
+  rib = rib * rib * rib;
+
+  /* ⚠️ IT IS CONFINED TO THE LIT WATER, at 0.72 of the shafts' own reach. A
+     net that runs to the bottom edge reads as wallpaper: caustics are what the
+     surface does to light NEAR the surface, so they have to run out above
+     where the beams do. Once the ribs became real curves this mattered more,
+     not less: a repeating figure carries much further down a frame than a
+     smudge does, and the lower water has to stay open for the descent to
+     read.
+
+     ⛔ AND IT GIVES WAY UNDER A SHAFT. Caustics and shafts add into the same
+     lit total, so a rib crossing a beam is the brightest pixel in the frame
+     and it is the one that decides whether the top of the water washes out.
+     Fading the net to 45% inside a beam holds the ceiling under 28% of white
+     AND is what really happens: a bright shaft is the light on its way down,
+     not the pattern it draws when it lands. */
+  float caust = rib * smoothstep(0.72 * u_reach, 0.0, yt)
+              * CAUSTIC_PEAK * u_caustic * (1.0 - 0.55 * shaftN);
 
   // A pocket of light for the phone: centred a little ABOVE the frame's middle
   // so the darkening reads as the corners going away, not as a spotlight.
@@ -478,7 +509,9 @@ void main() {
   float edge = smoothstep(0.0, 0.05, y) * smoothstep(0.0, 0.05, 1.0 - y);
   gl_Position = vec4(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = a_p.w * near * u_dpr;
-  v_a = u_fade * u_bright * edge * near * (a_kind > 0.5 ? 0.50 : 0.40);
+  // Raised from 0.50/0.40: at those a bubble on a 1440 frame was a speck the
+  // owner would not find, which is the same complaint the whole lane exists for.
+  v_a = u_fade * u_bright * edge * near * (a_kind > 0.5 ? 0.66 : 0.54);
   v_kind = a_kind;
 }`;
 }
@@ -497,7 +530,12 @@ void main() {
   float rim = v_kind > 0.5
     ? smoothstep(0.55, 0.78, r) * (1.0 - smoothstep(0.78, 1.0, r))
     : 0.0;
-  float a = v_a * (core * 0.75 + rim * 1.4);
+  /* ⚠️ THE BUBBLE'S CORE IS HELD DOWN, THE MOTE'S IS NOT. Both used to carry
+     the same 0.75 core, so raising the alpha enough to see a bubble at all
+     turned it into a filled dot the same shape as a mote. 0.22 against a 1.4
+     rim is the shell the brief asks for: a bright ring with the water still
+     showing through the middle. */
+  float a = v_a * (core * (v_kind > 0.5 ? 0.22 : 0.75) + rim * 1.4);
   if (a <= 0.002) discard;
   outColor = vec4(u_tint, a);
 }`;
