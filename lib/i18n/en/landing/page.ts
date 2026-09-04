@@ -7,7 +7,7 @@
  * All three are spread into ONE flat `landing` namespace by `./index.ts`, so a
  * key defined twice is a TYPE error rather than a silent last-one-wins.
  *
- * ⛔ PREFIXES THIS FILE OWNS, AND ONLY THESE: `nav.`, `hero.`, `statement.`, `wordStack.`,
+ * ⛔ PREFIXES THIS FILE OWNS, AND ONLY THESE: `nav.`, `hero.`, `statement.`, `hallOfFame.`, `wordStack.`,
  * `brandRibbon.`, `pricing.`, `footer.`, `contact.`. `demo.`, `flow.`, `badge.`, `plan.` and `trial.`
  * belong to the other two fragments.
  *
@@ -137,6 +137,21 @@ export const landingPage = {
   "statement.accent": "filming",
   "statement.l2": ", we",
   "statement.l3": "handle the…",
+
+  // ─── The Hall of Fame ───────────────────────────────────────────────────
+  // Owner, 2026-09-03: *"After the feature section I want a section that's
+  // completely white and on the right there is a heading that says, 'Made
+  // for UGC creators by a UGC creator,' with a paragraph. Just put whatever
+  // lorem ipsum in the paragraph right now. I'll fill it in later."* The
+  // heading is split around its accent word (script face, Klein blue), like
+  // the statement's. `hallOfFame.body` IS LOREM IPSUM BY THE OWNER'S ORDER —
+  // a placeholder in every locale until he writes the paragraph.
+  "hallOfFame.h1": "Made for UGC creators",
+  "hallOfFame.h2": "by a UGC",
+  "hallOfFame.accent": "creator",
+  "hallOfFame.body":
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.",
+  "hallOfFame.fieldLabel": "Portraits of Ripple creators, drawn in particles",
 
   // ─── The word stack's phone screens ─────────────────────────────────────
   // ⚠️ THESE ARE THE ONLY WORDS IN THE FOUR SCENES, and they are here rather

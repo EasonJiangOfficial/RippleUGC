@@ -49,6 +49,14 @@ export const landing = {
   "statement.l2": "، باقی سب",
   "statement.l3": "ہم…",
 
+  // ─── The Hall of Fame (body is the owner's lorem-ipsum placeholder) ─────
+  "hallOfFame.h1": "UGC کریئیٹرز کے لیے،",
+  "hallOfFame.h2": "ایک UGC",
+  "hallOfFame.accent": "کریئیٹر کا بنایا ہوا",
+  "hallOfFame.body":
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.",
+  "hallOfFame.fieldLabel": "پارٹیکلز سے بنی Ripple کریئیٹرز کی تصویریں",
+
   // ─── The word stack's phone screens ─────────────────────────────────────
   "wordStack.scene.newPost": "نئی پوسٹ",
   "wordStack.scene.post": "پوسٹ کریں",

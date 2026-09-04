@@ -317,7 +317,12 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // 402 -> 403 (2026-09-03): `footer.modelCredit` — the CC BY 4.0 attribution
   // for the 3D phone ("iPhone Air" by rtql8d on Sketchfab), translated in all
   // five locales; the owner's licence obligation for shipping the model.
-  landing: 403,
+  // 403 -> 408 (2026-09-03): the Hall of Fame section — `hallOfFame.h1/h2/
+  // accent` (the heading split around its script accent), `hallOfFame.body`
+  // (LOREM IPSUM in every locale by the owner's order: "Just put whatever
+  // lorem ipsum in the paragraph right now. I'll fill it in later.") and
+  // `hallOfFame.fieldLabel` (the particle field's accessible name).
+  landing: 408,
 };
 
 describe("the Indonesian catalogue", () => {

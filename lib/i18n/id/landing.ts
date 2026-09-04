@@ -62,6 +62,14 @@ export const landing = {
   "statement.l2": ", sisanya",
   "statement.l3": "kami…",
 
+  // ─── The Hall of Fame (body is the owner's lorem-ipsum placeholder) ─────
+  "hallOfFame.h1": "Dibuat untuk kreator UGC",
+  "hallOfFame.h2": "oleh seorang",
+  "hallOfFame.accent": "kreator UGC",
+  "hallOfFame.body":
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.",
+  "hallOfFame.fieldLabel": "Potret kreator Ripple yang digambar dengan partikel",
+
   // ─── The word stack's phone screens ─────────────────────────────────────
   "wordStack.scene.newPost": "Postingan baru",
   "wordStack.scene.post": "Posting",
