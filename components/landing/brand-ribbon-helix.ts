@@ -241,9 +241,23 @@ in float v_near;
 in float v_end;
 uniform sampler2D u_atlas;
 uniform float u_feather;
+uniform float u_sideSel;
 uniform vec3 u_ground;
 out vec4 outColor;
 void main() {
+  // ═══ THE FRONT/BACK SPLIT ═══════════════════════════════════════════════
+  // v_near is the fragment's own view-space z over the radius, so its SIGN
+  // is which half of the cylinder the fragment is on: positive is the near
+  // pass (between the camera and the axis), negative is the far one. Keeping
+  // only one sign lets the same geometry be drawn into two stacked canvases
+  // with the DOM phone sandwiched between them, so the band swirls AROUND the
+  // phone instead of always over it or always under it.
+  //   u_sideSel = 0 draws the whole helix, which is what a single canvas wants.
+  // The two halves OVERLAP by SIDE_OVERLAP rather than meeting on an exact
+  // zero: the seam sits at the silhouette, where the strip has rolled edge-on
+  // to a sliver, and a shared sliver of white over white is invisible while a
+  // one-pixel gap between the canvases would not be.
+  if (u_sideSel * v_near < -0.02) discard;
   float v = v_uv.y;
   // The ONLY softness on this band, and it is one pixel-space ramp across the
   // edge — not a blur over the whole shape, which is what made the first
@@ -437,11 +451,19 @@ export type HelixHandle = {
   readonly fps: () => number;
 };
 
+/**
+ * Which half of the cylinder a canvas draws. See `u_sideSel` in the fragment
+ * shader: `1` is the near pass (in front of the axis), `-1` the far one, `0`
+ * the whole band.
+ */
+export type HelixSide = -1 | 0 | 1;
+
 export function createHelix(
   canvas: HTMLCanvasElement,
   atlas: HTMLCanvasElement,
   cfg: HelixConfig,
   ground: readonly [number, number, number],
+  side: HelixSide = 0,
 ): HelixHandle | null {
   const ctx = canvas.getContext("webgl2", {
     alpha: true,
@@ -534,6 +556,7 @@ export function createHelix(
   gl.uniform1f(u("u_rollFreq"), cfg.rollWaves);
   gl.uniform1f(u("u_tMax"), cfg.turns * Math.PI * 2);
   gl.uniform1f(uFeather, EDGE_FEATHER);
+  gl.uniform1f(u("u_sideSel"), side);
   gl.uniform3f(uGround, ground[0], ground[1], ground[2]);
   gl.uniform1i(u("u_atlas"), 0);
 
@@ -631,6 +654,15 @@ export function createHelix(
       gl.deleteBuffer(vbo);
       gl.deleteBuffer(ibo);
       gl.deleteVertexArray(vao);
+      // ⚠️ GIVE THE CONTEXT BACK. Deleting the objects does not free the
+      // context itself: it lives until the canvas is garbage-collected, and a
+      // hot reload (or any remount) makes a new one first. Chrome caps live
+      // WebGL contexts per page and evicts the OLDEST when the cap is hit —
+      // which is the hero's water, born lost over and over in the owner's tab
+      // (2026-09-03: "the hero water dragging effect is still not back").
+      // Two canvases per helix made this twice as fast. The hero's own canvas
+      // does the same on unmount (`WaterRiverCanvas`).
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
     },
     fps: () => fps,
   };
