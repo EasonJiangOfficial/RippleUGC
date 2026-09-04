@@ -1,5 +1,6 @@
 /**
- * HALL OF FAME — turn the 18 creator cards into point sets, offline, once.
+ * HALL OF FAME — turn the creator cards (18 at first; the owner adds to the
+ * folder) into point sets, offline, once.
  *
  * Owner, 2026-09-03: *"the particles should match the shape of the images.
  * I don't want it to really use the images. I just want the particles to
@@ -8,11 +9,12 @@
  * So the photos never ship. Each card (a blue-on-white engraving, 941×1672)
  * becomes exactly `N` (48,000) points placed by error-diffusion dithering over its INK
  * map (darkness, with the edges boosted so a face reads, not just its
- * silhouette), jittered off the grid, shuffled, and packed as
+ * silhouette), jittered off the grid, ordered along a Hilbert curve (so a
+ * morph moves neighbourhoods together, a school), and packed as
  *   x  uint16 (0..65535 → 0..1 of the card width)
  *   y  uint16 (0..65535 → 0..1 of the card height)
  *   ink uint8 (0..255 → how dark the ink is there; the field's alpha)
- * → `public/landing/hall-of-fame/points.bin` (18 × N × 5 bytes = 4,320,000) plus a
+ * → `public/landing/hall-of-fame/points.bin` (cards × N × 5 bytes; 4,560,000 for 19) plus a
  * manifest. Same N per card, so a morph is a 1:1 point mapping.
  *
  * The manifest also carries each card's NAME and HANDLE, in the same order as
@@ -66,7 +68,8 @@ function readLabels() {
     byFirst.set(m[1].trim().toLowerCase(), { name: m[1].trim(), handle: m[2] });
   }
   return (pngName: string) => {
-    const stem = pngName.replace(/\.png$/i, "").split(" - ")[0].trim().toLowerCase();
+    // "amy.png", "Alex - @alexstudymode.png", "Aman Yadghaz.png": the first word is the key.
+    const stem = pngName.replace(/\.png$/i, "").split(/\s+-\s+|\s+/)[0].trim().toLowerCase();
     const label = byFirst.get(ALIAS[stem] ?? stem);
     if (!label) throw new Error(`no label in ${LABELS} for ${pngName} (first name "${stem}")`);
     return label;
@@ -78,6 +81,29 @@ function readLabels() {
  * vertically, so the field never changes shape between cards.
  */
 const FRAME_ASPECT = 941 / 1672;
+
+/** Distance along a Hilbert curve covering the W×H raster (a 512-cell grid; the raster is smaller). */
+function hilbert(x: number, y: number, H: number): number {
+  const n = 512;
+  // The raster is W wide and H tall; scale the taller side onto the grid.
+  const k = n / Math.max(W, H);
+  let px = Math.min(n - 1, Math.floor(x * k));
+  let py = Math.min(n - 1, Math.floor(y * k));
+  let d = 0;
+  for (let s = n / 2; s > 0; s = Math.floor(s / 2)) {
+    const rx = (px & s) > 0 ? 1 : 0;
+    const ry = (py & s) > 0 ? 1 : 0;
+    d += s * s * ((3 * rx) ^ ry);
+    if (ry === 0) {
+      if (rx === 1) {
+        px = s - 1 - px;
+        py = s - 1 - py;
+      }
+      [px, py] = [py, px];
+    }
+  }
+  return d;
+}
 
 /** Deterministic PRNG so a re-run gives the same file. */
 function mulberry32(seed: number) {
@@ -172,11 +198,13 @@ async function main() {
     const byInk = [...cells].sort((a, b) => ink[b] - ink[a]);
     let fill = 0;
     while (cells.length < N) cells.push(byInk[fill++ % byInk.length]);
-    // Shuffle so point i of card A maps to a random point of card B.
-    for (let i = cells.length - 1; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1));
-      [cells[i], cells[j]] = [cells[j], cells[i]];
-    }
+    // Order the points along a Hilbert curve, so point i of card A and point
+    // i of card B sit at about the same place on their curves: neighbours on
+    // one card leave together and arrive together, and the morph reads as a
+    // school moving, not 48,000 fish each crossing the card alone. (This used
+    // to be a shuffle, which is exactly the independent-streak look the owner
+    // wants gone: "these particles are like fish underwater".)
+    cells.sort((a, b) => hilbert(a % W, Math.floor(a / W), H) - hilbert(b % W, Math.floor(b / W), H));
     cells.forEach((cell, i) => {
       const cx = cell % W;
       const cy = Math.floor(cell / W);

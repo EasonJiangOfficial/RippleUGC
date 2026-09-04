@@ -103,22 +103,25 @@ describe("hall of fame — the shipped point file", () => {
     };
     const bin = readFileSync(join(dir, "points.bin"));
     expect(bin.length).toBe(m.images * m.points * 5);
-    expect(m.images).toBe(18);
+    // The owner's folder started at 18 cards and grows (a 19th, Aman, landed
+    // mid-build on 2026-09-04); the count is the manifest's, never fewer than 18.
+    expect(m.images).toBeGreaterThanOrEqual(18);
     // 2026-09-04, owner: "for the pixel field there needs to be more pixels ...
     // the images the pixels are creating don't have enough detail" — the budget
     // went 7,000 → 17,000 a card; then "Make the image size literally the
     // entire left-hand side of the screen so you need way more fish pixel
-    // things" — 17,000 → 48,000, so the file is 18 × 48,000 × 5 = 4,320,000 B.
+    // things" — 17,000 → 48,000, so the file is cards × 48,000 × 5 B
+    // (4,560,000 for 19).
     expect(m.points).toBe(48000);
-    expect(bin.length).toBe(4_320_000);
+    expect(bin.length).toBe(m.images * 240_000);
     // 2026-09-04, owner: "did I name the image files? If I did, put the name
     // with text over it" — one name and one @handle per card, in point order.
-    expect(m.cards).toHaveLength(18);
+    expect(m.cards).toHaveLength(m.images);
     for (const c of m.cards) {
       expect(c.name.length).toBeGreaterThan(0);
       expect(c.handle).toMatch(/^@[\w.]+$/);
     }
-    expect(new Set(m.cards.map((c) => c.handle)).size).toBe(18);
+    expect(new Set(m.cards.map((c) => c.handle)).size).toBe(m.images);
     expect(m.aspect).toBeGreaterThan(0.4);
     expect(m.aspect).toBeLessThan(0.8);
     // The owner's photos must not ship: nothing but the two data files here.
