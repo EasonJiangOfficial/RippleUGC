@@ -830,7 +830,7 @@ async function pickScreen(): Promise<{ texture?: THREE.Texture; video?: HTMLVide
  * front of it, inset for the bezel. The model's own materials are kept — the
  * Air ships in its blue.
  */
-async function loadModel(): Promise<{ group: THREE.Group; screen: ScreenSpec; front: THREE.Mesh | null } | null> {
+async function loadModel(env: THREE.Texture | null): Promise<{ group: THREE.Group; screen: ScreenSpec; front: THREE.Mesh | null } | null> {
   try {
     const head = await fetch(GLB_SRC, { method: "HEAD" });
     if (!head.ok) return null;
@@ -900,6 +900,48 @@ async function loadModel(): Promise<{ group: THREE.Group; screen: ScreenSpec; fr
         // front of the model's face"* — it was; it is not any more.
         if (m === front) return std;
         if ("envMapIntensity" in std) std.envMapIntensity = 0.45;
+        // ═══ THE BACK PANEL, AND WHY THE APPLE LOGO WAS A GHOST ═══════════
+        // Owner, 2026-09-04, with a photo of the back: *"for the iphone I can
+        // barely see the logo, are you able to adjust lighitng on there and
+        // make it less bright or move the lighiting angle"*.
+        //
+        // The logo is in the GLB already, and no decal is allowed (owner:
+        // *"what is this weird fake apple logo on top of the real one"*). The
+        // back's metallicRoughness map (tex2.png) paints the apple's shape
+        // with GREEN 0 on a green-1 field: roughness 0 inside the mark, 1
+        // outside. That IS the real thing: a polished mirror inset in a matte
+        // back, which reads by REFLECTION CONTRAST, not by colour (the albedo
+        // map differs by about 3%).
+        //
+        // ⚠️ But the material shipped with `metallicFactor: 0`, and the map's
+        // BLUE channel (metalness) is 1 everywhere, so the factor multiplied
+        // the whole panel to a dielectric. A roughness-0 dielectric returns
+        // about 4% at normal incidence, which is nothing. Measured before this:
+        // logo-to-back luminance contrast 1.028:1, and the panel's own
+        // standard deviation 0.004 over a 300x560 box, i.e. one flat field.
+        // Restoring metalness is what makes the mirror a mirror; the roughness
+        // factor keeps the field around it satin rather than dead matte, so
+        // the mark reflects a different part of the room than its surround.
+        //
+        // ⚠️ AND `envMapIntensity` IS INERT WITHOUT `envMap`. three 0.185
+        // only writes that uniform when the material carries its OWN env map
+        // (WebGLMaterials.refreshUniformsStandard: `if (material.envMap)`);
+        // a material lit by `scene.environment` alone reads
+        // `scene.environmentIntensity`, which is 1. Measured: dropping this
+        // material's `envMapIntensity` from 0.9 to 0 moved the back by 0.004,
+        // and turning BOTH directional lights off moved it by nothing. The
+        // room was doing all the work at full strength. Handing the material
+        // the scene's own PMREM texture is what puts the number back in
+        // charge, and 0.26 of the room is what takes the back from blown-out
+        // (mean 0.85, sd 0.004, one flat field) to a lit body (mean 0.64,
+        // sd 0.15) with the logo at 0.06 against 0.72.
+        if (/plastic/i.test(x.name)) {
+          std.metalness = 1;
+          std.roughness = 0.5;
+          std.envMap = env;
+          std.envMapIntensity = 0.26;
+          return std;
+        }
         if (/glass/i.test(x.name)) {
           // The camera glass. Owner: *"there's this weird white circle"* —
           // a dark, mirror-smooth lens under a white studio environment
@@ -1452,12 +1494,26 @@ export default function Phone3D() {
 
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    // Held, not just assigned: the back panel takes this same texture as its
+    // OWN `envMap` so that its `envMapIntensity` is read at all (see the
+    // material pass in `loadModel`).
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
     // Owner: *"There should be more dramatic lighting on the 3D model."* A
     // strong key from the top-left with a visible falloff across the back, a
     // cool rim on the right edge, and little ambient so the shadows are deep.
+    //
+    // ⬅️ THE KEY CAME ROUND TOWARD THE CAMERA, 2026-09-04. Owner, on the
+    // back: *"are you able to adjust lighitng on there and make it less
+    // bright or move the lighiting angle"*. It sat at (-1.2, 1.4, 1.0), 61.5°
+    // off the camera axis, which raked the back's top edge and left the mark
+    // in an even field. At (-1.0, 1.15, 1.5) it is 45.5° off the axis: still
+    // upper-left, still a falloff across the body, but the satin back now
+    // catches a broad lobe where the mirror logo does not. THE INTENSITY IS
+    // UNCHANGED. Measured on a front-facing capture, moving it costs the
+    // screen 0.54% of its pixel mean (0.37892 → 0.38097).
     const key = new THREE.DirectionalLight(0xfff1e0, 2.0);
-    key.position.set(-1.2, 1.4, 1.0);
+    key.position.set(-1.0, 1.15, 1.5);
     scene.add(key);
     const rim = new THREE.DirectionalLight(0xbcd4ff, 2.0);
     rim.position.set(1.4, 0.3, -0.6);
@@ -1613,7 +1669,7 @@ export default function Phone3D() {
       if (disposed) return;
       video = s.video;
       videoTex = s.video ? s.texture : undefined;
-      return loadModel().then((glb) => {
+      return loadModel(envTex).then((glb) => {
         if (disposed) return;
         if (glb) {
           phone.remove(body);
