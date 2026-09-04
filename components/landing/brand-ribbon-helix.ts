@@ -140,7 +140,14 @@ export const DESKTOP_HELIX: HelixConfig = {
   pitch: 410,
   halfWidth: 46,
   turns: 7,
-  runsPerTurn: 1.36,
+  /* ⬅️ 1.36 -> 1. The label rode the helix 1.36 times per revolution, which
+     at 7 turns put "USED BY CREATORS AT:" on screen three or four times in a
+     single viewport — a label repeated that often stops being a label and
+     becomes a pattern. One run per turn is one label per revolution.
+     Slot WIDTH is `arcPerTurn / runsPerTurn`, so the run is proportionally
+     longer and the marks proportionally larger; the density that goes is the
+     repetition, not the content. */
+  runsPerTurn: 1,
   atlasWidth: 8192,
   cameraDistance: 2200,
   labelScale: 0.26,

@@ -356,49 +356,93 @@ export function WordStack() {
      three passed words arrive already crossed out, which is the END STATE of
      the animation rather than an omission of it. */
   if (still) {
+    /*
+     * ⛔ ONE COMPOSED FRAME, AT FULL HEIGHT, NOT A LIST OF FOUR.
+     *
+     * ⬅️ WHAT THIS REPLACED, AND WHY IT WAS WRONG. The old branch de-pinned
+     * into normal flow and emitted one `<li>` per word: four stacked rows,
+     * each a half-height scene beside a half-height word. It was written to
+     * avoid "four blank viewports of scrolling", which is a real concern, but
+     * it traded that for a section that was BROKEN rather than merely still —
+     * a phone floating in a short box, `warmup` clipped off the right edge,
+     * and an L-shaped white block against the blue. A reduced-motion visitor
+     * is asking for no MOTION, not for a different and worse layout.
+     *
+     * What they get instead is exactly the animated stage's LAST FRAME: the
+     * same 50/50 split at the same height, the final scene at rest on the
+     * left, and the finished stack on the right with the first three words
+     * already crossed out. Nothing is hidden and nothing is skipped — this IS
+     * the end state of the animation, held. It is also one viewport rather
+     * than four, so the "blank scrolling" objection is answered better than
+     * the list answered it.
+     *
+     * ⚠️ IT SHARES THE ANIMATED BRANCH'S MARKUP AND TOKENS ON PURPOSE — the
+     * same panel classes, the same `--landing-edge` axis, the same
+     * `StrikeableWord`, the same `WORD_TYPE_CLASS`. That is what stops the two
+     * branches drifting until one of them is the broken one nobody looks at.
+     */
+    const FinalScene = WORD_STACK_SCENES[WORD_STACK_SCENES.length - 1];
     return (
-      <section id="word-stack" aria-labelledby="word-stack-heading">
-        <h2 id="word-stack-heading" className="sr-only">
-          {t("wordStack.heading")}
-        </h2>
-        <ol>
-          {words.map((word, i) => {
-            const Scene = WORD_STACK_SCENES[i];
-            return (
-              <li key={word.text} className="flex flex-col md:flex-row">
-                <div
-                  className="h-[46svh] w-full p-5 md:h-[70svh] md:w-1/2 md:p-10"
-                  style={{ background: PAPER }}
+      <section
+        id="word-stack"
+        aria-labelledby="word-stack-heading"
+        style={{ background: PANEL }}
+      >
+        <div
+          className="flex w-full flex-col md:flex-row"
+          style={{ height: "calc(100svh - var(--nav-height))" }}
+        >
+          <div
+            className="relative h-[40svh] w-full shrink-0 md:h-full md:w-1/2"
+            style={{ background: PAPER }}
+          >
+            {/* A frozen MotionValue: the scenes take one, and at a fixed value
+                each renders its own finished state with nothing running. */}
+            <FinalScene progress={frozen} />
+          </div>
+          <div
+            className="relative flex w-full flex-1 flex-col justify-end pb-[5svh] ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:ps-10"
+            style={{
+              background: PANEL,
+              paddingInlineEnd: "var(--landing-edge)",
+            }}
+          >
+            <h2
+              id="word-stack-heading"
+              className="landing-eyebrow mb-[3svh] w-full text-end md:mb-[4svh]"
+              style={{ color: "var(--landing-on-blue-muted)" }}
+            >
+              {t("wordStack.heading")}
+            </h2>
+            <ol className="flex w-full flex-col-reverse text-end">
+              {words.map((word, i) => (
+                <li
+                  key={word.text}
+                  className={WORD_TYPE_CLASS}
+                  style={{
+                    lineHeight: WORD_LEADING,
+                    paddingBottom: WORD_TAIL,
+                    marginBottom: `-${WORD_TAIL}`,
+                  }}
                 >
-                  {/* A frozen MotionValue: the scenes take one, and at a fixed
-                      value each renders its own finished state. */}
-                  <Scene progress={frozen} />
-                </div>
-                <div
-                  className="flex w-full items-end px-5 py-10 md:h-[70svh] md:w-1/2 md:px-10"
-                  style={{ background: PANEL }}
-                >
-                  <p
-                    className={`font-extrabold ${WORD_TYPE_CLASS}`}
+                  <span
+                    className="block font-extrabold"
                     style={{
-                      lineHeight: WORD_LEADING,
                       letterSpacing: "-0.035em",
                       color: WORD_ON_BLUE,
                     }}
                   >
+                    {/* `wordStrike(1, i)` is the strike each word carries at
+                        the END of the timeline, so the word that landed last
+                        is the one still uncrossed — the same rule the
+                        animation ends on, read off the same function. */}
                     <StrikeableWord text={word.text} strike={wordStrike(1, i)} />
-                  </p>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-        {/* ⚠️ THE HAND-OFF STILL HAS TO BE SEAMLESS WITHOUT THE FLOOD. A
-            reduced-motion visitor gets no sweeping water, but they must not
-            get a white band between this section and the blue one below it
-            either. The last row already ends on the panel colour; this band
-            guarantees it spans the full width rather than half. */}
-        <div className="h-[12svh] w-full" style={{ background: PANEL }} />
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
       </section>
     );
   }
@@ -428,10 +472,6 @@ export function WordStack() {
       // the one visible seam between this section and the blue one below it.
       style={{ background: PANEL, height: `${WORD_STACK_TRACK_VH}svh` }}
     >
-      <h2 id="word-stack-heading" className="sr-only">
-        {t("wordStack.heading")}
-      </h2>
-
       <div
         ref={stageRef}
         className="sticky overflow-hidden"
@@ -567,9 +607,65 @@ export function WordStack() {
               one thing that would guarantee dropped frames on a 500svh
               track. ── */}
           <div
-            className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-4 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-6"
-            style={{ background: PANEL }}
+            /* ⚠️ THE STACK'S END EDGE IS THE PAGE'S EDGE (D2, D4). `pe-5` /
+               `md:pe-10` were a private 20px / 40px inset, so the biggest type
+               on the page sat 32px off the axis the footer, the pricing column
+               and the quiz all share — nothing lined up with anything else.
+               `--landing-edge` IS that one axis, and reading it here is what
+               puts the stack on it.
+
+               ⚠️ `--landing-edge`, NOT `--landing-gutter` — the two are only
+               equal on a narrow viewport. `.landing-container` is centred and
+               capped, so past the cap its content edge is set by the cap: at
+               1440 the footer's copy starts 100px in and the raw gutter is
+               65px. Measured both before believing it. See the token.
+
+               ⚠️ `pe-`/`ps-` ARE LOGICAL, so "the far right" is the far LEFT
+               for an Urdu reader, which is what the owner's *"on the far right
+               bottom"* means to them. The gutter is direction-agnostic.
+
+               ⛔ THIS IS NOT A `max-w` COLUMN. The panel stays edge to edge
+               (owner: *"there should be no margin and there should be a clear
+               division from left and right section"*); only the TYPE inside it
+               is inset, which is all an axis is.
+
+               `flex-col justify-end` replaces `items-end`: the heading below
+               needs a row above the stack, and both still sit on the bottom. */
+            className="relative z-20 flex w-full flex-1 flex-col justify-end pb-[5svh] ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:ps-10"
+            style={{
+              background: PANEL,
+              paddingInlineEnd: "var(--landing-edge)",
+            }}
           >
+            {/* ⬅️ THE SECTION HEADING WAS `sr-only` (D3). Four bare words on a
+                blue field, with no sentence anywhere saying what they are,
+                read as a graphic rather than as a claim — and the claim is the
+                point. The copy was already written, already translated in five
+                locales, and already this section's `aria-labelledby` target;
+                it was simply invisible.
+
+                Small, on the axis, above the stack: `.landing-eyebrow` is the
+                page's one kicker voice, in the blue panel's own secondary ink
+                at 7.30:1.
+
+                ⚠️ IT RENDERS INSIDE THE PINNED STAGE, NOT IN THE TRACK. A
+                heading in the track would be seen for one frame at the top and
+                then scrolled past while the stage sat pinned over it.
+
+                ⚠️ AND `wordsClear` CARRIES IT, so it leaves with the stack when
+                the flood covers the screen. A heading left behind on a
+                full-bleed blue frame is exactly the seam this section spends
+                340svh avoiding. */}
+            <motion.h2
+              id="word-stack-heading"
+              className="landing-eyebrow mb-[3svh] w-full text-end md:mb-[4svh]"
+              style={{
+                color: "var(--landing-on-blue-muted)",
+                opacity: wordsClear,
+              }}
+            >
+              {t("wordStack.heading")}
+            </motion.h2>
             <motion.ol
               className="flex w-full flex-col-reverse text-end"
               style={{ opacity: wordsClear, willChange: "opacity" }}

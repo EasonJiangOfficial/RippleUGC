@@ -205,9 +205,10 @@ describe("the blue panel stays solid until the front reaches it", () => {
    */
   it("has no opacity map on the panel's ground", () => {
     expect(code).not.toContain("panelGround");
-    expect(code).toMatch(
-      /className="relative z-20 flex w-full flex-1[^"]*"\s*\n\s*style=\{\{ background: PANEL \}\}/,
-    );
+    // The panel's ground is a plain `background` in its style object — no
+    // MotionValue anywhere near it.
+    expect(code).toMatch(/className="relative z-20 flex w-full flex-1[^"]*"/);
+    expect(code).toMatch(/style=\{\{\s*\n?\s*background: PANEL,/);
   });
 
   it("the words still clear on their own, later timeline", () => {

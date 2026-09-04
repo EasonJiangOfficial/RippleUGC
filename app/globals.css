@@ -119,6 +119,36 @@
        clipped by the viewport. */
     --landing-gutter: clamp(20px, 4.5vw, 72px);
     --landing-max: 1240px;
+    /**
+     * The distance from the VIEWPORT edge to the page's content axis.
+     *
+     * ⚠️ THIS IS NOT THE SAME NUMBER AS THE GUTTER, AND ASSUMING IT WAS PUT
+     * THE BIGGEST TYPE ON THE PAGE 35px OFF THE AXIS. `.landing-container` is
+     * centred and capped, so once the viewport is wider than the cap its
+     * content edge is set by the CAP, not by the gutter: at 1440 the footer's
+     * copy starts 100px in (35px of leftover margin plus a 65px gutter) while
+     * a full-bleed section reading `--landing-gutter` directly starts at 65px.
+     *
+     * `max()` is exactly the container's own arithmetic. Content edge =
+     * (100vw - min(100vw, max + 2g)) / 2 + g, which collapses to `g` while the
+     * viewport is narrow and to `(100vw - max) / 2` once it is not — i.e. to
+     * the larger of the two, always.
+     *
+     * ⛔ USE THIS, NOT `--landing-gutter`, FOR ANYTHING FULL-BLEED that has to
+     * line up with body copy — the word stack's type, a pinned section's
+     * caption. `--landing-gutter` remains right for `.landing-container`'s own
+     * padding, which is inside the capped box.
+     *
+     * ⚠️ `100vw` INCLUDES A CLASSIC SCROLLBAR where one is shown (Windows, and
+     * macOS set to always-show), so on those the axis can sit up to about half
+     * a scrollbar's width out. Overlay scrollbars — macOS by default, every
+     * phone — are exact. The alternative is a JS-measured custom property, and
+     * a resize listener for 7px is not a trade worth making.
+     */
+    --landing-edge: max(
+      var(--landing-gutter),
+      calc((100vw - var(--landing-max)) / 2)
+    );
 
     /* ═══ THE LANDING'S INK, PER GROUND ══════════════════════════════════
        The page has exactly TWO grounds (DESIGN.md § Colour): white and
@@ -1564,6 +1594,41 @@
   }
   .landing-nav-cta:hover {
     background-color: #000000;
+  }
+
+  /* ═══ THE QUIZ IS THE LANDING'S THIRD GROUND, AND IT SHOULD NOT BE (C3) ══
+     `<EarningsFlow />`'s stage paints `--loud` (#02093a, a near-black navy).
+     That is right where the component started — it is a dark display PLATE
+     inside the APP, and it is still that on `/pricing/decide` and in the
+     review harness. On the LANDING it is a third ground on a page whose two
+     grounds are white and International Klein Blue (DESIGN.md § Colour), and
+     it lands between a white section and a white section.
+
+     ⛔ SO THIS IS SCOPED, NOT A TOKEN EDIT. `--loud` keeps its value
+     everywhere else; only the landing's mount is re-grounded. Custom
+     properties inherit, so one declaration on a wrapper re-grounds the whole
+     flow, including the canvas ambience, which reads the same token.
+
+     ⚠️ AND `--loud-link` HAD TO MOVE WITH IT, WHICH THE AUDIT DID NOT EXPECT.
+     The brief said the `--loud-*` accents "already work on blue". Six of them
+     do; the link does not, and it is used as TEXT in seven places (the
+     reveal's uplift figure, the comparison values, the plan eyebrow, two tick
+     icons, the top-up sentence). Measured:
+
+       #7C96FF on #02093a (navy)        6.95:1   ✓ its home
+       #7C96FF on #002FA7 (Klein blue)  3.90:1   ✗ below the 4.5:1 floor
+       #A6BAFF on #002FA7               5.64:1   ✓
+
+     Re-grounding without this would have quietly dropped seven live figures
+     under the floor — the exact failure the C3 brief's own "verify contrast of
+     every text on it" clause exists to catch.
+
+     The rest, measured on Klein blue: `--loud-text` white 10.69:1,
+     `--loud-muted` white-72% 6.19:1, `--loud-hairline` decorative. */
+  .landing-quiz {
+    --loud: var(--landing-blue);
+    --loud-link: #A6BAFF;
+    --loud-border: rgba(166, 186, 255, 0.75);
   }
 
   /* ⚠️ EVERY LANDING SCROLL TARGET CLEARS THE FIXED NAV. The page already

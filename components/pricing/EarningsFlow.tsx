@@ -1020,7 +1020,12 @@ export function EarningsFlow({
             keyboard are a known fight. ─────────────────────────────────── */}
         <div
           className="sticky bottom-0 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--loud-hairline)] bg-[var(--loud)] py-4"
-          style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+          /* F1: at 375 the Back/Next row sat flush on the bottom edge. 1rem
+             was not enough clearance for a touch target on a phone, and on a
+             device WITH a home indicator `env()` wins anyway — so the floor
+             goes to 1.5rem and the safe-area inset still overrides it wherever
+             it is larger. */
+          style={{ paddingBottom: "max(1.5rem, env(safe-area-inset-bottom))" }}
         >
           {/* ⚠️ `type="button"`. A bare <button> in a <form> defaults to
               `type="submit"`, so Enter on BACK would advance the flow. */}

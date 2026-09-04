@@ -624,6 +624,15 @@ function LandingPageBody() {
             an addition to that reveal, not a replacement for it, which is what
             *"they either see the form or they see the results and pricing
             cards"* asks for: results AND cards. */}
+        {/* ⚠️ `.landing-quiz` RE-GROUNDS THE FLOW TO KLEIN BLUE (C3), and it is
+            a wrapper rather than a change to `--loud` because the SAME
+            component is mounted on `/pricing/decide` and in the review
+            harness, where the navy plate is correct. Custom properties
+            inherit, so one class re-grounds the stage, its canvas ambience and
+            every label on it. It also lifts `--loud-link`, which measures
+            3.90:1 on Klein blue against 6.95:1 on the navy — see the rule in
+            app/globals.css. */}
+        <div className="landing-quiz">
         {flowBoot ? (
           <EarningsFlow
             initialAnswers={
@@ -634,6 +643,7 @@ function LandingPageBody() {
             onReset={() => setFlowAnswers(null)}
           />
         ) : null}
+        </div>
 
         {/* ══ …AND ONLY NOW, WHAT IT COSTS — BEHIND THE FLOW, NOT MERELY
             BELOW IT (2026-09-02) ══════════════════════════════════════════

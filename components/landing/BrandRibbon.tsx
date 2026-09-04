@@ -283,19 +283,105 @@ export default function BrandRibbon() {
     let cancelled = false;
     const cfg = compact ? COMPACT_HELIX : DESKTOP_HELIX;
 
-    // The label bakes in PP Mondwest (`--font-pixel`, DESIGN.md). Canvas text
-    // cannot fall back once drawn, so the face is loaded before the bake.
-    const pixelFamily =
+    /* ═══ THE LABEL BAKES IN PP MONDWEST, AND IT HAS TO BE THERE FIRST ═════
+     *
+     * ⬅️ IT WAS NOT. This code already awaited `document.fonts.load()` and
+     * still baked the serif fallback — a 4x crop of the shipped ribbon shows
+     * "USED BY CREATORS AT:" in Editorial New, not in the pixel face. Two
+     * reasons, and the fix needs both:
+     *
+     *   1. `--font-pixel` is a LIST — next/font emits something like
+     *      `'__PPMondwest_a1b2', '__PPMondwest_Fallback_a1b2'`. Handing that
+     *      whole list to `fonts.load()` is not reliable; the spec parses it as
+     *      a font shorthand and a list can resolve against the fallback, so
+     *      the promise settles happily without the real face ever arriving.
+     *   2. `fonts.load()` RESOLVING is not `fonts.check()` being true. It
+     *      resolves with the set of faces it matched, which may be empty.
+     *
+     * So: take the FIRST family only, quoted, poll `check()` for up to two
+     * seconds, and then PROVE it with a pixel probe before trusting it.
+     *
+     * ⛔ CANVAS TEXT CANNOT FALL BACK ONCE DRAWN. This is the whole reason for
+     * the ceremony: a DOM node re-renders when a webfont lands, and a baked
+     * atlas does not. Whatever is on the canvas at bake time is on the ribbon
+     * for the life of the page.
+     *
+     * ⚠️ AND IT BAKES ANYWAY IF THE FACE NEVER COMES. A ribbon with a fallback
+     * label is worse than one with Mondwest and better than no ribbon at all,
+     * so the timeout logs and continues rather than leaving the section empty.
+     */
+    const familyList =
       getComputedStyle(document.documentElement)
         .getPropertyValue("--font-pixel")
         .trim() || "ui-monospace, monospace";
-    const fontsReady =
-      typeof document.fonts?.load === "function"
-        ? document.fonts.load(`400 32px ${pixelFamily}`).catch(() => undefined)
-        : Promise.resolve(undefined);
+    /** The first family, unquoted then re-quoted — `check()` wants one name. */
+    const firstFamily = familyList.split(",")[0].trim().replace(/^["']|["']$/g, "");
+    const probeSpec = `400 32px "${firstFamily}"`;
+
+    /**
+     * Is `probeSpec` actually painting Mondwest, or a fallback wearing its
+     * name? Rasterise one glyph twice — once in the candidate, once in a
+     * generic the candidate is definitely not — and compare the bitmaps.
+     *
+     * ⚠️ A WIDTH COMPARISON IS NOT ENOUGH. Two faces can agree on an advance
+     * and disagree on every pixel inside it, which is exactly the case that
+     * shipped: the fallback's metrics were close enough that nothing noticed.
+     * Pixels are the only thing that answers "is this the face I asked for".
+     */
+    const facePaints = (): boolean => {
+      try {
+        const probe = document.createElement("canvas");
+        probe.width = 64;
+        probe.height = 48;
+        const ctx = probe.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return false;
+        const render = (font: string) => {
+          ctx.clearRect(0, 0, 64, 48);
+          ctx.font = font;
+          ctx.textBaseline = "top";
+          // "W" has a distinct skeleton in a pixel face and in every generic.
+          ctx.fillText("W", 2, 2);
+          return ctx.getImageData(0, 0, 64, 48).data;
+        };
+        const mine = render(probeSpec);
+        const generic = render("400 32px monospace");
+        const serif = render("400 32px serif");
+        const differs = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+          let n = 0;
+          for (let i = 3; i < a.length; i += 4) if (a[i] !== b[i]) n++;
+          return n > 24; // more than antialiasing noise
+        };
+        // It must differ from BOTH generics; matching either means the
+        // candidate never resolved and the UA substituted.
+        return differs(mine, generic) && differs(mine, serif);
+      } catch {
+        return false;
+      }
+    };
+
+    const fontsReady = (async () => {
+      if (typeof document.fonts?.load !== "function") return;
+      try {
+        await document.fonts.load(probeSpec);
+      } catch {
+        /* `load()` throwing is not fatal — `check()` below is the real gate. */
+      }
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline) {
+        if (document.fonts.check(probeSpec) && facePaints()) return;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      // eslint-disable-next-line no-console
+      console.warn(
+        `[BrandRibbon] ${firstFamily} did not arrive within 2s; the ribbon's ` +
+          "label is baking in a fallback face. The atlas cannot re-render, so " +
+          "this is permanent for this page load.",
+      );
+    })();
+
     Promise.all([loadBrandImages(), fontsReady]).then(([images]) => {
       if (cancelled) return;
-      const atlas = drawRunAtlas(images, BRANDS, label, cfg, pixelFamily);
+      const atlas = drawRunAtlas(images, BRANDS, label, cfg, `"${firstFamily}"`);
       if (!atlas) return;
       handle = createHelix(canvas, atlas, cfg, KLEIN_RGB);
       if (!handle) return;
