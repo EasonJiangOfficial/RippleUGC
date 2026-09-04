@@ -85,9 +85,13 @@ const POINTER_TAU = 110;
 const INK_ALPHA = 0.62;
 /** International Klein Blue, `--landing-blue`, as 0..1 RGB. */
 const INK: [number, number, number] = [0 / 255, 47 / 255, 167 / 255];
-/** The fish, in fish units (1 unit ≈ 1 CSS px at a 500 px wide card): the quad's half extents. */
+/**
+ * The fish, in fish units (1 unit ≈ 1 CSS px at a 500 px wide card): the quad's
+ * half extents. The height has to clear the tail fin (1.05) PLUS its full wag
+ * (0.5), or the quad crops the wag at the extremes.
+ */
 const FISH_HALF_LEN = 2.6;
-const FISH_HALF_H = 1.6;
+const FISH_HALF_H = 1.7;
 /** How far back along the path the tangent is sampled, in eased progress. */
 const TANGENT_DE = 0.01;
 /** Over how much eased progress a fish turns from its arrival heading to its new path. */
@@ -200,19 +204,28 @@ void main() {
   float ay = abs(y);
   float hw;        // half-width of the fish at this x
   float cut = 0.0; // the tail's fork
-  if (x > -0.5) {
-    // Body: a slim teardrop, widest a little behind the middle, pointed at the nose.
-    float u = (x + 0.5) / 2.7;
-    hw = 1.1 * pow(u, 0.55) * sqrt(max(0.0, 1.0 - u));
-    // Dorsal fin: a triangle on one flank, and a smaller one under the belly.
-    float fin = 0.7 * clamp(1.0 - abs(x - 0.35) / 0.5, 0.0, 1.0);
-    float belly = 0.35 * clamp(1.0 - abs(x - 0.1) / 0.35, 0.0, 1.0);
+  if (x > -1.0) {
+    // Body: a teardrop three quarters of the fish long, widest a little behind
+    // the middle (half-width 0.60 at x = 0.68), pinching to nothing at the
+    // peduncle. The BODY has to be the mass — two earlier cuts failed the other
+    // way round: a 1.1 body with a 0.70 dorsal read at a 3x zoom as a plain
+    // ellipse with a stub, and a 0.98 body with a 1.02 dorsal read as a sprig.
+    float u = (x + 1.0) / 3.2;
+    hw = 1.24 * pow(u, 0.55) * sqrt(max(0.0, 1.0 - u));
+    // The triangles the owner asked for, sized as caricature rather than
+    // anatomy: a dorsal standing 0.36 clear of the back (~60 % of the body's
+    // depth) and a smaller pelvic one 0.16 under the belly. Anything that only
+    // grazes the silhouette is invisible at four CSS px.
+    float fin = 0.95 * clamp(1.0 - abs(x - 0.35) / 0.55, 0.0, 1.0);
+    float belly = 0.74 * clamp(1.0 - abs(x - 0.25) / 0.32, 0.0, 1.0);
     if (hw > 0.05) hw = max(hw, y < 0.0 ? fin : belly);
   } else {
-    // Tail fin: a triangle opening backward from a narrow peduncle, forked at the tip.
-    float s = (-x - 0.5) / 1.7;
-    hw = mix(0.12, 0.95, pow(s, 1.3));
-    cut = 0.5 * max(0.0, (s - 0.5) / 0.5);
+    // Tail fin: a straight-sided triangle opening backward from a narrow
+    // peduncle, notched at the tip. The fork is 43 % deep — enough to read as a
+    // V at a zoom, not so deep that the tail splits into two prongs.
+    float s = (-x - 1.0) / 1.2;
+    hw = mix(0.12, 1.05, s);
+    cut = 0.45 * max(0.0, (s - 0.5) / 0.5);
   }
   if (x > 2.2 || x < -2.2) hw = 0.0;
   float a = 1.0 - smoothstep(hw * uUnit - 0.6, hw * uUnit + 0.6, ay * uUnit);
@@ -876,17 +889,23 @@ export default function HallOfFameField({ label }: { label: string }) {
         aria-live="polite"
         lang="zxx"
         translate="no"
-        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9)] start-[var(--landing-gutter)] md:start-[var(--landing-edge)]"
-        style={{ opacity: status === "live" ? 1 : 0, transition: "opacity 700ms" }}
+        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9-3rem)] start-[calc(var(--landing-gutter)-3rem)] p-12 md:start-[calc(var(--landing-edge)-3rem)]"
+        style={{
+          opacity: status === "live" ? 1 : 0,
+          transition: "opacity 700ms",
+          /* A halo, not a chip. The first cut put the name on a translucent
+             rounded plate, and a 1440 capture showed a grey rectangle with a
+             hard edge cutting across the portrait — a UI control sitting on
+             the artwork, which is the opposite of the owner's *"I want to kind
+             of honor these UGC creators"*. This is the corner of the water
+             going white instead: an ellipse inscribed in the padded box
+             (`closest-side`, so it is symmetric in both writing directions)
+             that is opaque under the words and gone before the box ends. */
+          background:
+            "radial-gradient(closest-side, #FFFFFF 0%, #FFFFFF 46%, color-mix(in srgb, #FFFFFF 82%, transparent) 72%, transparent 100%)",
+        }}
       >
-        <div
-          className="grid rounded-lg px-4 py-3 md:px-5 md:py-4"
-          style={{
-            background: "color-mix(in srgb, #FFFFFF 72%, transparent)",
-            backdropFilter: "blur(10px)",
-            WebkitBackdropFilter: "blur(10px)",
-          }}
-        >
+        <div className="grid">
           {/* `wait`: the name leaves as the fish leave and arrives as they
               arrive; two names never overlap. Each leg is half a morph. */}
           <AnimatePresence mode="wait" initial={false}>
