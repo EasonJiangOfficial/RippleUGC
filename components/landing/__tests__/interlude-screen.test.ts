@@ -1,20 +1,24 @@
 /**
- * THE INTERLUDES' SOURCE GUARDS — what the overlay is made of, and that the
- * owner's three paragraphs ship as he wrote them.
+ * THE INTERLUDES' SOURCE GUARDS — the water fills the PHONE, and the owner's
+ * three paragraphs ship as he wrote them.
  *
- * Owner, 2026-09-04: *"a dark overlay that starts from the bottom going up
- * till the entire screen is kind of dark, with the paragraph in white text
- * over it… The overlay goes down like the wave, like water draining."*
+ * Owner, 2026-09-04, rejecting the first version's placement: *"this should be
+ * on the phone not a separate overlay, these feature paragraphs should be on
+ * the phone"*. The brief itself never changed: *"a dark overlay that starts
+ * from the bottom going up till the entire screen is kind of dark, with the
+ * paragraph in white text over it… The overlay goes down like the wave, like
+ * water draining."*
  *
- * Source guards, not a render: the overlay is a `useScroll`-driven fixed
- * layer over a 1100svh track, and jsdom reports every element as 0x0. The
- * arithmetic is proved in `word-stack-motion.test.ts`; this file pins the
- * things a render would otherwise be the only witness to.
+ * Source guards, not a render: the composite is a 2D canvas painted into a
+ * WebGL texture on a `useScroll`-driven 1100svh track, and jsdom has neither a
+ * scroll position nor a GL context. The arithmetic is proved in
+ * `word-stack-motion.test.ts`; this file pins what the pixels are made of and
+ * that the viewport overlay is gone for good.
  *
  * Paths resolve from `process.cwd()`, never `import.meta.url`: this repo's
  * checkout path contains spaces and a file:// URL mangles them.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { landing as enLanding } from "../../../lib/i18n/en/landing";
@@ -38,56 +42,101 @@ const strip = (s: string) =>
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/^[ \t]*\/\/.*$/gm, "");
 
-const overlay = strip(read("WordStackInterlude.tsx"));
 const stack = strip(read("WordStack.tsx"));
 const phone = strip(read("Phone3D.tsx"));
+/** The composite lives in the phone's screen-texture pipeline. */
+const screen = phone.slice(phone.indexOf("const INTERLUDE = {"), phone.indexOf("async function pickScreen"));
 
-describe("the overlay", () => {
-  it("is mounted by the word stack on its own raw track progress", () => {
-    expect(stack).toContain('from "./WordStackInterlude"');
-    expect(stack).toContain("<WordStackInterlude progress={scrollYProgress} />");
+describe("the water fills the phone, not the viewport", () => {
+  it("has no viewport overlay left anywhere", () => {
+    // The rejected shape: a portalled fixed layer over the whole frame.
+    expect(existsSync(join(process.cwd(), "components/landing/WordStackInterlude.tsx"))).toBe(false);
+    expect(stack).not.toContain("WordStackInterlude");
+    expect(stack).not.toMatch(/fixed inset-0 z-\[45\]/);
+    expect(phone).not.toContain("createPortal");
   });
 
-  it("is a fixed layer on <body>, above the phone canvas and under the nav", () => {
-    // The section isolates at z-0 and the phone is a fixed canvas at z-40 in
-    // the root context, so the water can only cover the phone from <body>.
-    expect(overlay).toContain("createPortal(");
-    expect(overlay).toContain("document.body");
-    expect(overlay).toMatch(/fixed inset-0 z-\[45\]/);
-    expect(phone).toContain("fixed inset-0 z-40");
+  it("paints the interlude into the phone's own screen texture", () => {
+    expect(screen).toContain("class InterludeScreen");
+    // The recording's own frame size, so the paused frame is drawn 1:1 and
+    // the composite lands in the pixels the video texture occupied.
+    expect(screen).toMatch(/W: 720/);
+    expect(screen).toMatch(/H: 1566/);
+    expect(screen).toContain("THREE.CanvasTexture");
+    expect(screen).toContain("ctx.drawImage(video");
+    // It is the glass's texture, chosen by the pose, not a second layer.
+    expect(phone).toContain("interludeScreen.texture");
+    expect(phone).toContain("interlude: k,");
   });
 
-  it("is the seabed's navy at 0.92, never a palette class, and the text is its white", () => {
-    expect(overlay).toContain('"var(--loud)"');
-    expect(overlay).toContain("WATER_ALPHA = 0.92");
-    expect(overlay).toContain('"var(--loud-text)"');
-    expect(overlay).not.toMatch(/bg-(?:slate|gray|zinc|neutral|blue|indigo)-\d/);
+  it("is the seabed's navy read from the token, opaque, and the ink is its white", () => {
+    expect(screen).toContain('getPropertyValue("--loud")');
+    expect(screen).toContain('getPropertyValue("--loud-text")');
+    // The overlay was 0.92 so the words behind it showed through. On the glass
+    // there is nothing behind worth showing: at 0.92 the recording's timeline
+    // ghosted up through the water and it read as a dimmed video.
+    expect(screen).toContain("ALPHA: 1,");
+    expect(screen).not.toMatch(/bg-(?:slate|gray|zinc|neutral|blue|indigo)-\d/);
+  });
+
+  it("roughens the glass as the water rises, so the key light stops mirroring", () => {
+    // Measured on the first capture pass: at the tuned roughness the two key
+    // lights lay a specular sweep across the top half, which over near-black
+    // water IS the picture — the navy read as pale grey-lavender.
+    expect(phone).toContain("SCREEN_ROUGHNESS = { dry: 0.3, wet: 0.98 }");
+    expect(phone).toContain("roughness: SCREEN_ROUGHNESS.dry");
+    // Ramped by the water's own cover: a pure map of scroll, reversible.
+    expect(phone).toMatch(/const wet = inInterlude \? interludeWater\(p\.interludeQ \?\? 0\) : 0;/);
   });
 
   it("rises with the flood's own crest — imported, not copied — turned to run horizontally", () => {
-    expect(overlay).toMatch(/import \{[^}]*floodEdgePath[^}]*\} from "\.\/word-stack-motion"/);
-    expect(overlay).toMatch(/import \{[^}]*floodEdgeLine[^}]*\} from "\.\/word-stack-motion"/);
-    expect(overlay).not.toContain("function floodEdgePath");
-    expect(overlay).not.toContain("Math.sin(");
-    // The same transpose the mobile flood uses: one geometry, two axes.
-    expect(overlay).toContain('transform="matrix(0 1 1 0 0 0)"');
+    expect(phone).toMatch(/import \{[\s\S]*?floodEdgePath[\s\S]*?\} from "\.\/word-stack-motion"/);
+    expect(phone).toMatch(/import \{[\s\S]*?floodEdgeLine[\s\S]*?\} from "\.\/word-stack-motion"/);
+    expect(phone).not.toContain("function floodEdgePath");
+    expect(screen).toContain("floodEdgePath(phase)");
+    expect(screen).toContain("floodEdgeLine(phase)");
+    // The mobile flood's transpose, as a matrix baked into the Path2D:
+    // x' = (W/1000)·y, y' = (crest/120)·x. One geometry, two axes.
+    expect(screen).toContain("new DOMMatrix([0, crest / 120, W / 1000, 0, 0, top - crest])");
   });
 
-  it("moves by transform and opacity only, spring-smoothed once", () => {
-    expect(overlay.match(/useSpring\(/g)).toHaveLength(1);
-    expect(overlay).not.toMatch(/\b(?:top|height|width)\s*:\s*use/);
-    expect(overlay).not.toContain("animate=");
-    expect(overlay).not.toContain("transition=");
+  it("fills the crest and the body as ONE path, so the join cannot show", () => {
+    // Two 0.92 fills overlapping composite twice and draw a darker hairline
+    // along the join; one path filled once cannot.
+    expect(screen).toMatch(/body\.addPath\(new Path2D\(floodEdgePath\(phase\)\), m\);\s*body\.rect\(/);
+    expect((screen.match(/ctx\.fill\(/g) ?? []).length).toBe(1);
+  });
+
+  it("is a pure map of scroll: the three curves read per frame, nothing latched", () => {
+    for (const fn of ["interludeWater(q)", "interludeTextOpacity(q)", "interludeTextRise(q)"]) {
+      expect(screen).toContain(fn);
+    }
+    expect(screen).not.toContain("setTimeout");
+    expect(screen).not.toContain("requestAnimationFrame");
+    expect(screen).not.toContain("performance.now");
+  });
+
+  it("draws the type in Inter, loaded before it measures, on the logical margin", () => {
+    // DESIGN.md, "Type": Inter is the one sans, and the token holds the real
+    // (hashed) family name next/font writes.
+    expect(screen).toContain('getPropertyValue("--font-inter")');
+    // `ctx.font` does not load a face: an unloaded Inter measures differently
+    // and would wrap the paragraph at the wrong width.
+    expect(screen).toContain("document.fonts.load(f)");
+    expect(screen).toContain('ctx.textAlign = "start"');
+    expect(screen).toContain('ctx.direction = this.rtl ? "rtl" : "ltr"');
+    expect(screen).toContain("MARGIN: 60");
+    expect(screen).toContain("MEASURE: 30");
   });
 
   it("holds the footage: the phone scrubs the plateaued timeline and withdraws its hit box", () => {
     expect(phone).toContain("t: videoTimeForTrack(track)");
-    expect(phone).toContain("interactive: activeInterlude(track) < 0");
+    expect(phone).toContain("interactive: k < 0");
     expect(phone).not.toContain("videoTimeForProgress(contentProgress(");
   });
 
-  it("gives a reduced-motion visitor the three paragraphs as static navy panels", () => {
-    // The still branch: one panel per interlude, same ground, same keys.
+  it("keeps the copy reachable without a canvas: sr-only in the DOM, still panels for reduced motion", () => {
+    expect(stack).toContain('<div className="sr-only">');
     expect(stack).toContain("WORD_STACK_INTERLUDES.map(({ key }) =>");
     expect(stack).toContain('background: "var(--loud)"');
   });
@@ -109,7 +158,7 @@ describe("the three paragraphs are the owner's, verbatim", () => {
     ],
     warmupPosting: [
       "Ripple Auto Warmup + Posting",
-      "Can I kick you in the balls? Oh.. no? Well why are you letting UGC do that to you then. I know you’re spending hella time warming up and posting everyday. TikTok, instagram, YouTube, and now Facebook toooo? Why tf do I have to post brainrot to these boomers?? Anyways, Ripple is the first and only software that handles auto warmup and posting from phone farms for UGC with no effect on views unlike other platforms that use API.",
+      "Can I kick you in the balls? Oh.. no? Well why are you letting UGC do that to you then. I know you’re spending hella time warming up and posting everyday. TikTok, instagram, YouTube, and now Facebook toooo? Why tf do I have to post brainrot to these boomers?? Anyways, Ripple is the first and only software that handles auto warmup and posting from phone farms for UGC with no effect on views unlike other platforms that use API. It's safer and performs better than posting from an API because it all happens on physical phones.",
     ],
   };
 

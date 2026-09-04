@@ -80,7 +80,6 @@ import {
   type MotionValue,
 } from "framer-motion";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
-import { WordStackInterlude } from "./WordStackInterlude";
 import {
   WORD_STACK_FLOOD,
   WORD_STACK_INTERLUDES,
@@ -502,12 +501,13 @@ export function WordStack() {
           </div>
         </div>
         {/* ═══ THE INTERLUDES, STILL ═══════════════════════════════════════
-            The animated branch holds the visitor under dark water three
-            times with a paragraph on it (`WordStackInterlude`). A
-            reduced-motion visitor gets the same three paragraphs as static
-            navy panels — the overlay and the text as end states, no rise, no
-            drain. Owner: *"a dark overlay… with the paragraph in white text
-            over it"*. Same ground (`--loud`), same type, same measure. */}
+            The animated branch fills the PHONE'S screen with dark water three
+            times and draws a paragraph on it (`InterludeScreen`, Phone3D.tsx).
+            A reduced-motion visitor gets no phone canvas at all, so they get
+            the same three paragraphs as static navy panels — the water and
+            the text as end states, no rise, no drain. Owner: *"a dark
+            overlay… with the paragraph in white text over it"*. Same ground
+            (`--loud`), same type, same measure. */}
         {WORD_STACK_INTERLUDES.map(({ key }) => (
           <div
             key={key}
@@ -830,14 +830,27 @@ export function WordStack() {
         </div>
       </div>
       {/* ═══ THE INTERLUDES ══════════════════════════════════════════════
-          Three times in the word section the frame fills with dark water
-          from the bottom and a paragraph sits on it; the words on the blue
-          panel are what it covers. Portalled to <body> so it can paint over
-          the fixed phone canvas — see WordStackInterlude.tsx. It runs on the
-          same raw `scrollYProgress` as everything here, and `contentProgress`
-          plateaus across each window so the words, the strikes and the
-          footage all HOLD while the water is up. */}
-      <WordStackInterlude progress={scrollYProgress} />
+          ⬅️ THE VIEWPORT OVERLAY IS GONE. Owner, 2026-09-04: *"this should be
+          on the phone not a separate overlay, these feature paragraphs should
+          be on the phone"*. Three times in the word section the PHONE'S OWN
+          SCREEN fills with dark water from its floor and the paragraph sits
+          on it; `contentProgress` plateaus across each window so the words,
+          the strikes and the footage all HOLD while the water is up. The
+          water and the type are painted into the screen texture by
+          `InterludeScreen` in Phone3D.tsx; nothing here is covered.
+
+          What stays in the DOM is the copy itself, for a screen reader and
+          for anyone the WebGL phone never reaches: canvas text is invisible
+          to both. Visually hidden, in the scroll order the phone plays them.
+       */}
+      <div className="sr-only">
+        {WORD_STACK_INTERLUDES.map(({ key }) => (
+          <div key={key}>
+            <h3>{t(`wordStack.interlude.${key}.heading`)}</h3>
+            <p>{t(`wordStack.interlude.${key}.body`)}</p>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

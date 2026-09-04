@@ -194,3 +194,37 @@ sections hand their background back to it, which is why the canvas is visible
 at all) and it may never set `overflow`, `isolate` or `transform` — all three
 kill the feature cards' sticky stage. No WebGL2, or reduced motion, and the
 water is simply absent: plain white, or the static wiggly grid with no ripples.
+
+**The interludes are on the phone (owner ruling, 2026-09-04).** The first
+version put the dark water over the whole viewport and the owner rejected the
+placement outright: *"this should be on the phone not a separate overlay, these
+feature paragraphs should be on the phone"*. Every number of the motion is
+unchanged — the three windows, the held footage, the five beats, the crest —
+but they are now painted into the phone's own screen. `InterludeScreen`
+(`components/landing/Phone3D.tsx`) composites a 720x1566 canvas, the
+recording's own frame size, and hands it to the glass as the screen texture:
+the paused frame, then the seabed's navy rising from the floor of the screen on
+the flood's crest turned horizontal (`floodEdgePath`/`floodEdgeLine`, imported,
+never copied), then the heading and body in white. At either edge of a window
+the water's cover is 0, so the composite IS the video frame and the swap into
+and out of it has nothing to jump. Three rules follow, each measured rather
+than chosen:
+
+- **The water is opaque, not 0.92.** The overlay was translucent so the words
+  behind it showed through; on the glass what showed through was the
+  recording's own timeline, and the frame read as a dimmed video rather than as
+  water.
+- **The glass stops mirroring the room while it is under water.** At the tuned
+  roughness the two key lights lay a broad specular sweep across the top half
+  of the screen — the highlight the owner asked for over the recording, but the
+  brightest thing on the frame over near-black water. Roughness, clearcoat and
+  environment intensity ramp to their `wet` values on the water's own cover:
+  the white ink went from (192,193,207) on a (129,129,140) ground to a true 255
+  on (70,71,89), 9.1:1.
+- **Below `md` the phone comes forward.** The stacked mobile layout gives the
+  scene phone 40svh, which renders the body face at under 4 CSS px. The phone
+  grows to 78% of the viewport as the water rises and returns to its rect as it
+  drains — a pure map of scroll like everything else, 0 at both window edges.
+
+The paragraphs also ship as visually-hidden DOM in the word stack: canvas text
+reaches no screen reader.
