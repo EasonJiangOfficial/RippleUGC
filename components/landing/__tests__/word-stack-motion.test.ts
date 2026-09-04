@@ -57,6 +57,7 @@ import {
   interludeProgress,
   interludeTextOpacity,
   interludeTextOpacityAt,
+  INTERLUDE_TEXT_RISE,
   interludeTextRise,
   interludeWater,
   interludeWindow,
@@ -845,8 +846,14 @@ describe("the interludes: dark water between the steps, and the footage holds", 
     for (let q = 0; q <= 1; q += 0.001) {
       if (interludeTextOpacity(q) > 0) expect(interludeWater(q)).toBe(1);
     }
-    // The text rises 12px into place and is at rest once fully in.
-    expect(interludeTextRise(0)).toBe(12);
+    // The text rises into place and is at rest once fully in.
+    // ⬅️ 12 -> `INTERLUDE_TEXT_RISE` (16). Owner, 2026-09-04, moving the
+    // interludes off the viewport: *"this should be on the phone not a
+    // separate overlay, these feature paragraphs should be on the phone"*.
+    // The rise is now drawn into the phone's 720x1566 screen texture, seen at
+    // roughly 0.45x, so the number is texture px, not DOM px. The RAMP is
+    // what this pins, and it is unchanged.
+    expect(interludeTextRise(0)).toBe(INTERLUDE_TEXT_RISE);
     expect(interludeTextRise(I.textIn[1])).toBe(0);
     expect(interludeTextRise(1)).toBe(0);
   });

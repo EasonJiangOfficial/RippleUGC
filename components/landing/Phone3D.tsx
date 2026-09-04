@@ -52,12 +52,19 @@
  *                          by the words' progress. ⚠️ IT PAUSES THREE TIMES:
  *                          `videoTimeForTrack` runs through the plateaued
  *                          content timeline, so across each interlude
- *                          (`WORD_STACK_INTERLUDES`, the dark water with the
- *                          paragraph) `currentTime` is frozen on the frame it
- *                          reached and resumes from that frame — owner:
- *                          *"obviously the footage pauses when this overlay
- *                          thing starts."* The hit box is withdrawn while the
- *                          water is up, so the phone ignores the pointer.
+ *                          (`WORD_STACK_INTERLUDES`) `currentTime` is frozen
+ *                          on the frame it reached and resumes from that
+ *                          frame — owner: *"obviously the footage pauses when
+ *                          this overlay thing starts."* THE WATER FILLS THIS
+ *                          SCREEN, NOT THE VIEWPORT: `InterludeScreen`
+ *                          composites the paused frame, the dark navy water
+ *                          rising on the flood's own crest, and the paragraph
+ *                          in white, into the 720x1566 screen texture. Owner,
+ *                          rejecting the first version: *"this should be on
+ *                          the phone not a separate overlay, these feature
+ *                          paragraphs should be on the phone"*. The hit box is
+ *                          withdrawn while the water is up, so the phone
+ *                          ignores the pointer.
  *   3. EXIT                the words have cleared (see `WORD_STACK_FLOOD`), then
  *                          the phone lifts off the last scene's rect and tumbles
  *                          to the viewport centre while the flood runs behind
@@ -89,11 +96,20 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   WORD_STACK_FLOOD,
+  WORD_STACK_INTERLUDES,
   WORD_STACK_VIDEO,
   activeInterlude,
+  floodEdgeLine,
+  floodEdgePath,
+  floodEdgePhase,
   floodProgress,
+  interludeProgress,
+  interludeTextOpacity,
+  interludeTextRise,
+  interludeWater,
   videoTimeForTrack,
 } from "./word-stack-motion";
 
@@ -114,6 +130,20 @@ const REST = { y: -7, z: 3 } as const;
 /** The ribbon phone's height: a fraction of the viewport height. */
 const RIBBON_HEIGHT = { wide: 0.66, compact: 0.52 } as const;
 const COMPACT_MAX_WIDTH = 639;
+
+/**
+ * ⚠️ ON A NARROW VIEWPORT THE PHONE COMES FORWARD WHILE THE WATER IS UP, and
+ * this is not decoration. Below `md` the word stack's panels stack, so the
+ * scene phone is 40svh tall — about 230 CSS px at 375x812. The interlude's
+ * paragraph is painted into a 1566px-tall texture, which at that size renders
+ * the body face at under 4 CSS px: measured on the first 375 capture pass, and
+ * unreadable. Growing the phone to this fraction of the viewport as the water
+ * rises puts the same copy at ~10 CSS px, the size it reads at on the desktop
+ * frame. It is ramped by the water's own cover, so it is a pure map of scroll,
+ * it reverses on the way back up, and at cover 0 the phone is on the scene's
+ * rect to the pixel — nothing moves outside a window.
+ */
+const INTERLUDE_PHONE_HEIGHT = 0.78;
 
 /** Where in the ribbon's track the phone starts to leave. */
 const RIBBON_EXIT_START = 0.84;
@@ -277,6 +307,20 @@ function stickerOutline(model: THREE.Object3D): THREE.Group {
 }
 
 /**
+ * How much of the room the glass gives back. `dry` is the tuned reflection the
+ * recording is seen through; `wet` is the same glass with the interlude's
+ * water behind it, where that reflection would be the brightest thing on the
+ * screen. Ramped between the two by the water's own cover.
+ *
+ * ⚠️ NEITHER WET VALUE IS ZERO. Crossing clearcoat through 0 recompiles the
+ * material's shader, which is a dropped frame in the middle of a scrub; 0.02
+ * is visually nothing and stays on the same program.
+ */
+const SCREEN_ROUGHNESS = { dry: 0.3, wet: 0.98 } as const;
+const SCREEN_CLEARCOAT = { dry: 0.25, wet: 0.02 } as const;
+const SCREEN_ENVMAP = { dry: 0.12, wet: 0.01 } as const;
+
+/**
  * The display: the texture as emission (a screen glows; a lit map would go
  * grey at an angle) under a clearcoat, so the room's highlight sweeps over
  * the glass as the phone turns. Used on the model's own front-glass mesh.
@@ -295,10 +339,10 @@ function screenMaterial(tex: THREE.Texture): THREE.MeshPhysicalMaterial {
     // …and softer again: the room's white ceiling still reflected over the
     // top quarter of the screen and hid the recording's status bar. Owner:
     // *"I should be able to see the time and all the stuff in the nav."*
-    roughness: 0.3,
-    clearcoat: 0.25,
+    roughness: SCREEN_ROUGHNESS.dry,
+    clearcoat: SCREEN_CLEARCOAT.dry,
     clearcoatRoughness: 0.4,
-    envMapIntensity: 0.12,
+    envMapIntensity: SCREEN_ENVMAP.dry,
     toneMapped: false,
   });
 }
@@ -502,6 +546,242 @@ class ReelScreen {
     ctx.beginPath();
     ctx.roundRect(W / 2 - 66, 22, 132, 36, 18);
     ctx.fill();
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE INTERLUDES, ON THE GLASS
+
+   Owner, 2026-09-04, rejecting the first version's placement: *"this should be
+   on the phone not a separate overlay, these feature paragraphs should be on
+   the phone"*. His brief for the motion is unchanged: *"have a dark overlay
+   appear going from the bottom up until it covers the entire screen. It's like
+   a wave, like water filling the phone … with the paragraph in white text over
+   it … For exiting … the text disappears. The overlay goes down like the wave,
+   like water draining … the footage starting to play again. And obviously the
+   footage pauses when this overlay thing starts."*
+
+   ⚠️ SO THE WATER IS PAINTED INTO THE SCREEN TEXTURE, NOT OVER THE PAGE. This
+   canvas is the recording's own frame size (720x1566), so the paused frame is
+   drawn 1:1 and lands in exactly the pixels the `VideoTexture` occupied: the
+   swap into and out of the composite happens at cover 0, where the composite
+   IS the video frame, so there is nothing to jump. The words on the blue panel
+   are never covered any more; only the phone goes under.
+
+   ⛔ THE CREST IS THE FLOOD'S OWN CURVE, IMPORTED. `floodEdgePath` /
+   `floodEdgeLine` are the exit flood's geometry, run through the same
+   transpose the mobile flood uses (`matrix(0 1 1 0 0 0)`, here as a
+   `DOMMatrix` baked into a `Path2D`) so it runs horizontally. One geometry,
+   two axes, no second copy of the maths to drift.
+
+   ⚠️ ONE FILL FOR THE WHOLE BODY. The crest region and the block below it are
+   ONE `Path2D`, filled once at 0.92. Filling them separately double-composites
+   the overlap and puts a darker hairline along the join — the DOM version's
+   group-opacity problem, in canvas form.
+
+   The whole thing is a pure map of scroll: `interludeWater`,
+   `interludeTextOpacity` and `interludeTextRise` are read per frame from the
+   raw track and nothing latches, so scrolling back up drains the water again.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+const INTERLUDE = {
+  /** The recording's frame size — the paused frame is drawn without scaling. */
+  W: 720,
+  H: 1566,
+  /** The crest band, as a fraction of the screen — the flood's own 15%. */
+  CREST: 0.15,
+  /** The type's inset from the glass, in texture px. */
+  MARGIN: 60,
+  HEADING: 44,
+  HEADING_LEADING: 1.12,
+  BODY: 26,
+  BODY_LEADING: 1.5,
+  /** Between the heading and the first body line. */
+  GAP: 26,
+  /** The measure, in characters of the body face. */
+  MEASURE: 30,
+  /**
+   * The seabed's navy, OPAQUE.
+   *
+   * ⬅️ 0.92 -> 1 (2026-09-04). The viewport overlay was 0.92 so the words on
+   * the blue panel showed faintly through the water. On the glass there is
+   * nothing worth showing through: at 0.92 the recording's own timeline
+   * thumbnails and tab bar ghosted up through the water and made the frame
+   * read as a dimmed video rather than as water. Owner: *"until it covers the
+   * entire screen"*.
+   */
+  ALPHA: 1,
+} as const;
+
+/** The heading and body of one interlude, already translated. */
+type InterludeCopy = { heading: string; body: string };
+
+class InterludeScreen {
+  readonly texture: THREE.CanvasTexture;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  /** Inter, resolved from the token next/font writes on <html>. */
+  private family = "system-ui, sans-serif";
+  private water = "#02093a";
+  private ink = "#ffffff";
+  private rtl = false;
+  /** Wrapped lines per body string — re-measuring 20 lines a frame is waste. */
+  private readonly wrapped = new Map<string, string[]>();
+
+  constructor() {
+    this.canvas = document.createElement("canvas");
+    this.canvas.width = INTERLUDE.W;
+    this.canvas.height = INTERLUDE.H;
+    this.ctx = this.canvas.getContext("2d")!;
+    const css = getComputedStyle(document.documentElement);
+    const fam = css.getPropertyValue("--font-inter").trim();
+    // DESIGN.md, "Type": Inter is the one sans, and the token is the only
+    // place its real (hashed) family name exists.
+    if (fam) this.family = `${fam}, system-ui, sans-serif`;
+    this.readTokens();
+    // ⚠️ THE FACE HAS TO BE RESIDENT BEFORE THE FIRST DRAW. `ctx.font` does
+    // not trigger a font load, so an unloaded Inter silently falls back to the
+    // system sans AND measures differently, which would wrap the paragraph at
+    // the wrong width. Loading clears the wrap cache so the first frame after
+    // it arrives is re-measured.
+    for (const f of [this.headingFont, this.bodyFont]) {
+      try {
+        void document.fonts.load(f).then(() => this.wrapped.clear(), () => {});
+      } catch {
+        /* a browser without the Font Loading API keeps the fallback */
+      }
+    }
+    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture.minFilter = THREE.LinearFilter;
+    this.texture.generateMipmaps = false;
+  }
+
+  /**
+   * The ground, the ink and the reading direction, from the ROOT element.
+   * Re-read when an interlude opens rather than once at construction: the
+   * landing's grounds are tokens other sections re-declare, and a language
+   * switch flips `dir` long after this canvas was built. Three reads a visit.
+   */
+  readTokens() {
+    const css = getComputedStyle(document.documentElement);
+    this.water = css.getPropertyValue("--loud").trim() || this.water;
+    this.ink = css.getPropertyValue("--loud-text").trim() || this.ink;
+    this.rtl = document.documentElement.dir === "rtl";
+  }
+
+  private get headingFont() {
+    return `800 ${INTERLUDE.HEADING}px ${this.family}`;
+  }
+  private get bodyFont() {
+    return `400 ${INTERLUDE.BODY}px ${this.family}`;
+  }
+
+  /** Greedy wrap at the smaller of the measure and the space between margins. */
+  private lines(text: string, font: string, max: number): string[] {
+    const cached = this.wrapped.get(`${font}|${max}|${text}`);
+    if (cached) return cached;
+    const ctx = this.ctx;
+    ctx.font = font;
+    const out: string[] = [];
+    let line = "";
+    for (const word of text.split(/\s+/)) {
+      const next = line ? `${line} ${word}` : word;
+      if (line && ctx.measureText(next).width > max) {
+        out.push(line);
+        line = word;
+      } else {
+        line = next;
+      }
+    }
+    if (line) out.push(line);
+    this.wrapped.set(`${font}|${max}|${text}`, out);
+    return out;
+  }
+
+  /**
+   * One frame: the paused footage, the water at `interludeWater(q)`, the
+   * paragraph at `interludeTextOpacity(q)`. `q` is the interlude's own 0..1.
+   */
+  draw(video: HTMLVideoElement | undefined, copy: InterludeCopy, q: number) {
+    const { W, H, MARGIN } = INTERLUDE;
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+
+    // 1. THE FRAME THE FOOTAGE STOPPED ON. `videoTimeForTrack` is flat across
+    //    the window, so the element is parked on it and this is the same
+    //    picture the video texture was showing a frame earlier.
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, H);
+    if (video && video.readyState >= 2 && video.videoWidth > 0) {
+      const s = Math.max(W / video.videoWidth, H / video.videoHeight);
+      const dw = video.videoWidth * s;
+      const dh = video.videoHeight * s;
+      ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    }
+
+    // 2. THE WATER, RISING FROM THE FLOOR OF THE SCREEN.
+    const cover = interludeWater(q);
+    const crest = H * INTERLUDE.CREST;
+    // cover 0 parks the crest one band below the glass; cover 1 pushes it off
+    // the top, so the whole screen is water.
+    const top = (1 - cover) * (H + crest);
+    if (cover > 0.0005) {
+      const phase = floodEdgePhase(cover);
+      // The flood's path is drawn in a 0..120 x 0..1000 box with the water to
+      // the RIGHT of the curve; transposed, the curve runs across the width
+      // and the water is BELOW it.
+      const m = new DOMMatrix([0, crest / 120, W / 1000, 0, 0, top - crest]);
+      const body = new Path2D();
+      body.addPath(new Path2D(floodEdgePath(phase)), m);
+      body.rect(0, top - 1, W, H - top + 2);
+      ctx.globalAlpha = INTERLUDE.ALPHA;
+      ctx.fillStyle = this.water;
+      ctx.fill(body);
+      const line = new Path2D();
+      line.addPath(new Path2D(floodEdgeLine(phase)), m);
+      ctx.strokeStyle = "rgba(255,255,255,0.22)";
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.stroke(line);
+    }
+
+    // 3. THE PARAGRAPH, ON THE WATER.
+    const opacity = interludeTextOpacity(q);
+    if (opacity > 0.002) {
+      const wide = W - MARGIN * 2;
+      ctx.font = this.bodyFont;
+      // The measure, capped by the glass: 30ch of the body face, never wider
+      // than the space between the margins.
+      const measure = Math.min(wide, ctx.measureText("0".repeat(INTERLUDE.MEASURE)).width);
+      const head = this.lines(copy.heading, this.headingFont, wide);
+      const body = this.lines(copy.body, this.bodyFont, measure);
+      const hl = INTERLUDE.HEADING * INTERLUDE.HEADING_LEADING;
+      const bl = INTERLUDE.BODY * INTERLUDE.BODY_LEADING;
+      const block = head.length * hl + INTERLUDE.GAP + body.length * bl;
+      let y = (H - block) / 2 + hl * 0.78 + interludeTextRise(q);
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = this.ink;
+      // Logical alignment: Urdu reads from the other margin, same inset.
+      ctx.direction = this.rtl ? "rtl" : "ltr";
+      ctx.textAlign = "start";
+      const x = this.rtl ? W - MARGIN : MARGIN;
+      ctx.font = this.headingFont;
+      for (const l of head) {
+        ctx.fillText(l, x, y);
+        y += hl;
+      }
+      y += INTERLUDE.GAP;
+      ctx.font = this.bodyFont;
+      for (const l of body) {
+        ctx.fillText(l, x, y);
+        y += bl;
+      }
+      ctx.globalAlpha = 1;
+    }
+    this.texture.needsUpdate = true;
   }
 }
 
@@ -797,6 +1077,14 @@ type Pose = {
   t: number;
   /** What the glass shows: the owner's recording, or the drawn reels. */
   screen: "video" | "reels";
+  /**
+   * Which interlude the glass is inside, or -1. When it is >= 0 the screen is
+   * the composite (`InterludeScreen`): the paused frame with the dark water
+   * over it. Optional so every other phase keeps its literal unchanged.
+   */
+  interlude?: number;
+  /** That interlude's own 0..1 — the water's rise, the paragraph, the drain. */
+  interludeQ?: number;
   /** The pointer can spin it. */
   interactive: boolean;
   /** The sticker's white die-cut edge, 1 = full, 0 = none. */
@@ -934,11 +1222,16 @@ function poseAt(
   if (scrollY >= L.wsTop - pinTop && L.scenePhone) {
     const s = rectOf(L.scenePhone);
     const track = clamp01(wsP);
+    const k = activeInterlude(track);
+    const q = k < 0 ? 0 : interludeProgress(track, k);
+    // See `INTERLUDE_PHONE_HEIGHT`: only below `md`, only while the water is
+    // up, and 0 at both edges of every window.
+    const forward = k >= 0 && W <= COMPACT_MAX_WIDTH ? interludeWater(q) : 0;
     return {
       visible: true,
-      x: s.x,
-      y: s.y,
-      h: s.h,
+      x: lerp(s.x, centre.x, forward),
+      y: lerp(s.y, centre.y, forward),
+      h: lerp(s.h, H * INTERLUDE_PHONE_HEIGHT, forward),
       rx: tilt,
       ry: spin,
       rz: 0,
@@ -946,9 +1239,14 @@ function poseAt(
       // while the dark water is up (see `contentProgress`).
       t: videoTimeForTrack(track),
       screen: "video",
+      // The water fills THE PHONE. Owner: *"this should be on the phone not a
+      // separate overlay"* — so the interlude is a state of the screen
+      // texture, and the pose carries which one and how far into it.
+      interlude: k,
+      interludeQ: q,
       // The drag-spin is the visitor's outside the interludes; under the
       // water the phone is covered and the pointer is not for it.
-      interactive: activeInterlude(track) < 0,
+      interactive: k < 0,
     };
   }
 
@@ -1100,6 +1398,23 @@ export default function Phone3D() {
   const reduced = useReducedMotion() ?? false;
   const stepSpin = useDragSpin(hitRef);
 
+  /**
+   * The three interlude paragraphs, translated, in a ref rather than in the
+   * effect's dependencies: the effect below builds a WebGL context, a scene
+   * and a model, and rebuilding all of that because a visitor changed language
+   * would be a black frame for no reason. The composite reads the ref on the
+   * frame it draws, so a language change lands on the next frame.
+   */
+  const t = useEditorT("landing");
+  const copy = useRef<InterludeCopy[]>([]);
+  // Declared BEFORE the scene's effect so it has run by the first frame.
+  useEffect(() => {
+    copy.current = WORD_STACK_INTERLUDES.map(({ key }) => ({
+      heading: t(`wordStack.interlude.${key}.heading`),
+      body: t(`wordStack.interlude.${key}.body`),
+    }));
+  }, [t]);
+
   useEffect(() => {
     if (reduced) return;
     const host = hostRef.current;
@@ -1164,6 +1479,8 @@ export default function Phone3D() {
     let videoTex: THREE.Texture | undefined;
     const reels = new ReelScreen();
     const reelsTex = reels.texture;
+    // The interlude composite: the paused frame, the water, the paragraph.
+    const interludeScreen = new InterludeScreen();
     let disposed = false;
     let frontMesh: THREE.Mesh | null = null;
     let currentTex: THREE.Texture | null = null;
@@ -1270,8 +1587,10 @@ export default function Phone3D() {
       const h = im?.videoHeight || im?.height || 0;
       return w && h ? w / h : 720 / 1566;
     };
+    // The recording AND the interlude composite are 720x1566 and fill the
+    // glass's width; only the drawn reels' canvas covers.
     const orient = (tex: THREE.Texture) =>
-      fit(tex, texAspectOf(tex), glassAspect, tex === videoTex ? "contain-width" : "cover");
+      fit(tex, texAspectOf(tex), glassAspect, tex === reelsTex ? "cover" : "contain-width");
     const applyScreen = (tex: THREE.Texture) => {
       if (frontMesh) {
         orient(tex);
@@ -1393,6 +1712,7 @@ export default function Phone3D() {
         : null;
 
     let raf = 0;
+    let lastInterlude = -1;
     let wasVisible = false;
     let prev = performance.now();
     const pinnedSince = { t: 0, was: false };
@@ -1460,7 +1780,53 @@ export default function Phone3D() {
       // The glass shows the recording in the word stack and the drawn reels
       // on the ribbon; the screen's map follows the pose.
       {
-        const want = p.screen === "reels" ? reelsTex : videoTex ?? reelsTex;
+        // Inside an interlude the glass is the composite: the frame the
+        // footage stopped on, the dark water over it, the paragraph on that.
+        // At either edge of the window the water's cover is 0, so the
+        // composite IS the video frame and the swap has nothing to jump.
+        const k = p.interlude ?? -1;
+        const inInterlude = k >= 0 && p.screen === "video";
+        if (k !== lastInterlude) {
+          lastInterlude = k;
+          if (k >= 0) interludeScreen.readTokens();
+        }
+        if (inInterlude) {
+          interludeScreen.draw(
+            video,
+            copy.current[k] ?? { heading: "", body: "" },
+            p.interludeQ ?? 0,
+          );
+          if (process.env.NODE_ENV !== "production") {
+            // Dev only: the proof harness waits for the composite to have
+            // actually drawn — under SwiftShader this loop runs at ~5fps.
+            (window as unknown as { __interludeDraws?: number }).__interludeDraws =
+              ((window as unknown as { __interludeDraws?: number }).__interludeDraws ?? 0) + 1;
+          }
+        }
+        // ⚠️ THE GLASS STOPS MIRRORING THE ROOM WHILE IT IS UNDER WATER, and
+        // this is not a nicety. At the tuned roughness the two key lights lay
+        // a broad specular sweep across the top half of the screen. Over the
+        // recording it is the highlight the owner asked for; over near-black
+        // water it IS the picture — measured on the first capture pass, the
+        // navy read as pale grey-lavender and the white heading came back at
+        // (192,193,207) on a (129,129,140) ground. Rougher glass scatters that
+        // sweep instead of mirroring it. Ramped by the water's own cover, so
+        // it is a pure map of scroll and reverses with everything else.
+        if (frontMesh) {
+          const wet = inInterlude ? interludeWater(p.interludeQ ?? 0) : 0;
+          const mat = frontMesh.material as THREE.MeshPhysicalMaterial;
+          const want = SCREEN_ROUGHNESS.dry + (SCREEN_ROUGHNESS.wet - SCREEN_ROUGHNESS.dry) * wet;
+          if (Math.abs(mat.roughness - want) > 0.002) {
+            mat.roughness = want;
+            mat.clearcoat = lerp(SCREEN_CLEARCOAT.dry, SCREEN_CLEARCOAT.wet, wet);
+            mat.envMapIntensity = lerp(SCREEN_ENVMAP.dry, SCREEN_ENVMAP.wet, wet);
+          }
+        }
+        const want = inInterlude
+          ? interludeScreen.texture
+          : p.screen === "reels"
+            ? reelsTex
+            : videoTex ?? reelsTex;
         if (want !== currentTex) {
           currentTex = want;
           applyScreen(want);

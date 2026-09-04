@@ -207,6 +207,15 @@ export const WORD_STACK_LANDINGS = [0.22, 0.44, 0.66, 0.88] as const;
    `WORD_STACK_INTERLUDE_VH` of raw track at each `at`, then carries on from
    the same value. The words' 400svh and the flood's 340svh are untouched, so
    both hand-offs (statement → stack, stack → ribbon) are the pixels they were.
+
+   ⬅️ THE WATER FILLS THE PHONE, NOT THE VIEWPORT (2026-09-04). The first
+   version put a fixed dark layer over the whole frame; the owner rejected the
+   placement outright: *"this should be on the phone not a separate overlay,
+   these feature paragraphs should be on the phone"*. Every number in this
+   block is unchanged — the windows, the plateau, the five beats — but they are
+   read by `InterludeScreen` in `Phone3D.tsx`, which composites the paused
+   frame, the rising water and the paragraph into the phone's own 720x1566
+   screen texture. The viewport is never covered.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /**
@@ -255,10 +264,9 @@ export function interludeProgress(p: number, k: number): number {
  * up (12px rise + fade); it is read; it fades out FIRST; then the water
  * drains back down and the footage resumes.
  *
- * ⚠️ THE DRAIN ENDS BEFORE THE WINDOW DOES. The overlay is spring-smoothed
- * (`WordStackInterlude`) and the footage is not (`Phone3D` reads raw scroll),
- * so the last ~7svh are slack for the spring to settle: the water is off the
- * screen before the footage moves again, never still draining over it.
+ * ⚠️ THE DRAIN ENDS BEFORE THE WINDOW DOES. The last ~6svh of the window are
+ * slack: the water is off the glass before the content timeline moves again,
+ * so the footage never resumes underneath a still-draining wave.
  */
 export const WORD_STACK_INTERLUDE = {
   rise: [0, 0.3] as const,
@@ -283,10 +291,25 @@ export function interludeTextOpacity(q: number): number {
   return Math.min(fadeIn, fadeOut);
 }
 
-/** The paragraph's rise, in px: it arrives from 12px below its rest. */
+/**
+ * How far below its rest the paragraph starts, in SCREEN-TEXTURE px.
+ *
+ * ⬅️ 12 -> 16 (2026-09-04). Owner, rejecting the viewport overlay: *"this
+ * should be on the phone not a separate overlay, these feature paragraphs
+ * should be on the phone"*. The paragraph is now drawn into the phone's
+ * 720x1566 screen texture, which is displayed at roughly 0.45x on a 1440px
+ * viewport, so the old 12 DOM px read as five. 16 texture px is the same
+ * gesture at the size it is actually seen.
+ */
+export const INTERLUDE_TEXT_RISE = 16;
+
+/** The paragraph's rise, in screen-texture px: it arrives from below its rest. */
 export function interludeTextRise(q: number): number {
   const I = WORD_STACK_INTERLUDE;
-  return 12 * (1 - clamp01((q - I.textIn[0]) / (I.textIn[1] - I.textIn[0])));
+  return (
+    INTERLUDE_TEXT_RISE *
+    (1 - clamp01((q - I.textIn[0]) / (I.textIn[1] - I.textIn[0])))
+  );
 }
 
 /**
@@ -305,10 +328,10 @@ export function interludeTextOpacityAt(p: number): number {
   return k < 0 ? 0 : interludeTextOpacity(interludeProgress(p, k));
 }
 
-/** The paragraph's rise on the RAW track, px. */
+/** The paragraph's rise on the RAW track, screen-texture px. */
 export function interludeTextRiseAt(p: number): number {
   const k = activeInterlude(p);
-  return k < 0 ? 12 : interludeTextRise(interludeProgress(p, k));
+  return k < 0 ? INTERLUDE_TEXT_RISE : interludeTextRise(interludeProgress(p, k));
 }
 
 /**
