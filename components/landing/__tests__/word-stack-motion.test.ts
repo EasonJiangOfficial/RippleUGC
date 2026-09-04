@@ -34,6 +34,10 @@ import {
   wordStrike,
   WORD_STACK_FLOOD,
   WORD_STACK_OUTRO,
+  WORD_STACK_SEAM,
+  WORD_STACK_VIDEO,
+  videoTimeForProgress,
+  floodEdgePhase,
   floodAdvance,
   floodEase,
   waterLevel,
@@ -643,5 +647,39 @@ describe("the water is ONE body with one surface", () => {
     }
     expect(floodEase(-0.4)).toBe(0);
     expect(floodEase(1.4)).toBe(1);
+  });
+});
+
+describe("the seam is the flood's crest, held", () => {
+  /**
+   * Owner, 2026-09-03: *"Keep the wave still there. Don't make it fade… the
+   * wave just continues and then fills the whole screen with blue."* The
+   * statement section settles its wave to this shape; the exit starts from it.
+   */
+  it("starts the flood's crest at the seam's own phase", () => {
+    expect(floodEdgePhase(0)).toBe(WORD_STACK_SEAM.phase);
+    expect(WORD_STACK_SEAM.x).toBe(0.5);
+    expect(WORD_STACK_SEAM.amplitude).toBeGreaterThan(0);
+    expect(WORD_STACK_SEAM.amplitude).toBeLessThan(0.5);
+  });
+});
+
+describe("the recording's cue sheet", () => {
+  it("plays each beat across its word's dwell, in order, reversibly", () => {
+    const v = WORD_STACK_VIDEO;
+    expect(videoTimeForProgress(0)).toBe(v.inspo[0]);
+    expect(videoTimeForProgress(WORD_STACK_LANDINGS[1])).toBe(v.editing[0]);
+    expect(videoTimeForProgress(WORD_STACK_LANDINGS[2])).toBe(v.warmup[0]);
+    expect(videoTimeForProgress(WORD_STACK_LANDINGS[3])).toBe(v.posting[0]);
+    expect(videoTimeForProgress(1)).toBe(v.posting[1]);
+    // The swipe (6→7s) sits just before word 2 lands.
+    expect(videoTimeForProgress(WORD_STACK_LANDINGS[1] - v.swipeWindow)).toBe(v.swipe[0]);
+    // Monotonic: scroll up rewinds.
+    let prev = -1;
+    for (const p of SWEEP) {
+      const t = videoTimeForProgress(p);
+      expect(t).toBeGreaterThanOrEqual(prev);
+      prev = t;
+    }
   });
 });

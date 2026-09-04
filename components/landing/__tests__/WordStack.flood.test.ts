@@ -208,7 +208,11 @@ describe("the blue panel stays solid until the front reaches it", () => {
     // The panel's ground is a plain `background` in its style object — no
     // MotionValue anywhere near it.
     expect(code).toMatch(/className="relative z-20 flex w-full flex-1[^"]*"/);
-    expect(code).toMatch(/style=\{\{\s*\n?\s*background: PANEL,/);
+    // The panel's own style object, `{ background: PANEL }`. (This used to
+    // match the TRACK's `background: PANEL, height:` by accident; the track is
+    // transparent now — owner, 2026-09-03, on the statement→stack seam: *"You
+    // need to freeze the frame so it's seamless"* — so the match is the panel.)
+    expect(code).toMatch(/style=\{\{\s*background: PANEL\s*\}\}/);
   });
 
   it("the words still clear on their own, later timeline", () => {

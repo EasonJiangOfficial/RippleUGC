@@ -737,7 +737,68 @@ export function floodEdgeLine(phase: number, samples = 160): string {
  * should breathe as the front crosses, not scroll past like a barber's pole.
  */
 export function floodEdgePhase(advance: number): number {
-  return advance * 0.85;
+  return WORD_STACK_SEAM.phase + advance * 0.85;
+}
+
+/**
+ * THE SEAM IS A WAVE, AND IT IS SHARED.
+ *
+ * Owner, 2026-09-03: *"The wave transition to the middle of the screen is
+ * kinda weird because the wave then disappears for some reason. Keep the wave
+ * still there. Don't make it fade. And then obviously for the next section the
+ * wave just continues and then fills the whole screen with blue so it just
+ * makes sense for the wave to still be there. It's like a continuation of the
+ * animation transition."*
+ *
+ * So the word stack's blue panel does not end on a straight line: its left
+ * edge is the flood's crest, held still at `phase`, sitting on the seam at
+ * `x` (of the stage width, `md` and up) for the whole section — and the exit
+ * flood STARTS from exactly that crest (`floodEdgePhase(0) === phase`, body
+ * at `x`) and sweeps left. The statement section above settles its own wave
+ * to this same shape, so its last frame and this section's first frame are
+ * one picture. Below `md` the panels stack and the seam is horizontal at
+ * `yMobile` of the stage (the white panel is `40svh` of a `100svh - nav`
+ * stage). `amplitude` is how far the crest reaches into the white, as a
+ * fraction of the stage width — the crest SVG's width in `FloodLayer`.
+ */
+export const WORD_STACK_SEAM = {
+  x: 0.5,
+  yMobile: 0.426,
+  phase: 0.35,
+  amplitude: 0.15,
+} as const;
+
+/**
+ * THE SCREEN RECORDING'S CUE SHEET. Owner, 2026-09-03: *"Use this video on the
+ * phone instead of all the animations and stuff you've generated. 1–6 seconds
+ * is the inspo. 6–7 seconds [the swipe between]. 6–16 seconds is editing.
+ * 16–20 seconds is warm-up. 20–23 seconds is posting."* Seconds into
+ * `public/landing/devices/phone-screen.mp4`, mapped onto CONTENT progress:
+ * each beat plays across its word's dwell (landing to landing), the swipe
+ * across the last `swipe` of the first dwell.
+ */
+export const WORD_STACK_VIDEO = {
+  inspo: [1, 6] as const,
+  swipe: [6, 7] as const,
+  editing: [7, 16] as const,
+  warmup: [16, 20] as const,
+  posting: [20, 23] as const,
+  /** Content progress spent on the swipe, just before word 2 lands. */
+  swipeWindow: 0.04,
+} as const;
+
+/** Seconds into the recording at content progress `p`. Pure, reversible. */
+export function videoTimeForProgress(p: number): number {
+  const v = WORD_STACK_VIDEO;
+  const [l1, l2, l3] = [WORD_STACK_LANDINGS[1], WORD_STACK_LANDINGS[2], WORD_STACK_LANDINGS[3]];
+  const seg = (a: number, b: number, from: number, to: number) =>
+    from + (to - from) * clamp01((p - a) / (b - a));
+  const swipeAt = l1 - v.swipeWindow;
+  if (p < swipeAt) return seg(0, swipeAt, v.inspo[0], v.inspo[1]);
+  if (p < l1) return seg(swipeAt, l1, v.swipe[0], v.swipe[1]);
+  if (p < l2) return seg(l1, l2, v.editing[0], v.editing[1]);
+  if (p < l3) return seg(l2, l3, v.warmup[0], v.warmup[1]);
+  return seg(l3, 1, v.posting[0], v.posting[1]);
 }
 
 /**

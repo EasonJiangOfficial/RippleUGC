@@ -82,6 +82,7 @@ import {
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   WORD_STACK_FLOOD,
+  WORD_STACK_SEAM,
   WORD_STACK_TRACK_VH,
   contentProgress,
   floodAdvance,
@@ -1060,15 +1061,21 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
    * opacity ramp makes it structural instead of arithmetic: at 0 there is
    * provably no ink.
    */
-  const ink = useTransform(advance, [0, 0.008], [0, 1]);
 
   /**
    * The body travels from entirely off the trailing edge to entirely across.
    * The overshoot at each end is the crest band's own width, so the wave is
    * parked out of sight at rest and clears the far edge at the finish.
    */
-  const bodyX = useTransform(advance, [0, 1], ["114%", "-20%"]);
-  const bodyY = useTransform(advance, [0, 1], ["114%", "-20%"]);
+  // ⬅️ THE BODY RESTS ON THE SEAM, NOT OFF SCREEN, AND IT IS NEVER INKED IN.
+  // It used to start at 114% (fully off to the right) and fade in over the
+  // first 0.8% of the advance, so the section's seam was a straight line and
+  // the crest appeared from nowhere. Owner: *"Keep the wave still there. Don't
+  // make it fade… the wave just continues."* Now the body sits at
+  // `WORD_STACK_SEAM.x` with its crest reaching into the white for the whole
+  // section, and the exit flood is that same crest sweeping left.
+  const bodyX = useTransform(advance, [0, 1], [`${WORD_STACK_SEAM.x * 100}%`, "-20%"]);
+  const bodyY = useTransform(advance, [0, 1], [`${WORD_STACK_SEAM.yMobile * 100}%`, "-20%"]);
 
   /**
    * ═══ ONE PATH, THREE CREST SETS, NO BOXES ═══════════════════════════════
@@ -1142,7 +1149,7 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
       <motion.div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-10 hidden md:block"
-        style={{ x: bodyX, opacity: ink, willChange: "transform" }}
+        style={{ x: bodyX, willChange: "transform" }}
       >
         <motion.svg
           className="absolute inset-y-0 h-full"
@@ -1150,7 +1157,7 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
             // rtl-physical-ok: the flood advances across the physical viewport,
             // and its own geometry is what these offsets address.
             right: "100%",
-            width: "15%",
+            width: `${WORD_STACK_SEAM.amplitude * 100}%`,
           }}
           viewBox="0 0 120 1000"
           preserveAspectRatio="none"
@@ -1185,7 +1192,7 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
       <motion.div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-10 md:hidden"
-        style={{ y: bodyY, opacity: ink, willChange: "transform" }}
+        style={{ y: bodyY, willChange: "transform" }}
       >
         <motion.svg
           className="absolute inset-x-0 bottom-full w-full"
