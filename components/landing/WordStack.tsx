@@ -569,8 +569,11 @@ export function WordStack() {
                  left section with the animations and stuff"* — so this half
                  alone is allowed an inset, which `SceneLayer` carries. ── */}
           <motion.div
-            className="relative z-0 h-[40svh] w-full shrink-0 md:h-full md:w-1/2"
-            style={{ background: PAPER }}
+            className="relative z-0 h-[40svh] w-full shrink-0 md:h-full md:w-[var(--seam-white)]"
+            /* The white runs to `x + amplitude`, UNDER the crest band, so the
+               crest's troughs show white and never a strip of nothing. Owner:
+               *"it looks like just two bumps… the trough is filled in"*. */
+            style={{ background: PAPER, "--seam-white": `${(WORD_STACK_SEAM.x + WORD_STACK_SEAM.amplitude) * 100}%` } as React.CSSProperties}
           >
             <motion.div
               className="absolute inset-0"

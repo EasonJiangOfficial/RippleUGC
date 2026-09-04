@@ -305,7 +305,16 @@ function stickerOutline(model: THREE.Object3D): THREE.Group {
   const white = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, toneMapped: false });
   hull.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (m.isMesh) m.material = white;
+    if (!m.isMesh) return;
+    // Only the body and the back panel make the die-cut edge. The camera
+    // parts' hulls poked through the lens as a white cap — owner: *"there's
+    // this weird white circle"*.
+    const name = (Array.isArray(m.material) ? m.material[0] : m.material).name.toLowerCase();
+    if (/glass|satin_1/.test(name)) {
+      m.visible = false;
+      return;
+    }
+    m.material = white;
   });
   const g = new THREE.Group();
   g.add(hull);
@@ -328,10 +337,13 @@ function screenMaterial(tex: THREE.Texture): THREE.MeshPhysicalMaterial {
     // screen as one white blob that washed out a third of the picture
     // (measured on the word-stack frame). A slightly rougher coat keeps the
     // highlight sweep and lets the recording read under it.
-    roughness: 0.15,
-    clearcoat: 1,
-    clearcoatRoughness: 0.2,
-    envMapIntensity: 0.8,
+    // …and softer again: the room's white ceiling still reflected over the
+    // top quarter of the screen and hid the recording's status bar. Owner:
+    // *"I should be able to see the time and all the stuff in the nav."*
+    roughness: 0.3,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.4,
+    envMapIntensity: 0.12,
     toneMapped: false,
   });
 }
@@ -544,12 +556,31 @@ async function pickScreen(): Promise<{ texture?: THREE.Texture; video?: HTMLVide
     const head = await fetch(SCREEN_SRC, { method: "HEAD" });
     if (head.ok && /video/.test(head.headers.get("content-type") ?? "")) {
       const video = document.createElement("video");
-      video.src = SCREEN_SRC;
       video.muted = true;
       video.playsInline = true;
       video.preload = "auto";
       video.crossOrigin = "anonymous";
+      // The recording (h264) first; a VP9 proxy for browsers without h264
+      // (Playwright's Chromium, which is also how the proofs run).
+      for (const [src, type] of [
+        [SCREEN_SRC, "video/mp4"],
+        [SCREEN_SRC.replace(/\.mp4$/, ".webm"), "video/webm"],
+      ] as const) {
+        const source = document.createElement("source");
+        source.src = src;
+        source.type = type;
+        video.appendChild(source);
+      }
+      // Ask for the bytes early — the first seek waits on them otherwise.
+      const link = document.createElement("link");
+      link.rel = "preload";
+      link.as = "video";
+      link.href = SCREEN_SRC;
+      document.head.appendChild(link);
       video.load();
+      if (process.env.NODE_ENV !== "production") {
+        (window as unknown as { __phone3dVideo?: HTMLVideoElement }).__phone3dVideo = video;
+      }
       const tex = new THREE.VideoTexture(video);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.minFilter = THREE.LinearFilter;
@@ -629,6 +660,10 @@ async function loadModel(): Promise<{ group: THREE.Group; screen: ScreenSpec; fr
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       m.material = mats.map((x) => {
         const std = x as THREE.MeshStandardMaterial;
+        const keepName = (mat: THREE.Material) => {
+          mat.name = x.name; // the carve below finds parts by material name
+          return mat;
+        };
         // The front glass becomes THE SCREEN (see `screenMaterial`): our
         // texture is mapped onto the model's own face, nothing stands proud
         // of it. Owner: *"our screen quad is a separate slab floating in
@@ -636,22 +671,122 @@ async function loadModel(): Promise<{ group: THREE.Group; screen: ScreenSpec; fr
         if (m === front) return std;
         if ("envMapIntensity" in std) std.envMapIntensity = 0.45;
         if (/glass/i.test(x.name)) {
-          // The lenses and the camera glass: dark, glossy, no transmission
-          // (a transmissive material under this environment rendered as a
-          // white sheet and, on the lens, as noise).
-          return new THREE.MeshPhysicalMaterial({
-            color: /blue/i.test(x.name) ? 0x0a1626 : 0x05070a,
-            metalness: 0.3,
-            roughness: 0.08,
-            clearcoat: 1,
-            clearcoatRoughness: 0.05,
-            envMapIntensity: 1.2,
-          });
+          // The camera glass. Owner: *"there's this weird white circle"* —
+          // a dark, mirror-smooth lens under a white studio environment
+          // reflects the room and reads as a flat white disc, so the lens
+          // and its surround take a low reflection and a little roughness:
+          // near-black sapphire with a soft bevel highlight. The frosted
+          // window (the flash) stays a small warm-white lens.
+          if (/frosted/i.test(x.name)) {
+            return keepName(new THREE.MeshPhysicalMaterial({
+              color: 0xf4eedc,
+              metalness: 0,
+              roughness: 0.45,
+              clearcoat: 0.6,
+              clearcoatRoughness: 0.3,
+              envMapIntensity: 0.3,
+            }));
+          }
+          // Measured by hiding meshes one at a time: `Glass_-_Medium_Color`
+          // is the dome over the lens, and with a clearcoat it reflected the
+          // whole studio as a grey coin. Black glass, almost no reflection.
+          return keepName(new THREE.MeshPhysicalMaterial({
+            color: 0x04060a,
+            metalness: 0.2,
+            roughness: 0.35,
+            clearcoat: 0.15,
+            clearcoatRoughness: 0.5,
+            envMapIntensity: 0.08,
+          }));
         }
         return std;
       });
       if (m.material.length === 1) m.material = m.material[0];
     });
+
+    // ═══ THE LENS DOME IS PART OF THE BODY MESH ════════════════════════════
+    // Owner: *"there's this weird white circle"*. The model merges the lens's
+    // outer dome into the anodised-aluminium body mesh, so it took the rails'
+    // bright metal and reflected the studio as a flat white disc. The dome
+    // is carved out by position — the triangles within the lens's footprint
+    // on the camera side, measured from the lens glass mesh's own bounds —
+    // into a second material group: near-black sapphire with a soft bevel.
+    {
+      let lensGlass: THREE.Mesh | null = null;
+      let body: THREE.Mesh | null = null;
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const name = (Array.isArray(m.material) ? m.material[0] : m.material).name.toLowerCase();
+        if (/glass_blue/.test(name)) lensGlass = m;
+        if (/aluminum|aluminium/.test(name)) body = m;
+      });
+      if (lensGlass && body) {
+        const lb = new THREE.Box3().setFromObject(lensGlass);
+        const lc = new THREE.Vector3();
+        lb.getCenter(lc);
+        const lsz = new THREE.Vector3();
+        lb.getSize(lsz);
+        const bodyMesh = body as THREE.Mesh;
+        const geo = bodyMesh.geometry.index ? bodyMesh.geometry.toNonIndexed() : bodyMesh.geometry;
+        bodyMesh.geometry = geo;
+        const pos = geo.attributes.position;
+        const world = new THREE.Vector3();
+        bodyMesh.updateWorldMatrix(true, false);
+        const inv = bodyMesh.matrixWorld;
+        // The lens axis runs along the phone's thin axis; the footprint is a
+        // disc in the other two, ~3.6× the lens glass's own radius.
+        const r = Math.max(lsz.x, lsz.z) * 1.8;
+        const order: number[] = [];
+        const tris = pos.count / 3;
+        const inLens = new Uint8Array(tris);
+        for (let t = 0; t < tris; t++) {
+          let cx = 0, cy = 0, cz = 0;
+          for (let k = 0; k < 3; k++) {
+            world.fromBufferAttribute(pos, t * 3 + k).applyMatrix4(inv);
+            cx += world.x / 3; cy += world.y / 3; cz += world.z / 3;
+          }
+          const d = new THREE.Vector3(cx, cy, cz).sub(lc);
+          // Distance from the lens axis (drop the thin axis, the one the
+          // lens glass is thinnest along).
+          const thin = lsz.x < lsz.y && lsz.x < lsz.z ? "x" : lsz.y < lsz.z ? "y" : "z";
+          const dist = thin === "x" ? Math.hypot(d.y, d.z) : thin === "y" ? Math.hypot(d.x, d.z) : Math.hypot(d.x, d.y);
+          const along = thin === "x" ? d.x : thin === "y" ? d.y : d.z;
+          inLens[t] = dist < r && Math.abs(along) < lsz.x + lsz.y + lsz.z ? 1 : 0;
+        }
+        for (let t = 0; t < tris; t++) if (!inLens[t]) order.push(t);
+        const split = order.length;
+        for (let t = 0; t < tris; t++) if (inLens[t]) order.push(t);
+        // Reorder the triangles so each group is contiguous.
+        const re = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => {
+          const a = attr as THREE.BufferAttribute;
+          const out = new Float32Array(a.count * a.itemSize);
+          for (let i = 0; i < tris; i++) {
+            const src = order[i] * 3;
+            for (let k = 0; k < 3; k++) for (let c = 0; c < a.itemSize; c++) {
+              out[(i * 3 + k) * a.itemSize + c] = a.array[(src + k) * a.itemSize + c] as number;
+            }
+          }
+          return new THREE.BufferAttribute(out, a.itemSize);
+        };
+        for (const key of Object.keys(geo.attributes)) geo.setAttribute(key, re(geo.attributes[key]));
+        geo.clearGroups();
+        geo.addGroup(0, split * 3, 0);
+        geo.addGroup(split * 3, (tris - split) * 3, 1);
+        const base = Array.isArray(bodyMesh.material) ? bodyMesh.material[0] : bodyMesh.material;
+        bodyMesh.material = [
+          base,
+          new THREE.MeshPhysicalMaterial({
+            color: 0x06090f,
+            metalness: 0.6,
+            roughness: 0.2,
+            clearcoat: 0.8,
+            clearcoatRoughness: 0.25,
+            envMapIntensity: 0.22,
+          }),
+        ];
+      }
+    }
 
     // Face the screen at the camera: if the front glass sits behind the
     // model's middle it is facing −Z, so turn the model a half-turn about Y.
@@ -790,10 +925,15 @@ function poseAt(
   // (phase 1), never the hero.
   if (scrollY >= L.rbTop + L.rbH - H) return hidden;
   const restH = H * (W <= COMPACT_MAX_WIDTH ? RIBBON_HEIGHT.compact : RIBBON_HEIGHT.wide);
-  const centre = { x: W / 2, y: L.nav + (H - L.nav) / 2 };
+  // Where the sticky frames actually pin: their own CSS `top`, read from the
+  // word stack's stage (the ribbon's frame uses the same token). `L.nav` is
+  // the nav's height and was one nav short of the truth here — measured: the
+  // parked pose read 505 at "pin+1" and 450 sixty pixels later.
+  const pinTop = L.stage ? Number.parseFloat(getComputedStyle(L.stage).top) || 0 : L.nav;
+  const centre = { x: W / 2, y: pinTop + (H - pinTop) / 2 };
 
   // 4. The ribbon, from the pixel its frame pins on.
-  const rbPin = L.rbTop - L.nav;
+  const rbPin = L.rbTop - pinTop;
   if (scrollY >= rbPin) {
     const q = clamp01((scrollY - L.rbTop) / (L.rbH - H));
     if (q >= 0.999) return hidden;
@@ -841,7 +981,7 @@ function poseAt(
   //    around, like spin it horizontally. For vertically just allow me to
   //    tilt it."* The drag nests inside the scroll pose: `spin` about Y,
   //    `tilt` about X, both springing home when let go.
-  if (scrollY >= L.wsTop - L.nav && L.scenePhone) {
+  if (scrollY >= L.wsTop - pinTop && L.scenePhone) {
     const s = rectOf(L.scenePhone);
     return {
       visible: true,
@@ -865,9 +1005,18 @@ function poseAt(
   //    the stage is still sliding up while this runs — then holds until the
   //    stage pins and the DOM phone takes over.
   if (L.sticker && L.scenePhone && L.stage) {
-    const exit = Number.parseFloat(
-      L.sticker.closest("[data-statement-progress]")?.getAttribute("data-statement-progress") ?? "",
-    );
+    // The statement's own exit is a SPRUNG value written to the DOM; driving
+    // the flight from it lagged the scroll, so the stack could pin (a pure
+    // scroll event) while the phone was still on its way — owner: *"the phone
+    // goes to the bottom of the screen before centering itself"*. The flight
+    // is a pure function of scrollY: the statement's exit formula inverted
+    // (progress 0.3 is settle, 1 is its end), ending on the pixel the stack
+    // pins.
+    const stSection = L.sticker.closest<HTMLElement>("[data-statement-progress]");
+    const stRect = stSection?.getBoundingClientRect();
+    const stTop = stRect ? stRect.top + scrollY : L.stTop;
+    const stH = stRect ? stRect.height : 0;
+    const exit = stH > H ? ((scrollY - stTop) / (stH - H) - 0.3) / 0.7 : 0;
     const a = rectOf(L.sticker);
     // Drawn in the slot from the moment the slot is on screen — the photo
     // sticker hides itself while this canvas is live, so an empty slot is the
@@ -877,9 +1026,13 @@ function poseAt(
     if (!Number.isFinite(exit)) return hidden;
     const ph = L.scenePhone.getBoundingClientRect();
     const st = L.stage.getBoundingClientRect();
+    // The stage's pinned top is its own sticky `top`, read from CSS — not
+    // the nav constant, which put the landing 56px low and let the phone
+    // "correct" upward on the pin (owner: *"the phone goes to the bottom of
+    // the screen before centering itself vertically"*).
     const b = {
       x: ph.left - st.left + ph.width / 2,
-      y: L.nav + (ph.top - st.top) + ph.height / 2,
+      y: pinTop + (ph.top - st.top) + ph.height / 2,
       h: ph.height,
     };
     const angle = Number.parseFloat(L.sticker.dataset.rotate ?? "0") || STICKER_TILT_DEG;
@@ -1072,43 +1225,88 @@ export default function Phone3D() {
      * right after a 180° turn about the centre; no mirror).
      */
     /**
-     * ═══ THE FACE'S UV RECT, MEASURED, NOT ASSUMED ════════════════════════
-     * A ruler texture (columns 0–9 across u, rows A–J up v) drawn onto the
-     * front glass at the identity transform read, 2026-09-03: columns 4→0
-     * from the glass's LEFT edge to its RIGHT (u runs 0.5 → 0, mirrored),
-     * rows A→I from the BOTTOM to the top (v runs 0 → ~0.87, inverted). So
-     * the visible face is u ∈ [0, 0.5], v ∈ [0, 0.87], both axes reversed —
-     * which is why "un-mirror" and "half turn" each fixed one axis and left
-     * the picture cut in half. The transform is written straight into the
-     * texture matrix: t = (1 − 2u, 1 − v / 0.87). Owner: *"the video footage
-     * is being stretched and upside down"* / *"mirror the footage
-     * horizontally"* — both are this rect.
+     * ═══ THE FACE'S UV RECT, READ FROM THE MESH ═══════════════════════════
+     * The front glass's UVs do not span 0..1 and run reversed on both axes
+     * (a ruler texture read: columns from the left edge to the right ran 4→0,
+     * rows from the bottom up ran A→I). Guessing the span by eye produced,
+     * in turn, a 10% cut on the left, then both edges cropped — owner: *"the
+     * left ~12% of the recording is off the glass"*, *"Now it's being
+     * stretched horizontally too far"*. So the rect is now measured from the
+     * geometry itself once the model is in: the UV bounding box of the
+     * triangles whose normals face the camera (+Z), which is exactly the
+     * visible face. `faceUV` is {u0,u1,v0,v1}; the matrix maps it to the
+     * picture with the rule per texture: the RECORDING fits its full width
+     * inside the glass and is centred vertically (letterbox); the REEL
+     * STILLS cover.
      */
-    const FACE_U_SPAN = 0.5;
-    const FACE_V_SPAN = 0.87;
-    const fit = (tex: THREE.Texture, texAspect: number, glassAspect: number) => {
-      // Keep the picture's own aspect: crop the axis the glass has less of.
+    let faceUV = { u0: 0, u1: 0.5, v0: 0, v1: 0.87 };
+    const fit = (tex: THREE.Texture, texAspect: number, glassAspect: number, mode: "contain-width" | "cover") => {
+      const du = faceUV.u1 - faceUV.u0;
+      const dv = faceUV.v1 - faceUV.v0;
+      // Picture box inside the glass, in glass-fraction units (0..1 each).
       let sx = 1;
       let sy = 1;
-      let ox = 0;
-      let oy = 0;
-      if (glassAspect > texAspect) {
-        sy = texAspect / glassAspect;
-        oy = (1 - sy) / 2;
+      if (mode === "cover") {
+        if (glassAspect > texAspect) sy = texAspect / glassAspect;
+        else sx = glassAspect / texAspect;
       } else {
-        sx = glassAspect / texAspect;
-        ox = (1 - sx) / 2;
+        // Full width always; if the glass is taller than the picture the
+        // rest is bands, if shorter the picture's top/bottom are trimmed.
+        sy = texAspect / glassAspect;
       }
+      const ox = (1 - sx) / 2;
+      const oy = (1 - sy) / 2;
       tex.matrixAutoUpdate = false;
-      // t = crop( face → [0,1] ), with face u reversed over its span and v
-      // reversed over its span.
+      // face u ∈ [u0,u1] → glass x ∈ [1,0] (reversed) → picture t_u = ox + sx·x
+      // face v ∈ [v0,v1] → glass y ∈ [1,0] (reversed) → picture t_v = oy + sy·y
       tex.matrix.set(
-        -sx / FACE_U_SPAN, 0, ox + sx,
-        0, -sy / FACE_V_SPAN, oy + sy,
+        -sx / du, 0, ox + sx * (1 + faceUV.u0 / du),
+        0, -sy / dv, oy + sy * (1 + faceUV.v0 / dv),
         0, 0, 1,
       );
       tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.needsUpdate = true;
+    };
+    const measureFaceUV = (mesh: THREE.Mesh) => {
+      const geo = mesh.geometry;
+      const pos = geo.attributes.position;
+      const nrm = geo.attributes.normal;
+      const uv = geo.attributes.uv;
+      if (!pos || !nrm || !uv) return;
+      mesh.updateWorldMatrix(true, false);
+      const nm = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+      const n = new THREE.Vector3();
+      const w = new THREE.Vector3();
+      // The glass has more than one front-facing layer (the outer cover and
+      // an inner display quad share the +Z direction but not the UV rect);
+      // only the OUTERMOST layer is seen, so its verts are the ones within a
+      // hair of the frontmost z.
+      let zMax = -1e9;
+      let zMin = 1e9;
+      for (let i = 0; i < pos.count; i++) {
+        w.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (w.z > zMax) zMax = w.z;
+        if (w.z < zMin) zMin = w.z;
+      }
+      const zCut = zMax - (zMax - zMin) * 0.05;
+      let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9, count = 0;
+      for (let i = 0; i < pos.count; i++) {
+        n.fromBufferAttribute(nrm, i).applyMatrix3(nm).normalize();
+        if (n.z < 0.9) continue;
+        w.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (w.z < zCut) continue;
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        if (u < u0) u0 = u;
+        if (u > u1) u1 = u;
+        if (v < v0) v0 = v;
+        if (v > v1) v1 = v;
+        count++;
+      }
+      if (count > 3 && u1 - u0 > 0.05 && v1 - v0 > 0.05) faceUV = { u0, u1, v0, v1 };
+      if (process.env.NODE_ENV !== "production") {
+        (window as unknown as { __phone3dFaceUV?: typeof faceUV }).__phone3dFaceUV = faceUV;
+      }
     };
     let glassAspect = ASPECT;
     const texAspectOf = (tex: THREE.Texture) => {
@@ -1117,7 +1315,8 @@ export default function Phone3D() {
       const h = im?.videoHeight || im?.height || 0;
       return w && h ? w / h : 720 / 1566;
     };
-    const orient = (tex: THREE.Texture) => fit(tex, texAspectOf(tex), glassAspect);
+    const orient = (tex: THREE.Texture) =>
+      fit(tex, texAspectOf(tex), glassAspect, tex === videoTex ? "contain-width" : "cover");
     const applyScreen = (tex: THREE.Texture) => {
       if (frontMesh) {
         orient(tex);
@@ -1161,6 +1360,7 @@ export default function Phone3D() {
             screenGroup = null;
             screenMat = null;
             frontMesh = glb.front;
+            measureFaceUV(frontMesh);
             if (process.env.NODE_ENV !== "production") {
               (window as unknown as { __phone3dFront?: THREE.Mesh }).__phone3dFront = frontMesh;
             }
@@ -1211,17 +1411,32 @@ export default function Phone3D() {
     };
     let domHidden = false;
     let lastT = -1;
-    let seekPending = false;
-    const onSeeked = () => {
-      seekPending = false;
+    // The seek is a TARGET that is re-applied whenever the video can take it.
+    // Owner: *"the video isn't playing while scrolling"* — a one-shot seek
+    // with a pending flag deadlocked after a stalled seek (no `seeked`), and
+    // the words crossed out with the screen stuck on the first frame.
+    let seekTarget = 0;
+    const applySeek = () => {
+      if (!video || video.readyState < 1 || video.seeking) return;
+      if (Math.abs(video.currentTime - seekTarget) > 1 / 30) video.currentTime = seekTarget;
     };
-    // (attached once the video exists — see pickScreen)
     const seekWatch = window.setInterval(() => {
       if (video) {
-        video.addEventListener("seeked", onSeeked);
+        for (const ev of ["seeked", "canplay", "loadedmetadata", "progress"]) video.addEventListener(ev, applySeek);
         window.clearInterval(seekWatch);
       }
     }, 250);
+    // `?phoneDebug=1`: a readout of target vs actual time, for the owner.
+    const debug =
+      typeof window !== "undefined" && new URLSearchParams(window.location.search).get("phoneDebug") === "1"
+        ? (() => {
+            const el = document.createElement("div");
+            el.style.cssText =
+              "position:fixed;left:8px;bottom:8px;z-index:60;padding:6px 8px;background:rgba(0,0,0,.75);color:#fff;font:12px/1.4 monospace;pointer-events:none;white-space:pre";
+            document.body.appendChild(el);
+            return el;
+          })()
+        : null;
 
     let raf = 0;
     let wasVisible = false;
@@ -1242,7 +1457,8 @@ export default function Phone3D() {
       const { spin, tilt } = stepSpin(dt, now);
       // The levitation clock starts from rest the moment the ribbon pins.
       const scrollY = window.scrollY;
-      const pinned = scrollY >= layout.rbTop - layout.nav;
+      const pinTopNow = layout.stage ? Number.parseFloat(getComputedStyle(layout.stage).top) || 0 : layout.nav;
+      const pinned = scrollY >= layout.rbTop - pinTopNow;
       if (pinned && !pinnedSince.was) pinnedSince.t = now;
       pinnedSince.was = pinned;
       const ph = pinned ? ((now - pinnedSince.t) / 4000) * Math.PI * 2 : 0;
@@ -1251,7 +1467,7 @@ export default function Phone3D() {
       const forced = process.env.NODE_ENV !== "production" ? (window as unknown as { __phone3d?: Partial<Pose> }).__phone3d : undefined;
       const p = forced ? { ...poseAt(layout, scrollY, W, H, spin, tilt, hover), ...forced } : poseAt(layout, scrollY, W, H, spin, tilt, hover);
       // The DOM phones hide while this one owns the rect.
-      const wantHidden = p.visible && scrollY < layout.rbTop - layout.nav;
+      const wantHidden = p.visible && scrollY < layout.rbTop - pinTopNow;
       if (wantHidden !== domHidden) {
         hidePhones(wantHidden);
         domHidden = wantHidden;
@@ -1296,10 +1512,16 @@ export default function Phone3D() {
           applyScreen(want);
         }
       }
-      if (p.screen === "video" && video && video.readyState >= 1 && !seekPending && Math.abs(p.t - lastT) > 1 / 30) {
-        seekPending = true;
+      if (p.screen === "video" && video) {
+        seekTarget = Math.min(p.t, Math.max(0, (video.duration || p.t) - 0.05));
+        applySeek();
         lastT = p.t;
-        video.currentTime = Math.min(p.t, Math.max(0, (video.duration || p.t) - 0.05));
+      }
+      if (debug) {
+        debug.textContent =
+          `phone3d ${p.screen} target ${p.t.toFixed(2)}s` +
+          (video ? ` | video t ${video.currentTime.toFixed(2)} rs ${video.readyState} seeking ${video.seeking} src ${(video.currentSrc || "").split("/").pop()}` : " | no video") +
+          ` | pose ${Math.round(p.x)},${Math.round(p.y)} h${Math.round(p.h)}`;
       }
       // The drawn reels: the timeline's seconds map onto reel indices — one
       // reel per `REEL_SECONDS` from the `reels` cue.
@@ -1388,7 +1610,9 @@ export default function Phone3D() {
       renderer.forceContextLoss();
       renderer.domElement.remove();
       window.clearInterval(seekWatch);
+      debug?.remove();
       if (video) {
+        for (const ev of ["seeked", "canplay", "loadedmetadata", "progress"]) video.removeEventListener(ev, applySeek);
         video.removeAttribute("src");
         video.load();
       }
