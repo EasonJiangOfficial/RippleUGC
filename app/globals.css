@@ -2315,7 +2315,7 @@
     width: calc(var(--flow-r, 100vmax) * 2);
     height: calc(var(--flow-r, 100vmax) * 2);
     margin: calc(var(--flow-r, 100vmax) * -1) 0 0 calc(var(--flow-r, 100vmax) * -1);
-    border-radius: 50%;
+    border-radius: var(--radius-pill); /* a circle on a square box; the radius vocabulary has no literal */
     background: var(--flow-ring);
     box-shadow: inset 0 0 0 0.25rem
       color-mix(in srgb, var(--flow-rim) 13%, transparent);
