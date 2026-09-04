@@ -10,6 +10,7 @@ import { useTheme } from "@/lib/theme-context";
 import { HeroRivers } from "@/components/landing/HeroRivers";
 import { WordStack } from "@/components/landing/WordStack";
 import BrandRibbon from "@/components/landing/BrandRibbon";
+import CheckerFlip from "@/components/landing/CheckerFlip";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp } from "lucide-react";
@@ -400,6 +401,9 @@ function LandingPageBody() {
           section between the two, or give either one a background of its own,
           and the transition the flood exists for is gone. */}
       <BrandRibbon />
+      {/* Blue → white: the checkerboard flip (owner, 2026-09-03). Pins on the
+          pixel the ribbon unpins and ends on flat white for the pricing section. */}
+      <CheckerFlip />
 
       {/* ═══ EVERYTHING BETWEEN THE HERO AND PRICING WAS DELETED ═══════════
           Owner, 2026-09-03, walking down his own landing page a screenshot at
