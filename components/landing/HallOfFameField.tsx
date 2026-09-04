@@ -71,6 +71,7 @@ import {
   morphEase,
   morphStagger,
 } from "./hall-of-fame-order";
+import { decodeInWorker, useNearViewport, warmAssets, whenIdle } from "./warm-ahead";
 
 const POINTS_URL = "/landing/hall-of-fame/points.bin";
 const MANIFEST_URL = "/landing/hall-of-fame/manifest.json";
@@ -257,22 +258,45 @@ type Manifest = { images: number; points: number; aspect: number; cards?: HallOf
 /** All cards, unpacked once: (x, y, ink) × points × images. */
 type Points = Manifest & { all: Float32Array };
 
-/** The manifest is small and revalidated; the big file is cached hard, keyed by the manifest's count. */
-async function loadPoints(): Promise<Points> {
+/** The big file is cached hard, keyed by the manifest's count, so the warm-up
+    fetch and the real one are the same cache entry. */
+const pointsUrl = (m: Manifest) => `${POINTS_URL}?v=${m.images}x${m.points}`;
+
+/** The manifest is small and revalidated. */
+async function loadManifest(): Promise<Manifest> {
   const m = await fetch(MANIFEST_URL, { cache: "no-cache" });
   if (!m.ok) throw new Error(`manifest fetch failed: HTTP ${m.status}`);
-  const manifest = (await m.json()) as Manifest;
-  const b = await fetch(`${POINTS_URL}?v=${manifest.images}x${manifest.points}`, { cache: "force-cache" });
-  if (!b.ok) throw new Error(`points.bin fetch failed: HTTP ${b.status}`);
-  const buf = await b.arrayBuffer();
-  const n = manifest.images * manifest.points;
-  if (buf.byteLength !== n * 5) throw new Error(`points.bin is ${buf.byteLength} bytes, manifest says ${n * 5}`);
+  return (await m.json()) as Manifest;
+}
+
+/**
+ * Unpack points.bin: five bytes per fish (x and y as u16, ink as u8) into
+ * three floats. 912,000 fish, so ~2.7M float writes — measured at ~190 ms as
+ * ONE main-thread task, which is a visible stall in the middle of a scroll.
+ *
+ * ⚠️ THIS FUNCTION IS STRINGIFIED INTO A WORKER (see `decodeInWorker`). It may
+ * not close over anything — no imports, no constants, no other function. The
+ * count comes from the byte length rather than the manifest for exactly that
+ * reason; `loadPoints` checks the result against the manifest afterwards.
+ */
+function decodePoints(buf: ArrayBuffer): { result: Float32Array; transfer: Transferable[] } {
   const data = new DataView(buf);
+  const n = Math.floor(buf.byteLength / 5);
   const all = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     all[i * 3] = data.getUint16(i * 5, true) / 65535;
     all[i * 3 + 1] = data.getUint16(i * 5 + 2, true) / 65535;
     all[i * 3 + 2] = data.getUint8(i * 5 + 4) / 255;
+  }
+  return { result: all, transfer: [all.buffer] };
+}
+
+async function loadPoints(): Promise<Points> {
+  const manifest = await loadManifest();
+  const all = await decodeInWorker(pointsUrl(manifest), decodePoints);
+  const n = manifest.images * manifest.points;
+  if (all.length !== n * 3) {
+    throw new Error(`points.bin holds ${all.length / 3} points, manifest says ${n}`);
   }
   return { ...manifest, all };
 }
@@ -322,6 +346,59 @@ export default function HallOfFameField({ label }: { label: string }) {
   const [debugText, setDebugText] = useState("");
   /** The card the fish are forming (or holding), for the caption. */
   const [caption, setCaption] = useState<(HallOfFameCard & { key: number }) | null>(null);
+
+  /* ── STREAM AND WARM AHEAD ────────────────────────────────────────────────
+     Owner, 2026-09-04, asked whether a loading screen should hold the site
+     back, then ruled it out — *"I want it to be a smooth scrolling
+     experience though"* — and chose the other option: *"Okay stream and warm
+     ahead then."*
+
+     So the 4.45 MB of fish is split in two, and neither half lands on the
+     critical path:
+
+       · the BYTES are warmed after the first idle moment, one fetch, low
+         priority, skipped entirely on a metered or 2g connection, so they are
+         already in the HTTP cache long before anyone scrolls here;
+       · the DECODE and the GPU upload wait until the section is within two
+         viewports, and the decode then runs in a worker.
+
+     Measured (dev server, 1440x900, cache disabled, no scrolling): before
+     this, points.bin was fetched at High priority from the mount effect and
+     unpacked on the main thread as one ~190 ms task. */
+  const gate = useRef<{ near: Promise<void>; open: () => void } | null>(null);
+  if (!gate.current) {
+    let open!: () => void;
+    const near = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    gate.current = { near, open };
+  }
+  const nearViewport = useNearViewport(canvasRef, 2);
+  useEffect(() => {
+    if (nearViewport) gate.current?.open();
+  }, [nearViewport]);
+
+  // The manifest names the points file's cache key, so it has to be read
+  // before the big file can be warmed. It is under 2 KB and revalidated
+  // anyway; `whenIdle` keeps even that off the hydration thread.
+  useEffect(() => {
+    let stopWarm = () => {};
+    let cancelled = false;
+    const cancelIdle = whenIdle(() => {
+      void loadManifest()
+        .then((m) => {
+          if (!cancelled) stopWarm = warmAssets([pointsUrl(m)]);
+        })
+        .catch(() => {
+          /* the real load will report the failure; a warm-up stays silent */
+        });
+    });
+    return () => {
+      cancelled = true;
+      cancelIdle();
+      stopWarm();
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -718,7 +795,8 @@ export default function HallOfFameField({ label }: { label: string }) {
       return out;
     };
 
-    void loadPoints()
+    void gate
+      .current!.near.then(loadPoints)
       .then((p) => {
         if (disposed) return;
         points = p;
