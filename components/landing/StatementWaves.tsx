@@ -252,6 +252,10 @@ export function StatementWaves() {
   const ink = useTransform(advance, [0, 0.01], [0, 1]);
   const bodyX = useTransform(advance, [0, 1], ["110%", "0%"]);
   const phase = useTransform(advance, floodEdgePhase);
+  // The crest fades out over the last quarter of the wave, so the settled
+  // frame is a STRAIGHT seam at 50% — the word stack's first frame — and the
+  // pin swap is pixel-identical (measured: a wavy crest left ~305k px changed).
+  const crestOpacity = useTransform(advance, [0.75, 1], [1, 0]);
   const edgeBody = useTransform(phase, (v) => floodEdgePath(v));
   const edgeLine = useTransform(phase, (v) => floodEdgeLine(v));
 
@@ -342,7 +346,7 @@ export function StatementWaves() {
         >
           <motion.svg
             className="absolute inset-y-0 h-full"
-            style={{ right: "100%", width: "15%" }}
+            style={{ right: "100%", width: "15%", opacity: crestOpacity }}
             viewBox="0 0 120 1000"
             preserveAspectRatio="none"
           >
