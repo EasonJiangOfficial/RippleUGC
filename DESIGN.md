@@ -147,8 +147,10 @@ then the fish"*):
    has cleared; the pointer moving through it makes ripples (the hero's sim,
    shaded on white); the Hall of Fame particles are fish (body, tail wag,
    triangle fins) forming the creators' portraits.
-7. **Pricing, footer** — the floor: the footer's one-colour logo half-sunk at
-   the bottom edge.
+7. **Pricing, footer** — the floor. The footer is the one place the page
+   leaves its two grounds: dark navy (`--loud`, #02093a — the seabed's rock;
+   owner, 2026-09-04: *"I want the footer to signify rock, like the bottom of
+   the ocean"*), with the one-colour logo half-sunk at its bottom edge.
 
 Rules that follow: every transition is a water motion (flood, ripple, calm),
 never a fade or a slide; the wave mark is the only ornament; anything new on
