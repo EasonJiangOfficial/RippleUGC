@@ -24,11 +24,6 @@ import {
   readAnswers,
   type SavedAnswers,
 } from "@/components/pricing/flow/storage";
-import {
-  DEFAULT_FLOW_DIRECTION,
-  isFlowDirection,
-  type FlowDirection,
-} from "@/components/pricing/flow/directions";
 import type { PlanNeeds } from "@/components/pricing/flow/recommend";
 import {
   computePersonalizedPlanProjection,
@@ -251,20 +246,13 @@ export default function PricingDecidePage() {
   const [prefillNeeds, setPrefillNeeds] = useState<PlanNeeds | undefined>();
 
   /*
-   * ⚠️ THREE VISUAL DIRECTIONS SHIP AT ONCE, AND THIS IS THE ONLY SWITCH.
-   * Owner, 2026-09-03: *"for the design can you execute all 3 and i'll see
-   * which one looks good in the end."* The questions, the recommender and the
-   * store are shared and built once; only the ambience layer varies. An
-   * unknown or absent `?direction=` resolves to DEFAULT_FLOW_DIRECTION, so the
-   * page has exactly one behaviour for every visitor who did not ask.
-   *
-   * ⛔ TEMPORARY BY CONSTRUCTION. When he picks, two directories go and this
-   * prop goes with them - see components/pricing/flow/directions/index.ts.
+   * ⬅️ THE `?direction=` SWITCH IS GONE (2026-09-04). It chose between three
+   * ambience skins the owner asked to see side by side on 2026-09-03 and then
+   * rejected: *"For this typeform can you get rid of these weird graphs?"*
+   * The three folders under components/pricing/flow/directions/, their CSS
+   * blocks and the review harness went with it. There is one flow again, and
+   * its motion is the water transition in components/pricing/flow/water.ts.
    */
-  const directionParam = searchParams?.get("direction");
-  const direction: FlowDirection = isFlowDirection(directionParam)
-    ? directionParam
-    : DEFAULT_FLOW_DIRECTION;
 
   useEffect(() => {
     // Every failure mode of localStorage — blocked, private window, corrupt,
@@ -555,7 +543,6 @@ export default function PricingDecidePage() {
       {gate === "form" ? (
         <div className="mt-8">
           <EarningsFlow
-            direction={direction}
             initialAnswers={prefill}
             initialNeeds={prefillNeeds}
             prefilledNote={

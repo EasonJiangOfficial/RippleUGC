@@ -99,19 +99,20 @@ describe("⛔ NO SCROLL-JACKING, at the page level", () => {
      * nothing else in the app to catch it.
      */
     /*
-     * ⬅️ THE SLICE NOW ENDS AT THE DIRECTION FENCE (2026-09-03), and the
-     * blocks past it are held to a DIFFERENT and equally explicit rule — see
-     * the test below. The three visual directions the owner asked to compare
-     * side by side include an ambient loop, and a LOOP cannot honour this
-     * rule: an infinite animation at 0ms is not a defined stop, so it needs a
-     * real `animation: none` rather than a zeroed duration.
+     * ⬅️ THE SLICE ENDS AT THE WATER BLOCK NOW (2026-09-04), AND IT GOT
+     * STRICTER RATHER THAN LOOSER. It used to stop at the first direction
+     * fence, and the three direction blocks past it were held to a separate
+     * rule because one of them LOOPED — an infinite animation at 0ms is not a
+     * defined stop. The owner cut all three (*"For this typeform can you get
+     * rid of these weird graphs?"*), so there is no looping CSS in the flow at
+     * all any more, and the exemption they needed went with them.
      *
      * ⛔ NOTHING WAS RELAXED FOR THE SHARED FLOW. Every rule that was inside
-     * this slice yesterday is still inside it, and still bans a literal.
+     * this slice is still inside it, and still bans a literal.
      */
     const flow = cssCode.slice(
       cssCode.indexOf('[data-flow-screen][data-active="true"]'),
-      cssCode.indexOf('[data-flow-direction="signal"]'),
+      cssCode.indexOf("[data-flow-ground] {"),
     );
     expect(flow.length).toBeGreaterThan(500); // the slice itself is real
     expect(flow).toMatch(
@@ -125,48 +126,71 @@ describe("⛔ NO SCROLL-JACKING, at the page level", () => {
     expect(cssCode).not.toContain("animation-iteration-count: infinite");
   });
 
-  it("⛳ THE THREE DIRECTIONS' AMBIENT MOTION IS STOPPED OUTRIGHT, NOT ZEROED", () => {
+  it("⛳ THE GROUND CYCLE IS ON THE SAME TOKEN, AND THE CANVAS IS STOPPED BY NAME", () => {
     /*
-     * The direction blocks may carry a literal duration, because the one
-     * animation among them LOOPS and a looping animation is not stopped by a
-     * 0ms duration. The price of that permission is that their motion must be
-     * cancelled EXPLICITLY in the reduced-motion block, by selector, with
-     * `!important` — which is what this asserts. If a direction ever adds a
-     * timing without adding its stop, this fails.
+     * ⬅️ REPLACES "THE THREE DIRECTIONS' AMBIENT MOTION IS STOPPED OUTRIGHT"
+     * (2026-09-04). That test policed an exemption the three ambience skins
+     * needed because one of them looped; the owner cut all three, so the
+     * exemption is gone and the block that follows the shared flow is now held
+     * to the SAME no-literal rule as the rest of it (see the test above, whose
+     * slice was extended to cover this block's neighbours).
      *
-     * ⚠️ TWO OF THE THREE DIRECTIONS DO NOT APPEAR HERE AT ALL, and that is
-     * correct: their motion is a `requestAnimationFrame` loop inside a canvas,
-     * so CSS cannot stop it. Each reads `prefers-reduced-motion` itself and
-     * draws exactly one frame — asserted in
-     * `components/pricing/__tests__/EarningsFlow.test.tsx`.
+     * What still needs its own assertion is the half CSS cannot do: the water
+     * is a `requestAnimationFrame` loop inside a canvas, so a zeroed
+     * `--duration-state` does not stop it. The component reads the media query
+     * itself and draws exactly one frame — asserted in
+     * `components/pricing/__tests__/EarningsFlow.test.tsx`. This is the CSS
+     * half: the ground stops crossfading, and no compositor layer is retained.
      */
-    const directions = cssCode.slice(
-      cssCode.indexOf('[data-flow-direction="signal"]'),
+    const water = cssCode.slice(
+      cssCode.indexOf("[data-flow-ground] {"),
       cssCode.indexOf("@media (prefers-reduced-motion: reduce)"),
     );
-    expect(directions.length).toBeGreaterThan(500);
+    expect(water.length).toBeGreaterThan(500);
+
+    // ⛔ ALL FOUR QUESTION GROUNDS ARE DECLARED, none inherited. Klein blue,
+    // then the owner's "darker blue, a lighter blue, or white". Index 0 used
+    // to declare nothing and inherit the mount's plate, which made steps 0 and
+    // 1 the same colour on /pricing/decide (measured: `rgb(2, 9, 58)` twice).
+    // Only the REVEAL inherits, through `home`, which declares nothing so each
+    // surface keeps its own plate where the money is.
+    expect(water).toContain('[data-flow-ground="0"]');
+    expect(water).toContain('[data-flow-ground="1"]');
+    expect(water).toContain('[data-flow-ground="2"]');
+    expect(water).toContain('[data-flow-ground="3"]');
+    expect(water).not.toContain('[data-flow-ground="home"]');
+    // Each ground re-declares the ink with the plate, because two of the four
+    // are LIGHT and white text on them is under 2:1. A ground that moved
+    // `--loud` without moving `--loud-text` would ship unreadable questions.
+    for (const g of ["0", "1", "2", "3"]) {
+      const block = water.slice(
+        water.indexOf(`[data-flow-ground="${g}"]`),
+        water.indexOf("}", water.indexOf(`[data-flow-ground="${g}"]`)),
+      );
+      expect(block, `ground ${g} repaints the plate`).toContain("--loud:");
+      expect(block, `ground ${g} repaints the ink`).toContain("--loud-text:");
+      expect(block, `ground ${g} repaints the muted rung`).toContain("--loud-muted:");
+      expect(block, `ground ${g} repaints the accent`).toContain("--loud-link:");
+    }
 
     const reduced = cssCode.slice(
       cssCode.indexOf("@media (prefers-reduced-motion: reduce)"),
     );
-    for (const selector of ["[data-flow-field]", "[data-morph-rank]"]) {
-      expect(directions, `${selector} must exist to be stopped`).toContain(
-        selector,
-      );
-      expect(reduced, `${selector} must be stopped explicitly`).toContain(
-        selector,
-      );
-    }
-    expect(reduced).toContain("animation: none !important");
+    expect(reduced).toContain("[data-flow-ground]");
+    expect(reduced).toContain("[data-flow-water]");
     expect(reduced).toContain("will-change: auto !important");
-    // The shared-element morph is a page-wide capture, i.e. motion too.
-    expect(reduced).toContain("view-transition-name: none !important");
 
-    // ⛔ AND NOTHING LAYOUT-TRIGGERING IS ANIMATED IN ANY OF THEM. `filter` is
-    // legal as a STATIC value here (the blur-stack is painted once) and
-    // banned from every transition and keyframe.
-    for (const decl of directions.match(/(?:transition|animation):[^;]+;/g) ??
-      []) {
+    // ⛔ THE DELETED DIRECTIONS STAY DELETED. Their selectors reappearing means
+    // a skin came back without the loop-cancelling rules it needs.
+    expect(cssCode).not.toContain("[data-flow-direction");
+    expect(cssCode).not.toContain("[data-morph-rank]");
+    expect(cssCode).not.toContain("[data-flow-field]");
+    expect(cssCode).not.toContain("[data-flow-graphic]");
+
+    // ⛔ AND NOTHING LAYOUT-TRIGGERING IS ANIMATED. `filter` is banned from
+    // every transition and keyframe here (an animated blur is a per-frame
+    // raster, which is the jank the discipline forbids).
+    for (const decl of water.match(/(?:transition|animation):[^;]+;/g) ?? []) {
       for (const banned of ["width", "height", "top:", "left:", "padding", "margin", "filter"]) {
         expect(decl, `animates ${banned}: ${decl}`).not.toContain(banned);
       }

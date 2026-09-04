@@ -2101,26 +2101,11 @@
     }
   }
 
-  /* The graphic beside the question. It is decoration and nothing depends on
-     it, so it is the one element allowed a bigger, slower move — it drifts and
-     settles while the question is already readable. It also re-runs on every
-     screen because `ScreenGraphic` is keyed by screen id in EarningsFlow.tsx. */
-  [data-flow-graphic] {
-    animation: flow-graphic-in calc(var(--duration-state) * 1.6)
-      var(--flow-ease) both;
-    animation-delay: calc(var(--duration-state) * 0.2);
-  }
-  @keyframes flow-graphic-in {
-    from {
-      opacity: 0;
-      transform: translate3d(calc(var(--flow-shift, 4.5rem) * 0.55), 0, 0)
-        scale(0.96);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
+  /* ⬅️ `[data-flow-graphic]` AND ITS `flow-graphic-in` KEYFRAMES ARE GONE
+     (2026-09-04). They animated the spike trace beside each question; the owner
+     cut the graphs (*"can you get rid of these weird graphs?"*) and the element
+     no longer exists to animate. The stage's own transition is the water
+     canvas, which is JS, plus the ground crossfade above. */
 
   /* The progress rail fills left-to-right instead of blinking a new colour on.
      `transform`, not `width`, so it never triggers layout. ⚠️ The rail is
@@ -2173,8 +2158,7 @@
      A permanent `will-change: transform` on six screens is six retained
      layers and a memory cost paid forever for a 200ms move. */
   [data-flow-screen][data-active="true"],
-  [data-flow-screen][data-active="true"] > *,
-  [data-flow-graphic] {
+  [data-flow-screen][data-active="true"] > * {
     will-change: transform, opacity;
   }
 
@@ -2187,108 +2171,140 @@
 
 
   /* ══════════════════════════════════════════════════════════════════════
-     ⛔ THREE VISUAL DIRECTIONS, THREE FENCED BLOCKS. TEMPORARY.
+     THE WATER TRANSITION — THE GROUND CYCLES WITH THE STEPS
      ══════════════════════════════════════════════════════════════════════
-     Owner, 2026-09-03: *"for the design can you execute all 3 and i'll see
-     which one looks good in the end."* Each block below is selected by
-     `[data-flow-direction]` on the stage and belongs to exactly one folder
-     under components/pricing/flow/directions/. When he picks, two folders and
-     two blocks are deleted together; nothing else untangles.
+     Owner, 2026-09-04: *"When you hit Next it should show a cool effect ...
+     It could change the background color to a darker blue, a lighter blue, or
+     white alongside a different animation effect"*.
 
-     ⚠️ EVERY RULE HERE IS `transform`, `opacity` OR A STATIC `filter`. No
-     width, height, top, left, padding or margin is animated anywhere in these
-     blocks, and no `filter` is inside a transition or a keyframe (an animated
-     blur is a per-frame raster, which is the jank the discipline forbids).
-     ══════════════════════════════════════════════════════════════════════ */
+     ⬅️ THIS BLOCK REPLACES THE THREE FENCED "VISUAL DIRECTION" BLOCKS
+     (`[data-flow-direction="signal|morph|field"]`) and their three folders
+     under components/pricing/flow/directions/. He asked to compare three
+     ambience skins on 2026-09-03 and rejected all of them the next day: *"For
+     this typeform can you get rid of these weird graphs?"* The looping glyph
+     drift, the blur-stack and the shared-element View Transition went with
+     them, which is why nothing here loops and nothing here is infinite.
 
-  /* ── DIRECTION A — THE SIGNAL ──────────────────────────────────────────
-     Its motion is entirely inside a canvas (directions/signal/Background.tsx),
-     so there is nothing to declare here but the compositor hint, added while
-     the field is live and dropped under reduced motion below. */
-  [data-flow-direction="signal"] [data-flow-field] {
-    will-change: opacity;
+     ═══ HOW ONE ATTRIBUTE RE-GROUNDS THE WHOLE STAGE ══════════════════════
+     `.surface-display` paints the stage from `--loud` / `--loud-text`, and
+     every hairline, chip, rail and ghost numeral inside it reads a `--loud-*`
+     token. So a ground is a re-declaration of that token set ON THE STAGE, and
+     custom properties inherit: one attribute moves the plate, the ink, the
+     rules and the accent together, and the crossfade is a single
+     `background-color` / `color` transition. ⛔ Not a class per element, and
+     not a second colour system.
+
+     ⚠️ `0` DECLARES NOTHING, ON PURPOSE. It is the mount's OWN ground — Klein
+     blue on the landing (`.landing-quiz` re-grounds `--loud` there) and the
+     display plate's navy on /pricing/decide — so the first screen and the
+     reveal are byte-identical to what shipped, and the two surfaces keep their
+     own identity instead of both being forced to one colour.
+
+     ═══ EVERY GROUND WAS MEASURED TWICE, AND THAT IS WHY THE INK MOVES TOO ═
+     At rest, and again under the water canvas at its measured ceiling
+     (`WATER_MAX_ALPHA`, 0.13 of the ground's own ink) covering the text
+     outright — which is the worst case a question screen can reach:
+
+                              text          muted         link
+       ground 0  #002FA7   10.69 / 7.82   6.19 / 4.87   5.64 / 4.13
+       ground 1  #02093a   19.04 / 13.85  9.88 / 7.90   6.95 / 5.05
+       ground 2  #C6DAF7   12.46 / 9.69   5.89 / 5.10   7.52 / 5.85
+       ground 3  #ffffff   17.72 / 13.55  7.00 / 6.14  10.69 / 8.17
+
+     ⚠️ ground 0's washed LINK is 4.13, and it is the one figure under 4.5. On
+     a QUESTION screen `--loud-link` is never text — it is the chosen chip's
+     border and the progress rail's fill, where the floor is 3:1. It IS text on
+     the reveal (the uplift figure, the comparison values, the top-up
+     sentence), and the reveal is precisely where WaterTransition.tsx draws
+     nothing at all and the ground stays `home`.
+
+     ⛔ THE TWO LIGHT GROUNDS COULD NOT KEEP THE DARK PLATE'S INK, and that is
+     the whole reason they carry six declarations rather than one. White text
+     on #C6DAF7 is 1.42:1 and `--landing-ink-muted` on it is 3.91:1 — under the
+     floor — so the muted rung is `--landing-ink` at 72%. Ground 3 uses the
+     same 72% ink rather than the `--landing-ink-muted` token for the SAME
+     reason one rung down: the grey token is 5.55 on plain white but 4.25 under
+     the wave, and the wave is what a visitor sees on the way in. Changing a
+     ground without re-measuring its rungs BOTH ways is how this quietly drops
+     half the flow's text under 4.5:1.
+
+     ⚠️ THE DURATION IS `--duration-state`, LIKE EVERY OTHER RULE IN THE FLOW,
+     so `prefers-reduced-motion` collapses the crossfade to an instant swap with
+     no rule of its own. ⛔ Never a literal ms here. */
+  [data-flow-ground] {
+    transition:
+      background-color calc(var(--duration-state) * 3) var(--flow-ease),
+      color calc(var(--duration-state) * 3) var(--flow-ease);
   }
 
-  /* ── DIRECTION B — CINEMATIC MORPH ─────────────────────────────────────
-     THREE RANKS, THREE RATES. One period, three multipliers: the far rank
-     takes 10x the base period (rate 0.1), the middle 3.33x (0.3), the near
-     1.43x (0.7). Each rank renders its glyphs twice back to back and travels
-     exactly -50%, so it loops with no seam and no JS. */
-  [data-flow-direction="morph"] {
-    --morph-period: 24s;
-  }
-  [data-flow-direction="morph"] [data-morph-rank] {
-    animation: morph-drift linear infinite;
-    will-change: transform;
-  }
-  [data-flow-direction="morph"] [data-morph-rank="0.1"] {
-    animation-duration: calc(var(--morph-period) / 0.1);
-  }
-  [data-flow-direction="morph"] [data-morph-rank="0.3"] {
-    animation-duration: calc(var(--morph-period) / 0.3);
-  }
-  [data-flow-direction="morph"] [data-morph-rank="0.7"] {
-    animation-duration: calc(var(--morph-period) / 0.7);
-  }
-  @keyframes morph-drift {
-    from {
-      transform: translate3d(0, 0, 0);
-    }
-    to {
-      transform: translate3d(-50%, 0, 0);
-    }
+  /* GROUND 0 — the page's own Klein blue, and it is DECLARED rather than
+     inherited. Inheriting it was right on the landing, where `.landing-quiz`
+     already re-grounds `--loud` to Klein, and wrong on /pricing/decide, whose
+     mount is the navy ground 1 paints: measured on the real page, steps 0 and 1
+     came back the same colour and the first Next changed nothing but the
+     motion. The reveal uses `data-flow-ground="home"`, which declares nothing,
+     so each surface keeps its own plate exactly where the money is. */
+  [data-flow-ground="0"] {
+    --loud: var(--landing-blue);
+    --loud-text: #ffffff;
+    --loud-muted: rgba(255, 255, 255, 0.72);
+    /* ⛔ NOT `#7C96FF`: 3.90:1 on Klein, under the floor. The lifted
+       `#A6BAFF` is 5.64:1 and is the same value `.landing-quiz` uses. */
+    --loud-link: #A6BAFF;
+    --loud-border: rgba(166, 186, 255, 0.75);
+    --loud-hairline: rgba(255, 255, 255, 0.16);
+    --gridline: rgba(230, 232, 238, 0.09);
   }
 
-  /* THE BLUR-STACK — direction B's statement moment on the reveal. A blurred
-     copy of the figure sits behind the sharp one, offset and dimmed, so the
-     number reads as type-as-poster rather than as text with a shadow.
-     ⚠️ STATIC. It never animates: the blur is painted once. And it is
-     `aria-hidden` by construction (generated content is not in the a11y tree),
-     so a screen reader hears the figure once. */
-  [data-flow-direction="morph"] [data-reveal-hero]::before {
-    content: attr(data-blur-text);
-    position: absolute;
-    inset: 0;
-    filter: blur(18px);
-    opacity: 0.3;
-    transform: translate3d(8px, 8px, 0);
-    z-index: -1;
+  /* GROUND 1 — the darker blue: the seabed's rock, the same navy the landing
+     footer uses (DESIGN.md, "the floor"). `--accent-midnight` is the root
+     token for it, read rather than retyped, because `--loud` itself is already
+     overridden on the landing and cannot be read back from in here. */
+  [data-flow-ground="1"] {
+    --loud: var(--accent-midnight);
+    --loud-text: #ffffff;
+    --loud-muted: rgba(255, 255, 255, 0.72);
+    --loud-link: #7C96FF;
+    --loud-border: rgba(124, 150, 255, 0.75);
+    --loud-hairline: rgba(255, 255, 255, 0.16);
+    --gridline: rgba(230, 232, 238, 0.09);
+  }
+
+  /* GROUND 2 — the lighter blue. `--landing-ink-on-blue-muted` is the page's
+     existing pale blue; the ink flips to the landing's own dark ink because
+     white on it is 1.42:1. */
+  [data-flow-ground="2"] {
+    --loud: var(--landing-ink-on-blue-muted);
+    --loud-text: var(--landing-ink);
+    --loud-muted: rgba(26, 24, 21, 0.72);
+    --loud-link: var(--landing-blue);
+    --loud-border: rgba(0, 47, 167, 0.75);
+    --loud-hairline: rgba(26, 24, 21, 0.16);
+    --gridline: rgba(26, 24, 21, 0.08);
+  }
+
+  /* GROUND 3 — white, the landing's other ground. Same fill in both themes:
+     this is a poster plate, not a room light (see `.surface-display`). */
+  [data-flow-ground="3"] {
+    --loud: #ffffff;
+    --loud-text: var(--landing-ink);
+    /* ⛔ NOT `--landing-ink-muted`: 5.55 at rest but 4.25 under the wave. */
+    --loud-muted: rgba(26, 24, 21, 0.72);
+    --loud-link: var(--landing-blue);
+    --loud-border: rgba(0, 47, 167, 0.75);
+    --loud-hairline: rgba(26, 24, 21, 0.14);
+    --gridline: rgba(26, 24, 21, 0.06);
+  }
+
+  /* THE CANVAS. Its four motions are drawn in JS (a ring from an arbitrary
+     point, three drops on three clocks, and the word stack's own flood crest
+     are not transforms of a fixed shape), so the only thing CSS owns here is
+     that it never intercepts a pointer and never sits on a question — it is
+     `z-0` under the form's `z-10`. `will-change` is added by the component for
+     the life of one run and removed with it, so no layer is retained.
+     ⛔ NOTHING LOOPS. The canvas draws one run per Next and stops. */
+  [data-flow-water] {
     pointer-events: none;
-  }
-
-  /* THE SHARED-ELEMENT MORPH. Progressive enhancement, twice over: the
-     `@supports` guard means a browser without the View Transitions API
-     (Firefox today) never gets the name, and EarningsFlow.tsx feature-detects
-     `document.startViewTransition` before it ever calls it. Without both, the
-     flow keeps its existing slide-and-stagger and nothing is missing. */
-  @supports (view-transition-name: none) {
-    [data-flow-direction="morph"]
-      [data-flow-screen][data-active="true"]
-      > legend {
-      view-transition-name: flow-question;
-    }
-  }
-
-  /* ── DIRECTION C — THE GENERATIVE FIELD ────────────────────────────────
-     Also entirely canvas-side (directions/field/Background.tsx). The one rule
-     it needs is a soft top edge so the particle field does not butt into the
-     progress rail. `mask-image` is static and is never animated. */
-  [data-flow-direction="field"] [data-flow-field] {
-    -webkit-mask-image: linear-gradient(
-      to bottom,
-      transparent 0%,
-      black 12%,
-      black 88%,
-      transparent 100%
-    );
-    mask-image: linear-gradient(
-      to bottom,
-      transparent 0%,
-      black 12%,
-      black 88%,
-      transparent 100%
-    );
-    will-change: opacity;
   }
 
   /* ── Reduced motion ─────────────────────────────────────
@@ -2319,34 +2335,31 @@
       background-position: 50% center !important;
     }
 
-    /* ⛔ THE THREE DIRECTIONS COLLAPSE TO INSTANT, AND THEY DO IT EXPLICITLY.
-       Zeroing --duration-state is not enough for these: a LOOPING animation at
-       0ms is not a defined "stop", and the two canvas directions run on rAF
-       rather than on CSS at all (each reads the same media query itself and
-       draws exactly one frame). This block is the CSS half, and it also drops
-       every `will-change` so no compositor layer is retained for motion that
+    /* ⛔ THE WATER COLLAPSES TO INSTANT, AND IT DOES IT EXPLICITLY.
+       Zeroing --duration-state is not enough for a canvas: a
+       `requestAnimationFrame` loop is not stopped by a 0ms duration, so
+       WaterTransition.tsx reads THIS SAME media query itself and draws exactly
+       one frame — the settled one, which is an empty stage. This block is the
+       CSS half: the ground stops crossfading and swaps, and every
+       `will-change` goes so no compositor layer is retained for motion that
        will never happen.
 
-       ⚠️ THE LOOK SURVIVES. The blur-stack, the ghost numerals, the display
-       scale, the contrast and the layout are all untouched here. Only movement
-       goes. */
-    [data-flow-field],
-    [data-flow-field] *,
-    [data-morph-rank] {
-      animation: none !important;
-      transform: none !important;
+       ⬅️ IT USED TO STOP THE THREE AMBIENCE DIRECTIONS ([data-flow-field],
+       [data-morph-rank], and the shared-element `view-transition-name`). All
+       three were deleted on 2026-09-04 with the graphs the owner cut, so there
+       is nothing left to loop and nothing left to capture.
+
+       ⚠️ THE LOOK SURVIVES. The grounds, the ghost numerals, the display scale
+       and the contrast are all untouched here. Only movement goes. */
+    [data-flow-ground] {
+      transition: none !important;
+    }
+    [data-flow-water] {
       will-change: auto !important;
     }
     [data-flow-screen][data-active="true"],
-    [data-flow-screen][data-active="true"] > *,
-    [data-flow-graphic] {
+    [data-flow-screen][data-active="true"] > * {
       will-change: auto !important;
-    }
-    /* No shared-element morph either: a page-wide capture is motion. */
-    [data-flow-direction="morph"]
-      [data-flow-screen][data-active="true"]
-      > legend {
-      view-transition-name: none !important;
     }
     .skeleton-shimmer::after {
       animation: none !important;

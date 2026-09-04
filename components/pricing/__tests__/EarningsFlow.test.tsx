@@ -781,17 +781,39 @@ describe("⛳ REDUCED MOTION COLLAPSES EVERY MOTION TO INSTANT", () => {
     expect(reduced).toContain("--duration-state: 0ms");
   });
 
-  it("stops the three directions' fields outright, loops included", () => {
-    // ⛔ A LOOPING animation at 0ms is not a defined stop, so the field needs
-    // its own rule rather than inheriting the zeroed token.
+  it("stops the water transition outright, canvas loop included", () => {
+    /*
+     * ⬅️ WAS "stops the three directions' fields outright" (2026-09-04). The
+     * three ambience skins were deleted with the graphs the owner cut, and the
+     * water transition replaced them. The RULE is unchanged and is the reason
+     * this test exists: a `requestAnimationFrame` loop is not stopped by a 0ms
+     * duration, so the moving thing needs a stop of its own.
+     */
     const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-    expect(reduced).toContain("[data-flow-field]");
-    expect(reduced).toContain("[data-morph-rank]");
-    expect(reduced).toMatch(/\[data-morph-rank\][\s\S]{0,200}animation: none !important/);
-    // And no compositor layer is retained for motion that will never happen.
+    // The CSS half: the ground swaps instead of crossfading, and no compositor
+    // layer is retained for motion that will never happen.
+    expect(reduced).toContain("[data-flow-ground]");
+    expect(reduced).toContain("[data-flow-water]");
     expect(reduced).toContain("will-change: auto !important");
-    // No page-wide View Transition capture either: that is motion too.
-    expect(reduced).toContain("view-transition-name: none !important");
+    // ⛔ The deleted skins stay deleted; their cancels are gone with them.
+    expect(css).not.toContain("[data-morph-rank]");
+    expect(css).not.toContain("view-transition-name");
+  });
+
+  it("the CANVAS half reads the media query itself and draws ONE frame", () => {
+    // The JS half of the rule above, asserted on the source: jsdom has no 2D
+    // context, so the loop cannot be observed by rendering it.
+    const water = readFileSync(
+      join(process.cwd(), "components/pricing/flow/WaterTransition.tsx"),
+      "utf8",
+    );
+    expect(water).toContain('matchMedia("(prefers-reduced-motion: reduce)")');
+    // One frame, then return -- never `requestAnimationFrame` under reduce.
+    const branch = water.slice(water.indexOf("if (reduce) {"));
+    expect(branch.slice(0, branch.indexOf("}"))).toContain("paint(1)");
+    // ⛔ And the loop is bounded: it stops at t = 1, it never re-arms.
+    expect(water).not.toContain("setInterval");
+    expect(water).toContain("if (t < 1) raf = requestAnimationFrame(tick);");
   });
 
   it("renders the reveal's figure at its final value, never counting to it", () => {

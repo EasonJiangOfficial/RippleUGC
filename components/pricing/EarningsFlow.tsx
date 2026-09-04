@@ -80,18 +80,7 @@ import { CreditsTip } from "./CreditsTip";
  * tooltip is how two surfaces start disagreeing about which `i` is which.
  */
 export { CreditsTip };
-import { flushSync } from "react-dom";
 import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
-
-/**
- * The View Transitions API is not in this project's TS lib target yet, and it
- * is OPTIONAL at runtime by design (Firefox has no implementation, nor does
- * jsdom). Declaring it as optional here is what forces every call site to
- * feature-detect instead of assuming.
- */
-type DocumentWithViewTransition = Document & {
-  startViewTransition?: (callback: () => void) => { finished: Promise<void> };
-};
 
 import {
   AUTOMATED_CAPABILITIES,
@@ -118,7 +107,6 @@ import {
   FLOW_SCREENS,
   NEED_SLIDER_MAX,
   REVEAL_STEP,
-  ScreenGraphic,
   TOTAL_SCREENS,
   readField,
   writeField,
@@ -126,11 +114,8 @@ import {
 } from "./flow/screens";
 import { writeAnswers } from "./flow/storage";
 import { recommendPlan, type PlanNeeds, type TierFit } from "./flow/recommend";
-import {
-  DEFAULT_FLOW_DIRECTION,
-  flowBackgroundFor,
-  type FlowDirection,
-} from "./flow/directions";
+import { WaterTransition } from "./flow/WaterTransition";
+import { waterGroundFor } from "./flow/water";
 
 /**
  * The height of the page's fixed nav, in pixels. ONE constant, not typed
@@ -188,12 +173,6 @@ export interface EarningsFlowProps {
    */
   plansHref?: string;
   /**
-   * WHICH VISUAL DIRECTION TO PAINT. Ambience only — it cannot change a
-   * question, a number or the DOM order. See flow/directions/index.ts.
-   * ⛔ Temporary: two of the three are deleted once the owner picks.
-   */
-  direction?: FlowDirection;
-  /**
    * `/pricing/decide` has no `#plans` section to scroll to — it swaps its own
    * view instead. When supplied, the two controls call this rather than
    * navigating.
@@ -220,7 +199,6 @@ export function EarningsFlow({
   prefilledNote = null,
   plansHref = "#plans",
   onExit,
-  direction = DEFAULT_FLOW_DIRECTION,
   plans,
 }: EarningsFlowProps = {}) {
   const t = useEditorT("landing");
@@ -365,50 +343,19 @@ export function EarningsFlow({
       // ⛔ NOT inside a `setStep` updater. Updaters must stay pure — React
       // double-invokes them in Strict Mode — and a cosmetic comparison against
       // the rendered `step` is both correct here and one line.
-      const apply = () => {
-        setDir(next < step ? "back" : "forward");
-        setStep(next);
-      };
-
-      /*
-       * ═══ DIRECTION B ONLY: THE SHARED-ELEMENT MORPH ════════════════════
-       * The View Transitions API captures the outgoing and incoming question
-       * and morphs one into the other. `flushSync` is REQUIRED and is not
-       * optional decoration: `startViewTransition` snapshots the DOM when its
-       * callback returns, and a React state update scheduled inside it would
-       * not have committed yet, so the "after" snapshot would be identical to
-       * the "before" one and nothing would morph.
-       *
-       * ⛔ THREE GUARDS, AND ALL THREE MATTER:
-       *   1. the direction — the other two skins never take this path;
-       *   2. `startViewTransition` exists — Firefox does not have it today,
-       *      and neither does jsdom, so both fall to the plain `apply()` and
-       *      keep the existing slide-and-stagger;
-       *   3. reduced motion — a page-wide capture IS motion, so a visitor who
-       *      asked for none does not get one.
-       * The flow is identical in behaviour with or without it. It decorates
-       * an advance; it can never gate one.
-       */
-      const doc = typeof document === "undefined" ? null : document;
-      const canMorph =
-        direction === "morph" &&
-        doc !== null &&
-        typeof (doc as DocumentWithViewTransition).startViewTransition ===
-          "function" &&
-        !(
-          typeof window.matchMedia === "function" &&
-          window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        );
-
-      if (canMorph && doc) {
-        (doc as DocumentWithViewTransition).startViewTransition?.(() =>
-          flushSync(apply),
-        );
-        return;
-      }
-      apply();
+      //
+      // ⬅️ 2026-09-04: THE SHARED-ELEMENT MORPH WENT WITH THE THREE DIRECTIONS.
+      // `document.startViewTransition` + `flushSync` lived here to morph one
+      // question into the next for direction B. The owner picked water instead
+      // (*"When you hit Next it should show a cool effect ... big water
+      // droplets coming down, ripple effects, or any wave effects"*), and a
+      // page-wide capture is a second, competing transition on the same click.
+      // The water is painted by `WaterTransition`, keyed on the new step, so
+      // advancing is once again a plain state change with nothing to await.
+      setDir(next < step ? "back" : "forward");
+      setStep(next);
     },
-    [direction, step],
+    [step],
   );
 
   const advance = useCallback(() => {
@@ -432,50 +379,16 @@ export function EarningsFlow({
     onReset?.();
   }, [goTo, onReset]);
 
-  /**
-   * THE ONE DIAL THE BACKGROUND READS. It is a MONTH of work expressed against
-   * the slider's own top end, so the field genuinely gets busier as the answers
-   * get bigger — the brief's *"300 videos a month should look busier than 10"*.
-   * Both halves feed it: before the plan chapter it follows the videos-a-day
-   * answer, after it the stated monthly volume, whichever is larger.
-   */
-  const fieldIntensity = useMemo(() => {
-    const monthly = Math.max(
-      all.needs.posted,
-      all.earnings.videosPerDay * DAYS_PER_MONTH,
-    );
-    return Math.max(0, Math.min(1, monthly / NEED_SLIDER_MAX));
-  }, [all]);
-
-  /**
-   * The other two dials a direction may read. Both are SHARES of the month, so
-   * "half my videos edited" looks the same whether that is 5 videos or 150.
-   */
-  const editingDial = useMemo(
-    () =>
-      all.needs.posted > 0
-        ? Math.min(1, all.needs.edited / all.needs.posted)
-        : 0,
-    [all.needs],
-  );
-  const boostingDial = useMemo(
-    () =>
-      all.needs.posted > 0
-        ? Math.min(1, all.needs.boosted / all.needs.posted)
-        : 0,
-    [all.needs],
-  );
-
   /*
-   * ⚠️ RESOLVED ONCE PER RENDER, NOT INSIDE THE JSX. `flowBackgroundFor`
-   * returns a component TYPE; calling it inline would hand React a new type on
-   * every render of the stage and remount the canvas (and its WebGL context)
-   * on every keystroke.
+   * ⬅️ THE THREE AMBIENCE DIALS ARE GONE (2026-09-04), and so is the
+   * `DirectionBackground` they fed. `fieldIntensity`, `editingDial` and
+   * `boostingDial` mapped the answers onto a comb-line field, a glyph drift and
+   * a particle field — the three directions the owner asked to see side by side
+   * on 2026-09-03 and then rejected: *"For this typeform can you get rid of
+   * these weird graphs?"* Nothing else read them. What replaces them is not
+   * another ambience: it is a transition, so it is keyed on the STEP rather
+   * than on an answer, and it lives in ./flow/water.ts.
    */
-  const DirectionBackground = useMemo(
-    () => flowBackgroundFor(direction),
-    [direction],
-  );
 
   /**
    * ONE shared handler for BOTH in-page anchors — the X and "See what each
@@ -535,9 +448,17 @@ export function EarningsFlow({
       aria-labelledby={`${uid}-stage`}
       /* Read only by CSS — see `--flow-shift` in app/globals.css. */
       data-flow-dir={dir}
-      /* Read only by CSS. Each direction's block in app/globals.css is fenced
-         by this attribute, so removing a direction is deleting one block. */
-      data-flow-direction={direction}
+      /* ═══ THE GROUND CYCLES WITH THE STEPS ══════════════════════════════
+         Owner, 2026-09-04: *"It could change the background color to a darker
+         blue, a lighter blue, or white alongside a different animation
+         effect"*. Read only by CSS: each value re-declares the `--loud-*`
+         tokens the whole stage is painted from, so ONE attribute re-grounds the
+         plate, the hairlines, the chips and the ghost numeral together, and the
+         crossfade is a `background-color`/`color` transition on
+         `--duration-state`. `0` declares nothing and is the mount's own ground
+         (Klein blue on the landing, the display plate's navy on
+         /pricing/decide), which is what keeps the two surfaces distinct. */
+      data-flow-ground={waterGroundFor(step, isReveal)}
       className="surface-display graticule relative w-full"
       style={
         {
@@ -558,25 +479,24 @@ export function EarningsFlow({
       <h2 id={`${uid}-stage`} className="sr-only">
         {t("flow.stage.label")}
       </h2>
-      {/* STATEMENT MOMENT 1 of 3 (in every direction) — the ambience, and it
-          responds to the answers. `aria-hidden`, behind everything, carries no
-          information, and collapses to one static frame under reduced motion.
-          Which one is painted is the `direction` prop's only job. */}
-      <DirectionBackground
-        intensity={fieldIntensity}
-        editing={editingDial}
-        boosting={boostingDial}
-        screenId={isReveal ? "reveal" : screen.id}
-        stepLabel={String(Math.min(step + 1, TOTAL_SCREENS)).padStart(2, "0")}
-        isReveal={isReveal}
-      />
+      {/* STATEMENT MOMENT 1 of 3 — THE WATER. One canvas, four motions, one
+          per Next: drops that land as rings, the word stack's own flood crest
+          sweeping the stage, a ripple from the button the visitor just pressed,
+          and the calm. `aria-hidden`, BEHIND the form, `pointer-events-none`,
+          and one static frame under reduced motion — so it can decorate an
+          arrival but never gate one and never cover a question. */}
+      <WaterTransition step={step} isReveal={isReveal} originRef={nextRef} />
       <form
         onSubmit={(e) => {
           e.preventDefault();
           advance();
         }}
         onKeyDown={onKeyDown}
-        className="mx-auto flex w-full max-w-[1200px] flex-col px-5 md:px-10"
+        /* `relative z-10` puts the questions ABOVE the water canvas, which is
+           `absolute inset-0 z-0`. Without it an absolutely-positioned sibling
+           paints over static content whatever the DOM order, and the one thing
+           this transition must never do is sit on top of the question. */
+        className="relative z-10 mx-auto flex w-full max-w-[1200px] flex-col px-5 md:px-10"
         style={{
           minHeight: `calc(100svh - ${NAV_HEIGHT_PX}px - var(--kb-inset, 0px))`,
         }}
@@ -658,8 +578,14 @@ export function EarningsFlow({
               {String(step + 1).padStart(2, "0")}
             </p>
           ) : null}
+          {/* ⬅️ ONE COLUMN NOW, ON EVERY SCREEN (2026-09-04). It was 7 of 12
+              with the spike graph in the other 5; the owner cut the graphs
+              (*"can you get rid of these weird graphs?"*) and a 7-column
+              question beside five columns of nothing is the empty-half layout
+              he has flagged before. The question takes the width and the ghost
+              numeral keeps the right edge occupied. */}
           <div className="relative grid w-full grid-cols-1 items-center gap-10 md:grid-cols-12">
-            <div className={isReveal ? "md:col-span-12" : "md:col-span-7"}>
+            <div className="md:col-span-12">
               {prefilledNote && !isReveal ? (
                 <p className="nums mb-5 font-mono text-micro uppercase text-[var(--loud-muted)]">
                   {prefilledNote}
@@ -1010,30 +936,12 @@ export function EarningsFlow({
               ) : null}
             </div>
 
-            {/*
-              The graphic. Decoration, never the only carrier of information,
-              and gone the moment the on-screen keyboard is up — `--kb-inset`
-              is the real signal for that, not a `min-height` media query,
-              which never fires with a keyboard open.
-            */}
-            {!isReveal && keyboardInset === 0 ? (
-              <div
-                /* ⚠️ KEYED BY SCREEN so the wrapper REMOUNTS on every
-                   question — that is what re-runs the CSS animation, with no
-                   JS and nothing to reset. Without the key React would reuse
-                   the node and the graphic would change silently. */
-                key={screen.id}
-                data-flow-graphic=""
-                className="hidden md:col-span-5 md:flex md:justify-center"
-              >
-                <ScreenGraphic
-                  screen={screen}
-                  value={readField(all, screen.field)}
-                  payLabel={formatMoney(answers.basePayPerVideo)}
-                  filmLabel={t("flow.graphic.filmStays")}
-                />
-              </div>
-            ) : null}
+            {/* ⬅️ THE PER-QUESTION GRAPHIC IS GONE (2026-09-04). Owner: *"For
+                this typeform can you get rid of these weird graphs?"* It was a
+                spike trace per screen (`ScreenGraphic`), deleted with the three
+                ambience directions in the same pass. Nothing replaced it in
+                this slot on purpose: the transition IS the graphic now, and it
+                plays on the whole stage rather than in a column. */}
           </div>
         </div>
 
