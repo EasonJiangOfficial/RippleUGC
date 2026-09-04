@@ -82,6 +82,10 @@ vi.mock("framer-motion", async () => {
      * deliver.
      */
     useMotionValueEvent: () => {},
+    // Same mock-gap class, 2026-09-03: `<FeatureCards />` drives its counters
+    // with `animate(motionValue, to)`. A no-op that reports "finished" is the
+    // right shape for a suite that fakes the whole motion layer.
+    animate: () => ({ stop: () => {}, then: (r: () => void) => r() }),
     useSpring: () => ({ set: () => {}, get: () => 0, on: () => () => {} }),
     useReducedMotion: () => true,
     useInView: () => true,

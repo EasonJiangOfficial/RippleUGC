@@ -11,6 +11,7 @@ import { HeroRivers } from "@/components/landing/HeroRivers";
 import { WordStack } from "@/components/landing/WordStack";
 import BrandRibbon from "@/components/landing/BrandRibbon";
 import CheckerFlip from "@/components/landing/CheckerFlip";
+import FeatureCards from "@/components/landing/FeatureCards";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp } from "lucide-react";
@@ -416,6 +417,9 @@ function LandingPageBody() {
       {/* Blue → white: the checkerboard flip (owner, 2026-09-03). Pins on the
           pixel the ribbon unpins and ends on flat white for the pricing section. */}
       <CheckerFlip />
+      {/* "Optimize Everything UGC": the minor features as glass cards that settle
+          in like waves on the white frame the checkerboard leaves (owner, 2026-09-03). */}
+      <FeatureCards />
 
       {/* ═══ EVERYTHING BETWEEN THE HERO AND PRICING WAS DELETED ═══════════
           Owner, 2026-09-03, walking down his own landing page a screenshot at
