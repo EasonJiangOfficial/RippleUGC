@@ -146,7 +146,7 @@ export const landingPage = {
   // heading is split around its accent word (script face, Klein blue), like
   // the statement's. `hallOfFame.body` is the owner's own two paragraphs (2026-09-04) —
   // a placeholder in every locale until he writes the paragraph.
-  "hallOfFame.h1": "For UGC creators",
+  "hallOfFame.h1": "Built for UGC creators",
   "hallOfFame.h2": "by a UGC",
   "hallOfFame.accent": "creator",
   "hallOfFame.body":

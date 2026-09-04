@@ -81,7 +81,12 @@ export default function HallOfFame() {
         <div className="max-w-[34rem]">
           <h2
             id="hall-of-fame-heading"
-            className="text-[clamp(2.25rem,4.4vw,4rem)] font-extrabold leading-[1.02] tracking-[-0.03em]"
+            /* Owner, 2026-09-04: *"it should be Built for ugc creators by a ugc
+               creator"*. The longer first line is sized so the heading is still
+               TWO lines in the ~534px copy column at 1440 — "Built for UGC
+               creators" over "by a UGC creator" — measured, not eyeballed: at the
+               old 63px it wrapped to three with the script word alone on the last. */
+            className="text-[clamp(2rem,3.4vw,3.1rem)] font-extrabold leading-[1.02] tracking-[-0.03em]"
           >
             {t("hallOfFame.h1")}{" "}
             <span className="whitespace-nowrap">

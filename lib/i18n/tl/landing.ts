@@ -53,7 +53,7 @@ export const landing = {
   "statement.l3": "sa…",
 
   // ─── The Hall of Fame (body is the owner's lorem-ipsum placeholder) ─────
-  "hallOfFame.h1": "Para sa mga UGC creator",
+  "hallOfFame.h1": "Ginawa para sa mga UGC creator",
   "hallOfFame.h2": "ng isang UGC",
   "hallOfFame.accent": "creator",
   // A different lorem passage from the English one on purpose: the Filipino
@@ -607,4 +607,14 @@ export const landing = {
   "editors.footer.wordmark": "Ripple / mga editor",
   "editors.footer.privacy": "Privacy",
   "editors.footer.terms": "Mga tuntunin",
+  // ─── Testimonials (the band between the still deep and the floor) ───────
+  // The five quotes themselves are NOT here: a testimonial is a quotation and
+  // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
+  "testimonials.eyebrow": "Sa sarili nilang salita",
+  "testimonials.heading": "Mga creator na umaandar sa Ripple",
+  "testimonials.caption":
+    "Limang tao na nagpo-post gamit ang Ripple bawat linggo, sa kung ano ang nagbago.",
+  "testimonials.role": "Creator ng UGC",
+  "testimonials.readMore": "Basahin ang iba pa",
+  "testimonials.readLess": "Bawasan ang ipinapakita",
 } satisfies Namespace;

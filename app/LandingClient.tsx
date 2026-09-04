@@ -19,6 +19,7 @@ import CheckerFlip from "@/components/landing/CheckerFlip";
 import FeatureCards from "@/components/landing/FeatureCards";
 import HallOfFame from "@/components/landing/HallOfFame";
 import UnderwaterGrid from "@/components/landing/UnderwaterGrid";
+import Testimonials from "@/components/landing/Testimonials";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp, Star } from "lucide-react";
@@ -571,6 +572,12 @@ function LandingPageBody() {
             side (owner, 2026-09-03). Normal flow after the cards. */}
         <HallOfFame />
       </UnderwaterGrid>
+      {/* Deeper, darker water: the creators' own words on cards in five blues,
+          two rows running opposite ways as a pure map of scroll, between
+          liquid edges that only move while the page is moving (owner,
+          2026-09-04). Normal flow; it overlaps each neighbour by its own edge
+          strip in PAINT only, so nothing above or below it moves. */}
+      <Testimonials />
 
       {/* ═══ EVERYTHING BETWEEN THE HERO AND PRICING WAS DELETED ═══════════
           Owner, 2026-09-03, walking down his own landing page a screenshot at

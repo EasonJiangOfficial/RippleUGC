@@ -363,7 +363,17 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // sentence interpolates is priced through the ledger's own rate table by
   // lib/pricing/credit-breakdown.ts, and the packs line quotes NO percent
   // because pack prices live in Stripe, not in this repo.
-  landing: 410,
+  // 410 -> 416 (2026-09-04): the testimonial band between the still deep and
+  // the floor. Owner: "Create a testimonial section after the pixel field...
+  // Instead of the images have cards with the quotes of these people, along
+  // with their name at the bottom." SIX keys, and deliberately no quote among
+  // them (`testimonials.{eyebrow,heading,caption,role,readMore,readLess}`):
+  // the five testimonials live in components/landing/testimonials-data.ts and
+  // are rendered lang="en", because translating a quotation puts words a real
+  // creator never said inside their quotation marks under their real name.
+  // Translated in hi, tl, ur and id in the same commit; nothing parked as
+  // pending.
+  landing: 416,
 };
 
 describe("the Indonesian catalogue", () => {

@@ -29,10 +29,12 @@ import { landingPage } from "./page";
 import { landingDemo } from "./demo";
 import { landingPricing } from "./pricing";
 import { landingEditors } from "./editors";
+import { landingTestimonials } from "./testimonials";
 
 export const landing = {
   ...landingPage,
   ...landingDemo,
   ...landingPricing,
   ...landingEditors,
+  ...landingTestimonials,
 } as const;

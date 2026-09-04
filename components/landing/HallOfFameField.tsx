@@ -895,13 +895,19 @@ export default function HallOfFameField({ label }: { label: string }) {
           of the way across the portrait instead of against its start edge.
           The gutter is the column's own inset and is what the copy column
           reads on the other side, so both halves sit on the same rhythm.
-          `-3rem` cancels the `p-12` the white halo needs. */}
+          `-3rem` cancels the `p-12` the white halo needs.
+
+          Owner, 2026-09-04, once the portrait went back to fitted-to-height
+          inside the half: *"move this back to the original position"* — the
+          gutter put the name in the white margin BESIDE the portrait. On md+
+          it is back at the page's content axis (`--landing-edge`), which at
+          1440 lands over the portrait's bottom-start corner, on the art. */}
       <div
         data-hall-of-fame-caption=""
         aria-live="polite"
         lang="zxx"
         translate="no"
-        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9-3rem)] start-[calc(var(--landing-gutter)-3rem)] p-12"
+        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9-3rem)] start-[calc(var(--landing-gutter)-3rem)] p-12 md:start-[calc(var(--landing-edge)-3rem)]"
         style={{
           opacity: status === "live" ? 1 : 0,
           transition: "opacity 700ms",

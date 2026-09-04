@@ -68,7 +68,7 @@ export const landing = {
   "statement.l3": "हम…",
 
   // ─── The Hall of Fame (body is the owner's lorem-ipsum placeholder) ─────
-  "hallOfFame.h1": "UGC क्रिएटर्स के लिए",
+  "hallOfFame.h1": "UGC क्रिएटर्स के लिए बनाया गया",
   "hallOfFame.h2": "एक UGC",
   "hallOfFame.accent": "क्रिएटर ने",
   "hallOfFame.body":
@@ -609,4 +609,14 @@ export const landing = {
   "editors.footer.wordmark": "Ripple / एडिटर्स",
   "editors.footer.privacy": "प्राइवेसी",
   "editors.footer.terms": "टर्म्स",
+  // ─── Testimonials (the band between the still deep and the floor) ───────
+  // The five quotes themselves are NOT here: a testimonial is a quotation and
+  // is rendered lang="en". See lib/i18n/en/landing/testimonials.ts.
+  "testimonials.eyebrow": "उनके अपने शब्दों में",
+  "testimonials.heading": "क्रिएटर्स जो Ripple पर चलते हैं",
+  "testimonials.caption":
+    "पाँच लोग जो हर हफ़्ते Ripple से पोस्ट करते हैं, और बताते हैं कि क्या बदला.",
+  "testimonials.role": "UGC क्रिएटर",
+  "testimonials.readMore": "बाकी पढ़ें",
+  "testimonials.readLess": "कम दिखाएँ",
 } satisfies Namespace;
