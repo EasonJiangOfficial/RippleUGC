@@ -83,12 +83,13 @@
  * 190svh overlap ceiling from `(1 - FLIP_SHARE) * (TRACK - 100)`, and pulls
  * itself up onto this frozen frame by that much. Move either number and keep
  * that tail ≥ 190svh plus a margin, or the cards drop in over water that is
- * still calming. 760svh × 0.685 → 452svh of choreography, 208svh of tail —
+ * still calming. 720svh × 0.665 → 412svh of choreography, 208svh of tail —
  * the SAME tail the cards were tuned against (their note says 207svh, and
  * *"the scroll after the checkered animation finishes to get to the next
- * section takes too long"* is why it must not grow).
+ * section takes too long"* is why it must not grow). It was 760 × 0.685 while
+ * the choreography carried the checkerboard pass the owner then took back.
  */
-export const FLIP_SHARE = 0.685;
+export const FLIP_SHARE = 0.665;
 
 /** Track progress → choreography progress. Past {@link FLIP_SHARE} it is 1. */
 export function flipProgress(trackProgress: number): number {

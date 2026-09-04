@@ -95,11 +95,14 @@ const SECTION_OVERLAP = "calc(var(--nav-height) - 100svh)";
  * Owner, 2026-09-03: *"the 3rd transition going onto the new section too
  * fast"*. The choreography has three beats — ONE ripple that turns every tile
  * to the mark (*"Like the diagonal staggering stuff"*), a hold so the wave field
- * reads, and the calming to white — so it gets 760svh: `FLIP_SHARE` gives the
- * beats 452svh of wheel and leaves a 208svh frozen white tail, which is what
- * `FeatureCards` measures its 190svh overlap against.
+ * reads, and the calming to white — so it gets 720svh: `FLIP_SHARE` gives the
+ * beats 412svh of wheel (about 185svh for the front, 54svh of hold, 173svh of
+ * calming) and leaves a 208svh frozen white tail, which is what `FeatureCards`
+ * measures its 190svh overlap against — the same tail as before, so the cards'
+ * hand-off is untouched. It was 760svh when the choreography had a fourth beat
+ * (the checkerboard pass the owner then took back).
  */
-const TRACK_HEIGHT = "760svh";
+const TRACK_HEIGHT = "720svh";
 
 const BLUE = "var(--landing-blue, #002FA7)";
 const BLUE_FALLBACK = "#002FA7";
