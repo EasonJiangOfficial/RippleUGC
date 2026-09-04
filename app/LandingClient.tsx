@@ -181,7 +181,7 @@ function LandingPageBody() {
     if (!nav || !hero) return;
     const io = new IntersectionObserver(
       ([e]) => nav.setAttribute("data-at-top", e.isIntersecting ? "true" : "false"),
-      { rootMargin: "-56px 0px 0px 0px", threshold: 0 },
+      { rootMargin: "-12px 0px 0px 0px", threshold: 0 }, // the pill's top edge
     );
     io.observe(hero);
     return () => io.disconnect();

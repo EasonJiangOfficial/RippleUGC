@@ -139,6 +139,12 @@ describe("the landing nav is one plate", () => {
     expect(link.slice(0, link.indexOf("}"))).not.toContain("--landing-ink-muted");
     // Reduced transparency gets opaque plates.
     expect(css).toContain("@media (prefers-reduced-transparency: reduce)");
+    // And the landing's pinned frames pin at 0 under the floating pill —
+    // owner, on the first pill build: "Why is the space on the left, behind
+    // the navbar, blue on this?" The 56px band above a frame pinned at
+    // `--nav-height` is the track ground, which only an opaque bar could hide.
+    expect(css).toMatch(/html:has\(\.landing-nav\)\s*\{\s*--nav-height:\s*0px/);
+    expect(code).toContain('rootMargin: "-12px 0px 0px 0px"');
   });
 
   it("the mobile sheet is the same plate, so the two cannot drift", () => {

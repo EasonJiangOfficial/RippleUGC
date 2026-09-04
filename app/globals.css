@@ -1717,7 +1717,24 @@
      landing route only, and 56px of dead space above every anchor on every
      other route is the cost of that shortcut. */
   [data-landing-anchor] {
-    scroll-margin-top: var(--nav-height);
+    /* 12px of air above the pill plus the pill itself — `--nav-height` is 0
+       on the landing now (see the `html:has(.landing-nav)` rule), so this
+       is spelled out. */
+    scroll-margin-top: 68px;
+  }
+  /* ═══ THE LANDING PINS AT 0 (2026-09-03) ═══════════════════════════════════
+     Owner, on the first pill build, over the word stack: *"Why is the space
+     on the left, behind the navbar, blue on this?"* Every pinned frame on the
+     landing pins at `top: var(--nav-height)` and is `100svh - nav-height`
+     tall, so the 56px band above it shows the section's TRACK ground — which
+     the old opaque full-width plate hid and a floating pill cannot. So on the
+     landing route the token is 0: frames pin at the top edge, are a full
+     100svh, and the pill floats over the top 68px of whatever is pinned.
+     Scoped with `:has()` on the root so the two components that read the
+     token off `document.documentElement` (CheckerFlip, BrandRibbon) see the
+     same 0 the CSS does; the app's own header keeps 56 everywhere else. */
+  html:has(.landing-nav) {
+    --nav-height: 0px;
   }
 
   /* ── Conic gradient border on hover ───────────────────
