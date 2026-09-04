@@ -114,3 +114,34 @@ a web licence before it ships on the public site, as with the PP faces.
 - The screen is ours: a rounded plane over the model's front glass carrying
   the drawn reels (swiping, spring-smoothed) or, once the owner's recording
   lands at `public/landing/devices/phone-screen.mp4`, a scroll-scrubbed video.
+
+## The water story (owner ruling, 2026-09-04)
+
+> *"Ripple itself is named after water so this effect should trigger a
+> staggered effect to make it look like waves."* · *"the transition of the
+> squares coming in staggered could be kind of interpreted as going into the
+> water… the person scrolling can be like, 'Yo this is me going into the
+> water.'"* · *"put the cursor as if the whole white section is basically under
+> water."* · *"these particles are like fish underwater and it's also a
+> callback to the hero section."*
+
+The landing page is a descent into water, top to bottom:
+
+1. **Hero** — the surface, seen from above: thumbnails under a blue film the
+   pointer disturbs (the height-field wave sim in `WaterRiverCanvas`).
+2. **Statement / word stack / ribbon** — the Klein-blue body of water the
+   phone falls through; the side-wave flood and the held seam crest are the
+   same water moving.
+3. **Checkerboard** — the moment of going under: the flip front travels as a
+   rippling wave (radial front + undulation, never a straight wipe); the tiles
+   carry the wave mark and settle to white as the water calms.
+4. **Feature cards, Hall of Fame** — under water. White ground, but the same
+   pointer-driven wave sim shades it (caustic lines, specular), the glass
+   cards let it through, and the Hall of Fame particles are fish (body, tail
+   wag, triangle fins) forming the creators' portraits.
+5. **Pricing, footer** — the floor. The footer's one-colour logo half-sunk at
+   the bottom edge.
+
+Rules that follow: every transition is a water motion (flood, ripple, calm),
+never a fade or a slide; the wave mark is the only ornament; anything new on
+the page should answer "where is this in the water?" before it is built.
