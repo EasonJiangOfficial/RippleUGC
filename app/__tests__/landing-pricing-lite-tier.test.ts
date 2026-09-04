@@ -479,13 +479,33 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
      * which is the half a copy-paste would drop.
      */
     expect(beforeTheGate).toContain('t("pricing.costEyebrow")');
-    expect(beforeTheGate).toContain('t("pricing.lockedHeading")');
+    // ⚠️ ONE KEY BECAME TWO (2026-09-03, audit B2): the gate's sentence is a
+    // sans lead plus a serif accent word, because DESIGN.md § Type puts the
+    // serif on ONE word and not a whole line. BOTH halves are required here —
+    // the point of the assertion is that the gate SAYS something rather than
+    // leaving a blank gap, so accepting either half alone would let the
+    // sentence lose its ending and still pass.
+    expect(beforeTheGate).toContain('t("pricing.lockedHeadingLead")');
+    expect(beforeTheGate).toContain('t("pricing.lockedHeadingAccent")');
     expect(beforeTheGate).toContain('href="#plan-questions"');
     // The anchor exists, sits on the typeform's own wrapper, and clears the
     // fixed nav — an anchor that lands under a 56px bar is not a way in.
     expect(pricingCode).toContain('id="plan-questions"');
+    // ⚠️ THE OFFSET MOVED FROM AN INLINE STYLE TO CSS (2026-09-03, audit E4).
+    // The inline `${NAV_HEIGHT_PX}px` was only half a fix: the page also sets
+    // `scroll-padding-top` on the scroll container, but inside a
+    // `min-width: 768px` media query, so at 375 an anchor with no inline style
+    // of its own landed under the nav. `[data-landing-anchor]` in
+    // app/globals.css is unconditional and reads the same `--nav-height`
+    // token. Both legs are asserted — the attribute AND the rule that gives it
+    // meaning, because an attribute with no CSS behind it is a silent no-op.
     expect(pricingCode).toMatch(
-      /id="plan-questions"[\s\S]{0,200}?scrollMarginTop: `\$\{NAV_HEIGHT_PX\}px`/,
+      /id="plan-questions"[\s\S]{0,200}?data-landing-anchor/,
+    );
+    expect(
+      readFileSync(join(process.cwd(), "app/globals.css"), "utf8"),
+    ).toMatch(
+      /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*var\(--nav-height\)/,
     );
     // ⛔ And #plans itself stays mounted in BOTH states, so the reveal's own
     // "see what each plan gets you" link never points at nothing.

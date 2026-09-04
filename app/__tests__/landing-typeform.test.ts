@@ -194,15 +194,39 @@ describe("the stage is FULL BLEED and the price block is not behind it", () => {
     // "Full viewport" was false HORIZONTALLY while the stage sat inside
     // `w-[90vw] max-w-[1200px]`, and nobody had noticed. The clamp moved down
     // onto the heading and the plans block, which still want it.
-    expect(sectionCode).toMatch(
-      /<section id="pricing" className="py-\[6vh\] md:py-\[10vh\]">/,
+    //
+    // ⚠️ THIS USED TO PIN THE SECTION'S EXACT `className` STRING, which made
+    // it fail on any edit to the section tag rather than on the thing it
+    // cares about. The RULE is that the section must not re-impose a column
+    // on the full-bleed stage, so that is what is asserted now — and the
+    // column the two children DO want is `.landing-container`, the page's one
+    // gutter/max-width pair (audit D4), not a fourth hand-rolled `max-w`.
+    expect(sectionCode).toMatch(/<section id="pricing"[^>]*>/);
+    const openTag = sectionCode.slice(
+      sectionCode.indexOf('<section id="pricing"'),
+      sectionCode.indexOf(">", sectionCode.indexOf('<section id="pricing"')) + 1,
     );
+    expect(openTag).not.toMatch(/max-w-|w-\[\d/);
+    expect(sectionCode).toContain("landing-container");
   });
 
   it("#plans exists, is a real anchor target, and clears the nav", () => {
     // The X and "See what each plan gets you" both point at it.
     expect(sectionCode).toContain('id="plans"');
-    expect(sectionCode).toContain("scrollMarginTop: `${NAV_HEIGHT_PX}px`");
+    // ⚠️ THE OFFSET MOVED FROM AN INLINE STYLE TO CSS (2026-09-03, audit E4),
+    // and it moved because the inline version was only HALF the fix. The page
+    // also sets `scroll-padding-top` on the scroll container — but inside
+    // `@media (min-width: 768px) and (min-height: 640px)`, so at 375 NEITHER
+    // applied to targets that lacked their own inline style, and anchor jumps
+    // parked their target under the 56px nav. `[data-landing-anchor]` in
+    // app/globals.css is unconditional and reads the same `--nav-height`
+    // token, so this asserts the ATTRIBUTE plus the rule that gives it meaning
+    // — an attribute with no CSS behind it would be a silent no-op.
+    expect(sectionCode).toMatch(/id="plans"[\s\S]{0,120}data-landing-anchor/);
+    const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+    expect(css).toMatch(
+      /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*var\(--nav-height\)/,
+    );
   });
 
   it("every card is addressable, so a clip line points at exactly ONE card", () => {

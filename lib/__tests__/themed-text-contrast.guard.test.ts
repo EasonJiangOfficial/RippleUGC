@@ -108,11 +108,25 @@ const KNOWN_UNFIXED: ReadonlyArray<{ file: string; match: string; why: string }>
   // TODO(contrast): the label is `text-white` on `--accent-fill` (Klein, dark
   // in BOTH themes — correct), but the HOVER swaps in `--color-primary-hover`,
   // which lifts to #96ABFF in Night. Owner-facing symptom: in dark mode, every
-  // primary CTA on the marketing page — "Get Started", the pricing card's
-  // buy button, the contact submit — loses its label the moment the pointer
-  // touches it (2.19:1 on hover). Needs an `--accent-fill-hover` token, which
-  // does not exist yet. app/page.tsx is owned by another agent right now.
-  { file: "app/LandingClient.tsx", match: "hover:bg-[var(--color-primary-hover)]", why: "accent-fill hover pairing; needs --accent-fill-hover" },
+  // ⬅️ FIXED AND REMOVED, 2026-09-03 (landing design audit, C4). The entry
+  // read: "the primary CTA on the marketing page — 'Get Started', the pricing
+  // card's buy button, the contact submit — loses its label the moment the
+  // pointer touches it (2.19:1 on hover). Needs an `--accent-fill-hover`
+  // token, which does not exist yet."
+  //
+  // The token it was waiting for is not the one it needed. `--accent-fill`
+  // (#0a66ed) is the PRODUCT's blue, and the audit's C4 took it off the
+  // landing page entirely: DESIGN.md § Colour gives the landing exactly one
+  // statement colour, `--landing-blue`, and four different blues were on the
+  // page. So the rest state moved to `--landing-blue` and the hover to the new
+  // `--landing-blue-hover` (#00248A) — a value step on the same hue, not a
+  // hue change. White on it measures 12.4:1, against the 2.19:1 this entry
+  // was recording. The defect is gone rather than re-homed.
+  //
+  // ⚠️ THE SECOND ENTRY BELOW IS STILL REAL. Same missing pairing, different
+  // file, and `components/pricing/EarningsFlow.tsx` is a landing surface too —
+  // it is next on the same audit (C3, the quiz's ground) and this entry comes
+  // out when that lands, not before.
   // TODO(contrast): same defect, and this one is that flow's ONLY forward CTA —
   // owner-facing symptom: in dark mode the earnings-calculator's single "next"
   // button goes blank on hover, so a creator hovering it sees an empty blue

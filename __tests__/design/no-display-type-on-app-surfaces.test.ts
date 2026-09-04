@@ -52,6 +52,19 @@ const ALLOWED: ReadonlyArray<readonly [RegExp, string]> = [
   [/^e2e\//, "visual-test harnesses"],
   [/^app\/page\.tsx$/, "the marketing landing page"],
   [
+    /^app\/LandingClient\.tsx$/,
+    "THE marketing landing page. `app/page.tsx` was already allowed one line " +
+      "above as 'the marketing landing page', but it is a four-line server " +
+      "shell whose entire body is this client component — so the allowance " +
+      "named the file with no type in it and missed the file with all of it. " +
+      "That gap only surfaced when the landing stopped using ad-hoc " +
+      "`text-4xl md:text-6xl` literals and started spending the named ladder " +
+      "(DESIGN.md, audit B5): the hero is `display-1`, section headings are " +
+      "`display-2`. A guard that forces a marketing page OFF the display scale " +
+      "and onto `text-heading-2` is pointing at the wrong surface, which is " +
+      "why this is a file-set fix and not a widened pattern.",
+  ],
+  [
     /^components\/invites\/InviteLandingCard\.tsx$/,
     "a single-letter brand MONOGRAM in an 80x80 box — a stand-in for a missing " +
       "logo, so it is a graphic, not a heading. Shrinking it would shrink a logo.",
