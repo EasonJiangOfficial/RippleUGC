@@ -75,19 +75,29 @@ describe("hall of fame — the section is the two-column grid itself", () => {
   });
 });
 
-describe("hall of fame — the caption sits against the field's own start edge", () => {
+describe("hall of fame — the caption is centred under the portrait", () => {
   const field = code(src("HallOfFameField.tsx"));
+  const caption = () =>
+    field.match(/<div\s+data-hall-of-fame-caption=""[\s\S]*?\/>|<div\s+data-hall-of-fame-caption=""[\s\S]*?>/)?.[0] ?? "";
 
-  it("reads the gutter, never the whole-viewport axis", () => {
-    const caption = field.match(/<div\s+data-hall-of-fame-caption=""[\s\S]*?\/>|<div\s+data-hall-of-fame-caption=""[\s\S]*?>/)?.[0] ?? "";
-    expect(caption).toContain("start-[calc(var(--landing-gutter)-3rem)]");
-    // --landing-edge is (100vw - --landing-max) / 2 at width: correct for a
-    // full-bleed box, wrong by 300px+ inside a half-viewport column.
-    expect(caption).not.toContain("--landing-edge");
+  it("sits at the column's horizontal centre, pulled back by half its own width", () => {
+    // Owner, 2026-09-04: "center this horizontally". Measured at 1440: the
+    // caption's centre x and the canvas's centre x are both 360.
+    expect(caption()).toContain("start-1/2");
+    expect(caption()).toContain("-translate-x-1/2");
+    expect(caption()).toContain("text-center");
   });
 
-  it("stays logical, so the name flips with the writing direction", () => {
-    const caption = field.match(/<div\s+data-hall-of-fame-caption=""[\s\S]*?>/)?.[0] ?? "";
-    expect(caption).not.toMatch(/\b(left|right)-\[/);
+  it("never reads the whole-viewport axis or the column gutter for its inline position", () => {
+    // --landing-edge is (100vw - --landing-max) / 2: correct for a full-bleed
+    // box, wrong by 300px+ inside a half-viewport column. The gutter start was
+    // the previous ruling ("the name hugs the field's edge") and is retired.
+    expect(caption()).not.toContain("--landing-edge");
+    expect(caption()).not.toContain("start-[calc(var(--landing-gutter)");
+  });
+
+  it("stays logical, so the pull-back flips with the writing direction", () => {
+    expect(caption()).not.toMatch(/\b(left|right)-\[/);
+    expect(caption()).toContain("rtl:translate-x-1/2");
   });
 });
