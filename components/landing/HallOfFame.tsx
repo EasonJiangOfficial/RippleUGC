@@ -11,11 +11,15 @@
  * there should be a particle field..."*
  *
  * Normal flow, not pinned: the feature cards end in flow and this follows.
- * The field is a fixed-aspect box (the cards' 941×1672 frame), capped so it
- * never towers over the copy; below `md` it stacks above the copy at full
- * width. Nothing sits under the canvas (owner, 2026-09-04: *"there shouldn't
- * be an empty pixel grid on the section"*): without WebGL2 the start side is
- * plain white and the copy stands alone.
+ * Owner, 2026-09-04: *"Make the image size literally the entire left-hand
+ * side of the screen"* — so at `md` and up the field IS the start half of
+ * the viewport: a 50vw column as tall as the section (at least one screen),
+ * with the portrait fitted inside it at the cards' 941×1672 aspect, centred,
+ * using the full height; the copy takes the end half. Below `md` the field is
+ * full width and about 70svh tall, and the copy follows. Nothing sits under
+ * the canvas (owner, 2026-09-04: *"there shouldn't be an empty pixel grid on
+ * the section"*): without WebGL2 the start side is plain white and the copy
+ * stands alone.
  */
 
 import dynamic from "next/dynamic";
@@ -32,56 +36,44 @@ export default function HallOfFame() {
     <section
       data-hall-of-fame=""
       aria-labelledby="hall-of-fame-heading"
-      className="relative w-full py-20 text-[var(--landing-ink)] md:py-28"
+      className="relative w-full text-[var(--landing-ink)] md:grid md:min-h-[100svh] md:grid-cols-2"
       style={{ background: PAPER }}
     >
-      <div className="landing-container">
-        <div className="grid min-h-[72svh] grid-cols-1 items-center gap-12 md:grid-cols-2 md:gap-16">
-          {/* ── The field ────────────────────────────────────────────── */}
-          <div className="flex justify-center md:justify-start">
-            <div
-              className="relative w-full max-w-[min(86vw,360px)] md:max-w-[min(44vw,520px)]"
-              style={{
-                aspectRatio: "941 / 1672",
-                maxHeight: "min(78svh, 760px)",
-                // 2026-09-04, owner: "there shouldn't be an empty pixel grid on
-                // the section" — no dot-grid ground; the field alone paints here.
-              }}
-            >
-              <div className="absolute inset-0">
-                <HallOfFameField label={t("hallOfFame.fieldLabel")} />
-              </div>
-            </div>
-          </div>
+      {/* ── The field: the whole start half ──────────────────────────── */}
+      <div className="relative h-[70svh] w-full md:h-auto md:min-h-[100svh]">
+        <div className="absolute inset-0">
+          <HallOfFameField label={t("hallOfFame.fieldLabel")} />
+        </div>
+      </div>
 
-          {/* ── The note ─────────────────────────────────────────────── */}
-          <div className="max-w-[34rem]">
-            <h2
-              id="hall-of-fame-heading"
-              className="text-[clamp(2.25rem,4.4vw,4rem)] font-extrabold leading-[1.02] tracking-[-0.03em]"
-            >
-              {t("hallOfFame.h1")}{" "}
-              <span className="whitespace-nowrap">
-                {t("hallOfFame.h2")}{" "}
-                <span className="font-script font-normal tracking-normal text-[var(--landing-blue)]">
-                  {t("hallOfFame.accent")}
-                </span>
+      {/* ── The note: the end half, centred on the field ─────────────── */}
+      <div className="flex items-center px-[var(--landing-gutter)] py-16 md:py-24 md:ps-[max(3rem,var(--landing-gutter))] md:pe-[var(--landing-edge)]">
+        <div className="max-w-[34rem]">
+          <h2
+            id="hall-of-fame-heading"
+            className="text-[clamp(2.25rem,4.4vw,4rem)] font-extrabold leading-[1.02] tracking-[-0.03em]"
+          >
+            {t("hallOfFame.h1")}{" "}
+            <span className="whitespace-nowrap">
+              {t("hallOfFame.h2")}{" "}
+              <span className="font-script font-normal tracking-normal text-[var(--landing-blue)]">
+                {t("hallOfFame.accent")}
               </span>
-            </h2>
-            {/* Two paragraphs, the owner's own words (2026-09-04: "Replace the
-                lorem ipsum with this"). The catalogue value carries a blank
-                line between them; one <p> per paragraph. */}
-            {t("hallOfFame.body")
-              .split("\n\n")
-              .map((para, i) => (
-                <p
-                  key={i}
-                  className="mt-6 max-w-[30rem] text-[1.0625rem] leading-relaxed text-[var(--landing-ink-muted)]"
-                >
-                  {para}
-                </p>
-              ))}
-          </div>
+            </span>
+          </h2>
+          {/* Two paragraphs, the owner's own words (2026-09-04: "Replace the
+              lorem ipsum with this"). The catalogue value carries a blank
+              line between them; one <p> per paragraph. */}
+          {t("hallOfFame.body")
+            .split("\n\n")
+            .map((para, i) => (
+              <p
+                key={i}
+                className="mt-6 max-w-[30rem] text-[1.0625rem] leading-relaxed text-[var(--landing-ink-muted)]"
+              >
+                {para}
+              </p>
+            ))}
         </div>
       </div>
     </section>

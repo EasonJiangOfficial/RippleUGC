@@ -1,139 +1,223 @@
 "use client";
 
 /**
- * THE HALL OF FAME FIELD — 17,000 fish that keep becoming a different creator.
+ * THE HALL OF FAME FIELD — a school of 48,000 fish that keeps becoming a
+ * different creator.
  *
  * Owner, 2026-09-03: *"a particle field that arranges all the particles to
  * match the images, the 18 images, and then it rearranges itself in random
  * orders ... the particles should match the shape of the images. I don't want
  * it to really use the images."*
- * Owner, 2026-09-04: *"for the pixel field there needs to be more pixels"*;
- * *"can you add a fish tail to each pixel ... each pixel is like a fish"*;
- * *"the pixels reforming isn't smooth enough, it's almost as if the image
- * resets before they move"*.
+ * Owner, 2026-09-04: *"Make the school of fish. Make the image size literally
+ * the entire left-hand side of the screen so you need way more fish pixel
+ * things."* · *"if you make the particles have triangles attached to them to
+ * make it look like fins of fish, it kind of makes sense because then
+ * everything fits together in terms of the story. If it's underwater then
+ * these particles are like fish underwater and it's also a callback to the
+ * hero section."* · *"did I name the image files? If I did, put the name with
+ * text over it. The text should be pretty visible. I want to kind of honor
+ * these UGC creators."*
  *
  * The photos never load: `scripts/build-hall-of-fame-points.mts` sampled each
- * card into exactly 17,000 points (x, y, ink) once, and that 1.5 MB file is all
- * the browser sees.
+ * card into exactly 48,000 points (x, y, ink) once, and that 4.3 MB file plus
+ * a manifest of names is all the browser sees.
  *
- * How it moves. The CPU owns every particle's CURRENT position (`cur`), and
- * that is the only thing the GPU is ever told to draw. A morph does not start
- * from the last card's point set; it starts from wherever each particle IS —
- * `from = cur − repel`, so the first morph frame differs from the last held
- * frame by one frame of smoothstep, not by a jump. Each particle eases with a
- * per-particle stagger and a sideways bulge (flight, not a crossfade), the
- * pointer pushes particles aside with a displacement that relaxes instead of
- * snapping, and the particle's velocity gives it a heading.
+ * How it moves. The GPU owns the motion. Every fish carries where it is
+ * leaving FROM (position, heading, ink — a snapshot) and where it is going TO
+ * (a slice of the one big card buffer); the vertex shader evaluates its path
+ * at the morph's progress `uT`: a smoothstep ease with a sweep stagger, a
+ * sideways bulge of its own, and a shared current (`schoolFlow`) so a patch
+ * of the school turns together. The path is exactly on the old card at e = 0
+ * and exactly on the new one at e = 1, so a morph that runs to completion
+ * needs no CPU at all to start the next: the snapshot IS the last card. A
+ * morph that is cut short (the fly-in, `forceMorph`) is snapshotted on the
+ * CPU with the same math (`fishPosition` in hall-of-fame-order.ts), so the
+ * first frame of the next morph is still one frame of motion from the last,
+ * never a reset. The pointer pushes the school aside in the shader; the push
+ * follows a smoothed pointer, so it never snaps.
  *
- * How it draws. One instanced draw call: a unit quad per particle, rotated to
- * its heading; the fragment shader carves the quad into a fish — a 2 px head
- * disk with a tapering tail streak behind it that wags (sinusoidal, per-fish
- * phase) while travelling and barely at all while held. Klein-blue ink on
- * white; the point's ink is its alpha, which is how tone — a cheek, a hood —
- * reads.
+ * How it draws. One instanced draw call: a unit quad per fish, rotated to its
+ * heading (the path's tangent; while the fish has not left yet, the heading it
+ * arrived with, turning as it goes). The fragment shader carves the quad into
+ * a fish — a slim teardrop body, a forked tail fin that wags while travelling
+ * and barely while held, a dorsal fin and a smaller belly fin — about four
+ * CSS px nose to tail at a 500 px card (a 2.7 px body), Klein-blue
+ * ink on white; the point's ink is its alpha, which is how tone reads.
+ *
+ * The caption. The current card's name and handle sit over the field's lower
+ * start corner, crossfading in step with each morph, driven by the same order
+ * state as the fish (not a second clock). Names are proper nouns: they live in
+ * the manifest, not the catalogues, and the node is marked `lang="zxx"`.
  *
  * Robustness (the owner's Chrome once showed an empty field): it draws the
- * moment the points arrive, without waiting for an IntersectionObserver or a
- * reduced-motion hook to settle; every failure to draw is a `console.warn`
- * with the reason; a lost context rebuilds on restore; `?hofDebug=1` overlays
- * count, card, fps and the last error, and exposes `window.__hofDebug` for
- * measurement (positions, a manual frame clock, the morph-start displacement).
+ * moment the points arrive, without waiting for an observer or a hook to
+ * settle; every failure to draw is a `console.warn` with the reason; a lost
+ * context rebuilds on restore; `?hofDebug=1` overlays count, card, fps and the
+ * last error, and exposes `window.__hofDebug` for measurement.
  *
  * Reduced motion holds one card, fish still, no wag. Without WebGL2 nothing is
  * painted here at all — the copy stands alone.
  */
 
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 
-import { cardOrder, morphEase } from "./hall-of-fame-order";
+import {
+  FLOW_AMP,
+  MORPH_BULGE,
+  MORPH_SPREAD,
+  cardOrder,
+  fishPosition,
+  morphEase,
+  morphStagger,
+} from "./hall-of-fame-order";
 
 const POINTS_URL = "/landing/hall-of-fame/points.bin";
 const MANIFEST_URL = "/landing/hall-of-fame/manifest.json";
 const HOLD_MS = 3500;
-const MORPH_MS = 1700;
-/** Share of the morph window over which points start (the stagger). */
-const SPREAD = 0.45;
-/** Sideways bulge of a particle's flight, as a share of its travel. */
-const BULGE = 0.18;
+const MORPH_MS = 1800;
 /** Pointer repel: radius and push, in isotropic card units (card height = 1). */
 const REPEL_R = 0.16;
 const REPEL_K = 0.55;
-/** How fast the repel displacement relaxes (ms to ~63 %). */
-const REPEL_TAU = 120;
-/** Fish: head radius in CSS px; tail length in CSS px follows the card width. */
-const HEAD_R = 1.0;
-const TAIL_MIN = 6;
-const TAIL_MAX = 9;
+/** How fast the (smoothed) pointer follows the real one (ms to ~63 %). */
+const POINTER_TAU = 110;
+/** Overall ink strength; 48,000 overlapping fish saturate fast. */
+const INK_ALPHA = 0.62;
 /** International Klein Blue, `--landing-blue`, as 0..1 RGB. */
 const INK: [number, number, number] = [0 / 255, 47 / 255, 167 / 255];
-/** Per-instance record: x, y (card 0..1), heading (rad, screen space), speed (CSS px/frame), ink. */
-const STRIDE = 5;
+/** The fish, in fish units (1 unit ≈ 1 CSS px at a 500 px wide card): the quad's half extents. */
+const FISH_HALF_LEN = 2.6;
+const FISH_HALF_H = 1.6;
+/** How far back along the path the tangent is sampled, in eased progress. */
+const TANGENT_DE = 0.01;
+/** Over how much eased progress a fish turns from its arrival heading to its new path. */
+const TURN_E = 0.04;
 
 const VERT = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 aCorner;   // unit quad, -1..1
-in vec4 aState;    // x, y (card space), heading (rad, y down), speed (CSS px/frame)
-in float aInk;
-in float aPhase;
-uniform vec2 uFit;    // card-space → NDC scale
-uniform vec2 uPx;     // device px → NDC
-uniform float uLen;   // fish length, device px
-uniform float uHalfH; // quad half height, device px
-out vec2 vLocal;      // device px; x along the fish (tail −, nose +), y across
+in vec4 aFrom;     // x, y (card space), heading (rad, y down), ink — the snapshot
+in vec3 aTo;       // x, y, ink — the card being formed
+in vec3 aRand;     // stagger lottery 0..1, bulge -1..1, wag phase
+uniform vec2 uFit;     // card space → NDC scale
+uniform vec2 uPx;      // device px → NDC
+uniform float uAspect; // card width / height
+uniform float uT;      // morph progress 0..1 (1 while held)
+uniform float uTPrev;  // progress last frame (== uT while held)
+uniform vec2 uDir;     // the stagger's sweep direction
+uniform float uSeed;   // picks this morph's current
+uniform vec3 uMouse;   // x (card × aspect), y, strength 0..1
+uniform float uCardPx; // card height, CSS px
+uniform vec2 uHalf;    // quad half extents, device px
+out vec2 vLocal;       // device px; x along the fish (tail −, nose +), y across
 out float vInk;
 out float vPhase;
 out float vSpeed;
+
+const float PI = 3.14159265;
+const float SPREAD = ${MORPH_SPREAD.toFixed(3)};
+const float BULGE = ${MORPH_BULGE.toFixed(3)};
+const float AMP = ${FLOW_AMP.toFixed(4)};
+
+// ── Copies of hall-of-fame-order.ts; the CPU snapshot uses those. ──
+float ease(float t, float st) {
+  float e = clamp((t - st * SPREAD) / (1.0 - SPREAD), 0.0, 1.0);
+  return e * e * (3.0 - 2.0 * e);
+}
+vec2 flow(vec2 q) {
+  float s = uSeed * 6.2831853;
+  float u = sin(q.x * 5.1 + q.y * 2.3 + s) + 0.5 * sin(q.y * 9.7 - s * 1.7 + q.x * 3.1);
+  float v = cos(q.y * 4.3 - q.x * 2.9 + s * 1.3) + 0.5 * cos(q.x * 8.9 + s + q.y * 2.7);
+  return vec2(u, v);
+}
+float stagger() {
+  float sweep = clamp(dot(aFrom.xy - 0.5, uDir) * 1.25 + 0.5, 0.0, 1.0);
+  return 0.65 * sweep + 0.35 * aRand.x;
+}
+vec2 pos(float e) {
+  vec2 d = aTo.xy - aFrom.xy;
+  vec2 q = aFrom.xy + d * e;
+  float w = sin(PI * e);
+  return q + w * (vec2(-d.y, d.x) * aRand.y * BULGE + flow(q) * AMP);
+}
+
 void main() {
-  vec2 p = aState.xy;
+  float st = stagger();
+  float e = ease(uT, st);
+  float ep = ease(uTPrev, st);
+  vec2 p = pos(e);
+  vec2 pp = pos(ep);
+  // Heading: the path's tangent (screen space, y down), blended from the
+  // heading the fish arrived with as it sets off.
+  vec2 tv = (p - pos(max(e - ${TANGENT_DE.toFixed(3)}, 0.0))) * vec2(uAspect, 1.0);
+  vec2 hFrom = vec2(cos(aFrom.z), sin(aFrom.z));
+  float tl = length(tv);
+  vec2 tDir = tl > 1e-7 ? tv / tl : hFrom;
+  vec2 hv = mix(hFrom, tDir, smoothstep(0.0, ${TURN_E.toFixed(3)}, e));
+  float hl = length(hv);
+  hv = hl > 1e-5 ? hv / hl : hFrom;
+  // Speed in CSS px this frame, for the tail.
+  float speed = length((p - pp) * vec2(uAspect, 1.0)) * uCardPx;
+  // The pointer pushes the school aside.
+  vec2 a = vec2(p.x * uAspect, p.y) - uMouse.xy;
+  float dm = length(a);
+  if (uMouse.z > 0.001 && dm < ${REPEL_R.toFixed(3)} && dm > 1e-4) {
+    float k = (${REPEL_R.toFixed(3)} - dm) * ${REPEL_K.toFixed(3)} / dm * uMouse.z;
+    p += vec2(a.x * k / uAspect, a.y * k);
+  }
   vec2 c = vec2((p.x - 0.5) * 2.0 * uFit.x, (0.5 - p.y) * 2.0 * uFit.y);
-  vec2 local = vec2(aCorner.x * uLen * 0.5, aCorner.y * uHalfH);
-  float h = aState.z;
-  float cs = cos(h);
-  float sn = sin(h);
-  // Rotate in screen space (y down), then flip y into NDC.
-  vec2 rot = vec2(local.x * cs - local.y * sn, local.x * sn + local.y * cs);
+  vec2 local = aCorner * uHalf;
+  vec2 rot = vec2(local.x * hv.x - local.y * hv.y, local.x * hv.y + local.y * hv.x);
   gl_Position = vec4(c + vec2(rot.x * uPx.x, -rot.y * uPx.y), 0.0, 1.0);
   vLocal = local;
-  vInk = aInk;
-  vPhase = aPhase;
-  vSpeed = aState.w;
+  vInk = mix(aFrom.w, aTo.z, e);
+  vPhase = aRand.z;
+  vSpeed = speed;
 }`;
 
 const FRAG = /* glsl */ `#version 300 es
-// highp to match the vertex stage: uLen is shared, and a program whose
-// stages disagree on a uniform's precision does not link.
 precision highp float;
 in vec2 vLocal;
 in float vInk;
 in float vPhase;
 in float vSpeed;
 uniform vec3 uColor;
-uniform float uLen;   // device px
-uniform float uHead;  // head radius, device px
-uniform float uDpr;
+uniform float uUnit;  // device px per fish unit
 uniform float uTime;  // seconds
 uniform float uWag;   // 0 under reduced motion
+uniform float uAlpha;
 out vec4 outColor;
 void main() {
-  float halfLen = uLen * 0.5;
-  float u = (vLocal.x + halfLen) / uLen;      // 0 at the tail tip, 1 at the nose
-  float sc = halfLen - uHead;                 // head centre along the fish
-  // The tail swings, the nose does not: big and quick while travelling, a
-  // breath while held.
+  vec2 l = vLocal / uUnit;                    // fish units: nose at +2.2, tail tip at -2.2
   float travel = clamp(vSpeed / 1.5, 0.0, 1.0);
-  float amp = uWag * uDpr * mix(0.22, 1.1, travel);
-  float freq = mix(5.0, 14.0, travel);
-  float wag = amp * sin(uTime * freq + vPhase) * pow(1.0 - u, 1.6);
-  float y = abs(vLocal.y - wag);
-  // Half-width: a disk at the head, a taper behind it.
-  float d = vLocal.x - sc;
-  float headHw = sqrt(max(0.0, uHead * uHead - d * d));
-  float tt = clamp((vLocal.x + halfLen) / max(0.001, sc + halfLen), 0.0, 1.0);
-  float tailHw = uHead * 0.7 * pow(tt, 0.8);
-  float hw = vLocal.x > sc ? headHw : tailHw;
-  float a = 1.0 - smoothstep(hw - 0.75, hw + 0.75, y);
-  float tailFade = mix(0.12, 1.0, smoothstep(0.0, 0.9, u));
-  float alpha = a * tailFade * (0.30 + 0.70 * vInk);
+  float amp = uWag * mix(0.05, 0.5, travel);
+  float freq = mix(4.0, 16.0, travel);
+  float wag = amp * sin(uTime * freq + vPhase);
+  float x = l.x;
+  // The tail bends, the nose does not.
+  float back = clamp((-x - 0.2) / 2.0, 0.0, 1.0);
+  float y = l.y - wag * back * back;
+  float ay = abs(y);
+  float hw;        // half-width of the fish at this x
+  float cut = 0.0; // the tail's fork
+  if (x > -0.5) {
+    // Body: a slim teardrop, widest a little behind the middle, pointed at the nose.
+    float u = (x + 0.5) / 2.7;
+    hw = 1.1 * pow(u, 0.55) * sqrt(max(0.0, 1.0 - u));
+    // Dorsal fin: a triangle on one flank, and a smaller one under the belly.
+    float fin = 0.7 * clamp(1.0 - abs(x - 0.35) / 0.5, 0.0, 1.0);
+    float belly = 0.35 * clamp(1.0 - abs(x - 0.1) / 0.35, 0.0, 1.0);
+    if (hw > 0.05) hw = max(hw, y < 0.0 ? fin : belly);
+  } else {
+    // Tail fin: a triangle opening backward from a narrow peduncle, forked at the tip.
+    float s = (-x - 0.5) / 1.7;
+    hw = mix(0.12, 0.95, pow(s, 1.3));
+    cut = 0.5 * max(0.0, (s - 0.5) / 0.5);
+  }
+  if (x > 2.2 || x < -2.2) hw = 0.0;
+  float a = 1.0 - smoothstep(hw * uUnit - 0.6, hw * uUnit + 0.6, ay * uUnit);
+  if (cut > 0.0) a *= smoothstep(cut * uUnit - 0.6, cut * uUnit + 0.6, ay * uUnit);
+  float alpha = a * uAlpha * (0.3 + 0.7 * vInk);
   outColor = vec4(uColor * alpha, alpha);
 }`;
 
@@ -155,29 +239,29 @@ function compile(gl: WebGL2RenderingContext, type: number, src: string) {
   return sh;
 }
 
-type Points = { images: number; points: number; aspect: number; data: DataView };
+export type HallOfFameCard = { name: string; handle: string };
+type Manifest = { images: number; points: number; aspect: number; cards?: HallOfFameCard[] };
+/** All cards, unpacked once: (x, y, ink) × points × images. */
+type Points = Manifest & { all: Float32Array };
 
 /** The manifest is small and revalidated; the big file is cached hard, keyed by the manifest's count. */
 async function loadPoints(): Promise<Points> {
   const m = await fetch(MANIFEST_URL, { cache: "no-cache" });
   if (!m.ok) throw new Error(`manifest fetch failed: HTTP ${m.status}`);
-  const manifest = (await m.json()) as { images: number; points: number; aspect: number };
+  const manifest = (await m.json()) as Manifest;
   const b = await fetch(`${POINTS_URL}?v=${manifest.images}x${manifest.points}`, { cache: "force-cache" });
   if (!b.ok) throw new Error(`points.bin fetch failed: HTTP ${b.status}`);
   const buf = await b.arrayBuffer();
-  const want = manifest.images * manifest.points * 5;
-  if (buf.byteLength !== want) throw new Error(`points.bin is ${buf.byteLength} bytes, manifest says ${want}`);
-  return { ...manifest, data: new DataView(buf) };
-}
-
-/** Card `k` into preallocated arrays: positions (x, y in 0..1) and ink (0..1). */
-function fillCard(p: Points, k: number, pos: Float32Array, ink: Float32Array) {
-  for (let i = 0; i < p.points; i++) {
-    const o = (k * p.points + i) * 5;
-    pos[i * 2] = p.data.getUint16(o, true) / 65535;
-    pos[i * 2 + 1] = p.data.getUint16(o + 2, true) / 65535;
-    ink[i] = p.data.getUint8(o + 4) / 255;
+  const n = manifest.images * manifest.points;
+  if (buf.byteLength !== n * 5) throw new Error(`points.bin is ${buf.byteLength} bytes, manifest says ${n * 5}`);
+  const data = new DataView(buf);
+  const all = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    all[i * 3] = data.getUint16(i * 5, true) / 65535;
+    all[i * 3 + 1] = data.getUint16(i * 5 + 2, true) / 65535;
+    all[i * 3 + 2] = data.getUint8(i * 5 + 4) / 255;
   }
+  return { ...manifest, all };
 }
 
 export type HallOfFameDebug = {
@@ -189,18 +273,23 @@ export type HallOfFameDebug = {
   frame: number;
   lastError: string | null;
   dpr: number;
-  fishLenPx: number;
-  /** The CPU's current positions, card space, [x0, y0, x1, y1, ...]. Live view, not a copy. */
-  positions: Float32Array | null;
-  /** Mean / max particle displacement from the last held frame, for each of the first three morph frames, in CSS px. */
+  /** One fish unit in CSS px (a fish is ~4.2 units long). */
+  fishUnitPx: number;
+  /** Mean / max fish displacement from the last held frame, for each of the first three morph frames, in CSS px. */
   morphStart: { frame: number; meanPx: number; maxPx: number; meanCard: number }[];
-  /** CPU cost of the last simulation step, ms. */
-  stepMs: number;
+  /** CPU cost of the last morph-start snapshot, ms. */
+  snapshotMs: number;
   /** Freeze the rAF loop and drive frames by hand: `manual = true; tick(16.7)`. */
   manual: boolean;
+  /** Draw every fish this many times bigger (a magnifier for the fins); call `resize()` after. */
+  zoom: number;
+  resize: () => void;
+  /** Draw only the first N fish (0 = all), so the magnified fish can be seen one by one. */
+  drawCount: number;
   tick: (dtMs: number) => void;
   /** End the current hold now (the next tick starts a morph). */
   forceMorph: () => void;
+  /** Where every fish is right now (base position, card space, no pointer push). Computed on the CPU. */
   snapshot: () => Float32Array | null;
 };
 
@@ -218,6 +307,8 @@ export default function HallOfFameField({ label }: { label: string }) {
   const [gen, setGen] = useState(0);
   const [debugOn, setDebugOn] = useState(false);
   const [debugText, setDebugText] = useState("");
+  /** The card the fish are forming (or holding), for the caption. */
+  const [caption, setCaption] = useState<(HallOfFameCard & { key: number }) | null>(null);
 
   useEffect(() => {
     try {
@@ -250,11 +341,13 @@ export default function HallOfFameField({ label }: { label: string }) {
       frame: 0,
       lastError: null,
       dpr: 1,
-      fishLenPx: 0,
-      positions: null,
+      fishUnitPx: 0,
       morphStart: [],
-      stepMs: 0,
+      snapshotMs: 0,
       manual: false,
+      zoom: 1,
+      resize: () => {},
+      drawCount: 0,
       tick: () => {},
       forceMorph: () => {},
       snapshot: () => null,
@@ -286,7 +379,9 @@ export default function HallOfFameField({ label }: { label: string }) {
     let raf = 0;
     let visible = true;
     let lost = false;
-    let mouse = { x: 0, y: 0, on: 0 };
+    // The real pointer (target) and the smoothed one the shader sees.
+    const mouse = { x: 0, y: 0, on: 0 };
+    const pointer = { x: 0, y: 0, on: 0 };
 
     let vs: WebGLShader | null = null;
     let fs: WebGLShader | null = null;
@@ -314,13 +409,20 @@ export default function HallOfFameField({ label }: { label: string }) {
     const u = (n: string) => gl.getUniformLocation(program, n);
     const uFit = u("uFit");
     const uPx = u("uPx");
-    const uLen = u("uLen");
-    const uHalfH = u("uHalfH");
-    const uHead = u("uHead");
-    const uDpr = u("uDpr");
+    const uAspect = u("uAspect");
+    const uT = u("uT");
+    const uTPrev = u("uTPrev");
+    const uDir = u("uDir");
+    const uSeed = u("uSeed");
+    const uMouse = u("uMouse");
+    const uCardPx = u("uCardPx");
+    const uHalf = u("uHalf");
+    const uUnit = u("uUnit");
     const uTime = u("uTime");
     gl.uniform3f(u("uColor"), INK[0], INK[1], INK[2]);
     gl.uniform1f(u("uWag"), reduced ? 0 : 1);
+    gl.uniform1f(u("uAlpha"), INK_ALPHA);
+    gl.uniform3f(uMouse, 0, 0, 0);
 
     // ── Geometry: one unit quad, instanced ─────────────────────────────────
     const vao = gl.createVertexArray();
@@ -332,8 +434,10 @@ export default function HallOfFameField({ label }: { label: string }) {
     gl.enableVertexAttribArray(locCorner);
     gl.vertexAttribPointer(locCorner, 2, gl.FLOAT, false, 0, 0);
 
-    const bufState = gl.createBuffer();
-    const bufPhase = gl.createBuffer();
+    const bufFrom = gl.createBuffer();
+    const bufTo = gl.createBuffer();
+    const bufRand = gl.createBuffer();
+    const locTo = gl.getAttribLocation(program, "aTo");
     const instanced = (name: string, buf: WebGLBuffer | null, size: number, stride: number, offset: number) => {
       const loc = gl.getAttribLocation(program, name);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -342,23 +446,18 @@ export default function HallOfFameField({ label }: { label: string }) {
       gl.vertexAttribDivisor(loc, 1);
     };
 
-    // ── The simulation (CPU owns the truth) ────────────────────────────────
+    // ── The state the CPU keeps ────────────────────────────────────────────
     let points: Points | null = null;
     let count = 0;
     let aspect = 0.5628;
     let dpr = 1;
     let cardHpx = 1; // CSS px, the card fills the canvas height
-    let from = new Float32Array(0);
-    let to = new Float32Array(0);
-    let cur = new Float32Array(0);
-    let prev = new Float32Array(0);
-    let disp = new Float32Array(0);
-    let inkFrom = new Float32Array(0);
-    let inkTo = new Float32Array(0);
-    let head = new Float32Array(0);
-    let stagger = new Float32Array(0);
-    let bulge = new Float32Array(0);
-    let state = new Float32Array(0);
+    let unitPx = 1; // CSS px per fish unit
+    let from = new Float32Array(0); // x, y, heading, ink per fish — the snapshot
+    let rand = new Float32Array(0); // stagger lottery, bulge, phase per fish
+    let card = -1; // the card being formed
+    let seed = 0;
+    let dir: [number, number] = [1, 0];
     let dbgHold: Float32Array | null = null;
 
     const resize = () => {
@@ -370,136 +469,149 @@ export default function HallOfFameField({ label }: { label: string }) {
         canvas.height = h;
       }
       gl.viewport(0, 0, w, h);
-      // The card fills the canvas height; its width follows the aspect.
+      // The card fills the canvas height, centred; a canvas narrower than that
+      // fits the card to its width instead.
       const cardW = (h * aspect) / w;
-      gl.uniform2f(uFit, Math.min(1, cardW), Math.min(1, 1 / cardW));
+      const fit = Math.min(1, 1 / cardW);
+      gl.uniform2f(uFit, cardW * fit, fit);
       gl.uniform2f(uPx, 2 / w, 2 / h);
-      cardHpx = canvas.clientHeight || 1;
-      const cardWcss = cardHpx * aspect;
-      const tail = Math.min(TAIL_MAX, Math.max(TAIL_MIN, cardWcss / 90));
-      const len = 2 * HEAD_R + tail;
-      gl.uniform1f(uLen, len * dpr);
-      gl.uniform1f(uHead, HEAD_R * dpr);
-      gl.uniform1f(uHalfH, (HEAD_R + 2.0) * dpr);
-      gl.uniform1f(uDpr, dpr);
+      gl.uniform1f(uAspect, aspect);
+      cardHpx = (canvas.clientHeight || 1) * fit;
+      // Fish scale with the card, within reason: ~4.2 CSS px long at a 500 px card.
+      unitPx = Math.min(1.1, Math.max(0.7, (cardHpx * aspect) / 500)) * dbg.zoom;
+      gl.uniform1f(uCardPx, cardHpx);
+      gl.uniform1f(uUnit, unitPx * dpr);
+      gl.uniform2f(uHalf, FISH_HALF_LEN * unitPx * dpr, FISH_HALF_H * unitPx * dpr);
       dbg.dpr = dpr;
-      dbg.fishLenPx = len;
+      dbg.fishUnitPx = unitPx;
     };
 
     // ── The timeline ───────────────────────────────────────────────────────
     let phase: "hold" | "morph" = "hold";
     let phaseStart = 0;
-    let t = 0;
+    let t = 1;
+    let tPrev = 1;
     let lastNow = 0;
     let order: Generator<number> | null = null;
     let morphFrames = 0; // frames since the morph began, for the debug measure
     let fpsFrames = 0;
     let fpsStart = 0;
 
-    /** Begin a morph to card `k` from wherever every particle is right now. */
+    const cardBase = (k: number) => k * count * 3;
+
+    /** Where fish `i` is at morph progress `tt` on the CURRENT morph (base position, no push); returns its eased progress. */
+    const evalFish = (i: number, tt: number, out: Float32Array, o: number) => {
+      const all = points!.all;
+      const b = cardBase(card) + i * 3;
+      const fx = from[i * 4];
+      const fy = from[i * 4 + 1];
+      const e = morphEase(tt, morphStagger(fx, fy, dir[0], dir[1], rand[i * 3]), MORPH_SPREAD);
+      const [x, y] = fishPosition(fx, fy, all[b], all[b + 1], e, rand[i * 3 + 1], seed);
+      out[o] = x;
+      out[o + 1] = y;
+      return e;
+    };
+
+    /**
+     * Snapshot: every fish's position, heading and ink at progress `tt` of the
+     * current morph, written into `from` — the same math as the shader, so the
+     * next morph's first frame continues this one.
+     */
+    const snapshotInto = (tt: number) => {
+      const all = points!.all;
+      const p = new Float32Array(2);
+      for (let i = 0; i < count; i++) {
+        const o = i * 4;
+        const b = cardBase(card) + i * 3;
+        const fx = from[o];
+        const fy = from[o + 1];
+        const e = evalFish(i, tt, p, 0);
+        // The tangent, as the shader takes it: back along the path by TANGENT_DE.
+        const [qx, qy] = fishPosition(fx, fy, all[b], all[b + 1], Math.max(e - TANGENT_DE, 0), rand[i * 3 + 1], seed);
+        const tx = (p[0] - qx) * aspect;
+        const ty = p[1] - qy;
+        const tl = Math.hypot(tx, ty);
+        let hx = Math.cos(from[o + 2]);
+        let hy = Math.sin(from[o + 2]);
+        if (tl > 1e-7) {
+          const k = Math.min(1, Math.max(0, e / TURN_E));
+          const w = k * k * (3 - 2 * k);
+          const mx = hx + (tx / tl - hx) * w;
+          const my = hy + (ty / tl - hy) * w;
+          const ml = Math.hypot(mx, my);
+          if (ml > 1e-5) {
+            hx = mx / ml;
+            hy = my / ml;
+          }
+        }
+        from[o] = p[0];
+        from[o + 1] = p[1];
+        from[o + 2] = Math.atan2(hy, hx);
+        from[o + 3] += (all[b + 2] - from[o + 3]) * e;
+      }
+    };
+
+    const uploadFrom = () => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufFrom);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, from);
+    };
+
+    const pointTo = (k: number) => {
+      card = k;
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufTo);
+      gl.enableVertexAttribArray(locTo);
+      gl.vertexAttribPointer(locTo, 3, gl.FLOAT, false, 12, cardBase(k) * 4);
+      gl.vertexAttribDivisor(locTo, 1);
+    };
+
+    const newCurrent = () => {
+      seed = Math.random();
+      const a = Math.random() * Math.PI * 2;
+      dir = [Math.cos(a), Math.sin(a)];
+      gl.uniform1f(uSeed, seed);
+      gl.uniform2f(uDir, dir[0], dir[1]);
+    };
+
+    /** Begin a morph to card `k` from wherever every fish is right now. */
     const beginMorph = (k: number, now: number) => {
       if (!points) return;
-      // from = the particle's current base position (its pointer displacement
-      // is kept separately and stays), so the first morph frame is continuous.
-      for (let i = 0; i < count * 2; i++) from[i] = cur[i] - disp[i];
-      inkFrom.set(inkTo);
-      fillCard(points, k, to, inkTo);
+      const t0 = performance.now();
+      // A finished morph is already exactly on its card, but a cut-short one
+      // (the fly-in, forceMorph) is not: snapshot at the current progress.
+      snapshotInto(t);
+      uploadFrom();
+      dbg.snapshotMs = performance.now() - t0;
       if (dbgHold) {
-        dbgHold.set(cur);
+        for (let i = 0; i < count; i++) {
+          dbgHold[i * 2] = from[i * 4];
+          dbgHold[i * 2 + 1] = from[i * 4 + 1];
+        }
         dbg.morphStart = [];
       }
+      pointTo(k);
+      newCurrent();
       morphFrames = 0;
       phase = "morph";
       phaseStart = now;
       t = 0;
+      tPrev = 0;
       dbg.card = k;
       dbg.phase = phase;
-    };
-
-    /** One simulation step: positions, repel, headings, into `state`. */
-    const step = (dt: number) => {
-      const e1 = phase === "morph" ? t : 1;
-      const relax = 1 - Math.exp(-dt / REPEL_TAU);
-      const mx = mouse.x;
-      const my = mouse.y;
-      const on = mouse.on > 0.5;
-      const hpx = cardHpx;
-      for (let i = 0; i < count; i++) {
-        const ix = i * 2;
-        const iy = ix + 1;
-        let bx: number;
-        let by: number;
-        let e = 1;
-        if (e1 < 1) {
-          e = morphEase(e1, stagger[i], SPREAD);
-          const dx = to[ix] - from[ix];
-          const dy = to[iy] - from[iy];
-          const s = Math.sin(Math.PI * e) * bulge[i] * BULGE;
-          bx = from[ix] + dx * e - dy * s;
-          by = from[iy] + dy * e + dx * s;
-        } else {
-          bx = to[ix];
-          by = to[iy];
-        }
-        // Repel, in isotropic units; the displacement relaxes, never snaps.
-        let tx = 0;
-        let ty = 0;
-        if (on) {
-          const ax = bx * aspect - mx;
-          const ay = by - my;
-          const d = Math.sqrt(ax * ax + ay * ay);
-          if (d < REPEL_R && d > 0.0001) {
-            const k = ((REPEL_R - d) * REPEL_K) / d;
-            tx = (ax * k) / aspect;
-            ty = ay * k;
-          }
-        }
-        disp[ix] += (tx - disp[ix]) * relax;
-        disp[iy] += (ty - disp[iy]) * relax;
-        const x = bx + disp[ix];
-        const y = by + disp[iy];
-        cur[ix] = x;
-        cur[iy] = y;
-        // Heading and speed from the frame's motion, in CSS px.
-        const vx = (x - prev[ix]) * aspect * hpx;
-        const vy = (y - prev[iy]) * hpx;
-        const sp = Math.sqrt(vx * vx + vy * vy);
-        if (sp > 0.05) head[i] = Math.atan2(vy, vx);
-        const o = i * STRIDE;
-        state[o] = x;
-        state[o + 1] = y;
-        state[o + 2] = head[i];
-        state[o + 3] = sp;
-        state[o + 4] = e < 1 ? inkFrom[i] + (inkTo[i] - inkFrom[i]) * e : inkTo[i];
-      }
-      prev.set(cur);
-      if (dbgHold && phase === "morph" && morphFrames < 3) {
-        let sum = 0;
-        let max = 0;
-        for (let i = 0; i < count; i++) {
-          const dx = (cur[i * 2] - dbgHold[i * 2]) * aspect;
-          const dy = cur[i * 2 + 1] - dbgHold[i * 2 + 1];
-          const d = Math.sqrt(dx * dx + dy * dy);
-          sum += d;
-          if (d > max) max = d;
-        }
-        dbg.morphStart.push({ frame: morphFrames, meanCard: sum / count, meanPx: (sum / count) * hpx, maxPx: max * hpx });
-      }
-      if (phase === "morph") morphFrames++;
+      const label = points.cards?.[k];
+      setCaption(label ? { ...label, key: now } : null);
     };
 
     const render = () => {
-      gl.bindBuffer(gl.ARRAY_BUFFER, bufState);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, state);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, dbg.drawCount > 0 ? Math.min(count, dbg.drawCount) : count);
     };
 
     const frame = (now: number) => {
       if (disposed || lost || !points) return;
       const dt = lastNow ? Math.min(100, now - lastNow) : 16.7;
       lastNow = now;
+      tPrev = t;
       if (!reduced) {
         const el = now - phaseStart;
         if (phase === "hold" && el >= HOLD_MS) {
@@ -513,13 +625,38 @@ export default function HallOfFameField({ label }: { label: string }) {
           }
         }
         gl.uniform1f(uTime, now / 1000);
+        // The pointer the shader sees follows the real one; the push relaxes.
+        const relax = 1 - Math.exp(-dt / POINTER_TAU);
+        if (mouse.on > 0.5 && pointer.on < 0.01) {
+          // Re-entry: start the push where the pointer is, not where it left.
+          pointer.x = mouse.x;
+          pointer.y = mouse.y;
+        }
+        pointer.x += (mouse.x - pointer.x) * relax;
+        pointer.y += (mouse.y - pointer.y) * relax;
+        pointer.on += (mouse.on - pointer.on) * relax;
+        gl.uniform3f(uMouse, pointer.x, pointer.y, pointer.on);
       }
+      gl.uniform1f(uT, t);
+      gl.uniform1f(uTPrev, tPrev);
       dbg.t = t;
-      const t0 = debug ? performance.now() : 0;
-      step(dt);
-      if (debug) dbg.stepMs = performance.now() - t0;
       render();
       dbg.frame++;
+      if (dbgHold && phase === "morph" && morphFrames < 3) {
+        const tmp = new Float32Array(2);
+        let sum = 0;
+        let max = 0;
+        for (let i = 0; i < count; i++) {
+          evalFish(i, t, tmp, 0);
+          const dx = (tmp[0] - dbgHold[i * 2]) * aspect;
+          const dy = tmp[1] - dbgHold[i * 2 + 1];
+          const d = Math.sqrt(dx * dx + dy * dy);
+          sum += d;
+          if (d > max) max = d;
+        }
+        dbg.morphStart.push({ frame: morphFrames, meanCard: sum / count, meanPx: (sum / count) * cardHpx, maxPx: max * cardHpx });
+      }
+      if (phase === "morph") morphFrames++;
       if (debug) {
         fpsFrames++;
         if (now - fpsStart >= 1000) {
@@ -527,8 +664,8 @@ export default function HallOfFameField({ label }: { label: string }) {
           fpsFrames = 0;
           fpsStart = now;
           setDebugText(
-            `${dbg.count} fish · card ${dbg.card} · ${dbg.phase} t=${dbg.t.toFixed(2)} · ${dbg.fps} fps · dpr ${dbg.dpr} · fish ${dbg.fishLenPx.toFixed(1)}px` +
-              ` · step ${dbg.stepMs.toFixed(2)}ms` +
+            `${dbg.count} fish · card ${dbg.card} · ${dbg.phase} t=${dbg.t.toFixed(2)} · ${dbg.fps} fps · dpr ${dbg.dpr} · unit ${dbg.fishUnitPx.toFixed(2)}px` +
+              ` · snapshot ${dbg.snapshotMs.toFixed(1)}ms` +
               (dbg.morphStart.length ? ` · morph-start Δ ${dbg.morphStart.map((m) => m.meanPx.toFixed(2)).join("/")}px` : "") +
               (dbg.lastError ? ` · ERROR ${dbg.lastError}` : ""),
           );
@@ -558,7 +695,15 @@ export default function HallOfFameField({ label }: { label: string }) {
     dbg.forceMorph = () => {
       phaseStart = -Infinity;
     };
-    dbg.snapshot = () => (points ? cur.slice() : null);
+    dbg.resize = () => {
+      if (points) resize();
+    };
+    dbg.snapshot = () => {
+      if (!points) return null;
+      const out = new Float32Array(count * 2);
+      for (let i = 0; i < count; i++) evalFish(i, t, out, i * 2);
+      return out;
+    };
 
     void loadPoints()
       .then((p) => {
@@ -567,58 +712,64 @@ export default function HallOfFameField({ label }: { label: string }) {
         count = p.points;
         aspect = p.aspect;
         dbg.count = count;
-        from = new Float32Array(count * 2);
-        to = new Float32Array(count * 2);
-        cur = new Float32Array(count * 2);
-        prev = new Float32Array(count * 2);
-        disp = new Float32Array(count * 2);
-        inkFrom = new Float32Array(count);
-        inkTo = new Float32Array(count);
-        head = new Float32Array(count);
-        stagger = new Float32Array(count);
-        bulge = new Float32Array(count);
-        state = new Float32Array(count * STRIDE);
+        from = new Float32Array(count * 4);
+        rand = new Float32Array(count * 3);
         if (debug) dbgHold = new Float32Array(count * 2);
-        dbg.positions = cur;
-        const phaseArr = new Float32Array(count);
         for (let i = 0; i < count; i++) {
-          stagger[i] = Math.random();
-          bulge[i] = Math.random() * 2 - 1;
-          phaseArr[i] = Math.random() * Math.PI * 2;
-          head[i] = Math.random() * Math.PI * 2;
+          rand[i * 3] = Math.random();
+          rand[i * 3 + 1] = Math.random() * 2 - 1;
+          rand[i * 3 + 2] = Math.random() * Math.PI * 2;
         }
         order = cardOrder(p.images, Math.random);
         const first = order.next().value;
-        fillCard(p, first, to, inkTo);
-        dbg.card = first;
-        if (reduced) {
-          cur.set(to);
-        } else {
-          // Start scattered: every fish swims in from a random spot.
-          for (let i = 0; i < count * 2; i++) cur[i] = Math.random();
-        }
-        prev.set(cur);
-        inkFrom.set(inkTo);
 
-        gl.bindBuffer(gl.ARRAY_BUFFER, bufState);
-        gl.bufferData(gl.ARRAY_BUFFER, state.byteLength, gl.DYNAMIC_DRAW);
-        gl.bindBuffer(gl.ARRAY_BUFFER, bufPhase);
-        gl.bufferData(gl.ARRAY_BUFFER, phaseArr, gl.STATIC_DRAW);
-        instanced("aState", bufState, 4, STRIDE * 4, 0);
-        instanced("aInk", bufState, 1, STRIDE * 4, 16);
-        instanced("aPhase", bufPhase, 1, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bufTo);
+        gl.bufferData(gl.ARRAY_BUFFER, p.all, gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bufRand);
+        gl.bufferData(gl.ARRAY_BUFFER, rand, gl.STATIC_DRAW);
+        instanced("aRand", bufRand, 3, 12, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bufFrom);
+        gl.bufferData(gl.ARRAY_BUFFER, from.byteLength, gl.DYNAMIC_DRAW);
+        instanced("aFrom", bufFrom, 4, 16, 0);
+        pointTo(first);
+        newCurrent();
         resize();
+
+        const b0 = cardBase(first);
+        for (let i = 0; i < count; i++) {
+          const o = i * 4;
+          if (reduced) {
+            from[o] = p.all[b0 + i * 3];
+            from[o + 1] = p.all[b0 + i * 3 + 1];
+          } else {
+            // Start scattered: every fish swims in from a random spot.
+            from[o] = Math.random();
+            from[o + 1] = Math.random();
+          }
+          from[o + 2] = Math.random() * Math.PI * 2;
+          from[o + 3] = p.all[b0 + i * 3 + 2];
+        }
+        uploadFrom();
+        if (dbgHold) {
+          for (let i = 0; i < count; i++) {
+            dbgHold[i * 2] = from[i * 4];
+            dbgHold[i * 2 + 1] = from[i * 4 + 1];
+          }
+        }
+        dbg.card = first;
+        const label = p.cards?.[first];
+        setCaption(label ? { ...label, key: 0 } : null);
 
         const now = performance.now();
         if (reduced) {
           phase = "hold";
           t = 1;
+          tPrev = 1;
         } else {
           // The fly-in is a morph from the scatter.
-          from.set(cur);
-          if (dbgHold) dbgHold.set(cur);
           phase = "morph";
           t = 0;
+          tPrev = 0;
         }
         phaseStart = now;
         dbg.phase = phase;
@@ -653,15 +804,17 @@ export default function HallOfFameField({ label }: { label: string }) {
     const onMove = (e: PointerEvent) => {
       if (reduced) return;
       const r = canvas.getBoundingClientRect();
-      // Card space: the card fills the height, centred horizontally.
-      const cardWpx = r.height * aspect;
-      const x0 = r.left + (r.width - cardWpx) / 2;
-      const cx = (e.clientX - x0) / cardWpx;
-      const cy = (e.clientY - r.top) / r.height;
-      mouse = { x: cx * aspect, y: cy, on: 1 };
+      // Card space: the card fills the height (or the width, when narrower), centred.
+      const cardHcss = Math.min(r.height, r.width / aspect);
+      const cardWcss = cardHcss * aspect;
+      const x0 = r.left + (r.width - cardWcss) / 2;
+      const y0 = r.top + (r.height - cardHcss) / 2;
+      mouse.x = ((e.clientX - x0) / cardWcss) * aspect;
+      mouse.y = (e.clientY - y0) / cardHcss;
+      mouse.on = 1;
     };
     const onLeave = () => {
-      mouse = { ...mouse, on: 0 };
+      mouse.on = 0;
     };
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerleave", onLeave);
@@ -699,7 +852,7 @@ export default function HallOfFameField({ label }: { label: string }) {
         gl.deleteProgram(program);
         if (vs) gl.deleteShader(vs);
         if (fs) gl.deleteShader(fs);
-        for (const b of [bufCorner, bufState, bufPhase]) gl.deleteBuffer(b);
+        for (const b of [bufCorner, bufFrom, bufTo, bufRand]) gl.deleteBuffer(b);
         gl.deleteVertexArray(vao);
       }
     };
@@ -715,11 +868,53 @@ export default function HallOfFameField({ label }: { label: string }) {
         className="block h-full w-full transition-opacity duration-700"
         style={{ opacity: status === "live" ? 1 : 0 }}
       />
+      {/* The creator's name, over the field's lower start corner. Proper
+          nouns from the manifest, not the catalogues: `lang="zxx"` (no
+          linguistic content) so no translation layer touches them. */}
+      <div
+        data-hall-of-fame-caption=""
+        aria-live="polite"
+        lang="zxx"
+        translate="no"
+        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9)] start-[var(--landing-gutter)] md:start-[var(--landing-edge)]"
+        style={{ opacity: status === "live" ? 1 : 0, transition: "opacity 700ms" }}
+      >
+        <div
+          className="grid rounded-lg px-4 py-3 md:px-5 md:py-4"
+          style={{
+            background: "color-mix(in srgb, #FFFFFF 72%, transparent)",
+            backdropFilter: "blur(10px)",
+            WebkitBackdropFilter: "blur(10px)",
+          }}
+        >
+          {/* `wait`: the name leaves as the fish leave and arrives as they
+              arrive; two names never overlap. Each leg is half a morph. */}
+          <AnimatePresence mode="wait" initial={false}>
+            {caption ? (
+              <motion.div
+                key={caption.key}
+                className="[grid-area:1/1] whitespace-nowrap"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: MORPH_MS / 1000 / 2, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <p className="text-[clamp(1.5rem,2.6vw,2.5rem)] font-extrabold leading-none tracking-[-0.03em] text-[var(--landing-blue)]">
+                  {caption.name}
+                </p>
+                <p className="mt-1.5 text-[clamp(0.95rem,1.2vw,1.125rem)] font-medium leading-none text-[var(--landing-ink-muted)]">
+                  {caption.handle}
+                </p>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+        </div>
+      </div>
       {debugOn ? (
         <div
           data-hall-of-fame-debug=""
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-2 start-2 end-2 rounded-md px-2 py-1 font-mono text-[11px] leading-snug"
+          className="pointer-events-none absolute top-2 start-2 end-2 rounded-md px-2 py-1 font-mono text-[11px] leading-snug"
           style={{ background: "var(--landing-blue)", color: "#FFFFFF" }}
         >
           {debugText || `status ${status}`}
