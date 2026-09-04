@@ -196,12 +196,17 @@ const WORD_ON_BLUE = PAPER;
  *         = V/2 - 40 - (V - 1240)/2
  *         = 580px  — CONSTANT for every viewport wider than the container cap
  *
- * because `--landing-edge` grows at V/2 and cancels the panel's own growth.
- * Meanwhile `10.5vw` kept growing. "warmup" is the widest word at 3.72em, so
- * it needs 0.391V and overflows once V > ~1484px: 14px of slack at 1440, 45px
- * OVER at 1600, 75px at 1920. That is the clipped "warmu|" the owner saw, and
- * the hard vertical edge beside it was `overflow-hidden` on the slot cutting
- * the strike-through with the glyph.
+ * because `--landing-edge` grew at V/2 and cancelled the panel's own growth.
+ * Meanwhile `10.5vw` kept growing. "warmup" is the widest word at 3.735em, so
+ * it needed 0.391V and overflowed once V > ~1484px: 14px of slack at 1440,
+ * 47px OVER at 1600, 75px at 1920. That is the clipped "warmu|" the owner saw,
+ * and the hard vertical edge beside it was `overflow-hidden` on the slot
+ * cutting the strike-through along with the glyph.
+ *
+ * ⚠️ THAT INSET IS GONE NOW (the stack is flush LEFT, so it has no right edge
+ * to align), which removes THAT arithmetic but not the lesson: any change to
+ * the panel's padding moves the width the type has to fit, and a `vw` clamp
+ * cannot see it.
  *
  * `cqw` is 1% of the PANEL's content box (the panel declares
  * `container-type: inline-size`), so the type now measures the one width it is
@@ -424,17 +429,13 @@ export function WordStack() {
               container — see the notes there. Sharing the shape is what stops
               the two drifting until one of them is the broken one. */}
           <div
-            className="relative flex w-full flex-1 items-end pb-[5svh] ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:ps-10"
-            style={{
-              background: PANEL,
-              paddingInlineEnd: "var(--landing-edge)",
-              containerType: "inline-size",
-            }}
+            className="relative flex w-full flex-1 items-end pb-[5svh] pe-5 ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-10"
+            style={{ background: PANEL, containerType: "inline-size" }}
           >
             <h2 id="word-stack-heading" className="sr-only">
               {t("wordStack.heading")}
             </h2>
-            <ol className="flex w-full flex-col-reverse text-end">
+            <ol className="flex w-full flex-col-reverse text-start">
               {words.map((word, i) => (
                 <li
                   key={word.text}
@@ -617,9 +618,11 @@ export function WordStack() {
               block lands on the top of the stack and drives the ones beneath
               it down, which is what the shove was always modelling.
 
-              `items-end` is the bottom edge; `text-end` and `pe-` are the
-              right in a language that reads left to right — and the left for
-              an Urdu reader, which is what "far right" means to them.
+              `items-end` is the bottom edge. ⬅️ `text-end` became `text-start`
+              on 2026-09-03 — owner: *"fix the text alignment to the bottom
+              left"* — so the pile is flush LEFT now, and this note's old
+              "far right" reading is superseded. See the long note at the
+              panel's own className.
 
               ⚠️ EVERY SLOT IS RESERVED FROM THE FIRST FRAME. The four `<li>`s
               are always in the layout at full height and only their TRANSFORM
@@ -627,45 +630,44 @@ export function WordStack() {
               one thing that would guarantee dropped frames on a 500svh
               track. ── */}
           <div
-            /* ⚠️ THE STACK'S END EDGE IS THE PAGE'S EDGE (D2, D4). `pe-5` /
-               `md:pe-10` were a private 20px / 40px inset, so the biggest type
-               on the page sat 32px off the axis the footer, the pricing column
-               and the quiz all share — nothing lined up with anything else.
-               `--landing-edge` IS that one axis, and reading it here is what
-               puts the stack on it.
+            /* ⛔ NOT A `max-w` COLUMN. The panel stays edge to edge (owner:
+               *"there should be no margin and there should be a clear division
+               from left and right section"*); only the TYPE inside it is
+               inset, which is all an axis is.
 
-               ⚠️ `--landing-edge`, NOT `--landing-gutter` — the two are only
-               equal on a narrow viewport. `.landing-container` is centred and
-               capped, so past the cap its content edge is set by the cap: at
-               1440 the footer's copy starts 100px in and the raw gutter is
-               65px. Measured both before believing it. See the token.
+               ═══ BOTTOM-**LEFT**, FLUSH LEFT ═══════════════════════════════
+               Owner, 2026-09-03: *"fix the text alignment to the bottom left"*
+               — his screenshot showed the words set flush RIGHT with a ragged
+               left edge and a field of empty blue beside it.
 
-               ⚠️ `pe-`/`ps-` ARE LOGICAL, so "the far right" is the far LEFT
-               for an Urdu reader, which is what the owner's *"on the far right
-               bottom"* means to them. The gutter is direction-agnostic.
+               ⬅️ THIS REPLACES BOTTOM-RIGHT, which was itself an owner ruling
+               (*"the text should stack from the bottom up and on the far right
+               bottom my bad"*). Both are recorded because the next person to
+               read this will otherwise "restore" the older one.
 
-               ⛔ THIS IS NOT A `max-w` COLUMN. The panel stays edge to edge
-               (owner: *"there should be no margin and there should be a clear
-               division from left and right section"*); only the TYPE inside it
-               is inset, which is all an axis is.
+               ⚠️ AND THE `--landing-edge` INSET WENT WITH IT, WHICH IS NOT A
+               REGRESSION OF D2/D4. That axis existed to put the stack's RIGHT
+               edge on the page's content edge, the one the footer and the
+               pricing column share. Flush-left type has no meaningful right
+               edge to align — it is ragged by definition — so aligning it
+               would be aligning nothing.
 
-               ⚠️ `items-end` — BOTTOM-RIGHT, and it stays that way. It was
-               briefly `flex-col justify-end` to make room for a visible
-               heading above the stack; the heading is gone (see below) and so
-               is the column, because the two together lifted the pile off the
-               bottom edge. Owner on that state: *"what did you do?"*
+               What the type aligns to now is real: `ps-5 md:ps-10` is the SAME
+               inset `SceneLayer` uses on the other half, so both halves stand
+               the same distance from the seam that divides them. The end inset
+               matches it, so the words can never reach the panel's far edge.
+
+               ⚠️ `ps-`/`pe-` AND `text-start` ARE LOGICAL. "Bottom left" is
+               bottom RIGHT for an Urdu reader, which is what the mirrored
+               layout should do — the stack sits on the side the language
+               starts from. Nothing here names a physical side.
 
                ⛔ `container-type: inline-size` IS LOAD-BEARING — see
                `WORD_TYPE_CLASS`. It makes `cqw` mean "1% of THIS panel's
-               content box", which is the only width the words are ever
-               allowed to occupy. Remove it and the type silently falls back to
-               sizing against nothing and overflows. */
-            className="relative z-20 flex w-full flex-1 items-end pb-[5svh] ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:ps-10"
-            style={{
-              background: PANEL,
-              paddingInlineEnd: "var(--landing-edge)",
-              containerType: "inline-size",
-            }}
+               content box", which is the only width the words may occupy.
+               Remove it and the type sizes against nothing and overflows. */
+            className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-10"
+            style={{ background: PANEL, containerType: "inline-size" }}
           >
             {/* ⬅️ ══ THE HEADING IS `sr-only` AGAIN, AND THAT IS A RULING ══════
                 Audit item D3 asked for it to be visible — small, on the axis,
@@ -685,7 +687,7 @@ export function WordStack() {
               {t("wordStack.heading")}
             </h2>
             <motion.ol
-              className="flex w-full flex-col-reverse text-end"
+              className="flex w-full flex-col-reverse text-start"
               style={{ opacity: wordsClear, willChange: "opacity" }}
             >
               {words.map((word, i) => (

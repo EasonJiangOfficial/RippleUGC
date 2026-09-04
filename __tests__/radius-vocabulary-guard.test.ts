@@ -116,8 +116,29 @@ const ALLOWED_SITES: Record<string, string[]> = {
    * re-generate the PNG and every number moves together.
    */
   "components/landing/WordStackScenes.tsx": [
-    // The measurement itself, in the `DEVICE` constant…
-    "16.015% / 7.332%",
+    /**
+     * The measurement itself, in the `DEVICE` constant…
+     *
+     * ⬅️ 16.015% / 7.332% -> 12.996% / 5.945% (2026-09-03), and THIS GUARD
+     * CATCHING THE CHANGE IS IT WORKING. Keying the allowlist on the literal
+     * rather than the file is what forced this entry to be re-read when the
+     * value moved, instead of a stale exemption quietly covering a new number.
+     *
+     * The old pair was never measured — it was a hand-set radius, 23% larger
+     * than the hole actually has, so the black screen's corners were cut back
+     * further than the bezel cuts its own and each corner leaked a crescent of
+     * white panel through the transparent cut-out. Owner: *"make sure there's
+     * not these weird white gaps"*.
+     *
+     * These two come from `scripts/measure-phone-cutout.mjs`, which decodes
+     * the PNG's alpha and flood-fills the transparent region NOT reachable
+     * from the border (the art is transparent around the device as well). It
+     * reports the hole as bbox 45,37 731x1598 of an 820x1674 asset, corner
+     * radius 95px — which is 12.996% of the screen's width and 5.945% of its
+     * height. Re-generate the asset, re-run the script, update both here and
+     * in `DEVICE`.
+     */
+    "12.996% / 5.945%",
     // …and the reference to it at the style site. The scanner captures both
     // spellings, and an expression survives whole (see the "An expression, not
     // a literal" note in `radiusEscapes`), so both have to be named. The VALUE
