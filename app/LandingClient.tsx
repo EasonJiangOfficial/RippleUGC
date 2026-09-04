@@ -368,8 +368,20 @@ function LandingPageBody() {
 
       {/* ── SECTION 2: Hero ───────────────────────────── */}
       {/* Rivers of scraped reel thumbnails under a blue film of water, copy
-          bottom-left. Everything it needs lives in the component; the landing
-          page just mounts it. */}
+          bottom-left — and then the tide goes out and uncovers the word stack.
+          Everything it needs lives in the component; the landing page just
+          mounts it.
+
+          ⛔ IT MOUNTS IMMEDIATELY BEFORE `<WordStack />`, WITH NOTHING BETWEEN
+          THEM, AND THAT ADJACENCY IS THE FEATURE — the same rule the word
+          stack → ribbon boundary already lives by, one section earlier. The
+          hero is a pinned frame over a 220svh track carrying a NEGATIVE BOTTOM
+          MARGIN that pulls the word stack's track up under its tail, so the
+          word stack's frame pins on the exact pixel the hero's lets go and the
+          hand-off has nothing to see. Put a section between the two, or give
+          either one a margin of its own, and the tide ends on a viewport of
+          blank scrolling before section three arrives. See the header of
+          `components/landing/hero-tide-motion.ts` for the arithmetic. */}
       <HeroRivers />
 
       {/* ── SECTION 3: the word stack ──────────────────────────────

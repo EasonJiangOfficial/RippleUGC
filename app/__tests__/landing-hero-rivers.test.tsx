@@ -49,6 +49,28 @@ import {
   allRowFiles,
 } from "@/components/landing/hero-rivers-data";
 
+import {
+  HERO_DRAIN_START,
+  HERO_HANDOFF_FADE,
+  HERO_HANDOFF_PANEL,
+  HERO_HANDOFF_PAPER,
+  HERO_PINNED_VH,
+  HERO_SECTION_OVERLAP,
+  HERO_STAGE_HEIGHT,
+  HERO_STAGE_MIN_PX,
+  HERO_STAGE_VH,
+  HERO_TIDE_START,
+  HERO_TIDE_VH,
+  HERO_TRACK_VH,
+  HERO_WAVE_MARGIN,
+  copyOpacity,
+  copySinkY,
+  drainStrength,
+  handoffOpacity,
+  tideProgress,
+  waterlineY,
+} from "@/components/landing/hero-tide-motion";
+
 import { en } from "@/lib/i18n/en";
 
 /* ── The GL layer never mounts in jsdom: there is no WebGL2 context. ─────── */
@@ -230,5 +252,188 @@ describe("the old hero is gone, not hidden", () => {
 
   it("mounts the new hero instead", () => {
     expect(source).toContain("<HeroRivers />");
+  });
+});
+
+/**
+ * ═══ THE TIDE GOING OUT ══════════════════════════════════════════════════
+ *
+ * Owner, 2026-09-03, on the cut between the hero and the word stack: *"no
+ * transition or flow"*, and he chose "tide out" from the two proposals. The
+ * hero pins; the water line drops from the top of the frame; above it the word
+ * stack's opening state is uncovered; the last of the water drains down the
+ * seam.
+ *
+ * ⚠️ WHAT THESE CASES DEFEND IS THE HAND-OFF, NOT THE PRETTINESS. The tide
+ * ends on a frame that has to be the word stack's first frame to the PIXEL,
+ * and the two live in different files with no import between them. Nothing
+ * else on the page goes red when they drift — you find out by looking at a
+ * band across the boundary on a screenshot, which is how the same class of bug
+ * reached the owner at the word-stack → ribbon seam (`flood-contract.ts`:
+ * *"also why is there already a corner poking out"*).
+ */
+describe("the tide's choreography", () => {
+  it("holds the hero exactly as it shipped before the tide starts", () => {
+    // The first stretch of the pinned track is the hero and nothing else.
+    expect(tideProgress(0)).toBe(0);
+    expect(tideProgress(HERO_TIDE_START / 2)).toBe(0);
+    expect(tideProgress(HERO_TIDE_START)).toBe(0);
+    expect(tideProgress(HERO_TIDE_START + 0.001)).toBeGreaterThan(0);
+  });
+
+  it("spends the owner's ~100svh on the tide and pins for the rest", () => {
+    expect(HERO_TIDE_VH).toBe(100);
+    expect(HERO_PINNED_VH).toBe(HERO_TRACK_VH - HERO_STAGE_VH);
+    expect(HERO_PINNED_VH).toBeGreaterThan(HERO_TIDE_VH);
+  });
+
+  it("runs 0 to 1 and clamps at both ends, so it is reversible", () => {
+    expect(tideProgress(1)).toBe(1);
+    expect(tideProgress(2)).toBe(1);
+    expect(tideProgress(-1)).toBe(0);
+    // Monotonic: the tide is a pure function of scroll position, so scrolling
+    // back up runs it backwards with nothing latched. A renderer that saw the
+    // level go down and then up again would strand itself.
+    let last = -1;
+    for (let i = 0; i <= 100; i++) {
+      const v = tideProgress(i / 100);
+      expect(v).toBeGreaterThanOrEqual(last);
+      last = v;
+    }
+  });
+
+  it("keeps the surface fully off-frame at rest, at BOTH ends", () => {
+    // ⛔ THE "CORNER POKING OUT" CASE. A surface resting a few px inside the
+    // frame is visible for viewports of scrolling before the effect it belongs
+    // to begins — and, at the other end, for the whole hand-off.
+    const h = 900;
+    expect(waterlineY(0, h)).toBeLessThanOrEqual(-HERO_WAVE_MARGIN);
+    expect(waterlineY(1, h)).toBeGreaterThanOrEqual(h + HERO_WAVE_MARGIN);
+  });
+
+  it("descends monotonically and is finished before the drain", () => {
+    const h = 900;
+    let last = -Infinity;
+    for (let i = 0; i <= 100; i++) {
+      const y = waterlineY(i / 100, h);
+      expect(y).toBeGreaterThanOrEqual(last);
+      last = y;
+    }
+    // The line has left the frame by the time the drain starts, so the last
+    // tenth is the trickle down the seam and nothing else.
+    expect(waterlineY(HERO_DRAIN_START, h)).toBeGreaterThanOrEqual(h);
+  });
+
+  it("confines the drain to the owner's final ~10% and ends dry", () => {
+    expect(drainStrength(0)).toBe(0);
+    expect(drainStrength(0.5)).toBe(0);
+    expect(drainStrength(0.85)).toBe(0);
+    expect(drainStrength(0.93)).toBeGreaterThan(0.2);
+    // ⛔ AND IT IS GONE AT 1. A trickle still drawn on the last frame is a
+    // stripe down the middle of the word stack's first frame.
+    expect(drainStrength(1)).toBe(0);
+  });
+
+  it("sinks the copy with the water and submerges it before the drain", () => {
+    const h = 900;
+    expect(copySinkY(0, h)).toBe(0);
+    expect(copySinkY(1, h)).toBeGreaterThan(0);
+    let last = -1;
+    for (let i = 0; i <= 100; i++) {
+      const y = copySinkY(i / 100, h);
+      expect(y).toBeGreaterThanOrEqual(last);
+      last = y;
+    }
+    expect(copyOpacity(0)).toBe(1);
+    expect(copyOpacity(HERO_DRAIN_START)).toBe(0);
+  });
+});
+
+describe("the hand-off to the word stack is invisible", () => {
+  const wordStack = readFileSync(
+    path.join(process.cwd(), "components/landing/WordStack.tsx"),
+    "utf8",
+  );
+  const heroSource = readFileSync(
+    path.join(process.cwd(), "components/landing/HeroRivers.tsx"),
+    "utf8",
+  );
+
+  it("paints the word stack's own two colours, not a second pair", () => {
+    // ⛔ THE CONTRACT. `WordStack` declares these as PAPER and PANEL; the hero
+    // repaints its opening frame so the two frames can swap without a visible
+    // change. Two hard-coded values in two files drift by a digit and put a
+    // band across the boundary — the same failure `flood-contract.ts` records
+    // at the section below.
+    expect(wordStack).toContain(`const PAPER = "${HERO_HANDOFF_PAPER}"`);
+    expect(wordStack).toContain(`const PANEL = "${HERO_HANDOFF_PANEL}"`);
+  });
+
+  it("pins the word stack's frame on the pixel the hero's lets go", () => {
+    // Two adjacent sticky tracks always show a frame-height slide between
+    // them: the first unpins and scrolls away over a whole viewport before the
+    // second is near enough its own `top` to pin. The overlap is what removes
+    // that, and it has to be the stage's REAL height (floor included) or the
+    // two frames miss each other by whatever the floor added.
+    expect(HERO_SECTION_OVERLAP).toBe(
+      `calc(var(--nav-height) - ${HERO_STAGE_HEIGHT})`,
+    );
+    expect(HERO_STAGE_HEIGHT).toContain(`${HERO_STAGE_VH}svh`);
+    expect(HERO_STAGE_HEIGHT).toContain(`${HERO_STAGE_MIN_PX}px`);
+    // And it is actually applied, as a NEGATIVE bottom margin on the track.
+    expect(heroSource).toContain("marginBottom: HERO_SECTION_OVERLAP");
+  });
+
+  it("keeps the hero's track above the word stack it now overlaps", () => {
+    // The overlap pulls the word stack's track up underneath this one. Without
+    // a z above it the later sibling paints straight over the tide.
+    expect(heroSource).toMatch(/className="relative isolate z-10 w-full"/);
+    expect(wordStack).toContain("z-0");
+  });
+
+  it("opens the replica at the word stack's own geometry", () => {
+    // Side by side above `md` with the seam at the half, stacked below it with
+    // the white band on top — and both starting at `--nav-height`, because the
+    // word stack's stage is pinned there and the strip above it is blue.
+    expect(wordStack).toContain('top: "var(--nav-height)"');
+    expect(wordStack).toContain("h-[40svh] w-full shrink-0 md:h-full md:w-1/2");
+    expect(heroSource).toContain(
+      'className="absolute start-0 h-[40svh] w-full md:bottom-0 md:h-auto md:w-1/2"',
+    );
+    expect(heroSource).toContain('top: "var(--nav-height)"');
+  });
+
+  it("crossfades the husk out instead of sliding it over a live section", () => {
+    // By the time the hero unpins the word stack's frame is already pinned and
+    // already showing the same picture, so the replica has nothing left to say
+    // — it fades over a sliver of the slide (a crossfade between two identical
+    // images) and gets out of the way, rather than scrubbing section two
+    // behind an opaque copy of itself.
+    expect(handoffOpacity(0)).toBe(1);
+    expect(handoffOpacity(HERO_HANDOFF_FADE)).toBe(0);
+    expect(handoffOpacity(1)).toBe(0);
+    expect(HERO_HANDOFF_FADE).toBeLessThan(0.1);
+  });
+});
+
+describe("the hero survives the tide it now carries", () => {
+  it("still exposes the heading to assistive tech, clip and all", async () => {
+    // ⚠️ A REAL BUG THIS CAUGHT. The clipped groups are `aria-hidden`, because
+    // they are decoration — and the copy rides in one of them. Wrapping the
+    // page's one <h1> in an aria-hidden box takes it off every screen reader's
+    // heading list for a purely visual effect, so the group holding the copy
+    // opts out.
+    const { HeroRivers } = await import("@/components/landing/HeroRivers");
+    render(<HeroRivers />);
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1.closest("[aria-hidden='true']")).toBeNull();
+    expect(document.getElementById("hero-heading")).toBe(h1);
+  });
+
+  it("labels the track with the heading it still contains", async () => {
+    const { HeroRivers } = await import("@/components/landing/HeroRivers");
+    const { container } = render(<HeroRivers />);
+    const section = container.querySelector("section");
+    expect(section?.getAttribute("aria-labelledby")).toBe("hero-heading");
   });
 });

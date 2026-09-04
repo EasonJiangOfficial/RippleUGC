@@ -22,6 +22,7 @@
  */
 
 import { useCallback, useEffect, useRef } from "react";
+import type { MotionValue } from "framer-motion";
 import {
   addImpulse,
   createWaveField,
@@ -35,6 +36,29 @@ import {
   TILE_TEX_H,
   TILE_TEX_W,
 } from "./hero-rivers-data";
+import {
+  HERO_HANDOFF_PAPER,
+  drainStrength,
+  waterlineY,
+  type HeroPaperRect,
+} from "./hero-tide-motion";
+
+/**
+ * `#rrggbb` → linear-ish 0..1 triple. The default framebuffer does no colour
+ * conversion, so writing `0x00/255, 0x2F/255, 0xA7/255` lands the exact byte
+ * the DOM paints — which is the whole point, since a shader pixel and a DOM
+ * pixel meet along the seam of the hand-off.
+ */
+function hexToRgb(hex: string, fallback: [number, number, number]) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] as [
+    number,
+    number,
+    number,
+  ];
+}
 
 /**
  * WHY A SIMULATION AND NOT RINGS. The first version drew an analytic expanding
@@ -104,6 +128,24 @@ uniform vec2  uGrid;         // sim cols, rows
 uniform vec3  uPointer;      // xy = pointer px, z = 0..1 presence
 uniform float uMotion;       // 0 = reduced motion (rivers frozen, no ripples)
 
+// ── THE TIDE GOING OUT ─────────────────────────────────────────
+// The hero's frame is pinned and the surface descends through it. ABOVE the
+// line this pass paints section two's opening frame — the white panel and the
+// Klein-blue one, at the exact rect the DOM puts them — so when the hero
+// unpins and the word stack's own pinned frame takes over there is nothing to
+// see. BELOW it the rivers keep running under the receding water.
+//
+// ⛔ ONE PASS, NOT A MASK. Doing the reveal with a CSS clip on the canvas
+// would have cost the one thing that makes the line read as water: the
+// refraction, the darkening and the foam all need to know how far below the
+// surface a pixel is, which is exactly the number this shader already has.
+uniform float uLine;         // surface y in css px; off-frame at rest
+uniform vec4  uPaperRect;    // white panel, css px: x0, y0, x1, y1
+uniform vec3  uPaperCol;     // section two's PAPER
+uniform vec3  uPanelCol;     // section two's PANEL (--landing-blue)
+uniform float uDrain;        // 0..1, the last of the water down the seam
+uniform float uDrainX;       // the seam's x, css px
+
 vec4 sampleRow(int row, vec2 uv) {
   if (row == 0) return texture(uRow0, uv);
   if (row == 1) return texture(uRow1, uv);
@@ -146,6 +188,37 @@ void main() {
   float dent = exp(-pow(pdist / 90.0, 2.0)) * uPointer.z * uMotion;
   disp -= (pd / pdist) * dent * 6.0;
 
+  // ── The tide's surface ────────────────────────────────────────
+  // Three sines, none a multiple of another and each drifting at its own rate,
+  // so the line never repeats within a viewport and never reads as a ruler:
+  // one long swell, one mid wave, one short chop.
+  //
+  // ⚠️ THE AMPLITUDE IS CAPPED AT 9px, AND THAT IS A CONSTRAINT AND NOT A
+  // TASTE CALL. The blue film and the four scrims are DOM layers ABOVE this
+  // canvas (see the file header — contrast under the heading must not depend
+  // on whether GL booted), and a DOM layer can only be clipped by a STRAIGHT
+  // edge. So the DOM tint stops at the line's MEAN while the water stops at
+  // the line itself, and every pixel between the two is tinted when it should
+  // not be, or the reverse — scallops of the wrong brightness marching along
+  // the surface. Two things keep that under the noise floor: this cap, and the
+  // ~34px soft mask HeroRivers feathers the tint edge with, which spreads
+  // the disagreement over four times the distance it happens in.
+  float wob =
+      sin(p.x * 0.0067 + uTime * 0.53) * 4.4
+    + sin(p.x * 0.0125 + uTime * 0.90) * 3.0
+    + sin(p.x * 0.0310 - uTime * 1.37) * 1.6;
+  float lineY = uLine + wob * uMotion;
+  float below = p.y - lineY;                 // > 0 is under the water
+  // How close to the surface, 1 at the line and gone by ~30px down. Water is
+  // thin at its edge, so this is where the bending and the darkening live.
+  float near = exp(-max(below, 0.0) / 30.0);
+
+  // Near-surface refraction: the last centimetre of water shears what is under
+  // it sideways and lifts it slightly, which is why a receding tide looks like
+  // it is dragging the sea bed with it.
+  disp.x += sin(p.y * 0.09 + uTime * 2.1) * 11.0 * near * uMotion;
+  disp.y += near * 6.0;
+
   // ── The rivers, sampled THROUGH the surface ───────────────────
   vec2 sp = p + disp;
 
@@ -173,6 +246,58 @@ void main() {
   col += vec3(0.42, 0.63, 0.95) * slope * 0.13;
   // and a matching darkening in the troughs, so the glint has somewhere to sit
   col *= 1.0 - slope * 0.07;
+
+  // ── Under the receding surface ────────────────────────────────
+  // Shallow water is DARKER, not lighter: less of it between the eye and the
+  // thumbnails means less scattered light coming back, and the shadow the
+  // surface casts on what it is about to uncover is most of what sells the
+  // line as a physical edge rather than a wipe.
+  col *= 1.0 - 0.5 * near;
+  // Foam: a soft band under the crest, broken up by two beating sines so it
+  // is lace rather than a stroke.
+  float foam = smoothstep(9.0, 0.0, below) * step(0.0, below);
+  float lace = 0.55 + 0.45 * sin(p.x * 0.060 + uTime * 1.9)
+                          * sin(p.x * 0.017 - uTime * 0.8);
+  col = mix(col, vec3(0.86, 0.93, 1.00), foam * lace * 0.55);
+
+  // ── Section two's opening frame, above the line ───────────────
+  // ⛔ EXACTLY THE RECT THE DOM DRAWS, IN EXACTLY ITS COLOURS. HeroRivers
+  // measures its own replica element and hands the rect over, so the shader
+  // cannot disagree with the DOM about where the seam is — and the DOM replica
+  // is what a visitor without WebGL2 sees, so the two have to be the same
+  // picture or the hand-off depends on which layer booted.
+  vec3 dry = (p.x >= uPaperRect.x && p.x < uPaperRect.z &&
+              p.y >= uPaperRect.y && p.y < uPaperRect.w)
+             ? uPaperCol : uPanelCol;
+  // ~1.5px of blend, so the wobbling line is not a staircase at DPR 1.
+  col = mix(dry, col, smoothstep(-0.75, 0.75, below));
+
+  // The crest itself sits ON the boundary and so is added after the mix: a
+  // thin bright highlight where the surface catches the key light. Off-frame
+  // at rest, because below is then far from zero everywhere.
+  col += vec3(0.75, 0.88, 1.00) * smoothstep(2.4, 0.0, abs(below - 1.0)) * 0.9;
+
+  // ── The last of it, down the seam ─────────────────────────────
+  // The final tenth of the tide. A thin ribbon wandering down the boundary
+  // between the two panels, narrowing as it falls, with a few drops running
+  // ahead of it — and then nothing.
+  if (uDrain > 0.0) {
+    float wig = sin(p.y * 0.055 + uTime * 3.1) * 2.2
+              + sin(p.y * 0.021 - uTime * 1.7) * 3.4;
+    float w = mix(3.4, 0.6, clamp(p.y / uRes.y, 0.0, 1.0)) * uDrain;
+    float ribbon = smoothstep(w, 0.0, abs(p.x - uDrainX - wig))
+                 * smoothstep(uRes.y, uRes.y * 0.25, p.y);
+    float drops = 0.0;
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float ph = fract(uTime * (0.55 + fi * 0.17) + fi * 0.37);
+      vec2 dp = vec2(p.x - uDrainX - wig * 0.6, (p.y - ph * uRes.y) * 0.55);
+      drops += smoothstep(3.2 + fi * 0.5, 0.0, length(dp));
+    }
+    float ink = clamp(ribbon + drops, 0.0, 1.0) * uDrain;
+    col = mix(col, uPanelCol * 0.55 + vec3(0.10, 0.24, 0.42), ink * 0.9);
+    col += vec3(0.55, 0.75, 1.00) * ink * 0.25;
+  }
 
   fragColor = vec4(col, 1.0);
 }
@@ -209,6 +334,21 @@ export interface WaterRiverCanvasProps {
    * to get it back").
    */
   onLost?: () => void;
+  /**
+   * The tide, 0..1. A `MotionValue` and NOT a prop the parent re-renders with:
+   * the whole effect below — context, program, five baked strip textures — is
+   * keyed on this component's deps, so a value that changed identity on every
+   * scroll frame would re-bake the rivers sixty times a second. The render
+   * loop reads it directly instead, which is also how it stays a scroll-driven
+   * animation rather than a React one.
+   */
+  tide?: MotionValue<number>;
+  /**
+   * Section two's white panel, in stage css px — measured from the DOM replica
+   * so the shader and the DOM cannot disagree about the seam. A function, for
+   * the same stable-identity reason as `tide`.
+   */
+  getPaperRect?: () => HeroPaperRect | null;
 }
 
 export default function WaterRiverCanvas({
@@ -216,6 +356,8 @@ export default function WaterRiverCanvas({
   onReady,
   reducedMotion,
   onLost,
+  tide,
+  getPaperRect,
 }: WaterRiverCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pointer = useRef({ x: -9999, y: -9999, presence: 0, target: 0 });
@@ -312,6 +454,22 @@ export default function WaterRiverCanvas({
     const uGrid = U("uGrid");
     const uPointer = U("uPointer");
     const uMotion = U("uMotion");
+    const uLine = U("uLine");
+    const uPaperRect = U("uPaperRect");
+    const uDrain = U("uDrain");
+    const uDrainX = U("uDrainX");
+
+    // Section two's two colours, read from the same custom property the DOM
+    // paints with, once. `--landing-blue` is `#002FA7` in `app/globals.css`;
+    // the fallback is that value so a theme that has not applied yet cannot
+    // put a different blue on the boundary for a frame.
+    const panelHex = getComputedStyle(document.documentElement)
+      .getPropertyValue("--landing-blue")
+      .trim();
+    const panelCol = hexToRgb(panelHex, [0, 0x2f / 255, 0xa7 / 255]);
+    const paperCol = hexToRgb(HERO_HANDOFF_PAPER, [1, 1, 1]);
+    gl.uniform3f(U("uPanelCol"), panelCol[0], panelCol[1], panelCol[2]);
+    gl.uniform3f(U("uPaperCol"), paperCol[0], paperCol[1], paperCol[2]);
 
     gl.uniform1f(uTileAspect, TILE_TEX_W / TILE_TEX_H);
     for (let i = 0; i < 5; i++) {
@@ -531,6 +689,31 @@ export default function WaterRiverCanvas({
         gl.uniform3f(uPointer, pt.x, pt.y, pt.presence);
         gl.uniform1f(uTime, reducedMotion ? 0 : t);
         gl.uniform1f(uMotion, reducedMotion ? 0 : 1);
+
+        // ── The tide, straight from the scroll ─────────────────
+        // Three uniforms a frame and no allocation, which is why the reveal
+        // is a shader branch and not a mask: it costs the same as not doing
+        // it. At tide 0 the line sits `HERO_WAVE_MARGIN` ABOVE the frame, so
+        // this draws precisely the hero it drew before the tide existed.
+        const tv = tide ? tide.get() : 0;
+        gl.uniform1f(uLine, waterlineY(tv, cssH));
+        gl.uniform1f(uDrain, drainStrength(tv));
+        const rect = getPaperRect?.() ?? null;
+        // No measurement yet: put the rect off-frame so `dry` is the blue
+        // panel everywhere rather than a white half in a guessed place.
+        gl.uniform4f(
+          uPaperRect,
+          rect ? rect.x0 : -1,
+          rect ? rect.y0 : -1,
+          rect ? rect.x1 : -1,
+          rect ? rect.y1 : -1,
+        );
+        // The seam the water drains down. Side by side that is the panel
+        // boundary; stacked there is no vertical seam, so it is the centre.
+        gl.uniform1f(
+          uDrainX,
+          rect && rect.x1 < cssW ? rect.x1 : cssW * 0.5,
+        );
         if (!reducedMotion) {
           dropTaps();
           pushWater();
@@ -597,7 +780,12 @@ export default function WaterRiverCanvas({
       canvas.removeEventListener("webglcontextlost", onContextLost);
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     };
-  }, [getRowImages, onReady, reducedMotion, onLost]);
+    // ⚠️ `tide` AND `getPaperRect` MUST BE STABLE. Both are read inside the
+    // render loop, so they belong in the deps — and both would re-bake the
+    // five strip textures on every scroll frame if the parent recreated them.
+    // The parent supplies a `useTransform` result and a `useCallback` over a
+    // ref for exactly that reason.
+  }, [getRowImages, onReady, reducedMotion, onLost, tide, getPaperRect]);
 
   return (
     <canvas
