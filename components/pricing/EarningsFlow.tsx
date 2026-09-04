@@ -1278,7 +1278,10 @@ function Reveal({
         </div>
 
         <div className="max-w-sm" data-reveal-before="">
-          <p className="font-mono text-micro uppercase text-[var(--loud-muted)]">
+          {/* Owner, 2026-09-04: "why is this text so small make it bigger
+              it's important" — a real label in the sans, not a mono
+              micro-eyebrow (DESIGN.md: mono is for technical readouts only). */}
+          <p className="font-sans text-[clamp(1.05rem,1.4vw,1.3rem)] font-semibold leading-snug text-[var(--loud-text)]">
             {t("flow.reveal.eyebrow")}
           </p>
           {/* ⚠️ STATIC, NOT COUNTED UP. Exactly one number on this screen
