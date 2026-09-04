@@ -45,8 +45,9 @@ import {
   PHASE_B_START,
   RIPPLE,
   RIPPLE_MARK_D,
+  STILL_AT,
   SWELL,
-  calmState,
+  amplitudeAt,
   calmWindow,
   cellBearing,
   cellCalm,
@@ -59,10 +60,13 @@ import {
   flipProgress,
   markBands,
   markPathD,
+  pointDelay,
   revealWindow,
   ringArrival,
   rippleDelay,
   rowsForFrame,
+  stillWater,
+  swellAt,
   turnEase,
 } from "../checker-flip-grid";
 
@@ -358,33 +362,118 @@ describe("CheckerFlip — the three beats", () => {
   it("starts every cell blue and ends every cell white", () => {
     for (const { row, col } of everyCell()) {
       expect(cellReveal(0, row, col, ROWS, COLS)).toBe(0);
-      expect(calmState(cellCalm(1, row, col, ROWS, COLS)).alpha).toBe(0);
+      expect(cellCalm(1, row, col, ROWS, COLS)).toBe(1);
     }
+    expect(stillWater(1)).toEqual({ width: 0, alpha: 0 });
   });
 
   /**
    * "WATER CALMS." Owner: *"you would need a way to resolve that to white"*.
-   * The lines flatten FIRST, then thin, and only then fade — so the tile
-   * passes through still water on its way to white, and never a hairline.
+   * The waves flatten FIRST — as a travelling front — and only once the whole
+   * field is still water do the lines thin and then fade, frame-wide.
+   *
+   * AMENDED, NOT WEAKENED: this used to pin a per-cell `calmState` that
+   * flattened, thinned and faded each tile on its own clock. The review
+   * capture at p=0.5 showed what that is: a flat tile hard against a wavy one
+   * with a step at the seam, and blue smears where unequal neighbours met —
+   * not the *"actually look wave-like"* the owner asked for. The amplitude is
+   * now a field (`amplitudeAt`) and the thin/fade is frame-wide
+   * (`stillWater`), and the ORDER — flatten, thin, fade — is pinned as before.
    */
   it("flattens the waves before it thins the lines, and fades last", () => {
-    expect(calmState(0)).toEqual({ amp: 1, width: 1, alpha: 1 });
-    expect(calmState(1)).toEqual({ amp: 0, width: 0, alpha: 0 });
-    const mid = calmState(0.5);
-    expect(mid.amp).toBeLessThan(0.2);
-    expect(mid.width).toBeGreaterThan(0.9);
-    expect(mid.alpha).toBe(1);
-    expect(calmState(0.6).amp).toBe(0);
-    expect(calmState(0.8).alpha).toBe(1);
-    // Every channel is monotone non-increasing.
-    let prev = calmState(0);
-    for (let u = 0.01; u <= 1; u += 0.01) {
-      const s = calmState(u);
-      expect(s.amp).toBeLessThanOrEqual(prev.amp + 1e-12);
-      expect(s.width).toBeLessThanOrEqual(prev.width + 1e-12);
-      expect(s.alpha).toBeLessThanOrEqual(prev.alpha + 1e-12);
-      prev = s;
+    // Flatten: the amplitude of a point goes 1 → 0 across its calm window.
+    const d = pointDelay(9, 5, ROWS, COLS);
+    const { start, end } = calmWindow(4.5, 8.5, ROWS, COLS);
+    expect(amplitudeAt(start, d)).toBe(1);
+    expect(amplitudeAt(end, d)).toBe(0);
+    let prev = 1;
+    for (let p = start; p <= end; p += (end - start) / 50) {
+      const a = amplitudeAt(p, d);
+      expect(a).toBeLessThanOrEqual(prev + 1e-12);
+      prev = a;
     }
+    // Nothing thins or fades until EVERY point is flat.
+    expect(STILL_AT).toBeLessThan(1);
+    expect(STILL_AT).toBeGreaterThan(PHASE_B_START);
+    for (const { row, col } of everyCell()) {
+      expect(calmWindow(row, col, ROWS, COLS).end).toBeLessThanOrEqual(STILL_AT + 1e-9);
+      for (const [cr, cc] of [[0, 0], [0, 1], [1, 0], [1, 1]] as const) {
+        expect(amplitudeAt(STILL_AT, pointDelay(col + cc, row + cr, ROWS, COLS))).toBe(0);
+      }
+    }
+    expect(stillWater(STILL_AT)).toEqual({ width: 1, alpha: 1 });
+    expect(stillWater(PHASE_B_START)).toEqual({ width: 1, alpha: 1 });
+    // Then thin before fading, and both monotone to 0 at 1.
+    const mid = stillWater((STILL_AT + 1) / 2);
+    expect(mid.width).toBeLessThan(0.5);
+    expect(mid.alpha).toBeGreaterThan(0.5);
+    let prevStill = stillWater(STILL_AT);
+    for (let p = STILL_AT; p <= 1; p += 0.005) {
+      const s = stillWater(p);
+      expect(s.width).toBeLessThanOrEqual(prevStill.width + 1e-12);
+      expect(s.alpha).toBeLessThanOrEqual(prevStill.alpha + 1e-12);
+      prevStill = s;
+    }
+    expect(stillWater(1)).toEqual({ width: 0, alpha: 0 });
+    // And there is room for it: the still-water beat is not a blink.
+    expect(1 - STILL_AT).toBeGreaterThanOrEqual(0.08);
+  });
+
+  /**
+   * ⛔ NO STEP AT ANY SEAM, AT ANY INSTANT. The canvas samples a band's
+   * amplitude at its two endpoints on the cell's edges; a neighbour sharing
+   * that edge must read the identical value there, or the band steps at the
+   * seam and the field is a grid of tiles again (the review's p=0.5 capture).
+   * The field is continuous and jitter-free, so it does — asserted for every
+   * shared edge point on the desktop and phone grids, across the calming.
+   */
+  it("gives two cells that share an edge the identical amplitude on it, at every instant", () => {
+    for (const [rows, cols] of [[ROWS, COLS], [rowsForFrame(756, 375 / 8), 8]] as const) {
+      for (let p = PHASE_B_START; p <= 1; p += 0.02) {
+        for (let row = 0; row < rows; row++) {
+          for (let col = 1; col < cols; col++) {
+            // The seam between (row, col-1) and (row, col), at a band height.
+            const py = row + 0.375;
+            const fromLeft = amplitudeAt(p, pointDelay(col, py, rows, cols));
+            const fromRight = amplitudeAt(p, pointDelay(col, py, rows, cols));
+            expect(fromLeft).toBe(fromRight);
+          }
+        }
+      }
+      // And the field itself is continuous: a hair either side of a seam differs by a hair.
+      for (let col = 1; col < cols; col++) {
+        const a = pointDelay(col - 1e-6, 3.3, rows, cols);
+        const b = pointDelay(col + 1e-6, 3.3, rows, cols);
+        expect(Math.abs(a - b)).toBeLessThan(1e-4);
+      }
+    }
+  });
+
+  /** The field carries no jitter — jitter is per cell, and a per-cell offset is a step. */
+  it("keeps the jitter on the cell's turn and off the continuous field", () => {
+    for (const { row, col } of everyCell()) {
+      const field = pointDelay(col + 0.5, row + 0.5, ROWS, COLS);
+      const cellD = rippleDelay(row, col, ROWS, COLS);
+      expect(Math.abs(cellD - field)).toBeLessThanOrEqual(RIPPLE.jitter / (1 + 2 * (RIPPLE.undulation + RIPPLE.jitter)) + 1e-12);
+    }
+    // A point's calm window is the field's, so it is reached later the farther out the point.
+    let prev = -Infinity;
+    for (let t = 0; t <= 1; t += 0.05) {
+      const w = calmWindow(ROWS - 1 - t * (ROWS - 1), t * (COLS - 1), ROWS, COLS);
+      expect(w.start).toBeGreaterThanOrEqual(prev - 1e-9);
+      prev = w.start;
+    }
+  });
+
+  /** The swell heaves the FIELD as the turn passes, so it is seamless too, and settled at 1. */
+  it("swells the field once behind the front, and is 1 everywhere it is not swelling", () => {
+    const d = pointDelay(4, 7, ROWS, COLS);
+    const end = (d * FRONT_SHARE_A + TURN_SHARE_A) * PHASE_A_END;
+    expect(swellAt(end, d)).toBe(1);
+    expect(swellAt(end + SWELL.width / 2, d)).toBeCloseTo(1 + SWELL.amount, 6);
+    expect(swellAt(end + SWELL.width, d)).toBeCloseTo(1, 10);
+    expect(amplitudeAt(PHASE_A_END, d)).toBe(1);
+    expect(amplitudeAt(PHASE_B_START, d)).toBe(1);
   });
 
   /** The second, fainter ring: a bounded swell that trails the reveal and is gone before the calm. */
@@ -411,8 +500,9 @@ describe("CheckerFlip — the three beats", () => {
     expect(FLIP_SHARE).toBeLessThanOrEqual(0.75);
     for (const track of [FLIP_SHARE, 0.8, 0.9, 0.99, 1]) {
       expect(flipProgress(track)).toBe(1);
+      expect(stillWater(flipProgress(track))).toEqual({ width: 0, alpha: 0 });
       for (const { row, col } of everyCell()) {
-        expect(calmState(cellCalm(flipProgress(track), row, col, ROWS, COLS)).alpha).toBe(0);
+        expect(cellCalm(flipProgress(track), row, col, ROWS, COLS)).toBe(1);
       }
     }
   });

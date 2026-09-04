@@ -39,9 +39,9 @@
  *                                    bottom-left → top-right on the diagonal —
  *                                    the water-like stagger;
  *      → {@link PHASE_B_START}       the finished wave field HOLDS so it reads;
- *   B  → 1                           a second ripple CALMS the water: each
- *                                    tile's wave lines flatten to straight
- *                                    lines, thin, and fade — the tile is white.
+ *   B  → {@link STILL_AT}            a second ripple CALMS the water: the wave
+ *                                    lines flatten to straight, as one field;
+ *      → 1                           the still water thins and fades — white.
  *
  * ═══ THE FRONT IS A RIPPLE, NOT A WIPE ═══════════════════════════════════
  * The first build ordered cells by their anti-diagonal index, which is a
@@ -265,14 +265,32 @@ export function ringArrival(r: number, bearing: number): number {
 const ARRIVAL_SLACK = RIPPLE.undulation + RIPPLE.jitter;
 
 /**
- * When the ripple reaches a cell, normalised so the earliest possible arrival
- * is 0 and the latest is 1. Bottom-left cells are near 0, top-right near 1.
+ * When the ripple reaches a POINT of the frame, normalised so the earliest
+ * possible arrival is 0 and the latest is 1. `x` and `y` are in cell units
+ * from the top-left of the frame (a cell's centre is `col + 0.5, row + 0.5`),
+ * and the field is CONTINUOUS — no per-cell jitter — so two cells that share
+ * an edge read the identical value on it. That is what lets the calming be
+ * sampled per band endpoint and stay unbroken across every seam (see
+ * {@link amplitudeAt}).
+ */
+export function pointDelay(x: number, y: number, rows: number, cols: number): number {
+  const row = y - 0.5;
+  const col = x - 0.5;
+  const raw = ringArrival(cellRadius(row, col, rows, cols), cellBearing(row, col, rows, cols));
+  return (raw + ARRIVAL_SLACK) / (1 + 2 * ARRIVAL_SLACK);
+}
+
+/**
+ * When the ripple reaches a CELL: the field at its centre plus its jitter.
+ * Bottom-left cells are near 0, top-right near 1. This is the turn's clock —
+ * a card turns as one piece, so a per-cell offset is harmless here and is what
+ * keeps the crest from looking machined.
  */
 export function rippleDelay(row: number, col: number, rows: number, cols: number): number {
-  const raw =
-    ringArrival(cellRadius(row, col, rows, cols), cellBearing(row, col, rows, cols)) +
-    RIPPLE.jitter * cellJitter(row, col);
-  return (raw + ARRIVAL_SLACK) / (1 + 2 * ARRIVAL_SLACK);
+  return (
+    pointDelay(col + 0.5, row + 0.5, rows, cols) +
+    (RIPPLE.jitter * cellJitter(row, col)) / (1 + 2 * ARRIVAL_SLACK)
+  );
 }
 
 // ─── The windows ────────────────────────────────────────────────────────────
@@ -282,7 +300,7 @@ export function rippleDelay(row: number, col: number, rows: number, cols: number
  * such that the front crosses the frame in ~60% of phase A"*.
  */
 export const FRONT_SHARE_A = 0.6;
-export const FRONT_SHARE_B = 0.7;
+export const FRONT_SHARE_B = 0.55;
 
 /**
  * Share of each phase ONE cell spends turning (or calming). ⚠️ THIS IS WHAT
@@ -294,7 +312,7 @@ export const FRONT_SHARE_B = 0.7;
  * under a third of the diagonal; the phase's last 22% is the settled field.
  */
 export const TURN_SHARE_A = 0.18;
-export const TURN_SHARE_B = 0.25;
+export const TURN_SHARE_B = 0.2;
 
 /**
  * The choreography window in which a cell turns from blue to the mark: the
@@ -312,17 +330,33 @@ export function revealWindow(
   return { start, end: start + TURN_SHARE_A * length };
 }
 
-/** The choreography window in which a cell's water calms to white. */
+/**
+ * The choreography window in which the water at a point flattens. `row` and
+ * `col` may be FRACTIONAL — the window is the continuous {@link pointDelay}
+ * field's, with no jitter, so a band endpoint on a shared edge gets the same
+ * window from both cells.
+ */
 export function calmWindow(
   row: number,
   col: number,
   rows: number,
   cols: number,
 ): { start: number; end: number } {
+  return calmWindowAt(pointDelay(col + 0.5, row + 0.5, rows, cols));
+}
+
+/** {@link calmWindow} for a field delay already in hand. */
+export function calmWindowAt(delay: number): { start: number; end: number } {
   const length = 1 - PHASE_B_START;
-  const start = PHASE_B_START + rippleDelay(row, col, rows, cols) * FRONT_SHARE_B * length;
+  const start = PHASE_B_START + delay * FRONT_SHARE_B * length;
   return { start, end: start + TURN_SHARE_B * length };
 }
+
+/**
+ * Where the last point of the frame has gone flat — the whole field is still
+ * water, straight lines edge to edge — and the thinning and fading begin.
+ */
+export const STILL_AT = PHASE_B_START + (FRONT_SHARE_B + TURN_SHARE_B) * (1 - PHASE_B_START);
 
 /**
  * The turn's ease: a smoothstep — the card accelerates out of the field and
@@ -362,7 +396,7 @@ export function cellReveal(
   return turnEase((progress - start) / (end - start));
 }
 
-/** How far through its calming a cell is at `progress`: 0 waves, 1 white. Linear; {@link calmState} shapes it. */
+/** How far through its flattening a point is at `progress`: 0 waves, 1 flat. Linear; {@link amplitudeAt} shapes it. */
 export function cellCalm(
   progress: number,
   row: number,
@@ -382,17 +416,47 @@ function smooth(u: number): number {
 }
 
 /**
- * "Water calms." Owner: *"you would need a way to resolve that to white"*.
- * The waves flatten first (amplitude → 0 over the first 60% of the cell's
- * calming), the flat lines thin as they flatten (width → 0 from 45% on), and
- * only the last stretch fades — so what is left at 1 is white, and no hairline
- * shimmers on the way there.
+ * "Water calms." Owner: *"you would need a way to resolve that to white"*, and
+ * *"I want it to actually look wave-like"*.
+ *
+ * ⚠️ THE AMPLITUDE IS A FIELD, NOT A PER-CELL VALUE. The first build gave each
+ * cell one amplitude from its own calm window and thinned and faded per cell
+ * too, and the review capture at p=0.5 showed exactly what that is: a fully
+ * flat tile hard against a full-amplitude tile with a step at the shared edge,
+ * and blue smears where the clipped bands of unequal neighbours met. A step at
+ * a seam is a grid, and a grid is not water.
+ *
+ * So the amplitude is now {@link amplitudeAt}, a function of the CONTINUOUS
+ * {@link pointDelay} field, and the canvas samples it at each band's two
+ * endpoints — on the cell's edges, at the band's own height. Two cells that
+ * share an edge sample the identical point, so the band leaves one cell at
+ * exactly the height it enters the next, at every instant of the calming. The
+ * thinning and fading, which cannot vary along one stroke, wait until the
+ * whole field is flat ({@link STILL_AT}) and then happen to the whole frame at
+ * once: {@link stillWater}. Straight lines that thin together have no seams
+ * to step at.
+ *
+ * `delay` is a {@link pointDelay}; the result is 1 (the mark) before the calm
+ * reaches the point, the swell's heave just after the point has turned, and 0
+ * (flat) once the calm has passed.
  */
-export function calmState(u: number): { amp: number; width: number; alpha: number } {
+export function amplitudeAt(progress: number, delay: number): number {
+  const { start, end } = calmWindowAt(delay);
+  const flatten = progress <= start ? 0 : progress >= end ? 1 : (progress - start) / (end - start);
+  return (1 - smooth(flatten)) * swellAt(progress, delay);
+}
+
+/**
+ * The still water's thinning and fading, for the whole frame: `width` 1 → 0
+ * and `alpha` 1 → 0 across the last stretch of the track, both 1 before
+ * {@link STILL_AT} and both 0 at 1 — so the tail is white.
+ */
+export function stillWater(progress: number): { width: number; alpha: number } {
+  const span = 1 - STILL_AT;
+  const u = (progress - STILL_AT) / span;
   return {
-    amp: 1 - smooth(u / 0.6),
-    width: 1 - smooth((u - 0.45) / 0.55),
-    alpha: 1 - smooth((u - 0.8) / 0.2),
+    width: 1 - smooth(u / 0.7),
+    alpha: 1 - smooth((u - 0.4) / 0.6),
   };
 }
 
@@ -412,8 +476,16 @@ export function cellSwell(
   rows: number,
   cols: number,
 ): number {
-  const { end } = revealWindow(row, col, rows, cols);
-  const u = (progress - end - SWELL.lag) / SWELL.width;
+  return swellFrom(progress, revealWindow(row, col, rows, cols).end);
+}
+
+/** The swell for a point of the field: it heaves as the front's turn passes it. */
+export function swellAt(progress: number, delay: number): number {
+  return swellFrom(progress, (delay * FRONT_SHARE_A + TURN_SHARE_A) * PHASE_A_END);
+}
+
+function swellFrom(progress: number, revealEnd: number): number {
+  const u = (progress - revealEnd - SWELL.lag) / SWELL.width;
   if (u <= 0 || u >= 1) return 1;
   return 1 + SWELL.amount * Math.sin(Math.PI * u);
 }

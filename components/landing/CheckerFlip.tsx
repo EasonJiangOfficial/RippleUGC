@@ -59,26 +59,23 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  useMotionValueEvent,
-  useReducedMotion,
-  useScroll,
-  useSpring,
-} from "framer-motion";
+import { useMotionValueEvent, useReducedMotion, useScroll } from "framer-motion";
 
 import {
+  MARK_BANDS,
+  MARK_RISE,
   MARK_STROKE,
   PHASE_A_END,
   RIPPLE_MARK_D,
-  calmState,
-  cellCalm,
+  amplitudeAt,
   cellMirrorX,
   cellReveal,
-  cellSwell,
   columnsForWidth,
   flipProgress,
   markBands,
+  pointDelay,
   rowsForFrame,
+  stillWater,
 } from "./checker-flip-grid";
 
 /**
@@ -114,11 +111,30 @@ const WHITE = "#FFFFFF";
  * clipped at one and continued in the neighbour leaves a lighter pixel column
  * at the seam. Overlapping the clips by 0.5px removes it; a turning face is
  * narrower than its cell anyway and needs none.
+ *
+ * ⚠️ THE STROKES MUST REACH INTO THE BLEED TOO, OR THE BLEED IS THE HAIRLINE.
+ * Cells paint left to right, so a cell's white fill covers the last half-pixel
+ * of the cell before it — including that cell's bands — and its own bands,
+ * drawn from its edge with butt caps, left the strip white: a 1-device-pixel
+ * white line down every seam, through every blue band, measured on the review
+ * capture at all 17 interior seams. The caps are SQUARE now: each band
+ * overhangs its cell by half a stroke width, horizontally (the bands are flat
+ * at the edges), and the clip trims that to the bleed. The half-pixel a
+ * neighbour paints over is re-stroked by the neighbour's own overhang at the
+ * same height.
  */
 const FACE_BLEED = 0.5;
 
 /** Perspective distance for a turning card, in cell sides. Five is a card held at arm's length. */
 const PERSPECTIVE = 5;
+
+/** The band family, restated as numbers the paint loop can use without allocating. */
+const PITCH = 1 / MARK_BANDS;
+const RISE = MARK_RISE * PITCH;
+const BAND_COUNT = markBands(1).length;
+const BAND_FIRST = -(BAND_COUNT - MARK_BANDS) / 2;
+/** Scratch for one cell's endpoint amplitudes: `[x0, x1]` per band. Module-level so a frame allocates nothing. */
+const AMP = new Float64Array(2 * BAND_COUNT);
 
 type Grid = {
   cols: number;
@@ -217,16 +233,14 @@ export default function CheckerFlip({
     offset: ["start start", "end end"],
   });
 
-  /**
-   * Spring-smoothed, because Lenis delivers scroll in variable-sized jumps and
-   * a wave front that steps unevenly reads as dropped frames. Stiff: this must
-   * FOLLOW the scroll, not lag behind it.
+  /*
+   * No spring between the scroll and the paint. One used to sit here (Lenis
+   * delivers scroll in uneven steps), but a spring is a timed animation layered
+   * on the scroll: a frame in motion was not a pure map of scroll position and
+   * took about a second to converge after the wheel stopped. Lenis already
+   * lerps the scroll itself every frame, which is all the smoothing the front
+   * needs, and every frame is now exactly the scroll's.
    */
-  const smooth = useSpring(scrollYProgress, {
-    stiffness: 160,
-    damping: 34,
-    restDelta: 0.0005,
-  });
 
   /** Draws the whole frame for one progress. No React involved. */
   const paint = useCallback(
@@ -253,8 +267,15 @@ export default function CheckerFlip({
       // happens under faces that cover every pixel, so it is invisible.
       ctx.fillStyle = progress < PHASE_A_END ? blue : WHITE;
       ctx.fillRect(0, 0, width, height);
-      ctx.lineCap = "butt";
+
+      // The still water's thinning and fading are frame-wide (see
+      // `stillWater`): once both are gone the frame is white and stays so.
+      const still = stillWater(progress);
+      if (still.alpha <= 0 || still.width <= 0) return;
+      ctx.lineCap = "square";
       ctx.strokeStyle = blue;
+      ctx.lineWidth = MARK_STROKE * still.width;
+      ctx.globalAlpha = still.alpha;
 
       for (let row = 0; row < rows; row++) {
         for (let col = 0; col < cols; col++) {
@@ -269,10 +290,23 @@ export default function CheckerFlip({
           // square behind the icon" the owner rejected.
           if (reveal < 0.5) continue;
 
-          // The mark face, unfolding out of the centre line, then calming.
-          const calm = calmState(cellCalm(progress, row, col, rows, cols));
-          if (calm.alpha <= 0 || calm.width <= 0) continue;
-          const amp = calm.amp * cellSwell(progress, row, col, rows, cols);
+          // The amplitude of each band, sampled at ITS TWO ENDPOINTS on the
+          // cell's left and right edges, at the band's own height. Neighbours
+          // sample the same points, so every band is continuous across every
+          // seam at every instant (see `amplitudeAt`). No allocation: the
+          // scratch array is module-level.
+          const mirrored = cellMirrorX(row, col);
+          let plain = true;
+          for (let i = 0; i < BAND_COUNT; i++) {
+            const py = row + (BAND_FIRST + i + 0.5) * PITCH;
+            const left = amplitudeAt(progress, pointDelay(col, py, rows, cols));
+            const right = amplitudeAt(progress, pointDelay(col + 1, py, rows, cols));
+            // In unit coordinates x=0 is the screen-left edge — unless the
+            // cell is mirrored, in which case it is the screen-right edge.
+            AMP[2 * i] = mirrored ? right : left;
+            AMP[2 * i + 1] = mirrored ? left : right;
+            if (left !== 1 || right !== 1) plain = false;
+          }
           const settled = reveal >= 1;
 
           ctx.save();
@@ -316,15 +350,16 @@ export default function CheckerFlip({
             faceScale = (xR - xL) / cell;
           }
           ctx.scale(faceScale * cell, cell);
-          if (cellMirrorX(row, col)) ctx.scale(-1, 1);
+          if (mirrored) ctx.scale(-1, 1);
           ctx.translate(-0.5, -0.5);
-          ctx.lineWidth = MARK_STROKE * calm.width;
-          ctx.globalAlpha = calm.alpha;
-          if (amp === 1 && mark) {
+          if (plain && mark) {
             ctx.stroke(mark);
           } else {
             ctx.beginPath();
-            for (const { y0, y1 } of markBands(amp)) {
+            for (let i = 0; i < BAND_COUNT; i++) {
+              const centre = (BAND_FIRST + i + 0.5) * PITCH;
+              const y0 = centre + (AMP[2 * i] * RISE) / 2;
+              const y1 = centre - (AMP[2 * i + 1] * RISE) / 2;
               ctx.moveTo(0, y0);
               ctx.bezierCurveTo(0.5, y0, 0.5, y1, 1, y1);
             }
@@ -339,10 +374,10 @@ export default function CheckerFlip({
 
   // Repaint whenever the grid is rebuilt, and hold the harness at its value.
   useEffect(() => {
-    paint(isHarness ? (progressOverride as number) : smooth.get());
-  }, [isHarness, paint, progressOverride, smooth]);
+    paint(isHarness ? (progressOverride as number) : scrollYProgress.get());
+  }, [isHarness, paint, progressOverride, scrollYProgress]);
 
-  useMotionValueEvent(smooth, "change", (p) => {
+  useMotionValueEvent(scrollYProgress, "change", (p) => {
     if (isHarness) return;
     paint(p);
   });
