@@ -1575,12 +1575,37 @@
      separates it from the content is the colour change — the same thing that
      separates every other pair of bands on this page.
 
-     ⛔ AND NO TRANSITION. There is nothing to transition between. */
+     ⚠️ TWO STATES SINCE 2026-09-03, both owner rulings in one evening: "the
+     nav bar should be remaining one color throughout the whole scroll" and
+     then "at the top it should be transparent nav bar". So: over the hero
+     (`[data-at-top="true"]`, set by an IntersectionObserver on the hero,
+     never a scroll listener) the bar is transparent with white ink and the
+     white logo; everywhere else it is the one white plate. There is still no
+     per-section ground, no blur, no border, no shadow. */
   .landing-nav {
     background-color: #ffffff;
+    transition: background-color 220ms ease;
   }
+  .landing-nav[data-at-top="true"] {
+    background-color: transparent;
+  }
+  .landing-nav-logo-light { display: none; }
+  .landing-nav[data-at-top="true"] .landing-nav-logo-light { display: block; }
+  .landing-nav[data-at-top="true"] .landing-nav-logo-dark { display: none; }
   .landing-nav-link {
     color: var(--landing-ink-muted); /* 5.55:1 on white */
+    transition: color 220ms ease;
+  }
+  .landing-nav[data-at-top="true"] .landing-nav-link {
+    color: rgba(255, 255, 255, 0.86); /* on the hero's dark water */
+  }
+  .landing-nav[data-at-top="true"] .landing-nav-link:hover,
+  .landing-nav[data-at-top="true"] .landing-nav-link:focus-visible {
+    color: #ffffff;
+  }
+  .landing-nav[data-at-top="true"] .landing-nav-cta {
+    color: var(--landing-ink);
+    background-color: #ffffff;
   }
   .landing-nav-link:hover,
   .landing-nav-link:focus-visible {

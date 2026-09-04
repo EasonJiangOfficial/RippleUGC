@@ -46,6 +46,26 @@ const code = page
 /** The `<nav>` element's own markup. */
 const nav = code.slice(code.indexOf("<nav"), code.indexOf("</nav>"));
 
+/**
+ * ⬅️ AMENDED 2026-09-03: the owner ruled "one color throughout the whole
+ * scroll" and then, seeing it over the hero, "at the top it should be
+ * transparent nav bar". So the nav has exactly TWO states — transparent over
+ * the hero, the white plate everywhere else — decided by an
+ * IntersectionObserver on the hero writing `data-at-top` onto the element.
+ * What this file still forbids is the thing that was actually wrong: a
+ * scroll listener, a per-section ground table, and conditional classNames.
+ */
+describe("the landing nav has two states, transparent over the hero and the plate", () => {
+  it("wears data-at-top and the hero is the observed element", () => {
+    expect(nav).toContain('data-at-top="true"');
+    expect(code).toContain('document.querySelector("[data-landing-hero]")');
+    expect(code).toContain("new IntersectionObserver(");
+    const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+    expect(css).toContain('.landing-nav[data-at-top="true"] {');
+    expect(css).toMatch(/\.landing-nav\[data-at-top="true"\]\s*\{\s*background-color:\s*transparent/);
+  });
+});
+
 describe("the landing nav is one plate", () => {
   it("has no scroll listener and no ground state", () => {
     // ⛔ The exact shapes of both deleted schemes.
@@ -76,12 +96,15 @@ describe("the landing nav is one plate", () => {
     expect(nav).not.toMatch(/className=\{[^}]*\?/);
   });
 
-  it("shows the black logo, unconditionally", () => {
-    // ⬅️ It used to swap to `/logo-white.webp` over the dark hero and the blue
-    // sections. With an opaque white plate the mark never sits on anything but
-    // white, so there is nothing to swap for.
+  it("shows the black logo on the plate and the white one only over the hero", () => {
+    // ⬅️ AMENDED 2026-09-03 ("at the top it should be transparent nav bar"):
+    // both marks are in the markup, unconditionally; CSS shows exactly one of
+    // them per state. The swap is a `[data-at-top]` rule, never a ternary.
     expect(nav).toContain('src="/logo-black.webp"');
-    expect(nav).not.toContain("logo-white.webp");
+    expect(nav).toContain('src="/logo-white.webp"');
+    expect(nav).not.toMatch(/src=\{[^}]*\?/);
+    expect(css).toContain(".landing-nav-logo-light { display: none; }");
+    expect(css).toContain('.landing-nav[data-at-top="true"] .landing-nav-logo-dark { display: none; }');
   });
 
   it("⛔ carries no border, no shadow and no blur, in CSS or in markup", () => {
@@ -97,8 +120,9 @@ describe("the landing nav is one plate", () => {
     expect(body).not.toContain("backdrop-filter");
     expect(body).not.toContain("border");
     expect(body).not.toContain("box-shadow");
-    // ⛔ And no transition: there is nothing to transition between.
-    expect(body).not.toContain("transition");
+    // The only thing that transitions is the plate's colour between its two
+    // states (transparent over the hero → white); never blur, border or shadow.
+    expect(body).toMatch(/transition:\s*background-color/);
   });
 
   it("the mobile sheet is the same plate, so the two cannot drift", () => {

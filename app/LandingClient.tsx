@@ -167,6 +167,25 @@ function LandingPageBody() {
     setMounted(true);
     setIsMobile(window.innerWidth < 768);
   }, []);
+  // The nav is transparent over the hero and a white plate everywhere else
+  // (owner, 2026-09-03: "at the top it should be transparent nav bar", after
+  // "the nav bar should be remaining one color throughout the whole scroll").
+  // Two states, decided by whether the hero is still under the bar — an
+  // IntersectionObserver on the hero, written straight onto the element as
+  // `data-at-top`, so there is no React state, no scroll listener and no
+  // conditional className. CSS owns every visual consequence.
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    const hero = document.querySelector("[data-landing-hero]");
+    if (!nav || !hero) return;
+    const io = new IntersectionObserver(
+      ([e]) => nav.setAttribute("data-at-top", e.isIntersecting ? "true" : "false"),
+      { rootMargin: "-56px 0px 0px 0px", threshold: 0 },
+    );
+    io.observe(hero);
+    return () => io.disconnect();
+  }, []);
   const [yearly, setYearly] = useState(true);
   /**
    * THE VISITOR'S OWN ANSWERS, once they finish the typeform — `null` until
@@ -284,10 +303,15 @@ function LandingPageBody() {
           The plate and the ink both live in `[data-nav-ground]` in
           app/globals.css — see the long note there. Nothing about the nav's
           appearance is decided in this file except WHICH ground it is over. */}
-      <nav className="landing-nav fixed top-0 inset-x-0 z-50 flex h-14 items-center justify-between gap-4 px-[var(--landing-gutter)]">
+      <nav ref={navRef} data-at-top="true" className="landing-nav fixed top-0 inset-x-0 z-50 flex h-14 items-center justify-between gap-4 px-[var(--landing-gutter)]">
+        {/* Both logos are in the DOM; `.landing-nav[data-at-top]` in
+            app/globals.css shows the white one over the hero and the black
+            one on the plate. No conditional markup. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {/* i18n-exempt: brand name — the product's own name is its alt text. */}
-        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
+        <img src="/logo-black.webp" alt="RippleUGC logo" className="landing-nav-logo-dark h-7 w-auto" width={1353} height={341} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo-white.webp" alt="" aria-hidden="true" className="landing-nav-logo-light h-7 w-auto" width={1353} height={341} />
 
         <div className="flex items-center gap-1">
           {/* ⬅️ "Pricing" USED TO BE ALONE, ABSOLUTELY CENTRED (E1). A
