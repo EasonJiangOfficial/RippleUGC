@@ -1135,6 +1135,10 @@ type Pose = {
 
 type Layout = {
   nav: number;
+  /** Where the sticky frames actually pin: the stage's own CSS `top`, falling
+   *  back to the nav height. Read ONCE per layout instead of twice per frame —
+   *  `getComputedStyle` forces a style recalc and the frame did two of them. */
+  pinTop: number;
   /** The statement section's top — the earliest the phone may exist. */
   stTop: number;
   wsTop: number;
@@ -1164,8 +1168,12 @@ function readLayout(): Layout | null {
   const st = document.querySelector<HTMLElement>("[data-statement-progress]");
   const stTop = st ? st.getBoundingClientRect().top + window.scrollY : wsR.top + window.scrollY;
   const phones = ws.querySelectorAll<HTMLElement>("[data-scene-phone]");
+  const stage = ws.querySelector<HTMLElement>("[data-word-stack-stage]");
   return {
     nav,
+    pinTop: stage
+      ? Number.parseFloat(getComputedStyle(stage).top) || 0
+      : nav,
     stTop,
     wsTop: wsR.top + window.scrollY,
     wsH: wsR.height,
@@ -1174,7 +1182,7 @@ function readLayout(): Layout | null {
     // The last scene's phone is the one that lifts off; every scene phone
     // shares the same well, so any of them gives the rect.
     scenePhone: (phones[phones.length - 1]?.firstElementChild as HTMLElement) ?? null,
-    stage: ws.querySelector<HTMLElement>("[data-word-stack-stage]"),
+    stage,
     sticker: document.querySelector<HTMLElement>("[data-phone-sticker]"),
     ribbonFront: front,
   };
@@ -1209,7 +1217,7 @@ function poseAt(
   // word stack's stage (the ribbon's frame uses the same token). `L.nav` is
   // the nav's height and was one nav short of the truth here — measured: the
   // parked pose read 505 at "pin+1" and 450 sixty pixels later.
-  const pinTop = L.stage ? Number.parseFloat(getComputedStyle(L.stage).top) || 0 : L.nav;
+  const pinTop = L.pinTop;
   const centre = { x: W / 2, y: pinTop + (H - pinTop) / 2 };
 
   // 4. The ribbon, from the pixel its frame pins on.
@@ -1767,6 +1775,48 @@ export default function Phone3D() {
           })()
         : null;
 
+    // ⚠️ THE PHONE PARKS, AND A PARKED PHONE COSTS NOTHING PER FRAME. The loop
+    // below re-measures the layout every frame ON PURPOSE (see the note in
+    // `frame`), but it used to do that on EVERY section of the page — three
+    // `getBoundingClientRect`s and a `getComputedStyle` sixty times a second
+    // while the visitor was still reading the hero, forcing a style/layout pass
+    // each time. The phone can only ever exist while the statement, the word
+    // stack or the ribbon is near the viewport, and an IntersectionObserver
+    // answers that for free, off the main thread's measuring path. Inside that
+    // window nothing changes: the layout is still read every single frame.
+    //
+    // ⚠️ THE FIRST TARGET IS THE STICKER, NOT ITS SECTION. Measured at 1440x900:
+    // the statement section's top sits at exactly 900px, the bottom edge of the
+    // first viewport, so watching the SECTION left the phone measuring from the
+    // hero and saved nothing. The sticker is the box phase 1 actually tests
+    // (`rectOf(L.sticker)` against the viewport), it keeps that box while the
+    // 3D phone owns the slot (`visibility: hidden`, which an
+    // IntersectionObserver ignores), and it is ~2 sections down.
+    const liveMap = new Map<Element, boolean>();
+    let live = false;
+    const liveIo = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) liveMap.set(e.target, e.isIntersecting);
+        const next = [...liveMap.values()].some(Boolean);
+        // Fresh numbers on the way in, before the first frame that uses them.
+        if (next && !live) layout = readLayout();
+        live = next;
+      },
+      // A little slack on each side, so the phone is already measuring by the
+      // time its first pose could be on screen.
+      { rootMargin: "25% 0px" },
+    );
+    const observeLive = () => {
+      for (const sel of ["[data-phone-sticker]", "#word-stack", "[data-brand-ribbon]"]) {
+        const el = document.querySelector(sel);
+        if (el && !liveMap.has(el)) {
+          liveMap.set(el, false);
+          liveIo.observe(el);
+        }
+      }
+    };
+    observeLive();
+
     let raf = 0;
     let lastInterlude = -1;
     let wasVisible = false;
@@ -1776,6 +1826,27 @@ export default function Phone3D() {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(64, now - prev);
       prev = now;
+      // A section that mounts late (a dynamic import, a hot reload) still has
+      // to be observed, or `live` never turns on and the phone never appears.
+      // `querySelector` costs no layout, and this stops the moment all three
+      // are found.
+      if (liveMap.size < 3) observeLive();
+      // Parked: none of the three sections the phone can appear in is anywhere
+      // near the viewport, so the pose is `hidden` whatever the numbers say.
+      // Measure nothing, draw nothing, and leave the DOM phones alone.
+      if (!live) {
+        if (domHidden) {
+          hidePhones(false);
+          domHidden = false;
+        }
+        if (wasVisible) {
+          renderer.clear();
+          wasVisible = false;
+          phone.visible = false;
+          hit.style.display = "none";
+        }
+        return;
+      }
       // ⚠️ RE-MEASURED EVERY FRAME. Owner: *"it going all over the place and
       // not sizing properly and going to different sections"* — a layout read
       // once at mount was stale whenever a section above finished laying out
@@ -1787,7 +1858,7 @@ export default function Phone3D() {
       const { spin, tilt } = stepSpin(dt, now);
       // The levitation clock starts from rest the moment the ribbon pins.
       const scrollY = window.scrollY;
-      const pinTopNow = layout.stage ? Number.parseFloat(getComputedStyle(layout.stage).top) || 0 : layout.nav;
+      const pinTopNow = layout.pinTop;
       const pinned = scrollY >= layout.rbTop - pinTopNow;
       if (pinned && !pinnedSince.was) pinnedSince.t = now;
       pinnedSince.was = pinned;
@@ -1973,6 +2044,7 @@ export default function Phone3D() {
       cancelAnimationFrame(raf);
       window.clearTimeout(relayout);
       window.removeEventListener("resize", resize);
+      liveIo.disconnect();
       hidePhones(false);
       pmrem.dispose();
       scene.traverse((o) => {

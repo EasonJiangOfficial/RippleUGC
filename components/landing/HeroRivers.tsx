@@ -80,9 +80,19 @@ export function HeroRivers() {
   // though the GPU had long recovered. So: a canvas that stays alive for
   // `GL_STABLE_RESET_MS` earns the count back to zero, and once capped we try
   // once more the next time the tab comes back into view.
+  // A RESTORED context is not a loss. `WaterRiverCanvas` handles a context that
+  // comes back lost by asking for it back and re-running its own effect, and it
+  // deliberately does NOT call `onLost` on that path — otherwise the canvas that
+  // was already healing itself would spend one of these three remounts, and
+  // three of those end the water for the visit. So the only thing that reaches
+  // `onLost` is a real `webglcontextlost` on a live context.
   const [canvasKey, setCanvasKey] = useState(0);
   const lossCount = useRef(0);
   const stableTimer = useRef<number | null>(null);
+  // One armed retry at a time. Each capped loss used to add its own
+  // `visibilitychange` listener, so a second one stayed behind after the first
+  // fired and remounted the canvas again on the next tab switch.
+  const retryArmed = useRef(false);
   const onReady = useCallback(() => {
     setGlReady(true);
     if (stableTimer.current !== null) window.clearTimeout(stableTimer.current);
@@ -99,9 +109,12 @@ export function HeroRivers() {
     }
     lossCount.current += 1;
     if (lossCount.current > GL_REMOUNT_CAP) {
+      if (retryArmed.current) return;
+      retryArmed.current = true;
       const retryWhenVisible = () => {
         if (document.visibilityState !== "visible") return;
         document.removeEventListener("visibilitychange", retryWhenVisible);
+        retryArmed.current = false;
         lossCount.current = 0;
         setCanvasKey((k) => k + 1);
       };

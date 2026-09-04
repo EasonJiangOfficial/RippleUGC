@@ -21,7 +21,7 @@
  * nothing. `onReady` is what fades the DOM layer out.
  */
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addImpulse,
   createWaveField,
@@ -227,6 +227,9 @@ export default function WaterRiverCanvas({
   const pending = useRef({ dx: 0, dy: 0, x: 0, y: 0, has: false });
   // Taps queued for the render loop: x, y in css px plus a random amplitude.
   const taps = useRef<{ x: number; y: number; amp: number }[]>([]);
+  // Bumped when a born-lost context comes back, so the effect re-runs on the
+  // SAME canvas with a live context. See the `isContextLost` guard below.
+  const [gen, setGen] = useState(0);
 
   const track = useCallback(
     (x: number, y: number) => {
@@ -263,34 +266,81 @@ export default function WaterRiverCanvas({
     // No WebGL2 (or a blocked context): the DOM river layer stays as-is.
     if (!gl) return;
 
+    // ⚠️ A CANVAS ONLY EVER HANDS OUT ONE CONTEXT. If this element's context
+    // was lost — by a GPU reset, or because a previous run of this effect gave
+    // it away — `getContext` returns that same DEAD object, every shader then
+    // fails to compile, and the water is silently off for the rest of the
+    // visit (measured: 0 of 3 forced losses recovered, `[hero-water] shader
+    // did not compile` after every remount). So ask for it back and wait:
+    // `webglcontextrestored` bumps `gen` and re-runs this effect on a live
+    // context. This is NOT a loss to report upwards — `onLost` would make the
+    // parent burn one of its three remounts on a canvas that is already
+    // healing itself. Same guard `HallOfFameField` has carried since it shipped.
+    if (gl.isContextLost()) {
+      if (process.env.NODE_ENV !== "production") {
+        console.warn("[hero-water] context was born lost; asking for a restore");
+      }
+      const ext = gl.getExtension("WEBGL_lose_context");
+      const onRestored = () => setGen((g) => g + 1);
+      canvas.addEventListener("webglcontextrestored", onRestored, { once: true });
+      ext?.restoreContext();
+      return () => canvas.removeEventListener("webglcontextrestored", onRestored);
+    }
+
+    let disposed = false;
+
     // A lost context leaves a blank canvas over the faded-out DOM layer — an
     // empty hero — so hand the failure up at once. preventDefault tells the
     // browser we want a restore, but the parent remounts us anyway, which is
     // the same recovery for every cause.
     const onContextLost = (e: Event) => {
       e.preventDefault();
+      if (disposed) return;
       console.warn("[hero-water] WebGL context lost — remounting the water layer");
       onLost?.();
     };
     canvas.addEventListener("webglcontextlost", onContextLost);
 
+    // ⚠️ EVERY EARLY RETURN BELOW STILL RETURNS A TEARDOWN. Four of them used
+    // to `return` bare, which left the `webglcontextlost` listener attached and
+    // the GL objects allocated on a canvas React was about to run this effect
+    // on again — the water was off and nothing said why. `trash` collects one
+    // deleter per object as it is made, and `bail` is the only way out.
+    const trash: (() => void)[] = [
+      () => canvas.removeEventListener("webglcontextlost", onContextLost),
+    ];
+    const teardown = () => {
+      for (const f of trash) f();
+      trash.length = 0;
+    };
+    const bail = (why: string, detail?: unknown) => {
+      if (process.env.NODE_ENV !== "production") {
+        console.warn(`[hero-water] giving up: ${why}`, detail ?? "");
+      }
+      return teardown;
+    };
+
     const vs = compile(gl, gl.VERTEX_SHADER, VERT);
+    trash.push(() => gl.deleteShader(vs));
     const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG);
+    trash.push(() => gl.deleteShader(fs));
     const prog = vs && fs ? gl.createProgram() : null;
-    if (!vs || !fs || !prog) return;
+    trash.push(() => gl.deleteProgram(prog));
+    if (!vs || !fs || !prog) return bail("a shader did not compile");
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      console.warn("[hero-water] link failed", gl.getProgramInfoLog(prog));
-      return;
+      return bail("the program did not link", gl.getProgramInfoLog(prog));
     }
     gl.useProgram(prog);
 
     // Fullscreen triangle — one vertex fewer than a quad and no diagonal seam.
     const vao = gl.createVertexArray();
+    trash.push(() => gl.deleteVertexArray(vao));
     gl.bindVertexArray(vao);
     const buf = gl.createBuffer();
+    trash.push(() => gl.deleteBuffer(buf));
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(
       gl.ARRAY_BUFFER,
@@ -331,6 +381,9 @@ export default function WaterRiverCanvas({
     const rowsUsed =
       parent.clientWidth < 640 ? MOBILE_ROW_COUNT : RIVER_ROWS.length;
     const textures: WebGLTexture[] = [];
+    trash.push(() => {
+      for (const t of textures) gl.deleteTexture(t);
+    });
     const rowImages = getRowImages();
     // A strip is TILES_PER_ROW tiles wide, and TILES_PER_ROW grows with the
     // thumbnail count. Past MAX_TEXTURE_SIZE the upload silently produces a
@@ -384,7 +437,6 @@ export default function WaterRiverCanvas({
     };
 
     let raf = 0;
-    let disposed = false;
     let cssW = 0;
     let cssH = 0;
     let rowCount = rowsUsed;
@@ -395,6 +447,7 @@ export default function WaterRiverCanvas({
     let sponge = new Float32Array(16);
     let half = new Uint16Array(16);
     const heightTex = gl.createTexture();
+    trash.push(() => gl.deleteTexture(heightTex));
     gl.activeTexture(gl.TEXTURE0 + HEIGHT_UNIT);
     gl.bindTexture(gl.TEXTURE_2D, heightTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -508,8 +561,9 @@ export default function WaterRiverCanvas({
       .flat()
       .filter(Boolean) as HTMLImageElement[];
     if (flat.length < rowsUsed * TILES_PER_ROW) {
-      console.warn("[hero-water] tiles missing", flat.length, "of", rowsUsed * TILES_PER_ROW);
-      return;
+      return bail(
+        `only ${flat.length} of ${rowsUsed * TILES_PER_ROW} river tiles exist`,
+      );
     }
 
     let started = false;
@@ -587,17 +641,18 @@ export default function WaterRiverCanvas({
       ro.disconnect();
       io.disconnect();
       flat.forEach((img) => img.removeEventListener("load", onLoad));
-      textures.forEach((t) => gl.deleteTexture(t));
-      gl.deleteTexture(heightTex);
-      gl.deleteBuffer(buf);
-      gl.deleteVertexArray(vao);
-      gl.deleteProgram(prog);
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
-      canvas.removeEventListener("webglcontextlost", onContextLost);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      teardown();
+      // ⛔ NO `loseContext()` HERE. It killed the very canvas it was meant to
+      // tidy: React re-runs this effect on the SAME element (StrictMode in dev,
+      // a Suspense or Offscreen reconnect in production), the re-run's
+      // `getContext` gets the corpse back, and the hero water dies for the rest
+      // of the page's life. `canvas.isConnected` was TRUE at all four cleanup
+      // calls, so there is no reliable way to tell "discarded for good" from
+      // "about to be reused" — and there does not need to be. An orphaned
+      // canvas releases its context when it is collected (measured: 3 of 3
+      // hero canvases collected within ~60 s), which is late but never wrong.
     };
-  }, [getRowImages, onReady, reducedMotion, onLost]);
+  }, [getRowImages, onReady, reducedMotion, onLost, gen]);
 
   return (
     <canvas
