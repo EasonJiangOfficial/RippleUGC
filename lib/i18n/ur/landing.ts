@@ -63,6 +63,13 @@ export const landing = {
   "wordStack.scene.posted": "پوسٹ ہو گئی",
   "wordStack.scene.caption": "Tulum میں 3 دن، سب فون سے شوٹ کیا",
   "wordStack.scene.saved": "محفوظ شدہ",
+  // ─── The interludes: the owner's three paragraphs (see en/landing/page.ts) ──
+  "wordStack.interlude.ideation.heading": "Ripple آئیڈیئیشن",
+  "wordStack.interlude.ideation.body": "آئیڈیاز ڈھونڈنے کے لیے doomscrolling بند کرنا چاہتے ہو؟ Ripple کے پاس وائرل UGC فارمیٹس، ویڈیوز اور کریئیٹرز کی لائبریری ہے جو ہر روز ریفریش ہوتی ہے، ساتھ آٹو جنریٹڈ اسکرپٹس، جس سے اپنی UGC ڈیل یا niche میں وائرل ویڈیوز ڈھونڈنا یا مختلف فارمیٹس آزمانا آسان ہو جاتا ہے۔",
+  "wordStack.interlude.editing.heading": "Ripple آٹو ایڈیٹنگ",
+  "wordStack.interlude.editing.body": "مجھے پتا ہے تم بستر پر لیٹے ویڈیوز ایڈٹ کر رہے ہو اور پھر اس میں گھنٹے لگ جاتے ہیں۔ 4 مہینے پہلے سچ میں یہ میں ہی تھا۔ تمہیں پتا ہے کہ بہت وقت ضائع ہو رہا ہے لیکن پھر بھی کرتے رہتے ہو۔ اب اس بکواس کو الوداع کہو۔ Ripple کے پاس UGC کے ماہر ایڈیٹرز کا نیٹ ورک ہے۔ بس انہیں اپنی کلپس، باقی مواد اور ایک ریفرنس ویڈیو بھیجو، اور وہ 24 گھنٹوں کے اندر تمہیں تیار ویڈیو دے دیں گے۔",
+  "wordStack.interlude.warmupPosting.heading": "Ripple آٹو وارم اپ + پوسٹنگ",
+  "wordStack.interlude.warmupPosting.body": "کیا میں تمہیں ایک لات مار دوں؟ اوہ.. نہیں؟ تو پھر UGC کو اپنے ساتھ ایسا کیوں کرنے دے رہے ہو۔ مجھے پتا ہے تم ہر روز وارم اپ اور پوسٹنگ میں بہت وقت لگا رہے ہو۔ TikTok، Instagram، YouTube، اور اب Facebook بھی؟؟ مجھے ان boomers کے لیے brainrot کیوں پوسٹ کرنا پڑے؟؟ خیر، Ripple پہلا اور واحد سافٹ ویئر ہے جو UGC کے لیے فون فارمز سے آٹو وارم اپ اور پوسٹنگ سنبھالتا ہے، اور API استعمال کرنے والے دوسرے پلیٹ فارمز کے برعکس ویوز پر کوئی اثر نہیں پڑتا۔",
 
   // ─── The brand ribbon (section three) ───────────────────────────────────
   "brandRibbon.label": "ان برانڈز کے کری ایٹرز استعمال کرتے ہیں:",

@@ -155,3 +155,19 @@ then the fish"*):
 Rules that follow: every transition is a water motion (flood, ripple, calm),
 never a fade or a slide; the wave mark is the only ornament; anything new on
 the page should answer "where is this in the water?" before it is built.
+
+**The interludes (owner ruling, 2026-09-04).** Three times inside the plunge
+the visitor is held under: *"a dark overlay that starts from the bottom going
+up till the entire screen is kind of dark, with the paragraph in white text
+over it… The overlay goes down like the wave, like water draining… obviously
+the footage pauses when this overlay thing starts."* After inspo's cross-out,
+after editing's, after warm-up's, the frame fills from the floor with the
+seabed's navy (`--loud` at 0.92, the one non-blue non-white ground, borrowed
+from the footer because it is the same water seen from below), rising on the
+flood's own crest turned horizontal; the words on the blue panel are what it
+covers, the phone's recording holds its frame, a paragraph in the owner's
+voice comes up 12px and fades in, is read, fades out first, then the water
+drains and the footage plays on from the frame it stopped on. Each is its own
+120svh of scroll, inserted (`WORD_STACK_INTERLUDES`), so the words' 400svh and
+the exit's 340svh, and both hand-offs, are untouched. Reduced motion: the three
+paragraphs as still navy panels, no rise, no drain.

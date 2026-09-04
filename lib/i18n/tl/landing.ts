@@ -69,6 +69,13 @@ export const landing = {
   "wordStack.scene.posted": "Na-post na",
   "wordStack.scene.caption": "3 araw sa Tulum, puro phone ang gamit",
   "wordStack.scene.saved": "Naka-save",
+  // ─── The interludes: the owner's three paragraphs (see en/landing/page.ts) ──
+  "wordStack.interlude.ideation.heading": "Ripple Ideation",
+  "wordStack.interlude.ideation.body": "Gusto mo bang tumigil sa doomscrolling para lang makahanap ng ideas? May library ang Ripple ng viral na UGC formats, videos, at creators na nagre-refresh araw-araw, may auto generated scripts pa, kaya madaling makahanap ng viral videos para sa UGC deal mo, sa niche mo, o mag-test ng ibang formats.",
+  "wordStack.interlude.editing.heading": "Ripple Auto Editing",
+  "wordStack.interlude.editing.body": "Alam kong nakahiga ka sa kama mo habang nag-e-edit ng videos tapos inaabot ka ng ilang oras. Literal na ako 'yan 4 months ago. Alam mong sobrang sayang ng oras pero ginagawa mo pa rin. Paalam na sa ganung kalokohan. May network ang Ripple ng editors na specialized sa UGC. Ipadala mo lang ang clips mo, ibang resources, at isang reference video, at ibabalik nila sa'yo within 24 hours.",
+  "wordStack.interlude.warmupPosting.heading": "Ripple Auto Warmup + Posting",
+  "wordStack.interlude.warmupPosting.body": "Pwede ba kitang sipain? Oh.. hindi? E bakit mo hinahayaang gawin 'yan sa'yo ng UGC. Alam kong sobrang oras ang ginugugol mo sa warmup at posting araw-araw. TikTok, Instagram, YouTube, at ngayon Facebook pa rinnnn? Bakit ba kailangan kong mag-post ng brainrot para sa mga boomer na 'to?? Anyway, ang Ripple ang una at nag-iisang software na nag-a-auto warmup at posting mula sa phone farms para sa UGC na walang epekto sa views, hindi tulad ng ibang platforms na gumagamit ng API.",
 
   // ─── The brand ribbon (section three) ───────────────────────────────────
   "brandRibbon.label": "ginagamit ng mga creator sa:",

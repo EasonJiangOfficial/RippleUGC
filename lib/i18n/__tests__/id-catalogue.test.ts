@@ -334,7 +334,13 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // edited for you" is arithmetic, not English) and the explicit editing
   // bullet on Pro and Max (`plan.included.pro.7`, `plan.included.max.9`).
   // Owner: "Editing is only included in the Pro and Max plans."
-  // 421 -> 400 (2026-09-04): the plan cards got simple. Owner: "there's just
+  // 421 -> 427 (2026-09-04): the word stack's three INTERLUDES — the dark
+  // water between the steps with the owner's paragraph on it. Six keys
+  // (`wordStack.interlude.{ideation,editing,warmupPosting}.{heading,body}`),
+  // translated in hi, tl, ur and id in the same commit; nothing parked as
+  // pending. Owner: "in between each of the steps in the footage, have a dark
+  // overlay appear… with the paragraph in white text over it."
+  // 427 -> 406 (2026-09-04): the plan cards got simple. Owner: "there's just
   // so much reiteration of everything. There are so many fucking words. It's
   // so wordy. No one wants to read all this. Honestly instead of framing it
   // as charging per UGC video, just use the actual price." -40: the eight
@@ -345,7 +351,7 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // {lite,pro,max}.0-4` and `plan.not.{lite,pro}.0-1`, the short lists the
   // cards render (PLAN_CARD_LINES). Translated in hi, tl, ur and id in the
   // same commit; nothing parked as pending.
-  landing: 400,
+  landing: 406,
 };
 
 describe("the Indonesian catalogue", () => {

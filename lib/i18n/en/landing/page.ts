@@ -174,6 +174,18 @@ export const landingPage = {
   // push the account rows off the screen at 375.
   "wordStack.scene.caption": "3 days in Tulum, filmed on my phone",
   "wordStack.scene.saved": "Saved",
+  // ═══ THE INTERLUDES — the owner's three paragraphs, VERBATIM ══════════════
+  // Owner, 2026-09-04: *"in between each of the steps in the footage, have a
+  // dark overlay appear… with the paragraph in white text over it"*. These
+  // are his words in his voice — every word, spelling and punctuation kept
+  // as written (`components/landing/__tests__/WordStackInterlude.test.ts`
+  // pins them). Heading, then body; one pair per step.
+  "wordStack.interlude.ideation.heading": "Ripple Ideation",
+  "wordStack.interlude.ideation.body": "Wanna stop doomscrolling to find ideas? Ripple has a library of viral ugc formats, videos, and creators that refreshes everyday with auto generated scripts, making it easy to find viral videos in your ugc deal, niche, or test different formats.",
+  "wordStack.interlude.editing.heading": "Ripple Auto Editing",
+  "wordStack.interlude.editing.body": "I know you’re lying on your bed editing videos and then it ends up taking you hours. That was literally me 4 months ago. You know you’re wasting hella time but you keep doing it. Say goodbye to that shi. Ripple has a network of editors that specialize in UGC. Just send them your clips, other resources, and a reference video and they’ll get it to you within 24 hours.",
+  "wordStack.interlude.warmupPosting.heading": "Ripple Auto Warmup + Posting",
+  "wordStack.interlude.warmupPosting.body": "Can I kick you in the balls? Oh.. no? Well why are you letting UGC do that to you then. I know you’re spending hella time warming up and posting everyday. TikTok, instagram, YouTube, and now Facebook toooo? Why tf do I have to post brainrot to these boomers?? Anyways, Ripple is the first and only software that handles auto warmup and posting from phone farms for UGC with no effect on views unlike other platforms that use API.",
 
   // ─── The brand ribbon (section three) ───────────────────────────────────
   // The one string on the ribbon that is COPY. The thirty brand names on the

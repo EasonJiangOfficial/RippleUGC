@@ -80,8 +80,10 @@ import {
   type MotionValue,
 } from "framer-motion";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import { WordStackInterlude } from "./WordStackInterlude";
 import {
   WORD_STACK_FLOOD,
+  WORD_STACK_INTERLUDES,
   WORD_STACK_SEAM,
   WORD_STACK_TRACK_VH,
   contentProgress,
@@ -353,7 +355,11 @@ export function WordStack() {
   const frozen = useMotionValue(0.999);
 
   /**
-   * ⚠️ TWO TIMELINES OUT OF ONE TRACK. The last viewport of the 500svh track
+   * ⚠️ TWO TIMELINES OUT OF ONE TRACK — AND THE FIRST ONE PAUSES. Since
+   * 2026-09-04 `contentProgress` holds still across the three interlude
+   * windows (`WORD_STACK_INTERLUDES`), so the words and the footage freeze
+   * while the dark water is up and carry on from the same value after it.
+   * The last viewport of the 500svh track
    * belongs to the flood, so the words and the scenes run on `contentScroll`
    * (the first 80% re-mapped to a full 0..1) and the flood runs on `flood`
    * (the last 20%, likewise). Without the split, adding the flood would have
@@ -495,6 +501,29 @@ export function WordStack() {
             </ol>
           </div>
         </div>
+        {/* ═══ THE INTERLUDES, STILL ═══════════════════════════════════════
+            The animated branch holds the visitor under dark water three
+            times with a paragraph on it (`WordStackInterlude`). A
+            reduced-motion visitor gets the same three paragraphs as static
+            navy panels — the overlay and the text as end states, no rise, no
+            drain. Owner: *"a dark overlay… with the paragraph in white text
+            over it"*. Same ground (`--loud`), same type, same measure. */}
+        {WORD_STACK_INTERLUDES.map(({ key }) => (
+          <div
+            key={key}
+            className="py-[18svh]"
+            style={{ background: "var(--loud)", color: "var(--loud-text)" }}
+          >
+            <div className="landing-container">
+              <h3 className="font-extrabold tracking-tight text-[clamp(2rem,3.4vw,3.2rem)] leading-[1.05]">
+                {t(`wordStack.interlude.${key}.heading`)}
+              </h3>
+              <p className="mt-5 max-w-[46ch] text-[clamp(1.05rem,1.35vw,1.3rem)] leading-relaxed">
+                {t(`wordStack.interlude.${key}.body`)}
+              </p>
+            </div>
+          </div>
+        ))}
       </section>
     );
   }
@@ -800,6 +829,15 @@ export function WordStack() {
           </div>
         </div>
       </div>
+      {/* ═══ THE INTERLUDES ══════════════════════════════════════════════
+          Three times in the word section the frame fills with dark water
+          from the bottom and a paragraph sits on it; the words on the blue
+          panel are what it covers. Portalled to <body> so it can paint over
+          the fixed phone canvas — see WordStackInterlude.tsx. It runs on the
+          same raw `scrollYProgress` as everything here, and `contentProgress`
+          plateaus across each window so the words, the strikes and the
+          footage all HOLD while the water is up. */}
+      <WordStackInterlude progress={scrollYProgress} />
     </section>
   );
 }

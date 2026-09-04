@@ -76,6 +76,13 @@ export const landing = {
   "wordStack.scene.posted": "Sudah diposting",
   "wordStack.scene.caption": "3 hari di Tulum, semua direkam pakai HP",
   "wordStack.scene.saved": "Tersimpan",
+  // ─── The interludes: the owner's three paragraphs (see en/landing/page.ts) ──
+  "wordStack.interlude.ideation.heading": "Ripple Ideasi",
+  "wordStack.interlude.ideation.body": "Mau berhenti doomscrolling cuma buat cari ide? Ripple punya library format UGC viral, video, dan kreator yang di-refresh setiap hari dengan skrip yang dibuat otomatis, jadi gampang nemuin video viral buat deal UGC kamu, niche kamu, atau nyoba format yang beda.",
+  "wordStack.interlude.editing.heading": "Ripple Auto Editing",
+  "wordStack.interlude.editing.body": "Aku tahu kamu rebahan di kasur sambil ngedit video dan akhirnya makan waktu berjam-jam. Itu literally aku 4 bulan lalu. Kamu tahu kamu buang banyak banget waktu tapi tetap aja dilakuin. Ucapkan selamat tinggal sama itu. Ripple punya jaringan editor yang spesialis UGC. Tinggal kirim klip kamu, bahan lainnya, dan satu video referensi, dan mereka kirim hasilnya dalam 24 jam.",
+  "wordStack.interlude.warmupPosting.heading": "Ripple Auto Warmup + Posting",
+  "wordStack.interlude.warmupPosting.body": "Boleh aku tendang kamu? Oh.. nggak? Terus kenapa kamu biarin UGC ngelakuin itu ke kamu. Aku tahu kamu habisin banyak banget waktu buat warmup dan posting tiap hari. TikTok, Instagram, YouTube, dan sekarang Facebook jugaaa? Kenapa sih aku harus posting brainrot buat para boomer ini?? Pokoknya, Ripple adalah software pertama dan satu-satunya yang ngurus auto warmup dan posting dari phone farm buat UGC tanpa efek ke views, beda sama platform lain yang pakai API.",
 
   // ─── The brand ribbon (section three) ───────────────────────────────────
   "brandRibbon.label": "dipakai kreator di:",
