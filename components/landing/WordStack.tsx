@@ -66,16 +66,16 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import type { FloodGeometry } from "./flood-contract";
-// The real 2D fluid. It takes the flood slot below through `flood-contract.ts`
-// and nothing else; this file imports none of its internals and it imports
-// none of this file's.
-import LiquidFlood from "./LiquidFlood";
+import type {
+  FloodGeometry,
+  FloodRendererProps,
+} from "./flood-contract";
 import {
   motion,
   useMotionValue,
   useReducedMotion,
   useScroll,
+  useSpring,
   useTransform,
   type MotionValue,
 } from "framer-motion";
@@ -83,7 +83,14 @@ import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   WORD_STACK_TRACK_VH,
   contentProgress,
+  floodAdvance,
+  waterLevel,
+  waterPaths,
+  waterPhase,
+  waterRipple,
+  waterTilt,
   floodProgress,
+  FLOOD_TONES,
   sceneOutroOpacity,
   wordsClearOpacity,
   WORD_STACK_WORDS,
@@ -296,20 +303,6 @@ export function WordStack() {
    * violation that `next build` fails on, and one that would also have
    * changed the hook count the first time a visitor's media query flipped.
    */
-  /**
-   * ⚠️ A NEAR-STEP, ON PURPOSE, AND IT IS THE FIX FOR *"how is water frozen on
-   * the right"*. The blue panel's own ground has to be gone before the sim's
-   * first drawn frame, or the column `LiquidFlood` is collapsing stays hidden
-   * behind an opaque rectangle at a higher `z`. It is not a visible fade: the
-   * renderer draws this exact rectangle itself below `progress` 0.035 (see
-   * `flood-contract.ts`), so what the visitor sees across the swap is the same
-   * pixels from a different layer.
-   *
-   * ⛔ NOT `[0, 0]` / a plain conditional. `progress` is REVERSIBLE — scrolling
-   * back up must restore the panel — so this stays a MotionValue map rather
-   * than latched state.
-   */
-  const panelGround = useTransform(flood, [0, 0.0005], [1, 0]);
   const sinkY = useTransform(flood, [0, 1], [0, 46]);
   const sinkScale = useTransform(flood, [0, 1], [1, 0.93]);
   /**
@@ -501,23 +494,17 @@ export function WordStack() {
                  draws the water is over the white half and under the type. A
                  full-section canvas drops in here unchanged.
 
-                 ⬅️ THE PLACEHOLDER IS GONE. `FloodLayer` was an ANALYTIC
-                 surface — a tilt, a level and three sines — and the owner said
-                 plainly what was wrong with it: *"you did a lazy job and didnt
-                 make the block actually look like it suddenly turned into
-                 water"*. That was never a tuning problem. There is no
-                 closed-form curve for a mass losing its corners, so no amount
-                 of retuning a sum of sines could have produced one; it needed a
-                 real 2D fluid, and a real 2D fluid is its own component with
-                 its own solver.
-
-                 `LiquidFlood` takes the slot with the SAME two props, because
-                 `flood-contract.ts` is the only thing the two sides share:
-                 this file owns the scroll, the panels and the stacking order
-                 and knows nothing about how the water is drawn; the flood owns
-                 the water and knows nothing about scroll tracks or word
-                 timings. Swapping the renderer touched two lines here. */}
-          <LiquidFlood progress={flood} geometry={geometry} />
+                 ⛔ THE PLACEHOLDER IS A PLACEHOLDER. `FloodLayer` is an
+                 analytic surface — a tilt, a level and three sines — and the
+                 owner has said plainly that it does not read as a block
+                 becoming liquid: *"you did a lazy job and didnt make the block
+                 actually look like it suddenly turned into water"*. He is
+                 right, and it is not a tuning problem: there is no closed-form
+                 curve for a mass losing its corners. A real 2D fluid lands in
+                 `components/landing/LiquidFlood.tsx` and takes this slot with
+                 the SAME two props; see `flood-contract.ts`, which is the only
+                 thing the two sides share. */}
+          <FloodLayer progress={flood} geometry={geometry} />
 
           {/* ── RIGHT PANEL, BLUE: the stack, in its BOTTOM-RIGHT corner,
                  PILING UPWARD. Owner: *"the text should stack from the bottom
@@ -547,49 +534,12 @@ export function WordStack() {
               and OPACITY change, so the stack never reflows mid-scroll — the
               one thing that would guarantee dropped frames on a 500svh
               track. ── */}
-          <div className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-4 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-6">
-            {/* ═══ THE PANEL'S GROUND, AND WHY IT IS NO LONGER `style` ON THE
-                   CONTAINER ═════════════════════════════════════════════════
-                Owner, on the old build: *"how is water frozen on the right"*.
-
-                The flood does not merely sweep ACROSS the blue panel — it
-                COLLAPSES it: the sim's whole first beat is this rectangle
-                losing its corners and slumping left. But the panel was
-                painting its own opaque blue at `z-20`, one layer ABOVE the
-                flood at `z-10`, so the column the sim was collapsing stayed
-                hidden behind a rectangle that never moved. The water looked
-                frozen on the right because the right WAS frozen: it was a
-                `background` declaration, not water.
-
-                So the ground becomes its own layer and gets out of the way the
-                instant the sim takes over. `LiquidFlood` draws this exact
-                rectangle itself while `progress < 0.035`, which is what makes
-                the hand-off invisible — the contract's rule that the renderer
-                be pixel-identical to the plain 50/50 split at 0 is what buys
-                this fade the right to be so abrupt.
-
-                ⚠️ THE WORDS DO NOT FADE WITH IT, WHICH IS THE WHOLE REASON
-                THIS IS TWO ELEMENTS. Owner: *"the wave should start first and
-                blue should cover the screen before the text fades"*. The words
-                ride ON the water the whole way across (`wordsClear`, which
-                runs later and on the flood's own timeline); only the GROUND
-                they were sitting on goes.
-
-                ⚠️ IT COVERS THE PHONE LAYOUT TOO — this is the same element in
-                both arrangements. Side by side it is the right panel; stacked
-                it is the bottom band, because the parent is
-                `flex-col md:flex-row` and this is its second child. One fade,
-                both layouts, no `matchMedia`. */}
-            <motion.div
-              aria-hidden="true"
-              className="absolute inset-0"
-              style={{ background: PANEL, opacity: panelGround }}
-            />
-            {/* ⚠️ `relative` IS LOAD-BEARING. Its sibling above is absolutely
-                positioned; a non-positioned block would paint UNDER it and the
-                words would vanish behind their own background. */}
+          <div
+            className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-4 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-6"
+            style={{ background: PANEL }}
+          >
             <motion.ol
-              className="relative flex w-full flex-col-reverse text-end"
+              className="flex w-full flex-col-reverse text-end"
               style={{ opacity: wordsClear, willChange: "opacity" }}
             >
               {words.map((word, i) => (
@@ -790,3 +740,148 @@ function SceneLayer({
 }
 
 /* ─── The flood ───────────────────────────────────────────────────────────── */
+
+/**
+ * THE TRANSITION INTO SECTION THREE.
+ *
+ * Owner, 2026-09-03: *"when you reach the bottom of the second section the
+ * blue from the right section should flood and cover the screen like water and
+ * thats the transition to the 3rd section"*.
+ *
+ * ═══ THE STACKING ORDER IS THE WHOLE TRICK ═════════════════════════════════
+ * This layer sits at `z-10`, ABOVE the white scene panel (`z-0`) and BELOW the
+ * blue word panel (`z-20`). So it can be a plain full-viewport rectangle of
+ * the panel colour that slides in from off-screen: while it is over the blue
+ * half it is invisible, because it IS that blue; it becomes visible only as it
+ * crosses the seam onto the white; and it never paints over the words, which
+ * are above it. No clip-path against a moving boundary, no mask, no second
+ * copy of the type.
+ *
+ * ═══ WHY THE EDGE IS TWO PATHS AND NOT ONE ═════════════════════════════════
+ * One sine edge translating sideways reads as a piece of card being pushed
+ * across the screen — the shape never changes, so the eye reads it as a rigid
+ * object. Two crest sets of different amplitude and wavelength, sliding
+ * ALONG the edge at different rates as the flood advances, never repeat the
+ * same silhouette twice. Both are the same solid colour, so the overlap is
+ * invisible and only the union — the leading edge — is ever seen.
+ *
+ * ⛔ TRANSFORM ONLY. The paths are static geometry; what moves is a
+ * `translate` on each wave group and one on the body. Re-generating a `d`
+ * attribute per frame would put path parsing on the scroll thread, which is
+ * the one thing a scrubbed 500svh section cannot afford.
+ *
+ * ⚠️ TWO ORIENTATIONS, CHOSEN IN CSS AND NOT IN JAVASCRIPT. At `md` and up the
+ * panels are side by side, so the water comes in from the side; below `md`
+ * they are stacked with the blue underneath, so it comes up from the bottom —
+ * owner: the same flood, from where the blue actually is. `hidden md:block`
+ * and `md:hidden` pick between them, which means no `matchMedia`, no
+ * hydration branch and no resize listener.
+ */
+function FloodLayer({ progress: flood }: FloodRendererProps) {
+  /**
+   * ⚠️ SPRING FIRST, THEN EASE. Owner: *"it needs to be fluid ... it must
+   * never snap or jump"*.
+   *
+   * Two problems, two fixes, neither doing the other's job:
+   *
+   *   · Lenis delivers sub-pixel jitter on a slow trackpad drag and a large
+   *     step on a fast flick. Bound straight to the surface, the water twitches
+   *     at low speed and jumps at high speed. `useSpring` gives it mass: it
+   *     lags a sudden input and catches up smoothly, which is both what fixes
+   *     the stutter and what a body of water actually does.
+   *   · A LINEAR map of scroll to position makes the water move at a constant
+   *     rate, which water never does. `floodAdvance` is an ease-in-out cubic
+   *     on top, and it finishes at `WORD_STACK_FLOOD.cover` rather than at 1 —
+   *     that surplus is the word fade and the hand-off tail.
+   */
+  const smooth = useSpring(flood, {
+    stiffness: 90,
+    damping: 26,
+    mass: 0.55,
+    restDelta: 0.0005,
+  });
+  const advance = useTransform(smooth, floodAdvance);
+  /**
+   * ⛔ NOTHING IS DRAWN AT PROGRESS 0. Owner, on the frame before the
+   * transition: *"also why is there already a corner poking out"*.
+   *
+   * `waterLevel(0)` is 0 now, which already puts the surface exactly through
+   * the seam's foot — but "exactly" is one rounding error away from a visible
+   * wedge, and this section sits above four viewports of scrolling where any
+   * such wedge is on screen the whole time. The opacity ramp makes it
+   * structural instead of arithmetic: at 0 there is provably no ink.
+   */
+  const ink = useTransform(advance, [0, 0.008], [0, 1]);
+
+  /* The four numbers the surface is made of. */
+  const level = useTransform(advance, waterLevel);
+  const tilt = useTransform(advance, waterTilt);
+  const ripple = useTransform(advance, waterRipple);
+  const phase = useTransform(advance, waterPhase);
+
+  /**
+   * ⚠️ THE `d` IS REBUILT EVERY FRAME, AND THAT IS A DELIBERATE EXCEPTION TO
+   * THIS SECTION'S "transform and opacity only" RULE — the one place in it.
+   *
+   * A surface that LEVELS OUT cannot be a static path being moved: flattening
+   * a curve is not a translation, a rotation or a scale. Two earlier versions
+   * respected the rule by animating rigid shapes, and the owner rejected both
+   * in the same words — they read as cardboard, because that is what a rigid
+   * shape is. The cost here is bounded and small: 72 samples, four `d`
+   * attribute writes per frame, and no layout or style recalculation of
+   * anything else on the page.
+   */
+  const paths = useTransform(
+    [level, tilt, ripple, phase],
+    ([l, t, r, p]: number[]) => waterPaths(l, t, r, p),
+  );
+  const body = useTransform(paths, (p) => p.body);
+  const band = useTransform(paths, (p) => p.band);
+  const crest = useTransform(paths, (p) => p.crest);
+  const foam = useTransform(paths, (p) => p.foam);
+
+  return (
+    <motion.svg
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+      style={{ opacity: ink }}
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+    >
+      {/* ⛔ ONE SHAPE. Owner: *"the blue on the right should turn into liquid
+          and swish around and level itself out until it fills to the top"*.
+          Not a front plus a pool, not a waterfall plus a puddle — one closed
+          body whose top edge is the surface, painted in three flat tones.
+
+          ⚠️ THE ORDER IS THE PAINTING, back to front the way a brush works:
+          body, then the tone laid under the surface, then the drawn crest,
+          then the foam on top of everything. A contour UNDER a highlight is a
+          render artefact, not a drawing. */}
+      <motion.path d={body} fill="var(--landing-blue)" />
+      {/* The lighter band just below the surface: what gives the mass depth
+          without a gradient. */}
+      <motion.path
+        d={band}
+        fill="none"
+        stroke={FLOOD_TONES.band}
+        strokeWidth={5}
+        strokeLinecap="round"
+        opacity={0.5}
+        vectorEffect="non-scaling-stroke"
+      />
+      {/* The thin white highlight along the crest — the hand-drawn line. */}
+      <motion.path
+        d={crest}
+        fill="none"
+        stroke={FLOOD_TONES.foam}
+        strokeWidth={2.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity={0.9}
+        vectorEffect="non-scaling-stroke"
+      />
+      {/* Spray, where the surface meets the walls and where it is steepest. */}
+      <motion.path d={foam} fill={FLOOD_TONES.foam} opacity={0.85} />
+    </motion.svg>
+  );
+}

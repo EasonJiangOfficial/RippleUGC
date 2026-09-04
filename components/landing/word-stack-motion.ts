@@ -374,7 +374,7 @@ export function sceneOutroOpacity(p: number): number {
  *
  *   0 .. cover        the water advances and covers the whole viewport,
  *                     WITH the four words riding on top of it (the stack is
- *                     `z-20`, the flood `z-10` — see `LiquidFlood`)
+ *                     `z-20`, the flood `z-10` — see `FloodLayer`)
  *   cover .. clear[1] only now do the words fade out, on scroll
  *   clear[1] .. 1     a plain blue frame, nothing on it, which is what
  *                     section three's ribbon descends onto
