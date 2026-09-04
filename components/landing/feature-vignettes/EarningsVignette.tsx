@@ -1,55 +1,36 @@
 "use client";
 
 /**
- * VIGNETTE — FINANCE AND METRIC TRACKING.
+ * FINANCES — the real numbers, arriving.
  *
- * Two real screens compressed into one picture, because in the product they
- * are two clicks apart and on the card they are one idea: the earnings figure
- * and paid-day tint from `/finances` (captured off
- * `/review/harness/finances-earnings-calendar` — tinted cells at #dcefe4, the
- * green figure at #136c33, hairline day cells, the stat tiles along the
- * bottom), and the views curve from `/dashboard`.
+ * The screenshot is `/finances` for the seeded creator: `$2,191.81` total
+ * earned, `$98.87` this month, `$35.35` average per video, 62 videos, and the
+ * earnings calendar with its tinted paid day underneath.
  *
- * ═══ THE TWO ANIMATIONS, AND WHY NEITHER IS A REACT RENDER ═════════════════
- * A drawn line and a counting number are the two motions that most often ship
- * as `setState` in a `requestAnimationFrame`, i.e. sixty renders a second, six
- * cards at once.
+ * ⚠️ THE COUNTER TICKS TO THE NUMBER THAT IS PRINTED BEHIND IT. `$2,191.81` is
+ * not a marketing figure, it is what this account has earned in the seed, and
+ * the overlay chip counts to exactly it — so a visitor who pauses on the card
+ * reads the same total in the moving layer and the still one. A rounder,
+ * bigger number here would be a revenue claim, and that needs the owner, not
+ * a nicer-looking constant.
  *
- *   · THE LINE uses SVG `pathLength` with `stroke-dasharray`, animated by
- *     framer-motion straight onto the attribute. No React, no geometry maths,
- *     and it is correct at any width because `pathLength="1"` normalises the
- *     path to a unit length whatever its real one is.
- *   · THE COUNTERS write `textContent` from a motion-value subscription in an
- *     effect. The SETTLED value is what renders on the server and on the first
- *     client pass, so the markup is complete before a single frame runs —
- *     which is also why the test can read the final figures, and why a
- *     reduced-motion visitor simply never has the effect do anything.
- *
- * ⚠️ THE FIGURES ARE THE SEEDED DEV NUMBERS, NOT INVENTED CLAIMS. $345.00 this
- * month and 2.6K on the top video are what the local seed renders. Nothing on
- * this card is a promise about what a creator earns, and it must not become
- * one: if this ever needs to show a bigger number, that is a marketing claim
- * and it needs the owner, not a nicer-looking constant.
+ * ⚠️ THE COUNTER WRITES `textContent`, NOT STATE. Sixty renders a second, six
+ * cards deep, on a page already running a WebGL hero. The SETTLED figure is
+ * what renders on the server and on the first client pass, so the markup is
+ * complete before a frame runs and reduced motion simply never starts it.
  */
 
 import { animate, motion, useMotionValue } from "framer-motion";
 import { useEffect, useRef } from "react";
 
-import { MiniBar, VP } from "./vignette-chrome";
+import { BEAT, OVERLAY_CARD, Overlay, SP, ScreenVignette } from "./screen-vignette";
 
-/** The settled values. Rendered as text on the server; counted up on the client. */
-const MONEY_TO = 345;
-const VIEWS_TO = 2.6;
+/** The seeded account's real total, as printed on the screen behind this. */
+const TOTAL = 2191.81;
+const money = (v: number) =>
+  `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** The views curve. `pathLength="1"` makes the draw independent of its length. */
-const SPARK_D =
-  "M0 40 L14 36 L28 38 L42 28 L56 30 L70 20 L84 23 L98 12 L112 15 L126 5";
-
-function useCountUp(
-  to: number,
-  format: (v: number) => string,
-  reduced: boolean,
-) {
+export default function EarningsVignette({ reduced }: { reduced: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const mv = useMotionValue(0);
 
@@ -57,158 +38,63 @@ function useCountUp(
     if (reduced) return;
     const node = ref.current;
     if (!node) return;
-    const unsubscribe = mv.on("change", (v) => {
-      node.textContent = format(v);
+    const stop = mv.on("change", (v) => {
+      node.textContent = money(v);
     });
-    const controls = animate(mv, to, {
-      duration: 1.6,
+    const controls = animate(mv, TOTAL, {
+      duration: 1.5,
       ease: [0.16, 1, 0.3, 1],
       repeat: Infinity,
-      repeatDelay: 2.2,
+      repeatDelay: 2.8,
       repeatType: "loop",
     });
     return () => {
       controls.stop();
-      unsubscribe();
-      // Put the settled figure back, so a card that scrolls out mid-count is
-      // never frozen on a partial number.
-      node.textContent = format(to);
+      stop();
+      // A card scrolled away mid-count must never be frozen on a part number.
+      node.textContent = money(TOTAL);
     };
-  }, [mv, to, format, reduced]);
-
-  return ref;
-}
-
-const money = (v: number) => `$${v.toFixed(2)}`;
-const views = (v: number) => `${v.toFixed(1)}K`;
-
-export default function EarningsVignette({ reduced }: { reduced: boolean }) {
-  const moneyRef = useCountUp(MONEY_TO, money, reduced);
-  const viewsRef = useCountUp(VIEWS_TO, views, reduced);
+  }, [mv, reduced]);
 
   return (
-    <div
-      className="relative h-full w-full overflow-hidden rounded-card p-4"
-      style={{ background: VP.canvas, border: `1px solid ${VP.hairline}` }}
+    <ScreenVignette
+      screen="earnings"
+      // i18n-exempt: describes a screenshot of the product's own screen
+      alt="Ripple finances, showing earnings per UGC deal"
+      reduced={reduced}
+      reveal
     >
-      {/* ── The two figures ─────────────────────────────────────────── */}
-      <div className="mb-3 flex items-end gap-5">
-        <div>
-          <span className="mb-1 block text-[8px] font-semibold uppercase tracking-[0.09em]" style={{ color: VP.dim }}>
-            {/* i18n-exempt: a simulated stat label inside a picture of the product */}
-            This month
-          </span>
-          <span
-            ref={moneyRef}
-            className="block text-[19px] font-bold leading-none tabular-nums"
-            style={{ color: VP.success }}
-          >
-            {money(MONEY_TO)}
-          </span>
-        </div>
-        <div>
-          <span className="mb-1 block text-[8px] font-semibold uppercase tracking-[0.09em]" style={{ color: VP.dim }}>
-            {/* i18n-exempt: a simulated stat label inside a picture of the product */}
-            Top video
-          </span>
-          <span
-            ref={viewsRef}
-            className="block text-[19px] font-bold leading-none tabular-nums"
-            style={{ color: VP.ink }}
-          >
-            {views(VIEWS_TO)}
-          </span>
-        </div>
-      </div>
+      {/* The counter, sitting over the real Total Earned card. */}
+      <Overlay x={3.5} y={30}>
+        <motion.span
+          ref={ref}
+          className="block text-[22px] font-bold leading-none tabular-nums sm:text-[26px]"
+          style={{ color: SP.ink }}
+          initial={reduced ? false : { opacity: 0 }}
+          animate={reduced ? { opacity: 1 } : { opacity: [0, 1, 1] }}
+          transition={reduced ? { duration: 0 } : { ...BEAT, times: [0, 0.2, 1] }}
+        >
+          {money(TOTAL)}
+        </motion.span>
+      </Overlay>
 
-      {/* ── The views curve, drawing itself ─────────────────────────── */}
-      <div
-        className="mb-3 rounded-control px-2.5 pb-2 pt-2.5"
-        style={{ background: VP.paper, border: `1px solid ${VP.hairline}` }}
-      >
-        <svg viewBox="0 0 126 46" className="h-[46px] w-full" aria-hidden="true">
-          <defs>
-            <linearGradient id="fc-spark-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={VP.primary} stopOpacity="0.22" />
-              <stop offset="100%" stopColor={VP.primary} stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <motion.path
-            d={`${SPARK_D} L126 46 L0 46 Z`}
-            fill="url(#fc-spark-fill)"
-            initial={reduced ? false : { opacity: 0 }}
-            animate={reduced ? { opacity: 1 } : { opacity: [0, 0, 1] }}
-            transition={
-              reduced
-                ? undefined
-                : { duration: 1.8, repeat: Infinity, repeatDelay: 2, times: [0, 0.55, 1] }
-            }
-          />
-          <motion.path
-            d={SPARK_D}
-            fill="none"
-            stroke={VP.primary}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            pathLength={1}
-            initial={reduced ? false : { pathLength: 0 }}
-            animate={reduced ? { pathLength: 1 } : { pathLength: [0, 1, 1] }}
-            transition={
-              reduced
-                ? undefined
-                : {
-                    duration: 1.8,
-                    repeat: Infinity,
-                    repeatDelay: 2,
-                    times: [0, 0.62, 1],
-                    ease: [0.16, 1, 0.3, 1],
-                  }
-            }
-          />
-        </svg>
-      </div>
-
-      {/* ── The paid days off the real earnings calendar ────────────── */}
-      <div className="grid grid-cols-7 gap-1">
-        {Array.from({ length: 14 }, (_, i) => {
-          const paid = [2, 5, 9, 11].includes(i);
-          return (
-            <motion.div
-              key={i}
-              className="flex h-[22px] items-center justify-center rounded-badge"
-              style={{
-                background: paid ? VP.successTint : VP.paper,
-                border: `1px solid ${paid ? "rgba(19, 108, 51, 0.22)" : VP.hairline}`,
-              }}
-              initial={reduced ? false : { opacity: paid ? 0.35 : 1 }}
-              animate={
-                reduced || !paid ? { opacity: 1 } : { opacity: [0.35, 1, 1] }
-              }
-              transition={
-                reduced || !paid
-                  ? undefined
-                  : {
-                      duration: 1.6,
-                      repeat: Infinity,
-                      repeatDelay: 2.2,
-                      delay: i * 0.05,
-                      times: [0, 0.4, 1],
-                    }
-              }
-            >
-              {paid ? (
-                <span
-                  className="block h-[4px] w-[10px] rounded-full"
-                  style={{ background: VP.success }}
-                />
-              ) : (
-                <MiniBar w={8} h={3} tone={0.06} />
-              )}
-            </motion.div>
-          );
-        })}
-      </div>
-    </div>
+      {/* The day's takings landing, in the calendar's own green. */}
+      <Overlay x={3.5} y={72}>
+        <motion.span
+          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold leading-none"
+          style={{ background: SP.successTint, color: SP.success }}
+          initial={reduced ? false : { opacity: 0, y: 12 }}
+          animate={
+            reduced ? { opacity: 1, y: 0 } : { opacity: [0, 1, 1], y: [12, 0, 0] }
+          }
+          transition={
+            reduced ? { duration: 0 } : { ...BEAT, delay: 0.7, times: [0, 0.4, 1] }
+          }
+        >
+          {/* i18n-exempt: the exact figure the screenshot prints for this month */}
+          + $98.87
+        </motion.span>
+      </Overlay>
+    </ScreenVignette>
   );
 }

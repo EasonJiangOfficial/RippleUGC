@@ -27,6 +27,8 @@
  *     must collapse to a cascade rather than to "everything at once".
  *   • REDUCED MOTION IS A SETTLED FRAME. Not a shorter animation, not a fade.
  */
+import { existsSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -97,12 +99,15 @@ describe("FeatureCards — what renders", () => {
       container.querySelector("#feature-cards-heading")?.contains(display[0]),
     ).toBe(true);
 
-    // One pixel-serif eyebrow per card, and no more.
-    const pixel = container.querySelectorAll(".font-pixel");
-    expect(pixel.length).toBe(FEATURE_CARDS.length);
-    expect([...pixel].map((n) => n.textContent)).toEqual(
-      FEATURE_CARDS.map((c) => c.eyebrow),
+    // ⛔ NO PIXEL FACE AT EYEBROW SIZE. Owner ruling, 2026-09-03: PP Mondwest
+    // only at >=16px, where its pixel grid is actually visible; an 11px
+    // eyebrow set in it just reads as an arbitrary serif. The eyebrows are
+    // Inter, uppercase, tracked — and there is still exactly one per card.
+    expect(container.querySelectorAll(".font-pixel").length).toBe(0);
+    const eyebrows = [...container.querySelectorAll(".uppercase")].filter((n) =>
+      FEATURE_CARDS.some((c) => c.eyebrow === n.textContent),
     );
+    expect(eyebrows.length).toBe(FEATURE_CARDS.length);
 
     // ⛔ No mono anywhere a visitor reads, and no second sans.
     expect(container.querySelectorAll(".font-mono").length).toBe(0);
@@ -389,6 +394,52 @@ describe("FeatureCards — the vignette magnification", () => {
     for (const c of FEATURE_CARDS) {
       expect(vignetteScale(c.span)).toBeGreaterThanOrEqual(1);
       expect(vignetteScale(c.span)).toBeLessThanOrEqual(1.5);
+    }
+  });
+});
+
+describe("FeatureCards — the heading and the real screens", () => {
+  it("keeps the heading on one line and drops the sub-line", () => {
+    // Owner, 2026-09-03: *"why did you put ugc on a separate line, also remove
+    // the subtext"*. `whitespace-nowrap` is what actually holds the line; the
+    // old `max-w-[42rem]` cap is what broke it, so its absence is asserted too.
+    const { container } = render(<FeatureCards />);
+    const h2 = container.querySelector("#feature-cards-heading")!;
+    expect(h2.className).toContain("whitespace-nowrap");
+    expect(h2.className).not.toContain("max-w-[42rem]");
+    // It may still wrap on a narrow phone, and only there.
+    expect(h2.className).toContain("max-[900px]:whitespace-normal");
+    // The sub-line is deleted, not hidden.
+    expect(container.textContent).not.toContain("The rest of Ripple");
+  });
+
+  it("shows a real screenshot in every well, with a described alt", () => {
+    // ⛔ THE DEFECT THIS PREVENTS SHIPPED ONCE. Owner: *"these animations dont
+    // even look like theyre referencing real pages on the site"*. The wells
+    // were hand-drawn wireframes made of grey bars. Every card must now carry
+    // a capture of the real product, and it must be described — it is a
+    // picture of a screen, never decoration.
+    const { container } = render(<FeatureCards />);
+    const imgs = [...container.querySelectorAll("img")];
+    expect(imgs.length).toBeGreaterThanOrEqual(FEATURE_CARDS.length);
+    for (const card of FEATURE_CARDS) {
+      const hit = imgs.find((i) =>
+        (i.getAttribute("src") ?? "").includes(`/landing/features/${card.vignette}.webp`),
+      );
+      expect(hit, `no real screenshot for ${card.id}`).toBeTruthy();
+      expect((hit!.getAttribute("alt") ?? "").length).toBeGreaterThan(8);
+    }
+  });
+
+  it("ships every screenshot the cards ask for", () => {
+    // A card renders perfectly with a hole in it when its src 404s — the same
+    // silent failure the brand-ribbon suite guards against for its logos.
+    for (const card of FEATURE_CARDS) {
+      const f = join(process.cwd(), "public", "landing", "features", `${card.vignette}.webp`);
+      expect(existsSync(f), `missing ${f}`).toBe(true);
+      // Keep the page light: these are decorative-weight assets on a landing
+      // page, and one oversized capture is how that budget goes.
+      expect(statSync(f).size).toBeLessThan(300 * 1024);
     }
   });
 });

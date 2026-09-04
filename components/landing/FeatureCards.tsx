@@ -281,7 +281,7 @@ export default function FeatureCards({
       <div className="mx-auto w-full max-w-[1400px] px-5 py-20 sm:px-8 md:py-28 lg:px-12">
         {/* ═══ THE HEADING, TOP LEFT ════════════════════════════════════ */}
         <motion.header
-          className="mb-10 max-w-[42rem] md:mb-14"
+          className="mb-10 md:mb-14"
           initial={
             reduced || pinned ? false : { opacity: 0, y: WAVE_RISE_PX * 0.5 }
           }
@@ -297,45 +297,47 @@ export default function FeatureCards({
               : { ...WAVE_SPRING, delay: HEADING_LEAD_S * 0.25 }
           }
         >
+          {/* ⚠️ ONE LINE, AND THE SIZE IS WHAT ENFORCES IT. Owner, 2026-09-03:
+              *"why did you put ugc on a separate line, also remove the
+              subtext"*. It was not a deliberate break — the header was capped
+              at `max-w-[42rem]` and 72px type simply did not fit, so "UGC"
+              wrapped. Two changes, and BOTH are needed: the width cap is gone,
+              and the type is a `clamp()` again rather than the fixed 72px
+              `.text-display`, because a fixed size cannot be "as large as fits
+              on one line" across every viewport.
+
+              ⛔ SO THIS IS THE ONE PLACE THE DISPLAY ROLES DO NOT FIT, and the
+              trade is recorded rather than hidden: `.text-display` carries the
+              sanctioned 700 weight, and a `clamp()` cannot, because
+              `tailwind.config.ts` caps the `font-` scale at 590. The weight is
+              therefore set as an inline literal — the same 700 those classes
+              use, at a size that is never below their 40px floor (the clamp
+              minimum is 2rem = 32px only under ~470px, where the heading is
+              allowed to wrap anyway).
+
+              `text-wrap: balance` is deliberately NOT used: it would let the
+              browser re-break the line, which is the thing being prevented. */}
           <h2
             id="feature-cards-heading"
-            /**
-             * ⚠️ `font-extrabold` HERE WAS A LIE AND THE BROWSER TOLD ME SO.
-             * `tailwind.config.ts` clamps the ENTIRE `font-` weight scale at
-             * 590 — deliberately, so no utility can put 700 on small text —
-             * so `font-extrabold` computed to 590, not 800. Measured, not
-             * assumed: `getComputedStyle(h2).fontWeight === "590"`.
-             *
-             * The owner asked for Inter HEAVY, and `app/globals.css` already
-             * has the one sanctioned way to get it: 700 exists only as a
-             * literal inside `.text-heading-1` (48) / `.text-hero` (64) /
-             * `.text-display` (72), which carry their own size, so "weight
-             * above 590 only at 40px and up" holds by construction. Spending
-             * those three roles across the breakpoints buys the real 700 AND
-             * the Notion tracking they were tuned with — which an arbitrary
-             * `clamp()` plus a guessed `tracking-[]` was approximating badly.
-             */
-            className="text-heading-1 md:text-hero lg:text-display"
-            style={{ color: "#08090a" }}
+            className="whitespace-nowrap text-[clamp(2rem,5.55vw,4.6rem)] leading-[1.04] tracking-[-0.032em] max-[900px]:whitespace-normal"
+            style={{ color: "#08090a", fontWeight: 700 }}
           >
-            {/* ⚠️ ONE ITALIC SERIF WORD, AND IT IS "EVERYTHING". Owner ruling,
-                2026-09-03: *"Optimize Everything UGC in Inter heavy with at
-                most one italic Editorial New word if it earns it"*. It earns
-                it here because "Everything" is the word carrying the claim —
-                the section's whole job is "there is more of this product than
-                the four sections above showed you" — and because the hero
-                already sets the precedent with its italic "10x". "Optimize"
-                and "UGC" stay Inter: a serif verb reads decorative, and
-                setting an initialism in an italic serif makes it look like a
-                citation. */}
-            {/* ⚠️ THE HEADING IS SPLIT ON THE ACCENT WORD, NOT ON THREE KEYS.
-                One key, rendered by splitting on the word the italic lands on
-                — copied verbatim from `HeroRivers.tsx`, which does exactly
-                this for its "10x", and for its reason: three keys would force
-                every translator to preserve an English word ORDER, and a
-                locale that renders the claim differently would have nowhere
-                to put the accent. Split this way, a locale that has no such
-                word simply renders flat and nothing breaks. */}
+            {/* ⚠️ ONE ITALIC SERIF WORD, AND IT IS "EVERYTHING". Owner ruling:
+                *"Optimize Everything UGC in Inter heavy with at most one
+                italic Editorial New word if it earns it"*. It earns it here
+                because "Everything" carries the claim — the section's job is
+                "there is more of this product than the sections above showed
+                you" — and the hero already sets the precedent with its italic
+                "10x". "Optimize" and "UGC" stay Inter: a serif verb reads
+                decorative, and an initialism in italic serif reads as a
+                citation.
+
+                Split on the accent word rather than into three keys, copied
+                from `HeroRivers.tsx` and for its reason: three keys would force
+                every translator to preserve an English word ORDER, and a locale
+                that renders the claim differently would have nowhere to put the
+                accent. Split this way, a locale with no such word renders flat
+                and nothing breaks. */}
             {/* i18n-exempt: pending catalogue key landing.featureCards.heading */}
             {"Optimize Everything UGC".split(/(Everything)/).map((chunk, i) =>
               chunk === "Everything" ? (
@@ -347,14 +349,10 @@ export default function FeatureCards({
               ),
             )}
           </h2>
-          <p
-            className="mt-4 text-[clamp(0.95rem,1.5vw,1.15rem)] leading-snug"
-            style={{ color: "#6a6866" }}
-          >
-            {/* i18n-exempt: pending catalogue key landing.featureCards.sub */}
-            The rest of Ripple: the small tools that do the work you were doing
-            by hand.
-          </p>
+          {/* ⛔ THE SUB-LINE IS GONE, NOT HIDDEN. Owner: *"also remove the
+              subtext"*. It read "The rest of Ripple: the small tools that do
+              the work you were doing by hand." The cards say that themselves,
+              six times over, with a screenshot each. */}
         </motion.header>
 
         {/* ═══ THE BENTO ════════════════════════════════════════════════
@@ -438,16 +436,24 @@ export default function FeatureCards({
                     ].join(", "),
                   }}
                 >
-                  {/* ── The pixel-serif eyebrow ────────────────────
-                      PP Mondwest, per the owner's type ruling. Uppercased in
-                      CSS, not in the string — see the note on `eyebrow` in
-                      `feature-cards-data.ts`. It also does real work beyond
-                      texture: six cards whose headlines all start with a
-                      product noun are hard to scan, and a one-word category
-                      above each gives the eye a rung before the name. */}
+                  {/* ── The eyebrow ───────────────────────────────
+                      ⚠️ THIS WAS PP MONDWEST AND IS NOW INTER, and the reason
+                      is a measurement, not a taste change. The pixel face DID
+                      load (verified: the element computed to `pixelSerif`) —
+                      but at 11px its pixel grid is smaller than a pixel, so
+                      the thing that makes it a pixel font is invisible and it
+                      reads as an arbitrary serif. Owner ruling, 2026-09-03:
+                      the pixel face is used only at >=16px where the pixels
+                      read as pixels; small eyebrows and kickers are Inter,
+                      uppercase, 11px, tracked.
+
+                      It still earns its place: six cards whose headlines all
+                      open with a product noun are hard to scan, and a
+                      one-word category above each gives the eye a rung before
+                      the name. */}
                   <span
-                    className="mb-3 block font-pixel text-[0.7rem] uppercase leading-none tracking-[0.14em]"
-                    style={{ color: "#0a66ed" }}
+                    className="mb-3 block font-sans text-[11px] font-semibold uppercase leading-none tracking-[0.14em]"
+                    style={{ color: "#6a6866" }}
                   >
                     {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.eyebrow */}
                     {card.eyebrow}

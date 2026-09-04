@@ -1,139 +1,91 @@
 "use client";
 
 /**
- * VIGNETTE — THE RIPPLE AGENT, typing an answer.
+ * AGENT — a reply arriving on the real research console.
  *
- * Reproduces `components/inspiration/AskPanelFullPage.tsx` in miniature: a
- * question from the creator, then the agent's reply arriving a line at a time
- * with a citation chip under it. The dark circular trigger in the corner is the
- * one captured from `/review/harness/ripple-agent-full` — it is the only part
- * of the agent a visitor has already seen, so it is the part that makes the
- * miniature recognisable.
+ * The screenshot is `/inspiration` signed in as the seeded creator: the real
+ * "Ask the research agent" console, its real input, and its real prompt chips
+ * — including *"Add 7 videos to Motion from the top trending Ai tool videos
+ * this week"*.
  *
- * ⚠️ THE TYPING IS A CLIP-PATH, NOT A CHARACTER TIMER. A per-character
- * `setState` is one React render per frame, six cards deep, on a page that is
- * already running a WebGL hero and two pinned scroll tracks. `inset()` on a
- * wrapper animates on the compositor and produces the identical picture — the
- * text is laid out once and progressively revealed — so the whole loop costs
- * no main-thread work after mount.
+ * ⚠️ THE OVERLAY ANSWERS THE CHIP THAT IS ACTUALLY ON SCREEN. The reply says
+ * seven videos and names Motion because the prompt visible underneath it asks
+ * for exactly that, and Motion is one of this account's real UGC deals. An
+ * overlay that answered a question the screenshot does not ask would be the
+ * same lie the grey bars were, just better dressed.
  */
 
 import { motion } from "framer-motion";
 
-import { LOOP, MiniAvatar, MiniBar, MiniPill, VP } from "./vignette-chrome";
+import { BEAT, OVERLAY_CARD, Overlay, SP, ScreenVignette } from "./screen-vignette";
 
 export default function AgentVignette({ reduced }: { reduced: boolean }) {
-  /** Reduced motion: the final frame, fully revealed, with no repeat. */
-  const reveal = reduced
-    ? { clipPath: "inset(0 0% 0 0)" }
-    : {
-        clipPath: ["inset(0 100% 0 0)", "inset(0 0% 0 0)"],
-      };
-
   return (
-    <div
-      className="relative h-full w-full overflow-hidden rounded-card px-4 pt-4"
-      style={{
-        background: VP.canvas,
-        border: `1px solid ${VP.hairline}`,
-      }}
+    <ScreenVignette
+      screen="agent"
+      // i18n-exempt: describes a screenshot of the product's own screen
+      alt="The Ripple research agent console"
+      reduced={reduced}
     >
-      {/* ── The creator's question ─────────────────────────────────── */}
-      <div className="mb-3 flex justify-end">
-        <div
-          className="max-w-[78%] rounded-card rounded-ee-badge px-2.5 py-2"
-          style={{ background: VP.primary }}
-        >
-          <span className="block h-[5px] w-[86px] rounded-full" style={{ background: "rgba(255,255,255,0.92)" }} />
-          <span className="mt-[5px] block h-[5px] w-[52px] rounded-full" style={{ background: "rgba(255,255,255,0.62)" }} />
-        </div>
-      </div>
-
-      {/* ── The agent's reply, revealed left to right ───────────────── */}
-      <div className="flex items-start gap-2">
-        <span
-          className="mt-[2px] flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full"
-          style={{ background: VP.ink }}
+      {/* The agent's reply, sliding up over the console it answers. */}
+      <Overlay x={5} y={54} className="w-[62%]">
+        <motion.div
+          className="flex items-start gap-2 rounded-control px-3 py-2.5"
+          style={OVERLAY_CARD}
+          initial={reduced ? false : { opacity: 0, y: 18 }}
+          animate={
+            reduced ? { opacity: 1, y: 0 } : { opacity: [0, 1, 1], y: [18, 0, 0] }
+          }
+          transition={reduced ? { duration: 0 } : { ...BEAT, times: [0, 0.34, 1] }}
         >
           <span
-            className="block h-[7px] w-[7px] rounded-full"
-            style={{ border: `1.5px solid ${VP.primary}` }}
-          />
-        </span>
+            className="mt-[1px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+            style={{ background: SP.ink }}
+          >
+            <span
+              className="block h-1.5 w-1.5 rounded-full"
+              style={{ border: `1.5px solid ${SP.primary}` }}
+            />
+          </span>
+          <span
+            className="text-[11px] font-medium leading-snug"
+            style={{ color: SP.ink }}
+          >
+            {/* i18n-exempt: a simulated agent answer to the prompt visible in the screenshot beneath it */}
+            Found 7 trending Ai tool videos. Added them to Motion.
+          </span>
+        </motion.div>
+      </Overlay>
 
-        <div
-          className="min-w-0 flex-1 rounded-card rounded-ss-badge px-2.5 py-2"
-          style={{ background: VP.paper, border: `1px solid ${VP.hairline}` }}
+      {/* The confirm affordance the real agent shows before it writes rows. */}
+      <Overlay x={5} y={78}>
+        <motion.span
+          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold leading-none"
+          style={{ background: SP.successTint, color: SP.success }}
+          initial={reduced ? false : { opacity: 0, scale: 0.9 }}
+          animate={
+            reduced
+              ? { opacity: 1, scale: 1 }
+              : { opacity: [0, 1, 1], scale: [0.9, 1, 1] }
+          }
+          transition={
+            reduced ? { duration: 0 } : { ...BEAT, delay: 0.5, times: [0, 0.4, 1] }
+          }
         >
-          <motion.div
-            className="space-y-[5px]"
-            initial={reduced ? false : { clipPath: "inset(0 100% 0 0)" }}
-            animate={reveal}
-            transition={reduced ? undefined : { ...LOOP, duration: 1.4 }}
-          >
-            <MiniBar w="100%" tone={0.14} />
-            <MiniBar w="92%" tone={0.14} />
-            <MiniBar w="64%" tone={0.14} />
-          </motion.div>
-
-          {/* The citation chip the real agent appends under a researched
-              answer (`components/inspiration/ask-citation-cards`). */}
-          <motion.div
-            className="mt-2 flex items-center gap-1.5"
-            initial={reduced ? false : { opacity: 0, y: 4 }}
-            animate={reduced ? { opacity: 1, y: 0 } : { opacity: [0, 1], y: [4, 0] }}
-            transition={
-              reduced ? undefined : { ...LOOP, duration: 0.4, delay: 1.3 }
-            }
-          >
-            <MiniPill tint="#e8effb" ink={VP.primary}>
-              <span
-                className="block h-[5px] w-[5px] rounded-full"
-                style={{ background: VP.primary }}
-              />
-              {/* i18n-exempt: a simulated citation count inside a picture of the product */}
-              <span>3</span>
-            </MiniPill>
-            <MiniBar w={54} tone={0.08} />
-          </motion.div>
-        </div>
-      </div>
-
-      {/* ── The typing indicator, under the reply ───────────────────── */}
-      <div className="ms-[26px] mt-2 flex items-center gap-1">
-        {[0, 1, 2].map((i) => (
-          <motion.span
-            key={i}
-            className="block h-[4px] w-[4px] rounded-full"
-            style={{ background: VP.dim }}
-            initial={false}
-            animate={reduced ? { opacity: 0.35 } : { opacity: [0.2, 0.9, 0.2] }}
-            transition={
-              reduced
-                ? undefined
-                : {
-                    duration: 1.1,
-                    repeat: Infinity,
-                    delay: i * 0.15,
-                    ease: "easeInOut",
-                  }
-            }
-          />
-        ))}
-      </div>
-
-      {/* ── A row of the creator's own context, cropped by the frame ── */}
-      <div
-        className="mt-4 flex items-center gap-2 rounded-t-control px-2.5 py-2"
-        style={{ background: VP.paper, border: `1px solid ${VP.hairline}`, borderBottom: "none" }}
-      >
-        {/* i18n-exempt: a simulated creator initial */}
-        <MiniAvatar seed="M" />
-        <MiniBar w={74} tone={0.12} />
-        <span className="ms-auto">
-          <MiniBar w={22} tone={0.08} />
-        </span>
-      </div>
-    </div>
+          <svg viewBox="0 0 10 10" className="h-2.5 w-2.5" aria-hidden="true">
+            <path
+              d="M1.6 5.2 4 7.4 8.4 2.6"
+              fill="none"
+              stroke={SP.success}
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {/* i18n-exempt: the real agent's own confirm affordance, shown in miniature */}
+          7 rows written to your planner
+        </motion.span>
+      </Overlay>
+    </ScreenVignette>
   );
 }
