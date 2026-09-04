@@ -1717,10 +1717,11 @@
      landing route only, and 56px of dead space above every anchor on every
      other route is the cost of that shortcut. */
   [data-landing-anchor] {
-    /* 12px of air above the pill plus the pill itself — `--nav-height` is 0
-       on the landing now (see the `html:has(.landing-nav)` rule), so this
-       is spelled out. */
-    scroll-margin-top: 68px;
+    /* The nav's height on every route, and never less than the floating
+       pill's clearance (12px of air plus the 56px pill) — `--nav-height` is 0
+       on the landing now (see the `html:has(.landing-nav)` rule), so the
+       token alone would scroll an anchor under the pill. */
+    scroll-margin-top: max(var(--nav-height), 68px);
   }
   /* ═══ THE LANDING PINS AT 0 (2026-09-03) ═══════════════════════════════════
      Owner, on the first pill build, over the word stack: *"Why is the space

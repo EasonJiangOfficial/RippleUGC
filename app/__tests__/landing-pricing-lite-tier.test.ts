@@ -539,7 +539,11 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
     expect(
       readFileSync(join(process.cwd(), "app/globals.css"), "utf8"),
     ).toMatch(
-      /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*var\(--nav-height\)/,
+      // 2026-09-03: the nav is a floating glass pill and `--nav-height` is 0
+      // on the landing, so the clearance is the token OR the pill's 68px,
+      // whichever is larger — the token alone would scroll the anchor under
+      // the pill.
+      /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*max\(var\(--nav-height\),\s*68px\)/,
     );
     // ⛔ THE ONE MOUNT SERVES BOTH STATES. `<EarningsFlow />` is the form for
     // a visitor who has not finished and its own reveal for one who has, so

@@ -183,8 +183,26 @@ export default function BrandRibbon() {
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const helixRef = useRef<HelixHandle | null>(null);
+  /**
+   * ⚠️ TWO CANVASES, ONE HELIX. The band has to pass IN FRONT OF the phone on
+   * its near pass and BEHIND it on the far one — that is what "the ribbon
+   * swirls around it" means, and one canvas cannot do it because a DOM element
+   * is either over a canvas or under it, never inside it.
+   *
+   * So the same geometry, the same atlas and the same config are drawn twice,
+   * each pass discarding the half of the cylinder it does not own (`u_sideSel`
+   * in `brand-ribbon-helix.ts`), into two stacked canvases with the phone
+   * between them. There is no second helix: `createHelix` is called twice with
+   * one extra argument, and both handles are driven by the same progress.
+   *
+   * ⚠️ The seam is at the SILHOUETTE, where the strip has rolled edge-on and
+   * measures about a pixel. The shader lets the two halves overlap slightly
+   * there rather than meet on an exact zero, so what lands on the seam is
+   * white over white and not a hairline of Klein blue.
+   */
+  const backCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const frontCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const helixRef = useRef<HelixHandle[]>([]);
   const [glReady, setGlReady] = useState(false);
 
   const { scrollYProgress } = useScroll({
@@ -277,9 +295,10 @@ export default function BrandRibbon() {
   // ── The helix ────────────────────────────────────────────────────────────
   useEffect(() => {
     if (reduced || !mounted) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    let handle: HelixHandle | null = null;
+    const back = backCanvasRef.current;
+    const front = frontCanvasRef.current;
+    if (!back || !front) return;
+    let handles: HelixHandle[] = [];
     let cancelled = false;
     const cfg = compact ? COMPACT_HELIX : DESKTOP_HELIX;
 
@@ -383,20 +402,31 @@ export default function BrandRibbon() {
       if (cancelled) return;
       const atlas = drawRunAtlas(images, BRANDS, label, cfg, `"${firstFamily}"`);
       if (!atlas) return;
-      handle = createHelix(canvas, atlas, cfg, KLEIN_RGB);
-      if (!handle) return;
-      helixRef.current = handle;
-      handle.setProgress(scrollYProgress.get());
+      const far = createHelix(back, atlas, cfg, KLEIN_RGB, -1);
+      const near = createHelix(front, atlas, cfg, KLEIN_RGB, 1);
+      // ⚠️ ALL OR NOTHING. Half a helix is worse than the SVG fallback, so if
+      // either context is refused the whole canvas layer stays hidden and the
+      // one that did come up is torn down again.
+      if (!far || !near) {
+        far?.destroy();
+        near?.destroy();
+        return;
+      }
+      handles = [far, near];
+      helixRef.current = handles;
+      for (const h of handles) h.setProgress(scrollYProgress.get());
       setGlReady(true);
     });
 
-    const onResize = () => handle?.resize();
+    const onResize = () => {
+      for (const h of handles) h.resize();
+    };
     window.addEventListener("resize", onResize);
     return () => {
       cancelled = true;
       window.removeEventListener("resize", onResize);
-      helixRef.current = null;
-      handle?.destroy();
+      helixRef.current = [];
+      for (const h of handles) h.destroy();
       setGlReady(false);
     };
   }, [compact, label, mounted, reduced, scrollYProgress]);
@@ -467,8 +497,12 @@ export default function BrandRibbon() {
   }, [paint, reduced, scrollYProgress]);
 
   useMotionValueEvent(scrollYProgress, "change", (p) => {
-    helixRef.current?.setProgress(p);
+    for (const h of helixRef.current) h.setProgress(p);
     if (!reduced && !glReady) paint(p);
+    // The fixed near-half canvas would otherwise outlive the pin by one nav
+    // height and paint over the checkerboard's first frame.
+    const front = frontCanvasRef.current;
+    if (front) front.style.visibility = p >= 0.999 ? "hidden" : "visible";
   });
 
   return (
@@ -502,13 +536,11 @@ export default function BrandRibbon() {
           opacity: reduced ? 1 : 0,
         }}
       >
-        <canvas
-          ref={canvasRef}
-          aria-hidden="true"
-          className="absolute inset-0 h-full w-full transition-opacity duration-500"
-          style={{ opacity: glReady ? 1 : 0, willChange: "opacity" }}
-        />
-
+        {/* ⚠️ PAINT ORDER IS DOCUMENT ORDER HERE, ON PURPOSE. Nothing in this
+            frame sets a `z-index` and nothing may: an `isolate` or a stacking
+            context on the sticky child is one of the two ways this pin breaks
+            (see `CheckerFlip.tsx`). So the sandwich is simply the DOM —
+            fallback, far half of the band, the phone, near half of the band. */}
         <svg
           className="absolute inset-0 h-full w-full transition-opacity duration-500"
           viewBox={`0 ${frame.viewBox.minY} ${frame.viewBox.width} ${frame.viewBox.height}`}
@@ -578,6 +610,43 @@ export default function BrandRibbon() {
             </g>
           </g>
         </svg>
+
+        {/* ⚠️ KEYED ON `compact`. The helix effect re-runs when the breakpoint
+            flips, and its cleanup LOSES the old contexts (see `destroy()` in
+            brand-ribbon-helix.ts). A lost context cannot be handed out again
+            by the same canvas, so the re-run needs new canvas elements — the
+            key remounts them. Without it the second run got the dead context
+            back and the band vanished (measured: 20 getContext calls, 2 lost). */}
+        <canvas
+          key={`back-${compact ? "c" : "w"}`}
+          ref={backCanvasRef}
+          aria-hidden="true"
+          className="absolute inset-0 h-full w-full transition-opacity duration-500"
+          style={{ opacity: glReady ? 1 : 0, willChange: "opacity" }}
+        />
+
+        {/* THE PHONE, ON THE HELIX AXIS, IS NOT IN THIS TREE. It is the one
+            real 3D phone (`Phone3D.tsx`, a fixed full-viewport canvas mounted
+            once in `LandingClient`) and it sits between these two halves by
+            z-order: the far half here, the phone's canvas above the page, and
+            the near half below made `fixed` above the phone while the frame
+            is pinned. */}
+
+        <canvas
+          key={`front-${compact ? "c" : "w"}`}
+          ref={frontCanvasRef}
+          aria-hidden="true"
+          data-ribbon-front=""
+          /* ⚠️ `fixed`, NOT `absolute`, AND THAT IS THE PHONE SANDWICH. The
+             near half of the band has to paint OVER the 3D phone, whose canvas
+             is fixed above the whole page (z-40). A fixed child escapes the
+             sticky frame and joins the root stacking context, where z-41 wins.
+             It is only visible while the frame is pinned (the frame's opacity
+             carries it) and it is switched off at the end of the track so it
+             can never paint over the checkerboard's first frame. */
+          className="pointer-events-none fixed inset-x-0 top-[var(--nav-height)] z-[41] h-[calc(100svh-var(--nav-height))] w-full transition-opacity duration-500"
+          style={{ opacity: glReady ? 1 : 0, willChange: "opacity" }}
+        />
 
         {/* The accessible copy of the band. Both the canvas and the SVG are
             `aria-hidden` — a screen reader has no use for a corkscrew of
