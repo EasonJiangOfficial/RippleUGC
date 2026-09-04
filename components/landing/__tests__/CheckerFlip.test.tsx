@@ -84,6 +84,25 @@ function everyCell(rows = ROWS, cols = COLS) {
   return out;
 }
 
+/**
+ * The wave field, rebuilt HERE out of {@link RIPPLE} alone — the ring's origin
+ * half a cell outside the bottom-left corner, the undulation along the bearing,
+ * normalised by the model's own slack. Nothing in it comes from the module
+ * under test, so an assertion against it is a real comparison rather than a
+ * restatement, and it is the only place the seam property can be stated
+ * honestly: the field takes a POINT and carries no per-cell term, so the value
+ * on a seam belongs to the seam and not to either neighbour.
+ */
+function fieldDelayFromConstants(x: number, y: number, rows: number, cols: number): number {
+  const dx = x + 0.5;
+  const dy = rows + 0.5 - y;
+  const r = Math.hypot(dx, dy) / Math.hypot(cols, rows);
+  const arrival =
+    r + RIPPLE.undulation * Math.sin(RIPPLE.crests * Math.atan2(dy, dx) + RIPPLE.travel * r);
+  const slack = RIPPLE.undulation + RIPPLE.jitter;
+  return (arrival + slack) / (1 + 2 * slack);
+}
+
 describe("CheckerFlip — the grid", () => {
   /**
    * The cells must divide the width EXACTLY. A grid with a ragged last column
@@ -434,17 +453,22 @@ describe("CheckerFlip — the three beats", () => {
         for (let row = 0; row < rows; row++) {
           for (let col = 1; col < cols; col++) {
             // The seam between (row, col-1) and (row, col), at a band height.
-            // ⚠️ AMENDED 2026-09-04, AND IT WAS A TAUTOLOGY BEFORE: both sides
-            // of this comparison were the identical expression, so it asserted
-            // `x === x` and would have passed on any implementation. The left
-            // cell reaches this seam as ITS right endpoint (`col - 1` plus one)
-            // and the right cell as ITS left endpoint (`col`); those are the
-            // arguments the paint loop actually passes, so those are what is
-            // compared now.
+            // ⚠️ REWRITTEN 2026-09-04, AND BOTH EARLIER FORMS WERE TAUTOLOGIES.
+            // The first compared one expression with itself; the "amendment"
+            // spelled the left side `col - 1 + 1`, which for an integer `col` is
+            // exactly `col` in IEEE754 — still `x === x`, still passing on any
+            // implementation. Respelling the arguments CANNOT fix it, because
+            // the paint loop genuinely passes the same argument from both cells.
+            // What actually makes the seam sound is that the field is a function
+            // of the POINT with no per-cell term, so each side is compared to
+            // the field rebuilt from the RIPPLE constants — and the per-cell
+            // alternative is shown below to fail this very comparison.
             const py = row + 0.375;
+            const onTheSeam = amplitudeAt(p, fieldDelayFromConstants(col, py, rows, cols));
             const fromLeft = amplitudeAt(p, pointDelay(col - 1 + 1, py, rows, cols));
             const fromRight = amplitudeAt(p, pointDelay(col, py, rows, cols));
-            expect(fromLeft).toBe(fromRight);
+            expect(fromLeft).toBe(onTheSeam);
+            expect(fromRight).toBe(onTheSeam);
           }
         }
       }
@@ -455,6 +479,29 @@ describe("CheckerFlip — the three beats", () => {
         expect(Math.abs(a - b)).toBeLessThan(1e-4);
       }
     }
+    // ⛔ TEETH. The comparison above is only worth running if something can
+    // fail it, so here is the thing that would: a field carrying a per-cell
+    // term — exactly what `rippleDelay` adds for the TURN, and what the
+    // per-tile painter this replaced used for the WATER. Two neighbours read
+    // such a field differently on the seam they share, neither of them reads
+    // the seam's own value, and the assertions above catch all three.
+    const slack = RIPPLE.undulation + RIPPLE.jitter;
+    const perCellField = (row: number, cellCol: number, x: number, y: number) =>
+      fieldDelayFromConstants(x, y, ROWS, COLS) +
+      (RIPPLE.jitter * cellJitter(row, cellCol)) / (1 + 2 * slack);
+    const seamRow = 2;
+    const seamCol = 3;
+    const seamY = seamRow + 0.375;
+    const at = 0.75;
+    const onTheSeam = amplitudeAt(at, fieldDelayFromConstants(seamCol, seamY, ROWS, COLS));
+    const jitteredLeft = amplitudeAt(at, perCellField(seamRow, seamCol - 1, seamCol, seamY));
+    const jitteredRight = amplitudeAt(at, perCellField(seamRow, seamCol, seamCol, seamY));
+    expect(jitteredLeft).not.toBe(jitteredRight);
+    expect(jitteredLeft).not.toBe(onTheSeam);
+    expect(jitteredRight).not.toBe(onTheSeam);
+    // …and it is a visible step, not a rounding hair: the two sides of that one
+    // seam would differ by more than a percent of full amplitude.
+    expect(Math.abs(jitteredLeft - jitteredRight)).toBeGreaterThan(0.01);
   });
 
   /** The field carries no jitter — jitter is per cell, and a per-cell offset is a step. */
@@ -612,30 +659,83 @@ describe("CheckerFlip — the three beats", () => {
 describe("CheckerFlip — the settled field is one region", () => {
   /**
    * ⛔ TWO CELLS SHARING AN EDGE MUST SNAP TO THE SAME INTEGER, OR THE UNION
-   * HAS AN INTERIOR BOUNDARY AND THE SEAM IS BACK. Checked on the fractional
-   * grids that produced the reported defect — 375/8 is 46.875 css — at every
-   * device pixel ratio the component will use (it caps at 3).
+   * HAS AN INTERIOR BOUNDARY AND THE SEAM IS BACK. Both neighbours reach that
+   * edge by the identical call, so comparing the call with itself proves
+   * nothing; what is asserted instead is the TILING the union needs — whole
+   * pixels, each the nearest one to the true edge, strictly increasing, every
+   * cell within a pixel of its true width, the run ending exactly on the
+   * canvas — on the fractional grids that produced the reported defect (375/8
+   * is 46.875 css) at every device pixel ratio the component will use (it caps
+   * at 3), with four broken snappers shown to fail it.
    */
   it("snaps a shared cell edge to the same whole device pixel from both sides", () => {
+    /**
+     * The tiling property, stated WITHOUT reference to how the snapper computes
+     * anything: every edge is a whole device pixel no more than half a pixel
+     * from the true geometric edge, the edges strictly increase, every cell is
+     * within one pixel of its true width, and the run ends exactly on the
+     * canvas the component sizes to. Because it takes the edge function as an
+     * argument, a deliberately broken snapper can be fed to it below and shown
+     * to fail — which is what makes a green run here a result.
+     *
+     * ⚠️ REWRITTEN 2026-09-04: the previous version asserted
+     * `snapEdge(col + 1, …) === snapEdge(col + 1, …)`, the same call on the
+     * same arguments, under a docblock claiming it proved shared edges match.
+     * That was `x === x`. Two neighbours DO reach this edge by the identical
+     * call, so the claim can only be carried by the tiling property itself.
+     */
+    const checkTiling = (
+      edge: (index: number) => number,
+      { cols, cell, dpr, width }: { cols: number; cell: number; dpr: number; width: number },
+    ) => {
+      expect(edge(0)).toBe(0);
+      let prev = edge(0);
+      for (let col = 0; col < cols; col++) {
+        const right = edge(col + 1);
+        expect(Number.isInteger(right)).toBe(true);
+        // A whole pixel, and the NEAREST one to where the edge really falls —
+        // so the union covers the geometry it is standing in for.
+        expect(Math.abs(right - (col + 1) * cell * dpr)).toBeLessThanOrEqual(0.5);
+        // Strictly forward, so no cell is empty or inverted…
+        expect(right).toBeGreaterThan(prev);
+        // …and none is more than a pixel off its true width, so the snapping
+        // cannot drift a whole column's worth of error into one cell.
+        expect(Math.abs(right - prev - cell * dpr)).toBeLessThan(1);
+        prev = right;
+      }
+      // No gap and no overlap anywhere across the row, and the union spans
+      // the whole canvas the component sizes to `Math.round(width * dpr)`.
+      expect(prev).toBe(Math.round(width * dpr));
+    };
+
     for (const [width, cols] of [[1440, 18], [375, 8], [900, 12], [1367, 18]] as const) {
       const cell = width / cols;
       for (const dpr of [1, 1.5, 2, 2.75, 3]) {
-        for (let col = 0; col < cols; col++) {
-          const right = snapEdge(col + 1, cell, dpr);
-          const nextLeft = snapEdge(col + 1, cell, dpr);
-          expect(right).toBe(nextLeft);
-          expect(Number.isInteger(right)).toBe(true);
-        }
-        // No gap and no overlap anywhere across the row, and the union spans
-        // the whole canvas the component sizes to `Math.round(width * dpr)`.
-        let covered = 0;
-        for (let col = 0; col < cols; col++) {
-          covered += snapEdge(col + 1, cell, dpr) - snapEdge(col, cell, dpr);
-        }
-        expect(covered).toBe(Math.round(width * dpr));
-        expect(snapEdge(0, cell, dpr)).toBe(0);
+        checkTiling((index) => snapEdge(index, cell, dpr), { cols, cell, dpr, width });
       }
     }
+
+    // ⛔ TEETH, on the fractional phone grid that produced the reported defect
+    // (375 / 8 = 46.875 css, 93.75 device pixels at DPR 2). Each of these is a
+    // snapper that was tried or is plausible, and each one FAILS the checks
+    // above — so those checks are not vacuous.
+    const phone = { cols: 8, cell: 375 / 8, dpr: 2, width: 375 };
+    const trueEdge = (index: number) => index * phone.cell * phone.dpr;
+    // (a) The per-cell painter this replaced: every cell rounds its own origin
+    //     and its own width, so a cell's right edge and its neighbour's left
+    //     edge drift apart — the 1px seam the review photographed.
+    expect(() =>
+      checkTiling(
+        (index) => (index === 0 ? 0 : Math.round(trueEdge(index - 1)) + Math.round(phone.cell * phone.dpr)),
+        phone,
+      ),
+    ).toThrow();
+    // (b) A snap that is a whole pixel but off by 0.4 of one.
+    expect(() => checkTiling((index) => Math.round(trueEdge(index) + 0.4), phone)).toThrow();
+    // (c) Truncation instead of rounding.
+    expect(() => checkTiling((index) => Math.floor(trueEdge(index)), phone)).toThrow();
+    // (d) No snapping at all — the fractional edges that composite as a seam.
+    expect(() => checkTiling(trueEdge, phone)).toThrow();
   });
 
   /**
