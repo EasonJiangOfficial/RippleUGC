@@ -156,6 +156,22 @@ Rules that follow: every transition is a water motion (flood, ripple, calm),
 never a fade or a slide; the wave mark is the only ornament; anything new on
 the page should answer "where is this in the water?" before it is built.
 
+**The typeform is the floor: the still deep before the price (owner ruling,
+2026-09-04, on the first build: *"the animations right now look amateur"*).**
+One move per Next, and every part of the stage is a beat of it: a drop in the
+next ground's colour lands on the answer that was chosen, and where it lands
+one ring expands until it covers the stage and IS the next ground — Klein, the
+seabed's navy, a pale shallows blue, white — so the colour change and the
+ripple are one event and the colour can never arrive late. The outgoing
+question holds under the falling drop, then sinks a few pixels and dissolves
+under the ring's edge in the ink it had; the incoming one surfaces from below
+once the outgoing is gone, headline, hint, chips, on an 80ms stagger, with the
+step numeral on the headline's beat; three fainter crests trail the ring, then
+the water is still. Back drains the same ring into the button. The whole move
+is 800ms, never awaited, one ease (quick start, long settle), transform and
+opacity only, and under reduced motion it is a clean cut with ground and ink
+switching in one frame.
+
 **The interludes (owner ruling, 2026-09-04).** Three times inside the plunge
 the visitor is held under: *"a dark overlay that starts from the bottom going
 up till the entire screen is kind of dark, with the paragraph in white text

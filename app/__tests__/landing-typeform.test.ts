@@ -174,27 +174,36 @@ describe("⛔ NO SCROLL-JACKING, at the page level", () => {
     }
 
     /*
-     * ⛳ THE STICKY BACK/NEXT BAR CROSSFADES ON THE SAME CLOCK AS THE PLATE.
+     * ⛳ THE STICKY BACK/NEXT BAR IS PAINTED FROM THE SAME RING AS THE PLATE.
      *
-     * ⬅️ ADDED 2026-09-04 AFTER A MEASURED SEAM. The bar is painted from
-     * `--loud`, which each `[data-flow-ground="N"]` re-declares — and a custom
-     * property is NOT interpolated, so the bar resolved the destination colour
-     * in one frame while the section behind it crossfaded. On /pricing/decide,
-     * sampled: t=53ms bar rgb(2, 9, 58) / section rgb(0, 47, 167); the section
-     * did not arrive until t=752ms. That is ~700ms of a hard-edged, unwashed
-     * band across the bottom of the stage on every Next.
+     * ⬅️ ADDED 2026-09-04 AFTER A MEASURED SEAM, REWRITTEN THE SAME DAY. The
+     * bar was painted from `--loud`, which each `[data-flow-ground="N"]`
+     * re-declares — and a custom property is NOT interpolated, so the bar
+     * resolved the destination colour in one frame while the section behind
+     * it crossfaded. On /pricing/decide, sampled: t=53ms bar rgb(2, 9, 58) /
+     * section rgb(0, 47, 167); the section did not arrive until t=752ms.
      *
-     * ⛔ ITS DURATION IS DERIVED, NOT COPIED. A literal here is how the two
-     * halves drift apart again — which is the whole failure this pins.
+     * The plate no longer crossfades: the next colour arrives as ONE ring
+     * (`[data-flow-ring]`) expanding from the chosen answer. So the bar's
+     * `::after` is that ring's colour, `clip-path`-ed to the ring's own circle
+     * in the bar's coordinates and animated on the SAME token and the SAME
+     * keyframe percentages. ⛔ DERIVED, NOT COPIED: a literal here is how the
+     * bar's circle and the plate's drift apart again.
      */
     expect(water).toContain("[data-flow-bar]");
+    expect(water).toContain("[data-flow-ring] {");
+    expect(water).toContain("[data-flow-plate] {");
     const bar = water.slice(
-      water.indexOf("[data-flow-bar] {"),
-      water.indexOf("}", water.indexOf("[data-flow-bar] {")),
+      water.indexOf("[data-flow-run] [data-flow-bar]::after {"),
+      water.indexOf("}", water.indexOf("[data-flow-run] [data-flow-bar]::after {")),
     );
-    expect(bar).toContain("background-color");
+    expect(bar).toContain("animation: flow-bar-ring-in");
     expect(bar).toContain("var(--duration-state)");
     expect(bar).not.toMatch(/\d+m?s\b/);
+    expect(water).toMatch(/@keyframes flow-bar-ring-in \{[\s\S]*?clip-path: circle\(/);
+    // ⛔ And no `background-color` transition on the ground: the colour is the
+    // ring, or it is two clocks again.
+    expect(water).not.toMatch(/transition:[^;]*background-color/);
 
     const reduced = cssCode.slice(
       cssCode.indexOf("@media (prefers-reduced-motion: reduce)"),
@@ -222,14 +231,19 @@ describe("⛔ NO SCROLL-JACKING, at the page level", () => {
     }
   });
 
-  it("the transition is DIRECTIONAL, and logical rather than physical", () => {
+  it("the transition is DIRECTIONAL: Back drains the ring it filled", () => {
     // Owner: *"go crazy artistic on animatoins ... for transitions to the next
-    // question"*. Direction is the half that carries meaning: forward enters
-    // from the trailing edge, Back from the leading one. ⚠️ RTL flips the
-    // sign, so "forward" is leftward in Urdu, which is where forward is.
-    expect(cssCode).toContain('[data-flow-dir="back"]');
-    expect(cssCode).toContain('[dir="rtl"] [data-flow-screen]');
-    // ⛔ The reveal never slides: it is all numbers, and a figure must never be
+    // question"*. Direction is the half that carries meaning. ⬅️ It USED to be
+    // a horizontal slide whose sign RTL flipped; the move is vertical now (the
+    // screens surface from below, where the water is, in both directions) and
+    // has no physical side to flip, so the `[dir="rtl"]` rule went with it.
+    // What Back reverses is the ring: it drains into the button instead of
+    // flooding out of the answer.
+    expect(cssCode).toContain('[data-flow-dir="back"] [data-flow-ring]');
+    expect(cssCode).toContain("@keyframes flow-ring-out");
+    expect(cssCode).toContain('[data-flow-run][data-flow-dir="back"] [data-flow-bar]::after');
+    expect(cssCode).not.toContain("translate3d(var(--flow-shift");
+    // ⛔ The reveal never moves: it is all numbers, and a figure must never be
     // mid-transition while someone reads it.
     expect(cssCode).toMatch(
       /\[data-flow-screen="reveal"\]\[data-active="true"\]\s*\{[^}]*--flow-shift:\s*0/,

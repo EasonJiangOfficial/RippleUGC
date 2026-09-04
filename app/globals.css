@@ -1953,82 +1953,70 @@
   }
 
   /* ═══ THE TYPEFORM'S QUESTION-TO-QUESTION TRANSITION ═══════════════════
-     Owner, twice: *"for the typefrom I told you to go crazy artistic on
-     animatoins, grpahics and stuff for transitions to the next question it
-     looks so bland right now"*. What stood here was one 200ms opacity-plus-8px
-     rise on the whole screen, identical forwards and backwards — correct, and
-     bland, which is exactly what he said.
+     Owner, 2026-09-04, on the first water build: *"the animations right now
+     look amateur"*. That build played four different canvas effects (drops, a
+     wave sweep, a ring, a calm), crossfaded the stage's colour on its own
+     clock beside them, and cut the outgoing question in one frame. Four
+     gimmicks on three clocks is what "amateur" names.
 
-     ═══ THE FOUR RULES IT IS BUILT AGAINST ══════════════════════════════════
-     1. IT NEVER MAKES ANYONE WAIT. The outgoing screen is `hidden` + `inert`
-        the instant `step` changes, so the next question is in the DOM and
-        readable immediately; the animation decorates its arrival, it does not
-        gate it. Every value below is under 300ms end to end and the FIRST
-        line of the question is legible at ~120ms. Click Next six times as
-        fast as you can and you are never once waiting on this file.
-     2. IT IS INTERRUPTIBLE, FOR FREE. An inactive screen is `display: none`,
-        so re-showing one restarts its animation from the top with no JS, no
-        `key` churn, no cleanup and nothing to cancel. A half-played
-        transition cannot strand a screen part-way: `both` plus a
-        `transform: none` end state means whatever moment it is cut off in,
-        the final frame is the resting one.
-     3. DIRECTION CARRIES MEANING. Forward enters from the trailing edge, Back
-        from the leading edge, driven by `data-flow-dir` on the stage. In a
-        flow whose whole job is "one question at a time", motion that does not
-        say which way you went is decoration; motion that does is wayfinding.
-        ⚠️ LOGICAL, NOT PHYSICAL: the offset is a signed token flipped for RTL
-        below, so "forward" is leftward in Urdu, which is where forward is.
-     4. ⛔ THE MONEY NEVER MOVES. The reveal's figures are the product's whole
-        claim, so nothing here translates, scales or fades a number the
-        visitor might be mid-read of. The reveal gets the child stagger only —
-        no slide — and its headline is left entirely alone for `CountUp`,
-        which owns its own reduced-motion branch.
+     ═══ ONE MOVE, AND EVERYTHING ON THE STAGE IS A BEAT OF IT ═════════════
+     components/pricing/flow/water.ts names the beats (`WATER_BEATS`, in units
+     of `--duration-state`); this block plays them:
 
-     ⛔ NO ANIMATION LIBRARY. framer-motion is in this app (app/page.tsx), but
-     `EarningsFlow` also renders on /pricing/decide, which does not otherwise
-     load it — and none of this needs a runtime. Every screen is already
-     mounted and toggled with `hidden`, so there is no enter/exit lifecycle to
-     orchestrate and CSS is strictly the smaller, faster tool.
+       0.0  a drop in the NEXT ground's colour falls onto the answer that was
+            just chosen — `[data-flow-ring]` at `--flow-drop` scale, held 3rem
+            up and let go with an ease-in (gravity is the one curve here that
+            is not the water ease).
+       0.8  it lands, and the SAME element expands as a ring until it covers
+            the stage. The ring IS the next ground: the section's own plate
+            switches colour the frame the step changes, the OLD colour is held
+            on `[data-flow-plate]` underneath, and the ring in `--loud` grows
+            over it. Colour and ripple are one event; the colour can never
+            arrive late, and there is nothing to crossfade.
+       0.8  the outgoing screen (`data-active="leaving"`) holds still under
+            the falling drop, then sinks 0.5rem and dissolves in the ink it
+            HAD (`--flow-from-ink`) as the ring passes, gone by 1.5. (On Back
+            the ring drains from frame 0, and so does the screen.)
+       1.5  the incoming headline surfaces from below, after the outgoing one
+            is gone — never both half-there in the same slot; the hint
+            follows at +0.4, the chips at +0.8 (60–90ms at the default
+            token). The ghost numeral, the counter and Back
+            (`[data-flow-beat]`) come in on the headline's beat.
+       4.0  the ring is the plate. `animationend` on the ring ends the run and
+            the layers unmount under a section already painted the same.
 
-     ⚠️ REDUCED MOTION IS FREE HERE AND MUST STAY THAT WAY. Every duration and
-     delay below is a multiple of `--duration-state`, which the
-     `prefers-reduced-motion` block at the bottom of this file zeroes. A 0ms
-     animation with `both` lands on its final frame instantly, so a visitor who
-     asked for no motion gets the finished layout with no movement at all —
-     and no rule here needs its own opt-out. ⛔ Never write a literal ms into
-     this block; that is what would break the guarantee silently. */
-  [data-flow-screen][data-active="true"] {
-    /* The signed distance the incoming screen travels: 72px, forward-positive
-       (from the trailing edge); `[data-flow-dir="back"]` flips it.
-       ⚠️ 72px IS THE POINT, not a taste call. At the ~28px this started on,
-       the screen NUDGES — the eye reads it as a repaint rather than as an
-       arrival, which is exactly the "bland" the owner named twice. 60-80px is
-       the band where a move reads as travel, and it costs nothing extra: the
-       distance changes, the duration does not. */
-    --flow-shift: 4.5rem;
-    animation: flow-screen-in calc(var(--duration-state) * 1.15)
-      var(--flow-ease) both;
+     The sticky Back/Next bar is painted from the SAME ring: its `::before` is
+     the old plate and its `::after` is the ring's colour, clipped to the
+     ring's own circle in the bar's own coordinates, on the same keyframe
+     percentages and the same ease. Back plays all of it in reverse: the ring
+     is the OLD colour, it drains into the Back button and the drop lifts.
+
+     ⚠️ EVERY NUMBER IS `--duration-state`, and the two files agree on the
+     beats by name. Under `prefers-reduced-motion` the run is never started
+     (EarningsFlow.tsx refuses it), the token is 0 regardless, and the stage
+     cuts: ground and ink switch in the same frame. ⛔ Never a literal ms.
+
+     ⛔ ONE EASE. `--flow-ease` is the water: quick start, long settle.
+     ⛔ ONLY transform, opacity, clip-path and visibility are animated.
+     ⛔ NOTHING ANIMATES OUTSIDE A RUN. Every entrance is gated on
+        `[data-flow-run]`, so first paint, a restored /pricing/decide mount,
+        reduced motion and a stage with no layout are all still. */
+  [data-flow-run] [data-flow-screen][data-active="true"] {
+    /* The distance the incoming screen surfaces from. Down is where the
+       water is, so it rises from below on Next AND on Back — Back drains the
+       ring; the screens still surface. The reveal alone gets 0: it is all
+       numbers, and a figure must never be mid-move while somebody reads it. */
+    --flow-shift: 1.25rem;
+    animation: flow-screen-in calc(var(--duration-state) * 1.4) var(--flow-ease)
+      calc(var(--duration-state) * 1.5) both;
   }
-  [data-flow-dir="back"] [data-flow-screen][data-active="true"] {
-    --flow-shift: -4.5rem;
-  }
-  /* The reveal is the one screen that must not slide: it is all numbers. */
   [data-flow-screen="reveal"][data-active="true"] {
     --flow-shift: 0rem;
-  }
-  /* ⚠️ RTL. `translate` is physical, so the sign is flipped for a
-     right-to-left document rather than the rule being duplicated. Forward
-     must feel forward in Urdu too. */
-  [dir="rtl"] [data-flow-screen][data-active="true"] {
-    --flow-shift: -4.5rem;
-  }
-  [dir="rtl"] [data-flow-dir="back"] [data-flow-screen][data-active="true"] {
-    --flow-shift: 4.5rem;
   }
   @keyframes flow-screen-in {
     from {
       opacity: 0;
-      transform: translate3d(var(--flow-shift, 4.5rem), 0, 0);
+      transform: translate3d(0, var(--flow-shift, 1.25rem), 0);
     }
     to {
       opacity: 1;
@@ -2036,31 +2024,56 @@
     }
   }
 
-  /* ── TWO STAGGER RHYTHMS IN ONE SCREEN, WHICH IS THE WHOLE TRICK ───────
-     One global stagger applied to everything is what makes a transition read
-     as generic. So the screen has two, and they mean different things:
+  /* THE OUTGOING SCREEN. EarningsFlow.tsx keeps it mounted for the run —
+     inert, `aria-hidden`, laid over the incoming screen's slot so it takes no
+     space — and it is painted in the ink it HAD: the stage's tokens have
+     already flipped to the next ground's, and a white question going dark
+     while it sinks into a still-dark plate is exactly the half-state a
+     crossfade produces. It sinks and dissolves under the ring's edge and is
+     gone before the ring is wide. */
+  [data-flow-screen][data-active="leaving"] {
+    position: absolute;
+    inset: 0 0 auto 0;
+    pointer-events: none;
+    --loud-text: var(--flow-from-ink, currentColor);
+    --loud-muted: var(--flow-from-muted, currentColor);
+    color: var(--flow-from-ink, currentColor);
+    animation: flow-screen-out calc(var(--duration-state) * 0.7) var(--flow-ease)
+      calc(var(--duration-state) * 0.8) both;
+  }
+  /* Back has no fall: the ring drains from the first frame, so the screen
+     it is draining from under goes with it from the first frame too. */
+  [data-flow-dir="back"] [data-flow-screen][data-active="leaving"] {
+    animation-delay: calc(var(--duration-state) * 0);
+  }
+  @keyframes flow-screen-out {
+    from {
+      opacity: 1;
+      transform: none;
+    }
+    to {
+      opacity: 0;
+      transform: translate3d(0, 0.5rem, 0);
+      visibility: hidden;
+    }
+  }
 
-       CASCADING, for the PROSE — the question then its hint, read in the order
-       they are read. Each beat is 0.15x the state duration (30ms at the 200ms
-       default), which is a rhythm rather than a queue.
-
-       SIMULTANEOUS, for the CHIPS — they are a set of peers, not a sequence,
-       and cascading them would imply the first answer is the expected one and
-       make the last chip the slowest thing on screen. A grid arrives as a
-       grid.
-
-     ⚠️ THE QUESTION ITSELF HAS ZERO DELAY. The thing the visitor is there to
+  /* ── THE STAGGER: headline → hint → chips ───────────────────────────────
+     Cascading for the prose — the question, then its hint, in the order they
+     are read — then everything below together: a grid of chips is a set of
+     peers and arrives as one. 0.4 of the token a beat (80ms at the default),
+     which is a rhythm rather than a queue.
+     ⚠️ THE QUESTION IS ON THE FIRST BEAT. The thing the visitor is there to
      read is never the thing being waited on. ⛔ Do not add a later beat. */
-  [data-flow-screen][data-active="true"] > * {
-    animation: flow-part-in var(--duration-state) var(--flow-ease) both;
+  [data-flow-run] [data-flow-screen][data-active="true"] > * {
+    animation: flow-part-in calc(var(--duration-state) * 1.4) var(--flow-ease)
+      calc(var(--duration-state) * 1.5) both;
   }
-  /* Beat two: the hint under the question. */
-  [data-flow-screen][data-active="true"] > :nth-child(2) {
-    animation-delay: calc(var(--duration-state) * 0.15);
+  [data-flow-run] [data-flow-screen][data-active="true"] > :nth-child(2) {
+    animation-delay: calc(var(--duration-state) * 1.9);
   }
-  /* Beat three: everything below it, together. */
-  [data-flow-screen][data-active="true"] > :nth-child(n + 3) {
-    animation-delay: calc(var(--duration-state) * 0.3);
+  [data-flow-run] [data-flow-screen][data-active="true"] > :nth-child(n + 3) {
+    animation-delay: calc(var(--duration-state) * 2.3);
   }
   @keyframes flow-part-in {
     from {
@@ -2073,22 +2086,16 @@
     }
   }
 
-  /* ── THE ONE BIG TYPE MOVE ─────────────────────────────────────────────
-     The question is the biggest thing on the screen and it is the ONE element
-     that gets a statement entrance: it rises further than anything else and
-     arrives from slightly below its own baseline, so it settles INTO the
-     layout rather than fading onto it.
-
-     ⛔ ONE. Not eight. Everything else on the screen is restrained on purpose;
-     a screen where every element makes a statement has no statement in it.
-
-     ⛔ AND NEVER ON THE REVEAL, which is where the money is. `:not()` is doing
-     load-bearing work in that selector: a figure must never be mid-transform
-     while somebody reads it. */
-  [data-flow-screen][data-active="true"]:not([data-flow-screen="reveal"])
+  /* THE ONE BIG TYPE MOVE. The question is the biggest thing on the screen
+     and the one element with a statement entrance: it surfaces from further
+     down and settles INTO the layout rather than fading onto it.
+     ⛔ ONE. Not eight. A screen where every element makes a statement has no
+     statement in it. ⛔ NEVER ON THE REVEAL, which is where the money is. */
+  [data-flow-run]
+    [data-flow-screen][data-active="true"]:not([data-flow-screen="reveal"])
     > legend {
-    animation: flow-legend-in calc(var(--duration-state) * 1.35)
-      var(--flow-ease) both;
+    animation: flow-legend-in calc(var(--duration-state) * 1.55) var(--flow-ease)
+      calc(var(--duration-state) * 1.5) both;
   }
   @keyframes flow-legend-in {
     from {
@@ -2101,11 +2108,37 @@
     }
   }
 
-  /* ⬅️ `[data-flow-graphic]` AND ITS `flow-graphic-in` KEYFRAMES ARE GONE
-     (2026-09-04). They animated the spike trace beside each question; the owner
-     cut the graphs (*"can you get rid of these weird graphs?"*) and the element
-     no longer exists to animate. The stage's own transition is the water
-     canvas, which is JS, plus the ground crossfade above. */
+  /* The step numeral, the counter and Back count on the headline's beat.
+     They are keyed on the step in EarningsFlow.tsx, so they re-mount with it
+     and this entrance restarts. */
+  [data-flow-run] [data-flow-beat] {
+    animation: flow-part-in calc(var(--duration-state) * 1.4) var(--flow-ease)
+      calc(var(--duration-state) * 1.5) both;
+  }
+
+  /* BACK ARRIVES SOONER. There is no fall on Back — the ring drains from the
+     first frame on the water ease and is past the question by 0.8 — so the
+     whole arrival sheet above shifts up half a unit (`WATER_BEATS.inBack`).
+     Measured before this: the stage sat empty from ~250ms to 300ms with one
+     white disc closing into the Back button, which is a dead frame. */
+  [data-flow-run][data-flow-dir="back"] [data-flow-screen][data-active="true"],
+  [data-flow-run][data-flow-dir="back"] [data-flow-screen][data-active="true"] > *,
+  [data-flow-run][data-flow-dir="back"]
+    [data-flow-screen][data-active="true"]:not([data-flow-screen="reveal"])
+    > legend,
+  [data-flow-run][data-flow-dir="back"] [data-flow-beat] {
+    animation-delay: calc(var(--duration-state) * 1);
+  }
+  [data-flow-run][data-flow-dir="back"]
+    [data-flow-screen][data-active="true"]
+    > :nth-child(2) {
+    animation-delay: calc(var(--duration-state) * 1.4);
+  }
+  [data-flow-run][data-flow-dir="back"]
+    [data-flow-screen][data-active="true"]
+    > :nth-child(n + 3) {
+    animation-delay: calc(var(--duration-state) * 1.8);
+  }
 
   /* The progress rail fills left-to-right instead of blinking a new colour on.
      `transform`, not `width`, so it never triggers layout. ⚠️ The rail is
@@ -2151,57 +2184,56 @@
     }
   }
 
-  /* ⚠️ `will-change` IS PROMOTED ONLY WHILE THE SCREEN IS THE ACTIVE ONE, and
-     the whole point is that it is REMOVED afterwards: an inactive screen is
-     `display: none` and matches none of these selectors, so the compositor
-     layer is released the moment the transition's screen stops being current.
-     A permanent `will-change: transform` on six screens is six retained
-     layers and a memory cost paid forever for a 200ms move. */
-  [data-flow-screen][data-active="true"],
-  [data-flow-screen][data-active="true"] > * {
+  /* ⚠️ `will-change` IS PROMOTED ONLY FOR THE LENGTH OF A RUN, and the whole
+     point is that it is REMOVED afterwards: `[data-flow-run]` leaves the stage
+     with the run, the leaving screen unmounts, and the ring and plate are
+     keyed on the run and go with it. Nothing retains a compositor layer for a
+     move that is over. */
+  [data-flow-run] [data-flow-screen][data-active="true"],
+  [data-flow-run] [data-flow-screen][data-active="true"] > *,
+  [data-flow-screen][data-active="leaving"],
+  [data-flow-ring],
+  [data-flow-plate] {
     will-change: transform, opacity;
   }
 
-  /* One shared easing for the whole flow, so the beats read as one gesture.
-     A gentle overshoot-free ease-out: fast to start, settled at the end,
-     which is what stops a short transition feeling like a jump cut. */
+  /* THE ONE EASE, the water's: quick start, long settle. It is what makes a
+     ring read as a ripple (fast where the drop hit, slow at the shore) and a
+     rising line read as surfacing rather than sliding. Gravity, on the drop,
+     is the only other curve in the flow. */
   :root {
-    --flow-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+    --flow-ease: cubic-bezier(0.16, 1, 0.3, 1);
   }
 
 
   /* ══════════════════════════════════════════════════════════════════════
-     THE WATER TRANSITION — THE GROUND CYCLES WITH THE STEPS
+     THE RING IS THE GROUND
      ══════════════════════════════════════════════════════════════════════
-     Owner, 2026-09-04: *"When you hit Next it should show a cool effect ...
-     It could change the background color to a darker blue, a lighter blue, or
-     white alongside a different animation effect"*.
-
-     ⬅️ THIS BLOCK REPLACES THE THREE FENCED "VISUAL DIRECTION" BLOCKS
-     (`[data-flow-direction="signal|morph|field"]`) and their three folders
-     under components/pricing/flow/directions/. He asked to compare three
-     ambience skins on 2026-09-03 and rejected all of them the next day: *"For
-     this typeform can you get rid of these weird graphs?"* The looping glyph
-     drift, the blur-stack and the shared-element View Transition went with
-     them, which is why nothing here loops and nothing here is infinite.
+     Owner, 2026-09-04: *"It could change the background color to a darker
+     blue, a lighter blue, or white alongside a different animation effect"*.
 
      ═══ HOW ONE ATTRIBUTE RE-GROUNDS THE WHOLE STAGE ══════════════════════
      `.surface-display` paints the stage from `--loud` / `--loud-text`, and
      every hairline, chip, rail and ghost numeral inside it reads a `--loud-*`
      token. So a ground is a re-declaration of that token set ON THE STAGE, and
      custom properties inherit: one attribute moves the plate, the ink, the
-     rules and the accent together, and the crossfade is a single
-     `background-color` / `color` transition. ⛔ Not a class per element, and
-     not a second colour system.
+     rules and the accent together. ⛔ Not a class per element, and not a
+     second colour system.
 
-     ⚠️ `0` DECLARES NOTHING, ON PURPOSE. It is the mount's OWN ground — Klein
-     blue on the landing (`.landing-quiz` re-grounds `--loud` there) and the
-     display plate's navy on /pricing/decide — so the first screen and the
-     reveal are byte-identical to what shipped, and the two surfaces keep their
-     own identity instead of both being forced to one colour.
+     ═══ AND THE COLOUR ARRIVES AS WATER, NOT AS A CROSSFADE ═══════════════
+     The section's own paint SNAPS to the new `--loud` the frame the step
+     changes — there is no `background-color` transition here any more. What
+     the visitor sees instead is the two layers EarningsFlow.tsx mounts for
+     the run: `[data-flow-plate]`, the colour that was on screen (`--flow-from`,
+     measured at the click), and `[data-flow-ring]`, a circle in the NEW
+     colour that lands as a drop and expands until it covers the stage. The
+     mapping below is the whole trick — forward, the plate is the old colour
+     and the ring is the new; Back, the ring is the old colour draining off
+     the new plate, which is the section's own paint. At rest both resolve to
+     `--loud`, so the bar's two fills are seamless before, during and after.
 
      ═══ EVERY GROUND WAS MEASURED TWICE, AND THAT IS WHY THE INK MOVES TOO ═
-     At rest, and again under the water canvas at its measured ceiling
+     At rest, and again under a crest at its measured ceiling
      (`WATER_MAX_ALPHA`, 0.13 of the ground's own ink) covering the text
      outright — which is the worst case a question screen can reach:
 
@@ -2224,30 +2256,169 @@
      floor — so the muted rung is `--landing-ink` at 72%. Ground 3 uses the
      same 72% ink rather than the `--landing-ink-muted` token for the SAME
      reason one rung down: the grey token is 5.55 on plain white but 4.25 under
-     the wave, and the wave is what a visitor sees on the way in. Changing a
+     a crest, and a crest is what a visitor sees on the way in. Changing a
      ground without re-measuring its rungs BOTH ways is how this quietly drops
      half the flow's text under 4.5:1.
 
-     ⚠️ THE DURATION IS `--duration-state`, LIKE EVERY OTHER RULE IN THE FLOW,
-     so `prefers-reduced-motion` collapses the crossfade to an instant swap with
-     no rule of its own. ⛔ Never a literal ms here. */
+     ⚠️ THE INK NEVER SITS ON THE WRONG PLATE. The tokens flip with the step,
+     but the outgoing screen keeps the ink it had (`--flow-from-ink`, above)
+     and the incoming one does not surface until the ring has passed where it
+     stands (the 1.2 beat), so on every sampled frame a line of text is over
+     the ground it was measured on, or dissolving at under a fifth of its
+     opacity. */
   [data-flow-ground] {
-    transition:
-      background-color calc(var(--duration-state) * 3) var(--flow-ease),
-      color calc(var(--duration-state) * 3) var(--flow-ease);
+    --flow-plate: var(--loud);
+    --flow-ring: var(--loud);
+    --flow-rim: var(--loud-text);
+  }
+  [data-flow-run][data-flow-ground] {
+    --flow-plate: var(--flow-from, var(--loud));
+  }
+  [data-flow-run][data-flow-dir="back"] {
+    --flow-plate: var(--loud);
+    --flow-ring: var(--flow-from, var(--loud));
+    --flow-rim: var(--flow-from-ink, var(--loud-text));
   }
 
-  /* ⛔ AND SO DOES THE STICKY BACK/NEXT BAR, ON THE SAME CLOCK. It is painted
-     from `--loud` too, and a custom property is NOT interpolated: re-declaring
-     `--loud` on the section moves the bar's resolved background in a single
-     frame while the section behind it crossfades. Measured on /pricing/decide
-     before this rule existed — at t=53ms after Next the bar was already
-     rgb(2, 9, 58) and the section still rgb(0, 47, 167), and the seam sat there
-     as a hard-edged unwashed band across the bottom ~85px of the stage until
-     t=752ms. Same duration, same easing, same token: the bar cannot drift from
-     the plate it sits on. ⛔ Never a literal ms here either. */
+  /* THE TWO LAYERS. Mounted by EarningsFlow.tsx for the run, keyed on it, and
+     sized to the stage as it was at the click (`--flow-h`): on the landing the
+     reveal appends the plan cards to the same section, and the layers must
+     not be stretched over them. ⛔ NOT `overflow: hidden` on the stage: that
+     makes it a scrollport, the pinned-section trap DESIGN.md names, and this
+     ring is larger than the stage by design. `clip-path` clips paint only. */
+  [data-flow-layers] {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    height: var(--flow-h, 100%);
+    z-index: 0;
+    pointer-events: none;
+    clip-path: inset(0);
+  }
+  [data-flow-plate] {
+    position: absolute;
+    inset: 0;
+    background: var(--flow-plate);
+  }
+  [data-flow-dir="back"] [data-flow-plate] {
+    display: none;
+  }
+  /* The drop and the ring are ONE element: a circle centred where the drop
+     lands, wide enough to reach the farthest corner (`--flow-r`, measured),
+     scaled down to a drop and let go. Its rim is a hairline of its own ink at
+     the measured ceiling, INSIDE the edge, so the colour front reads as a
+     wave's crest and not as a wipe; it scales with the ring, so it is finest
+     while the ring is small. */
+  [data-flow-ring] {
+    position: absolute;
+    inset: var(--flow-oy, 50%) auto auto var(--flow-ox, 50%);
+    width: calc(var(--flow-r, 100vmax) * 2);
+    height: calc(var(--flow-r, 100vmax) * 2);
+    margin: calc(var(--flow-r, 100vmax) * -1) 0 0 calc(var(--flow-r, 100vmax) * -1);
+    border-radius: 50%;
+    background: var(--flow-ring);
+    box-shadow: inset 0 0 0 0.25rem
+      color-mix(in srgb, var(--flow-rim) 13%, transparent);
+    transform: translate3d(0, -3rem, 0) scale(var(--flow-drop, 0.005));
+    animation: flow-ring-in calc(var(--duration-state) * 4) var(--flow-ease) both;
+  }
+  /* 0–20% is the fall (0.8 of 4 units), on gravity; 20–100% is the ring, on
+     the water ease. The same percentages drive the bar's clip below. */
+  @keyframes flow-ring-in {
+    0% {
+      transform: translate3d(0, -3rem, 0) scale(var(--flow-drop, 0.005));
+      animation-timing-function: cubic-bezier(0.5, 0, 1, 0.6);
+    }
+    20% {
+      transform: translate3d(0, 0, 0) scale(var(--flow-drop, 0.005));
+      animation-timing-function: var(--flow-ease);
+    }
+    100% {
+      transform: none;
+    }
+  }
+  /* Back: the same ring, the old colour, draining into the button the visitor
+     pressed on the SAME water ease (quick start, long settle — the water
+     rushes back to the point and closes slowly), then the drop lifts away.
+     ⛔ Not an ease-in "played backwards": measured, that left the old colour
+     over the whole stage until ~500ms and put the incoming ink on it. */
+  [data-flow-dir="back"] [data-flow-ring] {
+    animation-name: flow-ring-out;
+  }
+  @keyframes flow-ring-out {
+    0% {
+      transform: none;
+      animation-timing-function: var(--flow-ease);
+    }
+    80% {
+      transform: translate3d(0, 0, 0) scale(var(--flow-drop, 0.005));
+      animation-timing-function: cubic-bezier(0.3, 0, 0.7, 1);
+    }
+    100% {
+      transform: translate3d(0, -3rem, 0) scale(var(--flow-drop, 0.005));
+    }
+  }
+
+  /* ⛔ THE STICKY BACK/NEXT BAR IS PAINTED FROM THE SAME RING. It has no fill
+     of its own: `::before` is the plate's colour and `::after` is the ring's,
+     clipped to the ring's own circle in the bar's coordinates (`--flow-bar-*`,
+     measured at the click), on the same keyframe percentages and the same
+     ease as `[data-flow-ring]`. Measured before this existed, with the bar
+     painted from `--loud` directly: at t=53ms after Next the bar was already
+     rgb(2, 9, 58) and the section still rgb(0, 47, 167), a hard-edged band
+     across the bottom ~85px of the stage. The bar cannot now show a colour a
+     frame before the plate under it does, because it is the same circle. */
   [data-flow-bar] {
-    transition: background-color calc(var(--duration-state) * 3) var(--flow-ease);
+    z-index: 0;
+  }
+  [data-flow-bar]::before,
+  [data-flow-bar]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  [data-flow-bar]::before {
+    background: var(--flow-plate);
+  }
+  [data-flow-bar]::after {
+    background: var(--flow-ring);
+    clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+    visibility: hidden;
+  }
+  [data-flow-run] [data-flow-bar]::after {
+    visibility: visible;
+    animation: flow-bar-ring-in calc(var(--duration-state) * 4) var(--flow-ease) both;
+  }
+  @keyframes flow-bar-ring-in {
+    0% {
+      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+      animation-timing-function: step-end;
+    }
+    20% {
+      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+      animation-timing-function: var(--flow-ease);
+    }
+    100% {
+      clip-path: circle(var(--flow-r, 100vmax) at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+    }
+  }
+  [data-flow-run][data-flow-dir="back"] [data-flow-bar]::after {
+    animation-name: flow-bar-ring-out;
+  }
+  @keyframes flow-bar-ring-out {
+    0% {
+      clip-path: circle(var(--flow-r, 100vmax) at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+      animation-timing-function: var(--flow-ease);
+    }
+    80% {
+      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+      animation-timing-function: step-end;
+    }
+    100% {
+      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+    }
   }
 
   /* GROUND 0 — the page's own Klein blue, and it is DECLARED rather than
@@ -2309,13 +2480,14 @@
     --gridline: rgba(26, 24, 21, 0.06);
   }
 
-  /* THE CANVAS. Its four motions are drawn in JS (a ring from an arbitrary
-     point, three drops on three clocks, and the word stack's own flood crest
-     are not transforms of a fixed shape), so the only thing CSS owns here is
-     that it never intercepts a pointer and never sits on a question — it is
-     `z-0` under the form's `z-10`. `will-change` is added by the component for
-     the life of one run and removed with it, so no layer is retained.
-     ⛔ NOTHING LOOPS. The canvas draws one run per Next and stops. */
+  /* THE CANVAS. The three crests that trail the ring are drawn in JS
+     (WaterTransition.tsx): they ride the ring's own origin and radius, read
+     back from the custom properties above, and they are what makes a ring of
+     colour read as water. The only thing CSS owns here is that it never
+     intercepts a pointer and never sits on a question — it is `z-0` under the
+     form's `z-10`. `will-change` is added by the component for the life of
+     one run and removed with it, so no layer is retained.
+     ⛔ NOTHING LOOPS. The canvas draws one run per navigation and stops. */
   [data-flow-water] {
     pointer-events: none;
   }
@@ -2353,9 +2525,9 @@
        `requestAnimationFrame` loop is not stopped by a 0ms duration, so
        WaterTransition.tsx reads THIS SAME media query itself and draws exactly
        one frame — the settled one, which is an empty stage. This block is the
-       CSS half: the ground stops crossfading and swaps, and every
-       `will-change` goes so no compositor layer is retained for motion that
-       will never happen.
+       CSS half: the ring, the held plate and the leaving screen never
+       mount, the ground swaps, and every `will-change` goes so no compositor
+       layer is retained for motion that will never happen.
 
        ⬅️ IT USED TO STOP THE THREE AMBIENCE DIRECTIONS ([data-flow-field],
        [data-morph-rank], and the shared-element `view-transition-name`). All
@@ -2368,11 +2540,24 @@
     [data-flow-bar] {
       transition: none !important;
     }
+    /* The ring, the held plate and the bar's clipped fill are never mounted
+       under reduced motion (EarningsFlow.tsx refuses the run); this is the
+       belt to that brace, so a stale `[data-flow-run]` could not animate. */
+    [data-flow-layers],
+    [data-flow-ring],
+    [data-flow-plate],
+    [data-flow-bar]::after,
+    [data-flow-screen][data-active="leaving"] {
+      animation: none !important;
+      display: none !important;
+    }
     [data-flow-water] {
       will-change: auto !important;
     }
     [data-flow-screen][data-active="true"],
-    [data-flow-screen][data-active="true"] > * {
+    [data-flow-screen][data-active="true"] > *,
+    [data-flow-beat] {
+      animation: none !important;
       will-change: auto !important;
     }
     .skeleton-shimmer::after {

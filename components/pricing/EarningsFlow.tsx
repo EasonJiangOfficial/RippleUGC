@@ -114,7 +114,7 @@ import {
 import { writeAnswers } from "./flow/storage";
 import { recommendPlan, type PlanNeeds, type TierFit } from "./flow/recommend";
 import { WaterTransition } from "./flow/WaterTransition";
-import { waterGroundFor } from "./flow/water";
+import { waterDropScale, waterGroundFor, waterRadius } from "./flow/water";
 
 /**
  * The height of the page's fixed nav, in pixels. ONE constant, not typed
@@ -144,6 +144,78 @@ const GHOST_BUTTON =
   "inline-flex items-center gap-2 border border-[var(--loud-hairline)] px-4 py-2.5 text-control text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-[var(--loud-text)] disabled:cursor-default disabled:opacity-40";
 const PRIMARY_BUTTON =
   "inline-flex items-center gap-2 bg-[var(--accent-fill)] px-6 py-2.5 text-control text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]";
+
+/**
+ * MEASURE THE MOVE, then start it. Called synchronously from `goTo`, BEFORE the
+ * step changes, because everything it needs is about to disappear: the answer
+ * that was chosen is on the outgoing screen, and the colour on screen is the
+ * plate the ring has to be laid over.
+ *
+ * Writes the run's geometry to the stage as custom properties (they inherit,
+ * so the ring, the bar's clip and the canvas all read the same numbers):
+ *   --flow-from / -ink / -muted   what is on screen NOW — the plate under a
+ *                                 forward ring, the ring itself on Back, and
+ *                                 the ink the leaving screen keeps
+ *   --flow-ox / --flow-oy         where the drop lands, in stage coordinates
+ *   --flow-r                      the ring's radius: the farthest corner
+ *   --flow-drop                   the drop's scale relative to that ring
+ *   --flow-bar-ox / --flow-bar-oy the same origin in the sticky bar's own box
+ *
+ * Returns false — and writes nothing — when the move cannot be seen: no layout
+ * (jsdom, a `display: none` ancestor) or `prefers-reduced-motion`. The caller
+ * then cuts cleanly, with ground and ink switching in one frame.
+ *
+ * ⚠️ THE ORIGIN. Forward: the chosen chip (the `:checked` radio's label) when
+ * the screen has one, else the Next button — a slider screen has no chip, and
+ * the finger is on Next. Back: the Back button, always; the previous screen's
+ * answer is not on screen yet to be landed on.
+ *
+ * ponytail: `--flow-from` is the stage's COMPUTED background, which during an
+ * in-flight run is already the destination colour — so a second Next inside
+ * ~800ms starts from a uniformly finished plate rather than from the exact
+ * half-swept frame. Snapshotting the layers would fix it; nobody has asked.
+ */
+function beginWater(
+  stage: HTMLElement | null,
+  bar: HTMLElement | null,
+  button: HTMLElement | null,
+  back: boolean,
+): boolean {
+  if (!stage) return false;
+  const rect = stage.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return false;
+  if (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return false;
+  }
+  const chosen = back
+    ? null
+    : stage
+        .querySelector<HTMLInputElement>(
+          '[data-flow-screen][data-active="true"] input:checked',
+        )
+        ?.closest("label");
+  const at = (chosen ?? button)?.getBoundingClientRect();
+  const ox = at ? at.left + at.width / 2 - rect.left : rect.width / 2;
+  const oy = at ? at.top + at.height / 2 - rect.top : rect.height * 0.86;
+  const r = waterRadius(ox, oy, rect.width, rect.height);
+  const styles = getComputedStyle(stage);
+  const barRect = bar?.getBoundingClientRect() ?? rect;
+  const set = (name: string, value: string) => stage.style.setProperty(name, value);
+  set("--flow-from", styles.backgroundColor);
+  set("--flow-from-ink", styles.getPropertyValue("--loud-text"));
+  set("--flow-from-muted", styles.getPropertyValue("--loud-muted"));
+  set("--flow-ox", `${ox}px`);
+  set("--flow-oy", `${oy}px`);
+  set("--flow-r", `${r}px`);
+  set("--flow-h", `${rect.height}px`);
+  set("--flow-drop", String(waterDropScale(r)));
+  set("--flow-bar-ox", `${ox - (barRect.left - rect.left)}px`);
+  set("--flow-bar-oy", `${oy - (barRect.top - rect.top)}px`);
+  return true;
+}
 
 export interface EarningsFlowProps {
   /**
@@ -228,6 +300,8 @@ export function EarningsFlow({
   const fieldsetRefs = useRef<(HTMLFieldSetElement | null)[]>([]);
   const revealRef = useRef<HTMLDivElement | null>(null);
   const nextRef = useRef<HTMLButtonElement | null>(null);
+  const backRef = useRef<HTMLButtonElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
   /**
    * Focus moves on a NAVIGATION, never on first paint. Without this the stage
    * would steal focus (and, on WebKit, the scroll position) from whatever the
@@ -335,6 +409,26 @@ export function EarningsFlow({
    * `prefers-reduced-motion` the whole rule collapses to 0ms and this is inert.
    */
   const [dir, setDir] = useState<"forward" | "back">("forward");
+  /**
+   * ═══ THE WATER, ONE RUN PER NAVIGATION ════════════════════════════════════
+   * `run` counts the navigations that PLAY; 0 is the resting state, and it is
+   * what the ring, the old plate and the canvas key on — a new number mounts
+   * fresh layers, so a second Next mid-run simply starts the next run.
+   * `leaving` is the screen on its way out: it stays mounted, inert and
+   * `aria-hidden`, for exactly the length of the run so it can sink and
+   * dissolve under the ring's edge instead of being cut in one frame.
+   *
+   * ⚠️ NEITHER IS SET WHEN THE MOVE CANNOT BE SEEN — `beginWater` refuses a
+   * stage with no layout (jsdom, `display: none`) and a visitor who asked for
+   * reduced motion. Both get the clean cut: ground and ink switch in the same
+   * frame, and no screen is ever mounted twice.
+   */
+  const [run, setRun] = useState(0);
+  const [leaving, setLeaving] = useState<number | null>(null);
+  const endRun = useCallback(() => {
+    setLeaving(null);
+    setRun(0);
+  }, []);
 
   const goTo = useCallback(
     (next: number) => {
@@ -349,12 +443,24 @@ export function EarningsFlow({
       // (*"When you hit Next it should show a cool effect ... big water
       // droplets coming down, ripple effects, or any wave effects"*), and a
       // page-wide capture is a second, competing transition on the same click.
-      // The water is painted by `WaterTransition`, keyed on the new step, so
-      // advancing is once again a plain state change with nothing to await.
-      setDir(next < step ? "back" : "forward");
+      // The water is measured HERE, synchronously, before the state changes:
+      // the origin is where the answer was chosen and the old colour is what
+      // is on screen right now, and both are gone the frame the step moves.
+      const back = next < step;
+      setDir(back ? "back" : "forward");
+      const plays = beginWater(
+        stageRef.current,
+        barRef.current,
+        back ? backRef.current : nextRef.current,
+        back,
+      );
+      // ⛔ The reveal is never a leaving screen: its figure counts up on mount
+      // and would count again while fading. It cuts, and the ring drains.
+      setLeaving(plays && !isReveal ? step : null);
+      setRun((r) => (plays ? r + 1 : 0));
       setStep(next);
     },
-    [step],
+    [isReveal, step],
   );
 
   const advance = useCallback(() => {
@@ -465,6 +571,11 @@ export function EarningsFlow({
          `waterGroundFor` returns `WATER_GROUND_HOME` for and app/globals.css
          declares nothing against. See components/pricing/flow/water.ts. */
       data-flow-ground={waterGroundFor(step, isReveal)}
+      /* Present for the length of one run. It is what the incoming screen's
+         rise, the numeral's beat and the bar's ring are gated on, so first
+         paint, reduced motion and a stage with no layout all get a still
+         stage with nothing animating on it. */
+      data-flow-run={run > 0 ? "" : undefined}
       className="surface-display graticule relative w-full"
       style={
         {
@@ -485,13 +596,24 @@ export function EarningsFlow({
       <h2 id={`${uid}-stage`} className="sr-only">
         {t("flow.stage.label")}
       </h2>
-      {/* STATEMENT MOMENT 1 of 3 — THE WATER. One canvas, four motions, one
-          per Next: drops that land as rings, the word stack's own flood crest
-          sweeping the stage, a ripple from the button the visitor just pressed,
-          and the calm. `aria-hidden`, BEHIND the form, `pointer-events-none`,
-          and one static frame under reduced motion — so it can decorate an
-          arrival but never gate one and never cover a question. */}
-      <WaterTransition step={step} isReveal={isReveal} originRef={nextRef} />
+      {/* STATEMENT MOMENT 1 of 3 — THE WATER. ONE move per Next, and the
+          stage's colour is a beat of it rather than a crossfade beside it:
+          the old plate is held underneath, and a drop in the NEXT ground's
+          colour lands on the chosen answer and expands as a ring until it IS
+          the next ground (app/globals.css, `[data-flow-ring]`). Back drains
+          the same ring into the button. The canvas draws the three crests
+          that trail it. All of it `aria-hidden`, BEHIND the form,
+          `pointer-events-none`, and clipped to the stage without
+          `overflow: hidden` — so it decorates an arrival, never gates one,
+          never covers a question and never traps a scroll. The layers are
+          keyed on the run, so a second Next mid-run mounts a fresh move. */}
+      {run > 0 ? (
+        <div key={run} data-flow-layers="" aria-hidden="true">
+          <div data-flow-plate="" />
+          <div data-flow-ring="" onAnimationEnd={endRun} />
+        </div>
+      ) : null}
+      <WaterTransition run={run} dir={dir} isReveal={isReveal} />
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -517,6 +639,8 @@ export function EarningsFlow({
             visible rail is therefore decoration.
           */}
           <p
+            key={step}
+            data-flow-beat=""
             className="nums shrink-0 font-mono text-micro uppercase text-[var(--loud-muted)]"
             aria-hidden="true"
             dir="ltr"
@@ -577,6 +701,8 @@ export function EarningsFlow({
           */}
           {!isReveal ? (
             <p
+              key={step}
+              data-flow-beat=""
               aria-hidden="true"
               dir="ltr"
               className="nums pointer-events-none absolute -top-2 end-0 select-none font-[700] leading-[0.72] tracking-[-0.04em] text-[clamp(8rem,24vw,24rem)] text-[color-mix(in_srgb,var(--loud-text)_7%,transparent)]"
@@ -600,6 +726,10 @@ export function EarningsFlow({
 
               {FLOW_SCREENS.map((s, i) => {
                 const active = !isReveal && i === step;
+                // On its way out for the length of one run: rendered, inert,
+                // hidden from the tree, positioned over the incoming screen's
+                // slot so it takes no space, and sinking (app/globals.css).
+                const isLeaving = run > 0 && leaving === i && i !== step;
                 const value = readField(all, s.field);
                 const otherOpen = othersOpen[s.id] ?? !s.chips.includes(value);
                 const question = t(s.questionKey);
@@ -609,7 +739,7 @@ export function EarningsFlow({
                     ref={(el) => {
                       fieldsetRefs.current[i] = el;
                     }}
-                    hidden={!active}
+                    hidden={!active && !isLeaving}
                     /*
                       ⚠️ `inert` IS LOAD-BEARING. Six fieldsets in one form with
                       none of them inert means a screen reader meets six
@@ -634,7 +764,10 @@ export function EarningsFlow({
                       question,
                     })}
                     data-flow-screen={s.id}
-                    data-active={active ? "true" : "false"}
+                    data-active={active ? "true" : isLeaving ? "leaving" : "false"}
+                    /* ⚠️ Only ever on the LEAVING copy, which is inert and can
+                       take no focus — never on the active screen (see below). */
+                    aria-hidden={isLeaving ? "true" : undefined}
                     className="border-0 p-0"
                   >
                     {/*
@@ -966,7 +1099,14 @@ export function EarningsFlow({
              beside the ground's in app/globals.css and derives from the same
              `--duration-state`, so the two can never drift apart. */
           data-flow-bar=""
-          className="sticky bottom-0 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--loud-hairline)] bg-[var(--loud)] py-4"
+          ref={barRef}
+          /* ⚠️ NO `bg-` CLASS: the bar's fill is painted by app/globals.css
+             from the SAME ring as the plate (`[data-flow-bar]::before` is the
+             old plate, `::after` is the ring, clipped to the ring's own
+             circle), so the bar can never show the next colour a frame before
+             the plate under it does — the seam a plain `bg-[var(--loud)]`
+             produced, measured at t=53ms on /pricing/decide. */
+          className="sticky bottom-0 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--loud-hairline)] py-4"
           /* F1: at 375 the Back/Next row sat flush on the bottom edge. 1rem
              was not enough clearance for a touch target on a phone, and on a
              device WITH a home indicator `env()` wins anyway — so the floor
@@ -977,6 +1117,9 @@ export function EarningsFlow({
           {/* ⚠️ `type="button"`. A bare <button> in a <form> defaults to
               `type="submit"`, so Enter on BACK would advance the flow. */}
           <button
+            key={step}
+            ref={backRef}
+            data-flow-beat=""
             type="button"
             onClick={() => goTo(Math.max(0, step - 1))}
             disabled={step === 0}

@@ -146,26 +146,50 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     expect(inert).toHaveLength(FLOW_SCREENS.length - 1);
   });
 
-  it("⛳ THE STICKY BACK/NEXT BAR IS NAMED, SO IT CAN CROSSFADE WITH THE PLATE", () => {
+  it("⛳ THE STICKY BACK/NEXT BAR IS NAMED AND HAS NO FILL OF ITS OWN", () => {
     /*
-     * ⬅️ ADDED 2026-09-04. The bar is painted from `--loud`, the same token
-     * each `[data-flow-ground="N"]` re-declares. A custom property is not
-     * interpolated, so without a `transition` of its own the bar SNAPPED to the
-     * destination colour in one frame and sat as a hard-edged unwashed band
-     * across the bottom of the stage for the whole ~600ms crossfade (measured
-     * on /pricing/decide: t=53ms bar rgb(2, 9, 58), section rgb(0, 47, 167)).
-     *
-     * The rule keyed on this attribute lives in app/globals.css and is pinned
-     * by app/__tests__/landing-typeform.test.ts. This half asserts the hook the
-     * rule needs actually ships, and that the bar is still the element painted
-     * from `--loud` — a bar restyled to a literal colour would go silently
-     * un-crossfaded again.
+     * ⬅️ ADDED 2026-09-04, REWRITTEN THE SAME DAY. The bar used to be painted
+     * from `--loud` directly, and a custom property is not interpolated: the
+     * bar SNAPPED to the destination colour in one frame and sat as a
+     * hard-edged band across the bottom of the stage while the plate behind it
+     * crossfaded (measured on /pricing/decide: t=53ms bar rgb(2, 9, 58),
+     * section rgb(0, 47, 167)). The first fix gave it a matching transition.
+     * The plate no longer crossfades at all — the next colour arrives as ONE
+     * ring that expands from the chosen answer — so the bar is now painted
+     * from that same ring by app/globals.css (`[data-flow-bar]::before` is the
+     * plate, `::after` the ring clipped to its own circle), and a `bg-` class
+     * on the bar would paint OVER both and bring the seam back.
      */
     const { container } = render(<EarningsFlow />);
     const bar = container.querySelector("[data-flow-bar]");
     expect(bar).not.toBeNull();
-    expect(bar?.className).toContain("bg-[var(--loud)]");
+    expect(bar?.className).not.toMatch(/\bbg-/);
     expect(bar?.className).toContain("sticky");
+  });
+
+  it("⛳ NOTHING PLAYS WHERE IT CANNOT BE SEEN: no layout means no run, no leaving screen", () => {
+    /*
+     * jsdom has no layout, and `beginWater` refuses a stage whose rect is
+     * zero — the same guard the scroll correction uses. So in here a
+     * navigation is a clean cut: one active screen, every other one hidden
+     * and inert, no ring, no held plate, and no screen mounted twice. It is
+     * also the reduced-motion contract, asserted on the one runtime that can
+     * observe it.
+     */
+    const { container } = render(<EarningsFlow />);
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(container.querySelector("[data-flow-ring]")).toBeNull();
+    expect(container.querySelector("[data-flow-plate]")).toBeNull();
+    expect(container.querySelector("[data-flow-run]")).toBeNull();
+    expect(
+      container.querySelectorAll('[data-flow-screen][data-active="leaving"]'),
+    ).toHaveLength(0);
+    expect(
+      container.querySelectorAll('[data-flow-screen][data-active="true"]'),
+    ).toHaveLength(1);
+    expect(
+      container.querySelectorAll("[data-flow-screen]:not([hidden])"),
+    ).toHaveLength(1);
   });
 
   it("carries the count in the fieldset's ACCESSIBLE NAME, not only a live region", () => {
@@ -836,6 +860,16 @@ describe("⛳ REDUCED MOTION COLLAPSES EVERY MOTION TO INSTANT", () => {
     // ⛔ And the loop is bounded: it stops at t = 1, it never re-arms.
     expect(water).not.toContain("setInterval");
     expect(water).toContain("if (t < 1) raf = requestAnimationFrame(tick);");
+    // The run itself is refused under reduce BEFORE any layer mounts, in the
+    // component that starts it — the canvas branch above is the belt.
+    const flow = readFileSync(
+      join(process.cwd(), "components/pricing/EarningsFlow.tsx"),
+      "utf8",
+    );
+    const begin = flow.slice(flow.indexOf("function beginWater("));
+    expect(begin.slice(0, begin.indexOf("const chosen"))).toContain(
+      'matchMedia("(prefers-reduced-motion: reduce)").matches',
+    );
   });
 
   it("renders the reveal's figure at its final value, never counting to it", () => {
