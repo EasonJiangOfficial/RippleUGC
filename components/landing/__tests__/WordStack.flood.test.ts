@@ -31,7 +31,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
-import { floodWavePath, floodWaveEdge } from "../word-stack-motion";
+import { floodEdgePath, floodEdgeLine, FLOOD_EDGE_AMP } from "../word-stack-motion";
 
 const source = readFileSync(
   join(process.cwd(), "components/landing/WordStack.tsx"),
@@ -66,7 +66,6 @@ describe("the flood slot", () => {
     // The side wave's signature: a translated front, per breakpoint.
     expect(code).toContain("const bodyX = useTransform(advance");
     expect(code).toContain("const bodyY = useTransform(advance");
-    expect(code).toContain("FLOOD_WAVES");
   });
 
   it("keeps the rejected renderer's files in the tree, just unmounted", () => {
@@ -80,16 +79,47 @@ describe("the flood slot", () => {
     expect(code).toContain('from "./flood-contract"');
   });
 
-  it("draws three crest layers, and strokes only the leading one", () => {
-    // ⛔ A crest line is a highlight on the SURFACE, and a surface has one
-    // front. All three were stroked once, and the two inner strokes drew
-    // hairlines INSIDE the body of the water.
-    const waves = source.slice(source.indexOf("const FLOOD_WAVES"));
-    expect(waves.match(/floodWavePath\(/g)).toHaveLength(3);
-    expect(waves.match(/floodWaveEdge\(/g)).toHaveLength(1);
-    expect(waves.match(/edge: null/g)).toHaveLength(2);
+  it("⛔ builds the front from ONE path, never from stacked boxes", () => {
+    /*
+     * Owner: *"the waves are being choppy"*.
+     *
+     * The choppiness was three SVG layers, each in its own finite box, each
+     * translated vertically by its own drift — so a box EDGE landed inside the
+     * viewport and the union's leading edge stepped ~58px sideways at that
+     * line. Measured on the page: layer A's box ended at y=745 in a 900px
+     * viewport.
+     *
+     * The layering survives as three SINE COMPONENTS with drifting phases
+     * inside one full-height curve. A sum of sines has no box, so it has no
+     * edge, so it cannot step — which is why this is asserted structurally
+     * and not as a tolerance.
+     */
+    expect(code).not.toContain("FLOOD_WAVES");
+    expect(code).not.toContain("floodWavePath");
+    // The drift is a PHASE, not a per-layer transform.
+    expect(code).toContain("const phase = useTransform(advance, floodEdgePhase)");
+    expect(code).not.toMatch(/drift[A-C]/);
+  });
+
+  it("⛔ has no grey scrim on the white panel", () => {
+    // The old feather was a `linear-gradient` band AHEAD of the front, and a
+    // translucent blue over white composites to GREY — which the owner named.
+    // It also had straight edges, announcing the front as a rectangle a moment
+    // before the water arrived as a curve. The feather is a blurred copy of
+    // the edge itself now: same shape, and blue rather than grey.
+    expect(code).not.toContain("linear-gradient");
+    expect(code).not.toContain("color-mix");
+    expect(code).toContain('filter: "blur(');
   });
 });
+
+/** The leading edge's x samples, parsed back out of the generated path. */
+const edgeSamples = (n: number): number[] =>
+  floodEdgePath(0.3, n)
+    .slice(1)
+    .split(" L")
+    .filter((seg: string) => !seg.startsWith("120,"))
+    .map((seg: string) => Number(seg.split(",")[0]));
 
 describe("the crest geometry", () => {
   it("the stroked edge is OPEN — never the closed body", () => {
@@ -97,42 +127,67 @@ describe("the crest geometry", () => {
     // right-hand side that turns the curve into a filled body. Stroking THAT
     // draws a bright vertical hairline down the middle of the water, where
     // the closure runs — a seam in the one element whose job is to have none.
-    const fill = floodWavePath(0, 34, 1.6);
-    const edge = floodWaveEdge(0, 34, 1.6);
+    const fill = floodEdgePath(0.3);
+    const edge = floodEdgeLine(0.3);
     expect(fill).toMatch(/ L120,1000 L120,0 Z$/);
     expect(edge).not.toContain("L120,");
     expect(edge.endsWith("Z")).toBe(false);
     expect(fill.startsWith(edge)).toBe(true);
   });
 
-  it("tapers to the mid-line at both ends, with no corner", () => {
-    // A crest cut off by the top of the viewport reads as a mistake, not as
-    // water — and an amplitude ramp with an infinite derivative at the ends
-    // puts a genuine corner in a curve whose whole purpose is not to have one.
-    const xs = floodWavePath(0, 34, 1.6)
-      .slice(1)
-      .split(" L")
-      .filter((s) => !s.startsWith("120,"))
-      .map((s) => Number(s.split(",")[0]));
-    const mid = 100 - 34;
+  it("tapers to the mid-line at both ends", () => {
+    // A crest sliced off by the top of the viewport reads as a mistake, not
+    // as water, so the amplitude has to reach zero at both ends.
+    const xs = edgeSamples(160);
+    const mid = 100 - FLOOD_EDGE_AMP;
     expect(Math.abs(xs[0] - mid)).toBeLessThan(0.5);
     expect(Math.abs(xs[xs.length - 1] - mid)).toBeLessThan(0.5);
-    // ⚠️ THE KINK MEASURE IS THE SECOND DIFFERENCE, NOT THE FIRST. A smooth
-    // wave of amplitude 34 sampled 240 times has a first difference of ~0.95
-    // at its steepest — that is the wave, not a corner. Curvature is what
-    // tells them apart, and it is what caught the real defect: the amplitude
-    // taper was once `t ** 0.45`, whose derivative is INFINITE at both ends,
-    // so the curve ramped vertically there and put a genuine corner in it.
-    // Measured on the shipped path: 0.070. The ceiling is a regression bound
-    // with room, not a fitted number.
-    let curvature = 0;
-    for (let i = 2; i < xs.length; i++) {
-      curvature = Math.max(
-        curvature,
-        Math.abs(xs[i] - 2 * xs[i - 1] + xs[i - 2]),
-      );
-    }
-    expect(curvature).toBeLessThan(0.2);
+  });
+
+  it("⛔ HAS NO CORNER — and proves it by REFINING, not by a tolerance", () => {
+    /*
+     * ⚠️ THE OBVIOUS VERSION OF THIS TEST IS WRONG, and it was written twice
+     * before this one. "Max second difference < k" is not a property of the
+     * CURVE, it is a property of the curve AND the sample count: the same
+     * smooth wave measured at 160 samples reports 0.27 and at 640 reports
+     * 0.02. So the literal has to be re-tuned every time `samples` changes,
+     * which means it stops meaning anything the first time somebody tunes it
+     * to make the suite pass.
+     *
+     * The scale-free question is whether the SECOND DERIVATIVE converges.
+     * Normalise by the step (multiply by N²) and refine 8x:
+     *
+     *   this curve            x1.19  (converging)
+     *   the `t ** 0.45` taper x2.84  (diverging)
+     *
+     * ⚠️ 160 -> 320 AND NOT FURTHER, and that is not timidity. The path stores
+     * two decimals, so at 1280 samples the true second difference (~0.005) is
+     * BELOW the 0.01 quantum and the measurement becomes rounding noise — it
+     * reports x4.7 for this perfectly smooth curve. The window has to stay
+     * where the signal is well above the quantisation, and 160 -> 320 is: the
+     * raw values there are 0.27 and 0.076.
+     *
+     * That second row is not hypothetical — it is the taper this wave shipped
+     * with once. `t ** 0.45` has an INFINITE derivative at 0 and 1, so the
+     * amplitude ramped vertically at both ends and put a genuine corner into a
+     * curve whose whole purpose is that it has none. A divergent normalised
+     * curvature IS a corner; a convergent one cannot be.
+     */
+    const norm = (n: number) => {
+      const xs = edgeSamples(n);
+      let worst = 0;
+      for (let i = 2; i < xs.length; i++) {
+        worst = Math.max(worst, Math.abs(xs[i] - 2 * xs[i - 1] + xs[i - 2]));
+      }
+      return worst * n * n;
+    };
+    const coarse = norm(160);
+    const fine = norm(320);
+    expect(coarse).toBeGreaterThan(0);
+    expect(
+      fine / coarse,
+      "the edge's curvature grows under refinement — that is a corner, not a wave",
+    ).toBeLessThan(2);
   });
 });
 

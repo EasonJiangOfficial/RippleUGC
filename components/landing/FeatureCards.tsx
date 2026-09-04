@@ -33,39 +33,21 @@
  *      comes from the product UI inside the miniature. Ours does the same,
  *      with the app's own hues doing the colouring.
  *
- * ⛔ WHAT WAS NOT COPIED: their warm grey card ground. The owner asked for
- * GLASS, and glass is not a texture you can paint on — it is a relationship
- * between a plate and what is behind it. Ramp's cards sit on white and are
- * therefore opaque by necessity; ours needed something to refract, which is
- * what the blue wash below is for. Copying their flat ground and calling it
- * glassmorphism would have produced the commonest failure of the style: a
- * `backdrop-filter` over a flat white ground, which is indistinguishable from
- * no filter at all.
+ * ⛔ WHAT WAS NOT COPIED: their warm grey card ground — ours is neutral, and
+ * a couple of percent darker than the page rather than a colour.
  *
- * ═══ SO THE WASH IS LOAD-BEARING, NOT DECORATION ═══════════════════════════
- * Three very soft radial fields in International Klein Blue (`--landing-blue`,
- * the section-3 ground, so the section is still visibly part of this page)
- * sit UNDER the grid at single-digit alpha. The section still reads white —
- * the checkerboard hands over a flat white frame and the eye must not see a
- * seam — but there is now a gradient for the plate to bend. Remove the wash
- * and the glass disappears; that is the test of whether it is doing anything.
+ * ═══ GLASS ON WHITE, WHICH IS WHERE THIS SECTION LANDED ════════════════════
+ * The owner asked for glassmorphism, and the first build read that as "the
+ * plate needs a coloured ground to refract" and put three soft Klein-blue
+ * radial fields under the grid. He rejected it on sight: *"on this section
+ * there shouldn't be this weird gradient in the background"*.
  *
- * ⚠️ `backdrop-filter` IS NOT UNIVERSALLY SUPPORTED AND THE FALLBACK IS NOT
- * "NOTHING". Where it is missing the plate would be a 46–72% white gradient
- * over a pale wash, i.e. a washed-out card with grey text on it. `@supports`
- * raises the plate to near-opaque in that case, so the card is always a
- * legible surface first and a glass one second.
- *
- * ⚠️ THE CORNER IS `rounded-card` (12px) AND RAMP'S IS ABOUT 24px. That gap is
- * the one place the repo's own rules cap the resemblance, and it is a
- * deliberate loss, not an oversight: `__tests__/radius-vocabulary-guard.test.ts`
- * allows exactly four radii, the owner asked for that vocabulary himself
- * (*"the corner radiuses across the UI are kind of inconsistent. Is that on
- * purpose?"*), and the guard's own instruction for a value that genuinely
- * needs to exist is to add a TOKEN — which this unit may not do, because
- * `app/globals.css` belongs to another unit this round. A softer corner is a
- * one-line token addition (`--radius-hero: 1.5rem`) plus a `tailwind.config.ts`
- * name; it is NOT an arbitrary value in this file.
+ * ⚠️ AND THE PREMISE WAS WRONG, WHICH IS THE PART WORTH KEEPING. A card reads
+ * as a frosted plate from its OWN fill, border, inner highlight and shadow —
+ * the `backdrop-filter` is the least of it. Ramp's cards prove it: they sit on
+ * a flat ground and still read as physical objects. The ground is now the same
+ * pure white the checkerboard hands over, so there is no seam at the top of
+ * the section, and nothing competes with six product screenshots for colour.
  *
  * ═══ TYPE: ONE SANS, TWO ACCENT FACES ═════════════════════════════════════
  * Owner ruling, 2026-09-03, mid-build: *"ONE sans only — Inter (the site
@@ -217,25 +199,13 @@ export default function FeatureCards({
       style={{ background: "#FFFFFF" }}
       aria-labelledby="feature-cards-heading"
     >
-      {/* ═══ THE WASH ══════════════════════════════════════════════════════
-          What the glass refracts. Single-digit alpha: the section still reads
-          as the white the checkerboard handed over, and the plates have
-          something to bend. `blur` on the layer itself (not just on the cards)
-          keeps the fields from showing an edge on a wide viewport. */}
-      {/* ⚠️ THE ONE RULE THAT CANNOT BE AN INLINE STYLE. `@supports` has no
-          inline form, and this section may NOT edit `app/globals.css` (owned
-          by another unit this round), so the no-`backdrop-filter` fallback
-          ships as a scoped rule next to the thing it rescues. Without it, a
-          browser with no backdrop filter renders a 46–72% white plate over a
-          tinted wash: body text at roughly 3:1, which is a contrast failure,
-          not a degraded effect. */}
+      {/* ⚠️ THIS BLOCK WAS ACCIDENTALLY DELETED ONCE, TOGETHER WITH THE WASH
+          IT SAT NEXT TO, AND THE SECTION SILENTLY LOST ITS WHOLE LAYOUT —
+          every card auto-placed into one of the twelve columns and rendered as
+          a narrow vertical strip. Nothing errored and every test stayed green,
+          because the bento lives in CSS that no test can see. It was caught
+          from a screenshot. If these rules go, the bento goes. */}
       <style>{`
-        @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-          .fc-glass {
-            background: linear-gradient(160deg, #ffffff, #fbfbfd) !important;
-            border-color: rgba(9, 9, 11, 0.08) !important;
-          }
-        }
         /* Below lg every card is one flowed cell and one height. */
         .fc-well { min-height: 188px; }
         @media (min-width: 640px) { .fc-well { min-height: 212px; } }
@@ -252,7 +222,7 @@ export default function FeatureCards({
             grid-row: var(--fc-row) / span var(--fc-rs);
           }
           .fc-well { min-height: var(--fc-wh); }
-          /* Magnify the miniature in the big cells — see \`vignetteScale\`.
+          /* Magnify the screenshot in the big cells — see \`vignetteScale\`.
              The box is laid out at 1/scale so that after the transform it
              still covers the well exactly; \`top left\` origin keeps the crop
              anchored where the eye enters the picture. */
@@ -265,18 +235,20 @@ export default function FeatureCards({
         }
       `}</style>
 
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10"
-        style={{
-          background: [
-            "radial-gradient(58% 46% at 14% 6%, rgba(0, 47, 167, 0.10), transparent 70%)",
-            "radial-gradient(46% 40% at 88% 30%, rgba(10, 102, 237, 0.09), transparent 72%)",
-            "radial-gradient(70% 50% at 50% 104%, rgba(0, 47, 167, 0.07), transparent 74%)",
-          ].join(", "),
-          filter: "blur(6px)",
-        }}
-      />
+      {/* ⛔ THE BLUE WASH THAT USED TO BE HERE IS DELETED, NOT DIMMED.
+          Owner, 2026-09-03: *"on this section there shouldn't be this weird
+          gradient in the background"*. It was three soft International Klein
+          Blue radial fields, and the argument for them was that glass needs
+          something behind it to refract — true of a `backdrop-filter`, and
+          beside the point: a card can read as a frosted PLATE from its own
+          fill, border and highlight, with nothing coloured behind it at all.
+          That is in fact how Ramp's cards work, on a flat ground, which is
+          what this section was copying in the first place.
+
+          The ground is now pure white — the same white the checkerboard hands
+          over — so there is no seam at the top of the section and nothing
+          competing with the six screenshots for colour. */}
+
 
       <div className="mx-auto w-full max-w-[1400px] px-5 py-20 sm:px-8 md:py-28 lg:px-12">
         {/* ═══ THE HEADING, TOP LEFT ════════════════════════════════════ */}
@@ -419,20 +391,32 @@ export default function FeatureCards({
                   data-testid={`feature-card-${card.id}`}
                   className="fc-glass group relative flex h-full flex-col overflow-hidden rounded-card p-6 sm:p-7"
                   style={{
-                    // The glass plate. `saturate` is what stops a frosted
-                    // white plate over a pale wash from going grey.
-                    backdropFilter: "blur(22px) saturate(165%)",
-                    WebkitBackdropFilter: "blur(22px) saturate(165%)",
+                    // ═══ THE PLATE, ON PURE WHITE ═══════════════════════
+                    // Four layers, and dropping any one of them makes the
+                    // card stop reading as a physical surface:
+                    //
+                    //  1. a FILL a couple of percent darker than the page, so
+                    //     the plate has a body of its own. On white this is
+                    //     the whole difference between "a card" and "some text
+                    //     with a line round it".
+                    //  2. a 1px light BORDER, its own edge.
+                    //  3. an inner HIGHLIGHT on the top edge — the one detail
+                    //     that reads as a bevel catching the light, and the
+                    //     reason this still looks frosted with no colour
+                    //     behind it.
+                    //  4. a wide, soft SHADOW for the lift.
+                    //
+                    // `backdrop-filter` stays: it costs nothing here and keeps
+                    // the plate honest if anything is ever scrolled under it.
+                    backdropFilter: "blur(20px) saturate(150%)",
+                    WebkitBackdropFilter: "blur(20px) saturate(150%)",
                     background:
-                      "linear-gradient(160deg, rgba(255,255,255,0.72), rgba(255,255,255,0.46))",
-                    border: "1px solid rgba(255,255,255,0.75)",
+                      "linear-gradient(160deg, rgba(9, 9, 11, 0.034), rgba(9, 9, 11, 0.014))",
+                    border: "1px solid rgba(255, 255, 255, 0.9)",
                     boxShadow: [
-                      // the inner highlight along the top edge
-                      "inset 0 1px 0 rgba(255,255,255,0.95)",
-                      // a hairline so the plate has an edge on a white ground
-                      "0 0 0 1px rgba(0, 47, 167, 0.06)",
-                      // the lift
-                      "0 24px 48px -28px rgba(0, 47, 167, 0.28)",
+                      "inset 0 1px 0 rgba(255, 255, 255, 0.95)",
+                      "0 0 0 1px rgba(9, 9, 11, 0.055)",
+                      "0 20px 44px -28px rgba(9, 9, 11, 0.22)",
                     ].join(", "),
                   }}
                 >

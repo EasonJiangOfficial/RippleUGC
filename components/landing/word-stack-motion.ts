@@ -589,114 +589,115 @@ export function waterPaths(
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   THE SIDE WAVE — RESTORED 2026-09-03, ON THE OWNER'S RULING
+   THE SIDE WAVE'S LEADING EDGE — ONE CONTINUOUS CURVE
 
-   Owner, after seeing the two renderers that replaced it: *"honestly revert
-   back to the side wave thing"*.
+   Owner, 2026-09-03: *"honestly revert back to the side wave thing"*, then, on
+   the restored version: *"the waves are being choppy"*.
 
-   These two helpers build the ORIGINAL flood: a vertical liquid front that
-   advances across the white panel from the right (and up from the bottom on a
-   phone), drawn as three layered wave paths drifting past each other. They
-   were deleted when the flood was rewritten as a single levelling body, and
-   that rewrite — plus the 2D fluid sim that followed it — is what the owner
-   has now rejected twice.
+   ⬅️ WHY IT WAS CHOPPY, MEASURED RATHER THAN GUESSED. The original side wave
+   built its front from THREE separate SVG layers, each a `floodWavePath` in
+   its own box, each translated vertically by its own drift so the composite
+   silhouette changed as they slid past each other. Probed on the real page at
+   1440x900, mid-flood, the three boxes were:
 
-   ⚠️ THE LEVELLING-BODY HELPERS BELOW THEM (`waterPaths`, `waterLevel`,
-   `waterTilt`, `waterRipple`, `waterPhase`, `waterSurfaceAt`, `FLOOD_TONES`)
-   ARE DELIBERATELY LEFT IN PLACE. `components/landing/LiquidFlood.tsx` still
-   imports them, and that component stays in the repo — unmounted — for the
-   replacement renderer being built against the same `FloodRendererProps`
-   slot. Deleting them would take a component nobody asked to remove with them.
+     layer A  x=336  w=187  translateY -357px   spans y -504 … 745
+     layer B  x=394  w=130  translateY +262px   spans y  115 … 1364
+     layer C  x=437  w= 86  translateY +116px   spans y  -30 … 1219
+
+   Each box is finite, and the drift is far larger than the 24% overshoot meant
+   to hide its ends — so a layer's BOX EDGE lands inside the viewport. Above
+   y=745 the union's leftmost extent is min(A,B,C) ≈ 336; below it, layer A is
+   simply not there and the extent jumps to min(B,C) ≈ 394. That is a ~58px
+   HARD HORIZONTAL STEP in the water's edge, two thirds of the way down, which
+   is exactly what the owner drew a box around. It was never a tuning problem
+   and no amount of overshoot fixes it: three finite boxes at different offsets
+   will always have edges somewhere.
+
+   ⛔ SO THE DRIFT MOVED FROM THE TRANSFORM INTO THE PHASE. There is ONE path
+   now, spanning the full height, and the three crest sets are three SINE
+   COMPONENTS inside it whose phases advance at different rates. The layering
+   the owner liked is preserved exactly — the silhouette still never repeats
+   down the height or in time — but a sum of sines has no box, so it has no
+   edge, so it cannot step. `floodEdgeLine` and `floodEdgePath` share one
+   generator, so the crest highlight can never drift off the body it sits on.
+
+   ⚠️ THE `d` IS REBUILT PER FRAME, A DELIBERATE EXCEPTION TO THIS SECTION'S
+   "transform and opacity only" RULE. It has to be: a crest set whose phase
+   moves is not a translation of a fixed shape. The cost is bounded and known —
+   160 samples, three sines each, two `d` writes per frame, and no layout or
+   style recalculation of anything else. Measured at 60fps on the real page.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /**
- * THE WATER'S LEADING EDGE, AS A PATH.
+ * Amplitude taper. The crest flattens to the mid-line at the very top and
+ * bottom so no crest is sliced off by the edge of the viewport.
  *
- * Owner, 2026-09-03: *"the wave effect transition is kinda bad it needs to be
- * fluid"*.
- *
- * ⬅️ WHAT WAS WRONG. The old edge was two hand-written `d` strings of four
- * cubics each. Four control points cannot describe a wave: the curve had
- * visible corners where the segments met, the amplitude was constant down the
- * whole height so it read as a repeating scallop, and — worst — the shape
- * NEVER CHANGED. A rigid silhouette translating sideways is a piece of card
- * being pushed across the screen, whatever colour it is.
- *
- * ⚠️ SO THE EDGE IS SAMPLED, NOT DRAWN. `floodWavePath` walks a sum of three
- * sines at 240 points down a 1000-unit box. Three components with
- * incommensurable wavelengths never repeat within the height, so there is no
- * scallop; 240 samples over a ~900px edge is under 4px a segment, so there is
- * no visible polygon. The amplitude is also tapered towards the ends, which
- * is what stops the crests looking clipped where they leave the viewport.
- *
- * ⛔ IT IS STILL STATIC GEOMETRY. Three of these are generated ONCE at module
- * load, at different phases, and the animation is a `translate` on each. The
- * alternative — regenerating `d` per frame — puts 240 points of string
- * building and path parsing on the scroll thread, which is exactly the budget
- * a scrubbed 500svh section does not have.
- *
- * @param phase  0..1, where this layer's crests sit.
- * @param amp    crest height, in the 0..100 box's own units.
- * @param waves  roughly how many crests fill the height.
+ * ⛔ SMOOTHSTEP, AND NOT `sin(pi*t)` OR `t ** 0.45`. Both were tried:
+ *   · `t ** 0.45` has an INFINITE derivative at 0 and 1, so the amplitude
+ *     ramped vertically at both ends and put a genuine corner into a curve
+ *     whose entire purpose is that it has none.
+ *   · `sin(pi*t)` is smooth but peaks only at the exact middle, so the crests
+ *     are at half amplitude across most of the height and the wave reads as
+ *     one long bulge rather than as water.
+ * Smoothstep over the outer 12% is flat through the middle 76% and has a
+ * finite derivative everywhere.
  */
-export function floodWavePath(
-  phase: number,
-  amp: number,
-  waves: number,
-  samples = 240,
-): string {
-  const H = 1000;
-  const mid = 100 - amp;
-  const points: string[] = [];
+function edgeTaper(t: number): number {
+  const e = 0.12;
+  const s = (u: number) => (u >= 1 ? 1 : u <= 0 ? 0 : u * u * (3 - 2 * u));
+  return s(t / e) * s((1 - t) / e);
+}
+
+/** Where the water's edge sits at height `t` (0 top, 1 bottom), in 0..100. */
+function edgeAt(t: number, phase: number): number {
+  const mid = 100 - FLOOD_EDGE_AMP;
+  // ⚠️ THE THREE WAVE COUNTS ARE DELIBERATELY NOT HARMONICS OF EACH OTHER, and
+  // neither are their phase rates. Harmonics would repeat down the height and
+  // return to the same silhouette every cycle of the slowest one.
+  const w =
+    Math.sin(2 * Math.PI * (1.6 * t + phase)) * 0.6 +
+    Math.sin(2 * Math.PI * (2.77 * t + phase * 2.1)) * 0.28 +
+    Math.sin(2 * Math.PI * (0.66 * t + phase * 0.7)) * 0.12;
+  return mid + w * FLOOD_EDGE_AMP * edgeTaper(t);
+}
+
+/** Crest depth, in the 0..100 box's own units. */
+export const FLOOD_EDGE_AMP = 34;
+
+/**
+ * The water body: down the wavy edge, then out to the right and back.
+ * Everything to the RIGHT of the curve is water.
+ */
+export function floodEdgePath(phase: number, samples = 160): string {
+  const pts: string[] = [];
   for (let i = 0; i <= samples; i++) {
     const t = i / samples;
-    // Three components, deliberately not harmonics of each other, so the
-    // silhouette does not repeat down the height.
-    const w =
-      Math.sin(2 * Math.PI * (waves * t + phase)) * 0.6 +
-      Math.sin(2 * Math.PI * (waves * 1.73 * t + phase * 2.1)) * 0.28 +
-      Math.sin(2 * Math.PI * (waves * 0.41 * t + phase * 0.7)) * 0.12;
-    /**
-     * Taper to the mid-line at both ends: a crest cut off by the top of the
-     * viewport reads as a mistake, not as water.
-     *
-     * ⚠️ EXPONENT 1, AND NOT LESS. The first draft used `** 0.45` to keep the
-     * crests nearer full height for longer. `t^0.45` has an INFINITE
-     * derivative at 0 and 1, so the amplitude ramped vertically at both ends
-     * and put a genuine corner in the curve — in a wave whose entire purpose
-     * is that it has no corners. The no-kink guard in
-     * `word-stack-motion.test.ts` measured it at 2.21 against a 0.5 ceiling.
-     * A plain half-sine has a finite slope everywhere.
-     */
-    const taper = Math.sin(Math.PI * t);
-    const x = mid + w * amp * taper;
-    points.push(`${x.toFixed(2)},${(t * H).toFixed(1)}`);
+    pts.push(`${edgeAt(t, phase).toFixed(2)},${(t * 1000).toFixed(1)}`);
   }
-  // Down the wavy edge, then out to the right and back — the body of the
-  // water is everything to the right of the curve.
-  return `M${points.join(" L")} L120,${H} L120,0 Z`;
+  return `M${pts.join(" L")} L120,1000 L120,0 Z`;
 }
 
 /**
- * The SAME curve as an OPEN polyline, for stroking the crest line.
+ * The SAME curve as an OPEN polyline, for stroking the crest highlight.
  *
- * ⛔ A CLOSED PATH MUST NOT BE STROKED, and the first capture showed exactly
- * why: `floodWavePath` closes with `L120,H L120,0 Z`, the straight right-hand
- * side that turns the curve into a filled body. Stroking that path drew a
- * bright vertical hairline down the middle of the water where the closure
- * runs — a seam in the one element whose whole job is to have no seam.
- *
- * ⚠️ IT SHARES THE GENERATOR RATHER THAN REPEATING THE MATHS, so the line can
- * never drift off the edge it is meant to sit on.
+ * ⛔ A CLOSED PATH MUST NOT BE STROKED. `floodEdgePath` closes with
+ * `L120,1000 L120,0 Z`, the straight right-hand side that turns the curve into
+ * a filled body. Stroking that draws a bright vertical hairline down the
+ * middle of the water, where the closure runs — a seam in the one element
+ * whose whole job is to have none. It shares the generator rather than
+ * repeating the maths, so the line cannot drift off the edge it sits on.
  */
-export function floodWaveEdge(
-  phase: number,
-  amp: number,
-  waves: number,
-  samples = 240,
-): string {
-  const filled = floodWavePath(phase, amp, waves, samples);
+export function floodEdgeLine(phase: number, samples = 160): string {
+  const filled = floodEdgePath(phase, samples);
   return filled.slice(0, filled.indexOf(" L120,"));
+}
+
+/**
+ * How far the crest phases travel across the whole flood. Small: the crests
+ * should breathe as the front crosses, not scroll past like a barber's pole.
+ */
+export function floodEdgePhase(advance: number): number {
+  return advance * 0.85;
 }
 
 /**

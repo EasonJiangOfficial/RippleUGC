@@ -90,8 +90,9 @@ import {
   // body's helpers (`waterPaths`, `waterLevel`, `waterTilt`, `waterRipple`,
   // `waterPhase`, `FLOOD_TONES`) are NOT imported here any more; they still
   // exist, and `components/landing/LiquidFlood.tsx` still uses them.
-  floodWavePath,
-  floodWaveEdge,
+  floodEdgePath,
+  floodEdgeLine,
+  floodEdgePhase,
   floodProgress,
   sceneOutroOpacity,
   wordsClearOpacity,
@@ -810,11 +811,10 @@ function SceneLayer({
  */
 function FloodLayer({ progress: flood }: FloodRendererProps) {
   /**
-   * ⚠️ SPRING FIRST, THEN EASE. Owner: *"the wave effect transition is kinda
-   * bad it needs to be fluid ... it must never snap or jump"*.
+   * ⚠️ SPRING FIRST, THEN EASE. Owner: *"it needs to be fluid ... it must never
+   * snap or jump"*.
    *
-   * Two different problems, two different fixes, and neither one does the
-   * other's job:
+   * Two problems, two fixes, neither doing the other's job:
    *
    *   · Lenis delivers sub-pixel jitter on a slow trackpad drag and a large
    *     step on a fast flick. Bound straight to a transform, the front
@@ -822,9 +822,14 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
    *     water mass: it lags a sudden input and catches up smoothly, which is
    *     both what fixes the stutter and what a body of water actually does.
    *   · A LINEAR map of scroll to position makes the water advance at a
-   *     constant rate, which water never does. `floodEase` is an ease-in-out
-   *     cubic on top: slow to break, quick across the middle, settling at
-   *     full bleed.
+   *     constant rate, which water never does. `floodAdvance` is an
+   *     ease-in-out cubic on top, and it finishes at `WORD_STACK_FLOOD.cover`
+   *     rather than at 1 — that surplus is the word fade and the hand-off
+   *     tail, which is what leaves a plain blue frame for the ribbon to
+   *     descend onto.
+   *
+   * ⛔ AND IT STAYS REVERSIBLE. Everything below is a pure map of `flood`, so
+   * scrolling back up runs the water back out; nothing latches.
    *
    * `restDelta` is small because the last fraction of a percent of travel is
    * the difference between "settled at full bleed" and "a hairline of white
@@ -836,41 +841,92 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
     mass: 0.55,
     restDelta: 0.0005,
   });
-  /**
-   * ⚠️ THE ADVANCE FINISHES AT `WORD_STACK_FLOOD.cover`, NOT AT 1. Owner:
-   * *"the wave should start first and blue should cover the screen before the
-   * text fades"*. `floodAdvance` reaches 1 partway through the flood window,
-   * which is what leaves the last third of it for the words to fade on and
-   * for the plain blue frame section three's ribbon descends onto.
-   */
   const advance = useTransform(smooth, floodAdvance);
 
-  // The body travels from entirely off the trailing edge to entirely across.
-  // The overshoot at each end is the wave's own amplitude, so the crests are
-  // parked out of sight at rest and clear the far edge at the finish.
-  const bodyX = useTransform(advance, [0, 1], ["112%", "-22%"]);
-  const bodyY = useTransform(advance, [0, 1], ["112%", "-22%"]);
   /**
-   * The three crest sets drift along the edge at different rates and in
-   * different directions as the flood advances, so the composite silhouette
-   * is never the same shape twice. This is what the old two-path version
-   * could not do: its crests were rigid, so the front read as an object.
+   * ⛔ NOTHING IS DRAWN AT PROGRESS 0. Owner, on the frame before the
+   * transition: *"also why is there already a corner poking out"*. The front
+   * is parked off the trailing edge at rest, which should be enough on its
+   * own — but this section sits above four viewports of scrolling, so a single
+   * rounding error's worth of crest would be on screen that entire time. The
+   * opacity ramp makes it structural instead of arithmetic: at 0 there is
+   * provably no ink.
    */
-  const driftA = useTransform(advance, [0, 1], ["-6%", "-46%"]);
-  const driftB = useTransform(advance, [0, 1], ["4%", "34%"]);
-  const driftC = useTransform(advance, [0, 1], ["-2%", "18%"]);
+  const ink = useTransform(advance, [0, 0.008], [0, 1]);
+
   /**
-   * ⚠️ ONLY THE WIDEST LAYER CARRIES THE CREST LINE. The first capture had all
-   * three stroked, and the two inner ones drew hairlines INSIDE the body of
-   * the water — a crest line is a highlight on the surface, and a surface has
-   * one front. The inner layers still contribute their fill, which is what
-   * makes the union's silhouette change as they drift past each other.
+   * The body travels from entirely off the trailing edge to entirely across.
+   * The overshoot at each end is the crest band's own width, so the wave is
+   * parked out of sight at rest and clears the far edge at the finish.
    */
-  const layers = [
-    { wave: FLOOD_WAVES[0], drift: driftA, span: "13%" },
-    { wave: FLOOD_WAVES[1], drift: driftB, span: "9%" },
-    { wave: FLOOD_WAVES[2], drift: driftC, span: "6%" },
-  ];
+  const bodyX = useTransform(advance, [0, 1], ["114%", "-20%"]);
+  const bodyY = useTransform(advance, [0, 1], ["114%", "-20%"]);
+
+  /**
+   * ═══ ONE PATH, THREE CREST SETS, NO BOXES ═══════════════════════════════
+   * Owner, on the previous build: *"the waves are being choppy"* — a hard
+   * horizontal step two thirds down where two pieces of the front met.
+   *
+   * That version drew THREE SVG layers, each in its own box, each translated
+   * vertically by its own drift. Measured on the page, one layer's box ended
+   * at y=745 inside a 900px viewport, so below that line it contributed
+   * nothing and the union's leading edge jumped ~58px sideways. Three finite
+   * boxes at different offsets always have edges somewhere; overshoot only
+   * moves the step.
+   *
+   * The drift lives in the PHASE now (`floodEdgePhase`), and the three crest
+   * sets are three sine components inside ONE full-height curve. Same layered,
+   * non-repeating silhouette; no joins to show. See the long note above
+   * `floodEdgePath` in word-stack-motion.ts for the measurements.
+   */
+  const phase = useTransform(advance, floodEdgePhase);
+  const edgeBody = useTransform(phase, (v) => floodEdgePath(v));
+  const edgeLine = useTransform(phase, (v) => floodEdgeLine(v));
+
+  /**
+   * The crest band, drawn once and shared by both orientations. `viewBox` is
+   * the generator's own 0..120 x 0..1000 space with `preserveAspectRatio
+   * "none"`, so the same curve stretches to whatever box it is given — which
+   * is what lets the vertical (desktop) and horizontal (phone) fronts be the
+   * same geometry rotated, rather than two hand-tuned shapes that drift apart.
+   */
+  const crest = (
+    <>
+      <motion.path d={edgeBody} fill="var(--landing-blue)" />
+      {/* ⛔ THE FEATHER IS A BLURRED COPY OF THE EDGE, NOT A RECTANGLE AHEAD
+          OF IT. The previous build put a `linear-gradient(to right,
+          transparent, color-mix(--landing-blue 22%), 62%)` band in front of
+          the crests — and over the white panel a translucent blue composites
+          to grey. Owner: the grey gradient scrim. It also had straight edges,
+          so it announced the front as a rectangle a moment before the water
+          arrived as a curve.
+
+          Blurring the SAME path keeps the feather on the wave's own shape, and
+          keeps it BLUE rather than grey, because it is the water's colour at
+          low alpha rather than a gradient toward transparent. One extra path,
+          one static filter, no per-frame cost beyond the `d` it already
+          shares. */}
+      <motion.path
+        d={edgeBody}
+        fill="var(--landing-blue)"
+        opacity={0.22}
+        style={{ filter: "blur(22px)", transform: "translateX(-1.6%)" }}
+      />
+      <motion.path d={edgeBody} fill="var(--landing-blue)" />
+      {/* The crest line: a faint lighter stroke along the front, which is what
+          makes a flat fill read as a surface catching light. It is the OPEN
+          edge, never the closed body — see `floodEdgeLine`. */}
+      <motion.path
+        d={edgeLine}
+        fill="none"
+        stroke="rgba(255,255,255,0.22)"
+        strokeWidth={1.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </>
+  );
 
   return (
     <>
@@ -878,92 +934,66 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
       <motion.div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-10 hidden md:block"
-        style={{ x: bodyX, willChange: "transform" }}
+        style={{ x: bodyX, opacity: ink, willChange: "transform" }}
       >
-        {/* The feather: a wide, soft gradient ahead of the crests so the water
-            arrives as a change in the light before it arrives as an edge. */}
-        <div
-          className="absolute inset-y-0 w-[16%]"
+        <motion.svg
+          className="absolute inset-y-0 h-full"
           style={{
-            // rtl-physical-ok: the flood advances across the physical
-            // viewport, and its own geometry is what these offsets address.
+            // rtl-physical-ok: the flood advances across the physical viewport,
+            // and its own geometry is what these offsets address.
             right: "100%",
-            background:
-              "linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--landing-blue) 22%, transparent) 55%, color-mix(in srgb, var(--landing-blue) 62%, transparent) 100%)",
+            width: "15%",
           }}
-        />
-        {layers.map((wave, i) => (
-          <motion.svg
-            key={i}
-            className="absolute inset-y-[-24%] h-[148%]"
-            style={{
-              // rtl-physical-ok: see above.
-              right: "100%",
-              width: wave.span,
-              y: wave.drift,
-              willChange: "transform",
-            }}
-            viewBox="0 0 120 1000"
-            preserveAspectRatio="none"
-          >
-            <path d={wave.wave.fill} fill="var(--landing-blue)" />
-            {/* The crest line: a faint lighter stroke along the front, which
-                is what makes a flat fill read as a surface catching light.
-                It is the OPEN edge, never the closed body — see
-                `floodWaveEdge`. */}
-            {wave.wave.edge ? (
-              <path
-                d={wave.wave.edge}
-                fill="none"
-                stroke="rgba(255,255,255,0.2)"
-                strokeWidth={1.4}
-                vectorEffect="non-scaling-stroke"
-              />
-            ) : null}
-          </motion.svg>
-        ))}
+          viewBox="0 0 120 1000"
+          preserveAspectRatio="none"
+        >
+          {crest}
+        </motion.svg>
         <div
           className="absolute inset-y-0 start-0 w-[200%]"
           style={{ background: "var(--landing-blue)" }}
         />
       </motion.div>
 
-      {/* ── Bottom to top, below `md`, where the blue panel is underneath ── */}
+      {/* ── Bottom to top, below `md`, where the blue panel is underneath ──
+          Owner: the same flood, from where the blue actually is. `hidden
+          md:block` and `md:hidden` pick between the two, which means no
+          `matchMedia`, no hydration branch and no resize listener.
+
+          ⚠️ THE SAME CURVE, TRANSPOSED — NOT A SECOND WAVE. `matrix(0 1 1 0 0
+          0)` swaps the axes, so the generator's (x in 0..120, y in 0..1000)
+          lands exactly on this viewBox's (x in 0..1000, y in 0..120). One
+          geometry, so the phone's front cannot drift away from the desktop's
+          when either is tuned.
+
+          ⛔ NOT `rotate(-90 …)`. A rotation about the viewBox centre is the
+          obvious move and it is wrong here, because the two boxes are
+          TRANSPOSES of each other rather than the same box turned: rotating
+          then translating put the curve at y=1374 in a box 120 tall, i.e.
+          nowhere. The transpose is a reflection (determinant -1), which
+          mirrors the wave — harmless on a wave, and it keeps the body on the
+          correct side: `x > edge` becomes `y > edge`, so the water is BELOW
+          its crest, which is what rising water looks like. */}
       <motion.div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-10 md:hidden"
-        style={{ y: bodyY, willChange: "transform" }}
+        style={{ y: bodyY, opacity: ink, willChange: "transform" }}
       >
-        <div
-          className="absolute inset-x-0 bottom-full h-[11%]"
-          style={{
-            background:
-              "linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--landing-blue) 22%, transparent) 55%, color-mix(in srgb, var(--landing-blue) 62%, transparent) 100%)",
-          }}
-        />
-        {layers.map((wave, i) => (
-          <motion.svg
-            key={i}
-            className="absolute inset-x-[-24%] bottom-full w-[148%]"
-            style={{ height: wave.span, x: wave.drift, willChange: "transform" }}
-            viewBox="0 0 120 1000"
-            preserveAspectRatio="none"
-          >
-            {/* The same crest geometry, laid on its side. */}
-            <g transform="matrix(0,1,1,0,0,0)">
-              <path d={wave.wave.fill} fill="var(--landing-blue)" />
-              {wave.wave.edge ? (
-                <path
-                  d={wave.wave.edge}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.2)"
-                  strokeWidth={1.4}
-                  vectorEffect="non-scaling-stroke"
-                />
-              ) : null}
-            </g>
-          </motion.svg>
-        ))}
+        <motion.svg
+          className="absolute inset-x-0 bottom-full w-full"
+          style={{ height: "15%" }}
+          viewBox="0 0 1000 120"
+          preserveAspectRatio="none"
+        >
+          <g transform="matrix(0 1 1 0 0 0)">{crest}</g>
+        </motion.svg>
+        {/* ⚠️ `top-0`, NOT `top-full`. The block is the BODY of the water and
+            has to fill the wrapper the crest sits on top of; `top-full` puts
+            it below the wrapper's bottom edge, which left the whole wrapper
+            transparent and the crest floating over the white panel with
+            nothing under it. Same relationship as the desktop block's
+            `start-0` — the crest is at the leading edge and the body extends
+            away from it. */}
         <div
           className="absolute inset-x-0 top-0 h-[200%]"
           style={{ background: "var(--landing-blue)" }}
@@ -973,14 +1003,4 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
   );
 }
 
-/**
- * Three crest sets, generated ONCE at module load. Different phases,
- * amplitudes and wave counts, so the union of the three never repeats down
- * the height — and, because each one drifts at its own rate, never repeats in
- * time either. See `floodWavePath` for why this is sampled rather than drawn.
- */
-const FLOOD_WAVES = [
-  { fill: floodWavePath(0.0, 34, 1.6), edge: floodWaveEdge(0.0, 34, 1.6) },
-  { fill: floodWavePath(0.37, 22, 2.4), edge: null },
-  { fill: floodWavePath(0.71, 14, 3.3), edge: null },
-] as const;
+
