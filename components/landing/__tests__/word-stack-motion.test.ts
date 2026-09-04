@@ -51,12 +51,27 @@ const COUNT = WORD_STACK_WORDS.length;
 const SWEEP = Array.from({ length: 1001 }, (_, i) => i / 1000);
 
 describe("the four words are the four the owner named, in his order", () => {
-  it("is editing, warmup, posting, inspo", () => {
+  it("lands inspo, editing, warmup, posting — so the pile READS posting-first", () => {
+    /*
+     * ⚠️ THIS ARRAY IS THE REVERSE OF WHAT THE FINISHED STACK READS. The stack
+     * piles UPWARD (`flex-col-reverse`), so index 0 lands first and sits
+     * LOWEST. Top to bottom the visitor sees:
+     *
+     *     posting / warmup / editing / inspo
+     *
+     * ⬅️ It was `editing, warmup, posting, inspo` — inspo at the TOP of the
+     * pile. Owner, 2026-09-03: *"swap the order of this to inspo at the bottom
+     * then the rest of the order is fine"*.
+     *
+     * The new order is also the real workflow — find the inspiration, cut the
+     * video, warm the account, post it — which is why it reads right and not
+     * merely different.
+     */
     expect(WORD_STACK_WORDS.map((w) => w.key)).toEqual([
+      "inspo",
       "editing",
       "warmup",
       "posting",
-      "inspo",
     ]);
   });
 

@@ -26,18 +26,45 @@
  */
 
 /**
- * The four words, in the order the owner said them, and in the order the
- * work actually happens to a creator's video.
+ * The four words, in LANDING order — first here lands first, and lands
+ * LOWEST.
+ *
+ * ⚠️ THIS ARRAY IS THE REVERSE OF WHAT THE FINISHED STACK READS, AND THAT IS
+ * THE ONE THING TO GET STRAIGHT BEFORE EDITING IT. The stack piles UPWARD
+ * (`flex-col-reverse` in WordStack.tsx — owner: *"the text should stack from
+ * the bottom up and on the far right bottom"*), so index 0 is painted at the
+ * BOTTOM of the pile and index 3 at the top.
+ *
+ * Owner, 2026-09-03: *"swap the order of this to inspo at the bottom then the
+ * rest of the order is fine"*. Read top to bottom, the finished stack is
+ * therefore:
+ *
+ *     posting        <- index 3, lands last
+ *     warmup            index 2
+ *     editing           index 1
+ *     inspo          <- index 0, lands first, sits lowest
+ *
+ * ⬅️ It used to be `editing, warmup, posting, inspo` here, i.e. inspo at the
+ * TOP of the finished pile.
+ *
+ * ⚠️ AND THE NEW ORDER IS ALSO THE REAL WORKFLOW, which is why it reads
+ * right rather than merely different: a creator finds the inspiration, cuts
+ * the video, warms the account, then posts. The stack now builds in the order
+ * the work happens.
  *
  * ⚠️ THESE ARE INDICES INTO THE CATALOGUE, NOT COPY. The rendered text is
  * `t("wordStack.editing")` and friends, translated in all five locales. What
  * is fixed here is the ORDER and the COLOUR ALTERNATION, which are design.
+ *
+ * ⛔ `WORD_STACK_SCENES` IN WordStackScenes.tsx IS INDEXED BY THE SAME `i`
+ * and must be reordered with this, or every word gets the previous word's
+ * graphic. There is no key linking them — only the index.
  */
 export const WORD_STACK_WORDS = [
-  { key: "editing", tone: "blue" },
-  { key: "warmup", tone: "ink" },
-  { key: "posting", tone: "blue" },
-  { key: "inspo", tone: "ink" },
+  { key: "inspo", tone: "blue" },
+  { key: "editing", tone: "ink" },
+  { key: "warmup", tone: "blue" },
+  { key: "posting", tone: "ink" },
 ] as const;
 
 export type WordStackTone = (typeof WORD_STACK_WORDS)[number]["tone"];

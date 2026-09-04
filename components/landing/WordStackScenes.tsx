@@ -210,21 +210,61 @@ const DEVICE = {
   width: 820,
   height: 1674,
   aspectRatio: "1203 / 2456",
-  /** The screen cut-out, as percentages of the device. */
+  /**
+   * The screen cut-out, as percentages of the device.
+   *
+   * ⬅️ RE-MEASURED FROM THE PNG 2026-09-03, and the radius was wrong.
+   *
+   * Owner, on a crop of the posting screen: *"make sure there's not these
+   * weird white gaps"* — thin white slivers between the bezel and the black
+   * screen at the top corners.
+   *
+   * The cause was the CORNER RADIUS, not the box. Decoding the asset's alpha
+   * channel and flood-filling the transparent region that is NOT connected to
+   * the outside gives the hole exactly:
+   *
+   *     bbox   x=45 y=37 w=731 h=1598   of an 820x1674 asset
+   *     radius 95px  =  12.996% of the screen's width / 5.945% of its height
+   *
+   * The shipped pair was `16.015% / 7.332%` — a 23% BIGGER radius than the
+   * hole actually has. So the black screen's corners were cut back further
+   * than the bezel cuts its own, and at each corner a crescent of the
+   * transparent hole was left with nothing behind it: the white panel showed
+   * through. The box numbers were within a pixel and are corrected to the
+   * measurement too.
+   *
+   * ⚠️ TWO NUMBERS FOR THE RADIUS, NOT ONE. A percentage border-radius
+   * resolves against each axis separately, so a single value on a 9:19.5 box
+   * gives a corner twice as tall as it is wide. This pair is the SAME measured
+   * 95px expressed against the screen's own width and height, which is what
+   * keeps the corner circular at every render size.
+   *
+   * ⛔ EVERY NUMBER HERE IS MEASURED. Re-generate the asset and re-run
+   * `tmp/measure-phone.mjs`; nudging them by hand until it "looks right" is
+   * how a screen ends up a pixel proud of its own bezel at one breakpoint and
+   * a pixel shy at another — which is the defect above, arrived at exactly
+   * that way.
+   */
   screen: {
-    left: "5.403%",
-    top: "2.199%",
-    width: "89.277%",
-    height: "95.521%",
-    /**
-     * ⚠️ TWO NUMBERS, NOT ONE. A percentage border-radius resolves against
-     * each axis separately, so a single value on a 9:19.5 box gives a corner
-     * twice as tall as it is wide. This pair is the SAME measured 172px
-     * expressed against the screen's own width and height, which is what
-     * keeps the corner circular at every render size.
-     */
-    borderRadius: "16.015% / 7.332%",
+    left: "5.488%",
+    top: "2.210%",
+    width: "89.146%",
+    height: "95.460%",
+    borderRadius: "12.996% / 5.945%",
   },
+  /**
+   * How far the black bleed layer extends past the cut-out on every side,
+   * in device percent — about 2px on the 820px asset.
+   *
+   * ⚠️ BELT AND BRACES, DELIBERATELY. The radius above is now measured, so in
+   * principle the screen fills its hole exactly. In practice the browser
+   * resolves TWO different roundings — the PNG's own antialiased edge and a
+   * percentage `border-radius` against a fractional box — and at some render
+   * widths they disagree by a subpixel. A sliver of WHITE is a defect the
+   * owner can see; a sliver of the bleed is black under a black bezel and
+   * cannot be seen at all. So the asymmetry is worth paying for.
+   */
+  bleed: { x: "0.25%", y: "0.12%" },
 } as const;
 
 function PhoneFrame({ children }: { children: React.ReactNode }) {
@@ -243,6 +283,29 @@ function PhoneFrame({ children }: { children: React.ReactNode }) {
           them. A photograph of a phone does not mirror for Urdu, and moving
           the screen without moving the picture would put the glass through
           the bezel. */}
+      {/* ⛔ THE BLACK BLEED, UNDER EVERYTHING. Owner: *"make sure there's not
+          these weird white gaps"*. It is the same rounded rect as the screen,
+          grown by `DEVICE.bleed` on every side, painted flat black and NOT
+          clipped — so wherever the screen's own corner and the PNG's cut-out
+          disagree by a subpixel, what shows through is black rather than the
+          white panel behind the phone.
+
+          ⚠️ IT MUST STAY BEFORE THE `<img>` IN THE DOM. Both are positioned
+          with `z-index: auto`, so paint order is document order: the bezel
+          covers the overflow. Move this after the image and the phone gets a
+          black halo. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute"
+        style={{
+          left: `calc(${DEVICE.screen.left} - ${DEVICE.bleed.x})`,
+          top: `calc(${DEVICE.screen.top} - ${DEVICE.bleed.y})`,
+          width: `calc(${DEVICE.screen.width} + ${DEVICE.bleed.x} * 2)`,
+          height: `calc(${DEVICE.screen.height} + ${DEVICE.bleed.y} * 2)`,
+          borderRadius: DEVICE.screen.borderRadius,
+          background: "#000",
+        }}
+      />
       <div
         className="absolute overflow-hidden"
         style={{
@@ -991,10 +1054,22 @@ function BoardTile({
   );
 }
 
-/** The four scenes, in word order. Indexed by the same `i` everywhere. */
+/**
+ * The four scenes, in word order. Indexed by the same `i` everywhere.
+ *
+ * ⛔ THIS ORDER IS SLAVED TO `WORD_STACK_WORDS` IN word-stack-motion.ts AND
+ * NOTHING ENFORCES IT BUT THIS COMMENT. The two arrays are joined by INDEX
+ * only — there is no key on a scene — so reordering one without the other
+ * silently gives every word the previous word's graphic, which looks like a
+ * timing bug rather than an ordering one.
+ *
+ * Reordered 2026-09-03 with the words. Owner: *"swap the order of this to
+ * inspo at the bottom then the rest of the order is fine"*. The stack piles
+ * upward, so index 0 lands lowest: inspo, editing, warmup, posting.
+ */
 export const WORD_STACK_SCENES = [
+  InspoScene,
   EditingScene,
   WarmupScene,
   PostingScene,
-  InspoScene,
 ] as const;
