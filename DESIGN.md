@@ -312,9 +312,11 @@ the floor (pricing), `components/landing/Testimonials.tsx` is the darker water i
 between: the seabed navy `--loud`, two rows of quote cards in five blues running
 opposite ways as a pure map of `scrollY`, held between two liquid edges whose
 bulge is `tanh` of scroll VELOCITY through one under-damped spring, so they are
-still at rest (a fixed 22px two-crest wave, never a straight rule), and settle inside 600 ms. The band overlaps
-each neighbour by its own edge strip in PAINT only (`margin-block: -80px` against
-an equal `padding-block`), and the strips paint the navy on one side of the curve
+still at rest and settle inside 600 ms. Still, not straight: they carry a fixed
+22px two-crest wave that the bulge rides on, because a flat resting edge
+measured correctly and read as a section boundary. The band overlaps each
+neighbour by its own edge strip in PAINT only (`margin-block: -80px` against an
+equal `padding-block`), and the strips paint the navy on one side of the curve
 and leave the other side TRANSPARENT, so a neighbour is never covered and there
 is no seam to hide at any amplitude or any neighbour colour. The quotes are not
 in the catalogue and never will be: a testimonial is a quotation, so the five
