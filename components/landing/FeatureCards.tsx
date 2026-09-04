@@ -128,13 +128,17 @@ import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useState } from "react";
 
 import {
+  BENTO_COLUMNS,
   FEATURE_CARDS,
   HEADING_LEAD_S,
   WAVE_RISE_PX,
   WAVE_SCALE_FROM,
   WAVE_SPRING,
+  bentoDelay,
+  bentoPhase,
   cardPhase,
   entranceDelay,
+  wellHeight,
   type VignetteKind,
 } from "./feature-cards-data";
 import AgentVignette from "./feature-vignettes/AgentVignette";
@@ -159,25 +163,28 @@ const VIGNETTES: Record<
 /**
  * The grid's live column count.
  *
- * Mirrors the `md:` (768px) and `xl:` (1280px) breakpoints on the grid below.
+ * Mirrors the `md:` (768px) and `lg:` (1024px) breakpoints on the grid below.
+ * Returns 12 at `lg` — the BENTO, where a "column" is 1/12 of the width and
+ * cards name their own cells — and 2 or 1 on the flowed grids below it.
  * ⚠️ IF THE GRID'S BREAKPOINTS CHANGE, THIS CHANGES WITH THEM — they are the
  * same fact written twice, once for CSS and once for the wave, and there is no
  * way to have CSS tell JS its own column count without measuring the DOM every
  * frame.
  */
 function useColumns(): number {
-  const [columns, setColumns] = useState(3);
+  const [columns, setColumns] = useState(BENTO_COLUMNS);
 
   useEffect(() => {
     const md = window.matchMedia("(min-width: 768px)");
-    const xl = window.matchMedia("(min-width: 1280px)");
-    const read = () => setColumns(xl.matches ? 3 : md.matches ? 2 : 1);
+    const lg = window.matchMedia("(min-width: 1024px)");
+    const read = () =>
+      setColumns(lg.matches ? BENTO_COLUMNS : md.matches ? 2 : 1);
     read();
     md.addEventListener("change", read);
-    xl.addEventListener("change", read);
+    lg.addEventListener("change", read);
     return () => {
       md.removeEventListener("change", read);
-      xl.removeEventListener("change", read);
+      lg.removeEventListener("change", read);
     };
   }, []);
 
@@ -227,6 +234,23 @@ export default function FeatureCards({
             background: linear-gradient(160deg, #ffffff, #fbfbfd) !important;
             border-color: rgba(9, 9, 11, 0.08) !important;
           }
+        }
+        /* Below lg every card is one flowed cell and one height. */
+        .fc-well { min-height: 188px; }
+        @media (min-width: 640px) { .fc-well { min-height: 212px; } }
+        /* ⚠️ THE BENTO PLACEMENT CANNOT BE TAILWIND CLASSES. Tailwind emits
+           only the class names it can SEE in the source, and these come from
+           data — \`lg:col-start-9\` never appears as a literal anywhere, so it
+           would never be generated and every card would silently auto-place.
+           Custom properties set inline carry the numbers; this rule spends
+           them, and only above the breakpoint, which an inline style could
+           not do on its own. */
+        @media (min-width: 1024px) {
+          .fc-cell {
+            grid-column: var(--fc-col) / span var(--fc-cs);
+            grid-row: var(--fc-row) / span var(--fc-rs);
+          }
+          .fc-well { min-height: var(--fc-wh); }
         }
       `}</style>
 
@@ -322,18 +346,42 @@ export default function FeatureCards({
           </p>
         </motion.header>
 
-        {/* ═══ THE GRID ═════════════════════════════════════════════════ */}
-        <ul className="grid list-none grid-cols-1 gap-4 p-0 md:grid-cols-2 md:gap-5 xl:grid-cols-3">
+        {/* ═══ THE BENTO ════════════════════════════════════════════════
+            Owner, 2026-09-03: *"why are the feature cards the same size, if
+            you look on ramp theyre not the same size"*. Twelve columns at
+            `lg`, every card naming its own cell (`feature-cards-data.ts`);
+            2-up at `md` and 1-up below, where the cards simply flow in source
+            order and the array is ordered hero-first. */}
+        <ul className="grid list-none grid-cols-1 gap-4 p-0 md:grid-cols-2 md:gap-5 lg:grid-cols-12">
           {FEATURE_CARDS.map((card, i) => {
             const Vignette = VIGNETTES[card.vignette];
+            // At `lg` the wave reads the card's real cell; below it, the
+            // flowed grid's index is the position, which is what
+            // `cardPhase` was written for.
             const phase = pinned
-              ? cardPhase(progressOverride, i, columns, total)
+              ? columns === BENTO_COLUMNS
+                ? bentoPhase(progressOverride, card.span, FEATURE_CARDS)
+                : cardPhase(progressOverride, i, columns, total)
               : null;
+            const delay =
+              columns === BENTO_COLUMNS
+                ? bentoDelay(card.span)
+                : entranceDelay(i, columns);
 
             return (
               <motion.li
                 key={card.id}
-                className="min-w-0"
+                className="fc-cell min-w-0"
+                style={
+                  {
+                    "--fc-col": card.span.col,
+                    "--fc-cs": card.span.colSpan,
+                    "--fc-row": card.span.row,
+                    "--fc-rs": card.span.rowSpan,
+                    "--fc-wh": `${wellHeight(card.span)}px`,
+                    willChange: "transform, opacity",
+                  } as React.CSSProperties
+                }
                 initial={
                   reduced || pinned
                     ? false
@@ -354,9 +402,8 @@ export default function FeatureCards({
                 transition={
                   reduced || pinned
                     ? { duration: 0 }
-                    : { ...WAVE_SPRING, delay: entranceDelay(i, columns) }
+                    : { ...WAVE_SPRING, delay }
                 }
-                style={{ willChange: "transform, opacity" }}
               >
                 <article
                   data-testid={`feature-card-${card.id}`}
@@ -445,10 +492,22 @@ export default function FeatureCards({
                   {/* `mt-auto` pins the wells to the bottom of every card, so
                       a two-line headline and a three-line one still line their
                       miniatures up across the row. */}
-                  <div className="mt-auto pt-7">
-                    <div className="relative h-[188px] overflow-hidden sm:h-[212px]">
-                      {/* Taller than the box that clips it — Ramp's crop. */}
-                      <div className="absolute inset-x-0 top-0 h-[268px]">
+                  <div className="mt-auto flex flex-1 flex-col pt-7">
+                    {/* ⚠️ `flex-1` IS SAFE HERE AND WAS NOT BEFORE. It is
+                        `flex: 1 1 0%`, and a 0% basis collapsed this box to
+                        nothing the first time — the vignettes vanished. What
+                        makes it correct now is `min-height` on `.fc-well`,
+                        which clamps the used size regardless of the basis. It
+                        has to grow: the tall `rowSpan: 2` card is stretched by
+                        the grid to cover two rows, and a fixed-height well
+                        inside it would leave a dead band under the miniature. */}
+                    <div className="fc-well relative flex-1 overflow-hidden">
+                      {/* Taller than the box that clips it — Ramp's crop.
+                          A PERCENTAGE overhang, not a fixed height, so the
+                          crop scales with the cell: owner, *"each card's
+                          vignette is scaled to its well (the larger cards get
+                          the more detailed crop)"*. */}
+                      <div className="absolute inset-x-0 -bottom-[32%] top-0">
                         <Vignette reduced={reduced} />
                       </div>
                       {/* The fade that turns a hard crop into a horizon. */}

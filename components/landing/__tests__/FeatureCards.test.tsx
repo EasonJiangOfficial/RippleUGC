@@ -32,14 +32,19 @@ import { describe, expect, it } from "vitest";
 
 import FeatureCards from "../FeatureCards";
 import {
+  BENTO_COLUMNS,
   FEATURE_CARDS,
   HEADING_LEAD_S,
   WAVE_RISE_PX,
   WAVE_SCALE_FROM,
   WAVE_STEP_S,
+  bentoDelay,
+  bentoPhase,
+  bentoWaveDuration,
   cardPhase,
   entranceDelay,
   waveDuration,
+  wellHeight,
 } from "../feature-cards-data";
 
 describe("FeatureCards — what renders", () => {
@@ -240,5 +245,121 @@ describe("FeatureCards — the sampled phase the harness captures", () => {
       expect(d).toBeLessThan(1.6);
     }
     expect(waveDuration(0, 3)).toBe(0);
+  });
+});
+
+describe("FeatureCards — the bento", () => {
+  /**
+   * Owner, 2026-09-03: *"why are the feature cards the same size, if you look
+   * on ramp theyre not the same size"*. These are the assertions that keep
+   * the answer to that from quietly reverting to a uniform grid — which is
+   * exactly what it would do if a future edit dropped the spans, because a
+   * 12-column grid with no placement auto-flows into six equal 1-column cells
+   * and every screenshot would still show six cards.
+   */
+  it("is not a uniform grid: the cards take different widths", () => {
+    const widths = new Set(FEATURE_CARDS.map((c) => c.span.colSpan));
+    expect(widths.size).toBeGreaterThan(2);
+  });
+
+  it("has at least one card spanning two rows", () => {
+    expect(FEATURE_CARDS.some((c) => c.span.rowSpan === 2)).toBe(true);
+  });
+
+  it("tiles the 12 columns exactly, with no gap and no overlap", () => {
+    // The real failure mode of a hand-placed bento: a cell that overlaps
+    // another (two cards stacked, one invisible) or a hole nothing fills.
+    // Walk the occupancy grid rather than trusting the numbers by eye.
+    const rows = Math.max(
+      ...FEATURE_CARDS.map((c) => c.span.row + c.span.rowSpan - 1),
+    );
+    const seen = new Map<string, string>();
+    for (const c of FEATURE_CARDS) {
+      const { col, row, colSpan, rowSpan } = c.span;
+      expect(col).toBeGreaterThanOrEqual(1);
+      expect(col + colSpan - 1).toBeLessThanOrEqual(BENTO_COLUMNS);
+      for (let r = row; r < row + rowSpan; r += 1) {
+        for (let x = col; x < col + colSpan; x += 1) {
+          const key = `${r}:${x}`;
+          expect(seen.get(key)).toBeUndefined();
+          seen.set(key, c.id);
+        }
+      }
+    }
+    expect(seen.size).toBe(rows * BENTO_COLUMNS);
+  });
+
+  it("leads with the two hero cards, for the single-column order", () => {
+    // Owner: *"375 = single column with the two hero cards first"*. Below lg
+    // the cards FLOW, so the array order is the mobile layout.
+    expect(FEATURE_CARDS[0].id).toBe("agent");
+    expect(FEATURE_CARDS[1].id).toBe("planner");
+    // ...and those two are in fact the widest cards on the top bento row.
+    expect(FEATURE_CARDS[0].span.row).toBe(1);
+    expect(FEATURE_CARDS[1].span.row).toBe(1);
+  });
+
+  it("scales the well to the cell", () => {
+    const tall = FEATURE_CARDS.find((c) => c.span.rowSpan === 2)!;
+    const wide = FEATURE_CARDS.find(
+      (c) => c.span.rowSpan === 1 && c.span.colSpan >= 7,
+    )!;
+    const narrow = FEATURE_CARDS.find(
+      (c) => c.span.rowSpan === 1 && c.span.colSpan <= 4,
+    )!;
+    expect(wellHeight(tall.span)).toBeGreaterThan(wellHeight(wide.span));
+    expect(wellHeight(wide.span)).toBeGreaterThan(wellHeight(narrow.span));
+  });
+
+  it("orders the wave by grid position, not by array index", () => {
+    // The whole point of `bentoDelay`. `inspiration` is LAST in the array but
+    // sits at column 1 of the last row; `planner` is SECOND in the array but
+    // sits at column 8 of the first. Index ordering would have inspiration
+    // arrive last by a mile; grid ordering puts them close.
+    const by = (id: string) =>
+      bentoDelay(FEATURE_CARDS.find((c) => c.id === id)!.span);
+    expect(by("agent")).toBeLessThan(by("planner"));
+    expect(by("agent")).toBeLessThan(by("drive"));
+    // `inspiration` is LAST in the array; under index ordering it would
+    // arrive dead last. On the bento it sits at row 3 column 1, which is
+    // within ONE step of `planner` at row 1 column 8 — near-neighbours on the
+    // same diagonal, which is what "ordered by grid position" buys.
+    expect(Math.abs(by("inspiration") - by("planner"))).toBeLessThan(
+      WAVE_STEP_S,
+    );
+    // And it is NOT the last card to arrive, which index ordering would force.
+    const latest = Math.max(...FEATURE_CARDS.map((c) => bentoDelay(c.span)));
+    expect(by("inspiration")).toBeLessThan(latest);
+  });
+
+  it("keeps the bento wave the same length as the flowed one", () => {
+    // A 12-column axis would spread the wave four times too wide if the
+    // column term were not scaled — the far card would still be rising after
+    // the near one had settled twice, which reads as two animations.
+    const d = bentoWaveDuration(FEATURE_CARDS);
+    expect(d).toBeGreaterThan(0.6);
+    expect(d).toBeLessThan(1.6);
+    expect(bentoWaveDuration([])).toBe(0);
+  });
+
+  it("samples a bento phase that is clamped and monotone", () => {
+    const span = FEATURE_CARDS[3].span;
+    for (const p of [-2, 0, 0.4, 1, 9]) {
+      const { opacity, y, scale } = bentoPhase(p, span, FEATURE_CARDS);
+      expect(opacity).toBeGreaterThanOrEqual(0);
+      expect(opacity).toBeLessThanOrEqual(1);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(scale).toBeLessThanOrEqual(1);
+    }
+    expect(bentoPhase(0, FEATURE_CARDS[0].span, FEATURE_CARDS).opacity).toBe(0);
+    for (const c of FEATURE_CARDS) {
+      expect(bentoPhase(1, c.span, FEATURE_CARDS).opacity).toBe(1);
+    }
+    let last = -1;
+    for (let p = 0; p <= 1.0001; p += 0.05) {
+      const o = bentoPhase(p, span, FEATURE_CARDS).opacity;
+      expect(o).toBeGreaterThanOrEqual(last);
+      last = o;
+    }
   });
 });

@@ -65,6 +65,17 @@ export type VignetteKind =
   | "inspiration"
   | "portfolio";
 
+/**
+ * Where a card sits on the 12-column bento at `lg`, 1-indexed, as CSS grid
+ * counts. `rowSpan: 2` is a card that straddles two rows.
+ */
+export type CardSpan = {
+  col: number;
+  row: number;
+  colSpan: number;
+  rowSpan: number;
+};
+
 export type FeatureCard = {
   /** Stable id — the test key, the React key, and the harness's replay target. */
   id: string;
@@ -95,10 +106,64 @@ export type FeatureCard = {
   titleTail: string;
   blurb: string;
   vignette: VignetteKind;
+  /**
+   * The card's place on the `lg` bento.
+   *
+   * Owner, 2026-09-03: *"why are the feature cards the same size, if you look
+   * on ramp theyre not the same size"*. He is right, and the first build was
+   * wrong in a way that is invisible until you put the two side by side:
+   * Ramp's grid is a 2-up row of wide cards over a 3-up row of narrow ones,
+   * with the miniatures cropped differently in each, and that MIX is what
+   * gives the section rhythm. A uniform 3×2 reads as a spec sheet.
+   *
+   * ⚠️ EXPLICIT `col`/`row`, NOT AUTO-FLOW. A bento with a `rowSpan: 2` in it
+   * cannot be laid out by source order: auto-placement would push the cards
+   * after the tall one into whatever hole was left, and the hole moves the
+   * moment any card's height changes. Naming the cell makes the layout a
+   * fact rather than an emergent property, and it is what lets the wave read
+   * a card's real (row, col) — see `bentoDelay`.
+   *
+   * ⛔ THESE APPLY AT `lg` ONLY. Below that the grid is 2-up then 1-up and the
+   * cards flow in SOURCE order, which is why the array is ordered
+   * hero-first — owner: *"375 = single column with the two hero cards
+   * first"*.
+   */
+  span: CardSpan;
   /** Namespace the copy will move to once `lib/i18n/en/landing.ts` gains it. */
   i18nKey: string;
 };
 
+/**
+ * ⚠️ THE ARRAY ORDER IS THE MOBILE ORDER, AND IT IS NOT THE DESKTOP ORDER.
+ * At `lg` every card names its own cell, so source order is irrelevant there.
+ * Below `lg` the cards flow, so this order IS the layout — and the owner
+ * pinned it: *"375 = single column with the two hero cards first"*. Agent and
+ * planner therefore lead, and `inspiration` (which sits on the LAST bento row
+ * at `lg`) is last here too.
+ *
+ * ═══ THE BENTO, AT lg, 12 COLUMNS ═════════════════════════════════════════
+ *
+ *   ┌───────────────────────┬───────────────┐
+ *   │ agent            7    │ planner   5   │   row 1  — the two heroes
+ *   ├───────┬───────┬───────┼───────────────┤
+ *   │ drive │ earn  │ portfolio      4      │   row 2
+ *   │  4    │  4    │  (rowSpan 2, tallest) │
+ *   ├───────┴───────┴───────┤               │
+ *   │ inspiration      8    │               │   row 3
+ *   └───────────────────────┴───────────────┘
+ *
+ * WHY EACH CARD GOT THE CELL IT GOT — the widths are not decoration, they are
+ * what each MINIATURE needs, which is the same logic Ramp's grid follows:
+ *   · planner   is wide because a week grid is seven columns. Narrow it and
+ *               the days stop being readable as days.
+ *   · portfolio is TALL (`rowSpan: 2`) because it is the only vignette that
+ *               draws a browser window — chrome, a hero row and a work grid
+ *               stacked — and it is the one that gains most from vertical room.
+ *   · agent     is the widest because a chat bubble reads as a chat bubble
+ *               only if the reply lines are long enough to look like prose.
+ *   · drive / earnings are narrow: a file list and a stat pair are both
+ *               tall-thin shapes that a wide card would leave half empty.
+ */
 export const FEATURE_CARDS: FeatureCard[] = [
   {
     id: "agent",
@@ -107,16 +172,8 @@ export const FEATURE_CARDS: FeatureCard[] = [
     titleTail: "answers before you ask",
     blurb: "Research a niche, read a brief, or fix a caption without leaving the page.",
     vignette: "agent",
+    span: { col: 1, row: 1, colSpan: 7, rowSpan: 1 },
     i18nKey: "featureCards.agent",
-  },
-  {
-    id: "drive",
-    eyebrow: "uploads",
-    title: "Google Drive uploader",
-    titleTail: "posts what you drop",
-    blurb: "Drop a video in the folder. Ripple schedules and posts it, hands-free.",
-    vignette: "drive",
-    i18nKey: "featureCards.drive",
   },
   {
     id: "planner",
@@ -125,7 +182,18 @@ export const FEATURE_CARDS: FeatureCard[] = [
     titleTail: "holds the whole week",
     blurb: "Every scheduled post, every account, on one board you can drag.",
     vignette: "planner",
+    span: { col: 8, row: 1, colSpan: 5, rowSpan: 1 },
     i18nKey: "featureCards.planner",
+  },
+  {
+    id: "drive",
+    eyebrow: "uploads",
+    title: "Google Drive uploader",
+    titleTail: "posts what you drop",
+    blurb: "Drop a video in the folder. Ripple schedules and posts it, hands-free.",
+    vignette: "drive",
+    span: { col: 1, row: 2, colSpan: 4, rowSpan: 1 },
+    i18nKey: "featureCards.drive",
   },
   {
     id: "earnings",
@@ -134,16 +202,8 @@ export const FEATURE_CARDS: FeatureCard[] = [
     titleTail: "adds itself up",
     blurb: "Earnings per deal and views per video, counted the day they land.",
     vignette: "earnings",
+    span: { col: 5, row: 2, colSpan: 4, rowSpan: 1 },
     i18nKey: "featureCards.earnings",
-  },
-  {
-    id: "inspiration",
-    eyebrow: "research",
-    title: "Inspiration library",
-    titleTail: "shows what is working",
-    blurb: "Trending videos in your niche, saved and transcribed in one click.",
-    vignette: "inspiration",
-    i18nKey: "featureCards.inspiration",
   },
   {
     id: "portfolio",
@@ -152,9 +212,37 @@ export const FEATURE_CARDS: FeatureCard[] = [
     titleTail: "sells you while you sleep",
     blurb: "A public page of your best work, generated from the videos you posted.",
     vignette: "portfolio",
+    span: { col: 9, row: 2, colSpan: 4, rowSpan: 2 },
     i18nKey: "featureCards.portfolio",
   },
+  {
+    id: "inspiration",
+    eyebrow: "research",
+    title: "Inspiration library",
+    titleTail: "shows what is working",
+    blurb: "Trending videos in your niche, saved and transcribed in one click.",
+    vignette: "inspiration",
+    span: { col: 1, row: 3, colSpan: 8, rowSpan: 1 },
+    i18nKey: "featureCards.inspiration",
+  },
 ];
+
+/** The bento is 12 columns wide at `lg`. */
+export const BENTO_COLUMNS = 12;
+
+/**
+ * Well height in px for a card, derived from its cell rather than set per
+ * card — owner: *"each card's vignette is scaled to its well (the larger
+ * cards get the more detailed crop)"*.
+ *
+ * ⚠️ ONE RULE, NOT SIX NUMBERS. Six hand-tuned heights drift the moment a
+ * card moves cell; a function of the span cannot. The tall card gets roughly
+ * double because it literally occupies two rows plus the gap between them.
+ */
+export function wellHeight(span: CardSpan): number {
+  if (span.rowSpan >= 2) return 440;
+  return span.colSpan >= 7 ? 244 : 196;
+}
 
 /** Seconds between one diagonal of the wave and the next. */
 export const WAVE_STEP_S = 0.085;
@@ -175,6 +263,57 @@ export function entranceDelay(index: number, columns: number): number {
   const row = Math.floor(index / cols);
   const col = index % cols;
   return HEADING_LEAD_S + (row + col) * WAVE_STEP_S;
+}
+
+/**
+ * Wave delay for a card at its BENTO cell, in seconds.
+ *
+ * `entranceDelay` above still owns the flowed grids (2-up, 1-up), where a
+ * card's position really is a function of its index. At `lg` the cards name
+ * their own cells, so index tells you nothing — owner: *"keep the wave
+ * entrance ordered by the card's grid position"*.
+ *
+ * ⚠️ THE COLUMN TERM IS DIVIDED BY 4, AND THAT IS THE WHOLE TRICK. A bento
+ * column is 1/12 of the width, not 1/3, so using `col - 1` raw would spread
+ * the first row alone across eight steps — the far card would still be on the
+ * floor after the near one had settled twice over, which reads as two
+ * separate animations rather than one wave. Dividing by 4 maps the 12-column
+ * axis back onto the same 0..2 range a three-up grid has, so the wave crosses
+ * the section at one speed at every breakpoint.
+ */
+export function bentoDelay(span: CardSpan): number {
+  const row = span.row - 1;
+  const col = (span.col - 1) / 4;
+  return HEADING_LEAD_S + (row + col) * WAVE_STEP_S;
+}
+
+/** Longest bento delay plus one travel — the wall-clock wave at `lg`. */
+export function bentoWaveDuration(cards: FeatureCard[]): number {
+  if (cards.length === 0) return 0;
+  return Math.max(...cards.map((c) => bentoDelay(c.span))) + WAVE_TRAVEL_S;
+}
+
+/**
+ * `cardPhase`, but for a bento cell — what the harness samples at `lg`.
+ * Same eased shape and same guarantees (clamped, monotone) as `cardPhase`;
+ * only the delay source differs.
+ */
+export function bentoPhase(
+  progress: number,
+  span: CardSpan,
+  cards: FeatureCard[],
+): { opacity: number; y: number; scale: number } {
+  const t = Math.min(1, Math.max(0, progress)) * bentoWaveDuration(cards);
+  const p = Math.min(
+    1,
+    Math.max(0, (t - bentoDelay(span)) / WAVE_TRAVEL_S),
+  );
+  const e = 1 - Math.pow(1 - p, 3);
+  return {
+    opacity: e,
+    y: WAVE_RISE_PX * (1 - e),
+    scale: WAVE_SCALE_FROM + (1 - WAVE_SCALE_FROM) * e,
+  };
 }
 
 /**
