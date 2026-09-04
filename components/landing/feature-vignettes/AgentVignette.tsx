@@ -28,7 +28,7 @@ export default function AgentVignette({ reduced }: { reduced: boolean }) {
       reduced={reduced}
     >
       {/* The agent's reply, sliding up over the console it answers. */}
-      <Overlay x={5} y={54} className="w-[62%]">
+      <Overlay x={5.45} y={57} className="w-[56%]">
         <motion.div
           className="flex items-start gap-2 rounded-control px-3 py-2.5"
           style={OVERLAY_CARD}
@@ -48,7 +48,7 @@ export default function AgentVignette({ reduced }: { reduced: boolean }) {
             />
           </span>
           <span
-            className="text-[11px] font-medium leading-snug"
+            className="text-[clamp(9px,1vw,12px)] font-medium leading-snug"
             style={{ color: SP.ink }}
           >
             {/* i18n-exempt: a simulated agent answer to the prompt visible in the screenshot beneath it */}
@@ -58,9 +58,9 @@ export default function AgentVignette({ reduced }: { reduced: boolean }) {
       </Overlay>
 
       {/* The confirm affordance the real agent shows before it writes rows. */}
-      <Overlay x={5} y={78}>
+      <Overlay x={5.45} y={81}>
         <motion.span
-          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold leading-none"
+          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[clamp(8px,0.85vw,10px)] font-semibold leading-none"
           style={{ background: SP.successTint, color: SP.success }}
           initial={reduced ? false : { opacity: 0, scale: 0.9 }}
           animate={

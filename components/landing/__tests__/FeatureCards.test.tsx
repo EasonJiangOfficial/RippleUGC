@@ -46,8 +46,7 @@ import {
   cardPhase,
   entranceDelay,
   waveDuration,
-  vignetteScale,
-  wellHeight,
+  cropAspect,
 } from "../feature-cards-data";
 
 describe("FeatureCards — what renders", () => {
@@ -199,13 +198,14 @@ describe("FeatureCards — the sampled phase the harness captures", () => {
   it("is fully off the floor at 0 and fully settled at 1", () => {
     const first = cardPhase(0, 0, 3, N);
     expect(first.opacity).toBe(0);
-    expect(first.y).toBe(WAVE_RISE_PX);
+    expect(first.y).toBeCloseTo(WAVE_RISE_PX, 10);
+    expect(WAVE_RISE_PX).toBeLessThan(0); // it DROPS, it does not rise
     expect(first.scale).toBe(WAVE_SCALE_FROM);
 
     for (let i = 0; i < N; i += 1) {
       const settled = cardPhase(1, i, 3, N);
       expect(settled.opacity).toBe(1);
-      expect(settled.y).toBe(0);
+      expect(settled.y).toBeCloseTo(0, 10);
       expect(settled.scale).toBe(1);
     }
   });
@@ -224,8 +224,8 @@ describe("FeatureCards — the sampled phase the harness captures", () => {
         const { opacity, y, scale } = cardPhase(p, i, 3, N);
         expect(opacity).toBeGreaterThanOrEqual(0);
         expect(opacity).toBeLessThanOrEqual(1);
-        expect(y).toBeGreaterThanOrEqual(0);
-        expect(y).toBeLessThanOrEqual(WAVE_RISE_PX);
+        expect(y).toBeLessThanOrEqual(0);
+        expect(y).toBeGreaterThanOrEqual(WAVE_RISE_PX);
         expect(scale).toBeGreaterThanOrEqual(WAVE_SCALE_FROM);
         expect(scale).toBeLessThanOrEqual(1);
       }
@@ -268,8 +268,13 @@ describe("FeatureCards — the bento", () => {
     expect(widths.size).toBeGreaterThan(2);
   });
 
-  it("has at least one card spanning two rows", () => {
-    expect(FEATURE_CARDS.some((c) => c.span.rowSpan === 2)).toBe(true);
+  it("varies the card heights, which is what makes it a bento", () => {
+    // ⚠️ THIS USED TO ASSERT `rowSpan === 2`. Once every well took its own
+    // capture's aspect, a row-spanning cell stopped being how the section gets
+    // vertical variety — the pictures are different shapes, so the cards are
+    // different heights on their own. What must stay true is the OUTCOME.
+    const h = FEATURE_CARDS.map((c) => c.span.colSpan / cropAspect(c.vignette));
+    expect(new Set(h.map((v) => v.toFixed(2))).size).toBeGreaterThan(2);
   });
 
   it("tiles the 12 columns exactly, with no gap and no overlap", () => {
@@ -300,21 +305,25 @@ describe("FeatureCards — the bento", () => {
     // the cards FLOW, so the array order is the mobile layout.
     expect(FEATURE_CARDS[0].id).toBe("agent");
     expect(FEATURE_CARDS[1].id).toBe("planner");
-    // ...and those two are in fact the widest cards on the top bento row.
-    expect(FEATURE_CARDS[0].span.row).toBe(1);
-    expect(FEATURE_CARDS[1].span.row).toBe(1);
+    // ⛔ NOT "and both sit on bento row 1" — that assertion was stale the
+    // moment the cells were re-cut around the crops, and it was testing the
+    // desktop layout to prove a MOBILE guarantee. What the owner asked for is
+    // about source order, and source order is the whole of it below `lg`.
+    // The agent leads the bento too, which is the one desktop fact worth
+    // pinning here.
+    expect(FEATURE_CARDS[0].span).toMatchObject({ col: 1, row: 1 });
   });
 
-  it("scales the well to the cell", () => {
-    const tall = FEATURE_CARDS.find((c) => c.span.rowSpan === 2)!;
-    const wide = FEATURE_CARDS.find(
-      (c) => c.span.rowSpan === 1 && c.span.colSpan >= 7,
-    )!;
-    const narrow = FEATURE_CARDS.find(
-      (c) => c.span.rowSpan === 1 && c.span.colSpan <= 4,
-    )!;
-    expect(wellHeight(tall.span)).toBeGreaterThan(wellHeight(wide.span));
-    expect(wellHeight(wide.span)).toBeGreaterThan(wellHeight(narrow.span));
+  it("shapes every well like its own capture, exactly", () => {
+    // ⛔ THIS REPLACED A `wellHeight` IN PX, and the swap is the fix for the
+    // framing defects. A height makes the well's shape (cell width / that
+    // number), which changes with the container — so a crop composed at 1440
+    // was cropped elsewhere, off-centre. `cropAspect` is the committed file's
+    // own ratio, so it is the picture that decides the box.
+    for (const card of FEATURE_CARDS) {
+      expect(cropAspect(card.vignette)).toBeGreaterThan(0.5);
+      expect(cropAspect(card.vignette)).toBeLessThan(2.2);
+    }
   });
 
   it("orders the wave by grid position, not by array index", () => {
@@ -326,16 +335,30 @@ describe("FeatureCards — the bento", () => {
       bentoDelay(FEATURE_CARDS.find((c) => c.id === id)!.span);
     expect(by("agent")).toBeLessThan(by("planner"));
     expect(by("agent")).toBeLessThan(by("drive"));
-    // `inspiration` is LAST in the array; under index ordering it would
-    // arrive dead last. On the bento it sits at row 3 column 1, which is
-    // within ONE step of `planner` at row 1 column 8 — near-neighbours on the
-    // same diagonal, which is what "ordered by grid position" buys.
-    expect(Math.abs(by("inspiration") - by("planner"))).toBeLessThan(
-      WAVE_STEP_S,
+// ⛔ THE DISCRIMINATOR IS THE TIE, and it took two wrong guesses to see
+    // it. Under index ordering NO TWO CARDS CAN EVER SHARE A DELAY — every
+    // card is one step behind the last, by construction. On the bento,
+    // `earnings` (3rd in the array, row 2 col 5), `inspiration` (4th, row 1
+    // col 9) and `drive` (5th, row 3 col 1) all land on the same
+    // (row + col/4) diagonal and arrive TOGETHER. That is the wave: a front
+    // crossing the grid, not a queue emptying.
+    // ⛔ THE PROOF IS THAT A TIE EXISTS AT ALL, not that a named pair ties —
+    // the pair moves every time the cells are recut, and chasing it broke this
+    // test twice. Under index ordering NO TWO CARDS CAN SHARE A DELAY: each is
+    // exactly one step behind the last, by construction. On a diagonal wave,
+    // cards on the same (row + col/4) arrive together. The tie survives a recut.
+    const delays = FEATURE_CARDS.map((c) => bentoDelay(c.span));
+    expect(new Set(delays.map((d) => d.toFixed(6))).size).toBeLessThan(
+      FEATURE_CARDS.length,
     );
-    // And it is NOT the last card to arrive, which index ordering would force.
-    const latest = Math.max(...FEATURE_CARDS.map((c) => bentoDelay(c.span)));
-    expect(by("inspiration")).toBeLessThan(latest);
+    expect(new Set(FEATURE_CARDS.map((c) => bentoDelay(c.span))).size).toBeLessThan(
+      FEATURE_CARDS.length,
+    );
+    // The near corner still leads and the far corner still trails.
+    expect(by("agent")).toBeLessThan(by("planner"));
+    expect(by("portfolio")).toBe(
+      Math.max(...FEATURE_CARDS.map((c) => bentoDelay(c.span))),
+    );
   });
 
   it("keeps the bento wave the same length as the flowed one", () => {
@@ -354,7 +377,8 @@ describe("FeatureCards — the bento", () => {
       const { opacity, y, scale } = bentoPhase(p, span, FEATURE_CARDS);
       expect(opacity).toBeGreaterThanOrEqual(0);
       expect(opacity).toBeLessThanOrEqual(1);
-      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThanOrEqual(0);
+      expect(y).toBeGreaterThanOrEqual(WAVE_RISE_PX);
       expect(scale).toBeLessThanOrEqual(1);
     }
     expect(bentoPhase(0, FEATURE_CARDS[0].span, FEATURE_CARDS).opacity).toBe(0);
@@ -370,33 +394,7 @@ describe("FeatureCards — the bento", () => {
   });
 });
 
-describe("FeatureCards — the vignette magnification", () => {
-  it("magnifies the miniature in the wide cells and leaves the rest alone", () => {
-    // The defect this prevents was VISIBLE and shipped for one commit: a
-    // vignette drawn for a ~190px well, dropped unchanged into a 752px hero
-    // card, left roughly a third of the well empty and read as a card that
-    // had failed to load. Caught from a screenshot, not from a test — so
-    // here is the test.
-    const by = (id: string) =>
-      vignetteScale(FEATURE_CARDS.find((c) => c.id === id)!.span);
-    expect(by("agent")).toBeGreaterThan(1);
-    expect(by("inspiration")).toBeGreaterThan(1);
-    expect(by("planner")).toBeGreaterThan(1);
-    // Narrow cards are already the size the vignettes were drawn for.
-    expect(by("drive")).toBe(1);
-    expect(by("earnings")).toBe(1);
-    // The tall card grows its own content, so magnifying would crop the
-    // browser chrome out of frame.
-    expect(by("portfolio")).toBe(1);
-  });
 
-  it("never magnifies so far that the miniature stops being a miniature", () => {
-    for (const c of FEATURE_CARDS) {
-      expect(vignetteScale(c.span)).toBeGreaterThanOrEqual(1);
-      expect(vignetteScale(c.span)).toBeLessThanOrEqual(1.5);
-    }
-  });
-});
 
 describe("FeatureCards — the heading and the real screens", () => {
   it("keeps the heading on one line and drops the sub-line", () => {

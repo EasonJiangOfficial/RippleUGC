@@ -106,8 +106,15 @@
  * changes.
  */
 
-import { motion, useReducedMotion } from "framer-motion";
-import { useEffect, useState } from "react";
+import {
+  motion,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform,
+  type MotionValue,
+} from "framer-motion";
+import { useEffect, useRef, useState } from "react";
 
 import {
   BENTO_COLUMNS,
@@ -120,8 +127,8 @@ import {
   bentoPhase,
   cardPhase,
   entranceDelay,
-  vignetteScale,
-  wellHeight,
+  cropAspect,
+  type FeatureCard,
   type VignetteKind,
 } from "./feature-cards-data";
 import AgentVignette from "./feature-vignettes/AgentVignette";
@@ -130,6 +137,236 @@ import EarningsVignette from "./feature-vignettes/EarningsVignette";
 import InspirationVignette from "./feature-vignettes/InspirationVignette";
 import PlannerVignette from "./feature-vignettes/PlannerVignette";
 import PortfolioVignette from "./feature-vignettes/PortfolioVignette";
+
+/** The card's contents. Split out only so `WaveCard` can own the hooks. */
+function CardBody({
+  card,
+  Vignette,
+  reduced,
+}: {
+  card: FeatureCard;
+  Vignette: (props: { reduced: boolean }) => React.ReactElement;
+  reduced: boolean;
+}) {
+  return (
+                <article
+                  data-testid={`feature-card-${card.id}`}
+                  className="fc-glass group relative flex h-full flex-col overflow-hidden rounded-card p-7 sm:p-8 lg:p-9"
+                  style={{
+                    // ═══ THE PLATE, ON PURE WHITE ═══════════════════════
+                    // Four layers, and dropping any one of them makes the
+                    // card stop reading as a physical surface:
+                    //
+                    //  1. a FILL a couple of percent darker than the page, so
+                    //     the plate has a body of its own. On white this is
+                    //     the whole difference between "a card" and "some text
+                    //     with a line round it".
+                    //  2. a 1px light BORDER, its own edge.
+                    //  3. an inner HIGHLIGHT on the top edge — the one detail
+                    //     that reads as a bevel catching the light, and the
+                    //     reason this still looks frosted with no colour
+                    //     behind it.
+                    //  4. a wide, soft SHADOW for the lift.
+                    //
+                    // `backdrop-filter` stays: it costs nothing here and keeps
+                    // the plate honest if anything is ever scrolled under it.
+                    backdropFilter: "blur(20px) saturate(150%)",
+                    WebkitBackdropFilter: "blur(20px) saturate(150%)",
+                    background:
+                      "linear-gradient(160deg, rgba(9, 9, 11, 0.034), rgba(9, 9, 11, 0.014))",
+                    border: "1px solid rgba(255, 255, 255, 0.9)",
+                    boxShadow: [
+                      "inset 0 1px 0 rgba(255, 255, 255, 0.95)",
+                      "0 0 0 1px rgba(9, 9, 11, 0.055)",
+                      "0 20px 44px -28px rgba(9, 9, 11, 0.22)",
+                    ].join(", "),
+                  }}
+                >
+                  {/* ── The eyebrow ───────────────────────────────
+                      ⚠️ THIS WAS PP MONDWEST AND IS NOW INTER, and the reason
+                      is a measurement, not a taste change. The pixel face DID
+                      load (verified: the element computed to `pixelSerif`) —
+                      but at 11px its pixel grid is smaller than a pixel, so
+                      the thing that makes it a pixel font is invisible and it
+                      reads as an arbitrary serif. Owner ruling, 2026-09-03:
+                      the pixel face is used only at >=16px where the pixels
+                      read as pixels; small eyebrows and kickers are Inter,
+                      uppercase, 11px, tracked.
+
+                      It still earns its place: six cards whose headlines all
+                      open with a product noun are hard to scan, and a
+                      one-word category above each gives the eye a rung before
+                      the name. */}
+                  <span
+                    className="mb-3 block font-sans text-[11px] font-semibold uppercase leading-none tracking-[0.14em]"
+                    style={{ color: "#6a6866" }}
+                  >
+                    {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.eyebrow */}
+                    {card.eyebrow}
+                  </span>
+
+                  {/* ── Headline, two tones, top-left ──────────────── */}
+                  <h3 className="max-w-[16ch] pe-12 text-[clamp(1.3rem,1.85vw,1.85rem)] font-semibold leading-[1.14] tracking-[-0.02em]">
+                    {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.title */}
+                    <span style={{ color: "#08090a" }}>{card.title}</span>{" "}
+                    {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.titleTail */}
+                    <span style={{ color: "#8b8985" }}>{card.titleTail}</span>
+                  </h3>
+
+                  <p
+                    className="mt-3 max-w-[38ch] text-[clamp(0.875rem,1vw,0.98rem)] leading-relaxed"
+                    style={{ color: "#6a6866" }}
+                  >
+                    {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.blurb */}
+                    {card.blurb}
+                  </p>
+
+                  {/* ── The corner chip ────────────────────────────── */}
+                  <span
+                    aria-hidden="true"
+                    className="absolute end-6 top-6 flex h-9 w-9 items-center justify-center rounded-control transition-transform duration-200 ease-out group-hover:-translate-y-0.5"
+                    style={{
+                      background: "rgba(255,255,255,0.9)",
+                      border: "1px solid rgba(9, 9, 11, 0.08)",
+                      boxShadow: "0 2px 8px -4px rgba(9, 9, 11, 0.2)",
+                    }}
+                  >
+                    <svg viewBox="0 0 14 14" className="h-3.5 w-3.5">
+                      <path
+                        d="M4 10 10 4M10 4H5M10 4v5"
+                        fill="none"
+                        stroke="#08090a"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+
+                  {/* ── The miniature. Ramp's crop: the well is taller than
+                        it shows and the vignette overflows its bottom. ─── */}
+                  {/* ⛔ NO `flex-1` HERE, AND THAT IS A BUG THIS SHIPPED WITH
+                      ONCE. `flex-1` is `flex: 1 1 0%`, and a `0%` basis inside
+                      a column flex box whose own height is content-driven
+                      resolves to ZERO — so the well collapsed, the vignette
+                      was clipped to nothing, and every card rendered as
+                      heading + blurb with a blank space under it. It looked
+                      like the vignettes had failed to mount. `mt-auto` pushes
+                      the well to the bottom without touching its basis. */}
+                  {/* `mt-auto` pins the wells to the bottom of every card, so
+                      a two-line headline and a three-line one still line their
+                      miniatures up across the row. */}
+                  <div className="mt-6 flex flex-1 flex-col">
+                    {/* The well fills whatever height the row gives the card.
+                      `min-height` from the crop's own ratio is what stops
+                      `flex: 1 1 0%` collapsing it to nothing — the bug that
+                      made every vignette invisible the first time. */}
+                    <div className="fc-well relative flex-1 overflow-hidden">
+                      {/* ⛔ NO OVERHANG ANY MORE. This used to hang 32% below
+                          the well so the picture was cropped by the card —
+                          Ramp's move, and right when the well held a drawn
+                          diagram. With a real screenshot it cut the bottom off
+                          a frame that had already been composed, which is
+                          exactly what the owner saw: thumbnails "chopped at the
+                          bottom of the well". The CROP is now the composition,
+                          chosen against the real screen; the card's job is to
+                          show all of it. */}
+                      <div className="absolute inset-0">
+                        <Vignette reduced={reduced} />
+                      </div>
+                      {/* The fade that turns a hard crop into a horizon. */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-14"
+                        style={{
+                          background:
+                            "linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0.72))",
+                        }}
+                      />
+                    </div>
+                  </div>
+                </article>
+  );
+}
+
+/**
+ * ONE CARD, DRIVEN BY THE SECTION'S OWN SCROLL PROGRESS.
+ *
+ * ⚠️ THIS EXISTS BECAUSE HOOKS CANNOT LIVE IN A `.map()`. Each card needs its
+ * own `useTransform` chain off the shared progress value, so each card has to
+ * be a component.
+ *
+ * ═══ WHY NOT `whileInView` ═════════════════════════════════════════════════
+ * Owner, 2026-09-03: *"this section should fade in like a wave like staggered
+ * dropping down, right now as you scroll it's just like scrolling onto the
+ * next section which isn't the effect I want"*. `whileInView` fires ONCE, on a
+ * threshold, at whatever speed the spring runs — so a visitor scrolling
+ * quickly sees the section already settled, and a visitor scrolling slowly
+ * sees it animate independently of their input. Either way the motion is not
+ * connected to the scroll, and the section reads as "the next block arrived".
+ *
+ * Driving every card from `scrollYProgress` instead makes the wave a function
+ * of where the page is: the cards drop as the reader scrolls, at the reader's
+ * speed, and it is REVERSIBLE — scroll back up and they lift out again, which
+ * is the tell that the effect is real rather than triggered.
+ */
+function WaveCard({
+  card,
+  index,
+  progress,
+  columns,
+  reduced,
+  pinned,
+  pinnedPhase,
+}: {
+  card: FeatureCard;
+  index: number;
+  progress: MotionValue<number>;
+  columns: number;
+  reduced: boolean;
+  pinned: boolean;
+  pinnedPhase: { opacity: number; y: number; scale: number } | null;
+}) {
+  const Vignette = VIGNETTES[card.vignette];
+  const bento = columns === BENTO_COLUMNS;
+  const phaseAt = (v: number) =>
+    bento
+      ? bentoPhase(v, card.span, FEATURE_CARDS)
+      : cardPhase(v, index, columns, FEATURE_CARDS.length);
+
+  const opacity = useTransform(progress, (v) => phaseAt(v).opacity);
+  const y = useTransform(progress, (v) => phaseAt(v).y);
+  const scale = useTransform(progress, (v) => phaseAt(v).scale);
+
+  // Reduced motion and the harness's pinned mode both want a plain value, not
+  // a live one; the settled frame is the correct reduced-motion picture.
+  const live = !reduced && !pinned;
+
+  return (
+    <motion.li
+      className="fc-cell min-w-0"
+      style={
+        {
+          "--fc-col": card.span.col,
+          "--fc-cs": card.span.colSpan,
+          "--fc-row": card.span.row,
+          "--fc-rs": card.span.rowSpan,
+          "--fc-mh": `${Math.round(
+            (card.span.colSpan * 108) / cropAspect(card.vignette),
+          )}px`,
+          willChange: "transform, opacity",
+          ...(live
+            ? { opacity, y, scale }
+            : pinnedPhase && pinned
+              ? pinnedPhase
+              : { opacity: 1, y: 0, scale: 1 }),
+        } as unknown as React.CSSProperties
+      }
+    >
+      <CardBody card={card} Vignette={Vignette} reduced={reduced} />
+    </motion.li>
+  );
+}
 
 const VIGNETTES: Record<
   VignetteKind,
@@ -191,6 +428,39 @@ export default function FeatureCards({
 
   const columns = useColumns();
   const pinned = typeof progressOverride === "number";
+
+  /**
+   * ═══ THE ENTRANCE IS THE PAGE'S SCROLL, NOT A TRIGGER ══════════════════
+   * Owner: *"this section should fade in like a wave like staggered dropping
+   * down, right now as you scroll it's just like scrolling onto the next
+   * section which isn't the effect I want"*.
+   *
+   * ⚠️ THE OFFSET IS THE WHOLE TUNING, and it is set against the checker
+   * flip's frozen white tail rather than against this section's own box. The
+   * checker (`42b39b095`) ends its flip at 55% of a 560svh track and then
+   * HOLDS an all-white frame; measured on the real page, an entrance keyed to
+   * `start end` left the reader looking at ~1.4 viewports of blank white at
+   * 1440 (~1.9 at 375) before the heading moved. `start 0.85` starts the wave
+   * about half a viewport after the last cell turns white — one or two still
+   * white frames, which is the pause the owner asked for, not a blank screen.
+   *
+   * ⛔ AND IT IS A SPRING ON THE PROGRESS, NOT ON EACH CARD. Smoothing the
+   * shared value keeps the wave reversible and keeps a trackpad flick from
+   * stepping the cards; springing each card separately would let them drift
+   * out of their diagonal.
+   */
+  const trackRef = useRef<HTMLElement | null>(null);
+  const { scrollYProgress } = useScroll({
+    target: trackRef,
+    offset: ["start 0.85", "start 0.28"],
+  });
+  const progress = useSpring(scrollYProgress, {
+    stiffness: 140,
+    damping: 26,
+    mass: 0.5,
+  });
+  const headingOpacity = useTransform(progress, [0, 0.22], [0, 1]);
+  const headingY = useTransform(progress, [0, 0.22], [WAVE_RISE_PX * 0.6, 0]);
   const total = FEATURE_CARDS.length;
 
   return (
@@ -198,6 +468,7 @@ export default function FeatureCards({
       className="relative isolate w-full overflow-hidden"
       style={{ background: "#FFFFFF" }}
       aria-labelledby="feature-cards-heading"
+      ref={trackRef}
     >
       {/* ⚠️ THIS BLOCK WAS ACCIDENTALLY DELETED ONCE, TOGETHER WITH THE WASH
           IT SAT NEXT TO, AND THE SECTION SILENTLY LOST ITS WHOLE LAYOUT —
@@ -206,9 +477,13 @@ export default function FeatureCards({
           because the bento lives in CSS that no test can see. It was caught
           from a screenshot. If these rules go, the bento goes. */}
       <style>{`
-        /* Below lg every card is one flowed cell and one height. */
-        .fc-well { min-height: 188px; }
-        @media (min-width: 640px) { .fc-well { min-height: 212px; } }
+        /* ⚠️ A FLOOR, NOT A BOX. The well GROWS to the card's bottom (the
+           row stretches every card to the tallest), and this is only what
+           stops \`flex: 1 1 0%\` collapsing it when the card has no other
+           height to give — the bug that made every vignette invisible once
+           already. The number is the cell's own width divided by its
+           picture's ratio, so the floor is always at least a whole picture. */
+        .fc-well { min-height: var(--fc-mh); }
         /* ⚠️ THE BENTO PLACEMENT CANNOT BE TAILWIND CLASSES. Tailwind emits
            only the class names it can SEE in the source, and these come from
            data — \`lg:col-start-9\` never appears as a literal anywhere, so it
@@ -220,17 +495,6 @@ export default function FeatureCards({
           .fc-cell {
             grid-column: var(--fc-col) / span var(--fc-cs);
             grid-row: var(--fc-row) / span var(--fc-rs);
-          }
-          .fc-well { min-height: var(--fc-wh); }
-          /* Magnify the screenshot in the big cells — see \`vignetteScale\`.
-             The box is laid out at 1/scale so that after the transform it
-             still covers the well exactly; \`top left\` origin keeps the crop
-             anchored where the eye enters the picture. */
-          .fc-vig {
-            transform: scale(var(--fc-vs));
-            transform-origin: top left;
-            width: calc(100% / var(--fc-vs));
-            height: calc(100% / var(--fc-vs));
           }
         }
       `}</style>
@@ -250,23 +514,36 @@ export default function FeatureCards({
           competing with the six screenshots for colour. */}
 
 
-      <div className="mx-auto w-full max-w-[1400px] px-5 py-20 sm:px-8 md:py-28 lg:px-12">
+      {/* ⚠️ FULL BLEED ON THE PAGE AXIS, NOT A CENTRED CAP. Owner, 2026-09-03:
+          *"increase the size of the cards make the container on the section
+          larger"*. This used to be `mx-auto max-w-[1400px]`, which at 1920
+          left ~260px of dead margin on each side and made six product
+          screenshots smaller than they needed to be.
+
+          ⛔ AND THE TOKEN IS `--landing-edge`, NOT `--landing-gutter`. The
+          note in `app/globals.css` spells out why and it applies exactly
+          here: `.landing-container` is centred and capped, so past the cap its
+          content edge is set by the CAP, not the gutter — a full-bleed section
+          reading the gutter directly starts 35px off the axis every other
+          section uses. `--landing-edge` is that container's own arithmetic,
+          so this section's left edge lines up with the nav and the word stack
+          at every width. */}
+        <div className="w-full px-[var(--landing-edge)] py-20 md:py-28">
         {/* ═══ THE HEADING, TOP LEFT ════════════════════════════════════ */}
+        {/* The heading leads the wave, on the same progress value — see the
+            note on `progress` above. It arrives on its own short slice of the
+            track (0 -> 0.22) so it is fully in before the first card starts,
+            which is what "heading first" means when the driver is scroll
+            rather than a timeline. */}
         <motion.header
           className="mb-10 md:mb-14"
-          initial={
-            reduced || pinned ? false : { opacity: 0, y: WAVE_RISE_PX * 0.5 }
-          }
-          {...(reduced || pinned
-            ? { animate: { opacity: 1, y: 0 } }
-            : {
-                whileInView: { opacity: 1, y: 0 },
-                viewport: { once: true, amount: 0.4 },
-              })}
-          transition={
+          style={
             reduced || pinned
-              ? { duration: 0 }
-              : { ...WAVE_SPRING, delay: HEADING_LEAD_S * 0.25 }
+              ? { opacity: 1, y: 0 }
+              : {
+                  opacity: headingOpacity,
+                  y: headingY,
+                }
           }
         >
           {/* ⚠️ ONE LINE, AND THE SIZE IS WHAT ENFORCES IT. Owner, 2026-09-03:
@@ -333,200 +610,42 @@ export default function FeatureCards({
             `lg`, every card naming its own cell (`feature-cards-data.ts`);
             2-up at `md` and 1-up below, where the cards simply flow in source
             order and the array is ordered hero-first. */}
-        <ul className="grid list-none grid-cols-1 gap-4 p-0 md:grid-cols-2 md:gap-5 lg:grid-cols-12">
-          {FEATURE_CARDS.map((card, i) => {
-            const Vignette = VIGNETTES[card.vignette];
-            // At `lg` the wave reads the card's real cell; below it, the
-            // flowed grid's index is the position, which is what
-            // `cardPhase` was written for.
-            const phase = pinned
-              ? columns === BENTO_COLUMNS
-                ? bentoPhase(progressOverride, card.span, FEATURE_CARDS)
-                : cardPhase(progressOverride, i, columns, total)
-              : null;
-            const delay =
-              columns === BENTO_COLUMNS
-                ? bentoDelay(card.span)
-                : entranceDelay(i, columns);
+{/* ⚠️ `items-stretch` (the default) IS LOAD-BEARING, AND IT REPLACED AN
+            `items-start` THAT SHIPPED FOR ONE ROUND. Start-aligning let every
+            card be its natural height, which kept the captures uncropped — and
+            produced exactly what the owner then rejected: *"remove these weird
+            gaps"*, a Drive card ending 200px above its neighbour's bottom and
+            a dead band between rows.
 
-            return (
-              <motion.li
-                key={card.id}
-                className="fc-cell min-w-0"
-                style={
-                  {
-                    "--fc-col": card.span.col,
-                    "--fc-cs": card.span.colSpan,
-                    "--fc-row": card.span.row,
-                    "--fc-rs": card.span.rowSpan,
-                    "--fc-wh": `${wellHeight(card.span)}px`,
-                    "--fc-vs": vignetteScale(card.span),
-                    willChange: "transform, opacity",
-                  } as React.CSSProperties
-                }
-                initial={
-                  reduced || pinned
-                    ? false
-                    : {
-                        opacity: 0,
-                        y: WAVE_RISE_PX,
-                        scale: WAVE_SCALE_FROM,
-                      }
-                }
-                {...(phase
-                  ? { animate: phase }
-                  : reduced
-                    ? { animate: { opacity: 1, y: 0, scale: 1 } }
-                    : {
-                        whileInView: { opacity: 1, y: 0, scale: 1 },
-                        viewport: { once: true, amount: 0.15 },
-                      })}
-                transition={
-                  reduced || pinned
-                    ? { duration: 0 }
-                    : { ...WAVE_SPRING, delay }
-                }
-              >
-                <article
-                  data-testid={`feature-card-${card.id}`}
-                  className="fc-glass group relative flex h-full flex-col overflow-hidden rounded-card p-6 sm:p-7"
-                  style={{
-                    // ═══ THE PLATE, ON PURE WHITE ═══════════════════════
-                    // Four layers, and dropping any one of them makes the
-                    // card stop reading as a physical surface:
-                    //
-                    //  1. a FILL a couple of percent darker than the page, so
-                    //     the plate has a body of its own. On white this is
-                    //     the whole difference between "a card" and "some text
-                    //     with a line round it".
-                    //  2. a 1px light BORDER, its own edge.
-                    //  3. an inner HIGHLIGHT on the top edge — the one detail
-                    //     that reads as a bevel catching the light, and the
-                    //     reason this still looks frosted with no colour
-                    //     behind it.
-                    //  4. a wide, soft SHADOW for the lift.
-                    //
-                    // `backdrop-filter` stays: it costs nothing here and keeps
-                    // the plate honest if anything is ever scrolled under it.
-                    backdropFilter: "blur(20px) saturate(150%)",
-                    WebkitBackdropFilter: "blur(20px) saturate(150%)",
-                    background:
-                      "linear-gradient(160deg, rgba(9, 9, 11, 0.034), rgba(9, 9, 11, 0.014))",
-                    border: "1px solid rgba(255, 255, 255, 0.9)",
-                    boxShadow: [
-                      "inset 0 1px 0 rgba(255, 255, 255, 0.95)",
-                      "0 0 0 1px rgba(9, 9, 11, 0.055)",
-                      "0 20px 44px -28px rgba(9, 9, 11, 0.22)",
-                    ].join(", "),
-                  }}
-                >
-                  {/* ── The eyebrow ───────────────────────────────
-                      ⚠️ THIS WAS PP MONDWEST AND IS NOW INTER, and the reason
-                      is a measurement, not a taste change. The pixel face DID
-                      load (verified: the element computed to `pixelSerif`) —
-                      but at 11px its pixel grid is smaller than a pixel, so
-                      the thing that makes it a pixel font is invisible and it
-                      reads as an arbitrary serif. Owner ruling, 2026-09-03:
-                      the pixel face is used only at >=16px where the pixels
-                      read as pixels; small eyebrows and kickers are Inter,
-                      uppercase, 11px, tracked.
+            Stretching is the Ramp answer and it costs nothing here: the card
+            is a flex column, the well is `flex-1` so it fills to the card's
+            bottom edge, and the picture is anchored `object-top` so the extra
+            height is taken off the BOTTOM of the crop. That is the crop Ramp
+            uses on every card — a screen you are seeing the top of — so the
+            stretch is not damage, it is the composition.
 
-                      It still earns its place: six cards whose headlines all
-                      open with a product noun are hard to scan, and a
-                      one-word category above each gives the eye a rung before
-                      the name. */}
-                  <span
-                    className="mb-3 block font-sans text-[11px] font-semibold uppercase leading-none tracking-[0.14em]"
-                    style={{ color: "#6a6866" }}
-                  >
-                    {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.eyebrow */}
-                    {card.eyebrow}
-                  </span>
-
-                  {/* ── Headline, two tones, top-left ──────────────── */}
-                  <h3 className="max-w-[16ch] pe-12 text-[clamp(1.25rem,1.7vw,1.6rem)] font-semibold leading-[1.15] tracking-[-0.02em]">
-                    {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.title */}
-                    <span style={{ color: "#08090a" }}>{card.title}</span>{" "}
-                    {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.titleTail */}
-                    <span style={{ color: "#8b8985" }}>{card.titleTail}</span>
-                  </h3>
-
-                  <p
-                    className="mt-3 max-w-[34ch] text-[0.875rem] leading-relaxed"
-                    style={{ color: "#6a6866" }}
-                  >
-                    {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.blurb */}
-                    {card.blurb}
-                  </p>
-
-                  {/* ── The corner chip ────────────────────────────── */}
-                  <span
-                    aria-hidden="true"
-                    className="absolute end-5 top-5 flex h-8 w-8 items-center justify-center rounded-control transition-transform duration-200 ease-out group-hover:-translate-y-0.5"
-                    style={{
-                      background: "rgba(255,255,255,0.9)",
-                      border: "1px solid rgba(9, 9, 11, 0.08)",
-                      boxShadow: "0 2px 8px -4px rgba(9, 9, 11, 0.2)",
-                    }}
-                  >
-                    <svg viewBox="0 0 14 14" className="h-3.5 w-3.5">
-                      <path
-                        d="M4 10 10 4M10 4H5M10 4v5"
-                        fill="none"
-                        stroke="#08090a"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </span>
-
-                  {/* ── The miniature. Ramp's crop: the well is taller than
-                        it shows and the vignette overflows its bottom. ─── */}
-                  {/* ⛔ NO `flex-1` HERE, AND THAT IS A BUG THIS SHIPPED WITH
-                      ONCE. `flex-1` is `flex: 1 1 0%`, and a `0%` basis inside
-                      a column flex box whose own height is content-driven
-                      resolves to ZERO — so the well collapsed, the vignette
-                      was clipped to nothing, and every card rendered as
-                      heading + blurb with a blank space under it. It looked
-                      like the vignettes had failed to mount. `mt-auto` pushes
-                      the well to the bottom without touching its basis. */}
-                  {/* `mt-auto` pins the wells to the bottom of every card, so
-                      a two-line headline and a three-line one still line their
-                      miniatures up across the row. */}
-                  <div className="mt-auto flex flex-1 flex-col pt-7">
-                    {/* ⚠️ `flex-1` IS SAFE HERE AND WAS NOT BEFORE. It is
-                        `flex: 1 1 0%`, and a 0% basis collapsed this box to
-                        nothing the first time — the vignettes vanished. What
-                        makes it correct now is `min-height` on `.fc-well`,
-                        which clamps the used size regardless of the basis. It
-                        has to grow: the tall `rowSpan: 2` card is stretched by
-                        the grid to cover two rows, and a fixed-height well
-                        inside it would leave a dead band under the miniature. */}
-                    <div className="fc-well relative flex-1 overflow-hidden">
-                      {/* Taller than the box that clips it — Ramp's crop.
-                          A PERCENTAGE overhang, not a fixed height, so the
-                          crop scales with the cell: owner, *"each card's
-                          vignette is scaled to its well (the larger cards get
-                          the more detailed crop)"*. */}
-                      <div className="fc-vig absolute inset-x-0 -bottom-[32%] top-0">
-                        <Vignette reduced={reduced} />
-                      </div>
-                      {/* The fade that turns a hard crop into a horizon. */}
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-14"
-                        style={{
-                          background:
-                            "linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0.72))",
-                        }}
-                      />
-                    </div>
-                  </div>
-                </article>
-              </motion.li>
-            );
-          })}
+            `grid-auto-flow: dense` backstops the explicit placement: if a cell
+            is ever mis-specified, the hole gets filled instead of leaving the
+            band the owner is looking at. */}
+        <ul className="grid list-none grid-cols-1 grid-flow-row-dense gap-6 p-0 md:grid-cols-2 lg:grid-cols-12 lg:gap-7">
+          {FEATURE_CARDS.map((card, i) => (
+            <WaveCard
+              key={card.id}
+              card={card}
+              index={i}
+              progress={progress}
+              columns={columns}
+              reduced={reduced}
+              pinned={pinned}
+              pinnedPhase={
+                pinned
+                  ? columns === BENTO_COLUMNS
+                    ? bentoPhase(progressOverride, card.span, FEATURE_CARDS)
+                    : cardPhase(progressOverride, i, columns, FEATURE_CARDS.length)
+                  : null
+              }
+            />
+          ))}
         </ul>
       </div>
     </section>

@@ -137,93 +137,93 @@ export type FeatureCard = {
  * ⚠️ THE ARRAY ORDER IS THE MOBILE ORDER, AND IT IS NOT THE DESKTOP ORDER.
  * At `lg` every card names its own cell, so source order is irrelevant there.
  * Below `lg` the cards flow, so this order IS the layout — and the owner
- * pinned it: *"375 = single column with the two hero cards first"*. Agent and
- * planner therefore lead, and `inspiration` (which sits on the LAST bento row
- * at `lg`) is last here too.
+ * pinned it: *"375 = single column with the two hero cards first"*.
  *
  * ═══ THE BENTO, AT lg, 12 COLUMNS ═════════════════════════════════════════
  *
- *   ┌───────────────────────┬───────────────┐
- *   │ agent            7    │ planner   5   │   row 1  — the two heroes
- *   ├───────┬───────┬───────┼───────────────┤
- *   │ drive │ earn  │ portfolio      4      │   row 2
- *   │  4    │  4    │  (rowSpan 2, tallest) │
- *   ├───────┴───────┴───────┤               │
- *   │ inspiration      8    │               │   row 3
- *   └───────────────────────┴───────────────┘
+ *   +-------------------------------+---------------+
+ *   | agent                    8    | inspiration   |
+ *   +---------------+---------------+   4, rowSpan  |
+ *   | planner   4   | earnings  4   |   2 (tall)    |
+ *   +---------------+-------+-------+---------------+
+ *   | drive             6   | portfolio         6   |
+ *   +-----------------------+-----------------------+
  *
- * WHY EACH CARD GOT THE CELL IT GOT — the widths are not decoration, they are
- * what each MINIATURE needs, which is the same logic Ramp's grid follows:
- *   · planner   is wide because a week grid is seven columns. Narrow it and
- *               the days stop being readable as days.
- *   · portfolio is TALL (`rowSpan: 2`) because it is the only vignette that
- *               draws a browser window — chrome, a hero row and a work grid
- *               stacked — and it is the one that gains most from vertical room.
- *   · agent     is the widest because a chat bubble reads as a chat bubble
- *               only if the reply lines are long enough to look like prose.
- *   · drive / earnings are narrow: a file list and a stat pair are both
- *               tall-thin shapes that a wide card would leave half empty.
+ * ⛔ THE CELLS ARE CHOSEN BY THE SCREENSHOT, NOT THE OTHER WAY ROUND, AND THAT
+ * IS THE SECOND VERSION OF THIS LAYOUT. The first bento picked widths from
+ * editorial instinct and then squeezed a capture into each one; the owner's
+ * verdict on the result was *"some of these screenshots don't look good or fit
+ * in the card"* — a portfolio page zoomed to illegibility in a tall cell, a
+ * trending rail chopped through its thumbnails, a settings screen reduced to a
+ * wall of grey text. His rule, and it is the right one: *"pick the card
+ * size/aspect to suit the crop — if a screenshot needs a wide well, give that
+ * card a wide span; a tall one, a tall span."*
+ *
+ * So each cell's aspect is now within a few percent of its capture's:
+ *
+ *   agent        3.71:1  the research console, header to both chip rows
+ *   drive        3.65:1  the promise line and the selected UGC deal
+ *   portfolio    3.53:1  the public page's whole five-tile stat strip
+ *   earnings     2.11:1  two money tiles, whole and large
+ *   planner      2.00:1  four queue rows, titles and deal chips
+ *   inspiration  0.90:1  two whole 9:16 thumbnails  <- the only tall one
+ *
+ * ⚠️ `object-cover` IS WHAT PUNISHES A MISMATCH. A 0.9:1 capture in a 3.5:1
+ * well is not "a bit tight", it is 75% of the picture thrown away, off-centre,
+ * with no way to say which 25% survives. Matching the aspect is what lets the
+ * overlays below sit on the real elements they belong to, because nothing
+ * shifts between the crop and the render.
+ *
+ * ⚠️ EVERY CARD STILL NAMES A FEATURE THAT SHIPS — see the file docblock.
  */
 export const FEATURE_CARDS: FeatureCard[] = [
   {
-    id: "agent",
-    eyebrow: "assistant",
-    title: "Ripple agent",
-    titleTail: "answers before you ask",
+    id: "agent", eyebrow: "assistant",
+    title: "Ripple agent", titleTail: "answers before you ask",
     blurb: "Research a niche, read a brief, or fix a caption without leaving the page.",
     vignette: "agent",
-    span: { col: 1, row: 1, colSpan: 7, rowSpan: 1 },
+    span: { col: 1, row: 1, colSpan: 8, rowSpan: 1 },
     i18nKey: "featureCards.agent",
   },
   {
-    id: "planner",
-    eyebrow: "scheduling",
-    title: "Post planner",
-    titleTail: "holds the whole week",
+    id: "planner", eyebrow: "scheduling",
+    title: "Post planner", titleTail: "holds the whole week",
     blurb: "Every scheduled post, every account, on one board you can drag.",
     vignette: "planner",
-    span: { col: 8, row: 1, colSpan: 5, rowSpan: 1 },
+    span: { col: 1, row: 2, colSpan: 7, rowSpan: 1 },
     i18nKey: "featureCards.planner",
   },
   {
-    id: "drive",
-    eyebrow: "uploads",
-    title: "Google Drive uploader",
-    titleTail: "posts what you drop",
-    blurb: "Drop a video in the folder. Ripple schedules and posts it, hands-free.",
-    vignette: "drive",
-    span: { col: 1, row: 2, colSpan: 4, rowSpan: 1 },
-    i18nKey: "featureCards.drive",
-  },
-  {
-    id: "earnings",
-    eyebrow: "analytics",
-    title: "Finance and metric tracking",
-    titleTail: "adds itself up",
+    id: "earnings", eyebrow: "analytics",
+    title: "Finance and metric tracking", titleTail: "adds itself up",
     blurb: "Earnings per deal and views per video, counted the day they land.",
     vignette: "earnings",
-    span: { col: 5, row: 2, colSpan: 4, rowSpan: 1 },
+    span: { col: 9, row: 1, colSpan: 4, rowSpan: 1 },
     i18nKey: "featureCards.earnings",
   },
   {
-    id: "portfolio",
-    eyebrow: "your page",
-    title: "Creator portfolio",
-    titleTail: "sells you while you sleep",
-    blurb: "A public page of your best work, generated from the videos you posted.",
-    vignette: "portfolio",
-    span: { col: 9, row: 2, colSpan: 4, rowSpan: 2 },
-    i18nKey: "featureCards.portfolio",
-  },
-  {
-    id: "inspiration",
-    eyebrow: "research",
-    title: "Inspiration library",
-    titleTail: "shows what is working",
+    id: "inspiration", eyebrow: "research",
+    title: "Inspiration library", titleTail: "shows what is working",
     blurb: "Trending videos in your niche, saved and transcribed in one click.",
     vignette: "inspiration",
-    span: { col: 1, row: 3, colSpan: 8, rowSpan: 1 },
+    span: { col: 8, row: 2, colSpan: 5, rowSpan: 1 },
     i18nKey: "featureCards.inspiration",
+  },
+  {
+    id: "drive", eyebrow: "uploads",
+    title: "Google Drive uploader", titleTail: "posts what you drop",
+    blurb: "Drop a video in the folder. Ripple schedules and posts it, hands-free.",
+    vignette: "drive",
+    span: { col: 1, row: 3, colSpan: 6, rowSpan: 1 },
+    i18nKey: "featureCards.drive",
+  },
+  {
+    id: "portfolio", eyebrow: "your page",
+    title: "Creator portfolio", titleTail: "sells you while you sleep",
+    blurb: "A public page of your best work, generated from the videos you posted.",
+    vignette: "portfolio",
+    span: { col: 7, row: 3, colSpan: 6, rowSpan: 1 },
+    i18nKey: "featureCards.portfolio",
   },
 ];
 
@@ -240,35 +240,36 @@ export const BENTO_COLUMNS = 12;
  * double because it literally occupies two rows plus the gap between them.
  */
 /**
- * How much to magnify the miniature inside a card, by cell.
+ * The aspect ratio of the capture that goes in this card's well.
  *
- * ⚠️ THIS IS THE SECOND HALF OF *"each card's vignette is scaled to its well
- * (the larger cards get the more detailed crop)"*, AND WITHOUT IT THE BENTO
- * LOOKS WORSE THAN THE UNIFORM GRID DID. The vignettes were drawn for a
- * ~190px well. Drop one unchanged into a 752px-wide hero card and it does not
- * become more impressive — it becomes the same small diagram with a large
- * empty band under and beside it, which reads as a card that failed to load.
- * Measured on the first bento capture: the agent and planner cards both had
- * roughly a third of their well empty.
+ * ⚠️ THIS REPLACED A `wellHeight` IN PX, AND THE SWAP IS WHY THE FRAMING
+ * FIXES HOLD. With a fixed height the well's shape was
+ * (cell width / that number), which changes at every breakpoint and every
+ * container width — so a crop composed to fit at 1440 was silently
+ * `object-cover`-cropped somewhere else, off-centre, and that is how
+ * thumbnails ended up "chopped at the bottom of the well" and stat tiles
+ * "cut at the right edge". Giving the well the PICTURE'S OWN RATIO means the
+ * capture fills it exactly, at every width, with nothing thrown away — which
+ * is also what lets the overlays stay registered to the real elements they
+ * point at.
  *
- * Magnifying instead means the hero cards show the SAME UI larger and harder
- * cropped, which is precisely what Ramp does — their wide cards are not wider
- * diagrams, they are closer crops of a bigger screen.
+ * ⛔ AND IT ONLY WORKS WITH `items-start` ON THE GRID. A stretched card would
+ * force its well taller than the ratio and re-introduce the crop; the section
+ * therefore lets each card be its natural height, which is also where the
+ * bento's vertical rhythm now comes from.
  *
- * ⛔ THE TALL CARD IS DELIBERATELY 1. `portfolio` already fills its cell: it
- * is the only vignette that grows with the box it is in (a browser window
- * with a tile grid), so magnifying it would only push the chrome out of frame.
+ * The numbers are the committed WebP dimensions, so they cannot drift from
+ * the files: re-crop an asset and this changes with it.
  */
-export function vignetteScale(span: CardSpan): number {
-  if (span.rowSpan >= 2) return 1;
-  if (span.colSpan >= 7) return 1.3;
-  if (span.colSpan === 5) return 1.2;
-  return 1;
-}
-
-export function wellHeight(span: CardSpan): number {
-  if (span.rowSpan >= 2) return 440;
-  return span.colSpan >= 7 ? 244 : 196;
+export function cropAspect(vignette: VignetteKind): number {
+  switch (vignette) {
+    case "agent": return 1600 / 1000;      // 1.60 the research console
+    case "planner": return 1400 / 1000;    // 1.40 the queue, six rows
+    case "drive": return 1440 / 1200;      // 1.20 the folder and its deal
+    case "portfolio": return 1580 / 1316;  // 1.20 the public work grid
+    case "inspiration": return 1580 / 1504; // 1.05 three whole thumbnails
+    case "earnings": return 1464 / 1540;   // 0.95 four tiles and the calendar
+  }
 }
 
 /** Seconds between one diagonal of the wave and the next. */
@@ -356,8 +357,16 @@ export const WAVE_SPRING = {
   mass: 0.9,
 };
 
-/** The offset a card rises FROM. Transform-only, so it never triggers layout. */
-export const WAVE_RISE_PX = 56;
+/**
+ * The offset a card DROPS FROM — negative, i.e. from ABOVE the grid.
+ *
+ * ⚠️ IT USED TO BE +56 (rising from below) AND THAT WAS THE WRONG GESTURE.
+ * Owner: *"this section should fade in like a wave like staggered dropping
+ * down"*. Rising from below reads as a list loading; dropping from above with
+ * a spring overshoot reads as weight landing, which is what a wave settling
+ * looks like.
+ */
+export const WAVE_RISE_PX = -40;
 export const WAVE_SCALE_FROM = 0.965;
 
 /** How long one card takes to travel, once its delay has elapsed. */

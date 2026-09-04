@@ -14,9 +14,12 @@
  * wipe is the animation rather than decoration on top of one. Giving all six
  * a reveal would have turned a section into a slideshow.
  *
- * ⚠️ AND IT IS THE TALL CELL, SO IT GETS NO MAGNIFICATION. A browser page
- * grows with the box it is in; `vignetteScale` returns 1 here on purpose, or
- * the URL bar would be pushed out of frame.
+ * ⚠️ IT MOVED FROM THE TALL CELL TO A WIDE ONE, AND THE CROP IS WHY. As a
+ * tall card it held a zoomed fragment of the page — the owner's note was that
+ * the "MC" avatar and the heading were cut at the right edge and the first
+ * stat tile was chopped. The page's strongest element is a WIDE one: the
+ * five-tile stat strip, whole. So the card became 6 columns and short, and the
+ * whole strip fits with room around it.
  */
 
 import { motion } from "framer-motion";
@@ -33,7 +36,7 @@ export default function PortfolioVignette({ reduced }: { reduced: boolean }) {
       reveal
     >
       {/* The browser chrome that says PUBLIC — the whole point of the page. */}
-      <Overlay x={4} y={3} className="w-[68%]">
+      <Overlay x={3} y={6} className="w-[44%]">
         <motion.div
           className="flex items-center gap-2 rounded-full px-2.5 py-1.5"
           style={OVERLAY_CARD}
@@ -52,7 +55,7 @@ export default function PortfolioVignette({ reduced }: { reduced: boolean }) {
               />
             ))}
           </span>
-          <span className="truncate text-[10px] font-medium" style={{ color: SP.muted }}>
+          <span className="truncate text-[clamp(7px,0.8vw,10px)] font-medium" style={{ color: SP.muted }}>
             {/* i18n-exempt: the real public URL shape for a creator's portfolio */}
             rippleugc.com/portfolio/max-creator
           </span>
@@ -60,9 +63,9 @@ export default function PortfolioVignette({ reduced }: { reduced: boolean }) {
       </Overlay>
 
       {/* The share affordance a creator sends a brand. */}
-      <Overlay x={4} y={88}>
+      <Overlay x={3} y={72}>
         <motion.span
-          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold leading-none"
+          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[clamp(7px,0.8vw,10px)] font-semibold leading-none"
           style={{ background: SP.primary, color: "#ffffff" }}
           initial={reduced ? false : { opacity: 0, scale: 0.9 }}
           animate={

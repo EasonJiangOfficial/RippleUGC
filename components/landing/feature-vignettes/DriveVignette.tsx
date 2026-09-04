@@ -27,7 +27,7 @@ export default function DriveVignette({ reduced }: { reduced: boolean }) {
       reduced={reduced}
     >
       {/* The file arriving in the folder, from off the right edge. */}
-      <Overlay x={4} y={40} className="w-[64%]">
+      <Overlay x={44} y={48} className="w-[38%]">
         <motion.div
           className="flex items-center gap-2 rounded-control px-2.5 py-2"
           style={{ ...OVERLAY_CARD, borderColor: SP.primary }}
@@ -51,7 +51,7 @@ export default function DriveVignette({ reduced }: { reduced: boolean }) {
             </svg>
           </span>
           <span
-            className="truncate text-[11px] font-medium"
+            className="truncate text-[clamp(8px,0.85vw,11px)] font-medium"
             style={{ color: SP.ink }}
           >
             {/* i18n-exempt: the exact filename the screen behind it uses as its own example */}
@@ -61,9 +61,9 @@ export default function DriveVignette({ reduced }: { reduced: boolean }) {
       </Overlay>
 
       {/* What Ripple did about it, with no one asking. */}
-      <Overlay x={4} y={62}>
+      <Overlay x={44} y={76}>
         <motion.span
-          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold leading-none"
+          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[clamp(8px,0.85vw,10px)] font-semibold leading-none"
           style={{ background: SP.successTint, color: SP.success }}
           initial={reduced ? false : { opacity: 0, y: 8 }}
           animate={

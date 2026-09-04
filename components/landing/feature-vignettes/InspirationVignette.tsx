@@ -28,9 +28,9 @@ export default function InspirationVignette({ reduced }: { reduced: boolean }) {
       reduced={reduced}
     >
       {/* Saved, landing on the second tile. */}
-      <Overlay x={30} y={36}>
+      <Overlay x={55} y={4}>
         <motion.span
-          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold leading-none"
+          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[clamp(8px,1.6vw,10px)] font-semibold leading-none"
           style={{ ...OVERLAY_CARD, color: SP.success }}
           initial={reduced ? false : { opacity: 0, scale: 0.8, y: -10 }}
           animate={
@@ -60,7 +60,7 @@ export default function InspirationVignette({ reduced }: { reduced: boolean }) {
       </Overlay>
 
       {/* The transcript the library pulls off a saved video. */}
-      <Overlay x={4} y={70} className="w-[52%]">
+      <Overlay x={4} y={72} className="w-[58%]">
         <motion.div
           className="rounded-control px-2.5 py-2"
           style={OVERLAY_CARD}
@@ -79,7 +79,7 @@ export default function InspirationVignette({ reduced }: { reduced: boolean }) {
             {/* i18n-exempt: the library's own section label */}
             Transcript
           </span>
-          <span className="block text-[10px] leading-snug" style={{ color: SP.ink }}>
+          <span className="block text-[clamp(8px,1.6vw,10px)] leading-snug" style={{ color: SP.ink }}>
             {/* i18n-exempt: the first line of the on-screen video visible behind this overlay */}
             &ldquo;4 stocks im buying during the dip&hellip;&rdquo;
           </span>
