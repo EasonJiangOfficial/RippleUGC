@@ -48,7 +48,16 @@
  *                          from its rect and angle, one turn about Y, up to
  *                          the word stack's first scene phone, arriving as the
  *                          stage pins. The DOM phone takes over there.
- *   2. WORD STACK          hidden. The scenes are DOM.
+ *   2. WORD STACK          parked on the left panel, the recording scrubbed
+ *                          by the words' progress. ⚠️ IT PAUSES THREE TIMES:
+ *                          `videoTimeForTrack` runs through the plateaued
+ *                          content timeline, so across each interlude
+ *                          (`WORD_STACK_INTERLUDES`, the dark water with the
+ *                          paragraph) `currentTime` is frozen on the frame it
+ *                          reached and resumes from that frame — owner:
+ *                          *"obviously the footage pauses when this overlay
+ *                          thing starts."* The hit box is withdrawn while the
+ *                          water is up, so the phone ignores the pointer.
  *   3. EXIT                the words have cleared (see `WORD_STACK_FLOOD`), then
  *                          the phone lifts off the last scene's rect and tumbles
  *                          to the viewport centre while the flood runs behind
@@ -83,9 +92,9 @@ import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import {
   WORD_STACK_FLOOD,
   WORD_STACK_VIDEO,
-  contentProgress,
+  activeInterlude,
   floodProgress,
-  videoTimeForProgress,
+  videoTimeForTrack,
 } from "./word-stack-motion";
 
 /** Camera distance in px — the DOM scenes' `perspective: 1600px`. */
@@ -924,6 +933,7 @@ function poseAt(
   //    `tilt` about X, both springing home when let go.
   if (scrollY >= L.wsTop - pinTop && L.scenePhone) {
     const s = rectOf(L.scenePhone);
+    const track = clamp01(wsP);
     return {
       visible: true,
       x: s.x,
@@ -932,9 +942,13 @@ function poseAt(
       rx: tilt,
       ry: spin,
       rz: 0,
-      t: videoTimeForProgress(contentProgress(clamp01(wsP))),
+      // Flat across every interlude window: the footage holds its frame
+      // while the dark water is up (see `contentProgress`).
+      t: videoTimeForTrack(track),
       screen: "video",
-      interactive: true,
+      // The drag-spin is the visitor's outside the interludes; under the
+      // water the phone is covered and the pointer is not for it.
+      interactive: activeInterlude(track) < 0,
     };
   }
 

@@ -93,7 +93,24 @@ const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
  * that split would have slowed the whole section down by 28% to fix the last
  * fifth of it.
  */
-export const WORD_STACK_TRACK_VH = 740;
+/**
+ * ⬅️ 740 -> 1100 (2026-09-04): THREE INTERLUDES, 120svh EACH, INSERTED INTO
+ * THE WORD SECTION. Owner: *"For the paragraph text maybe in between each of
+ * the steps in the footage, have a dark overlay appear going from the bottom
+ * up until it covers the entire screen… As you scroll more this animation
+ * happens while you scroll and just extends the scroll length to fit this
+ * in."* The words still get their 400svh and the exit its 340svh; the 360svh
+ * added is spent entirely inside the three pauses — see `WORD_STACK_INTERLUDES`
+ * and `contentProgress`, which holds the content timeline still across each.
+ */
+export const WORD_STACK_CONTENT_VH = 400;
+export const WORD_STACK_INTERLUDE_VH = 120;
+export const WORD_STACK_EXIT_VH = 340;
+const INTERLUDE_COUNT = 3;
+export const WORD_STACK_TRACK_VH =
+  WORD_STACK_CONTENT_VH +
+  INTERLUDE_COUNT * WORD_STACK_INTERLUDE_VH +
+  WORD_STACK_EXIT_VH;
 
 /**
  * Where the words are finished and the FLOOD begins, as a fraction of the
@@ -109,11 +126,30 @@ export const WORD_STACK_TRACK_VH = 740;
  * 0..1 timelines the section actually has, so `WORD_STACK_LANDINGS` and every
  * scene window keep meaning exactly what they meant before the flood existed.
  */
-export const WORD_STACK_FLOOD_START = 400 / WORD_STACK_TRACK_VH;
+export const WORD_STACK_FLOOD_START =
+  (WORD_STACK_CONTENT_VH + INTERLUDE_COUNT * WORD_STACK_INTERLUDE_VH) /
+  WORD_STACK_TRACK_VH;
 
-/** Raw track progress -> the 0..1 the words and the scenes run on. */
+/**
+ * Raw track progress -> the 0..1 the words and the scenes run on.
+ *
+ * ⚠️ IT PLATEAUS THREE TIMES. Across each interlude window the content
+ * timeline is HELD at that interlude's `at`, so every word, every strike and
+ * — through `videoTimeForProgress` — the footage on the phone stands still
+ * while the dark water is up. Owner: *"obviously the footage pauses when this
+ * overlay thing starts."* Continuous at both edges of every window, so
+ * nothing jumps on the way in or the way out.
+ */
 export function contentProgress(p: number): number {
-  return clamp01(p / WORD_STACK_FLOOD_START);
+  const u = clamp01(p) * WORD_STACK_TRACK_VH;
+  let paused = 0;
+  for (let k = 0; k < WORD_STACK_INTERLUDES.length; k++) {
+    const s = interludeStartVh(k);
+    if (u < s) break;
+    if (u < s + WORD_STACK_INTERLUDE_VH) return WORD_STACK_INTERLUDES[k].at;
+    paused += WORD_STACK_INTERLUDE_VH;
+  }
+  return clamp01((u - paused) / WORD_STACK_CONTENT_VH);
 }
 
 /** Raw track progress -> the 0..1 the flood runs on. */
@@ -139,6 +175,150 @@ export function floodProgress(p: number): number {
  * arrived first, not enough to read as a dead section.
  */
 export const WORD_STACK_LANDINGS = [0.22, 0.44, 0.66, 0.88] as const;
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE INTERLUDES — dark water fills the frame between the steps
+
+   Owner, 2026-09-04: *"For the paragraph text maybe in between each of the
+   steps in the footage, have a dark overlay appear going from the bottom up
+   until it covers the entire screen. It's like a wave, like water filling
+   the phone. It's a dark overlay that starts from the bottom going up till
+   the entire screen is kind of dark, with the paragraph in white text over
+   it. As you scroll more this animation happens while you scroll and just
+   extends the scroll length to fit this in. Do this in between each step.
+   For exiting the animation you just keep on scrolling and the text
+   disappears. The overlay goes down like the wave, like water draining, and
+   you keep scrolling and it moves on to the footage starting to play again.
+   And obviously the footage pauses when this overlay thing starts."*
+
+   ⚠️ EACH ONE SITS ON A LANDING, AND THAT IS WHAT MAKES THE PAUSE CLEAN. The
+   paragraph for a step comes AFTER that step's cross-out, and a word is
+   crossed out as the NEXT word lands (`wordStrike`). So interlude k pauses
+   the content timeline at landing k+1 exactly: the previous word is fully
+   struck, the new one has just come to rest, and `videoTimeForProgress` is
+   sitting on a cue-sheet boundary (7.0s, 16.0s, 20.0s) — the frame between
+   two steps of the footage, which is where the owner asked for it.
+
+   The third paragraph is "Auto Warmup + Posting", so it sits after warm-up's
+   cross-out and BEFORE the posting footage plays; posting then runs and the
+   exit flood follows as before.
+
+   ⛔ THE SCROLL IS INSERTED, NOT BORROWED. `contentProgress` holds still for
+   `WORD_STACK_INTERLUDE_VH` of raw track at each `at`, then carries on from
+   the same value. The words' 400svh and the flood's 340svh are untouched, so
+   both hand-offs (statement → stack, stack → ribbon) are the pixels they were.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * Where each interlude pauses the content timeline, in CONTENT progress. The
+ * `key` is the catalogue suffix (`wordStack.interlude.<key>.heading/body`).
+ */
+export const WORD_STACK_INTERLUDES = [
+  { key: "ideation", at: WORD_STACK_LANDINGS[1] },
+  { key: "editing", at: WORD_STACK_LANDINGS[2] },
+  { key: "warmupPosting", at: WORD_STACK_LANDINGS[3] },
+] as const;
+
+/** Where interlude `k`'s window starts, in svh of the raw track. */
+export function interludeStartVh(k: number): number {
+  return (
+    WORD_STACK_INTERLUDES[k].at * WORD_STACK_CONTENT_VH +
+    k * WORD_STACK_INTERLUDE_VH
+  );
+}
+
+/** Interlude `k`'s window on the RAW track, 0..1. */
+export function interludeWindow(k: number): readonly [number, number] {
+  const s = interludeStartVh(k) / WORD_STACK_TRACK_VH;
+  return [s, s + WORD_STACK_INTERLUDE_VH / WORD_STACK_TRACK_VH];
+}
+
+/** Which interlude the raw track progress `p` is inside, or -1. */
+export function activeInterlude(p: number): number {
+  const u = clamp01(p) * WORD_STACK_TRACK_VH;
+  for (let k = 0; k < WORD_STACK_INTERLUDES.length; k++) {
+    const s = interludeStartVh(k);
+    if (u >= s && u < s + WORD_STACK_INTERLUDE_VH) return k;
+  }
+  return -1;
+}
+
+/** Interlude `k`'s own 0..1 at raw track progress `p`. */
+export function interludeProgress(p: number, k: number): number {
+  const u = clamp01(p) * WORD_STACK_TRACK_VH;
+  return clamp01((u - interludeStartVh(k)) / WORD_STACK_INTERLUDE_VH);
+}
+
+/**
+ * THE FIVE BEATS OF ONE INTERLUDE, as fractions of its own window. In the
+ * owner's order: the water rises and covers the frame; the paragraph comes
+ * up (12px rise + fade); it is read; it fades out FIRST; then the water
+ * drains back down and the footage resumes.
+ *
+ * ⚠️ THE DRAIN ENDS BEFORE THE WINDOW DOES. The overlay is spring-smoothed
+ * (`WordStackInterlude`) and the footage is not (`Phone3D` reads raw scroll),
+ * so the last ~7svh are slack for the spring to settle: the water is off the
+ * screen before the footage moves again, never still draining over it.
+ */
+export const WORD_STACK_INTERLUDE = {
+  rise: [0, 0.3] as const,
+  textIn: [0.32, 0.44] as const,
+  textOut: [0.6, 0.7] as const,
+  drain: [0.72, 0.94] as const,
+} as const;
+
+/** How far up the frame the dark water stands during interlude `k`, 0..1. */
+export function interludeWater(q: number): number {
+  const I = WORD_STACK_INTERLUDE;
+  if (q < I.rise[1]) return floodEase((q - I.rise[0]) / (I.rise[1] - I.rise[0]));
+  if (q < I.drain[0]) return 1;
+  return 1 - floodEase((q - I.drain[0]) / (I.drain[1] - I.drain[0]));
+}
+
+/** The paragraph's opacity inside one interlude, 0..1. */
+export function interludeTextOpacity(q: number): number {
+  const I = WORD_STACK_INTERLUDE;
+  const fadeIn = clamp01((q - I.textIn[0]) / (I.textIn[1] - I.textIn[0]));
+  const fadeOut = 1 - clamp01((q - I.textOut[0]) / (I.textOut[1] - I.textOut[0]));
+  return Math.min(fadeIn, fadeOut);
+}
+
+/** The paragraph's rise, in px: it arrives from 12px below its rest. */
+export function interludeTextRise(q: number): number {
+  const I = WORD_STACK_INTERLUDE;
+  return 12 * (1 - clamp01((q - I.textIn[0]) / (I.textIn[1] - I.textIn[0])));
+}
+
+/**
+ * The water's cover as a function of the RAW track, 0 everywhere outside the
+ * three windows — one continuous curve the overlay can spring and map, with
+ * no seam at either edge of any interlude.
+ */
+export function interludeCover(p: number): number {
+  const k = activeInterlude(p);
+  return k < 0 ? 0 : interludeWater(interludeProgress(p, k));
+}
+
+/** The paragraph's opacity on the RAW track; 0 outside the windows. */
+export function interludeTextOpacityAt(p: number): number {
+  const k = activeInterlude(p);
+  return k < 0 ? 0 : interludeTextOpacity(interludeProgress(p, k));
+}
+
+/** The paragraph's rise on the RAW track, px. */
+export function interludeTextRiseAt(p: number): number {
+  const k = activeInterlude(p);
+  return k < 0 ? 12 : interludeTextRise(interludeProgress(p, k));
+}
+
+/**
+ * Seconds into the recording at RAW track progress `p`: the cue sheet
+ * through the plateaued content timeline. Flat across every interlude — the
+ * footage pauses on the frame it reached and resumes from that same frame.
+ */
+export function videoTimeForTrack(p: number): number {
+  return videoTimeForProgress(contentProgress(p));
+}
 
 /** How much of the track one word spends falling. */
 export const WORD_STACK_FALL = 0.16;

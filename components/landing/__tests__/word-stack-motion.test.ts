@@ -47,6 +47,20 @@ import {
   waterSurfaceAt,
   waterTilt,
   wordsClearOpacity,
+  WORD_STACK_CONTENT_VH,
+  WORD_STACK_EXIT_VH,
+  WORD_STACK_INTERLUDE,
+  WORD_STACK_INTERLUDES,
+  WORD_STACK_INTERLUDE_VH,
+  activeInterlude,
+  interludeCover,
+  interludeProgress,
+  interludeTextOpacity,
+  interludeTextOpacityAt,
+  interludeTextRise,
+  interludeWater,
+  interludeWindow,
+  videoTimeForTrack,
 } from "../word-stack-motion";
 
 const COUNT = WORD_STACK_WORDS.length;
@@ -283,8 +297,19 @@ describe("the track itself", () => {
      * `contentProgress` still maps 400svh onto a full 0..1, so every landing
      * occupies the scroll it always did.
      */
-    const contentVh = WORD_STACK_FLOOD_START * WORD_STACK_TRACK_VH;
+    /**
+     * ⬅️ AMENDED 2026-09-04. The track before the flood now also carries the
+     * three interludes. Owner: *"As you scroll more this animation happens
+     * while you scroll and just extends the scroll length to fit this in."*
+     * So the interlude scroll is SUBTRACTED before the words are measured:
+     * they still get exactly one viewport each, and the extension is the
+     * interludes' and nothing else's.
+     */
+    const contentVh =
+      WORD_STACK_FLOOD_START * WORD_STACK_TRACK_VH -
+      WORD_STACK_INTERLUDES.length * WORD_STACK_INTERLUDE_VH;
     expect(contentVh).toBeCloseTo(100 * COUNT, 6);
+    expect(WORD_STACK_CONTENT_VH).toBe(100 * COUNT);
   });
 
   it("gives the exit enough track that the water does not fly past", () => {
@@ -680,6 +705,175 @@ describe("the recording's cue sheet", () => {
       const t = videoTimeForProgress(p);
       expect(t).toBeGreaterThanOrEqual(prev);
       prev = t;
+    }
+  });
+});
+
+describe("the interludes: dark water between the steps, and the footage holds", () => {
+  /**
+   * Owner, 2026-09-04: *"in between each of the steps in the footage, have a
+   * dark overlay appear going from the bottom up until it covers the entire
+   * screen… with the paragraph in white text over it… just extends the scroll
+   * length to fit this in. Do this in between each step… the text disappears.
+   * The overlay goes down like the wave, like water draining… And obviously
+   * the footage pauses when this overlay thing starts."*
+   */
+  const N = WORD_STACK_INTERLUDES.length;
+  /** A fine sweep INSIDE one window, plus its edges. */
+  const inside = (k: number) => {
+    const [a, b] = interludeWindow(k);
+    return Array.from({ length: 401 }, (_, i) => a + ((b - a) * i) / 400);
+  };
+
+  it("has three, one per paragraph, each sitting on the landing after its step", () => {
+    expect(N).toBe(3);
+    expect(WORD_STACK_INTERLUDES.map((i) => i.key)).toEqual([
+      "ideation",
+      "editing",
+      "warmupPosting",
+    ]);
+    // After inspo's cross-out is exactly where editing lands, and so on.
+    expect(WORD_STACK_INTERLUDES.map((i) => i.at)).toEqual([
+      WORD_STACK_LANDINGS[1],
+      WORD_STACK_LANDINGS[2],
+      WORD_STACK_LANDINGS[3],
+    ]);
+    // The word before each one is fully struck by the time it opens.
+    for (let k = 0; k < N; k++) {
+      expect(wordStrike(WORD_STACK_INTERLUDES[k].at, k)).toBe(1);
+    }
+  });
+
+  it("gives each one its own scroll window, ~110–130svh, and the extension is theirs alone", () => {
+    expect(WORD_STACK_INTERLUDE_VH).toBeGreaterThanOrEqual(110);
+    expect(WORD_STACK_INTERLUDE_VH).toBeLessThanOrEqual(130);
+    expect(WORD_STACK_TRACK_VH).toBe(
+      WORD_STACK_CONTENT_VH + N * WORD_STACK_INTERLUDE_VH + WORD_STACK_EXIT_VH,
+    );
+    // The exit is the 340svh it was before the interludes existed, so the
+    // stack → ribbon hand-off is untouched.
+    expect(WORD_STACK_EXIT_VH).toBe(340);
+    expect((1 - WORD_STACK_FLOOD_START) * WORD_STACK_TRACK_VH).toBeCloseTo(340, 6);
+    for (let k = 0; k < N; k++) {
+      const [a, b] = interludeWindow(k);
+      expect((b - a) * WORD_STACK_TRACK_VH).toBeCloseTo(WORD_STACK_INTERLUDE_VH, 6);
+    }
+  });
+
+  it("windows are in order, never overlap, and all sit before the flood", () => {
+    for (let k = 0; k < N; k++) {
+      const [a, b] = interludeWindow(k);
+      expect(a).toBeLessThan(b);
+      if (k > 0) expect(a).toBeGreaterThanOrEqual(interludeWindow(k - 1)[1]);
+      expect(b).toBeLessThanOrEqual(WORD_STACK_FLOOD_START);
+      for (const p of inside(k).slice(0, -1)) expect(activeInterlude(p)).toBe(k);
+    }
+    expect(activeInterlude(0)).toBe(-1);
+    expect(activeInterlude(WORD_STACK_FLOOD_START)).toBe(-1);
+    expect(activeInterlude(1)).toBe(-1);
+  });
+
+  it("HOLDS the content timeline — words, strikes and footage — across every window", () => {
+    for (let k = 0; k < N; k++) {
+      const at = WORD_STACK_INTERLUDES[k].at;
+      const t0 = videoTimeForProgress(at);
+      for (const p of inside(k).slice(0, -1)) {
+        expect(contentProgress(p)).toBe(at);
+        expect(videoTimeForTrack(p)).toBe(t0);
+        for (let i = 0; i < COUNT; i++) {
+          expect(wordOffsetPercent(contentProgress(p), i)).toBe(wordOffsetPercent(at, i));
+          expect(wordStrike(contentProgress(p), i)).toBe(wordStrike(at, i));
+        }
+      }
+    }
+  });
+
+  it("pauses the footage on a cue-sheet boundary and resumes from the same frame", () => {
+    const v = WORD_STACK_VIDEO;
+    const boundaries = [v.editing[0], v.warmup[0], v.posting[0]];
+    for (let k = 0; k < N; k++) {
+      const [a, b] = interludeWindow(k);
+      expect(videoTimeForTrack(a)).toBeCloseTo(boundaries[k], 9);
+      // The frame it resumes on is the frame it paused on.
+      expect(videoTimeForTrack(b)).toBeCloseTo(boundaries[k], 9);
+      expect(videoTimeForTrack(b + 1e-6)).toBeGreaterThanOrEqual(boundaries[k]);
+      expect(videoTimeForTrack(b + 1e-6) - boundaries[k]).toBeLessThan(0.01);
+    }
+    // The whole cue sheet is still played, in order, across the raw track.
+    expect(videoTimeForTrack(0)).toBe(v.inspo[0]);
+    expect(videoTimeForTrack(WORD_STACK_FLOOD_START)).toBe(v.posting[1]);
+    let prev = -1;
+    for (const p of SWEEP) {
+      const t = videoTimeForTrack(p);
+      expect(t).toBeGreaterThanOrEqual(prev);
+      prev = t;
+    }
+  });
+
+  it("keeps the content timeline continuous and monotonic through the plateaus", () => {
+    let prev = 0;
+    for (const p of SWEEP) {
+      const c = contentProgress(p);
+      expect(c).toBeGreaterThanOrEqual(prev);
+      // No jump: 1/1000 of the track is 1.1svh, which is at most 0.00275 of
+      // content — anything larger is a seam at a window edge.
+      expect(c - prev).toBeLessThan(0.004);
+      prev = c;
+    }
+    expect(contentProgress(WORD_STACK_FLOOD_START)).toBe(1);
+  });
+
+  it("rises, holds, shows the text, hides it FIRST, then drains — in the owner's order", () => {
+    const I = WORD_STACK_INTERLUDE;
+    expect(I.rise[0]).toBe(0);
+    expect(I.rise[1]).toBeLessThanOrEqual(I.textIn[0]);
+    expect(I.textIn[1]).toBeLessThan(I.textOut[0]);
+    expect(I.textOut[1]).toBeLessThanOrEqual(I.drain[0]);
+    expect(I.drain[1]).toBeLessThan(1);
+    // The water is off the screen at both ends of the window and full while
+    // the paragraph is up.
+    expect(interludeWater(0)).toBe(0);
+    expect(interludeWater(1)).toBe(0);
+    for (let q = I.textIn[0]; q <= I.textOut[1]; q += 0.01) {
+      expect(interludeWater(q)).toBe(1);
+    }
+    expect(interludeTextOpacity(I.textIn[0])).toBe(0);
+    expect(interludeTextOpacity(I.textIn[1])).toBe(1);
+    expect(interludeTextOpacity(I.textOut[0])).toBe(1);
+    expect(interludeTextOpacity(I.textOut[1])).toBe(0);
+    // Text is never visible without full water under it.
+    for (let q = 0; q <= 1; q += 0.001) {
+      if (interludeTextOpacity(q) > 0) expect(interludeWater(q)).toBe(1);
+    }
+    // The text rises 12px into place and is at rest once fully in.
+    expect(interludeTextRise(0)).toBe(12);
+    expect(interludeTextRise(I.textIn[1])).toBe(0);
+    expect(interludeTextRise(1)).toBe(0);
+  });
+
+  it("is one continuous, reversible map of the raw track with no seam at any window edge", () => {
+    let prev = 0;
+    for (const p of SWEEP) {
+      const c = interludeCover(p);
+      expect(c).toBeGreaterThanOrEqual(0);
+      expect(c).toBeLessThanOrEqual(1);
+      // 1.1svh of scroll moves the water at most ~9% (the eased rise's
+      // steepest point, 3 × 1.1/36); a seam at a window edge would be ~1.
+      expect(Math.abs(c - prev)).toBeLessThan(0.12);
+      prev = c;
+      const o = interludeTextOpacityAt(p);
+      expect(o).toBeGreaterThanOrEqual(0);
+      expect(o).toBeLessThanOrEqual(1);
+    }
+    expect(interludeCover(0)).toBe(0);
+    expect(interludeCover(WORD_STACK_FLOOD_START)).toBe(0);
+    expect(interludeCover(1)).toBe(0);
+    for (let k = 0; k < N; k++) {
+      const [a, b] = interludeWindow(k);
+      expect(interludeCover(a)).toBeCloseTo(0, 9);
+      expect(interludeCover(b)).toBeCloseTo(0, 9);
+      expect(interludeProgress(a, k)).toBeCloseTo(0, 9);
+      expect(interludeProgress(b, k)).toBeCloseTo(1, 9);
     }
   });
 });
