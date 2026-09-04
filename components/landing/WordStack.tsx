@@ -219,7 +219,11 @@ const WORD_ON_BLUE = PAPER;
  * (measured: "warmup" 566px at 151px), so the bound is 100/3.72 = 26.9cqw.
  * Change the words, the face or the tracking and that number moves.
  */
-const WORD_TYPE_CLASS = "text-[clamp(2.4rem,26cqw,11rem)]";
+// 2026-09-03, owner on a ~2000px screen: "the words are too big on this
+// screen" — at the old 11rem cap the four lines filled the whole panel and no
+// longer read as a bottom-left block. 22cqw keeps "warmup" inside the box at
+// every width (bound is 26.9cqw), and 8.5rem is the ceiling on wide screens.
+const WORD_TYPE_CLASS = "text-[clamp(2.4rem,22cqw,8.5rem)]";
 /**
  * Owner: line spacing around 0.9. This is the LINE SPACING, not the box the
  * word is clipped to — `StackedWord` explains why those are two numbers now.
