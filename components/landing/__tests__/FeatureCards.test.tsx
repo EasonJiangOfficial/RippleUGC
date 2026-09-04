@@ -327,38 +327,30 @@ describe("FeatureCards — the bento", () => {
   });
 
   it("orders the wave by grid position, not by array index", () => {
-    // The whole point of `bentoDelay`. `inspiration` is LAST in the array but
-    // sits at column 1 of the last row; `planner` is SECOND in the array but
-    // sits at column 8 of the first. Index ordering would have inspiration
-    // arrive last by a mile; grid ordering puts them close.
+    // The whole point of `bentoDelay`. The array is the MOBILE order (agent,
+    // planner, earnings, drive, portfolio); on the bento `earnings` sits on
+    // row 2 col 1 and `planner` on row 3 col 1, so the grid puts earnings
+    // BEFORE planner even though the array puts it after. Index ordering
+    // can never do that: it is ascending by construction.
     const by = (id: string) =>
       bentoDelay(FEATURE_CARDS.find((c) => c.id === id)!.span);
     expect(by("agent")).toBeLessThan(by("planner"));
     expect(by("agent")).toBeLessThan(by("drive"));
-// ⛔ THE DISCRIMINATOR IS THE TIE, and it took two wrong guesses to see
-    // it. Under index ordering NO TWO CARDS CAN EVER SHARE A DELAY — every
-    // card is one step behind the last, by construction. On the bento,
-    // `earnings` (3rd in the array, row 2 col 5), `inspiration` (4th, row 1
-    // col 9) and `drive` (5th, row 3 col 1) all land on the same
-    // (row + col/4) diagonal and arrive TOGETHER. That is the wave: a front
-    // crossing the grid, not a queue emptying.
-    // ⛔ THE PROOF IS THAT A TIE EXISTS AT ALL, not that a named pair ties —
-    // the pair moves every time the cells are recut, and chasing it broke this
-    // test twice. Under index ordering NO TWO CARDS CAN SHARE A DELAY: each is
-    // exactly one step behind the last, by construction. On a diagonal wave,
-    // cards on the same (row + col/4) arrive together. The tie survives a recut.
+    expect(by("earnings")).toBeLessThan(by("planner"));
+    // ⚠️ THE DISCRIMINATOR IS "NOT ASCENDING IN ARRAY ORDER". It used to be
+    // "a tie exists": on the six-card bento three cards shared a (row +
+    // col/4) diagonal. Owner, 2026-09-03: *"The Inspiration Library shouldn't
+    // be a card because it's mentioned before"* — five cards on 12 / 6+6 /
+    // 7+5 have no shared diagonal, and manufacturing one would mean cutting
+    // the cells for the test rather than for the screenshots. What survives
+    // any recut is that a diagonal wave is NOT a queue: some later card in
+    // the array arrives before an earlier one.
     const delays = FEATURE_CARDS.map((c) => bentoDelay(c.span));
-    expect(new Set(delays.map((d) => d.toFixed(6))).size).toBeLessThan(
-      FEATURE_CARDS.length,
-    );
-    expect(new Set(FEATURE_CARDS.map((c) => bentoDelay(c.span))).size).toBeLessThan(
-      FEATURE_CARDS.length,
-    );
-    // The near corner still leads and the far corner still trails.
-    expect(by("agent")).toBeLessThan(by("planner"));
-    expect(by("portfolio")).toBe(
-      Math.max(...FEATURE_CARDS.map((c) => bentoDelay(c.span))),
-    );
+    const ascending = delays.every((d, i) => i === 0 || d >= delays[i - 1]);
+    expect(ascending).toBe(false);
+    // The near corner still leads and the far corner (row 3, col 8) trails.
+    expect(by("agent")).toBe(Math.min(...delays));
+    expect(by("drive")).toBe(Math.max(...delays));
   });
 
   it("keeps the bento wave the same length as the flowed one", () => {

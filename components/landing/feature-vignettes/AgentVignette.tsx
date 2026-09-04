@@ -28,7 +28,7 @@ export default function AgentVignette({ reduced }: { reduced: boolean }) {
       reduced={reduced}
     >
       {/* The agent's reply, sliding up over the console it answers. */}
-      <Overlay x={5.45} y={57} className="w-[56%]">
+      <Overlay x={3.9} y={50} className="w-[42%]">
         <motion.div
           className="flex items-start gap-2 rounded-control px-3 py-2.5"
           style={OVERLAY_CARD}
@@ -57,8 +57,12 @@ export default function AgentVignette({ reduced }: { reduced: boolean }) {
         </motion.div>
       </Overlay>
 
-      {/* The confirm affordance the real agent shows before it writes rows. */}
-      <Overlay x={5.45} y={81}>
+      {/* The confirm affordance the real agent shows before it writes rows.
+          ⚠️ BESIDE the reply, not under it. In the 375 well the reply wraps
+          to three lines and anything stacked below it collided with the text;
+          to the right, on the same band (the console's own note line), the
+          two never meet at any width. */}
+      <Overlay x={50} y={52}>
         <motion.span
           className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[clamp(8px,0.85vw,10px)] font-semibold leading-none"
           style={{ background: SP.successTint, color: SP.success }}

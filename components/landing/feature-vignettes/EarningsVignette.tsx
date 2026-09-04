@@ -81,7 +81,7 @@ export default function EarningsVignette({ reduced }: { reduced: boolean }) {
       {/* The month's takings landing beside the total, in the app's own green. */}
       {/* Day 1 of the earnings calendar, measured in this crop at
           x 29.8%, y 47.5% — the one cell that actually holds $98.87. */}
-      <Overlay x={29.4} y={46.2}>
+      <Overlay x={23.4} y={36}>
         <motion.span
           className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold leading-none"
           style={{ background: SP.successTint, color: SP.success }}

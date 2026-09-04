@@ -27,7 +27,7 @@ export default function PlannerVignette({ reduced }: { reduced: boolean }) {
       reduced={reduced}
     >
       {/* The new post, dropping into the top of the queue. */}
-      <Overlay x={7} y={12} className="w-[86%]">
+      <Overlay x={3} y={25.5} className="w-[94%]">
         <motion.div
           className="flex items-center gap-2.5 rounded-control px-3 py-2"
           style={{ ...OVERLAY_CARD, borderColor: SP.primary }}

@@ -62,7 +62,6 @@ export type VignetteKind =
   | "drive"
   | "planner"
   | "earnings"
-  | "inspiration"
   | "portfolio";
 
 /**
@@ -141,13 +140,17 @@ export type FeatureCard = {
  *
  * ═══ THE BENTO, AT lg, 12 COLUMNS ═════════════════════════════════════════
  *
- *   +-------------------------------+---------------+
- *   | agent                    8    | inspiration   |
- *   +---------------+---------------+   4, rowSpan  |
- *   | planner   4   | earnings  4   |   2 (tall)    |
- *   +---------------+-------+-------+---------------+
- *   | drive             6   | portfolio         6   |
+ *   +-----------------------------------------------+
+ *   | agent                                     12  |   copy left, well right
  *   +-----------------------+-----------------------+
+ *   | earnings          6   | portfolio         6   |
+ *   +---------------------------+-------------------+
+ *   | planner               7   | drive         5   |
+ *   +---------------------------+-------------------+
+ *
+ *   (2026-09-03, owner: "Use ramp Sizing" / "ramps layout is not that each
+ *   card is the same width" / "The Inspiration Library shouldn't be a card
+ *   because it's mentioned before" — one hero row, then two mixed rows.)
  *
  * ⛔ THE CELLS ARE CHOSEN BY THE SCREENSHOT, NOT THE OTHER WAY ROUND, AND THAT
  * IS THE SECOND VERSION OF THIS LAYOUT. The first bento picked widths from
@@ -182,7 +185,15 @@ export const FEATURE_CARDS: FeatureCard[] = [
     title: "Ripple agent", titleTail: "answers before you ask",
     blurb: "Research a niche, read a brief, or fix a caption without leaving the page.",
     vignette: "agent",
-    span: { col: 1, row: 1, colSpan: 8, rowSpan: 1 },
+    // 2026-09-03, owner: "just match the ramp sizing of the blocks" → "Use ramp
+    // Sizing". Ramp's bento, measured at 2000px: a 1312px container, three
+    // equal cards per row at ~420×526, 24px headings. So every card is 4 of 12
+    // Sizing", then, on a first cut that made every card a third: "You realize
+    // ramps layout is not that each card is the same width, right?" — so the
+    // rows step down the way Ramp's do: one full-width hero card, two halves,
+    // three thirds. Each card's aspect comes from its span (see `cardAspect`)
+    // and its picture is cut by the card's bottom edge, which is Ramp's move.
+    span: { col: 1, row: 1, colSpan: 12, rowSpan: 1 },
     i18nKey: "featureCards.agent",
   },
   {
@@ -190,7 +201,7 @@ export const FEATURE_CARDS: FeatureCard[] = [
     title: "Post planner", titleTail: "holds the whole week",
     blurb: "Every scheduled post, every account, on one board you can drag.",
     vignette: "planner",
-    span: { col: 1, row: 2, colSpan: 7, rowSpan: 1 },
+    span: { col: 1, row: 3, colSpan: 7, rowSpan: 1 },
     i18nKey: "featureCards.planner",
   },
   {
@@ -198,23 +209,15 @@ export const FEATURE_CARDS: FeatureCard[] = [
     title: "Finance and metric tracking", titleTail: "adds itself up",
     blurb: "Earnings per deal and views per video, counted the day they land.",
     vignette: "earnings",
-    span: { col: 9, row: 1, colSpan: 4, rowSpan: 1 },
+    span: { col: 1, row: 2, colSpan: 6, rowSpan: 1 },
     i18nKey: "featureCards.earnings",
-  },
-  {
-    id: "inspiration", eyebrow: "research",
-    title: "Inspiration library", titleTail: "shows what is working",
-    blurb: "Trending videos in your niche, saved and transcribed in one click.",
-    vignette: "inspiration",
-    span: { col: 8, row: 2, colSpan: 5, rowSpan: 1 },
-    i18nKey: "featureCards.inspiration",
   },
   {
     id: "drive", eyebrow: "uploads",
     title: "Google Drive uploader", titleTail: "posts what you drop",
     blurb: "Drop a video in the folder. Ripple schedules and posts it, hands-free.",
     vignette: "drive",
-    span: { col: 1, row: 3, colSpan: 6, rowSpan: 1 },
+    span: { col: 8, row: 3, colSpan: 5, rowSpan: 1 },
     i18nKey: "featureCards.drive",
   },
   {
@@ -222,7 +225,7 @@ export const FEATURE_CARDS: FeatureCard[] = [
     title: "Creator portfolio", titleTail: "sells you while you sleep",
     blurb: "A public page of your best work, generated from the videos you posted.",
     vignette: "portfolio",
-    span: { col: 7, row: 3, colSpan: 6, rowSpan: 1 },
+    span: { col: 7, row: 2, colSpan: 6, rowSpan: 1 },
     i18nKey: "featureCards.portfolio",
   },
 ];
@@ -280,13 +283,20 @@ export const BENTO_COLUMNS = 12;
  * the files: re-crop an asset and this changes with it.
  */
 export function cropAspect(vignette: VignetteKind): number {
+  // 2026-09-03, owner: "The screenshots need to be on parts of the screen
+  // that actually mean something and actually show off the product well and
+  // then not cut off." Every crop below is a WHOLE product region, clipped
+  // from the signed-in app at 1440×900 @2x (see screen-vignette.tsx), and
+  // the two cards of a row share an aspect so the row stays level:
+  //   row 1  agent 12 cols (well is the right 60% of a horizontal card)
+  //   row 2  earnings 6 cols @ 1.46  +  portfolio 6 cols @ 1.45
+  //   row 3  planner 7 cols @ 2.09  +  drive 5 cols @ 1.49   (2.09/7 ≈ 1.49/5)
   switch (vignette) {
-    case "agent": return 1600 / 1000;      // 1.60  row 1, with earnings
-    case "earnings": return 1464 / 1902;   // 0.77  row 1, with agent
-    case "planner": return 1400 / 1000;    // 1.40  row 2, with inspiration
-    case "inspiration": return 1580 / 1612; // 0.98 row 2, with planner
-    case "drive": return 1440 / 1200;      // 1.20  row 3, with portfolio
-    case "portfolio": return 1580 / 1316;  // 1.20  row 3, with drive
+    case "agent": return 2124 / 1114;      // research console + transcribe card
+    case "earnings": return 2288 / 1568;   // four stat tiles + earnings calendar
+    case "planner": return 2224 / 1064;    // tabs, search, the UP NEXT queue
+    case "portfolio": return 2014 / 1388;  // creator header, stats, two charts
+    case "drive": return 1684 / 1134;      // Drive panel: deal, hashtags, caption
   }
 }
 

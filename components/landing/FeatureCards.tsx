@@ -142,7 +142,6 @@ import { FLIP_SHARE } from "./checker-flip-grid";
 import AgentVignette from "./feature-vignettes/AgentVignette";
 import DriveVignette from "./feature-vignettes/DriveVignette";
 import EarningsVignette from "./feature-vignettes/EarningsVignette";
-import InspirationVignette from "./feature-vignettes/InspirationVignette";
 import PlannerVignette from "./feature-vignettes/PlannerVignette";
 import PortfolioVignette from "./feature-vignettes/PortfolioVignette";
 
@@ -156,10 +155,18 @@ function CardBody({
   Vignette: (props: { reduced: boolean }) => React.ReactElement;
   reduced: boolean;
 }) {
+  const wide = card.span.colSpan >= 12;
   return (
                 <article
                   data-testid={`feature-card-${card.id}`}
-                  className="fc-glass group relative flex h-full flex-col overflow-hidden rounded-card p-7 sm:p-8 lg:p-9"
+                  /* ⚠️ THE PADDING IS RAMP'S, NOT A DESIGNER'S PREFERENCE.
+                     Owner, 2026-09-03: *"now these blocks are way too big,
+                     just match the ramp sizing of the blocks and also sizing
+                     of the assets inside"*. Ramp's bento cards run 24–32px of
+                     padding; this was 28/32/36 and, on a 1680 grid, every one
+                     of those numbers was doing the opposite of what the owner
+                     wanted. 24/28/32 is the measured match. */
+                  className={`fc-glass group relative flex h-full flex-col overflow-hidden rounded-card p-6 sm:p-7 lg:p-8${wide ? " lg:flex-row lg:items-stretch lg:gap-10" : ""}`}
                   style={{
                     // ═══ THE PLATE, ON PURE WHITE ═══════════════════════
                     // Four layers, and dropping any one of them makes the
@@ -205,8 +212,9 @@ function CardBody({
                       open with a product noun are hard to scan, and a
                       one-word category above each gives the eye a rung before
                       the name. */}
+                  <div className={wide ? "lg:w-[40%] lg:shrink-0" : undefined}>
                   <span
-                    className="mb-3 block font-sans text-[11px] font-semibold uppercase leading-none tracking-[0.14em]"
+                    className="mb-2.5 block font-sans text-[11px] font-semibold uppercase leading-none tracking-[0.14em]"
                     style={{ color: "#6a6866" }}
                   >
                     {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.eyebrow */}
@@ -214,7 +222,14 @@ function CardBody({
                   </span>
 
                   {/* ── Headline, two tones, top-left ──────────────── */}
-                  <h3 className="max-w-[16ch] pe-12 text-[clamp(1.3rem,1.85vw,1.85rem)] font-semibold leading-[1.14] tracking-[-0.02em]">
+                  {/* ⚠️ THE CAP IS 1.5rem (24px), DOWN FROM 1.85rem (29.6px).
+                      Owner, 2026-09-03: *"just match the ramp sizing of the
+                      blocks and also sizing of the assets inside"*. Ramp's
+                      card headings sit at 22–26px semibold with tight
+                      tracking; the old clamp only reached its cap on a wide
+                      screen, which is exactly the screen the owner was
+                      looking at when he called the blocks too big. */}
+                  <h3 className="max-w-[22ch] pe-10 text-[clamp(1.15rem,1.62vw,1.5rem)] font-semibold leading-[1.16] tracking-[-0.02em]">
                     {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.title */}
                     <span style={{ color: "#08090a" }}>{card.title}</span>{" "}
                     {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.titleTail */}
@@ -222,24 +237,26 @@ function CardBody({
                   </h3>
 
                   <p
-                    className="mt-3 max-w-[38ch] text-[clamp(0.875rem,1vw,0.98rem)] leading-relaxed"
+                    /* 14–15px, capped at 36ch — Ramp's blurb metrics. */
+                    className="mt-2 max-w-[36ch] text-[clamp(0.85rem,1vw,0.9375rem)] leading-relaxed"
                     style={{ color: "#6a6866" }}
                   >
                     {/* i18n-exempt: pending catalogue key landing.{card.i18nKey}.blurb */}
                     {card.blurb}
                   </p>
+                  </div>
 
                   {/* ── The corner chip ────────────────────────────── */}
                   <span
                     aria-hidden="true"
-                    className="absolute end-6 top-6 flex h-9 w-9 items-center justify-center rounded-control transition-transform duration-200 ease-out group-hover:-translate-y-0.5"
+                    className="absolute end-5 top-5 flex h-8 w-8 items-center justify-center rounded-control transition-transform duration-200 ease-out group-hover:-translate-y-0.5"
                     style={{
                       background: "rgba(255,255,255,0.9)",
                       border: "1px solid rgba(9, 9, 11, 0.08)",
                       boxShadow: "0 2px 8px -4px rgba(9, 9, 11, 0.2)",
                     }}
                   >
-                    <svg viewBox="0 0 14 14" className="h-3.5 w-3.5">
+                    <svg viewBox="0 0 14 14" className="h-3 w-3">
                       <path
                         d="M4 10 10 4M10 4H5M10 4v5"
                         fill="none"
@@ -264,27 +281,28 @@ function CardBody({
                   {/* `mt-auto` pins the wells to the bottom of every card, so
                       a two-line headline and a three-line one still line their
                       miniatures up across the row. */}
-                  <div className="mt-6 flex flex-col">
-                    {/* ⛔ NO `flex-1`. Growing this box past its aspect ratio is
-                      exactly what crops the picture; the row pairing is what
-                      makes growth unnecessary. */}
+                  {/* ═══ THE WELL SHOWS THE WHOLE PICTURE ═══════════════════
+                      Owner, 2026-09-03: *"these ones are literally cut off. It
+                      just looks unprofessional. The screenshots need to be on
+                      parts of the screen that actually mean something and
+                      actually show off the product well and then not cut
+                      off."* So the well is the crop's own aspect (`--fc-ar`),
+                      width-fitted, framed by `ScreenVignette`'s hairline, and
+                      it never bleeds past the card. Rows stay level because
+                      the two cards of a row share an aspect — see
+                      `cropAspect`. */}
+                  <div className={`mt-5 flex flex-col${wide ? " lg:mt-9 lg:w-[60%]" : ""}`}>
                     <div className="fc-well relative overflow-hidden">
-                      {/* ⛔ NO OVERHANG ANY MORE. This used to hang 32% below
-                          the well so the picture was cropped by the card —
-                          Ramp's move, and right when the well held a drawn
-                          diagram. With a real screenshot it cut the bottom off
-                          a frame that had already been composed, which is
-                          exactly what the owner saw: thumbnails "chopped at the
-                          bottom of the well". The CROP is now the composition,
-                          chosen against the real screen; the card's job is to
-                          show all of it. */}
                       <div className="absolute inset-0">
                         <Vignette reduced={reduced} />
                       </div>
                       {/* The fade that turns a hard crop into a horizon. */}
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-14"
+                        /* h-12, not h-14: the wells are ~25% shorter on the
+                           1280 grid, and a fixed 56px fade was eating a
+                           bigger share of every picture than it used to. */
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-12"
                         style={{
                           background:
                             "linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0.72))",
@@ -344,15 +362,36 @@ export const CHECKER_TAIL_SVH =
 /**
  * How far this section is pulled up onto that frozen frame.
  *
- * Below the ceiling with a wide margin on purpose: the reader gets ~1.5
- * viewports of still white AFTER the last cell turns and BEFORE the stage
- * pins, which is the pause the owner asked for. Raise it and the pause
- * shortens; raise it past {@link CHECKER_TAIL_SVH} and it eats the animation.
+ * ⚠️ 190, NOT 160, AND THAT REVERSES AN EARLIER RULING ON THIS SAME LINE.
+ * Owner, 2026-09-03: *"the scroll after the checkered animation finishes to
+ * get to the next section takes too long."*
+ *
+ * This used to be 160 and the comment here defended the gap it left as
+ * *"~1.5 viewports of still white ... the pause the owner asked for"*. That
+ * pause is what he is now calling too long. The tail is {@link
+ * CHECKER_TAIL_SVH} = 207svh of frozen white; at 160 the reader wheeled
+ * through 47svh of nothing before the stage even pinned. At 190 that dead
+ * travel is 17svh — one or two still frames, which is a beat rather than a
+ * wait.
+ *
+ * ⛔ THE 17svh MARGIN IS NOT SLACK TO SPEND. Raise this past {@link
+ * CHECKER_TAIL_SVH} and the section's white ground paints over the END of the
+ * flip, so the drop-in starts on top of cells that are still turning. The
+ * margin is what guarantees the last cell has settled first.
  */
-const SECTION_OVERLAP_SVH = 160;
+const SECTION_OVERLAP_SVH = 190;
 
-/** Scroll the stage stays pinned for once it pins — the "frozen" window. */
-const STAGE_HOLD_SVH = 120;
+/**
+ * Scroll the stage stays pinned for once it pins — the "frozen" window.
+ *
+ * ⚠️ 85, DOWN FROM 120, FOR THE SAME NOTE. The first row is fully settled at
+ * the END of this window (see `holdRatio`), so this number IS "how much wheel
+ * the reader spends watching the cards arrive". 17svh of dead white plus 85
+ * puts the whole hand-off inside ~1 viewport of travel after the last cell
+ * turns, which is what *"takes too long"* asked for. Below ~70 the wave stops
+ * reading as a wave and the cards simply appear.
+ */
+const STAGE_HOLD_SVH = 85;
 
 const SECTION_OVERLAP = `calc(var(--nav-height) - ${SECTION_OVERLAP_SVH}svh)`;
 
@@ -528,7 +567,6 @@ const VIGNETTES: Record<
   drive: DriveVignette,
   planner: PlannerVignette,
   earnings: EarningsVignette,
-  inspiration: InspirationVignette,
   portfolio: PortfolioVignette,
 };
 
@@ -666,10 +704,13 @@ export default function FeatureCards({
   });
   const stageProgress = useSpring(stageRaw, WAVE_SPRING_CONFIG);
 
-  const headingOpacity = useTransform(stageProgress, [0, 0.22], [0, 1]);
+  // 0 -> 0.16, not 0 -> 0.22: the stage window is shorter now (see
+  // STAGE_HOLD_SVH), so the heading has to clear the floor sooner or it
+  // spends a third of the whole hand-off arriving on its own.
+  const headingOpacity = useTransform(stageProgress, [0, 0.16], [0, 1]);
   const headingY = useTransform(
     stageProgress,
-    [0, 0.22],
+    [0, 0.16],
     [WAVE_RISE_PX * 0.6, 0],
   );
   const total = FEATURE_CARDS.length;
@@ -809,22 +850,32 @@ export default function FeatureCards({
         <div
           className="w-full py-20 md:py-28"
           style={{
-            // ⚠️ THE SAME EDGE FORMULA AS EVERY OTHER SECTION, WITH A WIDER
-            // CAP. Owner: *"increase the size of the cards make the container
-            // on the section larger ... use the same left edge, just a wider
-            // max-width"*, and *"check at 1440 and 1920 that the container
-            // fills the width with the page gutter"*.
+            // ⚠️ THE CAP IS 1280, AND THAT NUMBER IS A CORRECTION.
             //
-            // `--landing-edge` alone was measured at 1920 giving the same
-            // 1310px of content as 1440 — it caps at `--landing-max`, so the
-            // extra 480px became dead margin and six product screenshots
-            // stayed small. This is that token's own arithmetic (see the note
-            // in app/globals.css) with 1680 substituted for the cap: below
-            // ~1810px it collapses to the gutter, so the left edge is
-            // IDENTICAL to the nav and the word stack at 1440; above it, the
-            // section keeps growing instead of stopping.
-            paddingInline:
-              "max(var(--landing-gutter), calc((100vw - 1680px) / 2))",
+            // Owner, 2026-09-03, on a ~2000px screen: *"now these blocks are
+            // way too big, just match the ramp sizing of the blocks and also
+            // sizing of the assets inside"*.
+            //
+            // ⛔ THE PREVIOUS CAP WAS 1680 AND IT OVERSHOT. It came from an
+            // earlier ruling the same day — *"increase the size of the cards
+            // make the container on the section larger"* — which was right
+            // about 1440 and wrong about everything above it: the formula has
+            // no ceiling before its cap, so a 2000px screen got 1680px of
+            // grid and the six cards read as a wall of posters.
+            //
+            // Ramp's own bento is the reference the section has been copying
+            // from the start, and it caps its content at ~1200–1280 and lets
+            // the gutters grow: past the cap the grid STOPS, it does not keep
+            // filling the glass. 1280 is that cap. Below ~1410px it collapses
+            // to `--landing-gutter`, so the left edge still tracks the page
+            // the way it did; above it, the section holds its size and the
+            // margins take the extra width.
+            // 2026-09-03, owner, after the 1280 round still read too big
+            // to him and Ramp was measured at 2000px (1312px container,
+            // three ~420×526 cards per row): *"Use ramp Sizing"*. That is the
+            // page's own `--landing-edge` (1240 cap plus the gutter) — the
+            // same left edge as the nav and the word stack, and no wider.
+            paddingInline: "var(--landing-edge)",
           }}
         >
         {/* ═══ THE HEADING, TOP LEFT ════════════════════════════════════ */}
@@ -925,7 +976,8 @@ export default function FeatureCards({
             `grid-auto-flow: dense` backstops the explicit placement: if a cell
             is ever mis-specified, the hole gets filled instead of leaving the
             band the owner is looking at. */}
-        <ul className="grid list-none grid-cols-1 grid-flow-row-dense gap-6 p-0 md:grid-cols-2 lg:grid-cols-12 lg:gap-7">
+        {/* gap 20/24 — Ramp's bento gap, down from 24/28. */}
+        <ul className="grid list-none grid-cols-1 grid-flow-row-dense gap-5 p-0 md:grid-cols-2 lg:grid-cols-12 lg:gap-6">
           {FEATURE_CARDS.map((card, i) => (
             <WaveCard
               key={card.id}

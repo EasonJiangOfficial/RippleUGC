@@ -36,7 +36,7 @@ export default function PortfolioVignette({ reduced }: { reduced: boolean }) {
       reveal
     >
       {/* The browser chrome that says PUBLIC — the whole point of the page. */}
-      <Overlay x={3} y={6} className="w-[44%]">
+      <Overlay x={52} y={4} className="w-[44%]">
         <motion.div
           className="flex items-center gap-2 rounded-full px-2.5 py-1.5"
           style={OVERLAY_CARD}

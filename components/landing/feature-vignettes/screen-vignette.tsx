@@ -32,8 +32,6 @@
  *                                         seed:onboarding deal", "Not started"
  *   earnings.webp     /finances           $2,191.81 / $98.87 / $35.35 / 62 and
  *                                         the earnings calendar
- *   inspiration.webp  /inspiration        the real Trending now grid, real
- *                                         video thumbnails
  *   portfolio.webp    /portfolio/max-creator   3.1M views, 62 videos, 45
  *                                         followers, 5.2% engagement
  *
@@ -77,17 +75,15 @@ export type ScreenName =
   | "drive"
   | "planner"
   | "earnings"
-  | "inspiration"
   | "portfolio";
 
 /** Intrinsic size of each committed capture, so `next/image` reserves the box. */
 const SIZE: Record<ScreenName, { w: number; h: number }> = {
-  agent: { w: 1600, h: 1000 },
-  drive: { w: 1440, h: 1200 },
-  planner: { w: 1400, h: 1000 },
-  earnings: { w: 1464, h: 1902 },
-  inspiration: { w: 1580, h: 1612 },
-  portfolio: { w: 1580, h: 1316 },
+  agent: { w: 2124, h: 1114 },
+  drive: { w: 1684, h: 1134 },
+  planner: { w: 2224, h: 1064 },
+  earnings: { w: 2288, h: 1568 },
+  portfolio: { w: 2014, h: 1388 },
 };
 
 export function ScreenVignette({
