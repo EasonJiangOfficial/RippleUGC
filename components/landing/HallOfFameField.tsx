@@ -482,10 +482,20 @@ export default function HallOfFameField({ label }: { label: string }) {
         canvas.height = h;
       }
       gl.viewport(0, 0, w, h);
-      // The card fills the canvas height, centred; a canvas narrower than that
-      // fits the card to its width instead.
+      // COVER, NOT CONTAIN, AND THAT IS A CORRECTION. Owner, 2026-09-04:
+      // *"there should be no padding or margin when it comes to the pixel
+      // field, it should cover the entire width and height of that left half
+      // of the screen."* The first cut fitted the card to the canvas HEIGHT,
+      // which satisfied the box and not the eye: the cards are 941x1672 and a
+      // half-viewport column is wider in proportion, so a measured 1440x900
+      // capture had ink only from x=106 to x=619 of a 720px column — 106px of
+      // blank paper down the start side and 101px down the end. The canvas
+      // covered the half; the ink did not. So the card is scaled until BOTH
+      // axes are filled and the overflow is cropped, centred: at 1440 that is
+      // a 1279px card in a 900px column, 190px off the top and 190px off the
+      // bottom. Fitting to the height instead is the regression to guard.
       const cardW = (h * aspect) / w;
-      const fit = Math.min(1, 1 / cardW);
+      const fit = Math.max(1, 1 / cardW);
       gl.uniform2f(uFit, cardW * fit, fit);
       gl.uniform2f(uPx, 2 / w, 2 / h);
       gl.uniform1f(uAspect, aspect);
@@ -817,8 +827,10 @@ export default function HallOfFameField({ label }: { label: string }) {
     const onMove = (e: PointerEvent) => {
       if (reduced) return;
       const r = canvas.getBoundingClientRect();
-      // Card space: the card fills the height (or the width, when narrower), centred.
-      const cardHcss = Math.min(r.height, r.width / aspect);
+      // Card space, on the same COVER fit as `resize()`: the card is the
+      // LARGER of the two fits, centred, so the part on screen maps 1:1 and
+      // the push lands under the pointer instead of a fifth of a card away.
+      const cardHcss = Math.max(r.height, r.width / aspect);
       const cardWcss = cardHcss * aspect;
       const x0 = r.left + (r.width - cardWcss) / 2;
       const y0 = r.top + (r.height - cardHcss) / 2;
@@ -895,13 +907,20 @@ export default function HallOfFameField({ label }: { label: string }) {
           of the way across the portrait instead of against its start edge.
           The gutter is the column's own inset and is what the copy column
           reads on the other side, so both halves sit on the same rhythm.
-          `-3rem` cancels the `p-12` the white halo needs. */}
+          `-3rem` cancels the `p-12` the white halo needs, and `max(0px, ...)`
+          stops that cancellation going negative: under ~1067px the gutter is
+          smaller than the halo's padding, and the raw calc put the box 28px
+          PAST the start edge. In LTR that overhang is invisible (a left
+          overflow does not extend `scrollWidth`), but the property is
+          logical, so in RTL the same 28px lands on the END side, where it
+          DOES extend `scrollWidth` and gives the page a sideways scroll. The
+          clamp costs 28px of the name's inset at 375 and nothing above. */}
       <div
         data-hall-of-fame-caption=""
         aria-live="polite"
         lang="zxx"
         translate="no"
-        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9-3rem)] start-[calc(var(--landing-gutter)-3rem)] p-12"
+        className="pointer-events-none absolute bottom-[calc(var(--landing-gutter)*0.9-3rem)] start-[max(0px,calc(var(--landing-gutter)-3rem))] p-12"
         style={{
           opacity: status === "live" ? 1 : 0,
           transition: "opacity 700ms",

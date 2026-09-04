@@ -80,14 +80,48 @@ describe("hall of fame — the caption sits against the field's own start edge",
 
   it("reads the gutter, never the whole-viewport axis", () => {
     const caption = field.match(/<div\s+data-hall-of-fame-caption=""[\s\S]*?\/>|<div\s+data-hall-of-fame-caption=""[\s\S]*?>/)?.[0] ?? "";
-    expect(caption).toContain("start-[calc(var(--landing-gutter)-3rem)]");
+    expect(caption).toContain("var(--landing-gutter)-3rem");
     // --landing-edge is (100vw - --landing-max) / 2 at width: correct for a
     // full-bleed box, wrong by 300px+ inside a half-viewport column.
     expect(caption).not.toContain("--landing-edge");
   });
 
+  it("never lets the halo's -3rem push the box past the start edge", () => {
+    // Measured at 375x812: the raw `calc(var(--landing-gutter)-3rem)` is
+    // 20px - 48px = -28px, so the padded halo box began 28px OUTSIDE the
+    // field. `start` is logical, so what is a harmless left overflow in LTR
+    // is an END overflow in RTL, and an end overflow DOES extend
+    // document.scrollWidth — a sideways scroll on the whole page.
+    const caption = field.match(/<div\s+data-hall-of-fame-caption=""[\s\S]*?>/)?.[0] ?? "";
+    expect(caption).toContain("start-[max(0px,calc(var(--landing-gutter)-3rem))]");
+  });
+
   it("stays logical, so the name flips with the writing direction", () => {
     const caption = field.match(/<div\s+data-hall-of-fame-caption=""[\s\S]*?>/)?.[0] ?? "";
     expect(caption).not.toMatch(/\b(left|right)-\[/);
+  });
+});
+
+describe("hall of fame — the ink covers the half, not just the canvas", () => {
+  const field = code(src("HallOfFameField.tsx"));
+
+  it("scales the card to COVER the column and crops the overflow", () => {
+    // Owner, 2026-09-04: *"it should cover the entire width and height of that
+    // left half of the screen."* `cardW` is the card's width as a fraction of
+    // the canvas when the card fills its height; `Math.max(1, 1 / cardW)`
+    // scales until the SHORT axis is full and lets the long one overflow.
+    // `Math.min` here is the contain fit that shipped 106px of blank paper
+    // down each side of a 720px column, and it is a one-character regression.
+    const resize = field.match(/const resize = \(\) => \{[\s\S]*?\n    \};/)?.[0] ?? "";
+    expect(resize, "resize() must stay findable for this guard").toContain("cardW");
+    expect(resize).toContain("const fit = Math.max(1, 1 / cardW);");
+    expect(resize).not.toContain("Math.min(1, 1 / cardW)");
+  });
+
+  it("maps the pointer through the same cover fit", () => {
+    // A contain mapping under a cover render puts the push a fifth of a card
+    // away from the pointer at 1440.
+    const move = field.match(/const onMove = [\s\S]*?\n    \};/)?.[0] ?? "";
+    expect(move).toContain("Math.max(r.height, r.width / aspect)");
   });
 });
