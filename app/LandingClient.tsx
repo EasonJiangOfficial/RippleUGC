@@ -303,7 +303,15 @@ function LandingPageBody() {
           The plate and the ink both live in `[data-nav-ground]` in
           app/globals.css — see the long note there. Nothing about the nav's
           appearance is decided in this file except WHICH ground it is over. */}
-      <nav ref={navRef} data-at-top="true" className="landing-nav fixed top-0 inset-x-0 z-50 flex h-14 items-center justify-between gap-4 px-[var(--landing-gutter)]">
+      {/* ⬅️ A PILL SINCE 2026-09-03. Owner: *"make the NAVBAR actually like a glass
+          morphism translucent thing that's like a round-ish shape, like a big
+          round glass morphism pill"*. That reverses the one-plate / no-blur
+          rulings above: the bar is now a floating, centred, fully rounded
+          glass pill 12px off the top edge, the page's content width at most,
+          `--nav-height` (56px) tall so every pinned section's maths is
+          untouched. What it is made of — the frost, the hairline, the shadow,
+          the two tints — lives in `.landing-nav` in app/globals.css. */}
+      <nav ref={navRef} data-at-top="true" className="landing-nav fixed top-3 inset-x-0 z-50 mx-auto flex h-14 w-[calc(100%-2*var(--landing-gutter))] max-w-[var(--landing-max)] items-center justify-between gap-4 rounded-full ps-5 pe-3 md:ps-6 md:pe-3">
         {/* Both logos are in the DOM; `.landing-nav[data-at-top]` in
             app/globals.css shows the white one over the hero and the black
             one on the plate. No conditional markup. */}
@@ -422,15 +430,13 @@ function LandingPageBody() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.2 }}
-            /* ⚠️ THE SHEET IS ITS OWN GROUND, SO IT DECLARES ITS OWN INK. It
-               is an OPAQUE white panel — not `bg-white/95 backdrop-blur-xl`,
-               which was the same 5%-of-the-page-behind-it blur that turned the
-               desktop nav periwinkle over blue, and which here would have let
-               the checkerboard show through a menu. `data-nav-ground="white"`
-               re-points `--nav-ink` for everything inside it, so the sheet's
-               links and the desktop row's cannot drift apart. C2 asked for
-               ≥4.5:1 in every state on BOTH; this is how they share one. */
-            className="landing-nav fixed top-14 inset-x-0 z-40 md:hidden"
+            /* ⚠️ THE SHEET IS THE SAME GLASS AS THE PILL (2026-09-03: "a big
+               round glass morphism pill"), one class, so the two cannot drift:
+               `.landing-nav` gives it the frost, the hairline and the ink;
+               `.landing-nav-sheet` only rounds it as a panel rather than a
+               pill and sits it under the bar. It never carries `data-at-top`,
+               so it is always the light glass with dark ink. */
+            className="landing-nav landing-nav-sheet fixed top-[76px] inset-x-[var(--landing-gutter)] z-40 rounded-3xl md:hidden"
           >
             <div className="flex flex-col gap-1 px-[var(--landing-gutter)] py-4">
               <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.pricing")}</a>

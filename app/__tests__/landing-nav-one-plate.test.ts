@@ -1,5 +1,9 @@
 /**
- * THE LANDING NAV IS ONE PLATE, AND IT HAS NO STATE.
+ * THE LANDING NAV IS ONE GLASS PILL WITH TWO TINTS, AND NO SCROLL STATE.
+ *
+ * ⬅️ 2026-09-03, latest ruling: *"a big round glass morphism pill"* — see the
+ * glass test below; the history under it is why the pill still has NO scroll
+ * listener and NO per-section ground.
  *
  * Owner, 2026-09-03: *"the nav bar should be remaining one color throughout
  * the whole scroll not change different colors"*, and on which colour:
@@ -62,7 +66,10 @@ describe("the landing nav has two states, transparent over the hero and the plat
     expect(code).toContain("new IntersectionObserver(");
     const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
     expect(css).toContain('.landing-nav[data-at-top="true"] {');
-    expect(css).toMatch(/\.landing-nav\[data-at-top="true"\]\s*\{\s*background-color:\s*transparent/);
+    // ⬅️ AMENDED AGAIN 2026-09-03 ("a big round glass morphism pill"): over
+    // the hero the pill is a DARK glass, not fully transparent, so the white
+    // ink has something to sit on over the brightest thumbnails.
+    expect(css).toMatch(/\.landing-nav\[data-at-top="true"\]\s*\{\s*background-color:\s*rgba\(10, 16, 40, 0\.35\)/);
   });
 });
 
@@ -107,22 +114,31 @@ describe("the landing nav is one plate", () => {
     expect(css).toContain('.landing-nav[data-at-top="true"] .landing-nav-logo-dark { display: none; }');
   });
 
-  it("⛔ carries no border, no shadow and no blur, in CSS or in markup", () => {
-    // A hairline under a bar sitting on the artwork draws a line across the
-    // picture; a drop shadow is the SaaS-header default this page is not; and
-    // the blur is what made the periwinkle in the first place.
-    for (const banned of ["backdrop-blur", "shadow", "border-b"]) {
-      expect(nav).not.toContain(banned);
-    }
+  it("is a glass pill: frost, hairline, shadow, fully rounded (owner ruling 2026-09-03)", () => {
+    // ⬅️ THIS REVERSES THE OLD "no border, no shadow, no blur" TEST. Owner:
+    // *"Can you make the NAVBAR actually like a glass morphism translucent
+    // thing that's like a round-ish shape, like a big round glass morphism
+    // pill?"* The four things glass is made of are each asserted, so a
+    // future "clean-up" cannot quietly flatten it back into a plate.
+    expect(nav).toContain("rounded-full");
+    expect(nav).toContain("max-w-[var(--landing-max)]");
     const rule = css.slice(css.indexOf(".landing-nav {"));
     const body = rule.slice(0, rule.indexOf("}"));
-    expect(body).toContain("background-color: #ffffff");
-    expect(body).not.toContain("backdrop-filter");
-    expect(body).not.toContain("border");
-    expect(body).not.toContain("box-shadow");
-    // The only thing that transitions is the plate's colour between its two
-    // states (transparent over the hero → white); never blur, border or shadow.
-    expect(body).toMatch(/transition:\s*background-color/);
+    expect(body).toMatch(/background-color:\s*rgba\(255, 255, 255, 0\.\d+\)/);
+    expect(body).toMatch(/backdrop-filter:\s*blur\(\d+px\) saturate\(\d+%\)/);
+    expect(body).toMatch(/inset 0 0 0 1px rgba\(255, 255, 255/);
+    expect(body).toMatch(/0 8px 30px -12px rgba\(0, 0, 0/);
+    // ⚠️ AND NOT A TAILWIND BLUR ON THE ELEMENT. The glass is one CSS rule so
+    // the sheet and the pill share it; `backdrop-blur-*` in the markup was the
+    // shape of the periwinkle bug and stays banned there.
+    expect(nav).not.toContain("backdrop-blur");
+    // The links keep ≥4.5:1 on the frost over Klein blue: full ink at an
+    // opacity, never the muted grey token, which measured 2.5:1 there.
+    const link = css.slice(css.indexOf(".landing-nav-link {"));
+    expect(link.slice(0, link.indexOf("}"))).toContain("color: var(--landing-ink)");
+    expect(link.slice(0, link.indexOf("}"))).not.toContain("--landing-ink-muted");
+    // Reduced transparency gets opaque plates.
+    expect(css).toContain("@media (prefers-reduced-transparency: reduce)");
   });
 
   it("the mobile sheet is the same plate, so the two cannot drift", () => {

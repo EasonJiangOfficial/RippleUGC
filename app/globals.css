@@ -1582,22 +1582,63 @@
      never a scroll listener) the bar is transparent with white ink and the
      white logo; everywhere else it is the one white plate. There is still no
      per-section ground, no blur, no border, no shadow. */
+  /* ═══ THE PILL (2026-09-03) ═══════════════════════════════════════════════
+     Owner: *"make the NAVBAR actually like a glass morphism translucent thing
+     that's like a round-ish shape, like a big round glass morphism pill"*.
+     That supersedes "no blur, no border, no shadow" above. Glass is made of
+     four things and each is one declaration: a translucent fill, a blur with
+     a little saturation so what shows through stays lively, a 1px inner
+     highlight that reads as the edge of the slab, and a soft shadow that lifts
+     it off the page.
+
+     ⚠️ THE PERIWINKLE TRAP IS STILL REAL, AND IT IS HANDLED BY THE INK, NOT
+     THE FILL. A 62% white frost over Klein blue composites to about #9eb0dd
+     — that IS what glass over blue looks like, and it is now the brief. What
+     must not happen is grey links on it: the links are full `--landing-ink`
+     at 0.78 opacity (≈#3a3c3f over that tint → 6.3:1, ≈#484543 over white →
+     9.4:1) and go to 1 on hover, never a mid-grey. */
   .landing-nav {
-    background-color: #ffffff;
-    transition: background-color 220ms ease;
+    background-color: rgba(255, 255, 255, 0.62);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.5),
+      0 8px 30px -12px rgba(0, 0, 0, 0.25);
+    transition: background-color 220ms ease, box-shadow 220ms ease;
   }
+  /* Over the hero's dark water: the same slab, tinted dark, white ink. */
   .landing-nav[data-at-top="true"] {
-    background-color: transparent;
+    background-color: rgba(10, 16, 40, 0.35);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+      0 8px 30px -12px rgba(0, 0, 0, 0.35);
+  }
+  .landing-nav-sheet {
+    border-radius: 24px;
+  }
+  /* A visitor who asked for no transparency gets two opaque plates instead:
+     white with dark ink, or (over the hero) the hero's own navy with white. */
+  @media (prefers-reduced-transparency: reduce) {
+    .landing-nav {
+      background-color: #ffffff;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .landing-nav[data-at-top="true"] {
+      background-color: #0a1028;
+    }
   }
   .landing-nav-logo-light { display: none; }
   .landing-nav[data-at-top="true"] .landing-nav-logo-light { display: block; }
   .landing-nav[data-at-top="true"] .landing-nav-logo-dark { display: none; }
   .landing-nav-link {
-    color: var(--landing-ink-muted); /* 5.55:1 on white */
-    transition: color 220ms ease;
+    color: var(--landing-ink);
+    opacity: 0.78; /* ≈9.4:1 on white, ≈6.3:1 on the frost over Klein blue */
+    transition: color 220ms ease, opacity 220ms ease;
   }
   .landing-nav[data-at-top="true"] .landing-nav-link {
-    color: rgba(255, 255, 255, 0.86); /* on the hero's dark water */
+    color: #ffffff; /* on the dark glass over the hero */
+    opacity: 0.86;
   }
   .landing-nav[data-at-top="true"] .landing-nav-link:hover,
   .landing-nav[data-at-top="true"] .landing-nav-link:focus-visible {
@@ -1610,6 +1651,7 @@
   .landing-nav-link:hover,
   .landing-nav-link:focus-visible {
     color: var(--landing-ink); /* 15.1:1 */
+    opacity: 1;
   }
   /* The one call to action in the first viewport — the hero's own was removed
      by owner ruling — so it is a filled button rather than a link: it never

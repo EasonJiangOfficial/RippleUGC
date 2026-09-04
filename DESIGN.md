@@ -67,3 +67,22 @@ file is which.
 - `transform` and `opacity` only; `will-change` only while moving.
 - `prefers-reduced-motion`: static final frames or a plain crossfade; never
   zero-duration versions of the motion.
+
+## Nav — one glass pill (owner ruling, 2026-09-03)
+
+> *"make the NAVBAR actually like a glass morphism translucent thing that's
+> like a round-ish shape, like a big round glass morphism pill"*
+
+- The landing nav is a floating, centred, fully rounded pill 12px off the top,
+  `--landing-max` wide at most, `--nav-height` (56px) tall. Sections still pin
+  at `--nav-height`; the pill floats over the pinned frame's top 12px.
+- Glass = four declarations in `.landing-nav` (app/globals.css): a translucent
+  fill, `backdrop-filter: blur(18px) saturate(160%)`, a 1px inner white
+  hairline, a soft lifted shadow. Two tints only: light frost with dark ink
+  everywhere, dark frost with white ink over the hero (`data-at-top`, set by an
+  IntersectionObserver on the hero — never a scroll listener).
+- Over Klein blue the frost tints periwinkle; that is what glass does and is
+  accepted. Links stay legible because they are full `--landing-ink` at 0.78
+  opacity (≈6.3:1 on the tint, ≈9.4:1 on white), never the muted grey token.
+- `prefers-reduced-transparency: reduce` → opaque white / opaque navy plates.
+- The mobile sheet shares the same class and only changes its radius.
