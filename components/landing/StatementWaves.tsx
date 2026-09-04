@@ -101,10 +101,10 @@ type Sticker = { file: string; rest: number; twist: number; overlapEm: number; d
 const STICKERS: Record<"instagram" | "phone" | "coin" | "dollar", Sticker> = {
   // Sits low and barely over the ellipsis so all three dots stay visible.
   instagram: { file: "instagram.webp", rest: -6, twist: 7, overlapEm: 0.1, dropEm: 0.22 },
-  // Owner: *"the right one... iphone 15 blue"* — ONE phone from the back,
-  // three-quarter, powder-blue with the diagonal two-lens island (Higgsfield),
-  // our outline baked on like the others; Instagram-sized so the blue reads.
-  phone: { file: "phone.webp", rest: -5, twist: -7, overlapEm: 0.1, sizeEm: 1.15 },
+  // The owner's own iPhone Air back-view sticker (matte cleaned, our band
+  // baked on). The artwork is already tilted ~-8°, so `rest` is 0 and
+  // `data-rotate` reports the true angle to the 3D hand-off.
+  phone: { file: "phone.webp", rest: 0, twist: -7, overlapEm: 0.1, sizeEm: 1.15 },
   coin: { file: "coin.webp", rest: -4, twist: 8, overlapEm: 0.14 },
   dollar: { file: "dollar.webp", rest: 6, twist: -6, overlapEm: 0.2 },
 };
