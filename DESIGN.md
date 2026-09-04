@@ -125,21 +125,29 @@ a web licence before it ships on the public site, as with the PP faces.
 > water."* · *"these particles are like fish underwater and it's also a
 > callback to the hero section."*
 
-The landing page is a descent into water, top to bottom:
+The landing page is a descent into water, top to bottom — the plunge happens
+ONCE, at the word stack; everything after it is deeper water (owner,
+2026-09-04: *"if we're going deeper in the water with the ribbon, what does
+the checker thing mean? … it could be just like currents in the water and
+then the fish"*):
 
 1. **Hero** — the surface, seen from above: thumbnails under a blue film the
    pointer disturbs (the height-field wave sim in `WaterRiverCanvas`).
-2. **Statement / word stack / ribbon** — the Klein-blue body of water the
-   phone falls through; the side-wave flood and the held seam crest are the
-   same water moving.
-3. **Checkerboard** — the moment of going under: the flip front travels as a
-   rippling wave (radial front + undulation, never a straight wipe); the tiles
-   carry the wave mark and settle to white as the water calms.
-4. **Feature cards, Hall of Fame** — under water. White ground, but the same
-   pointer-driven wave sim shades it (caustic lines, specular), the glass
-   cards let it through, and the Hall of Fame particles are fish (body, tail
-   wag, triangle fins) forming the creators' portraits.
-5. **Pricing, footer** — the floor. The footer's one-colour logo half-sunk at
+2. **Statement** — the shore: white ground, the contour lines are waterlines,
+   the phone sticker is what is about to go in.
+3. **Word stack** — the plunge: the blue wave sweeping in from the right is the
+   water taking the screen as the phone goes under; the exit flood is full
+   submersion.
+4. **Ribbon** — sinking: the band is a current wrapping the phone as it drifts
+   down and out of frame.
+5. **Checkerboard** — currents at depth, NOT a second surface: the rippling
+   flip fronts are currents moving through the water; the tiles carry the wave
+   mark (the currents' shape) and calm to white as the water goes still.
+6. **Feature cards, Hall of Fame** — the still deep: white because the water
+   has cleared; the pointer moving through it makes ripples (the hero's sim,
+   shaded on white); the Hall of Fame particles are fish (body, tail wag,
+   triangle fins) forming the creators' portraits.
+7. **Pricing, footer** — the floor: the footer's one-colour logo half-sunk at
    the bottom edge.
 
 Rules that follow: every transition is a water motion (flood, ripple, calm),
