@@ -63,10 +63,10 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
+  WORD_STACK_SEAM,
   floodEase,
   floodEdgeLine,
   floodEdgePath,
-  floodEdgePhase,
 } from "./word-stack-motion";
 
 const INK = "var(--landing-ink)";
@@ -167,6 +167,7 @@ function StickerImg({
   reduced,
   phone = false,
   hidden,
+  live = false,
   overlap,
 }: {
   sticker: Sticker;
@@ -174,6 +175,8 @@ function StickerImg({
   /** The one the 3D phone replaces: exposed, and hidden once the exit starts. */
   phone?: boolean;
   hidden?: boolean;
+  /** The 3D phone has taken the slot: keep the box, hide the picture. */
+  live?: boolean;
   /** Which neighbour the sticker overlaps: it sits ~40% over that word. */
   overlap: "start" | "end";
 }) {
@@ -185,12 +188,14 @@ function StickerImg({
       draggable={false}
       tabIndex={hidden ? -1 : 0}
       data-phone-sticker={phone ? "" : undefined}
+      data-phone-sticker-live={phone ? String(live) : undefined}
       data-rotate={phone ? sticker.rest : undefined}
       className="relative z-10 inline-block w-auto select-none align-middle outline-none [filter:drop-shadow(0_6px_10px_rgba(0,0,0,0.18))]"
       style={{
         height: `${sticker.sizeEm ?? 1.05}em`,
         rotate: sticker.rest,
         opacity: hidden ? 0 : 1,
+        visibility: live ? "hidden" : undefined,
         [overlap === "start" ? "marginInlineStart" : "marginInlineEnd"]: `-${sticker.overlapEm}em`,
         verticalAlign: sticker.dropEm ? `-${sticker.dropEm}em` : undefined,
         willChange: reduced ? undefined : "transform",
@@ -209,10 +214,31 @@ function StickerImg({
 
 /* ─── The section ───────────────────────────────────────────────────────── */
 
+/**
+ * The 3D phone layer (owned elsewhere) draws the real phone in the sticker's
+ * slot once its canvas is up, and announces it with
+ * `document.documentElement.dataset.phone3d = "live"`. From then on the
+ * photo sticker is the no-WebGL fallback only: it goes `visibility: hidden`
+ * with its box kept, so the rect it anchors never moves.
+ */
+function usePhone3dLive(): boolean {
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    const root = document.documentElement;
+    const read = () => setLive(root.dataset.phone3d === "live");
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(root, { attributes: true, attributeFilter: ["data-phone3d"] });
+    return () => mo.disconnect();
+  }, []);
+  return live;
+}
+
 export function StatementWaves() {
   const t = useEditorT("landing");
   const reduced = useReducedMotion() ?? false;
   const trackRef = useRef<HTMLElement | null>(null);
+  const phone3dLive = usePhone3dLive();
 
   const { scrollYProgress } = useScroll({
     target: trackRef,
@@ -250,14 +276,48 @@ export function StatementWaves() {
     floodEase(clamp01((v - 0.1) / 0.5)),
   );
   const ink = useTransform(advance, [0, 0.01], [0, 1]);
-  const bodyX = useTransform(advance, [0, 1], ["110%", "0%"]);
-  const phase = useTransform(advance, floodEdgePhase);
-  // The crest fades out over the last quarter of the wave, so the settled
-  // frame is a STRAIGHT seam at 50% — the word stack's first frame — and the
-  // pin swap is pixel-identical (measured: a wavy crest left ~305k px changed).
-  const crestOpacity = useTransform(advance, [0.75, 1], [1, 0]);
+  const bodyX = useTransform(
+    advance,
+    [0, 1],
+    ["110%", `${(WORD_STACK_SEAM.x + WORD_STACK_SEAM.amplitude) * 100}%`],
+  );
+  const bodyY = useTransform(
+    advance,
+    [0, 1],
+    ["110%", `${(WORD_STACK_SEAM.yMobile + WORD_STACK_SEAM.amplitude) * 100}%`],
+  );
+  // Owner: *"Keep the wave still there. Don't make it fade... the wave just
+  // continues and then fills the whole screen with blue"*. The crest travels
+  // along the edge as the water advances and SETTLES on the word stack's
+  // seam — `WORD_STACK_SEAM.phase`, at `WORD_STACK_SEAM.x`, with its
+  // amplitude — which is the exact shape the word stack draws as its blue
+  // panel's left edge. Same helper, same numbers: the pin swap is invisible.
+  const phase = useTransform(
+    advance,
+    (v) => WORD_STACK_SEAM.phase + (1 - v) * 0.85,
+  );
   const edgeBody = useTransform(phase, (v) => floodEdgePath(v));
   const edgeLine = useTransform(phase, (v) => floodEdgeLine(v));
+  const crest = (
+    <>
+      <motion.path
+        d={edgeBody}
+        fill={BLUE}
+        opacity={0.22}
+        style={{ filter: "blur(22px)", transform: "translateX(-1.6%)" }}
+      />
+      <motion.path d={edgeBody} fill={BLUE} />
+      <motion.path
+        d={edgeLine}
+        fill="none"
+        stroke="rgba(255,255,255,0.22)"
+        strokeWidth={1.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </>
+  );
 
   return (
     <section
@@ -315,6 +375,7 @@ export function StatementWaves() {
                 reduced={reduced}
                 phone
                 hidden={phoneHidden}
+                live={phone3dLive}
                 overlap="end"
               />
               <motion.span style={{ opacity: copyOpacity }}>
@@ -335,39 +396,42 @@ export function StatementWaves() {
           </p>
         </div>
 
-        {/* ── The blue wave, from the end edge, settling as the word stack's
-            blue panel: the end half at `md` and up, the bottom 60svh below it
-            (the word stack's mobile scene panel is `h-[40svh]` on top). Same
-            crest as the word stack's flood — imported, not copied. ── */}
+        {/* ── The blue wave. The SAME geometry as the word stack's flood at
+            advance 0 (`WordStack.tsx`, "the seam is the flood's crest, held"):
+            a full-frame layer translated to `(x + amplitude)`, the crest
+            `2·amplitude` wide hanging off its leading edge, held at
+            `WORD_STACK_SEAM.phase`. It enters from the end edge (from the
+            bottom below `md`, where the word stack's blue is) and settles on
+            that exact shape, so the pin swap is invisible. ── */}
         <motion.div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 end-0 w-1/2 max-md:inset-x-0 max-md:top-auto max-md:h-[60svh] max-md:w-full"
+          className="pointer-events-none absolute inset-0 hidden md:block"
           style={{ x: bodyX, opacity: ink, willChange: "transform" }}
         >
           <motion.svg
             className="absolute inset-y-0 h-full"
-            style={{ right: "100%", width: "15%", opacity: crestOpacity }}
+            style={{ right: "100%", width: `${WORD_STACK_SEAM.amplitude * 200}%` }}
             viewBox="0 0 120 1000"
             preserveAspectRatio="none"
           >
-            <motion.path
-              d={edgeBody}
-              fill={BLUE}
-              opacity={0.22}
-              style={{ filter: "blur(22px)", transform: "translateX(-1.6%)" }}
-            />
-            <motion.path d={edgeBody} fill={BLUE} />
-            <motion.path
-              d={edgeLine}
-              fill="none"
-              stroke="rgba(255,255,255,0.22)"
-              strokeWidth={1.4}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
+            {crest}
           </motion.svg>
-          <div className="absolute inset-0" style={{ background: BLUE }} />
+          <div className="absolute inset-y-0 start-0 w-[200%]" style={{ background: BLUE }} />
+        </motion.div>
+        <motion.div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 md:hidden"
+          style={{ y: bodyY, opacity: ink, willChange: "transform" }}
+        >
+          <motion.svg
+            className="absolute inset-x-0 bottom-full w-full"
+            style={{ height: `${WORD_STACK_SEAM.amplitude * 100}%` }}
+            viewBox="0 0 1000 120"
+            preserveAspectRatio="none"
+          >
+            <g transform="matrix(0 1 1 0 0 0)">{crest}</g>
+          </motion.svg>
+          <div className="absolute inset-x-0 top-0 h-[200%]" style={{ background: BLUE }} />
         </motion.div>
       </div>
     </section>
