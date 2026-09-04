@@ -382,19 +382,25 @@ export const landing = {
 
   "flow.plan.heading": "आपके महीने पर फिट बैठने वाला प्लान",
   "flow.plan.pick": "{plan} सही रहेगा.",
-  "flow.plan.needPosts": "महीने में {posts} पोस्ट, दिन में {perDay}",
-  "flow.plan.needEdits": "{edits} आपके लिए एडिट होंगे",
-  "flow.plan.needBoosted": "{boosted} बूस्टेड, {deals} बूस्टेड डील में",
-  "flow.plan.needDeals": "{deals} UGC डील",
-  "flow.plan.needCredits": "महीने में {credits} क्रेडिट",
+  "flow.plan.needPosts": "आप महीने में {posts} वीडियो पोस्ट करते हैं, यानी दिन में लगभग {perDay}",
+  "flow.plan.needEdits": "उनमें से {edits} Ripple आपके लिए एडिट करेगा",
+  "flow.plan.needBoosted": "उनमें से {boosted} बूस्टेड डील पर पोस्ट होंगे ({deals} डील)",
+  "flow.plan.needDeals": "{deals} UGC डील (ब्रांड कैंपेन जिनके लिए आप पोस्ट करते हैं)",
+  "flow.plan.needCredits": "महीने में लगभग {credits} क्रेडिट (क्रेडिट से एडिटिंग और बूस्टेड डील का भुगतान होता है)",
+  "flow.plan.needEditsNone": "उनमें से कोई एडिट नहीं होगा",
+  "flow.plan.needBoostedNone": "बूस्टेड डील की ज़रूरत नहीं",
+  "flow.plan.needCreditsNone": "क्रेडिट की ज़रूरत नहीं",
   "flow.plan.col.deals": "अधिकतम UGC डील",
   "flow.plan.col.posts": "दिन में पोस्ट",
   "flow.plan.col.boosted": "शामिल बूस्टेड डील",
   "flow.plan.col.editing": "आपके लिए एडिटिंग",
-  "flow.plan.col.credits": "शामिल क्रेडिट",
+  "flow.plan.col.credits": "महीने के क्रेडिट",
   "flow.plan.unlimited": "अनलिमिटेड",
   "flow.plan.none": "इस प्लान में नहीं",
   "flow.plan.yes": "शामिल है",
+  "flow.plan.boostedTipLabel": "बूस्टेड डील क्या है?",
+  "flow.plan.boostedTip":
+    "बूस्टेड डील वह UGC डील है जिसे Ripple आपके लिए चलाता है: हमारी टीम असली फ़ोन पर आपके अकाउंट वॉर्म अप करती है और आपके वीडियो पोस्ट करती है, आप सिर्फ़ फ़िल्म करते हैं। एडिटिंग अलग है — यह Pro और Max के साथ आती है, बूस्ट के साथ नहीं।",
   "flow.plan.recommended": "सुझाया गया",
   "flow.plan.fits": "आपका महीना कवर करता है",
   "flow.plan.doesNotFit": "आपका महीना कवर नहीं करता",
@@ -527,9 +533,18 @@ export const landing = {
   "plan.included.max.8":
     "प्लानर की चार गुना लंबी रनवे: हर UGC डील पर 120 खुले स्लॉट, 30 नहीं",
 
+  "plan.included.pro.7": "आपके लिए वीडियो एडिटिंग (ऑटो-एडिटिंग और एडिटर रिक्वेस्ट)",
+  "plan.included.max.9": "आपके लिए वीडियो एडिटिंग (ऑटो-एडिटिंग और एडिटर रिक्वेस्ट)",
+
   "plan.notIncludedLite.0": "वीडियो एडिटिंग (ऑटो-एडिटिंग और एडिटर रिक्वेस्ट)",
   "plan.notIncludedLite.1": "बूस्टेड UGC डील (आपके लिए वॉर्म अप और पोस्ट)",
 
+  "plan.notIncludedLite.2": "वीडियो इंस्पिरेशन लाइब्रेरी",
+  "plan.notIncludedPro.0": "AI रिसर्च एजेंट",
+  "plan.notIncludedPro.1": "प्लानर रनवे (हर UGC डील के लिए खुले स्लॉट)",
+  "plan.getHeading": "{plan} में आपको क्या मिलता है",
+  "plan.notHeading": "{plan} में नहीं",
+  "plan.recommendedForYou": "आपके लिए सुझाया गया",
   "plan.railsSummary":
     "ऑटोमैटिक पोस्टिंग हर प्लान पर फ़्री है, और इसके लिए अकाउंट पहले से वॉर्म अप होना चाहिए, क्योंकि यह आपके लिए अकाउंट वॉर्म अप नहीं करती. Ripple की टीम असली फ़ोन पर आपके अकाउंट वॉर्म अप करती है और आपके लिए पोस्ट करती है. क्रेडिट सिर्फ़ हाथों-हाथ पोस्टिंग और एडिटिंग के लिए हैं.",
 

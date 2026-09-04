@@ -380,19 +380,25 @@ export const landing = {
 
   "flow.plan.heading": "Ang plan na kasya sa buwan mo",
   "flow.plan.pick": "{plan} ang bagay sa iyo.",
-  "flow.plan.needPosts": "{posts} post kada buwan, {perDay} kada araw",
-  "flow.plan.needEdits": "{edits} ang ie-edit para sa iyo",
-  "flow.plan.needBoosted": "{boosted} ang boosted, sa {deals} boosted deal",
-  "flow.plan.needDeals": "{deals} UGC deal",
-  "flow.plan.needCredits": "{credits} credit kada buwan",
+  "flow.plan.needPosts": "Nagpo-post ka ng {posts} video kada buwan, mga {perDay} kada araw",
+  "flow.plan.needEdits": "{edits} sa mga iyon ang ie-edit ng Ripple para sa iyo",
+  "flow.plan.needBoosted": "{boosted} sa mga iyon ang ipo-post sa boosted deal ({deals} deal)",
+  "flow.plan.needDeals": "{deals} UGC deal (mga brand campaign na pino-post mo)",
+  "flow.plan.needCredits": "Mga {credits} credit kada buwan (ang credit ang bayad sa pag-edit at boosted deal)",
+  "flow.plan.needEditsNone": "Wala sa mga iyon ang ie-edit para sa iyo",
+  "flow.plan.needBoostedNone": "Hindi kailangan ng boosted deal",
+  "flow.plan.needCreditsNone": "Hindi kailangan ng credit",
   "flow.plan.col.deals": "Max na UGC deal",
   "flow.plan.col.posts": "Post kada araw",
   "flow.plan.col.boosted": "Kasamang boosted deal",
-  "flow.plan.col.editing": "Pag-edit para sa iyo",
-  "flow.plan.col.credits": "Kasamang credit",
+  "flow.plan.col.editing": "Pag-edit na ginagawa para sa iyo",
+  "flow.plan.col.credits": "Credit kada buwan",
   "flow.plan.unlimited": "Walang limitasyon",
   "flow.plan.none": "Wala sa plan na ito",
   "flow.plan.yes": "Kasama",
+  "flow.plan.boostedTipLabel": "Ano ang boosted deal?",
+  "flow.plan.boostedTip":
+    "Ang boosted deal ay UGC deal na Ripple ang nagpapatakbo para sa iyo: ang team namin ang nagwa-warm up ng mga account mo sa totoong phone at nagpo-post ng mga video mo, kaya pag-film lang ang gagawin mo. Hiwalay ang pag-edit — kasama ito sa Pro at Max, hindi sa boost.",
   "flow.plan.recommended": "Rekomendado",
   "flow.plan.fits": "Kasya ang buwan mo",
   "flow.plan.doesNotFit": "Hindi kasya ang buwan mo",
@@ -526,11 +532,20 @@ export const landing = {
   "plan.included.max.8":
     "Apat na beses ang runway ng planner: 120 bukas na slot kada UGC Deal, hindi 30",
 
+  "plan.included.pro.7": "Pag-edit ng video na ginagawa para sa iyo (auto-editing at mga editor request)",
+  "plan.included.max.9": "Pag-edit ng video na ginagawa para sa iyo (auto-editing at mga editor request)",
+
   "plan.notIncludedLite.0":
     "Pag-edit ng video (auto-editing at mga request sa editor)",
   "plan.notIncludedLite.1":
     "Mga boosted UGC Deal (wina-warm up at ipino-post para sa iyo)",
 
+  "plan.notIncludedLite.2": "Video inspiration library",
+  "plan.notIncludedPro.0": "AI research agent",
+  "plan.notIncludedPro.1": "Planner runway (mga bukas na slot kada UGC Deal)",
+  "plan.getHeading": "Ang makukuha mo sa {plan}",
+  "plan.notHeading": "Wala sa {plan}",
+  "plan.recommendedForYou": "Inirerekomenda para sa iyo",
   "plan.railsSummary":
     "Libre ang automatic na pag-post sa bawat plan, at kailangan nito ng account na naka-warm up na, dahil hindi nito wina-warm up ang account para sa iyo. Ang Ripple team ang nagwa-warm up ng mga account mo sa totoong mga telepono at nagpo-post para sa iyo. Para lang sa hands-on na pag-post at sa pag-edit ang credits.",
 

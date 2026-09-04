@@ -184,25 +184,47 @@ export const landingPricing = {
 
   "flow.plan.heading": "The plan that fits your month",
   "flow.plan.pick": "{plan} is the one.",
-  "flow.plan.needPosts": "{posts} posts a month, {perDay} a day",
-  "flow.plan.needEdits": "{edits} edited for you",
+  "flow.plan.needPosts": "You post {posts} videos a month, about {perDay} a day",
+  "flow.plan.needEdits": "{edits} of them edited for you by Ripple",
   // ⚠️ "on {deals} of your deals", NOT "across {deals} boosted deals". There
   // is no plural engine in this catalogue by design, and the second phrasing
   // shipped "across 1 boosted deals" in the first screenshot pass. A partitive
   // is grammatical at every count, which is how a one-key string stays
   // correct without one.
-  "flow.plan.needBoosted": "{boosted} boosted, on {deals} of your deals",
-  "flow.plan.needDeals": "{deals} UGC deals",
-  "flow.plan.needCredits": "{credits} credits a month",
+  "flow.plan.needBoosted": "{boosted} of them warmed up and posted for you, on {deals} of your deals",
+  "flow.plan.needDeals": "{deals} UGC deals (brand campaigns you post for)",
+  "flow.plan.needCredits": "About {credits} credits a month (credits pay for editing and boosted deals)",
+  // The ZERO cases, as sentences. "0 of them edited for you" and "About 0
+  // credits a month" are arithmetic, not English (owner, 2026-09-04: *"Make
+  // this breakdown easier to understand for someone who doesn't even know what
+  // a boosted deal is"*). There is no plural engine in this catalogue by
+  // design, so zero gets its own key rather than a count-shaped template.
+  "flow.plan.needEditsNone": "None of them edited for you",
+  "flow.plan.needBoostedNone": "No boosted deals needed",
+  "flow.plan.needCreditsNone": "No credits needed",
   "flow.plan.col.deals": "Max UGC deals",
   "flow.plan.col.posts": "Posts a day",
   "flow.plan.col.boosted": "Included boosted deals",
-  "flow.plan.col.editing": "Editing for you",
-  "flow.plan.col.credits": "Credits included",
+  "flow.plan.col.editing": "Editing done for you",
+  "flow.plan.col.credits": "Credits a month",
   "flow.plan.unlimited": "Unlimited",
   "flow.plan.none": "Not on this plan",
   "flow.plan.yes": "Included",
   "flow.plan.recommended": "Recommended",
+  // 2026-09-03, owner: *"for boosted deals you can say that but there should
+  // be an informational icon next to it that, when you hover over it, explains
+  // what a boosted deal is."* The model is lib/plan/boosted-campaigns.ts; the
+  // editing sentence names the plans that include it so Lite is not promised
+  // something it does not have.
+  "flow.plan.boostedTipLabel": "What is a boosted deal?",
+  // ⚠️ TWO SENTENCES, AND THE SECOND IS THERE TO STOP A MISREADING. The owner
+  // himself framed a boosted deal as *"auto posting, auto warm-up, and auto
+  // editing, right?"* — and the model says otherwise: a boost is the partner's
+  // warm-up + posting (lib/plan/boosted-campaigns.ts); editing is a PLAN
+  // entitlement (owner, 2026-08-27: *"its restricted to plan tier"*). So the
+  // tip names what a boost IS and then says where editing actually comes from.
+  "flow.plan.boostedTip":
+    "A boosted deal is a UGC deal Ripple runs for you: our team warms up your accounts on real phones and posts your videos, so you only film. Editing is separate — it comes with Pro and Max, not with a boost.",
   // Read out beside a tick or a cross. Colour is never the only signal, so
   // both glyphs carry one of these as their accessible name.
   "flow.plan.fits": "Covers your month",
@@ -461,8 +483,28 @@ export const landingPricing = {
   "plan.included.max.8":
     "Four times the planner runway: 120 open slots per UGC Deal, not 30",
 
+  // ⬅️ 2026-09-04: the editing bullet Pro and Max now state outright (owner:
+  // *"Editing is only included in the Pro and Max plans"*). Same words on
+  // both, so Max inherits it — see PLAN_LANDING_INCLUDED.
+  "plan.included.pro.7": "Video editing done for you (auto-editing and editor requests)",
+  "plan.included.max.9": "Video editing done for you (auto-editing and editor requests)",
+
   "plan.notIncludedLite.0": "Video editing (auto-editing and editor requests)",
   "plan.notIncludedLite.1": "Boosted UGC Deals (warmed up and posted for you)",
+  // ⬅️ 2026-09-03, owner: *"on the screen should be where all the benefits
+  // and stuff are on each plan and then what each plan does not include"*.
+  // Every plan now prints its own "Not on {plan}" list, sourced from the
+  // `false` cells in lib/plan-features.ts: Lite lacks the library as well
+  // (⛔ not the agent — owner, 2026-09-02: *"It should not mention not having
+  // the ripple agent."*); Pro lacks the agent and the planner runway; Max
+  // lacks nothing and prints no list. `PLAN_LANDING_NOT_INCLUDED_*` in
+  // lib/pricing-display.ts is the source these mirror.
+  "plan.notIncludedLite.2": "Video inspiration library",
+  "plan.notIncludedPro.0": "AI research agent",
+  "plan.notIncludedPro.1": "Planner runway (open slots held per UGC Deal)",
+  "plan.getHeading": "What you get on {plan}",
+  "plan.notHeading": "Not on {plan}",
+  "plan.recommendedForYou": "Recommended for you",
 
   "plan.railsSummary":
     "Automatic posting is free on every plan, and it needs an account that is already warmed up, because it does not warm one up for you. The Ripple team warms your accounts up on real phones and posts for you. Credits are only for hands-on posting and for editing.",
@@ -530,9 +572,11 @@ const PLAN_INCLUDED_COUNT: Record<SoldTier, number> = {
   // ⬅️ lite 6→5 on 2026-09-03: it lost "Video inspiration scraper" when the
   // owner narrowed the LIBRARY to PRO. `pro` stays at 7 — PRO keeps that
   // bullet, and keeping it is what puts the row in Pro's delta over Lite.
+  // ⬅️ pro 7→8 and max 9→10 on 2026-09-04: both gained an explicit editing
+  // bullet (owner: *"Editing is only included in the Pro and Max plans"*).
   lite: 5,
-  pro: 7,
-  max: 9,
+  pro: 8,
+  max: 10,
 };
 
 /** The tier's one-line tagline, translated. Mirrors PLAN_CARD_TAGLINES. */
@@ -586,7 +630,20 @@ export function planIncludedDelta(t: LandingT, plan: SoldTier): string[] {
 
 /** Lite's two real absences, translated. Mirrors PLAN_LANDING_NOT_INCLUDED_LITE. */
 export function planNotIncludedLite(t: LandingT): string[] {
-  return [t("plan.notIncludedLite.0"), t("plan.notIncludedLite.1")];
+  return [
+    t("plan.notIncludedLite.0"),
+    t("plan.notIncludedLite.1"),
+    t("plan.notIncludedLite.2"),
+  ];
+}
+
+/** What a tier does NOT include — empty for Max, which lacks nothing. */
+export function planNotIncluded(t: LandingT, plan: SoldTier): string[] {
+  if (plan === "lite") return planNotIncludedLite(t);
+  if (plan === "pro") {
+    return [t("plan.notIncludedPro.0"), t("plan.notIncludedPro.1")];
+  }
+  return [];
 }
 
 /**

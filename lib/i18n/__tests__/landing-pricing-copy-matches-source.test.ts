@@ -43,6 +43,7 @@ import {
   PLAN_CARD_TAGLINES,
   PLAN_LANDING_INCLUDED,
   PLAN_LANDING_NOT_INCLUDED_LITE,
+  PLAN_LANDING_NOT_INCLUDED_PRO,
   PLAN_RAILS_SUMMARY,
   SOLD_TIERS,
   TIER_BELOW,
@@ -160,6 +161,18 @@ describe("landing pricing catalogue mirrors the shared pricing modules", () => {
   it("Lite has no inheritance line — it inherits from nothing", () => {
     expect(TIER_BELOW.lite).toBeNull();
     expect(tierInheritLine("lite")).toBeNull();
+  });
+
+  it("Pro's absences match PLAN_LANDING_NOT_INCLUDED_PRO", () => {
+    const fromCatalogue = PLAN_LANDING_NOT_INCLUDED_PRO.map((_, i) =>
+      english(`plan.notIncludedPro.${i}` as keyof typeof landingPricing),
+    );
+    expect(fromCatalogue).toEqual([...PLAN_LANDING_NOT_INCLUDED_PRO]);
+    expect(
+      Object.keys(landingPricing).filter((k) =>
+        k.startsWith("plan.notIncludedPro."),
+      ),
+    ).toHaveLength(PLAN_LANDING_NOT_INCLUDED_PRO.length);
   });
 
   it("Lite's absences match PLAN_LANDING_NOT_INCLUDED_LITE", () => {

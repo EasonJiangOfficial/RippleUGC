@@ -661,6 +661,11 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     "Video inspiration scraper",
     // ⛔ NO "AI research agent" HERE (removed 2026-08-31) — same owner ruling
     // and same gate as LITE above. PRO keeps the whole inspiration library.
+    // ⬅️ 2026-09-04: editing was only IMPLIED by the credits line above.
+    // Owner: *"Editing is only included in the Pro and Max plans"* — so the
+    // capability is a bullet of its own. Word-for-word on both tiers, so the
+    // Max card inherits it under "Everything in Pro, plus:" (tierDeltaBulletIndexes).
+    "Video editing done for you (auto-editing and editor requests)",
   ],
   // ⬅️ MAX'S LIST IS A STRICT SUPERSET OF PRO'S (2026-08-08). Every PRO bullet
   // appears here, which is what the parity ratchet now asserts — nothing was
@@ -722,6 +727,11 @@ export const PLAN_LANDING_INCLUDED: Record<SoldTier, readonly string[]> = {
     // posts/refresh NUMBERS, and the "AI research agent" line). Everything
     // after them is a MAX-only benefit with no other bullet.
     ...MAX_ONLY_BENEFIT_LABELS.slice(3),
+    // ⬅️ 2026-09-04: editing was only IMPLIED by the credits line above.
+    // Owner: *"Editing is only included in the Pro and Max plans"* — so the
+    // capability is a bullet of its own. Word-for-word on both tiers, so the
+    // Max card inherits it under "Everything in Pro, plus:" (tierDeltaBulletIndexes).
+    "Video editing done for you (auto-editing and editor requests)",
   ],
 };
 
@@ -819,6 +829,21 @@ export { PLAN_RAILS_SUMMARY };
 export const PLAN_LANDING_NOT_INCLUDED_LITE = [
   "Video editing (auto-editing and editor requests)",
   "Boosted UGC Deals (warmed up and posted for you)",
+  // ⬅️ 2026-09-03: a third absence, and it is a capability the buyer misses.
+  // The library moved to PRO on 2026-09-03 (*"limit the inspiration page to
+  // pro and max plan no lite"*), and the owner then asked every card to state
+  // "what each plan does not include". The agent line stays out (see above).
+  "Video inspiration library",
+] as const;
+
+/**
+ * What PRO does not include — the two MAX-only rows of PLAN_FEATURES. Owner,
+ * 2026-09-03: *"on the screen should be where all the benefits and stuff are
+ * on each plan and then what each plan does not include."* MAX has no list.
+ */
+export const PLAN_LANDING_NOT_INCLUDED_PRO = [
+  "AI research agent",
+  "Planner runway (open slots held per UGC Deal)",
 ] as const;
 
 /**

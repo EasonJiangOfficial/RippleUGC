@@ -69,7 +69,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
+import { InfoTip } from "@/components/ui/InfoTip";
 import { flushSync } from "react-dom";
 import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
 
@@ -189,6 +191,16 @@ export interface EarningsFlowProps {
    * navigating.
    */
   onExit?: () => void;
+  /**
+   * The plan cards, rendered INSIDE the reveal — at its end, after the
+   * recommendation and the savings. Owner, 2026-09-03, on a second pricing
+   * block below the typeform: *"Why does this pricing section still exist? I
+   * just want you to combine it with the previous type form and screen
+   * section."* The landing passes its cards here; /pricing/decide and the
+   * tests pass nothing and get the reveal as it was. The per-tier fit table
+   * renders either way — it is the working, the cards are the offer.
+   */
+  plans?: ReactNode;
 }
 
 export function EarningsFlow({
@@ -201,6 +213,7 @@ export function EarningsFlow({
   plansHref = "#plans",
   onExit,
   direction = DEFAULT_FLOW_DIRECTION,
+  plans,
 }: EarningsFlowProps = {}) {
   const t = useEditorT("landing");
   const uid = useId();
@@ -985,6 +998,7 @@ export function EarningsFlow({
                   needs={all.needs}
                   result={result}
                   revealRef={revealRef}
+                  plans={plans}
                 />
               ) : null}
             </div>
@@ -1108,12 +1122,14 @@ function Reveal({
   needs,
   result,
   revealRef,
+  plans,
 }: {
   t: Translator<"landing">;
   answers: EarningsFlowInput;
   needs: PlanNeeds;
   result: ReturnType<typeof computeEarningsFlow>;
   revealRef: React.RefObject<HTMLDivElement | null>;
+  plans?: ReactNode;
 }) {
   /**
    * PRO and MAX, in that order — the two tiers the owner asked to list, and
@@ -1428,6 +1444,16 @@ function Reveal({
           ) : null}
         </div>
       ) : null}
+
+      {/* ═══ THE PLANS, LAST — the landing's cards, inside the reveal ═══════
+          Owner, 2026-09-03: *"Why does this pricing section still exist? I
+          just want you to combine it with the previous type form and screen
+          section."* The landing hands its three cards in through `plans` and
+          they render HERE, after the numbers, the recommendation and the
+          savings — so the completed state is one screen that ends on the
+          offer and its buttons, and there is no second block below the stage.
+          `/pricing/decide` passes nothing and this renders nothing. */}
+      {plans ?? null}
     </div>
   );
 }
@@ -1487,31 +1513,69 @@ function PlanRecommendation({
         {t("flow.plan.pick", { plan: TIER_NAME[rec.recommended] })}
       </p>
 
-      {/* THE MONTH THEY DESCRIBED, restated so the verdict is checkable. */}
+      {/* THE MONTH THEY DESCRIBED, restated so the verdict is checkable.
+          ⚠️ IN SENTENCES A FIRST-TIMER GETS. Owner, 2026-09-03: *"Make this
+          breakdown easier to understand for someone who doesn't even know
+          what a boosted deal is."* The numbers are unchanged; the words
+          around them say what each one is, and the boosted line carries the
+          info icon he asked for (`BoostedTip`). */}
       <ul className="nums mt-5 flex flex-wrap gap-2" dir="ltr">
         {[
-          t("flow.plan.needPosts", {
-            posts: rec.needs.posted,
-            perDay: rec.postsPerDay,
-          }),
-          t("flow.plan.needEdits", { edits: rec.needs.edited }),
-          t("flow.plan.needBoosted", {
-            boosted: rec.needs.boosted,
-            deals: rec.boostedDeals,
-          }),
-          t("flow.plan.needDeals", { deals: rec.needs.deals }),
-          t("flow.plan.needCredits", { credits: pick.creditsNeeded }),
-        ].map((line) => (
+          {
+            key: "posts",
+            line: t("flow.plan.needPosts", {
+              posts: rec.needs.posted,
+              perDay: rec.postsPerDay,
+            }),
+          },
+          // ⚠️ ZERO IS A SENTENCE, NOT A COUNT. "0 of them edited for you" and
+          // "About 0 credits a month" were the chips the owner could not read
+          // (2026-09-04, on this screen: *"0 boosted, on 0 of your deals"*).
+          // Each zero case has its own key; there is no plural engine here.
+          {
+            key: "edits",
+            line:
+              rec.needs.edited === 0
+                ? t("flow.plan.needEditsNone")
+                : t("flow.plan.needEdits", { edits: rec.needs.edited }),
+          },
+          {
+            key: "boosted",
+            line:
+              rec.needs.boosted === 0
+                ? t("flow.plan.needBoostedNone")
+                : t("flow.plan.needBoosted", {
+                    boosted: rec.needs.boosted,
+                    deals: rec.boostedDeals,
+                  }),
+            tip: true,
+          },
+          {
+            key: "deals",
+            line: t("flow.plan.needDeals", { deals: rec.needs.deals }),
+          },
+          {
+            key: "credits",
+            line:
+              pick.creditsNeeded === 0
+                ? t("flow.plan.needCreditsNone")
+                : t("flow.plan.needCredits", { credits: pick.creditsNeeded }),
+          },
+        ].map(({ key, line, tip }) => (
           <li
-            key={line}
-            className="border border-[var(--loud-hairline)] px-2.5 py-1.5 text-body-sm text-[var(--loud-muted)]"
+            key={key}
+            className="inline-flex items-center gap-1.5 border border-[var(--loud-hairline)] px-2.5 py-1.5 text-body-sm text-[var(--loud-muted)]"
           >
             {line}
+            {tip ? <BoostedTip t={t} /> : null}
           </li>
         ))}
       </ul>
 
-      {/* EACH TIER AGAINST THOSE SAME FACTS. */}
+      {/* EACH TIER AGAINST THOSE SAME FACTS. This is the WORKING — does each
+          plan cover the month just described — and it stays on the landing
+          too; the plan cards (`plans`, rendered at the END of the reveal) are
+          the OFFER: prices, what you get, what you don't, a button. */}
       <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
         {rec.tiers.map((row) => (
           <TierColumn
@@ -1541,6 +1605,34 @@ function PlanRecommendation({
   );
 }
 
+/**
+ * The info icon beside every "boosted" mention. Owner, 2026-09-03: *"for
+ * boosted deals you can say that but there should be an informational icon
+ * next to it that, when you hover over it, explains what a boosted deal is."*
+ * The wording is the model in lib/plan/boosted-campaigns.ts — the partner
+ * warms the accounts up and posts by hand — said plainly; editing is named
+ * with the plans that actually include it, so the tip never promises Lite
+ * something it does not have.
+ */
+export function BoostedTip({
+  t,
+  className = "text-[var(--loud-link)]",
+}: {
+  t: Translator<"landing">;
+  /** The icon's colour: the loud plate's link by default, the page blue on a card. */
+  className?: string;
+}) {
+  return (
+    <InfoTip
+      label={t("flow.plan.boostedTipLabel")}
+      testId="boosted-tip"
+      className={className}
+    >
+      {t("flow.plan.boostedTip")}
+    </InfoTip>
+  );
+}
+
 /** One tier, printed against the month the visitor described. */
 function TierColumn({
   t,
@@ -1553,17 +1645,23 @@ function TierColumn({
   cap: (value: number) => string;
   recommended: boolean;
 }) {
-  const rows: [string, string, boolean][] = [
+  const rows: [string, string, boolean, boolean?][] = [
     [t("flow.plan.col.deals"), cap(row.dealCap), row.dealsFit],
     [t("flow.plan.col.posts"), cap(row.postCap), row.postsFit],
     [
       t("flow.plan.col.boosted"),
       row.boostedCeiling > 0 ? cap(row.boostedCeiling) : t("flow.plan.none"),
       row.boostedFit,
+      true,
     ],
+    // ⚠️ THE VALUE IS THE PLAN FACT, THE TICK IS THE FIT. This cell used to
+    // print `editingFit`, which is true for a Lite month that needs no edits
+    // — so Lite read "Editing: Included". Owner, 2026-09-03: *"Editing is
+    // also not included in the Lite plan. Editing is only included in the Pro
+    // and Max plans."* `editingIncluded` is the tier's own truth.
     [
       t("flow.plan.col.editing"),
-      row.editingFit ? t("flow.plan.yes") : t("flow.plan.none"),
+      row.editingIncluded ? t("flow.plan.yes") : t("flow.plan.none"),
       row.editingFit,
     ],
     [t("flow.plan.col.credits"), String(row.creditsIncluded), row.creditsFit],
@@ -1592,9 +1690,12 @@ function TierColumn({
         ) : null}
       </div>
       <dl className="mt-3 space-y-1.5">
-        {rows.map(([label, value, ok]) => (
+        {rows.map(([label, value, ok, tip]) => (
           <div key={label} className="flex items-baseline justify-between gap-3">
-            <dt className="text-body-sm text-[var(--loud-muted)]">{label}</dt>
+            <dt className="inline-flex items-center gap-1.5 text-body-sm text-[var(--loud-muted)]">
+              {label}
+              {tip ? <BoostedTip t={t} /> : null}
+            </dt>
             <dd className="nums flex items-center gap-1.5 text-body-sm text-[var(--loud-text)]" dir="ltr">
               {value}
               {/* ⚠️ NEVER COLOUR ALONE. The glyph differs (a tick or a cross)
