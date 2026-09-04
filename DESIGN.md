@@ -139,7 +139,19 @@ then the fish"*):
    water taking the screen as the phone goes under; the exit flood is full
    submersion.
 4. **Ribbon** — sinking: the band is a current wrapping the phone as it drifts
-   down and out of frame.
+   down and out of frame. The water darkens with depth (owner, 2026-09-04:
+   *"as you scroll down it gets darker as if you're going deeper and deeper
+   into the sea"*): the frame mixes `--landing-blue` into `--landing-deep`
+   (#00216F, kept lighter than the seabed's `--loud`) along the track, and the
+   checkerboard begins on that deep blue so the hand-off is one colour. The
+   light comes from above (owner, same day, on the flat ground behind the 3D
+   phone — *"the phone in the ribbon looks 3D but the background is a
+   completely flat color"* — choosing *"option 1"*): soft shafts from the top
+   that shorten and dim with depth, slow caustics, motes and bubbles that
+   sink past you as you scroll, and a soft vignette that lights the phone's
+   pocket, all painted inside the ribbon's own WebGL pass (no new context)
+   and faded out at both ends so the seams to the word stack and the
+   checkerboard stay flat.
 5. **Checkerboard** — currents at depth, NOT a second surface: the rippling
    flip fronts are currents moving through the water; the tiles carry the wave
    mark (the currents' shape) and calm to white as the water goes still.
