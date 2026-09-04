@@ -90,13 +90,18 @@ describe("FeatureCards — what renders", () => {
     // second display face reaches for a class, and this goes red.
     const { container } = render(<FeatureCards />);
 
-    // Exactly one italic serif word, in the heading, and nowhere else.
-    const display = container.querySelectorAll(".font-display");
+    // Exactly one accent word, in the heading, and nowhere else. Owner,
+    // 2026-09-03, on the serif italic: "This should be blue and it should be
+    // sloop bd" — so the accent is the script face (`font-script`), Klein
+    // blue, matching the statement section's "filming"; no serif italic here.
+    const display = container.querySelectorAll(".font-script");
     expect(display.length).toBe(1);
     expect(display[0].textContent).toBe("Everything");
+    expect(display[0].className).toContain("text-[var(--landing-blue)]");
     expect(
       container.querySelector("#feature-cards-heading")?.contains(display[0]),
     ).toBe(true);
+    expect(container.querySelectorAll(".font-display").length).toBe(0);
 
     // ⛔ NO PIXEL FACE AT EYEBROW SIZE. Owner ruling, 2026-09-03: PP Mondwest
     // only at >=16px, where its pixel grid is actually visible; an 11px

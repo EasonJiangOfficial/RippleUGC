@@ -954,7 +954,13 @@ export default function FeatureCards({
             {/* i18n-exempt: pending catalogue key landing.featureCards.heading */}
             {"Optimize Everything UGC".split(/(Everything)/).map((chunk, i) =>
               chunk === "Everything" ? (
-                <span key={i} className="font-display font-normal italic">
+                // 2026-09-03, owner: "This should be blue and it should be
+                // sloop bd" — the accent word matches the statement's
+                // "filming": Klein blue, Sloop script, not the serif italic.
+                <span
+                  key={i}
+                  className="font-script font-normal not-italic text-[var(--landing-blue)]"
+                >
                   {chunk}
                 </span>
               ) : (
