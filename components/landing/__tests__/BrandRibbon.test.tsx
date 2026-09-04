@@ -246,12 +246,45 @@ describe("BrandRibbon — the render", () => {
    * drift between the two values shows as a full-width seam. Both must read
    * the one token, and the literal fallback must stay Klein.
    */
-  it("paints the section the shared landing blue, falling back to Klein", () => {
+  it("paints the pinned FRAME the shared landing blue, falling back to Klein", () => {
     const { container } = render(<BrandRibbon />);
-    const section = container.querySelector("section");
-    const bg = section?.getAttribute("style") ?? "";
-    expect(bg).toContain("--landing-blue");
-    expect(bg.toLowerCase()).toContain("#002fa7");
+    const frame = container.querySelector("section > div");
+    const style = frame?.getAttribute("style") ?? "";
+    expect(style).toContain("--landing-blue");
+    expect(style.toLowerCase()).toContain("#002fa7");
+  });
+
+  /**
+   * ⛔ THE BLUE IS ON THE FRAME AND THE SECTION IS TRANSPARENT, AND SWAPPING
+   * THEM BACK IS A REGRESSION. The section carries a negative top margin so it
+   * overlaps the tail of the one above it; a background on the section would
+   * therefore slide up over that section and wipe it out from the bottom. The
+   * frame is what pins, so the frame is what may be opaque.
+   */
+  it("keeps the section itself transparent, and overlaps the section above", () => {
+    const { container } = render(<BrandRibbon />);
+    const style = container.querySelector("section")?.getAttribute("style") ?? "";
+    expect(style).not.toContain("background");
+    expect(style).toContain("margin-top");
+    expect(style).toContain("100svh");
+    expect(style).toContain("--nav-height");
+  });
+
+  /**
+   * The frame's visibility is owned by the pin watcher, which paints nothing
+   * until the frame has stopped moving.
+   *
+   * ⚠️ THE VALUE CANNOT BE ASSERTED HERE. jsdom gives every element a zero rect,
+   * so `top <= nav-height` is true the moment the effect runs and the watcher
+   * correctly reports "pinned" — there is no unpinned state to observe without
+   * a layout engine. What this pins down is that the property is inline and
+   * therefore under the watcher's control, not left to a stylesheet that would
+   * make the approach visible again.
+   */
+  it("puts the frame's visibility under the pin watcher", () => {
+    const { container } = render(<BrandRibbon />);
+    const style = container.querySelector("section > div")?.getAttribute("style") ?? "";
+    expect(style).toMatch(/opacity:\s*[01]/);
   });
 
   it("pins the band under the nav for the length of the track", () => {

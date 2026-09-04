@@ -36,7 +36,14 @@ export default function BrandRibbonHarness() {
 
   return (
     <div className="relative left-1/2 -ml-[50vw] w-screen">
-      <div className="flex h-[60svh] items-end justify-center bg-[#08090C] pb-10">
+      {/* ⚠️ TALLER THAN THE SECTION'S OVERLAP, ON PURPOSE. `BrandRibbon` carries
+          a negative top margin of one pinned frame (`100svh - nav-height`) so
+          that on the real page it pins on the exact pixel the section above it
+          unpins. A lead-in shorter than that overlap would put the ribbon's box
+          above the top of this page and make its scroll track start off the
+          document, which no capture would represent. 140svh clears it at any
+          viewport. */}
+      <div className="flex h-[140svh] items-end justify-center bg-[#08090C] pb-10">
         <p className="text-sm text-themed-dim">
           Section above — scroll down to pin the ribbon.
         </p>

@@ -81,6 +81,16 @@ const SAMPLE_STEP = 3;
 /** The label's catalogue key: the atlas and the two DOM copies all read it. */
 const LABEL_KEY = "brandRibbon.label";
 
+/**
+ * How far this section is pulled up over the one above it.
+ *
+ * Exactly one pinned frame: the sticky child is `100svh - nav-height` tall, so
+ * pulling the section up by that much makes it pin on the same pixel the frame
+ * above unpins, leaving no unpinned stretch between them. Change the frame's
+ * height and this must change with it.
+ */
+const SECTION_OVERLAP = "calc(var(--nav-height) - 100svh)";
+
 /** Klein blue as the shader sees it, for the far pass to sink toward. */
 const KLEIN_RGB = [0x00 / 255, 0x2f / 255, 0xa7 / 255] as const;
 
@@ -172,6 +182,7 @@ export default function BrandRibbon() {
   }, []);
 
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const helixRef = useRef<HelixHandle | null>(null);
   const [glReady, setGlReady] = useState(false);
@@ -180,6 +191,88 @@ export default function BrandRibbon() {
     target: trackRef,
     offset: ["start start", "end end"],
   });
+
+  /**
+   * ═══ THE HANDOFF: NOTHING MAY TRANSLATE BUT THE HELIX ═════════════════════
+   * Owner: *"it looks like the big text dropping down is one section and the
+   * ribbon is another section, maybe freeze the frame or something so it looks
+   * like it's coming from the top"*.
+   *
+   * ⚠️ THE HELIX WAS NEVER THE PROBLEM — THE GAP BETWEEN THE TWO TRACKS WAS.
+   * Measured on the real page: the word stack's section runs 900→6660 with a
+   * sticky frame that UNPINS at scrollY 5760, and this section used to start at
+   * 6660 and PIN at 6604. Between 5760 and 6604 — 844px, a whole viewport —
+   * neither frame is pinned: the word stack's slides up and this block slides
+   * in from below. Both are Klein blue, but the eye reads any full-bleed
+   * translation as "a new section arriving", which is exactly the sentence the
+   * owner used. Starting the helix earlier or later cannot fix a gap.
+   *
+   * So the section is pulled up by one frame height (`SECTION_OVERLAP`) and
+   * PINS ON THE EXACT PIXEL the one above it unpins. There is no unpinned
+   * stretch left to slide.
+   *
+   * ⛔ AND THE FRAME PAINTS NOTHING UNTIL IT IS PINNED. The overlap means this
+   * section's box now covers the tail of the one above it, and this element
+   * comes later in the DOM, so an opaque background here would slide UP over
+   * the word stack and wipe it out from the bottom — trading one visible
+   * translation for a worse one. Holding the frame at zero opacity until it
+   * pins means the approach renders exactly what it rendered before, and the
+   * blue appears only once it has stopped moving. That is the "freeze the
+   * frame" the owner asked for.
+   *
+   * ⚠️ THE TEST IS THE ELEMENT'S OWN RECT, NOT `scrollYProgress`. The progress
+   * value is clamped to 0 and does not leave it until the section's TOP meets
+   * the viewport top — `nav-height` px AFTER the pin — so driving this from
+   * progress leaves a 56px window with the frame still invisible and the page
+   * already sliding. `top <= nav-height` is true on the exact pin frame.
+   */
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+
+    /**
+     * The nav height is read once and the write is conditional: the first
+     * version called `getComputedStyle(documentElement)` inside the scroll
+     * handler and assigned `style.opacity` on every event, and both of those
+     * force a style recalculation on the busiest event the page has.
+     *
+     * ⚠️ THIS IS HYGIENE, NOT A MEASURED FIX. The run that prompted it read
+     * 30fps, and so did the SAME suite on the commit before this watcher
+     * existed — the box was simply capped or loaded at the time. Do not cite it
+     * as the cause of a frame-rate change; the handler is written this way
+     * because a per-event forced layout is wrong on its own terms.
+     */
+    let nav = 56;
+    let pinned: boolean | null = null;
+
+    const readNav = () => {
+      const v = Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue("--nav-height"),
+      );
+      if (Number.isFinite(v)) nav = v;
+    };
+
+    const sync = () => {
+      const next = frame.getBoundingClientRect().top <= nav + 1;
+      if (next === pinned) return;
+      pinned = next;
+      frame.style.opacity = next ? "1" : "0";
+    };
+
+    const onResize = () => {
+      readNav();
+      sync();
+    };
+
+    readNav();
+    sync();
+    window.addEventListener("scroll", sync, { passive: true });
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
 
   // ── The helix ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -286,19 +379,33 @@ export default function BrandRibbon() {
     <section
       ref={trackRef}
       className="relative w-full"
-      /* ⚠️ ONE BLUE, SHARED. The section above this one ends by flooding the
-         viewport with the same International Klein Blue, so the two read as a
-         single continuous ground and any drift between them shows up as a seam
-         across the full width. The value lives in `app/globals.css` as
-         `--landing-blue`; the literal is the fallback, not a second source of
-         truth. It is a style and not a Tailwind arbitrary class so that the
-         `var()` cannot be lost to a JIT scan of a class string. */
+      /* ⚠️ THE SECTION ITSELF IS TRANSPARENT AND THE BLUE IS ON THE FRAME. The
+         negative margin makes this box overlap the tail of the section above,
+         and this element paints later, so a background here would cover that
+         section as it scrolls past. See the pin watcher above. */
       style={{
         height: reduced ? "100svh" : "300svh",
-        backgroundColor: "var(--landing-blue, #002FA7)",
+        marginTop: reduced ? undefined : SECTION_OVERLAP,
       }}
     >
-      <div className="sticky top-[var(--nav-height)] h-[calc(100svh-var(--nav-height))] w-full overflow-hidden">
+      <div
+        ref={frameRef}
+        className="sticky top-[var(--nav-height)] h-[calc(100svh-var(--nav-height))] w-full overflow-hidden"
+        /* ⚠️ ONE BLUE, SHARED. The section above ends by flooding the viewport
+           with the same International Klein Blue, so the two read as a single
+           continuous ground and any drift between them is a seam across the
+           full width. The value lives in `app/globals.css` as `--landing-blue`;
+           the literal is the fallback, not a second source of truth. It is a
+           style and not a Tailwind arbitrary class so the `var()` cannot be
+           lost to a JIT scan of a class string.
+
+           `opacity` starts at 0 and the pin watcher raises it. Reduced motion
+           has no overlap and no approach, so it starts visible. */
+        style={{
+          backgroundColor: "var(--landing-blue, #002FA7)",
+          opacity: reduced ? 1 : 0,
+        }}
+      >
         <canvas
           ref={canvasRef}
           aria-hidden="true"
