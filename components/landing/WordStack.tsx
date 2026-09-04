@@ -430,12 +430,17 @@ export function WordStack() {
               the two drifting until one of them is the broken one. */}
           <div
             className="relative flex w-full flex-1 items-end pb-[5svh] pe-5 ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-10"
-            style={{ background: PANEL, containerType: "inline-size" }}
+            style={{ background: PANEL }}
           >
             <h2 id="word-stack-heading" className="sr-only">
               {t("wordStack.heading")}
             </h2>
-            <ol className="flex w-full flex-col-reverse text-start">
+            {/* Same block position and same query container as the animated
+                branch — see the note there. */}
+            <ol
+              className="ms-auto flex w-[88%] flex-col-reverse text-start md:w-full"
+              style={{ containerType: "inline-size" }}
+            >
               {words.map((word, i) => (
                 <li
                   key={word.text}
@@ -662,12 +667,11 @@ export function WordStack() {
                layout should do — the stack sits on the side the language
                starts from. Nothing here names a physical side.
 
-               ⛔ `container-type: inline-size` IS LOAD-BEARING — see
-               `WORD_TYPE_CLASS`. It makes `cqw` mean "1% of THIS panel's
-               content box", which is the only width the words may occupy.
-               Remove it and the type sizes against nothing and overflows. */
+               ⛔ THE QUERY CONTAINER IS THE `<ol>`, NOT THIS PANEL — see the
+               note there. `cqw` must measure the box the words are SET in, and
+               below `md` that box is narrower than the panel. */
             className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-10"
-            style={{ background: PANEL, containerType: "inline-size" }}
+            style={{ background: PANEL }}
           >
             {/* ⬅️ ══ THE HEADING IS `sr-only` AGAIN, AND THAT IS A RULING ══════
                 Audit item D3 asked for it to be visible — small, on the axis,
@@ -686,9 +690,46 @@ export function WordStack() {
             <h2 id="word-stack-heading" className="sr-only">
               {t("wordStack.heading")}
             </h2>
+            {/* ═══ THE BLOCK SITS ON THE RIGHT; THE TEXT INSIDE IT IS FLUSH
+                   LEFT ══════════════════════════════════════════════════════
+                Owner, on the frame after the flood has made the whole viewport
+                blue: *"this should be on the right"*.
+
+                ⚠️ TWO DIFFERENT THINGS, AND THE PREVIOUS ROUND ONLY DID ONE.
+                *"fix the text alignment to the bottom left"* was about the
+                SETTING — the words were ragged-left and are now flush-left.
+                This is about the BLOCK'S POSITION: wherever the words are set,
+                the pile belongs on the right of the screen.
+
+                At `md` and up that was already true and needed nothing: the
+                panel IS the right half, so the block occupies it and the text
+                runs flush-left from the seam. Measured through the whole flood
+                at 1440, 1728 and 1920 — the words never move, because nothing
+                about this element is animated.
+
+                ⛔ BELOW `md` IT WAS NOT TRUE, and that is the frame he was
+                looking at. The layout stacks there (blue underneath, no right
+                half), so the panel is the FULL width and the pile ran from the
+                viewport's left edge — on a split screen the white scene above
+                hides that, and the moment the flood makes everything blue the
+                block is simply on the left. `w-[88%] ms-auto` gives it a right
+                half of its own.
+
+                ⚠️ `container-type` MOVED HERE FROM THE PANEL WITH IT. `cqw`
+                has to measure the box the words are SET in; leaving it on the
+                panel would size them to 335px and lay them out in 295px, which
+                is the clipping bug from two rounds ago rebuilt from the other
+                side.
+
+                `ms-auto` and `text-start` are logical: this is the side the
+                language ENDS on, so an Urdu reader gets the mirror. */}
             <motion.ol
-              className="flex w-full flex-col-reverse text-start"
-              style={{ opacity: wordsClear, willChange: "opacity" }}
+              className="ms-auto flex w-[88%] flex-col-reverse text-start md:w-full"
+              style={{
+                opacity: wordsClear,
+                willChange: "opacity",
+                containerType: "inline-size",
+              }}
             >
               {words.map((word, i) => (
                 <StackedWord
