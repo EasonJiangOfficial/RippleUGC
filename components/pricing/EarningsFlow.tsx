@@ -1305,11 +1305,6 @@ function Reveal({
         </div>
       </div>
 
-      {/* THE RECOMMENDATION. It sits under the earnings hero, not above it:
-          the owner already ruled that the with-Ripple figure leads the screen,
-          and this answers the question that number provokes ("so which plan?"). */}
-      <PlanRecommendation t={t} needs={needs} />
-
       <p className="nums mt-6 border-t border-[var(--loud-hairline)] pt-6 text-body text-[var(--loud-text)]">
         {t("flow.reveal.takes", {
           saved: result.minutesSavedPerVideo,
@@ -1444,6 +1439,15 @@ function Reveal({
           ) : null}
         </div>
       ) : null}
+
+      {/* THE RECOMMENDATION, AFTER THE BREAKDOWN. Owner, 2026-09-04, holding
+          a capture of the block above (minutes saved, the chips, the hours
+          back, what each plan saves): *"Put this information above the
+          pricing cards."* So the reveal reads: the two figures, then what
+          Ripple takes off each video and what that is worth on each plan,
+          then which plan fits, then the cards. The with-Ripple figure still
+          leads the screen, as ruled earlier. */}
+      <PlanRecommendation t={t} needs={needs} />
 
       {/* ═══ THE PLANS, LAST — the landing's cards, inside the reveal ═══════
           Owner, 2026-09-03: *"Why does this pricing section still exist? I
