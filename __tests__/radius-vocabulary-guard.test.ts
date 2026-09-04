@@ -138,7 +138,6 @@ const ALLOWED_SITES: Record<string, string[]> = {
      * height. Re-generate the asset, re-run the script, update both here and
      * in `DEVICE`.
      */
-    "12.996% / 5.945%",
     // …and the reference to it at the style site. The scanner captures both
     // spellings, and an expression survives whole (see the "An expression, not
     // a literal" note in `radiusEscapes`), so both have to be named. The VALUE

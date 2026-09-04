@@ -78,18 +78,22 @@ import { useReducedMotion } from "framer-motion";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 
 import {
   WORD_STACK_FLOOD,
+  WORD_STACK_VIDEO,
+  contentProgress,
   floodProgress,
+  videoTimeForProgress,
 } from "./word-stack-motion";
 
 /** Camera distance in px — the DOM scenes' `perspective: 1600px`. */
 const PERSPECTIVE_PX = 1600;
 
-/** The phone's proportions: the iPhone 15's 71.6 × 147.6 × 7.8 mm. */
-const ASPECT = 71.6 / 147.6;
-const DEPTH = 7.8 / 71.6;
+/** The phone's proportions — the Air model's own bounds (7.55 × 15.62 × 0.56). */
+const ASPECT = 7.55 / 15.62;
+const DEPTH = 0.56 / 7.55;
 /** Corner radius of the body, as a fraction of its width. */
 const CORNER = 0.15;
 /** The screen's inset from the body edge, fraction of width. */
@@ -112,6 +116,16 @@ const RIBBON_EXIT_START = 0.84;
  * ~0.6, so the phone is on the scene's rect by then and holds.
  */
 const STICKER_HANDOFF = [0.02, 0.6] as const;
+/**
+ * The sticker is a photo of the Air's BACK, tilted in the artwork. Owner:
+ * *"make sure the transition is really smooth from the sticker to the model
+ * by using the same lighting."* So the 3D phone is drawn back-facing at the
+ * sticker's pose from exit 0 — underneath the sticker, which fades out over
+ * its first beat — and only then turns and travels. Tilt measured from the
+ * artwork's alpha silhouette (principal axis, 9.9° from vertical) when
+ * `data-rotate` is 0.
+ */
+const STICKER_TILT_DEG = -9.9;
 
 /**
  * Seconds into the screen video where each beat lives. Placeholder values
@@ -129,7 +143,21 @@ const SCREEN_CUES = {
 } as const;
 
 const SCREEN_SRC = "/landing/devices/phone-screen.mp4";
-const GLB_SRC = "/landing/devices/iphone15.glb";
+/** Seconds of screen time per reel in the drawn feed. */
+const REEL_SECONDS = (10.5 - 2.4) / 8;
+/**
+ * The model: "iPhone Air" by rtql8d on Sketchfab, CC BY 4.0 —
+ * https://sketchfab.com/3d-models/iphone-air-66dd43c1660d430593a31652bd265531
+ * (the file's asset.extras carry the same author/licence/source; keep them).
+ * Shipped UNPACKED — model.gltf + model.bin + its textures as files — because
+ * the site's CSP (`connect-src 'self' https:`, `img-src 'self' data: https:`)
+ * refuses the blob: URLs GLTFLoader makes for textures embedded in a .glb;
+ * as files they load from 'self'. `scripts` are not needed: the split was a
+ * one-off (bufferView images → uri).
+ * Owner, 2026-09-03: *"Use this file… It's the iPhone Air. I'm switching to
+ * that instead of the 15."* Attribution is in the landing footer and DESIGN.md.
+ */
+const GLB_SRC = "/landing/devices/iphone-air/model.gltf";
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const easeInOut = (v: number) =>
@@ -169,69 +197,12 @@ function shapePlane(w: number, h: number, r: number): THREE.BufferGeometry {
   return g;
 }
 
-/** A small tiling noise texture for the satin back. */
-function noiseTexture(): THREE.Texture {
-  const size = 128;
-  const c = document.createElement("canvas");
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext("2d")!;
-  const img = ctx.createImageData(size, size);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = 200 + Math.random() * 55;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-    img.data[i + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(6, 12);
-  return t;
-}
-
-/** A brushed-metal normal map: fine horizontal streaks, tiling. */
-function brushedNormal(): THREE.Texture {
-  const size = 256;
-  const c = document.createElement("canvas");
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext("2d")!;
-  const img = ctx.createImageData(size, size);
-  for (let y = 0; y < size; y++) {
-    // One random slope per row, jittered along it: a streak.
-    const base = (Math.random() - 0.5) * 60;
-    for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4;
-      const j = base + (Math.random() - 0.5) * 14;
-      img.data[i] = 128;
-      img.data[i + 1] = Math.max(0, Math.min(255, 128 + j));
-      img.data[i + 2] = 255;
-      img.data[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(4, 8);
-  return t;
-}
 
 /**
- * The procedural iPhone 15 (blue), 1 unit tall, centred on the origin, facing
- * +Z. Everything but the screen; the screen is added by the caller so it can
- * be shared with a loaded GLB.
- *
- * Owner, 2026-09-03, with four photos of the real device: *"Make sure the 3D
- * model of the phone has buttons and looks good from the angles. It looks
- * actually realistic, like what the phone looks like. The phone model is the
- * iPhone 15 Blue."* What is modelled, against those photos: the flat satin
- * blue-grey rails; the near-white powder-blue back with a soft gloss; the
- * raised rounded-square camera bump with two diagonal lenses in black rings,
- * a flash and a mic dot; the mute switch and the two volume pills on the left
- * rail and the power pill on the right; the bottom edge with the USB-C port
- * centred, six speaker holes each side and the two screws; the flat black
- * display bezel with the Dynamic Island. Proportions are the real ones
- * (71.6 × 147.6 × 7.8 mm), so the buttons sit where a hand expects them.
+ * The placeholder while the GLB loads (or if it is missing): a thin blue slab
+ * with the island, the Air's silhouette, nothing more. The procedural iPhone
+ * 15 that stood here was rejected — owner: *"it doesn't look like a real
+ * phone still"* — and the real model is the one path now.
  */
 function buildBody(): THREE.Group {
   const g = new THREE.Group();
@@ -239,251 +210,476 @@ function buildBody(): THREE.Group {
   const w = h * ASPECT;
   const d = w * DEPTH;
   const r = w * CORNER;
-  const mm = h / 147.6; // one millimetre
-
-  // Owner, on the first render: *"looks too fake. It looks like a plastic
-  // model… the back isn't really filled in correctly… The front also needs to
-  // look like glass."* So: brushed aluminium rails (a procedural streak normal
-  // map gives the anisotropic grain), a frosted-glass back in the powder blue
-  // with a soft sheen, and a real glass front — a reflective slab over the
-  // screen that carries the room's highlight as the phone turns.
-  const railMat = new THREE.MeshPhysicalMaterial({
-    color: 0x8fa3b8,
-    metalness: 0.9,
-    roughness: 0.35,
-    normalMap: brushedNormal(),
-    normalScale: new THREE.Vector2(0.18, 0.18),
-    clearcoat: 0.2,
-    clearcoatRoughness: 0.4,
-    envMapIntensity: 1.3,
-  });
-  const backMat = new THREE.MeshPhysicalMaterial({
-    color: 0xcfe1f2,
-    metalness: 0.0,
-    roughness: 0.55,
-    roughnessMap: noiseTexture(),
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.4,
-    sheen: 0.35,
-    sheenRoughness: 0.6,
-    sheenColor: new THREE.Color(0xffffff),
-    envMapIntensity: 1.0,
-  });
-  const black = new THREE.MeshPhysicalMaterial({
-    color: 0x07090c,
-    metalness: 0,
-    roughness: 0.05,
-    clearcoat: 1,
-    clearcoatRoughness: 0.03,
-    ior: 1.5,
-    envMapIntensity: 1.2,
-  });
-  const matte = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.7, metalness: 0.2 });
-
-  // The rails: an extruded rounded rect with bevelled edges. The flat sides
-  // are what the real 15 has; the bevel is just enough to catch a rim light.
-  const bevel = d * 0.22;
-  const body = new THREE.Mesh(
+  const slab = new THREE.Mesh(
     new THREE.ExtrudeGeometry(roundedRect(w, h, r), {
-      depth: d - bevel * 2,
+      depth: d * 0.6,
       bevelEnabled: true,
-      bevelThickness: bevel,
-      bevelSize: bevel * 0.85,
-      bevelSegments: 4,
-      curveSegments: 28,
-    }),
-    railMat,
-  );
-  body.position.z = -(d - bevel * 2) / 2;
-  g.add(body);
-
-  // The back panel, a hair proud of the rails so it reads as glass on metal.
-  const back = new THREE.Mesh(shapePlane(w * 0.975, h * 0.988, r * 0.9), backMat);
-  back.rotation.y = Math.PI;
-  back.position.z = -d / 2 - 0.0006;
-  g.add(back);
-
-  // The camera bump: top-LEFT as seen from the back, so +X in the phone's own
-  // frame (the back is viewed through a half-turn about Y).
-  const bumpSize = 36 * mm;
-  const bumpX = w / 2 - bumpSize / 2 - 4 * mm;
-  const bumpY = h / 2 - bumpSize / 2 - 4 * mm;
-  const bumpDepth = 2.2 * mm;
-  const bump = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(roundedRect(bumpSize, bumpSize, bumpSize * 0.32), {
-      depth: bumpDepth,
-      bevelEnabled: true,
-      bevelThickness: 0.6 * mm,
-      bevelSize: 0.6 * mm,
+      bevelThickness: d * 0.2,
+      bevelSize: d * 0.2,
       bevelSegments: 3,
-      curveSegments: 20,
+      curveSegments: 24,
     }),
-    new THREE.MeshPhysicalMaterial({
-      color: 0xd6e4f1,
-      metalness: 0.05,
-      roughness: 0.3,
-      clearcoat: 0.8,
-      clearcoatRoughness: 0.25,
-    }),
+    new THREE.MeshPhysicalMaterial({ color: 0x9fb8d6, metalness: 0.7, roughness: 0.4 }),
   );
-  bump.rotation.y = Math.PI;
-  bump.position.set(bumpX, bumpY, -d / 2);
-  g.add(bump);
-
-  const ringMat = new THREE.MeshPhysicalMaterial({ color: 0x15181c, metalness: 0.6, roughness: 0.35 });
-  const lensMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0a1626,
-    metalness: 0.3,
-    roughness: 0.06,
-    clearcoat: 1,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.5,
-  });
-  const lensR = 6.2 * mm;
-  const lensFace = -d / 2 - bumpDepth - 0.6 * mm;
-  for (const [ox, oy] of [
-    [-7.5 * mm, 7.5 * mm],
-    [7.5 * mm, -7.5 * mm],
-  ]) {
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(lensR * 1.3, lensR * 1.3, 1.2 * mm, 40), ringMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.set(bumpX + ox, bumpY + oy, lensFace - 0.6 * mm);
-    g.add(ring);
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(lensR, lensR, 0.6 * mm, 40), lensMat);
-    lens.rotation.x = Math.PI / 2;
-    lens.position.set(bumpX + ox, bumpY + oy, lensFace - 1.3 * mm);
-    g.add(lens);
-  }
-  const flash = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.6 * mm, 2.6 * mm, 0.4 * mm, 24),
-    new THREE.MeshPhysicalMaterial({ color: 0xf1ecdc, roughness: 0.25, clearcoat: 1 }),
+  slab.position.z = -d * 0.3;
+  g.add(slab);
+  const glass = new THREE.Mesh(
+    shapePlane(w * 0.975, h * 0.988, r * 0.9),
+    new THREE.MeshPhysicalMaterial({ color: 0x07090c, roughness: 0.05, clearcoat: 1 }),
   );
-  flash.rotation.x = Math.PI / 2;
-  flash.position.set(bumpX + 8.5 * mm, bumpY + 9 * mm, lensFace - 0.2 * mm);
-  g.add(flash);
-  const mic = new THREE.Mesh(new THREE.CylinderGeometry(0.9 * mm, 0.9 * mm, 0.4 * mm, 16), matte);
-  mic.rotation.x = Math.PI / 2;
-  mic.position.set(bumpX - 9 * mm, bumpY - 9 * mm, lensFace - 0.2 * mm);
-  g.add(mic);
-
-  // The buttons: pills standing proud of the rails. Left rail (−X, front
-  // view): mute switch, volume up, volume down. Right rail: power. Heights are
-  // measured from the top of the device, as on the real phone.
-  const button = (x: number, top: number, len: number, wide: number) => {
-    const m = new THREE.Mesh(new THREE.CapsuleGeometry(wide / 2, len - wide, 4, 12), railMat);
-    m.position.set(x, h / 2 - top - len / 2, 0);
-    return m;
-  };
-  const proud = 0.9 * mm;
-  const pillW = d * 0.42;
-  g.add(button(-(w / 2) - proud + pillW / 2, 27 * mm, 5.5 * mm, pillW));
-  g.add(button(-(w / 2) - proud + pillW / 2, 38 * mm, 11 * mm, pillW));
-  g.add(button(-(w / 2) - proud + pillW / 2, 52 * mm, 11 * mm, pillW));
-  g.add(button(w / 2 + proud - pillW / 2, 42 * mm, 17 * mm, pillW));
-
-  // The bottom edge: the USB-C port centred, six speaker holes each side, two
-  // screws beside the port. Flat details facing −Y.
-  const down = (mesh: THREE.Mesh) => {
-    mesh.rotation.x = Math.PI / 2;
-    mesh.position.y = -h / 2 - 0.0005;
-    return mesh;
-  };
-  const port = down(new THREE.Mesh(shapePlane(9 * mm, d * 0.45, d * 0.2), matte));
-  port.position.x = 0;
-  g.add(port);
-  for (const side of [-1, 1]) {
-    for (let k = 0; k < 6; k++) {
-      const hole = down(new THREE.Mesh(new THREE.CircleGeometry(0.55 * mm, 12), matte));
-      hole.position.x = side * (10 * mm + k * 1.9 * mm);
-      g.add(hole);
-    }
-    const screw = down(new THREE.Mesh(new THREE.CircleGeometry(0.7 * mm, 12), matte));
-    screw.position.x = side * 7 * mm;
-    g.add(screw);
-  }
-
-  // The front: black glass edge to edge, which is also the bezel around the
-  // screen; the island is a pill of absolute black a hair above the screen.
-  const glass = new THREE.Mesh(shapePlane(w * 0.975, h * 0.988, r * 0.9), black);
   glass.position.z = d / 2 + 0.0006;
   g.add(glass);
+  return g;
+}
 
-  const islandW = 26 * mm;
-  const islandH = 7 * mm;
-  const island = new THREE.Mesh(
-    shapePlane(islandW, islandH, islandH / 2),
-    new THREE.MeshBasicMaterial({ color: 0x000000 }),
+/** The apple mark, drawn: a bitten apple with a leaf, white on transparent. */
+function appleMark(): THREE.Texture {
+  const W = 256;
+  const H = 300;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.ellipse(96, 178, 84, 96, 0, 0, Math.PI * 2);
+  ctx.ellipse(160, 178, 84, 96, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.beginPath();
+  ctx.ellipse(128, 86, 22, 18, 0, 0, Math.PI * 2);
+  ctx.ellipse(128, 276, 16, 14, 0, 0, Math.PI * 2);
+  ctx.ellipse(232, 150, 46, 50, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.beginPath();
+  ctx.moveTo(136, 78);
+  ctx.quadraticCurveTo(150, 30, 196, 24);
+  ctx.quadraticCurveTo(190, 70, 136, 78);
+  ctx.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * The logo on the back of the loaded model, as a decal that CATCHES THE KEY.
+ * Owner: *"I can't even see the Apple logo, which is so light."* The model's
+ * own mark is baked into a texture at the back's tone, so a dark mirror-like
+ * decal is laid over it, centred, at the model's back plane.
+ */
+function logoDecal(backZ: number): THREE.Mesh {
+  const mm = 1 / 147.6;
+  const logo = new THREE.Mesh(
+    new THREE.PlaneGeometry(14 * mm, 17 * mm),
+    new THREE.MeshPhysicalMaterial({
+      map: appleMark(),
+      transparent: true,
+      color: 0x6f7a86,
+      metalness: 1,
+      roughness: 0.12,
+      clearcoat: 1,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.6,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    }),
   );
-  island.position.set(0, h / 2 - 11 * mm, d / 2 + 0.0024);
-  g.add(island);
+  logo.rotation.y = Math.PI;
+  logo.position.set(0, 0.06, backZ - 0.0008);
+  return logo;
+}
 
+/**
+ * THE STICKER IS THE MODEL. Owner: *"the sticker for the iPhone obviously
+ * does not match the iPhone 3D model beginning state… use a white border…
+ * during the transition the code makes it so the white border shrinks until
+ * basically it's just the phone and then the phone kind of starts spinning."*
+ * An inverted hull — the model again, unlit white, back faces only, scaled
+ * out — reads as a die-cut sticker edge from behind; `outline` in the pose
+ * scales it from full to nothing.
+ */
+function stickerOutline(model: THREE.Object3D): THREE.Group {
+  const hull = model.clone(true);
+  const white = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, toneMapped: false });
+  hull.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) m.material = white;
+  });
+  const g = new THREE.Group();
+  g.add(hull);
   return g;
 }
 
 /**
- * The screen: a rounded plane just inside the bezel, carrying the video. Sits
- * between the glass and the island.
+ * The display: the texture as emission (a screen glows; a lit map would go
+ * grey at an angle) under a clearcoat, so the room's highlight sweeps over
+ * the glass as the phone turns. Used on the model's own front-glass mesh.
  */
-function buildScreen(video: HTMLVideoElement): THREE.Mesh {
-  const h = 1;
-  const w = h * ASPECT;
-  const d = w * DEPTH;
-  const sw = w * (1 - BEZEL * 2);
-  const sh = h * (1 - BEZEL * 2 * ASPECT);
-  const tex = new THREE.VideoTexture(video);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = false;
+function screenMaterial(tex: THREE.Texture): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    color: 0x000000,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 1,
+    metalness: 0,
+    roughness: 0.06,
+    clearcoat: 1,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 1.0,
+    toneMapped: false,
+  });
+}
+
+/** Where the screen sits on the device, in units of the device's height. */
+type ScreenSpec = { w: number; h: number; r: number; z: number };
+
+/** The fallback slab's screen. */
+const SLAB_SCREEN: ScreenSpec = {
+  w: ASPECT * (1 - BEZEL * 2),
+  h: 1 - BEZEL * 2 * ASPECT,
+  r: ASPECT * (1 - BEZEL * 2) * 0.13,
+  z: (ASPECT * DEPTH) / 2 + 0.0016,
+};
+
+/**
+ * The screen: a rounded plane carrying `tex`, plus the cover glass over it —
+ * a transmissive slab that carries the room's highlight as the phone turns.
+ * Owner: *"even the 3D model doesn't look like it has glass on the front"*.
+ */
+function buildScreen(tex: THREE.Texture, spec: ScreenSpec): THREE.Group {
+  const g = new THREE.Group();
+  // The bezel: a true black inset a hair larger than the screen.
+  const bezel = new THREE.Mesh(
+    shapePlane(spec.w * 1.03, spec.h * 1.015, spec.r * 1.1),
+    new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.6 }),
+  );
+  bezel.position.z = spec.z - 0.0004;
+  g.add(bezel);
   const screen = new THREE.Mesh(
-    shapePlane(sw, sh, sw * 0.13),
+    shapePlane(spec.w, spec.h, spec.r),
     new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }),
   );
-  screen.position.z = d / 2 + 0.0016;
-  // The cover glass: a near-clear reflective slab over the whole front, so the
-  // room's highlight sweeps across the screen as the phone turns.
+  screen.position.z = spec.z;
+  g.add(screen);
   const cover = new THREE.Mesh(
-    shapePlane(w * 0.975, h * 0.988, w * CORNER * 0.9),
+    shapePlane(spec.w * 1.03, spec.h * 1.015, spec.r * 1.1),
     new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      metalness: 0.0,
-      roughness: 0.04,
+      metalness: 0,
+      roughness: 0.03,
       transmission: 1,
-      thickness: 0.2,
+      thickness: 0.04,
       ior: 1.5,
       transparent: true,
-      opacity: 1,
       clearcoat: 1,
       clearcoatRoughness: 0.02,
-      envMapIntensity: 1.4,
+      envMapIntensity: 2.0,
       depthWrite: false,
     }),
   );
-  cover.position.z = d / 2 + 0.003;
-  screen.add(cover);
-  cover.position.z = 0.0014;
-  return screen;
+  cover.position.z = spec.z + 0.0012;
+  g.add(cover);
+  return g;
 }
 
-/** Try the drop-in GLB; resolve null when it is not there. */
-async function loadModel(): Promise<THREE.Group | null> {
+/**
+ * THE REELS, DRAWN. Owner: *"the images are supposed to be like swiping in
+ * terms of the reels, right? On the 3D model it's just like cutting to the
+ * new images. It's not swiping."* An offscreen canvas holds the current reel
+ * and the next one as a vertical strip, translated by a spring-smoothed reel
+ * position, so each reel SWIPES up like Instagram — snaps at the end, and
+ * rubber-bands past the first and last. The caption, the rail and the island
+ * are drawn on top. `<video>` takes over when the owner's recording lands at
+ * `/landing/devices/phone-screen.mp4` (see `pickScreen`).
+ */
+const REEL_DIR = "/landing/inspiration";
+const REELS = [
+  ["04.jpg", "rojeru_", "13.3M"],
+  ["12.jpg", "alfonsostudy", "5.1M"],
+  ["20.jpg", "jacob.scruggmp4", "3.0M"],
+  ["28.jpg", "raga_here5", "1.4M"],
+  ["36.jpg", "joe.investss", "435K"],
+  ["44.jpg", "gabeknowsit", "208K"],
+  ["52.jpg", "kenkive", "79K"],
+  ["64.jpg", "savhacks0", "36K"],
+  ["78.jpg", "buildingwmaria", "12K"],
+] as const;
+
+class ReelScreen {
+  readonly texture: THREE.CanvasTexture;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly imgs: HTMLImageElement[];
+  private pos = 0;
+  private last = -1;
+  static readonly W = 540;
+  static readonly H = 1170;
+
+  constructor() {
+    this.canvas = document.createElement("canvas");
+    this.canvas.width = ReelScreen.W;
+    this.canvas.height = ReelScreen.H;
+    this.ctx = this.canvas.getContext("2d")!;
+    this.imgs = REELS.map(([file]) => {
+      const im = new Image();
+      im.decoding = "async";
+      im.src = `${REEL_DIR}/${file}`;
+      im.onload = () => {
+        this.last = -1;
+      };
+      return im;
+    });
+    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture.minFilter = THREE.LinearFilter;
+    this.texture.generateMipmaps = false;
+    this.draw();
+  }
+
+  /** Move toward `target` (a reel index, fractional) and redraw if it moved. */
+  step(target: number, dt: number) {
+    const max = REELS.length - 1;
+    // Rubber-band: past the ends the target is pulled back toward the edge.
+    const t = target < 0 ? target * 0.25 : target > max ? max + (target - max) * 0.25 : target;
+    const k = 1 - Math.exp(-dt / 110);
+    this.pos += (t - this.pos) * k;
+    if (Math.abs(this.pos - this.last) < 0.0015) return;
+    this.last = this.pos;
+    this.draw();
+    this.texture.needsUpdate = true;
+  }
+
+  private cover(im: HTMLImageElement, y: number) {
+    const { W, H } = ReelScreen;
+    if (!im.complete || !im.naturalWidth) {
+      this.ctx.fillStyle = "#111";
+      this.ctx.fillRect(0, y, W, H);
+      return;
+    }
+    const s = Math.max(W / im.naturalWidth, H / im.naturalHeight);
+    const dw = im.naturalWidth * s;
+    const dh = im.naturalHeight * s;
+    this.ctx.drawImage(im, (W - dw) / 2, y + (H - dh) / 2, dw, dh);
+  }
+
+  private chrome(i: number, y: number) {
+    const { W, H } = ReelScreen;
+    const ctx = this.ctx;
+    const grad = ctx.createLinearGradient(0, y + H * 0.62, 0, y + H);
+    grad.addColorStop(0, "rgba(0,0,0,0)");
+    grad.addColorStop(1, "rgba(0,0,0,0.72)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, y + H * 0.62, W, H * 0.38);
+    const [, handle, views] = REELS[Math.max(0, Math.min(REELS.length - 1, i))];
+    ctx.fillStyle = "#fff";
+    ctx.font = "600 27px Inter, system-ui, sans-serif";
+    ctx.fillText(`@${handle}`, 24, y + H - 74);
+    ctx.globalAlpha = 0.8;
+    ctx.font = "400 22px Inter, system-ui, sans-serif";
+    ctx.fillText(views, 24, y + H - 40);
+    ctx.globalAlpha = 1;
+    // The rail: heart, comment, share as simple marks.
+    const rx = W - 44;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#fff";
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(rx - 7, y + H - 190, 9, Math.PI, 0);
+    ctx.arc(rx + 7, y + H - 190, 9, Math.PI, 0);
+    ctx.lineTo(rx, y + H - 172);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(rx, y + H - 128, 13, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(rx - 14, y + H - 66);
+    ctx.lineTo(rx + 14, y + H - 78);
+    ctx.lineTo(rx - 4, y + H - 52);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private draw() {
+    const { W, H } = ReelScreen;
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, W, H);
+    const i = Math.floor(this.pos);
+    const frac = this.pos - i;
+    const y0 = -frac * H;
+    for (const [k, y] of [
+      [i, y0],
+      [i + 1, y0 + H],
+    ] as const) {
+      if (k < 0 || k >= REELS.length) {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, y, W, H);
+        continue;
+      }
+      this.cover(this.imgs[k], y);
+      this.chrome(k, y);
+    }
+    // The scrub bar for the reel in view.
+    ctx.fillStyle = "rgba(255,255,255,0.25)";
+    ctx.fillRect(16, H - 12, W - 32, 4);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(16, H - 12, (W - 32) * frac, 4);
+    // The island.
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - 66, 22, 132, 36, 18);
+    ctx.fill();
+  }
+}
+
+/** The owner's recording, if it has landed (a scroll-scrubbed VideoTexture). */
+async function pickScreen(): Promise<{ texture?: THREE.Texture; video?: HTMLVideoElement }> {
+  try {
+    const head = await fetch(SCREEN_SRC, { method: "HEAD" });
+    if (head.ok && /video/.test(head.headers.get("content-type") ?? "")) {
+      const video = document.createElement("video");
+      video.src = SCREEN_SRC;
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "auto";
+      video.crossOrigin = "anonymous";
+      video.load();
+      const tex = new THREE.VideoTexture(video);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.minFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      return { texture: tex, video };
+    }
+  } catch {
+    /* no recording yet */
+  }
+  return {};
+}
+
+/**
+ * Load the model, normalise it to 1 unit tall facing +Z, and work out where
+ * the screen is: the largest glass mesh across the front is the display's
+ * cover (`Glass_-_Heavy_Color` on the Air); our screen plane sits a hair in
+ * front of it, inset for the bezel. The model's own materials are kept — the
+ * Air ships in its blue.
+ */
+async function loadModel(): Promise<{ group: THREE.Group; screen: ScreenSpec; front: THREE.Mesh | null } | null> {
   try {
     const head = await fetch(GLB_SRC, { method: "HEAD" });
     if (!head.ok) return null;
-    const gltf = await new GLTFLoader().loadAsync(GLB_SRC);
+    const draco = new DRACOLoader();
+    draco.setDecoderPath("/landing/devices/draco/");
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(draco);
+    if (process.env.NODE_ENV !== "production") {
+      loader.manager.onError = (url) => console.warn("[phone3d] load error", url.slice(-48));
+    }
+    const gltf = await loader.loadAsync(GLB_SRC);
+    draco.dispose();
     const root = gltf.scene;
-    // Normalise: 1 unit tall, centred, facing +Z (the GLB's own +Z).
-    const box = new THREE.Box3().setFromObject(root);
+
+    // Orient: height = longest axis → Y; the camera side is the thick side,
+    // so the front (the thin, flat side) faces +Z.
+    const size0 = new THREE.Vector3();
+    const box0 = new THREE.Box3().setFromObject(root);
+    box0.getSize(size0);
+    const axes = [size0.x, size0.y, size0.z];
+    const longest = axes.indexOf(Math.max(...axes));
+    const shortest = axes.indexOf(Math.min(...axes));
+    const wrap = new THREE.Group();
+    wrap.add(root);
+    if (longest === 0) wrap.rotation.z = Math.PI / 2;
+    else if (longest === 2) wrap.rotation.x = -Math.PI / 2;
+    if (longest !== 0 && shortest === 0) wrap.rotation.y = Math.PI / 2;
+    wrap.updateMatrixWorld(true);
+
+    // The front glass: the largest mesh whose material is glass.
+    let front: THREE.Mesh | null = null;
+    let frontArea = 0;
+    const wsize = new THREE.Vector3();
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const name = `${m.name} ${mats.map((x) => x.name).join(" ")}`.toLowerCase();
+      if (!/glass|screen|display/.test(name)) return;
+      new THREE.Box3().setFromObject(m).getSize(wsize);
+      const dims = [wsize.x, wsize.y, wsize.z].sort((a, b) => b - a);
+      const area = dims[0] * dims[1];
+      if (area > frontArea) {
+        front = m;
+        frontArea = area;
+      }
+    });
+
+    // Materials: the model's own blue stays, but its glass renders as a white
+    // sheet under a studio environment, so the front cover becomes black
+    // glass (our screen and bezel sit over the display area; what is left of
+    // it is the bezel ring) and every other material takes a softer
+    // reflection so the anodised blue reads as blue, not as white.
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      m.material = mats.map((x) => {
+        const std = x as THREE.MeshStandardMaterial;
+        // The front glass becomes THE SCREEN (see `screenMaterial`): our
+        // texture is mapped onto the model's own face, nothing stands proud
+        // of it. Owner: *"our screen quad is a separate slab floating in
+        // front of the model's face"* — it was; it is not any more.
+        if (m === front) return std;
+        if ("envMapIntensity" in std) std.envMapIntensity = 0.45;
+        if (/glass/i.test(x.name) && "transmission" in std) {
+          (std as THREE.MeshPhysicalMaterial).transmission = 0;
+          std.transparent = false;
+          std.opacity = 1;
+        }
+        return std;
+      });
+      if (m.material.length === 1) m.material = m.material[0];
+    });
+
+    // Face the screen at the camera: if the front glass sits behind the
+    // model's middle it is facing −Z, so turn the model a half-turn about Y.
+    if (front) {
+      const mid = new THREE.Vector3();
+      new THREE.Box3().setFromObject(wrap).getCenter(mid);
+      const fc = new THREE.Vector3();
+      new THREE.Box3().setFromObject(front as THREE.Mesh).getCenter(fc);
+      if (fc.z < mid.z) {
+        wrap.rotation.y += Math.PI;
+        wrap.updateMatrixWorld(true);
+      }
+    }
+    const box = new THREE.Box3().setFromObject(wrap);
     const size = new THREE.Vector3();
     const centre = new THREE.Vector3();
     box.getSize(size);
     box.getCenter(centre);
-    root.position.sub(centre);
     const g = new THREE.Group();
-    g.add(root);
+    g.add(wrap);
+    wrap.position.sub(centre);
     g.scale.setScalar(1 / size.y);
-    return g;
-  } catch {
+    wrap.updateMatrixWorld(true);
+
+    // The screen, in the normalised frame: the front glass's box (or the
+    // model's) inset by a bezel; its front z plus a hair.
+    const fb = front ? new THREE.Box3().setFromObject(front as THREE.Mesh) : box;
+    const fsize = new THREE.Vector3();
+    fb.getSize(fsize);
+    const k = 1 / size.y;
+    const inset = fsize.x * 0.035;
+    const screen: ScreenSpec = {
+      w: (fsize.x - inset * 2) * k,
+      h: (fsize.y - inset * 2) * k,
+      r: (fsize.x - inset * 2) * k * 0.14,
+      z: (fb.max.z - centre.z) * k + 0.0012,
+    };
+    return { group: g, screen, front: front as THREE.Mesh | null };
+  } catch (err) {
+    if (process.env.NODE_ENV !== "production") console.warn("[phone3d] GLB not used:", err);
     return null;
   }
 }
@@ -500,14 +696,20 @@ type Pose = {
   rx: number;
   ry: number;
   rz: number;
-  /** Seconds into the screen video. */
+  /** Seconds into the screen video (when `screen` is "video"). */
   t: number;
+  /** What the glass shows: the owner's recording, or the drawn reels. */
+  screen: "video" | "reels";
   /** The pointer can spin it. */
   interactive: boolean;
+  /** The sticker's white die-cut edge, 1 = full, 0 = none. */
+  outline?: number;
 };
 
 type Layout = {
   nav: number;
+  /** The statement section's top — the earliest the phone may exist. */
+  stTop: number;
   wsTop: number;
   wsH: number;
   rbTop: number;
@@ -522,7 +724,9 @@ type Layout = {
 function readLayout(): Layout | null {
   const ws = document.getElementById("word-stack");
   const front = document.querySelector<HTMLElement>("[data-ribbon-front]");
-  const rb = front?.closest("section") ?? null;
+  // The near-half canvas is portalled to <body>, so the section is found by
+  // its own marker, not by walking up from the canvas.
+  const rb = document.querySelector<HTMLElement>("[data-brand-ribbon]");
   if (!ws || !rb) return null;
   const nav =
     Number.parseFloat(
@@ -530,9 +734,12 @@ function readLayout(): Layout | null {
     ) || 56;
   const wsR = ws.getBoundingClientRect();
   const rbR = rb.getBoundingClientRect();
+  const st = document.querySelector<HTMLElement>("[data-statement-progress]");
+  const stTop = st ? st.getBoundingClientRect().top + window.scrollY : wsR.top + window.scrollY;
   const phones = ws.querySelectorAll<HTMLElement>("[data-scene-phone]");
   return {
     nav,
+    stTop,
     wsTop: wsR.top + window.scrollY,
     wsH: wsR.height,
     rbTop: rbR.top + window.scrollY,
@@ -561,9 +768,14 @@ function poseAt(
   W: number,
   H: number,
   spin: number,
+  tilt: number,
   hover: { y: number; rz: number },
 ): Pose {
-  const hidden: Pose = { visible: false, x: 0, y: 0, h: 1, rx: 0, ry: 0, rz: 0, t: 0, interactive: false };
+  const hidden: Pose = { visible: false, x: 0, y: 0, h: 1, rx: 0, ry: 0, rz: 0, t: 0, screen: "video", interactive: false };
+  // ⛔ THE HARD WINDOW. Outside the statement's track and the ribbon's track
+  // the phone does not exist, whatever the phases below would compute: never
+  // over the hero, the checkerboard, the cards or the pricing.
+  if (scrollY < L.stTop || scrollY >= L.rbTop + L.rbH - H) return hidden;
   const restH = H * (W <= COMPACT_MAX_WIDTH ? RIBBON_HEIGHT.compact : RIBBON_HEIGHT.wide);
   const centre = { x: W / 2, y: L.nav + (H - L.nav) / 2 };
 
@@ -580,10 +792,11 @@ function poseAt(
       x: centre.x,
       y: centre.y + hover.y + exit * H * 1.5,
       h: restH,
-      rx: 0,
+      rx: tilt,
       ry: REST.y + spin + exit * 720,
       rz: REST.z + hover.rz,
       t: reelT,
+      screen: "reels",
       interactive: e === 0,
     };
   }
@@ -595,7 +808,6 @@ function poseAt(
   if (flood >= f0 && L.scenePhone) {
     const s = rectOf(L.scenePhone);
     const t = easeInOut(clamp01((flood - f0) / (f1 - f0)));
-    const screenT = lerp(SCREEN_CUES.saved, SCREEN_CUES.reels, t);
     return {
       visible: true,
       x: lerp(s.x, centre.x, t),
@@ -604,13 +816,33 @@ function poseAt(
       rx: 360 * t,
       ry: (360 + REST.y) * t,
       rz: REST.z * t,
-      t: screenT,
+      t: WORD_STACK_VIDEO.posting[1],
+      screen: "video",
       interactive: false,
     };
   }
 
-  // 2. Inside the word stack: the DOM scenes own the phone.
-  if (scrollY >= L.wsTop) return hidden;
+  // 2. Parked on the word stack's left panel for the whole section, the
+  //    recording scrubbed by the words' own progress, and the visitor's hand
+  //    on it. Owner: *"allow me to kinda play with the phone, like drag it
+  //    around, like spin it horizontally. For vertically just allow me to
+  //    tilt it."* The drag nests inside the scroll pose: `spin` about Y,
+  //    `tilt` about X, both springing home when let go.
+  if (scrollY >= L.wsTop - L.nav && L.scenePhone) {
+    const s = rectOf(L.scenePhone);
+    return {
+      visible: true,
+      x: s.x,
+      y: s.y,
+      h: s.h,
+      rx: tilt,
+      ry: spin,
+      rz: 0,
+      t: videoTimeForProgress(contentProgress(clamp01(wsP))),
+      screen: "video",
+      interactive: true,
+    };
+  }
 
   // 1. From the statement's sticker to the first scene phone. The statement
   //    writes its exit (0..1) on its own section; the sticker hides itself
@@ -623,7 +855,7 @@ function poseAt(
     const exit = Number.parseFloat(
       L.sticker.closest("[data-statement-progress]")?.getAttribute("data-statement-progress") ?? "",
     );
-    if (!Number.isFinite(exit) || exit < STICKER_HANDOFF[0]) return hidden;
+    if (!Number.isFinite(exit) || exit <= 0) return hidden;
     const a = rectOf(L.sticker);
     const ph = L.scenePhone.getBoundingClientRect();
     const st = L.stage.getBoundingClientRect();
@@ -632,7 +864,8 @@ function poseAt(
       y: L.nav + (ph.top - st.top) + ph.height / 2,
       h: ph.height,
     };
-    const angle = Number.parseFloat(L.sticker.dataset.rotate ?? "0") || 0;
+    const angle = Number.parseFloat(L.sticker.dataset.rotate ?? "0") || STICKER_TILT_DEG;
+    // Still at the sticker's pose through its fade, then the turn and travel.
     const t = easeInOut(clamp01((exit - STICKER_HANDOFF[0]) / (STICKER_HANDOFF[1] - STICKER_HANDOFF[0])));
     return {
       visible: true,
@@ -640,22 +873,32 @@ function poseAt(
       y: lerp(a.y, b.y, t),
       h: lerp(a.h, b.h, t),
       rx: 0,
-      ry: 360 * t,
+      // Back to the camera at the sticker (180°), a half-turn to the front.
+      ry: 180 + 180 * t,
       rz: lerp(angle, 0, t),
-      t: SCREEN_CUES.saved,
+      t: WORD_STACK_VIDEO.inspo[0],
+      screen: "video",
       interactive: false,
+      outline: 1 - clamp01(t / 0.1),
     };
   }
   return hidden;
 }
 
-/** Pointer drag → degrees about Y, with a throw and a settle back to rest. */
+/**
+ * Pointer drag → a turn about Y (free, with a throw) and a tilt about X
+ * (clamped to ±18°), both springing home ~2s after release. Keyboard arrows
+ * do the same. `touch-action: pan-y` on the hit box leaves the page's own
+ * vertical scroll alone.
+ */
+const TILT_MAX = 18;
 function useDragSpin(hit: React.RefObject<HTMLDivElement | null>) {
   const spin = useRef(0);
+  const tilt = useRef(0);
   const vel = useRef(0);
   const dragging = useRef(false);
   const idleSince = useRef(0);
-  const last = useRef({ x: 0, t: 0 });
+  const last = useRef({ x: 0, y: 0, t: 0 });
 
   useEffect(() => {
     const el = hit.current;
@@ -663,17 +906,19 @@ function useDragSpin(hit: React.RefObject<HTMLDivElement | null>) {
     const down = (e: PointerEvent) => {
       dragging.current = true;
       vel.current = 0;
-      last.current = { x: e.clientX, t: e.timeStamp };
+      last.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
       el.setPointerCapture(e.pointerId);
     };
     const move = (e: PointerEvent) => {
       if (!dragging.current) return;
       const dx = e.clientX - last.current.x;
+      const dy = e.clientY - last.current.y;
       const dt = Math.max(1, e.timeStamp - last.current.t);
       const dDeg = dx * 0.45;
       spin.current += dDeg;
       vel.current = dDeg / dt;
-      last.current = { x: e.clientX, t: e.timeStamp };
+      tilt.current = Math.max(-TILT_MAX, Math.min(TILT_MAX, tilt.current - dy * 0.25));
+      last.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
     };
     const up = (e: PointerEvent) => {
       if (!dragging.current) return;
@@ -681,31 +926,44 @@ function useDragSpin(hit: React.RefObject<HTMLDivElement | null>) {
       idleSince.current = performance.now();
       if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
     };
+    const key = (e: KeyboardEvent) => {
+      const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+      const dy = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
+      if (!dx && !dy) return;
+      e.preventDefault();
+      spin.current += dx * 18;
+      tilt.current = Math.max(-TILT_MAX, Math.min(TILT_MAX, tilt.current + dy * 6));
+      idleSince.current = performance.now();
+    };
     el.addEventListener("pointerdown", down);
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
+    el.addEventListener("keydown", key);
     return () => {
       el.removeEventListener("pointerdown", down);
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
+      el.removeEventListener("keydown", key);
     };
   }, [hit]);
 
-  /** Advance the physics by `dt` ms and return the current turn. */
+  /** Advance the physics by `dt` ms; returns the current turn and tilt. */
   const step = (dt: number, now: number) => {
     if (!dragging.current) {
-      // The throw: velocity decays over ~1s.
       if (Math.abs(vel.current) > 0.0005) {
+        // The throw: velocity decays over ~1s.
         spin.current += vel.current * dt;
         vel.current *= Math.pow(0.05, dt / 1000);
-      } else if (now - idleSince.current > 2000 && Math.abs(spin.current) > 0.05) {
+      } else if (now - idleSince.current > 2000) {
         // Ease home once left alone.
-        spin.current *= Math.pow(0.02, dt / 1000);
+        const k = Math.pow(0.02, dt / 1000);
+        if (Math.abs(spin.current) > 0.05) spin.current *= k;
+        if (Math.abs(tilt.current) > 0.05) tilt.current *= k;
       }
     }
-    return spin.current;
+    return { spin: spin.current, tilt: tilt.current };
   };
   return step;
 }
@@ -721,58 +979,126 @@ export default function Phone3D() {
     const host = hostRef.current;
     const hit = hitRef.current;
     if (!host || !hit) return;
+    // ⚠️ ONE RENDERER. Owner: *"why is there a duplicate?"* — a double-invoked
+    // effect (StrictMode, a hot reload mid-cleanup) must never leave two
+    // canvases drawing two phones. If this host already carries one, reuse
+    // nothing and bail; the previous effect's cleanup removes it.
+    if (host.querySelector("canvas")) return;
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: "high-performance" });
+      renderer = new THREE.WebGLRenderer({
+        alpha: true,
+        antialias: true,
+        powerPreference: "high-performance",
+        // Dev only: lets the proof harness read the drawn phone's box back.
+        preserveDrawingBuffer: process.env.NODE_ENV !== "production",
+      });
     } catch {
       return;
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.0;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    const key = new THREE.DirectionalLight(0xfff4e6, 2.2);
-    key.position.set(-0.6, 1, 1.2);
+    // Owner: *"There should be more dramatic lighting on the 3D model."* A
+    // strong key from the top-left with a visible falloff across the back, a
+    // cool rim on the right edge, and little ambient so the shadows are deep.
+    const key = new THREE.DirectionalLight(0xfff1e0, 3.4);
+    key.position.set(-1.2, 1.4, 1.0);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0xcfe1ff, 1.4);
-    rim.position.set(1.2, 0.2, -0.8);
+    const rim = new THREE.DirectionalLight(0xbcd4ff, 2.0);
+    rim.position.set(1.4, 0.3, -0.6);
     scene.add(rim);
-    const fill = new THREE.HemisphereLight(0xffffff, 0x223355, 0.5);
+    const fill = new THREE.HemisphereLight(0xffffff, 0x0b1a33, 0.22);
     scene.add(fill);
 
     const camera = new THREE.PerspectiveCamera(30, 1, 1, PERSPECTIVE_PX * 4);
     camera.position.z = PERSPECTIVE_PX;
 
-    // The screen video. Never plays; it is seeked.
-    const video = document.createElement("video");
-    video.src = SCREEN_SRC;
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = "auto";
-    video.crossOrigin = "anonymous";
-    video.load();
-
     const phone = new THREE.Group();
     // ZXY: rotateZ · rotateX · rotateY, the same composition the DOM phone had.
     phone.rotation.order = "ZXY";
-    const body = buildBody();
+    let body: THREE.Object3D = buildBody();
     phone.add(body);
-    phone.add(buildScreen(video));
+    let screenGroup: THREE.Group | null = null;
+    let screenMat: THREE.MeshBasicMaterial | null = null;
+    let video: HTMLVideoElement | undefined;
+    let videoTex: THREE.Texture | undefined;
+    const reels = new ReelScreen();
+    const reelsTex = reels.texture;
+    let disposed = false;
+    let frontMesh: THREE.Mesh | null = null;
+    let currentTex: THREE.Texture | null = null;
+    let outline: THREE.Group | null = null;
+    const orient = (tex: THREE.Texture) => {
+      // The model's front-glass UVs run the other way: un-mirror the image.
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.repeat.x = -1;
+      tex.offset.x = 1;
+      tex.needsUpdate = true;
+    };
+    const applyScreen = (tex: THREE.Texture) => {
+      if (frontMesh) {
+        orient(tex);
+        const mat = frontMesh.material as THREE.MeshPhysicalMaterial;
+        mat.emissiveMap = tex;
+        mat.needsUpdate = true;
+      } else if (screenMat) {
+        screenMat.map = tex;
+        screenMat.needsUpdate = true;
+      }
+    };
+    const mountScreen = (spec: ScreenSpec) => {
+      if (screenGroup) phone.remove(screenGroup);
+      screenGroup = buildScreen(videoTex ?? reelsTex, spec);
+      screenMat = (screenGroup.children[1] as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      phone.add(screenGroup);
+    };
+    mountScreen(SLAB_SCREEN);
+    void pickScreen().then((s) => {
+      if (disposed) return;
+      video = s.video;
+      videoTex = s.video ? s.texture : undefined;
+      return loadModel().then((glb) => {
+        if (disposed) return;
+        if (glb) {
+          phone.remove(body);
+          body = glb.group;
+          phone.add(body);
+          const bb = new THREE.Box3().setFromObject(glb.group);
+          phone.add(logoDecal(bb.min.z));
+          outline = stickerOutline(glb.group);
+          phone.add(outline);
+          if (glb.front) {
+            // The screen IS the model's front glass: flush, clipped by the
+            // mesh's own outline, no slab. The plane path is only for the slab.
+            if (screenGroup) phone.remove(screenGroup);
+            screenGroup = null;
+            screenMat = null;
+            frontMesh = glb.front;
+            frontMesh.material = screenMaterial(videoTex ?? reelsTex);
+            applyScreen(videoTex ?? reelsTex);
+          } else {
+            mountScreen(glb.screen);
+          }
+          if (process.env.NODE_ENV !== "production") {
+            (window as unknown as { __phone3dScreen?: ScreenSpec }).__phone3dScreen = glb.screen;
+          }
+        } else {
+          mountScreen(SLAB_SCREEN);
+        }
+      });
+    }).catch((err: unknown) => {
+      if (process.env.NODE_ENV !== "production") console.warn("[phone3d] mount failed:", err);
+    });
     phone.visible = false;
     scene.add(phone);
-
-    let disposed = false;
-    void loadModel().then((glb) => {
-      if (disposed || !glb) return;
-      phone.remove(body);
-      phone.add(glb);
-    });
 
     let W = window.innerWidth;
     let H = window.innerHeight;
@@ -803,22 +1129,34 @@ export default function Phone3D() {
     let domHidden = false;
     let lastT = -1;
     let seekPending = false;
-    video.addEventListener("seeked", () => {
+    const onSeeked = () => {
       seekPending = false;
-    });
+    };
+    // (attached once the video exists — see pickScreen)
+    const seekWatch = window.setInterval(() => {
+      if (video) {
+        video.addEventListener("seeked", onSeeked);
+        window.clearInterval(seekWatch);
+      }
+    }, 250);
 
     let raf = 0;
+    let wasVisible = false;
     let prev = performance.now();
     const pinnedSince = { t: 0, was: false };
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(64, now - prev);
       prev = now;
-      if (!layout) {
-        layout = readLayout();
-        return;
-      }
-      const spin = stepSpin(dt, now);
+      // ⚠️ RE-MEASURED EVERY FRAME. Owner: *"it going all over the place and
+      // not sizing properly and going to different sections"* — a layout read
+      // once at mount was stale whenever a section above finished laying out
+      // later (fonts, images, a hot reload), and every keyframe then pointed
+      // at the wrong scroll. Three rects a frame is nothing; a wrong one is
+      // the phone over the hero.
+      layout = readLayout();
+      if (!layout) return;
+      const { spin, tilt } = stepSpin(dt, now);
       // The levitation clock starts from rest the moment the ribbon pins.
       const scrollY = window.scrollY;
       const pinned = scrollY >= layout.rbTop - layout.nav;
@@ -828,7 +1166,7 @@ export default function Phone3D() {
       const hover = { y: -Math.sin(ph) * 8, rz: -Math.sin(ph) * 1.4 };
 
       const forced = process.env.NODE_ENV !== "production" ? (window as unknown as { __phone3d?: Partial<Pose> }).__phone3d : undefined;
-      const p = forced ? { ...poseAt(layout, scrollY, W, H, spin, hover), ...forced } : poseAt(layout, scrollY, W, H, spin, hover);
+      const p = forced ? { ...poseAt(layout, scrollY, W, H, spin, tilt, hover), ...forced } : poseAt(layout, scrollY, W, H, spin, tilt, hover);
       // The DOM phones hide while this one owns the rect.
       const wantHidden = p.visible && scrollY < layout.rbTop - layout.nav;
       if (wantHidden !== domHidden) {
@@ -840,8 +1178,23 @@ export default function Phone3D() {
       }
       phone.visible = p.visible;
       hit.style.display = p.interactive ? "block" : "none";
-      if (!p.visible) return;
+      if (!p.visible) {
+        // ⚠️ CLEAR THE LAST FRAME. Skipping the render leaves the previous
+        // drawing on the canvas — a ghost phone over whatever section is under
+        // it (measured: the phone's box still read back on the checkerboard's
+        // first frame). One clear on the way out, then nothing until it is
+        // back.
+        if (wasVisible) renderer.clear();
+        wasVisible = false;
+        return;
+      }
+      wasVisible = true;
 
+      if (outline) {
+        const o = p.outline ?? 0;
+        outline.visible = o > 0.001;
+        outline.scale.setScalar(1 + 0.06 * o);
+      }
       phone.position.set(p.x - W / 2, H / 2 - p.y, 0);
       phone.scale.setScalar(p.h);
       phone.rotation.set(deg(p.rx), deg(p.ry), deg(p.rz));
@@ -851,14 +1204,66 @@ export default function Phone3D() {
         hit.style.width = `${w}px`;
         hit.style.height = `${p.h}px`;
       }
-      if (video.readyState >= 1 && !seekPending && Math.abs(p.t - lastT) > 1 / 30) {
+      // The glass shows the recording in the word stack and the drawn reels
+      // on the ribbon; the screen's map follows the pose.
+      {
+        const want = p.screen === "reels" ? reelsTex : videoTex ?? reelsTex;
+        if (want !== currentTex) {
+          currentTex = want;
+          applyScreen(want);
+        }
+      }
+      if (p.screen === "video" && video && video.readyState >= 1 && !seekPending && Math.abs(p.t - lastT) > 1 / 30) {
         seekPending = true;
         lastT = p.t;
         video.currentTime = Math.min(p.t, Math.max(0, (video.duration || p.t) - 0.05));
       }
+      // The drawn reels: the timeline's seconds map onto reel indices — one
+      // reel per `REEL_SECONDS` from the `reels` cue.
+      if (p.screen === "reels" && reels) reels.step((p.t - SCREEN_CUES.reels) / REEL_SECONDS, dt);
       renderer.render(scene, camera);
     };
     raf = requestAnimationFrame(frame);
+    if (process.env.NODE_ENV !== "production") {
+      // Dev only: the drawn phone's bounding box in viewport px, from the
+      // canvas's alpha — what the proof harness compares to the target rect.
+      (window as unknown as { __phone3dBBox?: () => number[] | null }).__phone3dBBox = () => {
+        const c = renderer.domElement;
+        const gl = renderer.getContext();
+        const w = c.width;
+        const h = c.height;
+        const px = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        let minx = w, maxx = -1, miny = h, maxy = -1;
+        for (let y = 0; y < h; y += 2) {
+          for (let x = 0; x < w; x += 2) {
+            if (px[(y * w + x) * 4 + 3] > 40) {
+              if (x < minx) minx = x;
+              if (x > maxx) maxx = x;
+              if (y < miny) miny = y;
+              if (y > maxy) maxy = y;
+            }
+          }
+        }
+        if (maxx < 0) return null;
+        const k = c.width / window.innerWidth;
+        // readPixels is bottom-up.
+        return [minx / k, (h - 1 - maxy) / k, (maxx - minx) / k, (maxy - miny) / k];
+      };
+      // Dev only: render the phone front-on at `h` px and hand back the
+      // pixels, for re-cutting the DOM scenes' frame from the same object.
+      (window as unknown as { __phone3dSnapshot?: (h: number) => string }).__phone3dSnapshot = (h: number) => {
+        phone.visible = true;
+        phone.position.set(0, 0, 0);
+        phone.scale.setScalar(h);
+        phone.rotation.set(0, 0, 0);
+        if (screenGroup) screenGroup.visible = false;
+        renderer.render(scene, camera);
+        const url = renderer.domElement.toDataURL("image/png");
+        if (screenGroup) screenGroup.visible = true;
+        return url;
+      };
+    }
 
     return () => {
       disposed = true;
@@ -877,8 +1282,11 @@ export default function Phone3D() {
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
-      video.removeAttribute("src");
-      video.load();
+      window.clearInterval(seekWatch);
+      if (video) {
+        video.removeAttribute("src");
+        video.load();
+      }
     };
   }, [reduced, stepSpin]);
 
@@ -894,6 +1302,7 @@ export default function Phone3D() {
           to the page. It carries no text: the phone is decorative. */}
       <div
         ref={hitRef}
+        tabIndex={0}
         className="absolute start-0 top-0 hidden cursor-grab touch-pan-y select-none active:cursor-grabbing"
         style={{ pointerEvents: "auto" }}
       />

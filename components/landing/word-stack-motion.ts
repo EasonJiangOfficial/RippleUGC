@@ -758,14 +758,22 @@ export function floodEdgePhase(advance: number): number {
  * to this same shape, so its last frame and this section's first frame are
  * one picture. Below `md` the panels stack and the seam is horizontal at
  * `yMobile` of the stage (the white panel is `40svh` of a `100svh - nav`
- * stage). `amplitude` is how far the crest reaches into the white, as a
- * fraction of the stage width — the crest SVG's width in `FloodLayer`.
+ * stage). The crest band is `2 × amplitude` wide, centred on the seam.
  */
 export const WORD_STACK_SEAM = {
   x: 0.5,
   yMobile: 0.426,
   phase: 0.35,
-  amplitude: 0.15,
+  /**
+   * Half the crest band, as a fraction of the stage: the crest peaks reach
+   * `x - amplitude` into the white and its troughs `x + amplitude` into the
+   * blue, so the wave is CENTRED on the seam. Owner: *"The wave is going too
+   * far. It needs to go to the middle of the screen. Also the wave should be
+   * attached… there's a thin border between them."* The blue panel's own
+   * left edge sits at `x + amplitude`, behind the crest's troughs, so no
+   * straight edge is ever visible.
+   */
+  amplitude: 0.04,
 } as const;
 
 /**

@@ -98,13 +98,10 @@ import {
   floodProgress,
   wordsClearOpacity,
   WORD_STACK_WORDS,
-  sceneOpacity,
-  sceneProgress,
   wordOffsetPercent,
   wordOpacity,
   wordStrike,
 } from "./word-stack-motion";
-import { WORD_STACK_SCENES } from "./WordStackScenes";
 
 /**
  * The two panels. Owner: *"make the right side all blue and left side white"*.
@@ -372,10 +369,6 @@ export function WordStack() {
    * violation that `next build` fails on, and one that would also have
    * changed the hook count the first time a visitor's media query flipped.
    */
-  // The scene sinks only once the 3D phone has lifted off it (the DOM phone
-  // is hidden by then), so nothing under the phone moves before the flight.
-  const sinkY = useTransform(flood, [WORD_STACK_FLOOD.flight[0], 1], [0, 46]);
-  const sinkScale = useTransform(flood, [WORD_STACK_FLOOD.flight[0], 1], [1, 0.93]);
   // ⬅️ THE SCENE NO LONGER FADES OUT. Owner, 2026-09-03: *"Right now the
   // phone is fading after posting is getting crossed out in section 2. Don't
   // make it fade."* The last scene's phone stays until `Phone3D` lifts it off
@@ -441,7 +434,6 @@ export function WordStack() {
      * `StrikeableWord`, the same `WORD_TYPE_CLASS`. That is what stops the two
      * branches drifting until one of them is the broken one nobody looks at.
      */
-    const FinalScene = WORD_STACK_SCENES[WORD_STACK_SCENES.length - 1];
     return (
       <section
         id="word-stack"
@@ -458,7 +450,6 @@ export function WordStack() {
           >
             {/* A frozen MotionValue: the scenes take one, and at a fixed value
                 each renders its own finished state with nothing running. */}
-            <FinalScene progress={frozen} />
           </div>
           {/* Same panel as the animated branch, same anchoring, same query
               container — see the notes there. Sharing the shape is what stops
@@ -587,19 +578,27 @@ export function WordStack() {
               // being painted over. Transform only: the flood layer above is
               // opaque, so this is the last thing the visitor sees of it.
               style={{
-                y: sinkY,
-                scale: sinkScale,
                 willChange: "transform, opacity",
               }}
             >
-              {WORD_STACK_SCENES.map((Scene, i) => (
-                <SceneLayer
-                  key={i}
-                  index={i}
-                  progress={contentScroll}
-                  Scene={Scene}
-                />
-              ))}
+              {/* ⬅️ THE FOUR DOM SCENES ARE GONE. Owner, 2026-09-03: *"Use this
+                  video on the phone instead of all the animations and stuff
+                  you've generated."* The phone on this panel is the one real
+                  3D phone (`Phone3D`), parked on THIS box — the same well the
+                  scenes used (82% of the panel's height, the Air's aspect,
+                  centred) — with the owner's screen recording scrubbed by
+                  scroll (`videoTimeForProgress`). This box is empty on
+                  purpose: it is the rect the 3D phone measures and lands on. */}
+              <div className="flex h-full w-full items-center justify-center">
+                <div className="flex h-[82%] max-h-full w-full items-center justify-center">
+                  <div data-scene-phone="" className="h-full max-h-full">
+                    <div
+                      className="h-full max-h-full w-auto max-w-full"
+                      style={{ aspectRatio: "7.55 / 15.62", height: "100%" }}
+                    />
+                  </div>
+                </div>
+              </div>
             </motion.div>
           </motion.div>
 
@@ -722,8 +721,11 @@ export function WordStack() {
                ⛔ THE QUERY CONTAINER IS THE `<ol>`, NOT THIS PANEL — see the
                note there. `cqw` must measure the box the words are SET in, and
                below `md` that box is narrower than the panel. */
-            className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-10"
-            style={{ background: PANEL }}
+            className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-5 md:h-full md:w-[var(--seam-panel)] md:pb-[6svh] md:pe-10 md:ps-10"
+            /* The panel starts at `x + amplitude`, behind the crest's troughs
+               (see WORD_STACK_SEAM): the blue's visible left edge is the crest
+               drawn by `FloodLayer`, never this box's straight edge. */
+            style={{ background: PANEL, "--seam-panel": `${(1 - WORD_STACK_SEAM.x - WORD_STACK_SEAM.amplitude) * 100}%` } as React.CSSProperties}
           >
             {/* ⬅️ ══ THE HEADING IS `sr-only` AGAIN, AND THAT IS A RULING ══════
                 Audit item D3 asked for it to be visible — small, on the axis,
@@ -939,47 +941,6 @@ function StackedWord({
 
 /* ─── One scene layer ─────────────────────────────────────────────────────── */
 
-function SceneLayer({
-  index,
-  progress,
-  Scene,
-}: {
-  index: number;
-  progress: MotionValue<number>;
-  Scene: (typeof WORD_STACK_SCENES)[number];
-}) {
-  const opacity = useTransform(progress, (p) => sceneOpacity(p, index));
-  const own = useTransform(progress, (p) => sceneProgress(p, index));
-  // A scene that is fully faded out must not eat the pointer, and must not be
-  // painted: four stacked graphics all compositing every frame is four times
-  // the work for one visible result.
-  const visible = useTransform(opacity, (o) =>
-    o < 0.01 ? "hidden" : "visible",
-  );
-
-  return (
-    <motion.div
-      /**
-       * ⚠️ THE INSET LIVES HERE, NOT ON THE PARENT PANEL, AND IT HAS TO.
-       * These layers are `absolute inset-0`, and `inset-0` resolves against
-       * the padding box — so padding on the panel is simply ignored. An
-       * earlier build put `py-8` there and the 1440 capture showed the phone
-       * running off both the top and the bottom of the viewport.
-       *
-       * Owner: *"there can be margin in the left section with the animations
-       * and stuff"* — this is that margin, and it is the only one in the
-       * section. It is UNIFORM (`p-`, never `px-`/`py-` pairs): owner, on the
-       * round that had `px-4 py-3`, *"for some reason the unequal margin looks
-       * ass"*. The scene's own size cap lives in `SceneWell`.
-       */
-      className="pointer-events-none absolute inset-0 p-5 md:p-10"
-      style={{ opacity, visibility: visible, willChange: "opacity" }}
-    >
-      <Scene progress={own} />
-    </motion.div>
-  );
-}
-
 /* ─── The flood ───────────────────────────────────────────────────────────── */
 
 /**
@@ -1074,8 +1035,8 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
   // make it fade… the wave just continues."* Now the body sits at
   // `WORD_STACK_SEAM.x` with its crest reaching into the white for the whole
   // section, and the exit flood is that same crest sweeping left.
-  const bodyX = useTransform(advance, [0, 1], [`${WORD_STACK_SEAM.x * 100}%`, "-20%"]);
-  const bodyY = useTransform(advance, [0, 1], [`${WORD_STACK_SEAM.yMobile * 100}%`, "-20%"]);
+  const bodyX = useTransform(advance, [0, 1], [`${(WORD_STACK_SEAM.x + WORD_STACK_SEAM.amplitude) * 100}%`, "-20%"]);
+  const bodyY = useTransform(advance, [0, 1], [`${(WORD_STACK_SEAM.yMobile + WORD_STACK_SEAM.amplitude) * 100}%`, "-20%"]);
 
   /**
    * ═══ ONE PATH, THREE CREST SETS, NO BOXES ═══════════════════════════════
@@ -1157,7 +1118,7 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
             // rtl-physical-ok: the flood advances across the physical viewport,
             // and its own geometry is what these offsets address.
             right: "100%",
-            width: `${WORD_STACK_SEAM.amplitude * 100}%`,
+            width: `${WORD_STACK_SEAM.amplitude * 200}%`,
           }}
           viewBox="0 0 120 1000"
           preserveAspectRatio="none"

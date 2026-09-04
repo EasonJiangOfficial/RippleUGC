@@ -41,6 +41,7 @@
  * screen-reader list from ONE value — so the three can never disagree.
  */
 
+import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
@@ -204,6 +205,7 @@ export default function BrandRibbon() {
   const frontCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const helixRef = useRef<HelixHandle[]>([]);
   const [glReady, setGlReady] = useState(false);
+  const [frontPinned, setFrontPinned] = useState(false);
 
   const { scrollYProgress } = useScroll({
     target: trackRef,
@@ -275,6 +277,7 @@ export default function BrandRibbon() {
       if (next === pinned) return;
       pinned = next;
       frame.style.opacity = next ? "1" : "0";
+      setFrontPinned(next);
     };
 
     const onResize = () => {
@@ -508,6 +511,7 @@ export default function BrandRibbon() {
   return (
     <section
       ref={trackRef}
+      data-brand-ribbon=""
       className="relative w-full"
       /* ⚠️ THE SECTION ITSELF IS TRANSPARENT AND THE BLUE IS ON THE FRAME. The
          negative margin makes this box overlap the tail of the section above,
@@ -632,21 +636,28 @@ export default function BrandRibbon() {
             the near half below made `fixed` above the phone while the frame
             is pinned. */}
 
-        <canvas
-          key={`front-${compact ? "c" : "w"}`}
-          ref={frontCanvasRef}
-          aria-hidden="true"
-          data-ribbon-front=""
-          /* ⚠️ `fixed`, NOT `absolute`, AND THAT IS THE PHONE SANDWICH. The
-             near half of the band has to paint OVER the 3D phone, whose canvas
-             is fixed above the whole page (z-40). A fixed child escapes the
-             sticky frame and joins the root stacking context, where z-41 wins.
-             It is only visible while the frame is pinned (the frame's opacity
-             carries it) and it is switched off at the end of the track so it
-             can never paint over the checkerboard's first frame. */
-          className="pointer-events-none fixed inset-x-0 top-[var(--nav-height)] z-[41] h-[calc(100svh-var(--nav-height))] w-full transition-opacity duration-500"
-          style={{ opacity: glReady ? 1 : 0, willChange: "opacity" }}
-        />
+        {/* The near half, PORTALLED TO <body>. Owner: *"the ribbon should be
+            spinning around it… like the phone is on top of the ribbon."* A
+            fixed canvas inside this frame lost its z-order whenever an
+            ancestor made a stacking context (an opacity transition, a
+            transform) — then the phone's canvas (root, z-40) painted over it.
+            On <body> it is in the root context for certain: far half (here)
+            < phone (z-40) < near half (z-41). Same size and top as the frame;
+            follows the frame's pin; off past the end of the track so it never
+            covers the checkerboard's first frame. */}
+        {mounted
+          ? createPortal(
+              <canvas
+                key={`front-${compact ? "c" : "w"}`}
+                ref={frontCanvasRef}
+                aria-hidden="true"
+                data-ribbon-front=""
+                className="pointer-events-none fixed inset-x-0 top-[var(--nav-height)] z-[41] h-[calc(100svh-var(--nav-height))] w-full transition-opacity duration-500"
+                style={{ opacity: glReady && frontPinned ? 1 : 0, willChange: "opacity" }}
+              />,
+              document.body,
+            )
+          : null}
 
         {/* The accessible copy of the band. Both the canvas and the SVG are
             `aria-hidden` — a screen reader has no use for a corkscrew of
