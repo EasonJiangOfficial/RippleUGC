@@ -50,11 +50,11 @@ export const landing = {
   "statement.l3": "ہم…",
 
   // ─── The Hall of Fame (body is the owner's lorem-ipsum placeholder) ─────
-  "hallOfFame.h1": "UGC کریئیٹرز کے لیے،",
+  "hallOfFame.h1": "UGC کری ایٹرز کے لیے",
   "hallOfFame.h2": "ایک UGC",
   "hallOfFame.accent": "کریئیٹر کا بنایا ہوا",
   "hallOfFame.body":
-    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.",
+    "یو، میں Eason ہوں۔ میں 4 مہینے سے UGC کری ایٹر ہوں اور شروع میں مجھے مسلسل ویڈیوز ڈالنے اور اچھی ویڈیوز بنانے کے لیے بہت جدوجہد کرنی پڑی۔ میں جانتا ہوں ورک فلو سے لڑنا اور ان سب مسائل سے نمٹنا کیسا لگتا ہے۔ اگر بائیں طرف آپ کو اپنی تصویر نظر آئے تو یہ بس ایک اعزاز ہے۔ میں ان UGC کری ایٹرز کو خراجِ تحسین پیش کرنا چاہتا تھا جو خود کو سامنے لانے اور یہ ریج بیٹ، بے قابو ویڈیوز بنانے کی ہمت رکھتے ہیں lol.\n\nاب تک میں نے شاید ہزاروں گھنٹے اس ٹول کو بہتر بنانے میں لگائے ہیں تاکہ UGC کری ایٹرز کے لیے اپنے ورک فلو کے ہر حصے کو بہتر بنانا جتنا آسان اور فطری ہو سکے، ہو۔ اس پروڈکٹ میں میں نے بہت سی چیزوں پر سوچا ہے اور میں چاہتا ہوں کہ یہ بہترین کری ایٹر ورک فلو پروڈکٹ ہو۔ اگر آپ کی کوئی بھی رائے ہو تو وہ بہت اہم ہوگی۔ یہ پروڈکٹ آپ کے لیے ہے۔ یہ UGC کری ایٹرز کی مدد کے میرے جذبے کا نذرانہ ہے۔ برائے مہربانی اسے دیکھیں۔",
   "hallOfFame.fieldLabel": "پارٹیکلز سے بنی Ripple کریئیٹرز کی تصویریں",
 
   // ─── The word stack's phone screens ─────────────────────────────────────

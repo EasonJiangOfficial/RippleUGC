@@ -144,13 +144,13 @@ export const landingPage = {
   // for UGC creators by a UGC creator,' with a paragraph. Just put whatever
   // lorem ipsum in the paragraph right now. I'll fill it in later."* The
   // heading is split around its accent word (script face, Klein blue), like
-  // the statement's. `hallOfFame.body` IS LOREM IPSUM BY THE OWNER'S ORDER —
+  // the statement's. `hallOfFame.body` is the owner's own two paragraphs (2026-09-04) —
   // a placeholder in every locale until he writes the paragraph.
-  "hallOfFame.h1": "Made for UGC creators",
+  "hallOfFame.h1": "For UGC creators",
   "hallOfFame.h2": "by a UGC",
   "hallOfFame.accent": "creator",
   "hallOfFame.body":
-    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.",
+    "Yo I'm Eason. I've been a UGC creator for 4 months now and I had to struggle a lot at the beginning to get videos up consistently and make good videos. I know what it's like struggling with workflow and dealing with all these problems. On the left if you see your image, it's just an honorary thing. I wanted to honor UGC creators that are willing to put themselves out there and make these rage-bait unhinged videos lol.\n\nI've spent probably thousands of hours at this point refining this tool to make it as easy and intuitive to use for UGC creators to optimize every part of their workflow. I've thought about so many things going into this product and I want it to be the best creator workflow product out there. If you literally have any feedback that'd be much appreciated. This product is for you. It's a dedication of my passion towards just helping UGC creators. Please check it out.",
   "hallOfFame.fieldLabel": "Portraits of Ripple creators, drawn in particles",
 
   // ─── The word stack's phone screens ─────────────────────────────────────

@@ -63,11 +63,11 @@ export const landing = {
   "statement.l3": "kami…",
 
   // ─── The Hall of Fame (body is the owner's lorem-ipsum placeholder) ─────
-  "hallOfFame.h1": "Dibuat untuk kreator UGC",
+  "hallOfFame.h1": "Untuk kreator UGC",
   "hallOfFame.h2": "oleh seorang",
   "hallOfFame.accent": "kreator UGC",
   "hallOfFame.body":
-    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.",
+    "Yo, aku Eason. Aku sudah 4 bulan jadi kreator UGC, dan di awal aku harus berjuang keras untuk mengunggah video secara konsisten dan membuat video yang bagus. Aku tahu rasanya bergulat dengan alur kerja dan menghadapi semua masalah itu. Kalau di sebelah kiri kamu melihat gambarmu, itu sekadar penghormatan. Aku ingin menghormati kreator UGC yang berani menampilkan diri dan membuat video rage-bait yang liar itu lol.\n\nSampai sekarang aku mungkin sudah menghabiskan ribuan jam menyempurnakan alat ini supaya semudah dan seintuitif mungkin bagi kreator UGC untuk mengoptimalkan setiap bagian alur kerjanya. Banyak sekali hal yang kupikirkan untuk produk ini, dan aku ingin ini menjadi produk alur kerja kreator terbaik yang ada. Kalau kamu punya masukan apa pun, aku sangat menghargainya. Produk ini untukmu. Ini dedikasi dari semangatku untuk membantu kreator UGC. Silakan coba.",
   "hallOfFame.fieldLabel": "Potret kreator Ripple yang digambar dengan partikel",
 
   // ─── The word stack's phone screens ─────────────────────────────────────

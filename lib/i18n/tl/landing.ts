@@ -53,14 +53,14 @@ export const landing = {
   "statement.l3": "sa…",
 
   // ─── The Hall of Fame (body is the owner's lorem-ipsum placeholder) ─────
-  "hallOfFame.h1": "Ginawa para sa mga UGC creator",
+  "hallOfFame.h1": "Para sa mga UGC creator",
   "hallOfFame.h2": "ng isang UGC",
   "hallOfFame.accent": "creator",
   // A different lorem passage from the English one on purpose: the Filipino
   // catalogue test rejects any sentence copied verbatim from English, and a
   // placeholder is still a placeholder in another passage.
   "hallOfFame.body":
-    "Sed ut perspiciatis unde omnis iste natus error sit voluptatem accusantium doloremque laudantium, totam rem aperiam, eaque ipsa quae ab illo inventore veritatis et quasi architecto beatae vitae dicta sunt explicabo. Nemo enim ipsam voluptatem quia voluptas sit aspernatur aut odit aut fugit, sed quia consequuntur magni dolores eos qui ratione voluptatem sequi nesciunt. Neque porro quisquam est, qui dolorem ipsum quia dolor sit amet, consectetur, adipisci velit.",
+    "Yo, ako si Eason. Apat na buwan na akong UGC creator, at sa simula ay hirap akong maglabas ng mga video nang tuloy-tuloy at gumawa ng magagandang video. Alam ko ang pakiramdam ng pakikipagbuno sa workflow at pagharap sa lahat ng problemang ito. Kung makikita mo ang larawan mo sa kaliwa, parangal lang iyon. Gusto kong parangalan ang mga UGC creator na handang ilabas ang sarili at gumawa ng mga rage-bait at nakakalokang video lol.\n\nMalamang libu-libong oras na ang ginugol ko sa pagpino ng tool na ito para maging madali at intuitive itong gamitin ng mga UGC creator sa pag-optimize ng bawat bahagi ng workflow nila. Napakaraming bagay ang pinag-isipan ko para sa produktong ito, at gusto kong ito ang maging pinakamahusay na creator workflow product. Kung may kahit anong feedback ka, malaking bagay iyon. Para sa iyo ang produktong ito. Alay ito ng passion ko sa pagtulong sa mga UGC creator. Subukan mo.",
   "hallOfFame.fieldLabel": "Mga larawan ng mga Ripple creator na gawa sa mga particle",
 
   // ─── The word stack's phone screens ─────────────────────────────────────

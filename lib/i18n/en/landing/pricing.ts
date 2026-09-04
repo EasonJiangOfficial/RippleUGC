@@ -224,7 +224,7 @@ export const landingPricing = {
   // entitlement (owner, 2026-08-27: *"its restricted to plan tier"*). So the
   // tip names what a boost IS and then says where editing actually comes from.
   "flow.plan.boostedTip":
-    "A boosted deal is a UGC deal Ripple runs for you: our team warms up your accounts on real phones and posts your videos, so you only film. Editing is separate — it comes with Pro and Max, not with a boost.",
+    "A boosted deal is a UGC deal Ripple runs for you: our team warms up your accounts on real phones and posts your videos, so you only film. Editing is separate: it comes with Pro and Max, not with a boost.",
   // Read out beside a tick or a cross. Colour is never the only signal, so
   // both glyphs carry one of these as their accessible name.
   "flow.plan.fits": "Covers your month",

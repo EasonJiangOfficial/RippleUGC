@@ -426,6 +426,11 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
       error: SEND_CLIPS_NO_DESTINATION_REASON,
+      // 2026-09-04, owner: "Editing is only included in the Pro and Max
+      // plans" — a plan refusal is actionable, so the 403 now carries the
+      // upsell the editing-request route already sends.
+      reason: "PLAN_NOT_ELIGIBLE",
+      upgradeRequired: true,
     });
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
   });

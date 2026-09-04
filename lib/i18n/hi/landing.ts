@@ -68,11 +68,11 @@ export const landing = {
   "statement.l3": "हम…",
 
   // ─── The Hall of Fame (body is the owner's lorem-ipsum placeholder) ─────
-  "hallOfFame.h1": "UGC क्रिएटर्स के लिए बनाया,",
+  "hallOfFame.h1": "UGC क्रिएटर्स के लिए",
   "hallOfFame.h2": "एक UGC",
   "hallOfFame.accent": "क्रिएटर ने",
   "hallOfFame.body":
-    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.",
+    "यो, मैं Eason हूँ। मैं 4 महीने से UGC क्रिएटर हूँ और शुरुआत में लगातार वीडियो डालने और अच्छे वीडियो बनाने के लिए मुझे बहुत संघर्ष करना पड़ा। मैं जानता हूँ वर्कफ़्लो से जूझना और इन सब समस्याओं से निपटना कैसा लगता है। अगर बाईं ओर आपको अपनी तस्वीर दिखे, तो वह बस सम्मान की बात है। मैं उन UGC क्रिएटर्स का सम्मान करना चाहता था जो खुद को सामने रखने और ये रेज-बेट, बेलगाम वीडियो बनाने की हिम्मत रखते हैं lol.\n\nअब तक मैंने शायद हज़ारों घंटे इस टूल को निखारने में लगाए हैं, ताकि UGC क्रिएटर्स के लिए अपने वर्कफ़्लो के हर हिस्से को बेहतर बनाना जितना आसान और सहज हो सके, हो। इस प्रोडक्ट में मैंने बहुत सी बातों पर सोचा है और मैं चाहता हूँ कि यह सबसे बेहतरीन क्रिएटर वर्कफ़्लो प्रोडक्ट बने। अगर आपका कोई भी फ़ीडबैक हो, तो वह बहुत मायने रखेगा। यह प्रोडक्ट आपके लिए है। यह UGC क्रिएटर्स की मदद करने के मेरे जुनून का समर्पण है। कृपया इसे देखें।",
   "hallOfFame.fieldLabel": "पार्टिकल्स में बने Ripple क्रिएटर्स के पोर्ट्रेट",
 
   // ─── The word stack's phone screens ─────────────────────────────────────

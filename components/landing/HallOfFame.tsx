@@ -68,9 +68,19 @@ export default function HallOfFame() {
                 </span>
               </span>
             </h2>
-            <p className="mt-6 max-w-[30rem] text-[1.0625rem] leading-relaxed text-[var(--landing-ink-muted)]">
-              {t("hallOfFame.body")}
-            </p>
+            {/* Two paragraphs, the owner's own words (2026-09-04: "Replace the
+                lorem ipsum with this"). The catalogue value carries a blank
+                line between them; one <p> per paragraph. */}
+            {t("hallOfFame.body")
+              .split("\n\n")
+              .map((para, i) => (
+                <p
+                  key={i}
+                  className="mt-6 max-w-[30rem] text-[1.0625rem] leading-relaxed text-[var(--landing-ink-muted)]"
+                >
+                  {para}
+                </p>
+              ))}
           </div>
         </div>
       </div>
