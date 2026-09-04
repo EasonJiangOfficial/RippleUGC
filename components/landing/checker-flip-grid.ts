@@ -83,14 +83,15 @@ export function cellPhase(row: number, col: number): 0 | 1 {
 }
 
 /**
- * The flip axis for a cell. Rows alternate between the vertical and the
- * horizontal axis, so the field does not read as one rigid louvre blind —
- * neighbouring rows turn against each other and the grid feels made of
- * separate cards. It is a per-ROW choice rather than per-cell so that the
- * diagonal front still reads as a single edge.
+ * The flip axis for a cell: ALWAYS the vertical axis, so every card turns
+ * left-to-right. The first build alternated rows between Y and X to avoid a
+ * louvre-blind look; the owner rejected that (2026-09-03: *"the white blocks
+ * rotating need to be rotating from left to right not all these other
+ * directions, the blocks should go diagonally but the rotations should be
+ * same direction"*). The diagonal is the WAVE's job; the rotation is uniform.
  */
-export function cellAxis(row: number): "X" | "Y" {
-  return row % 2 === 0 ? "Y" : "X";
+export function cellAxis(_row: number): "X" | "Y" {
+  return "Y";
 }
 
 /**

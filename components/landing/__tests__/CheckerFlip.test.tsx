@@ -79,10 +79,14 @@ describe("CheckerFlip — the grid", () => {
     expect(rowsForFrame(0, 80)).toBe(1);
   });
 
-  /** Rows alternate their axis so the field is not one rigid louvre blind. */
-  it("alternates the flip axis row by row", () => {
+  /**
+   * Every row flips about the SAME (vertical) axis — left to right. Owner,
+   * 2026-09-03: *"the rotations should be same direction"*; the earlier
+   * row-alternating axis was rejected.
+   */
+  it("flips every row about the same vertical axis", () => {
     expect(cellAxis(0)).toBe("Y");
-    expect(cellAxis(1)).toBe("X");
+    expect(cellAxis(1)).toBe("Y");
     expect(cellAxis(2)).toBe("Y");
   });
 });
