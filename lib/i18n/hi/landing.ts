@@ -78,7 +78,8 @@ export const landing = {
   "pricing.flowSubhead":
     "आपके वीडियो, आपकी पे और आपके घंटों पर चार सवाल. न साइन अप, न पहले कुछ पढ़ना.",
   "pricing.costEyebrow": "और इसकी कीमत क्या है",
-  "pricing.lockedHeading": "इसे देखने के लिए चारों सवाल पूरे करें.",
+  "pricing.lockedHeadingLead": "चारों सवाल पूरे करें और",
+  "pricing.lockedHeadingAccent": "इसे देखें.",
   "pricing.lockedCta": "मुझे सवालों पर ले चलें",
   "pricing.monthly": "मासिक",
   "pricing.yearly": "सालाना",

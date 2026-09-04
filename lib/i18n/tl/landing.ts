@@ -63,7 +63,8 @@ export const landing = {
   "pricing.flowSubhead":
     "Apat na tanong tungkol sa video mo, sa bayad mo at sa oras mo. Walang sign-up, walang babasahin muna.",
   "pricing.costEyebrow": "At kung magkano ang halaga",
-  "pricing.lockedHeading": "Tapusin ang apat na tanong para makita ito.",
+  "pricing.lockedHeadingLead": "Tapusin ang apat na tanong para",
+  "pricing.lockedHeadingAccent": "makita ito.",
   "pricing.lockedCta": "Dalhin ako sa mga tanong",
   "pricing.monthly": "Buwanan",
   "pricing.yearly": "Taunan",

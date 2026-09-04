@@ -264,7 +264,19 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // ⛔ THE CREATOR HANDLE AND THE PLATFORM FORMAT NAMES (Reels, Shorts, Feed)
   // ARE NOT KEYS. They are proper nouns, annotated `i18n-exempt` at their
   // sites — the same rule this file's docblock applies to TikTok and MP4.
-  landing: 402,
+  //
+  // 402 -> 403 (2026-09-03): the landing design audit's B2. ONE key became
+  // TWO — `pricing.lockedHeading` is gone, `pricing.lockedHeadingLead` and
+  // `pricing.lockedHeadingAccent` replace it — because the gate's whole
+  // sentence was set in `font-display italic`, and DESIGN.md § Type is
+  // explicit that the serif goes on ONE word, not a line: "the sans around it
+  // is what makes the serif read". Splitting it in the JSX alone was not an
+  // option; the accent has to be a separate string so each language can put
+  // it where its own grammar puts the payoff (Hindi and Urdu are verb-final,
+  // so the accent there is the closing clause, not a translated "see it").
+  // Translated in hi, tl, ur and id in the same commit; nothing parked as
+  // pending.
+  landing: 403,
 };
 
 describe("the Indonesian catalogue", () => {

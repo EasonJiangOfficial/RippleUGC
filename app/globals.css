@@ -104,6 +104,44 @@
        page — or worse, the reverse. */
     --landing-blue: #002FA7;
 
+    /* ═══ THE LANDING'S ONE AXIS ═════════════════════════════════════════
+       ⚠️ ONE GUTTER AND ONE MAX-WIDTH FOR EVERY LANDING SECTION, because
+       before these existed there were FOUR: the hero copy started at x=56,
+       the quiz at x=160, the CTA card at x=120 and the footer at x=72, so
+       nothing on the page shared a vertical edge with anything else and the
+       whole column read as four pages stacked up. `.landing-container`
+       below is the only way to consume them — a section that sets its own
+       `w-[90vw] max-w-[1200px]` is re-opening the same defect.
+
+       The gutter is also what the WORD STACK's right inset reads, so the
+       stack's right edge lands on the same axis as the footer's and the
+       pricing column's, instead of 40px off it with the `g` descender
+       clipped by the viewport. */
+    --landing-gutter: clamp(20px, 4.5vw, 72px);
+    --landing-max: 1240px;
+
+    /* ═══ THE LANDING'S INK, PER GROUND ══════════════════════════════════
+       The page has exactly TWO grounds (DESIGN.md § Colour): white and
+       Klein blue. Each gets a primary and a secondary ink, and both
+       secondaries clear 4.5:1 — which the app's `--text-dim` (#96948f)
+       does NOT on white (3.03:1). That token stays where it is for product
+       UI; the landing's marketing copy reads these instead.
+
+       Measured against their own ground:
+         --landing-ink            #1a1815 on white   → 15.1:1
+         --landing-ink-muted      #6b6862 on white   →  5.55:1
+         --landing-on-blue        #ffffff on blue    → 10.69:1
+         --landing-on-blue-muted  #c9d5f7 on blue    →  7.30:1 */
+    /* The hover/active step of `--landing-blue`, for the landing's buttons.
+       ⚠️ NOT `--color-primary-hover` (#0251c2): that is the PRODUCT blue's
+       hover and pairing it with a Klein-blue rest state would make a button
+       change HUE on hover rather than value. White on this measures 12.4:1. */
+    --landing-blue-hover: #00248A;
+    --landing-ink: #1a1815;
+    --landing-ink-muted: #6b6862;
+    --landing-on-blue: #ffffff;
+    --landing-on-blue-muted: #c9d5f7;
+
     /* Alias: components/workspace/dashboard/WorkspaceTrendChart.tsx and
        WorkspaceDistributionChart.tsx set `fontFamily: "var(--font-geist-mono),
        ui-monospace, monospace"` inline against a name nothing ever defined,
@@ -1385,8 +1423,25 @@
   }
 
   /* ── Shimmer gradient on accent text ────────────────────
-     Marketing-only. Kept, but every stop now derives from --color-primary
-     so it flips with the theme instead of pinning three hardcoded blues. */
+     Marketing-only. Every stop derives from --color-primary so it flips with
+     the theme instead of pinning three hardcoded blues.
+
+     ⛔ GONE FROM THE LANDING PAGE (2026-09-03), AND IT MAY NOT COME BACK.
+     It sat on the two biggest headings there — the pricing lead-in's accent
+     word and the locked band's whole serif line — as a 4s INFINITE TIMED
+     animation, which breaks two DESIGN.md § Motion rules at once: "every
+     landing transition is scroll-driven ... never a timed animation layered
+     on top", and the `prefers-reduced-motion` rule, which this ignored
+     entirely (the media query below is new). It also painted PRODUCT blue
+     (`--color-primary`, #0a66ed) onto a page whose only blue is
+     `--landing-blue` — the third of the four blues C4 removed.
+
+     The serif accent IS the emphasis on that heading; a gradient on top of it
+     was a second emphasis competing with the first. See DESIGN.md § Type:
+     "put the serif on one word, not the whole line".
+
+     The class survives for its ONE remaining consumer, app/reconcile/page.tsx
+     — a signed-in product surface, not the landing. */
   @keyframes shimmer {
     0%   { background-position: -200% center; }
     100% { background-position: 200% center; }
@@ -1407,6 +1462,138 @@
     padding: 0.05em 0.15em;
     margin: -0.05em -0.15em;
     display: inline-block;
+  }
+
+  /* ═══ THE LANDING PAGE'S ONE COLUMN ═══════════════════════════════════
+     Every landing section's copy sits in this, and nothing on the landing
+     may declare its own width. Before it, four sections carried four
+     different columns (`w-[90vw] max-w-[1200px]`, `max-w-[1400px]`, the
+     quiz's own inset, the CTA card's) and no two left edges lined up.
+
+     `max-width` includes the gutter on both sides so the CONTENT edge — not
+     the box edge — is what lands on `--landing-max`. */
+  .landing-container {
+    width: 100%;
+    max-width: calc(var(--landing-max) + var(--landing-gutter) * 2);
+    margin-inline: auto;
+    padding-inline: var(--landing-gutter);
+  }
+
+  /* ── The landing's eyebrow / kicker voice ──────────────────────────────
+     PP Mondwest, per DESIGN.md § Type: "Pixel accent → small caps eyebrows
+     and labels ... Mono → technical readouts ONLY: IDs, keyboard shortcuts,
+     metric values, timestamps. Never marketing copy, labels, headings."
+
+     Every one of these was `font-mono text-micro` (JetBrains Mono, 10-11px,
+     +0.08em) — mono wearing a costume for "technical", which the craft floor
+     bans outright, on copy that is pure marketing. 11px is the floor because
+     Mondwest is a PIXEL face: below it the glyph grid stops resolving and
+     the word turns to mush, which is also why it never gets the mono
+     tracking (a pixel face's sidebearings are already the spacing).
+
+     ⚠️ NO `letter-spacing` AND NO `text-transform` here. Mondwest's own caps
+     carry the label voice; shouting it as well made it a third emphasis. */
+  .landing-eyebrow {
+    font-family: var(--font-pixel), "PP Mondwest", monospace;
+    font-size: 12px;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+    font-weight: 400;
+  }
+  @media (max-width: 767px) {
+    .landing-eyebrow {
+      font-size: 11px;
+    }
+  }
+
+  /* ═══ THE NAV READS THE GROUND IT IS OVER ═════════════════════════════
+     ⛔ THE SINGLE WORST DEFECT ON THE PAGE, AND IT WAS ONE LINE. The nav
+     plate was `bg-white/80 backdrop-blur-xl` the moment `scrollY > 20`, so
+     for the entire blue half of the page — the word stack, the flood, the
+     ribbon, the checkerboard — it blurred 80% white over International
+     Klein Blue and painted a PERIWINKLE (#8496d6) band across the top of
+     every frame. That is the "third colour" DESIGN.md § Colour forbids, and
+     it appeared on roughly half the page's scroll length. The grey links on
+     it measured 3.25:1.
+
+     So the plate is no longer a function of scroll DISTANCE; it is a
+     function of the GROUND. `[data-nav-ground]` is set by the IntersectionObserver
+     in app/LandingClient.tsx from sentinels planted at each section, and it
+     has exactly two values because the page has exactly two grounds:
+
+       "blue"  → transparent plate, white ink. Nothing is painted at all, so
+                 there is no blur of two grounds to go periwinkle.
+       "white" → solid white plate, dark ink.
+
+     ⛔ NO BORDER AND NO SHADOW IN EITHER STATE (E2). A hairline under a
+     transparent plate draws a line across the artwork; a shadow under a
+     solid one is the SaaS-header default the page is trying not to be. The
+     white plate is opaque, which is what separates it from the content —
+     the separation is the colour change, exactly as it is everywhere else
+     on this page.
+
+     ⚠️ THE INK IS A TOKEN, NOT A CLASS PER LINK, so hover/focus states and
+     the mobile sheet cannot drift apart from the desktop row. Contrast, both
+     states, measured: 10.69:1 white-on-blue, 15.1:1 ink-on-white. */
+  [data-nav-ground] {
+    --nav-ink: var(--landing-ink-muted);
+    --nav-ink-strong: var(--landing-ink);
+    background-color: #ffffff;
+    /* The plate cross-fades; the INK does not, because a colour interpolating
+       between white and near-black passes through mid-grey, and mid-grey is
+       unreadable on both grounds. */
+    transition: background-color 240ms var(--ease-state);
+  }
+  [data-nav-ground="blue"] {
+    /* On blue the secondary ink is only one step down from white — a heavy
+       tint would land back in the periwinkle family this rule exists to
+       remove. 7.30:1. */
+    --nav-ink: var(--landing-on-blue-muted);
+    --nav-ink-strong: var(--landing-on-blue);
+    background-color: transparent;
+  }
+
+  /* ⛔ NOT A COLOUR TRANSITION. See above: the swap is instant so the ink is
+     never mid-grey over either ground, and the plate underneath is what the
+     eye reads as the change. */
+  .landing-nav-link {
+    color: var(--nav-ink);
+  }
+  .landing-nav-link:hover,
+  .landing-nav-link:focus-visible {
+    color: var(--nav-ink-strong);
+  }
+
+  /* The one CTA in the first viewport (the hero's own was removed by owner
+     ruling), so it is a filled button on both grounds rather than a link —
+     it inverts, it never dims. */
+  .landing-nav-cta {
+    color: var(--landing-blue);
+    background-color: var(--landing-on-blue);
+  }
+  [data-nav-ground="white"] .landing-nav-cta {
+    color: #ffffff;
+    background-color: var(--landing-ink);
+  }
+
+  /* ⚠️ EVERY LANDING SCROLL TARGET CLEARS THE FIXED NAV. The page already
+     had `scroll-padding-top: var(--nav-height)` on the scroll container —
+     but ONLY inside `@media (min-width: 768px) and (min-height: 640px)`,
+     because it rides along with the scroll-snap rule below. So at 375 there
+     was no offset at all and every `#anchor` jump parked its target's first
+     line UNDER the 56px nav: the quiz heading arrived sliced, and the CTA's
+     serif line was hidden outright.
+
+     `scroll-margin-top` on the TARGET is unconditional and needs no media
+     query, so the two widths stop disagreeing. It reads the same
+     `--nav-height` token as the nav's own height (one constant, three
+     places — see the token's docblock).
+
+     ⛔ NOT `scroll-padding-top` on `html` unscoped: this nav is fixed on the
+     landing route only, and 56px of dead space above every anchor on every
+     other route is the cost of that shortcut. */
+  [data-landing-anchor] {
+    scroll-margin-top: var(--nav-height);
   }
 
   /* ── Conic gradient border on hover ───────────────────
@@ -1975,6 +2162,16 @@
     .animate-scroll,
     .animate-blob {
       animation: none !important;
+    }
+
+    /* ⚠️ A 4s INFINITE TIMED ANIMATION THAT REDUCED MOTION DID NOT STOP.
+       It is off the landing page entirely now (see the class above); this
+       covers its one remaining consumer, app/reconcile/page.tsx. The
+       gradient STAYS — only the sweep goes, so the text keeps its colour
+       rather than falling back to transparent fill. */
+    .text-shimmer {
+      animation: none !important;
+      background-position: 50% center !important;
     }
 
     /* ⛔ THE THREE DIRECTIONS COLLAPSE TO INSTANT, AND THEY DO IT EXPLICITLY.

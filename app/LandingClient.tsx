@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { useTheme } from "@/lib/theme-context";
+import { useEffect, useRef, useState } from "react";
 // (removed: the "How we stack up" competitor comparison section — owner
 // request 2026-07-24, LANDING PAGE ONLY. components/CompetitorComparisonTable
 // stays in the tree and is still imported/rendered by app/pricing/page.tsx;
@@ -118,9 +117,38 @@ export default function LandingPage() {
   );
 }
 
+/**
+ * ═══ THE GROUND UNDER THE NAV, SECTION BY SECTION ═══════════════════════════
+ *
+ * DESIGN.md § Colour: "Landing sections are either white or Klein blue."
+ * This is that ruling as data, in mount order, and it is the ONLY thing that
+ * decides how the nav paints (see `.landing-nav-*` in app/globals.css).
+ *
+ * ⚠️ `pinned` IS NOT DECORATION. Every pinned section carries
+ * `marginTop: calc(var(--nav-height) - 100svh)` so its TRACK begins one
+ * viewport before it starts painting — that overlap is the seamless hand-off
+ * (see the docblocks in BrandRibbon.tsx and CheckerFlip.tsx). Reading
+ * `offsetTop` alone therefore reports every pinned section as arriving one
+ * whole viewport early, which would have flipped the nav to its white plate
+ * while the ribbon was still solid blue. `paintTop` adds the overlap back.
+ *
+ * ⚠️ THE CHECKERBOARD IS "white", NOT "blue", AND THAT IS DELIBERATE. It is
+ * half blue squares for most of its life, so neither ink survives a
+ * TRANSPARENT plate over it. The white plate is OPAQUE, so it is readable
+ * over anything — which is why the whole scheme is safe-by-default in that
+ * direction and never in the other.
+ */
+const SECTION_GROUNDS = [
+  { ground: "blue", pinned: false }, // HeroRivers — near-black thumbnails under a blue film
+  { ground: "blue", pinned: false }, // WordStack — Klein blue panel, floods to full bleed
+  { ground: "blue", pinned: true }, // BrandRibbon — a full page of Klein blue
+  { ground: "white", pinned: true }, // CheckerFlip — blue AND white squares; needs the opaque plate
+  { ground: "white", pinned: false }, // FeatureCards — white
+  { ground: "white", pinned: false }, // #pricing — white (the quiz stage inside it declares its own)
+] as const;
+
 function LandingPageBody() {
   const t = useEditorT("landing");
-  const { setTheme } = useTheme();
   // Prevent scroll-in animations from firing during initial hydration
   const [mounted, setMounted] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -189,34 +217,111 @@ function LandingPageBody() {
   const [contactForm, setContactForm] = useState({ name: "", email: "", company: "", message: "" });
   const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
 
-  // ── Nav scroll state ─────────────────────────────────────────
-  //
-  // ⚠️ THE UNSCROLLED NAV IS NOW LIGHT-ON-DARK. Before the hero redesign the
-  // nav floated over a WHITE first viewport, so `text-gray-500` on transparent
-  // was correct. `<HeroRivers />` put a near-black wall of thumbnails under it
-  // and every link measured about 2:1 — the whole nav read as smudges. Over
-  // the hero the ink inverts (and the logo swaps to the white mark); the
-  // moment the page scrolls and the white plate slides in, it inverts back.
-  const [navScrolled, setNavScrolled] = useState(false);
-  const navLinkClass = navScrolled ? "text-gray-500" : "text-white/80";
-  const navLinkHover = navScrolled
-    ? "hover:text-gray-900 transition-colors"
-    : "hover:text-white transition-colors";
+  /* ═══ THE NAV READS THE GROUND IT IS OVER ═════════════════════════════════
+   *
+   * ⬅️ THIS REPLACES `window.scrollY > 20`, which was the page's worst single
+   * defect. Past 20px the nav became `bg-white/80 backdrop-blur-xl` — an 80%
+   * white blur — and it stayed that way for the rest of the page. Over
+   * International Klein Blue that composites to PERIWINKLE (#8496d6): a third
+   * ground, forbidden by DESIGN.md § Colour, painted across the top of roughly
+   * half the page's scroll length, with grey links on it at 3.25:1.
+   *
+   * Scroll DISTANCE was never the question. The question is which of the
+   * page's two grounds is under the 56px strip the nav occupies, and
+   * `SECTION_GROUNDS` above answers it.
+   *
+   * ⚠️ NO IntersectionObserver, AND THAT IS THE CHEAPER CHOICE HERE, not the
+   * lazier one. The pinned sections overlap each other by a full viewport, so
+   * an observer watching section boxes reports the wrong section for one
+   * viewport at every pinned boundary, and correcting that needs a different
+   * `rootMargin` per section — i.e. one observer each. Measuring the paint
+   * boundaries ONCE and comparing a number on scroll is both simpler and
+   * strictly less work per frame: the scroll handler below touches no layout
+   * at all, where `elementFromPoint` or a fresh `getBoundingClientRect` would
+   * force a style flush on a page that is already running three canvas
+   * simulations.
+   */
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [navGround, setNavGround] = useState<"blue" | "white">("blue");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   useEffect(() => {
-    const onScroll = () => setNavScrolled(window.scrollY > 20);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+    const root = rootRef.current;
+    if (!root) return;
 
-  // Force light mode on landing page
-  useEffect(() => {
-    const previous = localStorage.getItem("theme") as "dark" | "light" | null;
-    setTheme("light");
-    return () => {
-      if (previous && previous !== "light") setTheme(previous);
+    // The sections this page MOUNTS but does not own get their ground from the
+    // table above, by mount order. Anything that declares `data-ground` itself
+    // — the quiz stage, the footer — is already tagged and is left alone.
+    const owned = Array.from(root.querySelectorAll<HTMLElement>(":scope > section"));
+    SECTION_GROUNDS.forEach((entry, i) => {
+      const el = owned[i];
+      if (!el || el.dataset.ground) return;
+      el.dataset.ground = entry.ground;
+      if (entry.pinned) el.dataset.groundPinned = "";
+    });
+
+    type Region = { top: number; ground: "blue" | "white" };
+    let regions: Region[] = [];
+
+    const measure = () => {
+      const navH = parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue("--nav-height"),
+      ) || 56;
+      // A pinned section starts PAINTING one viewport after its track starts.
+      const overlap = window.innerHeight - navH;
+      regions = Array.from(document.querySelectorAll<HTMLElement>("[data-ground]"))
+        .map((el) => {
+          let top = 0;
+          for (let n: HTMLElement | null = el; n; n = n.offsetParent as HTMLElement | null) {
+            top += n.offsetTop;
+          }
+          if (el.dataset.groundPinned !== undefined) top += overlap;
+          return { top, ground: el.dataset.ground === "blue" ? "blue" : "white" } as Region;
+        })
+        .sort((a, b) => a.top - b.top);
+      apply();
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const apply = () => {
+      const navH = parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue("--nav-height"),
+      ) || 56;
+      // The nav sits on the strip [scrollY, scrollY + navH]. The region that
+      // owns that strip is the last one whose paint top is at or above its
+      // BOTTOM edge — so the incoming ground wins the moment it reaches the
+      // nav rather than a nav-height later.
+      const probe = window.scrollY + navH;
+      let ground: "blue" | "white" = regions[0]?.ground ?? "blue";
+      for (const r of regions) {
+        if (r.top <= probe) ground = r.ground;
+        else break;
+      }
+      setNavGround(ground);
+    };
+
+    let ticking = false;
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        apply();
+      });
+    };
+
+    measure();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", measure);
+    // The pinned tracks are sized in `svh`, and the flow/plan gate below
+    // changes the document height when the visitor finishes the typeform, so
+    // the boundaries have to be re-read rather than measured once.
+    const ro = new ResizeObserver(measure);
+    ro.observe(document.body);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", measure);
+      ro.disconnect();
+    };
+  }, []);
 
   // JSON-LD structured data lives in app/layout.tsx (the SoftwareApplication
   // schema is site-wide, and it carries the CSP nonce there). Keeping a second
@@ -224,7 +329,28 @@ function LandingPageBody() {
   // its own nonce, which a client component cannot read.
 
   return (
-    <div className="min-h-screen text-gray-900 bg-white">
+    /* ═══ THE LANDING IS LIGHT-ONLY, AND IT IS NOW LIGHT WITHOUT JAVASCRIPT ══
+     *
+     * ⬅️ THIS REPLACES A `localStorage` WRITE IN AN EFFECT. The old code read
+     * the saved theme, called `setTheme("light")` after mount, and restored the
+     * previous value on unmount — so a dark-mode visitor got a FLASH of the
+     * dark landing page on every load (the window between first paint and the
+     * effect), and the page mutated a global preference as a side effect of
+     * being visited.
+     *
+     * The DECISION is unchanged — the landing is light-only, because its two
+     * grounds are white and Klein blue and there is no dark counterpart to
+     * either. Only the mechanism changed. `.light` is the full light token
+     * block in app/globals.css (`:root, .light { … }`), and custom properties
+     * inherit, so re-declaring it here re-grounds this subtree no matter what
+     * `<html>` carries. It also sets `color-scheme: light`, which is what
+     * tells the browser's OWN chrome — scrollbars, form-control internals,
+     * the default focus ring — which theme it belongs to.
+     *
+     * ⚠️ NOTHING OUTSIDE THIS TREE IS TOUCHED, which is the other half of the
+     * fix: a visitor who keeps the app in dark mode still has it in dark mode
+     * after visiting the marketing page. */
+    <div ref={rootRef} className="light min-h-screen bg-white text-[var(--landing-ink)]">
       {/* ── Ease scrolling, for the whole page ─────────────────────
           Owner, 2026-09-03: *"Also implement ease scrolling on the site"*.
           Renders nothing; mounts Lenis and tears it down on unmount. Skipped
@@ -234,34 +360,49 @@ function LandingPageBody() {
       <SmoothScroll />
 
       {/* ── SECTION 1: Nav (scroll-aware) ────────────────────────── */}
+      {/* ⛔ NO BORDER AND NO SHADOW, IN EITHER STATE (E2). The old nav wore a
+          `border-b border-gray-200 shadow-sm` the moment it plated. Over the
+          artwork a hairline draws a line ACROSS the picture, and a drop shadow
+          under a marketing nav is the SaaS-header default this page is
+          deliberately not. The white plate is opaque, so what separates it
+          from the content is the same thing that separates every other pair of
+          bands on this page: the colour change.
+
+          The plate and the ink both live in `[data-nav-ground]` in
+          app/globals.css — see the long note there. Nothing about the nav's
+          appearance is decided in this file except WHICH ground it is over. */}
       <nav
-        className={`fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 h-14 transition-all duration-300 ${
-          navScrolled
-            ? "bg-white/80 backdrop-blur-xl border-b border-gray-200 shadow-sm"
-            : "bg-transparent border-b border-transparent"
-        }`}
+        data-nav-ground={navGround}
+        className="fixed top-0 inset-x-0 z-50 flex h-14 items-center justify-between gap-4 px-[var(--landing-gutter)]"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {/* i18n-exempt: brand name — the product's own name is its alt text. */}
-        <img src={navScrolled ? "/logo-black.webp" : "/logo-white.webp"} alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
+        <img src={navGround === "white" ? "/logo-black.webp" : "/logo-white.webp"} alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
 
-        {/* `left-1/2 -translate-x-1/2` is the centring idiom, not a side. */}
-        <div className={`hidden md:flex items-center gap-7 text-control absolute left-1/2 -translate-x-1/2 ${navLinkClass}`} /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
-          {/* Features / How It Works came out with the sections they pointed
-              at (2026-09-03). A nav link to a dead `#` anchor is worse than no
-              link: it scrolls nowhere and reports success. */}
-          <a href="#pricing" className={navLinkHover}>
-            {t("nav.pricing")}
-          </a>
-          {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
-          <Link href="/marketplace" className="hover:text-gray-900 transition-colors">
-            Marketplace
-          </Link>
-          */}
-        </div>
+        <div className="flex items-center gap-1">
+          {/* ⬅️ "Pricing" USED TO BE ALONE, ABSOLUTELY CENTRED (E1). A
+              `left-1/2 -translate-x-1/2` group is the idiom for a RUN of
+              section links — Features / How It Works / Pricing, as this once
+              was. Two of the three came out with the sections they pointed at,
+              and what was left was one word marooned in the middle of the bar
+              with a third of the nav's width of nothing on either side of it,
+              reading as a mistake rather than as a centred group.
 
-        <div className="flex items-center gap-3">
-          <div className="hidden md:flex items-center gap-3">
+              It joins the right-hand run, which is where the rest of the
+              page's navigation already is, and the absolutely-positioned
+              wrapper is deleted rather than left holding one child. */}
+          <div className="hidden items-center gap-1 md:flex">
+            {/* Features / How It Works came out with the sections they pointed
+                at (2026-09-03). A nav link to a dead `#` anchor is worse than no
+                link: it scrolls nowhere and reports success. */}
+            <a href="#pricing" className="landing-nav-link px-3 py-1.5 text-control">
+              {t("nav.pricing")}
+            </a>
+            {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
+            <Link href="/marketplace" className="landing-nav-link px-3 py-1.5 text-control">
+              Marketplace
+            </Link>
+            */}
             {/* ⛔ NO LANGUAGE SELECTOR IN THIS NAV. Owner, 2026-09-01: *"I
                 wante the language selector more on the editing page not on the
                 main landing page"*, then *"move it over"*. It shipped here on
@@ -304,28 +445,32 @@ function LandingPageBody() {
                 audience switch belongs at its head. It is also the exact slot
                 the language selector just vacated, so the nav width is known
                 to hold it at every breakpoint. */}
-            <Link href="/editors" className={`px-3 py-1.5 text-control ${navLinkClass} ${navLinkHover}`}>
+            <Link href="/editors" className="landing-nav-link px-3 py-1.5 text-control">
               {t("nav.forEditors")}
             </Link>
-            <Link href="/login" className={`px-3 py-1.5 text-control ${navLinkClass} ${navLinkHover}`}>
+            <Link href="/login" className="landing-nav-link px-3 py-1.5 text-control">
               {t("nav.signIn")}
             </Link>
+            {/* ⚠️ THIS IS THE ONLY CALL TO ACTION IN THE FIRST VIEWPORT — the
+                hero's own was removed by owner ruling — so it may never be the
+                thing that dims. It INVERTS with the ground instead of tinting
+                with it: white-on-blue over the artwork, ink-on-white over the
+                white sections. Both are filled buttons, both clear 10:1, and
+                neither is ever the mid-grey a colour transition would pass
+                through. See `.landing-nav-cta` in app/globals.css. */}
             <Link
               href="/register"
-              className={`px-4 py-1.5 text-control font-semibold rounded-xl transition-colors ${
-                navScrolled
-                  ? "text-white bg-gray-900 hover:bg-gray-800"
-                  : "text-gray-900 bg-white hover:bg-gray-100"
-              }`}
+              className="landing-nav-cta ms-2 rounded-xl px-4 py-1.5 text-control font-semibold"
             >
               {t("nav.getStarted")}
             </Link>
           </div>
           <button
             type="button"
-            className={`md:hidden p-2 ${navLinkClass} ${navLinkHover}`}
+            className="landing-nav-link p-2 md:hidden"
             onClick={() => setMobileNavOpen(prev => !prev)}
             aria-label={t("nav.toggleMenu")}
+            aria-expanded={mobileNavOpen}
           >
             {mobileNavOpen ? (
               <X className="w-5 h-5" />
@@ -343,10 +488,19 @@ function LandingPageBody() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.2 }}
-            className="fixed top-14 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-b border-gray-200 md:hidden"
+            /* ⚠️ THE SHEET IS ITS OWN GROUND, SO IT DECLARES ITS OWN INK. It
+               is an OPAQUE white panel — not `bg-white/95 backdrop-blur-xl`,
+               which was the same 5%-of-the-page-behind-it blur that turned the
+               desktop nav periwinkle over blue, and which here would have let
+               the checkerboard show through a menu. `data-nav-ground="white"`
+               re-points `--nav-ink` for everything inside it, so the sheet's
+               links and the desktop row's cannot drift apart. C2 asked for
+               ≥4.5:1 in every state on BOTH; this is how they share one. */
+            data-nav-ground="white"
+            className="fixed top-14 inset-x-0 z-40 bg-[var(--surface)] md:hidden"
           >
-            <div className="flex flex-col px-6 py-4 gap-1">
-              <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">{t("nav.pricing")}</a>
+            <div className="flex flex-col gap-1 px-[var(--landing-gutter)] py-4">
+              <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.pricing")}</a>
               {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
               <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Marketplace</Link>
               */}
@@ -355,13 +509,13 @@ function LandingPageBody() {
                   two account actions, which is the grouping it was always
                   really drawing. No language selector here — see the note in
                   the desktop nav above. */}
-              <div className="border-t border-gray-200 my-2" />
+              <div className="my-2 border-t border-[var(--hairline)]" />
               {/* Same audience switch as the desktop nav, in the same place
                   relative to the account actions: below the divider, at the
                   head of the "who are you" group. See the long note there. */}
-              <Link href="/editors" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">{t("nav.forEditors")}</Link>
-              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">{t("nav.signIn")}</Link>
-              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">{t("nav.getStarted")}</Link>
+              <Link href="/editors" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.forEditors")}</Link>
+              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.signIn")}</Link>
+              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="landing-nav-cta mt-1 block rounded-xl py-2.5 text-center text-sm font-semibold">{t("nav.getStarted")}</Link>
             </div>
           </motion.div>
         )}
@@ -457,13 +611,18 @@ function LandingPageBody() {
           heading and the plans block — rather than being defeated with a
           `100vw` breakout, which would have added a horizontal scrollbar's
           width of overflow on every desktop that shows one. */}
-      <section id="pricing" className="py-[6vh] md:py-[10vh]">
+      <section id="pricing" data-landing-anchor className="py-[6vh] md:py-[10vh]">
         <motion.div
           initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
           viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="mx-auto w-[90vw] max-w-[1200px] text-center"
+          /* ⬅️ `w-[90vw] max-w-[1200px]` WAS ONE OF FOUR COLUMNS ON THIS PAGE
+             (D4). `.landing-container` is the only one now — see
+             `--landing-gutter` / `--landing-max` in app/globals.css. The
+             difference on the page is that this heading's left edge, the
+             plans grid's, the quiz's and the footer's finally agree. */
+          className="landing-container text-center"
         >
           {/* ⬅️ ══ THE EYEBROW PILL WAS HERE AND IS GONE (2026-09-02) ══════
               It read "✨ TRY MAX FREE, POSTED FOR YOU" in a hairline chip above
@@ -495,10 +654,25 @@ function LandingPageBody() {
               app/__tests__ ("the flow comes first and the price comes after
               it") pins it here, so an edit that hoists the cards above the
               flow goes red rather than silently undoing the instruction. */}
-          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-themed tracking-tight mb-4">
-            {t("pricing.headingLead")} <span className="font-display italic font-normal text-shimmer">{t("pricing.headingAccent")}</span>?
+          {/* ⬅️ `text-4xl md:text-6xl` WAS AN AD-HOC SIZE (B5). The page had
+              five: the hero at 89.6px, the word stack at 151px, this at 60px,
+              the CTA at 60px and the locked band's serif line at 60px — five
+              numbers, no ladder, and two of them identical for no reason.
+              `display-2` is the SECTION-HEADING rung of the scale that already
+              exists in tailwind.config.ts (clamp(34px, 4.5vw, 48px)), which
+              also carries its own weight and tracking, so the `font-bold
+              tracking-tight` that used to be bolted on here is gone with it.
+
+              ⛔ NO `text-shimmer` (A2). A 4s infinite timed animation on the
+              second-biggest heading on the page, which `prefers-reduced-motion`
+              did not stop, in the PRODUCT's blue rather than the landing's.
+              The serif accent on the one word is the emphasis, exactly as
+              DESIGN.md § Type prescribes; a moving gradient on top of it was a
+              second emphasis arguing with the first. */}
+          <motion.h2 variants={fadeUp} className="mb-4 text-display-2 text-[var(--landing-ink)]">
+            {t("pricing.headingLead")} <span className="font-display font-normal italic">{t("pricing.headingAccent")}</span>?
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-base md:text-lg text-themed-muted mb-8">
+          <motion.p variants={fadeUp} className="mx-auto mb-8 max-w-[52ch] text-base text-[var(--landing-ink-muted)] md:text-lg">
             {t("pricing.flowSubhead")}
           </motion.p>
         </motion.div>
@@ -507,11 +681,16 @@ function LandingPageBody() {
             BELOW it, in #plans. Full bleed, one question per screen, a
             viewport tall — and NOTHING here touches the scroll position; see
             components/pricing/EarningsFlow.tsx. ────────────────────────── */}
-        <div
-          id="plan-questions"
-          className="mt-10"
-          style={{ scrollMarginTop: `${NAV_HEIGHT_PX}px` }}
-        >
+        {/* ⚠️ `scroll-margin-top` MOVED TO CSS (E4). The inline
+            `${NAV_HEIGHT_PX}px` was correct at desktop and unnecessary there —
+            the page already sets `scroll-padding-top` on the scroll container
+            — while at 375 NEITHER applied, because that rule sits inside
+            `@media (min-width: 768px) and (min-height: 640px)`. So on a phone
+            every `#anchor` jump on this page parked its target under the nav:
+            this stage arrived with its heading sliced off. `[data-landing-anchor]`
+            in app/globals.css is unconditional and reads the same
+            `--nav-height` token the nav's own height does. */}
+        <div id="plan-questions" data-landing-anchor className="mt-10">
           {/* ⛔ NOT MOUNTED UNTIL STORAGE HAS BEEN READ. See `flowBoot`: the
               flow reads `initialAnswers` / `startOnReveal` once, at mount, so
               a returning visitor whose answers unlocked the cards would
@@ -573,13 +752,21 @@ function LandingPageBody() {
             `/pricing`. ────────────────────────────────────────────────── */}
         <div
           id="plans"
-          className="mx-auto w-[90vw] max-w-[1200px]"
-          style={{ scrollMarginTop: `${NAV_HEIGHT_PX}px`, scrollSnapAlign: "start" }}
+          data-landing-anchor
+          className="landing-container"
+          style={{ scrollSnapAlign: "start" }}
         >
         {flowAnswers ? (
           <>
         <div className="mt-16 text-center">
-          <p className="font-mono text-micro uppercase text-themed-dim">
+          {/* ⬅️ `font-mono text-micro` (B1, C6). JetBrains Mono at 10px on
+              `--text-dim` measured 3.03:1 on white — below the 4.5:1 floor for
+              body text at any size, and mono was wearing a costume for
+              "technical" on a line of pure marketing copy, which DESIGN.md
+              § Type reserves for readouts and the craft floor bans outright.
+              `.landing-eyebrow` is PP Mondwest at 12px, and
+              `--landing-ink-muted` measures 5.55:1 on the same ground. */}
+          <p className="landing-eyebrow text-[var(--landing-ink-muted)]">
             {t("pricing.costEyebrow")}
           </p>
           {/* THE TWO RAILS — the same sentence /pricing and /pricing/decide
@@ -703,11 +890,11 @@ function LandingPageBody() {
               viewport={{ once: true, amount: 0.2 }}
               variants={fadeUp}
               id={`plan-${card.key}`}
-              style={{ scrollMarginTop: `${NAV_HEIGHT_PX}px` }}
-              className={`relative bg-[var(--surface)] p-8 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--color-primary)]" : "border border-[var(--hairline)] md:mt-6"}`}
+              data-landing-anchor
+              className={`relative bg-[var(--surface)] p-8 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--landing-blue)]" : "border border-[var(--hairline)] md:mt-6"}`}
             >
               {card.badgeKey ? (
-                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-[var(--accent-fill)] text-white font-mono text-micro uppercase px-4 py-1.5 whitespace-nowrap inline-flex items-center gap-1.5" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
+                <div className="landing-eyebrow absolute -top-3.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap bg-[var(--landing-blue)] px-4 py-1.5 text-white" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
                   <card.Icon className="w-3 h-3" />
                   {t(card.badgeKey)}
                 </div>
@@ -742,7 +929,7 @@ function LandingPageBody() {
                   <span className="text-themed-dim">{t("pricing.billedMonthly")}</span>
                 )}
               </p>
-              <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
+              <p className="landing-eyebrow mt-1 text-[var(--landing-ink-muted)]">
                 {t("pricing.priceExplainer", { count: vidsForPrice(yearly ? PRICING[card.key].yearlyMonthly : PRICING[card.key].monthly) })}
               </p>
               {/* Generic ceiling before the flow, THIS visitor's capped
@@ -811,7 +998,7 @@ function LandingPageBody() {
               >
                 {planIncludedDelta(t, card.key).map((item) => (
                   <li key={item} className="flex items-center gap-2.5">
-                    <Check className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
+                    <Check className="h-4 w-4 shrink-0 text-[var(--landing-blue)]" />
                     {item}
                   </li>
                 ))}
@@ -857,7 +1044,7 @@ function LandingPageBody() {
               <div className="mt-auto pt-6">
                 <Link
                   href={`/register?plan=${card.key}`}
-                  className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured || card.key === "max" ? "bg-[var(--accent-fill)] text-white hover:bg-[var(--color-primary-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
+                  className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured || card.key === "max" ? "bg-[var(--landing-blue)] text-white hover:bg-[var(--landing-blue-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
                 >
                   {card.key === "max"
                     ? t("pricing.trialCtaMax", TRIAL_VARS)
@@ -884,23 +1071,53 @@ function LandingPageBody() {
              same reason: it sits before the reveal. The link is a plain
              `<a href="#plan-questions">`, so it works with JavaScript busy,
              on a keyboard, and under a screen reader's virtual cursor. */
-          <div className="mt-16 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-6 py-[12vh] text-center">
-            <p className="font-mono text-micro uppercase text-themed-dim">
+          /* ⬅️ ══ THIS WAS AN EMPTY 1200×400 HAIRLINE BOX (D5) ═══════════════
+             A bordered plate, 12vh of padding top and bottom, and three things
+             floating in the middle of it: a 10px eyebrow, one serif line and a
+             button. It read as a component that had failed to load.
+
+             ⚠️ THE ALTERNATIVE — show the plans and let the quiz personalise
+             them — IS NOT AVAILABLE, and that is a ruling, not a preference.
+             The owner has closed that door three times, most recently on a
+             screenshot of exactly that: *"I already told you I shouldnt be
+             able to see this unless I finish the typeform"*. So the gate stays
+             a gate; what changes is that it stops being a box.
+
+             What it is now: a composed band on the page's own axis, with the
+             three-step hierarchy the box was hiding — pixel eyebrow, the
+             sentence at the section-heading rung with the serif on its payoff
+             word, then the way in. No border and no plate: the section around
+             it is white and so is this, so a hairline was drawing a rectangle
+             around empty space rather than separating anything. The vertical
+             room is now spacing between real things instead of padding inside
+             an empty one, which is also two thirds of the white gap D1 found
+             above the quiz.
+
+             ⛔ THE RULES IT STILL KEEPS: it may name no plan, no price and no
+             credit — the same rule the flow's question screens keep, for the
+             same reason: it sits before the reveal. The link is a plain
+             `<a href="#plan-questions">`, so it works with JavaScript busy, on
+             a keyboard, and under a screen reader's virtual cursor. */
+          <div className="mx-auto mt-14 max-w-[46ch] py-[6vh] text-center md:py-[9vh]">
+            <p className="landing-eyebrow text-[var(--landing-ink-muted)]">
               {t("pricing.costEyebrow")}
             </p>
-            {/* ⚠️ `text-shimmer` FORCES `display: inline-block` (it clips a
-                gradient to the glyphs), so putting it on the <p> ITSELF turned
-                the paragraph into an inline box and the button below flowed up
-                alongside the sentence — caught in the 1440 screenshot. The
-                shimmer goes on an inner <span>; the <p> stays a block. */}
-            <p className="mx-auto mt-5 max-w-3xl text-4xl md:text-6xl font-normal tracking-tight">
-              <span className="font-display italic text-shimmer">
-                {t("pricing.lockedHeading")}
+            {/* B2: sans line, serif on ONE word. DESIGN.md § Type — "put the
+                serif on one word, not the whole line; the sans around it is
+                what makes the serif read". The whole sentence used to be
+                `font-display italic`, and on top of that it was `text-shimmer`
+                (A2), so the page's second-biggest line was a moving gradient
+                on a serif nobody could tell was an accent because there was
+                nothing for it to accent against. */}
+            <p className="mt-5 text-balance text-display-2 text-[var(--landing-ink)]">
+              {t("pricing.lockedHeadingLead")}{" "}
+              <span className="font-display font-normal italic">
+                {t("pricing.lockedHeadingAccent")}
               </span>
             </p>
             <a
               href="#plan-questions"
-              className="mt-10 inline-flex items-center gap-2 bg-[var(--accent-fill)] px-6 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)]"
+              className="mt-9 inline-flex items-center gap-2 bg-[var(--landing-blue)] px-6 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--landing-blue-hover)]"
             >
               <ArrowUp className="h-4 w-4" aria-hidden="true" />
               {t("pricing.lockedCta")}
@@ -915,58 +1132,95 @@ function LandingPageBody() {
           app/pricing/page.tsx still renders CompetitorComparisonTable.) */}
 
       {/* ── Footer ─────────────────────────────────────────────────── */}
-      <footer className="border-t border-gray-200 py-16">
-        <div className="w-[90vw] max-w-[1400px] mx-auto">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-12">
-            <div className="col-span-2 md:col-span-1">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {/* i18n-exempt: brand name — the product's own name is its alt text. */}
-              <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 mb-4 w-auto" width={1353} height={341} />
-              <p className="text-sm text-gray-500 max-w-xs">
-                {t("footer.tagline")}
-              </p>
-            </div>
+      {/* ═══ THE LAST KLEIN-BLUE FRAME (E3) ═══════════════════════════════
+          ⬅️ THIS WAS THE OLD SITE, VERBATIM: four grey columns on white,
+          `text-gray-500` links, `border-gray-200` rules and a centred ©
+          line under another hairline. Nothing about it had been touched by
+          the redesign above it, so a page that spends fifteen viewports
+          establishing two grounds and a Klein-blue statement colour ended on
+          a generic SaaS footer — the last thing a visitor sees, in the voice
+          of the site this one replaced.
+
+          DESIGN.md § Colour: "Landing sections are either white or Klein
+          blue." The footer is the closing statement, so it takes the blue.
+          That also gives the page a symmetry it did not have: it OPENS on
+          blue (the hero's film of water) and now CLOSES on it.
+
+          ⚠️ `data-ground="blue"` IS NOT DECORATION — it is what tells the nav
+          to drop its white plate and invert its ink when the visitor reaches
+          the bottom. See `SECTION_GROUNDS` above.
+
+          Contrast on the blue, measured: white labels 10.69:1, the tagline
+          and © line on `--landing-on-blue-muted` 7.30:1. Both clear 4.5:1,
+          where the old `text-gray-500` on white sat at 4.6:1 and the `©` line
+          shared it — so nothing lost legibility in the move. */}
+      <footer data-ground="blue" className="bg-[var(--landing-blue)] pb-14 pt-20 md:pb-16 md:pt-28">
+        <div className="landing-container">
+          {/* ⚠️ THE BRAND BLOCK IS ITS OWN ROW, WHICH IS WHAT FIXES THE
+              ORPHAN AT 375. The old grid was `grid-cols-2 md:grid-cols-4`
+              with the brand spanning both mobile columns, so the three link
+              groups laid out 2 + 1 and "Legal" sat alone in a half-width cell
+              beside nothing. Three short groups fit across 375 comfortably —
+              one, one and two links — so they get their own three-column row
+              at every width and there is no cell left over to strand. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {/* i18n-exempt: brand name — the product's own name is its alt text. */}
+          <img src="/logo-white.webp" alt="RippleUGC logo" className="mb-5 h-8 w-auto" width={1353} height={341} />
+          <p className="max-w-[38ch] text-sm text-[var(--landing-on-blue-muted)]">
+            {t("footer.tagline")}
+          </p>
+
+          <div className="mt-14 grid grid-cols-3 gap-6 md:mt-20 md:gap-12">
             <div>
-              <h4 className="text-micro font-semibold text-gray-900 uppercase mb-4">
+              {/* B4: these three headings were Inter at 10px, uppercased, with
+                  +0.08em tracking — the micro-caps label that DESIGN.md § Type
+                  assigns to `font-pixel`, set in the sans instead. Mondwest at
+                  12px carries the label voice in its own caps, so the
+                  `uppercase` and the tracking come off with the face change. */}
+              <h4 className="landing-eyebrow mb-4 text-white">
                 {t("footer.product")}
               </h4>
-              <ul className="space-y-2 text-sm text-gray-500">
-                <li><a href="#pricing" className="hover:text-gray-900 transition-colors">{t("footer.pricing")}</a></li>
+              <ul className="flex flex-col gap-2.5 text-sm">
+                <li><a href="#pricing" className="text-[var(--landing-on-blue-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.pricing")}</a></li>
                 {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
-                <li><Link href="/marketplace" className="hover:text-gray-900 transition-colors">Marketplace</Link></li>
+                <li><Link href="/marketplace" className="text-[var(--landing-on-blue-muted)] hover:text-white">Marketplace</Link></li>
                 */}
               </ul>
             </div>
             <div>
-              <h4 className="text-micro font-semibold text-gray-900 uppercase mb-4">
+              <h4 className="landing-eyebrow mb-4 text-white">
                 {t("footer.company")}
               </h4>
-              <ul className="space-y-2 text-sm text-gray-500">
+              <ul className="flex flex-col gap-2.5 text-sm">
                 {/* COMING SOON */}
-                {/* <li><a href="/about" className="hover:text-gray-900 transition-colors">About</a></li> */}
-                {/* <li><a href="/blog" className="hover:text-gray-900 transition-colors">Blog</a></li> */}
+                {/* <li><a href="/about" className="text-[var(--landing-on-blue-muted)] hover:text-white">About</a></li> */}
+                {/* <li><a href="/blog" className="text-[var(--landing-on-blue-muted)] hover:text-white">Blog</a></li> */}
                 <li>
-                  <button onClick={() => setShowContact(true)} className="hover:text-gray-900 transition-colors cursor-pointer">
+                  <button onClick={() => setShowContact(true)} className="cursor-pointer text-start text-[var(--landing-on-blue-muted)] transition-colors duration-state ease-state hover:text-white">
                     {t("footer.contact")}
                   </button>
                 </li>
               </ul>
             </div>
             <div>
-              <h4 className="text-micro font-semibold text-gray-900 uppercase mb-4">
+              <h4 className="landing-eyebrow mb-4 text-white">
                 {t("footer.legal")}
               </h4>
-              <ul className="space-y-2 text-sm text-gray-500">
-                <li><a href="/privacy" className="hover:text-gray-900 transition-colors">{t("footer.privacy")}</a></li>
-                <li><a href="/terms" className="hover:text-gray-900 transition-colors">{t("footer.terms")}</a></li>
+              <ul className="flex flex-col gap-2.5 text-sm">
+                <li><a href="/privacy" className="text-[var(--landing-on-blue-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.privacy")}</a></li>
+                <li><a href="/terms" className="text-[var(--landing-on-blue-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.terms")}</a></li>
               </ul>
             </div>
           </div>
-          <div className="border-t border-gray-100 mt-12 pt-8 text-center">
-            <p className="text-sm text-gray-500">
-              {t("footer.copyright", { year: new Date().getFullYear() })}
-            </p>
-          </div>
+
+          {/* ⛔ NO HAIRLINE ABOVE THE © LINE, AND IT IS NOT CENTRED ANY MORE.
+              A rule inside a single-colour band separates nothing — it just
+              draws a line. Space does the separating, and the line sits on the
+              page's own axis with everything else rather than on a second one
+              of its own. */}
+          <p className="mt-16 text-sm text-[var(--landing-on-blue-muted)] md:mt-20">
+            {t("footer.copyright", { year: new Date().getFullYear() })}
+          </p>
         </div>
       </footer>
 
@@ -990,7 +1244,7 @@ function LandingPageBody() {
                 <button
                   onClick={() => { setShowContact(false); setContactStatus("idle"); setContactForm({ name: "", email: "", company: "", message: "" }); }}
                   className="mt-6 px-6 py-2 text-sm font-semibold rounded-xl text-white"
-                  style={{ backgroundColor: "#2563eb" }}
+                  style={{ backgroundColor: "var(--landing-blue)" }}
                 >
                   {t("contact.close")}
                 </button>
@@ -1033,7 +1287,7 @@ function LandingPageBody() {
                 {contactStatus === "error" && (
                   <p className="text-sm text-red-600">{t("contact.error")}</p>
                 )}
-                <button type="submit" disabled={contactStatus === "sending"} className="py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-50" style={{ backgroundColor: "#2563eb" }}>
+                <button type="submit" disabled={contactStatus === "sending"} className="py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-50" style={{ backgroundColor: "var(--landing-blue)" }}>
                   {contactStatus === "sending" ? t("contact.sending") : t("contact.send")}
                 </button>
               </form>

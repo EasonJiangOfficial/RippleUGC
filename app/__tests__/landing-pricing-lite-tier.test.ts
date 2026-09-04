@@ -433,7 +433,16 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
     }
     // And the catalogue copy the gate DOES show names none of them either —
     // same rule as the flow's own question screens, for the same reason.
-    for (const key of ["pricing.lockedHeading", "pricing.lockedCta"] as const) {
+    // ⚠️ `pricing.lockedHeading` BECAME TWO KEYS (2026-09-03, design audit B2):
+    // the sentence is now a sans lead plus a serif accent word, because
+    // DESIGN.md § Type puts the serif on ONE word and not a whole line. BOTH
+    // halves are checked — the rule is about what the gate SAYS, so splitting
+    // the string must not halve what is asserted about it.
+    for (const key of [
+      "pricing.lockedHeadingLead",
+      "pricing.lockedHeadingAccent",
+      "pricing.lockedCta",
+    ] as const) {
       expect(landing[key]).not.toMatch(/lite|pro\b|max|\$|credit|price/i);
       expect(landing[key]).not.toMatch(/\d/);
     }

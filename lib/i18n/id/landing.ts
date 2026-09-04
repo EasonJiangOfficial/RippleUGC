@@ -73,7 +73,8 @@ export const landing = {
   "pricing.flowSubhead":
     "Empat pertanyaan soal video, bayaran, dan jam kerja kamu. Tanpa daftar, tanpa bacaan panjang dulu.",
   "pricing.costEyebrow": "Dan berapa biayanya",
-  "pricing.lockedHeading": "Selesaikan empat pertanyaannya untuk melihatnya.",
+  "pricing.lockedHeadingLead": "Selesaikan empat pertanyaannya untuk",
+  "pricing.lockedHeadingAccent": "melihatnya.",
   "pricing.lockedCta": "Bawa aku ke pertanyaannya",
   "pricing.monthly": "Bulanan",
   "pricing.yearly": "Tahunan",

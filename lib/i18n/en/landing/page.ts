@@ -178,7 +178,13 @@ export const landingPage = {
   "pricing.flowSubhead":
     "Four questions about your videos, your pay and your hours. No sign-up, nothing to read first.",
   "pricing.costEyebrow": "And what it costs",
-  "pricing.lockedHeading": "Finish the four questions to see it.",
+  // ⚠️ TWO KEYS, ONE SENTENCE (B2). The serif accent goes on the PAYOFF —
+  // "see it." — and the sans lead is what makes it read as an accent. Split
+  // per language rather than at the same word index: Hindi and Urdu put the
+  // verb last, so the natural accent there is the closing clause, not a
+  // translated "see it" bolted onto a foreign word order.
+  "pricing.lockedHeadingLead": "Finish the four questions to",
+  "pricing.lockedHeadingAccent": "see it.",
   "pricing.lockedCta": "Take me to the questions",
   "pricing.monthly": "Monthly",
   "pricing.yearly": "Yearly",

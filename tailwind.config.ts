@@ -65,14 +65,31 @@ const config: Config = {
   				'system-ui',
   				'sans-serif'
   			],
-  			// V2.1 display is Inter, not a serif. "Inter Display" is
-  			// approximated by the negative tracking baked into the
-  			// display-*/heading-* fontSize entries below; --font-display stays
-  			// FIRST so that when the real Inter Display files are added in
-  			// app/layout.tsx this stack picks them up with no edit here (the
-  			// metrics are compatible). The Libre Caslon serif it used to
-  			// resolve to is on the V2 kill list — it read as a craft object,
-  			// and the direction is a precision instrument.
+  			// ⚠️ THIS COMMENT SAID THE OPPOSITE UNTIL 2026-09-03, AND IT WAS
+  			// LOAD-BEARING WHILE IT WAS WRONG. It read "V2.1 display is Inter,
+  			// not a serif" and put the serif on a "V2 kill list" — describing
+  			// the Libre Caslon era, which ended when PP Editorial New landed.
+  			// A builder reading it would have removed exactly the face
+  			// DESIGN.md now requires.
+  			//
+  			// `font-display` IS THE SERIF ACCENT (PP Editorial New), and it is
+  			// one of the four faces DESIGN.md § Type assigns a job to:
+  			//   font-sans    Inter        — the ONE sans. Every heading, every
+  			//                               body line, buttons, nav.
+  			//   font-display Editorial New — ONE accent word inside a sans
+  			//                               heading, a pull-quote, a large
+  			//                               numeral. Never a whole line, never
+  			//                               body copy, never under ~2rem.
+  			//   font-pixel   Mondwest     — small-caps eyebrows and labels.
+  			//   font-mono    JetBrains    — technical readouts ONLY.
+  			//
+  			// The display SIZES (display-1 … heading-3 below) are a separate
+  			// axis from the display FACE and are set in Inter; their negative
+  			// tracking is what gives Inter its display cut. Naming the scale
+  			// and the serif "display" is the confusion this note exists to
+  			// stop: `text-display-1` is a SIZE, `font-display` is a FACE, and
+  			// the hero uses both — sans at display-1, with `font-display
+  			// italic` on the single word "10x".
   			display: [
   				'var(--font-display)',
   				'PP Editorial New',
