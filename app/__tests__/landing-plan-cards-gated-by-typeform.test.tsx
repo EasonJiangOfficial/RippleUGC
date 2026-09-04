@@ -64,7 +64,9 @@ vi.mock("framer-motion", async () => {
     motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
     AnimatePresence: ({ children }: { children?: React.ReactNode }) => children,
     useScroll: () => ({ scrollYProgress: { on: () => () => {}, get: () => 0 } }),
-    useTransform: () => 0,
+    // A MotionValue-shaped stub, not a bare 0: `StatementWaves` reads
+    // `exit.get()` in an effect (2026-09-03), and a number has no `.get`.
+    useTransform: () => ({ set: () => {}, get: () => 0, on: () => () => {} }),
     useMotionValue: () => ({ set: () => {}, get: () => 0, on: () => () => {} }),
     /**
      * ⬅️ ADDED 2026-09-03, and it is a MOCK GAP being closed, not an

@@ -45,7 +45,9 @@ describe("THE FIXED NAV'S HEIGHT IS ONE NUMBER IN THREE PLACES", () => {
     expect(NAV_HEIGHT_PX).toBe(56);
     // Tailwind's `h-14` is 3.5rem = 56px.
     expect(pageCode).toMatch(/<nav[\s\S]{0,400}?h-14/);
-    expect(pageCode).toMatch(/<nav[\s\S]{0,400}?fixed top-0/);
+    // 2026-09-03: the nav is a floating glass pill (owner: "a big round
+    // glass morphism pill"), fixed 12px down rather than flush to the top.
+    expect(pageCode).toMatch(/<nav[\s\S]{0,400}?fixed top-3/);
     expect(cssCode).toContain("--nav-height: 56px;");
   });
 
@@ -241,7 +243,9 @@ describe("the stage is FULL BLEED and the price block is not behind it", () => {
     // — an attribute with no CSS behind it would be a silent no-op.
     const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
     expect(css).toMatch(
-      /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*var\(--nav-height\)/,
+      // The token OR the pill's 68px clearance, whichever is larger —
+      // `--nav-height` is 0 on the landing since the pill (2026-09-03).
+      /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*max\(var\(--nav-height\),\s*68px\)/,
     );
   });
 

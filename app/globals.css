@@ -1614,7 +1614,10 @@
       0 8px 30px -12px rgba(0, 0, 0, 0.35);
   }
   .landing-nav-sheet {
-    border-radius: 24px;
+    /* The card radius: the sheet is a glass card under the pill, and the
+       radius vocabulary (see __tests__/radius-vocabulary-guard.test.ts) has
+       exactly four tokens — no literals, no arithmetic. */
+    border-radius: var(--radius-card);
   }
   /* A visitor who asked for no transparency gets two opaque plates instead:
      white with dark ink, or (over the hero) the hero's own navy with white. */
