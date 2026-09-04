@@ -283,9 +283,19 @@ export default function BrandRibbon() {
     let cancelled = false;
     const cfg = compact ? COMPACT_HELIX : DESKTOP_HELIX;
 
-    loadBrandImages().then((images) => {
+    // The label bakes in PP Mondwest (`--font-pixel`, DESIGN.md). Canvas text
+    // cannot fall back once drawn, so the face is loaded before the bake.
+    const pixelFamily =
+      getComputedStyle(document.documentElement)
+        .getPropertyValue("--font-pixel")
+        .trim() || "ui-monospace, monospace";
+    const fontsReady =
+      typeof document.fonts?.load === "function"
+        ? document.fonts.load(`400 32px ${pixelFamily}`).catch(() => undefined)
+        : Promise.resolve(undefined);
+    Promise.all([loadBrandImages(), fontsReady]).then(([images]) => {
       if (cancelled) return;
-      const atlas = drawRunAtlas(images, BRANDS, label, cfg);
+      const atlas = drawRunAtlas(images, BRANDS, label, cfg, pixelFamily);
       if (!atlas) return;
       handle = createHelix(canvas, atlas, cfg, KLEIN_RGB);
       if (!handle) return;
@@ -463,7 +473,7 @@ export default function BrandRibbon() {
                       textAnchor="middle"
                       fill="#04123B"
                       fontSize={frame.label}
-                      className="font-mono uppercase tracking-[0.12em]"
+                      className="font-pixel uppercase tracking-[0.08em]"
                     >
                       {label}
                     </text>

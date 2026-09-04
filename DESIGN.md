@@ -1,0 +1,67 @@
+# RippleUGC — design system notes
+
+The parts of the visual language that are rulings, not derivable from code.
+Tokens live in `app/globals.css` and `tailwind.config.ts`; this file says how
+to use them. Extend it when the owner rules; do not restate what the tokens
+already encode.
+
+## Type — four faces, four jobs (owner ruling, 2026-09-03)
+
+> *"im using hella fonts ... choose which fonts should be used vs not, serif
+> vs non serif contrast and pixelated text sometimes, for sans serif there
+> shouldnt be multiple different fonts"*
+
+| Role | Face | Tailwind | Where it goes | Where it never goes |
+|---|---|---|---|---|
+| **Sans — the ONE sans** | Inter (`--font-inter`) | `font-sans` (default) | Every heading, every body line, buttons, nav, the word stack, card titles | — |
+| **Serif accent** | PP Editorial New (`--font-display`) | `font-display` | One accent word inside a sans heading (the hero's italic *10x*), an editorial pull-quote, a large numeral | Body copy, labels, buttons, anything under ~2rem |
+| **Pixel accent** | PP Mondwest (`--font-pixel`) | `font-pixel` | Small caps eyebrows and labels: the ribbon's "used by creators at:", card category labels, tags, section kickers | Headings, body, anything that must be read fast at small size |
+| **Mono** | JetBrains Mono (`--font-mono`) | `font-mono` | Technical readouts only: IDs, keyboard shortcuts, metric values, timestamps | Marketing copy, labels, headings (that is what `font-pixel` is for) |
+
+Rules that follow:
+
+- **No second sans, ever.** Helvetica Now and Anton were tried on 2026-09-03
+  and removed; Inter carries every weight we need (400 body, 600 UI, 700–800
+  display with tight tracking). If a reference site's sans looks "better", the
+  answer is weight, size and tracking in Inter, not another family.
+- **Contrast is sans vs serif, not sans vs sans.** Put the serif on one word,
+  not the whole line; the sans around it is what makes the serif read.
+- **Pixel is a spice.** One `font-pixel` element per viewport is plenty; two
+  is a theme; three is noise.
+- **Weights:** Inter 400 / 600 / 800; Editorial New Regular + Italic (200 and
+  800 are loaded for emergencies); Mondwest Regular only.
+
+### Licensing
+
+The three accent faces (`lib/fonts/pp/`) are Pangram Pangram (Editorial New,
+Mondwest) and Monotype (Helvetica Now) products. Files downloaded from
+"free font" sites carry **personal-use-only** terms and must not ship on the
+public site. Editorial New and Mondwest need a Pangram Pangram web licence
+before launch; Helvetica Now is not used. `app/layout.tsx` documents which
+file is which.
+
+## Colour — the landing's two grounds
+
+- `--landing-blue` (`#002FA7`, International Klein Blue) is the landing page's
+  one statement colour: the word-stack panel, the flood, the ribbon ground,
+  the checkerboard. Define it once (in `app/globals.css`); every landing
+  section reads the token.
+- White is the other ground. Landing sections are either white or Klein blue;
+  transitions between them are motion (flood, checkerboard, tide), never a
+  third colour.
+- Product UI keeps the token palette in `app/globals.css`; `__tests__/design/
+  no-hardcoded-palette.test.ts` enforces that raw Tailwind palette classes stay
+  out.
+
+## Motion — the landing's rules
+
+- Every landing transition is **scroll-driven and reversible**: a pure map of
+  scroll position, spring-smoothed once at the source, never a timed animation
+  layered on top.
+- Pinned frames hand off **on the same pixel**: the next section overlaps the
+  previous section's plain tail by one pinned frame (`margin-top:
+  calc(var(--nav-height) - 100svh)`) and paints only once pinned, so nothing
+  translates at a boundary except the thing that is meant to move.
+- `transform` and `opacity` only; `will-change` only while moving.
+- `prefers-reduced-motion`: static final frames or a plain crossfade; never
+  zero-duration versions of the motion.

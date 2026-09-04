@@ -288,6 +288,13 @@ export function drawRunAtlas(
   brands: readonly Brand[],
   label: string,
   cfg: HelixConfig,
+  /**
+   * The label's font family list. The site's type ruling (DESIGN.md, owner
+   * 2026-09-03) puts small marketing labels in PP Mondwest, the pixel serif —
+   * never mono, which is reserved for technical readouts. The caller resolves
+   * `--font-pixel` and waits for the face to load before baking.
+   */
+  labelFontFamily = "ui-monospace, SFMono-Regular, Menlo, monospace",
 ): HTMLCanvasElement | null {
   const arcPerTurn = Math.hypot(2 * Math.PI * cfg.radius, cfg.pitch);
   const runLength = arcPerTurn / cfg.runsPerTurn;
@@ -319,7 +326,7 @@ export function drawRunAtlas(
   const budget = slotW * LABEL_SLOTS * 0.9;
   let fontPx = Math.round(height * cfg.labelScale);
   const setFont = () => {
-    ctx.font = `500 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.font = `400 ${fontPx}px ${labelFontFamily}`;
     ctx.letterSpacing = `${Math.round(fontPx * 0.1)}px`;
   };
   setFont();
