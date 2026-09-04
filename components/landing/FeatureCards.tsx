@@ -514,7 +514,22 @@ function WaveCard({
     target: selfRef,
     offset: [`start ${0.98 - Math.min(0.18, lead * 0.06)}`, "start 0.5"],
   });
-  const selfProgress = useSpring(selfScroll, WAVE_SPRING_CONFIG);
+  /**
+   * ⚠️ AND THEY WAIT FOR THE STAGE. Owner, 2026-09-03, on a 2000×1160 screen:
+   * *"The order in which these blocks come in is kinda weird. It should go top
+   * down. The title should come and then the first block, then the blocks in
+   * the row after. Right now the two blocks in the row after the first block
+   * come in before the first block does."* On a tall viewport the second row
+   * is already on screen while the stage is still holding, so its own scroll
+   * trigger had fired before the hero card had arrived. The gate holds every
+   * later card at 0 until the stage's own progress has finished, and the
+   * spring after the gate is what makes the release an arrival rather than a
+   * pop — by the time it opens, `selfScroll` may already read 1.
+   */
+  const gatedRaw = useTransform([selfScroll, progress], ([s, st]) =>
+    (st as number) >= 0.995 ? (s as number) : 0,
+  );
+  const selfProgress = useSpring(gatedRaw, WAVE_SPRING_CONFIG);
 
   const driver = staged ? progress : selfProgress;
   const phaseAt = (v: number) => {
