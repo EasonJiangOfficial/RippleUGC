@@ -6,37 +6,72 @@
  * reference images in terms of what to form into."*
  *
  * So the photos never ship. Each card (a blue-on-white engraving, 941×1672)
- * becomes exactly `N` (17,000) points placed by error-diffusion dithering over its INK
+ * becomes exactly `N` (48,000) points placed by error-diffusion dithering over its INK
  * map (darkness, with the edges boosted so a face reads, not just its
  * silhouette), jittered off the grid, shuffled, and packed as
  *   x  uint16 (0..65535 → 0..1 of the card width)
  *   y  uint16 (0..65535 → 0..1 of the card height)
  *   ink uint8 (0..255 → how dark the ink is there; the field's alpha)
- * → `public/landing/hall-of-fame/points.bin` (18 × N × 5 bytes = 1,530,000) plus a tiny
+ * → `public/landing/hall-of-fame/points.bin` (18 × N × 5 bytes = 4,320,000) plus a
  * manifest. Same N per card, so a morph is a 1:1 point mapping.
  *
+ * The manifest also carries each card's NAME and HANDLE, in the same order as
+ * the points (owner, 2026-09-04: *"did I name the image files? If I did, put
+ * the name with text over it ... I want to kind of honor these UGC creators"*).
+ * The labels live on the owner's Desktop set, `"Name - @handle.jpg"`, and are
+ * matched to the Downloads PNGs by first name; the owner's spelling slips
+ * between the two folders are in `ALIAS`.
+ *
  * Run:  npx tsx scripts/build-hall-of-fame-points.mts
- *   SRC="/path/to/pngs" to point at another folder; default is the owner's
- *   Downloads folder, which is why this is a script and not a build step.
+ *   SRC="/path/to/pngs" to point at another folder; LABELS="/path/to/jpgs"
+ *   for the named set. Defaults are the owner's Downloads and Desktop
+ *   folders, which is why this is a script and not a build step.
  */
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
 
 const SRC = process.env.SRC ?? "/Users/easonjiangabc/Downloads/Ripple Hall of Fame";
+const LABELS = process.env.LABELS ?? "/Users/easonjiangabc/Desktop/ripple-creator-thumbnails";
 const OUT = join(process.cwd(), "public/landing/hall-of-fame");
 /**
  * 2026-09-04, owner: *"for the pixel field there needs to be more pixels ...
- * the images the pixels are creating don't have enough detail"* — 7,000 → 17,000
- * points per card. Same N for every card, so a morph stays a 1:1 mapping.
+ * the images the pixels are creating don't have enough detail"* — 7,000 → 17,000;
+ * then *"Make the image size literally the entire left-hand side of the screen
+ * so you need way more fish pixel things"* — 17,000 → 48,000 points per card.
+ * Same N for every card, so a morph stays a 1:1 mapping.
  */
-const N = 17000;
+const N = 48000;
 /**
  * Working raster width; height follows the card's aspect. Raised with N
- * (176 → 264) so the dither has ~7 cells per point to place detail in; at the
- * old width the eyes and jaw of a 17,000-point face landed on the same cells.
+ * (176 → 264 → 440) so the dither has ~7 cells per point to place detail in;
+ * at a smaller width the eyes and jaw of a face land on the same cells.
  */
-const W = 264;
+const W = 440;
+/** Downloads stem (lower-cased, before any " - ") → Desktop first name (lower-cased). */
+const ALIAS: Record<string, string> = {
+  amy: "ami",
+  finoa: "fionr",
+  sahsa: "sasha",
+  savara: "savarah",
+  sunnico: "sun_nicoco",
+};
+
+/** `"Alex - @alexstudymode.jpg"` → the label for the Downloads file that shares its first name. */
+function readLabels() {
+  const byFirst = new Map<string, { name: string; handle: string }>();
+  for (const f of readdirSync(LABELS)) {
+    const m = /^(.+?)\s*-\s*(@\S+)\.(?:jpe?g|png)$/i.exec(f);
+    if (!m) continue;
+    byFirst.set(m[1].trim().toLowerCase(), { name: m[1].trim(), handle: m[2] });
+  }
+  return (pngName: string) => {
+    const stem = pngName.replace(/\.png$/i, "").split(" - ")[0].trim().toLowerCase();
+    const label = byFirst.get(ALIAS[stem] ?? stem);
+    if (!label) throw new Error(`no label in ${LABELS} for ${pngName} (first name "${stem}")`);
+    return label;
+  };
+}
 /**
  * The frame every card is placed in (16 of the 18 are 941×1672; two are a
  * little wider). A wider card fits the frame's width and is centred
@@ -118,6 +153,8 @@ async function main() {
   const rand = mulberry32(1337);
   const out = Buffer.alloc(files.length * N * 5);
   let aspect = 0;
+  const labelFor = readLabels();
+  const cards = files.map(labelFor);
 
   for (let k = 0; k < files.length; k++) {
     const file = join(SRC, files[k]);
@@ -150,13 +187,13 @@ async function main() {
       out.writeUInt16LE(Math.round(Math.min(1, Math.max(0, y)) * 65535), o + 2);
       out.writeUInt8(Math.round(Math.min(1, Math.max(0.12, ink[cell])) * 255), o + 4);
     });
-    console.log(files[k], "cells", cells.length);
+    console.log(files[k], "→", cards[k].name, cards[k].handle, "cells", cells.length);
   }
   mkdirSync(OUT, { recursive: true });
   writeFileSync(join(OUT, "points.bin"), out);
   writeFileSync(
     join(OUT, "manifest.json"),
-    JSON.stringify({ images: files.length, points: N, aspect: Number(aspect.toFixed(4)) }),
+    JSON.stringify({ images: files.length, points: N, aspect: Number(aspect.toFixed(4)), cards }),
   );
   console.log("wrote", out.length, "bytes for", files.length, "cards ×", N, "points; aspect", aspect.toFixed(4));
 }
