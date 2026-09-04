@@ -42,7 +42,6 @@ import {
   waterRipple,
   waterSurfaceAt,
   waterTilt,
-  sceneOutroOpacity,
   wordsClearOpacity,
 } from "../word-stack-motion";
 
@@ -407,17 +406,17 @@ describe("the strike-through", () => {
   });
 });
 
-describe("the exit: strike, then fade, then flood, then clear", () => {
+describe("the exit: strike, then clear, then the phone flies while the water moves", () => {
   /**
-   * Owner, 2026-09-03, in two messages: *"before this wave transition, the
-   * thing on the left needs to fade out and the last word needs to get
-   * crossed out"*, and *"from the second section to the third the words in
-   * the second section should be cleared"* — *"like as you scroll from second
-   * to 3rd the words should fade or something"*.
+   * Owner, 2026-09-03, the newest of three rulings on this order and the one
+   * that stands: *"The timing is also off… The text that's being crossed out
+   * should already be gone when it reaches the middle… the text disappears
+   * first and then the phone starts moving."* And on the scene: *"Right now
+   * the phone is fading after posting is getting crossed out in section 2.
+   * Don't make it fade."*
    *
-   * ⛔ THIS SUITE EXISTS BECAUSE THE INSTRUCTION IS AN ORDER, NOT A SET. Four
-   * things all happening across the same stretch is what it replaced, and it
-   * looked like one muddled beat. Each assertion below pins one "before".
+   * ⛔ THIS SUITE EXISTS BECAUSE THE INSTRUCTION IS AN ORDER, NOT A SET. Each
+   * assertion below pins one "before".
    */
   it("strikes the last word only after it has landed", () => {
     expect(WORD_STACK_OUTRO.strike[0]).toBeGreaterThan(
@@ -425,52 +424,30 @@ describe("the exit: strike, then fade, then flood, then clear", () => {
     );
   });
 
-  it("fades the left scene only after the last strike is finished", () => {
-    expect(WORD_STACK_OUTRO.fade[0]).toBeGreaterThanOrEqual(
-      WORD_STACK_OUTRO.strike[1],
-    );
-    // Untouched until its own window, gone by the end of it.
-    expect(sceneOutroOpacity(0)).toBe(1);
-    expect(sceneOutroOpacity(WORD_STACK_OUTRO.fade[0])).toBe(1);
-    expect(sceneOutroOpacity(WORD_STACK_OUTRO.fade[1])).toBe(0);
-  });
-
-  it("has the scene fully gone BEFORE the water moves at all", () => {
-    // ⛔ THE ONE THAT MAKES "before this wave transition" TRUE. The content
-    // timeline's 1 is the flood timeline's 0, so this is structural rather
-    // than two timings that happen to agree today.
-    expect(sceneOutroOpacity(1)).toBe(0);
-    expect(WORD_STACK_OUTRO.fade[1]).toBe(1);
+  it("never fades the scene: the phone is handed to the 3D layer, not faded", () => {
+    expect("fade" in WORD_STACK_OUTRO).toBe(false);
+    // The strike is finished before the flood timeline begins.
+    expect(WORD_STACK_OUTRO.strike[1]).toBeLessThanOrEqual(1);
     expect(floodProgress(WORD_STACK_FLOOD_START)).toBe(0);
   });
 
-  it("clears the words ONLY AFTER the blue has covered the screen", () => {
-    /**
-     * ⬅️ THIS CASE WAS INVERTED. It used to require the words gone WELL
-     * BEFORE the flood landed. Owner, correcting the build: *"you got the
-     * order wrong in the transition from 2nd to 3rd section the wave should
-     * start first and blue should cover the screen before the text fades then
-     * the ribbon should come down from the top of the screen"*.
-     *
-     * He is right, and the old order made the flood pointless: the words were
-     * gone before the water crossed, so the visitor watched an empty blue
-     * panel being flooded by the same blue. The words are what the water is
-     * coming for.
-     */
-    // Untouched while the water is still moving…
+  it("clears the words FIRST, on a still panel, before anything moves", () => {
+    expect(WORD_STACK_FLOOD.clear[0]).toBe(0);
     expect(wordsClearOpacity(0)).toBe(1);
-    expect(wordsClearOpacity(WORD_STACK_FLOOD.cover)).toBe(1);
-    expect(floodAdvance(WORD_STACK_FLOOD.cover)).toBe(1);
-    // …and the fade begins only after the advance is finished.
-    expect(WORD_STACK_FLOOD.clear[0]).toBeGreaterThanOrEqual(
-      WORD_STACK_FLOOD.cover,
-    );
     expect(wordsClearOpacity(WORD_STACK_FLOOD.clear[1])).toBe(0);
+    // Gone before the phone lifts off and before the water advances.
+    expect(WORD_STACK_FLOOD.clear[1]).toBeLessThanOrEqual(
+      WORD_STACK_FLOOD.flight[0],
+    );
+    expect(floodAdvance(WORD_STACK_FLOOD.flight[0])).toBe(0);
     expect(wordsClearOpacity(1)).toBe(0);
 
     // ⛔ AND A PLAIN BLUE FRAME IS LEFT AT THE END, for section three's ribbon
-    // to descend onto. No word may still be on screen when it arrives.
-    expect(WORD_STACK_FLOOD.clear[1]).toBeLessThan(1);
+    // to descend onto: the water has covered the screen and the phone has
+    // arrived before the window ends.
+    expect(WORD_STACK_FLOOD.cover).toBeLessThan(1);
+    expect(WORD_STACK_FLOOD.flight[1]).toBeLessThanOrEqual(WORD_STACK_FLOOD.cover);
+    expect(floodAdvance(WORD_STACK_FLOOD.cover)).toBe(1);
 
     // Monotonic: scrolling back up brings them back.
     let previous = 2;

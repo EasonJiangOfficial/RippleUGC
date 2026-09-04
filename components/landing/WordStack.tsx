@@ -81,6 +81,7 @@ import {
 } from "framer-motion";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
+  WORD_STACK_FLOOD,
   WORD_STACK_TRACK_VH,
   contentProgress,
   floodAdvance,
@@ -94,7 +95,6 @@ import {
   floodEdgeLine,
   floodEdgePhase,
   floodProgress,
-  sceneOutroOpacity,
   wordsClearOpacity,
   WORD_STACK_WORDS,
   sceneOpacity,
@@ -294,6 +294,42 @@ export function WordStack() {
     observer.observe(stage);
     return () => observer.disconnect();
   }, []);
+  // ⚠️ ABOVE THE REDUCED-MOTION EARLY RETURN, BECAUSE HOOKS ARE (see the
+  // note on `sinkY`). The stop hook caught it below the return: "Rendered
+  // fewer hooks than expected" once `reduced` flipped after mount.
+  // Paint only once pinned: the stage's opacity follows its own pin, read
+  // from its rect on scroll (the same watcher `BrandRibbon` uses).
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    let nav = 56;
+    let pinned: boolean | null = null;
+    const readNav = () => {
+      const v = Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue("--nav-height"),
+      );
+      if (Number.isFinite(v)) nav = v;
+    };
+    const sync = () => {
+      const next = stage.getBoundingClientRect().top <= nav + 1;
+      if (next === pinned) return;
+      pinned = next;
+      stage.style.opacity = next ? "1" : "0";
+    };
+    const onResize = () => {
+      readNav();
+      sync();
+    };
+    readNav();
+    sync();
+    window.addEventListener("scroll", sync, { passive: true });
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
+
   const still = mounted && prefersReduced === true;
 
   const { scrollYProgress } = useScroll({
@@ -335,20 +371,14 @@ export function WordStack() {
    * violation that `next build` fails on, and one that would also have
    * changed the hook count the first time a visitor's media query flipped.
    */
-  const sinkY = useTransform(flood, [0, 1], [0, 46]);
-  const sinkScale = useTransform(flood, [0, 1], [1, 0.93]);
-  /**
-   * ⚠️ THE SCENE IS GONE BEFORE THE WATER MOVES, NOT COVERED BY IT. Owner:
-   * *"before this wave transition, the thing on the left needs to fade out"*.
-   *
-   * It used to be painted over by an opaque flood, which looks the same for
-   * about a third of a second and is not the same thing: the last frame the
-   * visitor sees of the section is then a moodboard being wiped, rather than
-   * a left half that has already emptied and is waiting. This runs on CONTENT
-   * progress, whose 1 is the flood's 0, so the ordering is structural rather
-   * than a matter of two timings agreeing.
-   */
-  const sceneOutro = useTransform(contentScroll, sceneOutroOpacity);
+  // The scene sinks only once the 3D phone has lifted off it (the DOM phone
+  // is hidden by then), so nothing under the phone moves before the flight.
+  const sinkY = useTransform(flood, [WORD_STACK_FLOOD.flight[0], 1], [0, 46]);
+  const sinkScale = useTransform(flood, [WORD_STACK_FLOOD.flight[0], 1], [1, 0.93]);
+  // ⬅️ THE SCENE NO LONGER FADES OUT. Owner, 2026-09-03: *"Right now the
+  // phone is fading after posting is getting crossed out in section 2. Don't
+  // make it fade."* The last scene's phone stays until `Phone3D` lifts it off
+  // the panel during the flood (see `WORD_STACK_FLOOD.flight`).
   /**
    * The last beat of the exit. Owner: *"from the second section to the third
    * the words in the second section should be cleared"*, and on how: *"like as
@@ -500,14 +530,30 @@ export function WordStack() {
       // behind the fixed nav and for the instant the stage unpins at the very
       // bottom. Both of those moments are AFTER the flood, so white there is
       // the one visible seam between this section and the blue one below it.
-      style={{ background: PANEL, height: `${WORD_STACK_TRACK_VH}svh` }}
+      style={{
+        /* ⚠️ TRANSPARENT, NOT `PANEL`. This track overlaps the statement's tail
+           by one frame (see `marginTop`); a background here painted blue over
+           that tail before the stage was pinned — measured as a whole-frame
+           change on the pin. The panels are on the stage. */
+        height: `${WORD_STACK_TRACK_VH}svh`,
+        /* ⚠️ THE STANDARD HAND-OFF OVERLAP. Owner, on the statement→stack
+           seam: *"The frame isn't really frozen. You need to freeze the frame
+           so it's seamless."* This section starts one pinned frame BEFORE the
+           statement's track ends, on its plain white/blue tail, and its stage
+           paints nothing until it is pinned (see the watcher on `stageRef`),
+           so the two grounds are the same pixels across the pin and the only
+           thing that moves is the 3D phone, then the words. */
+        marginTop: "calc(var(--nav-height) - 100svh)",
+      }}
     >
       <div
         ref={stageRef}
+        data-word-stack-stage=""
         className="sticky overflow-hidden"
         style={{
           top: "var(--nav-height)",
           height: "calc(100svh - var(--nav-height))",
+          opacity: 0,
         }}
       >
         {/* ⚠️ A TRUE 50/50 OF THE VIEWPORT, EDGE TO EDGE, WITH A HARD SEAM.
@@ -542,7 +588,6 @@ export function WordStack() {
               style={{
                 y: sinkY,
                 scale: sinkScale,
-                opacity: sceneOutro,
                 willChange: "transform, opacity",
               }}
             >

@@ -371,17 +371,17 @@ export function wordStrike(p: number, i: number): number {
  * flood's own 0 is — so the scene is already gone when the water moves.
  */
 export const WORD_STACK_OUTRO = {
-  /** `inspo` is crossed out here. */
+  /** The last word is crossed out here. */
   strike: [0.9, 0.95] as const,
-  /** …then the left scene fades to nothing here. */
-  fade: [0.95, 1] as const,
+  /**
+   * ⬅️ `fade` IS GONE, AND `sceneOutroOpacity` WITH IT. The left scene used
+   * to fade to nothing over 0.95..1. Owner, 2026-09-03: *"Right now the phone
+   * is fading after posting is getting crossed out in section 2. Don't make
+   * it fade."* The scene's phone now stays put until the 3D phone
+   * (`Phone3D`) lifts it off the panel during the flood — see
+   * `WORD_STACK_FLOOD.flight`.
+   */
 };
-
-/** The left scene's opacity across the outro: 1 until its window, then 0. */
-export function sceneOutroOpacity(p: number): number {
-  const [start, end] = WORD_STACK_OUTRO.fade;
-  return 1 - clamp01((p - start) / (end - start));
-}
 
 /**
  * ═══ THE ORDER OF THE EXIT, AND IT IS AN ORDER ═════════════════════════════
@@ -428,10 +428,22 @@ export function sceneOutroOpacity(p: number): number {
  * helix on screen while this section is still moving.
  */
 export const WORD_STACK_FLOOD = {
-  /** The water has covered the whole viewport by here. */
-  cover: 0.5,
-  /** …and only then do the words fade, across this window. */
-  clear: [0.53, 0.64] as const,
+  /**
+   * ⬅️ THE ORDER FLIPPED AGAIN, ON THE OWNER'S NEWEST RULING. It was
+   * advance → cover → clear (*"blue should cover the screen before the text
+   * fades"*). Then, 2026-09-03, watching the phone fly with the words still
+   * up: *"The timing is also off… The text that's being crossed out should
+   * already be gone when it reaches the middle… the text disappears first and
+   * then the phone starts moving."* So the words clear FIRST, on the still
+   * blue panel; then the phone lifts off and the water sweeps the white half
+   * behind it; then a plain-blue hold for the ribbon to pin on.
+   */
+  /** The words fade off the blue across this window, nothing else moving. */
+  clear: [0, 0.1] as const,
+  /** The 3D phone lifts off the scene and flies to the centre across this. */
+  flight: [0.12, 0.62] as const,
+  /** The water starts with the flight and has covered the viewport by here. */
+  cover: 0.62,
 };
 
 /**
@@ -442,7 +454,8 @@ export const WORD_STACK_FLOOD = {
  * finished while the timeline is not.
  */
 export function floodAdvance(p: number): number {
-  return floodEase(clamp01(p / WORD_STACK_FLOOD.cover));
+  const [from] = WORD_STACK_FLOOD.flight;
+  return floodEase(clamp01((p - from) / (WORD_STACK_FLOOD.cover - from)));
 }
 
 /**

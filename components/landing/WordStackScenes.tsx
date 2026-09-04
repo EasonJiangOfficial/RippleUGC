@@ -744,6 +744,9 @@ export function PostingScene({ progress }: { progress: MotionValue<number> }) {
       <motion.div
         className="h-full max-h-full"
         style={{ y: phoneY, willChange: "transform" }}
+        /* `Phone3D` measures this box: the 3D phone lands on it (inspo, from
+           the statement section) and lifts off it (posting, into the ribbon). */
+        data-scene-phone=""
       >
         <PhoneFrame>
           <div
@@ -950,6 +953,9 @@ export function InspoScene({ progress }: { progress: MotionValue<number> }) {
       <motion.div
         className="h-full max-h-full"
         style={{ y: phoneY, willChange: "transform" }}
+        /* `Phone3D` measures this box: the 3D phone lands on it (inspo, from
+           the statement section) and lifts off it (posting, into the ribbon). */
+        data-scene-phone=""
       >
         <PhoneFrame>
           <div className="flex h-full w-full flex-col gap-[3%] px-[4%] pb-[5%] pt-[13%] text-[3cqw]">
