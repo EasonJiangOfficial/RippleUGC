@@ -383,8 +383,14 @@ export const CHECKER_TAIL_SVH =
  * CHECKER_TAIL_SVH} and the section's white ground paints over the END of the
  * flip, so the drop-in starts on top of cells that are still turning. The
  * margin is what guarantees the last cell has settled first.
+ *
+ * ⚠️ EXPORTED, because the underwater grid needs the SAME number. Its canvas
+ * fades in the instant the checker's calming ends, which is
+ * `CHECKER_TAIL_SVH - SECTION_OVERLAP_SVH` svh before this section's top even
+ * reaches the fold. Retyping 190 over there is how the two would drift and
+ * how the owner's *"huge white gap"* would come back.
  */
-const SECTION_OVERLAP_SVH = 190;
+export const SECTION_OVERLAP_SVH = 190;
 
 /**
  * Scroll the stage stays pinned for once it pins — the "frozen" window.
@@ -774,7 +780,14 @@ export default function FeatureCards({
          element into a scroll container, which is what `hidden` would do. */
       className="relative w-full"
       style={{
-        background: "#FFFFFF",
+        /* ⚠️ TRANSPARENT, NOT `#FFFFFF`, AND NOTHING CHANGES VISUALLY.
+           `UnderwaterGrid` owns the white ground for both white sections, and
+           it already forced this to `transparent !important` from outside; the
+           declaration is gone from here so the file says what it actually
+           renders. What is beneath is the checkerboard's frozen white tail
+           with the water grid drawn on it — which is the whole point of the
+           second pass: the cards sit UNDER the water, not on top of it. */
+        background: "transparent",
         overflowX: "clip",
         /* Pulled up onto the checkerboard's frozen white frame. This used to
            be a wrapper `<div>` in `app/LandingClient.tsx`, left there only

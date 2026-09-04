@@ -156,6 +156,21 @@ Rules that follow: every transition is a water motion (flood, ripple, calm),
 never a fade or a slide; the wave mark is the only ornament; anything new on
 the page should answer "where is this in the water?" before it is built.
 
+**The typeform is the floor: the still deep before the price (owner ruling,
+2026-09-04, on the first build: *"the animations right now look amateur"*).**
+One move per Next, and every part of the stage is a beat of it: a drop in the
+next ground's colour lands on the answer that was chosen, and where it lands
+one ring expands until it covers the stage and IS the next ground — Klein, the
+seabed's navy, a pale shallows blue, white — so the colour change and the
+ripple are one event and the colour can never arrive late. The outgoing
+question sinks a few pixels and dissolves under the ring's edge in the ink it
+had; the incoming one surfaces from below once the ring has passed, headline,
+hint, chips, on an 80ms stagger, with the step numeral on the headline's beat;
+three fainter crests trail the ring, then the water is still. Back drains the
+same ring into the button. The whole move is 800ms, never awaited, one ease
+(quick start, long settle), transform and opacity only, and under reduced
+motion it is a clean cut with ground and ink switching in one frame.
+
 **The interludes (owner ruling, 2026-09-04).** Three times inside the plunge
 the visitor is held under: *"a dark overlay that starts from the bottom going
 up till the entire screen is kind of dark, with the paragraph in white text
@@ -228,3 +243,50 @@ than chosen:
 
 The paragraphs also ship as visually-hidden DOM in the word stack: canvas text
 reaches no screen reader.
+
+**The still deep arrives ON the frozen frame, and the cards are below the
+water (owner ruling, 2026-09-04, second pass).** The first build of the
+underwater ground scrolled into view and the owner rejected it three times over:
+*"after the transition to the features section clears that's when the wiggly
+lines should show, right now there's a huge white gap"*, then — on the grid's
+top edge riding up through a blank white viewport — *"there's still this
+transition problem, freeze the frame or something"*, then *"also those wiggly
+lines should move"* and *"the cards look like they're above the water when they
+should be below the water, me moving the cursor over them should distort how
+they look"*. Two rulings follow, and both are a number rather than a taste:
+
+- **The water has no edge, because it is not placed on the page.** The grid's
+  canvas is `position: fixed` over the whole viewport and its opacity is a pure
+  map of scroll: 0 until the checkerboard's calming finishes, 1 sixteen svh
+  later — while the frame underneath is still the checker's own frozen white,
+  and before the cards' wrapper has reached the fold at all. The calm settles
+  INTO the grid on the spot; nothing arrives from below. The fade must fit
+  inside `CHECKER_TAIL_SVH - SECTION_OVERLAP_SVH` (17.7svh of dead white) and a
+  test asserts that, so raising the cards' overlap goes red rather than
+  bringing the gap back. The grid is anchored to the VIEWPORT, not the page,
+  for the same reason: a ruling that slid would be the only thing moving on a
+  frame whose job is to be still, and it would then slide under pinned cards.
+- **"Slow" is a velocity, not a period.** The wobble drifted a full cycle a
+  minute and moved 0.012px per frame, which is not motion anyone can see. It is
+  now 0.36px/frame at peak, ~0.20 typical, with the crest travelling 222px/s
+  along each line: a current passing through the ruling rather than the ruling
+  wagging in place.
+
+
+**The testimonial band (owner ruling, 2026-09-04).** *"Create a testimonial
+section after the pixel field... These cards should be different shades of blue
+and the top and bottom of this section should be liquidy and fluid bouncy... and
+as you scroll past the 2 rows scroll faster, and the top and bottom of the fluid
+of the section only react when scrolling."* Between the still deep (white) and
+the floor (pricing), `components/landing/Testimonials.tsx` is the darker water in
+between: the seabed navy `--loud`, two rows of quote cards in five blues running
+opposite ways as a pure map of `scrollY`, held between two liquid edges whose
+bulge is `tanh` of scroll VELOCITY through one under-damped spring, so they are
+still at rest (one fixed 10px swell, never a straight rule), bounce once, and settle inside 600 ms. The band overlaps
+each neighbour by its own edge strip in PAINT only (`margin-block: -64px` against
+an equal `padding-block`), and the strips paint the navy on one side of the curve
+and leave the other side TRANSPARENT, so a neighbour is never covered and there
+is no seam to hide at any amplitude or any neighbour colour. The quotes are not
+in the catalogue and never will be: a testimonial is a quotation, so the five
+live in `testimonials-data.ts` and render `lang="en"`, and only Ripple's own
+words around them are translated.

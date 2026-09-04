@@ -36,18 +36,33 @@ export const DOT_R_PX = 1.8;
 export const DOT_ALPHA = 0.3;
 
 /**
- * The static wobble, as a sum of sines of the PERPENDICULAR coordinate: a
- * vertical line at x = n·cell is drawn at x + wobbleAt(y, t), so it snakes
- * down the page. Two octaves only — one reads as a sine wave, three reads as
- * noise, and neither reads as water seen from above.
+ * The wobble, as a sum of sines of the PERPENDICULAR coordinate: a vertical
+ * line at x = n·cell is drawn at x + wobbleAt(y, t), so it snakes down the
+ * page. Two octaves only — one reads as a sine wave, three reads as noise,
+ * and neither reads as water seen from above.
  *
- * `speed` is radians per second: 0.1 rad/s is a full cycle every ~60s, which
- * is the "slow ambient drift". Fast enough to notice on a second look, slow
- * enough that nobody watches it.
+ * ⚠️ `speed` WAS 0.1 / -0.07 AND THAT WAS A BUG THE OWNER CAUGHT BY EYE.
+ * Owner, 2026-09-04, on the landed first pass: *"also those wiggly lines
+ * should move"*. They already did — at `amp * speed` = 5.5·0.1 + 2.4·0.07 =
+ * 0.72 px/SECOND, i.e. 0.012 px per frame at 60fps, which is below the
+ * threshold at which a 1px hairline on white can be seen to have moved at
+ * all. "Slow ambient drift" was written as a period (a ~60s cycle) when the
+ * thing a viewer actually perceives is a VELOCITY.
+ *
+ * So the numbers are now chosen from the velocity end. The lateral speed of
+ * a point on a line is `Σ amp · speed`; at 3.0 and -2.2 rad/s that is
+ * {@link WOBBLE_PEAK_PX_PER_FRAME} = 0.363 px/frame peak and ~0.20 px/frame
+ * typical — a current you can see flowing without ever catching it moving.
+ * The crest itself travels along the line at speed/freq: 222 px/s on the
+ * long octave, 65 px/s on the short one, so what reads is water passing
+ * through the ruling rather than the ruling wagging in place.
+ *
+ * Amplitudes are UNCHANGED, so {@link WOBBLE_MAX_PX} and everything that
+ * depends on it (no two neighbouring lines may cross) is untouched.
  */
 export const WOBBLE = [
-  { amp: 5.5, freq: 0.0135, speed: 0.1, phase: 0 },
-  { amp: 2.4, freq: 0.0338, speed: -0.07, phase: 1.7 },
+  { amp: 5.5, freq: 0.0135, speed: 3.0, phase: 0 },
+  { amp: 2.4, freq: 0.0338, speed: -2.2, phase: 1.7 },
 ] as const;
 
 /** Worst-case excursion of the wobble, css px. Must stay well under half a
@@ -60,6 +75,116 @@ export function wobbleAt(v: number, t: number): number {
   for (const w of WOBBLE) s += w.amp * Math.sin(v * w.freq + t * w.speed + w.phase);
   return s;
 }
+
+/** d/dt of {@link wobbleAt} — how fast, in css px per second, the line at
+ *  perpendicular coordinate `v` is sliding sideways right now. This is the
+ *  quantity the owner was judging when he said the lines did not move. */
+export function wobbleVelocityAt(v: number, t: number): number {
+  let s = 0;
+  for (const w of WOBBLE) {
+    s += w.amp * w.speed * Math.cos(v * w.freq + t * w.speed + w.phase);
+  }
+  return s;
+}
+
+/** The fastest a line can ever slide, css px per second. */
+export const WOBBLE_PEAK_PX_PER_S = WOBBLE.reduce(
+  (sum, w) => sum + Math.abs(w.amp * w.speed),
+  0,
+);
+
+/** The same number in the unit the eye actually judges: px per 60fps frame.
+ *  Below ~0.1 a hairline reads as static; above ~0.5 the grid reads as
+ *  nervous rather than as water. */
+export const WOBBLE_PEAK_PX_PER_FRAME = WOBBLE_PEAK_PX_PER_S / 60;
+
+/* ── the hand-off: the grid appears ON the checker's frozen frame ───────── */
+
+/**
+ * ⛔ THE FIRST PASS SCROLLED THE GRID INTO VIEW AND THE OWNER REJECTED IT
+ * TWICE. *"after the transition to the features section clears that's when
+ * the wiggly lines should show, right now there's a huge white gap"* and,
+ * on a capture of the canvas's top edge riding up through an otherwise blank
+ * white viewport, *"there's still this transition problem, freeze the frame
+ * or something"*.
+ *
+ * Both reports are ONE defect: the canvas was `position: absolute` inside the
+ * wrapper, so it started exactly where the wrapper started, and the wrapper
+ * starts below the fold. Whatever opacity it was given, its TOP EDGE had to
+ * cross the viewport — an edge is a seam, and a seam on a frozen white frame
+ * is the only thing moving on screen.
+ *
+ * The fix is not a longer fade. The canvas is `position: fixed`, so it covers
+ * the whole viewport and HAS no top edge, and its opacity is a pure map of
+ * scroll that reaches 1 while the checkerboard's own frozen white is still
+ * the only thing under it. The calm settles INTO the grid on the spot,
+ * instead of the grid arriving from below.
+ */
+
+/**
+ * svh the fade takes.
+ *
+ * ⚠️ 16, AND THE CEILING IS ARITHMETIC RATHER THAN TASTE. It has to fit
+ * INSIDE {@link deadTravelSvh} — the 17.7svh of frozen white between the last
+ * cell turning and the cards' wrapper reaching the fold — or the grid is
+ * still arriving when the wrapper's own top edge enters the frame, which is
+ * the *"huge white gap"* in reverse. 16 leaves 1.7svh of margin and is one
+ * long beat of wheel: long enough that the grid is never "switched on",
+ * short enough that it is fully in on the frozen frame.
+ *
+ * `underwater-grid.test.ts` asserts the fit against the two sections' own
+ * numbers, so raising the cards' overlap goes red here rather than on screen.
+ */
+export const GRID_FADE_SVH = 16;
+
+/**
+ * The scroll, in svh, that the wrapper's top edge still has to travel to
+ * reach the bottom of the viewport AT THE MOMENT the checkerboard's calming
+ * finishes.
+ *
+ * The checker's flip ends `checkerTailSvh` before the end of its own track;
+ * the cards' section is pulled up onto that tail by `sectionOverlapSvh`.
+ * The difference is the dead white travel FeatureCards' own note measures at
+ * 17svh — and it is exactly the head start the grid needs, because the fade
+ * has to be finished before the wrapper's top could be seen.
+ */
+export function deadTravelSvh(
+  checkerTailSvh: number,
+  sectionOverlapSvh: number,
+): number {
+  return checkerTailSvh - sectionOverlapSvh;
+}
+
+/**
+ * The canvas's opacity — a pure, reversible map of scroll and nothing else.
+ *
+ *  · IN: 0 the instant before the checker's calming finishes, 1 exactly
+ *    {@link GRID_FADE_SVH} later. At that point the wrapper's top is still
+ *    `deadTravel - GRID_FADE_SVH` svh below the fold, so every pixel on
+ *    screen is the checkerboard's frozen white with the grid drawn on it.
+ *  · OUT: back to 0 over the last {@link GRID_FADE_SVH} before the wrapper's
+ *    BOTTOM reaches the fold. A fixed canvas is not clipped by its wrapper,
+ *    and the section after this one (pricing) paints its background in the
+ *    block-background layer, i.e. UNDER every positioned element — so without
+ *    this the grid would be drawn over the pricing section.
+ *
+ * `top`/`bottom` are the wrapper's viewport-space rect, px; `vh` the viewport
+ * height, px.
+ */
+export function gridOpacity(
+  top: number,
+  bottom: number,
+  vh: number,
+  deadTravel: number,
+): number {
+  if (vh <= 0) return 0;
+  const fade = (GRID_FADE_SVH / 100) * vh;
+  const flipDoneAt = vh + (deadTravel / 100) * vh;
+  const rising = (flipDoneAt - top) / fade;
+  const falling = (bottom - vh) / fade;
+  return Math.max(0, Math.min(1, Math.min(rising, falling)));
+}
+
 
 /** Distance from `coord` to the nearest gridline, css px — always in
  *  [0, cell/2]. This is the whole reason no line geometry exists: every
@@ -142,7 +267,16 @@ export function buildGridFrag(): string {
 precision highp float;
 out vec4 fragColor;
 
-uniform vec2  uRes;      // wrapper size, css px
+// ⚠️ EVERY COORDINATE IN THIS SHADER IS VIEWPORT SPACE, AND THE GRID IS
+// ANCHORED TO THE VIEWPORT RATHER THAN TO THE PAGE. That is a ruling, not an
+// omission. The checkerboard hands over a FROZEN frame and the cards PIN on
+// it — owner, on the first pass: *"freeze the frame or something"* — so a
+// ruling that slid upward through the hand-off would be the only thing moving
+// on a frame whose whole job is to be still, and would then slide underneath
+// cards that are themselves pinned. The reader is IN this water, not looking
+// at a backdrop behind it; what makes it alive is the wobble's own drift and
+// the pointer, both of which are here.
+uniform vec2  uRes;      // VIEWPORT size, css px (the canvas is fixed)
 uniform float uScale;    // drawing-buffer px per css px
 uniform float uTime;     // seconds
 uniform sampler2D uHeight;
@@ -153,6 +287,7 @@ uniform vec3  uInk;      // --landing-blue, 0..1
 ${wobbleGlsl()}
 
 void main() {
+  // Viewport css px, y down, so pointer coords need no flip.
   vec2 p = vec2(gl_FragCoord.x / uScale, uRes.y - gl_FragCoord.y / uScale);
 
   // ── the water ────────────────────────────────────────────────

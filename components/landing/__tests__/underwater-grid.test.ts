@@ -25,11 +25,17 @@ import {
   LINE_ALPHA,
   WOBBLE,
   WOBBLE_MAX_PX,
+  WOBBLE_PEAK_PX_PER_FRAME,
+  GRID_FADE_SVH,
   buildGridFrag,
   buildSponge,
+  deadTravelSvh,
   gridLineDistance,
+  gridOpacity,
   wobbleAt,
+  wobbleVelocityAt,
 } from "../underwater-grid-math";
+import { FLIP_SHARE } from "../checker-flip-grid";
 
 describe("the wobble", () => {
   it("bends every line at rest — a straight grid is the thing being avoided", () => {
@@ -51,10 +57,54 @@ describe("the wobble", () => {
     expect(WOBBLE_MAX_PX).toBeLessThan(GRID_CELL_PX / 4);
   });
 
-  it("drifts, slowly — the same point moves over a minute and barely over a second", () => {
+  /**
+   * ⚠️ THIS ASSERTION WAS REVERSED BY AN OWNER RULING, NOT BY A REFACTOR.
+   *
+   * It used to read `expect(|at(1) - at(0)|).toBeLessThan(1)` — the wobble had
+   * to move LESS than 1px in a second — and it defended that as "slow ambient
+   * drift". Owner, 2026-09-04, on the landed first pass: *"also those wiggly
+   * lines should move"*. At 0.72 px/s a 1px hairline on white cannot be seen
+   * to move at all, so the old ceiling was pinning the defect.
+   *
+   * What is pinned now is the VELOCITY, in the unit the eye judges — px per
+   * 60fps frame — with a floor as well as a ceiling. The floor is the owner's
+   * report; the ceiling is that a grid sliding faster than ~0.5 px/frame stops
+   * reading as a current and starts reading as a glitch.
+   */
+  it("moves at a speed a viewer can see, and no faster", () => {
+    expect(WOBBLE_PEAK_PX_PER_FRAME).toBeGreaterThanOrEqual(0.2);
+    expect(WOBBLE_PEAK_PX_PER_FRAME).toBeLessThanOrEqual(0.4);
+
+    // And that peak is not a number nobody reaches: sample the real field and
+    // check the TYPICAL speed is in the same band, not two orders below it.
+    let sum = 0;
+    let n = 0;
+    for (let v = 0; v < 2000; v += 13) {
+      for (let t = 0; t < 12; t += 0.37) {
+        sum += Math.abs(wobbleVelocityAt(v, t));
+        n++;
+      }
+    }
+    const typical = sum / n / 60;
+    expect(typical).toBeGreaterThan(0.1);
+    expect(typical).toBeLessThan(WOBBLE_PEAK_PX_PER_FRAME);
+  });
+
+  it("still moves a real distance over a second, measured on wobbleAt itself", () => {
+    // The velocity above is a derivative; this is the same claim measured the
+    // way a screenshot diff measures it — two samples, one second apart.
     const at = (t: number) => wobbleAt(500, t);
-    expect(Math.abs(at(30) - at(0))).toBeGreaterThan(1);
-    expect(Math.abs(at(1) - at(0))).toBeLessThan(1);
+    expect(Math.abs(at(1) - at(0))).toBeGreaterThan(1);
+    // …and it is still a wobble, not a slide: it never leaves its amplitude.
+    expect(Math.abs(at(1))).toBeLessThanOrEqual(WOBBLE_MAX_PX);
+  });
+
+  it("is the derivative of wobbleAt, so the two can never disagree", () => {
+    const h = 1e-4;
+    for (const [v, t] of [[0, 0], [317, 2.1], [-940, 8.6]] as const) {
+      const numeric = (wobbleAt(v, t + h) - wobbleAt(v, t - h)) / (2 * h);
+      expect(wobbleVelocityAt(v, t)).toBeCloseTo(numeric, 4);
+    }
   });
 
   it("is two octaves, both with a real amplitude and a real period", () => {
@@ -199,5 +249,104 @@ describe("the wrapper", () => {
 
   it("lets the pointer through to the cards", () => {
     expect(code).toContain("pointer-events-none");
+  });
+});
+
+/**
+ * ═══ DELIVERABLE ONE: THE HAND-OFF IS A FROZEN FRAME ═══════════════════════
+ *
+ * Owner, twice, on the first pass: *"after the transition to the features
+ * section clears that's when the wiggly lines should show, right now there's a
+ * huge white gap"*, then, on a capture of the canvas's top edge riding up
+ * through a blank white viewport, *"there's still this transition problem,
+ * freeze the frame or something"*.
+ *
+ * The picture cannot be tested here. The two things that DECIDE it can:
+ * the arithmetic that says when the fade runs, and the fact that the wrapper
+ * reads that arithmetic from the same two numbers the sections themselves use
+ * instead of retyping them.
+ */
+describe("the hand-off", () => {
+  const read = (file: string) =>
+    readFileSync(path.join(process.cwd(), file), "utf8");
+
+  /** The three numbers the fade is derived from, read from the files that own
+   *  them so this can never pass against a stale copy. */
+  const trackSvh = Number(
+    /const\s+TRACK_HEIGHT\s*=\s*"(\d+(?:\.\d+)?)svh"/.exec(
+      read("components/landing/CheckerFlip.tsx"),
+    )![1],
+  );
+  const overlapSvh = Number(
+    /export const SECTION_OVERLAP_SVH\s*=\s*(\d+(?:\.\d+)?)\s*;/.exec(
+      read("components/landing/FeatureCards.tsx"),
+    )![1],
+  );
+  const tailSvh = (1 - FLIP_SHARE) * (trackSvh - 100);
+  const dead = deadTravelSvh(tailSvh, overlapSvh);
+
+  it("reads the real numbers (so none of this passes vacuously)", () => {
+    expect(trackSvh).toBeGreaterThan(100);
+    expect(overlapSvh).toBeGreaterThan(0);
+    expect(FLIP_SHARE).toBeGreaterThan(0);
+    expect(FLIP_SHARE).toBeLessThan(1);
+  });
+
+  it("leaves dead white travel for the fade to happen in, and the fade fits inside it", () => {
+    // ⛔ THIS IS THE GUARD. If the cards' overlap is ever raised past the
+    // checker's tail minus the fade, the grid finishes arriving AFTER the
+    // wrapper's own top edge has entered the frame — which is the *"huge
+    // white gap"* the owner reported, in reverse.
+    expect(dead).toBeGreaterThan(0);
+    expect(GRID_FADE_SVH).toBeLessThanOrEqual(dead);
+  });
+
+  it("is 0 while the checkerboard is still calming", () => {
+    const vh = 900;
+    // Wrapper top well below the fold: the flip has not finished.
+    expect(gridOpacity(vh * 3, vh * 8, vh, dead)).toBe(0);
+    // One svh before the flip ends, still nothing.
+    const flipDone = vh + (dead / 100) * vh;
+    expect(gridOpacity(flipDone + 0.01 * vh, vh * 6, vh, dead)).toBe(0);
+    expect(gridOpacity(flipDone, vh * 6, vh, dead)).toBe(0);
+  });
+
+  it("reaches 1 while the frame under it is STILL the checker's frozen white", () => {
+    const vh = 900;
+    const flipDone = vh + (dead / 100) * vh;
+    const full = flipDone - (GRID_FADE_SVH / 100) * vh;
+    expect(gridOpacity(full, vh * 6, vh, dead)).toBeCloseTo(1, 6);
+    // …and `full` is still at or below the fold, i.e. the wrapper's own top
+    // edge has not entered the viewport yet. That is the whole deliverable:
+    // the grid arrives ON the frozen frame, not by scrolling into it.
+    expect(full).toBeGreaterThanOrEqual(vh);
+  });
+
+  it("rises monotonically, and is a pure function of the rect", () => {
+    const vh = 900;
+    let prev = -1;
+    for (let top = vh * 2; top >= 0; top -= 4) {
+      const v = gridOpacity(top, top + vh * 6, vh, dead);
+      expect(v).toBeGreaterThanOrEqual(prev - 1e-9);
+      prev = v;
+      // Called twice with the same input it must answer the same thing —
+      // there is no time term, so the transition is reversible to the pixel.
+      expect(gridOpacity(top, top + vh * 6, vh, dead)).toBe(v);
+    }
+    expect(prev).toBeCloseTo(1, 6);
+  });
+
+  it("takes itself off the screen before the next section arrives", () => {
+    const vh = 900;
+    // ⚠️ A FIXED CANVAS IS NOT CLIPPED BY ITS WRAPPER, and the pricing section
+    // paints its ground in the block-background layer — under every positioned
+    // element. Without this the grid would be drawn over pricing.
+    expect(gridOpacity(-vh * 4, vh, vh, dead)).toBe(0);
+    expect(gridOpacity(-vh * 4, vh + (GRID_FADE_SVH / 100) * vh, vh, dead)).toBeCloseTo(1, 6);
+    expect(gridOpacity(-vh * 4, vh * 0.5, vh, dead)).toBe(0);
+  });
+
+  it("answers 0 rather than NaN before the viewport is measured", () => {
+    expect(gridOpacity(0, 0, 0, dead)).toBe(0);
   });
 });

@@ -20,14 +20,54 @@
  *     and it looks like I'm making a ripple through water, exactly like the
  *     hero section."*
  *
+ * ═══ THE SECOND PASS, AND WHAT IT CHANGED ══════════════════════════════════
+ * The first pass (9cd4bcab9) landed the grid and the owner reported three
+ * things against it, verbatim:
+ *
+ *   · *"after the transition to the features section clears that's when the
+ *     wiggly lines should show, right now there's a huge white gap"* and, on
+ *     a capture of the canvas's top edge riding up through a blank white
+ *     viewport, *"there's still this transition problem, freeze the frame or
+ *     something"*.
+ *   · *"also those wiggly lines should move"*
+ *
+ * ⛔ THE FIRST IS ONE DEFECT, NOT TWO, AND IT WAS NOT AN OPACITY BUG. The
+ * canvas was `position: absolute` inside this wrapper, so it BEGAN where the
+ * wrapper begins — below the fold — and no fade can hide the fact that its top
+ * edge has to cross the screen. On a frozen white frame that edge is the only
+ * thing moving, which is exactly what "freeze the frame" is asking to stop.
+ *
+ * So the canvas is now `position: fixed; inset: 0`. It has no top edge to see;
+ * it covers the viewport, sits above the checkerboard's frozen white frame
+ * (later in the DOM, no stacking context anywhere between) and below every
+ * card; and {@link gridOpacity} takes it from 0 to 1 over
+ * {@link GRID_FADE_SVH} starting the instant the checker's calming finishes.
+ * The calm settles INTO the grid on the spot. Three consequences follow and
+ * all three are load-bearing:
+ *
+ *   1. THE SIM IS VIEWPORT-SIZED, NOT WRAPPER-SIZED. It used to be stepped
+ *      over three-to-five viewports of wrapper and capped by `MAX_SIM_CELLS`;
+ *      it is now one viewport, so the hero's exact 6px cell always fits and
+ *      the whole effect got cheaper rather than more expensive.
+ *   2. POINTER COORDS ARE CLIENT COORDS. The field is in viewport space, so
+ *      `clientX/clientY` go straight in with no rect subtraction.
+ *   3. THE GRID IS ANCHORED TO THE VIEWPORT, NOT TO THE PAGE — deliberately.
+ *      A ruling that scrolled would be the ONLY thing moving across a frame
+ *      whose whole job is to be frozen, and would then slide under cards that
+ *      are themselves pinned. What keeps it alive is the wobble's own drift
+ *      and the pointer. `underwater-grid-math.ts` carries the long note.
+ *
+ * ⚠️ AND A FIXED CANVAS IS NOT CLIPPED BY ITS WRAPPER. The section after this
+ * one paints its background in the block-background layer, i.e. UNDER every
+ * positioned element, so the grid has to take itself off the screen: the same
+ * pure map fades it back to 0 over the last {@link GRID_FADE_SVH} before this
+ * wrapper's bottom reaches the fold.
+ *
  * ═══ WHY THIS WRAPPER OWNS THE WHITE ══════════════════════════════════════
  * Both sections paint their own opaque `#FFFFFF`. A canvas mounted BEHIND them
  * would therefore be a canvas nobody can see — the unit would be a no-op. So
  * the wrapper takes the white ground over, and one CSS rule (below) turns its
- * two section children transparent. Nothing inside either section changes;
- * neither file is touched. The visible result is the ground the checkerboard
- * hands over, unchanged, with the grid drawn ON it and every card, portrait
- * and paragraph still painting above it.
+ * two section children transparent. Nothing inside either section changes.
  *
  * ⛔ NO `overflow`, NO `isolate`, NO `transform` ON THIS WRAPPER. The feature
  * cards' entrance is a `position: sticky` stage; `overflow` of any kind makes
@@ -37,14 +77,15 @@
  * documented at length in FeatureCards.tsx and both were shipped once.
  * `position: relative` with `z-index: auto` creates no stacking context, so
  * the paint order across the checkerboard hand-off is exactly what it was.
+ * A `transform` here would also turn this element into the containing block
+ * for the fixed canvas, which is the second reason it can never appear.
  *
  * ═══ THE PHYSICS IS THE HERO'S, NOT A LOOKALIKE ═══════════════════════════
  * Same `stepWaveField` core, same cell size, damping, sponge, finger gain and
  * impulse radius (mirrored in `underwater-grid-math.ts`, guarded by its test).
  * The only difference is what the gradient displaces: the hero refracts five
- * strips of thumbnails, this refracts a grid that is generated in the
- * fragment shader, so a drag bends the ruling outward in rings instead of
- * bending photographs.
+ * strips of thumbnails, this refracts a grid generated in the fragment shader,
+ * so a drag bends the ruling outward in rings instead of bending photographs.
  *
  * Without WebGL2 this draws nothing at all and the sections are plain white,
  * which is what they were before this existed.
@@ -69,7 +110,10 @@ import {
   HERO_TAP_MIN,
   buildGridFrag,
   buildSponge,
+  deadTravelSvh,
+  gridOpacity,
 } from "./underwater-grid-math";
+import { CHECKER_TAIL_SVH, SECTION_OVERLAP_SVH } from "./FeatureCards";
 
 /** The ground the checkerboard hands over, and the ground both sections used
  *  to paint themselves. A constant, not `bg-white`: the palette guard bans raw
@@ -77,15 +121,12 @@ import {
 const PAPER = "#FFFFFF";
 
 /**
- * The wrapper is TALL — three to five viewports — so a dpr-scaled buffer would
- * be tens of millions of fragments. Cap the drawing buffer's area and let the
- * antialias term widen to match; a 13%-alpha hairline survives a soft edge,
- * where a 60fps budget does not survive 30 megapixels.
+ * The canvas is one viewport now, not the whole wrapper, so this cap is
+ * reached only by a very large screen at dpr 2. It still exists because a
+ * 13%-alpha hairline survives a soft edge where a 60fps budget does not
+ * survive 30 megapixels.
  */
 const MAX_BUFFER_PX = 3_600_000;
-/** Past this the height field is stepped on a coarser lattice. Only a very
- *  tall viewport reaches it; below it the cell is the hero's exact 6px. */
-const MAX_SIM_CELLS = 320_000;
 /** No pointer for this long and the water is put away: the sim stops being
  *  stepped and uploaded, the grid keeps its ambient drift. */
 const SIM_IDLE_MS = 6_000;
@@ -94,6 +135,10 @@ const SIM_IDLE_MS = 6_000;
 const GL_REMOUNT_CAP = 3;
 const GL_REMOUNT_DELAY_MS = 1500;
 const GL_STABLE_RESET_MS = 10_000;
+
+/** How far the wrapper's top still has to fall when the checker stops calming.
+ *  Derived from the two sections' own exported numbers, never retyped. */
+const DEAD_TRAVEL_SVH = deadTravelSvh(CHECKER_TAIL_SVH, SECTION_OVERLAP_SVH);
 
 function compile(gl: WebGL2RenderingContext, type: number, src: string) {
   const sh = gl.createShader(type);
@@ -229,15 +274,16 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
     const uSim = U("uSim");
     const uMotion = U("uMotion");
     const uInk = U("uInk");
+    const ink = readInk(host);
     gl.uniform1i(U("uHeight"), 0);
-    gl.uniform3fv(uInk, readInk(host));
+    gl.uniform3fv(uInk, ink);
     gl.uniform1f(uMotion, reduced ? 0 : 1);
 
-    // ── the height field ─────────────────────────────────────────
+    // ── the height field, ONE VIEWPORT WIDE ──────────────────────
     let field: WaveField = createWaveField(4, 4);
     let sponge: Float32Array = new Float32Array(16);
     let half = new Uint16Array(16);
-    let cellPx = HERO_CELL_PX;
+    const cellPx = HERO_CELL_PX;
     let cssW = 0;
     let cssH = 0;
     let scale = 1;
@@ -269,9 +315,10 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       return sign | (exp << 10) | (mant >> 13);
     };
 
+
     const resize = () => {
-      cssW = Math.max(1, host.clientWidth);
-      cssH = Math.max(1, host.clientHeight);
+      cssW = Math.max(1, window.innerWidth);
+      cssH = Math.max(1, window.innerHeight);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       scale = Math.max(0.5, Math.min(dpr, Math.sqrt(MAX_BUFFER_PX / (cssW * cssH))));
       canvas.width = Math.round(cssW * scale);
@@ -280,18 +327,12 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       gl.uniform2f(uRes, cssW, cssH);
       gl.uniform1f(uScale, scale);
 
-      // The hero's 6px cell, unless the section is tall enough that 6px would
-      // cost more CPU than the effect is worth — then the lattice coarsens and
-      // the ripples run correspondingly faster, which nobody has a hero on
-      // screen to compare against.
-      cellPx = HERO_CELL_PX;
-      let cols = Math.max(8, Math.ceil(cssW / cellPx) + 2);
-      let rows = Math.max(8, Math.ceil(cssH / cellPx) + 2);
-      if (cols * rows > MAX_SIM_CELLS) {
-        cellPx = Math.ceil(cellPx * Math.sqrt((cols * rows) / MAX_SIM_CELLS));
-        cols = Math.max(8, Math.ceil(cssW / cellPx) + 2);
-        rows = Math.max(8, Math.ceil(cssH / cellPx) + 2);
-      }
+      // ⚠️ THE HERO'S 6px CELL, ALWAYS. The first pass sized the field to the
+      // whole wrapper (three to five viewports) and had to coarsen the lattice
+      // past 320k cells; a viewport-sized field is ~36k at 1440x900, so the
+      // ripples now run at the hero's own speed at every size.
+      const cols = Math.max(8, Math.ceil(cssW / cellPx) + 2);
+      const rows = Math.max(8, Math.ceil(cssH / cellPx) + 2);
       field = createWaveField(cols, rows);
       sponge = buildSponge(cols, rows);
       half = new Uint16Array(cols * rows);
@@ -299,6 +340,8 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       gl.bindTexture(gl.TEXTURE_2D, heightTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, cols, rows, 0, gl.RED, gl.HALF_FLOAT, null);
       gl.uniform3f(uSim, cellPx, cols, rows);
+
+      needsDraw = true;
     };
 
     const uploadHeight = () => {
@@ -339,16 +382,36 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
     };
 
     let raf = 0;
-    let visible = false;
+    let inPlay = false;
     let cleared = true;
+    let lastOpacity = -1;
+    let needsDraw = true;
     resize();
+
+    const setOpacity = (v: number) => {
+      if (Math.abs(v - lastOpacity) < 0.002) return;
+      lastOpacity = v;
+      canvas.style.opacity = String(v);
+    };
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      // Off screen: keep the rAF alive but do no GPU or CPU work. This section
-      // is a third of the page's height; it must cost nothing from the hero.
-      if (!visible) return;
+      // Nowhere near the viewport: keep the rAF alive but do no GPU or CPU
+      // work. This wrapper is a third of the page's height; it must cost
+      // nothing while the reader is up in the hero.
+      if (!inPlay) return;
+
+      // ⚠️ ONE LAYOUT READ PER FRAME, AND IT IS THE WHOLE HAND-OFF. The
+      // opacity is a pure function of this rect — no time, no easing, no
+      // state — so the transition is reversible to the pixel, which is the
+      // landing page's standing rule.
+      const rect = host.getBoundingClientRect();
+      const vh = window.innerHeight;
+      const op = gridOpacity(rect.top, rect.bottom, vh, DEAD_TRAVEL_SVH);
+      setOpacity(op);
+      if (op <= 0) return;
       gl.uniform1f(uTime, reduced ? 0 : now / 1000);
+
       if (!reduced) {
         // The water is only simulated while someone is in it. Otherwise the
         // grid keeps only its ambient drift, for a fraction of the cost.
@@ -368,31 +431,29 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
           cleared = true;
         }
       }
+
+      // Reduced motion is a still picture: no drift, no water, and the grid is
+      // viewport-anchored, so nothing but a resize can change the frame. Draw
+      // it once and then leave the GPU alone.
+      if (reduced) {
+        if (!needsDraw) return;
+        needsDraw = false;
+      }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      // Reduced motion is a still picture: one frame per resize, no loop.
-      if (reduced) cancelAnimationFrame(raf);
     };
 
-    // Reduced motion draws one frame and stops, so every event that changes
-    // what that frame should say has to re-arm it — and re-arm ONCE, or a
-    // resize during a scroll leaves two loops racing.
-    const rearm = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(loop);
-    };
+    const onResize = () => resize();
+    window.addEventListener("resize", onResize);
 
-    const ro = new ResizeObserver(() => {
-      resize();
-      if (reduced) rearm();
-    });
-    ro.observe(host);
-
+    // ⚠️ THE ROOT IS EXTENDED A FULL VIEWPORT DOWNWARD. The fade STARTS while
+    // the wrapper is still `DEAD_TRAVEL_SVH` below the fold, so a plain
+    // threshold-0 observer would arm the loop after the grid was already due
+    // on screen — the blank-viewport frame all over again.
     const io = new IntersectionObserver(
       ([e]) => {
-        visible = e.isIntersecting;
-        if (visible && reduced) rearm();
+        inPlay = e.isIntersecting;
       },
-      { threshold: 0 },
+      { threshold: 0, rootMargin: "0px 0px 100% 0px" },
     );
     io.observe(host);
 
@@ -400,7 +461,7 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
 
     return () => {
       cancelAnimationFrame(raf);
-      ro.disconnect();
+      window.removeEventListener("resize", onResize);
       io.disconnect();
       canvas.removeEventListener("webglcontextlost", onContextLost);
       gl.deleteTexture(heightTex);
@@ -433,16 +494,16 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       className="relative w-full"
       style={{ background: PAPER }}
       onPointerMove={(e) => {
-        const r = e.currentTarget.getBoundingClientRect();
-        track(e.clientX - r.left, e.clientY - r.top);
+        // Client coords, unadjusted: the field is one viewport, in viewport
+        // space, because the canvas is fixed to the viewport.
+        track(e.clientX, e.clientY);
       }}
       onPointerDown={(e) => {
         if (reduced) return;
-        const r = e.currentTarget.getBoundingClientRect();
         lastTouchAt.current = performance.now();
         taps.current.push({
-          x: e.clientX - r.left,
-          y: e.clientY - r.top,
+          x: e.clientX,
+          y: e.clientY,
           amp: HERO_TAP_MIN + Math.random() * (HERO_TAP_MAX - HERO_TAP_MIN),
         });
       }}
@@ -458,13 +519,22 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
           back. Scoped to this wrapper's own direct children, `!important`
           because both whites are inline styles. Neither file is edited. */}
       <style>{`[data-underwater-grid] > section { background: transparent !important; }`}</style>
+
+      {/* ⚠️ FIXED, NOT ABSOLUTE, AND THAT IS DELIVERABLE ONE. See the note at
+          the top of this file: an absolutely-placed canvas has a top edge and
+          the owner watched it cross a blank white viewport twice. Fixed, it
+          covers the frame the checkerboard froze and simply fades up on it.
+          `opacity` starts at 0 so nothing is painted over the flip. */}
       <canvas
         key={glKey}
         ref={canvasRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full"
+        className="pointer-events-none fixed inset-0 h-full w-full"
+        style={{ opacity: 0 }}
       />
+
       {children}
+
     </div>
   );
 }
