@@ -442,7 +442,7 @@ export function WordStack() {
             {/* Same block position and same query container as the animated
                 branch — see the note there. */}
             <ol
-              className="ms-auto flex w-[88%] flex-col-reverse text-start md:w-full"
+              className="ms-auto flex w-[88%] flex-col-reverse text-end md:w-full"
               style={{ containerType: "inline-size" }}
             >
               {words.map((word, i) => (
@@ -627,7 +627,9 @@ export function WordStack() {
               block lands on the top of the stack and drives the ones beneath
               it down, which is what the shove was always modelling.
 
-              `items-end` is the bottom edge. ⬅️ `text-end` became `text-start`
+              `items-end` is the bottom edge. ⬅️ `text-end` → `text-start` → `text-end`
+              again (owner, 2026-09-03 19:57: "I mean right bottom, like what it
+              was before") — the block is right-aligned at the panel's end inset.
               on 2026-09-03 — owner: *"fix the text alignment to the bottom
               left"* — so the pile is flush LEFT now, and this note's old
               "far right" reading is superseded. See the long note at the
@@ -728,7 +730,7 @@ export function WordStack() {
                 `ms-auto` and `text-start` are logical: this is the side the
                 language ENDS on, so an Urdu reader gets the mirror. */}
             <motion.ol
-              className="ms-auto flex w-[88%] flex-col-reverse text-start md:w-full"
+              className="ms-auto flex w-[88%] flex-col-reverse text-end md:w-full"
               style={{
                 opacity: wordsClear,
                 willChange: "opacity",
