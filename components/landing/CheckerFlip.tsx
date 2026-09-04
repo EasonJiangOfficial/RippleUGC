@@ -34,14 +34,22 @@
  *
  * Change the frame height in one file and it must change in both.
  *
- * ═══ WHY THE END OF THE TRACK REPAINTS THE FRAME WHITE ═════════════════════
- * The cells sit ON a blue ground, which is what a mid-flip edge-on card shows
- * through. That is correct for the whole transition and wrong for one frame at
- * the end: once every card is white, the section eventually UNPINS and scrolls
- * away, and a blue ground under white cards would show as a blue edge sliding
- * out from behind them. The ground therefore flips to white once the cards are
- * all white ({@link GROUND_SWITCH}), where by definition nothing can be seen to
- * change.
+ * ═══ THE GROUND UNDER THE CARDS IS ITSELF A CHECKERBOARD ═══════════════════
+ * ⚠️ AND IT HAS TO BE. The first build put the cards on a flat Klein ground,
+ * which is right for phase 1 and visibly wrong for phase 2: a card passing
+ * through 90° has no width, so what you see through it is the ground — and in
+ * phase 2 the ground was blue while every neighbour had already turned white.
+ * Measured at 1440 and at 375, progress 0.75 and 0.9, the phase-2 wave front
+ * read as a scatter of thin blue rectangles and part-drawn outlines lying on a
+ * white field. Debris, not cards turning.
+ *
+ * The ground each cell needs is the colour that cell STARTED on for its
+ * neighbours' purposes — blue under the cells that turn in phase 1, white under
+ * the ones that turn in phase 2 — which is exactly a checkerboard offset from
+ * the cards by nothing at all. So it is painted as ONE `conic-gradient` on the
+ * grid container, tiled at twice the cell size: no extra element, no extra
+ * work per frame, and an edge-on card now vanishes into its own ground in both
+ * phases instead of punching a hole in the frame.
  *
  * ═══ NO REACT PER FRAME ════════════════════════════════════════════════════
  * One motion subscription writes every cell's transform straight onto the DOM
@@ -83,9 +91,6 @@ const SECTION_OVERLAP = "calc(var(--nav-height) - 100svh)";
 /** Scroll track length. Long enough that the diagonal front is legible, short
  *  enough that nobody has to scroll through a wall of squares to reach pricing. */
 const TRACK_HEIGHT = "220svh";
-
-/** Progress past which every card is white and the ground may be repainted. */
-const GROUND_SWITCH = 0.995;
 
 const BLUE = "var(--landing-blue, #002FA7)";
 const WHITE = "#FFFFFF";
@@ -139,7 +144,6 @@ export default function CheckerFlip({
    *  keeps a still frame free: at rest the loop writes nothing at all. */
   const lastAngle = useRef<Float32Array>(new Float32Array(0));
   const lastLive = useRef<Uint8Array>(new Uint8Array(0));
-  const lastGround = useRef<string>("");
 
   // ── The grid, measured from the frame ────────────────────────────────────
   const [grid, setGrid] = useState<Grid | null>(null);
@@ -205,19 +209,12 @@ export default function CheckerFlip({
   /** Writes every transform for one progress. No React involved. */
   const paint = useCallback(
     (progress: number) => {
-      const frame = frameRef.current;
       if (fadeRef.current) {
         // Reduced motion: one crossfade, no cards.
         fadeRef.current.style.opacity = String(Math.min(1, Math.max(0, progress)));
         return;
       }
       if (!grid) return;
-
-      const ground = progress >= GROUND_SWITCH ? WHITE : BLUE;
-      if (frame && ground !== lastGround.current) {
-        lastGround.current = ground;
-        frame.style.backgroundColor = ground;
-      }
 
       const angles = lastAngle.current;
       const live = lastLive.current;
@@ -359,6 +356,17 @@ export default function CheckerFlip({
                 display: "grid",
                 gridTemplateColumns: `repeat(${grid.cols}, 1fr)`,
                 gridAutoRows: `${grid.cell}px`,
+                /* The rows over-fill the frame (the last one is clipped), and a
+                   background only paints inside its own box — so the box is the
+                   GRID's height, not the frame's, or the clipped strip would
+                   have no ground of its own. */
+                height: `${grid.rows * grid.cell}px`,
+                /* The checkerboard ground. Quadrants run clockwise from 12
+                   o'clock, so this is top-right white, bottom-right blue,
+                   bottom-left white, top-left blue — i.e. blue wherever
+                   `(row + col)` is even, which is `cellPhase`'s first set. */
+                backgroundImage: `conic-gradient(${WHITE} 0 25%, ${BLUE} 0 50%, ${WHITE} 0 75%, ${BLUE} 0)`,
+                backgroundSize: `${grid.cell * 2}px ${grid.cell * 2}px`,
               }}
             >
               {cells.map((c, i) => (
