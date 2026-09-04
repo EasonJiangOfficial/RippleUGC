@@ -13,8 +13,9 @@
  * Normal flow, not pinned: the feature cards end in flow and this follows.
  * The field is a fixed-aspect box (the cards' 941×1672 frame), capped so it
  * never towers over the copy; below `md` it stacks above the copy at full
- * width. Under the canvas sits a faint Klein-blue dot grid — that is the
- * whole picture when WebGL2 is missing, and the ground the points fade in on.
+ * width. Nothing sits under the canvas (owner, 2026-09-04: *"there shouldn't
+ * be an empty pixel grid on the section"*): without WebGL2 the start side is
+ * plain white and the copy stands alone.
  */
 
 import dynamic from "next/dynamic";
