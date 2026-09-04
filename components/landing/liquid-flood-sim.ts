@@ -83,8 +83,23 @@ const WALL_DAMP = 0.16;
 /** Contact margin as a fraction of h — one place, so the projection and the
  *  velocity damping agree about what "touching a wall" means. */
 const MARGIN_H = 0.32;
-/** Nothing may leave the world, but a splash is allowed above the frame. */
-const SPEED_CAP = 3400;
+
+/**
+ * Speed ceiling as a fraction of one smoothing length per step — the CFL
+ * condition, and it is a CORRECTNESS bound rather than a stylistic one.
+ *
+ * ⚠️ A FLAT px/s CAP IS A BUG WAITING FOR A SMALL VIEWPORT. The neighbour
+ * lists are rebuilt once a step from a grid of cell size `h`, so a particle
+ * that travels much further than `h` in one step arrives somewhere it was
+ * never searched from: it is invisible to the fluid around it, the density
+ * constraint stops holding it in, and the body comes apart. On a 1440 stage
+ * `h` is ~46px and a 3400px/s cap is 57px a step — already over, which is
+ * where the desktop's excess spray came from. On a 375 stage `h` is ~29px, the
+ * same cap is TWO smoothing lengths a step, and the phone's water boiled into
+ * a field of disconnected blobs with the ink contour showing between them.
+ * Expressed against `h`, the bound scales with the viewport by construction.
+ */
+const CFL = 0.62;
 
 /**
  * Per-step velocity retention. PBF alone conserves far too much energy for a
@@ -111,10 +126,25 @@ const DAMP_RAMP_END = 0.5;
  * ⚠️ IT IS THE ONLY THING THAT MOVES THE STACKED LAYOUT. There, the blue band
  * already rests on the floor at rest density, so the dam has nothing to hold
  * back and gravity has nothing left to do: without a shove the block would sit
- * perfectly still until the fill phase. Hence the much larger stacked value.
+ * perfectly still until the fill phase. Hence the larger stacked value.
+ *
+ * ⚠️ AND IT IS A FRACTION OF GRAVITY, SO IT MOVES WHEN GRAVITY DOES. Raising
+ * `GRAVITY` to speed the desktop collapse up silently tripled the stacked
+ * shove as well, and at 1.15g sideways the phone's band of water tore itself
+ * into loose blobs flung against the corners. Anything expressed against
+ * gravity has to be re-checked on BOTH layouts when gravity changes.
+ *
+ * ⛔ AND THE STACKED VALUE ENDED UP SMALL, ON PURPOSE. "Flowing down toward
+ * the bottom left" is a description of the SIDE-BY-SIDE layout, where there is
+ * an empty white half to the left to flow into. Stacked, the white is ABOVE
+ * and there is nowhere sideways to go: a 375px-wide tank is narrower than the
+ * band of water is deep, so any real shove is a wave that reaches the far wall
+ * in a third of a second and shatters. What is left is the part of the brief
+ * that still applies on a phone — the block stops being rigid, ripples, and
+ * then the level rises until everything is blue.
  */
 const TILT_SIDE_BY_SIDE = 0.05;
-const TILT_STACKED = 1.15;
+const TILT_STACKED = 0.05;
 const TILT_END = 0.24;
 
 /** Phase boundaries, in progress units. The owner's three beats. */
@@ -179,6 +209,8 @@ export type Fluid = {
   rho0: number;
   /** CFM epsilon, likewise measured. */
   cfm: number;
+  /** Max speed, px/s. Derived from `h` — see CFL. */
+  speedCap: number;
   /** Depth the mass settles to once spread across the full frame width. */
   readonly poolDepth: number;
   /** Step index the committed state corresponds to. */
@@ -347,6 +379,7 @@ export function createFluid(cfg: FluidConfig): Fluid {
     spacing: Math.sqrt(sx * sy),
     rho0: 1,
     cfm: 1e-9,
+    speedCap: (h * CFL) / DT,
     poolDepth: (W * H) / cfg.width,
     step: 0,
     lastCost: 0,
@@ -642,9 +675,9 @@ function integrate(f: Fluid, step: number): void {
     let nvx = (sc.px[i] - f.x[i]) * invDt;
     let nvy = (sc.py[i] - f.y[i]) * invDt;
     const sp = Math.hypot(nvx, nvy);
-    if (sp > SPEED_CAP) {
-      nvx = (nvx / sp) * SPEED_CAP;
-      nvy = (nvy / sp) * SPEED_CAP;
+    if (sp > f.speedCap) {
+      nvx = (nvx / sp) * f.speedCap;
+      nvy = (nvy / sp) * f.speedCap;
     }
     // Bleed into the walls: a slab arriving at the left edge should slap and
     // climb, not stick.

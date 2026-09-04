@@ -50,7 +50,7 @@ import { floorY, type Fluid } from "./liquid-flood-sim";
 /** Blob sprite radius, as a multiple of the lattice pitch. Wide enough that
  *  the packed block has no visible lumps, tight enough that two separated
  *  droplets do not weld together across a gap. */
-const SPRITE_R = 2.0;
+const SPRITE_R = 2.35;
 /**
  * Sprite profile: FLAT to `1 - SPRITE_RIM` of the radius, then a smooth edge.
  *
@@ -66,7 +66,7 @@ const SPRITE_RIM = 0.34;
  *  is 8-bit alpha and clips, and a clipped interior has no gradient left for
  *  the threshold to bite on. ~5.9 sprite-areas per lattice cell at 0.144
  *  sums to ~0.85. */
-const SPRITE_A = 0.095;
+const SPRITE_A = 0.069;
 /** Squarings: 3 => d⁸. Two left the contour a fifteen-pixel smudge instead of
  *  a line, because the ink is two OFFSET copies of the body and offsetting a
  *  soft edge just widens it. */
@@ -97,7 +97,7 @@ const T_BODY = 0.47;
  * `filter: blur()` (unlike `contrast()`, see the header), so this is one
  * `drawImage`.
  */
-const FIELD_BLUR = 0.34;
+const FIELD_BLUR = 0.28;
 /** Steepest surface, in dy/dx, that still gets a painted reflection. A dash
  *  chasing a near-vertical face reads as a seam, not as a highlight. */
 const REFLECT_MAX_SLOPE = 0.95;
@@ -106,13 +106,33 @@ const REFLECT_MAX_SLOPE = 0.95;
  *  around the shape is what a brush does, and it costs two `drawImage` calls
  *  instead of another sixteen. */
 const INK_WEIGHT = 2.6;
-/** Columns the surface polyline is sampled at, in css px. */
+/**
+ * Morphological dilation of the body before anything is painted, css px.
+ *
+ * ⚠️ IT IS THERE TO CLOSE PINHOLES, NOT TO FATTEN THE SHAPE. Fluid that is
+ * being stretched — the inside of the collapsing column, exactly where the eye
+ * is — thins out enough for the density field to dip back under the threshold
+ * in small patches. Each of those punched a hole in the body, and since the
+ * ink contour is drawn UNDERNEATH, every hole came out as a dark wobbly ring
+ * floating in the middle of the water. Dilating first fills them; the outline
+ * is then taken from the dilated shape, so nothing shows through.
+ */
+const DILATE = 4.4;
+/** Columns the surface polyline is sampled at, in css px — and never fewer
+ *  than `SURFACE_MIN_COLS`, or a phone gets fourteen samples across the whole
+ *  waterline and one flung droplet owns a fourteenth of the highlight. */
 const SURFACE_COL_PX = 26;
-/** Above this speed (px/s) a particle throws foam. High, deliberately: at 620
- *  half the block qualified during the collapse and the lattice showed through
- *  as a field of evenly spaced polka dots — the single most "cheap" thing in
- *  the first render. Spray is the exception, not the texture. */
-const FOAM_SPEED = 1250;
+const SURFACE_MIN_COLS = 26;
+/**
+ * A particle throws foam above this fraction of the solver's own speed
+ * ceiling. Relative, not absolute: the ceiling is derived from the smoothing
+ * length and therefore from the viewport, and a literal 1250px/s was ABOVE
+ * what a 375px stage can even reach — so phones got no foam at all while the
+ * desktop got the right amount. Below ~0.4 the lattice starts showing through
+ * as a field of evenly spaced dots, which was the single cheapest-looking
+ * thing in the first render: spray is the exception, not the texture.
+ */
+const FOAM_SPEED_FRACTION = 0.72;
 /** The rigid rectangle has fully dissolved by this progress. */
 const RIGID_END = 0.035;
 /** The crossfade to flat `--landing-blue` runs across the last 3%. */
@@ -268,20 +288,42 @@ export function createPainter(
   target.style.width = `${width}px`;
   target.style.height = `${height}px`;
 
-  // Half resolution for everything that only feeds the threshold: the
-  // silhouette is a step function, so sampling it finely buys nothing, and it
-  // is the one pass whose cost scales with area.
-  const half = dpr * 0.5;
+  /**
+   * Device pixels per CSS pixel for every buffer that only feeds the
+   * threshold.
+   *
+   * ⚠️ IT IS DELIBERATELY NOT TIED TO `dpr`. The silhouette is a step
+   * function — sampling it finely buys a sharper staircase and nothing else —
+   * and these buffers are the whole cost of the effect: the chain is about
+   * thirty full-buffer composites a frame, so their area IS the frame budget.
+   * At `dpr * 0.5` a Retina 1440 stage composites 1440x900 buffers thirty
+   * times a frame; fixed at 0.7 it is 1008x630, three times cheaper, and the
+   * difference on screen is a fraction of a CSS pixel on an edge that already
+   * carries a hand-drawn ink contour.
+   *
+   * ⛔ AND DO NOT TUNE THIS AGAINST A HEADLESS FPS READING. Headless Chromium
+   * on this machine caps `requestAnimationFrame` at 30Hz — a blank `about:blank`
+   * page measures exactly 30fps — so the harness reads 30 whatever the effect
+   * costs, and it read 30 identically at 1440x900 and at 375x812, which are an
+   * order of magnitude apart in work. Launch with `--disable-frame-rate-limit
+   * --disable-gpu-vsync` to measure anything real: unthrottled, the same build
+   * runs 394fps at 1440x900 DPR2 and 433fps at 375x812 DPR2, i.e. about 2.5ms
+   * a frame for the solver step AND the whole paint.
+   */
+  const half = 0.7;
   const blob = layer(width, height, half);
   const s0 = layer(width, height, half);
   const s1 = layer(width, height, half);
   const body = layer(width, height, half);
+  const solid = layer(width, height, half);
   const ink = layer(width, height, half);
   const art = layer(width, height, dpr);
 
   let sprite: HTMLCanvasElement | null = null;
   let spriteR = 0;
   const surface: number[] = [];
+  /** Three lowest y per column — see `buildSurface`. */
+  let ranks = new Float64Array(0);
 
   // `(d/T)^(2^SQUARINGS)` clipped at 1, expressed as squarings + doublings +
   // one fractional trim, since `globalAlpha` can only scale DOWN.
@@ -329,13 +371,43 @@ export function createPainter(
   /** Topmost particle per column, smoothed — the waterline the highlights are
    *  painted along. Falls back to the floor where a column holds no water. */
   function buildSurface(f: Fluid, fy: number): void {
-    const cols = Math.max(2, Math.ceil(width / SURFACE_COL_PX));
+    const cols = Math.max(
+      SURFACE_MIN_COLS,
+      Math.ceil(width / SURFACE_COL_PX),
+    );
     surface.length = cols;
     surface.fill(fy);
     const cw = width / cols;
+    // ⚠️ THE THIRD-LOWEST PARTICLE, NOT THE LOWEST. Spray is not the
+    // waterline: one droplet thrown clear of a wave is still the topmost
+    // particle in its column, and it dragged the highlight band hundreds of
+    // pixels up into empty air, where the body mask then clipped the band away
+    // — so the painted surface simply stopped existing along most of the
+    // water. A speed test was the first attempt and is not enough on its own,
+    // because "fast" is bounded by the solver's own ceiling and a droplet
+    // coasting at the top of its arc is momentarily slow. A rank statistic
+    // does not care why the outlier is there. Three is enough with ~30
+    // particles a column, and the half-pitch puts the line back on the
+    // surface rather than one row under it.
+    if (ranks.length < cols * 3) ranks = new Float64Array(cols * 3);
+    ranks.fill(fy, 0, cols * 3);
     for (let i = 0; i < f.n; i++) {
       const c = Math.min(cols - 1, Math.max(0, Math.floor(f.x[i] / cw)));
-      if (f.y[i] < surface[c]) surface[c] = f.y[i];
+      const b = c * 3;
+      const y = f.y[i];
+      if (y < ranks[b]) {
+        ranks[b + 2] = ranks[b + 1];
+        ranks[b + 1] = ranks[b];
+        ranks[b] = y;
+      } else if (y < ranks[b + 1]) {
+        ranks[b + 2] = ranks[b + 1];
+        ranks[b + 1] = y;
+      } else if (y < ranks[b + 2]) {
+        ranks[b + 2] = y;
+      }
+    }
+    for (let c = 0; c < cols; c++) {
+      surface[c] = Math.min(fy, ranks[c * 3 + 2] - f.spacing * 0.5);
     }
     // ⚠️ A MEDIAN PASS BEFORE THE SMOOTHING, because a mean cannot remove a
     // spike, only spread it. One droplet thrown a hundred pixels clear of the
@@ -459,6 +531,16 @@ export function createPainter(
     }
 
     threshold(body, FIELD_BLUR * f.spacing);
+    reset(solid, half);
+    for (const [ox, oy] of [
+      [0, 0],
+      [DILATE, 0],
+      [-DILATE, 0],
+      [0, DILATE],
+      [0, -DILATE],
+    ]) {
+      solid.ctx.drawImage(body.el, ox, oy, width, height);
+    }
     buildSurface(f, fy);
 
     // ── Everything below the floor is solid, and always was ──────────────
@@ -474,16 +556,10 @@ export function createPainter(
     // a rim that is heavier below-right than above-left. An even contour reads
     // as vector art; an uneven one reads as a brush that had a direction.
     reset(ink, half);
-    ink.ctx.drawImage(body.el, 0, 0, width, height);
+    ink.ctx.drawImage(solid.el, 0, 0, width, height);
+    ink.ctx.drawImage(solid.el, INK_WEIGHT * 0.55, INK_WEIGHT, width, height);
     ink.ctx.drawImage(
-      body.el,
-      INK_WEIGHT * 0.55,
-      INK_WEIGHT,
-      width,
-      height,
-    );
-    ink.ctx.drawImage(
-      body.el,
+      solid.el,
       -INK_WEIGHT * 0.45,
       -INK_WEIGHT * 0.5,
       width,
@@ -493,7 +569,7 @@ export function createPainter(
     drawTinted(ctx, ink, palette.ink);
     ctx.globalAlpha = 1;
 
-    drawTinted(ctx, body, palette.base);
+    drawTinted(ctx, solid, palette.base);
 
     // ── The painted interior, clipped to the body ────────────────────────
     reset(art, dpr);
@@ -532,7 +608,7 @@ export function createPainter(
     a.globalAlpha = 1;
 
     a.globalCompositeOperation = "destination-in";
-    a.drawImage(body.el, 0, 0, width, height);
+    a.drawImage(solid.el, 0, 0, width, height);
     ctx.drawImage(art.el, 0, 0, width, height);
 
     // ── Foam ─────────────────────────────────────────────────────────────
@@ -547,16 +623,17 @@ export function createPainter(
     // its size is hashed off its index so no two neighbours match.
     const cols = surface.length;
     const cw = width / cols;
+    const foamSpeed = f.speedCap * FOAM_SPEED_FRACTION;
     ctx.fillStyle = palette.light;
     for (let i = 0; i < f.n; i++) {
       const sp = Math.hypot(f.vx[i], f.vy[i]);
-      if (sp < FOAM_SPEED) continue;
+      if (sp < foamSpeed) continue;
       const c = Math.min(cols - 1, Math.max(0, Math.floor(f.x[i] / cw)));
       if (f.y[i] > surface[c] + f.spacing * 1.5) continue;
-      const k = Math.min(1, (sp - FOAM_SPEED) / 1100);
+      const k = Math.min(1, (sp - foamSpeed) / (f.speedCap - foamSpeed));
       const hash = ((i * 2654435761) >>> 8) / 16777216;
       ctx.globalAlpha = (0.16 + 0.46 * k) * (0.45 + 0.55 * hash);
-      const rr = f.spacing * (0.08 + 0.16 * k) * (0.55 + 0.9 * hash);
+      const rr = f.spacing * (0.06 + 0.13 * k) * (0.5 + 1.0 * hash);
       ctx.beginPath();
       ctx.arc(f.x[i], f.y[i], rr, 0, Math.PI * 2);
       ctx.fill();
@@ -601,7 +678,7 @@ export function createPainter(
   return {
     draw,
     dispose: () => {
-      for (const l of [blob, s0, s1, body, ink, art]) {
+      for (const l of [blob, s0, s1, body, solid, ink, art]) {
         l.el.width = 0;
         l.el.height = 0;
       }

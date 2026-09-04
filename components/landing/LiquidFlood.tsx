@@ -48,7 +48,7 @@ import {
  * it gets a smaller image.
  */
 const PARTICLES_DESKTOP = 1250;
-const PARTICLES_MOBILE = 620;
+const PARTICLES_MOBILE = 900;
 const MOBILE_MAX_WIDTH = 768;
 /** DPR ceiling. Above 2 the metaball buffers cost more than they show. */
 const MAX_DPR = 2;
