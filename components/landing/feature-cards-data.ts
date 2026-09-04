@@ -239,6 +239,33 @@ export const BENTO_COLUMNS = 12;
  * card moves cell; a function of the span cannot. The tall card gets roughly
  * double because it literally occupies two rows plus the gap between them.
  */
+/**
+ * How much to magnify the miniature inside a card, by cell.
+ *
+ * ⚠️ THIS IS THE SECOND HALF OF *"each card's vignette is scaled to its well
+ * (the larger cards get the more detailed crop)"*, AND WITHOUT IT THE BENTO
+ * LOOKS WORSE THAN THE UNIFORM GRID DID. The vignettes were drawn for a
+ * ~190px well. Drop one unchanged into a 752px-wide hero card and it does not
+ * become more impressive — it becomes the same small diagram with a large
+ * empty band under and beside it, which reads as a card that failed to load.
+ * Measured on the first bento capture: the agent and planner cards both had
+ * roughly a third of their well empty.
+ *
+ * Magnifying instead means the hero cards show the SAME UI larger and harder
+ * cropped, which is precisely what Ramp does — their wide cards are not wider
+ * diagrams, they are closer crops of a bigger screen.
+ *
+ * ⛔ THE TALL CARD IS DELIBERATELY 1. `portfolio` already fills its cell: it
+ * is the only vignette that grows with the box it is in (a browser window
+ * with a tile grid), so magnifying it would only push the chrome out of frame.
+ */
+export function vignetteScale(span: CardSpan): number {
+  if (span.rowSpan >= 2) return 1;
+  if (span.colSpan >= 7) return 1.3;
+  if (span.colSpan === 5) return 1.2;
+  return 1;
+}
+
 export function wellHeight(span: CardSpan): number {
   if (span.rowSpan >= 2) return 440;
   return span.colSpan >= 7 ? 244 : 196;

@@ -9,7 +9,11 @@ import { useEffect, useRef, useState } from "react";
 import { HeroRivers } from "@/components/landing/HeroRivers";
 import { WordStack } from "@/components/landing/WordStack";
 import BrandRibbon from "@/components/landing/BrandRibbon";
-import CheckerFlip from "@/components/landing/CheckerFlip";
+// ⚠️ `SECTION_OVERLAP` IS IMPORTED, NOT RETYPED. It is the one frame height
+// every pinned hand-off on this page is built on, and the FeatureCards mount
+// below reads the same constant so the checker's exit and the cards' entrance
+// cannot drift apart — see the long note at that mount.
+import CheckerFlip, { SECTION_OVERLAP as CHECKER_SECTION_OVERLAP } from "@/components/landing/CheckerFlip";
 import FeatureCards from "@/components/landing/FeatureCards";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
@@ -251,7 +255,17 @@ function LandingPageBody() {
     // The sections this page MOUNTS but does not own get their ground from the
     // table above, by mount order. Anything that declares `data-ground` itself
     // — the quiz stage, the footer — is already tagged and is left alone.
-    const owned = Array.from(root.querySelectorAll<HTMLElement>(":scope > section"));
+    // ⚠️ `[data-landing-mount]` IS IN THIS WALK ON PURPOSE. The FeatureCards
+    // mount is wrapped in a div (see the note there — the overlap margin has
+    // to live outside a component another agent owns), and this table is
+    // POSITIONAL. Without the wrapper in the list, that section drops out of
+    // the walk and every ground after it shifts up by one — the footer's blue
+    // would land on the pricing section and the nav would invert in the wrong
+    // place. Selector order in `querySelectorAll` does not matter; the result
+    // is always in document order.
+    const owned = Array.from(
+      root.querySelectorAll<HTMLElement>(":scope > section, :scope > [data-landing-mount]"),
+    );
     SECTION_GROUNDS.forEach((entry, i) => {
       const el = owned[i];
       if (!el || el.dataset.ground) return;
@@ -560,8 +574,59 @@ function LandingPageBody() {
           pixel the ribbon unpins and ends on flat white for the pricing section. */}
       <CheckerFlip />
       {/* "Optimize Everything UGC": the minor features as glass cards that settle
-          in like waves on the white frame the checkerboard leaves (owner, 2026-09-03). */}
-      <FeatureCards />
+          in like waves on the white frame the checkerboard leaves (owner, 2026-09-03).
+
+          ═══ THE CARDS BEGIN **ON** THAT FRAME, NOT A VIEWPORT AFTER IT ═════
+          Owner, 2026-09-03: *"after the checker effect transition theres just
+          a blank white screen thats where the feature cards should show up"*.
+
+          He was describing a real, measurable hole. Measured at 1440x900
+          before this wrapper existed:
+            · the checkerboard's flip finishes at scrollY ~9,672 (4 of 96
+              sampled cells still blue; visually white)
+            · its pinned frame unpins at ~9,652
+            · the cards' section box did not start until 10,552
+          — so ~900px, one whole viewport, in which the only thing on screen
+          was the finished all-white board scrolling away with nothing on it.
+
+          ⚠️ THE FIX IS THE PATTERN THIS PAGE ALREADY USES EVERYWHERE ELSE, and
+          it is the same negative top margin `BrandRibbon` and `CheckerFlip`
+          each carry: pull the incoming section up by exactly one frame height
+          so it starts on the pixel the frame above lets go. The constant is
+          IMPORTED from `CheckerFlip`, not retyped — the two must change
+          together or the seam reopens, which is precisely how this gap could
+          exist while both sections looked individually correct.
+
+          ⛔ AND THE WRAPPER CARRIES NO `position` AND NO `z-index`, WHICH IS
+          THE OTHER HALF AND IS EASY TO GET WRONG. The checker's frame is
+          `position: sticky` — a POSITIONED element — so it paints above this
+          wrapper's ordinary block background for the entire overlap. That is
+          exactly the behaviour wanted: the cards are laid out underneath and
+          are invisible until the frame unpins and slides off them. Give this
+          wrapper `relative z-10` to "make sure it shows" and it does the
+          opposite of the goal — it paints white over the last of the flip,
+          killing the end of the animation to fix the gap after it.
+
+          ⚠️ IT IS A WRAPPER RATHER THAN A MARGIN ON THE SECTION because
+          `components/landing/FeatureCards.tsx` belongs to another agent this
+          round. `data-landing-mount` is what keeps `SECTION_GROUNDS` above
+          honest: that table is positional, and a wrapper would otherwise drop
+          this section out of the `:scope > section` walk and shift every
+          ground after it by one. It carries its own `data-ground` too, so the
+          nav reads it directly.
+
+          ⬅️ THE PROPER HOME FOR THIS IS THE SECTION ITSELF. When FeatureCards
+          is next opened, move the margin onto its own `<section>` and delete
+          this wrapper — the entrance animation (`whileInView`, currently
+          `amount: 0.4` on the heading) should fire as the frame arrives, and
+          that is a decision for the file that owns it. */}
+      <div
+        data-landing-mount
+        data-ground="white"
+        style={{ marginTop: CHECKER_SECTION_OVERLAP }}
+      >
+        <FeatureCards />
+      </div>
 
       {/* ═══ EVERYTHING BETWEEN THE HERO AND PRICING WAS DELETED ═══════════
           Owner, 2026-09-03, walking down his own landing page a screenshot at

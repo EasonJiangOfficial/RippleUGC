@@ -44,6 +44,7 @@ import {
   cardPhase,
   entranceDelay,
   waveDuration,
+  vignetteScale,
   wellHeight,
 } from "../feature-cards-data";
 
@@ -360,6 +361,34 @@ describe("FeatureCards — the bento", () => {
       const o = bentoPhase(p, span, FEATURE_CARDS).opacity;
       expect(o).toBeGreaterThanOrEqual(last);
       last = o;
+    }
+  });
+});
+
+describe("FeatureCards — the vignette magnification", () => {
+  it("magnifies the miniature in the wide cells and leaves the rest alone", () => {
+    // The defect this prevents was VISIBLE and shipped for one commit: a
+    // vignette drawn for a ~190px well, dropped unchanged into a 752px hero
+    // card, left roughly a third of the well empty and read as a card that
+    // had failed to load. Caught from a screenshot, not from a test — so
+    // here is the test.
+    const by = (id: string) =>
+      vignetteScale(FEATURE_CARDS.find((c) => c.id === id)!.span);
+    expect(by("agent")).toBeGreaterThan(1);
+    expect(by("inspiration")).toBeGreaterThan(1);
+    expect(by("planner")).toBeGreaterThan(1);
+    // Narrow cards are already the size the vignettes were drawn for.
+    expect(by("drive")).toBe(1);
+    expect(by("earnings")).toBe(1);
+    // The tall card grows its own content, so magnifying would crop the
+    // browser chrome out of frame.
+    expect(by("portfolio")).toBe(1);
+  });
+
+  it("never magnifies so far that the miniature stops being a miniature", () => {
+    for (const c of FEATURE_CARDS) {
+      expect(vignetteScale(c.span)).toBeGreaterThanOrEqual(1);
+      expect(vignetteScale(c.span)).toBeLessThanOrEqual(1.5);
     }
   });
 });

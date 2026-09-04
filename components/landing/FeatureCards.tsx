@@ -138,6 +138,7 @@ import {
   bentoPhase,
   cardPhase,
   entranceDelay,
+  vignetteScale,
   wellHeight,
   type VignetteKind,
 } from "./feature-cards-data";
@@ -251,6 +252,16 @@ export default function FeatureCards({
             grid-row: var(--fc-row) / span var(--fc-rs);
           }
           .fc-well { min-height: var(--fc-wh); }
+          /* Magnify the miniature in the big cells — see \`vignetteScale\`.
+             The box is laid out at 1/scale so that after the transform it
+             still covers the well exactly; \`top left\` origin keeps the crop
+             anchored where the eye enters the picture. */
+          .fc-vig {
+            transform: scale(var(--fc-vs));
+            transform-origin: top left;
+            width: calc(100% / var(--fc-vs));
+            height: calc(100% / var(--fc-vs));
+          }
         }
       `}</style>
 
@@ -379,6 +390,7 @@ export default function FeatureCards({
                     "--fc-row": card.span.row,
                     "--fc-rs": card.span.rowSpan,
                     "--fc-wh": `${wellHeight(card.span)}px`,
+                    "--fc-vs": vignetteScale(card.span),
                     willChange: "transform, opacity",
                   } as React.CSSProperties
                 }
@@ -507,7 +519,7 @@ export default function FeatureCards({
                           crop scales with the cell: owner, *"each card's
                           vignette is scaled to its well (the larger cards get
                           the more detailed crop)"*. */}
-                      <div className="absolute inset-x-0 -bottom-[32%] top-0">
+                      <div className="fc-vig absolute inset-x-0 -bottom-[32%] top-0">
                         <Vignette reduced={reduced} />
                       </div>
                       {/* The fade that turns a hard crop into a horizon. */}

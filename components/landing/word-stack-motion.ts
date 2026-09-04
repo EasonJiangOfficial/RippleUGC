@@ -588,6 +588,117 @@ export function waterPaths(
   };
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE SIDE WAVE — RESTORED 2026-09-03, ON THE OWNER'S RULING
+
+   Owner, after seeing the two renderers that replaced it: *"honestly revert
+   back to the side wave thing"*.
+
+   These two helpers build the ORIGINAL flood: a vertical liquid front that
+   advances across the white panel from the right (and up from the bottom on a
+   phone), drawn as three layered wave paths drifting past each other. They
+   were deleted when the flood was rewritten as a single levelling body, and
+   that rewrite — plus the 2D fluid sim that followed it — is what the owner
+   has now rejected twice.
+
+   ⚠️ THE LEVELLING-BODY HELPERS BELOW THEM (`waterPaths`, `waterLevel`,
+   `waterTilt`, `waterRipple`, `waterPhase`, `waterSurfaceAt`, `FLOOD_TONES`)
+   ARE DELIBERATELY LEFT IN PLACE. `components/landing/LiquidFlood.tsx` still
+   imports them, and that component stays in the repo — unmounted — for the
+   replacement renderer being built against the same `FloodRendererProps`
+   slot. Deleting them would take a component nobody asked to remove with them.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * THE WATER'S LEADING EDGE, AS A PATH.
+ *
+ * Owner, 2026-09-03: *"the wave effect transition is kinda bad it needs to be
+ * fluid"*.
+ *
+ * ⬅️ WHAT WAS WRONG. The old edge was two hand-written `d` strings of four
+ * cubics each. Four control points cannot describe a wave: the curve had
+ * visible corners where the segments met, the amplitude was constant down the
+ * whole height so it read as a repeating scallop, and — worst — the shape
+ * NEVER CHANGED. A rigid silhouette translating sideways is a piece of card
+ * being pushed across the screen, whatever colour it is.
+ *
+ * ⚠️ SO THE EDGE IS SAMPLED, NOT DRAWN. `floodWavePath` walks a sum of three
+ * sines at 240 points down a 1000-unit box. Three components with
+ * incommensurable wavelengths never repeat within the height, so there is no
+ * scallop; 240 samples over a ~900px edge is under 4px a segment, so there is
+ * no visible polygon. The amplitude is also tapered towards the ends, which
+ * is what stops the crests looking clipped where they leave the viewport.
+ *
+ * ⛔ IT IS STILL STATIC GEOMETRY. Three of these are generated ONCE at module
+ * load, at different phases, and the animation is a `translate` on each. The
+ * alternative — regenerating `d` per frame — puts 240 points of string
+ * building and path parsing on the scroll thread, which is exactly the budget
+ * a scrubbed 500svh section does not have.
+ *
+ * @param phase  0..1, where this layer's crests sit.
+ * @param amp    crest height, in the 0..100 box's own units.
+ * @param waves  roughly how many crests fill the height.
+ */
+export function floodWavePath(
+  phase: number,
+  amp: number,
+  waves: number,
+  samples = 240,
+): string {
+  const H = 1000;
+  const mid = 100 - amp;
+  const points: string[] = [];
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    // Three components, deliberately not harmonics of each other, so the
+    // silhouette does not repeat down the height.
+    const w =
+      Math.sin(2 * Math.PI * (waves * t + phase)) * 0.6 +
+      Math.sin(2 * Math.PI * (waves * 1.73 * t + phase * 2.1)) * 0.28 +
+      Math.sin(2 * Math.PI * (waves * 0.41 * t + phase * 0.7)) * 0.12;
+    /**
+     * Taper to the mid-line at both ends: a crest cut off by the top of the
+     * viewport reads as a mistake, not as water.
+     *
+     * ⚠️ EXPONENT 1, AND NOT LESS. The first draft used `** 0.45` to keep the
+     * crests nearer full height for longer. `t^0.45` has an INFINITE
+     * derivative at 0 and 1, so the amplitude ramped vertically at both ends
+     * and put a genuine corner in the curve — in a wave whose entire purpose
+     * is that it has no corners. The no-kink guard in
+     * `word-stack-motion.test.ts` measured it at 2.21 against a 0.5 ceiling.
+     * A plain half-sine has a finite slope everywhere.
+     */
+    const taper = Math.sin(Math.PI * t);
+    const x = mid + w * amp * taper;
+    points.push(`${x.toFixed(2)},${(t * H).toFixed(1)}`);
+  }
+  // Down the wavy edge, then out to the right and back — the body of the
+  // water is everything to the right of the curve.
+  return `M${points.join(" L")} L120,${H} L120,0 Z`;
+}
+
+/**
+ * The SAME curve as an OPEN polyline, for stroking the crest line.
+ *
+ * ⛔ A CLOSED PATH MUST NOT BE STROKED, and the first capture showed exactly
+ * why: `floodWavePath` closes with `L120,H L120,0 Z`, the straight right-hand
+ * side that turns the curve into a filled body. Stroking that path drew a
+ * bright vertical hairline down the middle of the water where the closure
+ * runs — a seam in the one element whose whole job is to have no seam.
+ *
+ * ⚠️ IT SHARES THE GENERATOR RATHER THAN REPEATING THE MATHS, so the line can
+ * never drift off the edge it is meant to sit on.
+ */
+export function floodWaveEdge(
+  phase: number,
+  amp: number,
+  waves: number,
+  samples = 240,
+): string {
+  const filled = floodWavePath(phase, amp, waves, samples);
+  return filled.slice(0, filled.indexOf(" L120,"));
+}
+
 /**
  * The advance, eased. Owner: it should *"accelerate like a wave and settle"*.
  *

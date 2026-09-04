@@ -1480,30 +1480,38 @@
   }
 
   /* ── The landing's eyebrow / kicker voice ──────────────────────────────
-     PP Mondwest, per DESIGN.md § Type: "Pixel accent → small caps eyebrows
-     and labels ... Mono → technical readouts ONLY: IDs, keyboard shortcuts,
-     metric values, timestamps. Never marketing copy, labels, headings."
+     ⚠️ INTER, NOT THE PIXEL FACE, AND THAT IS A CORRECTION. This class first
+     shipped as PP Mondwest at 11-12px, on the old reading of DESIGN.md § Type
+     ("Pixel accent → small caps eyebrows and labels"). The owner looked at
+     one: *"what is this weird serif font placement"*.
 
-     Every one of these was `font-mono text-micro` (JetBrains Mono, 10-11px,
-     +0.08em) — mono wearing a costume for "technical", which the craft floor
-     bans outright, on copy that is pure marketing. 11px is the floor because
-     Mondwest is a PIXEL face: below it the glyph grid stops resolving and
-     the word turns to mush, which is also why it never gets the mono
-     tracking (a pixel face's sidebearings are already the spacing).
+     He is right, and the reason is mechanical rather than a matter of taste.
+     Mondwest is a PIXEL face: its whole character is a visible glyph grid, and
+     at 11px that grid is smaller than the rendering can resolve. What is left
+     is the skeleton — narrow, slabby, vaguely serifed — so the face reads as
+     an odd serif rather than as pixels. DESIGN.md is updated to match
+     (6c30a66ef): `font-pixel` is for pixel moments at 16px AND UP, where the
+     grid is actually visible. The ribbon's "used by creators at:" qualifies;
+     an 11px eyebrow never can.
 
-     ⚠️ NO `letter-spacing` AND NO `text-transform` here. Mondwest's own caps
-     carry the label voice; shouting it as well made it a third emphasis. */
+     ⬅️ AND IT IS STILL NOT `font-mono`, which is what all of these were before
+     either round: JetBrains Mono at 10px on marketing copy — mono wearing a
+     costume for "technical", which DESIGN.md reserves for readouts (IDs,
+     shortcuts, metric values, timestamps) and the craft floor bans outright.
+
+     So: Inter, uppercase, 11px, tracked. The tracking is doing real work here
+     — uppercase Inter at 11px with default spacing sets too tight to scan —
+     and the weight is what separates a label from body copy at the same size.
+     Colour is not set here; each call site passes the muted token for ITS
+     ground, and both clear 4.5:1 (see `--landing-ink-muted` /
+     `--landing-on-blue-muted`). */
   .landing-eyebrow {
-    font-family: var(--font-pixel), "PP Mondwest", monospace;
-    font-size: 12px;
-    line-height: 1.3;
-    letter-spacing: 0.01em;
-    font-weight: 400;
-  }
-  @media (max-width: 767px) {
-    .landing-eyebrow {
-      font-size: 11px;
-    }
+    font-family: var(--font-inter), Inter, ui-sans-serif, system-ui, sans-serif;
+    font-size: 11px;
+    line-height: 1.4;
+    letter-spacing: 0.14em;
+    font-weight: 600;
+    text-transform: uppercase;
   }
 
   /* ═══ THE NAV READS THE GROUND IT IS OVER ═════════════════════════════
