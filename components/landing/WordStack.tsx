@@ -184,17 +184,37 @@ const WORD_ON_BLUE = PAPER;
  * puts a tail under "editing", "posting" and "inspo", so the slot each word is
  * clipped to has to be TALLER than the line spacing — see `StackedWord`.
  *
- * ⚠️ TWO SIZES, BECAUSE `vw` IS THE VIEWPORT AND THE PANEL IS NOT. Below `md`
- * the stack has the whole width; at `md` and up it has half of it. One
- * `clamp` cannot serve both: tuned to fill the half at 1440 it overflows at
- * 375, and tuned for 375 it leaves a third of the desktop panel empty — which
- * is what an earlier build did, and what *"fill the screen"* rules out.
- * Both stops are down from the Anton round: Inter's lower case is
- * substantially wider than an ultra-condensed cap, and "posting" is the word
- * that decides it.
+ * ⛔ ONE SIZE, AND IT MEASURES THE PANEL — NOT THE VIEWPORT.
+ *
+ * ⬅️ IT USED TO BE TWO `vw` CLAMPS, one below `md` and one above, because "vw
+ * is the viewport and the panel is not" and no single viewport-relative number
+ * served both. That was always a fit by hand, and it broke the moment the
+ * panel's insets changed. Measured, after the stack moved onto the page's
+ * `--landing-edge` axis:
+ *
+ *   avail = panelWidth - ps - pe
+ *         = V/2 - 40 - (V - 1240)/2
+ *         = 580px  — CONSTANT for every viewport wider than the container cap
+ *
+ * because `--landing-edge` grows at V/2 and cancels the panel's own growth.
+ * Meanwhile `10.5vw` kept growing. "warmup" is the widest word at 3.72em, so
+ * it needs 0.391V and overflows once V > ~1484px: 14px of slack at 1440, 45px
+ * OVER at 1600, 75px at 1920. That is the clipped "warmu|" the owner saw, and
+ * the hard vertical edge beside it was `overflow-hidden` on the slot cutting
+ * the strike-through with the glyph.
+ *
+ * `cqw` is 1% of the PANEL's content box (the panel declares
+ * `container-type: inline-size`), so the type now measures the one width it is
+ * allowed to occupy and the whole class of bug goes away — including at widths
+ * nobody thought to check. 26cqw puts "warmup" at ~97% of the available width
+ * at every size; the `clamp` floor and ceiling are only there to stop absurd
+ * extremes.
+ *
+ * ⚠️ RE-DERIVE 26, DO NOT NUDGE IT. The widest word's advance is 3.72em
+ * (measured: "warmup" 566px at 151px), so the bound is 100/3.72 = 26.9cqw.
+ * Change the words, the face or the tracking and that number moves.
  */
-const WORD_TYPE_CLASS =
-  "text-[clamp(3rem,22vw,6rem)] md:text-[clamp(2.4rem,10.5vw,11rem)]";
+const WORD_TYPE_CLASS = "text-[clamp(2.4rem,26cqw,11rem)]";
 /**
  * Owner: line spacing around 0.9. This is the LINE SPACING, not the box the
  * word is clipped to — `StackedWord` explains why those are two numbers now.
@@ -400,18 +420,18 @@ export function WordStack() {
                 each renders its own finished state with nothing running. */}
             <FinalScene progress={frozen} />
           </div>
+          {/* Same panel as the animated branch, same anchoring, same query
+              container — see the notes there. Sharing the shape is what stops
+              the two drifting until one of them is the broken one. */}
           <div
-            className="relative flex w-full flex-1 flex-col justify-end pb-[5svh] ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:ps-10"
+            className="relative flex w-full flex-1 items-end pb-[5svh] ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:ps-10"
             style={{
               background: PANEL,
               paddingInlineEnd: "var(--landing-edge)",
+              containerType: "inline-size",
             }}
           >
-            <h2
-              id="word-stack-heading"
-              className="landing-eyebrow mb-[3svh] w-full text-end md:mb-[4svh]"
-              style={{ color: "var(--landing-on-blue-muted)" }}
-            >
+            <h2 id="word-stack-heading" className="sr-only">
               {t("wordStack.heading")}
             </h2>
             <ol className="flex w-full flex-col-reverse text-end">
@@ -629,43 +649,41 @@ export function WordStack() {
                division from left and right section"*); only the TYPE inside it
                is inset, which is all an axis is.
 
-               `flex-col justify-end` replaces `items-end`: the heading below
-               needs a row above the stack, and both still sit on the bottom. */
-            className="relative z-20 flex w-full flex-1 flex-col justify-end pb-[5svh] ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:ps-10"
+               ⚠️ `items-end` — BOTTOM-RIGHT, and it stays that way. It was
+               briefly `flex-col justify-end` to make room for a visible
+               heading above the stack; the heading is gone (see below) and so
+               is the column, because the two together lifted the pile off the
+               bottom edge. Owner on that state: *"what did you do?"*
+
+               ⛔ `container-type: inline-size` IS LOAD-BEARING — see
+               `WORD_TYPE_CLASS`. It makes `cqw` mean "1% of THIS panel's
+               content box", which is the only width the words are ever
+               allowed to occupy. Remove it and the type silently falls back to
+               sizing against nothing and overflows. */
+            className="relative z-20 flex w-full flex-1 items-end pb-[5svh] ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:ps-10"
             style={{
               background: PANEL,
               paddingInlineEnd: "var(--landing-edge)",
+              containerType: "inline-size",
             }}
           >
-            {/* ⬅️ THE SECTION HEADING WAS `sr-only` (D3). Four bare words on a
-                blue field, with no sentence anywhere saying what they are,
-                read as a graphic rather than as a claim — and the claim is the
-                point. The copy was already written, already translated in five
-                locales, and already this section's `aria-labelledby` target;
-                it was simply invisible.
+            {/* ⬅️ ══ THE HEADING IS `sr-only` AGAIN, AND THAT IS A RULING ══════
+                Audit item D3 asked for it to be visible — small, on the axis,
+                above the stack — on the reasoning that four bare words with no
+                sentence naming them read as a graphic rather than as a claim.
+                It shipped that way for one round. Owner, looking at it: *"what
+                did you do? remove the small text"*.
 
-                Small, on the axis, above the stack: `.landing-eyebrow` is the
-                page's one kicker voice, in the blue panel's own secondary ink
-                at 7.30:1.
+                So the section keeps its accessible name and shows nothing: the
+                `<h2>` stays here, stays this section's `aria-labelledby`
+                target, and stays translated in five locales — a screen reader
+                still hears what the four words are. It is only the VISIBLE
+                kicker that is gone.
 
-                ⚠️ IT RENDERS INSIDE THE PINNED STAGE, NOT IN THE TRACK. A
-                heading in the track would be seen for one frame at the top and
-                then scrolled past while the stage sat pinned over it.
-
-                ⚠️ AND `wordsClear` CARRIES IT, so it leaves with the stack when
-                the flood covers the screen. A heading left behind on a
-                full-bleed blue frame is exactly the seam this section spends
-                340svh avoiding. */}
-            <motion.h2
-              id="word-stack-heading"
-              className="landing-eyebrow mb-[3svh] w-full text-end md:mb-[4svh]"
-              style={{
-                color: "var(--landing-on-blue-muted)",
-                opacity: wordsClear,
-              }}
-            >
+                ⛔ DO NOT RE-RAISE D3. It has been tried and rejected on sight. */}
+            <h2 id="word-stack-heading" className="sr-only">
               {t("wordStack.heading")}
-            </motion.h2>
+            </h2>
             <motion.ol
               className="flex w-full flex-col-reverse text-end"
               style={{ opacity: wordsClear, willChange: "opacity" }}
