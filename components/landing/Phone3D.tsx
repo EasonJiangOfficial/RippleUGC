@@ -559,18 +559,13 @@ async function pickScreen(): Promise<{ texture?: THREE.Texture; video?: HTMLVide
       video.muted = true;
       video.playsInline = true;
       video.preload = "auto";
-      video.crossOrigin = "anonymous";
-      // The recording (h264) first; a VP9 proxy for browsers without h264
-      // (Playwright's Chromium, which is also how the proofs run).
-      for (const [src, type] of [
-        [SCREEN_SRC, "video/mp4"],
-        [SCREEN_SRC.replace(/\.mp4$/, ".webm"), "video/webm"],
-      ] as const) {
-        const source = document.createElement("source");
-        source.src = src;
-        source.type = type;
-        video.appendChild(source);
-      }
+      // The recording (h264) when the browser decodes it, else the VP9 proxy
+      // (Playwright's Chromium, which is also how the proofs run). ONE `src`,
+      // not `<source>` children, and no `crossOrigin` on a same-origin file:
+      // measured 2026-09-03, the `<source>` form left the GL upload with
+      // "texImage2D: no video" (a black screen) although the element itself
+      // reported readyState 4 and the right currentTime.
+      video.src = video.canPlayType("video/mp4") ? SCREEN_SRC : SCREEN_SRC.replace(/\.mp4$/, ".webm");
       // Ask for the bytes early — the first seek waits on them otherwise.
       const link = document.createElement("link");
       link.rel = "preload";
