@@ -82,12 +82,12 @@ export type ScreenName =
 
 /** Intrinsic size of each committed capture, so `next/image` reserves the box. */
 const SIZE: Record<ScreenName, { w: number; h: number }> = {
-  agent: { w: 2020, h: 544 },
-  drive: { w: 1504, h: 412 },
-  planner: { w: 1400, h: 700 },
-  earnings: { w: 1160, h: 550 },
-  inspiration: { w: 940, h: 1040 },
-  portfolio: { w: 2120, h: 600 },
+  agent: { w: 1600, h: 1000 },
+  drive: { w: 1440, h: 1200 },
+  planner: { w: 1400, h: 1000 },
+  earnings: { w: 1464, h: 1902 },
+  inspiration: { w: 1580, h: 1612 },
+  portfolio: { w: 1580, h: 1316 },
 };
 
 export function ScreenVignette({
@@ -142,7 +142,7 @@ export function ScreenVignette({
           height={h}
           unoptimized
           priority={false}
-          className="h-full w-full object-cover object-top"
+          className="h-full w-full object-cover object-left-top"
           sizes="(max-width: 768px) 90vw, (max-width: 1280px) 45vw, 33vw"
         />
       </motion.div>

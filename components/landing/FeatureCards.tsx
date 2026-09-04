@@ -256,12 +256,11 @@ function CardBody({
                   {/* `mt-auto` pins the wells to the bottom of every card, so
                       a two-line headline and a three-line one still line their
                       miniatures up across the row. */}
-                  <div className="mt-6 flex flex-1 flex-col">
-                    {/* The well fills whatever height the row gives the card.
-                      `min-height` from the crop's own ratio is what stops
-                      `flex: 1 1 0%` collapsing it to nothing — the bug that
-                      made every vignette invisible the first time. */}
-                    <div className="fc-well relative flex-1 overflow-hidden">
+                  <div className="mt-6 flex flex-col">
+                    {/* ⛔ NO `flex-1`. Growing this box past its aspect ratio is
+                      exactly what crops the picture; the row pairing is what
+                      makes growth unnecessary. */}
+                    <div className="fc-well relative overflow-hidden">
                       {/* ⛔ NO OVERHANG ANY MORE. This used to hang 32% below
                           the well so the picture was cropped by the card —
                           Ramp's move, and right when the well held a drawn
@@ -351,9 +350,7 @@ function WaveCard({
           "--fc-cs": card.span.colSpan,
           "--fc-row": card.span.row,
           "--fc-rs": card.span.rowSpan,
-          "--fc-mh": `${Math.round(
-            (card.span.colSpan * 108) / cropAspect(card.vignette),
-          )}px`,
+          "--fc-ar": cropAspect(card.vignette),
           willChange: "transform, opacity",
           ...(live
             ? { opacity, y, scale }
@@ -477,13 +474,22 @@ export default function FeatureCards({
           because the bento lives in CSS that no test can see. It was caught
           from a screenshot. If these rules go, the bento goes. */}
       <style>{`
-        /* ⚠️ A FLOOR, NOT A BOX. The well GROWS to the card's bottom (the
-           row stretches every card to the tallest), and this is only what
-           stops \`flex: 1 1 0%\` collapsing it when the card has no other
-           height to give — the bug that made every vignette invisible once
-           already. The number is the cell's own width divided by its
-           picture's ratio, so the floor is always at least a whole picture. */
-        .fc-well { min-height: var(--fc-mh); }
+        /* ⚠️ THE WELL IS THE PICTURE'S SHAPE, FULL STOP — and this is the
+           third and last version of this rule. A px \`min-height\` (the second
+           version) was a guess at the cell's width, it overshot, and every
+           well came out ~15% taller than its capture; \`object-cover\` then
+           scaled by HEIGHT and shaved the sides, which is how a card printed
+           "HE AGENT" instead of "ASK THE AGENT".
+
+           \`aspect-ratio\` cannot be wrong: the well is whatever the cell is
+           wide, divided by its own picture's ratio, so the cover-scale is
+           always width-driven and nothing is ever cropped.
+
+           ⛔ AND IT ONLY LEAVES NO GAPS BECAUSE THE ROW PAIRS ARE MATCHED —
+           see \`cropAspect\`. Both cards in a row work out the same height, so
+           \`items-stretch\` has nothing to stretch. Break that pairing and the
+           gaps come back. */
+        .fc-well { aspect-ratio: var(--fc-ar); }
         /* ⚠️ THE BENTO PLACEMENT CANNOT BE TAILWIND CLASSES. Tailwind emits
            only the class names it can SEE in the source, and these come from
            data — \`lg:col-start-9\` never appears as a literal anywhere, so it
@@ -528,7 +534,27 @@ export default function FeatureCards({
           section uses. `--landing-edge` is that container's own arithmetic,
           so this section's left edge lines up with the nav and the word stack
           at every width. */}
-        <div className="w-full px-[var(--landing-edge)] py-20 md:py-28">
+        <div
+          className="w-full py-20 md:py-28"
+          style={{
+            // ⚠️ THE SAME EDGE FORMULA AS EVERY OTHER SECTION, WITH A WIDER
+            // CAP. Owner: *"increase the size of the cards make the container
+            // on the section larger ... use the same left edge, just a wider
+            // max-width"*, and *"check at 1440 and 1920 that the container
+            // fills the width with the page gutter"*.
+            //
+            // `--landing-edge` alone was measured at 1920 giving the same
+            // 1310px of content as 1440 — it caps at `--landing-max`, so the
+            // extra 480px became dead margin and six product screenshots
+            // stayed small. This is that token's own arithmetic (see the note
+            // in app/globals.css) with 1680 substituted for the cap: below
+            // ~1810px it collapses to the gutter, so the left edge is
+            // IDENTICAL to the nav and the word stack at 1440; above it, the
+            // section keeps growing instead of stopping.
+            paddingInline:
+              "max(var(--landing-gutter), calc((100vw - 1680px) / 2))",
+          }}
+        >
         {/* ═══ THE HEADING, TOP LEFT ════════════════════════════════════ */}
         {/* The heading leads the wave, on the same progress value — see the
             note on `progress` above. It arrives on its own short slice of the

@@ -63,43 +63,25 @@ export default function EarningsVignette({ reduced }: { reduced: boolean }) {
       alt="Ripple finances, showing earnings per UGC deal"
       reduced={reduced}
     >
-      {/* ═══ THE COUNTER REPLACES THE PRINTED TOTAL ══════════════════════
-          Owner: *"the `$2,191.81` counter is pasted OVER the real
-          `$2,191.81` tile so it doubles"*. He is right — the first version
-          floated a counter near the number and you read the figure twice.
+      {/* ⛔ THERE IS NO COUNTER HERE ANY MORE, AND THAT IS THE THIRD AND
+          FINAL ANSWER. It was tried three ways and each failed in a way the
+          owner caught: floating beside the tile it doubled the figure
+          ("the counter is pasted OVER the real $2,191.81 so it doubles");
+          drawn larger it stopped matching the tile it sat in ("keep the price
+          the same size don't enlarge it"); and pinned by measured percentage
+          it drifted the moment `object-cover` re-scaled the picture, so a
+          capture went out reading "$1,663.57" — a real number caught
+          mid-tick, in the wrong place.
 
-          ⚠️ SO THE PATCH IS OPAQUE AND ITS BOX WAS MEASURED, NOT GUESSED. The
-          crop script recorded where `$2,191.81` lands inside this exact crop
-          (x 2.41%, y 32.15%, w 40.17%, h 11.6% of the image box) and those are
-          the numbers below, padded a little. The patch paints the tile's own
-          background over the printed figure and the ticking value is drawn in
-          its place, at the same size and weight — so there is exactly one
-          number on the card and it is the real one, arriving.
-
-          ⛔ IT ONLY STAYS REGISTERED BECAUSE THE WELL MATCHES THE CROP. If
-          this card's cell aspect ever drifts from 2.11:1, `object-cover` will
-          shift the picture under a patch that cannot follow it, and the patch
-          becomes a white smear next to the number. The crop-fit test in
-          `__tests__/FeatureCards.test.tsx` is what holds that. */}
-      <Overlay x={1.2} y={29} className="w-[46%]">
-        <motion.div
-          className="flex h-[15%] min-h-[34px] items-center px-[3%]"
-          style={{ background: "#fbfbfa" }}
-          initial={false}
-          animate={{ opacity: 1 }}
-        >
-          <span
-            ref={ref}
-            className="block text-[clamp(15px,3.1vw,26px)] font-bold leading-none tabular-nums"
-            style={{ color: SP.ink, letterSpacing: "-0.02em" }}
-          >
-            {money(TOTAL)}
-          </span>
-        </motion.div>
-      </Overlay>
+          The screenshot's own $2,191.81 is already the true figure, already
+          the right size, weight and colour, and cannot drift from the tile it
+          is printed in. The card's motion is the reveal plus the day-1 pill
+          below; the number is simply true. */}
 
       {/* The month's takings landing beside the total, in the app's own green. */}
-      <Overlay x={52} y={64}>
+      {/* Day 1 of the earnings calendar, measured in this crop at
+          x 29.8%, y 47.5% — the one cell that actually holds $98.87. */}
+      <Overlay x={29.4} y={46.2}>
         <motion.span
           className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold leading-none"
           style={{ background: SP.successTint, color: SP.success }}

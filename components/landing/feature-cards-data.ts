@@ -258,17 +258,35 @@ export const BENTO_COLUMNS = 12;
  * therefore lets each card be its natural height, which is also where the
  * bento's vertical rhythm now comes from.
  *
+ * ⚠️ THE TWO CARDS IN EACH BENTO ROW ARE CROPPED SO THEIR WELLS COME OUT THE
+ * SAME HEIGHT, and that pairing is what fixes two defects at once:
+ *
+ *   row 1  agent 8 cols @ 1.60  +  earnings 4 cols @ 0.77
+ *   row 2  planner 7 cols @ 1.40  +  inspiration 5 cols @ 0.98
+ *   row 3  drive 6 cols @ 1.20  +  portfolio 6 cols @ 1.20
+ *
+ * (cellWidth / aspect) is equal within a row, so the grid's `items-stretch`
+ * has nothing left to stretch. Get it wrong and you pick one of two failures
+ * the owner has already rejected: `items-start` leaves the "weird gaps"
+ * between cards, and stretching a card whose well is TALLER-aspect than its
+ * picture makes `object-cover` scale to the height and eat the picture's LEFT
+ * EDGE — which is exactly how a capture reading "$2,191.81" came out as
+ * "1.81", and "RESEARCH CONSOLE" came out as "HE AGENT".
+ *
+ * ⛔ SO CHANGING ONE CARD'S CROP MEANS CHANGING ITS ROW PARTNER'S. They are a
+ * pair, not six independent numbers.
+ *
  * The numbers are the committed WebP dimensions, so they cannot drift from
  * the files: re-crop an asset and this changes with it.
  */
 export function cropAspect(vignette: VignetteKind): number {
   switch (vignette) {
-    case "agent": return 1600 / 1000;      // 1.60 the research console
-    case "planner": return 1400 / 1000;    // 1.40 the queue, six rows
-    case "drive": return 1440 / 1200;      // 1.20 the folder and its deal
-    case "portfolio": return 1580 / 1316;  // 1.20 the public work grid
-    case "inspiration": return 1580 / 1504; // 1.05 three whole thumbnails
-    case "earnings": return 1464 / 1540;   // 0.95 four tiles and the calendar
+    case "agent": return 1600 / 1000;      // 1.60  row 1, with earnings
+    case "earnings": return 1464 / 1902;   // 0.77  row 1, with agent
+    case "planner": return 1400 / 1000;    // 1.40  row 2, with inspiration
+    case "inspiration": return 1580 / 1612; // 0.98 row 2, with planner
+    case "drive": return 1440 / 1200;      // 1.20  row 3, with portfolio
+    case "portfolio": return 1580 / 1316;  // 1.20  row 3, with drive
   }
 }
 
