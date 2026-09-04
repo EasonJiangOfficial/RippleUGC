@@ -122,34 +122,41 @@ export default function LandingPage() {
 }
 
 /**
- * ═══ THE GROUND UNDER THE NAV, SECTION BY SECTION ═══════════════════════════
+ * ═══ THE NAV IS ONE PLATE, ALL THE WAY DOWN ═════════════════════════════════
  *
- * DESIGN.md § Colour: "Landing sections are either white or Klein blue."
- * This is that ruling as data, in mount order, and it is the ONLY thing that
- * decides how the nav paints (see `.landing-nav-*` in app/globals.css).
+ * Owner, 2026-09-03: *"the nav bar should be remaining one color throughout
+ * the whole scroll not change different colors"*.
  *
- * ⚠️ `pinned` IS NOT DECORATION. Every pinned section carries
- * `marginTop: calc(var(--nav-height) - 100svh)` so its TRACK begins one
- * viewport before it starts painting — that overlap is the seamless hand-off
- * (see the docblocks in BrandRibbon.tsx and CheckerFlip.tsx). Reading
- * `offsetTop` alone therefore reports every pinned section as arriving one
- * whole viewport early, which would have flipped the nav to its white plate
- * while the ribbon was still solid blue. `paintTop` adds the overlap back.
+ * ⬅️ WHAT THIS REPLACED, TWICE OVER. The nav has had two switching schemes and
+ * both are deleted:
  *
- * ⚠️ THE CHECKERBOARD IS "white", NOT "blue", AND THAT IS DELIBERATE. It is
- * half blue squares for most of its life, so neither ink survives a
- * TRANSPARENT plate over it. The white plate is OPAQUE, so it is readable
- * over anything — which is why the whole scheme is safe-by-default in that
- * direction and never in the other.
+ *   1. `window.scrollY > 20` → `bg-white/80 backdrop-blur-xl`. Past 20px it
+ *      became an 80% white blur and stayed that way for the rest of the page,
+ *      which over International Klein Blue composites to PERIWINKLE — a third
+ *      ground, forbidden by DESIGN.md § Colour, across half the page's scroll
+ *      length, with grey links on it at 3.25:1.
+ *   2. A `SECTION_GROUNDS` table plus a scroll handler that measured each
+ *      section's paint boundary and swapped the nav between transparent-with-
+ *      white-ink over blue and opaque-white-with-dark-ink over white. It fixed
+ *      the periwinkle and the contrast, and it was still a nav that changed
+ *      colour as you scrolled.
+ *
+ * The owner's answer removes the question rather than answering it better, and
+ * it is the right call: a nav that repaints is a nav the eye keeps re-reading.
+ * One solid WHITE plate with dark ink and the black logo, from the first pixel
+ * to the last — no scroll listener, no measurement, no state, and nothing to
+ * get wrong at a boundary. Over the hero's dark water and over the blue
+ * sections the white bar simply sits on top; that is the ruling, and it is
+ * also the only one of the two constants that is readable over BOTH grounds
+ * without changing (an opaque plate owes nothing to what is behind it).
+ *
+ * ⚠️ SO THERE IS NO NAV STATE IN THIS COMPONENT AT ALL, and that is the
+ * property worth keeping: `app/__tests__/landing-nav-one-plate.test.ts` fails
+ * if a scroll listener, a ground table or a conditional plate class comes
+ * back. Contrast is fixed and measured on the one plate it now has:
+ * `--landing-ink-muted` links at 5.55:1, the logo and the filled CTA at
+ * 15.1:1 — every state, at every scroll position, because there is only one.
  */
-const SECTION_GROUNDS = [
-  { ground: "blue", pinned: false }, // HeroRivers — near-black thumbnails under a blue film
-  { ground: "blue", pinned: false }, // WordStack — Klein blue panel, floods to full bleed
-  { ground: "blue", pinned: true }, // BrandRibbon — a full page of Klein blue
-  { ground: "white", pinned: true }, // CheckerFlip — blue AND white squares; needs the opaque plate
-  { ground: "white", pinned: false }, // FeatureCards — white
-  { ground: "white", pinned: false }, // #pricing — white (the quiz stage inside it declares its own)
-] as const;
 
 function LandingPageBody() {
   const t = useEditorT("landing");
@@ -221,121 +228,13 @@ function LandingPageBody() {
   const [contactForm, setContactForm] = useState({ name: "", email: "", company: "", message: "" });
   const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
 
-  /* ═══ THE NAV READS THE GROUND IT IS OVER ═════════════════════════════════
-   *
-   * ⬅️ THIS REPLACES `window.scrollY > 20`, which was the page's worst single
-   * defect. Past 20px the nav became `bg-white/80 backdrop-blur-xl` — an 80%
-   * white blur — and it stayed that way for the rest of the page. Over
-   * International Klein Blue that composites to PERIWINKLE (#8496d6): a third
-   * ground, forbidden by DESIGN.md § Colour, painted across the top of roughly
-   * half the page's scroll length, with grey links on it at 3.25:1.
-   *
-   * Scroll DISTANCE was never the question. The question is which of the
-   * page's two grounds is under the 56px strip the nav occupies, and
-   * `SECTION_GROUNDS` above answers it.
-   *
-   * ⚠️ NO IntersectionObserver, AND THAT IS THE CHEAPER CHOICE HERE, not the
-   * lazier one. The pinned sections overlap each other by a full viewport, so
-   * an observer watching section boxes reports the wrong section for one
-   * viewport at every pinned boundary, and correcting that needs a different
-   * `rootMargin` per section — i.e. one observer each. Measuring the paint
-   * boundaries ONCE and comparing a number on scroll is both simpler and
-   * strictly less work per frame: the scroll handler below touches no layout
-   * at all, where `elementFromPoint` or a fresh `getBoundingClientRect` would
-   * force a style flush on a page that is already running three canvas
-   * simulations.
-   */
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const [navGround, setNavGround] = useState<"blue" | "white">("blue");
+  // ⛔ NO NAV SCROLL STATE. See the note above `LandingPageBody`: the plate is
+  // one colour for the whole page, so there is nothing to listen to and
+  // nothing to measure. What was here — a `SECTION_GROUNDS` table, an
+  // `offsetTop` sweep that added back each pinned section's one-viewport
+  // overlap, a rAF-throttled scroll handler and a `ResizeObserver` — is all
+  // deleted, not disabled.
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-
-    // The sections this page MOUNTS but does not own get their ground from the
-    // table above, by mount order. Anything that declares `data-ground` itself
-    // — the quiz stage, the footer — is already tagged and is left alone.
-    // ⚠️ `[data-landing-mount]` IS IN THIS WALK ON PURPOSE. The FeatureCards
-    // mount is wrapped in a div (see the note there — the overlap margin has
-    // to live outside a component another agent owns), and this table is
-    // POSITIONAL. Without the wrapper in the list, that section drops out of
-    // the walk and every ground after it shifts up by one — the footer's blue
-    // would land on the pricing section and the nav would invert in the wrong
-    // place. Selector order in `querySelectorAll` does not matter; the result
-    // is always in document order.
-    const owned = Array.from(
-      root.querySelectorAll<HTMLElement>(":scope > section, :scope > [data-landing-mount]"),
-    );
-    SECTION_GROUNDS.forEach((entry, i) => {
-      const el = owned[i];
-      if (!el || el.dataset.ground) return;
-      el.dataset.ground = entry.ground;
-      if (entry.pinned) el.dataset.groundPinned = "";
-    });
-
-    type Region = { top: number; ground: "blue" | "white" };
-    let regions: Region[] = [];
-
-    const measure = () => {
-      const navH = parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue("--nav-height"),
-      ) || 56;
-      // A pinned section starts PAINTING one viewport after its track starts.
-      const overlap = window.innerHeight - navH;
-      regions = Array.from(document.querySelectorAll<HTMLElement>("[data-ground]"))
-        .map((el) => {
-          let top = 0;
-          for (let n: HTMLElement | null = el; n; n = n.offsetParent as HTMLElement | null) {
-            top += n.offsetTop;
-          }
-          if (el.dataset.groundPinned !== undefined) top += overlap;
-          return { top, ground: el.dataset.ground === "blue" ? "blue" : "white" } as Region;
-        })
-        .sort((a, b) => a.top - b.top);
-      apply();
-    };
-
-    const apply = () => {
-      const navH = parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue("--nav-height"),
-      ) || 56;
-      // The nav sits on the strip [scrollY, scrollY + navH]. The region that
-      // owns that strip is the last one whose paint top is at or above its
-      // BOTTOM edge — so the incoming ground wins the moment it reaches the
-      // nav rather than a nav-height later.
-      const probe = window.scrollY + navH;
-      let ground: "blue" | "white" = regions[0]?.ground ?? "blue";
-      for (const r of regions) {
-        if (r.top <= probe) ground = r.ground;
-        else break;
-      }
-      setNavGround(ground);
-    };
-
-    let ticking = false;
-    const onScroll = () => {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(() => {
-        ticking = false;
-        apply();
-      });
-    };
-
-    measure();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", measure);
-    // The pinned tracks are sized in `svh`, and the flow/plan gate below
-    // changes the document height when the visitor finishes the typeform, so
-    // the boundaries have to be re-read rather than measured once.
-    const ro = new ResizeObserver(measure);
-    ro.observe(document.body);
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", measure);
-      ro.disconnect();
-    };
-  }, []);
 
   // JSON-LD structured data lives in app/layout.tsx (the SoftwareApplication
   // schema is site-wide, and it carries the CSP nonce there). Keeping a second
@@ -364,7 +263,7 @@ function LandingPageBody() {
      * ⚠️ NOTHING OUTSIDE THIS TREE IS TOUCHED, which is the other half of the
      * fix: a visitor who keeps the app in dark mode still has it in dark mode
      * after visiting the marketing page. */
-    <div ref={rootRef} className="light min-h-screen bg-white text-[var(--landing-ink)]">
+    <div className="light min-h-screen bg-white text-[var(--landing-ink)]">
       {/* ── Ease scrolling, for the whole page ─────────────────────
           Owner, 2026-09-03: *"Also implement ease scrolling on the site"*.
           Renders nothing; mounts Lenis and tears it down on unmount. Skipped
@@ -385,13 +284,10 @@ function LandingPageBody() {
           The plate and the ink both live in `[data-nav-ground]` in
           app/globals.css — see the long note there. Nothing about the nav's
           appearance is decided in this file except WHICH ground it is over. */}
-      <nav
-        data-nav-ground={navGround}
-        className="fixed top-0 inset-x-0 z-50 flex h-14 items-center justify-between gap-4 px-[var(--landing-gutter)]"
-      >
+      <nav className="landing-nav fixed top-0 inset-x-0 z-50 flex h-14 items-center justify-between gap-4 px-[var(--landing-gutter)]">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {/* i18n-exempt: brand name — the product's own name is its alt text. */}
-        <img src={navGround === "white" ? "/logo-black.webp" : "/logo-white.webp"} alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
+        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
 
         <div className="flex items-center gap-1">
           {/* ⬅️ "Pricing" USED TO BE ALONE, ABSOLUTELY CENTRED (E1). A
@@ -510,8 +406,7 @@ function LandingPageBody() {
                re-points `--nav-ink` for everything inside it, so the sheet's
                links and the desktop row's cannot drift apart. C2 asked for
                ≥4.5:1 in every state on BOTH; this is how they share one. */
-            data-nav-ground="white"
-            className="fixed top-14 inset-x-0 z-40 bg-[var(--surface)] md:hidden"
+            className="landing-nav fixed top-14 inset-x-0 z-40 md:hidden"
           >
             <div className="flex flex-col gap-1 px-[var(--landing-gutter)] py-4">
               <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.pricing")}</a>
@@ -609,22 +504,16 @@ function LandingPageBody() {
 
           ⚠️ IT IS A WRAPPER RATHER THAN A MARGIN ON THE SECTION because
           `components/landing/FeatureCards.tsx` belongs to another agent this
-          round. `data-landing-mount` is what keeps `SECTION_GROUNDS` above
-          honest: that table is positional, and a wrapper would otherwise drop
-          this section out of the `:scope > section` walk and shift every
-          ground after it by one. It carries its own `data-ground` too, so the
-          nav reads it directly.
+          round. It carries nothing but the margin — no class, no data
+          attribute — so it can be deleted in one line the moment that margin
+          moves onto the section itself.
 
           ⬅️ THE PROPER HOME FOR THIS IS THE SECTION ITSELF. When FeatureCards
           is next opened, move the margin onto its own `<section>` and delete
           this wrapper — the entrance animation (`whileInView`, currently
           `amount: 0.4` on the heading) should fire as the frame arrives, and
           that is a decision for the file that owns it. */}
-      <div
-        data-landing-mount
-        data-ground="white"
-        style={{ marginTop: CHECKER_SECTION_OVERLAP }}
-      >
+      <div style={{ marginTop: CHECKER_SECTION_OVERLAP }}>
         <FeatureCards />
       </div>
 
@@ -664,101 +553,87 @@ function LandingPageBody() {
           heading and the plans block — rather than being defeated with a
           `100vw` breakout, which would have added a horizontal scrollbar's
           width of overflow on every desktop that shows one. */}
-      <section id="pricing" data-landing-anchor className="py-[6vh] md:py-[10vh]">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          /* ⬅️ `w-[90vw] max-w-[1200px]` WAS ONE OF FOUR COLUMNS ON THIS PAGE
-             (D4). `.landing-container` is the only one now — see
-             `--landing-gutter` / `--landing-max` in app/globals.css. The
-             difference on the page is that this heading's left edge, the
-             plans grid's, the quiz's and the footer's finally agree. */
-          className="landing-container text-center"
-        >
-          {/* ⬅️ ══ THE EYEBROW PILL WAS HERE AND IS GONE (2026-09-02) ══════
-              It read "✨ TRY MAX FREE, POSTED FOR YOU" in a hairline chip above
-              the heading. Owner, pointing at it: *"remove this"*.
+      {/* ═══ ONE SECTION. THE FORM **IS** THE PRICING SECTION ═══════════════
+          Owner, 2026-09-03, on finding two of them: *"I told you the pricing
+          section and quiz section should be combined, where is there a
+          separate section for pricing?"* — and on what decides which face it
+          wears: *"depending on if the person has filled out the form they
+          either see the form or they see the results and pricing cards"*.
 
-              ⚠️ THE ELEMENT WENT, NOT ONLY ITS TEXT. An empty flex row with
-              `mb-4` would have left a 16px band of nothing between the section
-              top and the heading, which is the failure mode this comment
-              exists to make obvious. `pricing.trialPill` is deleted from all
-              five catalogues.
+          ⬅️ WHAT WAS HERE. Three stacked blocks pretending to be one section:
+          a centred intro heading ("What are you actually making?") with a
+          sub-line, then the typeform stage, then a SEPARATE `#plans` block
+          that showed the cards if the visitor had finished and a full-width
+          "And what it costs / Finish the four questions to see it / Take me to
+          the questions" band if they had not. So somebody who had not answered
+          scrolled past a question stage and then past a second section whose
+          entire content was a button pointing back up at the first one.
 
-              ⛔ THE HEADING AND SUBHEAD BELOW STAY. He framed the pill only.
+          ⛔ THAT BAND IS DELETED, NOT HIDDEN, AND IT SUPERSEDES AUDIT ITEM D5.
+          D5 asked for the gate to be recomposed; the owner's answer is that
+          the gate should not exist, because a form that has not been filled in
+          IS the "not yet" state. One slot, one predicate, two faces.
 
-              ⚠️ IT WAS THE LAST TRIAL MENTION ABOVE THE FLOW. See the
-              tombstone in lib/i18n/en/landing/page.ts. */}
-          {/* ⚠️ THE FLOW COMES FIRST AND THE PRICE COMES AFTER IT — owner,
-              verbatim: *"I don't want you to reveal the price. The price should
-              come after the flow. I told you to build out a flow where people
-              answer questions … I told you to build a flow not to build another
-              section that doesn't make sense."*
+          ⚠️ THE GATE'S GUARANTEE IS UNCHANGED AND IS STILL THE POINT. Owner,
+          three times, most recently on a screenshot of priced cards above an
+          unanswered form: *"I already told you I shouldnt be able to see this
+          unless I finish the typeform"*. `flowAnswers` is still `null` until
+          `onComplete` fires, the cards are still a CONDITIONAL RENDER rather
+          than `hidden`/`opacity-0` (a visually hidden card is still read
+          aloud, still tab-stopped and still in the served HTML), and there is
+          now no second path past the flow at all — because there is no second
+          block to scroll to. What changed is that the "not finished" state is
+          the form itself instead of a band advertising the form.
 
-              This replaces the two-slider calculator of 17a9aeef, which priced
-              a creator on VIEWS x CPM. Creators get a BASE PAY PER VIDEO; that
-              model was simply wrong, and the widget shape was wrong too.
+          ⚠️ ONE ANCHOR, AND THE NAV'S "Pricing" LINK POINTS AT IT. `#plans`
+          and `#plan-questions` were two ids on two halves of one idea;
+          `#pricing` is the section and is what `#plan-questions` used to be
+          for, so the flow's own "see plans" affordance and the nav agree.
+          `EarningsFlow`'s internal `goToPlans` moves between its OWN screens
+          and is untouched.
 
-              Nothing between this heading and <EarningsFlow />'s final step may
-              name a plan, a price or a credit. The flow's own component owns
-              that rule for its steps; the source-order guard under
-              app/__tests__ ("the flow comes first and the price comes after
-              it") pins it here, so an edit that hoists the cards above the
-              flow goes red rather than silently undoing the instruction. */}
-          {/* ⬅️ `text-4xl md:text-6xl` WAS AN AD-HOC SIZE (B5). The page had
-              five: the hero at 89.6px, the word stack at 151px, this at 60px,
-              the CTA at 60px and the locked band's serif line at 60px — five
-              numbers, no ladder, and two of them identical for no reason.
-              `display-2` is the SECTION-HEADING rung of the scale that already
-              exists in tailwind.config.ts (clamp(34px, 4.5vw, 48px)), which
-              also carries its own weight and tracking, so the `font-bold
-              tracking-tight` that used to be bolted on here is gone with it.
+          ⚠️ THE STAGE IS FULL BLEED and carries no column: the question screen
+          goes out of the page's gutter by ruling. The cards' branch below puts
+          `.landing-container` back on, because a three-up comparison wants the
+          page's own axis. */}
+      <section id="pricing" data-landing-anchor>
+        {/* ⬅️ THE INTRO HEADING AND SUB-LINE ARE GONE. Owner, pointing at
+            them: *"remove this"*. They were "What are you actually making?"
+            over "Four questions about your videos, your pay and your hours. No
+            sign-up, nothing to read first." — a heading announcing a form that
+            is directly beneath it and announces itself, plus a sub-line
+            describing the four questions to somebody about to be asked them.
+            The stage starts straight on question one.
 
-              ⛔ NO `text-shimmer` (A2). A 4s infinite timed animation on the
-              second-biggest heading on the page, which `prefers-reduced-motion`
-              did not stop, in the PRODUCT's blue rather than the landing's.
-              The serif accent on the one word is the emphasis, exactly as
-              DESIGN.md § Type prescribes; a moving gradient on top of it was a
-              second emphasis arguing with the first. */}
-          <motion.h2 variants={fadeUp} className="mb-4 text-display-2 text-[var(--landing-ink)]">
-            {t("pricing.headingLead")} <span className="font-display font-normal italic">{t("pricing.headingAccent")}</span>?
-          </motion.h2>
-          <motion.p variants={fadeUp} className="mx-auto mb-8 max-w-[52ch] text-base text-[var(--landing-ink-muted)] md:text-lg">
-            {t("pricing.flowSubhead")}
-          </motion.p>
-        </motion.div>
+            ⚠️ THE ELEMENTS WENT, NOT ONLY THEIR TEXT — and so did the
+            `.landing-container text-center` wrapper and the `stagger`/`fadeUp`
+            entrance that carried them, which would otherwise have left a
+            centred empty box with a margin above the stage. Their keys
+            (`pricing.headingLead`, `pricing.headingAccent`,
+            `pricing.flowSubhead`) are deleted from all five catalogues. */}
+        {/* ⛔ NOT MOUNTED UNTIL STORAGE HAS BEEN READ. See `flowBoot`: the
+            flow reads `initialAnswers` / `startOnReveal` ONCE, at mount, so a
+            returning visitor whose saved answers unlock the cards must not
+            first be shown question one. `undefined` means "storage not read
+            yet"; the section is far below the fold, so the frame it costs is
+            never seen.
 
-        {/* ── THE TYPEFORM STAGE. Everything about what RippleUGC costs is
-            BELOW it, in #plans. Full bleed, one question per screen, a
-            viewport tall — and NOTHING here touches the scroll position; see
-            components/pricing/EarningsFlow.tsx. ────────────────────────── */}
-        {/* ⚠️ `scroll-margin-top` MOVED TO CSS (E4). The inline
-            `${NAV_HEIGHT_PX}px` was correct at desktop and unnecessary there —
-            the page already sets `scroll-padding-top` on the scroll container
-            — while at 375 NEITHER applied, because that rule sits inside
-            `@media (min-width: 768px) and (min-height: 640px)`. So on a phone
-            every `#anchor` jump on this page parked its target under the nav:
-            this stage arrived with its heading sliced off. `[data-landing-anchor]`
-            in app/globals.css is unconditional and reads the same
-            `--nav-height` token the nav's own height does. */}
-        <div id="plan-questions" data-landing-anchor className="mt-10">
-          {/* ⛔ NOT MOUNTED UNTIL STORAGE HAS BEEN READ. See `flowBoot`: the
-              flow reads `initialAnswers` / `startOnReveal` once, at mount, so
-              a returning visitor whose answers unlocked the cards would
-              otherwise be looking at question one above them. */}
-          {flowBoot ? (
-            <EarningsFlow
-              initialAnswers={
-                flowBoot.startOnReveal ? flowBoot.answers : undefined
-              }
-              startOnReveal={flowBoot.startOnReveal}
-              onComplete={setFlowAnswers}
-              onReset={() => setFlowAnswers(null)}
-            />
-          ) : null}
-        </div>
+            ⚠️ THIS IS THE ONE MOUNT, IN BOTH STATES. It is the form for a
+            visitor who has not finished and its own reveal — the two figures,
+            the delta, and "Start over" — for one who has. The cards below are
+            an addition to that reveal, not a replacement for it, which is what
+            *"they either see the form or they see the results and pricing
+            cards"* asks for: results AND cards. */}
+        {flowBoot ? (
+          <EarningsFlow
+            initialAnswers={
+              flowBoot.startOnReveal ? flowBoot.answers : undefined
+            }
+            startOnReveal={flowBoot.startOnReveal}
+            onComplete={setFlowAnswers}
+            onReset={() => setFlowAnswers(null)}
+          />
+        ) : null}
 
         {/* ══ …AND ONLY NOW, WHAT IT COSTS — BEHIND THE FLOW, NOT MERELY
             BELOW IT (2026-09-02) ══════════════════════════════════════════
@@ -803,21 +678,39 @@ function LandingPageBody() {
 
             ⛔ SCOPE: the landing typeform only. Do not carry this gate to
             `/pricing`. ────────────────────────────────────────────────── */}
-        <div
-          id="plans"
-          data-landing-anchor
-          className="landing-container"
-          style={{ scrollSnapAlign: "start" }}
-        >
+        {/* ⚠️ NO `#plans` WRAPPER ANY MORE, AND NO SECOND ANCHOR. The cards
+            were their own addressable block with their own id, their own
+            `.landing-container` and their own snap point — the structure that
+            made this read as a second section (*"where is there a separate
+            section for pricing?"*). They are the completed state of the
+            section they sit in, so they carry no identity of their own; the
+            section's `#pricing` is the one anchor and the nav points at it.
+
+            ⚠️ `scroll-snap-align` GOES WITH IT. The page is a `y proximity`
+            snap container for the TYPEFORM STAGE; a second opt-in here made
+            the cards compete with the stage for the same gesture, which is
+            exactly the fight the word stack's docblock declines to join. */}
         {flowAnswers ? (
-          <>
+          /* ⚠️ THE CARDS' BRANCH CARRIES THE PAGE COLUMN, THE STAGE ABOVE IT
+             DOES NOT. The typeform screen is full bleed by ruling (*"the
+             question stage goes out of the column"*); a three-up plan
+             comparison is ordinary page content and belongs on the page's own
+             axis, which is `.landing-container` — the same gutter and
+             max-width the footer and every other landing section read (D4).
+
+             It replaces the deleted `#plans` wrapper's own column, so nothing
+             about where these cards sit horizontally changed; what went is the
+             second ANCHOR and the second SNAP POINT that made them read as a
+             section of their own. */
+          <div className="landing-container pb-[6vh] md:pb-[10vh]">
         <div className="mt-16 text-center">
           {/* ⬅️ `font-mono text-micro` (B1, C6). JetBrains Mono at 10px on
               `--text-dim` measured 3.03:1 on white — below the 4.5:1 floor for
               body text at any size, and mono was wearing a costume for
               "technical" on a line of pure marketing copy, which DESIGN.md
               § Type reserves for readouts and the craft floor bans outright.
-              `.landing-eyebrow` is PP Mondwest at 12px, and
+              `.landing-eyebrow` is Inter caps at 11px (see the class — the
+              pixel face was tried here and rejected at this size), and
               `--landing-ink-muted` measures 5.55:1 on the same ground. */}
           <p className="landing-eyebrow text-[var(--landing-ink-muted)]">
             {t("pricing.costEyebrow")}
@@ -1116,68 +1009,9 @@ function LandingPageBody() {
               </div>
             </motion.div>
           ))}
-        </div>
-          </>
-        ) : (
-          /* THE GATE'S OWN FACE. ⛔ It may name no plan, no price and no
-             credit — the same rule the flow's question screens keep, for the
-             same reason: it sits before the reveal. The link is a plain
-             `<a href="#plan-questions">`, so it works with JavaScript busy,
-             on a keyboard, and under a screen reader's virtual cursor. */
-          /* ⬅️ ══ THIS WAS AN EMPTY 1200×400 HAIRLINE BOX (D5) ═══════════════
-             A bordered plate, 12vh of padding top and bottom, and three things
-             floating in the middle of it: a 10px eyebrow, one serif line and a
-             button. It read as a component that had failed to load.
-
-             ⚠️ THE ALTERNATIVE — show the plans and let the quiz personalise
-             them — IS NOT AVAILABLE, and that is a ruling, not a preference.
-             The owner has closed that door three times, most recently on a
-             screenshot of exactly that: *"I already told you I shouldnt be
-             able to see this unless I finish the typeform"*. So the gate stays
-             a gate; what changes is that it stops being a box.
-
-             What it is now: a composed band on the page's own axis, with the
-             three-step hierarchy the box was hiding — pixel eyebrow, the
-             sentence at the section-heading rung with the serif on its payoff
-             word, then the way in. No border and no plate: the section around
-             it is white and so is this, so a hairline was drawing a rectangle
-             around empty space rather than separating anything. The vertical
-             room is now spacing between real things instead of padding inside
-             an empty one, which is also two thirds of the white gap D1 found
-             above the quiz.
-
-             ⛔ THE RULES IT STILL KEEPS: it may name no plan, no price and no
-             credit — the same rule the flow's question screens keep, for the
-             same reason: it sits before the reveal. The link is a plain
-             `<a href="#plan-questions">`, so it works with JavaScript busy, on
-             a keyboard, and under a screen reader's virtual cursor. */
-          <div className="mx-auto mt-14 max-w-[46ch] py-[6vh] text-center md:py-[9vh]">
-            <p className="landing-eyebrow text-[var(--landing-ink-muted)]">
-              {t("pricing.costEyebrow")}
-            </p>
-            {/* B2: sans line, serif on ONE word. DESIGN.md § Type — "put the
-                serif on one word, not the whole line; the sans around it is
-                what makes the serif read". The whole sentence used to be
-                `font-display italic`, and on top of that it was `text-shimmer`
-                (A2), so the page's second-biggest line was a moving gradient
-                on a serif nobody could tell was an accent because there was
-                nothing for it to accent against. */}
-            <p className="mt-5 text-balance text-display-2 text-[var(--landing-ink)]">
-              {t("pricing.lockedHeadingLead")}{" "}
-              <span className="font-display font-normal italic">
-                {t("pricing.lockedHeadingAccent")}
-              </span>
-            </p>
-            <a
-              href="#plan-questions"
-              className="mt-9 inline-flex items-center gap-2 bg-[var(--landing-blue)] px-6 py-3.5 text-sm font-semibold text-white transition-colors duration-state ease-state hover:bg-[var(--landing-blue-hover)]"
-            >
-              <ArrowUp className="h-4 w-4" aria-hidden="true" />
-              {t("pricing.lockedCta")}
-            </a>
           </div>
-        )}
-        </div>
+          </div>
+        ) : null}
       </section>
 
       {/* (removed: "How we stack up" competitor comparison — landing-page-only
@@ -1199,15 +1033,11 @@ function LandingPageBody() {
           That also gives the page a symmetry it did not have: it OPENS on
           blue (the hero's film of water) and now CLOSES on it.
 
-          ⚠️ `data-ground="blue"` IS NOT DECORATION — it is what tells the nav
-          to drop its white plate and invert its ink when the visitor reaches
-          the bottom. See `SECTION_GROUNDS` above.
-
           Contrast on the blue, measured: white labels 10.69:1, the tagline
           and © line on `--landing-on-blue-muted` 7.30:1. Both clear 4.5:1,
           where the old `text-gray-500` on white sat at 4.6:1 and the `©` line
           shared it — so nothing lost legibility in the move. */}
-      <footer data-ground="blue" className="bg-[var(--landing-blue)] pb-14 pt-20 md:pb-16 md:pt-28">
+      <footer className="bg-[var(--landing-blue)] pb-14 pt-20 md:pb-16 md:pt-28">
         <div className="landing-container">
           {/* ⚠️ THE BRAND BLOCK IS ITS OWN ROW, WHICH IS WHAT FIXES THE
               ORPHAN AT 375. The old grid was `grid-cols-2 md:grid-cols-4`

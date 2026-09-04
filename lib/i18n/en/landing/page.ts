@@ -49,8 +49,11 @@
  * (Em dashes in these CODE COMMENTS are fine and are the repo's house style.)
  *
  * ═══ WHY ONE HEADLINE IS STILL TWO KEYS ═══════════════════════════════════
- * `pricing.headingLead` + `pricing.headingAccent` put ONE shimmering `<span>`
- * inside the sentence: "What are you actually *making*?"
+ * The RULE stands; its old example does not. `pricing.headingLead` +
+ * `pricing.headingAccent` used to put one accented `<span>` inside "What are
+ * you actually *making*?" — both keys are deleted (see the tombstone below).
+ * The live example of the same pattern is `hero.*` and the plan cards; the
+ * reasoning is unchanged and is why the pattern exists at all:
  *
  * The accent is a real typographic element, not decoration, so it cannot be
  * folded into a single string: `{token}` substitution produces text, never
@@ -170,22 +173,52 @@ export const landingPage = {
   // the free trial above the reveal. The only trial copy left is on the Max
   // card's button, which the visitor reaches after finishing the questions.
   //
-  // ⛔ `pricing.lockedHeading` / `pricing.lockedCta` ARE NOT A REPLACEMENT
-  // FOR IT. They are the gate's own copy and must never name a plan, a price
-  // or the trial; see components/pricing/EarningsFlow.tsx rule 2.
-  "pricing.headingLead": "What are you actually",
-  "pricing.headingAccent": "making",
-  "pricing.flowSubhead":
-    "Four questions about your videos, your pay and your hours. No sign-up, nothing to read first.",
+  // ⬅️ THE GATE'S OWN COPY IS ALSO GONE NOW. `pricing.lockedHeading` (later
+  // split into `…Lead` + `…Accent`) and `pricing.lockedCta` were the band that
+  // stood where the plan cards go until the flow was finished. There is no
+  // such band any more — see the tombstone below.
+  /* ═══ TOMBSTONE: SIX KEYS DELETED 2026-09-03, WHEN THE PRICING SECTION AND
+     THE QUIZ BECAME ONE ══════════════════════════════════════════════════
+
+     Owner: *"I told you the pricing section and quiz section should be
+     combined, where is there a separate section for pricing?"*, and on what
+     decides its face: *"depending on if the person has filled out the form
+     they either see the form or they see the results and pricing cards"*.
+     Then, pointing at the intro heading and its sub-line: *"remove this"*.
+
+     What went, and why each had no home left:
+
+       "pricing.headingLead"        "What are you actually"
+       "pricing.headingAccent"      "making"
+         The intro heading above the stage. It announced a form that is
+         directly beneath it and announces itself.
+
+       "pricing.flowSubhead"
+         "Four questions about your videos, your pay and your hours. No
+         sign-up, nothing to read first." — a sentence describing the four
+         questions to somebody about to be asked them.
+
+       "pricing.lockedHeadingLead"  "Finish the four questions to"
+       "pricing.lockedHeadingAccent" "see it."
+       "pricing.lockedCta"          "Take me to the questions"
+         The gate band that stood where the cards go. With one section, the
+         unfinished form IS the "not yet" state, so a second block whose only
+         content was a button pointing back up at the first one had nothing
+         left to say.
+
+     ⚠️ THE GATE'S GUARANTEE DID NOT GO WITH ITS COPY. The plan cards are
+     still a conditional render behind `flowAnswers`, and there is now no
+     second block to scroll to at all — see app/LandingClient.tsx.
+
+     Deleted from all five catalogues in the same commit; nothing parked as
+     pending. `pricing.costEyebrow` below SURVIVES — it labels the cards in
+     the finished state and is still rendered. */
   "pricing.costEyebrow": "And what it costs",
   // ⚠️ TWO KEYS, ONE SENTENCE (B2). The serif accent goes on the PAYOFF —
   // "see it." — and the sans lead is what makes it read as an accent. Split
   // per language rather than at the same word index: Hindi and Urdu put the
   // verb last, so the natural accent there is the closing clause, not a
   // translated "see it" bolted onto a foreign word order.
-  "pricing.lockedHeadingLead": "Finish the four questions to",
-  "pricing.lockedHeadingAccent": "see it.",
-  "pricing.lockedCta": "Take me to the questions",
   "pricing.monthly": "Monthly",
   "pricing.yearly": "Yearly",
   "pricing.saveUpTo": "save up to {percent}%",

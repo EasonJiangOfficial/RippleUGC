@@ -93,26 +93,61 @@ vi.mock("framer-motion", async () => {
 });
 
 /**
- * Every price the cards print. Scoped to `#plans` — the hero copy elsewhere on
- * the page quotes a base pay per video, and that is not a plan price.
+ * Every price the cards print. Scoped to the pricing section — the hero copy
+ * elsewhere on the page quotes a base pay per video, and that is not a plan
+ * price.
+ *
+ * ⬅️ THESE USED TO READ `#plans` AND `#plan-questions`, TWO IDS ON TWO HALVES
+ * OF WHAT IS NOW ONE SECTION. The owner merged them — *"I told you the pricing
+ * section and quiz section should be combined, where is there a separate
+ * section for pricing?"* — so there is one `#pricing` and the flow no longer
+ * sits in a wrapper of its own.
+ *
+ * ⚠️ THE FLOW IS FOUND BY `[data-flow-screen]`, WHICH IS ITS OWN HOOK, NOT A
+ * NEW ONE INVENTED HERE. `components/pricing/EarningsFlow.tsx` puts it on
+ * every screen it renders (the question steps and the reveal alike), so this
+ * keeps working whichever face the flow is wearing — which is precisely what
+ * these three tests are about.
  */
 const PRICE_TEXT = /\$\d/;
-const plansSection = () =>
-  document.querySelector("#plans")?.textContent ?? "MISSING #plans";
+/**
+ * The PLAN CARDS' own text, and only theirs.
+ *
+ * ⚠️ NOT the whole `#pricing` section, which would be the obvious reading of
+ * "the pricing section" and is wrong for the same reason the old `#plans`
+ * scope existed: the FLOW is inside this section now, and the flow legitimately
+ * prints dollar amounts — it asks what a creator is paid per video and echoes
+ * the monthly total back. A base pay per video is not a plan price, so a whole
+ * -section scope would fail this guard on copy it is not about.
+ *
+ * The cards address themselves (`id="plan-lite"` and friends, which the
+ * reveal's per-tier links point at), so they are their own scope and no
+ * wrapper id has to be reintroduced to give them one.
+ */
+const planCards = () =>
+  Array.from(document.querySelectorAll('[id^="plan-"]'))
+    .map((el) => el.textContent ?? "")
+    .join(" ");
+const plansSection = planCards;
+/**
+ * ⚠️ THE **ACTIVE** SCREEN, NOT THE FIRST ONE. `EarningsFlow` keeps every
+ * screen mounted and marks one `data-active="true"`, so a bare
+ * `querySelector("[data-flow-screen]")` always returns QUESTION ONE — which
+ * would make "the form opened on the reveal" unprovable, and that is exactly
+ * the defect the last assertion in this file exists to catch.
+ */
 const flowStage = () =>
-  document.querySelector("#plan-questions")?.textContent ??
-  "MISSING #plan-questions";
+  document.querySelector('[data-flow-screen][data-active="true"]')
+    ?.textContent ?? "MISSING active [data-flow-screen]";
 
 async function renderLanding() {
   const { default: LandingClient } = await import("@/app/LandingClient");
   render(<LandingClient />);
   // The boot effect reads localStorage and only THEN mounts the flow, so a
-  // populated `#plan-questions` is the signal that the section has settled
-  // into whichever state the store put it in.
+  // rendered flow screen is the signal that the section has settled into
+  // whichever state the store put it in.
   await waitFor(() =>
-    expect(
-      document.querySelector("#plan-questions")?.childElementCount ?? 0,
-    ).toBeGreaterThan(0),
+    expect(document.querySelector("[data-flow-screen]")).not.toBeNull(),
   );
 }
 
@@ -158,10 +193,16 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
     // The gate's own face is what stands there instead.
     expect(screen.queryByTestId("plan-inherit-line")).toBeNull();
     expect(plansSection()).not.toMatch(PRICE_TEXT);
-    // The gate's own face, with the real way in, is what stands there.
-    expect(
-      document.querySelector('#plans a[href="#plan-questions"]'),
-    ).not.toBeNull();
+    // ⬅️ THIS USED TO ASSERT THE GATE BAND'S "Take me to the questions" LINK.
+    // The band is deleted: the pricing section and the quiz are one section
+    // now, so the unfinished FORM is what stands in that space and there is
+    // nothing to link ACROSS — reaching the section is reaching the flow.
+    //
+    // ⚠️ THE OBLIGATION THE LINK EXISTED FOR IS THEREFORE ASSERTED DIRECTLY:
+    // the space is not blank, and a visitor who has not answered can actually
+    // see the thing they are supposed to answer.
+    expect(document.querySelector("[data-flow-screen]")).not.toBeNull();
+    expect(flowStage().trim().length).toBeGreaterThan(0);
     // Not hidden — ABSENT. `hidden`/`aria-hidden` would still be in the DOM
     // and still be tab-stopped, which satisfies a screenshot and none of the
     // instruction.
@@ -192,10 +233,22 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
 
     // ⚠️ THE HALF THAT WAS ACTUALLY BROKEN. The cards unlocked correctly and
     // the form beside them still opened on QUESTION ONE, so the section
-    // showed an unanswered form above a fully priced set of cards. "Start
-    // over" only exists on the reveal, so its presence is the assertion that
-    // the two halves agree the form is done.
-    expect(flowStage()).toMatch(/Start over/);
+    // showed an unanswered form above a fully priced set of cards.
+    //
+    // Two legs, because they fail differently:
+    //   · the ACTIVE screen is the reveal — this is what says the flow did not
+    //     open on question one;
+    //   · "Start over" is a real CONTROL, and it renders only on the reveal —
+    //     this is what says the visitor can get back to the form. It sits in
+    //     the flow's chrome rather than inside the screen element, which is
+    //     why it is queried by role and not read out of `flowStage()`.
+    expect(
+      document.querySelector('[data-flow-screen][data-active="true"]')
+        ?.getAttribute("data-flow-screen"),
+    ).toBe("reveal");
+    expect(
+      screen.getByRole("button", { name: /Start over/i }),
+    ).toBeInTheDocument();
   });
 
   it("does NOT show the cards over an unanswered form when the saved set is STALE", async () => {
@@ -216,9 +269,15 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
 
     expect(screen.queryByTestId("plan-inherit-line")).toBeNull();
     expect(plansSection()).not.toMatch(PRICE_TEXT);
-    // The gate's own face, with the real way in, is what stands there.
-    expect(
-      document.querySelector('#plans a[href="#plan-questions"]'),
-    ).not.toBeNull();
+    // ⬅️ THIS USED TO ASSERT THE GATE BAND'S "Take me to the questions" LINK.
+    // The band is deleted: the pricing section and the quiz are one section
+    // now, so the unfinished FORM is what stands in that space and there is
+    // nothing to link ACROSS — reaching the section is reaching the flow.
+    //
+    // ⚠️ THE OBLIGATION THE LINK EXISTED FOR IS THEREFORE ASSERTED DIRECTLY:
+    // the space is not blank, and a visitor who has not answered can actually
+    // see the thing they are supposed to answer.
+    expect(document.querySelector("[data-flow-screen]")).not.toBeNull();
+    expect(flowStage().trim().length).toBeGreaterThan(0);
   });
 });

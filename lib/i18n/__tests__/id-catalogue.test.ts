@@ -276,7 +276,33 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // so the accent there is the closing clause, not a translated "see it").
   // Translated in hi, tl, ur and id in the same commit; nothing parked as
   // pending.
-  landing: 403,
+  //
+  // ⬅️ 403 -> 397 (2026-09-03): the pricing section and the quiz became ONE
+  // section, and SIX keys lost their home. This is the same one legal reason
+  // as every fall above it — THE ENGLISH SOURCE DELETED THE KEYS FIRST, and
+  // hi/tl/ur/id followed in the same commit. Nothing parked as pending;
+  // `PENDING_TRANSLATION.landing` is still `[]`.
+  //
+  // Owner: *"I told you the pricing section and quiz section should be
+  // combined, where is there a separate section for pricing?"*, then, on what
+  // decides the one section's face: *"depending on if the person has filled
+  // out the form they either see the form or they see the results and pricing
+  // cards"*, and, pointing at the intro heading and sub-line above the stage:
+  // *"remove this"*.
+  //
+  //   pricing.headingLead / pricing.headingAccent   the intro heading, which
+  //     announced a form directly beneath it that announces itself
+  //   pricing.flowSubhead                           a sentence describing the
+  //     four questions to somebody about to be asked them
+  //   pricing.lockedHeadingLead / …Accent / lockedCta   the gate band that
+  //     stood where the cards go. With one section the unfinished FORM is the
+  //     "not yet" state, so a block whose only content was a button pointing
+  //     back up at the form had nothing left to say.
+  //
+  // ⚠️ THE GATE'S GUARANTEE DID NOT GO WITH ITS COPY — the cards are still a
+  // conditional render behind `flowAnswers`, and there is no second block to
+  // scroll to at all now. See the tombstone in lib/i18n/en/landing/page.ts.
+  landing: 397,
 };
 
 describe("the Indonesian catalogue", () => {

@@ -68,14 +68,7 @@ export const landing = {
   "brandRibbon.label": "dipakai kreator di:",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.headingLead": "Sebenarnya berapa yang kamu",
-  "pricing.headingAccent": "hasilkan",
-  "pricing.flowSubhead":
-    "Empat pertanyaan soal video, bayaran, dan jam kerja kamu. Tanpa daftar, tanpa bacaan panjang dulu.",
   "pricing.costEyebrow": "Dan berapa biayanya",
-  "pricing.lockedHeadingLead": "Selesaikan empat pertanyaannya untuk",
-  "pricing.lockedHeadingAccent": "melihatnya.",
-  "pricing.lockedCta": "Bawa aku ke pertanyaannya",
   "pricing.monthly": "Bulanan",
   "pricing.yearly": "Tahunan",
   "pricing.saveUpTo": "hemat sampai {percent}%",

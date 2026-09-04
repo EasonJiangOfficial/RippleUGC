@@ -71,8 +71,15 @@ describe("⛔ NO SCROLL-JACKING, at the page level", () => {
   it("scopes the snap by ALIGNMENT, so no other section on the page snaps", () => {
     // `html` is now a snap container for the whole document. Only the two
     // children that opt in with `scroll-snap-align` actually snap.
+    // ⬅️ WAS 1 — the `#plans` block opted in as well. The pricing section and
+    // the quiz became one section (owner: *"I told you the pricing section and
+    // quiz section should be combined"*), and the cards lost their wrapper's
+    // snap point with their id. That is a fix, not a loss: the page's snap
+    // belongs to the TYPEFORM STAGE, and a second opt-in on the cards made the
+    // two compete for the same gesture — the fight the word stack's docblock
+    // explicitly declines to join for the same reason.
     const aligns = (pageCode.match(/scrollSnapAlign/g) ?? []).length;
-    expect(aligns).toBe(1); // #plans; the stage carries its own, in the component
+    expect(aligns).toBe(0); // the stage carries its own, inside the component
   });
 
   it("EVERY flow duration and delay is a multiple of the reduced-motion token", () => {
@@ -210,9 +217,19 @@ describe("the stage is FULL BLEED and the price block is not behind it", () => {
     expect(sectionCode).toContain("landing-container");
   });
 
-  it("#plans exists, is a real anchor target, and clears the nav", () => {
-    // The X and "See what each plan gets you" both point at it.
-    expect(sectionCode).toContain('id="plans"');
+  it("ONE anchor for the whole section, and it clears the nav", () => {
+    // ⬅️ WAS "#plans exists, is a real anchor target". `#plans` and
+    // `#plan-questions` were two ids on two halves of one idea, and having two
+    // is what made this read as a separate pricing section — owner: *"I told
+    // you the pricing section and quiz section should be combined, where is
+    // there a separate section for pricing?"*. There is one anchor now,
+    // `#pricing`, and the nav's Pricing link points at it.
+    //
+    // ⚠️ THE INTENT IS UNCHANGED AND IS WHAT IS ASSERTED: a real, addressable
+    // target that does not land under the fixed nav.
+    expect(sectionCode).toContain('<section id="pricing" data-landing-anchor>');
+    expect(sectionCode).not.toContain('id="plans"');
+    expect(sectionCode).not.toContain('id="plan-questions"');
     // ⚠️ THE OFFSET MOVED FROM AN INLINE STYLE TO CSS (2026-09-03, audit E4),
     // and it moved because the inline version was only HALF the fix. The page
     // also sets `scroll-padding-top` on the scroll container — but inside
@@ -222,7 +239,6 @@ describe("the stage is FULL BLEED and the price block is not behind it", () => {
     // app/globals.css is unconditional and reads the same `--nav-height`
     // token, so this asserts the ATTRIBUTE plus the rule that gives it meaning
     // — an attribute with no CSS behind it would be a silent no-op.
-    expect(sectionCode).toMatch(/id="plans"[\s\S]{0,120}data-landing-anchor/);
     const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
     expect(css).toMatch(
       /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*var\(--nav-height\)/,

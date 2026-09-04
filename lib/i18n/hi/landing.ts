@@ -73,14 +73,7 @@ export const landing = {
   "brandRibbon.label": "इन ब्रांड्स के क्रिएटर्स इस्तेमाल करते हैं:",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.headingLead": "असल में आप कितना",
-  "pricing.headingAccent": "कमा रहे हैं",
-  "pricing.flowSubhead":
-    "आपके वीडियो, आपकी पे और आपके घंटों पर चार सवाल. न साइन अप, न पहले कुछ पढ़ना.",
   "pricing.costEyebrow": "और इसकी कीमत क्या है",
-  "pricing.lockedHeadingLead": "चारों सवाल पूरे करें और",
-  "pricing.lockedHeadingAccent": "इसे देखें.",
-  "pricing.lockedCta": "मुझे सवालों पर ले चलें",
   "pricing.monthly": "मासिक",
   "pricing.yearly": "सालाना",
   "pricing.saveUpTo": "{percent}% तक बचाएँ",

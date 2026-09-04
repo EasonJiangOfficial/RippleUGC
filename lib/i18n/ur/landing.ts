@@ -55,14 +55,7 @@ export const landing = {
   "brandRibbon.label": "ان برانڈز کے کری ایٹرز استعمال کرتے ہیں:",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.headingLead": "آپ اصل میں کتنا",
-  "pricing.headingAccent": "کما رہے ہیں",
-  "pricing.flowSubhead":
-    "آپ کی ویڈیوز، آپ کی پے اور آپ کے گھنٹوں کے بارے میں چار سوال۔ نہ سائن اپ، نہ پہلے کچھ پڑھنا۔",
   "pricing.costEyebrow": "اور اس کی قیمت کیا ہے",
-  "pricing.lockedHeadingLead": "چاروں سوال مکمل کریں اور",
-  "pricing.lockedHeadingAccent": "اسے دیکھیں۔",
-  "pricing.lockedCta": "مجھے سوالات پر لے چلیں",
   "pricing.monthly": "ماہانہ",
   "pricing.yearly": "سالانہ",
   "pricing.saveUpTo": "{percent}% تک بچت",

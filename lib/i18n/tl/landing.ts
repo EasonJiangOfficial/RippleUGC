@@ -58,14 +58,7 @@ export const landing = {
   "brandRibbon.label": "ginagamit ng mga creator sa:",
 
   // ─── Pricing ────────────────────────────────────────────────────────────
-  "pricing.headingLead": "Magkano ba talaga ang",
-  "pricing.headingAccent": "kita mo",
-  "pricing.flowSubhead":
-    "Apat na tanong tungkol sa video mo, sa bayad mo at sa oras mo. Walang sign-up, walang babasahin muna.",
   "pricing.costEyebrow": "At kung magkano ang halaga",
-  "pricing.lockedHeadingLead": "Tapusin ang apat na tanong para",
-  "pricing.lockedHeadingAccent": "makita ito.",
-  "pricing.lockedCta": "Dalhin ako sa mga tanong",
   "pricing.monthly": "Buwanan",
   "pricing.yearly": "Taunan",
   "pricing.saveUpTo": "makatipid ng hanggang {percent}%",

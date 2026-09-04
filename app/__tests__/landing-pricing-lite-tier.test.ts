@@ -319,9 +319,23 @@ describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () =
      */
     expect(source).not.toContain('t("pricing.trialPill")');
     expect(landing).not.toHaveProperty("pricing.trialPill");
-    // ⛔ The heading and subhead below it were NOT in scope and must stay.
-    expect(pricingSection).toContain('t("pricing.headingLead")');
-    expect(pricingSection).toContain('t("pricing.flowSubhead")');
+    // ⬅️ THE HEADING AND SUBHEAD BELOW IT USED TO BE PINNED HERE AS "NOT IN
+    // SCOPE, MUST STAY". They are now deleted too, by a later and explicit
+    // ruling — owner, 2026-09-03, pointing at them: *"remove this"*. So the
+    // assertion inverts rather than disappearing: the pill's deletion is still
+    // proved above, and these two must not creep back either.
+    //
+    // ⚠️ KEY AND CALL SITE, BOTH. An emptied-but-present `<motion.h2>` leaves
+    // a margin where a heading was, which is the failure this file's pill
+    // assertion above exists to catch; the same standard applies here.
+    for (const key of [
+      "pricing.headingLead",
+      "pricing.headingAccent",
+      "pricing.flowSubhead",
+    ]) {
+      expect(source).not.toContain(`t("${key}")`);
+      expect(landing).not.toHaveProperty(key);
+    }
   });
 
   it("keeps the per-card '7-day trial starts on Max' footnote deleted", () => {
@@ -366,15 +380,26 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
    */
   const gate = pricingCode.indexOf("{flowAnswers ? (");
   // ⚠️ THE SPLIT IS MATCHED WITH ITS INDENTATION, and that is not cosmetic.
-  // A bare `") : ("` finds the FIRST one after the gate, which is the billing
+  // A bare `") : "` finds the FIRST one after the gate, which is the billing
   // ternary INSIDE a card (`{yearly ? (…) : (…)}`) — that put two thirds of
-  // the price markup in the "before" slice and made this guard fail on its
-  // own correct fix. The gate's own arms sit at the section's 8-space level.
-  const split = pricingCode.indexOf("\n        ) : (", gate);
+  // the price markup in the wrong slice and made this guard fail on its own
+  // correct fix. The gate's own arms sit at the section's 8-space level.
+  //
+  // ⬅️ THE ELSE ARM IS `null` NOW, NOT A BLOCK. The gate used to have two
+  // arms — cards, or a "Finish the four questions" band standing in for them.
+  // The sections were merged (owner: *"I told you the pricing section and quiz
+  // section should be combined"*), so the unfinished FORM is what an
+  // unanswered visitor sees and the else arm has nothing left to render.
+  const split = pricingCode.indexOf("\n        ) : null}", gate);
   /** What renders ONLY after `onComplete` has fired. */
   const behindTheGate = pricingCode.slice(gate, split);
-  /** What stands in that space before it. */
-  const beforeTheGate = pricingCode.slice(split);
+  /**
+   * What an unanswered visitor gets instead — which is now everything in the
+   * section OUTSIDE the ternary, i.e. the flow itself. The name is kept
+   * because every assertion below reads "…is not visible before the typeform
+   * is finished", and that question is unchanged; only the answer's shape is.
+   */
+  const beforeTheGate = pricingCode.slice(0, gate);
 
   it("extracted both branches (guards the slice itself)", () => {
     // Without this every assertion below passes vacuously on an empty string
@@ -431,20 +456,27 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
     ]) {
       expect(beforeTheGate, `"${forbidden}" is visible before the typeform is finished`).not.toContain(forbidden);
     }
-    // And the catalogue copy the gate DOES show names none of them either —
-    // same rule as the flow's own question screens, for the same reason.
-    // ⚠️ `pricing.lockedHeading` BECAME TWO KEYS (2026-09-03, design audit B2):
-    // the sentence is now a sans lead plus a serif accent word, because
-    // DESIGN.md § Type puts the serif on ONE word and not a whole line. BOTH
-    // halves are checked — the rule is about what the gate SAYS, so splitting
-    // the string must not halve what is asserted about it.
+    // ⬅️ THE GATE BAND'S OWN COPY WAS CHECKED HERE AND NO LONGER EXISTS.
+    // `pricing.lockedHeading{Lead,Accent}` and `pricing.lockedCta` were the
+    // block that stood where the cards go until the flow was finished; the
+    // sections were merged (owner: *"I told you the pricing section and quiz
+    // section should be combined"*) and the unfinished FORM is the "not yet"
+    // state now, so the band and its three keys are gone.
+    //
+    // ⚠️ THE RULE THEY WERE CHECKED AGAINST STILL BINDS — it just has nothing
+    // pre-reveal left to bind to except the flow's own screens, which
+    // components/pricing/__tests__/EarningsFlow.test.tsx asserts on RENDERED
+    // TEXT. This is the belt-and-braces half: nothing pre-reveal may name a
+    // plan, a price or a credit, so those keys must stay deleted rather than
+    // come back somewhere quieter.
     for (const key of [
+      "pricing.lockedHeading",
       "pricing.lockedHeadingLead",
       "pricing.lockedHeadingAccent",
       "pricing.lockedCta",
-    ] as const) {
-      expect(landing[key]).not.toMatch(/lite|pro\b|max|\$|credit|price/i);
-      expect(landing[key]).not.toMatch(/\d/);
+    ]) {
+      expect(landing).not.toHaveProperty(key);
+      expect(source).not.toContain(`t("${key}")`);
     }
   });
 
@@ -467,49 +499,60 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
 
   it("⛔ leaves no blank gap, and no dead end for a keyboard or screen reader", () => {
     /*
-     * Two separate obligations that happen to share one element.
+     * ⬅️ ══ REWRITTEN 2026-09-03: THERE IS NO SECOND BLOCK TO REACH ═══════
      *
-     * THE GAP: an abrupt appearance is fine, an empty band is not. The else
-     * branch is a real block with the section's own eyebrow, a statement line
-     * and a way in.
+     * This used to assert two things about the GATE BAND — that the space was
+     * not left blank, and that a visitor who could not see the flow could
+     * still reach it through a real `<a href="#plan-questions">`.
      *
-     * THE DEAD END: a visitor who cannot see the flow must still be able to
-     * REACH it. A plain `<a href="#…">` is focusable, announced as a link,
-     * and works with JavaScript busy — and the target must actually exist,
-     * which is the half a copy-paste would drop.
+     * Both obligations are now met by STRUCTURE rather than by copy, because
+     * the pricing section and the quiz became one section (owner: *"I told
+     * you the pricing section and quiz section should be combined, where is
+     * there a separate section for pricing?"*, and *"depending on if the
+     * person has filled out the form they either see the form or they see the
+     * results and pricing cards"*).
+     *
+     *   THE GAP: there is no gap. The slot that used to hold the band holds
+     *   nothing at all, because the FORM is what an unfinished visitor sees —
+     *   it is the same section, not a second one below it.
+     *
+     *   THE DEAD END: there is no dead end. The flow is the section, so
+     *   reaching the section is reaching the flow; no in-page link is needed
+     *   to travel between two halves that are now one.
+     *
+     * ⛔ WHAT MUST NOT COME BACK is a second addressable block. That is the
+     * defect the owner named, and it is what these assertions now pin.
      */
-    expect(beforeTheGate).toContain('t("pricing.costEyebrow")');
-    // ⚠️ ONE KEY BECAME TWO (2026-09-03, audit B2): the gate's sentence is a
-    // sans lead plus a serif accent word, because DESIGN.md § Type puts the
-    // serif on ONE word and not a whole line. BOTH halves are required here —
-    // the point of the assertion is that the gate SAYS something rather than
-    // leaving a blank gap, so accepting either half alone would let the
-    // sentence lose its ending and still pass.
-    expect(beforeTheGate).toContain('t("pricing.lockedHeadingLead")');
-    expect(beforeTheGate).toContain('t("pricing.lockedHeadingAccent")');
-    expect(beforeTheGate).toContain('href="#plan-questions"');
-    // The anchor exists, sits on the typeform's own wrapper, and clears the
-    // fixed nav — an anchor that lands under a 56px bar is not a way in.
-    expect(pricingCode).toContain('id="plan-questions"');
-    // ⚠️ THE OFFSET MOVED FROM AN INLINE STYLE TO CSS (2026-09-03, audit E4).
-    // The inline `${NAV_HEIGHT_PX}px` was only half a fix: the page also sets
-    // `scroll-padding-top` on the scroll container, but inside a
-    // `min-width: 768px` media query, so at 375 an anchor with no inline style
-    // of its own landed under the nav. `[data-landing-anchor]` in
-    // app/globals.css is unconditional and reads the same `--nav-height`
-    // token. Both legs are asserted — the attribute AND the rule that gives it
-    // meaning, because an attribute with no CSS behind it is a silent no-op.
-    expect(pricingCode).toMatch(
-      /id="plan-questions"[\s\S]{0,200}?data-landing-anchor/,
-    );
+    // Exactly ONE anchor id in the section, and it is the section's own.
+    expect(pricingCode).toContain('<section id="pricing" data-landing-anchor>');
+    expect(pricingCode).not.toContain('id="plans"');
+    expect(pricingCode).not.toContain('id="plan-questions"');
+    expect(pricingCode).not.toContain('href="#plan-questions"');
+    // ⛔ And no second snap point: the page's `y proximity` snap belongs to
+    // the typeform stage. A second opt-in made the cards fight it for the
+    // same gesture.
+    expect(pricingCode).not.toContain("scrollSnapAlign");
+    // The section's anchor still clears the fixed nav — an anchor that lands
+    // under a 56px bar is not a way in, and at 375 the page's own
+    // `scroll-padding-top` does not apply (it sits inside a `min-width: 768px`
+    // media query), so the ATTRIBUTE and the RULE behind it are both asserted.
     expect(
       readFileSync(join(process.cwd(), "app/globals.css"), "utf8"),
     ).toMatch(
       /\[data-landing-anchor\]\s*\{[^}]*scroll-margin-top:\s*var\(--nav-height\)/,
     );
-    // ⛔ And #plans itself stays mounted in BOTH states, so the reveal's own
-    // "see what each plan gets you" link never points at nothing.
-    expect(pricingCode.indexOf('id="plans"')).toBeLessThan(gate);
+    // ⛔ THE ONE MOUNT SERVES BOTH STATES. `<EarningsFlow />` is the form for
+    // a visitor who has not finished and its own reveal for one who has, so
+    // it is mounted OUTSIDE the `flowAnswers` ternary — mounting it inside
+    // would mean an unfinished visitor sees a section with nothing in it.
+    const flowAt = pricingCode.indexOf("<EarningsFlow");
+    const gateAt = pricingCode.indexOf("{flowAnswers ? (");
+    expect(flowAt).toBeGreaterThan(-1);
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(flowAt).toBeLessThan(gateAt);
+    // …and the cards branch has NO else: the "not finished" face is the form
+    // above it, not a band.
+    expect(pricingCode).toMatch(/\{flowAnswers \? \([\s\S]*\) : null\}/);
   });
 
   it("⛔ IS SCOPED TO THE LANDING TYPEFORM — /pricing is not gated", () => {
@@ -526,7 +569,9 @@ describe("⛔ THE CARDS ARE NOT REACHABLE UNTIL THE TYPEFORM IS FINISHED", () =>
     for (const route of ["app/pricing/page.tsx", "app/pricing/decide/page.tsx"]) {
       const other = readFileSync(join(process.cwd(), route), "utf8");
       expect(other).not.toContain("{flowAnswers ? (");
+      // The gate's own copy is deleted everywhere; these routes never had it.
       expect(other).not.toContain('t("pricing.lockedHeading")');
+      expect(other).not.toContain('t("pricing.lockedHeadingLead")');
     }
   });
 });

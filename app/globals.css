@@ -1514,74 +1514,56 @@
     text-transform: uppercase;
   }
 
-  /* ═══ THE NAV READS THE GROUND IT IS OVER ═════════════════════════════
-     ⛔ THE SINGLE WORST DEFECT ON THE PAGE, AND IT WAS ONE LINE. The nav
-     plate was `bg-white/80 backdrop-blur-xl` the moment `scrollY > 20`, so
-     for the entire blue half of the page — the word stack, the flood, the
-     ribbon, the checkerboard — it blurred 80% white over International
-     Klein Blue and painted a PERIWINKLE (#8496d6) band across the top of
-     every frame. That is the "third colour" DESIGN.md § Colour forbids, and
-     it appeared on roughly half the page's scroll length. The grey links on
-     it measured 3.25:1.
+  /* ═══ THE NAV IS ONE PLATE, ALL THE WAY DOWN ══════════════════════════
+     Owner, 2026-09-03: *"the nav bar should be remaining one color throughout
+     the whole scroll not change different colors"*, and on which colour:
+     *"probably white ... and then the logo should switch back to the black
+     one"*.
 
-     So the plate is no longer a function of scroll DISTANCE; it is a
-     function of the GROUND. `[data-nav-ground]` is set by the IntersectionObserver
-     in app/LandingClient.tsx from sentinels planted at each section, and it
-     has exactly two values because the page has exactly two grounds:
+     ⬅️ TWO SWITCHING SCHEMES ARE DELETED HERE, NOT DISABLED:
 
-       "blue"  → transparent plate, white ink. Nothing is painted at all, so
-                 there is no blur of two grounds to go periwinkle.
-       "white" → solid white plate, dark ink.
+       1. `scrollY > 20` → `bg-white/80 backdrop-blur-xl`. Past 20px the nav
+          became an 80% white BLUR and stayed so for the rest of the page —
+          which over International Klein Blue composites to PERIWINKLE
+          (#8496d6). A third ground, forbidden by DESIGN.md § Colour, across
+          half the page's scroll length, with grey links on it at 3.25:1.
+       2. `[data-nav-ground]`, which measured each section's paint boundary and
+          swapped between a transparent plate with white ink over blue and an
+          opaque white one with dark ink over white. It fixed both defects
+          above and was still a nav that changed colour as you scrolled.
 
-     ⛔ NO BORDER AND NO SHADOW IN EITHER STATE (E2). A hairline under a
-     transparent plate draws a line across the artwork; a shadow under a
-     solid one is the SaaS-header default the page is trying not to be. The
-     white plate is opaque, which is what separates it from the content —
-     the separation is the colour change, exactly as it is everywhere else
-     on this page.
+     The ruling removes the question rather than answering it better. An OPAQUE
+     plate owes nothing to what is behind it, so one white bar is legible over
+     the hero's dark water, over Klein blue and over white alike — which is
+     exactly why the switching could go.
 
-     ⚠️ THE INK IS A TOKEN, NOT A CLASS PER LINK, so hover/focus states and
-     the mobile sheet cannot drift apart from the desktop row. Contrast, both
-     states, measured: 10.69:1 white-on-blue, 15.1:1 ink-on-white. */
-  [data-nav-ground] {
-    --nav-ink: var(--landing-ink-muted);
-    --nav-ink-strong: var(--landing-ink);
+     ⛔ NO BORDER AND NO SHADOW (E2). A hairline under a bar sitting on the
+     artwork draws a line across the picture; a drop shadow is the SaaS-header
+     default this page is deliberately not. The plate is opaque, so what
+     separates it from the content is the colour change — the same thing that
+     separates every other pair of bands on this page.
+
+     ⛔ AND NO TRANSITION. There is nothing to transition between. */
+  .landing-nav {
     background-color: #ffffff;
-    /* The plate cross-fades; the INK does not, because a colour interpolating
-       between white and near-black passes through mid-grey, and mid-grey is
-       unreadable on both grounds. */
-    transition: background-color 240ms var(--ease-state);
   }
-  [data-nav-ground="blue"] {
-    /* On blue the secondary ink is only one step down from white — a heavy
-       tint would land back in the periwinkle family this rule exists to
-       remove. 7.30:1. */
-    --nav-ink: var(--landing-on-blue-muted);
-    --nav-ink-strong: var(--landing-on-blue);
-    background-color: transparent;
-  }
-
-  /* ⛔ NOT A COLOUR TRANSITION. See above: the swap is instant so the ink is
-     never mid-grey over either ground, and the plate underneath is what the
-     eye reads as the change. */
   .landing-nav-link {
-    color: var(--nav-ink);
+    color: var(--landing-ink-muted); /* 5.55:1 on white */
   }
   .landing-nav-link:hover,
   .landing-nav-link:focus-visible {
-    color: var(--nav-ink-strong);
+    color: var(--landing-ink); /* 15.1:1 */
   }
-
-  /* The one CTA in the first viewport (the hero's own was removed by owner
-     ruling), so it is a filled button on both grounds rather than a link —
-     it inverts, it never dims. */
+  /* The one call to action in the first viewport — the hero's own was removed
+     by owner ruling — so it is a filled button rather than a link: it never
+     dims, and it does not have to invert any more because the ground under it
+     never changes. */
   .landing-nav-cta {
-    color: var(--landing-blue);
-    background-color: var(--landing-on-blue);
-  }
-  [data-nav-ground="white"] .landing-nav-cta {
     color: #ffffff;
     background-color: var(--landing-ink);
+  }
+  .landing-nav-cta:hover {
+    background-color: #000000;
   }
 
   /* ⚠️ EVERY LANDING SCROLL TARGET CLEARS THE FIXED NAV. The page already
