@@ -32,15 +32,12 @@
  * Below `md` there is no grid: the field is full width and about 70svh tall,
  * and the copy follows it.
  *
- * ⚠️ THE PORTRAIT COVERS THE COLUMN — BOTH AXES — AND THE OVERFLOW IS
- * CROPPED. An earlier cut fitted the card to the column's HEIGHT and argued
- * the crop away; a pixel scan of the capture settled it: ink from x=106 to
- * x=619 of a 720px column, so a tenth of the half-viewport was blank paper
- * down each side. The owner asked for the field to *"cover the entire width
- * and height of that left half"*, and the cards are 941×1672 (aspect 0.5628),
- * so covering a half-viewport column is only possible by cropping the card:
- * 190px off the top and bottom of a 1279px card at 1440. `HallOfFameField`'s
- * `resize()` owns that fit and its comment carries the arithmetic.
+ * ⚠️ THE PORTRAIT IS FITTED TO THE COLUMN'S HEIGHT, NOT TO BOTH AXES. The
+ * cards are 941×1672 (aspect 0.5628) and a half-viewport column is wider than
+ * that in proportion, so filling the column's WIDTH too would crop 379px of a
+ * 900px column at 1440 — the top of the creator's head. The canvas covers the
+ * half; the ink inside it fills the height and centres. `HallOfFameField`'s
+ * `resize()` owns that fit.
  *
  * Nothing sits under the canvas (owner, 2026-09-04: *"there shouldn't be an
  * empty pixel grid on the section"*): without WebGL2 the start side is plain
