@@ -264,7 +264,23 @@ export default function FeatureCards({
         >
           <h2
             id="feature-cards-heading"
-            className="text-[clamp(2.1rem,5vw,4rem)] font-extrabold leading-[1.02] tracking-[-0.035em]"
+            /**
+             * ⚠️ `font-extrabold` HERE WAS A LIE AND THE BROWSER TOLD ME SO.
+             * `tailwind.config.ts` clamps the ENTIRE `font-` weight scale at
+             * 590 — deliberately, so no utility can put 700 on small text —
+             * so `font-extrabold` computed to 590, not 800. Measured, not
+             * assumed: `getComputedStyle(h2).fontWeight === "590"`.
+             *
+             * The owner asked for Inter HEAVY, and `app/globals.css` already
+             * has the one sanctioned way to get it: 700 exists only as a
+             * literal inside `.text-heading-1` (48) / `.text-hero` (64) /
+             * `.text-display` (72), which carry their own size, so "weight
+             * above 590 only at 40px and up" holds by construction. Spending
+             * those three roles across the breakpoints buys the real 700 AND
+             * the Notion tracking they were tuned with — which an arbitrary
+             * `clamp()` plus a guessed `tracking-[]` was approximating badly.
+             */
+            className="text-heading-1 md:text-hero lg:text-display"
             style={{ color: "#08090a" }}
           >
             {/* ⚠️ ONE ITALIC SERIF WORD, AND IT IS "EVERYTHING". Owner ruling,
