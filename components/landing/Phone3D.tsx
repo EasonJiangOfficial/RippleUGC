@@ -324,10 +324,14 @@ function screenMaterial(tex: THREE.Texture): THREE.MeshPhysicalMaterial {
     emissiveMap: tex,
     emissiveIntensity: 1,
     metalness: 0,
-    roughness: 0.06,
+    // Softer than the body's glass: at 0.03 the key light landed on the
+    // screen as one white blob that washed out a third of the picture
+    // (measured on the word-stack frame). A slightly rougher coat keeps the
+    // highlight sweep and lets the recording read under it.
+    roughness: 0.15,
     clearcoat: 1,
-    clearcoatRoughness: 0.03,
-    envMapIntensity: 1.0,
+    clearcoatRoughness: 0.2,
+    envMapIntensity: 0.8,
     toneMapped: false,
   });
 }
@@ -1037,10 +1041,14 @@ export default function Phone3D() {
     let currentTex: THREE.Texture | null = null;
     let outline: THREE.Group | null = null;
     const orient = (tex: THREE.Texture) => {
-      // The model's front-glass UVs run the other way: un-mirror the image.
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.repeat.x = -1;
-      tex.offset.x = 1;
+      // The model's front-glass UVs are upside down relative to the texture:
+      // measured on the page 2026-09-03, an un-mirror (`repeat.x = -1`) left
+      // the recording's status bar at the bottom, and a half turn on top of
+      // it left the text backwards. A half turn ALONE reads right on both
+      // the recording and the reels — the glass is not mirrored, only
+      // inverted.
+      tex.center.set(0.5, 0.5);
+      tex.rotation = Math.PI;
       tex.needsUpdate = true;
     };
     const applyScreen = (tex: THREE.Texture) => {
