@@ -20,14 +20,15 @@ import FeatureCards from "@/components/landing/FeatureCards";
 import HallOfFame from "@/components/landing/HallOfFame";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, Zap, Rocket, Check, X, ArrowUp } from "lucide-react";
+import { Sparkles, Zap, Rocket, Check, X, ArrowUp, Star } from "lucide-react";
 import { Toggle } from "@/components/ui/Toggle";
 import { PRICING, computePlanEarnings, vidsForPrice, formatPrice, ANNUAL_DISCOUNT_PERCENT_MAX } from "@/lib/pricing-display";
 // The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
 // fragment). These helpers read it through the SAME `t`, so there is still one
 // shared source per tier and no per-card literal can come back.
-import { planTagline, planIncludedDelta, planInheritLine, planNotIncludedLite, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
-import { EarningsFlow, NAV_HEIGHT_PX } from "@/components/pricing/EarningsFlow";
+import { planTagline, planIncludedDelta, planInheritLine, planNotIncluded, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
+import { BoostedTip, EarningsFlow, NAV_HEIGHT_PX } from "@/components/pricing/EarningsFlow";
+import { recommendPlan, type PlanNeeds } from "@/components/pricing/flow/recommend";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import {
   computePersonalizedPlanProjection,
@@ -210,6 +211,14 @@ function LandingPageBody() {
    */
   const [flowAnswers, setFlowAnswers] = useState<EarningsFlowInput | null>(null);
   /**
+   * The plan half of the answers, kept beside the earnings half so the card
+   * the recommender picks can wear "Recommended for you" — the reveal names
+   * the tier in words, and the cards sit right under it now (owner,
+   * 2026-09-03: *"combine it with the previous type form and screen section"*).
+   */
+  const [flowNeeds, setFlowNeeds] = useState<PlanNeeds | null>(null);
+  const recommendedTier = flowNeeds ? recommendPlan(flowNeeds).recommended : null;
+  /**
    * ═══ THE FORM AND THE CARDS ARE ONE SECTION, SO THEY BOOT TOGETHER ══════
    *
    * ⚠️ THIS IS THE DEFECT THE OWNER REPORTED A THIRD TIME (2026-09-03):
@@ -231,7 +240,9 @@ function LandingPageBody() {
    * The section is far below the fold, so the one frame costs nothing visible.
    */
   const [flowBoot, setFlowBoot] = useState<
-    { answers: EarningsFlowInput; startOnReveal: true } | { startOnReveal: false } | undefined
+    | { answers: EarningsFlowInput; needs: PlanNeeds; startOnReveal: true }
+    | { startOnReveal: false }
+    | undefined
   >(undefined);
   useEffect(() => {
     const saved = readAnswers();
@@ -242,7 +253,12 @@ function LandingPageBody() {
     // the same state a first-time visitor gets.
     if (saved && !isStale(saved.answeredAt)) {
       setFlowAnswers(saved.answers);
-      setFlowBoot({ answers: saved.answers, startOnReveal: true });
+      setFlowNeeds(saved.needs);
+      // ⚠️ BOTH HALVES. Until 2026-09-04 only `answers` was handed back, so a
+      // returning visitor's reveal recomputed the plan from NEED_DEFAULTS and
+      // could name a different tier than the one they were shown — "Lite is
+      // the one." over a month that had asked for editing.
+      setFlowBoot({ answers: saved.answers, needs: saved.needs, startOnReveal: true });
       return;
     }
     setFlowBoot({ startOnReveal: false });
@@ -646,19 +662,6 @@ function LandingPageBody() {
             every label on it. It also lifts `--loud-link`, which measures
             3.90:1 on Klein blue against 6.95:1 on the navy — see the rule in
             app/globals.css. */}
-        <div className="landing-quiz">
-        {flowBoot ? (
-          <EarningsFlow
-            initialAnswers={
-              flowBoot.startOnReveal ? flowBoot.answers : undefined
-            }
-            startOnReveal={flowBoot.startOnReveal}
-            onComplete={setFlowAnswers}
-            onReset={() => setFlowAnswers(null)}
-          />
-        ) : null}
-        </div>
-
         {/* ══ …AND ONLY NOW, WHAT IT COSTS — BEHIND THE FLOW, NOT MERELY
             BELOW IT (2026-09-02) ══════════════════════════════════════════
 
@@ -714,7 +717,38 @@ function LandingPageBody() {
             snap container for the TYPEFORM STAGE; a second opt-in here made
             the cards compete with the stage for the same gesture, which is
             exactly the fight the word stack's docblock declines to join. */}
-        {flowAnswers ? (
+        <div className="landing-quiz">
+        {flowBoot ? (
+          <EarningsFlow
+            initialAnswers={
+              flowBoot.startOnReveal ? flowBoot.answers : undefined
+            }
+            initialNeeds={flowBoot.startOnReveal ? flowBoot.needs : undefined}
+            startOnReveal={flowBoot.startOnReveal}
+            /* The reveal's "See what each plan gets you" used to point at the
+               deleted `#plans` block. The cards are inside the reveal now, so
+               it scrolls to the first of them — the section keeps its one
+               anchor (`#pricing`); the cards' own ids are what the clip lines
+               already target. */
+            plansHref="#plan-lite"
+            onComplete={(answers, needs) => {
+              setFlowAnswers(answers);
+              setFlowNeeds(needs);
+            }}
+            onReset={() => {
+              setFlowAnswers(null);
+              setFlowNeeds(null);
+            }}
+            /* ⚠️ THE CARDS RENDER INSIDE THE REVEAL. Owner, 2026-09-03: *"Why
+               does this pricing section still exist? I just want you to
+               combine it with the previous type form and screen section."*
+               The gate is unchanged — `flowAnswers` is null until the flow
+               completes, so the cards, their prices and their names still
+               appear only after the last question — but the completed state
+               is now one screen: the reveal, the recommendation, and under it
+               the three plans with prices and buttons. There is no second
+               block below the stage any more. */
+            plans={flowAnswers ? (
           /* ⚠️ THE CARDS' BRANCH CARRIES THE PAGE COLUMN, THE STAGE ABOVE IT
              DOES NOT. The typeform screen is full bleed by ruling (*"the
              question stage goes out of the column"*); a three-up plan
@@ -736,7 +770,12 @@ function LandingPageBody() {
               `.landing-eyebrow` is Inter caps at 11px (see the class — the
               pixel face was tried here and rejected at this size), and
               `--landing-ink-muted` measures 5.55:1 on the same ground. */}
-          <p className="landing-eyebrow text-[var(--landing-ink-muted)]">
+          {/* ⚠️ ON THE LOUD PLATE NOW. The cards render inside the reveal
+              (`plans`), i.e. on Klein blue, so the page's ink tokens
+              (`--landing-ink-muted`, `text-themed-dim`) that were right on
+              white are unreadable here. `--loud-*` are the audited tokens for
+              this surface (see .landing-quiz in app/globals.css). */}
+          <p className="landing-eyebrow text-[var(--loud-muted)]">
             {t("pricing.costEyebrow")}
           </p>
           {/* THE TWO RAILS — the same sentence /pricing and /pricing/decide
@@ -745,7 +784,7 @@ function LandingPageBody() {
               as a posting budget. It is not one: API posting is free on every
               plan and has no credit price at all. Its docblock requires it on
               every pricing surface, and this is one. */}
-          <p className="mx-auto mt-3 max-w-2xl text-sm md:text-base text-themed-dim">
+          <p className="mx-auto mt-3 max-w-2xl text-sm md:text-base text-[var(--loud-muted)]">
             {t("plan.railsSummary")}
           </p>
           {/* ⬅️ THE BRIDGE LINE WAS HERE AND IS GONE (2026-09-01). It read
@@ -772,7 +811,7 @@ function LandingPageBody() {
 
         {/* Billing toggle */}
         <div className="flex items-center justify-center gap-3 mt-6 mb-14">
-          <span className={`text-sm font-medium ${!yearly ? "text-themed" : "text-themed-muted"}`}>
+          <span className={`text-sm font-medium ${!yearly ? "text-[var(--loud-text)]" : "text-[var(--loud-muted)]"}`}>
             {t("pricing.monthly")}
           </span>
           <Toggle
@@ -781,9 +820,11 @@ function LandingPageBody() {
             ariaLabel={t("pricing.toggleAria")}
             tone="blue"
           />
-          <span className={`text-sm font-medium ${yearly ? "text-themed" : "text-themed-muted"}`}>
+          <span className={`text-sm font-medium ${yearly ? "text-[var(--loud-text)]" : "text-[var(--loud-muted)]"}`}>
             {t("pricing.yearly")}
-            <span className="ms-1.5 text-xs text-[var(--color-success)] font-semibold">{t("pricing.saveUpTo", { percent: ANNUAL_DISCOUNT_PERCENT_MAX })}</span>
+            {/* ⛔ NOT --color-success on the plate: 2.92:1 on --loud (see the
+                reveal's own note). --loud-link is the one audited accent. */}
+            <span className="ms-1.5 text-xs text-[var(--loud-link)] font-semibold">{t("pricing.saveUpTo", { percent: ANNUAL_DISCOUNT_PERCENT_MAX })}</span>
           </span>
         </div>
 
@@ -863,7 +904,19 @@ function LandingPageBody() {
               data-landing-anchor
               className={`relative bg-[var(--surface)] p-8 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--landing-blue)]" : "border border-[var(--hairline)] md:mt-6"}`}
             >
-              {card.badgeKey ? (
+              {card.key === recommendedTier ? (
+                /* The tier the reveal just named, marked on its own card so a
+                   visitor reading "Lite is the one." finds Lite without
+                   re-reading three columns. It replaces the static badge on
+                   that card only; the other two keep theirs. */
+                <div
+                  data-testid="plan-recommended"
+                  className="landing-eyebrow absolute -top-3.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap bg-[var(--landing-blue)] px-4 py-1.5 text-white" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */
+                >
+                  <Star className="w-3 h-3" />
+                  {t("plan.recommendedForYou")}
+                </div>
+              ) : card.badgeKey ? (
                 <div className="landing-eyebrow absolute -top-3.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap bg-[var(--landing-blue)] px-4 py-1.5 text-white" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
                   <card.Icon className="w-3 h-3" />
                   {t(card.badgeKey)}
@@ -962,14 +1015,27 @@ function LandingPageBody() {
                 >
                   {planInheritLine(t, card.key)}
                 </p>
-              ) : null}
-              <ul
-                className={`flex flex-col gap-3 text-sm text-themed ${planInheritLine(t, card.key) ? "mt-4" : "mt-8"}`}
-              >
+              ) : (
+                /* Lite has no tier below it to inherit from, so its list gets
+                   the plain heading (owner, 2026-09-03: *"on the screen should
+                   be where all the benefits and stuff are on each plan"*). */
+                <p className="mt-8 text-sm font-semibold text-themed">
+                  {t("plan.getHeading", { plan: card.name })}
+                </p>
+              )}
+              <ul className="mt-4 flex flex-col gap-3 text-sm text-themed">
                 {planIncludedDelta(t, card.key).map((item) => (
                   <li key={item} className="flex items-center gap-2.5">
                     <Check className="h-4 w-4 shrink-0 text-[var(--landing-blue)]" />
-                    {item}
+                    <span className="inline-flex items-center gap-1.5">
+                      {item}
+                      {/* The info icon beside every "boosted" mention — see
+                          `BoostedTip`. Matched on the word so a bullet that
+                          gains or loses it follows without a flag. */}
+                      {/boosted/i.test(item) ? (
+                        <BoostedTip t={t} className="text-[var(--landing-blue)]" />
+                      ) : null}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -981,15 +1047,28 @@ function LandingPageBody() {
                   `PLAN_LANDING_NOT_INCLUDED_LITE` lists the two that are real —
                   boosted campaigns and credits. The list is rendered from that
                   constant, so this card follows the ruling automatically. */}
-              {card.key === "lite" ? (
-                <ul className="flex flex-col gap-2 text-sm text-themed-dim mt-5 border-t border-[var(--hairline)] pt-5">
-                  {planNotIncludedLite(t).map((item) => (
-                    <li key={item} className="flex items-center gap-2.5">
-                      <X className="w-4 h-4 shrink-0" />
-                      {item}
-                    </li>
-                  ))}
-                </ul>
+              {planNotIncluded(t, card.key).length > 0 ? (
+                /* "…and then what each plan does not include" (owner,
+                   2026-09-03). Every tier prints its own absences from
+                   lib/pricing-display.ts; Max has none and prints nothing. */
+                <div className="mt-5 border-t border-[var(--hairline)] pt-5">
+                  <p className="text-sm font-semibold text-themed-dim">
+                    {t("plan.notHeading", { plan: card.name })}
+                  </p>
+                  <ul className="mt-3 flex flex-col gap-2 text-sm text-themed-dim">
+                    {planNotIncluded(t, card.key).map((item) => (
+                      <li key={item} className="flex items-center gap-2.5">
+                        <X className="w-4 h-4 shrink-0" />
+                        <span className="inline-flex items-center gap-1.5">
+                          {item}
+                          {/boosted/i.test(item) ? (
+                            <BoostedTip t={t} className="text-[var(--landing-blue)]" />
+                          ) : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ) : null}
 
               {/* ⚠️ THE MAX BUTTON IS THE TRIAL ENTRY POINT (owner,
@@ -1036,6 +1115,9 @@ function LandingPageBody() {
           </div>
           </div>
         ) : null}
+          />
+        ) : null}
+        </div>
       </section>
 
       {/* (removed: "How we stack up" competitor comparison — landing-page-only
