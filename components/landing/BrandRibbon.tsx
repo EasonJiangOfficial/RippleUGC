@@ -72,6 +72,12 @@ import {
   drawRunAtlas,
   type HelixHandle,
 } from "./brand-ribbon-helix";
+import {
+  RIBBON_DEPTH_PROP,
+  RIBBON_WATER,
+  RIBBON_WATER_REDUCED,
+  ribbonDepthMix,
+} from "./brand-ribbon-depth";
 
 /** One sampled point on the fallback path: position plus the tangent. */
 type Sample = { x: number; y: number; angle: number };
@@ -501,6 +507,15 @@ export default function BrandRibbon() {
 
   useMotionValueEvent(scrollYProgress, "change", (p) => {
     for (const h of helixRef.current) h.setProgress(p);
+    /* THE WATER GETS DARKER AS THE TRACK RUNS OUT. One custom property write
+       on the frame; `color-mix` in the frame's own background does the rest,
+       so there is no new element, no filter and no stacking context — all
+       three of which would break the pin chain. Reduced motion never gets
+       here: it has a still gradient instead. */
+    frameRef.current?.style.setProperty(
+      RIBBON_DEPTH_PROP,
+      ribbonDepthMix(p).toFixed(4),
+    );
     if (!reduced && !glReady) paint(p);
     // The fixed near-half canvas would otherwise outlive the pin by one nav
     // height and paint over the checkerboard's first frame.
@@ -533,10 +548,18 @@ export default function BrandRibbon() {
            style and not a Tailwind arbitrary class so the `var()` cannot be
            lost to a JIT scan of a class string.
 
+           ⚠️ IT STARTS ON KLEIN AND ENDS ON `--landing-deep`. The mix weight
+           is `--ribbon-depth`, written by the scroll handler above; at
+           progress 0 the mix is 0% and this IS Klein, which is what the word
+           stack's flood hands over, and at progress 1 it is exactly
+           `--landing-deep`, which is what the checkerboard opens on. Reduced
+           motion paints the whole descent as a still gradient on top.
+
            `opacity` starts at 0 and the pin watcher raises it. Reduced motion
            has no overlap and no approach, so it starts visible. */
         style={{
-          backgroundColor: "var(--landing-blue, #002FA7)",
+          backgroundColor: RIBBON_WATER,
+          backgroundImage: reduced ? RIBBON_WATER_REDUCED : undefined,
           opacity: reduced ? 1 : 0,
         }}
       >

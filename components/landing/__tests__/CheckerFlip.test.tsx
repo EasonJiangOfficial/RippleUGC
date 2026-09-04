@@ -877,16 +877,19 @@ describe("CheckerFlip — the component", () => {
   });
 
   /**
-   * The section above ends by flooding the viewport with the same blue, so a
-   * drift between the two values is a seam across the full width. Both read
-   * the one token, and the literal fallback stays Klein.
+   * ⚠️ THE TOKEN IS `--landing-deep`, NOT `--landing-blue`, SINCE 2026-09-04.
+   * Owner: *"for the ribon section as you scroll down it gets darker as if
+   * you're going deeper and deeper into the sea"*. The ribbon's frame now ends
+   * its descent on `--landing-deep`, and its last pinned frame is this
+   * section's first, so a drift between the two is a seam across the full
+   * width exactly as Klein-versus-Klein used to be.
    */
-  it("paints the pinned FRAME the shared landing blue, falling back to Klein", () => {
+  it("paints the pinned FRAME the deep water, falling back to its literal", () => {
     stubResizeObserver();
     const { container } = render(<CheckerFlip />);
     const style = container.querySelector("section > div")?.getAttribute("style") ?? "";
-    expect(style).toContain("--landing-blue");
-    expect(style.toLowerCase()).toContain("#002fa7");
+    expect(style).toContain("--landing-deep");
+    expect(style.toLowerCase()).toContain("#00216f");
   });
 
   /**

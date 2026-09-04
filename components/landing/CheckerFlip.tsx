@@ -133,8 +133,13 @@ const SECTION_OVERLAP = "calc(var(--nav-height) - 100svh)";
  */
 const TRACK_HEIGHT = "720svh";
 
-const BLUE = "var(--landing-blue, #002FA7)";
-const BLUE_FALLBACK = "#002FA7";
+/* ⚠️ THE CHECKERBOARD OPENS IN DEEP WATER, NOT AT THE SURFACE. The ribbon's
+   frame mixes from `--landing-blue` down to `--landing-deep` across its track
+   (see `brand-ribbon-depth.ts`), and its LAST pinned frame is this section's
+   FIRST, so this must be the ribbon's destination or the hand-off is a
+   full-width step. Everything else on the page keeps `--landing-blue`. */
+const BLUE = "var(--landing-deep, #00216F)";
+const BLUE_FALLBACK = "#00216F";
 const WHITE = "#FFFFFF";
 
 /** Perspective distance for a turning card, in cell sides. Five is a card held at arm's length. */
@@ -244,7 +249,7 @@ export default function CheckerFlip({
     ctxRef.current = ctx;
     if (!ctx) return;
     ctx.setTransform(grid.dpr, 0, 0, grid.dpr, 0, 0);
-    const token = getComputedStyle(canvas).getPropertyValue("--landing-blue").trim();
+    const token = getComputedStyle(canvas).getPropertyValue("--landing-deep").trim();
     if (token) blueRef.current = token;
     lastProgress.current = Number.NaN;
   }, [grid]);
@@ -526,10 +531,10 @@ export default function CheckerFlip({
             ? "relative h-full w-full overflow-hidden"
             : "sticky top-[var(--nav-height)] h-[calc(100svh-var(--nav-height))] w-full overflow-hidden"
         }
-        /* ⚠️ ONE BLUE, SHARED WITH THE RIBBON. The section above ends by
-           flooding the viewport with the same International Klein Blue, so the
-           two read as one continuous ground. The value lives in
-           `app/globals.css` as `--landing-blue`; the literal is the fallback.
+        /* ⚠️ ONE BLUE, SHARED WITH THE RIBBON. The section above ends its
+           descent on this exact colour, so the two read as one continuous
+           ground. The value lives in `app/globals.css` as `--landing-deep`;
+           the literal is the fallback.
 
            Reduced motion gets the destination, not the journey: the static
            end frame, white. `opacity` starts at 0 and the pin watcher raises

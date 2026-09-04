@@ -104,6 +104,22 @@
        page — or worse, the reverse. */
     --landing-blue: #002FA7;
 
+    /* ═══ THE SAME WATER, DEEPER DOWN ════════════════════════════════════
+       Owner, 2026-09-04: *"for the ribon section as you scroll down it gets
+       darker as if you're going deeper and deeper into the sea"*.
+
+       The ribbon's frame mixes from `--landing-blue` to this across its
+       track, and the checkerboard opens on it, so the descent reads as one
+       fall through water rather than two blue sections.
+
+       ⛔ IT MUST STAY LIGHTER THAN `--loud` (#02093a), AND IT MUST STAY
+       BLUE. `--loud` is the footer's rock floor and the darkest thing on the
+       page; if the water reaches it the floor stops being a destination.
+       Measured relative luminance: Klein 0.0482, this 0.0224 (46% of Klein),
+       `--loud` 0.0051. Same hue to within a degree (223.1° vs 222.2°), so
+       the mix travels down in value, never across in hue. */
+    --landing-deep: #00216F;
+
     /* ═══ THE LANDING'S ONE AXIS ═════════════════════════════════════════
        ⚠️ ONE GUTTER AND ONE MAX-WIDTH FOR EVERY LANDING SECTION, because
        before these existed there were FOUR: the hero copy started at x=56,
