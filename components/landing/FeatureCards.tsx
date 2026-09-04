@@ -114,7 +114,7 @@ import {
   useTransform,
   type MotionValue,
 } from "framer-motion";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   BENTO_COLUMNS,
@@ -123,14 +123,22 @@ import {
   WAVE_RISE_PX,
   WAVE_SCALE_FROM,
   WAVE_SPRING,
+  WAVE_TRAVEL_S,
   bentoDelay,
   bentoPhase,
+  bentoWaveDuration,
   cardPhase,
   entranceDelay,
   cropAspect,
+  waveDuration,
   type FeatureCard,
   type VignetteKind,
 } from "./feature-cards-data";
+import {
+  SECTION_OVERLAP as CHECKER_SECTION_OVERLAP,
+  TRACK_HEIGHT as CHECKER_TRACK_HEIGHT,
+} from "./CheckerFlip";
+import { FLIP_SHARE } from "./checker-flip-grid";
 import AgentVignette from "./feature-vignettes/AgentVignette";
 import DriveVignette from "./feature-vignettes/DriveVignette";
 import EarningsVignette from "./feature-vignettes/EarningsVignette";
@@ -289,6 +297,119 @@ function CardBody({
 }
 
 /**
+ * ═══ THE ENTRANCE HAPPENS ON THE CHECKERBOARD'S FROZEN FRAME ══════════════
+ *
+ * Owner, 2026-09-03: *"the effect should finish and the screen should turn to
+ * white and the screen should be kinda frozen and the section should load in"*
+ * and *"this section should fade in like a wave like staggered dropping down,
+ * right now as you scroll it's just like scrolling onto the next section which
+ * isn't the effect I want"*.
+ *
+ * Those two sentences are one requirement: while the heading and the first row
+ * arrive, NOTHING MAY TRANSLATE. A section that animates its contents while the
+ * section itself slides up the viewport is "scrolling onto the next section" no
+ * matter how good the stagger is.
+ *
+ * ⛔ THE FIRST ATTEMPT AT THIS WAS REVERTED, AND THE REASON WAS NOT THE MOTION.
+ * A sticky stage was added inside this `<section>` while the section still
+ * carried `isolate overflow-hidden`, and the captures came back blank white
+ * even though the DOM read `head=1.00 cards=2`. Both classes had to go:
+ *
+ *   · `overflow: hidden` makes the element a SCROLL CONTAINER. A `position:
+ *     sticky` descendant then sticks inside THAT box — which never scrolls —
+ *     so it renders wherever the box puts it, off the visible frame, and no
+ *     amount of tuning the offsets reaches it. (`overflow-x: clip` is the
+ *     replacement: it clips without creating a scrollport, so sticky still
+ *     resolves against the page.)
+ *   · `isolate` creates a stacking context, which traps this section's sticky
+ *     stage BELOW the checkerboard's own sticky frame — an opaque white plate.
+ *     Painted under it, a perfect entrance is invisible.
+ *
+ * So the section is now an ordinary positioned box with no stacking context of
+ * its own, and it comes later in the DOM than `CheckerFlip`, so its stage paints
+ * ON TOP of that frozen white frame. That is the whole trick.
+ *
+ * ⚠️ AND THE OVERLAP IS BOUNDED BY THE CHECKER'S TAIL, NOT CHOSEN. This section
+ * is pulled up over the checkerboard; pull it up past the point where the flip
+ * is still running and this section's own white ground paints over the end of
+ * the animation — the exact regression `app/LandingClient.tsx` used to warn
+ * about. {@link CHECKER_TAIL_SVH} is that ceiling, derived from the checker's
+ * two exported numbers rather than retyped, so the two can never drift apart.
+ */
+
+/** Scroll (in svh) the checkerboard spends holding a frozen all-white frame. */
+export const CHECKER_TAIL_SVH =
+  (1 - FLIP_SHARE) * (Number.parseFloat(CHECKER_TRACK_HEIGHT) - 100);
+
+/**
+ * How far this section is pulled up onto that frozen frame.
+ *
+ * Below the ceiling with a wide margin on purpose: the reader gets ~1.5
+ * viewports of still white AFTER the last cell turns and BEFORE the stage
+ * pins, which is the pause the owner asked for. Raise it and the pause
+ * shortens; raise it past {@link CHECKER_TAIL_SVH} and it eats the animation.
+ */
+const SECTION_OVERLAP_SVH = 160;
+
+/** Scroll the stage stays pinned for once it pins — the "frozen" window. */
+const STAGE_HOLD_SVH = 120;
+
+const SECTION_OVERLAP = `calc(var(--nav-height) - ${SECTION_OVERLAP_SVH}svh)`;
+
+/** One spring for every driver in the section, so nothing drifts out of step. */
+const WAVE_SPRING_CONFIG = { stiffness: 140, damping: 26, mass: 0.5 };
+
+/**
+ * The slice of the WHOLE wave timeline a group of cards occupies.
+ *
+ * ⚠️ THE TWO GROUPS CANNOT SHARE ONE 0..1 PROGRESS, and that is not obvious.
+ * The first row and the rows below it OVERLAP on the timeline — `planner`
+ * (row 2, col 1) is due before `earnings` (row 1, col 9) — so handing rows 2-3
+ * "the timeline from where row 1 stopped" would show `planner` already settled
+ * the moment it was handed over. Each group instead gets the exact window its
+ * own delays occupy, and its driver is remapped into that window. Inside the
+ * window the shared `bentoPhase`/`cardPhase` do the work unchanged, so there is
+ * one easing, one rise and one scale in the section, not two copies.
+ */
+function groupWindow(
+  cards: { delay: number }[],
+  duration: number,
+): { from: number; to: number } {
+  if (cards.length === 0 || duration <= 0) return { from: 0, to: 1 };
+  const min = Math.min(...cards.map((c) => c.delay));
+  const max = Math.max(...cards.map((c) => c.delay));
+  return { from: min / duration, to: (max + WAVE_TRAVEL_S) / duration };
+}
+
+/**
+ * One card's OWN slice of the timeline, for the rows that trigger on
+ * themselves. Its driver runs 0..1 across its own arrival, so the window is
+ * just its delay to its delay plus one travel — the shared easing, rise and
+ * scale then apply unchanged.
+ */
+function cardWindow(
+  card: FeatureCard,
+  index: number,
+  columns: number,
+): { from: number; to: number } {
+  const bento = columns === BENTO_COLUMNS;
+  const duration = bento
+    ? bentoWaveDuration(FEATURE_CARDS)
+    : waveDuration(FEATURE_CARDS.length, columns);
+  const delay = bento ? bentoDelay(card.span) : entranceDelay(index, columns);
+  return duration > 0
+    ? { from: delay / duration, to: (delay + WAVE_TRAVEL_S) / duration }
+    : { from: 0, to: 1 };
+}
+
+/** Is this card in the grid's FIRST row, at the layout actually on screen? */
+function isFirstRow(card: FeatureCard, index: number, columns: number): boolean {
+  return columns === BENTO_COLUMNS
+    ? card.span.row === 1
+    : Math.floor(index / Math.max(1, columns)) === 0;
+}
+
+/**
  * ONE CARD, DRIVEN BY THE SECTION'S OWN SCROLL PROGRESS.
  *
  * ⚠️ THIS EXISTS BECAUSE HOOKS CANNOT LIVE IN A `.map()`. Each card needs its
@@ -317,6 +438,8 @@ function WaveCard({
   reduced,
   pinned,
   pinnedPhase,
+  staged,
+  window: win,
 }: {
   card: FeatureCard;
   index: number;
@@ -325,17 +448,48 @@ function WaveCard({
   reduced: boolean;
   pinned: boolean;
   pinnedPhase: { opacity: number; y: number; scale: number } | null;
+  /** True for the cards that arrive on the pinned stage — the first row. */
+  staged: boolean;
+  /** The slice of the whole timeline this card's GROUP owns — see `groupWindow`. */
+  window: { from: number; to: number };
 }) {
   const Vignette = VIGNETTES[card.vignette];
   const bento = columns === BENTO_COLUMNS;
-  const phaseAt = (v: number) =>
-    bento
-      ? bentoPhase(v, card.span, FEATURE_CARDS)
-      : cardPhase(v, index, columns, FEATURE_CARDS.length);
 
-  const opacity = useTransform(progress, (v) => phaseAt(v).opacity);
-  const y = useTransform(progress, (v) => phaseAt(v).y);
-  const scale = useTransform(progress, (v) => phaseAt(v).scale);
+  /**
+   * ⚠️ THE ROWS BELOW THE STAGE TRIGGER ON THEMSELVES, AND THE FIRST BUILD OF
+   * THIS DID NOT. They were driven off the stage TRACK's end, and the track's
+   * end is below the whole section — measured on the real page, `planner`
+   * crossed the entire viewport at opacity 0 and only began to arrive once it
+   * was 865px ABOVE the top of the screen. A card two viewports below the
+   * pinned stage has no useful relationship to that stage's scroll; the only
+   * thing that knows when it is about to be seen is the card itself.
+   *
+   * The hook runs for every card because hooks must; only the cards outside
+   * the stage read it. The column term staggers the two cards of a row so the
+   * wave still crosses on a diagonal instead of a row landing as a pair.
+   */
+  const selfRef = useRef<HTMLLIElement | null>(null);
+  const lead = bento ? (card.span.col - 1) / 4 : index % Math.max(1, columns);
+  const { scrollYProgress: selfScroll } = useScroll({
+    target: selfRef,
+    offset: [`start ${0.98 - Math.min(0.18, lead * 0.06)}`, "start 0.5"],
+  });
+  const selfProgress = useSpring(selfScroll, WAVE_SPRING_CONFIG);
+
+  const driver = staged ? progress : selfProgress;
+  const phaseAt = (v: number) => {
+    // The group's driver runs 0..1; the shared phase functions read the whole
+    // timeline, so the driver is remapped into the group's own window first.
+    const t = win.from + Math.min(1, Math.max(0, v)) * (win.to - win.from);
+    return bento
+      ? bentoPhase(t, card.span, FEATURE_CARDS)
+      : cardPhase(t, index, columns, FEATURE_CARDS.length);
+  };
+
+  const opacity = useTransform(driver, (v) => phaseAt(v).opacity);
+  const y = useTransform(driver, (v) => phaseAt(v).y);
+  const scale = useTransform(driver, (v) => phaseAt(v).scale);
 
   // Reduced motion and the harness's pinned mode both want a plain value, not
   // a live one; the settled frame is the correct reduced-motion picture.
@@ -343,6 +497,7 @@ function WaveCard({
 
   return (
     <motion.li
+      ref={selfRef}
       className="fc-cell min-w-0"
       style={
         {
@@ -446,26 +601,117 @@ export default function FeatureCards({
    * stepping the cards; springing each card separately would let them drift
    * out of their diagonal.
    */
-  const trackRef = useRef<HTMLElement | null>(null);
-  const { scrollYProgress } = useScroll({
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+
+  /**
+   * The stage's natural height, measured.
+   *
+   * ⚠️ THE TRACK CANNOT BE A CONSTANT. A sticky child stops being sticky the
+   * moment its own bottom reaches its containing block's bottom, so the pin
+   * lasts exactly `track - stage` — and the stage is the section's real
+   * content, whose height nobody knows until it is laid out (six cards, six
+   * captures, three breakpoints, a `clamp()` heading). A guessed track that
+   * comes out shorter than the content gives a stage that never pins at all,
+   * which is indistinguishable from the sticky bug this file just fixed.
+   *
+   * Zero until measured, and a zero track height falls back to `auto`: the
+   * server and the first client frame render the section in plain flow, which
+   * is the correct no-JS picture.
+   */
+  const [stageHeight, setStageHeight] = useState(0);
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const ro = new ResizeObserver(() => {
+      const h = stage.getBoundingClientRect().height;
+      if (h > 0) setStageHeight((prev) => (Math.abs(prev - h) < 1 ? prev : h));
+    });
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, []);
+
+  /**
+   * ═══ TWO DRIVERS, BECAUSE THERE ARE TWO DIFFERENT MOTIONS ════════════════
+   * The heading and the first row arrive on a FROZEN frame — the stage is
+   * pinned, so their driver has to be the stage's pin, not the section's box.
+   * Rows 2 and 3 arrive the ordinary way, as the reader scrolls them into
+   * view after the stage lets go, which is the behaviour they already had.
+   */
+  const { scrollYProgress: trackScroll } = useScroll({
     target: trackRef,
-    offset: ["start 0.85", "start 0.28"],
+    offset: ["start start", "end end"],
   });
-  const progress = useSpring(scrollYProgress, {
-    stiffness: 140,
-    damping: 26,
-    mass: 0.5,
+
+  /**
+   * `trackScroll` spans `track - viewport`; the PIN is only the first
+   * `STAGE_HOLD` of that. Remapping by the measured ratio is what makes the
+   * first row finish exactly as the stage releases, at any content height.
+   */
+  const [viewport, setViewport] = useState(0);
+  useEffect(() => {
+    const sync = () => setViewport(window.innerHeight);
+    sync();
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, []);
+  const holdRatio = useMemo(() => {
+    const hold = (STAGE_HOLD_SVH / 100) * viewport;
+    const span = stageHeight + hold - viewport;
+    return span > 0 ? Math.min(1, hold / span) : 1;
+  }, [stageHeight, viewport]);
+
+  const stageRaw = useTransform(trackScroll, [0, holdRatio], [0, 1], {
+    clamp: true,
   });
-  const headingOpacity = useTransform(progress, [0, 0.22], [0, 1]);
-  const headingY = useTransform(progress, [0, 0.22], [WAVE_RISE_PX * 0.6, 0]);
+  const stageProgress = useSpring(stageRaw, WAVE_SPRING_CONFIG);
+
+  const headingOpacity = useTransform(stageProgress, [0, 0.22], [0, 1]);
+  const headingY = useTransform(
+    stageProgress,
+    [0, 0.22],
+    [WAVE_RISE_PX * 0.6, 0],
+  );
   const total = FEATURE_CARDS.length;
+
+  /** Each group's slice of the shared timeline. See `groupWindow`. */
+  const windows = useMemo(() => {
+    const bento = columns === BENTO_COLUMNS;
+    const duration = bento
+      ? bentoWaveDuration(FEATURE_CARDS)
+      : waveDuration(FEATURE_CARDS.length, columns);
+    const delayOf = (card: FeatureCard, i: number) =>
+      bento ? bentoDelay(card.span) : entranceDelay(i, columns);
+    const first: { delay: number }[] = [];
+    const rest: { delay: number }[] = [];
+    FEATURE_CARDS.forEach((card, i) => {
+      (isFirstRow(card, i, columns) ? first : rest).push({
+        delay: delayOf(card, i),
+      });
+    });
+    return {
+      first: groupWindow(first, duration),
+      rest: groupWindow(rest, duration),
+    };
+  }, [columns]);
 
   return (
     <section
-      className="relative isolate w-full overflow-hidden"
-      style={{ background: "#FFFFFF" }}
+      /* ⛔ NO `isolate`, NO `overflow-hidden`. Both were here and both broke
+         the pinned entrance outright — see the note above `CHECKER_TAIL_SVH`.
+         `overflowX: clip` keeps the horizontal safety without turning this
+         element into a scroll container, which is what `hidden` would do. */
+      className="relative w-full"
+      style={{
+        background: "#FFFFFF",
+        overflowX: "clip",
+        /* Pulled up onto the checkerboard's frozen white frame. This used to
+           be a wrapper `<div>` in `app/LandingClient.tsx`, left there only
+           because this file belonged to another agent; it lives on the section
+           now and the wrapper is deleted. */
+        marginTop: pinned ? undefined : SECTION_OVERLAP,
+      }}
       aria-labelledby="feature-cards-heading"
-      ref={trackRef}
     >
       {/* ⚠️ THIS BLOCK WAS ACCIDENTALLY DELETED ONCE, TOGETHER WITH THE WASH
           IT SAT NEXT TO, AND THE SECTION SILENTLY LOST ITS WHOLE LAYOUT —
@@ -534,6 +780,32 @@ export default function FeatureCards({
           section uses. `--landing-edge` is that container's own arithmetic,
           so this section's left edge lines up with the nav and the word stack
           at every width. */}
+      {/* ═══ THE TRACK AND THE STAGE ══════════════════════════════════════
+          The track reserves the scroll; the stage is what pins inside it. The
+          stage is TALLER than the frame it pins in — rows 2 and 3 hang below
+          the fold for the whole pin, which is exactly right: the reader sees a
+          still frame with the heading and the first row landing on it, and the
+          rest of the section arrives after the stage lets go.
+
+          ⚠️ THE STAGE CARRIES NO BACKGROUND. It has to be transparent, because
+          what it is pinned OVER is the checkerboard's own white frame; give it
+          a ground of its own and the two whites are two elements that can
+          disagree at a seam. It paints on top because it comes later in the
+          DOM and neither box makes a stacking context — nothing here needs a
+          `z-index`, and adding one is how this breaks next time. */}
+      <div
+        ref={trackRef}
+        style={{
+          height:
+            pinned || stageHeight === 0
+              ? undefined
+              : `calc(${stageHeight}px + ${STAGE_HOLD_SVH}svh)`,
+        }}
+      >
+        <div
+          ref={stageRef}
+          className={pinned ? undefined : "sticky top-[var(--nav-height)]"}
+        >
         <div
           className="w-full py-20 md:py-28"
           style={{
@@ -659,7 +931,13 @@ export default function FeatureCards({
               key={card.id}
               card={card}
               index={i}
-              progress={progress}
+              progress={stageProgress}
+              staged={isFirstRow(card, i, columns)}
+              window={
+                isFirstRow(card, i, columns)
+                  ? windows.first
+                  : cardWindow(card, i, columns)
+              }
               columns={columns}
               reduced={reduced}
               pinned={pinned}
@@ -673,6 +951,8 @@ export default function FeatureCards({
             />
           ))}
         </ul>
+      </div>
+        </div>
       </div>
     </section>
   );
