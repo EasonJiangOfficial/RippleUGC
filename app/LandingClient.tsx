@@ -18,6 +18,7 @@ import dynamic from "next/dynamic";
 import CheckerFlip from "@/components/landing/CheckerFlip";
 import FeatureCards from "@/components/landing/FeatureCards";
 import HallOfFame from "@/components/landing/HallOfFame";
+import UnderwaterGrid from "@/components/landing/UnderwaterGrid";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Zap, Rocket, Check, X, ArrowUp, Star } from "lucide-react";
@@ -539,11 +540,27 @@ function LandingPageBody() {
           frame it starts, and it bounds that against the checker's exported
           track length rather than against a number retyped here. Mounting it
           is all this line does now. */}
-      <FeatureCards />
-      {/* The Hall of Fame: white, the creators as a particle field on the
-          start side, "Made for UGC creators by a UGC creator" on the end
-          side (owner, 2026-09-03). Normal flow after the cards. */}
-      <HallOfFame />
+      {/* ── THE STILL DEEP ────────────────────────────────────────
+          One canvas behind BOTH white sections: a wiggly Firecrawl-style
+          guideline grid that the pointer ripples through, using the hero's own
+          wave sim. Owner, 2026-09-04: *"put the cursor as if the whole white
+          section is basically under water"* and *"there are lines intersecting
+          each other in the background. I want that but I want the lines to be
+          wiggly."*
+
+          ⛔ THE WRAPPER SETS NO `overflow`, NO `isolate` AND NO `transform`,
+          and it must not start: the feature cards' entrance is a sticky stage
+          and all three of those break it outright (FeatureCards.tsx documents
+          both failures at length). It is a bare `position: relative` box that
+          owns the white ground; see UnderwaterGrid.tsx for why the ground had
+          to move up here. */}
+      <UnderwaterGrid>
+        <FeatureCards />
+        {/* The Hall of Fame: white, the creators as a particle field on the
+            start side, "Made for UGC creators by a UGC creator" on the end
+            side (owner, 2026-09-03). Normal flow after the cards. */}
+        <HallOfFame />
+      </UnderwaterGrid>
 
       {/* ═══ EVERYTHING BETWEEN THE HERO AND PRICING WAS DELETED ═══════════
           Owner, 2026-09-03, walking down his own landing page a screenshot at

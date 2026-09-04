@@ -171,3 +171,26 @@ drains and the footage plays on from the frame it stopped on. Each is its own
 120svh of scroll, inserted (`WORD_STACK_INTERLUDES`), so the words' 400svh and
 the exit's 340svh, and both hand-offs, are untouched. Reduced motion: the three
 paragraphs as still navy panels, no rise, no drain.
+
+**The still deep is not empty water (owner ruling, 2026-09-04).** *"On the
+white sections, I feel like it's like too boring right now… on some websites,
+for example, Firecrawl, there are lines intersecting each other in the
+background. I want that but I want the lines to be wiggly."* · *"Put the cursor
+as if the whole white section is basically under water."* So the feature cards
+and the Hall of Fame share ONE ground — `components/landing/UnderwaterGrid.tsx`
+wraps both — carrying a Firecrawl-style guideline grid: hairlines of
+`--landing-blue` at 13% on a 108px cell with a dot at every crossing, and every
+line bent twice. Once statically, by a two-octave wobble a few pixels deep that
+drifts over about a minute, so nothing on the page is ruler-straight at depth;
+and once by the pointer, whose drag runs the HERO's height-field sim (the same
+`stepWaveField`, the same cell, damping, sponge and finger gain, mirrored in
+`underwater-grid-math.ts` and guarded against drift) and displaces the grid by
+its gradient — the ruling bends outward in rings exactly as the hero's
+thumbnails do. The grid is a distance field in the fragment shader, so there is
+no line geometry to bend; on a white ground a crest cannot be drawn brighter
+than the paper, so the caustic is carried as ink GAINED on the crest rather
+than light added. Rules that follow: the wrapper owns the white (its two
+sections hand their background back to it, which is why the canvas is visible
+at all) and it may never set `overflow`, `isolate` or `transform` — all three
+kill the feature cards' sticky stage. No WebGL2, or reduced motion, and the
+water is simply absent: plain white, or the static wiggly grid with no ripples.
