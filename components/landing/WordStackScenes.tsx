@@ -240,7 +240,7 @@ const DEVICE = {
    * keeps the corner circular at every render size.
    *
    * ⛔ EVERY NUMBER HERE IS MEASURED. Re-generate the asset and re-run
-   * `tmp/measure-phone.mjs`; nudging them by hand until it "looks right" is
+   * `scripts/measure-phone-cutout.mjs`; nudging them by hand until it "looks right" is
    * how a screen ends up a pixel proud of its own bezel at one breakpoint and
    * a pixel shy at another — which is the defect above, arrived at exactly
    * that way.
