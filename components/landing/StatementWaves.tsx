@@ -90,7 +90,7 @@ export function statementExit(trackProgress: number): number {
 /** One sticker: the file, its resting tilt, and the direction it twists. */
 /** `overlapEm`: how far the sticker sits over its neighbouring letter — a
  *  third of a glyph reads as "on the word"; a whole glyph reads as a typo. */
-type Sticker = { file: string; rest: number; twist: number; overlapEm: number; dropEm?: number };
+type Sticker = { file: string; rest: number; twist: number; overlapEm: number; dropEm?: number; sizeEm?: number };
 
 // Owner: *"The stickers look too 3D... The cash one is fine. The iPhone one
 // is fine. The play button, actually, turn it into an Instagram sticker. Also
@@ -101,9 +101,10 @@ type Sticker = { file: string; rest: number; twist: number; overlapEm: number; d
 const STICKERS: Record<"instagram" | "phone" | "coin" | "dollar", Sticker> = {
   // Sits low and barely over the ellipsis so all three dots stay visible.
   instagram: { file: "instagram.webp", rest: -6, twist: 7, overlapEm: 0.1, dropEm: 0.22 },
-  // Owner: *"the right one... iphone 15 blue"* — a flat front-and-back pair
-  // in the Blue finish (Higgsfield), our outline baked on like the others.
-  phone: { file: "phone.webp", rest: -5, twist: -7, overlapEm: 0.1 },
+  // Owner: *"the right one... iphone 15 blue"* — ONE phone from the back,
+  // three-quarter, powder-blue with the diagonal two-lens island (Higgsfield),
+  // our outline baked on like the others; Instagram-sized so the blue reads.
+  phone: { file: "phone.webp", rest: -5, twist: -7, overlapEm: 0.1, sizeEm: 1.15 },
   coin: { file: "coin.webp", rest: -4, twist: 8, overlapEm: 0.14 },
   dollar: { file: "dollar.webp", rest: 6, twist: -6, overlapEm: 0.2 },
 };
@@ -185,8 +186,9 @@ function StickerImg({
       tabIndex={hidden ? -1 : 0}
       data-phone-sticker={phone ? "" : undefined}
       data-rotate={phone ? sticker.rest : undefined}
-      className={`relative z-10 inline-block h-[1.05em] w-auto select-none align-middle outline-none [filter:drop-shadow(0_6px_10px_rgba(0,0,0,0.18))]`}
+      className="relative z-10 inline-block w-auto select-none align-middle outline-none [filter:drop-shadow(0_6px_10px_rgba(0,0,0,0.18))]"
       style={{
+        height: `${sticker.sizeEm ?? 1.05}em`,
         rotate: sticker.rest,
         opacity: hidden ? 0 : 1,
         [overlap === "start" ? "marginInlineStart" : "marginInlineEnd"]: `-${sticker.overlapEm}em`,
