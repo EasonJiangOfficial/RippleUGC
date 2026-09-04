@@ -37,6 +37,8 @@ const WaterRiverCanvas = dynamic(() => import("./WaterRiverCanvas"), {
  *  before each one. */
 const GL_REMOUNT_CAP = 3;
 const GL_REMOUNT_DELAY_MS = 1500;
+/** A canvas alive this long after `onReady` resets the loss count. */
+const GL_STABLE_RESET_MS = 10_000;
 
 export function HeroRivers() {
   const t = useEditorT("landing");
@@ -64,19 +66,48 @@ export function HeroRivers() {
       ),
     [],
   );
-  const onReady = useCallback(() => setGlReady(true), []);
   // A lost GPU context: show the DOM rivers again and remount the canvas under
   // a new key so it rebuilds its context and textures from scratch — after a
   // pause, and at most a few times. Right after a loss the browser can hand
   // out contexts that are born lost; remounting instantly on each one looped
   // forever (measured: hundreds of lost/remount pairs in 3s). Past the cap the
   // DOM rivers simply stay, which is the same picture as "no WebGL".
+  //
+  // The cap counts a BURST, not a session. Owner, 2026-09-03: *"the water
+  // effect on the hero section is no longer active for some reason"* — the
+  // dev log showed three lost/remount pairs during a stretch of hot reloads,
+  // after which the cap kept the water off for the rest of the visit even
+  // though the GPU had long recovered. So: a canvas that stays alive for
+  // `GL_STABLE_RESET_MS` earns the count back to zero, and once capped we try
+  // once more the next time the tab comes back into view.
   const [canvasKey, setCanvasKey] = useState(0);
   const lossCount = useRef(0);
+  const stableTimer = useRef<number | null>(null);
+  const onReady = useCallback(() => {
+    setGlReady(true);
+    if (stableTimer.current !== null) window.clearTimeout(stableTimer.current);
+    stableTimer.current = window.setTimeout(() => {
+      lossCount.current = 0;
+      stableTimer.current = null;
+    }, GL_STABLE_RESET_MS);
+  }, []);
   const onLost = useCallback(() => {
     setGlReady(false);
+    if (stableTimer.current !== null) {
+      window.clearTimeout(stableTimer.current);
+      stableTimer.current = null;
+    }
     lossCount.current += 1;
-    if (lossCount.current > GL_REMOUNT_CAP) return;
+    if (lossCount.current > GL_REMOUNT_CAP) {
+      const retryWhenVisible = () => {
+        if (document.visibilityState !== "visible") return;
+        document.removeEventListener("visibilitychange", retryWhenVisible);
+        lossCount.current = 0;
+        setCanvasKey((k) => k + 1);
+      };
+      document.addEventListener("visibilitychange", retryWhenVisible);
+      return;
+    }
     window.setTimeout(
       () => setCanvasKey((k) => k + 1),
       GL_REMOUNT_DELAY_MS * lossCount.current,
