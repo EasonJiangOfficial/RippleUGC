@@ -127,6 +127,22 @@ describe("the smallest tier that fits", () => {
     expect(out.recommended).not.toBe("lite");
   });
 
+  it("never says LITE INCLUDES editing, even for a month with no edits", () => {
+    // Owner, 2026-09-04: *"Editing is also not included in the Lite plan.
+    // Editing is only included in the Pro and Max plans."* The results table
+    // used to print `editingFit` in the value cell, and `editingFit` is TRUE
+    // for a Lite month that asks for 0 edits — so Lite read "Editing:
+    // Included". `editingIncluded` is the tier's own fact; `editingFit` stays
+    // the fit, and the two are asserted apart here so they cannot be
+    // conflated again.
+    const out = recommendPlan(needs({ posted: 30, edited: 0, deals: 1 }));
+    const byTier = Object.fromEntries(out.tiers.map((row) => [row.tier, row]));
+    expect(byTier.lite.editingIncluded).toBe(false);
+    expect(byTier.lite.editingFit).toBe(true); // the month fits; the plan still has no editing
+    expect(byTier.pro.editingIncluded).toBe(true);
+    expect(byTier.max.editingIncluded).toBe(true);
+  });
+
   it("EXCLUDES LITE the moment any editing is asked for", () => {
     // Editing is a PLAN entitlement, not a credit purchase — the same
     // predicate the publisher routes on (PLAN_PUBLISH_ROUTING).

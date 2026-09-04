@@ -28,6 +28,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import { createFakeMarketplacePrisma } from "@/lib/editor/__tests__/fake-marketplace-prisma";
+import { PLAN_UPGRADE_ACTION, planRefusalAction } from "@/lib/plan/refusal-action";
 
 const fake = createFakeMarketplacePrisma();
 const fakeRef = fake;
@@ -231,7 +232,14 @@ describe("POST /api/editing/requests/upload-url", () => {
       jsonReq({ filename: "clip.mp4", contentType: "video/mp4", sizeBytes: 4096 }),
     );
     expect(res.status).toBe(403);
-    expect((await res.json()).reason).toBe("PLAN_NOT_ELIGIBLE");
+    const body = await res.json();
+    expect(body.reason).toBe("PLAN_NOT_ELIGIBLE");
+    // 2026-09-04, owner: *"Editing is only included in the Pro and Max plans.
+    // If that's not reflected in the gating, the interface, and the pricing
+    // cards and stuff, make sure it's changed."* The refusal is ACTIONABLE:
+    // `planRefusalAction` turns this body into the "Choose a plan" button.
+    expect(body.upgradeRequired).toBe(true);
+    expect(planRefusalAction(body)).toEqual(PLAN_UPGRADE_ACTION);
     expect(s3.createSignedUploadUrl).not.toHaveBeenCalled();
     // Nothing in the credit system was created for a LITE user.
     expect(fake.credits.accounts.size).toBe(0);
@@ -443,7 +451,12 @@ describe("POST /api/editing/requests", () => {
       jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
     );
     expect(res.status).toBe(403);
-    expect((await res.json()).reason).toBe("PLAN_NOT_ELIGIBLE");
+    const body = await res.json();
+    expect(body.reason).toBe("PLAN_NOT_ELIGIBLE");
+    // The upsell half (owner, 2026-09-04: *"Editing is only included in the
+    // Pro and Max plans"*) — the sentence AND a way out.
+    expect(body.upgradeRequired).toBe(true);
+    expect(planRefusalAction(body)).toEqual(PLAN_UPGRADE_ACTION);
 
     // The proof that no credit code ran: `getOrCreateCreditAccount` would have
     // CREATED an account as a side effect of any balance read, and

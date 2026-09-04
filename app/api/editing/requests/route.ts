@@ -252,6 +252,14 @@ async function postHandler(req: NextRequest) {
       {
         error: blockerMessage(blocker),
         reason: blocker,
+        // The upsell half of a LITE refusal. Owner, 2026-09-04: *"Editing is
+        // only included in the Pro and Max plans. If that's not reflected in
+        // the gating, the interface, and the pricing cards and stuff, make
+        // sure it's changed."* `planRefusalAction` (lib/plan/refusal-action.ts)
+        // renders the "Choose a plan" button ONLY when the body says a plan
+        // change fixes it — without this flag the client showed the sentence
+        // and no way out.
+        ...(blocker === "PLAN_NOT_ELIGIBLE" ? { upgradeRequired: true } : {}),
         ...(blocker === "INSUFFICIENT_CREDITS"
           ? {
               requiredCredits: gate.requiredCredits,
@@ -339,6 +347,8 @@ async function postHandler(req: NextRequest) {
       {
         error: result.message,
         reason: result.reason,
+        // Same upsell flag as the readiness refusal above (owner, 2026-09-04).
+        ...(result.reason === "PLAN_NOT_ELIGIBLE" ? { upgradeRequired: true } : {}),
         // The buy-top-ups upsell needs these numbers.
         ...(result.requiredCredits !== undefined
           ? {

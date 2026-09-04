@@ -58,6 +58,13 @@ const PRO_GUARD = "requireProUser";
  * and must NOT call {@link PRO_GUARD}.
  */
 const FEATURE_ROW_GATES: Readonly<Record<string, readonly string[]>> = {
+  // 2026-09-04, owner: *"Editing is only included in the Pro and Max plans."*
+  // The row is `lite: false`, and these two routes are where LITE is refused
+  // (`isEditRequestEligiblePlan`, 403 PLAN_NOT_ELIGIBLE).
+  "Video editing done for you (auto-editing and editor requests)": [
+    "app/api/editing/requests/route.ts",
+    "app/api/editing/requests/upload-url/route.ts",
+  ],
   "Video inspiration scraper": [
     "app/api/inspiration/videos/route.ts",
     "app/api/inspiration/search/route.ts",

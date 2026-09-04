@@ -528,6 +528,25 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     max: boostedCampaignsCell("MAX"),
   },
   {
+    // ⬅️ ADDED 2026-09-04. Editing was only ever IMPLIED by the credits row
+    // below ("Credits for premium posting & editing"), so a buyer had to infer
+    // that Lite has no editing from Lite having no credits. Owner: *"Editing
+    // is also not included in the Lite plan. Editing is only included in the
+    // Pro and Max plans. If that's not reflected in the gating, the interface,
+    // and the pricing cards and stuff, make sure it's changed."*
+    //
+    // The cell is the plan fact, not a credit fact: PRO/MAX may hand a video
+    // to the editors (`isEditRequestEligiblePlan`, lib/editor/requests.ts) and
+    // LITE may not — `POST /api/editing/requests` answers it 403. It is NOT a
+    // boosted-deal perk either (owner, 2026-08-27: *"the auto editing isnt
+    // restricted to boosted campaigns … its restricted to plan tier"*).
+    feature: "Video editing done for you (auto-editing and editor requests)",
+    name: "Video editing done for you (auto-editing and editor requests)",
+    lite: false,
+    pro: true,
+    max: true,
+  },
+  {
     // ⬅️ RENAMED 2026-08-08. It read "Posts per day", which is the one thing it
     // is NOT: it counts the API rail only. A buyer comparing this row against
     // the credits row below has to be told which rail each one governs, or the

@@ -76,6 +76,10 @@ async function postHandler(req: NextRequest) {
         error:
           "Editing requests are available on the Pro and Max plans.",
         reason: "PLAN_NOT_ELIGIBLE",
+        // A plan change fixes this, so the client gets its "Choose a plan"
+        // button (owner, 2026-09-04: *"Editing is only included in the Pro
+        // and Max plans"*). Read by `planRefusalAction`.
+        upgradeRequired: true,
       },
       { status: 403 },
     );

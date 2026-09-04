@@ -1789,7 +1789,14 @@ async function patchHandler(
       // a stale tab or a direct API call. It must still refuse.
       if (!access.allowed) {
         return NextResponse.json(
-          { error: SEND_CLIPS_NO_DESTINATION_REASON },
+          // `reason` + `upgradeRequired` so this refusal is actionable like
+          // POST /api/editing/requests' — a plan change IS a way out (owner,
+          // 2026-09-04: *"Editing is only included in the Pro and Max plans"*).
+          {
+            error: SEND_CLIPS_NO_DESTINATION_REASON,
+            reason: "PLAN_NOT_ELIGIBLE",
+            upgradeRequired: true,
+          },
           { status: 403 },
         );
       }
@@ -1822,7 +1829,11 @@ async function patchHandler(
         // still not reach the pool. Fails closed on a missing User row.
         if (!isPoolEligiblePlan(plan)) {
           return NextResponse.json(
-            { error: SEND_CLIPS_NO_DESTINATION_REASON },
+            {
+              error: SEND_CLIPS_NO_DESTINATION_REASON,
+              reason: "PLAN_NOT_ELIGIBLE",
+              upgradeRequired: true,
+            },
             { status: 403 },
           );
         }
