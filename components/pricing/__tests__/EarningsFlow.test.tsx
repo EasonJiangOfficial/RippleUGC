@@ -146,6 +146,28 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     expect(inert).toHaveLength(FLOW_SCREENS.length - 1);
   });
 
+  it("⛳ THE STICKY BACK/NEXT BAR IS NAMED, SO IT CAN CROSSFADE WITH THE PLATE", () => {
+    /*
+     * ⬅️ ADDED 2026-09-04. The bar is painted from `--loud`, the same token
+     * each `[data-flow-ground="N"]` re-declares. A custom property is not
+     * interpolated, so without a `transition` of its own the bar SNAPPED to the
+     * destination colour in one frame and sat as a hard-edged unwashed band
+     * across the bottom of the stage for the whole ~600ms crossfade (measured
+     * on /pricing/decide: t=53ms bar rgb(2, 9, 58), section rgb(0, 47, 167)).
+     *
+     * The rule keyed on this attribute lives in app/globals.css and is pinned
+     * by app/__tests__/landing-typeform.test.ts. This half asserts the hook the
+     * rule needs actually ships, and that the bar is still the element painted
+     * from `--loud` — a bar restyled to a literal colour would go silently
+     * un-crossfaded again.
+     */
+    const { container } = render(<EarningsFlow />);
+    const bar = container.querySelector("[data-flow-bar]");
+    expect(bar).not.toBeNull();
+    expect(bar?.className).toContain("bg-[var(--loud)]");
+    expect(bar?.className).toContain("sticky");
+  });
+
   it("carries the count in the fieldset's ACCESSIBLE NAME, not only a live region", () => {
     // A live region and a focus move race each other and the loser is silence.
     const { container } = render(<EarningsFlow />);

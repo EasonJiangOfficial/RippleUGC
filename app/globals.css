@@ -2237,6 +2237,19 @@
       color calc(var(--duration-state) * 3) var(--flow-ease);
   }
 
+  /* ⛔ AND SO DOES THE STICKY BACK/NEXT BAR, ON THE SAME CLOCK. It is painted
+     from `--loud` too, and a custom property is NOT interpolated: re-declaring
+     `--loud` on the section moves the bar's resolved background in a single
+     frame while the section behind it crossfades. Measured on /pricing/decide
+     before this rule existed — at t=53ms after Next the bar was already
+     rgb(2, 9, 58) and the section still rgb(0, 47, 167), and the seam sat there
+     as a hard-edged unwashed band across the bottom ~85px of the stage until
+     t=752ms. Same duration, same easing, same token: the bar cannot drift from
+     the plate it sits on. ⛔ Never a literal ms here either. */
+  [data-flow-bar] {
+    transition: background-color calc(var(--duration-state) * 3) var(--flow-ease);
+  }
+
   /* GROUND 0 — the page's own Klein blue, and it is DECLARED rather than
      inherited. Inheriting it was right on the landing, where `.landing-quiz`
      already re-grounds `--loud` to Klein, and wrong on /pricing/decide, whose
@@ -2351,7 +2364,8 @@
 
        ⚠️ THE LOOK SURVIVES. The grounds, the ghost numerals, the display scale
        and the contrast are all untouched here. Only movement goes. */
-    [data-flow-ground] {
+    [data-flow-ground],
+    [data-flow-bar] {
       transition: none !important;
     }
     [data-flow-water] {

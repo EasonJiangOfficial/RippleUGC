@@ -173,10 +173,35 @@ describe("⛔ NO SCROLL-JACKING, at the page level", () => {
       expect(block, `ground ${g} repaints the accent`).toContain("--loud-link:");
     }
 
+    /*
+     * ⛳ THE STICKY BACK/NEXT BAR CROSSFADES ON THE SAME CLOCK AS THE PLATE.
+     *
+     * ⬅️ ADDED 2026-09-04 AFTER A MEASURED SEAM. The bar is painted from
+     * `--loud`, which each `[data-flow-ground="N"]` re-declares — and a custom
+     * property is NOT interpolated, so the bar resolved the destination colour
+     * in one frame while the section behind it crossfaded. On /pricing/decide,
+     * sampled: t=53ms bar rgb(2, 9, 58) / section rgb(0, 47, 167); the section
+     * did not arrive until t=752ms. That is ~700ms of a hard-edged, unwashed
+     * band across the bottom of the stage on every Next.
+     *
+     * ⛔ ITS DURATION IS DERIVED, NOT COPIED. A literal here is how the two
+     * halves drift apart again — which is the whole failure this pins.
+     */
+    expect(water).toContain("[data-flow-bar]");
+    const bar = water.slice(
+      water.indexOf("[data-flow-bar] {"),
+      water.indexOf("}", water.indexOf("[data-flow-bar] {")),
+    );
+    expect(bar).toContain("background-color");
+    expect(bar).toContain("var(--duration-state)");
+    expect(bar).not.toMatch(/\d+m?s\b/);
+
     const reduced = cssCode.slice(
       cssCode.indexOf("@media (prefers-reduced-motion: reduce)"),
     );
     expect(reduced).toContain("[data-flow-ground]");
+    // The bar stops crossfading with the ground it belongs to, not a beat after.
+    expect(reduced).toContain("[data-flow-bar]");
     expect(reduced).toContain("[data-flow-water]");
     expect(reduced).toContain("will-change: auto !important");
 

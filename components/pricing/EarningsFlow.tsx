@@ -105,7 +105,6 @@ import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   FLOW_ANSWER_DEFAULTS,
   FLOW_SCREENS,
-  NEED_SLIDER_MAX,
   REVEAL_STEP,
   TOTAL_SCREENS,
   readField,
@@ -455,9 +454,16 @@ export function EarningsFlow({
          tokens the whole stage is painted from, so ONE attribute re-grounds the
          plate, the hairlines, the chips and the ghost numeral together, and the
          crossfade is a `background-color`/`color` transition on
-         `--duration-state`. `0` declares nothing and is the mount's own ground
-         (Klein blue on the landing, the display plate's navy on
-         /pricing/decide), which is what keeps the two surfaces distinct. */
+         `--duration-state`.
+
+         ⚠️ ALL FOUR QUESTION GROUNDS ARE DECLARED, INDEX `0` INCLUDED. An
+         earlier draft let `0` inherit the mount's ground; that was right on the
+         landing (Klein) and wrong on /pricing/decide, whose mount is already
+         the navy index 1 paints — measured, steps 0 and 1 came back the same
+         colour and the first Next changed nothing but the motion. The ONE
+         screen that still keeps the mount's own ground is the reveal, which
+         `waterGroundFor` returns `WATER_GROUND_HOME` for and app/globals.css
+         declares nothing against. See components/pricing/flow/water.ts. */
       data-flow-ground={waterGroundFor(step, isReveal)}
       className="surface-display graticule relative w-full"
       style={
@@ -948,6 +954,18 @@ export function EarningsFlow({
         {/* ── Back / Next. STICKY, not fixed: fixed elements and the iOS
             keyboard are a known fight. ─────────────────────────────────── */}
         <div
+          /* ⛔ READ BY CSS SO THE BAR CROSSFADES WITH THE PLATE. It is painted
+             from `--loud`, the same token `[data-flow-ground="N"]` re-declares
+             on the section — but a custom property is not interpolated, so
+             without its own `transition` the bar SNAPPED to the destination
+             colour in one frame while the section behind it took the full
+             crossfade. Measured on /pricing/decide before the fix: at t=53ms
+             the bar was already rgb(2, 9, 58) and the section was still
+             rgb(0, 47, 167), and it stayed a hard-edged unwashed band across
+             the bottom of the stage for ~700ms of every Next. The rule lives
+             beside the ground's in app/globals.css and derives from the same
+             `--duration-state`, so the two can never drift apart. */
+          data-flow-bar=""
           className="sticky bottom-0 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--loud-hairline)] bg-[var(--loud)] py-4"
           /* F1: at 375 the Back/Next row sat flush on the bottom edge. 1rem
              was not enough clearance for a touch target on a phone, and on a
