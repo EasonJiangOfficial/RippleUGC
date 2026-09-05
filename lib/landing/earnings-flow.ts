@@ -827,6 +827,34 @@ export const NO_EDITING_BUDGET: PlanEditingBudget = Object.freeze({
  */
 export const MAX_UPLIFT_SHARE = 0.1;
 
+/**
+ * ⛳ HOW MUCH OF THE **FIND IDEAS** LEG EACH PLAN REALLY TAKES OFF THEM.
+ *
+ * Owner, 2026-09-04: *"why is pro and max the same"* and *"is there a piece of
+ * information you dont have thats making max and pro posting the same"*. There
+ * is, and this is it. The ideation leg is served by two different products:
+ * the INSPIRATION LIBRARY, which Pro and Max both get, and the AI RESEARCH
+ * AGENT, which is `RESEARCH_AGENT_PLANS` in lib/plan-entitlement.ts and is MAX
+ * ONLY. `PLAN_AUTOMATED_LEGS` cannot express that — it is a list, so a leg is
+ * in or out — and while it was the only dial, Pro and Max removed the same
+ * ideation minutes and the two tiers modelled identically whenever the credits
+ * happened to tie.
+ *
+ * ⛔ THIS FILE DOES NOT INVENT THE SPLIT. The owner has NOT yet said how much
+ * of the find-ideas time Pro saves WITHOUT the agent, and a number typed here
+ * would be exactly the "default wearing a calculation's clothes" that
+ * `GROWTH_FLOOR` was deleted for. So both sold tiers are set to the CURRENT
+ * behaviour — 1, the whole leg — and the constant exists so the day splits the
+ * moment the owner gives the number, in ONE place, read by the model and by
+ * the time bar's coverage.
+ *
+ * ⚠️ OWNER TO CONFIRM: on Pro the inspiration library without the research
+ * agent. The owner was asked on 2026-09-05; until he answers, Pro stays 1.
+ */
+export const IDEATION_COVERED_SHARE: Readonly<
+  Record<"free" | SoldTier, number>
+> = Object.freeze({ free: 0, lite: 0, pro: 1, max: 1 });
+
 /*
  * ⬅️ `minutesPerVideoOnPlan(input, plan)` DELETED 2026-09-04, with the credit
  * metering above. It subtracted EVERY automated leg including the edit one, so
@@ -886,6 +914,18 @@ export interface PlanVideoDay {
   maxEditedPerMonth: number;
   /** Videos a month this plan actually edits for them. */
   editedPerMonth: number;
+  /**
+   * ⛳ VIDEOS A MONTH THEY **ASKED** RIPPLE TO EDIT, against the month this
+   * plan gets them to. The time bar labels the edit leg "{covered} of
+   * {requested} edited for you" (owner, 2026-09-04: *"why is editing not
+   * covered and chekced off when max campaign allwos auto editing"*), and a
+   * label that quoted their stated ABSOLUTE against a bigger month would read
+   * as a shortfall the plan did not cause.
+   * ⛔ NOT the bar's geometry: the segment is drawn from
+   * {@link PlanVideoDay.coverage}, which is the minutes Ripple really takes,
+   * so the two halves still sum to `minutesPerVideoOnPlan`.
+   */
+  editsRequestedPerMonth: number;
   /**
    * 0..1 — `editedPerMonth / videosPerMonth`. The fraction of the EDIT leg
    * this plan really takes off them, which is what the time bar must draw.
@@ -947,8 +987,22 @@ export function computePlanVideoDay(
   // Minutes this plan takes off EVERY video whatever they asked for: posting
   // on every sold tier, plus ideation on the tiers with the library. Editing
   // is deliberately absent — it is bought below, one video at a time.
+  /**
+   * ⚠️ IDEATION IS A SHARE NOW, NOT A WHOLE LEG. See
+   * {@link IDEATION_COVERED_SHARE}: the research agent is MAX-only, so the two
+   * credit-metered tiers do not necessarily take the same find-ideas minutes.
+   * Posting stays whole — a post is posted or it is not.
+   */
+  const ideationCovered = automated.includes("ideate")
+    ? share01(IDEATION_COVERED_SHARE[plan])
+    : 0;
   const alwaysSaved = automated.reduce(
-    (sum, leg) => (leg === "edit" ? sum : sum + input.minutesPerLeg[leg]),
+    (sum, leg) =>
+      leg === "edit"
+        ? sum
+        : leg === "ideate"
+          ? sum + input.minutesPerLeg.ideate * ideationCovered
+          : sum + input.minutesPerLeg[leg],
     0,
   );
   /** `h` — one video, minus what the plan always covers, minus the edit leg. */
@@ -1001,9 +1055,11 @@ export function computePlanVideoDay(
       leg,
       leg === "edit"
         ? editCoverage
-        : automated.includes(leg)
-          ? 1
-          : 0,
+        : leg === "ideate"
+          ? ideationCovered
+          : automated.includes(leg)
+            ? 1
+            : 0,
     ]),
   ) as Record<VideoLeg, number>;
 
@@ -1030,6 +1086,7 @@ export function computePlanVideoDay(
     editedShare,
     maxEditedPerMonth,
     editedPerMonth,
+    editsRequestedPerMonth: Math.floor(videosPerMonth * editedShare),
     editCoverage,
     coverage,
     videosPerMonth,

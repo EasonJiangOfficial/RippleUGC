@@ -215,20 +215,22 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
      it, while a deal count is three or four real answers and a slider you
      have to aim at "5" is worse than a button that says 5. The deal chips are
      DERIVED from the tier caps themselves, so a cap change moves them. */
-  {
-    id: "posted",
-    field: { kind: "need", need: "posted" },
-    questionKey: "flow.question.posted",
-    hintKey: "flow.hint.posted",
-    chips: [],
-    control: "slider",
-    sliderMax: NEED_SLIDER_MAX,
-    min: NEED_LIMITS.posted.min,
-    max: NEED_LIMITS.posted.max,
-    suffixKey: "flow.field.videos.suffix",
-    inTimeChapter: false,
-    inPlanChapter: true,
-  },
+  /* ⬅️ THE "posted" SCREEN IS DELETED (2026-09-04), AND IT IS THE SAME FIX AS
+     THE ONE ABOVE. Owner, on the two needs questions: *"why are there 2 steps
+     with this when it's suppoesd to be just 1, boosting postina and warmup come
+     hand and hand"*, and, reading his own result: *"initially in the form I
+     said I can make 10 but its saying 5 without ripple? this is a bug"*.
+
+     It asked the volume a SECOND time, nine screens after screen one asked it,
+     and it opened on `NEED_DEFAULTS.posted` (5 a day x 30). Leaving that slider
+     alone — which is the whole "Next, Next, Next is a complete run" property —
+     told the recommender 150 a month while screen one had been told 300. The
+     answer is `derivePosted` in ./recommend: one volume, theirs.
+
+     ⚠️ `NeedKey` STILL CARRIES "posted" and `parseNeeds` still reads it, so an
+     answer set stored before today parses unchanged; `recommendPlan` simply
+     overwrites the field from the earnings half. ⛔ Do not delete it from the
+     shape — that would make every stored payload corrupt and re-run the form. */
   {
     id: "edited",
     field: { kind: "need", need: "edited" },

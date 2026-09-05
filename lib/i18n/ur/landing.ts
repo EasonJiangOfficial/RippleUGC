@@ -331,13 +331,11 @@ export const landing = {
 
   // ── پلان والا باب، اور اس سے بننے والی تجویز ────────────────────────────
   "flow.question.plan": "آپ Ripple سے کیا کروانا چاہتے ہیں؟",
-  "flow.question.posted": "مہینے میں کتنی ویڈیوز آپ کے لیے پوسٹ ہوں؟",
-  "flow.hint.posted": "ہر برانڈ، ہر پلیٹ فارم، سب ملا کر۔",
-  "flow.question.edited": "ان میں سے کتنی آپ کے لیے ایڈٹ ہوں؟",
+  "flow.question.edited": "مہینے میں کتنی ویڈیوز آپ کے لیے ایڈٹ ہوں؟",
   "flow.hint.edited":
     "کٹس، کیپشنز، آواز، ایکسپورٹ۔ یہ کام آپ نہیں کرتے، ہمیں سونپ دیتے ہیں۔",
   "flow.question.boosted":
-    "کتنی ویڈیوز وارم اپ کر کے آپ کے لیے پوسٹ کی جائیں؟",
+    "مہینے میں کتنی ویڈیوز وارم اپ کر کے آپ کے لیے پوسٹ کی جائیں؟",
   "flow.hint.boosted":
     "ہماری ٹیم اصلی فونز پر آپ کے اکاؤنٹس وارم اپ کرتی ہے، پھر آپ کے لیے پوسٹ کرتی ہے۔",
   "flow.question.deals": "آپ ایک ساتھ کتنی UGC ڈیلز چلاتے ہیں؟",
@@ -351,6 +349,10 @@ export const landing = {
     "{plan} روزانہ {posts} تک پوسٹ کرتا ہے، جو آپ کے روزانہ {videos} کو پورا کر دیتا ہے۔",
   "flow.plan.whyMax":
     "آپ روزانہ {proPosts} سے زیادہ پوسٹ کریں گے، جو Pro کی حد ہے، اس لیے Max۔",
+  "flow.plan.whyMaxDeals":
+    "آپ {deals} UGC ڈیل چلاتے ہیں اور Pro {proDeals} پر رک جاتا ہے، اس لیے Max۔",
+  "flow.plan.whyMaxBoosted":
+    "آپ {deals} بوسٹڈ ڈیل چلاتے ہیں۔ Max میں {maxIncluded} شامل ہیں، Pro میں {proIncluded} اور ہر اضافی کے لیے مہینے کے {credits} کریڈٹ لگتے ہیں، انہی کریڈٹ میں سے جو آپ کی ایڈٹنگ کے لیے ہیں۔",
   "flow.plan.fig.posts": "ویڈیوز ہر مہینے",
   "flow.plan.fig.edited": "آپ کے لیے ایڈٹ",
   "flow.plan.fig.boosted": "بوسٹڈ",
@@ -361,6 +363,7 @@ export const landing = {
   "flow.plan.col.boosted": "شامل بوسٹڈ ڈیلز",
   "flow.plan.col.editing": "آپ کے لیے ایڈیٹنگ",
   "flow.plan.col.credits": "مہینے کے کریڈٹس",
+  "flow.plan.dealsRoom": "{possible} کی گنجائش، آپ {asked} چلاتے ہیں",
   "flow.plan.creditsEdits": "آپ کی {asked} میں سے {edits} ایڈٹ کرتا ہے",
   "flow.plan.creditsEditsPack":
     "آپ کی {asked} میں سے {edits} ایڈٹ کرتا ہے، باقی کے لیے +{credits} پیک سے",
@@ -393,6 +396,10 @@ export const landing = {
   "flow.plan.boosted.yours": "مہینے میں {boosted} بوسٹڈ، {credits} کریڈٹس",
   "flow.plan.creditsHeading":
     "کریڈٹس کس کام آتے ہیں",
+  "flow.plan.credits.edits":
+    "{plan} پر آپ کے کریڈٹ مہینے میں آپ کی {covered} ویڈیوز ایڈٹ کرتے ہیں۔",
+  "flow.plan.credits.editsPack":
+    "{plan} پر آپ کے کریڈٹ مہینے میں آپ کی {covered} ویڈیوز ایڈٹ کرتے ہیں، اور باقی کے لیے {credits} کریڈٹ کا پیک کافی ہے۔",
   "flow.plan.credits.packs":
     "اور چاہیے؟ کریڈٹ پیک جتنا بڑا ہوگا، فی کریڈٹ اتنا ہی سستا پڑے گا۔",
 
@@ -493,6 +500,16 @@ export const landing = {
     "{cap} پر حد",
   "flow.jump.hoursBack":
     "ہر مہینے {hours} گھنٹے واپس۔",
+  "flow.jump.dealsHeading": "آپ کتنے UGC ڈیل چلا سکتے ہیں",
+  "flow.jump.dealsMore": "{plan} کے ساتھ آپ کی اپنی رفتار پر {count} مزید کی گنجائش۔",
+  "flow.jump.dealsSame":
+    "{plan} وہی ڈیل سنبھالتا ہے جو آپ ابھی چلاتے ہیں، اور ہر ایک میں زیادہ پوسٹ کرنے کی گنجائش دیتا ہے۔",
+  "flow.jump.dealsNone":
+    "اپنے ڈیل بتائیں، پھر دیکھیں کہ آپ کتنے مزید چلا سکتے ہیں۔",
+  "flow.jump.dealsMoreTiles": "+{count} مزید",
+  "flow.jump.editedOf": "{requested} میں سے {covered} آپ کے لیے ایڈٹ۔",
+  "flow.jump.editedNone":
+    "آپ نے ایڈٹنگ نہیں مانگی، اس لیے یہ آپ کے پاس رہتی ہے۔ جب چاہیں، {plan} آپ کے لیے ایڈٹ کرتا ہے۔",
   "flow.jump.moneyHeading":
     "اس سے کتنا بنتا ہے",
   "flow.cards.lead":

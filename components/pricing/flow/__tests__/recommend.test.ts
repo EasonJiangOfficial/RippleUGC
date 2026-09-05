@@ -19,6 +19,7 @@ import {
   NEED_LIMITS,
   RECOMMENDABLE_TIERS,
   clampNeeds,
+  derivePosted,
   parseNeeds,
   planEditingBudget,
   recommendPlan,
@@ -39,6 +40,7 @@ import {
 import {
   DAYS_PER_MONTH,
   FLOW_DEFAULTS,
+  IDEATION_COVERED_SHARE,
   MAX_UPLIFT_SHARE,
   PLAN_AUTOMATED_LEGS,
   computePlanVideoDay,
@@ -663,9 +665,16 @@ describe("the editing budget, and what it does to the pick", () => {
         row.tier,
       ).toBe(row.creditsNeeded);
       // ⛔ EACH PART IS PRICED THROUGH THE SAME TABLE THE LEDGER CHARGES.
+      /*
+       * ⚠️ `out.needs`, NOT THE RAW INPUT (2026-09-04). `posted` is DERIVED
+       * from the earnings answers now (`derivePosted`), and `clampNeeds` keeps
+       * `edited` a SUBSET of it — so a raw ask of 200 against a five-a-day
+       * month is really 150, and pricing the raw figure here would assert
+       * against a month the recommender never quoted.
+       */
       const usage = estimateCreditsFor({
-        premiumPosts: needs.boosted,
-        edits: needs.edited,
+        premiumPosts: out.needs.boosted,
+        edits: out.needs.edited,
         platforms: BOOSTED_PLATFORMS,
       });
       expect(row.creditsForEdits).toBe(usage.editCredits);
@@ -739,5 +748,213 @@ describe("the editing budget, and what it does to the pick", () => {
         platforms: BOOSTED_PLATFORMS,
       }).totalCredits,
     );
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ROUND THREE OF THE OWNER'S FEEDBACK (2026-09-04) — one describe per item,
+   and one test per RULE, named for the rule it pins.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+describe("⛳ THE VOLUME IS ASKED ONCE, AND `posted` IS DERIVED FROM IT", () => {
+  /*
+   * Owner: *"initially in the form I said I can make 10 but its saying 5
+   * without ripple? this is a bug"*, and, on the two needs questions: *"why
+   * are there 2 steps with this when it's suppoesd to be just 1, boosting
+   * postina and warmup come hand and hand"*.
+   */
+  it("derives the month from the volume answer, never from NEED_DEFAULTS", () => {
+    const ten: EarningsFlowInput = { ...FLOW_DEFAULTS, videosPerDay: 10 };
+    expect(derivePosted(ten)).toBe(10 * DAYS_PER_MONTH);
+    // ⛔ AND IT IS THE DEFAULT THAT LOSES, not the visitor's answer. This is
+    // the bug, in one assertion: `NEED_DEFAULTS.posted` is five a day.
+    const out = recommendPlan(NEED_DEFAULTS, ten);
+    expect(NEED_DEFAULTS.posted).not.toBe(out.needs.posted);
+    expect(out.needs.posted).toBe(10 * DAYS_PER_MONTH);
+    expect(out.postsPerDay).toBe(10);
+  });
+
+  it("moves the whole recommendation when only the volume answer moves", () => {
+    // "Today" is ALWAYS the volume answer, on every figure fed by either half.
+    for (const perDay of [1, 3, 5, 10, 20]) {
+      const out = recommendPlan(NEED_DEFAULTS, {
+        ...FLOW_DEFAULTS,
+        videosPerDay: perDay,
+      });
+      expect(out.needs.posted, `${perDay} a day`).toBe(perDay * DAYS_PER_MONTH);
+    }
+  });
+
+  it("still parses an OLD stored answer set that carried a posted answer", () => {
+    // Backward compatibility is not optional: every payload written before
+    // today has `posted` in it, and rejecting one re-runs the form for a
+    // returning visitor. It parses, and the field is simply overwritten.
+    const old = parseNeeds({ posted: 150, edited: 20, boosted: 0, deals: 2 });
+    expect(old).not.toBeNull();
+    expect(old!.posted).toBe(150);
+    expect(
+      recommendPlan(old!, { ...FLOW_DEFAULTS, videosPerDay: 10 }).needs.posted,
+    ).toBe(10 * DAYS_PER_MONTH);
+  });
+});
+
+describe("⛳ WHAT SEPARATES PRO FROM MAX, RULE BY RULE", () => {
+  /*
+   * Owner: *"why is pro and max the same"* and *"also is there a piece of
+   * information you dont have thats making max and pro posting the same"*.
+   * Three things do, and each gets its own test by name.
+   */
+  it("RULE 1 — the deal cap is a hard refusal, so more deals than Pro allows is Max", () => {
+    const deals = PLAN_LIMITS.pro.campaigns + 1;
+    const out = recommendPlan(
+      { ...NEED_DEFAULTS, edited: 0, boosted: 0, deals },
+      { ...FLOW_DEFAULTS, videosPerDay: 8 },
+    );
+    expect(out.tiers.find((t) => t.tier === "pro")!.dealsFit).toBe(false);
+    expect(out.recommended).toBe("max");
+    // ⛔ And the screen must be able to SAY it is the deals, not the posting.
+    expect(out.maxReason).toBe("deals");
+  });
+
+  it("RULE 2 — boosted deal slots past the tier's inclusion shrink its edit budget", () => {
+    /*
+     * A boosted DEAL past `INCLUDED_BOOSTED_CAMPAIGNS` is a RECURRING monthly
+     * charge out of the same allotment that pays for editing. PRO includes 1
+     * and MAX 3, so a creator running three boosted deals pays PRO for two of
+     * them every month — and until 2026-09-04 that charge was drawn on the
+     * spend bar and NOT taken out of the edit budget, so PRO's modelled day
+     * spent credits it had already committed.
+     */
+    /*
+     * ⚠️ THE ANSWER SET IS CHOSEN SO THE SLOT CHARGE IS THE **ONLY** THING
+     * SEPARATING THE TWO BUDGETS, and choosing it is not fiddling: a boosted
+     * DEAL is derived from the boosted SHARE of their month (module header),
+     * so two of two deals are boosted only when two thirds of the month is,
+     * and PRO must still have credits LEFT after the premium posts or the
+     * charge under test has nothing to bite. Thirty videos a month with twenty
+     * boosted across two deals is that shape.
+     */
+    const day: EarningsFlowInput = { ...FLOW_DEFAULTS, videosPerDay: 1 };
+    const needs = clampNeeds({
+      posted: derivePosted(day),
+      edited: derivePosted(day),
+      boosted: 20,
+      deals: 2,
+    });
+    const out = recommendPlan(needs, day);
+    expect(out.boostedDeals).toBeGreaterThan(INCLUDED_BOOSTED_CAMPAIGNS.PRO);
+    expect(out.boostedDeals).toBeLessThanOrEqual(INCLUDED_BOOSTED_CAMPAIGNS.MAX);
+
+    const extraOnPro =
+      out.boostedDeals - INCLUDED_BOOSTED_CAMPAIGNS.PRO;
+    const perEdit = estimateCreditsFor({
+      premiumPosts: 0,
+      edits: 1,
+      platforms: BOOSTED_PLATFORMS,
+    }).totalCredits;
+    const boostedCredits = estimateCreditsFor({
+      premiumPosts: needs.boosted,
+      edits: 0,
+      platforms: BOOSTED_PLATFORMS,
+    }).totalCredits;
+    // PRO's edit budget is what is LEFT after the slot charge, not before it.
+    expect(planEditingBudget(needs, "pro").maxEditedPerMonth).toBe(
+      Math.max(
+        0,
+        Math.floor(
+          (MONTHLY_CREDIT_ALLOTMENT.PRO -
+            boostedCredits -
+            extraOnPro * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH) /
+            perEdit,
+        ),
+      ),
+    );
+    // MAX includes all three, so it pays no slot charge at all…
+    expect(planEditingBudget(needs, "max").maxEditedPerMonth).toBe(
+      Math.max(
+        0,
+        Math.floor(
+          (MONTHLY_CREDIT_ALLOTMENT.MAX - boostedCredits) / perEdit,
+        ),
+      ),
+    );
+    // ⛔ AND THE CHARGE REALLY BITES: PRO's budget is strictly smaller than the
+    // same budget computed WITHOUT the slot charge. This is the assertion that
+    // fails if the subtraction is ever removed again.
+    expect(planEditingBudget(needs, "pro").maxEditedPerMonth).toBeLessThan(
+      Math.floor((MONTHLY_CREDIT_ALLOTMENT.PRO - boostedCredits) / perEdit),
+    );
+    // …and the two tiers therefore do NOT model the same day.
+    expect(out.videosPerDay.pro).not.toBe(out.videosPerDay.max);
+    // ⛳ THE SCREEN CAN NAME THE REASON, which is the owner's *"is there a
+    // piece of information you dont have thats making max and pro posting the
+    // same"* answered out loud rather than only in the arithmetic.
+    expect(out.recommended).toBe("max");
+    expect(out.maxReason).toBe("boosted");
+  });
+
+  it("RULE 3 — the ideation share is a named constant per plan, read by the model", () => {
+    /*
+     * The research agent is MAX-only (`RESEARCH_AGENT_PLANS`), and
+     * `PLAN_AUTOMATED_LEGS` cannot express a partial leg. ⚠️ THIS TEST PINS
+     * THE MECHANISM, NOT A SPLIT: the owner has not said how much of the
+     * find-ideas time Pro saves without the agent, so both sold tiers are set
+     * to the CURRENT behaviour and the constant is what makes the day split
+     * the moment he answers.
+     */
+    expect(IDEATION_COVERED_SHARE.lite).toBe(0);
+    expect(IDEATION_COVERED_SHARE.pro).toBeGreaterThan(0);
+    expect(IDEATION_COVERED_SHARE.max).toBe(1);
+    expect(IDEATION_COVERED_SHARE.max).toBeGreaterThanOrEqual(
+      IDEATION_COVERED_SHARE.pro,
+    );
+    // ⛔ THE BAR READS IT. `coverage.ideate` is the constant, not a boolean.
+    for (const tier of ["pro", "max"] as const) {
+      expect(
+        computePlanVideoDay(FLOW_DEFAULTS, tier).coverage.ideate,
+      ).toBe(IDEATION_COVERED_SHARE[tier]);
+    }
+  });
+});
+
+describe("⛳ THE DEALS STORY — their own per-deal rate, and what each plan carries", () => {
+  /*
+   * Owner: *"whats this info used for, the monthly amount of vids is divided
+   * across these deals, do you meanion how many more ugc deals a person can
+   * onboard and how many more vids they can do a day with ripple if they used
+   * it? Say a ugc deal makes them post 3 vids a day, thats the basline you
+   * should do calculations from"*.
+   */
+  it("divides THEIR day by THEIR deals, never by a constant", () => {
+    const day: EarningsFlowInput = { ...FLOW_DEFAULTS, videosPerDay: 6 };
+    const out = recommendPlan({ ...NEED_DEFAULTS, deals: 2 }, day);
+    expect(out.perDealRate).toBe(6 / 2);
+    for (const tier of SOLD_TIERS) {
+      expect(out.dealsPossible[tier], tier).toBe(
+        Math.min(
+          Math.floor(out.videosPerDay[tier] / out.perDealRate),
+          PLAN_LIMITS[tier].campaigns,
+        ),
+      );
+    }
+  });
+
+  it("never exceeds the tier's own campaign cap", () => {
+    const day: EarningsFlowInput = { ...FLOW_DEFAULTS, videosPerDay: 20 };
+    const out = recommendPlan({ ...NEED_DEFAULTS, deals: 1 }, day);
+    expect(out.dealsPossible.lite).toBeLessThanOrEqual(
+      PLAN_LIMITS.lite.campaigns,
+    );
+    expect(out.dealsPossible.pro).toBeLessThanOrEqual(PLAN_LIMITS.pro.campaigns);
+    // MAX is uncapped, so its figure is whatever the day divides into.
+    expect(Number.isFinite(out.dealsPossible.max)).toBe(true);
+  });
+
+  it("tells no deals story at all when they told us no deals", () => {
+    // ⛔ `videosPerDay / 0` is Infinity, and four columns of it is not a
+    // graphic. The beat asks for the answer instead.
+    const out = recommendPlan({ ...NEED_DEFAULTS, deals: 0, boosted: 0 }, FLOW_DEFAULTS);
+    expect(out.perDealRate).toBe(0);
+    expect(Object.values(out.dealsPossible).every((n) => n === 0)).toBe(true);
   });
 });

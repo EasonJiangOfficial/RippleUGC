@@ -171,6 +171,45 @@ export function clampNeeds(needs: PlanNeeds): PlanNeeds {
 }
 
 /**
+ * ⛳ `posted` IS DERIVED FROM THE VOLUME ANSWER. IT IS NOT ASKED (2026-09-04).
+ *
+ * Owner, reading his own run: *"initially in the form I said I can make 10 but
+ * its saying 5 without ripple? this is a bug"*, and, on the two needs
+ * questions: *"why are there 2 steps with this when it's suppoesd to be just
+ * 1, boosting postina and warmup come hand and hand"*.
+ *
+ * Both are the same defect. The form asked the volume TWICE — "How many videos
+ * do you make in a day?" on screen one and "How many videos a month do you
+ * want posted for you?" nine screens later — and the second one opened on
+ * `FLOW_DEFAULTS.videosPerDay * DAYS_PER_MONTH`, i.e. 150, i.e. FIVE A DAY. A
+ * visitor who answered ten and left the slider alone had a form that believed
+ * both, and every figure fed by the plan half quoted the default rather than
+ * their answer.
+ *
+ * There is only one volume now: theirs. ⛔ Never a default, never a second
+ * question, and never `NEED_DEFAULTS.posted` on any surface that holds the
+ * earnings answers.
+ */
+export function derivePosted(day: EarningsFlowInput): number {
+  const perDay = Math.max(0, Math.round(day.videosPerDay));
+  return Math.min(NEED_LIMITS.posted.max, perDay * DAYS_PER_MONTH);
+}
+
+/**
+ * How many of their deals are boosted. See the module header for the
+ * derivation; this is that one line, exported because {@link planEditingBudget}
+ * has to charge for the ones past the tier's inclusion and
+ * {@link recommendPlan} has to report the count.
+ */
+export function boostedDealsFor(needs: PlanNeeds): number {
+  if (needs.posted <= 0 || needs.boosted <= 0) return 0;
+  return Math.min(
+    needs.deals,
+    Math.ceil((needs.deals * needs.boosted) / needs.posted),
+  );
+}
+
+/**
  * Shape check for a stored answer set, field by field. A missing or non-finite
  * field is CORRUPTION, not a default: it returns null and the form re-runs.
  * ⛔ Do not use `clampNeeds` for this — it would turn `{posted: "banana"}`
@@ -268,6 +307,25 @@ export function planEditingBudget(
     edits: 0,
     platforms: BOOSTED_PLATFORMS,
   }).totalCredits;
+  /**
+   * ⛳ AND THE BOOSTED **DEAL SLOTS**, WHICH IS THE SECOND THING THAT SEPARATES
+   * PRO FROM MAX (2026-09-04). Owner: *"is there a piece of information you
+   * dont have thats making max and pro posting the same"*.
+   *
+   * There was. A boosted DEAL past the tier's included count is a RECURRING
+   * monthly charge (`BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`) and PRO includes one
+   * against MAX's three — so a creator running three boosted deals pays PRO for
+   * two of them every month out of the same 90 credits that were going to buy
+   * the editing. It was already priced in `TierFit.creditsForDeals` and drawn
+   * on the spend bar; it was NOT taken out of the edit budget, so PRO's
+   * modelled day was spending credits it had already committed.
+   * ⛔ Priced through `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`, never by hand.
+   */
+  const extraBoostedDeals = Math.max(
+    0,
+    boostedDealsFor(needs) - INCLUDED_BOOSTED_CAMPAIGNS[tierKey(tier)],
+  );
+  const dealCredits = extraBoostedDeals * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
   // `null` for a tier outside the credit system (LITE), which is exactly
   // "can edit nothing" here — and `PLAN_AUTOMATED_LEGS` already agrees.
   const included = monthlyCreditAllotment(tierKey(tier) as PrismaPlan) ?? 0;
@@ -275,7 +333,10 @@ export function planEditingBudget(
     editedShare: needs.posted > 0 ? needs.edited / needs.posted : 0,
     maxEditedPerMonth:
       perEdit > 0
-        ? Math.max(0, Math.floor((included - boostedCredits) / perEdit))
+        ? Math.max(
+            0,
+            Math.floor((included - boostedCredits - dealCredits) / perEdit),
+          )
         : 0,
   };
 }
@@ -386,6 +447,33 @@ export interface Recommendation {
   /** Deals that must be boosted. See the module header for the derivation. */
   boostedDeals: number;
   /**
+   * ⛳ VIDEOS A DAY ONE OF THEIR DEALS TAKES, OUT OF THEIR OWN TWO ANSWERS.
+   *
+   * Owner, 2026-09-04, on the deals question: *"whats this info used for, the
+   * monthly amount of vids is divided across these deals, do you meanion how
+   * many more ugc deals a person can onboard and how many more vids they can do
+   * a day with ripple if they used it? Say a ugc deal makes them post 3 vids a
+   * day, thats the basline you should do calculations from"*.
+   *
+   * So the baseline is theirs: `videosPerDay / deals`. ⛔ NOT a constant — the
+   * owner's "3 vids a day" is an ILLUSTRATION of the shape, and typing it here
+   * would be the same defect as `GROWTH_FLOOR`. `0` when they told us no deals,
+   * and the beat then asks for the answer instead of drawing a division by it.
+   */
+  perDealRate: number;
+  /**
+   * How many deals of that size each tier's day could carry, capped by the
+   * tier's own `PLAN_LIMITS[tier].campaigns`. MAX is uncapped, so its figure is
+   * whatever the day divides into.
+   */
+  dealsPossible: Readonly<Record<SoldTier, number>>;
+  /**
+   * ⛳ WHY THE PICK IS MAX, when it is — so beat two's one line can say which
+   * of the three real ceilings PRO ran into rather than always claiming the
+   * posting one. `null` on a PRO pick.
+   */
+  maxReason: "deals" | "posts" | "boosted" | null;
+  /**
    * Credits the BOOSTED half of their month costs, alone — the premium posts
    * and nothing else. The plan beat says "you asked for {n} boosted videos,
    * that is {these} credits", and separating it from `creditsNeeded` (which
@@ -430,7 +518,17 @@ export function recommendPlan(
   input: PlanNeeds,
   day?: EarningsFlowInput,
 ): Recommendation {
-  const needs = clampNeeds(input);
+  /**
+   * ⛳ THEIR VOLUME ANSWER WINS, ALWAYS. `posted` is no longer a question (see
+   * {@link derivePosted}); when the earnings half is in hand it is computed
+   * from it, and a stored `posted` from an older payload is overwritten rather
+   * than believed. Without the earnings half there is nothing to derive from
+   * and the stored figure stands — the same fallback `uncappedVideosPerDay`
+   * already takes.
+   */
+  const needs = clampNeeds(
+    day ? { ...input, posted: derivePosted(day) } : input,
+  );
   const postsPerDay = Math.ceil(needs.posted / DAYS_PER_MONTH);
   /**
    * ⛳ THE DAY EACH TIER GETS THEM TO, out of the four minute answers. When the
@@ -461,10 +559,25 @@ export function recommendPlan(
   const maxEditedPerMonth = Object.fromEntries(
     SOLD_TIERS.map((tier) => [tier, planEditingBudget(needs, tier).maxEditedPerMonth]),
   ) as Record<SoldTier, number>;
-  const boostedDeals =
-    needs.posted > 0 && needs.boosted > 0
-      ? Math.min(needs.deals, Math.ceil((needs.deals * needs.boosted) / needs.posted))
-      : 0;
+  const boostedDeals = boostedDealsFor(needs);
+  /**
+   * ⛳ THE DEALS STORY. Their own per-deal rate, then how many deals of that
+   * size each tier could carry — the day it gets them to, divided by the rate,
+   * and never past the tier's own campaign cap.
+   */
+  const perDealRate =
+    day && needs.deals > 0 ? day.videosPerDay / needs.deals : 0;
+  const dealsPossible = Object.fromEntries(
+    SOLD_TIERS.map((tier, i) => [
+      tier,
+      perDealRate > 0
+        ? Math.min(
+            Math.floor((days[i]?.videosPerDay ?? postsPerDay) / perDealRate),
+            PLAN_LIMITS[tier].campaigns,
+          )
+        : 0,
+    ]),
+  ) as Record<SoldTier, number>;
   const platforms = BOOSTED_PLATFORMS;
   const boostedCredits = estimateCreditsFor({
     premiumPosts: needs.boosted,
@@ -565,6 +678,27 @@ export function recommendPlan(
       ? last
       : smallest;
 
+  /**
+   * ⛳ WHICH CEILING PRO RAN INTO. Owner, 2026-09-04: *"why is pro and max the
+   * same"*. When the answer is MAX the screen owes a reason, and "you post more
+   * than Pro allows" is only ONE of the three that can be true — a deal count
+   * past `PLAN_LIMITS.pro.campaigns` and a boosted-deal count past what PRO
+   * includes are the other two, and both are read from the tier's own row
+   * rather than guessed. ⛔ Order is stated, not incidental: the deal cap is a
+   * hard refusal, posting is a hard refusal, boosted slots are a bill.
+   */
+  const proRow = tiers.find((t) => t.tier === "pro");
+  const maxReason: Recommendation["maxReason"] =
+    pick.tier !== "max" || !proRow
+      ? null
+      : !proRow.dealsFit
+        ? "deals"
+        : !proRow.postsFit
+          ? "posts"
+          : boostedDeals > proRow.boostedIncluded
+            ? "boosted"
+            : null;
+
   return {
     needs,
     postsPerDay,
@@ -572,6 +706,9 @@ export function recommendPlan(
     videosPerDay,
     maxEditedPerMonth,
     boostedDeals,
+    perDealRate,
+    dealsPossible,
+    maxReason,
     boostedCredits,
     platforms,
     tiers,

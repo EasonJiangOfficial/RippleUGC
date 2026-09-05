@@ -362,14 +362,12 @@ export const landing = {
   // ── Ang reveal ─────────────────────────────────────────────────────────
   // ── Ang kabanata ng plan, at ang rekomendasyong hinuhugot dito ──────────
   "flow.question.plan": "Ano ang gusto mong gawin ng Ripple para sa iyo?",
-  "flow.question.posted":
-    "Ilang video kada buwan ang gusto mong i-post para sa iyo?",
-  "flow.hint.posted": "Lahat ng brand, lahat ng platform, pinagsama-sama.",
-  "flow.question.edited": "Ilan doon ang gusto mong i-edit para sa iyo?",
+  "flow.question.edited":
+    "Ilang video kada buwan ang gusto mong i-edit para sa iyo?",
   "flow.hint.edited":
     "Mga cut, caption, tunog, export. Ipinapasa sa amin, hindi ikaw ang gagawa.",
   "flow.question.boosted":
-    "Ilan ang gusto mong i-warm-up at i-post para sa iyo?",
+    "Ilang video kada buwan ang gusto mong i-warm-up at i-post para sa iyo?",
   "flow.hint.boosted":
     "Pinapainit ng team namin ang mga account mo sa totoong telepono, tapos kami na ang nagpo-post para sa iyo.",
   "flow.question.deals": "Ilang UGC deal ang sabay mong hawak?",
@@ -383,6 +381,10 @@ export const landing = {
     "Nagpo-post ang {plan} ng hanggang {posts} kada araw, sakto sa {videos} kada araw na dadalhin nito sa iyo.",
   "flow.plan.whyMax":
     "Hihigit ka sa {proPosts} kada araw na limitasyon ng Pro, kaya Max.",
+  "flow.plan.whyMaxDeals":
+    "May {deals} kang UGC deal at humihinto ang Pro sa {proDeals}, kaya Max.",
+  "flow.plan.whyMaxBoosted":
+    "May {deals} kang boosted deal. Kasama na sa Max ang {maxIncluded}, kasama sa Pro ang {proIncluded} at may bayad na {credits} credit kada buwan sa bawat sobra, mula sa parehong credit na pambayad sa pag-edit mo.",
   "flow.plan.fig.posts": "video kada buwan",
   "flow.plan.fig.edited": "ie-edit para sa iyo",
   "flow.plan.fig.boosted": "boosted",
@@ -393,6 +395,7 @@ export const landing = {
   "flow.plan.col.boosted": "Kasamang boosted deal",
   "flow.plan.col.editing": "Pag-edit na ginagawa para sa iyo",
   "flow.plan.col.credits": "Credit kada buwan",
+  "flow.plan.dealsRoom": "Kasya ang {possible}, {asked} ang hawak mo",
   "flow.plan.creditsEdits": "Mag-eedit ng {edits} sa {asked} mo",
   "flow.plan.creditsEditsPack":
     "Mag-eedit ng {edits} sa {asked} mo, +{credits} mula sa pack",
@@ -425,6 +428,10 @@ export const landing = {
   "flow.plan.boosted.yours": "{boosted} boosted kada buwan, {credits} credit",
   "flow.plan.creditsHeading":
     "Para saan ang credits",
+  "flow.plan.credits.edits":
+    "Sa {plan}, ine-edit ng credits mo ang {covered} sa mga video mo kada buwan.",
+  "flow.plan.credits.editsPack":
+    "Sa {plan}, ine-edit ng credits mo ang {covered} sa mga video mo kada buwan, at sasagutin ng {credits} credit na pack ang natitira.",
   "flow.plan.credits.packs":
     "Kulang pa? Mas malaki ang credit pack, mas mura kada credit.",
 
@@ -525,6 +532,16 @@ export const landing = {
     "Hanggang {cap} lang",
   "flow.jump.hoursBack":
     "{hours} oras na bumabalik kada buwan.",
+  "flow.jump.dealsHeading": "Mga UGC deal na kaya mong hawakan",
+  "flow.jump.dealsMore": "May puwang pa para sa {count} sa {plan}, sa sarili mong ritmo.",
+  "flow.jump.dealsSame":
+    "Kaya ng {plan} ang mga deal na hawak mo ngayon, may puwang pang mag-post nang mas marami sa bawat isa.",
+  "flow.jump.dealsNone":
+    "Sabihin mo ang bilang ng deal mo para makita kung ilan pa ang kaya mo.",
+  "flow.jump.dealsMoreTiles": "+{count} pa",
+  "flow.jump.editedOf": "{covered} sa {requested} ang ie-edit para sa iyo.",
+  "flow.jump.editedNone":
+    "Hindi ka humingi ng pag-edit, kaya sa iyo pa rin ito. Ie-edit ito ng {plan} para sa iyo kahit kailan mo gusto.",
   "flow.jump.moneyHeading":
     "Magkano ang kita niyan",
   "flow.cards.lead":

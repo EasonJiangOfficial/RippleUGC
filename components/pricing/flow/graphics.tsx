@@ -161,6 +161,7 @@ export function TimeSplit({
   planName,
   todayMinutes,
   planMinutes,
+  editedLabel = null,
 }: {
   t: Translator<"landing">;
   /** In the order they happen: ideate, film, edit, post. */
@@ -183,6 +184,16 @@ export function TimeSplit({
   planName: string;
   todayMinutes: number;
   planMinutes: number;
+  /**
+   * ⛳ "{covered} of {requested} edited for you", or null when they asked for
+   * none. Owner, 2026-09-04: *"why is editing not covered and chekced off when
+   * max campaign allwos auto editing"* — the segment was drawn honestly and
+   * read as a refusal, because the picture had no way to say WHAT was covered.
+   * ⛔ IT IS A LABEL, NOT THE GEOMETRY. The edit segment is still split by
+   * `coverage.edit`, the minutes Ripple really takes, so the two halves sum to
+   * `planMinutes`; this sentence is what turns that split into a fact.
+   */
+  editedLabel?: string | null;
 }) {
   const LEG_LABEL: Record<VideoLeg, MessageKey<"landing">> = {
     ideate: "flow.jump.leg.ideate",
@@ -237,7 +248,15 @@ export function TimeSplit({
                   : `1px solid var(--loud)`,
             }}
           >
-            {off && done >= CLAIM_MIN_SHARE ? (
+            {/* ⛳ THE EDIT LEG IS EXEMPT FROM {@link CLAIM_MIN_SHARE}, AND THAT
+                IS THE OWNER'S ITEM 5 (2026-09-04): *"why is editing not
+                covered and chekced off when max campaign allwos auto
+                editing"*. The threshold exists so a 2% sliver does not float a
+                tick on a leg nobody would call covered — but the edit leg now
+                carries its OWN label under the bar saying exactly how many of
+                their videos are edited for them, so the tick is not an
+                unqualified claim there; it is the key to a labelled figure. */}
+            {off && (leg === "edit" || done >= CLAIM_MIN_SHARE) ? (
               <Check
                 className="h-3 w-3 shrink-0 text-[var(--loud-link)]"
                 aria-hidden="true"
@@ -398,6 +417,14 @@ export function TimeSplit({
         />
         {t("flow.jump.rippleDoes")}
       </p>
+      {editedLabel ? (
+        <p
+          data-flow-edited-label=""
+          className="nums mt-1 text-body-sm text-[var(--loud-muted)]"
+        >
+          {editedLabel}
+        </p>
+      ) : null}
       {/* The scale is stated for a screen reader, which cannot see a width. */}
       <p className="sr-only">
         {t("flow.jump.timeSummary", {
@@ -525,6 +552,123 @@ export function VideosADay({
             {c.capped && c.cap ? (
               <p className="nums mt-2 text-micro uppercase tracking-[0.12em] text-[var(--loud-muted)]">
                 {t("flow.jump.capMark", { cap: c.cap })}
+              </p>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   BEAT ONE (c) — UGC DEALS YOU COULD RUN
+   ══════════════════════════════════════════════════════════════════════════ */
+
+export interface DealColumn {
+  key: string;
+  label: string;
+  /** Deals of THEIR OWN size this column can carry. */
+  deals: number;
+  recommended?: boolean;
+}
+
+/**
+ * The most tiles drawn before the count stops being a picture and starts being
+ * a wall. ⛳ A LAYOUT BOUND, NOT A LIMIT ON THE ANSWER: the figure above the
+ * tiles is always the real number, and MAX's deal cap is `Infinity`, so a
+ * generous per-deal rate can legitimately produce a two-figure count. Past
+ * this the row draws the cap's worth and the figure carries the rest.
+ */
+const MAX_DEAL_TILES = 12;
+
+/**
+ * ⛳ THE DEALS STORY, AS FOUR COUNTS OF TILES (2026-09-04).
+ *
+ * Owner, on the deals question: *"whats this info used for, the monthly amount
+ * of vids is divided across these deals, do you meanion how many more ugc
+ * deals a person can onboard and how many more vids they can do a day with
+ * ripple if they used it? Say a ugc deal makes them post 3 vids a day, thats
+ * the basline you should do calculations from"*.
+ *
+ * So the question now pays for itself: their videos a day divided by their
+ * deals is what ONE deal costs them, and each plan's day divided by that is
+ * how many deals of the same size it could carry. Drawn as tiles rather than
+ * as four more numerals because the claim is "more of these", and a count of
+ * objects says that in one look; the tiles past TODAY's count are the accent,
+ * so the extra ones are the thing the eye lands on.
+ *
+ * ⛔ NOTHING IS COMPUTED HERE. `recommendPlan(...).dealsPossible` is the
+ * source, capped there by `PLAN_LIMITS[tier].campaigns`.
+ */
+export function DealsPossible({
+  t,
+  columns,
+  today,
+}: {
+  t: Translator<"landing">;
+  columns: readonly DealColumn[];
+  /** Deals they run right now — the count the accent tiles begin after. */
+  today: number;
+}) {
+  return (
+    <div
+      data-flow-deals=""
+      className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4"
+    >
+      {columns.map((c) => {
+        const drawn = Math.min(c.deals, MAX_DEAL_TILES);
+        return (
+          <div key={c.key} data-deal-column={c.key} className="flex flex-col">
+            <p
+              className={`nums font-display font-[700] leading-[0.85] tracking-[-0.02em] text-[clamp(2rem,4.5vw,3.25rem)] ${
+                c.recommended
+                  ? "text-[var(--loud-link)]"
+                  : "text-[var(--loud-text)]"
+              }`}
+              dir="ltr"
+            >
+              {c.deals}
+            </p>
+            <p className="mt-1 text-body-sm text-[var(--loud-muted)]">
+              {c.label}
+            </p>
+            {/* ⚠️ `aria-hidden`: the figure above IS the value, and twelve
+                squares in the accessibility tree are twelve announcements of
+                nothing. The tiles wrap, so a wide count grows downwards rather
+                than off the column. */}
+            {/* ⚠️ `max-w-[7rem]` AND A FLOOR, BOTH MEASURED. The width is
+                {@link VideosADay}'s own column so the two graphics stack as
+                one pair rather than as two grids that nearly line up; the
+                floor keeps four columns of different counts on one baseline,
+                which is what stops a two-tile column reading as a broken one.
+                24px squares: at 14px the accent tile and the ink tile were the
+                same mark at arm's length, which is the whole claim lost. */}
+            <div
+              aria-hidden="true"
+              className="mt-4 flex min-h-[3.5rem] w-full max-w-[7rem] flex-wrap content-start gap-1.5"
+            >
+              {Array.from({ length: drawn }, (_, i) => (
+                <span
+                  key={i}
+                  className="h-6 w-6"
+                  style={{
+                    background: i < today ? ink(38) : "var(--loud-link)",
+                  }}
+                />
+              ))}
+              {c.deals === 0 ? (
+                <span
+                  className="h-6 w-6"
+                  style={{ border: `1px dashed var(--loud-hairline)` }}
+                />
+              ) : null}
+            </div>
+            {c.deals > MAX_DEAL_TILES ? (
+              <p className="nums mt-2 text-micro uppercase tracking-[0.12em] text-[var(--loud-muted)]">
+                {t("flow.jump.dealsMoreTiles", {
+                  count: c.deals - MAX_DEAL_TILES,
+                })}
               </p>
             ) : null}
           </div>

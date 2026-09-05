@@ -138,10 +138,25 @@ describe("the plan chapter's own presets are read, not typed", () => {
   });
 
   it("derives the plan chapter's slider bounds from NEED_LIMITS", () => {
+    /*
+     * ⬅️ `posted` DROPPED FROM THIS LIST 2026-09-04, WITH ITS SCREEN. It asked
+     * the volume a second time and opened on the DEFAULT day, so a visitor who
+     * answered ten a day and left the slider alone had a form that believed
+     * five (owner: *"initially in the form I said I can make 10 but its saying
+     * 5 without ripple? this is a bug"*). It is derived from the volume answer
+     * now — `derivePosted`, components/pricing/flow/recommend.ts — and the
+     * bound that matters for it is asserted there instead.
+     */
     const source = read("components/pricing/flow/screens.tsx");
-    for (const need of ["posted", "edited", "boosted"]) {
+    for (const need of ["edited", "boosted"]) {
       expect(source).toContain(`NEED_LIMITS.${need}.min`);
       expect(source).toContain(`NEED_LIMITS.${need}.max`);
     }
+    expect(source).not.toContain('id: "posted"');
+    // ⛔ AND THE DERIVATION IS STILL BOUNDED BY THE SAME TABLE, not by a
+    // literal that could outrun what /credits sizes against.
+    expect(read("components/pricing/flow/recommend.ts")).toContain(
+      "NEED_LIMITS.posted.max",
+    );
   });
 });

@@ -522,7 +522,35 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //        cut into boxes, and five stacked paragraphs at 390. Deleted from
   //        `en` FIRST and mirrored here, which is the one legal reason this
   //        number falls.
-  landing: 467,
+  //
+  // ⛳ 467 → 476, THE TYPEFORM'S THIRD ROUND OF OWNER FEEDBACK (2026-09-04).
+  //   -2:  `flow.question.posted` and `flow.hint.posted`. The plan chapter
+  //        asked the volume a SECOND time, nine screens after screen one asked
+  //        it, and the slider opened on the DEFAULT day — so a visitor who
+  //        answered ten a day and left it alone had a form that believed five.
+  //        Owner: *"initially in the form I said I can make 10 but its saying
+  //        5 without ripple? this is a bug"* and *"why are there 2 steps with
+  //        this when it's suppoesd to be just 1"*. `posted` is DERIVED from
+  //        the volume answer now (`derivePosted`) and is not a question.
+  //        Deleted from `en` FIRST and mirrored here, which is the one legal
+  //        reason this number falls.
+  //   +12, the three things the owner asked the result to say:
+  //        `flow.jump.deals{Heading,More,Same,None,MoreTiles}` — the deals
+  //          story, four tile counts out of THEIR own per-deal rate (*"the
+  //          monthly amount of vids is divided across these deals, do you
+  //          meanion how many more ugc deals a person can onboard"*);
+  //        `flow.jump.editedOf` and `.editedNone` — the edit leg's own label
+  //          under the time bar, both halves of *"why is editing not covered
+  //          and chekced off when max campaign allwos auto editing"*: what is
+  //          covered of what they asked for, and why a month that asked for
+  //          none is inked;
+  //        `flow.plan.whyMaxDeals` and `.whyMaxBoosted` — the other two
+  //          ceilings Pro can run into, so beat two stops claiming the posting
+  //          one every time (*"why is pro and max the same"*);
+  //        `flow.plan.dealsRoom` — what the deal cap means for THEIR month;
+  //        `flow.plan.credits.edits` and `.editsPack` — how many of their
+  //          videos the allotment really edits, on the beat that draws it.
+  landing: 477,
 };
 
 describe("the Indonesian catalogue", () => {

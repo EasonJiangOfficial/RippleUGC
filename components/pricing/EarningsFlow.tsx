@@ -85,6 +85,7 @@ import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
 import {
   DAYS_PER_MONTH,
   FLOW_DEFAULTS,
+  PLAN_AUTOMATED_LEGS,
   VIDEO_LEGS,
   computeEarningsFlow,
   computePlanVideoDay,
@@ -94,6 +95,16 @@ import {
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
 import { PLAN_LIMITS } from "@/lib/plan-features";
+/*
+ * ⛔ THE TWO BOOSTED FACTS ARE IMPORTED, NEVER TYPED. Beat two's why line names
+ * how many boosted deals each tier includes and what an extra one costs a
+ * month; a literal here would be a second price list beside the one the ledger
+ * charges from (lib/plan/boosted-campaigns.ts).
+ */
+import {
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  INCLUDED_BOOSTED_CAMPAIGNS,
+} from "@/lib/plan/boosted-campaigns";
 /*
  * ⚠️ A VALUE IMPORT, AND IT IS SAFE. The cycle the header of
  * lib/landing/earnings-flow.ts warns about is between THOSE TWO MODULES —
@@ -120,6 +131,7 @@ import {
 } from "./flow/screens";
 import { writeAnswers } from "./flow/storage";
 import {
+  derivePosted,
   planEditingBudget,
   recommendPlan,
   type PlanNeeds,
@@ -130,12 +142,14 @@ import {
   BoostedDiagram,
   CreditSpend,
   AnswerFigures,
+  DealsPossible,
   GraphicHeading,
   MoneyPair,
   TimeSplit,
   VideosADay,
   type CreditSegment,
   type DayColumn,
+  type DealColumn,
 } from "./flow/graphics";
 import { WaterTransition } from "./flow/WaterTransition";
 import { waterDropScale, waterGroundFor, waterRadius } from "./flow/water";
@@ -529,8 +543,18 @@ export function EarningsFlow({
       // ⚠️ localStorage IS the store for this feature (owner ruling — see
       // components/pricing/flow/storage.ts). Completion is the only moment it
       // is written, and it is stamped with the time the visitor said it.
-      writeAnswers(all.earnings, all.needs);
-      onComplete?.(all.earnings, all.needs);
+      /**
+       * ⛳ `posted` IS DERIVED ON THE WAY OUT, NOT ANSWERED (2026-09-04).
+       * `recommendPlan` derives it again from the earnings half, so this is
+       * belt-and-braces — but a payload that stored the untouched
+       * `NEED_DEFAULTS.posted` beside a volume answer of ten is a stored
+       * contradiction, and the next reader of that key is not always this
+       * component. Owner: *"initially in the form I said I can make 10 but its
+       * saying 5 without ripple? this is a bug"*.
+       */
+      const needs = { ...all.needs, posted: derivePosted(all.earnings) };
+      writeAnswers(all.earnings, needs);
+      onComplete?.(all.earnings, needs);
     }
   }, [all, goTo, lastStep, onComplete, step]);
 
@@ -1453,6 +1477,30 @@ function JumpBeat({
     leg,
     minutes: result.input.minutesPerLeg[leg],
   }));
+  /**
+   * ⛳ THE DEALS STORY (owner, 2026-09-04: *"whats this info used for ... do
+   * you meanion how many more ugc deals a person can onboard"*). Same four
+   * columns as the videos graphic, so the two read as one pair; every figure
+   * is `recommendPlan`'s, which capped each tier at its own campaign limit.
+   */
+  const dealColumns: DealColumn[] = [
+    {
+      key: "today",
+      label: t("flow.jump.rowToday"),
+      deals: rec.needs.deals,
+    },
+    ...SOLD_TIERS.map((tier) => ({
+      key: tier,
+      label: TIER_NAME[tier],
+      deals: rec.dealsPossible[tier],
+      recommended: tier === rec.recommended,
+    })),
+  ];
+  /** More deals of THEIR size the picked plan carries than they run today. */
+  const moreDeals = Math.max(
+    0,
+    rec.dealsPossible[rec.recommended] - rec.needs.deals,
+  );
 
   return (
     <>
@@ -1513,6 +1561,27 @@ function JumpBeat({
           planName={plan}
           todayMinutes={day.minutesPerVideoToday}
           planMinutes={day.minutesPerVideoOnPlan}
+          /* ⛳ ITEM 5. The segment was already split honestly; what it could
+             not say was WHAT the split was of. ⛔ Absent when they asked for
+             no editing: "0 of 0 edited for you" is arithmetic, not a fact. */
+          editedLabel={
+            day.editsRequestedPerMonth > 0
+              ? t("flow.jump.editedOf", {
+                  covered: day.editedPerMonth,
+                  requested: day.editsRequestedPerMonth,
+                })
+              : /* ⛳ AND THE OTHER HALF OF ITEM 5. A visitor who asked for no
+                   editing sees the edit leg fully inked and no tick, which is
+                   TRUE — Ripple is editing nothing for them — and reads as a
+                   refusal on a tier that plainly does edit. That is the
+                   owner's question in his own words, so the bar answers it
+                   where he asked it rather than one beat later.
+                   ⛔ Only on a tier that really can: Lite cannot, and the line
+                   would be an advert for a plan we did not pick. */
+                PLAN_AUTOMATED_LEGS[rec.recommended].includes("edit")
+                ? t("flow.jump.editedNone", { plan })
+                : null
+          }
         />
       </div>
 
@@ -1538,6 +1607,39 @@ function JumpBeat({
             {t("flow.reveal.impossibleDay")}
           </p>
         ) : null}
+      </div>
+
+      {/* ═══ GRAPHIC (c) — UGC DEALS YOU COULD RUN ═════════════════════════
+          Owner, 2026-09-04, on the deals question: *"whats this info used for,
+          the monthly amount of vids is divided across these deals, do you
+          meanion how many more ugc deals a person can onboard ... Say a ugc
+          deal makes them post 3 vids a day, thats the basline you should do
+          calculations from"*. The baseline is THEIR rate, not three: their
+          videos a day divided by their own deal count.
+
+          ⛔ AND WITHOUT A DEAL COUNT THERE IS NO STORY, ONLY A DIVISION BY
+          ZERO. A visitor who told us none gets one line asking for the answer,
+          never four columns of zeroes drawn as if they were a result. */}
+      <div className="mt-10 border-t border-[var(--loud-hairline)] pt-6">
+        <GraphicHeading>{t("flow.jump.dealsHeading")}</GraphicHeading>
+        {rec.needs.deals > 0 && rec.perDealRate > 0 ? (
+          <>
+            <DealsPossible
+              t={t}
+              columns={dealColumns}
+              today={rec.needs.deals}
+            />
+            <p className="nums mt-5 text-body text-[var(--loud-text)]">
+              {moreDeals > 0
+                ? t("flow.jump.dealsMore", { count: moreDeals, plan })
+                : t("flow.jump.dealsSame", { plan })}
+            </p>
+          </>
+        ) : (
+          <p className="mt-3 max-w-[52ch] text-body text-[var(--loud-text)]">
+            {t("flow.jump.dealsNone")}
+          </p>
+        )}
       </div>
 
       {/* ═══ THE MONEY, AND NOTHING ELSE ════════════════════════════════════
@@ -1788,7 +1890,28 @@ function PlanBeat({
         dir="ltr"
       >
         {rec.recommended === "max"
-          ? t("flow.plan.whyMax", { proPosts: PLAN_LIMITS.pro.postsPerDay })
+          ? /* ⛳ THREE SHAPES, NOT ONE (2026-09-04). Owner: *"why is pro and
+               max the same"* / *"is there a piece of information you dont have
+               thats making max and pro posting the same"*. The line always
+               claimed the POSTING cap, which is only one of the three ceilings
+               PRO can run into; `rec.maxReason` says which one actually did,
+               and every figure in each shape is read from the same limits
+               tables the checkout enforces. */
+            rec.maxReason === "deals"
+            ? t("flow.plan.whyMaxDeals", {
+                deals: rec.needs.deals,
+                proDeals: PLAN_LIMITS.pro.campaigns,
+              })
+            : rec.maxReason === "boosted"
+              ? t("flow.plan.whyMaxBoosted", {
+                  deals: rec.boostedDeals,
+                  maxIncluded: INCLUDED_BOOSTED_CAMPAIGNS.MAX,
+                  proIncluded: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
+                  credits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+                })
+              : t("flow.plan.whyMax", {
+                  proPosts: PLAN_LIMITS.pro.postsPerDay,
+                })
           : t("flow.plan.why", {
               plan,
               posts: Number.isFinite(pick.postCap)
@@ -1937,6 +2060,25 @@ function PlanBeat({
         {usesNoCredits ? (
           <p className="mt-5 max-w-[52ch] text-body text-[var(--loud-text)]">
             {t("flow.plan.credits.nothing")}
+          </p>
+        ) : null}
+        {/* ⛳ WHAT THE ALLOTMENT ACTUALLY EDITS, IN THEIR OWN MONTH. Owner
+            asked whether to assume top-ups; that answer is still pending, so
+            the INCLUDED credits stay the number and the pack is shown as the
+            path — in figures, not as a promise. ⛔ `day.editedPerMonth` is the
+            same figure beat one's bar is drawn from. */}
+        {day.editsRequestedPerMonth > 0 ? (
+          <p className="nums mt-4 max-w-[62ch] text-body text-[var(--loud-text)]">
+            {rec.topUp
+              ? t("flow.plan.credits.editsPack", {
+                  covered: day.editedPerMonth,
+                  plan,
+                  credits: formatCredits(rec.topUp.credits),
+                })
+              : t("flow.plan.credits.edits", {
+                  covered: day.editedPerMonth,
+                  plan,
+                })}
           </p>
         ) : null}
         <p className="mt-4 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
@@ -2091,6 +2233,12 @@ function CardsBeat({ t, rec }: { t: Translator<"landing">; rec: Recommendation }
                 row={row}
                 cap={cap}
                 asked={rec.needs.edited}
+                /* ⛳ THE DEALS ROW COMPARES TWO THINGS NOW (2026-09-04): the
+                   tier's cap, and how many deals of THEIR OWN size that tier's
+                   day could actually carry. Owner: *"do you meanion how many
+                   more ugc deals a person can onboard"*. */
+                dealsPossible={rec.dealsPossible[row.tier]}
+                dealsToday={rec.needs.deals}
                 recommended={row.tier === rec.recommended}
               />
             ))}
@@ -2116,6 +2264,8 @@ function TierColumn({
   row,
   cap,
   asked,
+  dealsPossible,
+  dealsToday,
   recommended,
 }: {
   t: Translator<"landing">;
@@ -2123,6 +2273,10 @@ function TierColumn({
   cap: (value: number) => string;
   /** Videos a month they asked to have edited. The denominator of the credits row. */
   asked: number;
+  /** Deals of their own size this tier's day carries. `recommendPlan`'s. */
+  dealsPossible: number;
+  /** Deals they run right now. The comparison the note makes. */
+  dealsToday: number;
   recommended: boolean;
 }) {
   /*
@@ -2194,11 +2348,28 @@ function TierColumn({
     mark: Glyph;
     tip?: "boosted" | "credits";
     note?: string | null;
+    /**
+     * ⚠️ WHICH ROW A NOTE BELONGS TO, AS ITS OWN ATTRIBUTE. Two rows carry one
+     * since 2026-09-04 (deals and credits), and a single `data-credits-note`
+     * hook on both makes "does LITE have a credits note?" a question about
+     * document order.
+     */
+    noteId?: "deals" | "credits";
   }[] = [
     {
       label: t("flow.plan.col.deals"),
       value: cap(row.dealCap),
       mark: glyph(true, row.dealsFit),
+      /* ⛔ Absent when they told us no deals: there is no per-deal rate to
+         divide by, so "room for 0" would be a division talking, not a fact. */
+      note:
+        dealsToday > 0
+          ? t("flow.plan.dealsRoom", {
+              possible: dealsPossible,
+              asked: dealsToday,
+            })
+          : null,
+      noteId: "deals",
     },
     {
       label: t("flow.plan.col.posts"),
@@ -2234,6 +2405,7 @@ function TierColumn({
       mark: glyph(row.creditsIncluded > 0, row.creditsFit),
       tip: row.creditsIncluded > 0 ? "credits" : undefined,
       note: creditsNote,
+      noteId: "credits",
     },
   ];
   return (
@@ -2260,7 +2432,7 @@ function TierColumn({
         ) : null}
       </div>
       <dl className="mt-3 space-y-2">
-        {rows.map(({ label, value, mark, tip, note }) => (
+        {rows.map(({ label, value, mark, tip, note, noteId }) => (
           /* ⚠️ THE NOTE IS ITS OWN FULL-WIDTH LINE, NOT A SECOND LINE INSIDE
              THE VALUE CELL. Read back at 1440 it squeezed the cell so hard
              that "Credits a month" wrapped to two lines and the note itself
@@ -2302,7 +2474,8 @@ function TierColumn({
                  needs it; this is a translated sentence and would be laid out
                  backwards in Urdu. */
               <dd
-                data-credits-note=""
+                data-credits-note={noteId === "credits" ? "" : undefined}
+                data-deals-note={noteId === "deals" ? "" : undefined}
                 className="nums mt-1 text-micro leading-tight text-[var(--loud-muted)]"
               >
                 {note}

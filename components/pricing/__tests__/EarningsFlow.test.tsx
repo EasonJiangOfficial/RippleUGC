@@ -29,12 +29,14 @@ import {
 } from "@/components/pricing/flow/screens";
 import {
   NEED_DEFAULTS,
+  derivePosted,
   planEditingBudget,
   recommendPlan,
   type PlanNeeds,
 } from "@/components/pricing/flow/recommend";
 import { ANSWERS_KEY, readAnswers } from "@/components/pricing/flow/storage";
 import {
+  DAYS_PER_MONTH,
   FLOW_DEFAULTS,
   PLAN_AUTOMATED_LEGS,
   VIDEO_LEGS,
@@ -137,12 +139,19 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
      * or replace them somewhere else"*. The cards became the step, so the
      * button is unnecessary rather than merely absent.
      *
-     * ⚠️ THE QUESTIONS ARE UNTOUCHED. Ten, in the same order, with the same
-     * defaults; only the result grew.
+     * ⛳ NINE, NOT TEN, SINCE 2026-09-04. The plan chapter's "How many videos a
+     * month do you want posted for you?" is DELETED: it asked the volume a
+     * second time, nine screens after screen one asked it, and it opened on
+     * the DEFAULT day — so a visitor who answered ten and left the slider
+     * alone had a form that believed five. Owner: *"initially in the form I
+     * said I can make 10 but its saying 5 without ripple? this is a bug"* and
+     * *"why are there 2 steps with this when it's suppoesd to be just 1,
+     * boosting postina and warmup come hand and hand"*. `posted` is derived
+     * from the volume answer (`derivePosted`) and is never asked.
      */
-    expect(FLOW_SCREENS).toHaveLength(10);
+    expect(FLOW_SCREENS).toHaveLength(9);
     expect(RESULT_BEATS).toEqual(["jump", "plan", "cards"]);
-    expect(TOTAL_SCREENS).toBe(13);
+    expect(TOTAL_SCREENS).toBe(12);
   });
 
   it("walks the three result beats forward and back, one Next each", () => {
@@ -198,14 +207,17 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     }
   });
 
-  it("⛳ THE PLAN CHAPTER IS FOUR QUESTIONS, one per thing Ripple can do", () => {
+  it("⛳ THE PLAN CHAPTER IS THREE QUESTIONS, and posting is not one of them", () => {
+    /*
+     * ⬅️ WAS FOUR. Owner, 2026-09-04: *"why are there 2 steps with this when
+     * it's suppoesd to be just 1, boosting postina and warmup come hand and
+     * hand"*. Warm-up and posting are ONE product (lib/plan/boosted-campaigns
+     * .ts: the partner warms the accounts and posts by hand), so they are one
+     * question — and the volume it duplicated is already screen one's.
+     */
     const plan = FLOW_SCREENS.filter((s) => s.inPlanChapter);
-    expect(plan.map((s) => s.id)).toEqual([
-      "posted",
-      "edited",
-      "boosted",
-      "deals",
-    ]);
+    expect(plan.map((s) => s.id)).toEqual(["edited", "boosted", "deals"]);
+    expect(plan.map((s) => s.id)).not.toContain("posted");
     // ⛔ And they come AFTER the earnings questions. The earnings reveal is a
     // ruling the owner already made; the plan questions extend the form, they
     // do not reorder it.
@@ -304,10 +316,10 @@ describe("TEN screens for TWO chapters, and it opens on the defaults", () => {
     for (const plan of seen.slice(6)) {
       expect(plan).toContain("What do you want Ripple to do for you?");
     }
-    expect(seen[6]).toContain("posted for you");
-    expect(seen[7]).toContain("edited for you");
-    expect(seen[8]).toContain("warmed up and posted for you");
-    expect(seen[9]).toContain("UGC deals");
+    // ⛳ THREE, NOT FOUR: the duplicate volume question is gone (see above).
+    expect(seen[6]).toContain("edited for you");
+    expect(seen[7]).toContain("warmed up and posted for you");
+    expect(seen[8]).toContain("UGC deals");
   });
 
   it("keeps the four APPROVED leg labels as the four leg screens", () => {
@@ -1147,6 +1159,82 @@ describe("⛔ NO SCROLL-JACKING — asserted on the source, because it is a ban"
   });
 });
 
+describe("⛳ ROUND THREE: THE DEALS STORY AND THE EDIT LEG'S OWN LABEL", () => {
+  /** Answer every screen with the defaults except the plan half. */
+  const toJump = (needs: PlanNeeds) => {
+    const utils = render(<EarningsFlow initialNeeds={needs} />);
+    advanceToReveal();
+    return utils;
+  };
+
+  it("⛳ DRAWS THE DEALS THEY COULD RUN, out of their own per-deal rate", () => {
+    /*
+     * Owner, 2026-09-04: *"whats this info used for, the monthly amount of
+     * vids is divided across these deals, do you meanion how many more ugc
+     * deals a person can onboard ... Say a ugc deal makes them post 3 vids a
+     * day, thats the basline you should do calculations from"*. The baseline
+     * is THEIRS — their videos a day over their own deal count — and the four
+     * columns are the same four the videos graphic already draws.
+     */
+    const needs: PlanNeeds = { posted: 150, edited: 75, boosted: 0, deals: 2 };
+    const { container } = toJump(needs);
+    const rec = recommendPlan(needs, FLOW_DEFAULTS);
+    const graphic = container.querySelector("[data-flow-deals]");
+    expect(graphic).not.toBeNull();
+    const figure = (key: string) =>
+      container.querySelector(`[data-deal-column="${key}"] p`)!.textContent;
+    expect(figure("today")).toBe(String(rec.needs.deals));
+    for (const tier of ["lite", "pro", "max"] as const) {
+      expect(figure(tier), tier).toBe(String(rec.dealsPossible[tier]));
+    }
+  });
+
+  it("⛳ ASKS FOR THE DEAL COUNT rather than dividing by zero", () => {
+    const { container } = toJump({ posted: 150, edited: 75, boosted: 0, deals: 0 });
+    expect(container.querySelector("[data-flow-deals]")).toBeNull();
+    expect(
+      screen.getByText(/Tell us your deals to see how many more/i),
+    ).toBeInTheDocument();
+  });
+
+  it("⛳ LABELS THE EDIT LEG with what is covered of what they asked for", () => {
+    /*
+     * Owner, 2026-09-04: *"why is editing not covered and chekced off when max
+     * campaign allwos auto editing"*. The segment was always split by the
+     * minutes Ripple really takes; what it could not say is what the split was
+     * OF. ⛔ THE GEOMETRY IS UNCHANGED — the two halves still sum to
+     * `minutesPerVideoOnPlan` — this is the sentence that makes it readable.
+     */
+    const needs: PlanNeeds = { posted: 150, edited: 150, boosted: 0, deals: 2 };
+    const { container } = toJump(needs);
+    const rec = recommendPlan(needs, FLOW_DEFAULTS);
+    const day = computePlanVideoDay(
+      FLOW_DEFAULTS,
+      rec.recommended,
+      planEditingBudget(rec.needs, rec.recommended),
+    );
+    expect(day.editsRequestedPerMonth).toBeGreaterThan(0);
+    expect(
+      container.querySelector("[data-flow-edited-label]")?.textContent,
+    ).toBe(
+      `${day.editedPerMonth} of ${day.editsRequestedPerMonth} edited for you.`,
+    );
+  });
+
+  it("⛳ SAYS WHY THE EDIT LEG IS INKED when they asked for no editing", () => {
+    /*
+     * ⛔ NOT "0 of 0 edited for you" — that is arithmetic, not a fact about
+     * their month. And not silence either: silence is what the owner was
+     * looking at when he asked *"why is editing not covered and chekced off
+     * when max campaign allwos auto editing"*. The bar answers it in place.
+     */
+    const { container } = toJump({ posted: 150, edited: 0, boosted: 0, deals: 2 });
+    const label = container.querySelector("[data-flow-edited-label]");
+    expect(label?.textContent).toContain("You asked for no editing");
+    expect(label?.textContent).not.toMatch(/0 of 0/);
+  });
+});
+
 describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
   /** Answer the ten screens, overriding the four plan sliders on the way. */
   function runWith(needs: PlanNeeds) {
@@ -1262,11 +1350,25 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
      */
     expect(spend).not.toMatch(/\$\d/);
   });
-  it("says nothing at all when the visitor described no work", () => {
-    // "We recommend Lite" to somebody who asked for nothing is noise, and it
-    // is also a recommendation made from an absence of information.
+  it("⛳ ALWAYS NAMES A PLAN NOW, because the volume answer always describes work", () => {
+    /*
+     * ⬅️ WAS "says nothing at all when the visitor described no work", which
+     * fed `{ posted: 0, ... }` and asserted the beat rendered nothing. THAT
+     * STATE NO LONGER EXISTS (2026-09-04): `posted` is derived from the volume
+     * answer (`derivePosted`), and `INPUT_LIMITS.videosPerDay.min` is 1 — so
+     * every visitor who reaches the reveal has told us about at least thirty
+     * videos a month, whatever they answered in the plan chapter. A visitor
+     * who asks Ripple for no editing, no boosting and no deals is not a
+     * visitor with no month; they are a visitor whose month is all normal
+     * posting, and the plan beat answers that.
+     *
+     * ⛔ The rest of the beat still sizes itself to what they asked for: the
+     * boosted explainer collapses to one line and the credit bar to one
+     * sentence. Both are asserted elsewhere in this file.
+     */
     const { container } = runWith({ posted: 0, edited: 0, boosted: 0, deals: 0 });
-    expect(container.querySelector("[data-flow-recommendation]")).toBeNull();
+    expect(container.querySelector("[data-flow-recommendation]")).not.toBeNull();
+    expect(container.querySelector("[data-flow-pick]")?.textContent).toBeTruthy();
   });
 
   it("comes AFTER the realisation, on its own beat — the jump still leads", () => {
@@ -1551,13 +1653,25 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
 });
 
 describe("the store carries BOTH halves, and the parent is handed both", () => {
+  /**
+   * ⛳ `posted` IS WRITTEN DERIVED, NOT AS ANSWERED (2026-09-04). It is no
+   * longer a question, so a payload carrying a `posted` that disagrees with
+   * the volume answer beside it is a stored contradiction — which is exactly
+   * the bug the owner hit: *"initially in the form I said I can make 10 but
+   * its saying 5 without ripple? this is a bug"*.
+   */
+  const derived = (needs: PlanNeeds): PlanNeeds => ({
+    ...needs,
+    posted: derivePosted(FLOW_DEFAULTS),
+  });
+
   it("writes the plan answers alongside the earnings ones on completion", () => {
     const needs: PlanNeeds = { posted: 90, edited: 30, boosted: 0, deals: 2 };
     render(<EarningsFlow initialNeeds={needs} />);
     expect(window.localStorage.getItem(ANSWERS_KEY)).toBeNull();
     advanceToReveal();
     const saved = readAnswers();
-    expect(saved?.needs).toEqual(needs);
+    expect(saved?.needs).toEqual(derived(needs));
     expect(saved?.answers).toEqual(FLOW_DEFAULTS);
   });
 
@@ -1566,7 +1680,7 @@ describe("the store carries BOTH halves, and the parent is handed both", () => {
     const needs: PlanNeeds = { posted: 90, edited: 30, boosted: 0, deals: 2 };
     render(<EarningsFlow initialNeeds={needs} onComplete={onComplete} />);
     advanceToReveal();
-    expect(onComplete).toHaveBeenCalledWith(FLOW_DEFAULTS, needs);
+    expect(onComplete).toHaveBeenCalledWith(FLOW_DEFAULTS, derived(needs));
   });
 
   it("a RELOAD re-derives the same recommendation", () => {
@@ -1575,7 +1689,40 @@ describe("the store carries BOTH halves, and the parent is handed both", () => {
     advanceToReveal();
     // The reload: nothing in the module caches, so a fresh read IS the reload.
     const restored = readAnswers()!;
-    expect(recommendPlan(restored.needs)).toEqual(recommendPlan(needs));
+    expect(recommendPlan(restored.needs, restored.answers)).toEqual(
+      recommendPlan(needs, FLOW_DEFAULTS),
+    );
+  });
+
+  it("⛳ THE STORED MONTH FOLLOWS THE VOLUME ANSWER, WHICH IS THE OWNER'S BUG", () => {
+    /*
+     * Owner, 2026-09-04: *"initially in the form I said I can make 10 but its
+     * saying 5 without ripple? this is a bug"*.
+     *
+     * ⛳ THE REPRODUCTION, AT THE ROOT. The plan half opened on
+     * `NEED_DEFAULTS.posted`, which is `FLOW_DEFAULTS.videosPerDay * 30` — 150
+     * a month, i.e. FIVE A DAY — and nothing tied it to screen one. A visitor
+     * who clicked the 10 chip and then pressed Next through the plan chapter
+     * left a form that held both answers at once, and every figure fed by the
+     * plan half quoted five.
+     *
+     * This drives the REAL screen: it clicks the chip, walks the flow, and
+     * reads back what was stored and what the recommender then derived.
+     */
+    render(<EarningsFlow />);
+    fireEvent.click(screen.getByRole("radio", { name: /^10$/ }));
+    advanceToReveal();
+    const saved = readAnswers()!;
+    expect(saved.answers.videosPerDay).toBe(10);
+    // ⛔ Not 150. One volume, theirs, in both halves of the payload.
+    expect(saved.needs.posted).toBe(10 * DAYS_PER_MONTH);
+    expect(recommendPlan(saved.needs, saved.answers).needs.posted).toBe(
+      10 * DAYS_PER_MONTH,
+    );
+    // And the beat that prints "Today" prints the same number.
+    expect(
+      screen.getByText(/You make 10 videos a day today/i),
+    ).toBeInTheDocument();
   });
 });
 
