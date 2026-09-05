@@ -21,6 +21,16 @@ import { systemAttributionKey } from "@/lib/usage/attribution";
 export const EMBEDDING_MODEL = "text-embedding-3-small";
 export const EMBEDDING_DIMENSIONS = 1536;
 const OPENAI_BASE = "https://api.openai.com/v1";
+/**
+ * Host of {@link OPENAI_BASE}, for error messages only — NEVER the key.
+ *
+ * A bare `OpenAI embeddings 401` reads as "the key is dead" and sends the
+ * next person hunting a credential. On a machine pointed at an
+ * OpenAI-compatible gateway (an AWS Bedrock Mantle proxy, say) whose model
+ * list has no embedding model, the key is fine and the ENDPOINT is the
+ * answer — so the message says which host refused.
+ */
+const OPENAI_HOST = new URL(OPENAI_BASE).host;
 
 /** True when an OpenAI key is configured. */
 export function hasOpenAIKey(): boolean {
@@ -69,7 +79,9 @@ export async function embedText(text: string): Promise<number[] | null> {
     // guard can classify transient-vs-terminal from the object shape instead
     // of message-text pattern matching (#66 anti-strand hardening).
     throw Object.assign(
-      new Error(`OpenAI embeddings ${res.status}: ${detail.slice(0, 300)}`),
+      new Error(
+        `OpenAI embeddings ${res.status} at ${OPENAI_HOST}: ${detail.slice(0, 300)}`,
+      ),
       { status: res.status },
     );
   }

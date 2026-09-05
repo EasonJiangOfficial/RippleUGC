@@ -1906,12 +1906,35 @@ const EMPTY_VIDEO_RETRIEVAL: VideoRetrievalResult = {
 };
 
 /**
+ * One-shot "we already said embeddings are down" latch, per ask.
+ *
+ * The ladder can probe up to ASK_MAX_LADDER_PROBES times and every probe hits
+ * the same dead endpoint, so without this the log carries one identical line
+ * per rung and reads like several different faults.
+ */
+interface SemanticSkipNotice {
+  logged: boolean;
+}
+
+/**
  * ONE attempt at video retrieval under a given scope: the pgvector path, its
  * similarity floor, and the keyword fallback when the vector path is empty.
  *
  * Lifted out of `retrieveAskContext` (where it was inline) for one reason:
  * the ladder above it has to run this whole sequence more than once. Behaviour
  * is unchanged from the inline version when `scope` narrows nothing.
+ *
+ * ─── An unavailable embedding provider is a DEGRADE, not a 500 ─────────────
+ * `searchTrendVideos` throws whenever the query cannot be embedded — no key
+ * (`MissingOpenAIKeyError`), a 401/404 from a host with no embedding model, a
+ * network fault. That throw used to escape all the way to the route, which
+ * answered 500 "The Ask assistant failed to start", so the whole agent died
+ * over the ranking layer of ONE of its three retrieval paths. The keyword +
+ * view-count path below (`popularCreatorVideoSearch`) needs no embedding at
+ * all and is already this function's fallback for an empty vector result — so
+ * an embedding failure takes the same exit, exactly as `searchFormats`'s
+ * semantic layer already degrades ("[ask] semantic format retrieval skipped").
+ * The ask answers with a keyword-grounded corpus instead of nothing.
  */
 async function retrieveVideosOnce(
   question: string,
@@ -1920,38 +1943,53 @@ async function retrieveVideosOnce(
   scope: VideoRetrievalScope,
   limit: number,
   embedding: readonly number[] | null = null,
+  notice: SemanticSkipNotice = { logged: false },
 ): Promise<VideoRetrievalResult> {
-  const videoSearchResults = await searchTrendVideos(question, {
-    nicheId: filters.nicheId,
-    nicheIds: filters.nicheIds,
-    excludeNicheIds: filters.excludeNicheIds,
-    // Embedded ONCE by the ladder and reused across every rung — see
-    // SearchFilters#embedding. Null on the single-rung path, where
-    // `searchTrendVideos` embeds exactly as it always did.
-    embedding: embedding ?? undefined,
-    limit,
-    // The popular-creator gate, applied in SQL by the same predicate
-    // the Trending Now feed uses — never as a post-filter.
-    popularCreatorsOnly: true,
-    popularCampaignIds: filters.campaignIds,
-    // THE FIX: the parsed window becomes a WHERE clause on `postedAt`, not a
-    // sentence in the prompt. Before this, a time phrase only picked a model
-    // tier (SOFT_FRESHNESS_PATTERNS) and retrieval searched the whole corpus.
-    // SPREAD, not `postedAfter: undefined`. An untimed question must send a
-    // byte-identical query to the pre-window code — and `{ postedAfter:
-    // undefined }` still HAS the key, which is what a caller inspecting the
-    // args sees. Same convention as `postedAtWindowFilter` returning `{}`.
-    ...(scope.timeWindow
-      ? {
-          postedAfter: scope.timeWindow.start,
-          postedBefore: scope.timeWindow.end,
-        }
-      : {}),
-    requireTranscript: scope.requireTranscript,
-    // A "most popular / top / best" question is answered by our own
-    // viewCount column, not by cosine distance to the question text.
-    orderBy: intent.popularityRanked ? "viewCount" : "similarity",
-  });
+  let videoSearchResults: TrendVideoSearchResult[] = [];
+  try {
+    videoSearchResults = await searchTrendVideos(question, {
+      nicheId: filters.nicheId,
+      nicheIds: filters.nicheIds,
+      excludeNicheIds: filters.excludeNicheIds,
+      // Embedded ONCE by the ladder and reused across every rung — see
+      // SearchFilters#embedding. Null on the single-rung path, where
+      // `searchTrendVideos` embeds exactly as it always did.
+      embedding: embedding ?? undefined,
+      limit,
+      // The popular-creator gate, applied in SQL by the same predicate
+      // the Trending Now feed uses — never as a post-filter.
+      popularCreatorsOnly: true,
+      popularCampaignIds: filters.campaignIds,
+      // THE FIX: the parsed window becomes a WHERE clause on `postedAt`, not a
+      // sentence in the prompt. Before this, a time phrase only picked a model
+      // tier (SOFT_FRESHNESS_PATTERNS) and retrieval searched the whole corpus.
+      // SPREAD, not `postedAfter: undefined`. An untimed question must send a
+      // byte-identical query to the pre-window code — and `{ postedAfter:
+      // undefined }` still HAS the key, which is what a caller inspecting the
+      // args sees. Same convention as `postedAtWindowFilter` returning `{}`.
+      ...(scope.timeWindow
+        ? {
+            postedAfter: scope.timeWindow.start,
+            postedBefore: scope.timeWindow.end,
+          }
+        : {}),
+      requireTranscript: scope.requireTranscript,
+      // A "most popular / top / best" question is answered by our own
+      // viewCount column, not by cosine distance to the question text.
+      orderBy: intent.popularityRanked ? "viewCount" : "similarity",
+    });
+  } catch (err) {
+    // Logged ONCE per ask — see SemanticSkipNotice. The message carries the
+    // status and (for an HTTP failure) the host that refused, so the next
+    // reader sees "no embedding model at <host>", not a bare 401.
+    if (!notice.logged) {
+      notice.logged = true;
+      console.warn(
+        "[ask] semantic video retrieval skipped:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
 
   if (videoSearchResults.length > 0) {
     // The similarity floor — see VIDEO_SEMANTIC_SIMILARITY_FLOOR. Skipped
@@ -2162,6 +2200,9 @@ async function retrieveVideosWithRelaxations(
   let belowSimilarityFloor = false;
   let probes = 0;
   let nicheScope: { nicheIds: string[]; nicheNames: string[] } | null = null;
+  // Shared by every probe below so a dead embedding endpoint is reported once
+  // for the ask, not once per rung — see SemanticSkipNotice.
+  const semanticNotice: SemanticSkipNotice = { logged: false };
 
   // With a stated count the ladder fills to it; without one, the first rung
   // that produces anything at all wins — the pre-existing behaviour, verbatim.
@@ -2223,6 +2264,7 @@ async function retrieveVideosWithRelaxations(
         { timeWindow: window, requireTranscript },
         limit,
         plan.embedding,
+        semanticNotice,
       );
 
       // Relaxation 1 — our inference before the creator's words. Once dropped
@@ -2237,6 +2279,7 @@ async function retrieveVideosWithRelaxations(
           { timeWindow: window, requireTranscript: false },
           limit,
           plan.embedding,
+          semanticNotice,
         );
         if (relaxed.rankedVideos.length > 0) {
           requireTranscript = false;
@@ -2399,7 +2442,10 @@ async function retrieveVideosWithRelaxations(
  * "no results" branch only fires when ALL three retrieval paths (videos,
  * creators, formats) come back empty.
  *
- * @throws MissingOpenAIKeyError when embeddings are unavailable.
+ * Unavailable embeddings no longer throw out of here: every semantic layer
+ * (video AND format) degrades to its keyword path and logs the skip once, so
+ * an ask still answers from the corpus it can reach. See
+ * `retrieveVideosOnce`.
  */
 export async function retrieveAskContext(
   question: string,
