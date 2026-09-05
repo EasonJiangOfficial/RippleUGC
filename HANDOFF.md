@@ -124,6 +124,9 @@ empty. Verified through the same server loader the sidebar reads.
 7. *"delete those 10"* (the duplicate Discord channels — done)
 8. `/Users/easonjiangabc/Desktop/Discord.mp4` → *"use this video for the discord step on
    onboarding"* (staged, NOT done — §4)
+9. *"Standardize the language: it's boosted UGC deal and boosted posting. There's no premium
+   posting, premium whatever, or usually premium campaign, boosted campaign."* (NOT started —
+   §4; 2,195 hits across 100 files)
 
 ⚠️ **Ordering call I made and they have not confirmed:** on the renamed step the owner listed
 "the credits video and the boosted video", but titled it "How **boosted** versus normal UGC
@@ -181,6 +184,38 @@ I transcoded it to match: **2484×1440, h264, faststart, 16.1 MB**, and copied i
 **Owed:** add `{ slug: "discord", stepId: "discord", title: … }` to `MAPPING` in
 `scripts/attach-onboarding-videos.mts`, remove `"discord"` from `NO_LESSONS`, re-run the script.
 I did NOT edit that file because the roadmap lane owns it and was mid-verify.
+
+### Standardise the boosted / premium language (ruling 9) — NOT STARTED
+Owner, 2026-09-05 13:35, verbatim:
+> *"Throughout the UI there are a lot of different references, like premium posting versus
+> boosted posting versus boosted UGC deal versus premium, whatever. Standardize the language:
+> it's boosted UGC deal and boosted posting. There's no premium posting, premium whatever, or
+> usually premium campaign, boosted campaign. Just standardize the language across the
+> codebase."*
+
+**The vocabulary, and it is only two terms:**
+- **boosted UGC deal** — never "premium campaign", "boosted campaign", "premium UGC deal"
+- **boosted posting** — never "premium posting", "premium rail", "premium post"
+
+**Scope, measured:** `premium` appears **2,195 times across 100 non-test files** under
+`app/ components/ lib/ worker/`. It is a whole vocabulary, not a find-and-replace:
+`lib/plan/premium-rail.ts`, `lib/credits/premium-post-cost.ts`, `PREMIUM_POST` in
+`lib/credits/rates.ts`, `premiumPostTotalCredits`, `PREMIUM_RAIL_CAMPAIGN_NOT_BOOSTED_DETAIL`,
+test ids like `drive-premium-rail-toggle` and `premium-post-cost-label`, and harness worlds
+named `premiumShortfall`.
+
+⚠️ **Split it in two and do the user-facing half first.** Copy a creator reads is the ruling;
+internal symbol names are a refactor with a much larger blast radius and no user benefit today.
+A known live example of the wrong copy: `components/settings/CreatorSettingsSections.tsx:873`
+— *"Lite: every feature except boosted campaigns. Upgrade for credits to run editing and
+premium posting."* — uses BOTH wrong terms in one sentence.
+
+⚠️ **`PREMIUM_POST` is a credit-rate key and an enum-shaped value, not copy.** Renaming it
+touches money paths and stored rows. Treat any identifier that reaches the database or a
+credits ledger as OUT of the copy pass, and ask before touching it.
+
+⚠️ Do NOT rename the word "campaign" to "UGC deal" everywhere in the same pass. `Campaign` is
+the Prisma model; the ruling is about what the USER is shown. Two different jobs.
 
 ### Free users → the decide screen (ruling 6)
 Branch `fix/free-plan-decide-typeform` exists off `v2/catchup` with **no commits yet**. The
@@ -243,3 +278,5 @@ always be able to pay and to sign out.
    Captures first; nothing on it has ever been seen rendered.
 4. **Add the Discord lesson** (§4) once the roadmap lane releases the attach script.
 5. **Resume `fix/free-plan-decide-typeform`** from `wf_6d9c8a89-096`.
+6. **The boosted/premium language pass** (§4, ruling 9) — user-facing copy only in the first
+   round, and keep it off the money identifiers.
