@@ -49,6 +49,22 @@ const nextConfig: NextConfig = {
   // checking 2,117 test files that are not in the bundle). CI and the
   // pre-merge gate still type-check EVERYTHING via tsconfig.json.
   typescript: { tsconfigPath: "tsconfig.build.json" },
+  // ⛔ PARALLEL QA LANES. Next 16 refuses a SECOND `next dev` started from the
+  // same project DIRECTORY, whatever port it is given:
+  //
+  //     ⨯ Another next dev server is already running.
+  //       - Local: http://localhost:3101   - PID: 87037
+  //       - Dir:   …/.claude/worktrees/v2-qa
+  //
+  // The `turbopack.root` pin below fixes the CROSS-worktree case (one repo,
+  // several worktrees); this is the SAME-worktree case, and the lock it trips
+  // lives under the build directory. Giving each lane its own `distDir` is what
+  // lets two hunters run at once out of one checkout.
+  //
+  // Unset everywhere else — `.next`, byte-for-byte what every other
+  // environment (Vercel, the local gate, the owner's own dev server) uses. Only
+  // `scripts/qa/infra/env.sh` sets it, and only when QA_LANE names a lane.
+  distDir: process.env.QA_DIST_DIR || ".next",
   // Pin the Turbopack workspace root to THIS directory. Without this, Next
   // infers the root from the nearest shared lockfile — which, inside a git
   // worktree checked out alongside the main repo, is the PARENT repo's

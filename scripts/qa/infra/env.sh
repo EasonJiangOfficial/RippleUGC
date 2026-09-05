@@ -26,22 +26,100 @@ set -a
 . "$QA_REPO_ROOT/.env.qa"
 set +a
 
-# ── The stack's port, and everything derived from it ────────────────────────
-# QA_PORT exists so a SECOND sealed stack (the onboarding rebuild) can run
-# beside this one on its own port and its own lane database. 3100 is the
-# default, so an existing lane sees no change. :3000 is refused outright — the
-# owner records there — and the guard refuses it a second time in-process.
+# ── A LANE IS THREE NUMBERS AND A NAME ──────────────────────────────────────
+#
+# ROUND 6. Before this, "a second stack" meant QA_PORT and nothing else: the
+# stub was ONE process on 4100 with GLOBAL knobs, so lane beta arming
+# `rapidapi.status=402` changed what lane alpha's app saw, and both lanes wrote
+# their pidfiles and logs over each other in /private/tmp/ripple-qa/. Two
+# hunters could not run at the same time without manufacturing each other's
+# findings.
+#
+# A lane is now self-contained, and everything below is DERIVED — nothing a
+# hunter has to keep consistent by hand:
+#
+#   QA_LANE       the name. Picks the database (ripplev2_qa_<lane>) and the
+#                 directory that holds this lane's pidfiles and logs. Empty
+#                 means the shared hunt database `ripplev2_qa` and the
+#                 directory `default`.
+#   QA_PORT       the app.  3100 by default.
+#   QA_STUB_PORT  the stub. 4100 by default.
+#
+# :3000 is refused for either port — the owner records there — and the guard
+# refuses the origin a second time in-process.
+QA_LANE="${QA_LANE:-}"
 QA_PORT="${QA_PORT:-3100}"
-if [ "$QA_PORT" = "3000" ]; then
-  echo "⛔ QA_PORT=3000 is the owner's recording server. Refusing." >&2
+QA_STUB_PORT="${QA_STUB_PORT:-4100}"
+for _qa_p in "$QA_PORT" "$QA_STUB_PORT"; do
+  if [ "$_qa_p" = "3000" ]; then
+    echo "⛔ port 3000 is the owner's recording server. Refusing." >&2
+    return 1 2>/dev/null || exit 1
+  fi
+done
+if [ "$QA_PORT" = "$QA_STUB_PORT" ]; then
+  echo "⛔ QA_PORT and QA_STUB_PORT are both $QA_PORT — a lane's app and its stub cannot share a port." >&2
   return 1 2>/dev/null || exit 1
 fi
+if [ -n "$QA_LANE" ] && ! printf '%s' "$QA_LANE" | grep -qE '^[a-z][a-z0-9_]{0,30}$'; then
+  echo "⛔ QA_LANE=\"$QA_LANE\" — lowercase letters, digits and underscore only." >&2
+  return 1 2>/dev/null || exit 1
+fi
+
+# The app origin, and every variable that aims something at it.
 QA_ORIGIN="http://localhost:$QA_PORT"
 PORT="$QA_PORT"
 NEXTAUTH_URL="$QA_ORIGIN"
 NEXT_PUBLIC_APP_URL="$QA_ORIGIN"
 BASE_URL="$QA_ORIGIN"
-export QA_PORT QA_ORIGIN PORT NEXTAUTH_URL NEXT_PUBLIC_APP_URL BASE_URL
+
+# The lane's OWN stub, and every vendor base that must land on it. The guard
+# rewrites the known third-party HOSTS to $QA_STUB_BASE by itself; these three
+# are the bases the APP reads directly, so a lane whose stub moved and whose
+# vendor bases did not would send half its traffic to the other lane's stub —
+# and the knobs armed there. They are derived here for the same reason
+# NEXTAUTH_URL is: so they cannot disagree with the port.
+#   POST_FOR_ME_API_BASE  lib/providers/post-for-me.ts
+#   DISCORD_API_BASE      lib/discord/api-base.ts (the one place, since the
+#                         review named the two hardcoded copies)
+#   SUPABASE_URL          the stub's supabase route
+QA_STUB_BASE="http://localhost:$QA_STUB_PORT"
+POST_FOR_ME_API_BASE="$QA_STUB_BASE/pfm"
+DISCORD_API_BASE="$QA_STUB_BASE/discord/api/v10"
+SUPABASE_URL="$QA_STUB_BASE/supabase"
+
+# The lane's database. Done HERE and not only in up.sh, so `qa.sh vitest`,
+# `qa.sh tsx` and a hand-run script in a lane's shell all reach the SAME
+# database the lane's app is on. lane-db.mts always re-points itself at
+# `ripplev2_qa` for maintenance, so creating and dropping still work.
+# ⚠️ IDEMPOTENT ON PURPOSE. up.sh sources this file and then calls
+# createdb-lane.sh, which sources it AGAIN in the same lane's environment. A
+# suffix-strip (`${DATABASE_URL%/ripplev2_qa}`) does not match a URL that is
+# already `…/ripplev2_qa_alpha`, so the second pass appended a second copy and
+# produced `…/ripplev2_qa_alpha/ripplev2_qa_alpha`. Replacing the whole last
+# path segment cannot do that.
+if [ -n "$QA_LANE" ]; then
+  DATABASE_URL="${DATABASE_URL%/*}/ripplev2_qa_${QA_LANE}"
+  DIRECT_URL="$DATABASE_URL"
+fi
+
+# Pidfiles and logs, per lane. One flat directory meant `down.sh` in lane beta
+# killed lane alpha's app: the pidfile name was the same file.
+QA_LANE_DIR="/private/tmp/ripple-qa/${QA_LANE:-default}"
+
+# The lane's Next build directory. MEASURED, not precautionary: with both lanes
+# on `.next`, lane beta's server printed `⨯ Another next dev server is already
+# running. - PID: <alpha's>` and exited, and `GET :3102/` answered 000. Next 16
+# takes a dev lock under the build directory and it is per DIRECTORY, not per
+# port. `next.config.ts` reads this and falls back to `.next`, so nothing
+# outside a named lane changes. Gitignored as `.next-qa-*`.
+if [ -n "$QA_LANE" ]; then
+  QA_DIST_DIR=".next-qa-$QA_LANE"
+  export QA_DIST_DIR
+fi
+
+export QA_LANE QA_PORT QA_STUB_PORT QA_ORIGIN QA_STUB_BASE QA_LANE_DIR
+export PORT NEXTAUTH_URL NEXT_PUBLIC_APP_URL BASE_URL
+export POST_FOR_ME_API_BASE DISCORD_API_BASE SUPABASE_URL DATABASE_URL DIRECT_URL
 
 # The preload line every QA launcher uses. ⚠️ THE QUOTES ARE LOAD-BEARING:
 # this repo's path contains spaces ("Local Dev Projects"), and node splits
@@ -97,6 +175,12 @@ GIT_TERMINAL_PROMPT="0"
 # example.com` times out — while `-p 127.0.0.1:…` publishing still works, which
 # a `--internal` network breaks (measured: `redis-cli -p 63801 ping` ->
 # `Connection refused` on `--internal`, `PONG` on this one). up.sh creates it.
+# ROUND 6: `ripple-qa-db` joined them. Every QA database moved OFF the owner's
+# `ripple-v2-db` container onto a Postgres server of QA's own — same image,
+# same major version — published on 127.0.0.1:5434 only. The owner's server on
+# 5433 is now simply a denied destination (the guard refuses that port for any
+# Postgres URL), which is what finally makes `docker exec ripple-v2-db` not
+# worth reaching for: there is nothing of QA's on the other side of it.
 QA_DOCKER_NETWORK="qa-internal"
 
 export QA_REPO_ROOT QA_GUARD QA_NODE_OPTIONS NODE_OPTIONS

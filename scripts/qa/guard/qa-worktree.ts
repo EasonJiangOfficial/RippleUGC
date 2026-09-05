@@ -54,13 +54,36 @@ export function isQaWorktree(cwd: string = process.cwd()): boolean {
 }
 
 /**
- * True when the STRICT QA rules apply: the sealed environment is loaded, OR
- * this is the QA worktree and the shell simply forgot to load it. The second
- * half is the whole point — see the header.
+ * True when the STRICT QA rules apply.
+ *
+ * ⛔ ROUND 6: THE `env.QA_GUARD || env.QA_LANE` HALF IS GONE. It was PRESENCE
+ * of a variable — the exact predicate round 4 removed from `next.config.ts`
+ * and round 5 removed from `createdb-lane.sh` / `reset-lane-db.sh`, and this
+ * was its last copy. `env.sh` exports both variables, and a `NODE_OPTIONS=…`
+ * prefix strips the preload while leaving them behind, so that half read
+ * "sealed" for a process with no guard in it. Worse, it was an OR: it could
+ * only ever turn the rails ON in a tree that has none, never report the truth.
+ *
+ * What is left is two FACTS, neither of which a shell can fake:
+ *   - the TREE — `.env.qa` at the worktree root, which exists in no other
+ *     checkout, so a hunter who exported a lane DATABASE_URL and forgot
+ *     `. scripts/qa/infra/env.sh` still gets the rails; and
+ *   - the guard actually INSTALLED in this process
+ *     (`globalThis.__qaPreflightInstalled`), which is what
+ *     `qa-preflight.cjs#guardInstalled()` reads and what `next.config.ts`
+ *     already keys off.
+ *
+ * The second is kept for the one shape the first misses: a guarded process
+ * whose cwd is outside the QA worktree (a child spawned with `cwd:` elsewhere).
+ * `env` stays in the signature so existing callers are unchanged; it is no
+ * longer read.
  */
 export function qaSealed(
-  env: Record<string, string | undefined> = process.env,
+  _env: Record<string, string | undefined> = process.env,
   cwd: string = process.cwd(),
 ): boolean {
-  return Boolean(env.QA_GUARD || env.QA_LANE) || isQaWorktree(cwd);
+  return (
+    isQaWorktree(cwd) ||
+    (globalThis as { __qaPreflightInstalled?: boolean }).__qaPreflightInstalled === true
+  );
 }

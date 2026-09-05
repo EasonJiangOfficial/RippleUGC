@@ -55,6 +55,15 @@ import { grantCycleCreditsInTx } from "@/lib/credits/cycle";
 import { debitCreditsInTx } from "@/lib/credits/debit";
 import { refundCreditsInTx } from "@/lib/credits/refund";
 import { getOrCreateCreditAccountInTx } from "@/lib/credits/account";
+import path from "node:path";
+import { getOrCreatePlatformOrg } from "@/lib/platform-org";
+import { lessonUploadKey } from "@/lib/community/lesson-upload-limits";
+import { uploadLocalFile } from "@/lib/storage";
+import {
+  ROADMAP_MATERIAL_COURSE_TITLE,
+  ROADMAP_MATERIAL_MODULE_TITLE,
+  type CreatorRoadmapOverrides,
+} from "@/lib/creator/onboarding-roadmap-overrides";
 
 // ── the rail ────────────────────────────────────────────────────────────────
 
@@ -146,7 +155,15 @@ async function reset() {
   await prisma.campaign.deleteMany({ where: { id: qa } });
   await prisma.editorPayoutAccount.deleteMany({ where: { userId: qa } });
   await prisma.editorProfile.deleteMany({ where: { userId: qa } });
+  // The onboarding roadmap fixtures. Progress rows CASCADE off User, but they
+  // are deleted by name too so the count in the summary is honest on a re-run.
+  await prisma.creatorOnboardingStepProgress.deleteMany({ where: { userId: qa } });
   await prisma.user.deleteMany({ where: { id: qa } });
+  // The roadmap material: lessons first (the module cascades them, but this
+  // keeps the delete explicit and the row counts readable), then the container.
+  await prisma.lesson.deleteMany({ where: { id: qa } });
+  await prisma.courseModule.deleteMany({ where: { id: qa } });
+  await prisma.course.deleteMany({ where: { id: qa } });
 }
 
 // ── users ───────────────────────────────────────────────────────────────────
@@ -1153,6 +1170,189 @@ async function seedEscrow() {
   counted("EscrowLedgerEntry", "two SANDBOX and one LIVE — the mixed-environment tripwire", entries.length);
 }
 
+// ── the sequential, video-gated creator onboarding roadmap ──────────────────
+//
+// New on this branch (migrations 20260904140000_creator_roadmap_mode_and_step_progress
+// and 20260905000000_user_credits_finances_visited_at). The onboarding stream
+// cannot hunt it without three things, and none of them existed in the seed:
+//
+//   1. a SYSTEM creator per plan with NO progress rows — the state a brand new
+//      account is in, where the sequence walk has everything still to do and
+//      the nav lock is at its tightest. One per plan because the step list
+//      itself is plan-shaped (a LITE creator is locked out of editing by tier,
+//      so "editing" behaves differently for them than for MAX);
+//   2. a MANUAL creator with three steps ticked — the backfilled population,
+//      where `manualCompletedAt` stands in for the live predicate and the
+//      complete route is the only writer;
+//   3. a real Lesson with a real video object behind EVERY video step, because
+//      "you cannot move on until you have watched it" is unreachable when
+//      there is nothing to watch. The video is a 10-second stub committed at
+//      scripts/qa/seed/fixtures/onboarding-step-stub.mp4 and uploaded through
+//      the SAME key layout the admin lesson upload and
+//      scripts/attach-onboarding-videos.mts use (`lessonUploadKey`), into the
+//      QA MinIO bucket — never the owner's recordings, which are multi-megabyte
+//      and live in the production bucket.
+//
+// ⚠️ THE STUB IS COMMITTED, NOT GENERATED. The seed runs under the egress
+// guard, whose child allow-list refuses `ffmpeg` and `ffprobe` by name; a seed
+// that shelled out to make its own fixture would either fail or need the guard
+// widened. A 10.8 KB file in the tree is cheaper than either, and it keeps the
+// seed's own contract — byte-identical rows on every run — which a re-encode
+// would not.
+
+/** The steps that carry a video, and the lesson title a creator reads. Same
+ *  seven, same titles, as scripts/attach-onboarding-videos.mts — "discord" is
+ *  the one step with no recording. */
+const ONBOARDING_VIDEO_STEPS = [
+  { stepId: "campaign", title: "Boosted vs normal posting, and UGC deals" },
+  { stepId: "accounts", title: "Connecting your accounts to UGC deals" },
+  { stepId: "inspiration", title: "Finding ideas in the inspiration section" },
+  { stepId: "editing", title: "Sending a post to editing" },
+  { stepId: "credits", title: "How credits work" },
+  { stepId: "finances", title: "Your finances page" },
+  { stepId: "publish", title: "Posting and planning" },
+] as const;
+
+/** The four creator-facing plans (ADMIN is not one). */
+const ROADMAP_PLANS = ["FREE", "LITE", "PRO", "MAX"] as const;
+
+/** What the MANUAL creator has already ticked: the first three, in order, so
+ *  the sequence walk has a real "next" rather than an empty or a finished one. */
+const MANUAL_DONE_STEPS = ["discord", "campaign", "accounts"] as const;
+
+const STUB_VIDEO = path.resolve(import.meta.dirname, "fixtures/onboarding-step-stub.mp4");
+/** Exactly 10s, measured with ffprobe when the fixture was made. Written out
+ *  rather than probed: `ffprobe` is refused by the guard's child allow-list. */
+const STUB_VIDEO_SECONDS = 10;
+
+async function seedOnboardingRoadmap() {
+  const org = await getOrCreatePlatformOrg(prisma);
+
+  const course = await prisma.course.upsert({
+    where: { id: "qa-course-roadmap-material" },
+    update: { brandId: org.id, title: ROADMAP_MATERIAL_COURSE_TITLE },
+    create: { id: "qa-course-roadmap-material", brandId: org.id, title: ROADMAP_MATERIAL_COURSE_TITLE, published: false },
+    select: { id: true },
+  });
+  const courseModule = await prisma.courseModule.upsert({
+    where: { id: "qa-module-roadmap-steps" },
+    update: { courseId: course.id, title: ROADMAP_MATERIAL_MODULE_TITLE },
+    create: { id: "qa-module-roadmap-steps", courseId: course.id, title: ROADMAP_MATERIAL_MODULE_TITLE },
+    select: { id: true },
+  });
+  counted("Course + CourseModule", "the platform org's \"Creator roadmap material\" container", 2);
+
+  const steps: NonNullable<CreatorRoadmapOverrides["steps"]> = {};
+  for (const [index, entry] of ONBOARDING_VIDEO_STEPS.entries()) {
+    const lessonId = `qa-lesson-roadmap-${entry.stepId}`;
+    // A DETERMINISTIC uuid, not randomUUID(): the lesson-upload ownership check
+    // (`LESSON_OBJECT_NAME`, lib/community/lesson-upload-limits.ts) demands the
+    // object be named `<uuid>.<ext>` and nothing else, and a fresh uuid per run
+    // would leave an orphan object in the bucket on every re-seed.
+    const uuid = `00000000-0000-4000-8000-00000000000${index}`;
+    const key = lessonUploadKey(org.id, lessonId, uuid, "mp4");
+    await uploadLocalFile(key, STUB_VIDEO, "video/mp4");
+    await prisma.lesson.upsert({
+      where: { id: lessonId },
+      update: {
+        moduleId: courseModule.id,
+        title: entry.title,
+        videoPath: key,
+        durationSec: STUB_VIDEO_SECONDS,
+        sortOrder: index,
+        // Already web-sane, so the original IS the rendition — the schema's own
+        // word for "do not re-encode". Nothing enqueues a transcode here: only
+        // PATCH /api/community/courses/lessons/[id] does, and this is Prisma.
+        videoTranscodeStatus: "SKIPPED",
+        videoRenditionPath: null,
+      },
+      create: {
+        id: lessonId,
+        moduleId: courseModule.id,
+        title: entry.title,
+        videoPath: key,
+        durationSec: STUB_VIDEO_SECONDS,
+        sortOrder: index,
+        videoTranscodeStatus: "SKIPPED",
+      },
+      select: { id: true },
+    });
+    steps[entry.stepId] = { lessonId };
+  }
+  counted("Lesson", `a 10s stub video on each of the ${ONBOARDING_VIDEO_STEPS.length} video steps, in MinIO`, ONBOARDING_VIDEO_STEPS.length);
+
+  // Every attached video is REQUIRED — required is the ABSENCE of an entry in
+  // `optionalVideoSteps`, so the key is left off entirely.
+  const overrides: CreatorRoadmapOverrides = { steps };
+  await prisma.siteSettings.upsert({
+    where: { id: "default" },
+    update: { creatorRoadmapOverrides: overrides as object },
+    create: { id: "default", creatorRoadmapOverrides: overrides as object },
+  });
+  counted("SiteSettings", "creatorRoadmapOverrides: every video step required", 1);
+
+  // ── the SYSTEM population: one per plan, no progress rows at all ─────────
+  const passwordHash = await bcrypt.hash(PASSWORD, 10);
+  for (const plan of ROADMAP_PLANS) {
+    await prisma.user.create({
+      data: {
+        id: `qa-user-roadmap-${plan.toLowerCase()}`,
+        email: `roadmap-${plan.toLowerCase()}@${DOMAIN}`,
+        name: `QA Roadmap ${plan}`,
+        passwordHash,
+        emailVerified: true,
+        // NOT onboardingCompleted: the whole point is a creator the sequence
+        // walk still has everything to do for.
+        onboardingCompleted: false,
+        plan,
+        roadmapMode: "SYSTEM",
+      },
+    });
+  }
+  counted("User", `SYSTEM roadmap mode, no progress rows, one per plan (${ROADMAP_PLANS.join(", ")})`, ROADMAP_PLANS.length);
+
+  // ── the MANUAL population: the backfilled shape, three steps ticked ──────
+  await prisma.user.create({
+    data: {
+      id: "qa-user-roadmap-manual",
+      email: `roadmap-manual@${DOMAIN}`,
+      name: "QA Roadmap MANUAL",
+      passwordHash,
+      emailVerified: true,
+      onboardingCompleted: true,
+      plan: "MAX",
+      roadmapMode: "MANUAL",
+    },
+  });
+  for (const [index, stepId] of MANUAL_DONE_STEPS.entries()) {
+    await prisma.creatorOnboardingStepProgress.create({
+      data: {
+        id: `qa-roadmap-progress-manual-${stepId}`,
+        userId: "qa-user-roadmap-manual",
+        stepId,
+        // Ticked by hand, in order, one hour apart — MANUAL mode only; the
+        // complete route refuses a SYSTEM creator outright.
+        manualCompletedAt: hours(-(MANUAL_DONE_STEPS.length - index)),
+      },
+    });
+  }
+  counted("CreatorOnboardingStepProgress", `${MANUAL_DONE_STEPS.length} steps ticked by hand for the MANUAL creator`, MANUAL_DONE_STEPS.length);
+
+  // ── the ten lane creators stay MANUAL, deliberately ──────────────────────
+  // They are this seed's pre-existing accounts, and the migration's own
+  // backfill makes every account that predates the feature MANUAL for a stated
+  // reason: SYSTEM would wall a creator who finished these steps months ago
+  // behind videos that did not exist yet. Leaving them on the column DEFAULT
+  // (SYSTEM) would nav-lock all ten and change every other lane's behaviour as
+  // a side effect of this one merge. The SYSTEM population above is where that
+  // state is hunted.
+  const laned = await prisma.user.updateMany({
+    where: { id: { startsWith: "qa-user-" }, NOT: { id: { startsWith: "qa-user-roadmap-" } } },
+    data: { roadmapMode: "MANUAL" },
+  });
+  counted("User", "the pre-existing qa-* accounts pinned to MANUAL (the migration's own backfill rule)", laned.count);
+}
+
 // ── main ────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -1171,6 +1371,7 @@ async function main() {
   await seedEditRequests();
   const { cycleKey } = await seedCredits();
   await seedEscrow();
+  await seedOnboardingRoadmap();
 
   const width = Math.max(...summary.map((s) => s.table.length), 24);
   console.log("");
@@ -1182,6 +1383,7 @@ async function main() {
   console.log("");
   console.log(`Lanes: ${LANES.join(", ")}`);
   console.log(`Logins: creator-<lane>@${DOMAIN} / editor-<lane>@${DOMAIN}, plus brand@ admin@ legacy-pro@ cancelled@`);
+  console.log(`Onboarding roadmap: roadmap-{free,lite,pro,max}@${DOMAIN} (SYSTEM, no progress) and roadmap-manual@${DOMAIN} (MANUAL, ${MANUAL_DONE_STEPS.length} ticked)`);
   console.log(`Password: ${PASSWORD} (every account; never max@ripple.local)`);
   console.log(`Credit cycle seeded: ${cycleKey}`);
   console.log("");

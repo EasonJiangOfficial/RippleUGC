@@ -9,18 +9,17 @@
 # produces findings neither lane can reproduce.
 #
 # ⛔ ROUND 3: THIS SCRIPT NO LONGER RUNS `docker exec … psql -U postgres`.
-# It used to, and the round-3 review measured what that is worth: the identical
-# command, from inside a fully guarded node process, gave a Postgres SUPERUSER
-# session on the container that holds the owner's `ripplev2` — bypassing the
-# `ripple_qa` role, the REVOKE, the `_qa` name assertion and the Prisma
-# constructor rail at once. The guard now refuses a docker container subcommand
-# that names anything but a `ripple-qa-*` container; this script must not be the
-# place a hunter copies the superuser form from. Everything goes over TCP as
+# It used to, aimed at the OWNER'S Postgres container, and the round-3 review
+# measured what that is worth: the identical command, from inside a fully
+# guarded node process, gave a Postgres SUPERUSER session on the container that
+# holds the database he is recording against. Everything goes over TCP as
 # `ripple_qa` through scripts/qa/infra/lane-db.mts.
 #
-# ⚠️ `ripple_qa` needs CREATEDB, which only a superuser can grant. It is one
-# line, it runs once, it touches no database, and lane-db.mts prints it when it
-# is missing. See docs/QA-ENV.md §13, "the one owner-run step".
+# ✅ ROUND 6: THERE IS NO OWNER-RUN STEP ANY MORE. QA has its own Postgres
+# server (`ripple-qa-db`, 127.0.0.1:5434), `ripple_qa` was created there WITH
+# CREATEDB, and `vector` + `pg_trgm` live in that server's `template1` so every
+# clone inherits them with no CREATE EXTENSION. Nothing here needs elevation,
+# and nothing here needs the owner's container.
 set -euo pipefail
 
 LANE="${1:-}"

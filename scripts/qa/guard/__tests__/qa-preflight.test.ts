@@ -21,8 +21,8 @@ const { classify, environmentViolations, isLoopbackHost, stubServiceFor, rewritt
 
 /** A complete, valid sealed environment — every test mutates one key of it. */
 const SEALED = Object.freeze({
-  DATABASE_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa",
-  DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa",
+  DATABASE_URL: "postgresql://ripple_qa:pw@localhost:5434/ripplev2_qa",
+  DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5434/ripplev2_qa",
   REDIS_URL: "redis://localhost:63801",
   NEXTAUTH_URL: "http://localhost:3100",
   NEXT_PUBLIC_APP_URL: "http://localhost:3100",
@@ -57,6 +57,57 @@ describe("the sealed-environment assertions", () => {
     expect(v.join("\n")).toMatch(/database is "ripplev2"/);
   });
 
+  // ═══ ROUND 6: QA left the owner's Postgres container ════════════════════
+  // The name rule above only ever caught `ripplev2`. Every OTHER database on
+  // his server passed it, and until this round one of them was a hunter's own
+  // lane — which is why a reviewer could still class `docker exec ripple-v2-db`
+  // as mistake-reachable. QA has its own server now (ripple-qa-db, 5434), and
+  // the owner's port is simply a denied address.
+  it("REFUSES the owner's Postgres SERVER on 5433, whatever the database is called", () => {
+    const v = withEnv({
+      DATABASE_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa",
+      DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa",
+    });
+    expect(v.join("\n")).toMatch(/is on port 5433 — that is the owner's Postgres container \(ripple-v2-db\)/);
+  });
+
+  it("REFUSES a DIRECT_URL on 5433 even when DATABASE_URL is correct", () => {
+    const v = withEnv({ DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa_x" });
+    expect(v.join("\n")).toMatch(/DIRECT_URL is on port 5433/);
+  });
+
+  it("REFUSES any other Postgres port — a stray server is not the QA one", () => {
+    const v = withEnv({
+      DATABASE_URL: "postgresql://ripple_qa:pw@localhost:5459/ripplev2_qa",
+      DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5459/ripplev2_qa",
+    });
+    expect(v.join("\n")).toMatch(/port is 5459, not the QA Postgres server's 5434/);
+  });
+
+  it("QA_DB_PORT is a knob, and 5433 is refused whatever it says", () => {
+    const { qaDbPort, postgresPortViolations, OWNER_DB_PORT } = guard;
+    expect(qaDbPort({})).toBe("5434");
+    expect(qaDbPort({ QA_DB_PORT: "5444" })).toBe("5444");
+    expect(postgresPortViolations(new URL("postgresql://u@localhost:5444/x"), "DATABASE_URL", { QA_DB_PORT: "5444" })).toEqual([]);
+    expect(
+      postgresPortViolations(new URL(`postgresql://u@localhost:${OWNER_DB_PORT}/x`), "DATABASE_URL", { QA_DB_PORT: OWNER_DB_PORT }),
+    ).toHaveLength(1);
+  });
+
+  // ═══ The lane's stub base, asserted the way the origin is ═══════════════
+  it("REFUSES a QA_STUB_BASE that is not loopback — every rewritten vendor call rides it", () => {
+    expect(withEnv({ QA_STUB_BASE: "http://stub.example.com:4100" }).join("\n"))
+      .toMatch(/QA_STUB_BASE host is stub\.example\.com, not loopback/);
+    expect(withEnv({ QA_STUB_BASE: "not a url" }).join("\n")).toMatch(/QA_STUB_BASE is not a url — unparseable/);
+  });
+
+  it("accepts a PER-LANE stub port, which is how two lanes stop sharing knobs", () => {
+    expect(withEnv({ QA_STUB_BASE: "http://localhost:4101" })).toEqual([]);
+    expect(guard.stubBase({ QA_STUB_BASE: "http://localhost:4102/" })).toBe("http://localhost:4102");
+    expect(guard.rewrittenUrl(new URL("https://api.resend.com/emails"), "resend", "http://localhost:4102"))
+      .toBe("http://localhost:4102/resend/emails");
+  });
+
   it("refuses an unset DATABASE_URL rather than letting it resolve upward", () => {
     expect(withEnv({ DATABASE_URL: undefined }).join("\n")).toMatch(/DATABASE_URL is unset/);
   });
@@ -81,8 +132,8 @@ describe("the sealed-environment assertions", () => {
   it("accepts every lane database, which is how per-lane isolation works", () => {
     for (const name of ["ripplev2_qa", "ripplev2_qa_deploy", "ripplev2_qa_boosted", "ripplev2_qa_editing"]) {
       expect(withEnv({
-        DATABASE_URL: `postgresql://ripple_qa:pw@127.0.0.1:5433/${name}`,
-        DIRECT_URL: `postgresql://ripple_qa:pw@127.0.0.1:5433/${name}`,
+        DATABASE_URL: `postgresql://ripple_qa:pw@127.0.0.1:5434/${name}`,
+        DIRECT_URL: `postgresql://ripple_qa:pw@127.0.0.1:5434/${name}`,
       })).toEqual([]);
     }
   });
@@ -454,15 +505,15 @@ describe("QA_ORIGIN is configurable, and never :3000", () => {
 describe("the clone-source database is not a place to run", () => {
   it("REFUSES ripplev2_qa_template even though the name contains _qa", () => {
     const v = withEnv({
-      DATABASE_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa_template",
-      DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa_template",
+      DATABASE_URL: "postgresql://ripple_qa:pw@localhost:5434/ripplev2_qa_template",
+      DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5434/ripplev2_qa_template",
     });
     expect(v.join("\n")).toMatch(/exists only to be cloned/);
   });
 });
 
 describe("the shared files carry their rails, conditionally", () => {
-  const { readFileSync } = require_("node:fs") as typeof import("node:fs");
+  const { readFileSync, readdirSync } = require_("node:fs") as typeof import("node:fs");
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 
   it("playwright.config.ts refuses to default to :3000 in a QA WORKTREE, not merely under QA_GUARD", () => {
@@ -513,6 +564,94 @@ describe("the shared files carry their rails, conditionally", () => {
     expect(src).toMatch(/export .*\bNODE_OPTIONS\b/);
   });
 
+  it("qaSealed keys off the TREE and the INSTALLED guard, never a variable's presence", () => {
+    // ROUND 6, the LAST copy of the presence-vs-fact mistake. Asserted on the
+    // source as well as the behaviour, because the behaviour test above can
+    // only prove the two shapes it happens to try.
+    const src = readFileSync(path.join(root, "scripts/qa/guard/qa-worktree.ts"), "utf8");
+    const fn = src.slice(src.indexOf("export function qaSealed"));
+    expect(fn).not.toMatch(/env\.QA_GUARD/);
+    expect(fn).not.toMatch(/env\.QA_LANE/);
+    expect(fn).toMatch(/isQaWorktree\(cwd\)/);
+    expect(fn).toMatch(/__qaPreflightInstalled/);
+  });
+
+  it("qa.sh REFUSES the two playwright verbs that download", () => {
+    // ROUND 6. `playwright install` fetches browser builds from Playwright's
+    // CDN and `install-deps` runs the system package manager — so the one door
+    // that exists to keep a hunter off the bare CLI also had a way out to the
+    // internet in it. The browsers are already on disk under
+    // ~/Library/Caches/ms-playwright, which the child allow-list names.
+    const src = readFileSync(path.join(root, "scripts/qa/infra/qa.sh"), "utf8");
+    const passthrough = src.match(/^\s*(screenshot\|[^)]*)\)/m);
+    expect(passthrough).not.toBeNull();
+    expect(passthrough![1].split("|")).not.toContain("install");
+    expect(passthrough![1].split("|")).not.toContain("install-deps");
+    expect(src).toMatch(/install\|install-deps\)/);
+    expect(src).toMatch(/it downloads/);
+  });
+
+  it("up.sh and down.sh act on ONE lane, and never on the owner's container", () => {
+    // ROUND 6. Pidfiles used to share one flat directory, so a second hunter's
+    // down.sh killed the first hunter's app — same filename.
+    const up = readFileSync(path.join(root, "scripts/qa/infra/up.sh"), "utf8");
+    const down = readFileSync(path.join(root, "scripts/qa/infra/down.sh"), "utf8");
+    const env = readFileSync(path.join(root, "scripts/qa/infra/env.sh"), "utf8");
+    expect(env).toMatch(/QA_LANE_DIR="\/private\/tmp\/ripple-qa\/\$\{QA_LANE:-default\}"/);
+    expect(up).toMatch(/LOGS="\$QA_LANE_DIR"/);
+    expect(down).toMatch(/LOGS="\/private\/tmp\/ripple-qa\/\$LANE"/);
+    // The QA containers, and nothing of the owner's. down.sh still SAYS his
+    // container is left alone — that sentence is the point — but neither
+    // script may hand it to docker.
+    expect(up).toMatch(/ripple-qa-db ripple-qa-redis ripple-qa-minio/);
+    for (const src of [up, down]) {
+      const executable = src.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+      expect(executable).not.toMatch(/docker[^\n]*ripple-v2-db/);
+    }
+    // The worker is opt-in, because two lanes share one BullMQ prefix.
+    expect(up).toMatch(/QA_WORKER/);
+  });
+
+  it("NOTHING under scripts/qa/infra names the owner's container in an executable line", () => {
+    // ROUND 6. The owner's `ripple-v2-db` may still be NAMED — in a comment, in
+    // a refusal message, in the historical record of what round 3 closed. What
+    // it may never again be is a DESTINATION: no script here may connect to it,
+    // exec into it, or derive a URL from it. Comments are stripped and the rest
+    // is checked, file by file, so a future edit that reaches for it is red.
+    const dir = path.join(root, "scripts/qa/infra");
+    const files = (readdirSync(dir) as string[]).filter((f) => /\.(sh|mts|mjs)$/.test(f));
+    expect(files.length).toBeGreaterThan(5);
+    for (const f of files) {
+      const executable = readFileSync(path.join(dir, f), "utf8")
+        .split("\n")
+        .filter((l) => {
+          const t = l.trim();
+          return !t.startsWith("#") && !t.startsWith("//") && !t.startsWith("*") && !t.startsWith("/*");
+        })
+        .join("\n");
+      // No script may hand his container to docker…
+      expect(`${f}: ${executable}`).not.toMatch(/docker[^\n]*ripple-v2-db/);
+      // …and no SHELL script may build a URL on his port. (isolation-proof.mts
+      // is exempt from the port half by construction: its 5433 URLs are the
+      // negative fixtures the guard has to REFUSE, and the run is green only
+      // when it does.)
+      if (f.endsWith(".sh")) expect(`${f}: ${executable}`).not.toMatch(/:5433\//);
+    }
+  });
+
+  it("env.sh derives every per-lane base from QA_PORT and QA_STUB_PORT", () => {
+    const env = readFileSync(path.join(root, "scripts/qa/infra/env.sh"), "utf8");
+    for (const v of [
+      "QA_ORIGIN=\"http://localhost:$QA_PORT\"",
+      "QA_STUB_BASE=\"http://localhost:$QA_STUB_PORT\"",
+      "POST_FOR_ME_API_BASE=\"$QA_STUB_BASE/pfm\"",
+      "DISCORD_API_BASE=\"$QA_STUB_BASE/discord/api/v10\"",
+      "SUPABASE_URL=\"$QA_STUB_BASE/supabase\"",
+    ]) {
+      expect(env).toContain(v);
+    }
+  });
+
   it("createdb-lane.sh clones the template, never terminates a live lane, and never uses the superuser", () => {
     const src = readFileSync(path.join(root, "scripts/qa/infra/createdb-lane.sh"), "utf8");
     const helper = readFileSync(path.join(root, "scripts/qa/infra/lane-db.mts"), "utf8");
@@ -561,16 +700,28 @@ describe("the Prisma rail — the socket floor does NOT cover a native addon", (
     expect(() => assertQaPrismaUrl(undefined, mutated)).toThrow(/host is 10\.0\.0\.123, not loopback/);
   });
 
-  it("REFUSES the owner's database — same loopback server as the lane, no _qa in the name", () => {
+  it("REFUSES the owner's Postgres container through the constructor, by PORT", () => {
+    // ROUND 6: it used to be refused only when the NAME was `ripplev2`, on the
+    // shared server. The server is not shared any more, so the port is the rule
+    // and every database behind it is refused, not just his one.
     expect(() =>
       assertQaPrismaUrl({ datasources: { db: { url: "postgresql://postgres:pw@localhost:5433/ripplev2" } } }, SEALED),
-    ).toThrow(/database is "ripplev2" on the lane server \(port 5433\)/);
-    expect(databaseUrlViolations(SEALED.DATABASE_URL)).toEqual([]);
+    ).toThrow(/is on port 5433 — the owner's Postgres container \(ripple-v2-db\)/);
+    expect(() =>
+      assertQaPrismaUrl({ datasources: { db: { url: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa_anything" } } }, SEALED),
+    ).toThrow(/is on port 5433/);
+    expect(databaseUrlViolations(SEALED.DATABASE_URL, "DATABASE_URL", SEALED)).toEqual([]);
+  });
+
+  it("still REFUSES a non-_qa name on the QA server itself", () => {
+    expect(() =>
+      assertQaPrismaUrl({ datasources: { db: { url: "postgresql://ripple_qa:pw@localhost:5434/postgres" } } }, SEALED),
+    ).toThrow(/database is "postgres" on the lane server \(port 5434\)/);
   });
 
   it("REFUSES the clone-source template through the constructor too", () => {
     expect(() =>
-      assertQaPrismaUrl({ datasources: { db: { url: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa_template" } } }, SEALED),
+      assertQaPrismaUrl({ datasources: { db: { url: "postgresql://ripple_qa:pw@localhost:5434/ripplev2_qa_template" } } }, SEALED),
     ).toThrow(/exists only to be cloned/);
   });
 
@@ -745,9 +896,32 @@ describe("the QA-worktree marker — a rail may not be keyed off the missing var
     writeFileSync(path.join(dir, "package.json"), "{}");
     try {
       expect(isQaWorktree(dir)).toBe(false);
-      expect(qaSealed({}, dir)).toBe(false);
-      // …and QA_GUARD alone still arms them, for a run from anywhere.
-      expect(qaSealed({ QA_GUARD: "/x" }, dir)).toBe(true);
+      // ⛔ ROUND 6: QA_GUARD'S PRESENCE NO LONGER ARMS ANYTHING. env.sh exports
+      // it, and a `NODE_OPTIONS=` prefix strips the --require while leaving the
+      // variable behind — so that half read "sealed" for a process with no
+      // guard in it, the exact predicate round 4 removed from next.config.ts
+      // and round 5 removed from createdb-lane.sh. What is left is the TREE and
+      // the guard actually INSTALLED, neither of which a shell can fake.
+      //
+      // ⚠️ THIS TEST PROCESS HAS THE GUARD INSTALLED (vitest.setup.ts), so the
+      // inert case has to be staged: the state being modelled is v2/catchup and
+      // the owner's machine, where neither fact holds.
+      const g = globalThis as { __qaPreflightInstalled?: boolean };
+      const had = g.__qaPreflightInstalled;
+      try {
+        delete g.__qaPreflightInstalled;
+        expect(qaSealed({}, dir)).toBe(false);
+        expect(qaSealed({ QA_GUARD: "/x" }, dir)).toBe(false);
+        expect(qaSealed({ QA_LANE: "alpha" }, dir)).toBe(false);
+        // …and the guard actually installed arms it wherever the cwd points —
+        // the one shape the tree marker alone misses (a child spawned with a
+        // cwd outside the worktree).
+        g.__qaPreflightInstalled = true;
+        expect(qaSealed({}, dir)).toBe(true);
+      } finally {
+        if (had === undefined) delete g.__qaPreflightInstalled;
+        else g.__qaPreflightInstalled = had;
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

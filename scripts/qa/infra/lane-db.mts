@@ -2,37 +2,43 @@
  * Lane databases, over TCP, as the NON-SUPERUSER `ripple_qa` role.
  *
  * ⛔ WHY THIS FILE EXISTS. `createdb-lane.sh` and `reset-lane-db.sh` used to run
- *
- *     docker exec -i ripple-v2-db psql -U postgres …
- *
+ * a `docker exec … psql -U postgres` against the OWNER'S Postgres container,
  * and the round-3 review proved what that costs: the same command, run from a
  * fully guarded node process, gave a Postgres SUPERUSER session on the
- * container that holds the owner's `ripplev2` — over the container's local
- * socket, which bypasses the `ripple_qa` role, the `REVOKE ALL ON DATABASE
- * ripplev2`, the guard's `_qa` name assertion AND the Prisma constructor rail,
- * all in one allow-listed command. The guard now refuses a docker container
- * subcommand that names anything but a `ripple-qa-*` container, so that door is
- * shut — and these scripts must not be the place a hunter copies it from.
+ * container that holds the database he is recording against — over the
+ * container's local socket, which bypasses the `ripple_qa` role, the REVOKE,
+ * the guard's `_qa` name assertion AND the Prisma constructor rail, all in one
+ * allow-listed command.
+ *
+ * ROUND 6 removed the asset instead of guarding the door. Every QA database now
+ * lives on `ripple-qa-db`, a Postgres server of QA's own (same image, same
+ * major version, on `qa-internal`, published on 127.0.0.1:5434 only). The
+ * owner's server on 5433 holds nothing of QA's, and the guard refuses that port
+ * for any Postgres URL — so there is no longer a reason for anything here to
+ * name his container at all.
  *
  * Everything here goes over TCP on the sealed `DATABASE_URL`, as `ripple_qa`,
  * through Prisma (the only Postgres client this repo has — there is no `pg`,
  * and there is no `psql` on this machine's PATH). The Prisma constructor rail
  * asserts the URL, exactly as it does for the app.
  *
- * ⚠️ ONE STEP GENUINELY NEEDS THE SUPERUSER, ONCE, AND IT IS THE OWNER'S TO RUN:
- * `ripple_qa` has `rolcreatedb = false` (measured), so it cannot CREATE
- * DATABASE at all. The grant below is a one-time, one-line change that touches
- * no database — and after it, nothing in this environment needs `-U postgres`
- * again. It does NOT weaken the `ripplev2` REVOKE: CREATEDB is not CONNECT.
- *
- *     docker exec -i ripple-v2-db psql -U postgres -c "ALTER ROLE ripple_qa CREATEDB"
+ * ✅ THE OWNER-RUN STEP IS GONE. `ripple_qa` was created on `ripple-qa-db` with
+ * CREATEDB, so lane creation needs no elevation — and `vector` and `pg_trgm`
+ * are installed in that server's `template1`, so every database created from
+ * it (the template, every lane clone) inherits both with no `CREATE EXTENSION`
+ * and therefore no superuser. The only step left that needs the superuser is
+ * minting the template itself, once, and it runs against a `ripple-qa-*`
+ * container the guard already allows.
  *
  * Usage:  npx tsx scripts/qa/infra/lane-db.mts <exists|create|drop> <lane>
  */
 import { PrismaClient } from "@prisma/client";
 
-const OWNER_GRANT =
-  'docker exec -i ripple-v2-db psql -U postgres -c "ALTER ROLE ripple_qa CREATEDB"';
+/** The one remaining superuser step, and it is on QA'S OWN container — which
+ *  the guard's docker rail already allows, because its name is `ripple-qa-*`.
+ *  It runs once, when the template does not exist yet. */
+const MINT_TEMPLATE =
+  'docker exec -i ripple-qa-db psql -U postgres -c \'CREATE DATABASE "ripplev2_qa_template" TEMPLATE "ripplev2_qa" OWNER ripple_qa\'';
 const TEMPLATE = "ripplev2_qa_template";
 
 /** The maintenance connection: the lane server, the sealed role, the migrated
@@ -96,8 +102,8 @@ async function main() {
     );
     if (template.length === 0) {
       throw new Error(
-        `${TEMPLATE} does not exist. Minting it clones ripplev2_qa while nothing is connected to it, which needs a session that is NOT on ripplev2_qa — that is an owner-run step:\n` +
-          `  docker exec -i ripple-v2-db psql -U postgres -c 'CREATE DATABASE "${TEMPLATE}" TEMPLATE "ripplev2_qa" OWNER ripple_qa'`,
+        `${TEMPLATE} does not exist. Minting it clones ripplev2_qa while nothing is connected to it, which needs a session that is NOT on ripplev2_qa — and this maintenance session IS on it. One line, on QA's own container:\n` +
+          `  ${MINT_TEMPLATE}`,
       );
     }
     await prisma.$executeRawUnsafe(`CREATE DATABASE "${db}" TEMPLATE "${TEMPLATE}" OWNER ripple_qa`);
@@ -112,15 +118,13 @@ main().catch((error: unknown) => {
   if (/permission denied to create database/i.test(message)) {
     console.error(
       [
-        "⛔ ripple_qa cannot CREATE DATABASE — it has rolcreatedb = false.",
+        "⛔ ripple_qa cannot CREATE DATABASE — it has rolcreatedb = false on this server.",
         "",
-        "   This is the ONE step in this environment that still needs the superuser, it is",
-        "   one line, it runs once, and it touches no database. Ask the owner to run:",
+        "   It was created WITH CREATEDB on ripple-qa-db, so seeing this means DATABASE_URL is",
+        "   pointed at a different Postgres server than the QA one. Check it, then, on QA's own",
+        "   container (which the guard allows — the name is ripple-qa-*):",
         "",
-        `     ${OWNER_GRANT}`,
-        "",
-        "   CREATEDB is not CONNECT: the REVOKE that keeps ripple_qa out of `ripplev2` is",
-        "   unaffected. After it, no QA script needs `-U postgres` again.",
+        '     docker exec -i ripple-qa-db psql -U postgres -c "ALTER ROLE ripple_qa CREATEDB"',
       ].join("\n"),
     );
     process.exit(1);

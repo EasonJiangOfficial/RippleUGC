@@ -118,6 +118,46 @@ function ownerServerError(where) {
 const OWNER_ORIGIN_IN_VALUE =
   /\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0\.0\.0\.0|host\.docker\.internal):3000(?!\d)/i;
 
+// ─── The two Postgres servers on this box ──────────────────────────────────
+//
+// Until this round every QA database lived on `ripple-v2-db` — the OWNER'S
+// Postgres container, the one that holds `ripplev2`. The role separation was
+// real (non-superuser, `REVOKE ALL ON DATABASE ripplev2`) but the SERVER was
+// shared, so a mistake on the QA side landed one `docker exec` away from the
+// database the owner is recording against, and every round-5 reviewer could
+// still classify `docker exec ripple-v2-db` as mistake-reachable.
+//
+// QA now has its own server: container `ripple-qa-db`, same image and same
+// major version, on the `qa-internal` bridge, published on 127.0.0.1:5434
+// ONLY. Nothing QA remains on 5433, so 5433 is simply a denied destination —
+// the same shape as :3000 for HTTP, and for the same reason.
+const OWNER_DB_PORT = "5433";
+const DEFAULT_QA_DB_PORT = "5434";
+
+/** The QA Postgres server's port. Knob-able (a second QA server, a rebuild on
+ *  another port) the way QA_ORIGIN is, and 5433 is refused whatever it says. */
+/** @param {Record<string, string | undefined>} [env] */
+function qaDbPort(env = process.env) {
+  const raw = env.QA_DB_PORT;
+  return raw && raw.trim() ? raw.trim() : DEFAULT_QA_DB_PORT;
+}
+
+/** Everything wrong with a Postgres URL's PORT, as human sentences. Shared by
+ *  the env assertion and the Prisma constructor rail so both say the same
+ *  thing about the same address. */
+/** @param {URL} url @param {string} label @param {Record<string, string | undefined>} env */
+function postgresPortViolations(url, label, env) {
+  if (url.port === OWNER_DB_PORT) {
+    return [
+      `${label} is on port ${OWNER_DB_PORT} — that is the owner's Postgres container (ripple-v2-db), which holds the ripplev2 he is recording against. QA has its own server on ${qaDbPort(env)} (ripple-qa-db); nothing QA lives on ${OWNER_DB_PORT} any more`,
+    ];
+  }
+  if (url.port !== qaDbPort(env)) {
+    return [`${label} port is ${url.port || "(default)"}, not the QA Postgres server's ${qaDbPort(env)}`];
+  }
+  return [];
+}
+
 // ─── The known third-party hosts, and which stub route they become ─────────
 //
 // Every entry here was found in this tree, not guessed. The comment on each
@@ -187,8 +227,12 @@ function stubServiceFor(hostname) {
   return null;
 }
 
-function stubBase() {
-  return process.env.QA_STUB_BASE || "http://localhost:4100";
+/** The lane's stub base. Per-lane, so it is read from the env the same way
+ *  QA_ORIGIN is rather than hardcoded to 4100. */
+/** @param {Record<string, string | undefined>} [env] */
+function stubBase(env = process.env) {
+  const raw = env.QA_STUB_BASE;
+  return raw && raw.trim() ? raw.trim().replace(/\/+$/, "") : "http://localhost:4100";
 }
 
 /**
@@ -273,8 +317,9 @@ const QA_ORIGIN = DEFAULT_QA_ORIGIN;
  *
  * @param {string | undefined} rawDb
  * @param {string} [label]
+ * @param {Record<string, string | undefined>} [env]
  */
-function databaseUrlViolations(rawDb, label = "DATABASE_URL") {
+function databaseUrlViolations(rawDb, label = "DATABASE_URL", env = process.env) {
   const bad = [];
   const say = (m) => bad.push(m);
   if (!rawDb) {
@@ -286,6 +331,7 @@ function databaseUrlViolations(rawDb, label = "DATABASE_URL") {
   if (!db) { say(`${label} is unparseable — refusing to guess`); return bad; }
   const name = db.pathname.replace(/^\//, "");
   if (!isLoopbackHost(db.hostname)) say(`${label} host is ${db.hostname}, not loopback`);
+  for (const v of postgresPortViolations(db, label, env)) say(v);
   if (!name.includes("_qa")) say(`${label} database is "${name}" — a QA database name must contain _qa (the owner's is ripplev2)`);
   // The clone source. Nothing runs on it, so creating the next lane never has
   // to terminate a live backend the way it used to.
@@ -300,12 +346,14 @@ function environmentViolations(env) {
   // 1. Database: loopback AND a _qa name. `lib/local-db-guard.ts` only checks
   //    loopback, which is why `ripplev2` and `ripplev2_qa` look alike to it.
   const rawDb = env.DATABASE_URL;
-  for (const v of databaseUrlViolations(rawDb)) say(v);
+  for (const v of databaseUrlViolations(rawDb, "DATABASE_URL", env)) say(v);
   if (env.DIRECT_URL && env.DIRECT_URL !== rawDb) {
     let direct = null;
     try { direct = new URL(env.DIRECT_URL); } catch { /* fall through */ }
     if (!direct || !isLoopbackHost(direct.hostname) || !direct.pathname.replace(/^\//, "").includes("_qa")) {
       say("DIRECT_URL does not point at the same loopback _qa database as DATABASE_URL");
+    } else {
+      for (const v of postgresPortViolations(direct, "DIRECT_URL", env)) say(v);
     }
   }
 
@@ -330,6 +378,19 @@ function environmentViolations(env) {
   else if (originPort === "3000") say("QA_ORIGIN resolves to port 3000 — that is the owner's recording server, never a QA stack");
   for (const key of ["NEXTAUTH_URL", "NEXT_PUBLIC_APP_URL"]) {
     if (env[key] !== origin) say(`${key} is ${env[key] || "(unset)"}, not ${origin}`);
+  }
+
+  // 3b. The stub base. PARALLEL LANES: each lane runs its own stub on its own
+  //     port, so QA_STUB_BASE is a per-lane knob exactly like QA_ORIGIN — and
+  //     an unasserted knob that aims every rewritten third-party call is the
+  //     same shape of hazard BASE_URL was in round 3. Loopback only; :3000 is
+  //     caught a second time by rule 10 below.
+  const rawStub = env.QA_STUB_BASE;
+  if (rawStub) {
+    let stub = null;
+    try { stub = new URL(rawStub); } catch { /* below */ }
+    if (!stub) say(`QA_STUB_BASE is ${rawStub} — unparseable, refusing to guess`);
+    else if (!isLoopbackHost(stub.hostname)) say(`QA_STUB_BASE host is ${stub.hostname}, not loopback — every rewritten third-party call would leave this box`);
   }
 
   // 4. Storage: the endpoint override must be ON, and never the real bucket.
@@ -826,6 +887,13 @@ function prismaUrlViolations(rawUrl, env = process.env) {
   if (!url) return ["the connection URL is unparseable — refusing to guess"];
   if (!isLoopbackHost(url.hostname)) {
     bad.push(`host is ${url.hostname}, not loopback — Prisma's engine is a native addon and would open that socket itself`);
+    return bad;
+  }
+  if (url.port === OWNER_DB_PORT) {
+    // Round 6. The name rule below only ever caught `ripplev2`; every other
+    // database on the owner's server passed it. The server itself is the thing
+    // QA has no business on now that it has its own.
+    bad.push(`is on port ${OWNER_DB_PORT} — the owner's Postgres container (ripple-v2-db). QA runs on ${qaDbPort(env)}`);
     return bad;
   }
   const name = decodeURIComponent(url.pathname.replace(/^\//, ""));
@@ -1880,6 +1948,10 @@ module.exports = {
   isLoopbackHost,
   isOwnerServerPort,
   OWNER_SERVER_PORT,
+  OWNER_DB_PORT,
+  qaDbPort,
+  postgresPortViolations,
+  stubBase,
   OWNER_ORIGIN_IN_VALUE,
   socketTargetPort,
   socketUnixPath,

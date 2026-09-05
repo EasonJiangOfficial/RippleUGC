@@ -54,8 +54,22 @@ case "$kind" in
     # real browser out to the internet (round 5, docs/QA-ENV.md §15). The CLI
     # subcommands are passed through as themselves; anything else is still a
     # spec-file argument to `playwright test`.
+    #
+    # ⛔ ROUND 6. `install` and `install-deps` are REFUSED here. Both DOWNLOAD —
+    # `install` fetches browser builds from Playwright's CDN, `install-deps`
+    # runs the system package manager — so the one door that exists to keep a
+    # hunter off the bare CLI was also the one door that fetched from the
+    # internet. The browsers this environment uses are already on disk under
+    # ~/Library/Caches/ms-playwright (the child allow-list names that root);
+    # a lane that genuinely needs a new browser build asks the orchestrator,
+    # outside the sealed tree, exactly as it does for `git fetch`.
     case "${1:-}" in
-      screenshot|pdf|open|codegen|cr|ff|wk|show-trace|show-report|merge-reports|clear-cache|install|install-deps|test)
+      install|install-deps)
+        echo "⛔ qa.sh refuses \`playwright $1\` — it downloads (browser builds / system packages) and this environment is sealed." >&2
+        echo "   The browsers are already installed under ~/Library/Caches/ms-playwright." >&2
+        echo "   If one is genuinely missing, ask the orchestrator to install it OUTSIDE this worktree." >&2
+        exit 1 ;;
+      screenshot|pdf|open|codegen|cr|ff|wk|show-trace|show-report|merge-reports|clear-cache|test)
         exec env NODE_OPTIONS="$QA_NODE_OPTIONS" BASE_URL="$QA_ORIGIN" npx playwright "$@" ;;
       *)
         exec env NODE_OPTIONS="$QA_NODE_OPTIONS" BASE_URL="$QA_ORIGIN" npx playwright test "$@" ;;

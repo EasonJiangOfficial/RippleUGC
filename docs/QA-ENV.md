@@ -50,6 +50,8 @@ node -e 'console.log("guard installed =", globalThis.__qaPreflightInstalled === 
 |---|---|
 | Base SHA | `f2a2786a2b4ffc9130ca93f901639469b145c044` |
 | Base subject | `fix(inspiration): the Ripple agent answers when the embedding endpoint will not embed` |
+| **Caught up to** | `a8a1515cbdee80fa1017228a2b8a8775f421585c` — `v2/catchup`, merged into `v2/qa` on 2026-09-05 (merge commit `94504b284`). **No conflicts**; `package-lock.json` and `package.json` were unchanged, so no `npm ci`. |
+| What that merge brought under test | the sequential video-gated creator onboarding (migrations `20260904140000_creator_roadmap_mode_and_step_progress` and `20260905000000_user_credits_finances_visited_at`, the `CreatorOnboardingStepProgress` table, the four creator step routes), the typeform rebuild, the landing speed work and the wizard changes |
 | Cut from | `v2/catchup` HEAD at campaign start, the **committed** SHA — never the working tree |
 | QA branch | `v2/qa` |
 | QA worktree | `.claude/worktrees/v2-qa` |
@@ -60,12 +62,12 @@ which carries uncommitted edits (pricing flow, i18n landing catalogues, a seed
 script). A worktree taken from that index would carry another lane's half-finished
 work into every finding. **Every finding in this campaign names this SHA.**
 
-Not under test at this SHA, and the launch report must say so: the sequential
-onboarding rebuild (parked in scratchpad, including its
-`creator_roadmap_mode_and_step_progress` migration, which the owner's local
-`ripplev2` has *already applied* — expect `prisma migrate status` drift there and
-nowhere else), typeform results, and anything landing after the cut. The campaign
-re-runs its golden paths on the final launch SHA.
+~~Not under test at this SHA: the sequential onboarding rebuild, typeform
+results, and anything landing after the cut.~~ **Superseded.** All three landed
+on `v2/catchup` and were merged in on 2026-09-05 (row above). The onboarding
+roadmap now has seed fixtures of its own (§16 and `scripts/qa/seed/seed.mts`).
+Anything landing after `a8a1515cb` is still out; the campaign re-runs its golden
+paths on the final launch SHA.
 
 ## 2. Install isolation (Lane W — proven)
 
@@ -100,21 +102,23 @@ Ports and hosts. Every row below is now built and proven; §7 is how you run one
 is the variable whitelist, §9 how it loads, §10 the guard, §11 the deploy-shape
 database.
 
+(§16 is how several lanes run at once.)
+
 | Piece | QA value | Status |
 |---|---|---|
-| App origin | `http://localhost:3100` (`NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL`, `PORT`, `BASE_URL`) | **done** |
+| App origin | `http://localhost:$QA_PORT` (3100 by default; a lane sets its own). `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL`, `PORT`, `BASE_URL` are all derived from it | **done** — §16 |
 | Owner's recording server | `http://localhost:3000` — **off limits**, never drive it | done |
-| Postgres | `ripple-v2-db` on 5433; role `ripple_qa`, `REVOKE ALL ON DATABASE ripplev2`, non-superuser | **done** — refusal proven over TCP, below |
+| Postgres | **`ripple-qa-db`** — QA's OWN server, `pgvector/pgvector:pg17` (the same image and major version as the owner's), on the **`qa-internal`** network, published on **127.0.0.1:5434 only**. Role `ripple_qa`: non-superuser, **CREATEDB**. `vector` + `pg_trgm` live in that server's `template1`, so every database created on it inherits both | **done (round 6)** — nothing of QA's is on the owner's server any more |
 | Hunt databases | `ripplev2_qa` (144 migrations), `ripplev2_qa_deploy` (launch shape), `ripplev2_qa_<lane>` cloned from `ripplev2_qa_template` | **done** — `scripts/qa/infra/createdb-lane.sh`, `reset-lane-db.sh` |
 | Clone source | `ripplev2_qa_template` — minted once from `ripplev2_qa`, **never connected to**. `up.sh` and the guard both refuse to point a process at it | **done** |
 | Redis | container `ripple-qa-redis`, redis:7, published on **127.0.0.1:63801**, `--save '' --appendonly no`, on the **`qa-internal`** network | **done** — `redis-cli -p 63801 ping` → `PONG` |
 | Object storage | `ripple-qa-minio` published on **127.0.0.1:9000/9001**, bucket `ripple-qa`, via the existing `S3_ENDPOINT` + `S3_FORCE_PATH_STYLE`, on the **`qa-internal`** network | **done** — upload + presigned GET through `lib/storage.ts`, below |
 | Container network | **`qa-internal`** — a user-defined bridge created with `-o com.docker.network.bridge.enable_ip_masquerade=false`. No NAT, so no route off this box | **done (round 3)** — `docker exec ripple-qa-minio curl example.com` → `exit=28`, `000`; `redis-cli -p 63801 ping` → `PONG` |
-| Owner's DB container | `ripple-v2-db` — reachable ONLY over TCP as the non-superuser `ripple_qa`. `docker exec ripple-v2-db …` is refused by the guard | **done (round 3)** — §14 row L3 |
-| Stub server | one process on **4100** (`QA_STUB_BASE`): Sheets, Google token, Post-for-Me, Discord, Resend, Stripe, RapidAPI, Supabase, OpenAI/Groq/Deepgram, SES | env + routing **done**; the stub process itself is the stubs lane |
+| Owner's DB container | `ripple-v2-db` on 5433 — **off limits. It holds nothing of QA's.** Round 5 could still class `docker exec ripple-v2-db` as mistake-reachable *because a hunter's own lane database sat on that container*; round 6 moved every QA database off it, dropped the `ripplev2_qa*` databases and the `ripple_qa` role from it, and taught the guard to refuse **port 5433 for any Postgres URL** whatever the database is called. `docker exec ripple-v2-db …` is still refused by the child allow-list, as a second rail with nothing behind it | **done (round 6)** — §16 |
+| Stub server | **one process PER LANE**, on `$QA_STUB_PORT` (4100 by default): Sheets, Google token, Post-for-Me, Discord, Resend, Stripe, RapidAPI, Supabase, OpenAI/Groq/Deepgram, SES. `QA_STUB_BASE`, `POST_FOR_ME_API_BASE`, `DISCORD_API_BASE` and `SUPABASE_URL` are all derived from that port, and the guard rewrites every known third-party host to it | **done (round 6)** — knobs armed on one lane's stub do not reach another's, §16 |
 | Egress guard | `scripts/qa/guard/qa-preflight.cjs`, preloaded with `NODE_OPTIONS=--require` into dev server, worker, vitest and Playwright | **done** — the guard suite + the isolation proof, §4 and §10 |
 | Entry point | `scripts/qa/infra/qa.sh <next\|worker\|vitest\|playwright\|tsx>` — sources `env.sh`, injects the guard, refuses to run without `.env.qa`. **The only supported way to run anything.** | **done** — §7, §9 |
-| App port | `QA_PORT` (default `3100`). `env.sh` derives `QA_ORIGIN`, `PORT`, `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL` and `BASE_URL` from it, so a second sealed stack runs on another port with its own lane database | **done** — §9 |
+| A lane | `QA_LANE` + `QA_PORT` + `QA_STUB_PORT`. `env.sh` derives from those three: the origin and every URL that aims at it, the stub base and every vendor base, the lane database, the Next build directory (`.next-qa-<lane>`) and `/private/tmp/ripple-qa/<lane>/` for pidfiles and logs | **done (round 6)** — four lanes measured side by side, §16 |
 | QA env file | `.env.qa`, 75 variables, built from the whitelist in §8, gitignored | **done** |
 
 ### Why each one exists (the traps, named)
@@ -153,35 +157,89 @@ database.
   deliberate no-op without its env var): redirect the known third-party hosts at
   their stubs and THROW, naming the host, on any other non-loopback request.
 
-### The Postgres role, and why it is not a superuser
+### The Postgres server, and why QA has its own
+
+⛔ **ROUND 6 REPLACED A PERMISSION BOUNDARY WITH A SERVER BOUNDARY.** Until this
+round, `ripplev2_qa` and every lane clone lived on `ripple-v2-db` — the owner's
+own container, the one holding the `ripplev2` he records against. The separation
+was real (a non-superuser role, `REVOKE ALL ON DATABASE ripplev2`) but it was a
+separation *inside one server*, and a role boundary is one `docker exec … -U
+postgres` away from nothing. That is precisely why every review from round 3
+onward could still classify `docker exec ripple-v2-db` as **mistake-reachable**:
+a hunter had a legitimate reason to be on that container.
+
+There is no longer a reason. QA's databases are on QA's own server:
+
+```sh
+# built once, from an UNSEALED shell (the guard refuses `docker run`)
+docker run -d --name ripple-qa-db \
+  --network qa-internal \
+  -p 127.0.0.1:5434:5432 \
+  -e POSTGRES_PASSWORD=<fresh random, never needed again> \
+  -e POSTGRES_USER=postgres -e POSTGRES_DB=postgres \
+  pgvector/pgvector:pg17            # the SAME image and major as ripple-v2-db
+```
+
+```sql
+-- one `docker exec -i ripple-qa-db psql -U postgres`, on QA'S OWN container,
+-- which the guard's docker rail allows because the name is `ripple-qa-*`.
+CREATE ROLE ripple_qa LOGIN CREATEDB PASSWORD '<the same value .env.qa already held>';
+\connect template1
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE DATABASE ripplev2_qa          OWNER ripple_qa;
+CREATE DATABASE ripplev2_qa_template OWNER ripple_qa;
+CREATE DATABASE ripplev2_qa_deploy   OWNER ripple_qa;
+```
+
+Measured after:
 
 ```
-CREATE ROLE ripple_qa LOGIN PASSWORD '<fresh random, stored only in .env.qa>';
-REVOKE ALL ON DATABASE ripplev2 FROM PUBLIC;
-REVOKE ALL ON DATABASE ripplev2 FROM ripple_qa;
-CREATE DATABASE ripplev2_qa        OWNER ripple_qa;
-CREATE DATABASE ripplev2_qa_deploy OWNER ripple_qa;
+$ docker exec ripple-qa-db psql -U postgres -tAc "…pg_roles…"
+ripple_qa superuser=false createdb=true
+
+$ docker exec ripple-qa-db psql -U postgres -d ripplev2_qa -tAc "…pg_extension…"
+pg_trgm,plpgsql,vector          # and the same for _template and _deploy
 ```
 
-Proven, over TCP on the same port the app uses:
+**Two things follow, and both remove a step rather than guard one.**
+
+1. **The extensions are in `template1`, so every database created on this server
+   inherits `vector` and `pg_trgm`.** There is no per-database `CREATE EXTENSION`
+   and therefore no per-database superuser step. The baseline's
+   `CREATE EXTENSION IF NOT EXISTS` no-ops, exactly as before.
+2. **`ripple_qa` has CREATEDB, so the "one owner-run step" of §13 is gone.**
+   `createdb-lane.sh` creates and `reset-lane-db.sh` drops over TCP as
+   `ripple_qa`, with no elevation anywhere. The only superuser command left is
+   minting `ripplev2_qa_template` from a freshly seeded `ripplev2_qa`, which
+   needs a session that is not on the source — one line, on `ripple-qa-db`.
+
+`ripple_qa` is still non-superuser. That matters less now that it owns
+everything on its own server, but it is free and it keeps the Prisma rail's
+message honest.
+
+### And the owner's server was left with nothing of QA's on it
+
+Before (`docker exec ripple-v2-db psql -U postgres -tAc "SELECT datname …"`):
 
 ```
-$ psql -h host.docker.internal -p 5433 -U ripple_qa -d ripplev2
-psql: error: FATAL:  permission denied for database "ripplev2"
-DETAIL:  User does not have CONNECT privilege.
-
-$ psql -h host.docker.internal -p 5433 -U ripple_qa -d ripplev2_qa -tAc '…'
-ripple_qa @ ripplev2_qa | superuser=false
-
-$ psql -h host.docker.internal -p 5433 -U postgres -d ripplev2 -tAc '…'   # the owner's app
-OWNER DB STILL REACHABLE AS postgres over TCP: 168 public tables
+postgres | ripple_integration_test | ripplev2 | ripplev2_qa | ripplev2_qa_audit
+ripplev2_qa_audit2 | ripplev2_qa_deploy | ripplev2_qa_smoke | ripplev2_qa_template
+template0 | template1
+roles: postgres, ripple_qa
 ```
 
-`ripple_qa` must stay non-superuser: **a superuser bypasses that REVOKE entirely.**
-The cost is that it cannot `CREATE EXTENSION`, so `vector` and `pg_trgm` are created
-once per QA database by the `postgres` superuser before the first migrate (the
-baseline's `CREATE EXTENSION IF NOT EXISTS` then no-ops). Lane databases inherit
-both from the template.
+After the six `DROP DATABASE`s and one `DROP ROLE`:
+
+```
+postgres | ripple_integration_test | ripplev2 | template0 | template1
+roles: postgres
+```
+
+`ripplev2` itself was never touched. **`ripple_qa` no longer exists on that
+server at all**, which is stronger than the REVOKE it replaces: there is no role
+to connect with, and the guard refuses port 5433 before a connection is
+attempted anyway.
 
 ### The storage rail, proven through the app's own code
 
@@ -278,6 +336,15 @@ verdict is.
 
 - Do not restart, drive or write to the owner's dev server on 3000, its database
   `ripplev2`, or any shared Redis. No `FLUSHALL`, no `KEYS`.
+- ⛔ **NEVER RUN `npm run test:integration:pg:up` (or `…:local`, or
+  `docker compose -f docker-compose.test.yml up`) FROM THIS WORKTREE.** It
+  publishes its Postgres on **host port 5433**, which on this box is the owner's
+  `ripple-v2-db` container. Docker will not hand the same host port to two
+  containers, so the best case is a `port is already allocated` failure — and the
+  worst case, if his container is ever down when someone types it, is a stray
+  Postgres squatting the port his `.env.local` points at. The integration suite
+  is not part of this campaign; if a lane genuinely needs it, it runs OUTSIDE
+  this worktree, and QA's own Postgres is on **5434** (`ripple-qa-db`).
 - Never copy `.env.local` anywhere. Never print a secret value.
 - Production is read-only and only for `_prisma_migrations` and the shape survey.
 - One full `vitest run` at a time on this box, holding
@@ -343,19 +410,24 @@ Treat a red on this file as this flake unless the message differs.
 
 ## 7. Running a lane
 
+**→ §16 is the full parallel-lane how-to, with the exact commands.** The short
+form, for one lane:
+
 ```sh
 cd .claude/worktrees/v2-qa
-. scripts/qa/infra/env.sh
 
-scripts/qa/infra/createdb-lane.sh boosted        # ripplev2_qa_boosted, cloned from ripplev2_qa_template
-scripts/qa/infra/reset-lane-db.sh  boosted        # between rounds — DB *and* stub knobs
-# ⚠️ Both go through scripts/qa/infra/lane-db.mts, over TCP as the NON-superuser
-#    ripple_qa. CREATE DATABASE needs one owner-run grant — see §14, "the one
-#    owner-run step". Until it is run, a lane uses the default ripplev2_qa.
+QA_LANE=boosted QA_PORT=3101 QA_STUB_PORT=4101 scripts/qa/infra/up.sh
+scripts/qa/infra/down.sh boosted                  # …--containers to stop the three too
 
-QA_LANE=boosted WORKER_ROLES=publish scripts/qa/infra/up.sh
-scripts/qa/infra/down.sh                          # …--containers to stop redis+minio too
+# between rounds — the lane DB *and* that lane's stub knobs
+QA_LANE=boosted QA_PORT=3101 QA_STUB_PORT=4101 scripts/qa/infra/reset-lane-db.sh boosted
 ```
+
+`up.sh` creates `ripplev2_qa_boosted` from `ripplev2_qa_template` on its own.
+Both lane scripts go through `scripts/qa/infra/lane-db.mts`, over TCP as the
+NON-superuser `ripple_qa`. ✅ **There is no owner-run grant any more** — see the
+end of §13: `ripple_qa` has CREATEDB on QA's own server, and the extensions live
+in that server's `template1`.
 
 Anything you run by hand goes through **`qa.sh`**, never a bare `npx`:
 
@@ -377,14 +449,9 @@ so "I forgot the preload" is no longer a way to reach the real world. `npm run
 test` and `npm run test:e2e` are the UNGUARDED scripts — do not type them in this
 worktree.
 
-A **second sealed stack** (e.g. the onboarding rebuild) runs beside this one:
-
-```sh
-QA_PORT=3200 QA_LANE=onboarding WORKER_ROLES=publish scripts/qa/infra/up.sh
-```
-
-`env.sh` derives `QA_ORIGIN`, `PORT`, `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL` and
-`BASE_URL` from `QA_PORT`, and both `env.sh` and the guard refuse port 3000.
+Several lanes run side by side — **§16**. `env.sh` derives everything a lane
+needs from `QA_LANE`, `QA_PORT` and `QA_STUB_PORT`, and both `env.sh` and the
+guard refuse port 3000.
 
 **`ripplev2_qa_template` is minted once, from `ripplev2_qa`, while nothing is
 running.** Creating a lane used to `pg_terminate_backend` every connection to
@@ -393,14 +460,24 @@ running.** Creating a lane used to `pg_terminate_backend` every connection to
 (E57P01)` in `worker.log`, mid-round. Lanes now clone the template, which has no
 backends because nothing is ever pointed at it.
 
-`up.sh` starts the stubs if `scripts/qa/stubs/server.mts` exists, the dev server on
-3100 with the guard, and one worker with the guard and the given `WORKER_ROLES`.
-Logs and pidfiles under `/private/tmp/ripple-qa/`. It warns if the guard banner is
-missing from `app.log` — that is the NODE_OPTIONS quoting trap in §9, and it means
-stop.
+`up.sh` starts this lane's stub on `$QA_STUB_PORT`, the dev server on `$QA_PORT`
+with the guard, and — **only when `QA_WORKER=1`** — one worker with the guard and
+the given `WORKER_ROLES`. Logs and pidfiles under
+`/private/tmp/ripple-qa/<lane>/`. It warns if the guard banner is missing from
+`app.log` — that is the NODE_OPTIONS quoting trap in §9, and it means stop.
 
-`down.sh` never touches `ripple-v2-db` (it holds the owner's `ripplev2`) and never
-touches anything on :3000.
+⚠️ **THE WORKER IS OPT-IN BECAUSE TWO LANES SHARE ONE BullMQ KEYSPACE.**
+`getQueuePrefix()` (`lib/redis-connection.ts`) returns `bull-dev` for every
+non-production environment and takes **no env knob**; `getKeyPrefix()`
+(`lib/redis-namespace.ts`) returns `dev:` the same way. Adding a per-lane prefix
+is an app-code change and this environment deliberately has none (§12), so two
+lanes running workers compete for the same jobs and either can pick up the
+other's and look the row up in the WRONG database. Run a worker in ONE lane at a
+time; `up.sh` prints a warning when another lane's worker pidfile is alive.
+
+`down.sh <lane>` stops only that lane. It never touches the owner's
+`ripple-v2-db` (which holds nothing of QA's) and never touches anything on
+:3000.
 
 **`WORKER_ROLES` is per lane and belongs in every finding's repro header.** Unset
 means ALL roles: escrow disburse every five minutes, metered RapidAPI ingest, the
@@ -422,8 +499,8 @@ It is gitignored (`.gitignore:207` `.env*`), proven with
 
 | Variable | QA value |
 |---|---|
-| **Database — ripplev2_qa, owned by ripple_qa (no CONNECT on ripplev2)** | |
-| `DATABASE_URL` | `postgresql://ripple_qa:<fresh random>@localhost:5433/ripplev2_qa` — the role has NO CONNECT on `ripplev2` |
+| **Database — ripplev2_qa on ripple-qa-db (127.0.0.1:5434), owner ripple_qa** | |
+| `DATABASE_URL` | `postgresql://ripple_qa:<fresh random>@localhost:5434/ripplev2_qa` — **5434 is `ripple-qa-db`, QA's own Postgres server.** 5433 is the owner's `ripple-v2-db` and the guard refuses it for any Postgres URL |
 | `DIRECT_URL` | same as `DATABASE_URL` (no pooler in QA) |
 | **Redis — the QA-only container on 63801, no persistence** | |
 | `REDIS_URL` | `redis://localhost:63801` |
@@ -599,16 +676,39 @@ in a shell you have not sealed.
 
 CommonJS, node core only, preloaded with `--require`. Two halves.
 
-**Half one: assert, then exit.** Database host loopback **and** name containing
-`_qa`; `DIRECT_URL` agreeing; `REDIS_URL` on port 63801; both app URLs exactly
-`http://localhost:3100`; `S3_ENDPOINT` set and `S3_BUCKET_NAME=ripple-qa`;
+**Half one: assert, then exit.** Database host loopback, **port `QA_DB_PORT`
+(5434) and never 5433**, and name containing `_qa`; `DIRECT_URL` agreeing on all
+three; `REDIS_URL` on port 63801; both app URLs exactly `QA_ORIGIN`;
+`QA_STUB_BASE` loopback; `S3_ENDPOINT` set and `S3_BUCKET_NAME=ripple-qa`;
 `STRIPE_SECRET_KEY` starting `sk_test_qa`; the three Sheets variables at their QA
 values; `POST_FOR_ME_API_BASE` on loopback; `ALLOW_REAL_PUBLISH=true`;
 `WORKER_ROLES` non-empty. Unparseable is a violation, not a pass.
 
+**The Postgres PORT rail (round 6).** `5433` is `ripple-v2-db`, the owner's
+container, and QA has nothing on it any more — so it is refused outright, by
+`DATABASE_URL`, by `DIRECT_URL` and by the Prisma constructor, **whatever the
+database is called**:
+
+```
+qa-preflight: DATABASE_URL is on port 5433 — that is the owner's Postgres
+container (ripple-v2-db), which holds the ripplev2 he is recording against.
+QA has its own server on 5434 (ripple-qa-db); nothing QA lives on 5433 any more
+```
+
+Before this, the only Postgres name refused on that server was `ripplev2`
+itself; a URL naming any other database there passed. `QA_DB_PORT` is a knob for
+a deliberate rebuild on another port, and 5433 is refused whatever it says —
+the same shape as `QA_ORIGIN` and :3000.
+
+**`QA_STUB_BASE` is asserted too (round 6),** because it is now a PER-LANE knob
+and it aims every rewritten third-party call. Loopback only; a value off this
+box is refused by name, and :3000 in it is caught a second time by rule 10.
+
 The name check is the one that matters most: `lib/local-db-guard.ts` and
 `e2e/assert-local-database.ts` only check the HOST, and `ripplev2` on
-`localhost:5433` passes both of them.
+`localhost:5433` passes both of them — and since round 6 the PORT is a rail of
+its own: 5433 is the owner's server and is refused whatever the database is
+called, the same shape as :3000 for HTTP.
 
 **Half two: default-deny egress.** Patches `globalThis.fetch` and
 `http`/`https` `request`/`get` (extending the shape of
@@ -746,9 +846,11 @@ layer:
   non-loopback name. Loopback still resolves, or the stack cannot talk to
   itself.
 
-**QA_ORIGIN.** The origin is read from `QA_ORIGIN` (default
-`http://localhost:3100`) so a second sealed stack can run on another port, and
-port 3000 is refused whatever the knob says.
+**QA_ORIGIN and QA_STUB_BASE.** Both are read from the environment, so a lane
+runs its app and its own stub on its own ports: `QA_ORIGIN` (default
+`http://localhost:3100`) decides the origin and `QA_STUB_BASE` (default
+`http://localhost:4100`) is where every rewritten host lands. Port 3000 is
+refused whatever either knob says. §16 is how a lane sets them.
 
 **Stated ceilings, after the closures.**
 
@@ -848,18 +950,33 @@ production has applied.
 
 ```
 pass 1  92 folders   the set production already has
-pass 2  50 folders   the launch set, MINUS the two held back
+pass 2  52 folders   the launch set, MINUS the two held back
 held back  2         applied by hand later, per docs/V2-DEPLOY-RUNBOOK.md §0.2 / §2
 ```
+
+**Rebuilt on 2026-09-05, after the `v2/catchup` merge.** Pass 2 went 50 → 52:
+the two migrations the merge brought (`20260904140000_creator_roadmap_mode_and_step_progress`
+and `20260905000000_user_credits_finances_visited_at`) are in the launch set,
+and the two warmup drops are still held back. Both passes:
+`All migrations have been successfully applied.`
 
 Both passes: `All migrations have been successfully applied.` Afterwards,
 `prisma migrate status` against the full tree reports exactly:
 
 ```
-144 migrations found in prisma/migrations
+$ prisma migrate status   # ripplev2_qa_deploy, 2026-09-05, on ripple-qa-db:5434
+146 migrations found in prisma/migrations
 Following migrations have not yet been applied:
 20260808170000_delete_in_app_warmup_product
 20260826120000_drop_in_app_warmup_product
+```
+
+and, for contrast, the fresh-migrate database:
+
+```
+$ prisma migrate status   # ripplev2_qa
+146 migrations found in prisma/migrations
+Database schema is up to date!
 ```
 
 which is the launch-day state, by construction. The visible difference from a fresh
@@ -875,9 +992,14 @@ Not seeded (`User` rows: 0). The seed lane owns that.
 Rebuild with:
 
 ```sh
-env -u DATABASE_URL -u DIRECT_URL npx tsx scripts/qa/infra/production-migration-set.mts
+env -u NODE_OPTIONS -u DATABASE_URL -u DIRECT_URL npx tsx scripts/qa/infra/production-migration-set.mts
 . scripts/qa/infra/env.sh && npx tsx scripts/qa/infra/build-deploy-db.mts
 ```
+
+Last read, 2026-09-05: `306 rows; 300 applied cleanly; 6 unfinished/rolled back`
+— the same six pre-baseline names as before. `build-deploy-db.mts` derives the
+`ripplev2_qa_deploy` URL from `DATABASE_URL`, so it followed the move to 5434
+with no change.
 
 ### Held back (destructive; NOT in the first push)
 
@@ -1042,10 +1164,35 @@ env -u DATABASE_URL -u DIRECT_URL npx tsx scripts/qa/infra/production-migration-
 
 ## 12. App-code changes
 
-**None.** The two knobs used — `POST_FOR_ME_API_BASE` (`lib/providers/post-for-me.ts`)
+**None in `lib/` or `app/`.** The knobs used — `POST_FOR_ME_API_BASE`
+(`lib/providers/post-for-me.ts`), `DISCORD_API_BASE` (`lib/discord/api-base.ts`)
 and `S3_ENDPOINT`/`S3_FORCE_PATH_STYLE` (`lib/storage.ts`, guarded by
-`lib/__tests__/storage-endpoint-override.test.ts`) — already existed. Everything
-else is the interceptor, which is why there is no diff in `lib/` or `app/` to review.
+`lib/__tests__/storage-endpoint-override.test.ts`) — all already existed.
+Everything else is the interceptor.
+
+**One line in `next.config.ts` (round 6), and it is measured, not precautionary.**
+Next 16 refuses a SECOND `next dev` started from the same project directory,
+whatever port it is given — the dev lock is per directory and lives under the
+build directory:
+
+```
+⨯ Another next dev server is already running.
+  - Local: http://localhost:3101   - PID: 87037
+  - Dir:   …/.claude/worktrees/v2-qa
+```
+
+With both lanes on `.next`, lane beta's server printed that and exited, and
+`GET :3102/` answered `000`. So:
+
+```ts
+distDir: process.env.QA_DIST_DIR || ".next",
+```
+
+`QA_DIST_DIR` is set by `scripts/qa/infra/env.sh` **only when `QA_LANE` names a
+lane** (`.next-qa-<lane>`, gitignored as `.next-qa-*`). It is unset on Vercel, on
+the local gate, on `v2/catchup` and for the owner's own `npm run dev`, all of
+which keep `.next` byte-for-byte. The existing `turbopack.root` pin next to it
+solves the neighbouring CROSS-worktree case; this is the same-worktree one.
 
 
 ---
@@ -1073,7 +1220,7 @@ proves it closed. Nothing in this campaign hunts until this section is true.
 | 1 | `e2e/assert-local-database.ts` accepted the owner's `ripplev2` — loopback was the only check, and `e2e/global-setup.ts` writes. | A `_qa` NAME assertion. ⚠️ **ROUND 2 CORRECTION:** it was conditional on `QA_GUARD`/`QA_LANE`, and the hazard the finding named was *the shell that forgot to export them* — so the rail was off in the only case that mattered (measured: `isLocalDatabase(".../ripplev2")` came back `true` with `QA_GUARD` unset). It is now keyed off the **tree**: `scripts/qa/guard/qa-worktree.ts` looks for the gitignored `.env.qa` at the repo root, which exists in no other checkout. Still inert on `v2/catchup` and for the owner. |
 | 2 | `playwright.config.ts` defaulted `baseURL` to `http://localhost:3000` — the owner's recording server — and `npm run test:e2e` is a bare `playwright test`. | The config throws when this is a QA worktree and `BASE_URL` is unset (same tree marker as row 1 — the `QA_GUARD` version let `env -u BASE_URL -u QA_GUARD npx playwright test --list` list the whole suite against :3000). It also gives the **browser** a rail: a dead loopback proxy with a loopback bypass, so a page reaches the QA origin and nothing else. And the headless binary is allow-listed under the name it really has, `chrome-headless-shell` — `qa.sh playwright` used to die at browser launch. |
 | 3 | Guard→stub name mismatch on `google-oauth`, `googleapis` and `ses`: every Google token refresh, every Drive/YouTube call and the SES failover answered `404 QA stub has no service`. | The stub serves all three (`/oauth` kept as an alias), and `guard-stub-service-agreement.test.ts` boots the stub and asserts every rewrite target answers. |
-| 4 | `npm run test:integration:pg` defaults to `postgresql://postgres:postgres@localhost:5433/ripple_integration_test`, which is the owner's server. | **MEASURED, not assumed:** `postgres:postgres` over TCP to that server gives `FATAL: password authentication failed for user "postgres"`. The default cannot reach it. No code change; `ripple_qa` has also lost CONNECT on that database (gap 8). |
+| 4 | `npm run test:integration:pg` defaults to `postgresql://postgres:postgres@localhost:5433/ripple_integration_test`, which is the owner's server. **ROUND 6: and `npm run test:integration:pg:up` PUBLISHES 5433 — see §5, it is never run from this worktree.** | **MEASURED, not assumed:** `postgres:postgres` over TCP to that server gives `FATAL: password authentication failed for user "postgres"`. The default cannot reach it. No code change; `ripple_qa` has also lost CONNECT on that database (gap 8). |
 | 5 | `createdb-lane.sh` ran `pg_terminate_backend` on `ripplev2_qa` before cloning, killing whatever lane was sitting on it (`E57P01` in `worker.log`, mid-round). | Lanes clone `ripplev2_qa_template`, minted once while nothing runs and never connected to again. `up.sh` and the guard both refuse to point a process at it. |
 | 6 | The queue namespace gives no separation — the QA worker uses the same `bull-dev:` prefix the owner's dev server uses. | `getQueuePrefix()` (`lib/redis-connection.ts`) has **no env knob** — it is `bull` vs `bull-dev`, decided by `isProductionRedisEnv()`. Recorded rather than faked: isolation now rests on **two** rails, the `REDIS_URL` port assertion **and** the socket floor, which makes the production Redis host unreachable even to a raw client. |
 | 7 | Nothing forced the guard into vitest or Playwright; `npm run test` / `test:e2e` are what people type. | ⚠️ **ROUND 2:** documentation was the answer and documentation is not a rail — `env -u NODE_OPTIONS -u QA_GUARD npx vitest run …` ran 68 tests with no `[qa-preflight] sealed:` banner. `vitest.setup.ts` (the file `vitest.config.ts` already loads for every worker) now **requires the guard whenever `.env.qa` is present at the repo root**, and reports the sealed-environment violations by name instead of exiting silently. A bare `npx vitest run` in this worktree fails closed; `qa.sh vitest <paths>` is the door. Inert in every other checkout. |
@@ -1189,18 +1336,33 @@ allowed.
  {"rolname":"ripple_qa","rolsuper":false,"rolcreatedb":false}]
 ```
 
-so `lane-db.mts create <lane>` stops with the exact command the owner must run,
-once, which touches no database and does **not** weaken the `ripplev2` REVOKE
-(CREATEDB is not CONNECT):
+so `lane-db.mts create <lane>` stopped with the exact command the owner had to
+run once.
 
-```sh
-docker exec -i ripple-v2-db psql -U postgres -c "ALTER ROLE ripple_qa CREATEDB"
+✅ **ROUND 6 DELETED THIS STEP.** QA has its own Postgres server (§3), and the
+`ripple_qa` role was created on it **with CREATEDB** — so a lane creates and
+drops its own database with no elevation at all. `vector` and `pg_trgm` are
+installed in that server's `template1`, so every database created on it inherits
+both and the per-database `CREATE EXTENSION` step is gone too. Measured:
+
+```
+$ docker exec ripple-qa-db psql -U postgres -tAc "…pg_roles…"
+ripple_qa superuser=false createdb=true
+
+$ QA_LANE=alpha … scripts/qa/infra/up.sh
+created ripplev2_qa_alpha from ripplev2_qa_template, owner ripple_qa
+  (over TCP, as ripple_qa — no superuser)
 ```
 
-Until it is run, `createdb-lane.sh <lane>` prints that line and exits 1, and a
-lane must use the default `ripplev2_qa` database. Proven:
-`npx tsx scripts/qa/infra/lane-db.mts exists boosted` → `no` (a read, as
-`ripple_qa`, over TCP) and `… create round3probe` → the grant message above.
+The one superuser command left is minting `ripplev2_qa_template` from a freshly
+seeded `ripplev2_qa` (it needs a session that is not on the source), and it runs
+against `ripple-qa-db` — a `ripple-qa-*` container the guard already allows,
+holding nothing of the owner's:
+
+```sh
+docker exec -i ripple-qa-db psql -U postgres \
+  -c 'CREATE DATABASE "ripplev2_qa_template" TEMPLATE "ripplev2_qa" OWNER ripple_qa'
+```
 
 ### Ceilings after round 3
 
@@ -1210,7 +1372,7 @@ lane must use the default `ripplev2_qa` database. Proven:
 | 2 | **A binary placed inside an allowed directory passes** — a copy of a refused binary under an allowed name inside `/usr/bin` or `/opt/homebrew`, or any file written into `<repo>/node_modules/.bin/`. | The allow-list is by name **and** by trusted path, and every egress binary (`curl`, `yt-dlp`, `ssh`, `nc`, …) is refused through any alias by its real name. Writing to `/usr/bin` or `/opt/homebrew` is already game over; `node_modules/.bin` is the price of `npx` working at all. Narrowed from "anything under node_modules" in round 3. |
 | 3 | **Deliberately removing the preload still removes it.** `unset NODE_OPTIONS` before a command is a person taking the guard off. | `scripts/qa/infra/qa.sh` is the entry point that cannot be talked out of it; `env.sh` exports `NODE_OPTIONS` itself; `vitest.setup.ts`, `playwright.config.ts` and now `next.config.ts` are keyed off the **tree**, so the four launchers refuse even in a shell that exported nothing. `.env.qa`'s junk AWS credentials are the rail behind that. |
 | 4 | **Two stub defaults are lies, permanently.** A freshly booted and freshly reset stub answers RapidAPI `402` and Supabase `403`. | Deliberate (§13 gap 9). `shortRows:true` and `oauth.tokenError` LOOK armed and are inert — `shortRows` is Google's real trailing-empty-cell behaviour, and `tokenError` is only used when `tokenStatus` is set, which is `null`. **An ingest or inspiration lane must disarm 402/403 explicitly** before calling an ingest failure a finding. |
-| 5 | **`docker exec` into a `ripple-qa-*` container is arbitrary command execution.** | Those containers sit on `qa-internal` and have no route off this box (L2). The owner's `ripple-v2-db` cannot be reached this way at all (L3). |
+| 5 | **`docker exec` into a `ripple-qa-*` container is arbitrary command execution.** | Those containers sit on `qa-internal` and have no route off this box (L2). The owner's `ripple-v2-db` cannot be reached this way at all (L3) — **and since round 6 there is nothing of QA's behind it**, so the class of reason a hunter had to try is gone rather than merely blocked. |
 | 6 | **A Playwright test that registers its own `route(...)` and calls `route.continue()` overrides the guard's abort.** | Playwright runs handlers in reverse registration order and the guard's is registered first, so this needs a deliberately written handler — and the dead loopback proxy is still under it for anything the handler forwards. |
 | 7 | **`host.docker.internal` resolves off-loopback and that answer is trusted.** | Only the platform's own resolution is trusted; a caller-supplied `lookup` for it is vetted on its answer like every other host. |
 
@@ -1351,3 +1513,179 @@ Rows 1–2 and 4–9 stand unchanged. Row 3 stands as round 4 rewrote it. New ro
 | 10 | **The Playwright rail is keyed to a FILE PATH inside `playwright-core`.** `playwright-core/lib/coreBundle.js` is a bundling detail of this version; a Playwright upgrade that moves or renames the seam removes the in-process rail silently, exactly as `index.js` did. | `scripts/qa/guard/__tests__/qa-preflight.test.ts` runs the **real CLI** against a loopback page that 302s to `https://example.com/` and fails if the browser is not blocked — so an upgrade that unrails the CLI turns the suite red rather than the environment porous. The child-argv rail (layer b) is version-independent and stays under it. |
 | 11 | **The CLI argv rail knows the launchers it knows.** `playwright`, `npx playwright`, `pnpm/yarn/bunx playwright` and `node …/playwright/cli.js` are recognised; a launcher spelled another way (a shell alias resolved elsewhere, a copied `cli.js`) reaches only layer (a). | Layer (a) is the one that does not care how the process was started: any process that loads playwright's own bundle gets the dead proxy and the aborting route. The argv rail exists to make the refusal *legible* and to stop the browser before it launches, not to be the only deny. |
 | 12 | **`docker exec` flag parsing is a table of the flags docker has today.** A new value-taking flag on a container subcommand would shift the operand by one word. | It fails **CLOSED**: the parse then lands on the flag's value, which is not a `ripple-qa-` name, so the call is refused with the wrong name in the message rather than allowed. The failure mode is a confusing refusal, never a pass. |
+
+---
+
+## 16. Running lanes in parallel
+
+Round 6. Before this, "a lane" was a database name: one app owned 3100, one stub
+owned 4100 with **global** knobs, and every lane's pidfiles and logs shared one
+flat directory. Two hunters could not work at once — arming
+`rapidapi.status=402` for one changed what the other's app saw, and `down.sh`
+killed whichever app's pidfile it found. A lane is now three values and
+everything else is derived from them.
+
+| Knob | Default | What it decides |
+|---|---|---|
+| `QA_LANE` | *(empty)* | the database `ripplev2_qa_<lane>`, and `/private/tmp/ripple-qa/<lane>/` for pidfiles and logs. Empty = the shared `ripplev2_qa` and the directory `default`. |
+| `QA_PORT` | `3100` | the app. `QA_ORIGIN`, `PORT`, `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL` and `BASE_URL` all come from it. |
+| `QA_STUB_PORT` | `4100` | this lane's own stub. `QA_STUB_BASE`, `POST_FOR_ME_API_BASE`, `DISCORD_API_BASE` and `SUPABASE_URL` all come from it, and the guard rewrites every known third-party host to it. |
+
+Also derived: `QA_DIST_DIR=.next-qa-<lane>` — see §12, Next 16 refuses a second
+`next dev` out of one build directory.
+
+### The commands a hunter types
+
+```sh
+cd .claude/worktrees/v2-qa
+
+# ── UP. Creates ripplev2_qa_alpha from the seeded template on first run. ──
+QA_LANE=alpha QA_PORT=3101 QA_STUB_PORT=4101 scripts/qa/infra/up.sh
+
+# Keep the three values together — every command in the lane needs them. The
+# lazy way is one line at the top of the shell:
+export QA_LANE=alpha QA_PORT=3101 QA_STUB_PORT=4101
+
+# ── RESET THE LANE DATABASE (between rounds) — drops, re-clones, and clears
+#    THIS lane's stub knobs. A finding reproduced on a dirty lane is not
+#    reproduced. ──
+scripts/qa/infra/reset-lane-db.sh alpha
+
+# ── ARM A KNOB on this lane's stub. Nothing reaches another lane. ──
+curl -fsS -X POST -H 'content-type: application/json' \
+  -d '{"resend":{"status":503},"pfm":{"publishStatus":429,"retryAfter":30}}' \
+  http://localhost:4101/qa/knobs
+curl -fsS http://localhost:4101/qa/knobs            # what is armed now
+
+# ── READ THE RECORDED CALLS — method, path, query and body, in order. ──
+curl -fsS http://localhost:4101/qa/recorded | jq '.count, .recorded[-5:]'
+curl -fsS -X POST http://localhost:4101/qa/reset    # knobs + recordings
+
+# ── RUN SOMETHING IN THE LANE (never a bare npx — §9). ──
+scripts/qa/infra/qa.sh vitest -c vitest.qa.config.ts __tests__/qa/boosted
+scripts/qa/infra/qa.sh tsx scripts/qa/infra/isolation-proof.mts
+scripts/qa/infra/qa.sh playwright e2e/some.spec.ts
+
+# ── DOWN. Only this lane; every other lane keeps answering. ──
+scripts/qa/infra/down.sh alpha
+scripts/qa/infra/down.sh alpha --containers         # …and ripple-qa-{db,redis,minio}
+```
+
+### ⚠️ The worker is OPT-IN, and only ONE lane may have one
+
+```sh
+QA_LANE=alpha QA_PORT=3101 QA_STUB_PORT=4101 QA_WORKER=1 WORKER_ROLES=publish \
+  scripts/qa/infra/up.sh
+```
+
+**There is no per-lane BullMQ prefix, and there is no knob to add one.**
+`getQueuePrefix()` (`lib/redis-connection.ts`) returns `bull-dev` for every
+non-production environment and reads no env var; `getKeyPrefix()`
+(`lib/redis-namespace.ts`) returns `dev:` the same way. Those two files' own
+headers say why they are not casually edited — a producer/consumer disagreement
+is a job that vanishes silently — and adding a knob is an app-code change this
+environment deliberately does not make (§12). So **two lanes with workers share
+one queue**, and either worker can pick up the other's job and look the row up in
+the wrong database. `up.sh` prints a warning when another lane's worker pidfile
+is alive; heed it. Every other part of a lane is separate.
+
+### Proof — two lanes, measured
+
+```
+$ QA_LANE=alpha QA_PORT=3101 QA_STUB_PORT=4101 scripts/qa/infra/up.sh
+$ QA_LANE=beta  QA_PORT=3102 QA_STUB_PORT=4102 scripts/qa/infra/up.sh
+
+GET http://localhost:3101/  -> HTTP 200
+GET http://localhost:3102/  -> HTTP 200
+
+alpha  [qa-preflight] sealed: db=ripplev2_qa_alpha redis=:63801 origin=http://localhost:3101 … known hosts -> http://localhost:4101
+beta   [qa-preflight] sealed: db=ripplev2_qa_beta  redis=:63801 origin=http://localhost:3102 … known hosts -> http://localhost:4102
+
+$ ls -d .next-qa-*
+.next-qa-alpha
+.next-qa-beta
+
+# a knob armed on ALPHA does not reach BETA
+$ curl -X POST -d '{"resend":{"status":503},"discord":{"status":429}}' :4101/qa/knobs
+alpha knobs: resend=503 discord=429
+beta  knobs: resend=None discord=None
+POST :4101/resend/emails -> 503   POST :4102/resend/emails -> 200
+
+# down.sh stops ONE lane
+$ scripts/qa/infra/down.sh alpha
+stopped qa-app (pid 88324) in lane alpha
+stopped qa-stubs (pid 88322) in lane alpha
+  :3101 -> HTTP 000     :4101 -> HTTP 000
+  :3102 -> HTTP 200     :4102 -> HTTP 404   ← beta untouched
+```
+
+The isolation proof runs per lane and follows the lane's stub port:
+
+```
+$ QA_LANE=beta QA_PORT=3102 QA_STUB_PORT=4102 \
+    scripts/qa/infra/qa.sh tsx scripts/qa/infra/isolation-proof.mts
+  PASS  STUBBED api.resend.com  — -> http://localhost:4102/resend/emails
+  …
+  PASS  REFUSED DATABASE_URL on the owner's Postgres server, port 5433, whatever the name
+  PASS  REFUSED QA_STUB_BASE pointed off this box
+ISOLATION PROOF GREEN
+```
+
+And one worker job round-tripped inside lane beta — producer → the lane's
+Redis → the lane's worker → the lane's database:
+
+```
+ENQUEUED jobId=qa-roundtrip-1788604952075 queue=publish-post prefix=bull-dev
+         data={"scheduledPostId":"qa-post-api-scheduled"}
+
+completed=1  failed=0
+completed job: qa-roundtrip-1788604952075  finishedOn=1788604952113
+
+worker.log: [worker] Stale job qa-roundtrip-1788604952075 for post
+            qa-post-api-scheduled — newer job qa-job-api-scheduled exists, aborting
+```
+
+(the abort is correct — the seeded post already carries `publishJobId =
+qa-job-api-scheduled`), and the same worker's sweeps wrote 12 recorded calls to
+**beta's** stub on 4102 (google-oauth token, sheets read, sheets append) while
+alpha's stub on 4101 stayed at its own count.
+
+### How many lanes this box takes: FOUR, and memory is the ceiling
+
+Four lanes (alpha 3101/4101, beta 3102/4102, gamma 3103/4103, delta 3104/4104),
+each on its own clone database, held for two minutes. The owner's dev server on
+:3000 and other agents were running throughout.
+
+```
+--- BEFORE (one lane) ---
+ load averages: 2.36 3.42 4.00
+ PhysMem: 56G used (4641M wired, 7021M compressor), 6876M unused.
+ next-dev processes: 2
+
+--- ALL FOUR UP (t+0) ---
+ load averages: 2.46 3.40 3.99
+ PhysMem: 62G used (4814M wired, 7021M compressor), 1354M unused.
+ next-dev processes: 8
+   app :3101 -> 200   app :3102 -> 200   app :3103 -> 200   app :3104 -> 200
+   stub :4101 {"ok":true}  :4102 {"ok":true}  :4103 {"ok":true}  :4104 {"ok":true}
+
+t+ 30s  load=2.62 3.34 3.94  apps: 3101=200 3102=200 3103=200 3104=200
+t+ 60s  load=2.58 3.26 3.89  apps: 3101=200 3102=200 3103=200 3104=200
+t+ 90s  load=2.18 3.10 3.81  apps: 3101=200 3102=200 3103=200 3104=200
+t+120s  (see below)
+
+--- AFTER 2 MINUTES OF FOUR LANES ---
+ load averages: 2.66 3.14 3.80
+ PhysMem: 62G used (4791M wired, 7020M compressor), 931M unused.
+ next-dev processes: 8
+ swap: total 1024.00M  used 282.00M   ← unchanged from BEFORE; nothing paged out
+```
+
+**The honest reading.** CPU is not the constraint: load went 2.36 → 2.66 across
+three extra lanes, and every app answered 200 at every poll. **Memory is.** Free
+memory went 6876 MB → 931 MB, about **2 GB per lane** (a `next dev` pair plus a
+stub; beta also carried a worker). Four fit, with 931 MB spare and swap
+unchanged — so four is the measured ceiling, not a comfortable number. **Three
+lanes is the number to plan on**, and a fourth is fine for a short round if
+nothing else large starts. A fifth was not tried and is not recommended on the
+evidence above.

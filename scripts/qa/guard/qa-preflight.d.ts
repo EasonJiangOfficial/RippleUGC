@@ -30,7 +30,14 @@ export declare function installDgramGuard(): void;
 export declare function installDnsGuard(): void;
 export declare function installPrismaGuard(): void;
 /** One Postgres URL's violations, shared by the env assertion and the Prisma rail. */
-export declare function databaseUrlViolations(rawDb: string | undefined, label?: string): string[];
+export declare function databaseUrlViolations(rawDb: string | undefined, label?: string, env?: Env): string[];
+/** Round 6 — QA left the owner's Postgres container. 5433 is `ripple-v2-db`
+ *  (his `ripplev2`); the QA server is `ripple-qa-db` on 5434. */
+export declare const OWNER_DB_PORT: string;
+export declare function qaDbPort(env?: Env): string;
+export declare function postgresPortViolations(url: URL, label: string, env: Env): string[];
+/** The lane's stub base, read from QA_STUB_BASE the way qaOrigin reads QA_ORIGIN. */
+export declare function stubBase(env?: Env): string;
 export declare function prismaUrlOf(options: unknown, env?: Env): string | undefined;
 export declare function assertQaPrismaUrl(options: unknown, env?: Env): void;
 export declare function prismaUrlViolations(rawUrl: string | undefined, env?: Env): string[];

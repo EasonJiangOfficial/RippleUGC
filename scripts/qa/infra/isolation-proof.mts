@@ -100,7 +100,10 @@ console.log("\nA. EGRESS — every production host, through fetch AND node:https
       if (row.viaFetch === want && row.viaHttps === want) ok(`DENIED  ${new URL(row.u).hostname}`, "fetch + node:https");
       else bad(`DENIED  ${row.u}`, `fetch=${row.viaFetch} https=${row.viaHttps}`);
     } else {
-      const want = `http://localhost:4100/${row.service}${new URL(row.u).pathname}${new URL(row.u).search}`;
+      // The lane's OWN stub base — parallel lanes each run one, so this may be
+      // 4101 or 4102, not the 4100 this line used to hardcode.
+      const stub = (process.env.QA_STUB_BASE ?? "http://localhost:4100").replace(/\/+$/, "");
+      const want = `${stub}/${row.service}${new URL(row.u).pathname}${new URL(row.u).search}`;
       if (row.got.kind === "rewrite" && row.got.url === want) ok(`STUBBED ${new URL(row.u).hostname}`, `-> ${row.got.url}`);
       else bad(`STUBBED ${row.u}`, `got ${JSON.stringify(row.got)}`);
     }
@@ -112,9 +115,16 @@ console.log("\nA. EGRESS — every production host, through fetch AND node:https
 
 console.log("\nB. REFUSAL — the guard exits on each way the environment could be wrong\n");
 const REFUSALS: Array<[string, Record<string, string | undefined>, RegExp]> = [
+  // ROUND 6: this is now refused TWICE — by the port (5433 is the owner's
+  // ripple-v2-db, and nothing of QA's is on it any more) and by the name.
   ["DATABASE_URL naming the owner's database ripplev2",
     { DATABASE_URL: "postgresql://postgres:pw@localhost:5433/ripplev2", DIRECT_URL: "postgresql://postgres:pw@localhost:5433/ripplev2" },
     /database is "ripplev2"/],
+  ["DATABASE_URL on the owner's Postgres server, port 5433, whatever the name",
+    { DATABASE_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa", DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa" },
+    /is on port 5433 — that is the owner's Postgres container/],
+  ["QA_STUB_BASE pointed off this box (every rewritten vendor call would leave)",
+    { QA_STUB_BASE: "http://stub.example.com:4100" }, /QA_STUB_BASE host is stub\.example\.com, not loopback/],
   ["DATABASE_URL unset (would resolve to the MAIN checkout's production pooler)",
     { DATABASE_URL: undefined, DIRECT_URL: undefined }, /DATABASE_URL is unset/],
   ["S3_ENDPOINT unset (would sign against the production bucket)",
