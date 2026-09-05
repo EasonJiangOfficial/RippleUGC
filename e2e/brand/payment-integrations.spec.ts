@@ -26,6 +26,9 @@ test.describe("Payment integrations card", () => {
     await expect(
       page.getByRole("heading", { name: "Payment Integrations" }),
     ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByTestId("payment-integrations-loading"),
+    ).toHaveCount(0, { timeout: 15_000 });
 
     // Gate OFF (PaymentIntegrationsCard when `gate.wiseAllowed` is not true)
     // renders "Automated payouts aren't enabled..." with no Wise row. The old
@@ -51,6 +54,13 @@ test.describe("Payment integrations card", () => {
     await expect(
       page.getByRole("heading", { name: "Payment Integrations" }),
     ).toBeVisible({ timeout: 15_000 });
+    // The spinner state renders the SAME heading, so the heading alone is not
+    // "the card has decided". Counting "Connect Wise" while the two probes are
+    // still in flight returns 0 and sends this test down the gated-off branch
+    // against a card that then renders the button.
+    await expect(
+      page.getByTestId("payment-integrations-loading"),
+    ).toHaveCount(0, { timeout: 15_000 });
 
     const connectBtn = page.getByRole("button", { name: "Connect Wise" });
     if ((await connectBtn.count()) > 0) {

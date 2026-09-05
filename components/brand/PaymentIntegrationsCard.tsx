@@ -364,7 +364,12 @@ export function PaymentIntegrationsCard({
   // probe existed.
   if (isLoading || escrowEnabled === null) {
     return (
-      <GlassCard>
+      // The heading here is IDENTICAL to the resolved card's, so "the heading
+      // is visible" does not mean the card has decided anything yet. This
+      // marker is the only difference a caller (or a spec) can wait on before
+      // reading Connect Wise / the gated-off copy — without it, a check made
+      // during the two probes sees neither and concludes the rail is gated.
+      <GlassCard data-testid="payment-integrations-loading">
         <div className="flex items-start gap-2.5 mb-6 pb-4 border-b border-themed">
           <Link2 className="h-5 w-5 text-themed-muted" />
           <h2 className="text-base font-semibold text-themed">

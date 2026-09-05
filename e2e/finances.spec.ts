@@ -27,11 +27,15 @@ test.describe('Finances', () => {
     await expect(page.getByRole('heading', { name: 'Finances' })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText('Track your earnings across UGC deals.')).toBeVisible();
 
-    // Summary stat cards
-    await expect(page.getByText('Total Earned')).toBeVisible();
-    await expect(page.getByText('This Month')).toBeVisible();
-    await expect(page.getByText('Avg per Video')).toBeVisible();
-    await expect(page.getByText('Total Videos')).toBeVisible();
+    // Summary stat cards. Scoped to the summary grid: a bare
+    // getByText('This Month') is a substring, case-insensitive match and also
+    // hits the EarningsCalendar's "This month" label plus three of its empty
+    // states ("No videos this month", ...) — 5 elements, strict-mode violation.
+    const summary = page.locator('[data-tutorial="earnings-summary"]');
+    await expect(summary.getByText('Total Earned', { exact: true })).toBeVisible();
+    await expect(summary.getByText('This Month', { exact: true })).toBeVisible();
+    await expect(summary.getByText('Avg per Video', { exact: true })).toBeVisible();
+    await expect(summary.getByText('Total Videos', { exact: true })).toBeVisible();
   });
 
   test('export CSV button is visible and clickable', async ({ page }) => {

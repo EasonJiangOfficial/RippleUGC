@@ -2843,27 +2843,34 @@ export default function CampaignDetailPage() {
             </div>
           </div>
         </div>
-        <div className={`h-52 relative ${!hasPosts && !hasGraphData ? "opacity-25 pointer-events-none select-none" : ""}`}>
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
-              <defs>
-                <linearGradient id="igGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--chart-instagram)" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="var(--chart-instagram)" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="ttGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--chart-tiktok)" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="var(--chart-tiktok)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
-              <XAxis dataKey="date" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
-              <YAxis allowDecimals={false} tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} />
-              {(hasPosts || hasGraphData) && <Tooltip content={<CustomTooltip />} />}
-              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="var(--chart-instagram)" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
-              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="var(--chart-tiktok)" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
-            </AreaChart>
-          </ResponsiveContainer>
+        {/* ⚠️ The dimming goes on the CHART, never on this wrapper. The empty
+            state below is a CHILD of it, and `pointer-events-none` inherits —
+            with it up here the "Schedule your first post →" link was
+            unclickable (the click fell through to the Card) and rendered at
+            25% opacity, i.e. the one CTA an empty deal has was dead. */}
+        <div className="h-52 relative">
+          <div className={`h-full ${!hasPosts && !hasGraphData ? "opacity-25 pointer-events-none select-none" : ""}`}>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="igGradD" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="var(--chart-instagram)" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="var(--chart-instagram)" stopOpacity={0} />
+                  </linearGradient>
+                  <linearGradient id="ttGradD" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="var(--chart-tiktok)" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="var(--chart-tiktok)" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                <XAxis dataKey="date" tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
+                <YAxis allowDecimals={false} tick={{ fill: "var(--chart-axis)", fontSize: 11 }} axisLine={false} tickLine={false} />
+                {(hasPosts || hasGraphData) && <Tooltip content={<CustomTooltip />} />}
+                {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="var(--chart-instagram)" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
+                {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="var(--chart-tiktok)" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
           {!hasPosts && !hasGraphData && (
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-center">
@@ -3102,6 +3109,16 @@ export default function CampaignDetailPage() {
                     </button>
                   ))}
                 </div>
+                {/* The only "schedule a post" CTA used to live inside the two
+                    EMPTY states (the chart's and the list's), so a deal with a
+                    single scheduled post had no way to add a second one. It
+                    belongs next to the filters, where it exists at every count. */}
+                <Link
+                  href="/posts/create"
+                  className="ml-auto self-center text-sm text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
+                >
+                  Schedule a post →
+                </Link>
               </div>
 
               {/* ONE outer border with hairline dividers between rows — the
@@ -3114,7 +3131,6 @@ export default function CampaignDetailPage() {
                   <div className="py-10 text-center text-themed-dim">
                     <VideoIcon className="w-5 h-5 mx-auto mb-2.5 text-themed-dim" />
                     <p className="text-sm">No scheduled posts found.</p>
-                    <Link href="/posts/create" className="inline-block mt-3 text-[var(--link)] hover:text-[var(--color-primary)] text-sm transition-colors">Schedule a post →</Link>
                   </div>
                 ) : (
                   pagedPosts.map((post, i) => (

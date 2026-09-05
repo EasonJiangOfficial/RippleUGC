@@ -39,7 +39,7 @@ npx playwright show-report
 
 | Variable            | Required | Default                      | Description                      |
 | ------------------- | -------- | ---------------------------- | -------------------------------- |
-| `BASE_URL`          | No       | `http://localhost:3000`       | App URL to test against          |
+| `BASE_URL`          | No       | this checkout's `.next/dev/lock` | App URL to test against       |
 | `TEST_USER_EMAIL`   | Yes      | `e2e-test@example.com`       | Pre-registered test user email   |
 | `TEST_USER_PASSWORD`| Yes      | `TestPassword123!`           | Test user password               |
 | `TEST_USER_NAME`    | No       | `E2E Test User`              | Test user display name           |
@@ -65,7 +65,13 @@ npx playwright show-report
 The test suite requires a running instance of the application with:
 
 1. A database with at least one pre-registered test user matching `TEST_USER_EMAIL`/`TEST_USER_PASSWORD`
-2. The app server running at `BASE_URL` (default `http://localhost:3000`)
+2. **This worktree's own `npm run dev` running.** The suite no longer guesses
+   `http://localhost:3000`: every worktree on this machine runs its own dev
+   server and whichever booted first owns 3000, so that guess silently drove a
+   *different* branch's app and blamed this one for its failures. Playwright
+   now reads `.next/dev/lock` — which `next dev` writes per directory — and
+   refuses to start if it is missing or names a dead pid. Set `BASE_URL` only
+   to aim somewhere deliberate (a preview deploy, a production build).
 
 Start the app before running tests:
 

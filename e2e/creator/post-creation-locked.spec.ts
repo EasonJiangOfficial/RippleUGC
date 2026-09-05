@@ -31,7 +31,7 @@ test.describe("Creator: post slideout locks brand-controlled fields", () => {
     // to /posts/create, so the skip blamed a missing CTA for a selector that
     // never matched. Same class as #1494.
     const scheduleLink = page
-      .getByRole("link", { name: /Schedule (your first )?post/i })
+      .getByRole("link", { name: /Schedule (your first |a )?post/i })
       .first();
     await expect(scheduleLink).toBeVisible({ timeout: 15_000 });
     await scheduleLink.click();
