@@ -209,6 +209,8 @@ empty. Verified through the same server loader the sidebar reads.
    onboarding"* (DONE — §1)
 10. `/Users/easonjiangabc/Desktop/Connecting Social Media accounts.mp4` -> *"use this video for
     the connecting social media accounts"* (DONE - §1; SUPERSEDES "accounts carries no video")
+12. *"use rapidapi for scraping for boosted"* + *"facebook, tiktok, instagram"* + *"youtube is
+    free scraping for normal and boosted account connection"* (NOT started - §4)
 11. *"dont maek them complete the video"* (DONE - §1; REVERSES the 2026-09-04 "make it
     mandatory" ruling; every step is now in `optionalVideoSteps`)
 9. *"Standardize the language: it's boosted UGC deal and boosted posting. There's no premium
@@ -263,6 +265,67 @@ the branch is not merged. The delivery path is: verify → merge `wip/roadmap-co
 ## 4. NOT STARTED / staged
 
 ### The Discord onboarding video (ruling 8) — DONE, see §1.
+
+### Boosted views for Facebook, TikTok and Instagram via RapidAPI (ruling 12) — NOT STARTED
+Owner, 2026-09-05 14:10, across three messages:
+> *"use rapidapi for scraping for boosted"* / *"facebook, tiktok, instagram"* /
+> *"youtube is free scraping for normal and boosted account connection"*
+
+**YouTube keeps its free path on BOTH rails; Facebook, TikTok and Instagram get boosted view
+scraping through RapidAPI.** This closes the launch gap recorded in `docs/QA-FIX-DOSSIER.md` §2
+("boosted views exist only for YouTube today ... the KNOWN launch gap").
+
+Measured 2026-09-05 14:12:
+- Boosted views today are YouTube-only: `worker/boosted-youtube-refresh.ts` →
+  `lib/scrape/youtube-inspiration.ts`, metered by `lib/scrape/youtube-data-budget.ts`
+  (`YouTubeUnitBudgetExhaustedError`). That IS the free path the owner means, and it stays.
+- **RapidAPI clients that ALREADY exist — reuse, do not rewrite:**
+  `tiktok-api23.p.rapidapi.com` (14 references) and `instagram-looter2.p.rapidapi.com`
+  (11 references) under `lib/scrape/`, each with its own budget module
+  (`tiktok-api23-budget.ts`, `looter2-budget.ts`).
+- ⚠️ **There is NO Facebook RapidAPI host anywhere in the repo.** Facebook needs a provider
+  CHOSEN as well as wired, and that is the slow half of this task.
+- ⚠️ The worker is not just a fetch. It mints `PlatformPost` rows and calls
+  `appendViewSnapshot`, `buildPartnerMetricsUpdate`, `highestTierReached`,
+  `loadCampaignPaySnapshot` and `resolveViewFreezeDays`. **A second source must reuse that
+  spine**, or view freeze, milestones and pay diverge per platform.
+- ⚠️ **RapidAPI has answered 402 (billing) before** — see the ops follow-ups memory. Confirm the
+  subscription covers these hosts and volumes first: a 402 mid-sweep must not be recorded as
+  "zero views", which is indistinguishable from a real zero.
+- The QA registers claim the code is already "ready for a second source (partner-analytics
+  -refresh worker, keep-higher CAS, PlatformPost minting once per handoff row)". Verify that
+  against the code; do not trust it.
+
+### Standardise the boosted / premium language (ruling 9) — NOT STARTED
+⚠️ **This section was accidentally deleted from an earlier revision of this file by a
+slice-based edit and is restored here.** The ruling stands.
+
+Owner, 2026-09-05 13:35, verbatim:
+> *"Throughout the UI there are a lot of different references, like premium posting versus
+> boosted posting versus boosted UGC deal versus premium, whatever. Standardize the language:
+> it's boosted UGC deal and boosted posting. There's no premium posting, premium whatever, or
+> usually premium campaign, boosted campaign. Just standardize the language across the
+> codebase."*
+
+The vocabulary is exactly two terms:
+- **boosted UGC deal** — never "premium campaign", "boosted campaign", "premium UGC deal"
+- **boosted posting** — never "premium posting", "premium rail", "premium post"
+
+**Scope, measured:** `premium` appears **2,195 times across 100 non-test files** under
+`app/ components/ lib/ worker/`. A vocabulary, not a find-and-replace:
+`lib/plan/premium-rail.ts`, `lib/credits/premium-post-cost.ts`, `PREMIUM_POST` in
+`lib/credits/rates.ts`, `premiumPostTotalCredits`, `PREMIUM_RAIL_CAMPAIGN_NOT_BOOSTED_DETAIL`,
+test ids like `drive-premium-rail-toggle`, harness worlds named `premiumShortfall`.
+
+⚠️ Do the USER-FACING copy first; internal symbol names are a separate refactor with a much
+larger blast radius and no user benefit today. A live example of the wrong copy:
+`components/settings/CreatorSettingsSections.tsx:873` — *"Lite: every feature except boosted
+campaigns. Upgrade for credits to run editing and premium posting."* — both wrong terms in one
+sentence.
+⚠️ **`PREMIUM_POST` is a credit-rate key that reaches the ledger.** Money identifiers are OUT of
+the copy pass; ask before touching them.
+⚠️ Do NOT rename "campaign" to "UGC deal" everywhere in the same pass. `Campaign` is the Prisma
+model; the ruling is about what the USER is shown.
 
 ### Free users → the decide screen (ruling 6)
 Branch `fix/free-plan-decide-typeform` exists off `v2/catchup` with **no commits yet**. The
