@@ -397,7 +397,13 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // English side and all four locales in the same commit; the CC BY 4.0
   // obligation moves to DESIGN.md "The 3D phone" until a credits surface
   // exists.
-  landing: 414,
+  //
+  // 414 -> 417 (2026-09-04): the nav's three feature labels. Owner: *"For the
+  // nav bar why is pricing The only item on there should be all the different
+  // main features on there too. Like auto-posting, auto-warm-up, editing"*.
+  // `nav.autoPosting`, `nav.autoWarmup`, `nav.editing`, translated in hi, tl,
+  // ur and id in the same commit; nothing parked as pending.
+  landing: 417,
 };
 
 describe("the Indonesian catalogue", () => {
