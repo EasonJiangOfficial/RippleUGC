@@ -400,26 +400,34 @@ const RAW_CREDIT_PACKS: readonly Omit<CreditPack, "blurb">[] = [
   // creators post. Some posts like 300 videos a month. There's no credit
   // package that will suit that right now."* He is right and it is not close:
   // 300 videos posted AND edited is
-  // 300 * (PREMIUM_POST * DEFAULT_PLATFORM_COUNT + EDIT) = 1650 credits under
-  // rate table v3, while the old top rung (Studio, 750) covered under half of
-  // it. A ladder whose largest pack cannot cover its heaviest real customer
-  // makes the estimator's "covers your month" badge unreachable for exactly
-  // the creator spending the most.
+  // 300 * (PREMIUM_POST * DEFAULT_PLATFORM_COUNT + EDIT) credits under rate
+  // table v3, while the old top rung (Studio, 750) covered under half of it. A
+  // ladder whose largest pack cannot cover its heaviest real customer makes the
+  // estimator's "covers your month" badge unreachable for exactly the creator
+  // spending the most.
   //
-  // 1750 clears 1650 with a margin rather than landing on it exactly: a
-  // creator who posts 310 videos should not fall off the top of the ladder
-  // the month they grow.
+  // ⛳ 1800 SINCE 2026-09-05, AND THE NUMBER IS DERIVED, NOT PICKED. It was
+  // 1750, sized against a fan-out of 3 (300 * (0.5*3 + 4) = 1650, cleared with
+  // margin). The owner then moved DEFAULT_PLATFORM_COUNT to 4, which re-priced
+  // that same month at 300 * (0.5*4 + 4) = 1800 — so the top pack no longer
+  // covered the scale it is named for, and Agency's blurb honestly dropped to
+  // 291 videos. Owner: *"agency package should be 1800 then"*.
+  //
+  // ⚠️ 1800 lands EXACTLY on that month rather than clearing it, so the old
+  // "310 videos should not fall off the ladder" margin is gone. That is the
+  // owner's call and it is recorded here rather than silently padded, because
+  // padding a price is not a decision a test or an agent gets to make.
   //
   // ⚠️ ITS STRIPE PRICE DOES NOT EXIST YET, AND THAT IS SAFE. `sellablePacks`
   // filters on the price env var being set and `GET /api/credits/packs` is
   // what /credits renders from, so this pack is INERT — never shown, never
-  // buyable — until a one-time $1750 price exists and
+  // buyable — until a one-time price exists and
   // STRIPE_CREDIT_PACK_AGENCY_PRICE_ID is set. Every pack below it shipped
   // the same way.
   {
     id: "agency",
     name: "Agency",
-    credits: 1750,
+    credits: 1800,
     priceEnvVar: "STRIPE_CREDIT_PACK_AGENCY_PRICE_ID",
   },
 ];

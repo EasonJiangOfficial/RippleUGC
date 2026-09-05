@@ -153,18 +153,15 @@ describe("recommendPack", () => {
       );
       const pick = recommendPack(e.totalCredits);
       expect(pick?.id).toBe("agency");
-      // ⛳ MOVED 2026-09-05, AND THE MOVE IS THE FINDING. This asserted the top
-      // pack COVERS 300 posted + 300 edited. At the median fan-out of 3 it did
-      // (1750 >= 1650). At the owner's new default of 4 it does NOT: that month
-      // costs 1800 credits and Agency holds 1750. Nothing lies to a customer —
-      // `packBlurb` is COMPUTED, so the pack now honestly advertises 291 rather
-      // than 300 — but the largest pack no longer covers the scale it was named
-      // for. Raising `credits` on the Agency pack is a PRICE change and is the
-      // owner's call, not a test's, so this pins the documented fallback
-      // instead: `recommendPack` returns the LARGEST pack when no pack covers
-      // the month.
-      expect(pick!.credits).toBe(Math.max(...CREDIT_PACKS.map((p) => p.credits)));
-      expect(e.totalCredits).toBeGreaterThan(pick!.credits);
+      // The badge must mean what it says: the pack has to actually COVER it.
+      //
+      // ⛳ THIS ASSERTION BRIEFLY FAILED ON 2026-09-05 AND THE OWNER FIXED THE
+      // PRICE, NOT THE TEST. Moving DEFAULT_PLATFORM_COUNT from the median 3 to
+      // 4 re-priced 300 posted + 300 edited from 1650 to 1800, which the old
+      // 1750 Agency pack could not cover. Owner: *"agency package should be 1800
+      // then"*. So the invariant this line has always pinned is intact, and the
+      // ladder still reaches its heaviest real customer.
+      expect(pick!.credits).toBeGreaterThanOrEqual(e.totalCredits);
     });
 
     it("⛳ THE BUG: the old top rung could not cover that month at all", () => {
@@ -197,10 +194,9 @@ describe("recommendPack", () => {
           `${Math.floor(agency.credits / combo)} with an edit each, ` +
           `at ${DEFAULT_PLATFORM_COUNT} platforms per post.`,
       );
-      // MOVED with the assertion above: at a fan-out of 4 the Agency pack buys
-      // 291 post+edit combos, not 300. The blurb is computed, so it says 291 and
-      // stays honest; what changed is the pack's reach, not its truthfulness.
-      expect(Math.floor(agency.credits / combo)).toBe(291);
+      // 1800 credits / (0.5*4 + 4) = exactly 300. See the note above: the pack
+      // was raised to 1800 so this stays true at a fan-out of four.
+      expect(Math.floor(agency.credits / combo)).toBeGreaterThanOrEqual(300);
     });
   });
 

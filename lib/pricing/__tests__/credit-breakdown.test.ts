@@ -64,11 +64,28 @@ describe("the per-video prices come from the ledger's own rate table", () => {
    * (a signed-in creator estimating against their own mixed history) and the
    * wrong one here (the quote for the thing being sold).
    */
-  it("quotes every platform this product posts to, not the median fan-out", () => {
+  /**
+   * ⛳ MOVED AGAIN 2026-09-05, AND THE MOVE IS THE POINT. This used to assert
+   * `BOOSTED_PLATFORMS > DEFAULT_PLATFORM_COUNT` — 4 against the measured median
+   * 3 — to prove the SELLING surface quoted all four while `/credits` quoted a
+   * signed-in creator's median. Owner, 2026-09-05: *"on the credits page for
+   * calculating how many credits a person needs for 4 platforms instead of 3"*.
+   * So `/credits` moved to four as well and the two constants are now EQUAL.
+   *
+   * The strict inequality is therefore gone, but the rule it protected is NOT:
+   * the two constants remain INDEPENDENT, and this surface must keep quoting the
+   * full fan-out no matter what `/credits` later assumes. Pinning
+   * `BOOSTED_PLATFORMS` to `MAX_PLATFORMS_PER_POST` says exactly that and
+   * survives `DEFAULT_PLATFORM_COUNT` moving again.
+   */
+  it("quotes every platform this product posts to, whatever /credits assumes", () => {
     expect(BOOSTED_PLATFORMS).toBe(MAX_PLATFORMS_PER_POST);
     expect(BREAKDOWN_PLATFORMS).toBe(BOOSTED_PLATFORMS);
     // Instagram, TikTok, YouTube and Facebook — the four the cards list.
-    expect(BOOSTED_PLATFORMS).toBeGreaterThan(DEFAULT_PLATFORM_COUNT);
+    expect(BOOSTED_PLATFORMS).toBe(4);
+    // Equal today by the owner's ruling, but not DERIVED from it: this surface
+    // is pinned to the ceiling above, so it cannot follow /credits downwards.
+    expect(BOOSTED_PLATFORMS).toBeGreaterThanOrEqual(DEFAULT_PLATFORM_COUNT);
   });
 
   it("an absent, zero or oversized platform count never prices nonsense", () => {

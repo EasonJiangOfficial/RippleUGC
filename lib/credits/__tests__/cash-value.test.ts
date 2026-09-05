@@ -103,7 +103,18 @@ describe("what a $1 credit IMPLIES elsewhere — the half of this pair that live
    * re-read what the owner has to create in Stripe. Deriving the expectation
    * from `CREDIT_PACKS` would make it pass for any ladder at all.
    *
-   * ⬅️ A FIFTH PACK ON 2026-09-01: `agency`, 1750 credits, ABOVE the Studio.
+   * ⬅️ A FIFTH PACK ON 2026-09-01: `agency`, ABOVE the Studio. It was 1750
+   * credits; RAISED TO 1800 ON 2026-09-05 because the owner moved
+   * `DEFAULT_PLATFORM_COUNT` from the measured median 3 to 4, which re-priced
+   * 300-posted-and-edited from 1650 to 1800 credits and left the top rung
+   * unable to cover the scale it is named for. Owner: *"agency package should be
+   * 1800 then"*.
+   *
+   * ⚠️ SO THE STRIPE PRICE THE OWNER STILL HAS TO CREATE IS $1800, NOT $1750.
+   * That is the whole point of this guard being a LITERAL: the number moved, and
+   * a human has to re-read what must exist in Stripe. The pack stays INERT until
+   * `STRIPE_CREDIT_PACK_AGENCY_PRICE_ID` is set, so nothing is mis-sold in the
+   * meantime.
    * Owner: *"Some posts like 300 videos a month. There's no credit package that
    * will suit that right now."* 300 videos posted and edited is 1650 credits,
    * so the ladder's top rung covered under half of its heaviest customer. The
@@ -126,9 +137,9 @@ describe("what a $1 credit IMPLIES elsewhere — the half of this pair that live
    * (`packSavingPercent`, lib/credits/packs.ts) precisely so no second copy of
    * a price exists in this repo to disagree with it.
    */
-  it("implies pack FACE VALUES of $25 / $100 / $300 / $750 / $1750 — NOT verifiable from this repo", () => {
+  it("implies pack FACE VALUES of $25 / $100 / $300 / $750 / $1800 — NOT verifiable from this repo", () => {
     const implied = CREDIT_PACKS.map((p) => creditsToCents(p.credits) / 100);
-    expect(implied).toEqual([25, 100, 300, 750, 1750]);
+    expect(implied).toEqual([25, 100, 300, 750, 1800]);
     // And there is genuinely no amount stored next to them to compare against —
     // only a price-id env var name. That absence is the design, not an omission.
     for (const pack of CREDIT_PACKS) {
