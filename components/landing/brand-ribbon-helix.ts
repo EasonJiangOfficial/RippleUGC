@@ -786,6 +786,10 @@ export function drawRunAtlas(
     brands: brands.length,
     passes: Math.max(1, Math.round(cfg.passes)),
     labelSlots: LABEL_SLOTS,
+    // The adjacency rule needs the winding: at 0.9 runs per turn the pass below
+    // is slid 2.1 slots, so "the same slot on the next pass" is not the pair
+    // the visitor sees stacked. See `turnJoins`.
+    runsPerTurn: cfg.runsPerTurn,
   });
   if (orders.length === 0) return null;
 

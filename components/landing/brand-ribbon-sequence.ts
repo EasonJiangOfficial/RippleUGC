@@ -37,9 +37,13 @@
  * The invariants, all of them measured by `brand-ribbon-sequence.test.ts`:
  *
  *   • every pass carries every brand exactly once (nothing is dropped)
- *   • no brand sits at the same slot on two adjacent passes — adjacent passes
- *     are adjacent TURNS, one directly above the other, so this is exactly
- *     "the same logo at the same horizontal position on the line below"
+ *   • no brand sits under itself on the turn below — which is NOT the same as
+ *     "the same slot on the next pass", and that difference shipped the bug a
+ *     second time. See `turnJoins`: only a frame at `runsPerTurn = 1` stacks
+ *     slot i over slot i. The phone runs 0.9, so the turn below reads the next
+ *     pass slid back 2.1 slots, and comparing position i against position i
+ *     there tests a pair the visitor never sees while the real pair goes
+ *     unchecked. The rule now takes the geometry's shift.
  *   • the last brand of a pass is never the first of the next, so the marks do
  *     not pair up across the join either
  *   • every brand lands on a near slot at least once AND on a far slot at
@@ -78,7 +82,8 @@ export const RIBBON_SEQUENCE_SEED = 0x2f11;
  * ⚠️ IT IS THE DESKTOP GEOMETRY, AND THAT IS THE STRICT CASE. A frame whose
  * `runsPerTurn` is not exactly 1 (the phone runs 0.9) slides this window along
  * the strip a little on every turn, so it shows MORE of the run on the near
- * half, not less. Satisfying the window here satisfies it there.
+ * half, not less. Satisfying the window here satisfies it there. (The SAME
+ * slide is the opposite of harmless for the adjacency rule — see `turnJoins`.)
  */
 export function isNearSlot(slot: number, slots: number): boolean {
   const centre = (slot + 0.5) / slots;
@@ -97,9 +102,69 @@ function shuffle(n: number, rnd: () => number): number[] {
   return a;
 }
 
-/** No brand at the same slot on two passes that sit one above the other. */
-function noSharedColumn(a: readonly number[], b: readonly number[]): boolean {
-  return a.every((brand, i) => brand !== b[i]);
+/**
+ * WHICH PASS SITS UNDER THIS ONE, AND HOW FAR IT HAS SLID.
+ *
+ * ⚠️ THIS IS THE HALF THE FIRST FIX MISSED, AND IT MISSED IT ON THE PHONE. The
+ * strip's texture coordinate is `u = t · runsPerTurn / 2π + drift` and the pass
+ * is `floor(u)`, so one whole turn (`t += 2π`) advances `u` by `runsPerTurn`:
+ *
+ *   • **desktop, `runsPerTurn = 1`.** `u` gains exactly 1, so the turn below is
+ *     the next pass at the SAME fraction of the run — slot i over slot i. The
+ *     old `a[i] !== b[i]` test was right, but only here.
+ *   • **the phone, `runsPerTurn = 0.9`.** `u` gains 0.9. Where that carries
+ *     `floor(u)` the turn below is the next pass with `fract(u)` shifted by
+ *     −0.1 of a run — with 21 slots, −2.1 slots. So the mark at slot i is
+ *     stacked over slot i − 2 (and a tenth of i − 3) of the pass below, and
+ *     `a[i] !== b[i]` compares a pair that is never vertically aligned. The
+ *     shipped order duly had Jobright over Jobright and Shogo over Shogo on 2
+ *     of its 4 turn-joins — the owner's exact complaint, surviving on mobile.
+ *   • where the 0.9 does NOT carry the floor, the turn below is the SAME pass
+ *     slid 18.9 slots. A pass is a permutation, so it cannot collide with
+ *     itself at any shift; that case needs no constraint, which is why only
+ *     `passDelta >= 1` is returned.
+ *
+ * Returned as slot offsets rather than a hard-coded window so a future frame
+ * with some third `runsPerTurn` is covered by arithmetic and not by luck. The
+ * shift is fractional, so BOTH bounding slots are returned: a mark 2.1 slots
+ * over the join overlaps its neighbour below at −2 and at −3.
+ */
+export function turnJoins(
+  runsPerTurn: number,
+  slots: number,
+): { passDelta: number; offset: number }[] {
+  const out: { passDelta: number; offset: number }[] = [];
+  for (const passDelta of new Set([
+    Math.floor(runsPerTurn),
+    Math.ceil(runsPerTurn),
+  ])) {
+    if (passDelta < 1) continue;
+    const shift = (runsPerTurn - passDelta) * slots;
+    for (const offset of new Set([Math.floor(shift), Math.ceil(shift)])) {
+      out.push({ passDelta, offset });
+    }
+  }
+  return out;
+}
+
+/**
+ * No brand stacked over itself, where `below` is the turn under `above` slid by
+ * `offset` slots.
+ *
+ * An offset that walks off either end lands on a label slot or on the run
+ * beyond this one, so there is no mark to collide with and the position is
+ * skipped. That is the conservative direction: it can only add work, never
+ * excuse a collision.
+ */
+function noSharedColumn(
+  above: readonly number[],
+  below: readonly number[],
+  offset: number,
+): boolean {
+  return above.every((brand, i) => {
+    const j = i + offset;
+    return j < 0 || j >= below.length || below[j] !== brand;
+  });
 }
 
 /** The mark at the end of one pass is not the mark that opens the next. */
@@ -130,19 +195,53 @@ function brandsMissingAHalf(
   return missing;
 }
 
+/**
+ * Does `cand`, placed at index `p`, stack cleanly on everything already chosen?
+ *
+ * The strip repeats every `passes` runs, so pass indices are modular: the last
+ * pass sits under the first one as surely as pass 0 sits over pass 1, and a
+ * rule that only looked at `p - 1` would let the defect show once per repeat.
+ */
+function stacksClean(
+  chosen: readonly (readonly number[])[],
+  cand: readonly number[],
+  p: number,
+  passes: number,
+  joins: readonly { passDelta: number; offset: number }[],
+): boolean {
+  return joins.every(({ passDelta, offset }) =>
+    chosen.every((other, q) => {
+      if ((q + passDelta) % passes === p && !noSharedColumn(other, cand, offset)) {
+        return false; // `other` is the turn above `cand`
+      }
+      if ((p + passDelta) % passes === q && !noSharedColumn(cand, other, offset)) {
+        return false; // `cand` is the turn above `other`
+      }
+      return true;
+    }),
+  );
+}
+
 /** One candidate set: adjacency satisfied by rejection, or nothing. */
-function attempt(brands: number, passes: number, seed: number): number[][] | null {
+function attempt(
+  brands: number,
+  passes: number,
+  joins: readonly { passDelta: number; offset: number }[],
+  seed: number,
+): number[][] | null {
   const rnd = mulberry32(seed);
   const out: number[][] = [];
   for (let p = 0; p < passes; p++) {
     let picked: number[] | null = null;
     for (let tries = 0; tries < 200 && !picked; tries++) {
       const cand = shuffle(brands, rnd);
+      // The join is the strip's LINEAR seam — pass p's last mark is followed by
+      // pass p+1's first mark however the helix is wound — so it is geometry
+      // independent and checked on consecutive passes only.
       const prev = out[p - 1];
-      if (prev && !(noSharedColumn(cand, prev) && noRepeatAtJoin(prev, cand))) continue;
-      // The strip repeats, so the LAST pass sits under the first one too.
-      const wrap = p === passes - 1 && passes > 1 ? out[0] : null;
-      if (wrap && !(noSharedColumn(cand, wrap) && noRepeatAtJoin(cand, wrap))) continue;
+      if (prev && !noRepeatAtJoin(prev, cand)) continue;
+      if (p === passes - 1 && passes > 1 && !noRepeatAtJoin(cand, out[0])) continue;
+      if (!stacksClean(out, cand, p, passes, joins)) continue;
       picked = cand;
     }
     if (!picked) return null;
@@ -168,11 +267,19 @@ export function ribbonPassOrder({
   brands,
   passes,
   labelSlots,
+  runsPerTurn,
   seed = RIBBON_SEQUENCE_SEED,
 }: {
   brands: number;
   passes: number;
   labelSlots: number;
+  /**
+   * The frame's runs per turn. REQUIRED, and deliberately not defaulted: the
+   * default that would have been correct (1) is the desktop, and a new frame
+   * that forgot to pass its own value would silently get the desktop's rule and
+   * the phone's bug. See `turnJoins`.
+   */
+  runsPerTurn: number;
   seed?: number;
 }): number[][] {
   if (brands <= 0 || passes <= 0) return [];
@@ -184,10 +291,11 @@ export function ribbonPassOrder({
       Array.from({ length: brands }, (_, i) => i),
     );
   }
+  const joins = turnJoins(runsPerTurn, labelSlots + brands);
   let best: number[][] | null = null;
   let bestMissing = Number.POSITIVE_INFINITY;
   for (let i = 0; i < SEED_ATTEMPTS; i++) {
-    const set = attempt(brands, passes, seed + i * 0x9e37);
+    const set = attempt(brands, passes, joins, seed + i * 0x9e37);
     if (!set) continue;
     const missing = brandsMissingAHalf(set, brands, labelSlots);
     if (missing < bestMissing) {
@@ -196,5 +304,15 @@ export function ribbonPassOrder({
       if (missing === 0) break;
     }
   }
-  return best ?? [shuffle(brands, mulberry32(seed))];
+  if (best) return best;
+  /**
+   * ⚠️ THE LAST RESORT STILL BAKES `passes` RUNS. It used to return a single
+   * shuffled pass, which sets `u_passes = 1` in the shader and puts the band
+   * straight back on the one-tiled-run bug this module exists to kill — a
+   * silent re-introduction of the defect rather than a loud failure. Distinct
+   * shuffles are worse than a searched set and better than a tiled one: the
+   * adjacency is unproven, but the picture still changes from turn to turn.
+   */
+  const rnd = mulberry32(seed);
+  return Array.from({ length: passes }, () => shuffle(brands, rnd));
 }
