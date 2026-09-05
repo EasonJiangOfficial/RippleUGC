@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Drop and re-clone ripplev2_qa_<lane> from the ripplev2_qa template.
+# Drop and re-clone ripplev2_qa_<lane> from ripplev2_qa_template.
 #
 #   scripts/qa/infra/reset-lane-db.sh boosted
 #
@@ -9,26 +9,29 @@
 #
 # Refuses any name that is not ripplev2_qa_<lane>, so it can never be aimed at
 # `ripplev2` (the owner's, currently being recorded against), `ripplev2_qa`
-# (the template every lane is cloned from) or `ripplev2_qa_deploy` (the
-# launch-shape rehearsal, expensive to rebuild).
+# (the migrated source) or `ripplev2_qa_deploy` (the launch-shape rehearsal).
+#
+# ⛔ ROUND 3: no `docker exec … psql -U postgres` here either — see the header of
+# createdb-lane.sh. The drop runs over TCP as `ripple_qa`, which OWNS the lane
+# databases, so it needs no superuser: an owner may drop its own database, and
+# `pg_terminate_backend` on a backend of the SAME role needs no elevation.
 set -euo pipefail
 
 LANE="${1:-}"
 if [ -z "$LANE" ] || ! printf '%s' "$LANE" | grep -qE '^[a-z][a-z0-9_]{0,30}$'; then
   echo "usage: $0 <lane>" >&2; exit 2
 fi
-if [ "$LANE" = "deploy" ]; then
-  echo "refusing: ripplev2_qa_deploy is the launch-shape rehearsal. Rebuild it with build-deploy-db.mts." >&2
-  exit 2
-fi
-CONTAINER="${QA_PG_CONTAINER:-ripple-v2-db}"
-DB="ripplev2_qa_${LANE}"
 
-docker exec -i "$CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 \
-  -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='${DB}' AND pid <> pg_backend_pid()" >/dev/null
-docker exec -i "$CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"${DB}\""
-echo "dropped ${DB}"
-"$(dirname "$0")/createdb-lane.sh" "$LANE"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+cd "$ROOT"
+if [ -z "${QA_GUARD:-}" ]; then
+  # shellcheck disable=SC1091
+  . "$HERE/env.sh"
+fi
+
+npx tsx "$HERE/lane-db.mts" drop "$LANE"
+"$HERE/createdb-lane.sh" "$LANE"
 
 # The stub keeps its armed knobs in memory across rounds. A lane that inherits
 # the previous lane's lies manufactures findings — an audit arrived to find

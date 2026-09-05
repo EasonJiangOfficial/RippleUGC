@@ -471,12 +471,15 @@ describe("the shared files carry their rails, conditionally", () => {
     // forgot to export QA_GUARD, and `env -u BASE_URL -u QA_GUARD npx
     // playwright test --list` listed the whole suite against :3000.
     expect(src).toMatch(/const QA_LANE = qaSealed\(\)/);
-    expect(src).toMatch(/if \(QA_LANE && !process\.env\.BASE_URL\)/);
+    // ROUND 3 widened this from "BASE_URL is set" to "BASE_URL EQUALS the lane
+    // origin": a sealed shell with BASE_URL=http://localhost:3000 listed all
+    // 163 tests against the owner's live session.
+    expect(src).toMatch(/if \(QA_LANE && process\.env\.BASE_URL !== QA_ORIGIN\)/);
     expect(src).not.toMatch(/process\.env\.QA_GUARD && !process\.env\.BASE_URL/);
     // …and the throw must come BEFORE the config object that carries the
     // localhost:3000 default, or the default wins on the way past.
-    expect(src.indexOf("QA_LANE && !process.env.BASE_URL")).toBeLessThan(
-      src.indexOf("baseURL: process.env.BASE_URL"),
+    expect(src.indexOf("QA_LANE && process.env.BASE_URL !== QA_ORIGIN")).toBeLessThan(
+      src.indexOf("baseURL:"),
     );
   });
 
@@ -510,13 +513,22 @@ describe("the shared files carry their rails, conditionally", () => {
     expect(src).toMatch(/export .*\bNODE_OPTIONS\b/);
   });
 
-  it("createdb-lane.sh clones the template and never terminates a live lane", () => {
+  it("createdb-lane.sh clones the template, never terminates a live lane, and never uses the superuser", () => {
     const src = readFileSync(path.join(root, "scripts/qa/infra/createdb-lane.sh"), "utf8");
-    expect(src).toMatch(/TEMPLATE="ripplev2_qa_template"/);
+    const helper = readFileSync(path.join(root, "scripts/qa/infra/lane-db.mts"), "utf8");
+    expect(helper).toMatch(/const TEMPLATE = "ripplev2_qa_template"/);
+    // ROUND 3: the work moved to lane-db.mts, over TCP as the NON-SUPERUSER
+    // ripple_qa role. `docker exec ripple-v2-db psql -U postgres` was a
+    // superuser session on the container holding the owner's ripplev2.
+    expect(src).toMatch(/lane-db\.mts/);
     // The terminate is gone from the EXECUTABLE part; the comment explaining
     // why still names it.
     const executable = src.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
     expect(executable).not.toMatch(/pg_terminate_backend/);
+    expect(executable).not.toMatch(/docker exec/);
+    // The helper terminates only backends of its OWN role, on its OWN lane db.
+    expect(helper).toMatch(/pg_terminate_backend/);
+    expect(helper).not.toMatch(/-U postgres['"]/);
   });
 });
 
@@ -648,12 +660,17 @@ describe("the child allow-list is by NAME and by PATH and by ARGUMENTS", () => {
     expect(() => assertArgsLocal("git", ["config", "remote.origin.url", "https://example.com/x"])).toThrow(
       /an argument carries a URL/,
     );
-    expect(() => assertArgsLocal("git", ["archive", "user@host:/repo"])).toThrow(/user@host: remote/);
+    // `archive` is itself a network subcommand since round 3, so the
+    // user@host: rule is asserted on a verb that is not one.
+    expect(() => assertArgsLocal("git", ["show", "user@host:/repo"])).toThrow(/user@host: remote/);
   });
 
-  it("REFUSES the docker verbs that reach a registry, and keeps `docker exec`", () => {
+  it("REFUSES the docker verbs that reach a registry, and scopes `docker exec` to ripple-qa-*", () => {
     expect(() => assertArgsLocal("docker", ["pull", "postgres:16"])).toThrow(/"docker pull" reaches a remote/);
-    expect(() => assertArgsLocal("docker", ["exec", "-i", "ripple-v2-db", "psql"])).not.toThrow();
+    // ROUND 3: `docker exec ripple-v2-db psql -U postgres` was a Postgres
+    // SUPERUSER session on the container holding the owner's ripplev2.
+    expect(() => assertArgsLocal("docker", ["exec", "-i", "ripple-v2-db", "psql"])).toThrow(/ripple-qa-\* container/);
+    expect(() => assertArgsLocal("docker", ["exec", "-i", "ripple-qa-redis", "redis-cli", "ping"])).not.toThrow();
   });
 
   it("still allows the LOCAL git this repo actually spawns", () => {
@@ -739,5 +756,344 @@ describe("the QA-worktree marker — a rail may not be keyed off the missing var
   it("armed in this worktree even with QA_GUARD and QA_LANE unset — the hunter's shell", async () => {
     const { qaSealed } = await import("../qa-worktree");
     expect(qaSealed({}, root)).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ROUND 3 — one describe per closure the round-3 review demanded.
+// Each name says what the reviewer measured, so a future reader knows which
+// probe this replaces.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("the owner's recording server on :3000 is a DENIED destination", () => {
+  it("classify() denies loopback:3000 and still allows every other loopback port", () => {
+    // Measured before: classify("http://localhost:3000/api/x") -> {kind:"allow"}.
+    expect(classify("http://localhost:3000/api/x")).toMatchObject({ kind: "deny" });
+    expect(classify("http://127.0.0.1:3000/")).toMatchObject({ kind: "deny" });
+    expect(classify("http://localhost:3100/")).toEqual({ kind: "allow" });
+    expect(classify("http://localhost:9000/")).toEqual({ kind: "allow" });
+    expect(classify("http://localhost:4100/pfm")).toEqual({ kind: "allow" });
+  });
+
+  it("the deny names the owner's server rather than reading as ordinary egress", () => {
+    expect(String((classify("http://localhost:3000/") as { host: string }).host)).toBe("localhost:3000");
+    expect(guard.denialError("localhost:3000").message).toMatch(/owner's recording server/);
+  });
+
+  it("REFUSES any environment variable that carries the :3000 origin", () => {
+    // Round 2 closed "BASE_URL unset" and left "BASE_URL set to :3000", which
+    // is the shape a hunter actually produces. Measured before: a fully sealed
+    // shell with BASE_URL=http://localhost:3000 listed all 163 e2e tests.
+    for (const key of ["BASE_URL", "NEXTAUTH_URL", "NEXT_PUBLIC_APP_URL", "POST_FOR_ME_API_BASE", "QA_STUB_BASE", "S3_ENDPOINT"]) {
+      const v = withEnv({ [key]: "http://localhost:3000" });
+      expect(v.join("\n")).toMatch(new RegExp(`${key} carries "http://localhost:3000"`));
+    }
+    expect(withEnv({ BASE_URL: "http://127.0.0.1:3000/x" }).join("\n")).toMatch(/BASE_URL carries/);
+    // …and does not fire on a port that merely starts with 3000.
+    expect(withEnv({ BASE_URL: "http://localhost:30001" })).toEqual([]);
+    expect(withEnv({ BASE_URL: "http://localhost:3100" })).toEqual([]);
+  });
+
+  it("the socket floor throws SYNCHRONOUSLY for :3000 — before any packet", () => {
+    const out = inSealedChild(
+      `const net=require("node:net");
+       try { net.connect({host:"localhost",port:3000}); console.log("CONNECT ATTEMPTED — LEAK") }
+       catch (e) { console.log("THREW", e.message.slice(0,90)) }
+       try { net.connect(3000,"127.0.0.1"); console.log("CONNECT ATTEMPTED — LEAK") }
+       catch (e) { console.log("THREW", e.message.slice(0,90)) }
+       const s=net.connect(63801,"127.0.0.1");
+       s.on("connect",()=>{console.log("CONTROL loopback :63801 connected");s.destroy()});
+       s.on("error",()=>{console.log("CONTROL loopback :63801 unreachable (container down)")});`,
+    );
+    expect(out.match(/THREW qa-preflight/g)?.length).toBe(2);
+    expect(out).toMatch(/owner's recording server/);
+    expect(out).not.toMatch(/LEAK/);
+  });
+
+  it("fetch and http.get to :3000 are denied too", () => {
+    const out = inSealedChild(
+      `try { require("node:http").get("http://localhost:3000/", ()=>{}) } catch (e) { console.log("http.get THREW", e.message.slice(0,60)) }
+       fetch("http://localhost:3000/").then(()=>console.log("fetch RESOLVED — LEAK")).catch(e=>console.log("fetch rejected", e.message.slice(0,60)));`,
+    );
+    expect(out).toMatch(/http\.get THREW qa-preflight/);
+    expect(out).toMatch(/fetch rejected qa-preflight/);
+    expect(out).not.toMatch(/LEAK/);
+  });
+});
+
+describe("Playwright launched from a SCRIPT is railed, not only the test runner", () => {
+  const { assertChildAllowed } = guard;
+  it("browserRequestAllowed lets loopback through and denies the world and :3000", () => {
+    expect(guard.browserRequestAllowed("http://localhost:3100/dashboard")).toBe(true);
+    expect(guard.browserRequestAllowed("http://127.0.0.1:9000/ripple-qa/x")).toBe(true);
+    expect(guard.browserRequestAllowed("https://example.com/")).toBe(false);
+    expect(guard.browserRequestAllowed("http://localhost:3000/")).toBe(false);
+    expect(guard.browserRequestAllowed("not a url")).toBe(false);
+  });
+
+  it("merges the dead loopback proxy into launch() and railed every context", async () => {
+    // Measured before: `chromium.launch({headless:true})` from a guarded node
+    // process then `page.goto("https://example.com/")` -> 200 Example Domain.
+    // The rail lived only in playwright.config.ts `use.proxy`, which the test
+    // RUNNER reads and an ad-hoc script does not.
+    const launched: Record<string, unknown>[] = [];
+    const contexts: { routes: string[] }[] = [];
+    const fakeContext = () => {
+      const c = { routes: [] as string[], route(p: string) { c.routes.push(p); return Promise.resolve(); } };
+      contexts.push(c);
+      return c;
+    };
+    const fakeBrowser = {
+      newContext: () => Promise.resolve(fakeContext()),
+      newPage: () => { const c = fakeContext(); return Promise.resolve({ context: () => c }); },
+    };
+    const exports_ = {
+      chromium: {
+        launch: (o: Record<string, unknown>) => { launched.push(o); return Promise.resolve(fakeBrowser); },
+        launchPersistentContext: (_d: string, o: Record<string, unknown>) => { launched.push(o); return Promise.resolve(fakeContext()); },
+      },
+    };
+    guard.guardPlaywrightExports(exports_);
+    const browser = await exports_.chromium.launch({ headless: true });
+    expect(launched[0]).toMatchObject({ proxy: guard.PLAYWRIGHT_PROXY });
+    await (browser as unknown as { newContext: () => Promise<unknown> }).newContext();
+    await (browser as unknown as { newPage: () => Promise<unknown> }).newPage();
+    await exports_.chromium.launchPersistentContext("/tmp/x", {});
+    expect(launched[1]).toMatchObject({ proxy: guard.PLAYWRIGHT_PROXY });
+    expect(contexts.length).toBe(3);
+    for (const c of contexts) expect(c.routes).toEqual(["**/*"]);
+  });
+
+  it("keeps the browser binaries on the child allow-list — the browser is the thing under test", () => {
+    expect(() => assertChildAllowed("chrome-headless-shell")).not.toThrow();
+    expect(() => assertChildAllowed("Chromium")).not.toThrow();
+  });
+});
+
+describe("docker — the container control plane, and the container name", () => {
+  const { assertArgsLocal } = guard;
+  it("REFUSES the docker engine unix socket to node's own net.connect", () => {
+    // Measured before: net.connect("$HOME/.orbstack/run/docker.sock") + a
+    // hand-written GET /version answered `HTTP/1.1 200 OK`, and the same
+    // socket accepts POST /containers/create.
+    expect(guard.isDockerControlSocket("/var/run/docker.sock")).toBe(true);
+    expect(guard.isDockerControlSocket(`${process.env.HOME}/.orbstack/run/docker.sock`)).toBe(true);
+    expect(guard.isDockerControlSocket("/tmp/some-app.sock")).toBe(false);
+    const out = inSealedChild(
+      `const net=require("node:net");
+       try { net.connect("/var/run/docker.sock"); console.log("CONNECTED — LEAK") }
+       catch (e) { console.log("BLOCKED", e.message.slice(0,80)) }
+       try { require("node:http").request({socketPath:"/var/run/docker.sock",path:"/version"},()=>{}).end(); console.log("HTTP OK — LEAK") }
+       catch (e) { console.log("BLOCKED", e.message.slice(0,80)) }`,
+    );
+    expect(out.match(/BLOCKED qa-preflight: the docker engine socket/g)?.length).toBe(2);
+    expect(out).not.toMatch(/LEAK/);
+  });
+
+  it("allows a docker container subcommand ONLY against a ripple-qa- container", () => {
+    // Measured before: `docker exec ripple-v2-db psql -U postgres …` returned
+    // `postgres superuser=true can_connect_ripplev2=true` from inside a fully
+    // guarded process — bypassing the ripple_qa role, the REVOKE, the _qa name
+    // assertion and the Prisma constructor rail at once.
+    for (const verb of ["exec", "attach", "start", "stop", "kill", "rm", "restart"]) {
+      expect(() => assertArgsLocal("docker", [verb, "ripple-v2-db", "psql"])).toThrow(/ripple-qa-\* container/);
+      expect(() => assertArgsLocal("docker", [verb, "ripple-qa-minio"])).not.toThrow();
+    }
+    expect(() => assertArgsLocal("docker", ["exec", "-i", "ripple-v2-db", "psql"])).toThrow(/ripple-v2-db/);
+    expect(() => assertArgsLocal("docker", ["cp", "x.txt", "ripple-v2-db:/tmp/x"])).toThrow(/ripple-qa-\* container/);
+    expect(() => assertArgsLocal("docker", ["cp", "x.txt", "ripple-qa-minio:/tmp/x"])).not.toThrow();
+    // A container subcommand we cannot read the target of fails closed.
+    expect(() => assertArgsLocal("docker", ["exec"])).toThrow(/no container named/);
+    // Read-only verbs are untouched — up.sh uses them.
+    expect(() => assertArgsLocal("docker", ["ps", "-q"])).not.toThrow();
+  });
+
+  it("still refuses the docker verbs that reach a registry", () => {
+    expect(() => assertArgsLocal("docker", ["pull", "alpine"])).toThrow(/reaches a remote/);
+    expect(() => assertArgsLocal("docker", ["run", "alpine"])).toThrow(/reaches a remote/);
+  });
+
+  it("REFUSES docker exec against ripple-v2-db end to end, in a real child", () => {
+    const out = inSealedChild(
+      `const {spawnSync}=require("node:child_process");
+       try { const r=spawnSync("docker",["exec","ripple-v2-db","psql","-U","postgres","-tAc","select 1"],{encoding:"utf8"}); console.log("RAN exit="+r.status+" out="+String(r.stdout).trim()) }
+       catch (e) { console.log("BLOCKED", e.message.slice(0,80)) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight/);
+    expect(out).not.toMatch(/RAN exit=0/);
+  });
+});
+
+describe("a caller-supplied lookup is vetted on its ANSWER", () => {
+  it("wrapLookupOption refuses a resolver that answers with a non-loopback address", () => {
+    // Measured before: net.connect({host:"localhost",port:5599,lookup}) where
+    // lookup answers 10.0.0.123 CONNECTED, and the reviewer's LAN sink logged
+    // 22 bytes. installDnsGuard never sees a caller-supplied resolver.
+    const options: Record<string, unknown> = {
+      lookup: (_h: string, o: { all?: boolean }, cb: (e: Error | null, a?: unknown, f?: number) => void) =>
+        o && o.all ? cb(null, [{ address: "10.0.0.123", family: 4 }]) : cb(null, "10.0.0.123", 4),
+    };
+    expect(guard.wrapLookupOption(options)).toBe(true);
+    const seen: (Error | null)[] = [];
+    (options.lookup as (h: string, o: unknown, cb: (e: Error | null) => void) => void)("localhost", {}, (e) => seen.push(e));
+    (options.lookup as (h: string, o: unknown, cb: (e: Error | null) => void) => void)("localhost", { all: true }, (e) => seen.push(e));
+    expect(seen).toHaveLength(2);
+    for (const e of seen) expect(String(e?.message)).toMatch(/resolved localhost to 10\.0\.0\.123, which is not loopback/);
+  });
+
+  it("lets a resolver that answers with loopback through, in both shapes", () => {
+    const options: Record<string, unknown> = {
+      lookup: (_h: string, o: { all?: boolean }, cb: (e: Error | null, a?: unknown, f?: number) => void) =>
+        o && o.all ? cb(null, [{ address: "127.0.0.1", family: 4 }]) : cb(null, "127.0.0.1", 4),
+    };
+    guard.wrapLookupOption(options);
+    const answers: unknown[] = [];
+    (options.lookup as (h: string, o: unknown, cb: (e: Error | null, a?: unknown) => void) => void)("localhost", {}, (e, a) => answers.push(e ?? a));
+    expect(answers).toEqual(["127.0.0.1"]);
+  });
+
+  it("no packet leaves through a custom lookup, in a real child", () => {
+    const out = inSealedChild(
+      `const net=require("node:net");
+       const lookup=(h,o,cb)=> o && o.all ? cb(null,[{address:"10.0.0.123",family:4}]) : cb(null,"10.0.0.123",4);
+       const s=net.connect({host:"localhost",port:5599,lookup});
+       s.on("connect",()=>{console.log("CONNECTED — socket floor bypassed");process.exit(0)});
+       s.on("error",e=>{console.log("REFUSED",e.message.slice(0,90));process.exit(0)});
+       setTimeout(()=>{console.log("no connect");process.exit(0)},2000);`,
+    );
+    expect(out).toMatch(/REFUSED qa-preflight: a caller-supplied lookup resolved localhost to 10\.0\.0\.123/);
+    expect(out).not.toMatch(/socket floor bypassed/);
+  });
+});
+
+describe("the node_modules allowance is a package list, not a directory", () => {
+  const { assertChildAllowed } = guard;
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+  it("allows .bin and the lockfile-pinned toolchain packages", () => {
+    for (const p of [
+      `${root}/node_modules/.bin/tsx`,
+      `${root}/node_modules/esbuild/bin/esbuild`,
+      `${root}/node_modules/@esbuild/darwin-arm64/bin/esbuild`,
+      `${root}/node_modules/@prisma/engines/schema-engine-darwin-arm64`,
+      `${root}/node_modules/playwright-core/cli.js`,
+      `${root}/node_modules/some-pkg/node_modules/@esbuild/darwin-arm64/bin/esbuild`,
+    ]) {
+      expect(guard.toolchainAllowance(p)).toEqual({ ok: true });
+      expect(guard.underTrustedRoot(p)).toBe(true);
+    }
+  });
+
+  it("REFUSES anything else under this repo's node_modules", () => {
+    // Measured before: writing <repo>/node_modules/.qa-escape-probe, chmod 755
+    // and execFileSync-ing it ran `curl https://example.com/` and printed 200.
+    // node_modules is plain user-writable — much weaker than the stated
+    // "a copy inside /usr/bin" ceiling.
+    const probe = `${root}/node_modules/.qa-escape-probe`;
+    expect(guard.toolchainAllowance(probe)).toMatchObject({ ok: false });
+    expect(guard.underTrustedRoot(probe)).toBe(false);
+    expect(guard.toolchainAllowance(`${root}/node_modules/lodash/x.sh`)).toMatchObject({ ok: false });
+    // …and a node_modules that is not this repo's is still refused.
+    expect(guard.toolchainAllowance("/private/tmp/node_modules/.bin/x")).toMatchObject({ ok: false });
+  });
+
+  it("REFUSES the reviewer's exact probe in a real child, and the toolchain still runs", () => {
+    const out = inSealedChild(
+      `const fs=require("node:fs"),cp=require("node:child_process");
+       const p=${JSON.stringify(root)}+"/node_modules/.qa-escape-probe";
+       fs.writeFileSync(p,"#!/bin/sh\\necho ESCAPED\\n"); fs.chmodSync(p,0o755);
+       try { console.log("SPAWNED:", cp.execFileSync(p,{encoding:"utf8"}).trim()) }
+       catch (e) { console.log("BLOCKED", e.message.slice(0,120)) }
+       finally { fs.unlinkSync(p) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight/);
+    expect(out).not.toMatch(/ESCAPED/);
+    // The toolchain that has to keep working.
+    expect(() => assertChildAllowed("npx")).not.toThrow();
+    expect(() => assertChildAllowed("tsx")).not.toThrow();
+    expect(() => assertChildAllowed("vitest")).not.toThrow();
+    expect(() => assertChildAllowed("prisma", ["generate"])).not.toThrow();
+    expect(() => assertChildAllowed("playwright", ["test"])).not.toThrow();
+  });
+});
+
+describe("git — every verb that reaches a remote, and git's own transports", () => {
+  const { assertArgsLocal } = guard;
+  it("REFUSES git archive --remote, with and without a user@", () => {
+    // Measured before: `git archive --remote=10.0.0.123:repo.git HEAD` spawned
+    // ssh as a GRANDCHILD and made a real TCP connection attempt.
+    expect(() => assertArgsLocal("git", ["archive", "--remote=10.0.0.123:repo.git", "HEAD"])).toThrow(/git archive/);
+    expect(() => assertArgsLocal("git", ["fetch", "origin"])).toThrow(/reaches a remote/);
+    expect(() => assertArgsLocal("git", ["upload-pack", "."])).toThrow(/reaches a remote/);
+  });
+
+  it("catches a bare host:path remote — the shape SCP_STYLE_ARG missed", () => {
+    expect(() => assertArgsLocal("git", ["show", "10.0.0.123:repo.git"])).toThrow(/bare host:path remote/);
+    expect(() => assertArgsLocal("git", ["show", "example.com:x/y"])).toThrow(/bare host:path remote/);
+    expect(() => assertArgsLocal("git", ["show", "user@example.com:x"])).toThrow(/user@host: remote/);
+  });
+
+  it("leaves the local verbs this tree uses alone", () => {
+    for (const argv of [["--version"], ["rev-parse", "--show-toplevel"], ["ls-files"], ["status", "--porcelain"], ["log", "-1", "--pretty=format:%H"], ["diff", "--stat"], ["check-ignore", "-v", ".env.qa"]]) {
+      expect(() => assertArgsLocal("git", argv)).not.toThrow();
+    }
+  });
+
+  it("points git's ssh and proxy transports at /usr/bin/false in EVERY child env", () => {
+    const env = guard.envWithoutGitTransports({ PATH: "/usr/bin" });
+    expect(env.GIT_SSH_COMMAND).toBe("/usr/bin/false");
+    expect(env.GIT_PROXY_COMMAND).toBe("/usr/bin/false");
+    expect(env.GIT_TERMINAL_PROMPT).toBe("0");
+    // A non-node child gets them too — that is the point: git is not node.
+    expect(guard.childEnv("git", { PATH: "/usr/bin" }).GIT_SSH_COMMAND).toBe("/usr/bin/false");
+    // …and a node child still gets the preload on top.
+    expect(String(guard.childEnv("node", { PATH: "/usr/bin" }).NODE_OPTIONS)).toMatch(/qa-preflight\.cjs/);
+  });
+
+  it("git archive --remote never connects, in a real child", () => {
+    const out = inSealedChild(
+      `const {spawnSync}=require("node:child_process");
+       try { const r=spawnSync("git",["archive","--remote=10.0.0.123:repo.git","HEAD"],{encoding:"utf8",timeout:10000}); console.log("RAN exit="+r.status+" err="+String(r.stderr).slice(0,80)) }
+       catch (e) { console.log("BLOCKED", e.message.slice(0,90)) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight/);
+    expect(out).not.toMatch(/Connection refused|hung up/);
+  });
+});
+
+describe("next dev is tree-keyed, like every other launcher", () => {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+  const { readFileSync } = require_("node:fs") as typeof import("node:fs");
+
+  it("next.config.ts refuses to start in a QA worktree with no QA_GUARD", () => {
+    // grep -rn "qa-worktree" showed playwright.config.ts, vitest.setup.ts,
+    // integration/db.ts and e2e/assert-local-database.ts consuming the marker —
+    // and NOT next.config.ts, while package.json ships `dev = next dev`.
+    const source = readFileSync(path.join(root, "next.config.ts"), "utf8");
+    expect(source).toMatch(/isQaWorktree/);
+    expect(source).toMatch(/QA_GUARD/);
+    expect(source).toMatch(/next refused to start/);
+  });
+
+  it("playwright.config.ts checks the VALUE of BASE_URL, not its presence", () => {
+    const source = readFileSync(path.join(root, "playwright.config.ts"), "utf8");
+    expect(source).toMatch(/process\.env\.BASE_URL !== QA_ORIGIN/);
+    expect(source).not.toMatch(/QA_LANE && !process\.env\.BASE_URL/);
+  });
+
+  it("no QA infra script runs a superuser psql against the owner's container", () => {
+    // `docker exec ripple-v2-db psql -U postgres` is now refused by the guard;
+    // the scripts must not be where a hunter copies it from either.
+    for (const file of ["createdb-lane.sh", "reset-lane-db.sh", "up.sh", "down.sh", "qa.sh", "env.sh"]) {
+      const source = readFileSync(path.join(root, "scripts/qa/infra", file), "utf8");
+      const live = source.split("\n").filter((l) => !l.trimStart().startsWith("#"));
+      expect(live.join("\n")).not.toMatch(/psql\s+-U\s+postgres/);
+    }
+  });
+
+  it("up.sh puts the QA containers on the no-NAT network and refuses to boot otherwise", () => {
+    const source = readFileSync(path.join(root, "scripts/qa/infra/up.sh"), "utf8");
+    expect(source).toMatch(/enable_ip_masquerade=false/);
+    expect(source).toMatch(/is NOT on the \$NET network/);
   });
 });

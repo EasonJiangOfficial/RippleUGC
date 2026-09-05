@@ -24,10 +24,29 @@ cd "$ROOT"
 . "$HERE/env.sh"
 
 # ── containers ──────────────────────────────────────────────────────────────
+# ROUND 3: the QA containers have NO EGRESS. `docker exec ripple-qa-minio curl
+# example.com` returned 200 from inside a guarded process — an allow-listed
+# command reaching the real internet through a container. They now sit on
+# `qa-internal`, a bridge with IP masquerade OFF: no NAT, so nothing routes off
+# the box, while `-p 127.0.0.1:…` publishing still works.
+#
+# ⚠️ NOT `docker network create --internal`. That kills port publishing too —
+# measured: `redis-cli -p 63801 ping` -> `Connection refused`. Masquerade off is
+# the shape that denies egress AND keeps the loopback door.
+NET="${QA_DOCKER_NETWORK:-qa-internal}"
+if [ -z "$(docker network ls -q -f "name=^${NET}$")" ]; then
+  echo "creating docker network $NET (no NAT: containers have no route off this box)"
+  docker network create -o com.docker.network.bridge.enable_ip_masquerade=false "$NET" >/dev/null
+fi
 for c in ripple-qa-redis ripple-qa-minio; do
   if [ -z "$(docker ps -q -f "name=^${c}$")" ]; then
     echo "starting container $c"
     docker start "$c" >/dev/null
+  fi
+  if [ -z "$(docker inspect "$c" --format "{{index .NetworkSettings.Networks \"$NET\"}}" 2>/dev/null)" ]; then
+    echo "⛔ $c is NOT on the $NET network — it still has a route to the real internet." >&2
+    echo "   Rebuild it with:  docker rm -f $c  then re-run the container line in docs/QA-ENV.md §3." >&2
+    exit 1
   fi
 done
 if [ -z "$(docker ps -q -f 'name=^ripple-v2-db$')" ]; then

@@ -1,5 +1,34 @@
 import path from "node:path";
 import type { NextConfig } from "next";
+import { isQaWorktree } from "./scripts/qa/guard/qa-worktree";
+
+/**
+ * ⛔ `next dev` WAS THE ONE LAUNCHER WITH NO TREE-KEYED RAIL.
+ *
+ * `playwright.config.ts`, `vitest.setup.ts`, `integration/db.ts` and
+ * `e2e/assert-local-database.ts` all key off the gitignored `.env.qa` at the
+ * repo root; this file did not, while `package.json` ships `dev = next dev`.
+ * A bare `npm run dev` in the sealed worktree therefore started an UNGUARDED
+ * Next server — no egress deny, no child allow-list, no Prisma rail.
+ *
+ * Same key as the others, so it is inert in every other checkout (no `.env.qa`
+ * exists on `v2/catchup`, on `main`, or on Vercel): in a QA worktree the guard
+ * must actually be loaded, which `scripts/qa/infra/env.sh` and
+ * `scripts/qa/infra/qa.sh` both do. `scripts/qa/infra/up.sh` goes through the
+ * same door, so the documented way to boot a lane is unaffected.
+ */
+if (isQaWorktree() && !process.env.QA_GUARD) {
+  throw new Error(
+    [
+      "next refused to start: this is a sealed QA worktree (.env.qa is present) and QA_GUARD is not set,",
+      "so the egress guard is not preloaded and this server would reach the real internet.",
+      "",
+      "  Boot a lane:            scripts/qa/infra/up.sh",
+      "  Or one process by hand: scripts/qa/infra/qa.sh next dev",
+      "  See docs/QA-ENV.md §7.",
+    ].join("\n"),
+  );
+}
 
 const nextConfig: NextConfig = {
   // Point the BUILD's type-check at a tsconfig that excludes tests — see

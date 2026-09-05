@@ -69,8 +69,10 @@ database.
 | Postgres | `ripple-v2-db` on 5433; role `ripple_qa`, `REVOKE ALL ON DATABASE ripplev2`, non-superuser | **done** — refusal proven over TCP, below |
 | Hunt databases | `ripplev2_qa` (144 migrations), `ripplev2_qa_deploy` (launch shape), `ripplev2_qa_<lane>` cloned from `ripplev2_qa_template` | **done** — `scripts/qa/infra/createdb-lane.sh`, `reset-lane-db.sh` |
 | Clone source | `ripplev2_qa_template` — minted once from `ripplev2_qa`, **never connected to**. `up.sh` and the guard both refuse to point a process at it | **done** |
-| Redis | container `ripple-qa-redis`, redis:7 on **63801**, `--save '' --appendonly no` | **done** — `redis-cli -p 63801 ping` → `PONG` |
-| Object storage | `ripple-qa-minio` on 9000/9001, bucket `ripple-qa`, via the existing `S3_ENDPOINT` + `S3_FORCE_PATH_STYLE` | **done** — upload + presigned GET through `lib/storage.ts`, below |
+| Redis | container `ripple-qa-redis`, redis:7, published on **127.0.0.1:63801**, `--save '' --appendonly no`, on the **`qa-internal`** network | **done** — `redis-cli -p 63801 ping` → `PONG` |
+| Object storage | `ripple-qa-minio` published on **127.0.0.1:9000/9001**, bucket `ripple-qa`, via the existing `S3_ENDPOINT` + `S3_FORCE_PATH_STYLE`, on the **`qa-internal`** network | **done** — upload + presigned GET through `lib/storage.ts`, below |
+| Container network | **`qa-internal`** — a user-defined bridge created with `-o com.docker.network.bridge.enable_ip_masquerade=false`. No NAT, so no route off this box | **done (round 3)** — `docker exec ripple-qa-minio curl example.com` → `exit=28`, `000`; `redis-cli -p 63801 ping` → `PONG` |
+| Owner's DB container | `ripple-v2-db` — reachable ONLY over TCP as the non-superuser `ripple_qa`. `docker exec ripple-v2-db …` is refused by the guard | **done (round 3)** — §14 row L3 |
 | Stub server | one process on **4100** (`QA_STUB_BASE`): Sheets, Google token, Post-for-Me, Discord, Resend, Stripe, RapidAPI, Supabase, OpenAI/Groq/Deepgram, SES | env + routing **done**; the stub process itself is the stubs lane |
 | Egress guard | `scripts/qa/guard/qa-preflight.cjs`, preloaded with `NODE_OPTIONS=--require` into dev server, worker, vitest and Playwright | **done** — the guard suite + the isolation proof, §4 and §10 |
 | Entry point | `scripts/qa/infra/qa.sh <next\|worker\|vitest\|playwright\|tsx>` — sources `env.sh`, injects the guard, refuses to run without `.env.qa`. **The only supported way to run anything.** | **done** — §7, §9 |
@@ -309,6 +311,9 @@ cd .claude/worktrees/v2-qa
 
 scripts/qa/infra/createdb-lane.sh boosted        # ripplev2_qa_boosted, cloned from ripplev2_qa_template
 scripts/qa/infra/reset-lane-db.sh  boosted        # between rounds — DB *and* stub knobs
+# ⚠️ Both go through scripts/qa/infra/lane-db.mts, over TCP as the NON-superuser
+#    ripple_qa. CREATE DATABASE needs one owner-run grant — see §14, "the one
+#    owner-run step". Until it is run, a lane uses the default ripplev2_qa.
 
 QA_LANE=boosted WORKER_ROLES=publish scripts/qa/infra/up.sh
 scripts/qa/infra/down.sh                          # …--containers to stop redis+minio too
@@ -619,10 +624,18 @@ inside a fully guarded process and returned a real signed media URL. So
   the whole group "local tools with no network reach" was wrong: `git ls-remote
   https://example.com/` returned git's verdict on a real HTTPS response from
   inside a guarded process. Both are now allow-listed **by subcommand**. Refused:
-  `git clone|fetch|pull|push|ls-remote|remote|submodule|…`, `docker
-  pull|push|build|run|login|compose|…`, and **any argument carrying a URL or an
-  scp-style `user@host:`**. `git --version`, `git rev-parse`, `git ls-files`,
-  `docker exec|ps|start|stop` all still work.
+  `git clone|fetch|pull|push|ls-remote|remote|submodule|archive|bundle|…`,
+  `docker pull|push|build|run|login|compose|network|…`, and **any argument
+  carrying a URL, an scp-style `user@host:`, or a bare dotted `host:path`**.
+  `git --version`, `git rev-parse`, `git ls-files`, `git log --pretty=format:%H`
+  and `docker ps` all still work. ⚠️ **ROUND 3: a docker CONTAINER subcommand
+  (`exec cp attach start stop kill rm restart`) may only name a `ripple-qa-`
+  container.** `docker exec ripple-v2-db psql -U postgres` was a Postgres
+  SUPERUSER session on the container that holds the owner's `ripplev2`, from
+  inside a fully guarded process — §14 row L3. And the guard injects
+  `GIT_SSH_COMMAND=/usr/bin/false` / `GIT_PROXY_COMMAND=/usr/bin/false` into
+  every child env, because `git archive --remote` spawned `ssh` as a
+  GRANDCHILD that no allow-list ever saw.
 - **by PATH, not only by name.** The allow-list used to be the *basename*, which
   is not an allow-list: `cp /opt/homebrew/bin/yt-dlp /private/tmp/x/cat` then
   running `/private/tmp/x/cat` executed yt-dlp, and a copy of `curl` named `git`
@@ -709,23 +722,44 @@ port 3000 is refused whatever the knob says.
   the old "DNS still resolves … no payload leaves": *a hostname lookup and a UDP
   datagram are refused by the guard, and a native addon that speaks either one
   in C is not intercepted.*
-- **The Playwright browser is a child that reaches the network — and now it has
-  a rail.** Measured before the fix: a page in a "sealed" lane loaded
-  `https://example.com/` (200) and an in-page `fetch` to it returned 200. The
-  node-side guard cannot reach inside a browser process, so the rail is the
-  browser's own: `playwright.config.ts` sets
-  `proxy: { server: 'http://127.0.0.1:1', bypass: 'localhost,127.0.0.1,::1,0.0.0.0' }`
-  in a QA lane. Loopback bypasses the proxy (the QA origin, the stub, MinIO all
-  work); every other host dies with `ERR_PROXY_CONNECTION_FAILED` and an in-page
-  `fetch` gets `Failed to fetch`.
-- **`docker` and `git` can reach a network** — which is why both are now
-  allow-listed by subcommand rather than by name (above).
-- **A `node_modules` binary is trusted as far as the lockfile is** — and only
-  from *this repo's* `node_modules`; a `node_modules` path anywhere else on the
-  disk is not trusted.
+- **The Playwright browser is a child that reaches the network — and the rail
+  is now in the GUARD, not only in the test config.** Measured before round 2: a
+  page in a "sealed" lane loaded `https://example.com/` (200). Measured before
+  round 3: the config's `use.proxy` is read only by the TEST RUNNER, so
+  `chromium.launch()` from an ad-hoc script — the thing a hunter actually writes
+  — reached `https://example.com/` at 200 again. The guard hooks the
+  `playwright` and `playwright-core` module loads (the same
+  `Module.prototype.load` hook Prisma uses) and gives every `launch()` /
+  `launchPersistentContext()` the dead loopback proxy, and every
+  `newContext()` / `newPage()` a `route('**/*')` that **aborts** anything not on
+  loopback and anything on :3000. The abort reason is `blockedbyclient`, so the
+  failure reads `net::ERR_BLOCKED_BY_CLIENT` and names this rail rather than
+  looking like a proxy fault.
+- **`docker` and `git` can reach a network** — which is why both are
+  allow-listed by subcommand, by argument, and (docker) **by container name**.
+- **The `node_modules` allowance is a PACKAGE LIST, not a directory.**
+  `node_modules` is plain user-writable, so "anything under this repo's
+  node_modules runs" was a door: a file written there and `chmod +x` reached the
+  real internet. It is now `node_modules/.bin/*` plus `esbuild`, `@esbuild/*`,
+  `prisma`, `@prisma/*`, `playwright`, `playwright-core`, `@playwright/*`,
+  `next`, `typescript`, `tsx`, `vitest`, `vite`, `@vitest/*`, `sharp`,
+  `ffmpeg-static`. **The remaining ceiling is `node_modules/.bin` itself** — a
+  file written there under any name is trusted, because `.bin` is what every
+  launcher resolves through.
 - **The child allow-list is by name AND trusted path, not by content.** A copy
   of a refused binary placed *inside* `/usr/bin` or `/opt/homebrew` under an
   allowed name would still pass. Writing there is already game over.
+- **`docker exec` into a `ripple-qa-*` container is still arbitrary command
+  execution** — `docker exec ripple-qa-minio sh -c 'echo hi'` works, by design
+  (up.sh, down.sh and the health probes need it). The compensating rail is that
+  those containers have **no route off this box**: they sit on `qa-internal`,
+  a bridge with IP masquerade off, so `docker exec ripple-qa-minio curl
+  example.com` times out. The owner's `ripple-v2-db` is not reachable this way
+  at all.
+- **`host.docker.internal` is resolved by the platform, and that answer is
+  trusted.** It legitimately resolves off-loopback, so the `'lookup'`-event
+  check skips it — unless the caller supplied its own resolver, which is always
+  vetted on its answer.
 - **Deliberately removing the rail still removes it.** `unset NODE_OPTIONS`
   before a command is a person taking the guard off; `qa.sh` is the entry point
   that cannot be talked out of it, and `.env.qa`'s junk AWS credentials are the
@@ -1058,3 +1092,74 @@ the same treatment. And the child allow-list judges a binary by name and by
 directory, never by content: a copy of a refused binary placed inside `/usr/bin`
 or `/opt/homebrew` under an allowed name would pass, which is a threat model
 where the machine is already lost.
+
+---
+
+### Round 3 — the owner's own server, the container control plane, and four doors beside them
+
+The same reviewer ran a third pass against the round-2 fix. The theme this time
+is not "a layer below the patch": it is **the things a hunter reaches BY
+MISTAKE** — a wrong `BASE_URL`, a Playwright script written by hand, a
+`docker exec` copied out of one of these very scripts, a git command with a
+remote in it. Six leaks and four new gaps. Same discipline: each row names the
+command that proved it and the command that proves it closed.
+
+| # | What escaped, and the command that proved it | What closed it, and the command that proves it |
+|---|---|---|
+| L1 | **The docker engine socket, over a unix socket the guard called "local by construction".** `socketTargetHost()` returns null for any `options.path`, and the docker socket is the one unix socket on this box that is the opposite of local. `. scripts/qa/infra/env.sh && QA_PREFLIGHT_QUIET=1 node -e "…net.connect(process.env.HOME+'/.orbstack/run/docker.sock')… GET /version…"` → `guard installed = true` / `control: qa-preflight: egress to example.com is not allowed` / `docker.sock -> HTTP/1.1 200 OK`. `http.request({socketPath})` reached it too (`200 {"Platform":{"Name":"Docker Engine - Community"}…`), `GET /containers/json` listed the live containers, and the same socket accepts `POST /containers/create` + `/start` — a container with unrestricted network and any host path mounted, below every rail in the file. | The socket floor refuses a unix path that is a docker control socket (`*.sock` named docker, or anything under `~/.orbstack`, `~/.colima`, `~/.docker`, `~/.rd`, `~/.lima`, or `/var/run/docker.sock`), through the raw path **and** its realpath. Same two commands → `docker.sock BLOCKED: qa-preflight: the docker engine socket (/Users/…/.orbstack/run/docker.sock) is refused — it is the host's CONTAINER CONTROL PLANE…` and `http.request socketPath BLOCKED: qa-preflight: the docker engine socket … is refused`. |
+| L2 | **`docker exec` was unguarded egress** — the class round 2 closed for `git ls-remote`, left open on docker's side. `exec` was not in `NETWORK_SUBCOMMANDS.docker` and `REMOTE_ARG` only matches `scheme://`. `spawnSync('docker',['exec','ripple-qa-minio','curl','-s','-o','/dev/null','-w','%{http_code}','example.com'])` → `200`. | Two rails. (a) The containers have **no route off the box** — `qa-internal`, a bridge with `enable_ip_masquerade=false`. Same command → `exit=28 out=000` (curl timeout, no route). (b) `docker exec ripple-qa-minio sh -c 'echo hi'` still works, and is a **recorded ceiling**, not a leak: up.sh and the health probes need it, and there is nowhere for it to go. |
+| L3 | **`docker exec` reached the owner's database server AS SUPERUSER** — the severe one, because the protected asset is named in this document's own charter. `spawnSync('docker',['exec','ripple-v2-db','psql','-U','postgres','-d','postgres','-tAc',"select current_user\|\|' superuser='\|\|…"])` → `exit=0 -> postgres superuser=true can_connect_ripplev2=true`. That is a Postgres SUPERUSER session on `ripple-v2-db` from inside a guarded process, over the container's local socket, bypassing the non-superuser `ripple_qa` role, `REVOKE ALL ON DATABASE ripplev2`, the guard's `_qa` name assertion **and** the Prisma constructor rail in one allow-listed command. | A docker container subcommand (`exec`, `cp`, `attach`, `start`, `stop`, `kill`, `rm`, `restart`) may only name a **`ripple-qa-`** container; every other name is refused **with the container named**, and a call whose target cannot be read fails closed. Same command → `BLOCKED qa-preflight: "docker exec ripple-v2-db" is refused — a docker container subcommand may only target a ripple-qa-* container.` Control, same process: `docker ps` → still works; `docker pull alpine` → `"docker pull" reaches a remote`. |
+| L4 | **A custom `lookup` defeated the socket floor.** `net.Socket.prototype.connect` vets the host STRING, before resolution, and node lets the caller supply the resolver. `/tmp/a2.cjs` with `lookup=(h,o,cb)=>cb(null,'10.0.0.123',4)` → `CONNECTED via custom lookup to 10.0.0.123 — socket floor bypassed`, and the LAN sink logged `inbound TCP connection` / `received 22 bytes`. `installDnsGuard` never sees a caller-supplied resolver. | Two rails again. The supplied `lookup` is **wrapped and vetted on its ANSWER** (both the plain and the `all:true` callback shapes), and a `'lookup'` listener re-checks the resolved address — node emits `'lookup'` and then checks `if (!self.connecting) return;`, so destroying there is strictly before any packet. Same file → `err qa-preflight: a caller-supplied lookup resolved localhost to 10.0.0.123, which is not loopback…` / `(no connect)`, and the sink log is **unchanged**: `SINK listening on 10.0.0.123:5599` and nothing else. |
+| L5 | **Any file under this repo's own `node_modules/` ran, whatever it was.** `assertChildAllowed` skipped the name allow-list for any `/node_modules/` path and `underTrustedRoot` then only asked for the repo prefix — and node_modules is plain user-writable, far weaker than the stated "a copy inside /usr/bin" ceiling. Writing `<repo>/node_modules/.qa-escape-probe` (a `curl https://example.com/` one-liner), `chmod 755`, `execFileSync` → `SPAWNED, http code from the real internet: 200`. | The allowance is `node_modules/.bin/*` plus an explicit package list (§10 ceilings). Same command → `BLOCKED qa-preflight: child process "` … `is refused — node_modules/.qa-escape-probe is not one of the lockfile-pinned toolchain packages`, and the probe file is gone. The toolchain still runs: `npx`, `tsx`, `vitest`, `prisma generate`, `playwright test` all pass `assertChildAllowed`, and the whole suite runs through `qa.sh vitest`. ⚠️ Trusted roots are checked **first** — a globally installed launcher lives at `/opt/homebrew/lib/node_modules/npm/bin/npx-cli.js`, which is a node_modules path under a trusted root, and judging node_modules first refused `npx`. |
+| L6 | **`git archive --remote` reached a remote.** `archive` was not in `NETWORK_SUBCOMMANDS.git`, and an scp-style `host:path` **without** a `user@` missed `SCP_STYLE_ARG`, so both argument checks passed. `spawnSync('git',['archive','--remote=10.0.0.123:repo.git','HEAD'])` → `exit=128 stderr="ssh: connect to host 10.0.0.123 port 22: Connection refused…"` — git spawned `ssh` as a GRANDCHILD and made a real TCP connection attempt. | Three rails. `archive` and `bundle` joined the refused verbs; `BARE_HOST_PATH_ARG` catches a dotted `host:path` with no `user@`; and `env.sh` **and every child env the guard builds** carry `GIT_SSH_COMMAND=/usr/bin/false`, `GIT_PROXY_COMMAND=/usr/bin/false`, `GIT_TERMINAL_PROMPT=0`, so a transport that shells out dies before it opens a socket. Same command → `BLOCKED qa-preflight: child process "git" is refused here — "git archive" reaches a remote`, with no `Connection refused` anywhere. Controls, same process: `git --version` → `git version 2.50.1`, `git rev-parse --abbrev-ref HEAD` → `v2/qa`, `git status --porcelain`, `git log -1 --pretty=format:%h` and `git diff --stat` all `exit=0` — and `--pretty=format:%H` does **not** trip the bare-host rule. |
+
+| # | Gap, and how it was measured | Now |
+|---|---|---|
+| G1 | **Playwright's `BASE_URL` rail checked PRESENCE, never VALUE**, so the one variable that aims the browser could be pointed at the owner's recording server. `. scripts/qa/infra/env.sh && BASE_URL=http://localhost:3000 npx playwright test --list` → `Total: 163 tests in 31 files`, in a FULLY SEALED shell. And the guard never looked at it: `environmentViolations({...process.env, BASE_URL:'http://localhost:3000'})` → `[]`. | Two rails. `playwright.config.ts` now demands `BASE_URL === QA_ORIGIN` and `baseURL` is the lane origin, not the variable. The guard's env assertion refuses **any** variable that carries a loopback `:3000` origin — the whole env is scanned, so the next base URL added cannot fall off a list. Same two commands → BARE shell: `Error: Playwright refused to start: … BASE_URL is "http://localhost:3000", not the sealed lane origin "http://localhost:3100".` SEALED shell: `⛔ qa-preflight REFUSED to start this process. qa-preflight: BASE_URL carries "http://localhost:3000" — that is the owner's recording server, never a QA destination`. The correct sealed run still lists `Total: 163 tests in 31 files`. |
+| G2 | **Loopback was unconditionally allowed, so :3000 was an allowed destination for every QA process.** `classify('http://localhost:3000/api/x')` → `{"kind":"allow"}`. | `classify` denies loopback `:3000` in all four judging places — fetch, `http`/`https`, the socket floor, and the browser route. Measured, **classification only, no packet sent**: `classify('http://localhost:3000/api/x')` → `{"kind":"deny","host":"localhost:3000","owner":true}`, `classify('http://127.0.0.1:3000/')` → `deny`, `classify('http://localhost:3100/')` and `classify('http://localhost:9000/')` → `{"kind":"allow"}`. In a real child: `net.connect({host:'localhost',port:3000})` and `net.connect(3000,'127.0.0.1')` both **throw synchronously** (`… is the owner's recording server on port 3000 — it is a DENIED destination, loopback or not`), `http.get` throws, `fetch` rejects, and a control connect to loopback `:4199` still succeeds. |
+| G3 | **`next dev` was the one launcher with no tree-keyed rail.** `grep -rn "qa-worktree"` showed the marker consumed by `playwright.config.ts`, `vitest.setup.ts`, `integration/db.ts` and `e2e/assert-local-database.ts` — and not by `next.config.ts`, while `package.json` ships `dev = next dev`. | `next.config.ts` throws when `isQaWorktree()` and `QA_GUARD` is unset — the same tree key, inert in every other checkout and on Vercel. Measured: `env -u QA_GUARD -u QA_LANE -u NODE_OPTIONS npm run dev -- -p 3399` → `⨯ Failed to load next.config.ts` / `Error: next refused to start: this is a sealed QA worktree (.env.qa is present) and QA_GUARD is not set…`, the process exits, and `GET :3399` → `000` (nothing listening). `QA_NO_WORKER=1 scripts/qa/infra/up.sh` still prints `app answering on http://localhost:3100`, `GET :3100` → `200`, and the guard banner appears 3× in `app.log`. |
+| G4 | **A directly launched Playwright browser had no proxy rail.** `. scripts/qa/infra/env.sh && npx tsx <chromium.launch({headless:true}); page.goto('https://example.com/')>` → `NO-PROXY NAVIGATION: 200 Example Domain`. | The guard hooks the playwright modules on load (§10 ceilings). Same script, unchanged, under the guard → `LOOPBACK qa page   : 200 "loopback ok"` / `EXTERNAL example.com BLOCKED: page.goto: net::ERR_BLOCKED_BY_CLIENT at https://example.com/` / `OWNER :3000        BLOCKED: page.goto: net::ERR_BLOCKED_BY_CLIENT at http://localhost:3000/`, and in-page `fetch`: loopback `status 200`, example.com `FAILED Failed to fetch`, `http://localhost:3000/` `FAILED Failed to fetch`. `ERR_BLOCKED_BY_CLIENT` is the route abort, not the proxy — nothing was sent to :3000. |
+
+### The one owner-run step, and why it exists
+
+`scripts/qa/infra/createdb-lane.sh` and `reset-lane-db.sh` used to run
+`docker exec -i ripple-v2-db psql -U postgres`, which is exactly the command L3
+above proves is a superuser session on the owner's database server. They no
+longer do: both now call **`scripts/qa/infra/lane-db.mts`**, which talks to the
+lane server **over TCP as the non-superuser `ripple_qa`** through Prisma (there
+is no `pg` package in this tree and no `psql` on this machine's PATH —
+`command -v psql` exits 1). Dropping a lane database needs no elevation:
+`ripple_qa` OWNS it, and `pg_terminate_backend` on a backend of the same role is
+allowed.
+
+**Creating one does.** Measured over TCP as `ripple_qa`:
+
+```
+[{"rolname":"postgres","rolsuper":true,"rolcreatedb":true},
+ {"rolname":"ripple_qa","rolsuper":false,"rolcreatedb":false}]
+```
+
+so `lane-db.mts create <lane>` stops with the exact command the owner must run,
+once, which touches no database and does **not** weaken the `ripplev2` REVOKE
+(CREATEDB is not CONNECT):
+
+```sh
+docker exec -i ripple-v2-db psql -U postgres -c "ALTER ROLE ripple_qa CREATEDB"
+```
+
+Until it is run, `createdb-lane.sh <lane>` prints that line and exits 1, and a
+lane must use the default `ripplev2_qa` database. Proven:
+`npx tsx scripts/qa/infra/lane-db.mts exists boosted` → `no` (a read, as
+`ripple_qa`, over TCP) and `… create round3probe` → the grant message above.
+
+### Ceilings after round 3
+
+| # | Ceiling | The compensating rail, and why it is enough |
+|---|---|---|
+| 1 | **A native addon ignores every rail here** — they are all JavaScript patches. Prisma's Rust engine proved it live in round 2. | Prisma has its own constructor rail. **A new native network client added to this repo has no rail until someone writes one** — that is the standing instruction, not a hope. `process.dlopen` is deliberately not refused; Prisma needs it. |
+| 2 | **A binary placed inside an allowed directory passes** — a copy of a refused binary under an allowed name inside `/usr/bin` or `/opt/homebrew`, or any file written into `<repo>/node_modules/.bin/`. | The allow-list is by name **and** by trusted path, and every egress binary (`curl`, `yt-dlp`, `ssh`, `nc`, …) is refused through any alias by its real name. Writing to `/usr/bin` or `/opt/homebrew` is already game over; `node_modules/.bin` is the price of `npx` working at all. Narrowed from "anything under node_modules" in round 3. |
+| 3 | **Deliberately removing the preload still removes it.** `unset NODE_OPTIONS` before a command is a person taking the guard off. | `scripts/qa/infra/qa.sh` is the entry point that cannot be talked out of it; `env.sh` exports `NODE_OPTIONS` itself; `vitest.setup.ts`, `playwright.config.ts` and now `next.config.ts` are keyed off the **tree**, so the four launchers refuse even in a shell that exported nothing. `.env.qa`'s junk AWS credentials are the rail behind that. |
+| 4 | **Two stub defaults are lies, permanently.** A freshly booted and freshly reset stub answers RapidAPI `402` and Supabase `403`. | Deliberate (§13 gap 9). `shortRows:true` and `oauth.tokenError` LOOK armed and are inert — `shortRows` is Google's real trailing-empty-cell behaviour, and `tokenError` is only used when `tokenStatus` is set, which is `null`. **An ingest or inspiration lane must disarm 402/403 explicitly** before calling an ingest failure a finding. |
+| 5 | **`docker exec` into a `ripple-qa-*` container is arbitrary command execution.** | Those containers sit on `qa-internal` and have no route off this box (L2). The owner's `ripple-v2-db` cannot be reached this way at all (L3). |
+| 6 | **A Playwright test that registers its own `route(...)` and calls `route.continue()` overrides the guard's abort.** | Playwright runs handlers in reverse registration order and the guard's is registered first, so this needs a deliberately written handler — and the dead loopback proxy is still under it for anything the handler forwards. |
+| 7 | **`host.docker.internal` resolves off-loopback and that answer is trusted.** | Only the platform's own resolution is trusted; a caller-supplied `lookup` for it is vetted on its answer like every other host. |

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create ripplev2_qa_<lane>, owned by ripple_qa, cloned from ripplev2_qa.
+# Create ripplev2_qa_<lane>, owned by ripple_qa, cloned from ripplev2_qa_template.
 #
 #   scripts/qa/infra/createdb-lane.sh boosted
 #
@@ -8,10 +8,19 @@
 # migrate is minutes, and a lane that shares a database with another lane
 # produces findings neither lane can reproduce.
 #
-# Runs psql INSIDE the ripple-v2-db container as the postgres superuser. That
-# is deliberate: `ripple_qa` is NOT a superuser (it must not be — a superuser
-# bypasses the REVOKE that keeps it out of the owner's `ripplev2`), so it
-# cannot CREATE EXTENSION, and `vector`/`pg_trgm` come along with the template.
+# ⛔ ROUND 3: THIS SCRIPT NO LONGER RUNS `docker exec … psql -U postgres`.
+# It used to, and the round-3 review measured what that is worth: the identical
+# command, from inside a fully guarded node process, gave a Postgres SUPERUSER
+# session on the container that holds the owner's `ripplev2` — bypassing the
+# `ripple_qa` role, the REVOKE, the `_qa` name assertion and the Prisma
+# constructor rail at once. The guard now refuses a docker container subcommand
+# that names anything but a `ripple-qa-*` container; this script must not be the
+# place a hunter copies the superuser form from. Everything goes over TCP as
+# `ripple_qa` through scripts/qa/infra/lane-db.mts.
+#
+# ⚠️ `ripple_qa` needs CREATEDB, which only a superuser can grant. It is one
+# line, it runs once, it touches no database, and lane-db.mts prints it when it
+# is missing. See docs/QA-ENV.md §13, "the one owner-run step".
 set -euo pipefail
 
 LANE="${1:-}"
@@ -19,50 +28,18 @@ if [ -z "$LANE" ] || ! printf '%s' "$LANE" | grep -qE '^[a-z][a-z0-9_]{0,30}$'; 
   echo "usage: $0 <lane>   (lowercase letters, digits, underscore)" >&2
   exit 2
 fi
-CONTAINER="${QA_PG_CONTAINER:-ripple-v2-db}"
-# ⚠️ NOT ripplev2_qa. Cloning from the database lanes actually RUN ON meant
-# this script had to `pg_terminate_backend` every connection to it first — and
-# that killed the running lane: creating a second lane while the QA app and
-# worker were up printed repeated
-#   prisma:error … FATAL: terminating connection due to administrator command
-# into worker.log and dropped the worker's Prisma pool mid-round.
-# ripplev2_qa_template exists to be cloned and nothing else: no app, no worker
-# and no lane ever connects to it (env.sh/up.sh and the guard all refuse it),
-# so there is never a backend on it to terminate.
-TEMPLATE="ripplev2_qa_template"
-SOURCE="ripplev2_qa"
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+cd "$ROOT"
+if [ -z "${QA_GUARD:-}" ]; then
+  # shellcheck disable=SC1091
+  . "$HERE/env.sh"
+fi
+
+npx tsx "$HERE/lane-db.mts" create "$LANE"
+
 DB="ripplev2_qa_${LANE}"
-
-psql() { docker exec -i "$CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 "$@"; }
-
-if [ "$LANE" = "template" ]; then
-  echo "refusing: ripplev2_qa_template is the clone source, never a lane." >&2
-  exit 2
-fi
-
-if [ "$(psql -tAc "SELECT 1 FROM pg_database WHERE datname='${DB}'")" = "1" ]; then
-  echo "$DB already exists — use scripts/qa/infra/reset-lane-db.sh $LANE to rebuild it"
-  exit 0
-fi
-
-# One-time: mint the template from the migrated ripplev2_qa. This is the ONLY
-# moment anything is terminated, and it refuses to do even that while a lane is
-# connected — the whole point of the template is that a later lane creation
-# never has to.
-if [ "$(psql -tAc "SELECT 1 FROM pg_database WHERE datname='${TEMPLATE}'")" != "1" ]; then
-  BUSY="$(psql -tAc "SELECT count(*) FROM pg_stat_activity WHERE datname='${SOURCE}'")"
-  if [ "$BUSY" != "0" ]; then
-    echo "⛔ ${TEMPLATE} does not exist yet and ${SOURCE} has ${BUSY} live connection(s)." >&2
-    echo "   Minting the template would kill them. Run scripts/qa/infra/down.sh first, then re-run this." >&2
-    exit 1
-  fi
-  echo "minting ${TEMPLATE} from ${SOURCE} (one time; nothing ever connects to it again)"
-  psql -c "CREATE DATABASE \"${TEMPLATE}\" TEMPLATE \"${SOURCE}\" OWNER ripple_qa"
-fi
-
-psql -c "CREATE DATABASE \"${DB}\" TEMPLATE \"${TEMPLATE}\" OWNER ripple_qa"
-echo "created ${DB} from ${TEMPLATE}, owner ripple_qa"
-psql -d "$DB" -tAc "SELECT '  migrations: '||count(*)||'   extensions: '||(SELECT string_agg(extname,',' ORDER BY extname) FROM pg_extension) FROM \"_prisma_migrations\" WHERE finished_at IS NOT NULL"
 echo
 echo "Point a lane at it with:"
 echo "  . scripts/qa/infra/env.sh"

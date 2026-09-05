@@ -27,15 +27,34 @@ const QA_LANE = qaSealed();
  * `.env.qa` at the repo root: still inert on v2/catchup and for the owner's own
  * `playwright test`, and armed in the shell that actually needed it.
  */
-if (QA_LANE && !process.env.BASE_URL) {
+/** The sealed origin this lane may drive. `env.sh` derives it from QA_PORT
+ *  (3100 by default) and refuses QA_PORT=3000 outright. */
+const QA_ORIGIN = (process.env.QA_ORIGIN?.trim() || 'http://localhost:3100').replace(/\/+$/, '');
+
+/**
+ * ⛔ ROUND 3: THE CHECK IS ON THE VALUE, NOT ON PRESENCE.
+ *
+ * Round 2 closed the "BASE_URL unset" shape and left the "BASE_URL set to the
+ * owner's server" shape wide open, which is the shape a hunter actually
+ * produces (a copied command, a stale export). Measured in a FULLY SEALED
+ * shell: `. scripts/qa/infra/env.sh && BASE_URL=http://localhost:3000 npx
+ * playwright test --list` -> `Total: 163 tests in 31 files`, aimed at the
+ * owner's live recording session. BASE_URL is the one variable that aims the
+ * browser, so it must EQUAL the lane origin — nothing else is a QA target.
+ */
+if (QA_LANE && process.env.BASE_URL !== QA_ORIGIN) {
   throw new Error(
     [
-      "Playwright refused to start: this is a QA worktree (.env.qa is present) and BASE_URL is not set.",
-      "",
-      "  The default baseURL is http://localhost:3000 — the owner's recording server.",
-      "  Run the sealed harness instead:  scripts/qa/infra/qa.sh playwright",
-      "  (or export BASE_URL yourself; . scripts/qa/infra/env.sh already does).",
-    ].join("\n"),
+      `Playwright refused to start: this is a QA worktree (.env.qa is present) and BASE_URL is ${
+        process.env.BASE_URL ? `"${process.env.BASE_URL}"` : 'not set'
+      }, not the sealed lane origin "${QA_ORIGIN}".`,
+      '',
+      '  The default baseURL is http://localhost:3000 — the owner\'s recording server, which',
+      '  is a DENIED destination for every process in this environment.',
+      '  Run the sealed harness instead:  scripts/qa/infra/qa.sh playwright',
+      '  (or export BASE_URL yourself; . scripts/qa/infra/env.sh already does).',
+      '  A second sealed stack sets its own port:  QA_PORT=3200 . scripts/qa/infra/env.sh',
+    ].join('\n'),
   );
 }
 
@@ -51,7 +70,7 @@ export default defineConfig({
   workers: 1,
   reporter: 'html',
   use: {
-    baseURL: process.env.BASE_URL || 'http://localhost:3000',
+    baseURL: QA_LANE ? QA_ORIGIN : process.env.BASE_URL || 'http://localhost:3000',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     // ⛔ THE BROWSER CEILING, GIVEN A RAIL. The Playwright browser is a child

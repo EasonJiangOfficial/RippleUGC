@@ -82,6 +82,42 @@ function isLoopbackHost(hostname) {
   return /^127(?:\.\d{1,3}){3}$/.test(h);
 }
 
+// ─── The owner's recording server ───────────────────────────────────────────
+//
+// Round 3. "Loopback is allowed" was unconditional, so :3000 — the one asset
+// this whole environment exists to protect — was an ALLOWED destination for
+// every QA process. Measured by the reviewer: `classify("http://localhost:3000/
+// api/x")` returned `{kind:"allow"}`, and `BASE_URL=http://localhost:3000 npx
+// playwright test --list` listed all 163 tests in a FULLY SEALED shell, because
+// the config rail only checked that BASE_URL was SET.
+//
+// So loopback:3000 is now its own deny, in all four places a destination is
+// judged: `classify` (fetch + http/https), the socket floor, the env
+// assertion, and the browser route rail.
+//
+// `QA_PORT=3000` is refused by env.sh and by rule 3 of the env assertion, so
+// this can never collide with a legitimate lane.
+
+const OWNER_SERVER_PORT = "3000";
+
+/** True when a destination port is the owner's recording server's. */
+function isOwnerServerPort(port) {
+  return port !== null && port !== undefined && String(port) === OWNER_SERVER_PORT;
+}
+
+function ownerServerError(where) {
+  return new Error(
+    `qa-preflight: ${where} is the owner's recording server on port ${OWNER_SERVER_PORT} — it is a DENIED destination, loopback or not`,
+  );
+}
+
+/** A loopback origin on :3000, anywhere inside a string. Used to refuse an
+ *  environment VARIABLE that carries it (BASE_URL is the one that aims the
+ *  browser, but NEXTAUTH_URL, NEXT_PUBLIC_APP_URL, POST_FOR_ME_API_BASE,
+ *  QA_STUB_BASE, S3_ENDPOINT and SUPABASE_URL all aim something). */
+const OWNER_ORIGIN_IN_VALUE =
+  /\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0\.0\.0\.0|host\.docker\.internal):3000(?!\d)/i;
+
 // ─── The known third-party hosts, and which stub route they become ─────────
 //
 // Every entry here was found in this tree, not guessed. The comment on each
@@ -188,13 +224,18 @@ function classify(rawUrl) {
   if (url.protocol === "data:" || url.protocol === "blob:" || url.protocol === "file:") {
     return { kind: "allow" };
   }
-  if (isLoopbackHost(url.hostname)) return { kind: "allow" };
+  if (isLoopbackHost(url.hostname)) {
+    // Round 3: loopback is allowed EXCEPT the owner's recording server.
+    if (isOwnerServerPort(url.port)) return { kind: "deny", host: `${url.hostname}:${OWNER_SERVER_PORT}`, owner: true };
+    return { kind: "allow" };
+  }
   const service = stubServiceFor(url.hostname);
   if (service) return { kind: "rewrite", url: rewrittenUrl(url, service), service };
   return { kind: "deny", host: url.hostname };
 }
 
 function denialError(host) {
+  if (String(host).endsWith(`:${OWNER_SERVER_PORT}`)) return ownerServerError(String(host));
   return new Error(`qa-preflight: egress to ${host} is not allowed`);
 }
 
@@ -332,6 +373,22 @@ function environmentViolations(env) {
     say("WORKER_ROLES is unset — that means ALL roles (escrow disburse, metered scrape, real email crons). Set it explicitly, per lane");
   }
 
+  // 10. ROUND 3 — no variable may CARRY the owner's recording origin.
+  //     Rule 3 above only inspects QA_ORIGIN, NEXTAUTH_URL and
+  //     NEXT_PUBLIC_APP_URL. The variable that actually aims the browser is
+  //     BASE_URL, and nothing looked at its VALUE: a fully sealed shell with
+  //     `BASE_URL=http://localhost:3000` listed all 163 e2e tests against the
+  //     owner's live tutorial session. Every base URL in this environment goes
+  //     through the same check now, by scanning the whole env rather than by
+  //     naming a list that the next variable falls off.
+  //     Only the KEY and the matched origin are printed — never the value.
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value !== "string") continue;
+    const hit = OWNER_ORIGIN_IN_VALUE.exec(value);
+    if (!hit) continue;
+    say(`${key} carries "http:${hit[0]}" — that is the owner's recording server, never a QA destination`);
+  }
+
   return bad;
 }
 
@@ -461,16 +518,142 @@ function socketTargetHost(args) {
   return typeof args[1] === "string" ? args[1] : "localhost";
 }
 
+/** The destination PORT of a `Socket.prototype.connect` call, or null when the
+ *  call is a local IPC/unix-socket connect. Round 3: the host alone was not
+ *  enough — loopback:3000 is the owner's recording server. */
+function socketTargetPort(args) {
+  const first = args[0];
+  if (Array.isArray(first)) return socketTargetPort(first);
+  if (first && typeof first === "object") {
+    if (first.path) return null;
+    return first.port === undefined || first.port === null ? null : String(first.port);
+  }
+  if (typeof first === "string" && !/^\d+$/.test(first)) return null;
+  return first === undefined || first === null ? null : String(first);
+}
+
+/** The unix-socket path of a `Socket.prototype.connect` call, or null. */
+function socketUnixPath(args) {
+  const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+  if (first && typeof first === "object" && first.path) return String(first.path);
+  if (typeof first === "string" && !/^\d+$/.test(first)) return first;
+  return null;
+}
+
+/** ⛔ THE CONTAINER CONTROL PLANE. `socketTargetHost` returns null for a unix
+ *  socket and the comment called that "local by construction" — and the docker
+ *  engine socket is the one unix socket on this box that is the opposite of
+ *  local. Measured by the round-3 reviewer, from a fully guarded process:
+ *  `net.connect("$HOME/.orbstack/run/docker.sock")` + a hand-written
+ *  `GET /version` answered `HTTP/1.1 200 OK`, `GET /containers/json` listed the
+ *  live containers, and the same socket accepts `POST /containers/create` —
+ *  i.e. a container with unrestricted network and any host path mounted, below
+ *  every rail in this file. `http.request({socketPath})` reaches it too.
+ *
+ *  Only the `docker` CLI (a child, already judged by subcommand AND by
+ *  container name) may talk to the engine now. */
+const DOCKER_SOCKET_PATH =
+  /(?:^|\/)docker(?:[-.][\w.]+)?\.sock$|[\\/]\.(?:orbstack|colima|rd|docker|lima)[\\/]/i;
+
+function isDockerControlSocket(p) {
+  if (typeof p !== "string" || p.length === 0) return false;
+  if (DOCKER_SOCKET_PATH.test(p)) return true;
+  try {
+    return DOCKER_SOCKET_PATH.test(require("node:fs").realpathSync(p));
+  } catch {
+    return false;
+  }
+}
+
+function dockerSocketError(p) {
+  return new Error(
+    `qa-preflight: the docker engine socket (${p}) is refused — it is the host's CONTAINER CONTROL PLANE, not a local IPC endpoint. Through it a guarded process can create a container with unrestricted network and any host path mounted, which is below every rail in this file. Use the \`docker\` CLI, which is judged by subcommand and by container name.`,
+  );
+}
+
+/** The options object a connect call was given, or null. This is where a
+ *  caller-supplied `lookup` lives. */
+function socketConnectOptions(args) {
+  const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+  return first && typeof first === "object" && !Array.isArray(first) ? first : null;
+}
+
+/** ⛔ A CUSTOM `lookup` DEFEATS A HOST-STRING CHECK. `net.Socket.prototype.
+ *  connect` vets the host STRING, before resolution, and node lets the caller
+ *  supply the resolver. Measured: `net.connect({host:"localhost", port:5599,
+ *  lookup: (h,o,cb)=>cb(null,"10.0.0.123",4)})` CONNECTED to 10.0.0.123 and the
+ *  reviewer's LAN sink logged the bytes. `installDnsGuard` is irrelevant there
+ *  — a caller-supplied lookup never enters the dns module.
+ *
+ *  So the resolver is wrapped and vetted on its ANSWER. Both callback shapes
+ *  (`address` and, with `all:true`, an array of `{address}`) are covered. */
+function wrapLookupOption(options) {
+  if (!options || typeof options.lookup !== "function" || options.lookup.__qaGuarded) return false;
+  const original = options.lookup;
+  const wrapped = function qaGuardedLookup(hostname, optionsOrCb, maybeCb) {
+    const cb = typeof optionsOrCb === "function" ? optionsOrCb : maybeCb;
+    const opts = typeof optionsOrCb === "function" ? {} : optionsOrCb;
+    const vet = (err, address, family) => {
+      if (err) return cb(err);
+      const list = Array.isArray(address) ? address.map((a) => (a && a.address) || a) : [address];
+      const bad = list.find((a) => a !== undefined && a !== null && !isLoopbackHost(String(a)));
+      if (bad !== undefined) {
+        return cb(
+          new Error(
+            `qa-preflight: a caller-supplied lookup resolved ${hostname} to ${bad}, which is not loopback. The socket floor vets the host STRING before resolution, so a custom resolver is vetted on its ANSWER.`,
+          ),
+        );
+      }
+      return cb(err, address, family);
+    };
+    return original.call(this, hostname, opts, vet);
+  };
+  wrapped.__qaGuarded = true;
+  try {
+    options.lookup = wrapped;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 function installSocketGuard() {
   const net = require("node:net");
   const originalConnect = net.Socket.prototype.connect;
   if (originalConnect.__qaGuarded) return;
   function qaGuardedSocketConnect(...args) {
+    const unix = socketUnixPath(args);
+    if (unix !== null && isDockerControlSocket(unix)) throw dockerSocketError(unix);
     const host = socketTargetHost(args);
     // Synchronous throw, with the host named: `net.connect` and `tls.connect`
     // both surface it to their caller, and undici turns it into a rejected
     // fetch — the same shape a denied fetch already had.
     if (host !== null && !isLoopbackHost(host)) throw denialError(host);
+    if (host !== null && isOwnerServerPort(socketTargetPort(args))) {
+      throw ownerServerError(`${host}:${OWNER_SERVER_PORT}`);
+    }
+    if (host !== null) {
+      const options = socketConnectOptions(args);
+      const custom = wrapLookupOption(options);
+      // Belt and braces, and the rail that covers a `lookup` we could not
+      // reach: node emits 'lookup' with the RESOLVED address and then checks
+      // `if (!self.connecting) return;` before it opens the socket, so
+      // destroying here happens strictly before any packet.
+      // `host.docker.internal` legitimately resolves off-loopback, so the
+      // platform's own answer for it is trusted — a caller-supplied resolver
+      // for it never is.
+      if (custom || String(host).toLowerCase() !== "host.docker.internal") {
+        this.once("lookup", (err, address) => {
+          if (!err && address && !isLoopbackHost(String(address))) {
+            this.destroy(
+              new Error(
+                `qa-preflight: ${host} resolved to ${address}, which is not loopback — refused at the 'lookup' event, before connect`,
+              ),
+            );
+          }
+        });
+      }
+    }
     return originalConnect.apply(this, args);
   }
   qaGuardedSocketConnect.__qaGuarded = true;
@@ -706,13 +889,109 @@ function guardPrismaExports(exports) {
  *  ways in this tree. */
 const PRISMA_CLIENT_FILE = /[\\/](?:@prisma|\.prisma)[\\/]client[\\/]/;
 
+// ─── The Playwright rail — a browser launched from a SCRIPT ────────────────
+//
+// The browser's rail lived in `playwright.config.ts` `use.proxy`, which only
+// the TEST RUNNER reads. Measured by the round-3 reviewer, from a fully
+// guarded node process: `chromium.launch({headless:true})` then
+// `page.goto('https://example.com/')` -> `NO-PROXY NAVIGATION: 200 Example
+// Domain`. The documented entry point was covered and an ad-hoc browser script
+// was not — and an ad-hoc browser script is exactly what a hunter writes.
+//
+// So the rail moves into the guard, on the same `Module.prototype.load` hook
+// Prisma uses. Two layers, because each covers what the other cannot:
+//   1. the dead loopback PROXY is merged into every launch(), so a request
+//      that never reaches a route still cannot leave;
+//   2. a route on '**/*' ABORTS anything that is not loopback, and anything on
+//      the owner's :3000 — synchronously, in the browser, before a connection.
+//      `abort("blockedbyclient")` is chosen so the failure NAMES this rail
+//      (`net::ERR_BLOCKED_BY_CLIENT`) instead of looking like a proxy fault.
+
+const PLAYWRIGHT_MODULE_FILE = /[\\/]node_modules[\\/]playwright(?:-core)?[\\/]index\.js$/;
+
+const PLAYWRIGHT_PROXY = Object.freeze({
+  server: "http://127.0.0.1:1",
+  bypass: "localhost,127.0.0.1,::1",
+});
+
+/** Should the browser be allowed to make this request? Loopback only, and
+ *  never the owner's recording server. */
+function browserRequestAllowed(rawUrl) {
+  let url;
+  try {
+    url = new URL(String(rawUrl));
+  } catch {
+    return false;
+  }
+  if (url.protocol === "data:" || url.protocol === "blob:" || url.protocol === "about:") return true;
+  if (!isLoopbackHost(url.hostname)) return false;
+  return !isOwnerServerPort(url.port);
+}
+
+function railPlaywrightContext(context) {
+  if (!context || context.__qaRailed) return context;
+  context.__qaRailed = true;
+  const routed = context.route("**/*", (route) => {
+    const url = route.request().url();
+    if (browserRequestAllowed(url)) return route.continue();
+    return route.abort("blockedbyclient");
+  });
+  return Promise.resolve(routed).then(() => context);
+}
+
+function railPlaywrightBrowser(browser) {
+  if (!browser || browser.__qaRailed) return browser;
+  browser.__qaRailed = true;
+  const originalNewContext = browser.newContext.bind(browser);
+  const originalNewPage = browser.newPage.bind(browser);
+  browser.newContext = async (...args) => railPlaywrightContext(await originalNewContext(...args));
+  browser.newPage = async (...args) => {
+    const page = await originalNewPage(...args);
+    await railPlaywrightContext(page.context());
+    return page;
+  };
+  return browser;
+}
+
+/** Wrap every `BrowserType` on one playwright module's exports, in place. The
+ *  patch is on the INSTANCE, not the prototype: `playwright` and
+ *  `playwright-core` hand out different BrowserType instances. */
+function guardPlaywrightExports(exports) {
+  if (!exports || typeof exports !== "object") return;
+  for (const key of ["chromium", "firefox", "webkit"]) {
+    let browserType;
+    try {
+      browserType = exports[key];
+    } catch {
+      continue;
+    }
+    if (!browserType || typeof browserType.launch !== "function" || browserType.__qaGuarded) continue;
+    const originalLaunch = browserType.launch.bind(browserType);
+    const originalPersistent =
+      typeof browserType.launchPersistentContext === "function"
+        ? browserType.launchPersistentContext.bind(browserType)
+        : null;
+    browserType.launch = async (options = {}) =>
+      railPlaywrightBrowser(await originalLaunch({ ...options, proxy: options.proxy || PLAYWRIGHT_PROXY }));
+    if (originalPersistent) {
+      browserType.launchPersistentContext = async (dir, options = {}) =>
+        railPlaywrightContext(
+          await originalPersistent(dir, { ...options, proxy: options.proxy || PLAYWRIGHT_PROXY }),
+        );
+    }
+    browserType.__qaGuarded = true;
+  }
+}
+
 function installPrismaGuard() {
   const Module = require("node:module");
   const originalLoad = Module.prototype.load;
   if (originalLoad.__qaGuarded) return;
   function qaGuardedModuleLoad(filename) {
     const result = originalLoad.call(this, filename);
-    if (PRISMA_CLIENT_FILE.test(String(filename))) guardPrismaExports(this.exports);
+    const name = String(filename);
+    if (PRISMA_CLIENT_FILE.test(name)) guardPrismaExports(this.exports);
+    if (PLAYWRIGHT_MODULE_FILE.test(name)) guardPlaywrightExports(this.exports);
     return result;
   }
   qaGuardedModuleLoad.__qaGuarded = true;
@@ -850,6 +1129,44 @@ function shellHead(command) {
  *  lockfile is. */
 const TOOLCHAIN_PATH = /[\\/]node_modules[\\/]/;
 
+/** ⛔ ROUND 3: `node_modules` IS USER-WRITABLE, so "anything under this repo's
+ *  node_modules runs" was much weaker than the stated ceiling ("a copy inside
+ *  /usr/bin"). Measured: writing `<repo>/node_modules/.qa-escape-probe`,
+ *  chmod 755, and execFileSync-ing it ran a `curl https://example.com/` and
+ *  printed `200` from a fully guarded process.
+ *
+ *  So the allowance is narrowed to `node_modules/.bin/*` plus an explicit
+ *  package list — the lockfile-pinned toolchain that actually ships binaries.
+ *  Everything else under node_modules is judged by the ordinary name rule. */
+const TOOLCHAIN_PACKAGES = new Set([
+  "esbuild", "prisma", "playwright", "playwright-core", "next", "typescript",
+  "tsx", "vitest", "vite", "sharp", "ffmpeg-static",
+]);
+const TOOLCHAIN_SCOPES = new Set(["@esbuild", "@prisma", "@playwright", "@vitest"]);
+
+/** null when `p` is not a node_modules path at all; otherwise the verdict on
+ *  it. `.../node_modules/a/node_modules/@esbuild/x/bin/esbuild` is judged on
+ *  the INNERMOST package, and on THIS repo's node_modules as the root. */
+function toolchainAllowance(p) {
+  const norm = String(p).replace(/\\/g, "/");
+  const at = norm.indexOf("/node_modules/");
+  if (at === -1) return null;
+  const root = norm.slice(0, at);
+  if (root !== String(REPO_ROOT).replace(/\\/g, "/")) {
+    return { ok: false, why: `it is under a node_modules that is not this repo's (${root}/node_modules)` };
+  }
+  const inner = norm.slice(at + "/node_modules/".length).split("/node_modules/").pop();
+  const seg = inner.split("/");
+  if (seg[0] === ".bin") return { ok: true };
+  const scope = seg[0].startsWith("@") ? seg[0] : null;
+  const pkg = scope ? `${scope}/${seg[1] ?? ""}` : seg[0];
+  if (TOOLCHAIN_PACKAGES.has(pkg) || (scope && TOOLCHAIN_SCOPES.has(scope))) return { ok: true };
+  return {
+    ok: false,
+    why: `node_modules/${pkg} is not one of the lockfile-pinned toolchain packages (${[...TOOLCHAIN_PACKAGES].join(", ")}, ${[...TOOLCHAIN_SCOPES].map((s) => `${s}/*`).join(", ")}) and it is not node_modules/.bin`,
+  };
+}
+
 /** The real binary a spawn will run AND the arguments it will run with: a
  *  shell's `-c` command is unwrapped to the command inside it, so the
  *  allow-list judges what actually executes — and so `sh -c "git ls-remote
@@ -913,19 +1230,63 @@ const REFUSED_THROUGH_ALIAS = new Set([
 ]);
 
 function underTrustedRoot(resolved) {
-  if (TOOLCHAIN_PATH.test(resolved)) return resolved.startsWith(`${REPO_ROOT}/`);
-  return TRUSTED_BIN_ROOTS.some((root) => resolved === root || resolved.startsWith(`${root}/`));
+  // Trusted roots FIRST: a globally installed launcher lives at
+  // /opt/homebrew/lib/node_modules/npm/bin/npx-cli.js, which is a node_modules
+  // path under a trusted root. Judging node_modules first refused `npx`.
+  if (TRUSTED_BIN_ROOTS.some((root) => resolved === root || resolved.startsWith(`${root}/`))) return true;
+  const toolchain = toolchainAllowance(resolved);
+  return Boolean(toolchain && toolchain.ok);
 }
 
 /** git and docker are network clients that happen to be useful locally. The
  *  local verbs pass; every verb that reaches a remote — and every argument
  *  carrying a URL or an scp-style `user@host:path` — is refused. */
 const NETWORK_SUBCOMMANDS = {
-  git: new Set(["clone", "fetch", "pull", "push", "ls-remote", "remote", "submodule", "request-pull", "fetch-pack", "send-pack", "upload-pack", "credential", "svn", "p4"]),
-  docker: new Set(["pull", "push", "build", "buildx", "run", "login", "logout", "search", "create", "compose", "manifest", "import", "save", "load"]),
+  // ⚠️ ROUND 3 added `archive`. `git archive --remote=10.0.0.123:repo.git HEAD`
+  // spawned `ssh` as a GRANDCHILD and made a real TCP connection attempt to a
+  // non-loopback address — outside the socket floor, outside the child
+  // allow-list, outside everything, because `archive` was not on this list and
+  // the scp-style remote had no `user@` to catch.
+  git: new Set(["clone", "fetch", "pull", "push", "ls-remote", "remote", "submodule", "request-pull", "fetch-pack", "send-pack", "upload-pack", "credential", "svn", "p4", "archive", "bundle"]),
+  docker: new Set(["pull", "push", "build", "buildx", "run", "login", "logout", "search", "create", "compose", "manifest", "import", "save", "load", "context", "swarm", "network", "system", "volume"]),
 };
 const REMOTE_ARG = /(^|\s)[a-z][a-z0-9+.-]*:\/\//i;
 const SCP_STYLE_ARG = /(^|\s)[\w.+-]+@[\w.-]+:/;
+/** An scp-style remote WITHOUT a `user@`: `10.0.0.123:repo.git`,
+ *  `example.com:x`. `SCP_STYLE_ARG` demanded the `user@`, so dropping it
+ *  walked past both argument checks. The dotted host is what keeps this off
+ *  ordinary git arguments (`--pretty=format:%H`, `HEAD:path`). */
+const BARE_HOST_PATH_ARG = /(^|\s|=)[A-Za-z0-9][\w-]*(?:\.[\w-]+)+:(?!\/\/)\S/;
+
+/** ⛔ `docker exec` IS UNGUARDED EGRESS AND UNGUARDED SUPERUSER SQL, and both
+ *  were measured from a fully guarded process:
+ *    docker exec ripple-qa-minio curl … example.com          -> 200
+ *    docker exec ripple-v2-db psql -U postgres -tAc "…"      -> postgres
+ *                                                                superuser=true
+ *                                                                can_connect_ripplev2=true
+ *  The second is the severe one: a Postgres SUPERUSER session on the container
+ *  that holds the owner's `ripplev2`, over the container's local socket, which
+ *  bypasses the non-superuser `ripple_qa` role, the `REVOKE ALL ON DATABASE
+ *  ripplev2`, the `_qa` name assertion AND the Prisma constructor rail in one
+ *  allow-listed command.
+ *
+ *  So a container subcommand may only name a `ripple-qa-` container. Egress
+ *  from those is closed a second way — they sit on the `qa-internal` docker
+ *  network, which has no NAT to the outside (see scripts/qa/infra/up.sh). */
+const DOCKER_CONTAINER_SUBCOMMANDS = new Set([
+  "exec", "cp", "attach", "start", "stop", "kill", "rm", "restart",
+]);
+const QA_CONTAINER_PREFIX = "ripple-qa-";
+
+/** The container name a docker container subcommand targets, or null when we
+ *  could not tell (which is refused, like every other "I could not tell"). */
+function dockerContainerArg(verb, after) {
+  if (verb === "cp") {
+    const remote = after.find((a) => /^[^-][^:]*:/.test(a));
+    return remote ? remote.split(":")[0] : null;
+  }
+  return after.find((a) => !a.startsWith("-")) ?? null;
+}
 
 function assertArgsLocal(name, argv) {
   const network = NETWORK_SUBCOMMANDS[name];
@@ -936,22 +1297,38 @@ function assertArgsLocal(name, argv) {
   const why =
     (verb && network.has(verb) && `"${name} ${verb}" reaches a remote`) ||
     (REMOTE_ARG.test(joined) && `an argument carries a URL`) ||
-    (SCP_STYLE_ARG.test(joined) && `an argument carries a user@host: remote`);
-  if (!why) return;
+    (SCP_STYLE_ARG.test(joined) && `an argument carries a user@host: remote`) ||
+    (BARE_HOST_PATH_ARG.test(joined) && `an argument carries a bare host:path remote`);
+  if (why) {
+    throw new Error(
+      `qa-preflight: child process "${name}" is refused here — ${why}. ${name} is allow-listed for LOCAL work only (git rev-parse/ls-files/--version, docker exec/ps/start/stop on ripple-qa-* containers); "${name} ${verb ?? ""}" is unguarded egress, exactly like curl. Allowed ${name} verbs are every one NOT in: ${[...network].join(", ")}.`,
+    );
+  }
+  if (name !== "docker" || !verb || !DOCKER_CONTAINER_SUBCOMMANDS.has(verb)) return;
+  const container = dockerContainerArg(verb, args.slice(args.indexOf(verb) + 1));
+  if (container && container.startsWith(QA_CONTAINER_PREFIX)) return;
   throw new Error(
-    `qa-preflight: child process "${name}" is refused here — ${why}. ${name} is allow-listed for LOCAL work only (git rev-parse/ls-files/--version, docker exec/ps/start/stop); "${name} ${verb ?? ""}" is unguarded egress, exactly like curl. Allowed ${name} verbs are every one NOT in: ${[...network].join(", ")}.`,
+    `qa-preflight: "docker ${verb} ${container ?? "(no container named)"}" is refused — a docker container subcommand may only target a ${QA_CONTAINER_PREFIX}* container. "${container ?? "(unreadable)"}" is not one, and \`ripple-v2-db\` in particular holds the owner's ripplev2: \`docker exec ripple-v2-db psql -U postgres\` is a SUPERUSER session that bypasses the ripple_qa role, the REVOKE, the _qa name assertion and the Prisma constructor rail at once.`,
   );
 }
 
 function assertChildAllowed(file, argv) {
   const name = binaryName(file);
-  if (!childAllowList().has(name) && !TOOLCHAIN_PATH.test(String(file))) {
+  const resolved = resolveBinaryPath(file);
+  // ROUND 3: the toolchain allowance is judged on the RESOLVED path when there
+  // is one, and it is no longer "anything under node_modules".
+  const toolchain = toolchainAllowance(resolved ?? file);
+  if (!childAllowList().has(name) && !(toolchain && toolchain.ok)) {
+    if (toolchain) {
+      throw new Error(
+        `qa-preflight: child process "${name}" (${resolved ?? file}) is refused — ${toolchain.why}. node_modules is plain user-writable, so "anything under node_modules runs" was a door, not a ceiling: a file written there and chmod +x reached the real internet. Extend a lane with QA_CHILD_ALLOW=<name>,<name> if this is genuinely toolchain.`,
+      );
+    }
     throw new Error(
       `qa-preflight: child process "${name}" is not allowed. A NODE_OPTIONS preload cannot follow a non-node binary, so this one would reach the real internet unguarded (that is how yt-dlp and curl escaped). Allowed: the node family (${[...NODE_FAMILY].join(", ")}), local tools (${[...LOCAL_TOOLS].join(", ")}) and the Playwright browsers. Extend a lane with QA_CHILD_ALLOW=<name>,<name>.`,
     );
   }
   // The name passed. Now the FILE has to be the file that name means.
-  const resolved = resolveBinaryPath(file);
   if (resolved !== null) {
     if (!underTrustedRoot(resolved)) {
       throw new Error(
@@ -988,6 +1365,31 @@ function envWithGuard(env) {
   return base;
 }
 
+/** ⛔ git SPAWNS ITS OWN GRANDCHILD. `git archive --remote=10.0.0.123:repo.git`
+ *  ran `ssh`, which made a real TCP connection attempt to a non-loopback
+ *  address — a process the allow-list never saw and the socket floor is not in.
+ *  The subcommand and argument rails above are the first two answers; this is
+ *  the third and it needs no pattern to be right: git's transport helpers are
+ *  pointed at `false`, so an ssh or proxy transport dies before any socket.
+ *  Applied to EVERY child, not just node ones. */
+const NO_TRANSPORT = "/usr/bin/false";
+
+/** @param {Record<string, string | undefined>} [env] */
+function envWithoutGitTransports(env) {
+  const base = { ...(env || process.env) };
+  base.GIT_SSH_COMMAND = NO_TRANSPORT;
+  base.GIT_PROXY_COMMAND = NO_TRANSPORT;
+  base.GIT_TERMINAL_PROMPT = "0";
+  return base;
+}
+
+/** The env a child gets: git's transports disabled always, and the preload
+ *  added on top for a node child. */
+function childEnv(bin, env) {
+  const base = envWithoutGitTransports(env);
+  return isNodeChild(bin) ? envWithGuard(base) : base;
+}
+
 /** (args?, options?) as node's spawn family accepts them, normalised. */
 function splitSpawnArgs(rest) {
   const args = Array.isArray(rest[0]) ? rest[0] : [];
@@ -1012,7 +1414,7 @@ function installChildProcessGuard() {
       const { args, options } = splitSpawnArgs(rest);
       const { bin, argv } = effectiveCommand(command, args, options);
       assertChildAllowed(bin, argv);
-      const opts = isNodeChild(bin) ? { ...options, env: envWithGuard(options.env) } : options;
+      const opts = { ...options, env: childEnv(bin, options.env) };
       return original[name](command, args, opts);
     };
     fn.__qaGuarded = true;
@@ -1028,7 +1430,7 @@ function installChildProcessGuard() {
       const { args, options } = splitSpawnArgs(rest);
       const { bin, argv } = effectiveCommand(file, args, options);
       assertChildAllowed(bin, argv);
-      const opts = isNodeChild(bin) ? { ...options, env: envWithGuard(options.env) } : options;
+      const opts = { ...options, env: childEnv(bin, options.env) };
       return cb ? original[name](file, args, opts, cb) : original[name](file, args, opts);
     };
     fn.__qaGuarded = true;
@@ -1044,7 +1446,7 @@ function installChildProcessGuard() {
       const options = rest[0] || {};
       const bin = shellHead(command);
       assertChildAllowed(bin, String(command).trim().split(/\s+/).slice(1));
-      const opts = isNodeChild(bin) ? { ...options, env: envWithGuard(options.env) } : options;
+      const opts = { ...options, env: childEnv(bin, options.env) };
       return cb ? original[name](command, opts, cb) : original[name](command, opts);
     };
     fn.__qaGuarded = true;
@@ -1056,7 +1458,7 @@ function installChildProcessGuard() {
   // `fork` is always node — it needs no allow check, only the injection.
   const forked = function qaGuardedFork(modulePath, ...rest) {
     const { args, options } = splitSpawnArgs(rest);
-    return original.fork(modulePath, args, { ...options, env: envWithGuard(options.env) });
+    return original.fork(modulePath, args, { ...options, env: envWithGuard(envWithoutGitTransports(options.env)) });
   };
   forked.__qaGuarded = true;
   cp.fork = forked;
@@ -1117,13 +1519,28 @@ function run(env = process.env) {
   installEgressGuard();
   if (process.env.QA_PREFLIGHT_QUIET !== "1") {
     process.stderr.write(
-      `[qa-preflight] sealed: db=${new URL(env.DATABASE_URL).pathname.slice(1)} redis=:63801 origin=${qaOrigin(env)} bucket=ripple-qa roles=${env.WORKER_ROLES} — sockets+udp+dns loopback-only, prisma URLs asserted, known hosts -> ${stubBase()}, children allow-listed${extraChildAllow(env).length ? ` (+QA_CHILD_ALLOW: ${extraChildAllow(env).join(", ")})` : ""}\n`,
+      `[qa-preflight] sealed: db=${new URL(env.DATABASE_URL).pathname.slice(1)} redis=:63801 origin=${qaOrigin(env)} bucket=ripple-qa roles=${env.WORKER_ROLES} — sockets+udp+dns loopback-only (:3000 DENIED), docker.sock denied, prisma URLs asserted, playwright railed, known hosts -> ${stubBase()}, children allow-listed${extraChildAllow(env).length ? ` (+QA_CHILD_ALLOW: ${extraChildAllow(env).join(", ")})` : ""}\n`,
     );
   }
 }
 
 module.exports = {
   isLoopbackHost,
+  isOwnerServerPort,
+  OWNER_SERVER_PORT,
+  OWNER_ORIGIN_IN_VALUE,
+  socketTargetPort,
+  socketUnixPath,
+  isDockerControlSocket,
+  wrapLookupOption,
+  toolchainAllowance,
+  underTrustedRoot,
+  envWithoutGitTransports,
+  childEnv,
+  browserRequestAllowed,
+  guardPlaywrightExports,
+  PLAYWRIGHT_PROXY,
+  DOCKER_CONTAINER_SUBCOMMANDS,
   KNOWN_SERVICES,
   qaOrigin,
   socketTargetHost,

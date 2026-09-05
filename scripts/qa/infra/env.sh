@@ -61,4 +61,26 @@ QA_NODE_OPTIONS="--require \"$QA_GUARD\""
 # scripts/qa/infra/qa.sh is the entry point that cannot be talked out of it.)
 NODE_OPTIONS="$QA_NODE_OPTIONS"
 
+# ── git's own transports, pointed at `false` ────────────────────────────────
+# ROUND 3. `git archive --remote=10.0.0.123:repo.git HEAD` spawned `ssh` as a
+# GRANDCHILD and made a real TCP connection attempt to a non-loopback address —
+# a process the child allow-list never saw and the socket floor is not in.
+# `archive` is on the guard's refused-subcommand list now, and these two make
+# the whole class dead without needing a pattern to be right: any git transport
+# that shells out dies before it opens a socket. The guard injects the same two
+# into every child it spawns; this covers the git YOU type in a sealed shell.
+GIT_SSH_COMMAND="/usr/bin/false"
+GIT_PROXY_COMMAND="/usr/bin/false"
+GIT_TERMINAL_PROMPT="0"
+
+# ── the QA containers' network ──────────────────────────────────────────────
+# `ripple-qa-redis` and `ripple-qa-minio` sit on `qa-internal`, a user-defined
+# bridge created with `-o com.docker.network.bridge.enable_ip_masquerade=false`.
+# No NAT means no route off the box, so `docker exec ripple-qa-minio curl
+# example.com` times out — while `-p 127.0.0.1:…` publishing still works, which
+# a `--internal` network breaks (measured: `redis-cli -p 63801 ping` ->
+# `Connection refused` on `--internal`, `PONG` on this one). up.sh creates it.
+QA_DOCKER_NETWORK="qa-internal"
+
 export QA_REPO_ROOT QA_GUARD QA_NODE_OPTIONS NODE_OPTIONS
+export GIT_SSH_COMMAND GIT_PROXY_COMMAND GIT_TERMINAL_PROMPT QA_DOCKER_NETWORK
