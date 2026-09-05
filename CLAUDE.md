@@ -2,9 +2,13 @@
 
 ## How to work (for Opus 5, and any orchestrator)
 You can do every job here. What good work looks like is a method, and this is the method.
-- **Read the whole path before you touch it.** Trace every caller with grep first. Most "small
-  fixes" involve a second file nobody named; a guard added to one route while its sibling stays
-  open is how bugs are born.
+- **Read the whole path before you touch it.** Most "small fixes" involve a second file nobody
+  named; a guard added to one route while its sibling stays open is how bugs are born. Before
+  editing a function, run `codegraph explore "<the symbols you will touch>"` in THIS worktree
+  (each worktree has its own `.codegraph/` index; a stale one from another checkout is noise) and
+  write down: every caller, every sibling route or component that carries the same guard or
+  rule, and the invariant that spans them. Then trace what the graph cannot see: transactions,
+  sweeps with clocks, two requests at once. Every seam you wrote down gets a test.
 - **Prove, never infer.** A real exit code, a screenshot you opened, a DOM read, a row printed.
   When you cannot measure, say "not seen". State the measurement, then stop: no confident
   sentence bolted on after a correct fact.
