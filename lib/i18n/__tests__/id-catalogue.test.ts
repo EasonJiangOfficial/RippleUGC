@@ -403,7 +403,63 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // main features on there too. Like auto-posting, auto-warm-up, editing"*.
   // `nav.autoPosting`, `nav.autoWarmup`, `nav.editing`, translated in hi, tl,
   // ur and id in the same commit; nothing parked as pending.
-  landing: 417,
+  //
+  // 417 -> 444 (2026-09-04): the typeform's RESULT CHAPTER, rebuilt around the
+  // owner's motive for the form: *"The goal of the typeform is to make the
+  // creator realize how many more videos they could be pumping out if they
+  // just optimize the workflow with Ripple"* and *"Readjust the results at the
+  // end of the form based on that motive."* One reveal became three beats. Net
+  // +27, every key translated in hi, tl, ur and id in the same commit; nothing
+  // parked as pending. The sub-tallies below name what moved, in groups:
+  //   +18: the chapter itself. `flow.result.plan`, `flow.result.next.plan`,
+  //        `flow.result.next.cards` (the two Nexts that replace the deleted
+  //        "See what each plan gets you" button), and the realisation beat:
+  //        `flow.jump.today`, `.hero`, `.heroCapped`, `.cap`, `.fromHeading`,
+  //        `.posting`, `.editing`, `.ideas`, `.money`, `.moneyCapped`, plus
+  //        the cards beat's `flow.cards.lead`, `.billedYearly`, `.monthly`,
+  //        `.yearly`, `.intervalAria` (the yearly toggle the owner could not
+  //        find: *"Also I don't see the yearly toggle to get to the yearly
+  //        prices."*).
+  //   +10: the boosted and credit explainers that REPLACE `flow.plan.
+  //        assumption`. Owner on that sentence: *"This doesn't make sense and
+  //        doesn't mean anything to a UGC creator. You have to explain stuff
+  //        like boosted campaigns: what they mean, how many credits it costs
+  //        per video, how many videos they could get out with the amount of
+  //        credits, etc."*
+  //    +2: `flow.plan.why` / `flow.plan.whyMax`, the plan beat's one sentence
+  //        of why, which is what `flow.plan.scale` became.
+  //    +2: the credits `i` split into a LIST. `flow.plan.creditsTip.videos`
+  //        and `.packs` out, `.full` and `.boostOnly` in, `.free` reworded.
+  //        Owner: *"It should just be a listing ... literally just two or
+  //        three lines with the information that makes sense."* The packs
+  //        sentence is not lost; it moved to `flow.plan.credits.packs`.
+  //    -3: `flow.plan.assumption`, `flow.plan.scale`, `flow.reveal.seePlans`,
+  //        and the two credits-tip keys above, all deleted from the English
+  //        side and from all four locales rather than parked.
+  //
+  // 444 -> 456 (2026-09-04, the SAME DAY, on two more owner rulings against
+  // the chapter that had just landed). Reading the realisation beat's "make 10
+  // to 20": *"is the 10-20 number the calculation or is the amount you set as
+  // default? You shouldnt use default numbers, use calculations from the
+  // quesitons"*. And on the explainer bullets and the "what each plan saves
+  // you" boxes: *"all this is too wordy it needs to be expressed with graphics
+  // and ui better"* and *"and more"*. So the hero became one derived number
+  // and every explainer became a graphic that carries its own figures. Net
+  // +12, all four locales translated in the same commit, nothing parked.
+  //   +31: the graphics' labels. `flow.jump.leg.{ideate,film,edit,post}`,
+  //        `.minutes`, `.rowToday`, `.rowPlan`, `.rippleDoes`, `.timeHeading`,
+  //        `.timeSummary` (the stacked time bar); `.videosHeading`, `.capMark`,
+  //        `.hoursBack` (the four videos-a-day figures); `.moneyHeading`,
+  //        `.checkMinutes`; `flow.plan.diagram.*` x7 (the boosted diagram);
+  //        `flow.plan.tile.*` x4 and `flow.plan.bar.*` x4 (the credit tiles
+  //        and the spend bar); `flow.plan.freePosting`.
+  //   -19: the prose they replaced. `flow.jump.{heroCapped,fromHeading,
+  //        posting,editing,ideas,money,moneyCapped}`, `flow.plan.boosted.
+  //        {cost,budget,yours,yoursNone,free}`, `flow.plan.credits.line`,
+  //        `flow.plan.topUp`, `flow.reveal.{hoursLine,videosLine,
+  //        savingsHeading,savingsRow,savingsWarmup}`. Deleted from `en` FIRST
+  //        and mirrored here, which is the one legal reason this number falls.
+  landing: 456,
 };
 
 describe("the Indonesian catalogue", () => {

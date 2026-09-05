@@ -24,7 +24,7 @@
  * real ones.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
 import { ANSWERS_KEY } from "@/components/pricing/flow/storage";
 import { FLOW_DEFAULTS } from "@/lib/landing/earnings-flow";
@@ -232,6 +232,35 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
 
     await renderLanding();
 
+    /*
+     * ⛳ 2026-09-04 — THE CARDS ARE A STEP, SO "COMPLETE" IS NO LONGER ENOUGH
+     * ON ITS OWN. Owner, on the reveal's top-right button: *"Why is there a
+     * button to go to the prices of the plans when, legit, the pricing cards
+     * are right under the thing? Either make it a separate page or a separate
+     * step after the conclusion where the pricing cards reveal themselves..."*
+     * The result chapter is three beats now — the realisation, the plan, then
+     * the cards — so a returning visitor with saved answers opens on the
+     * REALISATION, and the cards appear when they walk to the third beat.
+     *
+     * ⛔ THE GATE IS UNCHANGED AND IS STILL WHAT THIS FILE IS ABOUT: the cards
+     * never exist before the form is complete. What this case now proves is
+     * stronger — complete AND on the beat that shows them.
+     */
+    expect(
+      document.querySelector('[data-flow-screen][data-active="true"]')
+        ?.getAttribute("data-flow-result"),
+    ).toBe("jump");
+    expect(screen.queryAllByTestId("plan-card")).toHaveLength(0);
+    expect(plansSection()).not.toMatch(PRICE_TEXT);
+
+    // Two Nexts, and the cards reveal themselves.
+    fireEvent.click(screen.getByRole("button", { name: /Which plan fits/i }));
+    fireEvent.click(screen.getByRole("button", { name: /See all plans/i }));
+    expect(
+      document.querySelector('[data-flow-screen][data-active="true"]')
+        ?.getAttribute("data-flow-result"),
+    ).toBe("cards");
+
     // All three cards mounted, each with its ACTUAL PRICE as the big number
     // (owner, 2026-09-04: *"just use the actual price"*), and no inheritance
     // preamble anywhere.
@@ -242,14 +271,14 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
     expect(document.body.textContent).not.toMatch(/Everything in (Lite|Pro)/);
     expect(document.body.textContent).toMatch(/Choose Lite/);
 
-    // ⚠️ THE HALF THAT WAS ACTUALLY BROKEN. The cards unlocked correctly and
-    // the form beside them still opened on QUESTION ONE, so the section
+    // ⚠️ THE HALF THAT WAS ACTUALLY BROKEN once: the cards unlocked correctly
+    // and the form beside them still opened on QUESTION ONE, so the section
     // showed an unanswered form above a fully priced set of cards.
     //
     // Two legs, because they fail differently:
-    //   · the ACTIVE screen is the reveal — this is what says the flow did not
-    //     open on question one;
-    //   · "Start over" is a real CONTROL, and it renders only on the reveal —
+    //   · the ACTIVE screen is the result chapter — this is what says the flow
+    //     did not open on question one;
+    //   · "Start over" is a real CONTROL, and it renders only on the chapter —
     //     this is what says the visitor can get back to the form. It sits in
     //     the flow's chrome rather than inside the screen element, which is
     //     why it is queried by role and not read out of `flowStage()`.
@@ -260,6 +289,32 @@ describe("the landing plan cards are gated on the typeform being COMPLETE", () =
     expect(
       screen.getByRole("button", { name: /Start over/i }),
     ).toBeInTheDocument();
+  });
+
+  it("⛔ shows NO card on the first two beats, even with the form complete", () => {
+    /*
+     * The narrow property the step split creates, asserted on its own so a
+     * later "just render them under the reveal again" is a red test rather
+     * than a quiet revert. Owner: *"a separate step after the conclusion where
+     * the pricing cards reveal themselves"* — a step you can be BEFORE.
+     */
+    window.localStorage.setItem(
+      ANSWERS_KEY,
+      JSON.stringify({
+        v: 2,
+        answers: FLOW_DEFAULTS,
+        needs: NEED_DEFAULTS,
+        answeredAt: new Date().toISOString(),
+      }),
+    );
+    return renderLanding().then(() => {
+      expect(screen.queryAllByTestId("plan-card")).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: /Which plan fits/i }));
+      expect(screen.queryAllByTestId("plan-card")).toHaveLength(0);
+      expect(plansSection()).not.toMatch(PRICE_TEXT);
+      fireEvent.click(screen.getByRole("button", { name: /See all plans/i }));
+      expect(screen.queryAllByTestId("plan-card")).toHaveLength(3);
+    });
   });
 
   it("does NOT show the cards over an unanswered form when the saved set is STALE", async () => {

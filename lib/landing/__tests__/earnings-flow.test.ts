@@ -23,9 +23,13 @@ import {
   WORKDAY_MINUTES,
   computeEarningsFlow,
   computePlanCeiling,
+  computePlanVideoDay,
   formatHours,
   formatMoney,
+  minutesPerVideoOnPlan,
+  type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
+import { SOLD_TIERS } from "@/lib/pricing-display";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 
 describe("the owner's defaults, verbatim", () => {
@@ -279,5 +283,146 @@ describe("formatting", () => {
     expect(formatHours(112.5)).toBe("112.5");
     expect(formatHours(25)).toBe("25");
     expect(formatHours(157.5)).toBe("157.5");
+  });
+});
+
+/**
+ * ⛳ THE DAY ONE PLAN GETS THEM TO — the arithmetic behind the typeform's
+ * headline, and the whole of the owner's correction to it.
+ *
+ * Owner, 2026-09-04, reading "With Ripple you could make 10 to 20": *"is the
+ * 10-20 number the calculation or is the amount you set as default? You
+ * shouldnt use default numbers, use calculations from the quesitons"*, then
+ * naming the calculation: *"for the typeform are you calculating how many more
+ * posts they could make with pro and max by using their recording time, and
+ * then subtracting their editing time, warmup time, inspo time since ripple
+ * covers it?"*
+ *
+ * ⛔ NOT ONE EXPECTED VALUE IS A MULTIPLE OF THE STATED DAY. Every assertion
+ * below derives from the four minute answers and from `PLAN_LIMITS`, which is
+ * what makes this suite a test of the rule rather than a restatement of a
+ * constant that was just deleted.
+ */
+describe("computePlanVideoDay — the same hours, at a cheaper price per video", () => {
+  /** Twenty minutes a video, evenly split, five a day. A 100-minute budget. */
+  const even: EarningsFlowInput = {
+    videosPerDay: 5,
+    basePayPerVideo: 25,
+    minutesPerLeg: { ideate: 5, film: 5, edit: 5, post: 5 },
+  };
+
+  it("carries the TIME BUDGET forward and nothing else", () => {
+    // Ripple does not give anybody a longer day. The budget is the day they
+    // stated, and it is identical on every plan.
+    for (const tier of SOLD_TIERS) {
+      const day = computePlanVideoDay(even, tier);
+      expect(day.minutesPerDayToday).toBe(
+        even.videosPerDay * day.minutesPerVideoToday,
+      );
+      expect(day.minutesPerVideoToday).toBe(
+        VIDEO_LEGS.reduce((n, leg) => n + even.minutesPerLeg[leg], 0),
+      );
+    }
+  });
+
+  it("re-prices one video with THIS plan's automated legs removed", () => {
+    for (const tier of SOLD_TIERS) {
+      const day = computePlanVideoDay(even, tier);
+      const saved = PLAN_AUTOMATED_LEGS[tier].reduce(
+        (n, leg) => n + even.minutesPerLeg[leg],
+        0,
+      );
+      expect(day.minutesSavedPerVideo).toBe(saved);
+      expect(day.minutesPerVideoOnPlan).toBe(day.minutesPerVideoToday - saved);
+      // …and the standalone helper agrees, so the copy and the model cannot
+      // quote two different costs for the same video.
+      expect(minutesPerVideoOnPlan(even, tier)).toBe(day.minutesPerVideoOnPlan);
+    }
+  });
+
+  it("gives LITE a SMALLER day than PRO out of the same budget", () => {
+    // Lite keeps editing and ideation. A recommender that used one number for
+    // every tier would be a multiplier wearing a calculation's clothes.
+    expect(PLAN_AUTOMATED_LEGS.lite).not.toEqual(PLAN_AUTOMATED_LEGS.pro);
+    expect(computePlanVideoDay(even, "lite").videosPerDay).toBeLessThan(
+      computePlanVideoDay(even, "pro").videosPerDay,
+    );
+  });
+
+  it("is budget ÷ cost, floored — never a multiple of the stated day", () => {
+    const pro = computePlanVideoDay(even, "pro");
+    expect(pro.uncappedVideosPerDay).toBe(
+      Math.floor(pro.minutesPerDayToday / pro.minutesPerVideoOnPlan),
+    );
+    // ⛔ THE DELETED BAND. `GROWTH_CEILING` was 4; the answer here is 20 out of
+    // a 100-minute budget at 5 minutes a video, and it coincides only because
+    // this set is even. Change one leg and they part company, which is the
+    // point — so assert the derivation, not the coincidence.
+    const lopsided: EarningsFlowInput = {
+      ...even,
+      minutesPerLeg: { ideate: 10, film: 2, edit: 20, post: 10 },
+    };
+    const odd = computePlanVideoDay(lopsided, "pro");
+    expect(odd.uncappedVideosPerDay).not.toBe(lopsided.videosPerDay * 4);
+    expect(odd.uncappedVideosPerDay).toBe(
+      Math.floor((lopsided.videosPerDay * 42) / 2),
+    );
+  });
+
+  it("⛔ NEVER PROMISES MORE THAN THE PLAN CAN POST", () => {
+    // A day no plan can publish is not a bolder headline, it is a false one.
+    const heavy: EarningsFlowInput = { ...even, videosPerDay: 30 };
+    for (const tier of SOLD_TIERS) {
+      const day = computePlanVideoDay(heavy, tier);
+      expect(day.postsPerDay).toBe(PLAN_LIMITS[tier].postsPerDay);
+      expect(day.videosPerDay).toBeLessThanOrEqual(day.postsPerDay);
+      expect(day.cappedByPlan).toBe(
+        day.uncappedVideosPerDay > day.postsPerDay,
+      );
+    }
+    // PRO stops at 60 and MAX at 100 on the same answers, which is the ONE
+    // thing MAX buys (see `PLAN_AUTOMATED_LEGS`: the legs are identical).
+    expect(computePlanVideoDay(heavy, "pro").videosPerDay).toBe(
+      PLAN_LIMITS.pro.postsPerDay,
+    );
+    expect(computePlanVideoDay(heavy, "max").videosPerDay).toBe(
+      PLAN_LIMITS.max.postsPerDay,
+    );
+  });
+
+  it("refuses to divide by a zero film leg instead of printing Infinity", () => {
+    // ⛔ NOT SILENTLY DEFAULTED. The question requires a minute; an answer that
+    // still arrives at zero is a hand-edited payload, and the beat asks them to
+    // check their minutes rather than promising an infinite day.
+    const noFilm: EarningsFlowInput = {
+      ...even,
+      minutesPerLeg: { ideate: 5, film: 0, edit: 5, post: 5 },
+    };
+    const day = computePlanVideoDay(noFilm, "pro");
+    expect(day.filmMissing).toBe(true);
+    expect(day.videosPerDay).toBe(0);
+    expect(Number.isFinite(day.uncappedVideosPerDay)).toBe(true);
+    // LITE still films AND edits AND ideates, so zero filming is not fatal there.
+    expect(computePlanVideoDay(noFilm, "lite").filmMissing).toBe(false);
+  });
+
+  it("prices the month at THEIR base pay, on both sides", () => {
+    const day = computePlanVideoDay(even, "pro");
+    expect(day.monthlyEarningsToday).toBe(
+      computeEarningsFlow(even).monthlyBasePay,
+    );
+    expect(day.monthlyEarningsOnPlan).toBe(
+      day.videosPerDay * DAYS_PER_MONTH * even.basePayPerVideo,
+    );
+    expect(day.monthlyEarningsOnPlan).toBeGreaterThan(day.monthlyEarningsToday);
+  });
+
+  it("counts the hours back at TODAY's volume, not at the new one", () => {
+    // ⛔ Not the hours freed by the extra videos — those hours are spent making
+    // them. This is "the same month, minus the work Ripple took".
+    const day = computePlanVideoDay(even, "pro");
+    expect(day.hoursSavedPerMonth).toBe(
+      (even.videosPerDay * day.minutesSavedPerVideo * DAYS_PER_MONTH) / 60,
+    );
   });
 });

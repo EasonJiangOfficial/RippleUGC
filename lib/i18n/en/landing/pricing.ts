@@ -181,8 +181,26 @@ export const landingPricing = {
   // The sentence says what the plan is sized for, which is the month AFTER
   // Ripple, not the month they walked in with. {low} and {high} are that day
   // doubled and doubled again, both computed in `recommend.ts`.
-  "flow.plan.scale":
-    "You make about {perDay} videos a day. Ripple gets you to {low} to {high}, so {plan} is the fit.",
+  // ⬅️ `flow.plan.scale` DELETED 2026-09-04, ONE PASS AFTER IT LANDED. It read
+  // "You make about {perDay} videos a day. Ripple gets you to {low} to {high},
+  // so {plan} is the fit." That sentence is now the WHOLE of the realisation
+  // beat, set as the chapter's headline — `flow.jump.today` plus
+  // `flow.jump.hero` — because the owner made it the point of the form:
+  // *"The goal of the typeform is to make the creator realize how many more
+  // videos they could be pumping out."* Saying it a second time in small grey
+  // type on the next beat is the reiteration he keeps asking us to cut.
+  // The plan beat's own one line of why is `flow.plan.why` / `flow.plan.whyMax`.
+  // ⛳ THE ONE SENTENCE OF WHY, ON THE PLAN BEAT. Two shapes, because the
+  // reason is genuinely different: a tier that COVERS the day their answers
+  // imply says so, and MAX is picked precisely because PRO does not.
+  // ⬅️ `{high}` BECAME `{videos}` (2026-09-04). `{high}` was the stated day
+  // times four; `{videos}` is `uncappedVideosPerDay[tier]`, the day this plan's
+  // own automation gets them to out of their four minute answers. Owner: *"You
+  // shouldnt use default numbers, use calculations from the quesitons"*.
+  "flow.plan.why":
+    "{plan} posts up to {posts} a day, which covers the {videos} a day it gets you to.",
+  "flow.plan.whyMax":
+    "You would be posting more than the {proPosts} a day Pro allows, so it is Max.",
   "flow.plan.needPosts": "You post {posts} videos a month, about {perDay} a day",
   "flow.plan.needEdits": "{edits} of them edited for you by Ripple",
   // ⚠️ "on {deals} of your deals", NOT "across {deals} boosted deals". There
@@ -241,23 +259,117 @@ export const landingPricing = {
   // anonymous landing visitor has no number to be shown. The ladder is stated
   // by its shape; inventing "up to 20% off" here would advertise a saving the
   // checkout has never agreed to.
+  // ⛳ 2026-09-04, AND IT IS A LIST NOW, NOT THREE PARAGRAPHS. Owner, holding
+  // the old tip: *"The informational icon and the paragraph that says how much
+  // the credits cover should not be a long-ass paragraph. It should just be a
+  // listing: How many videos are covered with editing and warm-up posting
+  // across three platforms; Warm-up posting without editing included. It
+  // should be a lot less wordy, literally just two or three lines with the
+  // information that makes sense."*
+  //
+  // So: three lines, each one fact, no sentence longer than it has to be. Each
+  // is its own key because they are three separate facts a translator must be
+  // free to phrase independently.
+  //
+  // ⬅️ WHAT WENT: `flow.plan.creditsTip.videos` (the two-clause paragraph,
+  // split into `.full` and `.boostOnly`) and `flow.plan.creditsTip.packs` (the
+  // discount ladder). The packs sentence is NOT lost — it moved WORD FOR WORD
+  // to `flow.plan.credits.packs` on the plan beat, where there is room for it,
+  // so the owner's earlier ruling (*"also mention how you can buy more credits
+  // at a discount"*) still renders. A tooltip that has to say three things
+  // cannot also be two or three short lines.
   "flow.plan.creditsTipLabel": "What your credits buy",
-  "flow.plan.creditsTip.videos":
-    "Your {credits} credits cover about {full} videos fully edited, warmed up and posted to {platforms} platforms, or about {boostOnly} videos warmed up and posted to {platforms} platforms without editing.",
-  "flow.plan.creditsTip.free":
-    "Posting to every platform without warm-up or editing is free up to {posts} posts a day and costs no credits.",
-  "flow.plan.creditsTip.packs":
-    "Need more? Credit packs get cheaper per credit the bigger the pack.",
+  "flow.plan.creditsTip.full":
+    "{full} videos edited, warmed up and posted to {platforms} platforms",
+  "flow.plan.creditsTip.boostOnly":
+    "{boostOnly} videos warmed up and posted, no editing",
+  "flow.plan.creditsTip.free": "Normal posting is free, up to {posts} a day",
   // Read out beside a tick or a cross. Colour is never the only signal, so
   // both glyphs carry one of these as their accessible name.
   "flow.plan.fits": "Covers your month",
   "flow.plan.doesNotFit": "Does not cover your month",
-  // ⛔ NO DOLLAR FIGURE. A pack's price lives in Stripe and nowhere else
-  // (lib/credits/packs.ts), so the pack is named by the credits it carries.
-  "flow.plan.topUp":
-    "You are {short} credits short. The {pack} top-up adds {credits} and covers it.",
-  "flow.plan.assumption":
-    "Boosted deals are worked out from the share of your videos you want boosted, and each boosted post is priced across {platforms} platforms.",
+  // ⬅️ `flow.plan.topUp` DELETED 2026-09-04 ("You are {short} credits short.
+  // The {pack} top-up adds {credits} and covers it."). ⛔ NOT the fact — the
+  // SENTENCE. The pack is drawn as a pill on the end of the credit-spend bar
+  // now, labelled `flow.plan.bar.topUp`, which is the same information where
+  // the shortfall actually is. A pack's price still lives in Stripe and
+  // nowhere else (lib/credits/packs.ts), so neither spelling quotes a dollar.
+  // ⬅️ `flow.plan.assumption` DELETED 2026-09-04. It read "Boosted deals are
+  // worked out from the share of your videos you want boosted, and each
+  // boosted post is priced across {platforms} platforms." Owner, verbatim:
+  // *"This doesn't make sense and doesn't mean anything to a UGC creator. You
+  // have to explain stuff like boosted campaigns: what they mean, how many
+  // credits it costs per video, how many videos they could get out with the
+  // amount of credits, etc."* It described our ARITHMETIC to somebody who has
+  // never heard the words. The six lines below are what replaced it, and every
+  // one of them answers a question he actually asked.
+  //
+  // ⚠️ LINES, NOT PROSE. The same shape the credits `i` was cut down to: one
+  // fact a line, in the order a stranger needs them — what it is, what it
+  // costs, what your month buys, what YOU asked for, what is free, how to get
+  // more.
+  "flow.plan.boostedHeading": "What a boosted deal is",
+  // ⛳ CUT TO ONE LINE (2026-09-04). It was three sentences; the diagram under
+  // it now shows the phones, the {platforms} marks and the price, so the copy
+  // only has to say the thing a picture cannot: that these are REAL phones and
+  // that Ripple, not the creator, is doing it.
+  "flow.plan.boosted.what":
+    "Our team warms up real phones and posts your video on {platforms} platforms at once.",
+  // ⬅️ `.cost`, `.budget`, `.yours`, `.yoursNone` AND `.free` DELETED
+  // 2026-09-04, ONE PASS AFTER THEY LANDED. Owner, reading the six-line block
+  // they made: *"all this is too wordy it needs to be expressed with graphics
+  // and ui better"* and *"and more"*. Every fact in them survives, drawn
+  // instead of written:
+  //   .cost              → the coin badge under each platform mark and the
+  //                        total pill at the end of `BoostedDiagram`
+  //   .budget / .yours   → `CreditSpend`'s bar of THEIR month, segment by
+  //                        segment, with the leftover said in what it buys
+  //   .yoursNone         → a segment they asked for none of is simply ABSENT
+  //   .free              → `flow.plan.freePosting`, one line with a check
+  // ── The boosted diagram's labels. Nouns, because they name a thing in a
+  // picture rather than making a claim about it.
+  // i18n note: the three platform names are BRAND names and are translated
+  // nowhere — they are the same word on the dashboard, in the Stripe receipt
+  // and in every locale — but they are catalogue keys anyway so the diagram
+  // never carries a bare string literal into a copy-bearing attribute.
+  "flow.plan.diagram.video": "Your video",
+  "flow.plan.diagram.phones": "Ripple's phones",
+  "flow.plan.diagram.instagram": "Instagram",
+  "flow.plan.diagram.tiktok": "TikTok",
+  "flow.plan.diagram.youtube": "YouTube",
+  "flow.plan.diagram.perPlatform": "{credits} credits",
+  "flow.plan.diagram.perVideo": "{credits} credits a video",
+  "flow.plan.creditsHeading": "What credits pay for",
+  // ⬅️ `flow.plan.credits.line` DELETED 2026-09-04 ("Two things and nothing
+  // else: an edit is {edit} credits a video, a boosted post is {perPlatform}
+  // credits a platform"). It is the two TILES now — a glyph, a name, a price —
+  // which is the same sentence with the grammar taken out.
+  "flow.plan.tile.edit": "One edit",
+  "flow.plan.tile.editCost": "{credits} credits a video",
+  "flow.plan.tile.boost": "One boosted post",
+  "flow.plan.tile.boostCost": "{credits} credits a platform",
+  // ── The spend bar's segment labels. Each one is a COUNT and a noun; the bar
+  // carries the proportion, so the label must never repeat it.
+  "flow.plan.bar.edits": "{count} edits",
+  "flow.plan.bar.boosted": "{count} boosted videos",
+  "flow.plan.bar.left": "Left over: {edits} more edits or {boosted} more boosted videos",
+  // ⬅️ REPLACES `flow.plan.topUp` ("Add the {pack} pack ({credits} credits) to
+  // cover the {short} you are short"), which was a sentence under the block.
+  // The pack is a pill on the END of the bar now, so the label only has to say
+  // what the pill is.
+  "flow.plan.bar.topUp": "{credits} from a credit pack",
+  // ⚠️ MOVED, NOT WRITTEN. This is `flow.plan.creditsTip.packs` word for word,
+  // rehoused on the beat that has room for it. Owner, 2026-09-04: *"also
+  // mention how you can buy more credits at a discount"*. ⛔ Still no percent:
+  // pack prices live in Stripe and an anonymous visitor cannot reach them (see
+  // lib/pricing/credit-breakdown.ts, "WHAT IS DELIBERATELY ABSENT").
+  "flow.plan.credits.packs":
+    "Need more? Credit packs get cheaper per credit the bigger the pack.",
+  // ⛳ THE FREE RAIL, AS ONE LINE WITH A CHECK. Owner: *"how you can post
+  // normally to all platforms without warmup and editing for free up to
+  // posting limit"*, *"and it doesn't cost any credits"*. `{posts}` is
+  // `PLAN_LIMITS[tier].postsPerDay`, read through `creditBreakdown`.
+  "flow.plan.freePosting": "Normal posting is free, up to {posts} a day.",
 
   // ── The reveal ─────────────────────────────────────────────────────────
   // ⬅️ 2026-09-01. Owner on the old "Your month, as it stands" + "$3,750" +
@@ -282,10 +394,10 @@ export const landingPricing = {
   // subtraction. `{amount}` arrives already signed (+$2,900).
   "flow.reveal.delta": "{amount} more every month",
   "flow.reveal.eyebrow": "What you earn today, before Ripple",
-  "flow.reveal.hoursLine":
-    "That is money you already make, and it costs you {hours} hours.",
-  "flow.reveal.videosLine":
-    "{videos} videos over {days} days, {minutes} minutes each.",
+  // ⬅️ `.hoursLine` AND `.videosLine` DELETED 2026-09-04. They restated, in
+  // grey type under the money, what the time graphic now draws: how long a
+  // video takes and how many of them a month is. `flow.jump.timeHeading` and
+  // `TimeSplit` say it in one look.
   // ⚠️ Shown INSTEAD of the hours line when the answers describe a day that
   // does not exist (50 videos a day at 45 minutes each is 37.5 hours). The
   // money is still shown; only the hours CLAIM is withheld, and nothing the
@@ -303,16 +415,14 @@ export const landingPricing = {
   // ⚠️ LITE IS ABSENT ON PURPOSE. The owner asked for Pro and Max. LITE's own
   // (smaller, and correctly smaller) figures are on its card, via
   // PlanEarningsBadge — see `PLAN_AUTOMATED_LEGS` and `warmupAccountsForPlan`.
-  "flow.reveal.savingsHeading": "What each plan saves you",
-  "flow.reveal.savingsRow": "{hours} hours saved a month, worth {amount}.",
-  // The warm-up half, which is per ACCOUNT and so is stated separately rather
-  // than added to the hours above. `{accounts}` is `warmupAccounts`.
-  // ⚠️ NO ACCOUNT COUNT IN THE SENTENCE. It read "Plus {accounts} account
-  // sets ..." and rendered "Plus 1 account sets" on Pro. The minutes already
-  // separate the tiers (PRO 10, MAX 30 — `warmupMinutesSavedPerMonth`), so the
-  // count was carrying no information it had to pay for with a plural rule.
-  "flow.reveal.savingsWarmup":
-    "Plus about {minutes} minutes of account warm-up you never spend.",
+  // ⬅️ `.savingsHeading`, `.savingsRow` AND `.savingsWarmup` DELETED
+  // 2026-09-04. They drew two bordered boxes, "Pro" and "Max", each with an
+  // hours figure and a money figure. Owner, pointing at them: *"all this is
+  // too wordy it needs to be expressed with graphics and ui better"*.
+  // What replaced them is the realisation beat's `VideosADay` graphic, which
+  // puts TODAY and all three plans on one axis — so the comparison is a length
+  // before it is a number, and Lite is in it, which the two boxes never were.
+  // The hours survive as `flow.jump.hoursBack` under that graphic.
   // ⚠️ SHOWN ONLY WHEN THE TWO FIGURES ARE ACTUALLY EQUAL, and they are equal
   // for most visitors. Owner, 2026-09-01: *"also how is pro and max the same
   // earnings"*. They are the same because PRO and MAX automate the IDENTICAL
@@ -322,7 +432,117 @@ export const landingPricing = {
   // `{posts}` is `PLAN_LIMITS.pro.postsPerDay`, never typed.
   "flow.reveal.savingsTie":
     "Max earns the same as Pro until you post more than {posts} a day. Above that Pro is capped and Max keeps going.",
-  "flow.reveal.seePlans": "See what each plan gets you",
+  // ⬅️ `flow.reveal.seePlans` ("See what each plan gets you") DELETED
+  // 2026-09-04. Owner, pointing at the button in the reveal's top-right:
+  // *"Why is there a button to go to the prices of the plans when, legit, the
+  // pricing cards are right under the thing? Either make it a separate page or
+  // a separate step after the conclusion where the pricing cards reveal
+  // themselves, or just remove these buttons or replace them somewhere else"*.
+  // The second option was taken: the cards are a STEP now, so the button is
+  // not a shortcut past anything, it is the Next of its own beat. The two keys
+  // below are those Nexts.
+  "flow.result.next.plan": "Which plan fits",
+  "flow.result.next.cards": "See all plans",
+  // The three beats' eyebrows. ⚠️ ONLY ONE IS NEW: beat one reuses
+  // `flow.progressResult` ("Your result") — the same words its landmark is
+  // already announced with — and beat three reuses `pricing.costEyebrow`
+  // ("And what it costs"), which is the label the cards already carry on the
+  // landing page. A third and fourth spelling of the same two labels is how
+  // the section starts contradicting itself.
+  "flow.result.plan": "Your plan",
+
+  // ── BEAT ONE: THE REALISATION ──────────────────────────────────────────
+  // Owner, 2026-09-04: *"The goal of the typeform is to make the creator
+  // realize how many more videos they could be pumping out if they just
+  // optimize the workflow with Ripple."* and *"Readjust the results at the end
+  // of the form based on that motive."* So the largest thing on the screen is
+  // the JUMP IN VIDEOS, in their own numbers, and the money follows it instead
+  // of leading it.
+  //
+  // ⚠️ `{low}`/`{high}` ARE ALREADY CAPPED BY WHAT MAX MAY POST. See
+  // `growthBand` in components/pricing/flow/recommend.ts: a day that scales
+  // past `PLAN_LIMITS.max.postsPerDay` gets `flow.jump.heroCapped` and the
+  // reason, rather than a promise no plan can publish.
+  "flow.jump.today": "You make {videos} videos a day today.",
+  // ⛳ ONE NUMBER, AND IT IS A CALCULATION (2026-09-04, second ruling).
+  // It read "With Ripple you could make {low} to {high}", where low and high
+  // were the stated day times 2 and times 4. Owner: *"is the 10-20 number the
+  // calculation or is the amount you set as default? You shouldnt use default
+  // numbers, use calculations from the quesitons"*, then: *"for the typeform
+  // are you calculating how many more posts they could make with pro and max
+  // by using their recording time, and then subtracting their editing time,
+  // warmup time, inspo time since ripple covers it?"*
+  // `{videos}` is now `computePlanVideoDay(answers, plan).videosPerDay`: their
+  // own daily time budget, spent on a video that costs them only what this
+  // plan does not automate, capped at what the plan may publish. `{plan}` is
+  // the recommended tier and is NEVER Lite.
+  // ⬅️ `flow.jump.heroCapped` DELETED with the band it belonged to. When the
+  // cap binds, `{videos}` IS the cap and `flow.jump.cap` says whose it is.
+  "flow.jump.hero": "With {plan} you could make {videos} a day.",
+  "flow.jump.cap":
+    "{cap} a day is {plan}'s posting limit, and we will not promise a number no plan can publish.",
+  // Shown INSTEAD of the hero when filming came back as zero minutes. Filming
+  // is the divisor, so a zero is not a small day, it is no answer at all — and
+  // the question requires a minute, so this is a hand-edited payload rather
+  // than something a visitor can type. ⛔ Nothing is defaulted on their behalf.
+  "flow.jump.checkMinutes": "Check your minutes.",
+
+  // ── BEAT ONE, GRAPHIC (a): where a video's time goes ───────────────────
+  // ⬅️ `flow.jump.fromHeading`, `.posting`, `.editing` AND `.ideas` DELETED
+  // 2026-09-04. They were three tick-marked sentences headed "Where the extra
+  // videos come from". Owner: *"all this is too wordy it needs to be expressed
+  // with graphics and ui better"*. The stacked bar carries the same minutes
+  // and shows the ink collapse onto filming, which is the whole claim.
+  "flow.jump.timeHeading": "Where a video's time goes",
+  // The four legs, as NOUNS. ⛔ Not `flow.leg.*`: those are the QUESTION
+  // labels ("Ideating it", "Filming it") and a gerund is wrong on a bar
+  // segment. `post` names warm-up too, because that is what the leg contains.
+  "flow.jump.leg.ideate": "Find ideas",
+  "flow.jump.leg.film": "Film",
+  "flow.jump.leg.edit": "Edit",
+  "flow.jump.leg.post": "Warm up and post",
+  "flow.jump.minutes": "{minutes} min",
+  "flow.jump.rowToday": "Today",
+  "flow.jump.rowPlan": "With {plan}",
+  "flow.jump.rippleDoes": "Ripple does this",
+  // The bar's own summary, for a screen reader, which cannot see a width.
+  "flow.jump.timeSummary":
+    "One video takes you {today} minutes today. On {plan} it takes {planMinutes}.",
+
+  // ── BEAT ONE, GRAPHIC (b): videos a day ────────────────────────────────
+  "flow.jump.videosHeading": "Videos a day",
+  // On a column whose figure was held down by that plan's own posting limit.
+  "flow.jump.capMark": "Capped at {cap}",
+  "flow.jump.hoursBack": "{hours} hours back a month.",
+
+  // ── BEAT ONE, THE MONEY ────────────────────────────────────────────────
+  // ⬅️ `flow.jump.money` AND `.moneyCapped` DELETED 2026-09-04. They were a
+  // sentence restating two figures the reader could already see ("That is
+  // {today} a month today. At {low} a day it is {lowMoney}..."). Two big
+  // figures side by side ARE the comparison; the sentence was the third copy.
+  "flow.jump.moneyHeading": "What that pays",
+
+  // ── BEAT THREE: the billing interval, back on the cards ────────────────
+  // Owner, 2026-09-04: *"Also I don't see the yearly toggle to get to the
+  // yearly prices."* The toggle was deleted on 2026-09-04 (both prices printed
+  // on every card), and he wants to be able to SWITCH. ⚠️ These are new keys
+  // rather than the deleted `pricing.monthly` / `pricing.yearly` /
+  // `pricing.toggleAria`: those belonged to the page catalogue's old pricing
+  // block, and the control they label now lives in the typeform's result
+  // chapter.
+  // The cards beat's one line of copy. The eyebrow above it is
+  // `pricing.costEyebrow` ("And what it costs"), which the cards already wore.
+  "flow.cards.lead":
+    "{plan} is the one we picked for your month. Here are all three.",
+  // The yearly view's sub-line. ⚠️ A SECOND KEY RATHER THAN A REUSE OF
+  // `pricing.yearlyBilling`: that one starts "or ${monthly}/mo billed
+  // yearly...", which is what you say when the MONTHLY price is the big
+  // number. On the yearly view the per-month figure above it is already the
+  // yearly one, and "or $124/mo billed yearly" under $124/mo is nonsense.
+  "flow.cards.billedYearly": "Billed yearly, ${total} a year, {percent}% off",
+  "flow.cards.monthly": "Monthly",
+  "flow.cards.yearly": "Yearly",
+  "flow.cards.intervalAria": "Show yearly prices instead of monthly",
 
   "flow.back": "Back",
   "flow.next": "Next",

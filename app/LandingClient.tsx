@@ -46,7 +46,13 @@ import {
   computePersonalizedPlanProjection,
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
-import { isStale, readAnswers } from "@/components/pricing/flow/storage";
+import {
+  isStale,
+  readAnswers,
+  readInterval,
+  writeInterval,
+} from "@/components/pricing/flow/storage";
+import { Toggle } from "@/components/ui/Toggle";
 import {
   EditorDirection,
   EditorLocaleProvider,
@@ -356,7 +362,29 @@ function LandingPageBody() {
     for (const target of byTarget.keys()) io.observe(target);
     return () => io.disconnect();
   }, [mounted]);
-  const [yearly, setYearly] = useState(true);
+  /**
+   * ⛳ THE BILLING TOGGLE IS BACK ON THE CARDS (2026-09-04). Owner: *"Also I
+   * don't see the yearly toggle to get to the yearly prices."* It was deleted
+   * earlier the same day, when both prices printed on every card; he wants to
+   * be able to SWITCH, so the big number follows the toggle again.
+   *
+   * ⚠️ MONTHLY IS THE DEFAULT HERE AND YEARLY IS THE DEFAULT ON `/pricing`,
+   * and the difference is deliberate: this surface sits directly under a
+   * result chapter that has just quoted a MONTHLY earnings figure, and two
+   * monthly numbers compare while a yearly-effective price against a monthly
+   * income does not.
+   *
+   * ⚠️ RESTORED AFTER MOUNT, NEVER DURING RENDER — the same rule the answers
+   * follow two hooks down. Reading `localStorage` during render is a hydration
+   * mismatch, and monthly is both the SSR value and the fallback, so the one
+   * frame before the effect lands is the default state and not a wrong one.
+   */
+  const [yearly, setYearly] = useState(false);
+  useEffect(() => setYearly(readInterval() === "yearly"), []);
+  const chooseInterval = (next: boolean) => {
+    setYearly(next);
+    writeInterval(next ? "yearly" : "monthly");
+  };
   /**
    * THE VISITOR'S OWN ANSWERS, once they finish the typeform — `null` until
    * then, and `null` again after Start over.
@@ -380,7 +408,18 @@ function LandingPageBody() {
    * 2026-09-03: *"combine it with the previous type form and screen section"*).
    */
   const [flowNeeds, setFlowNeeds] = useState<PlanNeeds | null>(null);
-  const recommendedTier = flowNeeds ? recommendPlan(flowNeeds).recommended : null;
+  /**
+   * ⚠️ BOTH HALVES, OR THE BADGE AND THE FLOW DISAGREE. `recommendPlan` sizes
+   * the posting fit against the day the visitor's own minute answers imply
+   * (`computePlanVideoDay`), so calling it with the needs alone here would
+   * badge a different card from the one the result chapter just named. Owner,
+   * 2026-09-04: *"You shouldnt use default numbers, use calculations from the
+   * quesitons"*. The two are set together in `onComplete`, so they are never
+   * half-present.
+   */
+  const recommendedTier = flowNeeds
+    ? recommendPlan(flowNeeds, flowAnswers ?? undefined).recommended
+    : null;
   /**
    * ═══ THE FORM AND THE CARDS ARE ONE SECTION, SO THEY BOOT TOGETHER ══════
    *
@@ -1045,11 +1084,37 @@ function LandingPageBody() {
                "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
           */
           <div className="landing-container pb-[6vh] md:pb-[10vh]">
-          {/* On the loud plate: the cards render inside the reveal, on Klein
-              blue, so the label reads --loud-muted (see .landing-quiz). */}
-          <p className="landing-eyebrow mt-16 text-center text-[var(--loud-muted)]">
-            {t("pricing.costEyebrow")}
-          </p>
+          {/* ⬅️ `pricing.costEyebrow` NO LONGER PRINTS HERE. The cards are a
+              STEP of the result chapter now (owner, 2026-09-04: *"a separate
+              step after the conclusion where the pricing cards reveal
+              themselves"*), and that step carries the eyebrow in the flow's own
+              column, immediately above this block. Two copies of "And what it
+              costs" is exactly the reiteration he keeps cutting. */}
+          {/* ⛳ THE BILLING TOGGLE. Owner: *"Also I don't see the yearly toggle
+              to get to the yearly prices."* `components/ui/Toggle` is the
+              canonical switch for the whole app and its own docblock forbids a
+              fifth implementation, so this is the same control `/pricing`
+              uses, with the two labels either side of it. The labels are a
+              real part of the control's meaning, so they are catalogue keys
+              and the switch carries an `aria-label` of its own. */}
+          <div className="mt-10 flex items-center justify-center gap-3">
+            <span
+              className={`text-control ${yearly ? "text-[var(--loud-muted)]" : "text-[var(--loud-text)]"}`}
+            >
+              {t("flow.cards.monthly")}
+            </span>
+            <Toggle
+              checked={yearly}
+              onChange={chooseInterval}
+              ariaLabel={t("flow.cards.intervalAria")}
+              tone="blue"
+            />
+            <span
+              className={`text-control ${yearly ? "text-[var(--loud-text)]" : "text-[var(--loud-muted)]"}`}
+            >
+              {t("flow.cards.yearly")}
+            </span>
+          </div>
         <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
           {([
             // i18n-exempt: `name` is the tier's PRODUCT NAME, the same word on
@@ -1091,20 +1156,36 @@ function LandingPageBody() {
                   the yearly line carries its $ inside the catalogue value, so
                   translate()'s bidi isolate handles that one. Both figures
                   come from PRICING and go through formatPrice. */}
+              {/* ⛳ THE BIG NUMBER IS WHICHEVER INTERVAL THE TOGGLE IS ON, and
+                  the line under it says what that number means. On Monthly
+                  that is the yearly OFFER ("or $124/mo billed yearly, ...");
+                  on Yearly the per-month figure above is already the yearly
+                  one, so the line states the total and the discount instead.
+                  ⛔ Both figures come from `PRICING` and go through
+                  `formatPrice`. No arithmetic here. */}
               <p className="mt-5 flex items-baseline gap-1.5" dir="ltr">
                 <span className="nums text-5xl font-extrabold text-themed leading-none tracking-tight">
-                  {`$${formatPrice(PRICING[card.key].monthly)}`}
+                  {`$${formatPrice(
+                    yearly
+                      ? PRICING[card.key].yearlyMonthly
+                      : PRICING[card.key].monthly,
+                  )}`}
                 </span>
                 <span className="text-base font-semibold text-themed-dim">
                   {t("pricing.perMonthUnit")}
                 </span>
               </p>
               <p className="nums mt-2 text-sm text-themed-muted">
-                {t("pricing.yearlyBilling", {
-                  monthly: formatPrice(PRICING[card.key].yearlyMonthly),
-                  total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
-                  percent: PRICING[card.key].annualDiscountPercent,
-                })}
+                {yearly
+                  ? t("flow.cards.billedYearly", {
+                      total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
+                      percent: PRICING[card.key].annualDiscountPercent,
+                    })
+                  : t("pricing.yearlyBilling", {
+                      monthly: formatPrice(PRICING[card.key].yearlyMonthly),
+                      total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
+                      percent: PRICING[card.key].annualDiscountPercent,
+                    })}
               </p>
 
               <p className="mt-6 text-sm font-semibold text-themed">

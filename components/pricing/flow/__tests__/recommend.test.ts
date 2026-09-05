@@ -15,8 +15,6 @@
 import { describe, it, expect } from "vitest";
 
 import {
-  GROWTH_CEILING,
-  GROWTH_FLOOR,
   NEED_DEFAULTS,
   NEED_LIMITS,
   RECOMMENDABLE_TIERS,
@@ -37,7 +35,12 @@ import {
   estimateCreditsFor,
   recommendPack,
 } from "@/lib/credits/packs";
-import { DAYS_PER_MONTH } from "@/lib/landing/earnings-flow";
+import {
+  DAYS_PER_MONTH,
+  PLAN_AUTOMATED_LEGS,
+  computePlanVideoDay,
+  type EarningsFlowInput,
+} from "@/lib/landing/earnings-flow";
 import { SOLD_TIERS } from "@/lib/pricing-display";
 
 const needs = (over: Partial<PlanNeeds> = {}): PlanNeeds => ({
@@ -123,27 +126,82 @@ describe("the smallest tier that fits", () => {
     expect(recommendPlan(overLite).tiers[0].dealsFit).toBe(false);
   });
 
-  it("steps UP to MAX when the SCALED posting volume is past PRO's daily cap", () => {
-    // ⛳ THE THRESHOLD THE OWNER'S FRAMING CREATES. PRO posts 60 a day, and the
-    // plan is sized at GROWTH_CEILING times the stated day, so one video a day
-    // past 60 / GROWTH_CEILING is a MAX month even with no editing, no
-    // boosting and one deal.
-    const perDay =
-      Math.floor(PLAN_LIMITS.pro.postsPerDay / GROWTH_CEILING) + 1;
+  /**
+   * ⛳ THE DAY THAT SIZES THE PLAN IS COMPUTED FROM THE MINUTE ANSWERS.
+   *
+   * Owner, 2026-09-04: *"You shouldnt use default numbers, use calculations
+   * from the quesitons"* and *"for the typeform are you calculating how many
+   * more posts they could make with pro and max by using their recording time,
+   * and then subtracting their editing time, warmup time, inspo time since
+   * ripple covers it?"* The `GROWTH_FLOOR`/`GROWTH_CEILING` multipliers these
+   * tests used to assert are deleted; what replaced them is
+   * `computePlanVideoDay`, and these three assert the RULE it produces.
+   */
+  it("steps UP to MAX when PRO's own automation would pass PRO's daily cap", () => {
+    // A day the visitor states in minutes, not a multiple of anything: filming
+    // is cheap and the other three legs are expensive, so Pro's automation
+    // multiplies their throughput far past 60 a day.
+    const day: EarningsFlowInput = {
+      videosPerDay: 20,
+      basePayPerVideo: 25,
+      minutesPerLeg: { ideate: 10, film: 2, edit: 20, post: 10 },
+    };
     const out = recommendPlan(
-      needs({ posted: perDay * DAYS_PER_MONTH, edited: 0, boosted: 0, deals: 1 }),
+      needs({ posted: 20 * DAYS_PER_MONTH, edited: 0, boosted: 0, deals: 1 }),
+      day,
     );
-    expect(out.postsPerDay).toBe(perDay);
-    expect(out.growthCeilingPerDay).toBeGreaterThan(PLAN_LIMITS.pro.postsPerDay);
+    expect(out.uncappedVideosPerDay.pro).toBe(
+      computePlanVideoDay(day, "pro").uncappedVideosPerDay,
+    );
+    expect(out.uncappedVideosPerDay.pro).toBeGreaterThan(
+      PLAN_LIMITS.pro.postsPerDay,
+    );
     expect(out.tiers.find((row) => row.tier === "pro")?.postsFit).toBe(false);
     expect(out.recommended).toBe("max");
   });
 
-  it("sizes the plan for the month Ripple gets them to, not the one stated", () => {
-    const out = recommendPlan(needs({ posted: 30, edited: 0, boosted: 0, deals: 1 }));
-    expect(out.growthFloorPerDay).toBe(out.postsPerDay * GROWTH_FLOOR);
-    expect(out.growthCeilingPerDay).toBe(out.postsPerDay * GROWTH_CEILING);
-    expect(GROWTH_CEILING).toBeGreaterThan(GROWTH_FLOOR);
+  it("stays on PRO when the day their answers imply is inside PRO's cap", () => {
+    // The owner's own default shape: five a day, 45 minutes a video. Pro takes
+    // ideation, editing and posting, so one video costs the ten minutes of
+    // filming and the day lands well under 60.
+    const day: EarningsFlowInput = {
+      videosPerDay: 5,
+      basePayPerVideo: 25,
+      minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
+    };
+    const out = recommendPlan(
+      needs({ posted: 5 * DAYS_PER_MONTH, edited: 10, boosted: 10, deals: 1 }),
+      day,
+    );
+    expect(out.uncappedVideosPerDay.pro).toBeLessThanOrEqual(
+      PLAN_LIMITS.pro.postsPerDay,
+    );
+    expect(out.recommended).toBe("pro");
+  });
+
+  it("sizes each tier against ITS OWN automation, not one shared number", () => {
+    // LITE keeps editing and ideation, so it gets a smaller day out of the
+    // same budget than PRO does. A recommender that used one figure for all
+    // three would be back to a multiplier by another name.
+    const day: EarningsFlowInput = {
+      videosPerDay: 5,
+      basePayPerVideo: 25,
+      minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
+    };
+    const out = recommendPlan(needs({ posted: 150, deals: 1 }), day);
+    expect(PLAN_AUTOMATED_LEGS.lite).not.toEqual(PLAN_AUTOMATED_LEGS.pro);
+    expect(out.uncappedVideosPerDay.lite).toBeLessThan(
+      out.uncappedVideosPerDay.pro,
+    );
+  });
+
+  it("falls back to the STATED day, never a multiple of it, with no answers", () => {
+    // ⛔ The whole point of the fallback: absent the earnings half there is no
+    // calculation to make, and inventing one is what was just deleted.
+    const out = recommendPlan(needs({ posted: 150, deals: 1 }));
+    for (const tier of SOLD_TIERS) {
+      expect(out.uncappedVideosPerDay[tier]).toBe(out.postsPerDay);
+    }
   });
 
   it("EXCLUDES LITE the moment any boosting is asked for", () => {
@@ -348,6 +406,42 @@ describe("LITE is never the recommendation, for any answer the flow can give", (
     expect(offenders).toEqual([]);
   });
 
+  /**
+   * ⛔ AND IT HOLDS WITH THE DERIVED DAY TOO, which is the sweep that matters
+   * after 2026-09-04. `postsFit` is computed from the visitor's four MINUTE
+   * answers now, not from a multiple of the stated day, so "never Lite" had to
+   * be re-proved against the new sizing rather than assumed to survive it.
+   */
+  it("never returns LITE for any answer set, minutes included", () => {
+    const MINUTES = [1, 5, 15, 45, 120];
+    const offenders: unknown[] = [];
+    let checked = 0;
+    for (const posted of POSTED) {
+      for (const edited of SUBSETS) {
+        for (const boosted of SUBSETS) {
+          for (const m of MINUTES) {
+            for (const videosPerDay of [1, 5, 30, 50]) {
+              const day: EarningsFlowInput = {
+                videosPerDay,
+                basePayPerVideo: 25,
+                minutesPerLeg: { ideate: m, film: m, edit: m, post: m },
+              };
+              const input = { posted, edited, boosted, deals: 1 };
+              checked += 1;
+              if (recommendPlan(input, day).recommended === "lite") {
+                offenders.push({ input, day });
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(
+      POSTED.length * SUBSETS.length * SUBSETS.length * MINUTES.length * 4,
+    );
+    expect(offenders).toEqual([]);
+  });
+
   it("always names a tier that is actually for sale", () => {
     for (const posted of POSTED) {
       for (const deals of DEALS) {
@@ -357,5 +451,52 @@ describe("LITE is never the recommendation, for any answer the flow can give", (
         expect(out.tiers.map((row) => row.tier)).toEqual([...SOLD_TIERS]);
       }
     }
+  });
+});
+
+/*
+ * ⬅️ "the growth band, and the ceiling on what it may promise" IS DELETED.
+ * It asserted `growthBand`, `GROWTH_FLOOR`, `GROWTH_CEILING` and
+ * `GROWTH_CAP_PER_DAY`, none of which exist any more: the realisation beat
+ * prints ONE number now, `computePlanVideoDay(answers, plan).videosPerDay`,
+ * which is already capped at that plan's own `postsPerDay`. The cap rule the
+ * block existed to protect ("never promise a day no plan can publish") is
+ * asserted in lib/__tests__/pricing-earnings.test.ts against the function that
+ * now applies it, and the four tests above assert the sizing it feeds.
+ */
+
+/**
+ * ⛳ WHAT THE BOOSTED HALF OF THEIR MONTH COSTS, ON ITS OWN.
+ *
+ * Owner, 2026-09-04: *"You have to explain stuff like boosted campaigns: what
+ * they mean, how many credits it costs per video, how many videos they could
+ * get out with the amount of credits, etc."* The plan beat says "you asked for
+ * N boosted videos, that is X credits", and X is this field.
+ */
+describe("boostedCredits — the premium posts alone", () => {
+  it("prices the premium rail through the SAME estimator, and nothing else", () => {
+    const needs: PlanNeeds = { posted: 150, edited: 40, boosted: 20, deals: 3 };
+    const out = recommendPlan(needs);
+    const premiumOnly = estimateCreditsFor({
+      premiumPosts: needs.boosted,
+      edits: 0,
+      platforms: out.platforms,
+    }).totalCredits;
+    expect(out.boostedCredits).toBe(premiumOnly);
+  });
+
+  it("⛔ EXCLUDES THE EDITS, which is the point of having it at all", () => {
+    // `creditsNeeded` carries the edits and any extra boosted deals too, so a
+    // sentence about the boosted videos alone cannot be built from it.
+    const withEdits = recommendPlan({ posted: 150, edited: 40, boosted: 20, deals: 3 });
+    const noEdits = recommendPlan({ posted: 150, edited: 0, boosted: 20, deals: 3 });
+    expect(withEdits.boostedCredits).toBe(noEdits.boostedCredits);
+    const pick = withEdits.tiers.find((t) => t.tier === withEdits.recommended)!;
+    expect(pick.creditsNeeded).toBeGreaterThan(withEdits.boostedCredits);
+  });
+
+  it("is zero when they asked for no boosting, so the copy can say so", () => {
+    const out = recommendPlan({ posted: 150, edited: 10, boosted: 0, deals: 2 });
+    expect(out.boostedCredits).toBe(0);
   });
 });

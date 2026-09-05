@@ -283,9 +283,41 @@ export const FLOW_SCREENS: readonly FlowScreen[] = [
   },
 ];
 
-/** The reveal is the screen after the last question. */
+/** The result chapter starts on the screen after the last question. */
 export const REVEAL_STEP = FLOW_SCREENS.length;
-export const TOTAL_SCREENS = FLOW_SCREENS.length + 1;
+
+/**
+ * ⛳ THE RESULT IS THREE BEATS, NOT ONE SCREEN (2026-09-04).
+ *
+ * Owner, on the reveal's top-right "See what each plan gets you" button:
+ * *"Why is there a button to go to the prices of the plans when, legit, the
+ * pricing cards are right under the thing? Either make it a separate page or a
+ * separate step after the conclusion where the pricing cards reveal
+ * themselves, or just remove these buttons or replace them somewhere else"*.
+ *
+ * The second option was taken, and it settles the button by making it
+ * unnecessary: the cards ARE the step after the conclusion, so there is
+ * nothing left to shortcut to. The chapter reads
+ *
+ *   jump   the realisation — how many more videos, in their own numbers
+ *   plan   the one plan that covers it, its price, and what boosting and
+ *          credits actually mean
+ *   cards  all three plans, with the billing toggle
+ *
+ * and each is reached with the same water move as every question
+ * (./water.ts), so the result is paced like the rest of the form instead of
+ * arriving as one long page.
+ *
+ * ⚠️ THE THIRD BEAT IS SURFACE-DEPENDENT AND `EarningsFlow` DECIDES, NOT THIS
+ * CONSTANT. `/pricing/decide` owns its own card view and passes `onExit`; it
+ * stops at `plan` and hands over. The landing passes its cards in and gets all
+ * three. See `EarningsFlow`'s `resultBeats`.
+ */
+export const RESULT_BEATS = ["jump", "plan", "cards"] as const;
+export type ResultBeat = (typeof RESULT_BEATS)[number];
+
+/** Every screen the LANDING shows: ten questions and the three result beats. */
+export const TOTAL_SCREENS = FLOW_SCREENS.length + RESULT_BEATS.length;
 
 /** Read one screen's current answer out of the answer set. */
 export function readField(all: FlowAnswers, field: ScreenField): number {

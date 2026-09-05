@@ -364,7 +364,10 @@ export const landing = {
 
   "flow.plan.heading": "Paket yang pas untuk sebulan kamu",
   "flow.plan.pick": "{plan} pilihannya.",
-  "flow.plan.scale": "Kamu bikin sekitar {perDay} video sehari. Ripple membawa kamu ke {low} sampai {high}, jadi {plan} yang pas.",
+  "flow.plan.why":
+    "{plan} bisa posting sampai {posts} sehari, cukup untuk {videos} sehari yang dibawanya untuk kamu.",
+  "flow.plan.whyMax":
+    "Kamu akan posting lebih dari {proPosts} sehari, batas Pro, jadi Max.",
   "flow.plan.needPosts": "Kamu posting {posts} video sebulan, sekitar {perDay} sehari",
   "flow.plan.needEdits": "{edits} di antaranya diedit untuk kamu oleh Ripple",
   "flow.plan.needBoosted": "{boosted} di antaranya diposting lewat deal boosted ({deals} deal)",
@@ -389,37 +392,116 @@ export const landing = {
   // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
   // Stripe. See en/landing/pricing.ts.
   "flow.plan.creditsTipLabel": "Kredit kamu bisa apa",
-  "flow.plan.creditsTip.videos":
-    "Kredit {credits} kamu cukup untuk sekitar {full} video yang diedit penuh, dipanaskan, dan diposting ke {platforms} platform, atau sekitar {boostOnly} video yang dipanaskan dan diposting ke {platforms} platform tanpa editing.",
+  "flow.plan.creditsTip.full":
+    "{full} video diedit, dihangatkan dan diposting ke {platforms} platform",
+  "flow.plan.creditsTip.boostOnly":
+    "{boostOnly} video dihangatkan dan diposting, tanpa editing",
   "flow.plan.creditsTip.free":
-    "Memposting ke semua platform tanpa warm-up dan tanpa editing itu gratis sampai {posts} posting per hari dan tidak memakai kredit.",
-  "flow.plan.creditsTip.packs":
-    "Butuh lebih? Makin besar paket kredit, makin murah harga per kreditnya.",
+    "Posting biasa gratis, sampai {posts} sehari",
   "flow.plan.recommended": "Direkomendasikan",
   "flow.plan.fits": "Cukup untuk sebulan kamu",
   "flow.plan.doesNotFit": "Tidak cukup untuk sebulan kamu",
-  "flow.plan.topUp":
-    "Kredit kamu kurang {short}. Top-up {pack} menambah {credits} dan itu sudah menutupinya.",
-  "flow.plan.assumption":
-    "Deal boosted dihitung dari porsi video kamu yang mau di-boost, dan tiap posting boosted dihargai di {platforms} platform.",
+  "flow.plan.boostedHeading":
+    "Apa itu boosted deal",
+  "flow.plan.boosted.what":
+    "Tim kami menghangatkan HP asli lalu menayangkan video kamu di {platforms} platform sekaligus.",
+  "flow.plan.creditsHeading":
+    "Kredit dipakai untuk apa",
+  "flow.plan.credits.packs":
+    "Butuh lagi? Paket kredit makin besar, makin murah per kreditnya.",
 
   "flow.reveal.withEyebrow": "Yang kamu hasilkan dengan Ripple, di {plan}",
   "flow.reveal.delta": "{amount} lebih setiap bulan",
   "flow.reveal.eyebrow": "Yang kamu hasilkan hari ini, sebelum Ripple",
-  "flow.reveal.hoursLine":
-    "Itu uang yang memang sudah kamu hasilkan, dan itu memakan {hours} jam kamu.",
-  "flow.reveal.videosLine":
-    "{videos} video dalam {days} hari, {minutes} menit per video.",
   "flow.reveal.impossibleDay":
     "Itu lebih dari satu hari kerja penuh dalam sehari. Coba cek lagi menitnya?",
   "flow.reveal.takes": "Ripple mengambil {saved} dari {total} menit itu.",
-  "flow.reveal.savingsHeading": "Yang dihemat tiap paket untuk kamu",
-  "flow.reveal.savingsRow": "{hours} jam hemat per bulan, senilai {amount}.",
-  "flow.reveal.savingsWarmup":
-    "Ditambah sekitar {minutes} menit pemanasan akun yang waktunya tidak pernah kamu keluarkan.",
   "flow.reveal.savingsTie":
     "Max menghasilkan sama seperti Pro sampai kamu posting lebih dari {posts} per hari. Di atas itu Pro sudah mentok dan Max terus jalan.",
-  "flow.reveal.seePlans": "Lihat apa yang kamu dapat di tiap paket",
+  "flow.result.plan":
+    "Paket kamu",
+  "flow.result.next.plan":
+    "Paket mana yang pas",
+  "flow.result.next.cards":
+    "Lihat semua paket",
+  "flow.jump.today":
+    "Sekarang kamu bikin {videos} video sehari.",
+  "flow.jump.hero":
+    "Dengan {plan} kamu bisa bikin {videos} sehari.",
+  "flow.jump.cap":
+    "{cap} sehari adalah batas posting {plan}, dan kami tidak akan menjanjikan angka yang tidak bisa diposting paket mana pun.",
+  "flow.plan.diagram.video":
+    "Video kamu",
+  "flow.plan.diagram.phones":
+    "HP Ripple",
+  "flow.plan.diagram.instagram":
+    "Instagram",
+  "flow.plan.diagram.tiktok":
+    "TikTok",
+  "flow.plan.diagram.youtube":
+    "YouTube",
+  "flow.plan.diagram.perPlatform":
+    "{credits} kredit",
+  "flow.plan.diagram.perVideo":
+    "{credits} kredit per video",
+  "flow.plan.tile.edit":
+    "Satu editan",
+  "flow.plan.tile.editCost":
+    "{credits} kredit per video",
+  "flow.plan.tile.boost":
+    "Satu boosted post",
+  "flow.plan.tile.boostCost":
+    "{credits} kredit per platform",
+  "flow.plan.bar.edits":
+    "{count} editan",
+  "flow.plan.bar.boosted":
+    "{count} video boosted",
+  "flow.plan.bar.left":
+    "Sisa: {edits} editan lagi atau {boosted} video boosted lagi",
+  "flow.plan.bar.topUp":
+    "{credits} dari paket kredit",
+  "flow.plan.freePosting":
+    "Posting biasa gratis, sampai {posts} sehari.",
+  "flow.jump.checkMinutes":
+    "Cek lagi menitmu.",
+  "flow.jump.timeHeading":
+    "Ke mana waktu satu video pergi",
+  "flow.jump.leg.ideate":
+    "Cari ide",
+  "flow.jump.leg.film":
+    "Syuting",
+  "flow.jump.leg.edit":
+    "Edit",
+  "flow.jump.leg.post":
+    "Warm-up dan posting",
+  "flow.jump.minutes":
+    "{minutes} mnt",
+  "flow.jump.rowToday":
+    "Sekarang",
+  "flow.jump.rowPlan":
+    "Dengan {plan}",
+  "flow.jump.rippleDoes":
+    "Ini dikerjakan Ripple",
+  "flow.jump.timeSummary":
+    "Sekarang satu video makan {today} menit. Di {plan} jadi {planMinutes}.",
+  "flow.jump.videosHeading":
+    "Video sehari",
+  "flow.jump.capMark":
+    "Dibatasi di {cap}",
+  "flow.jump.hoursBack":
+    "{hours} jam kembali sebulan.",
+  "flow.jump.moneyHeading":
+    "Berapa hasilnya",
+  "flow.cards.lead":
+    "{plan} yang kami pilih untuk sebulan kamu. Ini ketiganya.",
+  "flow.cards.billedYearly":
+    "Ditagih tahunan, ${total} setahun, hemat {percent}%",
+  "flow.cards.monthly":
+    "Bulanan",
+  "flow.cards.yearly":
+    "Tahunan",
+  "flow.cards.intervalAria":
+    "Tampilkan harga tahunan, bukan bulanan",
 
   "flow.back": "Kembali",
   "flow.next": "Lanjut",

@@ -56,9 +56,10 @@
  *   • LITE is never the pick. It stays a sold tier, stays on the cards and
  *     stays a column in `tiers` so the reader can see it lose. It is simply
  *     not a candidate. See {@link RECOMMENDABLE_TIERS}.
- *   • The posting volume is judged at the SCALED month, not the stated one.
- *     Five a day is not a five-a-day plan, it is a ten to twenty a day plan.
- *     See {@link GROWTH_FLOOR} / {@link GROWTH_CEILING}.
+ *   • The posting volume is judged at the month RIPPLE GETS THEM TO, not the
+ *     stated one — and that month is computed from their own four minute
+ *     answers, never from a multiplier. See the note above
+ *     {@link RECOMMENDABLE_TIERS} and `computePlanVideoDay`.
  */
 import {
   BOOSTED_CAMPAIGN_CEILING,
@@ -75,7 +76,12 @@ import {
   recommendPack,
   type CreditPack,
 } from "@/lib/credits/packs";
-import { DAYS_PER_MONTH, FLOW_DEFAULTS } from "@/lib/landing/earnings-flow";
+import {
+  DAYS_PER_MONTH,
+  FLOW_DEFAULTS,
+  computePlanVideoDay,
+  type EarningsFlowInput,
+} from "@/lib/landing/earnings-flow";
 import { SOLD_TIERS, type SoldTier } from "@/lib/pricing-display";
 import type { PlanTier } from "@/lib/plan-tiers";
 import type { Plan as PrismaPlan } from "@prisma/client";
@@ -189,26 +195,30 @@ export function parseNeeds(raw: unknown): PlanNeeds | null {
    ══════════════════════════════════════════════════════════════════════════ */
 
 /**
- * The low end of the lift: Ripple doubles the day. The owner's own example is
- * *"making 5 videos a day, Ripple will help them make 10 videos, 20 videos a
- * day"* — ten is this floor, twenty is {@link GROWTH_CEILING}.
- */
-export const GROWTH_FLOOR = 2;
-
-/**
- * The high end, and the one the SIZING uses. A plan that only covers today's
- * output is the wrong plan the week it works, so posts a day is checked at the
- * top of the band, not the bottom.
+ * ⬅️ `GROWTH_FLOOR`, `GROWTH_CEILING` AND `growthBand` ARE DELETED (2026-09-04).
  *
- * Written as twice the floor because this file may not spell out a bare
- * numeral (`__tests__/flow-recommender-has-no-literals.guard.test.ts`), and
- * because that is what it IS: the owner's 10, doubled again, is his 20.
+ * They multiplied the stated day by 2 and by 4 to size the plan, off the
+ * owner's own illustration (*"making 5 videos a day, Ripple will help them
+ * make 10 videos, 20 videos a day"*). Reading the result back, he rejected the
+ * multiplier outright: *"is the 10-20 number the calculation or is the amount
+ * you set as default? You shouldnt use default numbers, use calculations from
+ * the quesitons"*, and then named the calculation he wanted: *"for the typeform
+ * are you calculating how many more posts they could make with pro and max by
+ * using their recording time, and then subtracting their editing time, warmup
+ * time, inspo time since ripple covers it?"*
  *
- * ⛳ THIS IS THE THRESHOLD THAT PICKS MAX ON VOLUME ALONE. A stated day past
- * `PLAN_LIMITS.pro.postsPerDay / GROWTH_CEILING` (60 / 4, so 16 videos a day
- * and up) scales past what PRO may post, and MAX is the only tier left.
+ * Yes — that is {@link computePlanVideoDay} (lib/landing/earnings-flow.ts). It
+ * keeps the time budget the visitor stated and re-prices one video with the
+ * legs THIS plan automates removed, so two creators with the same output and
+ * different edit times no longer get the same promise. `recommendPlan` takes
+ * that day as its optional second argument and sizes `postsFit` against it.
+ *
+ * ⚠️ WHY OPTIONAL. `PlanNeeds` is the four PLAN questions and it is all a
+ * caller has when the earnings half is not on hand. Without the day there is
+ * no calculation to make, so the fit falls back to the day the visitor stated
+ * (`postsPerDay`) and NOT to a multiple of it — a default wearing a
+ * calculation's clothes is the thing that was just deleted.
  */
-export const GROWTH_CEILING = GROWTH_FLOOR + GROWTH_FLOOR;
 
 /**
  * The tiers the recommender may PICK. Owner, 2026-09-04: *"it should never
@@ -269,15 +279,29 @@ export interface Recommendation {
   needs: PlanNeeds;
   /** Posts a day today, rounded up. What the visitor told us. */
   postsPerDay: number;
-  /** `postsPerDay * GROWTH_FLOOR` — the low end of what Ripple gets them to. */
-  growthFloorPerDay: number;
   /**
-   * `postsPerDay * GROWTH_CEILING` — the high end, and the figure the plan is
-   * actually sized against. This is what `postsFit` compares to the cap.
+   * Videos a day each tier's automation fits into the time budget the visitor
+   * stated, BEFORE that tier's posting limit is applied — the figure
+   * `postsFit` compares against the cap. Keyed by tier because the answer
+   * genuinely differs: Lite leaves editing and ideation in the creator's
+   * hands, Pro and Max take both.
+   *
+   * ⛔ NOT A MULTIPLE OF ANYTHING. It is `computePlanVideoDay(...).
+   * uncappedVideosPerDay` when the earnings answers were supplied, and the
+   * stated day itself when they were not. See the note above
+   * {@link RECOMMENDABLE_TIERS}.
    */
-  growthCeilingPerDay: number;
+  uncappedVideosPerDay: Readonly<Record<SoldTier, number>>;
   /** Deals that must be boosted. See the module header for the derivation. */
   boostedDeals: number;
+  /**
+   * Credits the BOOSTED half of their month costs, alone — the premium posts
+   * and nothing else. The plan beat says "you asked for {n} boosted videos,
+   * that is {these} credits", and separating it from `creditsNeeded` (which
+   * also carries the edits and the extra boosted deals) is what lets that
+   * sentence be true.
+   */
+  boostedCredits: number;
   /** Platforms assumed per boosted post, so the screen can label it. */
   platforms: number;
   /** One row per sold tier, in ascending order. The screen shows all three. */
@@ -295,7 +319,7 @@ export interface Recommendation {
  *
  * A tier fits when ALL of these hold:
  *   1. the deal count is within `PLAN_LIMITS[tier].campaigns`
- *   2. the SCALED posts a day (`growthCeilingPerDay`) is within
+ *   2. the DERIVED posts a day (`uncappedVideosPerDay[tier]`) is within
  *      `PLAN_LIMITS[tier].postsPerDay`
  *   3. if they want any boosting, the tier may boost, and the derived boosted
  *      DEAL count is within `BOOSTED_CAMPAIGN_CEILING`
@@ -311,16 +335,33 @@ export interface Recommendation {
  * ⚠️ "SMALLEST" MEANS SMALLEST OF {@link RECOMMENDABLE_TIERS}, so the floor is
  * PRO. A month that would once have landed on LITE lands on PRO now.
  */
-export function recommendPlan(input: PlanNeeds): Recommendation {
+export function recommendPlan(
+  input: PlanNeeds,
+  day?: EarningsFlowInput,
+): Recommendation {
   const needs = clampNeeds(input);
   const postsPerDay = Math.ceil(needs.posted / DAYS_PER_MONTH);
-  const growthFloorPerDay = postsPerDay * GROWTH_FLOOR;
-  const growthCeilingPerDay = postsPerDay * GROWTH_CEILING;
+  /**
+   * ⛳ THE DAY EACH TIER GETS THEM TO, out of the four minute answers. When the
+   * earnings half is absent there is nothing to compute from and the stated
+   * day stands in — never a multiple of it.
+   */
+  const uncappedVideosPerDay = Object.fromEntries(
+    SOLD_TIERS.map((tier) => [
+      tier,
+      day ? computePlanVideoDay(day, tier).uncappedVideosPerDay : postsPerDay,
+    ]),
+  ) as Record<SoldTier, number>;
   const boostedDeals =
     needs.posted > 0 && needs.boosted > 0
       ? Math.min(needs.deals, Math.ceil((needs.deals * needs.boosted) / needs.posted))
       : 0;
   const platforms = DEFAULT_PLATFORM_COUNT;
+  const boostedCredits = estimateCreditsFor({
+    premiumPosts: needs.boosted,
+    edits: 0,
+    platforms,
+  }).totalCredits;
 
   const tiers: TierFit[] = SOLD_TIERS.map((tier) => {
     const key = tierKey(tier);
@@ -344,8 +385,10 @@ export function recommendPlan(input: PlanNeeds): Recommendation {
       usage.totalCredits + extraBoostedDeals * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
 
     const dealsFit = needs.deals <= limits.campaigns;
-    // ⚠️ THE SCALED DAY, NOT THE STATED ONE. See the module header.
-    const postsFit = growthCeilingPerDay <= limits.postsPerDay;
+    // ⚠️ THE DERIVED DAY, NOT THE STATED ONE. This is what makes a big answer
+    // land on MAX: when Pro's own automation would put them past 60 posts a
+    // day, Pro does not fit and Max is the tier left standing.
+    const postsFit = uncappedVideosPerDay[tier] <= limits.postsPerDay;
     const boostedFit = needs.boosted === 0 || boostedDeals <= boostedCeiling;
     const creditsFit = creditsNeeded <= creditsIncluded;
     const capsFit = dealsFit && postsFit && boostedFit && editingFit;
@@ -380,9 +423,9 @@ export function recommendPlan(input: PlanNeeds): Recommendation {
   return {
     needs,
     postsPerDay,
-    growthFloorPerDay,
-    growthCeilingPerDay,
+    uncappedVideosPerDay,
     boostedDeals,
+    boostedCredits,
     platforms,
     tiers,
     recommended: pick.tier,

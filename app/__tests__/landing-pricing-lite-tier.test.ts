@@ -72,9 +72,22 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     // If the section markers are ever renamed, every other test here would
     // vacuously pass against an empty string. Fail loudly instead.
     expect(pricingSection.length).toBeGreaterThan(1000);
-    // ⬅️ Was the billing toggle's aria label; the toggle is gone (see the
-    // "actual price" test below). The cost eyebrow is the other fixed marker.
-    expect(pricingSection).toContain('t("pricing.costEyebrow")');
+    /*
+     * ⬅️ THE MARKER MOVED TWICE, AND BOTH MOVES WERE THE OWNER'S.
+     * It was the billing toggle's aria label; the toggle was deleted on
+     * 2026-09-04 when both prices printed on every card. Then it was
+     * `pricing.costEyebrow` — which has now moved INTO the flow, because the
+     * cards became a step of the result chapter and that step carries the
+     * eyebrow (*"a separate step after the conclusion where the pricing cards
+     * reveal themselves"*). Printing it here as well would be two copies of
+     * "And what it costs" a few pixels apart.
+     *
+     * The fixed marker is the toggle again, because it is back: *"Also I don't
+     * see the yearly toggle to get to the yearly prices."*
+     */
+    expect(pricingSection).toContain('t("flow.cards.monthly")');
+    expect(pricingSection).toContain('t("flow.cards.yearly")');
+    expect(pricingSection).not.toContain('t("pricing.costEyebrow")');
     expect(landing["pricing.costEyebrow"]).toBe("And what it costs");
   });
 
@@ -645,8 +658,12 @@ describe("the flow comes first and the price comes after it", () => {
     // ⬅️ The trial card used to sit between `cost` and `cards` and is gone
     // (2026-09-01); the trial is the Max button now, which is INSIDE the grid,
     // so there is no fourth position left to assert.
+    // ⬅️ THE MIDDLE MARKER IS THE INTERVAL TOGGLE (2026-09-04). The cost
+    // eyebrow moved into the flow with the cards' own step; the toggle is what
+    // now stands between the flow and the grid, and it is the control the
+    // owner asked for back (*"I don't see the yearly toggle"*).
     const flow = pricingSection.indexOf("<EarningsFlow");
-    const cost = pricingSection.indexOf('t("pricing.costEyebrow")');
+    const cost = pricingSection.indexOf('t("flow.cards.monthly")');
     const cards = pricingSection.indexOf("md:grid-cols-3");
     expect(flow).toBeGreaterThan(-1);
     expect(flow).toBeLessThan(cost);
@@ -718,12 +735,25 @@ describe("the numbers those cards will print", () => {
     }
     // The monthly list price is the big number, with "/mo" beside it, and the
     // yearly price is the one line under it — both from PRICING.
-    expect(pricingCode).toContain("formatPrice(PRICING[card.key].monthly)");
-    expect(pricingCode).toContain("formatPrice(PRICING[card.key].yearlyMonthly)");
+    /*
+     * ⬅️ THE BIG NUMBER FOLLOWS THE TOGGLE NOW (2026-09-04, later the same
+     * day): *"Also I don't see the yearly toggle to get to the yearly
+     * prices."* So it is `yearly ? yearlyMonthly : monthly` rather than a
+     * single expression, and the assertion is the property that mattered all
+     * along — BOTH figures come out of `PRICING` and through `formatPrice`,
+     * and neither is typed.
+     */
+    expect(pricingCode).toContain("PRICING[card.key].monthly");
+    expect(pricingCode).toContain("PRICING[card.key].yearlyMonthly");
+    expect(pricingCode).toMatch(/formatPrice\(\s*\n?\s*yearly/);
     expect(landing["pricing.perMonthUnit"]).toBe("/mo");
     expect(landing["pricing.yearlyBilling"]).toContain("{monthly}");
     expect(landing["pricing.yearlyBilling"]).toContain("{total}");
     expect(landing["pricing.yearlyBilling"]).toContain("{percent}");
+    // The yearly view's own sub-line: no "or $X/mo billed yearly" under a
+    // number that already IS the yearly one.
+    expect(landing["flow.cards.billedYearly"]).toContain("{total}");
+    expect(landing["flow.cards.billedYearly"]).toContain("{percent}");
     // No sentence under the name: the tagline key is gone with its element.
     expect(pricingCode).not.toContain("planTagline");
     expect(landing).not.toHaveProperty("plan.tagline.lite");

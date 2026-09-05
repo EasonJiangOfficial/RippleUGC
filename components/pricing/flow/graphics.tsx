@@ -1,0 +1,703 @@
+"use client";
+
+/**
+ * THE RESULT CHAPTER'S GRAPHICS — every explainer that used to be a sentence.
+ *
+ * Owner, 2026-09-04, reading the first build of the chapter: *"all this is too
+ * wordy it needs to be expressed with graphics and ui better"* and *"and
+ * more"*. What he was pointing at was a beat made of bullet lists: six lines
+ * about boosted deals, three about where the extra videos come from, two boxes
+ * of "what each plan saves you". Every fact in them was true and derived; the
+ * form of it was a paragraph wearing a tick.
+ *
+ * So each one became a picture that CARRIES its numbers, with at most one line
+ * of copy above it. The rule this file is written to, and the one to judge a
+ * change here by: **if a viewer has to read a sentence to understand the
+ * graphic, the graphic failed.**
+ *
+ * ═══ WHAT THESE ARE NOT ════════════════════════════════════════════════════
+ * No canvas, no chart library, no new dependency — divs and one inline SVG
+ * path set that already ships (`components/ui/PlatformIcon`). A landing page
+ * that pulls a charting bundle to draw four bars has bought a megabyte to say
+ * "18".
+ *
+ * ═══ EVERY NUMBER ARRIVES AS A PROP, AND IS NEVER COMPUTED HERE ════════════
+ * The beats derive from `computePlanVideoDay`, `creditBreakdown` and
+ * `recommendPlan`; this file draws what it is handed. That is what stops a
+ * graphic and the sentence beside it quoting two different figures, which is
+ * the single failure mode a "graphics, not prose" rebuild invites.
+ *
+ * ═══ COLOUR, RADIUS, MOTION ════════════════════════════════════════════════
+ * Tokens only. This surface is the loud (Klein / navy) plate, so the whole
+ * vocabulary is `--loud-text`, `--loud-muted`, `--loud-link`, `--loud-border`,
+ * `--loud-hairline` and white alphas mixed with `color-mix` (Tailwind cannot
+ * slash-alpha a `var()`, and `__tests__/design/opacity-modifier-on-var-is-
+ * dead-css.test.ts` is the guard that says so). Radius comes from the five
+ * named tokens.
+ *
+ * MOTION: none of its own. Every graphic is a direct child of the reveal
+ * screen, so app/globals.css's `flow-part-in` stagger carries it in on the
+ * water move's own beat, and the reduced-motion block that kills that stagger
+ * kills this too. ⛔ Do not add a transition here: "one water move per Next"
+ * (DESIGN.md, "The typeform is the floor") is a budget, not a default.
+ */
+/*
+ * ⛔ `YouTubeIcon` FROM components/ui/PlatformIcon IS DELIBERATELY NOT USED
+ * HERE, and it is the one place in this file that reaches past a token. That
+ * component hard-codes `fill="#FF0000"` on purpose (its own comment says so:
+ * "so the badge always renders correctly on any background"), which is right
+ * for a connected-account badge and wrong on the Klein plate, where a brand
+ * red is the only non-token colour on the screen. lucide's `Youtube` and
+ * `Instagram` are stroked and take `currentColor`, so the three marks read as
+ * one set. `TikTokIcon` has no lucide equivalent and IS `currentColor`; it is
+ * drawn a size smaller because a filled glyph carries more optical weight than
+ * a stroked one at the same box.
+ */
+import {
+  Check,
+  ArrowRight,
+  Scissors,
+  Radio,
+  Play,
+  Instagram,
+  Youtube,
+} from "lucide-react";
+import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
+import type { VideoLeg } from "@/lib/landing/earnings-flow";
+
+/* ══════════════════════════════════════════════════════════════════════════
+   SHARED SCAFFOLDING
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/** One graphic's heading. Mono micro eyebrow, the same one the beats wear. */
+export function GraphicHeading({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="inline-flex items-center gap-1.5 font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]">
+      {children}
+    </p>
+  );
+}
+
+/** White at N% on the loud plate. The one tint idiom this file uses. */
+function ink(percent: number): string {
+  return `color-mix(in srgb, var(--loud-text) ${percent}%, transparent)`;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   BEAT ONE (a) — WHERE A VIDEO'S TIME GOES
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * The leg the plan does NOT take is the only one still filled in.
+ *
+ * Two rows on one scale, four segments each, widths in proportion to the
+ * visitor's own minutes. On the "With {plan}" row the legs Ripple covers are
+ * drawn HOLLOW with a tick, so the ink collapses onto filming and the reader
+ * sees the shrink rather than reads about it.
+ *
+ * ⚠️ ONE SCALE FOR BOTH ROWS. Re-normalising the second row to its own total
+ * would draw a full-width bar for a ten-minute video and say the opposite of
+ * what the graphic is for.
+ *
+ * ⚠️ THE MINUTE LABEL LIVES IN THE LEGEND, NOT IN THE SEGMENT. A five-minute
+ * leg of a twenty-minute video is 25% of the bar, which at 390px is ~70px and
+ * fine — but a one-minute leg is 14px and would clip its own number. The
+ * legend carries name + minutes once, at a size that is always legible, and
+ * the bar carries proportion. `title` puts the pair back on hover for a
+ * pointer user, and `aria-hidden` keeps the bar out of the a11y tree because
+ * the legend already said all of it.
+ */
+export function TimeSplit({
+  t,
+  legs,
+  covered,
+  planName,
+  todayMinutes,
+  planMinutes,
+}: {
+  t: Translator<"landing">;
+  /** In the order they happen: ideate, film, edit, post. */
+  legs: readonly { leg: VideoLeg; minutes: number }[];
+  /** The legs this plan automates. */
+  covered: readonly VideoLeg[];
+  planName: string;
+  todayMinutes: number;
+  planMinutes: number;
+}) {
+  const LEG_LABEL: Record<VideoLeg, MessageKey<"landing">> = {
+    ideate: "flow.jump.leg.ideate",
+    film: "flow.jump.leg.film",
+    edit: "flow.jump.leg.edit",
+    post: "flow.jump.leg.post",
+  };
+  const Bar = ({ hollow }: { hollow: boolean }) => (
+    <div
+      aria-hidden="true"
+      /* ⚠️ NO OUTER BORDER ON THE HOLLOW ROW. A box drawn round the whole bar
+         makes both rows the same object and the shrink stops being visible —
+         which is the entire claim of this graphic. The filled row keeps its
+         frame; the plan row is ink plus ghosts. */
+      className="flex h-12 w-full overflow-hidden"
+      style={
+        hollow ? undefined : { border: `1px solid var(--loud-hairline)` }
+      }
+    >
+      {legs.map(({ leg, minutes }) => {
+        const off = hollow && covered.includes(leg);
+        return (
+          <div
+            key={leg}
+            title={`${t(LEG_LABEL[leg])} ${t("flow.jump.minutes", { minutes })}`}
+            className="relative flex items-center justify-center"
+            style={{
+              flexGrow: Math.max(minutes, 0),
+              flexBasis: 0,
+              minWidth: minutes > 0 ? "2px" : 0,
+              // Filming is the leg Ripple never takes, so it is the heaviest
+              // ink on both rows and the only ink left on the second.
+              background: off ? "transparent" : ink(leg === "film" ? 92 : 45),
+              border: off ? `1px dashed var(--loud-hairline)` : undefined,
+              borderInlineEnd: off ? undefined : `1px solid var(--loud)`,
+            }}
+          >
+            {off ? (
+              <Check
+                className="h-3 w-3 shrink-0 text-[var(--loud-link)]"
+                aria-hidden="true"
+              />
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  /**
+   * ⚠️ THE ROW STACKS AT 390 AND IT IS NOT OPTIONAL. Side by side, a 120px
+   * label and a 72px total leave ~120px of bar on a phone, in which a
+   * five-minute leg is 30px — the graphic stops being one. Stacked, the label
+   * and the total share one line and the bar takes the full width.
+   */
+  const Row = ({
+    label,
+    minutes,
+    hollow,
+  }: {
+    label: string;
+    minutes: number;
+    hollow: boolean;
+  }) => (
+    <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
+      <div className="flex items-baseline justify-between gap-3 sm:contents">
+        <p className="text-body-sm text-[var(--loud-muted)] sm:w-[7.5rem] sm:shrink-0">
+          {label}
+        </p>
+        <p
+          className="nums text-body-sm font-semibold text-[var(--loud-text)] sm:order-last sm:w-[4.5rem] sm:shrink-0 sm:text-end"
+          dir="ltr"
+        >
+          {t("flow.jump.minutes", { minutes })}
+        </p>
+      </div>
+      <Bar hollow={hollow} />
+    </div>
+  );
+
+  return (
+    <div data-flow-timesplit="">
+      {/* The key. Name and minutes once, at a size that never clips. */}
+      <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+        {legs.map(({ leg, minutes }) => (
+          <li
+            key={leg}
+            className="nums flex flex-wrap items-baseline gap-x-2 text-body-sm text-[var(--loud-muted)]"
+          >
+            <span
+              aria-hidden="true"
+              className="h-2.5 w-2.5 shrink-0 self-center"
+              style={{
+                background: leg === "film" ? ink(92) : ink(45),
+                outline: covered.includes(leg)
+                  ? `1px solid var(--loud-link)`
+                  : undefined,
+              }}
+            />
+            <span className="text-[var(--loud-text)]">{t(LEG_LABEL[leg])}</span>
+            <span dir="ltr">{t("flow.jump.minutes", { minutes })}</span>
+          </li>
+        ))}
+      </ul>
+
+      <div className="mt-5 flex flex-col gap-4">
+        <Row
+          label={t("flow.jump.rowToday")}
+          minutes={todayMinutes}
+          hollow={false}
+        />
+        <Row
+          label={t("flow.jump.rowPlan", { plan: planName })}
+          minutes={planMinutes}
+          hollow
+        />
+      </div>
+
+      <p className="mt-3 inline-flex items-center gap-2 text-body-sm text-[var(--loud-muted)]">
+        <Check
+          className="h-3 w-3 shrink-0 text-[var(--loud-link)]"
+          aria-hidden="true"
+        />
+        {t("flow.jump.rippleDoes")}
+      </p>
+      {/* The scale is stated for a screen reader, which cannot see a width. */}
+      <p className="sr-only">
+        {t("flow.jump.timeSummary", {
+          today: todayMinutes,
+          plan: planName,
+          planMinutes,
+        })}
+      </p>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   BEAT ONE (b) — VIDEOS A DAY
+   ══════════════════════════════════════════════════════════════════════════ */
+
+export interface DayColumn {
+  key: string;
+  label: string;
+  videos: number;
+  /** The plan's own posting ceiling, when this column is a plan. */
+  cap?: number;
+  /** True when {@link DayColumn.cap} is what held the figure down. */
+  capped?: boolean;
+  recommended?: boolean;
+}
+
+/**
+ * Today against each plan, as four figures on one axis.
+ *
+ * ⚠️ THE BAR IS SCALED ACROSS ALL FOUR COLUMNS, so the recommended plan's lead
+ * is a LENGTH and not a number the reader has to subtract. The cap marker is a
+ * dashed rule at that plan's own ceiling, drawn only where the ceiling
+ * actually bit — an ungrounded line on a column that never reached it would
+ * read as a threat rather than as an explanation.
+ */
+export function VideosADay({
+  t,
+  columns,
+}: {
+  t: Translator<"landing">;
+  columns: readonly DayColumn[];
+}) {
+  const peak = Math.max(1, ...columns.map((c) => c.videos));
+  return (
+    <div
+      data-flow-videos=""
+      className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4"
+    >
+      {columns.map((c) => {
+        const height = Math.max(3, Math.round((c.videos / peak) * 100));
+        const capAt =
+          c.capped && c.cap
+            ? Math.min(100, Math.round((c.cap / peak) * 100))
+            : null;
+        return (
+          <div key={c.key} data-day-column={c.key} className="flex flex-col">
+            {/* The figure first: it is the thing being compared. */}
+            <p
+              className={`nums font-display font-[700] leading-[0.85] tracking-[-0.02em] text-[clamp(2rem,4.5vw,3.25rem)] ${
+                c.recommended
+                  ? "text-[var(--loud-link)]"
+                  : "text-[var(--loud-text)]"
+              }`}
+              dir="ltr"
+            >
+              {c.videos}
+            </p>
+            <p className="mt-1 text-body-sm text-[var(--loud-muted)]">
+              {c.label}
+            </p>
+            {/*
+              THE BAR, AND IT HAS A TRACK. `aria-hidden`: the figure above IS
+              the value. ⚠️ A bare fill with no track reads as a tally mark
+              rather than as a measurement — measured at 1440, a 10px stub
+              against an empty column said nothing at all. The track is the
+              full height at a faint ink, so a short bar is visibly short
+              AGAINST something instead of merely small.
+            */}
+            {/* ⚠️ THE BAR TAKES THE COLUMN, capped at 8rem. A 24px bar in a
+                250px column is the blank-half layout the owner keeps flagging,
+                and a bar that thin reads as a tally mark rather than as a
+                measurement. */}
+            <div
+              aria-hidden="true"
+              className="relative mt-4 h-20 w-full max-w-[8rem]"
+            >
+              <div
+                className="absolute inset-x-0 bottom-0 top-0"
+                style={{ background: ink(8) }}
+              />
+              <div
+                className="absolute inset-x-0 bottom-0"
+                style={{
+                  height: `${height}%`,
+                  background: c.recommended ? "var(--loud-link)" : ink(60),
+                }}
+              />
+              {/*
+                THE CAP MARKER. ⚠️ A SHORT RULE, NOT A FULL-WIDTH ONE: drawn
+                across the column it reads as a divider between rows rather
+                than as a ceiling on this bar.
+              */}
+              {capAt !== null ? (
+                <div
+                  className="absolute inset-x-0"
+                  style={{
+                    bottom: `${capAt}%`,
+                    borderTop: `1px dashed var(--loud-text)`,
+                  }}
+                />
+              ) : null}
+            </div>
+            {c.capped && c.cap ? (
+              <p className="nums mt-2 text-micro uppercase tracking-[0.12em] text-[var(--loud-muted)]">
+                {t("flow.jump.capMark", { cap: c.cap })}
+              </p>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   BEAT ONE (c) — THE MONEY, AS TWO FIGURES
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * Today and with the plan, side by side, and nothing else.
+ *
+ * ⛔ NOT `--color-success`. app/globals.css states the rule outright,
+ * "--color-success must never be used to say money", and 2.92:1 on `--loud` in
+ * Day would fail a contrast floor even if it did not.
+ */
+export function MoneyPair({
+  todayLabel,
+  today,
+  planLabel,
+  withPlan,
+}: {
+  todayLabel: string;
+  /** A node, so the beat can hand the today figure its one count-up. */
+  today: React.ReactNode;
+  planLabel: string;
+  withPlan: React.ReactNode;
+}) {
+  return (
+    <dl
+      data-flow-money=""
+      className="mt-5 grid grid-cols-1 gap-6 sm:grid-cols-2"
+    >
+      {[
+        { key: "today", label: todayLabel, value: today, lead: false },
+        { key: "plan", label: planLabel, value: withPlan, lead: true },
+      ].map((f) => (
+        <div key={f.key} data-money-figure={f.key}>
+          <dt className="text-body-sm text-[var(--loud-muted)]">{f.label}</dt>
+          <dd
+            /* ⚠️ THE NAME IS KEPT ON THE **TODAY** FIGURE. It is the one that
+               counts up (see `CountUp` in EarningsFlow.tsx) and the one the
+               reduced-motion test reads; renaming it would silently retarget
+               that assertion at an element that never animated. */
+            {...(f.lead ? {} : { "data-reveal-hero": "" })}
+            className={`nums mt-2 font-display font-[700] leading-[0.9] tracking-[-0.02em] text-[clamp(2.25rem,5vw,3.75rem)] ${
+              f.lead ? "text-[var(--loud-link)]" : "text-[var(--loud-text)]"
+            }`}
+            dir="ltr"
+          >
+            {f.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   BEAT TWO (a) — WHAT A BOOSTED DEAL IS
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/** One node of the boosted diagram: a glyph in a box, with a caption under it. */
+function Node({
+  children,
+  caption,
+  badge,
+}: {
+  children: React.ReactNode;
+  caption: string;
+  badge?: string;
+}) {
+  return (
+    <div className="flex w-[5.5rem] shrink-0 flex-col items-center gap-2 text-center">
+      <div
+        className="flex h-14 w-14 items-center justify-center rounded-xl text-[var(--loud-text)]"
+        style={{
+          border: `1px solid var(--loud-hairline)`,
+          background: ink(8),
+        }}
+      >
+        {children}
+      </div>
+      <p className="text-body-sm leading-tight text-[var(--loud-muted)]">
+        {caption}
+      </p>
+      {badge ? (
+        <p
+          className="nums rounded-full px-2 py-0.5 text-micro font-semibold text-[var(--loud-text)]"
+          style={{ background: ink(14) }}
+          dir="ltr"
+        >
+          {badge}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function Arrow() {
+  return (
+    <ArrowRight
+      className="h-4 w-4 shrink-0 text-[var(--loud-muted)] rtl:-scale-x-100"
+      aria-hidden="true"
+    />
+  );
+}
+
+/**
+ * Your video → Ripple's phones → three platforms, with the per-platform price
+ * under each mark and the per-video total at the end.
+ *
+ * That is the whole of the owner's *"explain stuff like boosted campaigns:
+ * what they mean, how many credits it costs per video"*, in one look. The six
+ * sentences it replaced said the same thing in the order a lawyer would.
+ *
+ * ⚠️ THE PLATFORM MARKS ARE THE PRODUCT'S OWN. `components/ui/PlatformIcon`
+ * is what the dashboard draws; a second set of brand glyphs on the marketing
+ * surface is how two surfaces start disagreeing about which platforms exist.
+ *
+ * ⚠️ MOBILE WRAPS TO TWO ROWS by design (`flex-wrap`): at 390 the five nodes
+ * and their arrows do not fit on one line, and shrinking the glyphs to make
+ * them fit would put a 28px brand mark on a phone.
+ */
+export function BoostedDiagram({
+  t,
+  perPlatform,
+  perVideo,
+}: {
+  t: Translator<"landing">;
+  /** Credits ONE boosted post costs on ONE platform. */
+  perPlatform: string;
+  /** Credits one boosted video costs across all of them. */
+  perVideo: string;
+}) {
+  /**
+   * ⚠️ THE CAPTION KEY IS A LITERAL PER ROW, not `\`flow.plan.diagram.${key}\``.
+   * A template-literal message key is unchecked against the catalogue and
+   * invisible to `__tests__/design/editor-surface-is-translated.test.ts`, which
+   * is how a missing translation ships as raw braces.
+   */
+  const marks: readonly {
+    key: string;
+    label: MessageKey<"landing">;
+    Icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { key: "instagram", label: "flow.plan.diagram.instagram", Icon: Instagram },
+    { key: "tiktok", label: "flow.plan.diagram.tiktok", Icon: TikTokIcon },
+    { key: "youtube", label: "flow.plan.diagram.youtube", Icon: Youtube },
+  ];
+  return (
+    <div
+      data-flow-boosted-diagram=""
+      className="mt-5 flex flex-wrap items-start gap-x-3 gap-y-5"
+    >
+      <Node caption={t("flow.plan.diagram.video")}>
+        <Play className="h-6 w-6" aria-hidden="true" />
+      </Node>
+      <div className="flex h-14 items-center">
+        <Arrow />
+      </div>
+      <Node caption={t("flow.plan.diagram.phones")}>
+        <Radio className="h-6 w-6" aria-hidden="true" />
+      </Node>
+      <div className="flex h-14 items-center">
+        <Arrow />
+      </div>
+      {marks.map(({ key, label, Icon }) => (
+        <Node
+          key={key}
+          caption={t(label)}
+          badge={t("flow.plan.diagram.perPlatform", { credits: perPlatform })}
+        >
+          <Icon className={key === "tiktok" ? "h-5 w-5" : "h-6 w-6"} />
+        </Node>
+      ))}
+      <div className="flex min-h-14 items-center">
+        <p
+          className="nums rounded-full px-3 py-1.5 text-body-sm font-semibold text-[var(--loud-text)]"
+          style={{ border: `1px solid var(--loud-border)` }}
+          dir="ltr"
+        >
+          {t("flow.plan.diagram.perVideo", { credits: perVideo })}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   BEAT TWO (b) — WHAT CREDITS BUY, AND WHERE THEIRS GO
+   ══════════════════════════════════════════════════════════════════════════ */
+
+export interface CreditSegment {
+  key: "edits" | "boosted" | "left";
+  credits: number;
+  label: string;
+}
+
+/**
+ * Two price tiles, then one bar of THEIR month.
+ *
+ * The tiles are the unit prices — an edit and a boosted post, the only two
+ * things credits pay for. The bar under them is the plan's whole monthly
+ * allotment split by what the visitor's own answers spend, with the leftover
+ * said in what it could still buy. A segment they asked for none of is ABSENT
+ * rather than drawn at zero width: a zero-width segment with a label is a
+ * rendering artefact, not a fact.
+ *
+ * ⚠️ `flexGrow` ON CREDITS, NOT A PERCENTAGE WIDTH. The three segments always
+ * sum to the allotment (or to the allotment plus a top-up), so proportion is
+ * exactly what flex distributes, and there is no rounding gap at the end of
+ * the bar for a stray background to show through.
+ */
+export function CreditSpend({
+  t,
+  tiles,
+  segments,
+  topUp,
+}: {
+  t: Translator<"landing">;
+  tiles: readonly { key: string; name: string; cost: string }[];
+  segments: readonly CreditSegment[];
+  /** The pack that closes a gap, as "+{credits}". Null when nothing is short. */
+  topUp: string | null;
+}) {
+  const TILE_ICON: Record<string, typeof Scissors> = {
+    edit: Scissors,
+    boost: Radio,
+  };
+  const shown = segments.filter((s) => s.credits > 0);
+  return (
+    <div data-flow-credit-spend="">
+      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {tiles.map((tile) => {
+          const Icon = TILE_ICON[tile.key] ?? Scissors;
+          return (
+            <div
+              key={tile.key}
+              data-credit-tile={tile.key}
+              className="flex items-center gap-3 px-4 py-3"
+              style={{ border: `1px solid var(--loud-hairline)` }}
+            >
+              <span
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--loud-link)]"
+                style={{ background: ink(8) }}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-body-sm text-[var(--loud-muted)]">
+                  {tile.name}
+                </span>
+                <span
+                  className="nums block text-body font-semibold text-[var(--loud-text)]"
+                  dir="ltr"
+                >
+                  {tile.cost}
+                </span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
+      {shown.length > 0 ? (
+        <>
+          <div
+            aria-hidden="true"
+            className="mt-5 flex h-9 w-full overflow-hidden"
+            style={{ border: `1px solid var(--loud-hairline)` }}
+          >
+            {shown.map((s) => (
+              <div
+                key={s.key}
+                title={s.label}
+                style={{
+                  flexGrow: s.credits,
+                  flexBasis: 0,
+                  minWidth: "2px",
+                  borderInlineEnd: `1px solid var(--loud)`,
+                  background:
+                    s.key === "left"
+                      ? ink(24)
+                      : s.key === "edits"
+                        ? "var(--loud-link)"
+                        : ink(56),
+                }}
+              />
+            ))}
+            {topUp ? (
+              <div
+                className="nums flex shrink-0 items-center px-3 text-micro font-semibold text-[var(--loud-text)]"
+                style={{ background: ink(28) }}
+              >
+                {topUp}
+              </div>
+            ) : null}
+          </div>
+          <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+            {shown.map((s) => (
+              <li
+                key={s.key}
+                data-credit-segment={s.key}
+                className="nums flex items-start gap-2 text-body-sm text-[var(--loud-muted)]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="mt-[0.45em] h-2.5 w-2.5 shrink-0"
+                  style={{
+                    background:
+                      s.key === "left"
+                        ? ink(24)
+                        : s.key === "edits"
+                          ? "var(--loud-link)"
+                          : ink(56),
+                  }}
+                />
+                {s.label}
+              </li>
+            ))}
+            {topUp ? (
+              <li className="nums flex items-center gap-2 text-body-sm text-[var(--loud-link)]">
+                {t("flow.plan.bar.topUp", { credits: topUp })}
+              </li>
+            ) : null}
+          </ul>
+        </>
+      ) : null}
+    </div>
+  );
+}

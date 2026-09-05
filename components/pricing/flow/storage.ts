@@ -215,3 +215,57 @@ export function isStale(answeredAt: string, now: number = Date.now()): boolean {
   if (Number.isNaN(at)) return true;
   return now - at > STALE_AFTER_DAYS * 24 * 60 * 60 * 1000;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   THE BILLING INTERVAL — A SECOND KEY, AND WHY IT IS NOT PART OF THE ONE ABOVE
+   ══════════════════════════════════════════════════════════════════════════
+   Owner, 2026-09-04: *"Also I don't see the yearly toggle to get to the yearly
+   prices."* The cards' step carries a Monthly / Yearly toggle again, and a
+   toggle that forgets which way it was pointing every time the visitor steps
+   Back is a control that argues with them.
+
+   ⛔ IT IS DELIBERATELY NOT A FIELD ON `SavedAnswers`. That payload is the
+   COMPLETION CONTRACT — `readAnswers()` returning non-null is how two surfaces
+   decide the form is finished — and a corrupt or absent display preference must
+   never be able to make a finished form read as unfinished. Different lifetime,
+   different failure mode, different key.
+
+   ⚠️ AND IT IS NOT A SECOND ANSWER. Nothing is computed from it: it selects
+   which of two prices `PRICING` already carries is printed. A bad value falls
+   back to MONTHLY, which is the owner's default.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/** The two ways this product bills. Mirrors `/pricing`'s own `Interval`. */
+export type BillingInterval = "monthly" | "yearly";
+
+/** Precedent: `ripple.earnings.answers`, `ripple.editor.locale`. */
+export const INTERVAL_KEY = "ripple.pricing.interval";
+
+/**
+ * The remembered interval, or MONTHLY.
+ *
+ * ⚠️ MONTHLY IS THE DEFAULT AND IT IS A DECISION. `/pricing` opens on yearly;
+ * this surface opens on monthly because the card's big number is the monthly
+ * price and the reveal has just quoted a monthly earnings figure beside it.
+ * Two monthly figures compare; a yearly-effective price against a monthly
+ * income does not.
+ */
+export function readInterval(): BillingInterval {
+  try {
+    return window.localStorage.getItem(INTERVAL_KEY) === "yearly"
+      ? "yearly"
+      : "monthly";
+  } catch {
+    // Blocked storage, a private window. Monthly, exactly as on a first visit.
+    return "monthly";
+  }
+}
+
+/** Remember it. Silent on failure, like {@link writeAnswers}. */
+export function writeInterval(interval: BillingInterval): void {
+  try {
+    window.localStorage.setItem(INTERVAL_KEY, interval);
+  } catch {
+    /* see writeAnswers */
+  }
+}

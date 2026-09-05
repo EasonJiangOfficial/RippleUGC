@@ -16,6 +16,18 @@
  * `aria-describedby` when it opens. A bare icon with a `title` is none of
  * those things.
  *
+ * ⛳ 2026-09-04, SECOND RULING, AND IT IS THE SHAPE THAT CHANGED. Owner,
+ * reading the three paragraphs this used to print: *"The informational icon
+ * and the paragraph that says how much the credits cover should not be a
+ * long-ass paragraph. It should just be a listing: How many videos are covered
+ * with editing and warm-up posting across three platforms; Warm-up posting
+ * without editing included. It should be a lot less wordy, literally just two
+ * or three lines with the information that makes sense."*
+ *
+ * So it is three list items, one fact each. The discount ladder he asked for
+ * earlier did not fit that rule and was NOT deleted: it moved verbatim to the
+ * plan beat as `flow.plan.credits.packs`, where a sentence has room.
+ *
  * ⚠️ EVERY FIGURE IS DERIVED, NONE ARE TYPED. `creditBreakdown()`
  * (lib/pricing/credit-breakdown.ts) prices through the ledger's own rate table,
  * so the sentence cannot drift from the charge. The one thing the copy does NOT
@@ -50,27 +62,34 @@ export function CreditsTip({
       testId="credits-tip"
       className={className}
     >
-      {/* Three sentences, three separate keys: they answer three different
-          questions and a translator needs to be able to reorder inside each
-          without the other two moving. */}
-      <span className="block">
-        {t("flow.plan.creditsTip.videos", {
-          credits: b.credits,
-          full: b.fullVideos,
-          boostOnly: b.boostOnlyVideos,
-          platforms: b.platforms,
-        })}
-      </span>
-      {/* ⚠️ `{posts}` IS THE PLAN'S OWN CEILING, NOT THE WORDS "your daily
-          limit". Owner: *"how you can post normally to all platforms without
-          warmup and editing for free up to posting limit"* — a sentence that
-          names the limit without saying it makes the reader go and look. It
-          comes from `PLAN_LIMITS` through `creditBreakdown`, same as every
-          other figure here. */}
-      <span className="mt-2 block">
-        {t("flow.plan.creditsTip.free", { posts: b.freePostsPerDay })}
-      </span>
-      <span className="mt-2 block">{t("flow.plan.creditsTip.packs")}</span>
+      {/* ⛳ A LIST, NOT PARAGRAPHS (owner, 2026-09-04: *"It should just be a
+          listing ... literally just two or three lines"*). Three <li>s, one
+          fact each, and the fact is a NUMBER first — the reader is scanning
+          for "how many videos", not reading a sentence about credits.
+
+          ⚠️ `list-none` because a bullet glyph inside a tooltip at 12px is
+          noise, not structure; the semantics stay, which is what a screen
+          reader announces ("list, 3 items"). */}
+      <ul className="flex list-none flex-col gap-1.5 p-0">
+        <li className="nums">
+          {t("flow.plan.creditsTip.full", {
+            full: b.fullVideos,
+            platforms: b.platforms,
+          })}
+        </li>
+        <li className="nums">
+          {t("flow.plan.creditsTip.boostOnly", { boostOnly: b.boostOnlyVideos })}
+        </li>
+        {/* ⚠️ `{posts}` IS THE PLAN'S OWN CEILING, NOT THE WORDS "your daily
+            limit". Owner: *"how you can post normally to all platforms without
+            warmup and editing for free up to posting limit"* — a sentence that
+            names the limit without saying it makes the reader go and look. It
+            comes from `PLAN_LIMITS` through `creditBreakdown`, same as every
+            other figure here. */}
+        <li className="nums">
+          {t("flow.plan.creditsTip.free", { posts: b.freePostsPerDay })}
+        </li>
+      </ul>
     </InfoTip>
   );
 }

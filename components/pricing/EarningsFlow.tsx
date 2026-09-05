@@ -83,36 +83,59 @@ export { CreditsTip };
 import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
 
 import {
-  AUTOMATED_CAPABILITIES,
   DAYS_PER_MONTH,
   FLOW_DEFAULTS,
-  WARMUP_MINUTES_PER_ACCOUNT,
+  PLAN_AUTOMATED_LEGS,
+  VIDEO_LEGS,
   computeEarningsFlow,
-  computePersonalizedPlanProjection,
+  computePlanVideoDay,
   exceedsPhysicalDay,
   formatHours,
   formatMoney,
   type EarningsFlowInput,
-  type VideoLeg,
 } from "@/lib/landing/earnings-flow";
 import { PLAN_LIMITS } from "@/lib/plan-features";
-// Type-only: `TIER_NAME` is keyed by the sold tiers so a fourth tier is a
-// compile error here. ⛔ Not a value import — see the cycle note in
-// lib/landing/earnings-flow.ts.
-import type { SoldTier } from "@/lib/pricing-display";
-import type { Translator } from "@/lib/i18n/catalogue";
+/*
+ * ⚠️ A VALUE IMPORT, AND IT IS SAFE. The cycle the header of
+ * lib/landing/earnings-flow.ts warns about is between THOSE TWO MODULES —
+ * pricing-display imports the earnings arithmetic, so the arithmetic may only
+ * import its types back. This file is a leaf consumer of both and closes
+ * nothing: app/LandingClient.tsx has imported `PRICING` as a value all along.
+ * The plan beat needs the real price (owner, 2026-09-04: *"the pricing cards
+ * are right under the thing"* — the recommendation has to say what it costs),
+ * and the cards' step needs both prices for the interval toggle.
+ */
+import { PRICING, SOLD_TIERS, formatPrice, type SoldTier } from "@/lib/pricing-display";
+import { creditBreakdown, formatCredits } from "@/lib/pricing/credit-breakdown";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   FLOW_ANSWER_DEFAULTS,
   FLOW_SCREENS,
+  RESULT_BEATS,
   REVEAL_STEP,
-  TOTAL_SCREENS,
   readField,
   writeField,
   type FlowAnswers,
+  type ResultBeat,
 } from "./flow/screens";
 import { writeAnswers } from "./flow/storage";
-import { recommendPlan, type PlanNeeds, type TierFit } from "./flow/recommend";
+import {
+  recommendPlan,
+  type PlanNeeds,
+  type Recommendation,
+  type TierFit,
+} from "./flow/recommend";
+import {
+  BoostedDiagram,
+  CreditSpend,
+  GraphicHeading,
+  MoneyPair,
+  TimeSplit,
+  VideosADay,
+  type CreditSegment,
+  type DayColumn,
+} from "./flow/graphics";
 import { WaterTransition } from "./flow/WaterTransition";
 import { waterDropScale, waterGroundFor, waterRadius } from "./flow/water";
 
@@ -309,8 +332,39 @@ export function EarningsFlow({
    */
   const navigated = useRef(false);
 
-  const isReveal = step === REVEAL_STEP;
+  /**
+   * ⛳ HOW MANY BEATS THE RESULT HAS ON THIS SURFACE, AND WHY IT IS `onExit`
+   * THAT DECIDES. `/pricing/decide` owns a card view of its own and passes
+   * `onExit` to swap to it, so its chapter ends on the PLAN beat and hands
+   * over. The landing passes its cards in as `plans` and gets the third beat,
+   * which is what the owner asked for in place of the deleted "See what each
+   * plan gets you" button.
+   *
+   * ⛔ NOT gated on `plans` being non-null. The landing computes `plans` from
+   * its own `flowAnswers`, which is set by `onComplete` — so `plans` is null
+   * for the render in which the visitor first reaches the chapter, and a beat
+   * count that flickered would take the progress rail with it.
+   */
+  const resultBeats: readonly ResultBeat[] = onExit
+    ? RESULT_BEATS.slice(0, RESULT_BEATS.length - 1)
+    : RESULT_BEATS;
+  const lastStep = REVEAL_STEP + resultBeats.length - 1;
+  const totalScreens = lastStep + 1;
+  const isReveal = step >= REVEAL_STEP;
+  /** Which beat of the result chapter is on screen, or `null` on a question. */
+  const beat: ResultBeat | null = isReveal
+    ? (resultBeats[Math.min(step - REVEAL_STEP, resultBeats.length - 1)] ?? null)
+    : null;
   const result = useMemo(() => computeEarningsFlow(answers), [answers]);
+  /*
+   * ⛔ THE BILLING INTERVAL IS NOT STATE HERE, AND THAT IS DELIBERATE. The
+   * owner's *"Also I don't see the yearly toggle to get to the yearly prices"*
+   * is about the CARDS, and the cards are `plans` — a node the page hands in.
+   * A toggle in this column driving prices in a node this component cannot see
+   * would need `plans` to become a render prop; the page already owns both the
+   * cards and (since 2026-09-04) the toggle above them, and reads the
+   * remembered choice through `readInterval` in ./flow/storage.
+   */
 
   /* ── The on-screen keyboard. See the header. ───────────────────────────── */
   const [keyboardInset, setKeyboardInset] = useState(0);
@@ -464,7 +518,10 @@ export function EarningsFlow({
   );
 
   const advance = useCallback(() => {
-    if (step >= REVEAL_STEP) return;
+    // ⛳ THE CHAPTER IS WALKED, NOT SCROLLED. Advancing past the last question
+    // now keeps advancing — through the realisation, the plan and the cards —
+    // and only the LAST beat is a dead end.
+    if (step >= lastStep) return;
     const next = step + 1;
     goTo(next);
     if (next === REVEAL_STEP) {
@@ -474,7 +531,18 @@ export function EarningsFlow({
       writeAnswers(all.earnings, all.needs);
       onComplete?.(all.earnings, all.needs);
     }
-  }, [all, goTo, onComplete, step]);
+  }, [all, goTo, lastStep, onComplete, step]);
+
+  /**
+   * ONE forward action for the whole stage, so Enter and the primary button can
+   * never disagree. It is `advance` everywhere except the last beat of a
+   * surface that owns its own card view (`/pricing/decide`), where forward
+   * means "hand over" rather than "one more beat".
+   */
+  const goForward = useCallback(() => {
+    if (isReveal && onExit && step === lastStep) return onExit();
+    advance();
+  }, [advance, isReveal, lastStep, onExit, step]);
 
   const startOver = useCallback(() => {
     setAll(FLOW_ANSWER_DEFAULTS);
@@ -495,36 +563,21 @@ export function EarningsFlow({
    * than on an answer, and it lives in ./flow/water.ts.
    */
 
-  /**
-   * ONE shared handler for BOTH in-page anchors — the X and "See what each
-   * plan gets you". They used to differ, which is how a component could claim
-   * "nothing touches the scroll position" while one of them called
-   * `scrollIntoView`. The honest statement is narrower and is the one that
-   * matters: nothing listens to `wheel`, `touchmove` or `scroll`, and nothing
-   * moves the page except a click the visitor made on a link.
+  /*
+   * ⬅️ `goToPlans` DELETED 2026-09-04, WITH THE ONE CONTROL THAT CALLED IT.
+   * Owner, on the reveal's "See what each plan gets you": *"Why is there a
+   * button to go to the prices of the plans when, legit, the pricing cards are
+   * right under the thing? Either make it a separate page or a separate step
+   * after the conclusion where the pricing cards reveal themselves, or just
+   * remove these buttons or replace them somewhere else"*. The cards are a
+   * STEP now (`RESULT_BEATS`), so there is nothing to shortcut to and no
+   * anchor left to handle.
    *
-   * `replaceState`, not a push: leaving the questions is not a history entry,
-   * so Back still means "leave this page", which is what Back on a landing
-   * page means.
-   *
-   * With JS off both fall back to plain fragment navigation, which DOES create
-   * history entries. That is correct no-JS behaviour and is not a defect.
+   * ⚠️ `plansHref` SURVIVES AND IS STILL LOAD-BEARING: Escape uses it, below.
+   * That is the keyboard's way out of the questions and it is not an
+   * advertised shortcut past them — the distinction the deleted "Skip to
+   * pricing" control got wrong in 2026-09-01.
    */
-  const goToPlans = useCallback(
-    (event: React.MouseEvent<HTMLAnchorElement>) => {
-      if (onExit) {
-        event.preventDefault();
-        onExit();
-        return;
-      }
-      const target = document.querySelector(plansHref);
-      if (!target) return; // let the browser do the ordinary thing
-      event.preventDefault();
-      history.replaceState(null, "", plansHref);
-      target.scrollIntoView({ block: "start" });
-    },
-    [onExit, plansHref],
-  );
 
   /**
    * Escape leaves the questions. It has exactly one owner inside this stage —
@@ -539,13 +592,6 @@ export function EarningsFlow({
   };
 
   const screen = FLOW_SCREENS[Math.min(step, FLOW_SCREENS.length - 1)];
-  const legLabel = (leg: VideoLeg) => t(`flow.leg.${leg}`);
-  const capabilityLabel = (leg: VideoLeg | null) =>
-    leg === null
-      ? t("flow.capability.warmup")
-      : leg === "film"
-        ? legLabel(leg)
-        : t(`flow.capability.${leg}`);
 
   return (
     <section
@@ -617,7 +663,7 @@ export function EarningsFlow({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          advance();
+          goForward();
         }}
         onKeyDown={onKeyDown}
         /* `relative z-10` puts the questions ABOVE the water canvas, which is
@@ -625,9 +671,19 @@ export function EarningsFlow({
            paints over static content whatever the DOM order, and the one thing
            this transition must never do is sit on top of the question. */
         className="relative z-10 mx-auto flex w-full max-w-[1200px] flex-col px-5 md:px-10"
-        style={{
-          minHeight: `calc(100svh - ${NAV_HEIGHT_PX}px - var(--kb-inset, 0px))`,
-        }}
+        /* ⛳ THE ONE SCREEN THAT IS NOT FULL HEIGHT. Every question and the
+           first two result beats fill the viewport, which is what makes this a
+           flow. The CARDS beat holds only its eyebrow and one line, because the
+           cards themselves render after this form (outside its 1200px column)
+           — and a `100svh` stage above them would put a whole empty viewport
+           between the step that says "here are all three" and the three. */
+        style={
+          beat === "cards"
+            ? undefined
+            : {
+                minHeight: `calc(100svh - ${NAV_HEIGHT_PX}px - var(--kb-inset, 0px))`,
+              }
+        }
       >
         {/* ── The bar: progress, and the exit ───────────────────────────── */}
         <div className="flex shrink-0 items-center gap-4 border-b border-[var(--loud-hairline)] py-4">
@@ -645,12 +701,12 @@ export function EarningsFlow({
             aria-hidden="true"
             dir="ltr"
           >
-            {String(Math.min(step + 1, TOTAL_SCREENS)).padStart(2, "0")}
+            {String(Math.min(step + 1, totalScreens)).padStart(2, "0")}
             {" / "}
-            {String(TOTAL_SCREENS).padStart(2, "0")}
+            {String(totalScreens).padStart(2, "0")}
           </p>
           <div className="flex flex-1 gap-1" aria-hidden="true">
-            {Array.from({ length: TOTAL_SCREENS }, (_, i) => (
+            {Array.from({ length: totalScreens }, (_, i) => (
               <div
                 key={i}
                 /* The fill itself is a `::after` that scales in from the
@@ -676,8 +732,8 @@ export function EarningsFlow({
             button, find-in-page and the nav's own #pricing link all still leave
             it, and `onKeyDown` below still exits on Escape for the keyboard.
             What is gone is the ADVERTISED shortcut past the questions, not the
-            way out. `goToPlans` survives because the reveal's own
-            "See what each plan gets you" is the intended exit.
+            way out. Escape still exits (`onKeyDown` below), which is a
+            keyboard escape hatch and not an advertised shortcut.
           */}
         </div>
 
@@ -760,7 +816,7 @@ export function EarningsFlow({
                     */
                     aria-label={t("flow.progress", {
                       n: i + 1,
-                      total: TOTAL_SCREENS,
+                      total: totalScreens,
                       question,
                     })}
                     data-flow-screen={s.id}
@@ -1064,9 +1120,10 @@ export function EarningsFlow({
                 );
               })}
 
-              {isReveal ? (
-                <Reveal
+              {isReveal && beat ? (
+                <ResultChapter
                   t={t}
+                  beat={beat}
                   answers={answers}
                   needs={all.needs}
                   result={result}
@@ -1130,22 +1187,37 @@ export function EarningsFlow({
           </button>
 
           {isReveal ? (
+            /* ⬅️ THE ANCHOR THAT STOOD HERE IS GONE (2026-09-04). It read "See
+               what each plan gets you" and scrolled to cards that were already
+               below it — owner: *"Why is there a button to go to the prices of
+               the plans when, legit, the pricing cards are right under the
+               thing?"* What stands in its place is not a link at all: it is
+               this chapter's own Next, and on the last beat there is none,
+               because the cards ARE the last beat. */
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" onClick={startOver} className={GHOST_BUTTON}>
                 <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 {t("flow.startOver")}
               </button>
-              <a
-                href={plansHref}
-                onClick={goToPlans}
-                className={PRIMARY_BUTTON}
-              >
-                {t("flow.reveal.seePlans")}
-                <ArrowRight
-                  className="h-3.5 w-3.5 shrink-0"
-                  aria-hidden="true"
-                />
-              </a>
+              {step < lastStep || onExit ? (
+                <button
+                  ref={nextRef}
+                  /* ⚠️ `type="button"`, not submit: the chapter carries a
+                     control of its own (the interval toggle) and Enter on it
+                     must not be a submission that walks the visitor forward. */
+                  type="button"
+                  className={PRIMARY_BUTTON}
+                  onClick={goForward}
+                >
+                  {beat === "jump"
+                    ? t("flow.result.next.plan")
+                    : t("flow.result.next.cards")}
+                  <ArrowRight
+                    className="h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                </button>
+              ) : null}
             </div>
           ) : (
             <button
@@ -1175,542 +1247,550 @@ export function EarningsFlow({
           landing can put them on the page's own column (.landing-container,
           1240 + gutters) and they come last of all, after "Start over".
           `/pricing/decide` passes nothing and this renders nothing. */}
-      {isReveal ? plans ?? null : null}
+      {beat === "cards" ? plans ?? null : null}
     </section>
   );
 
 }
 
 /**
- * THE REVEAL — screen 7.
+ * ═══ THE RESULT CHAPTER — THREE BEATS, ONE MOTIVE ═════════════════════════
  *
- * Every headline figure here is a PLAN-FREE FACT about the visitor's own
- * answers: what they earn, the hours it costs them, what Ripple lifts off. Those
- * need no cap and get none.
+ * Owner, 2026-09-04, in order:
+ *   1. *"The goal of the typeform is to make the creator realize how many more
+ *      videos they could be pumping out if they just optimize the workflow
+ *      with Ripple."*
+ *   2. *"Readjust the results at the end of the form based on that motive."*
+ *   3. On the reveal's top-right button: *"Why is there a button to go to the
+ *      prices of the plans when, legit, the pricing cards are right under the
+ *      thing? Either make it a separate page or a separate step after the
+ *      conclusion where the pricing cards reveal themselves, or just remove
+ *      these buttons or replace them somewhere else"*.
  *
- * The ONE plan-shaped number is the push line, and it is explicitly labelled
- * with the plan that delivers it. ⚠️ THAT PLAN IS COMPUTED, NEVER HARD-CODED.
- * Three drafts of the plan for this feature printed a different wrong crossover
- * threshold in copy ("above 60", "once you pass 33"), and the real figure moves
- * the moment any leg's minutes change — which the visitor controls. It is also
- * decided NET OF THE SUBSCRIPTION PRICE: PRO and MAX automate the identical
- * legs, MAX buys posting capacity alone for $200/month more, and a gross
- * comparison hands the visitor MAX for a $13/month gain.
+ * So the result is no longer ONE long screen ending in a shortcut to cards
+ * that were already below it. It is three beats, walked with the same water
+ * move as every question:
  *
- * Naming a plan is not naming a PRICE. There is still no subscription cost on
- * this screen and a test asserts it.
+ *   JUMP   the realisation, and nothing else. The biggest thing on the screen
+ *          is how many more VIDEOS, in their own numbers; the money follows it
+ *          rather than leading it. Three rows say where the extra videos come
+ *          from, each with a figure out of their own answers.
+ *   PLAN   the one plan that covers that, its price, one sentence of why, and
+ *          then the two things a first-timer cannot be expected to know:
+ *          what a boosted deal IS and what credits pay for. Owner on the line
+ *          this replaces: *"This doesn't make sense and doesn't mean anything
+ *          to a UGC creator. You have to explain stuff like boosted campaigns:
+ *          what they mean, how many credits it costs per video, how many
+ *          videos they could get out with the amount of credits, etc."*
+ *   CARDS  all three plans. The step the owner asked for, which is what makes
+ *          the deleted button unnecessary rather than merely absent.
  *
- * ⚠️ HOISTED OUT OF `EarningsFlow` DELIBERATELY. Declared inside it, this is a
- * new component type on every parent render, so React would unmount and
- * remount the whole subtree — restarting the count-up and dropping the focus
- * the advance handler had just placed on it.
+ * ⚠️ WHAT MOVED, SO NOTHING IS ASSUMED LOST:
+ *   · The with-Ripple money hero and its before-figure are still on the JUMP
+ *     beat and still say `flow.reveal.eyebrow` ("What you earn today, before
+ *     Ripple") — they are simply no longer the largest thing, because the
+ *     owner has now said what the largest thing is for.
+ *   · "What each plan saves you" (owner, 2026-09-01: *"list pro and max"* +
+ *     *"savings"*) moved to the PLAN beat, beside the price it justifies.
+ *   · The four `AUTOMATED_CAPABILITIES` chips and the two stat tiles are GONE
+ *     as elements and PRESENT as facts: the three "where the extra videos come
+ *     from" rows are the same three automated legs, said as sentences with the
+ *     same minutes, and "more videos you could make" is now the headline.
+ *
+ * ⛔ NO GRAPHS. Unchanged ruling (2026-09-04: *"can you get rid of these weird
+ * graphs?"*).
  */
-function Reveal({
+/**
+ * Each beat's landmark name, and the reason it is a MAP rather than a ternary
+ * inside the `aria-label`: `__tests__/design/editor-surface-is-translated.test.ts`
+ * reads every string literal inside a copy-bearing JSX attribute, and a
+ * `beat === "jump" ? … : …` puts four of them there. A typed lookup keeps the
+ * keys checked against the catalogue and out of the attribute.
+ *
+ * ⚠️ TWO OF THE THREE ARE REUSED, NOT NEW. Beat one is announced with the same
+ * words the reveal always used, and beat three with the label the cards already
+ * wore on the landing page. A second spelling of either is how one section
+ * starts calling the same thing two names.
+ */
+const BEAT_LABEL: Record<ResultBeat, MessageKey<"landing">> = {
+  jump: "flow.progressResult",
+  plan: "flow.result.plan",
+  cards: "pricing.costEyebrow",
+};
+
+function ResultChapter({
   t,
+  beat,
   answers,
   needs,
   result,
   revealRef,
 }: {
   t: Translator<"landing">;
+  beat: ResultBeat;
   answers: EarningsFlowInput;
   needs: PlanNeeds;
   result: ReturnType<typeof computeEarningsFlow>;
   revealRef: React.RefObject<HTMLDivElement | null>;
 }) {
   /**
-   * PRO and MAX, in that order — the two tiers the owner asked to list, and
-   * the cheaper one first so a tie reads as "Pro is enough".
-   *
-   * ⚠️ `pickBestPlanNetOfPrice` IS NO LONGER CALLED HERE and that is the
-   * point: the screen no longer picks one winner to name, it shows both and
-   * lets the visitor read the difference (or the absence of one). The function
-   * survives for the plan cards, which still need a recommendation.
+   * ONE recommendation for the whole chapter. Both the JUMP beat (which names
+   * the plan whose credits it quotes) and the PLAN beat read it, and computing
+   * it twice is how two beats start naming different tiers.
    */
-  const planRows = (["pro", "max"] as const).map((plan) => ({
-    plan,
-    projection: computePersonalizedPlanProjection(answers, plan),
-  }));
   /**
-   * ═══ THE HERO IS THE WITH-RIPPLE FIGURE, AND IT NAMES ITS PLAN ═══════════
-   * Owner, 2026-09-01: *"the big number should be what they make with ripple
-   * then theres a comparison number number thats next to it for wihtout
-   * ripple"*. Until then the largest thing on the page was `monthlyBasePay` —
-   * what the reader already earns WITHOUT this product — which stated the
-   * argument backwards.
-   *
-   * ⚠️ THE SCREEN RENDERS BEFORE A PLAN IS CHOSEN, so "with Ripple" has no
-   * single value and the number MUST carry the plan it belongs to. PRO is the
-   * basis: it is the middle tier, `PLAN_AUTOMATED_LEGS` gives it the identical
-   * legs to MAX so it EQUALS the best case at any volume under PRO's posting
-   * cap, and it is the smaller of the two everywhere else. So it is the
-   * honest majority case and never the best case dressed as everyone's.
-   * ⛔ Do not drop the `{plan}` token from `flow.reveal.withEyebrow`: an
-   * unqualified figure beside the before-figure promises every visitor a
-   * number that only PRO delivers.
-   *
-   * ⛔ NO ARITHMETIC HERE. `totalMonthlyEarnings` is `monthlyBasePay +
-   * extraMonthlyEarnings`, already derived and already tested; this reads the
-   * fields and formats them.
+   * ⚠️ THE EARNINGS ANSWERS ARE PASSED IN, and that is what makes the pick a
+   * calculation. `recommendPlan` sizes `postsFit` against the day each tier's
+   * automation actually gets them to (`computePlanVideoDay`), so when Pro's
+   * own automation would put them past 60 posts a day the pick is MAX. Without
+   * the second argument it would fall back to the stated day — see the note
+   * above `RECOMMENDABLE_TIERS` in ./flow/recommend.
    */
-  const proProjection = planRows[0].projection;
-  /**
-   * The delta, i.e. the whole argument, made visible instead of left as
-   * subtraction for the reader. Zero ONLY in the degenerate answer where
-   * editing, posting and ideating are all stated as 0 minutes — a legal input
-   * (`INPUT_LIMITS.minutesPerLeg.min` is 0). Then the two figures are equal,
-   * which is true, and "+$0 more every month" is just noise, so the line goes.
-   */
-  const proUplift = proProjection.extraMonthlyEarnings;
-  /**
-   * True when the two tiers really do earn the same at these answers. Compared
-   * on the COMPUTED figures, never assumed from the plan names: past PRO's
-   * posting cap they diverge, and then the tie sentence must not appear.
-   */
-  const tied =
-    planRows[0].projection.extraMonthlyEarnings ===
-    planRows[1].projection.extraMonthlyEarnings;
-  const impossibleDay = exceedsPhysicalDay(answers);
-
-  const capabilityLabel = (leg: VideoLeg | null) =>
-    leg === null
-      ? t("flow.capability.warmup")
-      : leg === "film"
-        ? t(`flow.leg.${leg}`)
-        : t(`flow.capability.${leg}`);
-
+  const rec = useMemo(() => recommendPlan(needs, answers), [needs, answers]);
   return (
     <div
       ref={revealRef}
       tabIndex={-1}
-      aria-label={t("flow.progressResult")}
+      aria-label={t(BEAT_LABEL[beat])}
+      /* ⚠️ STILL `data-flow-screen="reveal"`. app/globals.css keys the
+         reveal's zero entrance shift on that value ("a figure must never be
+         mid-move while somebody reads it"), and all three beats are figures.
+         `data-flow-result` is the beat's own identity, for tests and nothing
+         else. */
       data-flow-screen="reveal"
+      data-flow-result={beat}
       data-active="true"
       className="outline-none"
     >
-      {/*
-        ═══ AFTER, THEN BEFORE — one row, and it WRAPS ═══════════════════════
-        Two numbers side by side is a desktop composition. `flex-wrap` is the
-        whole mobile answer: at 375px the row becomes two stacked blocks in
-        reading order — the with-Ripple figure, then the before-figure with the
-        derivation still attached to it. Nothing is hidden at any width and
-        there is no second layout to keep in step.
-
-        ⚠️ THE DERIVATION LIVES WITH THE FIGURE IT DERIVES. "That is money you
-        already make, and it costs you 112.5 hours" is what makes the
-        before-figure credible, and it says "that" — so it sits under the
-        before-figure and not under the hero, where it would now be describing
-        the wrong number.
-      */}
-      <div className="flex flex-wrap items-start gap-x-10 gap-y-6">
-        <div>
-          <p className="font-mono text-micro uppercase text-[var(--loud-muted)]">
-            {t("flow.reveal.withEyebrow", { plan: TIER_NAME.pro })}
-          </p>
-          {/*
-            The one big type move. Fluid from 48px to 112px, line-height 0.85
-            and display tracking. ⚠️ WEIGHT STAYS AT 700, NOT 900: 700 is the
-            ceiling this codebase enforces (tailwind.config.ts clamps every
-            weight utility at 590 so that 700 can exist ONLY at display sizes,
-            in the three `.text-display` / `.text-hero` / `.text-heading-1`
-            classes). This is a display size, so 700 is legal here; 900 would
-            be the first thing in the product past a documented cap.
-          */}
-          {/*
-            ═══ THE HERO, AT /overdrive SCALE ═══════════════════════════════
-            `clamp(3rem, 12vw, 14rem)` — 173px at 1440, 48px at 375. It is the
-            recipe's own display ramp, and it is legal HERE and not on the
-            question legends for one measurable reason: this is six characters
-            of money on one line, and a question is a sentence that would
-            become five lines of 147px leading and push Continue off-screen.
-
-            WEIGHT STAYS 700. tailwind.config.ts clamps weight utilities at 590
-            and allows 700 only at display sizes. 900 would be past a
-            documented cap.
-
-            `data-reveal-hero` + `data-blur-text` are the hook for direction
-            B's blur-stack (app/globals.css). In the other two directions the
-            attributes are inert, which is the point: one DOM, three skins.
-          */}
-          <p
-            data-reveal-hero=""
-            data-blur-text={formatMoney(proProjection.totalMonthlyEarnings)}
-            className="nums relative mt-3 text-[clamp(3rem,12vw,14rem)] font-[700] leading-[0.85] tracking-[-0.02em] text-[var(--loud-text)]"
-          >
-            <CountUp value={proProjection.totalMonthlyEarnings} />
-          </p>
-          {/* The delta, in the ONE accent this plate has. ⛔ Not
-              --color-success: it is #136c33 in Day and measures 2.92:1 on
-              --loud, which fails AA on a plate that does not flip with the
-              theme. --loud-link is the audited accent for this surface at
-              6.95:1. */}
-          {proUplift > 0 ? (
-            <p
-              className="nums mt-3 text-body-lg text-[var(--loud-link)]"
-              dir="ltr"
-            >
-              {t("flow.reveal.delta", { amount: `+${formatMoney(proUplift)}` })}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="max-w-sm" data-reveal-before="">
-          {/* Owner, 2026-09-04: "why is this text so small make it bigger
-              it's important" — a real label in the sans, not a mono
-              micro-eyebrow (DESIGN.md: mono is for technical readouts only). */}
-          <p className="font-sans text-[clamp(1.05rem,1.4vw,1.3rem)] font-semibold leading-snug text-[var(--loud-text)]">
-            {t("flow.reveal.eyebrow")}
-          </p>
-          {/* ⚠️ STATIC, NOT COUNTED UP. Exactly one number on this screen
-              moves, and it is the hero; a comparison figure that is still
-              mid-animation while the hero is being read turns the contrast
-              into ambiguity. Quieter and smaller than the hero, and still
-              --loud-muted at 9.88:1, which is AA at any size. */}
-          <p className="nums mt-3 text-heading-2 text-[var(--loud-muted)]" dir="ltr">
-            {formatMoney(result.monthlyBasePay)}
-          </p>
-
-          {/*
-            ⚠️ THE IMPOSSIBLE DAY. `INPUT_LIMITS` legally permits 50 videos a
-            day at 45 minutes each, which is a 37.5-HOUR day, and every leg at
-            480 gives a 1,600-hour one. The owner ruled the cap is POSTING and
-            not an 8-hour day, so the ARITHMETIC stands and the money is still
-            computed and shown. What must not happen is the page asserting that
-            day as a fact about them, so above 1,440 minutes the hours CLAIM is
-            withheld and the visitor is asked to check their minutes. Nothing is
-            silently rewritten and their answers are left exactly as given.
-          */}
-          <p className="nums mt-3 text-body-sm text-[var(--loud-muted)]">
-            {impossibleDay
-              ? t("flow.reveal.impossibleDay")
-              : t("flow.reveal.hoursLine", {
-                  hours: formatHours(result.hoursPerMonthToday),
-                })}{" "}
-            {t("flow.reveal.videosLine", {
-              videos: result.videosPerMonth,
-              days: DAYS_PER_MONTH,
-              minutes: result.minutesPerVideoToday,
-            })}
-          </p>
-        </div>
-      </div>
-
-      <p className="nums mt-6 border-t border-[var(--loud-hairline)] pt-6 text-body text-[var(--loud-text)]">
-        {t("flow.reveal.takes", {
-          saved: result.minutesSavedPerVideo,
-          total: result.minutesPerVideoToday,
-        })}
-      </p>
-      <ul className="mt-4 flex flex-wrap gap-2">
-        {AUTOMATED_CAPABILITIES.map((cap) => (
-          <li
-            key={cap.label}
-            className="inline-flex items-center gap-1.5 border border-[var(--loud-hairline)] px-2.5 py-1.5 text-body-sm text-[var(--loud-muted)]"
-          >
-            <Check
-              /* ⛔ NOT --color-success. #136c33 (Day) on --loud is 2.92:1,
-                 under WCAG 1.4.11's 3:1 floor for a glyph, and --loud does NOT
-                 flip with the theme so the Night hue never rescues it. One
-                 accent on this plate: --loud-link, 6.95:1. */
-              className="h-3.5 w-3.5 shrink-0 text-[var(--loud-link)]"
-              aria-hidden="true"
-            />
-            {capabilityLabel(cap.leg)}
-            {/* ⚠️ `leg: null` IS AUTO-WARM-UP AND ITS UNIT IS AN ACCOUNT, not
-                a video — the other three chips are per video. It used to read
-                a bare "included", which the owner replaced with a real figure
-                (2026-09-01: *"warmup is like 10 mins per account that itd
-                usually take"*). The number is `WARMUP_MINUTES_PER_ACCOUNT`,
-                never a literal, so the arithmetic follows the input. */}
-            <span className="nums" dir="ltr">
-              {cap.leg
-                ? t("flow.capability.saved", {
-                    minutes: result.input.minutesPerLeg[cap.leg],
-                  })
-                : t("flow.capability.warmupSaved", {
-                    minutes: WARMUP_MINUTES_PER_ACCOUNT,
-                  })}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <p className="nums mt-3 text-body-sm text-[var(--loud-muted)]">
-        {t("flow.filming", {
-          minutes: result.minutesPerVideoWithRipple,
-          warmup: WARMUP_MINUTES_PER_ACCOUNT,
-        })}
-      </p>
-
-      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="border border-[var(--loud-hairline)] px-4 py-4">
-          <p className="nums text-heading-2 leading-none text-[var(--loud-text)]">
-            {formatHours(result.hoursSavedPerMonth)}
-          </p>
-          <p className="mt-1.5 text-body-sm text-[var(--loud-muted)]">
-            {t("flow.stat.hoursBack")}
-          </p>
-        </div>
-        <div className="border border-[var(--loud-hairline)] px-4 py-4">
-          <p className="nums text-heading-2 leading-none text-[var(--loud-text)]">
-            {result.extraVideosPerMonth}
-          </p>
-          {/* Labelled as CAPACITY, not income: whether they can post them is
-              the plan's business, and that is the block below. */}
-          <p className="mt-1.5 text-body-sm text-[var(--loud-muted)]">
-            {t("flow.stat.moreVideos")}
-          </p>
-        </div>
-      </div>
-
-      {/*
-        ═══ WHAT PRO AND MAX SAVE, SIDE BY SIDE ══════════════════════════════
-        Owner, 2026-09-01, two instructions on one line: *"list pro and max"*
-        and *"savings"*. What stood here named ONE computed plan and framed its
-        figure as a loss ("you're leaving on the table"). Both tiers are listed
-        now and the frame is what the plan SAVES.
-
-        ⛔ NO NUMBER MOVED. `hoursSavedPerMonth` and `extraMonthlyEarnings` are
-        the same fields the old line read; only the sentence around them, and
-        the number of plans shown, changed.
-
-        ⚠️ AND THE TIE IS STATED, NOT HIDDEN. Owner, same day: *"also how is pro
-        and max the same earnings"*. They ARE the same for most visitors, and it
-        is not a bug: `PLAN_AUTOMATED_LEGS` gives PRO and MAX the identical
-        legs, so the only thing MAX buys is posting capacity, which cannot bind
-        until the visitor posts more than PRO's cap a day. Inventing a
-        difference on a pricing page would be worse than the tie, so the page
-        says WHY they tie and where they stop tying. The threshold is read from
-        `PLAN_LIMITS`, so the sentence cannot go stale.
-
-        ⚠️ STILL NO PRICE ON THIS SCREEN. Naming a tier is not naming its cost,
-        and a test asserts the reveal is price-free.
-      */}
-      {planRows.some((row) => row.projection.extraMonthlyEarnings > 0) ? (
-        <div className="mt-6 border-t border-[var(--loud-hairline)] pt-6">
-          <p className="font-mono text-micro uppercase text-[var(--loud-muted)]">
-            {t("flow.reveal.savingsHeading")}
-          </p>
-          <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {planRows.map(({ plan, projection: p }) => (
-              <div
-                key={plan}
-                data-savings-plan={plan}
-                className="border border-[var(--loud-hairline)] px-4 py-4"
-              >
-                <dt className="text-body font-bold text-[var(--loud-text)]">
-                  {TIER_NAME[plan]}
-                </dt>
-                {/* ⛔ NOT --color-success, for two reasons that agree: it
-                    measures 2.92:1 on --loud in Day (fails AA), and
-                    app/globals.css states the rule outright — "--color-success
-                    must never be used to say money". This is money. */}
-                <dd className="nums mt-1.5 text-body text-[var(--loud-link)]">
-                  {t("flow.reveal.savingsRow", {
-                    hours: formatHours(p.hoursSavedPerMonth),
-                    amount: formatMoney(p.extraMonthlyEarnings),
-                  })}
-                </dd>
-                {p.warmupAccounts > 0 ? (
-                  <dd className="nums mt-1.5 text-body-sm text-[var(--loud-muted)]">
-                    {t("flow.reveal.savingsWarmup", {
-                      minutes: p.warmupMinutesSaved,
-                    })}
-                  </dd>
-                ) : null}
-              </div>
-            ))}
-          </dl>
-          {tied ? (
-            <p className="nums mt-3 text-body-sm text-[var(--loud-muted)]">
-              {t("flow.reveal.savingsTie", {
-                posts: PLAN_LIMITS.pro.postsPerDay,
-              })}
-            </p>
-          ) : null}
-        </div>
+      {beat === "jump" ? (
+        <JumpBeat t={t} answers={answers} rec={rec} result={result} />
       ) : null}
-
-      {/* THE RECOMMENDATION, AFTER THE BREAKDOWN. Owner, 2026-09-04, holding
-          a capture of the block above (minutes saved, the chips, the hours
-          back, what each plan saves): *"Put this information above the
-          pricing cards."* So the reveal reads: the two figures, then what
-          Ripple takes off each video and what that is worth on each plan,
-          then which plan fits, then the cards. The with-Ripple figure still
-          leads the screen, as ruled earlier. */}
-      <PlanRecommendation t={t} needs={needs} />
-
+      {beat === "plan" ? (
+        <PlanBeat t={t} answers={answers} rec={rec} />
+      ) : null}
+      {beat === "cards" ? <CardsBeat t={t} rec={rec} /> : null}
     </div>
   );
 }
 
 /**
- * ═══ THE PLAN RECOMMENDER, ON SCREEN ═══════════════════════════════════════
+ * BEAT ONE — THE REALISATION.
  *
- * Owner: *"based on all this information on the form, obviously choose,
- * suggest, recommend a plan for them. They saw how many credits they need, how
- * many campaigns they need, how many videos they need to get done."*
+ * Owner, 2026-09-04: *"The goal of the typeform is to make the creator realize
+ * how many more videos they could be pumping out if they just optimize the
+ * workflow with Ripple."* So this beat is one figure and two pictures, in that
+ * order, and the money comes last.
  *
- * ⚠️ IT SHOWS THE WORKING, NOT A VERDICT. A bare "we recommend Pro" is an
- * assertion the reader has to take on faith on a page that is asking for their
- * card. So the month they described is restated as four facts, and each tier is
- * printed against those same four facts with a tick or a cross. A reader can
- * see WHY it is Pro and not Lite without being told.
+ * ⛳ THE HERO IS A CALCULATION, NOT A BAND, AND NOT A DEFAULT (2026-09-04).
+ * It read "With Ripple you could make 10 to 20", which was the stated day
+ * times a `GROWTH_FLOOR` of 2 and a `GROWTH_CEILING` of 4. Owner, reading it:
+ * *"is the 10-20 number the calculation or is the amount you set as default?
+ * You shouldnt use default numbers, use calculations from the quesitons"*, and
+ * then: *"for the typeform are you calculating how many more posts they could
+ * make with pro and max by using their recording time, and then subtracting
+ * their editing time, warmup time, inspo time since ripple covers it?"*
  *
- * ⛔ EVERY NUMBER COMES FROM `recommendPlan`. No arithmetic in this JSX and no
- * rate or limit typed here — `recommend.ts` reads them all from the modules the
- * ledger and the publisher read, and a guard test asserts it has no literals.
+ * That is now exactly what happens. `computePlanVideoDay` keeps the time
+ * budget the visitor stated — their videos a day times their own four legs —
+ * and re-prices one video with the legs the plan automates removed, then caps
+ * the answer at what the plan may publish. One number, out of their answers.
  *
- * ⛔ STILL NO PRICE ON THIS SCREEN, and the top-up is named by its SIZE.
- * `CreditPack` deliberately carries no amount (lib/credits/packs.ts: the money
- * lives in Stripe, and a second copy would drift from what the customer is
- * actually charged), so a dollar figure is not available here at all — and the
- * reveal being price-free is a test in this file's suite, not a preference.
+ * ⛔ NEVER LITE. The plan named here is `rec.recommended`, and
+ * `RECOMMENDABLE_TIERS` excludes Lite (commit bfdb3bebb).
  */
-function PlanRecommendation({
+function JumpBeat({
   t,
-  needs,
+  answers,
+  rec,
+  result,
 }: {
   t: Translator<"landing">;
-  needs: PlanNeeds;
+  answers: EarningsFlowInput;
+  rec: Recommendation;
+  result: ReturnType<typeof computeEarningsFlow>;
 }) {
-  const rec = useMemo(() => recommendPlan(needs), [needs]);
-  const pick = rec.tiers.find((row) => row.tier === rec.recommended);
-  // Nothing to recommend from: they asked for no posting, no editing, no
-  // boosting and no deals. Saying "we recommend Lite" to that is noise.
-  if (!pick || (needs.posted === 0 && needs.deals === 0)) return null;
-
-  const cap = (value: number) =>
-    Number.isFinite(value) ? String(value) : t("flow.plan.unlimited");
+  const plan = TIER_NAME[rec.recommended];
+  const day = computePlanVideoDay(answers, rec.recommended);
+  const impossibleDay = exceedsPhysicalDay(answers);
+  /**
+   * Today first, then every sold tier — Lite included, because a comparison
+   * that hides the tier the reader can also buy is an argument, not a figure.
+   * ⛔ Lite is still never the RECOMMENDED one; it is simply drawn.
+   */
+  const columns: DayColumn[] = [
+    {
+      key: "today",
+      label: t("flow.jump.rowToday"),
+      videos: result.input.videosPerDay,
+    },
+    ...SOLD_TIERS.map((tier) => {
+      const d = computePlanVideoDay(answers, tier);
+      return {
+        key: tier,
+        label: TIER_NAME[tier],
+        videos: d.videosPerDay,
+        cap: d.postsPerDay,
+        capped: d.cappedByPlan,
+        recommended: tier === rec.recommended,
+      };
+    }),
+  ];
+  const legs = VIDEO_LEGS.map((leg) => ({
+    leg,
+    minutes: result.input.minutesPerLeg[leg],
+  }));
 
   return (
-    <section
-      data-flow-recommendation=""
-      className="mt-8 border-t border-[var(--loud-hairline)] pt-8"
-      aria-label={t("flow.plan.heading")}
-    >
+    <>
       <p className="font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]">
-        {t("flow.plan.heading")}
+        {t("flow.progressResult")}
+      </p>
+
+      {/* Their own number, small, so the hero has something to jump FROM. */}
+      <p className="nums mt-6 text-body-lg text-[var(--loud-muted)]" dir="ltr">
+        {t("flow.jump.today", { videos: result.input.videosPerDay })}
+      </p>
+
+      {/*
+        THE HERO. The one display role on this screen — 48px at 375, 173px at
+        1440. WEIGHT STAYS 700: tailwind.config.ts clamps weight utilities at
+        590 and permits 700 only at display sizes.
+        `[text-wrap:balance]` and a `max-w` keep it to two lines at 390.
+
+        ⚠️ `filmMissing` IS A REAL BRANCH, NOT A GUARD CLAUSE. Filming is the
+        divisor, and a hand-edited `film: 0` makes the day infinite. The
+        question requires a minute; if an answer still arrives at zero the beat
+        asks them to check it rather than printing a number it cannot stand
+        behind.
+      */}
+      <p
+        data-flow-jump=""
+        className="nums mt-3 max-w-[16ch] font-display font-[700] leading-[0.85] tracking-[-0.03em] text-[clamp(3rem,10vw,11rem)] text-[var(--loud-text)] [text-wrap:balance]"
+        dir="ltr"
+      >
+        {day.filmMissing
+          ? t("flow.jump.checkMinutes")
+          : t("flow.jump.hero", { plan, videos: day.videosPerDay })}
+      </p>
+      {day.cappedByPlan ? (
+        <p className="nums mt-4 max-w-[46ch] text-body-sm text-[var(--loud-muted)]">
+          {t("flow.jump.cap", { plan, cap: day.postsPerDay })}
+        </p>
+      ) : null}
+
+      {/* ═══ GRAPHIC (a) — WHERE A VIDEO'S TIME GOES ════════════════════════
+          This is what replaced the three "where the extra videos come from"
+          sentences. Owner: *"all this is too wordy it needs to be expressed
+          with graphics and ui better"*. The bar carries the same minutes the
+          sentences did and says the shrink in one look. */}
+      <div className="mt-10 border-t border-[var(--loud-hairline)] pt-6">
+        <GraphicHeading>{t("flow.jump.timeHeading")}</GraphicHeading>
+        <TimeSplit
+          t={t}
+          legs={legs}
+          covered={PLAN_AUTOMATED_LEGS[rec.recommended]}
+          planName={plan}
+          todayMinutes={day.minutesPerVideoToday}
+          planMinutes={day.minutesPerVideoOnPlan}
+        />
+      </div>
+
+      {/* ═══ GRAPHIC (b) — VIDEOS A DAY ═════════════════════════════════════
+          Today against all three plans on one axis, so the recommendation is
+          a LENGTH before it is a word. This is also what replaced the "what
+          each plan saves you" boxes on the plan beat. */}
+      <div className="mt-10 border-t border-[var(--loud-hairline)] pt-6">
+        <GraphicHeading>{t("flow.jump.videosHeading")}</GraphicHeading>
+        <VideosADay t={t} columns={columns} />
+        <p className="nums mt-5 text-body text-[var(--loud-text)]">
+          {t("flow.jump.hoursBack", {
+            hours: formatHours(day.hoursSavedPerMonth),
+          })}
+        </p>
+        {/* ⚠️ THE IMPOSSIBLE DAY. `INPUT_LIMITS` legally permits 50 videos a
+            day at 45 minutes each, a 37.5-HOUR day. The owner ruled the cap is
+            POSTING and not an 8-hour day, so the arithmetic stands and every
+            figure is still shown; what must not happen is the page asserting
+            that day as a fact about them. */}
+        {impossibleDay ? (
+          <p className="nums mt-2 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
+            {t("flow.reveal.impossibleDay")}
+          </p>
+        ) : null}
+      </div>
+
+      {/* ═══ THE MONEY, AND NOTHING ELSE ════════════════════════════════════
+          Two figures. Owner, 2026-09-01: *"the big number should be what they
+          make with ripple then theres a comparison number next to it for
+          wihtout ripple"* — the labels are the eyebrow that already named
+          each one. ⛔ No third figure, no delta sentence: the two numbers ARE
+          the delta, and a sentence restating them is the wordiness this beat
+          was rebuilt to remove. */}
+      <div className="mt-10 border-t border-[var(--loud-hairline)] pt-6">
+        <GraphicHeading>{t("flow.jump.moneyHeading")}</GraphicHeading>
+        <MoneyPair
+          todayLabel={t("flow.reveal.eyebrow")}
+          /* ⛳ THE ONE COUNT-UP LEFT ON THE CHAPTER, and it is on the figure
+             the visitor already owns. The payoff figure beside it is static:
+             two numbers racing each other is two statement moments, and this
+             beat's statement is the hero above. */
+          today={<CountUp value={result.monthlyBasePay} />}
+          planLabel={t("flow.reveal.withEyebrow", { plan })}
+          withPlan={formatMoney(day.monthlyEarningsOnPlan)}
+        />
+      </div>
+    </>
+  );
+}
+
+/**
+ * BEAT TWO — THE PLAN, EXPLAINED THE WAY YOU WOULD EXPLAIN IT TO A FRIEND.
+ *
+ * Owner, 2026-09-04, on the sentence that used to close this block ("Boosted
+ * deals are worked out from the share of your videos you want boosted, and
+ * each boosted post is priced across 3 platforms"): *"This doesn't make sense
+ * and doesn't mean anything to a UGC creator. You have to explain stuff like
+ * boosted campaigns: what they mean, how many credits it costs per video, how
+ * many videos they could get out with the amount of credits, etc."*
+ *
+ * The first answer to that was six bullet lines. Reading them back he ruled
+ * again, on the same day: *"all this is too wordy it needs to be expressed
+ * with graphics and ui better"* and *"and more"*. So both explainers are now
+ * pictures that carry their own numbers (components/pricing/flow/graphics.tsx)
+ * and the copy above each is ONE line at most.
+ *
+ * ⬅️ WHAT WENT, AND WHY:
+ *   • the six boosted lines           → `BoostedDiagram`
+ *   • the two "what credits pay for"  → `CreditSpend`: two price tiles and one
+ *     lines + the top-up sentence       bar of THEIR month, with the top-up as
+ *                                       a pill on the end of it
+ *   • the "what each plan saves you"  → beat one's `VideosADay`, which shows
+ *     boxes (Pro and Max, hours and     all three plans against today on one
+ *     money)                            axis instead of two prose tiles
+ *   • the answer chips and the tier   → BEAT THREE, directly above the cards,
+ *     comparison table                  which is where a comparison belongs
+ *
+ * ⛔ EVERY NUMBER IS DERIVED. `recommendPlan` reads the caps and the rates from
+ * the modules the ledger and the publisher read, `creditBreakdown` prices
+ * through the same table the DEBIT goes through, and the price comes from
+ * `PRICING`. Nothing on this beat is typed.
+ */
+function PlanBeat({
+  t,
+  answers,
+  rec,
+}: {
+  t: Translator<"landing">;
+  answers: EarningsFlowInput;
+  rec: Recommendation;
+}) {
+  const pick = rec.tiers.find((row) => row.tier === rec.recommended);
+  // Nothing to recommend from: they asked for no posting, no editing, no
+  // boosting and no deals. Saying "we recommend Pro" to that is noise.
+  if (!pick || (rec.needs.posted === 0 && rec.needs.deals === 0)) return null;
+
+  const plan = TIER_NAME[rec.recommended];
+  const price = PRICING[rec.recommended];
+  // ⛔ Never LITE — `RECOMMENDABLE_TIERS` excludes it, and LITE is outside the
+  // credit system entirely, so this is the recommender's guarantee rather than
+  // an assumption about the tier order.
+  const credits = creditBreakdown(rec.recommended === "max" ? "MAX" : "PRO");
+
+  /**
+   * THEIR MONTH, SPLIT ACROSS THE ALLOTMENT. Edits and boosted posts are the
+   * only two things credits pay for, so the third segment is simply what is
+   * left — said in what it could still buy, because "31 credits left" means
+   * nothing to somebody who has never spent one.
+   *
+   * ⚠️ `Math.max(0, …)`: a month bigger than the plan overspends, and a
+   * negative segment would draw backwards. When that happens `rec.topUp` is
+   * non-null and the pack pill on the end of the bar is the honest answer.
+   */
+  const editCredits = rec.needs.edited * credits.perEdit;
+  const leftCredits = Math.max(
+    0,
+    credits.credits - editCredits - rec.boostedCredits,
+  );
+  const segments: CreditSegment[] = [
+    {
+      key: "edits",
+      credits: editCredits,
+      label: t("flow.plan.bar.edits", { count: rec.needs.edited }),
+    },
+    {
+      key: "boosted",
+      credits: rec.boostedCredits,
+      label: t("flow.plan.bar.boosted", { count: rec.needs.boosted }),
+    },
+    {
+      key: "left",
+      credits: leftCredits,
+      label: t("flow.plan.bar.left", {
+        edits: Math.floor(leftCredits / credits.perEdit),
+        boosted: Math.floor(leftCredits / credits.perBoostedVideo),
+      }),
+    },
+  ];
+
+  /**
+   * The one case where MAX and PRO genuinely land on the same day: they
+   * automate the identical legs, so MAX buys posting capacity alone and cannot
+   * pull ahead until the visitor passes PRO's cap. Owner, 2026-09-01: *"also
+   * how is pro and max the same earnings"* — stated, in one line, and only
+   * when it is true.
+   */
+  const tied =
+    computePlanVideoDay(answers, "pro").videosPerDay ===
+    computePlanVideoDay(answers, "max").videosPerDay;
+
+  return (
+    /* ⚠️ ONE ELEMENT, AND IT KEEPS THE `data-flow-recommendation` NAME, which
+       is the hook this beat has carried since it shipped. */
+    <div data-flow-recommendation="">
+      <p className="font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]">
+        {t("flow.result.plan")}
       </p>
       <p
         data-flow-pick=""
-        className="mt-3 font-bold leading-[0.9] tracking-[-0.02em] text-[clamp(2.25rem,5vw,4rem)] text-[var(--loud-text)]"
+        className="mt-4 font-display font-bold leading-[0.9] tracking-[-0.02em] text-[clamp(2.25rem,5vw,4rem)] text-[var(--loud-text)]"
       >
-        {t("flow.plan.pick", { plan: TIER_NAME[rec.recommended] })}
+        {t("flow.plan.pick", { plan })}
       </p>
 
-      {/* ⛳ WHY THAT TIER, IN ONE SENTENCE. Owner, 2026-09-04: *"How this app
-          works is that it scales UGC creators. Let's say they're making 5
-          videos a day, Ripple will help them make 10 videos, 20 videos a day,
-          so it should never recommend the light plan."* The plan is sized for
-          the month Ripple gets them to, so the screen says so out loud rather
-          than leaving the reader to wonder why a five-a-day answer is not a
-          five-a-day plan. Every number comes from `recommendPlan`.
-          ⚠️ HIDDEN AT ZERO. "Ripple gets you to 0 to 0" is the arithmetic
-          talking, not English — the same reason the chips have zero keys. */}
-      {rec.postsPerDay > 0 ? (
-        <p
-          data-flow-scale=""
-          className="nums mt-3 max-w-[52ch] text-body text-[var(--loud-muted)]"
-          dir="ltr"
+      {/* ⛳ THE PRICE, FIRST, AND ON THIS BEAT ONLY. The rule that no price
+          appears before the reveal is unchanged and still tested; what changed
+          is that the recommendation now has to stand on its own — owner:
+          *"the pricing cards are right under the thing"* was an argument about
+          REDUNDANCY, not about hiding the number. A plan named without its cost
+          is a recommendation the reader cannot act on. */}
+      <p className="mt-5 flex items-baseline gap-1.5" dir="ltr">
+        <span
+          data-flow-price=""
+          className="nums text-[clamp(2.5rem,6vw,4.5rem)] font-[700] leading-none tracking-[-0.02em] text-[var(--loud-text)]"
         >
-          {t("flow.plan.scale", {
-            perDay: rec.postsPerDay,
-            low: rec.growthFloorPerDay,
-            high: rec.growthCeilingPerDay,
-            plan: TIER_NAME[rec.recommended],
-          })}
+          {`$${formatPrice(price.monthly)}`}
+        </span>
+        <span className="text-body-lg font-semibold text-[var(--loud-muted)]">
+          {t("pricing.perMonthUnit")}
+        </span>
+      </p>
+      <p className="nums mt-2 text-body-sm text-[var(--loud-muted)]">
+        {t("pricing.yearlyBilling", {
+          monthly: formatPrice(price.yearlyMonthly),
+          total: price.yearlyTotal.toLocaleString("en-US"),
+          percent: price.annualDiscountPercent,
+        })}
+      </p>
+
+      {/* ONE SENTENCE OF WHY. ⚠️ TWO SHAPES, because the reason genuinely
+          differs: a tier that COVERS the day their answers imply says so, and
+          MAX is picked precisely because PRO does not. Both read the caps,
+          never a literal. */}
+      <p
+        data-flow-why=""
+        className="nums mt-5 max-w-[52ch] text-body-lg text-[var(--loud-text)]"
+        dir="ltr"
+      >
+        {rec.recommended === "max"
+          ? t("flow.plan.whyMax", { proPosts: PLAN_LIMITS.pro.postsPerDay })
+          : t("flow.plan.why", {
+              plan,
+              posts: Number.isFinite(pick.postCap)
+                ? String(pick.postCap)
+                : t("flow.plan.unlimited"),
+              videos: rec.uncappedVideosPerDay[rec.recommended],
+            })}
+      </p>
+      {tied ? (
+        <p className="nums mt-3 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
+          {t("flow.reveal.savingsTie", { posts: PLAN_LIMITS.pro.postsPerDay })}
         </p>
       ) : null}
 
-      {/* THE MONTH THEY DESCRIBED, restated so the verdict is checkable.
-          ⚠️ IN SENTENCES A FIRST-TIMER GETS. Owner, 2026-09-03: *"Make this
-          breakdown easier to understand for someone who doesn't even know
-          what a boosted deal is."* The numbers are unchanged; the words
-          around them say what each one is, and the boosted line carries the
-          info icon he asked for (`BoostedTip`). */}
-      <ul className="nums mt-5 flex flex-wrap gap-2" dir="ltr">
-        {[
-          {
-            key: "posts",
-            line: t("flow.plan.needPosts", {
-              posts: rec.needs.posted,
-              perDay: rec.postsPerDay,
-            }),
-          },
-          // ⚠️ ZERO IS A SENTENCE, NOT A COUNT. "0 of them edited for you" and
-          // "About 0 credits a month" were the chips the owner could not read
-          // (2026-09-04, on this screen: *"0 boosted, on 0 of your deals"*).
-          // Each zero case has its own key; there is no plural engine here.
-          {
-            key: "edits",
-            line:
-              rec.needs.edited === 0
-                ? t("flow.plan.needEditsNone")
-                : t("flow.plan.needEdits", { edits: rec.needs.edited }),
-          },
-          {
-            key: "boosted",
-            line:
-              rec.needs.boosted === 0
-                ? t("flow.plan.needBoostedNone")
-                : t("flow.plan.needBoosted", {
-                    boosted: rec.needs.boosted,
-                    deals: rec.boostedDeals,
-                  }),
-            tip: true,
-          },
-          {
-            key: "deals",
-            line: t("flow.plan.needDeals", { deals: rec.needs.deals }),
-          },
-          {
-            key: "credits",
-            line:
-              pick.creditsNeeded === 0
-                ? t("flow.plan.needCreditsNone")
-                : t("flow.plan.needCredits", { credits: pick.creditsNeeded }),
-          },
-        ].map(({ key, line, tip }) => (
-          <li
-            key={key}
-            className="inline-flex items-center gap-1.5 border border-[var(--loud-hairline)] px-2.5 py-1.5 text-body-sm text-[var(--loud-muted)]"
-          >
-            {line}
-            {tip ? <BoostedTip t={t} /> : null}
-          </li>
-        ))}
-      </ul>
-
-      {/* EACH TIER AGAINST THOSE SAME FACTS. This is the WORKING — does each
-          plan cover the month just described — and it stays on the landing
-          too; the plan cards (`plans`, rendered at the END of the reveal) are
-          the OFFER: prices, what you get, what you don't, a button. */}
-      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {rec.tiers.map((row) => (
-          <TierColumn
-            key={row.tier}
-            t={t}
-            row={row}
-            cap={cap}
-            recommended={row.tier === rec.recommended}
-          />
-        ))}
+      {/* ═══ GRAPHIC (a) — WHAT A BOOSTED DEAL IS ═══════════════════════════
+          One line, then the diagram: your video, Ripple's phones, three
+          platforms, the per-platform price under each mark and the per-video
+          total at the end. `BoostedTip` stays on the heading. */}
+      <div
+        data-flow-boosted=""
+        className="mt-9 border-t border-[var(--loud-hairline)] pt-6"
+      >
+        <GraphicHeading>
+          {t("flow.plan.boostedHeading")}
+          <BoostedTip t={t} />
+        </GraphicHeading>
+        <p className="mt-3 max-w-[52ch] text-body text-[var(--loud-text)]">
+          {t("flow.plan.boosted.what", { platforms: rec.platforms })}
+        </p>
+        <BoostedDiagram
+          t={t}
+          perPlatform={formatCredits(credits.perBoostedPlatform)}
+          perVideo={formatCredits(credits.perBoostedVideo)}
+        />
       </div>
 
-      {rec.shortfall > 0 && rec.topUp ? (
-        <p className="nums mt-4 text-body text-[var(--loud-link)]" dir="ltr">
-          {t("flow.plan.topUp", {
-            pack: rec.topUp.name,
-            credits: rec.topUp.credits,
-            short: rec.shortfall,
-          })}
+      {/* ═══ GRAPHIC (b) — WHAT CREDITS BUY ════════════════════════════════
+          The two unit prices as tiles, then one bar of the plan's month split
+          by what THEIR answers spend. The pack ladder keeps its sentence —
+          owner asked for it (*"also mention how you can buy more credits at a
+          discount"*) and it has no number to draw. */}
+      <div className="mt-9 border-t border-[var(--loud-hairline)] pt-6">
+        <GraphicHeading>
+          {t("flow.plan.creditsHeading")}
+          <CreditsTip t={t} plan={rec.recommended === "max" ? "MAX" : "PRO"} />
+        </GraphicHeading>
+        <CreditSpend
+          t={t}
+          tiles={[
+            {
+              key: "edit",
+              name: t("flow.plan.tile.edit"),
+              cost: t("flow.plan.tile.editCost", {
+                credits: formatCredits(credits.perEdit),
+              }),
+            },
+            {
+              key: "boost",
+              name: t("flow.plan.tile.boost"),
+              cost: t("flow.plan.tile.boostCost", {
+                credits: formatCredits(credits.perBoostedPlatform),
+              }),
+            },
+          ]}
+          segments={segments}
+          topUp={
+            rec.shortfall > 0 && rec.topUp
+              ? `+${rec.topUp.credits}`
+              : null
+          }
+        />
+        <p className="mt-4 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
+          {t("flow.plan.credits.packs")}
         </p>
-      ) : null}
+      </div>
 
-      <p className="nums mt-3 max-w-[62ch] text-body-sm text-[var(--loud-muted)]">
-        {t("flow.plan.assumption", { platforms: rec.platforms })}
-      </p>
-    </section>
+      {/* ═══ AND THE ONE THING THAT COSTS NOTHING ═══════════════════════════
+          Owner: *"how you can post normally to all platforms without warmup
+          and editing for free up to posting limit"*, *"and it doesn't cost any
+          credits"*. One line with a check, and no more (the brief's own
+          instruction for this element). */}
+      {/* ⚠️ THE RULE IS ON THE BLOCK, NOT ON THE LINE. `border-t` on an
+          `inline-flex` paragraph draws a rule only as wide as the sentence,
+          which reads as an underline rather than as the section break every
+          other block on this beat carries. */}
+      <div className="mt-9 border-t border-[var(--loud-hairline)] pt-6">
+        <p className="nums inline-flex items-center gap-2.5 text-body text-[var(--loud-text)]">
+          {/* ⛔ NOT --color-success: #136c33 measures 2.92:1 on --loud in Day,
+              under the 3:1 floor for a glyph. --loud-link is this plate's
+              audited accent. */}
+          <Check
+            className="h-4 w-4 shrink-0 text-[var(--loud-link)]"
+            aria-hidden="true"
+          />
+          {t("flow.plan.freePosting", { posts: credits.freePostsPerDay })}
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -1739,6 +1819,105 @@ export function BoostedTip({
     >
       {t("flow.plan.boostedTip")}
     </InfoTip>
+  );
+}
+
+/**
+ * BEAT THREE — THE CARDS, AND THE WORKING THAT BELONGS BESIDE THEM.
+ *
+ * The eyebrow and one line of lead, then the month the visitor described as
+ * chips, then every tier against those same facts. The three plan CARDS
+ * themselves render after this form, in the landing's own column.
+ *
+ * ⛳ THE CHIPS AND THE COMPARISON MOVED HERE FROM BEAT TWO (2026-09-04). They
+ * are the WORKING — a bare "we recommend Pro" is an assertion the reader has
+ * to take on faith on a page that is asking for their card — but a comparison
+ * of all three tiers sitting on the beat that argues for ONE of them made that
+ * beat an argument and a table at once. Owner, on beat two: *"all this is too
+ * wordy"*. Here they are the introduction to the three cards directly below,
+ * which is what they were always describing.
+ *
+ * ⛔ FIVE CHIPS, NEVER SIX. They are a restatement of the five plan questions;
+ * a sixth would be a fact the visitor never gave us.
+ */
+function CardsBeat({ t, rec }: { t: Translator<"landing">; rec: Recommendation }) {
+  const pick = rec.tiers.find((row) => row.tier === rec.recommended);
+  const cap = (value: number) =>
+    Number.isFinite(value) ? String(value) : t("flow.plan.unlimited");
+  return (
+    <>
+      <p className="font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]">
+        {t("pricing.costEyebrow")}
+      </p>
+      <p className="mt-4 max-w-[46ch] text-body-lg text-[var(--loud-text)]">
+        {t("flow.cards.lead", { plan: TIER_NAME[rec.recommended] })}
+      </p>
+
+      {pick ? (
+        <div className="mt-7">
+          <ul className="nums flex flex-wrap gap-2" dir="ltr">
+            {[
+              {
+                key: "posts",
+                line: t("flow.plan.needPosts", {
+                  posts: rec.needs.posted,
+                  perDay: rec.postsPerDay,
+                }),
+              },
+              {
+                key: "edits",
+                line:
+                  rec.needs.edited === 0
+                    ? t("flow.plan.needEditsNone")
+                    : t("flow.plan.needEdits", { edits: rec.needs.edited }),
+              },
+              {
+                key: "boosted",
+                line:
+                  rec.needs.boosted === 0
+                    ? t("flow.plan.needBoostedNone")
+                    : t("flow.plan.needBoosted", {
+                        boosted: rec.needs.boosted,
+                        deals: rec.boostedDeals,
+                      }),
+              },
+              {
+                key: "deals",
+                line: t("flow.plan.needDeals", { deals: rec.needs.deals }),
+              },
+              {
+                key: "credits",
+                line:
+                  pick.creditsNeeded === 0
+                    ? t("flow.plan.needCreditsNone")
+                    : t("flow.plan.needCredits", {
+                        credits: pick.creditsNeeded,
+                      }),
+              },
+            ].map(({ key, line }) => (
+              <li
+                key={key}
+                className="inline-flex items-center gap-1.5 border border-[var(--loud-hairline)] px-2.5 py-1.5 text-body-sm text-[var(--loud-muted)]"
+              >
+                {line}
+              </li>
+            ))}
+          </ul>
+
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {rec.tiers.map((row) => (
+              <TierColumn
+                key={row.tier}
+                t={t}
+                row={row}
+                cap={cap}
+                recommended={row.tier === rec.recommended}
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 

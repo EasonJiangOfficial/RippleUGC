@@ -379,7 +379,10 @@ export const landing = {
 
   "flow.plan.heading": "Ang plan na kasya sa buwan mo",
   "flow.plan.pick": "{plan} ang bagay sa iyo.",
-  "flow.plan.scale": "Mga {perDay} video ka kada araw. Dadalhin ka ng Ripple sa {low} hanggang {high}, kaya {plan} ang bagay.",
+  "flow.plan.why":
+    "Nagpo-post ang {plan} ng hanggang {posts} kada araw, sakto sa {videos} kada araw na dadalhin nito sa iyo.",
+  "flow.plan.whyMax":
+    "Hihigit ka sa {proPosts} kada araw na limitasyon ng Pro, kaya Max.",
   "flow.plan.needPosts": "Nagpo-post ka ng {posts} video kada buwan, mga {perDay} kada araw",
   "flow.plan.needEdits": "{edits} sa mga iyon ang ie-edit ng Ripple para sa iyo",
   "flow.plan.needBoosted": "{boosted} sa mga iyon ang ipo-post sa boosted deal ({deals} deal)",
@@ -404,38 +407,116 @@ export const landing = {
   // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
   // Stripe. See en/landing/pricing.ts.
   "flow.plan.creditsTipLabel": "Ano ang nabibili ng credits mo",
-  "flow.plan.creditsTip.videos":
-    "Ang {credits} credits mo ay sapat para sa mga {full} video na fully edited, na-warm up, at na-post sa {platforms} platform, o mga {boostOnly} video na na-warm up at na-post sa {platforms} platform na walang pag-edit.",
+  "flow.plan.creditsTip.full":
+    "{full} video na na-edit, na-warm up at na-post sa {platforms} platform",
+  "flow.plan.creditsTip.boostOnly":
+    "{boostOnly} video na na-warm up at na-post, walang editing",
   "flow.plan.creditsTip.free":
-    "Libre ang pag-post sa lahat ng platform nang walang warm-up at walang pag-edit hanggang {posts} post kada araw, at hindi ito kumakain ng credits.",
-  "flow.plan.creditsTip.packs":
-    "Kailangan pa? Mas malaki ang credit pack, mas mura ang bawat credit.",
+    "Libre ang normal na pag-post, hanggang {posts} kada araw",
   "flow.plan.recommended": "Rekomendado",
   "flow.plan.fits": "Kasya ang buwan mo",
   "flow.plan.doesNotFit": "Hindi kasya ang buwan mo",
-  "flow.plan.topUp":
-    "Kulang ka ng {short} credit. Nagdaragdag ng {credits} ang {pack} top-up at sapat na iyon.",
-  "flow.plan.assumption":
-    "Ang boosted deal ay hinahango sa bahagi ng mga video mong gusto mong i-boost, at ang bawat boosted post ay pinepresyo sa {platforms} platform.",
+  "flow.plan.boostedHeading":
+    "Ano ang boosted deal",
+  "flow.plan.boosted.what":
+    "Ang team namin ang nagwa-warm up ng totoong mga telepono at inilalabas ang video mo sa {platforms} platform nang sabay.",
+  "flow.plan.creditsHeading":
+    "Para saan ang credits",
+  "flow.plan.credits.packs":
+    "Kulang pa? Mas malaki ang credit pack, mas mura kada credit.",
 
   "flow.reveal.withEyebrow": "Ang kikitain mo sa Ripple, sa {plan}",
   "flow.reveal.delta": "{amount} na dagdag bawat buwan",
   "flow.reveal.eyebrow": "Ang kinikita mo ngayon, bago ang Ripple",
-  "flow.reveal.hoursLine":
-    "Pera iyon na kinikita mo na, at {hours} oras ang halaga nito sa iyo.",
-  "flow.reveal.videosLine":
-    "{videos} video sa loob ng {days} araw, {minutes} minuto bawat isa.",
   "flow.reveal.impossibleDay":
     "Mas marami pa iyon kaysa sa isang buong araw na trabaho kada araw. Pakisuri ang mga minuto mo?",
   "flow.reveal.takes": "Kinukuha ng Ripple ang {saved} sa {total} minutong iyon.",
-  "flow.reveal.savingsHeading": "Kung magkano ang natitipid mo sa bawat plan",
-  "flow.reveal.savingsRow":
-    "{hours} oras na natitipid kada buwan, katumbas ng {amount}.",
-  "flow.reveal.savingsWarmup":
-    "Dagdag pa, mga {minutes} minuto ng pag-warm up ng account na hindi mo na gugugulin.",
   "flow.reveal.savingsTie":
     "Pareho lang ang kita sa Max at sa Pro hangga't hindi ka nagpo-post nang higit sa {posts} kada araw. Lampas doon, may hangganan ang Pro at tuloy pa rin ang Max.",
-  "flow.reveal.seePlans": "Tingnan kung ano ang makukuha mo sa bawat plan",
+  "flow.result.plan":
+    "Ang plan mo",
+  "flow.result.next.plan":
+    "Aling plan ang bagay",
+  "flow.result.next.cards":
+    "Tingnan lahat ng plan",
+  "flow.jump.today":
+    "{videos} video ka kada araw ngayon.",
+  "flow.jump.hero":
+    "Sa {plan}, kaya mong gumawa ng {videos} kada araw.",
+  "flow.jump.cap":
+    "{cap} kada araw ang posting limit ng {plan}, at hindi kami mangangako ng bilang na walang plan na kayang ilabas.",
+  "flow.plan.diagram.video":
+    "Ang video mo",
+  "flow.plan.diagram.phones":
+    "Mga telepono ng Ripple",
+  "flow.plan.diagram.instagram":
+    "Instagram",
+  "flow.plan.diagram.tiktok":
+    "TikTok",
+  "flow.plan.diagram.youtube":
+    "YouTube",
+  "flow.plan.diagram.perPlatform":
+    "{credits} credits",
+  "flow.plan.diagram.perVideo":
+    "{credits} credits kada video",
+  "flow.plan.tile.edit":
+    "Isang edit",
+  "flow.plan.tile.editCost":
+    "{credits} credits kada video",
+  "flow.plan.tile.boost":
+    "Isang boosted post",
+  "flow.plan.tile.boostCost":
+    "{credits} credits kada platform",
+  "flow.plan.bar.edits":
+    "{count} edit",
+  "flow.plan.bar.boosted":
+    "{count} boosted video",
+  "flow.plan.bar.left":
+    "Natitira: {edits} pang edit o {boosted} pang boosted video",
+  "flow.plan.bar.topUp":
+    "{credits} mula sa credit pack",
+  "flow.plan.freePosting":
+    "Libre ang normal na pag-post, hanggang {posts} kada araw.",
+  "flow.jump.checkMinutes":
+    "Tingnan mo ulit ang minuto mo.",
+  "flow.jump.timeHeading":
+    "Saan napupunta ang oras ng isang video",
+  "flow.jump.leg.ideate":
+    "Maghanap ng ideya",
+  "flow.jump.leg.film":
+    "Mag-film",
+  "flow.jump.leg.edit":
+    "Mag-edit",
+  "flow.jump.leg.post":
+    "Warm up at pag-post",
+  "flow.jump.minutes":
+    "{minutes} min",
+  "flow.jump.rowToday":
+    "Ngayon",
+  "flow.jump.rowPlan":
+    "Sa {plan}",
+  "flow.jump.rippleDoes":
+    "Ito ang ginagawa ng Ripple",
+  "flow.jump.timeSummary":
+    "{today} minuto ang isang video sa iyo ngayon. Sa {plan}, {planMinutes} na lang.",
+  "flow.jump.videosHeading":
+    "Video kada araw",
+  "flow.jump.capMark":
+    "Hanggang {cap} lang",
+  "flow.jump.hoursBack":
+    "{hours} oras na bumabalik kada buwan.",
+  "flow.jump.moneyHeading":
+    "Magkano ang kita niyan",
+  "flow.cards.lead":
+    "{plan} ang pinili namin para sa buwan mo. Narito ang tatlo.",
+  "flow.cards.billedYearly":
+    "Taunang bayad, ${total} kada taon, {percent}% tipid",
+  "flow.cards.monthly":
+    "Buwanan",
+  "flow.cards.yearly":
+    "Taunan",
+  "flow.cards.intervalAria":
+    "Ipakita ang taunang presyo sa halip na buwanan",
 
   "flow.back": "Bumalik",
   "flow.next": "Susunod",

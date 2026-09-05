@@ -89,6 +89,43 @@ export function creditsPerFullVideo(
   return priceCredits("EDIT") + creditsPerBoostedVideo(platforms);
 }
 
+/**
+ * One EDIT, in credits. The per-VIDEO human-work charge; it does NOT multiply
+ * by platform (lib/credits/rates.ts, "FAN-OUT: WHICH ACTIONS MULTIPLY").
+ */
+export function creditsPerEdit(): number {
+  return priceCredits("EDIT");
+}
+
+/**
+ * One boosted post on ONE platform. The unit the ledger actually charges since
+ * rate v3, and the number the result chapter has to say out loud before
+ * "{n} credits a video" can mean anything to a reader.
+ */
+export function creditsPerBoostedPlatform(): number {
+  return priceCredits("PREMIUM_POST", 1);
+}
+
+/**
+ * A credit amount as the UI says it: `4`, `1.5`, `0.5`. Never `4.0`.
+ *
+ * ⚠️ THE RATE TABLE PRICES IN HALVES since v3 (`PREMIUM_POST` is 0.5 credits
+ * per platform target, lib/credits/rates.ts), so a graphic that prints a
+ * boosted post's price with `String(n)` is fine and one that rounds it says
+ * "0" or "1" for a real charge of 0.5. `Number.toLocaleString` with a
+ * `maximumFractionDigits` of 1 keeps the half and drops a trailing zero from
+ * the whole numbers beside it, so a tile row reads "4" and "0.5" rather than
+ * "4.0" and "0.5".
+ *
+ * ⛔ `en-US` IS PINNED, deliberately. This is a NUMBER inside an English
+ * sentence template the catalogues interpolate; formatting it to the visitor's
+ * locale would put a comma decimal inside a sentence whose other figures come
+ * from `toLocaleString("en-US")` two lines away.
+ */
+export function formatCredits(credits: number): string {
+  return credits.toLocaleString("en-US", { maximumFractionDigits: 1 });
+}
+
 export interface CreditBreakdown {
   plan: CreditMeteredPlan;
   /** The plan's monthly allotment. */
@@ -99,6 +136,21 @@ export interface CreditBreakdown {
   fullVideos: number;
   /** Videos warmed up and posted, no editing, if every credit went there. */
   boostOnlyVideos: number;
+  /**
+   * Videos EDITED and nothing else, if every credit went there.
+   *
+   * ⚠️ THE THIRD ALTERNATIVE, ADDED 2026-09-04. The result chapter says what a
+   * month of credits buys as "about {n} boosted videos, or about {m} edits, or
+   * a mix", because editing and boosting are the only two things credits pay
+   * for and a reader who only wants editing has no figure otherwise.
+   */
+  editOnlyVideos: number;
+  /** One edit, in credits. See {@link creditsPerEdit}. */
+  perEdit: number;
+  /** One boosted post on one platform. See {@link creditsPerBoostedPlatform}. */
+  perBoostedPlatform: number;
+  /** One boosted video across {@link CreditBreakdown.platforms} platforms. */
+  perBoostedVideo: number;
   /** API posts a day — free, credit-free, and the ceiling on that rail. */
   freePostsPerDay: number;
 }
@@ -123,6 +175,10 @@ export function creditBreakdown(
     platforms: p,
     fullVideos: Math.floor(credits / creditsPerFullVideo(p)),
     boostOnlyVideos: Math.floor(credits / creditsPerBoostedVideo(p)),
+    editOnlyVideos: Math.floor(credits / creditsPerEdit()),
+    perEdit: creditsPerEdit(),
+    perBoostedPlatform: creditsPerBoostedPlatform(),
+    perBoostedVideo: creditsPerBoostedVideo(p),
     // ⚠️ LOWER-CASED because `PLAN_LIMITS` is keyed by the lower-case tier name
     // while the credit records are keyed by the upper-case `Plan`. One record
     // per domain, and this is the one place the two meet.

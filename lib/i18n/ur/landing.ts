@@ -347,7 +347,10 @@ export const landing = {
 
   "flow.plan.heading": "وہ پلان جو آپ کے مہینے پر پورا اترتا ہے",
   "flow.plan.pick": "{plan} ہی ٹھیک رہے گا۔",
-  "flow.plan.scale": "آپ دن میں تقریباً {perDay} ویڈیوز بناتے ہیں۔ Ripple آپ کو {low} سے {high} تک لے جائے گا، اس لیے {plan} ٹھیک رہے گا۔",
+  "flow.plan.why":
+    "{plan} روزانہ {posts} تک پوسٹ کرتا ہے، جو آپ کے روزانہ {videos} کو پورا کر دیتا ہے۔",
+  "flow.plan.whyMax":
+    "آپ روزانہ {proPosts} سے زیادہ پوسٹ کریں گے، جو Pro کی حد ہے، اس لیے Max۔",
   "flow.plan.needPosts": "آپ مہینے میں {posts} ویڈیوز پوسٹ کرتے ہیں، یعنی دن میں تقریباً {perDay}",
   "flow.plan.needEdits": "ان میں سے {edits} Ripple آپ کے لیے ایڈٹ کرے گا",
   "flow.plan.needBoosted": "ان میں سے {boosted} بوسٹڈ ڈیلز پر پوسٹ ہوں گی ({deals} ڈیلز)",
@@ -372,37 +375,116 @@ export const landing = {
   // lib/pricing/credit-breakdown.ts; no percent, because pack prices live in
   // Stripe. See en/landing/pricing.ts.
   "flow.plan.creditsTipLabel": "آپ کے کریڈٹس کیا خریدتے ہیں",
-  "flow.plan.creditsTip.videos":
-    "آپ کے {credits} کریڈٹس تقریباً {full} ویڈیوز کے لیے کافی ہیں جو مکمل ایڈٹ، وارم اپ اور {platforms} پلیٹ فارمز پر پوسٹ ہوں، یا تقریباً {boostOnly} ویڈیوز جو بغیر ایڈیٹنگ کے وارم اپ اور {platforms} پلیٹ فارمز پر پوسٹ ہوں۔",
+  "flow.plan.creditsTip.full":
+    "{full} ویڈیوز ایڈٹ، وارم اپ اور {platforms} پلیٹ فارمز پر پوسٹ",
+  "flow.plan.creditsTip.boostOnly":
+    "{boostOnly} ویڈیوز وارم اپ اور پوسٹ، بغیر ایڈیٹنگ",
   "flow.plan.creditsTip.free":
-    "وارم اپ اور ایڈیٹنگ کے بغیر ہر پلیٹ فارم پر پوسٹ کرنا روزانہ {posts} پوسٹس تک مفت ہے اور اس پر کوئی کریڈٹ خرچ نہیں ہوتا۔",
-  "flow.plan.creditsTip.packs":
-    "اور چاہیے؟ کریڈٹ پیک جتنا بڑا ہوگا، فی کریڈٹ اتنا ہی سستا ہوگا۔",
+    "عام پوسٹنگ مفت ہے، روزانہ {posts} تک",
   "flow.plan.recommended": "تجویز کردہ",
   "flow.plan.fits": "آپ کا مہینہ پورا کرتا ہے",
   "flow.plan.doesNotFit": "آپ کا مہینہ پورا نہیں کرتا",
-  "flow.plan.topUp":
-    "آپ کے پاس {short} کریڈٹس کم ہیں۔ {pack} ٹاپ اپ {credits} بڑھا دیتا ہے اور کام بن جاتا ہے۔",
-  "flow.plan.assumption":
-    "بوسٹڈ ڈیلز کا حساب آپ کی ان ویڈیوز کے تناسب سے لگایا جاتا ہے جنہیں آپ بوسٹ کرانا چاہتے ہیں، اور ہر بوسٹڈ پوسٹ کی قیمت {platforms} پلیٹ فارمز پر لگائی جاتی ہے۔",
+  "flow.plan.boostedHeading":
+    "بوسٹڈ ڈیل کیا ہوتی ہے",
+  "flow.plan.boosted.what":
+    "ہماری ٹیم اصلی فون وارم اپ کرتی ہے اور آپ کی ویڈیو ایک ساتھ {platforms} پلیٹ فارمز پر ڈالتی ہے۔",
+  "flow.plan.creditsHeading":
+    "کریڈٹس کس کام آتے ہیں",
+  "flow.plan.credits.packs":
+    "اور چاہیے؟ کریڈٹ پیک جتنا بڑا ہوگا، فی کریڈٹ اتنا ہی سستا پڑے گا۔",
 
   "flow.reveal.withEyebrow": "Ripple کے ساتھ آپ {plan} پر جو کمائیں گے",
   "flow.reveal.delta": "ہر مہینے {amount} زیادہ",
   "flow.reveal.eyebrow": "آج آپ جو کماتے ہیں، Ripple سے پہلے",
-  "flow.reveal.hoursLine":
-    "یہ وہ پیسہ ہے جو آپ پہلے ہی کماتے ہیں، اور اس پر آپ کے {hours} گھنٹے لگتے ہیں۔",
-  "flow.reveal.videosLine":
-    "{days} دنوں میں {videos} ویڈیوز، ہر ایک {minutes} منٹ کی۔",
   "flow.reveal.impossibleDay":
     "یہ ایک دن میں ایک پورے دن کے کام سے بھی زیادہ بنتا ہے۔ اپنے منٹ ایک بار دیکھ لیں؟",
   "flow.reveal.takes": "ان {total} منٹوں میں سے {saved} منٹ Ripple لے لیتا ہے۔",
-  "flow.reveal.savingsHeading": "ہر پلان آپ کا کتنا بچاتا ہے",
-  "flow.reveal.savingsRow": "ہر ماہ {hours} گھنٹے کی بچت، یعنی {amount}۔",
-  "flow.reveal.savingsWarmup":
-    "ساتھ ہی تقریباً {minutes} منٹ کا اکاؤنٹ وارم اپ، جو آپ کو کبھی لگانا ہی نہیں پڑتا۔",
   "flow.reveal.savingsTie":
     "جب تک آپ دن میں {posts} سے زیادہ پوسٹ نہیں کرتے، Max کی کمائی Pro جتنی ہی رہتی ہے۔ اس سے اوپر Pro کی حد آ جاتی ہے اور Max چلتا رہتا ہے۔",
-  "flow.reveal.seePlans": "دیکھیں ہر پلان سے آپ کو کیا ملتا ہے",
+  "flow.result.plan":
+    "آپ کا پلان",
+  "flow.result.next.plan":
+    "کون سا پلان ٹھیک ہے",
+  "flow.result.next.cards":
+    "تمام پلان دیکھیں",
+  "flow.jump.today":
+    "آج آپ دن میں {videos} ویڈیوز بناتے ہیں۔",
+  "flow.jump.hero":
+    "{plan} کے ساتھ آپ روزانہ {videos} بنا سکتے ہیں۔",
+  "flow.jump.cap":
+    "روزانہ {cap} {plan} کی پوسٹنگ حد ہے، اور ہم ایسا کوئی عدد نہیں بتائیں گے جو کوئی پلان پوسٹ نہ کر سکے۔",
+  "flow.plan.diagram.video":
+    "آپ کی ویڈیو",
+  "flow.plan.diagram.phones":
+    "Ripple کے فون",
+  "flow.plan.diagram.instagram":
+    "Instagram",
+  "flow.plan.diagram.tiktok":
+    "TikTok",
+  "flow.plan.diagram.youtube":
+    "YouTube",
+  "flow.plan.diagram.perPlatform":
+    "{credits} کریڈٹس",
+  "flow.plan.diagram.perVideo":
+    "فی ویڈیو {credits} کریڈٹس",
+  "flow.plan.tile.edit":
+    "ایک ایڈٹ",
+  "flow.plan.tile.editCost":
+    "فی ویڈیو {credits} کریڈٹس",
+  "flow.plan.tile.boost":
+    "ایک بوسٹڈ پوسٹ",
+  "flow.plan.tile.boostCost":
+    "فی پلیٹ فارم {credits} کریڈٹس",
+  "flow.plan.bar.edits":
+    "{count} ایڈٹس",
+  "flow.plan.bar.boosted":
+    "{count} بوسٹڈ ویڈیوز",
+  "flow.plan.bar.left":
+    "بچے ہوئے: {edits} مزید ایڈٹس یا {boosted} مزید بوسٹڈ ویڈیوز",
+  "flow.plan.bar.topUp":
+    "کریڈٹ پیک سے {credits}",
+  "flow.plan.freePosting":
+    "عام پوسٹنگ مفت ہے، روزانہ {posts} تک۔",
+  "flow.jump.checkMinutes":
+    "اپنے منٹ دیکھ لیجیے۔",
+  "flow.jump.timeHeading":
+    "ایک ویڈیو کا وقت کہاں جاتا ہے",
+  "flow.jump.leg.ideate":
+    "آئیڈیا ڈھونڈنا",
+  "flow.jump.leg.film":
+    "شوٹ کرنا",
+  "flow.jump.leg.edit":
+    "ایڈٹ کرنا",
+  "flow.jump.leg.post":
+    "وارم اپ اور پوسٹ",
+  "flow.jump.minutes":
+    "{minutes} منٹ",
+  "flow.jump.rowToday":
+    "آج",
+  "flow.jump.rowPlan":
+    "{plan} کے ساتھ",
+  "flow.jump.rippleDoes":
+    "یہ Ripple کرتا ہے",
+  "flow.jump.timeSummary":
+    "آج ایک ویڈیو پر آپ کے {today} منٹ لگتے ہیں۔ {plan} پر {planMinutes} لگتے ہیں۔",
+  "flow.jump.videosHeading":
+    "روزانہ کی ویڈیوز",
+  "flow.jump.capMark":
+    "{cap} پر حد",
+  "flow.jump.hoursBack":
+    "ہر مہینے {hours} گھنٹے واپس۔",
+  "flow.jump.moneyHeading":
+    "اس سے کتنا بنتا ہے",
+  "flow.cards.lead":
+    "آپ کے مہینے کے لیے ہم نے {plan} چنا ہے۔ یہ تینوں حاضر ہیں۔",
+  "flow.cards.billedYearly":
+    "سالانہ بلنگ، ${total} فی سال، {percent}% رعایت",
+  "flow.cards.monthly":
+    "ماہانہ",
+  "flow.cards.yearly":
+    "سالانہ",
+  "flow.cards.intervalAria":
+    "ماہانہ کے بجائے سالانہ قیمتیں دکھائیں",
 
   "flow.back": "واپس",
   "flow.next": "آگے",

@@ -185,6 +185,15 @@ export interface EarningsFlowResult {
   hoursPerMonthToday: number;
   hoursPerMonthWithRipple: number;
   hoursSavedPerMonth: number;
+  /**
+   * The same reclaimed time, said in the unit a creator plans in.
+   *
+   * ⚠️ A FIELD AND NOT ARITHMETIC AT THE CALL SITE. The typeform's result
+   * chapter states "{n} minutes back per video, {h} hours a week", and
+   * `hoursSavedPerMonth / DAYS_PER_MONTH * DAYS_PER_WEEK` written in JSX is
+   * exactly the second month length this module's header forbids.
+   */
+  hoursSavedPerWeek: number;
   /** Whole videos the reclaimed time buys — see the note in the function. */
   extraVideosPerMonth: number;
   extraMonthlyEarnings: number;
@@ -272,10 +281,45 @@ export function computeEarningsFlow(
       videosPerMonth * minutesPerVideoWithRipple,
     ),
     hoursSavedPerMonth: toHours(savedMinutesPerMonth),
+    hoursSavedPerWeek: toHours(
+      (savedMinutesPerMonth / DAYS_PER_MONTH) * DAYS_PER_WEEK,
+    ),
     extraVideosPerMonth,
     extraMonthlyEarnings,
     totalMonthlyEarnings: monthlyBasePay + extraMonthlyEarnings,
   };
+}
+
+/**
+ * WHAT A MONTH IS WORTH AT A GIVEN DAILY VOLUME.
+ *
+ * The result chapter's realisation beat prints three money figures from ONE
+ * pay rate: what they make today, and what the same rate pays at the low and
+ * the high end of the volume Ripple gets them to. Only the volume moves.
+ *
+ * ⚠️ IT EXISTS SO THE BEAT DOES NO ARITHMETIC OF ITS OWN. `videosPerDay *
+ * DAYS_PER_MONTH * basePayPerVideo` written three times in JSX is three places
+ * for a second month length to appear, which is the failure this module's
+ * header names outright.
+ *
+ * ⛔ NOT A PROJECTION. It applies no automation, no plan and no cap — it is
+ * `computeEarningsFlow`'s own `monthlyBasePay` arithmetic at a volume the
+ * caller supplies, and the caller is responsible for the volume being one a
+ * plan can actually post.
+ *
+ * Negative or non-finite input floors at 0: a month cannot pay less than
+ * nothing, and `$NaN` beside real money is the one output this file bans.
+ */
+export function monthlyEarningsAt(
+  videosPerDay: number,
+  basePayPerVideo: number,
+): number {
+  if (!Number.isFinite(videosPerDay) || !Number.isFinite(basePayPerVideo)) {
+    return 0;
+  }
+  const perDay = Math.max(0, Math.round(videosPerDay));
+  const pay = Math.max(0, Math.round(basePayPerVideo));
+  return perDay * DAYS_PER_MONTH * pay;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -666,4 +710,146 @@ export function pickBestPlanNetOfPrice<P extends string>(
 export function exceedsPhysicalDay(input: EarningsFlowInput): boolean {
   const flow = computeEarningsFlow(input);
   return flow.input.videosPerDay * flow.minutesPerVideoToday > 24 * 60;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   THE DAY, RECOMPUTED — how many videos ONE plan's automation fits into the
+   time budget the visitor already told us they spend.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * ⛳ WHY THIS EXISTS, AND WHAT IT REPLACES.
+ *
+ * Owner, 2026-09-04, reading the realisation beat's "make 10 to 20": *"is the
+ * 10-20 number the calculation or is the amount you set as default? You
+ * shouldnt use default numbers, use calculations from the quesitons"*, and
+ * then, naming the calculation he wanted: *"for the typeform are you
+ * calculating how many more posts they could make with pro and max by using
+ * their recording time, and then subtracting their editing time, warmup time,
+ * inspo time since ripple covers it?"*
+ *
+ * The band it replaces multiplied the stated day by a constant (a `GROWTH_
+ * FLOOR` of 2 and a `GROWTH_CEILING` of 4, both deleted with this function's
+ * arrival). That is a DEFAULT wearing a calculation's clothes: two creators
+ * with the same output and completely different edit times got the same
+ * promise. This function makes the promise out of their four answers.
+ *
+ * THE ARITHMETIC, IN ONE LINE PER STEP:
+ *   1. `minutesPerVideoToday` = ideate + film + edit + post. Their real cost
+ *      of one video, all four legs, exactly as answered.
+ *   2. `minutesPerDayToday` = that, times the videos a day they stated. This
+ *      is the TIME BUDGET, and it is the only thing carried forward: Ripple
+ *      does not give anybody a longer day, it gives them a cheaper video.
+ *   3. `minutesPerVideoOnPlan` = the same video with the legs THIS plan
+ *      automates removed (`PLAN_AUTOMATED_LEGS` — post everywhere, plus edit
+ *      and ideate on Pro and Max). Filming is never removed.
+ *   4. `uncappedVideosPerDay` = floor(budget / cost). The same hours, at the
+ *      cheaper price.
+ *   5. capped by `PLAN_LIMITS[plan].postsPerDay`, because a number the plan
+ *      cannot publish is not an answer, it is a lie the checkout cannot honour.
+ *
+ * ⚠️ FILM IS THE DIVISOR AND IT MAY NOT BE ZERO. `film: 0` on Pro or Max makes
+ * `minutesPerVideoOnPlan` zero and the division infinite. The question now
+ * REQUIRES a minute ({@link FILM_MIN_MINUTES}, which is the `min` on that
+ * screen's input); an answer that still arrives at zero — a hand-edited
+ * localStorage payload — sets {@link PlanVideoDay.filmMissing} and yields zero
+ * videos, so the beat says "check your minutes" rather than printing Infinity.
+ * ⛔ It is NOT silently defaulted to anything.
+ */
+export const FILM_MIN_MINUTES = 1;
+
+/** Minutes of the creator's OWN hands in one video, on one plan. */
+export function minutesPerVideoOnPlan(
+  input: EarningsFlowInput,
+  plan: "free" | SoldTier,
+): number {
+  const flow = computeEarningsFlow(input);
+  const saved = PLAN_AUTOMATED_LEGS[plan].reduce(
+    (sum, leg) => sum + flow.input.minutesPerLeg[leg],
+    0,
+  );
+  return flow.minutesPerVideoToday - saved;
+}
+
+export interface PlanVideoDay {
+  plan: "free" | SoldTier;
+  /** The clamped answers this was computed from. */
+  input: EarningsFlowInput;
+  /** Videos a day they stated. The number the beat jumps FROM. */
+  videosPerDayToday: number;
+  /** All four legs, in minutes. */
+  minutesPerVideoToday: number;
+  /** The legs this plan removes, in minutes. */
+  minutesSavedPerVideo: number;
+  /** What one video still costs them on this plan. Filming, at least. */
+  minutesPerVideoOnPlan: number;
+  /** Their whole day today, in minutes. The budget every figure divides. */
+  minutesPerDayToday: number;
+  /** Budget ÷ cost, before the plan's posting limit is applied. */
+  uncappedVideosPerDay: number;
+  /** `PLAN_LIMITS[plan].postsPerDay`. */
+  postsPerDay: number;
+  /** The answer: the same hours, at this plan's cost per video. */
+  videosPerDay: number;
+  /** True when {@link PlanVideoDay.postsPerDay} is what held it down. */
+  cappedByPlan: boolean;
+  /** True when filming is zero and the division could not be made. */
+  filmMissing: boolean;
+  /** Videos a month, at {@link PlanVideoDay.videosPerDay}. */
+  videosPerMonth: number;
+  /** Base pay times the month they make today. Never capped: it is a fact. */
+  monthlyEarningsToday: number;
+  /** Base pay times the month this plan gets them to. */
+  monthlyEarningsOnPlan: number;
+  /**
+   * Hours a month they stop spending, at TODAY's volume.
+   * ⛔ Not the hours freed by the extra videos — those hours are spent making
+   * them. This is "the same month, minus the work Ripple took".
+   */
+  hoursSavedPerMonth: number;
+}
+
+/** One plan's day, out of the visitor's own four answers. PURE. */
+export function computePlanVideoDay(
+  raw: EarningsFlowInput,
+  plan: "free" | SoldTier,
+): PlanVideoDay {
+  const flow = computeEarningsFlow(raw);
+  const input = flow.input;
+  const minutesSavedPerVideo = PLAN_AUTOMATED_LEGS[plan].reduce(
+    (sum, leg) => sum + input.minutesPerLeg[leg],
+    0,
+  );
+  const cost = flow.minutesPerVideoToday - minutesSavedPerVideo;
+  const budget = input.videosPerDay * flow.minutesPerVideoToday;
+  const postsPerDay = PLAN_LIMITS[plan].postsPerDay;
+
+  const filmMissing = cost <= 0;
+  const uncappedVideosPerDay = filmMissing ? 0 : Math.floor(budget / cost);
+  const videosPerDay = Math.min(uncappedVideosPerDay, postsPerDay);
+
+  return {
+    plan,
+    input,
+    videosPerDayToday: input.videosPerDay,
+    minutesPerVideoToday: flow.minutesPerVideoToday,
+    minutesSavedPerVideo,
+    minutesPerVideoOnPlan: Math.max(0, cost),
+    minutesPerDayToday: budget,
+    uncappedVideosPerDay,
+    postsPerDay,
+    videosPerDay,
+    cappedByPlan: !filmMissing && uncappedVideosPerDay > postsPerDay,
+    filmMissing,
+    videosPerMonth: videosPerDay * DAYS_PER_MONTH,
+    monthlyEarningsToday: flow.monthlyBasePay,
+    monthlyEarningsOnPlan:
+      videosPerDay * DAYS_PER_MONTH * input.basePayPerVideo,
+    // The month they already work, minus the legs this plan takes off it. Same
+    // volume on both sides, which is what makes it "hours back" rather than
+    // "hours you now spend differently".
+    hoursSavedPerMonth: toHours(
+      input.videosPerDay * minutesSavedPerVideo * DAYS_PER_MONTH,
+    ),
+  };
 }
