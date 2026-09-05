@@ -2008,7 +2008,20 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   )}
                 </Link>
               )}
-              {isBrand ? null : SUBSCRIBED_PLANS.includes(userPlan) && !isExpiring ? (
+              {/* ⚠️ `!isTrialUser` IS LOAD-BEARING. {@link SUBSCRIBED_PLANS}
+                  answers "is this a paying tier?", and that is NOT the same
+                  question as "is there a subscription to manage?" — a trial
+                  creator's `effectivePlan` (lib/plan-entitlement.ts) resolves
+                  to MAX, so the plan list alone sweeps them in and offers them
+                  "Manage Subscription". That button CANNOT work for them:
+                  `trialUser` is defined as trialing AND no Stripe
+                  subscription, so POST /api/stripe/portal answers 404 "No
+                  billing account found" and the click ends in an alert.
+                  `trialUser` is exactly the "has nothing to manage" signal,
+                  which is why it is the right guard rather than a plan test,
+                  and dropping through leaves them the "Stay Max" the sidebar
+                  trial block already shows — one message, not two. */}
+              {isBrand ? null : SUBSCRIBED_PLANS.includes(userPlan) && !isTrialUser && !isExpiring ? (
                 <button
                   onClick={async () => {
                     setMenuOpen(false);
