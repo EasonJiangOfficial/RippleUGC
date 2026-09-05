@@ -823,7 +823,13 @@ pending migration that WRITES TO EXISTING ROWS. It adds the `RoadmapMode` enum, 
 `User.roadmapMode` column (DEFAULT 'SYSTEM'), and the `CreatorOnboardingStepProgress` table
 with its unique index and its cascading FK — then runs ONE backfill,
 `UPDATE "User" SET "roadmapMode" = 'MANUAL' WHERE "createdAt" < TIMESTAMP '2026-09-04 14:00:00'`,
-which touches every account that exists at cutover (measured locally: 222 of 222 rows).
+which touches every account that existed at the cutover instant. Measured locally: the table
+holds 224 `User` rows and the UPDATE set 222 of them to MANUAL; the 2 rows left on SYSTEM were
+both created AFTER the cutover timestamp (the lane test account and one other), which is the
+column's default and the correct answer for them. The counter-query
+`count(*) WHERE "createdAt" < TIMESTAMP '2026-09-04 14:00:00' AND "roadmapMode" = 'SYSTEM'`
+returns 0, which is the assertion worth re-running on production: not "how many rows moved",
+but "did any pre-cutover account stay on SYSTEM".
 
 ⚠️ THE BACKFILL DIRECTION IS THE SAFETY ARGUMENT, not a detail. MANUAL is the LOOSER state:
 those creators tick their own steps, are never nav-locked and are never bounced to /roadmap.

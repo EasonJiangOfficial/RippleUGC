@@ -116,7 +116,14 @@ export interface CreatorStepVideoContext {
  * the previous step so they can't see the video anymore and it is completed."*
  * That is a COLLAPSE, not a revocation — the row closes, and a creator who
  * re-opens a finished step is not being walled off material they have already
- * earned. The refusal is `locked`, and only `locked`.
+ * earned. The refusal is `locked`.
+ *
+ * ⛔ A `skipped` STEP IS NOT ON THIS CREATOR'S ROADMAP AT ALL. The sequence walk
+ * gives a skipped step `state: "done"` so it cannot stall the walk — which, read
+ * naively, made a plan-keyed step (`editing`, `credits`) playable by a LITE
+ * creator the step does not apply to. The sibling `complete` route already
+ * answered `step_not_found` for a skipped step, and these four routes must not
+ * disagree with it about what exists: a step that does not apply is not found.
  */
 export async function resolveCreatorStepVideo(
   stepId: string,
@@ -127,7 +134,9 @@ export async function resolveCreatorStepVideo(
 
   const roadmap = await getCreatorOnboardingRoadmap(userId);
   const step = roadmap.steps.find((s) => s.id === stepId);
-  if (!step) {
+  // `skipped` is the same 404 as "no such step", and deliberately so — see the
+  // ⛔ note above. A step this creator's plan skips does not exist for them.
+  if (!step || step.skipped) {
     return {
       ok: false,
       response: refuse(404, CREATOR_STEP_VIDEO_REASONS.stepNotFound, "Step not found."),

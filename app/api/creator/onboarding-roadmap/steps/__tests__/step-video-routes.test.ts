@@ -61,6 +61,7 @@ function roadmap(over: {
   states?: Partial<Record<string, StepState>>;
   videoOn?: string[];
   canCheckOff?: string[];
+  skipped?: string[];
 } = {}) {
   const states = { first: "done", second: "current", third: "locked", ...over.states } as Record<
     string,
@@ -75,7 +76,7 @@ function roadmap(over: {
       description: "",
       href: "/x",
       completed: states[id] === "done",
-      skipped: false,
+      skipped: (over.skipped ?? []).includes(id),
       state: states[id],
       video: videoOn.includes(id)
         ? { lessonId: LESSON, required: true, watchedAt: null }
@@ -150,6 +151,31 @@ describe("play — the sequential gate", () => {
     const res = await play(new Request("http://localhost/x"), ctx("nope"));
     expect(res.status).toBe(404);
     await expect(res.json()).resolves.toMatchObject({ code: "step_not_found" });
+  });
+
+  it("a SKIPPED step is 404, not a playable one — a LITE creator has no `editing` video", async () => {
+    // The sequence walk gives a skipped step `state: "done"` so it cannot stall
+    // the walk. That must not read as "watchable": the step does not apply to
+    // this creator's plan, and the `complete` route already calls it not found.
+    mocks.getCreatorOnboardingRoadmap.mockResolvedValue(
+      roadmap({ states: { second: "done" }, skipped: ["second"] }),
+    );
+    const res = await play(new Request("http://localhost/x"), ctx("second"));
+    expect(res.status).toBe(404);
+    await expect(res.json()).resolves.toMatchObject({ code: "step_not_found" });
+    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it("a SKIPPED step banks no progress and cannot be finished", async () => {
+    mocks.getCreatorOnboardingRoadmap.mockResolvedValue(
+      roadmap({ states: { second: "done" }, skipped: ["second"] }),
+    );
+    const p = await progress(post({ positionSec: 10 }), ctx("second"));
+    expect(p.status).toBe(404);
+    const f = await finish(post(), ctx("second"));
+    expect(f.status).toBe(404);
+    expect(mocks.prisma.lessonProgress.upsert).not.toHaveBeenCalled();
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).not.toHaveBeenCalled();
   });
 
   it("a stored path outside this lesson's own prefix is never signed", async () => {

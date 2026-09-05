@@ -541,8 +541,17 @@ export async function getCreatorOnboardingRoadmap(userId: string): Promise<Creat
   // `state` is absent only on a hand-built step, and absent reads as `current`
   // — the fail-open direction this whole module uses, so a fixture is never
   // stripped of the material it was written to render.
+  //
+  // A SKIPPED step is excluded too, and for a different reason. The walk gives
+  // it `state: "done"` so it cannot stall the sequence, but a step this
+  // creator's plan skips (`editing` and `credits` on LITE) is not theirs to
+  // watch. The creator video routes answer 404 `step_not_found` for it, and
+  // this is the same rule on the other door, so the payload cannot hand out a
+  // URL the routes would refuse.
   const unlockedStepIds = new Set(
-    roadmap.steps.filter((s) => (s.state ?? "current") !== "locked").map((s) => s.id),
+    roadmap.steps
+      .filter((s) => (s.state ?? "current") !== "locked" && !s.skipped)
+      .map((s) => s.id),
   );
   const mediaByStep = await resolveCreatorStepMedia(overrides, unlockedStepIds);
   return { ...attachMediaToRoadmap(roadmap, mediaByStep), display };
