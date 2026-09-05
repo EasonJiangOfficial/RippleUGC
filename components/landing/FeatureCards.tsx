@@ -159,6 +159,24 @@ function CardBody({
   return (
                 <article
                   data-testid={`feature-card-${card.id}`}
+                  /* ⚠️ THE WATER'S HOOK, AND IT IS THE PLATE, NOT THE `<li>`.
+                     `UnderwaterGrid` writes a `translate3d` + `rotate` +
+                     `scale` here every frame from its height field, so the
+                     card swims with the ruling under it. It cannot go on the
+                     cell: Framer Motion owns the cell's `transform` for the
+                     whole wave entrance, and two authors on one property is
+                     one of them winning at random.
+
+                     ⛔ AND NOT ON THE STAGE OR THE SECTION. A transform, like
+                     the filter it replaced, creates a containing block for
+                     fixed descendants and a stacking context; on the sticky
+                     stage that is the pinned-entrance bug this file already
+                     documents twice. On the plate it is a leaf with nothing
+                     sticky, nothing fixed and nothing below it that matters.
+                     The transform is REMOVED, not set to none, the moment the
+                     water settles, so a page nobody has touched carries no
+                     promoted layer. */
+                  data-underwater-card=""
                   /* ⚠️ THE PADDING IS RAMP'S, NOT A DESIGNER'S PREFERENCE.
                      Owner, 2026-09-03: *"now these blocks are way too big,
                      just match the ramp sizing of the blocks and also sizing
@@ -1026,30 +1044,20 @@ export default function FeatureCards({
             is ever mis-specified, the hole gets filled instead of leaving the
             band the owner is looking at. */}
         {/* gap 20/24 — Ramp's bento gap, down from 24/28. */}
-        {/* ⚠️ `data-underwater-refract` IS THE HOOK, AND IT IS ON THE GRID
-            RATHER THAN ON THE STAGE. Owner, 2026-09-04: *"the cards look like
-            they're above the water when they should be below the water, me
-            moving the cursor over them should distort how they look"*.
-            `UnderwaterGrid` matches this attribute and hangs an SVG
-            `feDisplacementMap`, fed from the same height field that bends the
-            grid, on it — but only while there is water in the field, so a page
-            nobody has touched carries no filter at all.
+        {/* ⛔ `data-underwater-refract` USED TO LIVE HERE AND IT IS GONE.
+            It hung an SVG `feDisplacementMap` on this whole grid, and that
+            filter is what the owner was feeling on 2026-09-04: *"why is the
+            water drag effect on this section so laggy"*. A filtered subtree
+            cannot stay a cheap composited layer, so Chrome re-produced
+            1240×1614 css px, 8M device px at dpr 2, every frame.
 
-            ⛔ NOT ON THE STAGE, AND NOT ON THE SECTION. A `filter` creates a
-            containing block for FIXED descendants and a stacking context; put
-            it on the sticky stage and the pinned entrance is back in the class
-            of bugs this file already documents twice. On the grid it is a leaf
-            subtree with nothing sticky, nothing fixed and nothing below it in
-            the paint order that matters.
-
-            ⚠️ ONE MEASURED COST: a filter is also a BACKDROP ROOT, so while
-            the water is moving the cards' own `backdrop-filter` samples the
-            filtered subtree instead of the grid behind them. The plate keeps
-            its fill, border, highlight and shadow — the four layers the note
-            above says carry the glass — and loses only the blur of the ruling
-            for the seconds the pointer is actually in the water. */}
+            The ruling it served is unchanged: *"the cards look like they're
+            above the water when they should be below the water, me moving the
+            cursor over them should distort how they look"*. It is now served
+            per card, by `data-underwater-card` on the plate itself, which
+            `UnderwaterGrid` moves with a transform off the same height field.
+            A transform is compositor work; the filter was not. */}
         <ul
-          data-underwater-refract=""
           className="grid list-none grid-cols-1 grid-flow-row-dense gap-5 p-0 md:grid-cols-2 lg:grid-cols-12 lg:gap-6"
         >
           {FEATURE_CARDS.map((card, i) => (

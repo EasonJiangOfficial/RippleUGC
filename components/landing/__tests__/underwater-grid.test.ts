@@ -27,20 +27,24 @@ import {
   WOBBLE_MAX_PX,
   WOBBLE_PEAK_PX_PER_FRAME,
   CHECKER_INK_GONE,
-  REFRACT_ENERGY_MIN,
-  REFRACT_FPS,
-  REFRACT_NEUTRAL,
-  REFRACT_SCALE_PX,
-  REFRACT_MIN_SCALE_PX,
-  REFRACT_REF_WIDTH_PX,
-  REFRACT_TILE,
+  CARD_EASE,
+  CARD_MAX_PX,
+  CARD_MAX_SCALE,
+  CARD_MAX_TILT_DEG,
+  CARD_PUSH_PX,
+  CARD_SETTLE_PX,
+  CARD_TILT_DEG_PER_UNIT,
+  CAUSTIC_MAX_ALPHA,
+  CAUSTIC_SLOPE_ALPHA,
+  CAUSTIC_TROUGH_ALPHA,
+  WATER_ENERGY_MIN,
   buildGridFrag,
   buildSponge,
+  cardWaterTransform,
   checkerLeadSvh,
   deadTravelSvh,
   gridLineDistance,
   gridOpacity,
-  refractScalePx,
   wobbleAt,
   wobbleVelocityAt,
 } from "../underwater-grid-math";
@@ -415,10 +419,18 @@ describe("the hand-off", () => {
  * ═══ DELIVERABLE THREE: THE CARDS ARE UNDER THE WATER ══════════════════════
  * Owner: *"the cards look like they're above the water when they should be
  * below the water, me moving the cursor over them should distort how they
- * look"*. The warp itself is a browser filter and is proved by capture; what
- * is pinned here is that the wiring exists and that it can switch OFF.
+ * look"*. That ruling is unchanged. What changed is the MECHANISM, because
+ * the first one was the lag: *"why is the water drag effect on this section
+ * so laggy"*.
+ *
+ * ⛔ THESE ASSERTIONS USED TO PIN AN SVG `feDisplacementMap`: its scale, its
+ * per-width fraction, its 96x96 tile, its 15fps refresh and its `feFlood`
+ * neutral. Every one of them described a filter that measured 292ms per frame
+ * against the hero's 125ms in the same harness, and that filter is gone. The
+ * assertions below pin the transform that replaced it, and pin the filter's
+ * ABSENCE so it cannot come back by hand.
  */
-describe("the refraction filter", () => {
+describe("the cards, moved by the water", () => {
   const src = readFileSync(
     path.join(process.cwd(), "components/landing/UnderwaterGrid.tsx"),
     "utf8",
@@ -428,73 +440,196 @@ describe("the refraction filter", () => {
     path.join(process.cwd(), "components/landing/FeatureCards.tsx"),
     "utf8",
   );
+  const cardCode = cards.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
-  it("is a displacement map on R and G, at a scale a card can be seen to bend by", () => {
-    expect(code).toContain("feDisplacementMap");
-    expect(code).toContain('xChannelSelector="R"');
-    expect(code).toContain('yChannelSelector="G"');
-    expect(REFRACT_SCALE_PX).toBeGreaterThanOrEqual(10);
-    expect(REFRACT_SCALE_PX).toBeLessThanOrEqual(14);
+  it("shoves a card by the SAME push the ruling under it gets", () => {
+    // The card and the grid it lies on read one field; if they disagreed the
+    // card would slide across its own reflection.
+    expect(CARD_PUSH_PX).toBe(HERO_WAVE_PUSH);
+    const t = cardWaterTransform(0.05, -0.03, 0.2);
+    expect(t.x).toBeCloseTo(0.05 * HERO_WAVE_PUSH, 6);
+    expect(t.y).toBeCloseTo(-0.03 * HERO_WAVE_PUSH, 6);
   });
 
-  it("bends a phone's card by the same FRACTION as a desktop's, not the same px", () => {
-    // ⛔ A FLAT 14px SHIPPED ONCE AND WAS FOUR TIMES TOO STRONG ON A PHONE.
-    // `scale` is an absolute length in the filtered element's user space, so
-    // 14px is 1.1% of the cards' grid at 1440 (1240px wide) and 4.2% of it at
-    // 375 (335px). Measured on a 20-step synthetic drag at dpr 2: 7.96% of
-    // pixels moved >8 grey levels at 1440 against 34.15% at 375, with the
-    // card's own body copy sheared past reading at the narrow width.
-    expect(refractScalePx(REFRACT_REF_WIDTH_PX)).toBeCloseTo(REFRACT_SCALE_PX, 6);
-    // The same fraction of the element, until the floor.
-    expect(refractScalePx(REFRACT_REF_WIDTH_PX / 2)).toBeCloseTo(REFRACT_SCALE_PX / 2, 6);
-    // A phone's card grid: strictly gentler, and still visible.
-    const phone = refractScalePx(335);
-    expect(phone).toBeLessThan(REFRACT_SCALE_PX / 3);
-    expect(phone).toBeGreaterThanOrEqual(REFRACT_MIN_SCALE_PX);
-    // Never stronger than the value the desktop capture was signed off at,
-    // however wide the element gets, and never a NaN before layout.
-    expect(refractScalePx(4000)).toBe(REFRACT_SCALE_PX);
-    expect(refractScalePx(0)).toBe(REFRACT_SCALE_PX);
-    expect(refractScalePx(Number.NaN)).toBe(REFRACT_SCALE_PX);
-    // Monotonic in width, so there is no width at which it jumps.
-    for (let w = 60; w < 2000; w += 37) {
-      expect(refractScalePx(w + 37)).toBeGreaterThanOrEqual(refractScalePx(w));
+  it("is identity in still water, so a page nobody touched carries nothing", () => {
+    const t = cardWaterTransform(0, 0, 0);
+    expect(t).toEqual({ x: 0, y: 0, rot: 0, scale: 1 });
+  });
+
+  it("stays a lens and never a lurch, however hard the field is driven", () => {
+    // Owner's ceiling on the rotate: *"a small rotate (a degree or two max)"*.
+    for (const sign of [1, -1]) {
+      const t = cardWaterTransform(sign * 99, sign * 99, sign * 99);
+      expect(Math.abs(t.x)).toBe(CARD_MAX_PX);
+      expect(Math.abs(t.y)).toBe(CARD_MAX_PX);
+      expect(Math.abs(t.rot)).toBe(CARD_MAX_TILT_DEG);
+      expect(Math.abs(t.scale - 1)).toBeCloseTo(CARD_MAX_SCALE, 12);
+    }
+    expect(CARD_MAX_TILT_DEG).toBeLessThanOrEqual(2);
+    expect(CARD_MAX_SCALE).toBeLessThanOrEqual(0.02);
+    expect(CARD_MAX_PX).toBeLessThanOrEqual(16);
+  });
+
+  it("moves monotonically with the field, so there is no value it jumps at", () => {
+    let last = -Infinity;
+    for (let g = -0.5; g <= 0.5; g += 0.01) {
+      const x = cardWaterTransform(g, 0, 0).x;
+      expect(x).toBeGreaterThanOrEqual(last - 1e-9);
+      last = x;
     }
   });
 
-  it("writes that scale onto the live filter, not just into a constant", () => {
-    // The JSX value is only the ceiling; the running value is set per refresh
-    // from the filtered element's measured width.
-    expect(code).toContain("refractScalePx(r.width)");
-    expect(code).toContain('feDispRef.current?.setAttribute("scale"');
+  it("tilts with the SLOPE under it, which is never zero while the water moves", () => {
+    // ⛔ THE TILT USED TO BE THE GRADIENT DIFFERENCE BETWEEN THE CARD'S TWO
+    // QUARTER POINTS AND THAT TERM WAS DEAD. A wake's impulse radius is about
+    // 19px, so a quarter of a 400px card away the field is already zero and
+    // the difference was the difference of two zeros: captured as
+    // matrix(..., 5.34e-05, -5.34e-05, ...), three thousandths of a degree.
+    expect(cardWaterTransform(0.1, 0, 0).rot).toBeCloseTo(0.1 * CARD_TILT_DEG_PER_UNIT, 6);
+    expect(cardWaterTransform(-0.1, 0, 0).rot).toBeCloseTo(-0.1 * CARD_TILT_DEG_PER_UNIT, 6);
+    // A shove and a tilt always come together: the card leans into the water
+    // that is pushing it.
+    const t = cardWaterTransform(0.15, 0, 0);
+    expect(Math.sign(t.rot)).toBe(Math.sign(t.x));
   });
 
-  it("is fed by an feImage from a small tile at a capped rate", () => {
-    expect(code).toContain("feImage");
-    // ⚠️ THE TILE COVERS ONE VIEWPORT AND THE REST OF THE GRID IS FLOODED
-    // NEUTRAL. Captured at 375x812, a tile stretched over the whole 13-
-    // viewport-tall column came back melted rather than refracted.
-    expect(code).toContain('primitiveUnits="userSpaceOnUse"');
-    expect(code).toContain("feFlood");
-    expect(REFRACT_NEUTRAL).toBe("rgb(128,128,128)");
-    expect([64, 96]).toContain(REFRACT_TILE);
-    expect(REFRACT_FPS).toBeLessThanOrEqual(15);
-    expect(REFRACT_ENERGY_MIN).toBeGreaterThan(0);
+  it("samples where the POINTER is, not at the card's centre", () => {
+    // ⛔ THE CENTRE SHIPPED FOR ONE CAPTURE AND WAS INVISIBLE. A 400x500 card
+    // asked about its own middle reads water 200px from where the cursor made
+    // any: captured as matrix(0.9993, ..., 0.13, 0.17), a thirteen-
+    // hundredths-of-a-pixel shove. With the pointer clamped into the card's
+    // box the same drag measures translate(11.73, -5.59), scale 1.0199,
+    // rotate 1.59deg.
+    const src2 = readFileSync(
+      path.join(process.cwd(), "components/landing/UnderwaterGrid.tsx"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    expect(src2).toContain("const pt = lastPointer.current;");
+    expect(src2).toContain("clamp(pt.x, r.left + 8, r.right - 8)");
+    expect(src2).toContain("clamp(pt.y, r.top + 8, r.bottom - 8)");
   });
 
-  it("comes off entirely when the water is still", () => {
-    // The filter is a CSS rule gated on an attribute the loop only sets while
-    // the field carries energy — never an inline style that is always on.
-    expect(code).toContain("[data-underwater-grid][data-refract] [data-underwater-refract]");
-    expect(code).toContain("energy > REFRACT_ENERGY_MIN");
-    expect(code).toContain('host.removeAttribute("data-refract")');
+  it("eases, rather than snapping to the field every frame", () => {
+    // A 240Hz mouse writing the raw sample would make the cards buzz.
+    expect(CARD_EASE).toBeGreaterThan(0);
+    expect(CARD_EASE).toBeLessThan(0.5);
+    expect(CARD_SETTLE_PX).toBeGreaterThan(0);
+    expect(CARD_SETTLE_PX).toBeLessThan(0.5);
   });
 
-  it("is hung on the cards' GRID, never on the sticky stage", () => {
-    // A filter creates a containing block for fixed descendants and a
-    // stacking context; on the stage that is the pinned-entrance bug the
-    // cards' own file documents twice.
-    expect(cards).toContain('data-underwater-refract=""');
-    expect(cards).not.toMatch(/ref=\{stageRef\}[\s\S]{0,200}data-underwater-refract/);
+  it("writes a compositor transform on the PLATE, every frame, and removes it", () => {
+    expect(code).toContain("cardWaterTransform(");
+    expect(code).toContain('host.querySelectorAll<HTMLElement>("[data-underwater-card]")');
+    expect(code).toContain("translate3d(");
+    // Removed, not set to "none": an element with a transform of none still
+    // carries the promoted layer the still page must not pay for.
+    expect(code).toContain('c.el.style.transform = ""');
+    expect(code).toContain("energy > WATER_ENERGY_MIN");
+    expect(WATER_ENERGY_MIN).toBeGreaterThan(0);
+  });
+
+  it("reads every rect before it writes any transform", () => {
+    // ⚠️ INTERLEAVING THE TWO IS SIX FORCED LAYOUTS A FRAME INSTEAD OF ONE,
+    // which would hand back the cost this whole change removes.
+    const read = code.indexOf("getBoundingClientRect()", code.indexOf("moveCards"));
+    const write = code.indexOf("style.transform = `translate3d", code.indexOf("moveCards"));
+    expect(read).toBeGreaterThan(0);
+    expect(write).toBeGreaterThan(read);
+  });
+
+  it("has no SVG filter left anywhere, because the lag was the filter", () => {
+    expect(code).not.toContain("feDisplacementMap");
+    expect(code).not.toContain("feImage");
+    expect(code).not.toContain("feFlood");
+    expect(code).not.toContain("toDataURL");
+    expect(code).not.toContain("filter: url(");
+    expect(cardCode).not.toContain("data-underwater-refract");
+  });
+
+  it("is hung on the plate, never on the sticky stage or the section", () => {
+    // A transform, like the filter it replaced, creates a containing block
+    // for fixed descendants and a stacking context; on the stage that is the
+    // pinned-entrance bug the cards' own file documents twice.
+    expect(cardCode).toContain('data-underwater-card=""');
+    expect(cardCode).not.toMatch(/ref=\{stageRef\}[\s\S]{0,200}data-underwater-card/);
+    expect(cardCode).not.toMatch(/<section[\s\S]{0,300}data-underwater-card/);
+    // It is on the plate, not on the motion cell Framer Motion already owns.
+    expect(cardCode).not.toMatch(/<motion\.li[\s\S]{0,200}data-underwater-card/);
+  });
+
+  it("takes the glass off only while the water is moving", () => {
+    // Measured, not assumed: six backdrop blurs over a canvas that repaints
+    // every frame were 158.3ms p50 against 125.1ms with them off, alternated
+    // six times in one session at 1440x900 dpr 2.
+    expect(code).toContain("[data-underwater-grid][data-wet] [data-underwater-card]");
+    expect(code).toContain("backdrop-filter: none !important");
+    expect(code).toContain('host.setAttribute("data-wet", "")');
+    expect(code).toContain('host.removeAttribute("data-wet")');
+  });
+});
+
+/**
+ * ═══ THE CAUSTIC IS A SHADER TERM, NOT A SECOND CANVAS ═════════════════════
+ * It was a `position: fixed` full-viewport 2D canvas painted with
+ * `putImageData` at the sim's lattice size and stretched by CSS. With the
+ * card filter already gone, hiding that one element took a drag from 166.6ms
+ * to 92.5ms per frame at 1440x900 dpr 2. The same three constants now run in
+ * the fragment pass that was already sampling the same field.
+ */
+describe("the ripple shadow", () => {
+  const frag = buildGridFrag();
+  const src = readFileSync(
+    path.join(process.cwd(), "components/landing/UnderwaterGrid.tsx"),
+    "utf8",
+  );
+
+  it("carries the trough, the flank and the ceiling into the GLSL", () => {
+    expect(frag).toContain(String(CAUSTIC_TROUGH_ALPHA));
+    expect(frag).toContain(String(CAUSTIC_SLOPE_ALPHA));
+    expect(frag).toContain(String(CAUSTIC_MAX_ALPHA));
+    expect(frag).toContain("float wash");
+    // Composited OVER the ruling, so a line inside a trough is the sum of
+    // both and never the darker of the two.
+    expect(frag).toContain("a = a + wash * (1.0 - a)");
+  });
+
+  it("is drawn by the grid pass, so the wrapper holds exactly one canvas", () => {
+    expect(src.match(/<canvas/g) ?? []).toHaveLength(1);
+    expect(src).not.toContain("putImageData");
+    expect(src).not.toContain('getContext("2d"');
+  });
+
+  it("still goes flat under reduced motion", () => {
+    // `grad` and `h` both carry uMotion, so a reduced-motion visitor gets a
+    // still ground rather than a wash frozen mid-ripple.
+    expect(frag).toContain("float h  = texture(uHeight, huv).r * uMotion;");
+    expect(frag).toContain("* 0.5 * uMotion;");
+  });
+});
+
+/**
+ * ═══ THE CONTEXT SURVIVES A REMOUNT ════════════════════════════════════════
+ * The teardown used to call `loseContext()` unconditionally, so StrictMode's
+ * double effect, and every hot reload, handed the second run a context that
+ * was dead before its first draw and the section went silently white. Same
+ * guard, same shape, as `HallOfFameField.tsx`.
+ */
+describe("the WebGL context", () => {
+  const src = readFileSync(
+    path.join(process.cwd(), "components/landing/UnderwaterGrid.tsx"),
+    "utf8",
+  );
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+  it("asks for a restore instead of drawing into a context born lost", () => {
+    expect(code).toContain("gl.isContextLost()");
+    expect(code).toContain("ext?.restoreContext()");
+    expect(code).toContain('canvas.addEventListener("webglcontextrestored", onRestored, { once: true })');
+  });
+
+  it("never kills the context it is about to be handed back", () => {
+    expect(code).not.toContain("loseContext()");
+    // The GPU objects still go, but only while the context can free them.
+    expect(code).toContain("if (!gl.isContextLost()) {");
   });
 });

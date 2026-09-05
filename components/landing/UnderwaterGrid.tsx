@@ -87,12 +87,30 @@
  * impulse radius (mirrored in `underwater-grid-math.ts`, guarded by its test).
  * The only difference is what the gradient displaces: the hero refracts five
  * strips of thumbnails, this refracts a grid generated in the fragment shader
- * — and, since the second pass, the CARDS as well, through an SVG
- * `feDisplacementMap` fed from the same field. See "the cards are under the
- * water" below.
+ * and the CARDS as well, each one moved as a whole piece. See "the cards
+ * are under the water" below.
  *
- * Without WebGL2 this draws nothing at all, applies no filter, and the
- * sections are plain white — which is what they were before this existed.
+ * ═══ THE THIRD PASS: THE SAME PICTURE, THREE TIMES CHEAPER ════════════════
+ * Owner, 2026-09-04: *"why is the water drag effect on this section so
+ * laggy"*. Every ruling above was kept and the two things carrying the cost
+ * were taken out:
+ *
+ *   1. THE CARDS' `feDisplacementMap` IS GONE. A filtered subtree cannot stay
+ *      a cheap composited layer, so Chrome re-produced the filter over the
+ *      whole 1240×1614 css px card grid, 8M device px at dpr 2, on
+ *      essentially every frame. The distortion is now a per-card
+ *      `translate3d` + `rotate` + `scale`, sampled from the same height field
+ *      every rAF: compositor work, and measured as free.
+ *   2. THE CAUSTIC'S OWN CANVAS IS GONE. It was a second `position: fixed`
+ *      full-viewport layer; the identical arithmetic now runs in the grid's
+ *      fragment shader, which was already sampling that field.
+ *
+ * Measured at 1440×900, dpr 2, on a 3s drag across the cards, median of three
+ * runs: p50 frame interval 292ms before, and the hero's own water 125ms in
+ * the same harness. The numbers after are in the commit body.
+ *
+ * Without WebGL2 this draws nothing at all, moves no card, and the sections
+ * are plain white, which is what they were before this existed.
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -104,9 +122,8 @@ import {
   type WaveField,
 } from "@/components/shadcn/ripple-overlay";
 import {
-  CAUSTIC_MAX_ALPHA,
-  CAUSTIC_SLOPE_ALPHA,
-  CAUSTIC_TROUGH_ALPHA,
+  CARD_EASE,
+  CARD_SETTLE_PX,
   GRID_VERT,
   HERO_CELL_PX,
   HERO_FINGER_CAP,
@@ -115,19 +132,14 @@ import {
   HERO_SUBSTEPS,
   HERO_TAP_MAX,
   HERO_TAP_MIN,
-  REFRACT_ENCODE,
-  REFRACT_ENERGY_MIN,
-  REFRACT_FPS,
-  REFRACT_NEUTRAL,
-  REFRACT_SCALE_PX,
-  REFRACT_TILE,
+  WATER_ENERGY_MIN,
   buildGridFrag,
   buildSponge,
+  cardWaterTransform,
   checkerLeadSvh,
   CHECKER_INK_GONE,
   deadTravelSvh,
   gridOpacity,
-  refractScalePx,
 } from "./underwater-grid-math";
 import { CHECKER_TAIL_SVH, SECTION_OVERLAP_SVH } from "./FeatureCards";
 import { FLIP_SHARE, STILL_AT } from "./checker-flip-grid";
@@ -136,10 +148,6 @@ import { FLIP_SHARE, STILL_AT } from "./checker-flip-grid";
  *  to paint themselves. A constant, not `bg-white`: the palette guard bans raw
  *  Tailwind colour classes. */
 const PAPER = "#FFFFFF";
-
-/** The id the cards' grid points its `filter` at. One filter, one canvas, one
- *  height field — there is never a second instance of this wrapper. */
-const FILTER_ID = "underwater";
 
 /**
  * The canvas is one viewport now, not the whole wrapper, so this cap is
@@ -211,9 +219,6 @@ function readInk(host: HTMLElement): [number, number, number] {
 export default function UnderwaterGrid({ children }: { children: ReactNode }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const causticRef = useRef<HTMLCanvasElement | null>(null);
-  const feImageRef = useRef<SVGFEImageElement | null>(null);
-  const feDispRef = useRef<SVGFEDisplacementMapElement | null>(null);
   const reduced = useReducedMotion() ?? false;
 
   /** Motion accumulated since the last rendered frame, drained into the sim as
@@ -264,8 +269,7 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
-    const caustic = causticRef.current;
-    if (!host || !canvas || !caustic) return;
+    if (!host || !canvas) return;
 
     const gl = canvas.getContext("webgl2", {
       alpha: true,
@@ -281,6 +285,21 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       powerPreference: "low-power",
     });
     if (!gl) return; // no WebGL2 → plain white, exactly as before.
+
+    // ⚠️ A CONTEXT CAN COME BACK ALREADY LOST, AND THE OLD CLEANUP GUARANTEED
+    // IT. The teardown called `loseContext()` unconditionally, so React
+    // StrictMode's double effect, and every hot reload, handed the second
+    // run a context that was dead before its first draw, and the section went
+    // white with no error anywhere. Same guard, same shape, as
+    // `HallOfFameField.tsx`: ask for it back, wait once, remount.
+    if (gl.isContextLost()) {
+      console.warn("[underwater-grid] context arrived lost, asking for a restore");
+      const ext = gl.getExtension("WEBGL_lose_context");
+      const onRestored = () => setGlKey((k) => k + 1);
+      canvas.addEventListener("webglcontextrestored", onRestored, { once: true });
+      ext?.restoreContext();
+      return () => canvas.removeEventListener("webglcontextrestored", onRestored);
+    }
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -370,34 +389,51 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       return sign | (exp << 10) | (mant >> 13);
     };
 
-    // ── the caustic pass, drawn ABOVE the cards ──────────────────
-    // Backing store is the SIM's own lattice, one texel per cell, stretched to
-    // the viewport by CSS. The blur that costs is the browser's, and a blurry
-    // caustic is the correct caustic.
-    const cctx = caustic.getContext("2d", { alpha: true });
-    let causticData: ImageData | null = null;
+    // ── the cards, moved as whole pieces ────────────────────────
+    // ⛔ THIS REPLACED AN SVG `feDisplacementMap` ON THE CARD GRID, AND THAT
+    // REPLACEMENT IS THE FIX FOR *"why is the water drag effect on this
+    // section so laggy"*. The filter forced Chrome to re-produce the entire
+    // card grid every frame; a transform on each card is compositor work the
+    // GPU does anyway. The look is not the same look: a whole card moves
+    // instead of its pixels shearing, but it is the look the ruling asked
+    // for: the cards are under the water and the water moves them.
+    //
+    // ⚠️ THE TARGET IS THE PLATE, NOT THE `<li>`. Framer Motion owns the
+    // cell's `transform` for the whole wave entrance (opacity/y/scale off
+    // `scrollYProgress`), so writing there would be two authors on one
+    // property. The plate inside it has no other transform at all.
+    type Card = { el: HTMLElement; x: number; y: number; rot: number; sc: number; on: boolean };
+    let cards: Card[] = [];
+    let cardsAt = -1e9;
+    /** Scratch for the READ pass. Every rect is read before any transform is
+     *  written: interleaving them is six forced layouts a frame instead of
+     *  one, which would hand back the cost this whole change removes. */
+    let boxes: DOMRect[] = [];
 
-    // ── the refraction tile, handed to feDisplacementMap ─────────
-    const tile = document.createElement("canvas");
-    tile.width = REFRACT_TILE;
-    tile.height = REFRACT_TILE;
-    const tctx = tile.getContext("2d", { alpha: false });
-    const tileData = tctx ? tctx.createImageData(REFRACT_TILE, REFRACT_TILE) : null;
-    let refractTarget: HTMLElement | null = null;
-    let lastRefractAt = 0;
-    let lastScale = -1;
-    let refracting = false;
-    let causticDirty = false;
-    // A flat 128/128 tile means "no displacement anywhere". Setting it once at
-    // mount is what guarantees the filter can never be applied with an EMPTY
-    // `feImage`, which resolves to transparent black — i.e. channel 0, i.e. a
-    // constant -scale/2 px shove of the whole card grid.
-    if (tctx && tileData) {
-      tileData.data.fill(128);
-      for (let i = 3; i < tileData.data.length; i += 4) tileData.data[i] = 255;
-      tctx.putImageData(tileData, 0, 0);
-      feImageRef.current?.setAttribute("href", tile.toDataURL("image/png"));
-    }
+    /**
+     * ⚠️ THE GLASS COMES OFF WHILE THE WATER MOVES, AND THAT IS NOW A
+     * MEASURED TRADE RATHER THAN A SIDE EFFECT.
+     *
+     * It used to come off because the `filter` on the card grid made that
+     * grid a BACKDROP ROOT and the plates went to fog. The filter is gone, so
+     * the rule could simply have gone with it, and it was taken out and
+     * measured: in one page session at 1440x900 dpr 2, alternating six times
+     * over the same drag, p50 frame interval was 158.3ms with the plates'
+     * `backdrop-filter: blur(28px) saturate(140%)` live against 125.1ms with
+     * it off. Six blurs whose backdrop is a canvas repainting every frame is
+     * 21% of the budget to blur a 13%-alpha hairline.
+     *
+     * So the glass stays for the still page, which is the picture the owner
+     * signed off, *"make the feature cards more translucent glass"*, and
+     * steps aside for the seconds the pointer is actually in the water.
+     */
+    let wet = false;
+    const setWet = (on: boolean) => {
+      if (on === wet) return;
+      wet = on;
+      if (on) host.setAttribute("data-wet", "");
+      else host.removeAttribute("data-wet");
+    };
 
     const resize = () => {
       cssW = Math.max(1, window.innerWidth);
@@ -425,9 +461,6 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, cols, rows, 0, gl.RED, gl.HALF_FLOAT, null);
       gl.uniform3f(uSim, cellPx, cols, rows);
 
-      caustic.width = cols;
-      caustic.height = rows;
-      causticData = cctx ? cctx.createImageData(cols, rows) : null;
       needsDraw = true;
     };
 
@@ -485,97 +518,93 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
 
     /**
      * ═══ THE CARDS ARE UNDER THE WATER ══════════════════════════════════
-     * Owner: *"the cards look like they're above the water when they should be
-     * below the water, me moving the cursor over them should distort how they
-     * look"*.
+     * Owner: *"the cards look like they're above the water when they should
+     * be below the water, me moving the cursor over them should distort how
+     * they look"*.
      *
-     * `feImage` takes a URL and nothing else — it cannot point at a canvas
-     * object — so the field's gradient is painted into a small tile, encoded
-     * as an offset from 128 in R (x) and G (y), and handed over as a data URL
-     * at {@link REFRACT_FPS}.
+     * One read pass, then one write pass. Each card samples the field where
+     * the pointer is (clamped into its own box) and takes the shove, the tilt
+     * and the lens from the gradient and height there: the same central
+     * differences the shader takes, so the card and the ruling under it
+     * agree.
      *
-     * The tile describes ONE VIEWPORT, because one viewport is all the height
-     * field ever covers — see {@link REFRACT_NEUTRAL} for the mobile capture
-     * that forced that. Its `feImage` subregion is placed in the element's own
-     * user space (origin = the element's border box), so the four numbers
-     * written here are the viewport's position INSIDE the card grid.
+     * `alive` false eases every card back to identity and then REMOVES the
+     * transform, so a page nobody has touched carries no promoted layer.
      */
-    const paintRefraction = (target: HTMLElement) => {
-      if (!tctx || !tileData) return;
-      const r = target.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return;
-      const d = tileData.data;
-      for (let j = 0; j < REFRACT_TILE; j++) {
-        const py = ((j + 0.5) / REFRACT_TILE) * cssH;
-        for (let i = 0; i < REFRACT_TILE; i++) {
-          const px = ((i + 0.5) / REFRACT_TILE) * cssW;
-          const gx = (heightAt(px + cellPx, py) - heightAt(px - cellPx, py)) * 0.5;
-          const gy = (heightAt(px, py + cellPx) - heightAt(px, py - cellPx)) * 0.5;
-          const o = (j * REFRACT_TILE + i) * 4;
-          d[o] = 128 + Math.max(-127, Math.min(127, gx * REFRACT_ENCODE));
-          d[o + 1] = 128 + Math.max(-127, Math.min(127, gy * REFRACT_ENCODE));
-          d[o + 2] = 128;
-          d[o + 3] = 255;
-        }
+    const moveCards = (alive: boolean, now: number) => {
+      setWet(alive);
+      if (cardsAt + 1000 < now && (!cards.length || !cards[0].el.isConnected)) {
+        cardsAt = now;
+        cards = Array.from(
+          host.querySelectorAll<HTMLElement>("[data-underwater-card]"),
+        ).map((el) => ({ el, x: 0, y: 0, rot: 0, sc: 1, on: false }));
+        boxes = new Array(cards.length);
       }
-      tctx.putImageData(tileData, 0, 0);
-      const fe = feImageRef.current;
-      if (!fe) return;
-      fe.setAttribute("x", String(-r.left));
-      fe.setAttribute("y", String(-r.top));
-      fe.setAttribute("width", String(cssW));
-      fe.setAttribute("height", String(cssH));
-      fe.setAttribute("href", tile.toDataURL("image/png"));
+      if (!cards.length) return;
 
-      // ⛔ THE SCALE IS A FRACTION OF THE CARD, NOT A FIXED 14px. `scale` is an
-      // absolute length in the filtered element's user space, so one number
-      // for every width made the phone four times stronger than the desktop —
-      // measured at 34.15% of pixels moved vs 7.96%, with the card's own body
-      // copy sheared past reading at 375. See `refractScalePx`.
-      const scale = refractScalePx(r.width);
-      if (scale !== lastScale) {
-        lastScale = scale;
-        feDispRef.current?.setAttribute("scale", String(scale));
-      }
-    };
+      // READ.
+      if (alive) for (let i = 0; i < cards.length; i++) boxes[i] = cards[i].el.getBoundingClientRect();
 
-    /**
-     * The caustic. On a white ground light cannot be ADDED (DESIGN.md, "the
-     * still deep"), so what moves over the glass is ink gained in the troughs
-     * and along the steep flanks — a ripple shadow, at a few percent.
-     */
-    const paintCaustic = () => {
-      if (!cctx || !causticData) return;
-      const { cols, rows, cur } = field;
-      const d = causticData.data;
-      for (let y = 0; y < rows; y++) {
-        const up = y > 0 ? -cols : 0;
-        const dn = y < rows - 1 ? cols : 0;
-        for (let x = 0; x < cols; x++) {
-          const i = y * cols + x;
-          const hx = cur[i + (x < cols - 1 ? 1 : 0)] - cur[i - (x > 0 ? 1 : 0)];
-          const hy = cur[i + dn] - cur[i + up];
-          const trough = cur[i] < 0 ? -cur[i] * 2 : 0;
-          const slope = (Math.abs(hx) + Math.abs(hy)) * 2.5;
-          const a = Math.min(
-            CAUSTIC_MAX_ALPHA,
-            trough * CAUSTIC_TROUGH_ALPHA + slope * CAUSTIC_SLOPE_ALPHA,
+      // WRITE.
+      for (let i = 0; i < cards.length; i++) {
+        const c = cards[i];
+        let tx = 0;
+        let ty = 0;
+        let trot = 0;
+        let tsc = 1;
+        const r = alive ? boxes[i] : null;
+        // ⛔ THE SAMPLE IS TAKEN AT THE POINTER, NOT AT THE CARD'S CENTRE, AND
+        // THE CENTRE SHIPPED FOR ONE CAPTURE. A wake is local: the finger's
+        // impulse radius is 3.2 cells, about 19px, so a 400x500 card asked
+        // about its own middle reads water that is 200px away from where the
+        // cursor made any. Captured: `matrix(0.9993, …, 0.13, 0.17)`, a
+        // thirteen-hundredths-of-a-pixel shove, which is no distortion at all.
+        //
+        // The pointer clamped INTO the card's box is the right point: for the
+        // card under the cursor it is the cursor, and for its neighbours it
+        // is their nearest edge, where the same wake is weaker. The falloff
+        // is the water's own, not a curve invented here.
+        const pt = lastPointer.current;
+        if (r && pt.seen && r.width > 0 && r.bottom > -160 && r.top < cssH + 160) {
+          const clamp = (v: number, lo: number, hi: number) =>
+            v < lo ? lo : v > hi ? hi : v;
+          const sx = clamp(pt.x, r.left + 8, r.right - 8);
+          const sy = clamp(pt.y, r.top + 8, r.bottom - 8);
+          const t = cardWaterTransform(
+            (heightAt(sx + cellPx, sy) - heightAt(sx - cellPx, sy)) * 0.5,
+            (heightAt(sx, sy + cellPx) - heightAt(sx, sy - cellPx)) * 0.5,
+            heightAt(sx, sy),
           );
-          const o = i * 4;
-          d[o] = inkRgb[0];
-          d[o + 1] = inkRgb[1];
-          d[o + 2] = inkRgb[2];
-          d[o + 3] = (a * 255) | 0;
+          tx = t.x;
+          ty = t.y;
+          trot = t.rot;
+          tsc = t.scale;
         }
+        c.x += (tx - c.x) * CARD_EASE;
+        c.y += (ty - c.y) * CARD_EASE;
+        c.rot += (trot - c.rot) * CARD_EASE;
+        c.sc += (tsc - c.sc) * CARD_EASE;
+        const still =
+          Math.abs(c.x) < CARD_SETTLE_PX &&
+          Math.abs(c.y) < CARD_SETTLE_PX &&
+          Math.abs(c.rot) < CARD_SETTLE_PX &&
+          Math.abs(c.sc - 1) < CARD_SETTLE_PX / 100;
+        if (still) {
+          if (c.on) {
+            c.el.style.transform = "";
+            c.on = false;
+          }
+          c.x = 0;
+          c.y = 0;
+          c.rot = 0;
+          c.sc = 1;
+          continue;
+        }
+        c.el.style.transform = `translate3d(${c.x.toFixed(2)}px, ${c.y.toFixed(
+          2,
+        )}px, 0) rotate(${c.rot.toFixed(3)}deg) scale(${c.sc.toFixed(4)})`;
+        c.on = true;
       }
-      cctx.putImageData(causticData, 0, 0);
-    };
-
-    const setRefracting = (on: boolean) => {
-      if (on === refracting) return;
-      refracting = on;
-      if (on) host.setAttribute("data-refract", "");
-      else host.removeAttribute("data-refract");
     };
 
     let raf = 0;
@@ -588,9 +617,7 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
     const setOpacity = (v: number) => {
       if (Math.abs(v - lastOpacity) < 0.002) return;
       lastOpacity = v;
-      const s = String(v);
-      canvas.style.opacity = s;
-      caustic.style.opacity = s;
+      canvas.style.opacity = String(v);
     };
 
     const loop = (now: number) => {
@@ -615,7 +642,7 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       );
       setOpacity(op);
       if (op <= 0) {
-        setRefracting(false);
+        if (!reduced) moveCards(false, now);
         return;
       }
       gl.uniform1f(uTime, reduced ? 0 : now / 1000);
@@ -639,30 +666,13 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
           cleared = true;
         }
 
-        // The filter and the caustic are the expensive half, so they run only
-        // while there is real water in the field, and only at REFRACT_FPS.
-        // ⚠️ THE TILE IS PAINTED BEFORE THE ATTRIBUTE IS SET, never after: the
-        // attribute is what applies the filter, and a filter applied one frame
-        // ahead of its map is one frame of the wrong warp.
-        const alive = energy > REFRACT_ENERGY_MIN;
-        if (alive) {
-          if (now - lastRefractAt >= 1000 / REFRACT_FPS) {
-            lastRefractAt = now;
-            if (!refractTarget || !refractTarget.isConnected) {
-              refractTarget = host.querySelector<HTMLElement>("[data-underwater-refract]");
-            }
-            if (refractTarget) paintRefraction(refractTarget);
-            paintCaustic();
-            causticDirty = true;
-          }
-          setRefracting(true);
-        } else {
-          setRefracting(false);
-          if (causticDirty) {
-            cctx?.clearRect(0, 0, caustic.width, caustic.height);
-            causticDirty = false;
-          }
-        }
+        // ⛔ NO RATE GATE HERE, AND ITS ABSENCE IS DELIBERATE. The old filter
+        // path was throttled to 15fps and the throttle was INERT: the section
+        // was rendering slower than the 66.7ms it gated, so it never once
+        // skipped a refresh. A transform costs the compositor a matrix, so
+        // the cards ride every frame and read as being IN the water rather
+        // than catching up with it.
+        moveCards(energy > WATER_ENERGY_MIN, now);
       }
 
       // Reduced motion is a still picture: no drift, no water, and the grid is
@@ -699,15 +709,23 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", onResize);
       io.disconnect();
-      host.removeAttribute("data-refract");
+      host.removeAttribute("data-wet");
+      for (const c of cards) c.el.style.transform = "";
       canvas.removeEventListener("webglcontextlost", onContextLost);
-      gl.deleteTexture(heightTex);
-      gl.deleteBuffer(buf);
-      gl.deleteVertexArray(vao);
-      gl.deleteProgram(prog);
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      // ⛔ THE GPU OBJECTS GO, THE CONTEXT STAYS. This used to end with an
+      // unconditional `loseContext()`, which is the exact regression
+      // `HallOfFameField.tsx` documents: StrictMode's second effect run, a
+      // hot reload and a restored context all reuse this same canvas, and a
+      // deliberately killed context is a section that renders nothing with
+      // no error to find.
+      if (!gl.isContextLost()) {
+        gl.deleteTexture(heightTex);
+        gl.deleteBuffer(buf);
+        gl.deleteVertexArray(vao);
+        gl.deleteProgram(prog);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+      }
     };
   }, [glKey, reduced, onLost]);
 
@@ -756,27 +774,23 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
           back. Scoped to this wrapper's own direct children, `!important`
           because both whites are inline styles.
 
-          THE SECOND RULE IS THE REFRACTION, and it is a rule rather than an
-          inline style for one reason: it must be able to come OFF. The filter
-          is applied only while `data-refract` is on the wrapper — i.e. only
-          while there is water in the field — so a page nobody has touched
-          renders the cards with no filter at all, which is what
-          "a static page costs nothing" means.
+          ⛔ THE `filter: url(#underwater)` RULE THAT USED TO SIT HERE IS
+          GONE. It is what the owner was feeling, *"why is the water drag
+          effect on this section so laggy"*, and the cards are distorted by a
+          per-card transform now instead.
 
-          ⚠️ THE THIRD RULE IS A MEASURED FIX, NOT A PRECAUTION. A `filter`
-          makes its element a BACKDROP ROOT, so the cards' own
-          `backdrop-filter: blur(28px) saturate(140%)` stops sampling the grid
-          behind them and starts sampling the (empty) filtered group. Captured
-          at 1440x900 mid-drag, that laid a bright fog over every plate and
-          visibly washed out the body copy — the owner asked for the cards to
-          be distorted, not dimmed. Turning the backdrop blur off for exactly
-          as long as the filter is on costs nothing visually (what it was
-          blurring is a 13%-alpha hairline) and the plate keeps all four
-          layers that actually carry the glass: fill, border, inner highlight
-          and shadow. Verified by capture with and without. */}
+          ⚠️ THE SECOND RULE STAYED, FOR A NEW AND MEASURED REASON. It used to
+          exist because a `filter` makes its element a backdrop root and the
+          plates went to fog. With the filter gone it was removed and then
+          measured back in: alternating six times over the same drag in one
+          session at 1440x900 dpr 2, p50 frame interval was 158.3ms with the
+          plates' blur live and 125.1ms with it off: 21% of the budget to
+          blur a 13%-alpha hairline, because six backdrop blurs whose backdrop
+          is a canvas repainting every frame cannot be cached. The glass is
+          the picture at rest and steps aside while the pointer is in the
+          water. */}
       <style>{`[data-underwater-grid] > section { background: transparent !important; }
-[data-underwater-grid][data-refract] [data-underwater-refract] { filter: url(#${FILTER_ID}); }
-[data-underwater-grid][data-refract] [data-underwater-refract] .fc-glass { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }`}</style>
+[data-underwater-grid][data-wet] [data-underwater-card] { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }`}</style>
 
       {/* ⚠️ FIXED, NOT ABSOLUTE, AND THAT IS DELIVERABLE ONE. See the note at
           the top of this file: an absolutely-placed canvas has a top edge and
@@ -791,59 +805,7 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
         style={{ opacity: 0 }}
       />
 
-      {/* The displacement map's source. Zero-sized and aria-hidden: it exists
-          only to be pointed at by `filter: url(#underwater)`. */}
-      <svg
-        aria-hidden="true"
-        focusable="false"
-        width="0"
-        height="0"
-        className="pointer-events-none absolute"
-        style={{ width: 0, height: 0 }}
-      >
-        <filter
-          id={FILTER_ID}
-          colorInterpolationFilters="sRGB"
-          /* The tile's rect is written in the FILTERED ELEMENT's own px, so it
-             can track the viewport inside a card grid of any height. */
-          primitiveUnits="userSpaceOnUse"
-        >
-          {/* "Displace by nothing", everywhere the tile does not reach — i.e.
-              every part of the card grid that is off screen. Without it those
-              parts would read the empty (transparent black) map and be shoved
-              a constant -scale/2 px. */}
-          <feFlood floodColor={REFRACT_NEUTRAL} result="flat" />
-          <feImage ref={feImageRef} preserveAspectRatio="none" result="tile" />
-          <feMerge result="water">
-            <feMergeNode in="flat" />
-            <feMergeNode in="tile" />
-          </feMerge>
-          <feDisplacementMap
-            ref={feDispRef}
-            in="SourceGraphic"
-            in2="water"
-            /* Overwritten every refresh by `refractScalePx(cardGridWidth)`.
-               The ceiling is the value here so a filter applied before the
-               first tile is painted can never be STRONGER than intended. */
-            scale={REFRACT_SCALE_PX}
-            xChannelSelector="R"
-            yChannelSelector="G"
-          />
-        </filter>
-      </svg>
-
       {children}
-
-      {/* THE CAUSTIC, ABOVE THE CARDS. Last child, so it paints over
-          everything in the wrapper; `pointer-events-none` so it is not there
-          as far as the reader is concerned. Its backing store is the sim's own
-          lattice and the browser does the blur. */}
-      <canvas
-        ref={causticRef}
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 h-full w-full"
-        style={{ opacity: 0 }}
-      />
     </div>
   );
 }

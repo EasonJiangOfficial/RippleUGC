@@ -240,94 +240,6 @@ export function gridOpacity(
   return Math.max(0, Math.min(1, Math.min(rising, falling)));
 }
 
-/* ── the cards, seen through the water ─────────────────────────────────── */
-
-/**
- * Owner, 2026-09-04: *"the cards look like they're above the water when they
- * should be below the water, me moving the cursor over them should distort
- * how they look"*.
- *
- * So the SAME height field that bends the grid drives an SVG
- * `feDisplacementMap` on the cards' grid. `feImage` cannot point at a canvas
- * object, only at a URL, so a small tile is painted from the field's gradient
- * and handed over as a data URL — which is why the tile is small and the
- * refresh rate is capped: a 96×96 PNG encode is nothing, sixty of them a
- * second is not.
- */
-
-/** Tile edge, px. Coarse on purpose: upscaled smoothly over the whole card
- *  grid it becomes a soft lens rather than a per-pixel scramble, which is
- *  what an object under moving water actually looks like. */
-export const REFRACT_TILE = 96;
-/** `feDisplacementMap` scale, px, AT THE REFERENCE WIDTH. The channel range is
- *  ±0.5, so this is a ±(scale/2) = ±7px shift at full deflection. Read it
- *  through {@link refractScalePx}; it is only ever the ceiling. */
-export const REFRACT_SCALE_PX = 14;
-
-/**
- * ⛔ 14px IS NOT ONE NUMBER FOR EVERY WIDTH, AND THE FIRST BUILD SHIPPED IT AS
- * ONE. `feDisplacementMap`'s `scale` is an absolute length in the filtered
- * element's user space, so the SAME 14px is 1.1% of the cards' grid at 1440
- * (1240px wide) and 4.2% of it at 375 (335px wide). Measured on a synthetic
- * 20-step drag, clipped at dpr 2: 7.96% of pixels moved more than 8 grey
- * levels at 1440 and 34.15% at 375, and in the 375 capture the card's own body
- * copy — *"read a brief, or fix a caption without leaving the page"* — was
- * sheared past reading and the green planner pill tore. At 1440 the identical
- * drag reads as a gentle lens, which is the look that was signed off.
- *
- * On a phone the drag IS the only way to see this effect at all, so the answer
- * is to keep the warp the same FRACTION of the card rather than the same
- * number of pixels: the scale is {@link REFRACT_SCALE_PX} at
- * {@link REFRACT_REF_WIDTH_PX} and falls with the element's width, floored at
- * {@link REFRACT_MIN_SCALE_PX} so a narrow screen still bends visibly.
- */
-/** The cards' grid width at 1440, the width 14px was tuned and captured on. */
-export const REFRACT_REF_WIDTH_PX = 1240;
-/** Below this the warp stops reading as water at all. */
-export const REFRACT_MIN_SCALE_PX = 4;
-
-/** The displacement scale for a filtered element this wide, css px. */
-export function refractScalePx(elementWidthPx: number): number {
-  if (!(elementWidthPx > 0)) return REFRACT_SCALE_PX;
-  const scaled = (REFRACT_SCALE_PX * elementWidthPx) / REFRACT_REF_WIDTH_PX;
-  return Math.max(REFRACT_MIN_SCALE_PX, Math.min(REFRACT_SCALE_PX, scaled));
-}
-/** Tile refreshes per second. The filter is the expensive half of this
- *  effect; the water is slow enough that 15 is indistinguishable from 60. */
-export const REFRACT_FPS = 15;
-/** Height-field gradient → channel offset from 128. Tuned so an ordinary
- *  drag (|grad| ≈ 0.22) reaches most of the range. */
-export const REFRACT_ENCODE = 500;
-/** Below this peak |height| the water is still and the filter comes OFF
- *  entirely — a static page pays nothing for this. */
-export const REFRACT_ENERGY_MIN = 0.02;
-/**
- * ⛔ THE TILE MAPS TO THE VIEWPORT, NOT TO THE FILTERED ELEMENT, and the first
- * build of this got it the other way round.
- *
- * Stretching a 96×96 tile across the element's own box is fine at 1440, where
- * the cards' grid is 1240×1614. At 375 the same grid is 335 wide and ~4400
- * tall — thirteen viewports — so the slice of tile actually on screen was
- * about 18 rows, upscaled, and the captures came back melted rather than
- * refracted: "7 rows written to your planner" smeared into a swirl.
- *
- * The height field only ever exists for ONE viewport, so that is the region
- * the tile should describe. `feImage` is therefore given a `userSpaceOnUse`
- * subregion tracking the viewport within the element, laid over an `feFlood`
- * of {@link REFRACT_NEUTRAL} — the "displace by nothing" colour — which fills
- * the rest of the filter region. Everything off screen is displaced by zero,
- * everything on screen gets the full 96×96, at every element height.
- */
-export const REFRACT_NEUTRAL = "rgb(128,128,128)";
-
-/** The caustic pass drawn ABOVE the cards. On a white ground light cannot be
- *  added (DESIGN.md, "the still deep"), so the pass is ink gained in the
- *  troughs and along the steep flanks — ripple shadow moving over the glass.
- *  Alpha only; the colour is `--landing-blue`. */
-export const CAUSTIC_TROUGH_ALPHA = 0.06;
-export const CAUSTIC_SLOPE_ALPHA = 0.05;
-export const CAUSTIC_MAX_ALPHA = 0.1;
-
 /** Distance from `coord` to the nearest gridline, css px — always in
  *  [0, cell/2]. This is the whole reason no line geometry exists: every
  *  fragment asks how far it is from a line instead. */
@@ -377,6 +289,114 @@ export function buildSponge(cols: number, rows: number): Float32Array {
   }
   return sponge;
 }
+
+/* ── the cards, seen through the water ─────────────────────────────────── */
+
+/**
+ * Owner, 2026-09-04: *"the cards look like they're above the water when they
+ * should be below the water, me moving the cursor over them should distort
+ * how they look"*. That ruling stands. What changed is the COST.
+ *
+ * ⛔ THE FIRST BUILD WARPED THE CARDS WITH AN SVG `feDisplacementMap`, AND
+ * THAT IS THE LAG THE OWNER THEN REPORTED: *"why is the water drag effect on
+ * this section so laggy"*. A filtered subtree cannot stay a cheap composited
+ * layer, so Chrome re-produced the filter over the WHOLE card grid
+ * (1240x1614 css px = 8M device px at dpr 2) on essentially every frame,
+ * while two fixed full-viewport canvases repainted underneath it. Measured
+ * p50 frame interval in one harness at 1440x900, dpr 2, on a 3s drag across
+ * the cards: hero water 125ms, this section 267ms, and the SAME section with
+ * nothing changed but `filter: none` on the grid, 150ms. Tuning the filter
+ * instead, clipping its region, halving the feImage writes, halving the
+ * refresh rate, all three together, recovered at most 14.6%. Only removal
+ * moved the number, and the 15fps gate on the tile was inert anyway because
+ * the section's own frame interval was longer than the 66.7ms it gated.
+ *
+ * So the distortion is now a per-card TRANSFORM, written every frame from the
+ * same height field the grid already simulates: translate for the shove,
+ * a degree or two of rotate for the tilt across the card, and a percent or
+ * two of scale for the lens. A transform is compositor work, measured at
+ * 133.4ms p50 against 133.3ms for deleting the effect outright, i.e. free.
+ */
+
+/** How far a card is shoved per unit of field gradient, css px. Deliberately
+ *  {@link HERO_WAVE_PUSH}: the ruling under the card is displaced by exactly
+ *  this, so the card swims WITH the grid it is lying on rather than against
+ *  it. */
+export const CARD_PUSH_PX = HERO_WAVE_PUSH;
+/** Ceiling on that shove, css px. The old filter's ceiling was a +/-7px
+ *  displacement; a whole card may move a little further because it moves as
+ *  one piece and nothing inside it shears. */
+export const CARD_MAX_PX = 12;
+/**
+ * Degrees of tilt per unit of the surface's own slope under the card. The
+ * tilt is what makes the card read as FLOATING on the water rather than
+ * sliding on glass.
+ *
+ * ⛔ IT WAS DRIVEN BY THE GRADIENT DIFFERENCE BETWEEN THE CARD'S TWO QUARTER
+ * POINTS AND THAT TERM WAS DEAD. A wake is local: the finger's impulse
+ * radius is about 19px, so a quarter of a 400px card away the field is
+ * already zero and the difference is the difference of two zeros. Captured:
+ * `matrix(…, 5.34e-05, -5.34e-05, …)`, three thousandths of a degree. A card
+ * lying on water tilts with the SLOPE under it, which is `gx`, and that is
+ * never zero while the water is moving.
+ */
+export const CARD_TILT_DEG_PER_UNIT = 9;
+/** Owner's ceiling: *"a small rotate (a degree or two max)"*. */
+export const CARD_MAX_TILT_DEG = 1.6;
+/** Lens gain: a crest under the card magnifies it, a trough shrinks it. */
+export const CARD_SCALE_PER_UNIT = 0.022;
+/** 2%, and no more: past that the card's text resamples visibly. */
+export const CARD_MAX_SCALE = 0.02;
+/** Per-frame approach to the target. Low enough that a 240Hz mouse cannot
+ *  make the cards buzz, high enough that the card is under the wake and not
+ *  behind it. */
+export const CARD_EASE = 0.18;
+/** Below this the card is called settled, snapped to exactly identity, and
+ *  its `transform` is REMOVED, so a page nobody has touched carries no
+ *  transform, no promoted layer and no cost at all. */
+export const CARD_SETTLE_PX = 0.04;
+
+/** What one card does, given the field sampled at and around its centre.
+ *
+ *  `gx`/`gy` are the field's gradient where the pointer meets the card (the
+ *  same central difference the shader takes) and `h` the height there. The
+ *  shove is the gradient, the tilt is the slope across it, the lens is the
+ *  height. */
+export function cardWaterTransform(
+  gx: number,
+  gy: number,
+  h: number,
+): { x: number; y: number; rot: number; scale: number } {
+  const clamp = (v: number, m: number) => (v > m ? m : v < -m ? -m : v);
+  return {
+    x: clamp(gx * CARD_PUSH_PX, CARD_MAX_PX),
+    y: clamp(gy * CARD_PUSH_PX, CARD_MAX_PX),
+    rot: clamp(gx * CARD_TILT_DEG_PER_UNIT, CARD_MAX_TILT_DEG),
+    scale: 1 + clamp(h * CARD_SCALE_PER_UNIT, CARD_MAX_SCALE),
+  };
+}
+
+/** Below this peak |height| the water is still: the cards ease back to
+ *  identity and drop their transforms, and a static page pays nothing. */
+export const WATER_ENERGY_MIN = 0.02;
+
+/** The ripple shadow, now drawn BY THE GRID PASS rather than by a second
+ *  full-viewport canvas. On a white ground light cannot be added (DESIGN.md,
+ *  "the still deep"), so what moves over the paper is ink gained in the
+ *  troughs and along the steep flanks.
+ *
+ *  ⛔ IT USED TO BE ITS OWN `position: fixed` CANVAS, painted with
+ *  `putImageData` at the sim's lattice size and CSS-stretched to the whole
+ *  viewport. Measured at 1440x900 dpr 2, with the card filter already gone,
+ *  hiding that one element took the drag from 166.6ms to 92.5ms per frame:
+ *  a second full-viewport composited layer costs more than the pixels it
+ *  carries. The same numbers now come out of the fragment shader that is
+ *  already sampling this exact field, for no extra pass and no extra layer.
+ *  The one visible consequence: the wash is under the cards' glass instead
+ *  of over it, and the cards' own distortion carries the water across them. */
+export const CAUSTIC_TROUGH_ALPHA = 0.06;
+export const CAUSTIC_SLOPE_ALPHA = 0.05;
+export const CAUSTIC_MAX_ALPHA = 0.1;
 
 /* ── the shader ─────────────────────────────────────────────────────────── */
 
@@ -478,6 +498,23 @@ void main() {
   float slope = clamp(length(grad) * 5.0, 0.0, 1.0);
   a *= 1.0 + crest * 0.85;
   a += slope * 0.035;
+
+  // ── the ripple shadow, FOLDED IN FROM ITS OWN CANVAS ─────────
+  // This was a second position:fixed full-viewport canvas, painted with
+  // putImageData at the sim's lattice size and stretched by CSS. Hiding that
+  // one element took a drag from 166.6ms to 92.5ms per frame at 1440x900,
+  // dpr 2: a second full-viewport composited layer costs far more than the
+  // pixels it carries. Same field, same three constants, same arithmetic,
+  // one pass. grad already carries uMotion, so reduced motion is still a
+  // flat ground. Composited OVER the ruling, so a line inside a trough is
+  // the sum of both and never the darker of the two.
+  float trough = max(0.0, -h) * 2.0;
+  float flank = (abs(grad.x) + abs(grad.y)) * 5.0;
+  float wash = min(
+    ${f(CAUSTIC_MAX_ALPHA)},
+    trough * ${f(CAUSTIC_TROUGH_ALPHA)} + flank * ${f(CAUSTIC_SLOPE_ALPHA)}
+  );
+  a = a + wash * (1.0 - a);
 
   fragColor = vec4(uInk, clamp(a, 0.0, 1.0));
 }
