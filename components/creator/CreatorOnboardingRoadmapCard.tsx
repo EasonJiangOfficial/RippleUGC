@@ -1,18 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
-import { Map, ArrowRight, CheckCircle2, Circle } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Map as MapIcon, ArrowRight, Check, ChevronDown, Lock } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
 import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
 import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
 import { CreatorStepMediaBlock } from "./CreatorStepMediaBlock";
+import { CreatorStepVideo } from "./CreatorStepVideo";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
 import type {
   CreatorOnboardingRoadmap,
   CreatorOnboardingStep,
   CreatorOnboardingStepId,
+  CreatorStepState,
 } from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
@@ -64,6 +68,17 @@ function ctaHref(step: CreatorOnboardingStep): string {
 function discordStepHref(gate: CreatorOnboardingRoadmap["discord"]): string {
   if (gate && !gate.allowed) return gateActionHref(gate);
   return "#discord-join-value-panel";
+}
+
+/**
+ * THE FAIL-OPEN READING OF `state`, in one place.
+ *
+ * Absent means `current`, never `locked` — see the field's docblock. A padlock
+ * that appears because a fixture (or a half-loaded fetch) said nothing is the
+ * exact failure `navLockStep` already fails open to avoid.
+ */
+function stateOf(step: CreatorOnboardingStep): CreatorStepState {
+  return step.state ?? "current";
 }
 
 function StepActionLink({
@@ -118,7 +133,67 @@ export function CreatorOnboardingRoadmapCard({
    */
   alwaysShow?: boolean;
 }) {
-  const { roadmap, loading } = useCreatorOnboardingRoadmap(initialRoadmap);
+  const { roadmap, loading, reload } = useCreatorOnboardingRoadmap(initialRoadmap);
+  const reduceMotion = useReducedMotion();
+
+  // ═══ ONE OPEN ROW, AND IT IS ONE PIECE OF STATE ═══════════════════════════
+  // Owner, 2026-09-04: *"The step should be expandable and it should only
+  // expand to show the video if the person is on that step… I don't want the
+  // onboarding thing to look kind of bloated."*
+  //
+  // Holding the open row as a single id is what makes "one open row" true by
+  // construction rather than by discipline — including on a hand-built fixture
+  // where EVERY step reads `current` through the fail-open above.
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [checkingOff, setCheckingOff] = useState<string | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLLIElement | null>());
+
+  const visible = (roadmap?.steps ?? []).filter((s) => !s.skipped);
+  // `nextStep` is the builder's own answer to "which row is the creator on"
+  // (first non-skipped, non-optional, `current` step). The fallback covers the
+  // one shape it cannot express: every REQUIRED step done with an optional one
+  // — today `publish` — still open.
+  const currentId =
+    roadmap?.nextStep?.id ?? visible.find((s) => stateOf(s) === "current")?.id ?? null;
+
+  // Follow the server: whenever the current row MOVES (a finish, a check-off,
+  // a re-fetch), close what was open, open the new row, and bring it into view.
+  // Not on every render — a creator who deliberately collapsed the row, or
+  // opened a finished one to replay its video, keeps their choice.
+  const lastCurrent = useRef<string | null>(null);
+  useEffect(() => {
+    if (currentId === lastCurrent.current) return;
+    const first = lastCurrent.current === null;
+    lastCurrent.current = currentId;
+    setOpenId(currentId);
+    if (first || currentId === null) return;
+    // The very first open is where the creator already is; only a MOVE scrolls.
+    rowRefs.current.get(currentId)?.scrollIntoView?.({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "nearest",
+    });
+  }, [currentId, reduceMotion]);
+
+  const markAsDone = useCallback(
+    async (stepId: string) => {
+      setCheckingOff(stepId);
+      try {
+        const res = await fetch(
+          `/api/creator/onboarding-roadmap/steps/${encodeURIComponent(stepId)}/complete`,
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+        );
+        // The server is the sequence. A refusal (a tick-ahead, a video not
+        // finished) simply leaves the row where it is — re-fetching is how the
+        // creator sees the truth either way.
+        if (res.ok) reload();
+      } catch {
+        // Same reasoning: nothing local to correct.
+      } finally {
+        setCheckingOff(null);
+      }
+    },
+    [reload],
+  );
 
   if (loading || !roadmap) return null;
 
@@ -132,47 +207,27 @@ export function CreatorOnboardingRoadmapCard({
   // the card alive past completion so the join prompt could not vanish. The
   // step is MANDATORY now (owner: "joining discord should just be mandatory
   // across all creators"), so an unjoined creator is never at `done >= total`
-  // in the first place and the clause guarded nothing. It was REMOVED rather
-  // than left, because a dead branch that resurrects a finished checklist
-  // during an unrelated Discord outage is a bug waiting for its trigger. The
-  // permanent home for the join CTA is /settings, which is always reachable.
+  // in the first place and the clause guarded nothing.
   const complete = roadmap.done >= roadmap.total;
 
   // The Discord row, when it applies to this creator at all. `skipped` means
   // the membership check is unconfigured on this deployment, in which case
   // there is nothing to join and the panel must not appear.
-  const discordStep = roadmap.steps.find((s) => s.id === "discord" && !s.skipped) ?? null;
+  const discordStep = visible.find((s) => s.id === "discord") ?? null;
 
-  // Self-hide ONLY when the checklist is actually finished.
-  //
-  // This used to read `!roadmap.focusMode && compact && !alwaysShow`, which
-  // hid the card while steps were still outstanding. Two reasons that was
-  // wrong, and the second is what made it a real bug:
-  //
-  //  1. `focusMode` is not a completion signal. It clears at the PLAN step
-  //     (`focusMode: !planDone` in onboarding-roadmap-shared.ts) because that
-  //     is where the plan-gated nav tabs unlock — owner directive 2026-07-17.
-  //     It says nothing about the two steps that come after it.
-  //  2. The only caller derives both flags from ONE variable:
-  //     CreatorWorkspaceHub renders `compact={!focusMode}`. So `!focusMode`
-  //     and `compact` were the same fact written twice — they flipped together,
-  //     and the card could never render again once focus mode cleared.
-  //
-  // Reported symptom: a creator connected Google Drive and the roadmap
-  // vanished. The Drive step links to /posts/create; rendering the planner
-  // auto-POSTs /api/posts/ensure-daily; those placeholder rows are written
-  // `status: "SCHEDULED"` (PostStatus has no DRAFT member), which completes
-  // the "Open your planner" step, clears focusMode, and hid the entire card
-  // with "Connect your accounts" and "Publish your first video" still to do.
-  //
-  // `compact` now means what its name says: render denser, not disappear.
+  // Self-hide ONLY when the checklist is actually finished. `compact` means
+  // render denser, not disappear — see the 2026-08-01 regression in the tests
+  // (a creator connected Drive and the whole card vanished with two steps left).
   if (complete && !alwaysShow) return null;
+
+  const manual = roadmap.mode === "MANUAL";
+  const currentStep = currentId ? (visible.find((s) => s.id === currentId) ?? null) : null;
 
   return (
     <div className="rounded-2xl surface-card p-5">
       <div className="mb-4 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Map className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+          <MapIcon className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
           <h3 className="truncate text-sm font-semibold text-themed">Getting started</h3>
         </div>
         <span className="shrink-0 text-sm font-bold tabular-nums text-themed">{roadmap.pct}%</span>
@@ -184,92 +239,212 @@ export function CreatorOnboardingRoadmapCard({
         <p className="mt-4 text-sm font-medium text-[var(--color-success)]">You&apos;re all set: full dashboard unlocked.</p>
       )}
 
-      {/* Non-compact (the /roadmap page) keeps the finished list so the page
-          is not one green sentence. Compact inline still collapses. */}
-      {(!complete || !compact) && (
-        <ul className="mt-4 space-y-2">
-          {roadmap.steps.filter((s) => !s.skipped).map((step) => (
-            <li
-              key={step.id}
-              data-testid={`onboarding-step-${step.id}`}
-              data-optional={step.optional === true ? "true" : undefined}
-              className="flex items-start gap-2 text-sm"
-            >
-              {step.completed ? (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-success)]" />
-              ) : (
-                <Circle className="mt-0.5 h-4 w-4 shrink-0 text-themed-dim" />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className={step.completed ? "text-themed-dim line-through" : "text-themed"}>
-                  {step.title}
-                  {/* `optional` here means ONE thing: we could not get a
-                      definitive answer from Discord, so this required step is
-                      not being enforced right now (see the flag's docblock).
-                      It is LABELLED rather than quietly uncounted, because an
-                      unticked row next to "100%" with no explanation reads as a
-                      broken checklist. "Not checked" is the honest word: it
-                      says nothing about whether they joined. Typographic status
-                      per the V2 spec: micro mono caps, no pill, and the word
-                      carries the meaning without the colour. */}
-                  {step.optional === true && (
-                    <span className="ml-2 font-mono text-micro uppercase text-themed-dim">
-                      Not checked
-                    </span>
-                  )}
-                </p>
-                {!step.completed && !compact && (
-                  <p className="text-xs text-themed-muted">{step.description}</p>
-                )}
-                {!compact && step.media && <CreatorStepMediaBlock media={step.media} />}
-                {!compact && !step.media && step.mediaUrl && (
-                  <RoadmapStepMedia url={step.mediaUrl} title={step.title} />
-                )}
-              </div>
-              {/* ⛔ TOMBSTONE: this briefly gave an `optional` step its own
-                  permanent "Join" link, because a permanently-optional step is
-                  never `nextStep` and would have rendered as dead text. The
-                  Discord step is MANDATORY now, so it becomes `nextStep` on its
-                  own and needs no special case; and in the one state where it
-                  IS optional (Discord gave us no usable answer) there is
-                  nothing useful to click anyway — the panel below renders the
-                  honest state and a "Try again". Back to the original rule:
-                  only the next step gets a link. */}
-              {!step.completed && (
-                <StepActionLink
-                  step={step}
-                  roadmap={roadmap}
-                  className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+      {/* ═══ COMPACT: THE CURRENT STEP, AND NOTHING ELSE ═════════════════════
+          Owner: *"I don't want the onboarding thing to look kind of bloated."*
+          The dense placement is a summary beside other blocks, so it names the
+          one row the creator is on and links to it. No accordion, no video, no
+          list of everything still to come. */}
+      {compact && !complete && currentStep && (
+        <div data-testid="roadmap-compact-current" className="mt-4 flex items-start gap-2 text-sm">
+          <span className="min-w-0 flex-1 text-themed">{currentStep.title}</span>
+          <StepActionLink
+            step={currentStep}
+            roadmap={roadmap}
+            className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+          >
+            Start
+          </StepActionLink>
+        </div>
+      )}
+
+      {!compact && (
+        <ul className="mt-4 divide-y divide-[var(--hairline)]">
+          {visible.map((step) => {
+            const state = stateOf(step);
+            const locked = state === "locked";
+            const open = openId === step.id && !locked;
+            return (
+              <li
+                key={step.id}
+                ref={(el) => {
+                  rowRefs.current.set(step.id, el);
+                }}
+                data-testid={`onboarding-step-${step.id}`}
+                data-state={state}
+                data-open={open ? "true" : undefined}
+                data-optional={step.optional === true ? "true" : undefined}
+              >
+                <button
+                  type="button"
+                  // A locked row stays FOCUSABLE (aria-disabled, not disabled)
+                  // so its one-line reason can be read with a keyboard as well
+                  // as a pointer. It just does not open.
+                  aria-disabled={locked ? true : undefined}
+                  aria-expanded={locked ? undefined : open}
+                  onClick={() => {
+                    if (locked) return;
+                    setOpenId(open ? null : step.id);
+                  }}
+                  className="group flex h-14 w-full items-center gap-3 text-left"
                 >
-                  Start
-                </StepActionLink>
-              )}
-            </li>
-          ))}
+                  {state === "done" ? (
+                    <Check
+                      className="h-4 w-4 shrink-0 text-[var(--color-success)]"
+                      aria-hidden="true"
+                    />
+                  ) : locked ? (
+                    <Lock className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden="true" />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="h-4 w-4 shrink-0 rounded-full border border-[var(--color-primary)]"
+                    />
+                  )}
+
+                  <span
+                    className={`min-w-0 flex-1 truncate text-sm ${
+                      locked ? "text-themed-dim" : "text-themed"
+                    }`}
+                  >
+                    {step.title}
+                    {/* `optional` here means ONE thing: we could not get a
+                        definitive answer from Discord, so this required step is
+                        not being enforced right now (see the flag's docblock). */}
+                    {step.optional === true && (
+                      <span className="ml-2 font-mono text-micro uppercase text-themed-dim">
+                        Not checked
+                      </span>
+                    )}
+                  </span>
+
+                  {locked ? (
+                    <span
+                      data-testid={`onboarding-step-lock-reason-${step.id}`}
+                      // ⚠️ `max-sm:hidden`, and it is a layout fix rather than a
+                      // preference. The span holds its width while invisible, so
+                      // at 390px it was eating the title column and every locked
+                      // row read "Connect y…", "Find your i…". A pointer-only
+                      // affordance has nothing to say on a touch screen anyway.
+                      className="hidden shrink-0 text-xs text-themed-muted opacity-0 transition-opacity duration-state ease-state group-hover:opacity-100 group-focus-visible:opacity-100 sm:block"
+                    >
+                      Finish the step above first
+                    </span>
+                  ) : (
+                    <ChevronDown
+                      aria-hidden="true"
+                      className={`h-4 w-4 shrink-0 text-themed-dim transition-transform duration-state ease-state ${
+                        open ? "rotate-180" : ""
+                      }`}
+                    />
+                  )}
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {open && (
+                    <motion.div
+                      key={`${step.id}-body`}
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: "auto" }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: reduceMotion ? 0 : 0.2 }}
+                      className="overflow-hidden"
+                    >
+                      {/* `pl-7` = the icon (16px) plus the row gap (12px), so
+                          the body starts under the TITLE and not under the
+                          status glyph. */}
+                      <div className="space-y-3 pb-4 pl-7">
+                        <p className="text-sm text-themed-muted">{step.description}</p>
+
+                        {/* ⛔ NO PLAYER ON A LOCKED ROW — and no play URL
+                            requested for one either. `open` is false whenever
+                            the row is locked, so this subtree never mounts.
+                            That is the client half of "can't watch ahead"; the
+                            server half is the 403 in the play route. */}
+                        {step.video && (
+                          <CreatorStepVideo
+                            stepId={step.id}
+                            video={step.video}
+                            onFinished={reload}
+                          />
+                        )}
+
+                        {/* The lesson's OTHER material (PDF, notes, links,
+                            library files). Its own video is suppressed when the
+                            step has a gating one, so the row never shows two
+                            players of the same lesson. */}
+                        {step.media && (
+                          <CreatorStepMediaBlock
+                            media={step.media}
+                            showVideo={!step.video}
+                          />
+                        )}
+                        {!step.media && step.mediaUrl && (
+                          <RoadmapStepMedia url={step.mediaUrl} title={step.title} />
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          {state !== "done" && (
+                            <StepActionLink
+                              step={step}
+                              roadmap={roadmap}
+                              className="text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+                            >
+                              Start
+                            </StepActionLink>
+                          )}
+                          {/* MANUAL ONLY. Owner: *"those people should be able
+                              to check things off themselves instead of the
+                              system checking for them."*
+
+                              ⚠️ VISIBILITY is mode + current; ENABLEMENT is
+                              `canCheckOff`, the builder's own answer to all
+                              three conditions at once. The button has to RENDER
+                              while it is still disabled — "disabled until the
+                              video is finished" is the affordance that tells a
+                              creator why they cannot move on yet — but it never
+                              re-derives whether the tick is allowed, and the
+                              complete route re-checks everything server-side. */}
+                          {manual && state === "current" && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              data-testid={`onboarding-step-check-${step.id}`}
+                              disabled={step.canCheckOff !== true}
+                              isLoading={checkingOff === step.id}
+                              onClick={() => void markAsDone(step.id)}
+                            >
+                              Mark as done
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </li>
+            );
+          })}
         </ul>
       )}
 
       {/* ── THE JOIN STEP'S ARGUMENT, IN PLACE ──────────────────────────────
           Rendered HERE rather than only behind the step's /settings link,
-          because an OPTIONAL step has to earn its click: a one-line row that
-          links away is how "encouraged" quietly becomes "ignored". The panel
-          carries its own Connect / Join CTA, so the creator never has to leave
-          this surface to act on it.
+          because the panel carries its own Connect / Join CTA, so the creator
+          never has to leave this surface to act on it.
 
           Only when the panel can say something TRUE — `roadmap.discord` is
           resolved server-side and is absent on a fixture or a stale client, and
           an absent gate must render nothing rather than a guessed state.
 
           Suppressed in `compact` mode: that placement is a dense sidebar
-          summary, where a four-row panel would dominate the four steps it is
-          meant to sit beside. */}
-      {!compact && discordStep && !discordStep.completed && (
+          summary, where a four-row panel would dominate the row beside it. */}
+      {!compact && discordStep && stateOf(discordStep) !== "done" && (
         <div className="mt-4">
           <DiscordJoinValuePanel gate={roadmap.discord ?? null} />
         </div>
       )}
 
-      {roadmap.nextStep && !complete && (
+      {!compact && roadmap.nextStep && !complete && (
         <StepActionLink
           step={roadmap.nextStep}
           roadmap={roadmap}
@@ -307,7 +482,7 @@ function RoadmapStepMedia({ url, title }: { url: string; title: string }) {
         src={url}
         alt=""
         data-testid="roadmap-step-media"
-        className="mt-2 max-h-40 w-full rounded-lg object-cover"
+        className="max-h-40 w-full rounded-lg object-cover"
       />
     );
   }
@@ -318,7 +493,7 @@ function RoadmapStepMedia({ url, title }: { url: string; title: string }) {
         controls
         preload="metadata"
         data-testid="roadmap-step-media"
-        className="mt-2 max-h-40 w-full rounded-lg"
+        className="max-h-40 w-full rounded-lg"
       >
         Watch {title}
       </video>
@@ -330,7 +505,7 @@ function RoadmapStepMedia({ url, title }: { url: string; title: string }) {
       target="_blank"
       rel="noopener noreferrer"
       data-testid="roadmap-step-media"
-      className="mt-1 inline-block text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
+      className="inline-block text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
     >
       Open media
     </a>
