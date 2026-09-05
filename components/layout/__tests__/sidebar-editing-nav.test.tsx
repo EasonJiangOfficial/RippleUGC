@@ -206,13 +206,20 @@ describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
     expect(link.getAttribute("aria-disabled")).toBe("true");
     /* ⛳ WAS `title === "Upgrade to Pro or Max"` UNTIL 2026-09-04. Owner:
        *"when you click or hover it tells you to upgrade"*. A plan-locked row
-       is now wrapped in a real tooltip, which also opens on KEYBOARD FOCUS —
-       something a native `title` never does — so the row drops the `title` to
+       is now wrapped in a real tooltip, which also opens on KEYBOARD FOCUS,
+       something a native `title` never does - so the row drops the `title` to
        avoid painting the browser's slower duplicate on top of it. The sentence
        itself did not change and is still in the accessible name. */
     expect(link.getAttribute("title")).toBeNull();
     expect(link.getAttribute("aria-label")).toBe("Editing: Upgrade to Pro or Max");
-    expect(link.className).toMatch(/opacity-40/);
+    /* ⛳ WAS `className` MATCHING /opacity-40/ UNTIL 2026-09-04. The row is
+       still greyed, but the fade now sits on the ICON and the LABEL instead of
+       the whole anchor: CSS opacity is cumulative, so the "Pro" badge inside a
+       40% row measured 1.73:1 and the one buy-this affordance was the least
+       readable thing in the nav. Onboarding-locked rows still fade whole and
+       their cases still assert it on the anchor. */
+    expect(link.className).not.toMatch(/opacity-40/);
+    expect(link.querySelector("span.opacity-40")?.textContent).toBe("Editing");
     expect(link.className).toMatch(/cursor-not-allowed/);
     expect(link.className).not.toMatch(/shadow-\[inset_2px_0_0_var\(--link\)\]/);
 

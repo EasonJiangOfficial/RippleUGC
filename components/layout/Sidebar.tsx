@@ -142,7 +142,7 @@ type CreatorNavItem = {
   locked?: boolean;
   lockReason?: string;
   /**
-   * The lock is a PLAN lock, not an onboarding one — the row is greyed because
+   * The lock is a PLAN lock, not an onboarding one - the row is greyed because
    * the creator's tier does not include the page, and buying a bigger tier is
    * what opens it.
    *
@@ -158,6 +158,17 @@ type CreatorNavItem = {
    * upgrade"*.
    */
   planLocked?: boolean;
+  /**
+   * The ONBOARDING reason a plan lock overwrote on this row, without its
+   * "Locked: " prefix, or undefined when the plan is the only thing in the way.
+   *
+   * A row can carry both locks, and the plan wins the wording (design rule).
+   * That is right for the row, but it made the PROMPT sell something the
+   * creator still could not open: buy Pro and Inspiration stays greyed because
+   * the accounts step is unfinished. Keeping the losing reason here lets the
+   * prompt say so in one extra line instead of quietly over-promising.
+   */
+  onboardingReason?: string;
 };
 
 /**
@@ -171,12 +182,12 @@ type CreatorNavItem = {
  */
 const PLAN_LOCK_REASON = "Upgrade to Pro or Max";
 
-/** The badge a plan-locked row carries. Short — the tooltip says the rest. */
+/** The badge a plan-locked row carries. Short - the tooltip says the rest. */
 const PLAN_LOCK_BADGE = "Pro";
 
 /**
  * One line per plan-locked page, for the upgrade prompt's body. A page with no
- * line still gets the prompt, with the generic sentence — a missing entry must
+ * line still gets the prompt, with the generic sentence - a missing entry must
  * never be a missing exit.
  */
 const PLAN_LOCK_BLURBS: Readonly<Record<string, string>> = {
@@ -191,6 +202,21 @@ const PLAN_LOCK_BLURBS: Readonly<Record<string, string>> = {
 
 const PLAN_LOCK_BLURB_FALLBACK =
   "This page is included on the Pro and Max plans.";
+
+/**
+ * The onboarding reason a row carries RIGHT NOW, ready to be shown as a
+ * sentence: "Locked: Connect your accounts to unlock" becomes "Connect your
+ * accounts to unlock". Returns undefined for a row that is not onboarding
+ * locked, which is the common case.
+ *
+ * The prefix is `navLockReason`'s (lib/creator/onboarding-roadmap-shared.ts).
+ * Stripping it is cosmetic and fails SAFE: an unprefixed reason comes back
+ * whole, so the worst case is one slightly clumsy line, never a missing one.
+ */
+function strippedNavLockReason(item: CreatorNavItem): string | undefined {
+  if (!item.locked || !item.lockReason) return undefined;
+  return item.lockReason.replace(/^Locked: /, "");
+}
 
 /**
  * Applies onboarding-roadmap gating to a creator nav item WITHOUT removing
@@ -263,12 +289,12 @@ const creatorCoreNavigation: CreatorNavItem[] = [
   // ⚠️ STILL DELIBERATELY NOT `proOnly`, and still in the ALWAYS-VISIBLE core
   // list. `proOnly` asks the INSPIRATION library's entitlement
   // (`inspirationAvailable`), which is not editing's, and a trial-funded
-  // account is inside editing's — editing is one of the trial's promised
+  // account is inside editing's - editing is one of the trial's promised
   // capabilities. LITE SEES the row (owner 2026-08-17: grey it, do not hide)
   // via `applyLiteEditingLock` once the plan loads. That is why this is not the
   // old server-gated row, which was hidden outright for anyone without an
-  // assigned editor. (`proOnly` no longer HIDES anything either — since
-  // 2026-09-04 it greys, like this row — but it is still the wrong question.)
+  // assigned editor. (`proOnly` no longer HIDES anything either - since
+  // 2026-09-04 it greys, like this row - but it is still the wrong question.)
   //
   // Authorization is never this row: app/editing/page.tsx re-decides both
   // rules server-side (`redirectIfLiteEditingLocked`, then
@@ -560,6 +586,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const [planPrompt, setPlanPrompt] = useState<{
     name: string;
     href: string;
+    onboardingReason?: string;
   } | null>(null);
   const { roadmap: creatorRoadmap } = useCreatorOnboardingRoadmap();
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -853,7 +880,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   };
 
   // Onboarding-locked items STAY in the nav (owner directive: grey out +
-  // explain, never remove) — and SINCE 2026-09-04 so do plan-locked ones, so
+  // explain, never remove) - and SINCE 2026-09-04 so do plan-locked ones, so
   // NOTHING here is filtered out by a gate any more. The only `.filter` left
   // is the roadmap's own put-away, which is a display preference, not a gate.
   // ⚠️ NO EDITING ROW IS APPENDED HERE (v2/catchup ← main merge, 2026-08-31).
@@ -866,7 +893,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
   const creatorCoreItems: CreatorNavItem[] = [
     ...creatorCoreNavigation,
   ]
-    /* ⛳ THE `proOnly` FILTER IS GONE — IT IS A GREYING RULE NOW (2026-09-04).
+    /* ⛳ THE `proOnly` FILTER IS GONE - IT IS A GREYING RULE NOW (2026-09-04).
        Owner: *"pages not accessible to lite plan should still showed up but
        greyed out in nav bar and when you click or hover it tells you to
        upgrade"*. Removing the row told a LITE creator nothing; there was no
@@ -877,7 +904,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
        ⚠️ `proOnly` KEEPS ITS NAME AND ITS ONE READER. It still marks exactly
        the Inspiration row and is still answered by `hasInspirationAccess`
        (owner 2026-09-03, *"limit the inspiration page to pro and max plan no
-       lite"*) — only the CONSEQUENCE changed, from hide to grey. Nothing else
+       lite"*) - only the CONSEQUENCE changed, from hide to grey. Nothing else
        in the repo reads the flag (grep: this file only). */
     /* Onboarding, put away. Owner, 2026-08-28: *"there should be a button to
        basically dismiss onboarding or something That gets rid of the page"* —
@@ -894,14 +921,14 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
 
        Deliberately BEFORE the lock maps: there is no point computing a lock for
        a row that is not rendered. (It used to say "after the proOnly filter"
-       too; that filter is gone — see the note above it.) */
+       too; that filter is gone - see the note above it.) */
     .filter(
       (item) =>
         item.href !== CREATOR_ROADMAP_PATH ||
         !creatorRoadmapPutAway(creatorRoadmap),
     )
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
-    /* THE PLAN LOCK — greyed, badged, and it OVERWRITES an onboarding reason.
+    /* THE PLAN LOCK - greyed, badged, and it OVERWRITES an onboarding reason.
        A row can be both (a LITE creator who has not connected an account), and
        the plan is the one the creator can act on today, so it takes the copy.
 
@@ -911,7 +938,16 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
        themselves server-side, so an unlocked first tick grants nothing. */
     .map((item) =>
       item.proOnly && planLoaded && !hasInspirationAccess
-        ? { ...item, locked: true, lockReason: PLAN_LOCK_REASON, planLocked: true }
+        ? {
+            ...item,
+            locked: true,
+            lockReason: PLAN_LOCK_REASON,
+            planLocked: true,
+            // Read BEFORE the overwrite: `item.lockReason` is about to become
+            // the plan sentence, and this is the only place the onboarding one
+            // still exists.
+            onboardingReason: strippedNavLockReason(item),
+          }
         : item,
     )
     // ═══ THE EDITING ROW'S TWO GREYING RULES, COMBINED (merge, 2026-08-31) ═══
@@ -952,15 +988,17 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       //
       // ⚠️ IDENTITY, NOT `.locked`. The helper returns the item UNCHANGED when
       // the plan is fine, and by this point that item may ALREADY be locked by
-      // the onboarding roadmap — so `if (result.locked)` is true for a MAX
+      // the onboarding roadmap - so `if (result.locked)` is true for a MAX
       // creator who has not set up a campaign, and stamping `planLocked` on
       // that row would sell an upgrade to someone whose plan is already the top
       // tier. A changed reference is the only honest signal that the PLAN is
       // what locked it.
+      const onboardingReason = strippedNavLockReason(item);
       const liteLocked = applyLiteEditingLock(item, planData.plan, planLoaded);
-      if (liteLocked !== item) return { ...liteLocked, planLocked: true };
+      if (liteLocked !== item)
+        return { ...liteLocked, planLocked: true, onboardingReason };
       if (item.locked) return item;
-      // "Coming soon" is NOT a plan lock — no upgrade unlocks an editor who has
+      // "Coming soon" is NOT a plan lock - no upgrade unlocks an editor who has
       // not been assigned, so it keeps the padlock and the toast.
       return { ...item, locked: true, lockReason: "Coming soon" };
     });
@@ -1456,7 +1494,12 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                             // which carries the button; every other lock is a
                             // toast, because there is nothing to press.
                             if (planLocked) {
-                              setPlanPrompt({ name: item.name, href: item.href });
+                              setPlanPrompt({
+                                name: item.name,
+                                href: item.href,
+                                onboardingReason: (item as CreatorNavItem)
+                                  .onboardingReason,
+                              });
                               return;
                             }
                             toast.info(`${item.name}: ${lockReason}`);
@@ -1465,7 +1508,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                     }
                     aria-disabled={locked || undefined}
                     /* A plan-locked row is wrapped in a real Tooltip below, so
-                       it must NOT also carry a native `title` — the browser
+                       it must NOT also carry a native `title` - the browser
                        would paint a second, slower copy of the same sentence on
                        top of it. Every other lock keeps the native tooltip. */
                     title={locked && !planLocked ? lockReason : undefined}
@@ -1495,7 +1538,19 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       collapsed
                         ? "justify-center px-2 py-2"
                         : "gap-x-2.5 px-3 py-2",
-                      locked && "opacity-40 cursor-not-allowed",
+                      locked && "cursor-not-allowed",
+                      /* ⚠️ THE FADE IS NOT ON THE ROW FOR A PLAN LOCK, AND
+                         THAT IS THE WHOLE POINT. CSS opacity is cumulative:
+                         anything inside an `opacity-40` box is stuck at 40%,
+                         so the "Pro" badge measured 1.73:1 against the
+                         sidebar, and the one affordance that says "you can buy
+                         this" was the least readable thing in the row. A
+                         child cannot undo an ancestor's opacity, so the fade
+                         moved DOWN onto the icon and the label, which is what
+                         the greying was ever about. The badge keeps its own
+                         ink and clears 4.5:1. Onboarding locks are untouched:
+                         they fade the whole row exactly as before. */
+                      locked && !planLocked && "opacity-40",
                       isActive
                         ? "text-[var(--color-primary)]"
                         : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
@@ -1523,18 +1578,30 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                       strokeWidth={1.75}
                       className={cn(
                         "relative z-10 h-4 w-4 shrink-0 transition-colors duration-state ease-state",
+                        // The plan lock's half of the fade (see the row above).
+                        locked && planLocked && "opacity-40",
                         isActive
                           ? "text-[var(--color-primary)]"
                           : "text-themed-dim group-hover:text-themed-muted"
                       )}
                       aria-hidden="true"
                     />
-                    <span className={collapsed ? "sr-only" : "relative z-10"}>{item.name}</span>
+                    <span
+                      className={cn(
+                        collapsed ? "sr-only" : "relative z-10",
+                        // The plan lock's other half of the fade. Same 40% the
+                        // padlocked rows have always had, so a greyed row still
+                        // looks greyed; only the badge is exempt.
+                        locked && planLocked && !collapsed && "opacity-40",
+                      )}
+                    >
+                      {item.name}
+                    </span>
                     {/* A PLAN lock wears the tier badge instead of the padlock:
                         a padlock says "you have not finished something", and
                         this row is waiting on a purchase, not on the creator's
                         setup. `rounded-sm` is --radius-badge (the vocabulary
-                        guard's badge role) — no literal radius. */}
+                        guard's badge role) - no literal radius. */}
                     {locked && planLocked && !collapsed && (
                       <span
                         aria-hidden="true"
@@ -1576,13 +1643,23 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                 return collapsed || planLocked ? (
                   <Tooltip key={item.href}>
                     <TooltipTrigger asChild>{linkEl}</TooltipTrigger>
-                    <TooltipContent side="right">
-                      {planLocked
-                        ? collapsed
-                          ? `${item.name}: ${lockReason}`
-                          : lockReason
-                        : item.name}
-                    </TooltipContent>
+                    {/* NO TOOLTIP WHILE THE PROMPT IS OPEN. On a narrow window
+                        the row is inside the drawer and the tooltip renders in
+                        a portal at the document root, so it survived the tap
+                        that opened the dialog and sat on the dimmed backdrop
+                        beside the modal, a stray label pointing at nothing
+                        (seen at 390). Dropping the CONTENT is enough: the
+                        trigger stays mounted, so the row keeps its identity and
+                        Escape still returns focus to it. */}
+                    {planPrompt ? null : (
+                      <TooltipContent side="right">
+                        {planLocked
+                          ? collapsed
+                            ? `${item.name}: ${lockReason}`
+                            : lockReason
+                          : item.name}
+                      </TooltipContent>
+                    )}
                   </Tooltip>
                 ) : (
                   linkEl
@@ -2060,6 +2137,7 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
           (planPrompt && PLAN_LOCK_BLURBS[planPrompt.href]) ??
           PLAN_LOCK_BLURB_FALLBACK
         }
+        onboardingReason={planPrompt?.onboardingReason}
         onClose={() => setPlanPrompt(null)}
       />
     </TooltipProvider>
