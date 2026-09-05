@@ -391,7 +391,13 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // plan."* The reveal now says what the recommended plan is sized for.
   // Translated in hi, tl, ur and id in the same commit; nothing parked as
   // pending.
-  landing: 415,
+  //
+  // 415 -> 414 (2026-09-04): `footer.modelCredit`, the 3D phone's Sketchfab
+  // line under the footer tagline. Owner: *"Remove this."* Removed from the
+  // English side and all four locales in the same commit; the CC BY 4.0
+  // obligation moves to DESIGN.md "The 3D phone" until a credits surface
+  // exists.
+  landing: 414,
 };
 
 describe("the Indonesian catalogue", () => {

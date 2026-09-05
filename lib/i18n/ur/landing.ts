@@ -87,7 +87,6 @@ export const landing = {
 
   // ─── Footer ─────────────────────────────────────────────────────────────
   "footer.tagline": "اپنا UGC کنٹینٹ ورک فلو آٹومیٹ کریں۔",
-  "footer.modelCredit": "3D iPhone Air ماڈل: rtql8d، Sketchfab پر، CC BY 4.0۔",
   "footer.product": "پروڈکٹ",
   "footer.pricing": "قیمتیں",
   "footer.company": "کمپنی",

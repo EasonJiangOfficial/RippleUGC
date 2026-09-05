@@ -1079,18 +1079,10 @@ function LandingPageBody() {
           <p className="max-w-[38ch] text-sm text-[var(--loud-muted)]">
             {t("footer.tagline")}
           </p>
-          {/* CC BY 4.0 attribution for the 3D phone — see DESIGN.md "The 3D
-              phone" and components/landing/Phone3D.tsx. */}
-          <p className="mt-3 max-w-[48ch] text-xs text-[var(--loud-muted)]">
-            <a
-              href="https://sketchfab.com/3d-models/iphone-air-66dd43c1660d430593a31652bd265531"
-              rel="noopener noreferrer license"
-              target="_blank"
-              className="underline-offset-2 hover:underline"
-            >
-              {t("footer.modelCredit")}
-            </a>
-          </p>
+          {/* The 3D phone's CC BY 4.0 attribution used to sit here (owner,
+              2026-09-04: "Remove this."). The licence still needs a credit
+              somewhere reachable before production: see DESIGN.md "The 3D
+              phone" and the note in components/landing/Phone3D.tsx. */}
 
           <div className="mt-14 grid grid-cols-3 gap-6 md:mt-20 md:gap-12">
             <div>

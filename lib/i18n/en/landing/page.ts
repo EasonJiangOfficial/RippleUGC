@@ -328,7 +328,6 @@ export const landingPage = {
 
   // ─── Footer ─────────────────────────────────────────────────────────────
   "footer.tagline": "Automate your UGC content workflow.",
-  "footer.modelCredit": "3D iPhone Air model by rtql8d on Sketchfab, CC BY 4.0.",
   "footer.product": "Product",
   "footer.pricing": "Pricing",
   "footer.company": "Company",
