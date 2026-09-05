@@ -96,6 +96,12 @@ import {
   matchAskCampaign,
 } from "@/lib/inspiration/ask-intent";
 import {
+  isDefaultOpenAiBase,
+  openAiBaseUrl,
+  openAiChatModel,
+  openAiHost,
+} from "@/lib/inspiration/openai";
+import {
   resolveUserVideoLinks,
   formatUserVideoBlock,
   buildLinkNote,
@@ -353,8 +359,22 @@ const ASK_ORPHAN_SWEEP_BATCH = 200;
  * index reports luna at $1.00/$6.00. That is 5x OpenAI's own published
  * price. Price this path from OpenAI's pricing page only.)
  */
-const ASK_MODEL = "gpt-5.6-luna";
-const LLM_BASE = "https://api.openai.com/v1";
+const ASK_MODEL_DEFAULT = "gpt-5.6-luna";
+
+/**
+ * The model actually sent. `OPENAI_CHAT_MODEL` overrides the default so a
+ * machine pointed at an OpenAI-compatible gateway (`OPENAI_BASE_URL`) can name
+ * that gateway's own model id. Unset = gpt-5.6-luna, unchanged.
+ *
+ * ⚠️ The Ask uses the RESPONSES API with function tools, which most
+ * OpenAI-compatible gateways do NOT implement for every model they list. A
+ * gateway model that only speaks /chat/completions answers this path with an
+ * HTTP 400 naming the endpoint — the error below prints the host and the model
+ * so that reads as an endpoint mismatch and not a dead credential.
+ */
+function askModel(): string {
+  return openAiChatModel(ASK_MODEL_DEFAULT);
+}
 
 /**
  * Max answer text retained from one LLM response — mirrors the old Claude
@@ -481,14 +501,14 @@ async function callAskLlm(
 
   const timeoutMs = tier === "generative" ? LLM_TIMEOUT_WEB_MS : LLM_TIMEOUT_MS;
   const body: Record<string, unknown> = {
-    model: ASK_MODEL,
+    model: askModel(),
     instructions: systemPrompt,
     input,
     // Owner instruction 2026-07-31 (SUPERSEDING the same day's "on max"):
     // "For Luna maybe don't use max. Use high or something." Applies to every
     // tier, not just generative. Effort bills its reasoning tokens as OUTPUT
-    // tokens (see ASK_MODEL docstring), so stepping down from `max` is a real
-    // cost reduction, not a free quality dial in reverse.
+    // tokens (see ASK_MODEL_DEFAULT docstring), so stepping down from `max`
+    // is a real cost reduction, not a free quality dial in reverse.
     //
     // 2026-08-10 `cfbb0a65` stepped this to `low` for cost. That is below
     // what the owner asked for. Thin / irrelevant research answers were the
@@ -509,7 +529,7 @@ async function callAskLlm(
   const occurredAt = new Date();
   let res: Response;
   try {
-    res = await fetch(`${LLM_BASE}/responses`, {
+    res = await fetch(`${openAiBaseUrl()}/responses`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -524,9 +544,11 @@ async function callAskLlm(
       /aborted|timeout|TimeoutError/i.test(msg) ||
       (err as { name?: string })?.name === "TimeoutError"
     ) {
-      throw new Error(`OpenAI Ask timed out after ${timeoutMs}ms`);
+      throw new Error(
+        `OpenAI Ask timed out after ${timeoutMs}ms at ${openAiHost()}`,
+      );
     }
-    throw new Error(`OpenAI Ask request failed: ${msg}`);
+    throw new Error(`OpenAI Ask request failed at ${openAiHost()}: ${msg}`);
   }
 
   const detail = await res.text().catch(() => "");
@@ -534,8 +556,11 @@ async function callAskLlm(
     if (res.status === 429 || isRateLimited(detail)) {
       throw new Error("OpenAI Ask rate-limited — job will back off and retry");
     }
+    // Name the HOST and the MODEL, never the key. A gateway key rejected by
+    // real OpenAI reads as `invalid_api_key` and sends the next person hunting
+    // a credential that was fine — the endpoint was the answer.
     throw new Error(
-      `OpenAI Ask failed (${res.status}): ${detail.slice(-1000)}`,
+      `OpenAI Ask failed (${res.status}) at ${openAiHost()} [model=${askModel()}]: ${detail.slice(-1000)}`,
     );
   }
 
@@ -560,7 +585,7 @@ async function callAskLlm(
     occurredAt,
     provider: "openai",
     operation: "chat",
-    model: ASK_MODEL,
+    model: askModel(),
     unit: "input_token",
     quantity: promptTokens ?? Math.ceil((systemPrompt.length + promptChars) / 4),
     estimatedQty: promptTokens === undefined,
@@ -572,7 +597,7 @@ async function callAskLlm(
       occurredAt,
       provider: "openai",
       operation: "chat",
-      model: ASK_MODEL,
+      model: askModel(),
       unit: "output_token",
       quantity: completionTokens,
       estimatedQty: false,
@@ -608,7 +633,7 @@ async function callAskLlm(
         occurredAt,
         provider: "openai",
         operation: "chat",
-        model: ASK_MODEL,
+        model: askModel(),
         unit: "web_search_call",
         quantity: webSearchCalls,
         estimatedQty: false,
@@ -622,7 +647,7 @@ async function callAskLlm(
         occurredAt,
         provider: "openai",
         operation: "chat",
-        model: ASK_MODEL,
+        model: askModel(),
         unit: "web_search_call",
         quantity: 1,
         estimatedQty: true,
@@ -1393,8 +1418,15 @@ async function runAskConversation(
   /** Null when this ask may not propose — see `canPropose` on the job. */
   propose: ProposeToolContext | null,
 ): Promise<{ answer: string; proposalId: string | null }> {
+  // `web_search` is a HOSTED OpenAI tool, not part of the OpenAI-compatible
+  // wire format an `OPENAI_BASE_URL` gateway implements. Granting it to a
+  // gateway is an HTTP 400 on the WHOLE request, so the generative tier would
+  // not answer at all — worse than answering from the corpus alone. Withheld
+  // only when a gateway is configured; the real OpenAI path is untouched.
   const webSearch: Array<Record<string, unknown>> =
-    tier === "generative" ? [{ type: "web_search" }] : [];
+    tier === "generative" && isDefaultOpenAiBase()
+      ? [{ type: "web_search" }]
+      : [];
   // Each write-shaped tool is granted only when it has something to act ON.
   // Handing the model a tool whose every call would be refused buys nothing but
   // a wasted round trip — the rule `canPropose` already followed for the add
@@ -1661,7 +1693,7 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
       ...(linkOnly ? { hasCorpusContext: true } : {}),
     });
     console.log(
-      `[inspiration-ask] query ${askQueryId} routed to ${modelTier} tier (${ASK_MODEL})`,
+      `[inspiration-ask] query ${askQueryId} routed to ${modelTier} tier (${askModel()})`,
     );
 
     const systemPrompt = buildAskSystemPrompt(modelTier);
@@ -1975,6 +2007,10 @@ cron.schedule(ASK_ORPHAN_SWEEP_CRON, () => {
   );
 });
 
+// Say WHERE the LLM lives, once, at boot. `OPENAI_BASE_URL` is the difference
+// between "the key is dead" and "we are talking to a gateway" when the first
+// job fails — host only, never the key.
+console.log(`[inspiration-ask] LLM at ${openAiHost()} [model=${askModel()}]`);
 console.log("[inspiration-ask] Ready — listening for inspiration-ask jobs");
 
 // Timeout/lock constants are exported for the test suite's "timeout
