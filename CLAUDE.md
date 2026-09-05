@@ -13,6 +13,11 @@
 - Fable's own work is the brief (the owner's verbatim words, the design with numbers, file
   ownership, the proof the verifier must demand), reading the verdicts and the landed captures,
   small mechanical edits, and pushing.
+- **Exception, owner ruling 2026-09-04 21:20: the V2 launch bug hunt uses Fable agents.** Asked
+  whether Fable "will find more bugs and notice things better" and told the split, the owner said
+  *"use fable agents"*. So the QA campaign's hunters, verifiers and fixers run with `model: "fable"`;
+  mechanical support (environment setup, cartography, regression runs) stays Opus. Everything
+  outside that campaign keeps the Opus rule above.
 
 ## Watch Out
 - Worker runs separately on Railway — never import worker code into Next.js app
