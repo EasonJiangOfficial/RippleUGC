@@ -74,6 +74,23 @@
  */
 export const landingPage = {
   // ─── Nav ────────────────────────────────────────────────────────────────
+  /* ═══ THE MAIN FEATURES, NOT JUST THE PRICE (2026-09-04) ═══════════════════
+     Owner: *"For the nav bar why is pricing The only item on there should be
+     all the different main features on there too. Like auto-posting,
+     auto-warm-up, editing"*.
+
+     ⚠️ EACH ONE POINTS AT THE PARAGRAPH THAT EXPLAINS IT, NOT AT A SECTION.
+     All three live inside the word stack's pinned track, as the interludes on
+     the phone screen, so the hash targets are zero-size anchors placed at a
+     computed scroll offset. `WORD_STACK_NAV_ANCHORS` in
+     components/landing/word-stack-motion.ts owns the ids and the maths; this
+     file owns only the words.
+
+     ⚠️ HYPHENATED, LOWER CASE AFTER THE HYPHEN, MATCHING THE OWNER'S OWN
+     SPELLING. "Auto-posting", not "Auto Posting" and not "Auto-Posting". */
+  "nav.autoPosting": "Auto-posting",
+  "nav.autoWarmup": "Auto-warmup",
+  "nav.editing": "Editing",
   "nav.pricing": "Pricing",
   // The door for the OTHER audience. Owner, 2026-09-01: *"add an editors
   // item in the nav bar on the landing page to get to the editors landing

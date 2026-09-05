@@ -28,6 +28,9 @@ import type { Namespace } from "../catalogue";
 
 export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
+  "nav.autoPosting": "Awtomatikong pag-post",
+  "nav.autoWarmup": "Awtomatikong warmup",
+  "nav.editing": "Pag-edit",
   "nav.pricing": "Presyo",
   "nav.forEditors": "Para sa mga editor",
   "nav.signIn": "Mag-sign in",

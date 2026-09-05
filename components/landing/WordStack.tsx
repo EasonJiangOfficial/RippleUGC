@@ -83,9 +83,11 @@ import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import {
   WORD_STACK_FLOOD,
   WORD_STACK_INTERLUDES,
+  WORD_STACK_NAV_ANCHORS,
   WORD_STACK_SEAM,
   WORD_STACK_TRACK_VH,
   contentProgress,
+  interludeAnchorVh,
   floodAdvance,
   // ⚠️ THE SIDE WAVE'S OWN GEOMETRY. `floodWavePath` builds one crest set as a
   // sampled path and `floodWaveEdge` returns the SAME curve open, for stroking
@@ -103,6 +105,51 @@ import {
   wordOpacity,
   wordStrike,
 } from "./word-stack-motion";
+
+/* ════════════════════════════════════════════════════════════════════════════
+   THE NAV'S THREE FEATURE ANCHORS
+
+   Owner, 2026-09-04: *"For the nav bar why is pricing The only item on there
+   should be all the different main features on there too. Like auto-posting,
+   auto-warm-up, editing"*. The paragraphs that explain those three are the
+   interludes on this section's phone, so the nav's hash links have to land
+   INSIDE this 1100svh track rather than at the top of it.
+
+   ⛔ ZERO SIZE, ABSOLUTE, NO `z-index`, NO `transform`, NO `filter`. The
+   pinned-section contract (DESIGN.md) is that nothing inside a pinned track
+   may create a stacking context: the flood is `z-10` and the word panel
+   `z-20` inside this section's own `isolate`, and a positioned anchor with a
+   z-index would join that competition and repaint over the hand-off to the
+   ribbon below. `position: absolute` with `z-index: auto` creates NO stacking
+   context, paints nothing, and measures 0x0, so it is invisible to layout,
+   to hit-testing and to the compositor alike.
+
+   ⚠️ THE `+ max(var(--nav-height), 68px)` IS THE `scroll-margin-top` PUT BACK.
+   `[data-landing-anchor]` in app/globals.css parks a hash target 68px down the
+   viewport so the floating pill never covers it. That clearance is subtracted
+   from the resting scroll position, so the anchor has to sit that much LOWER
+   in the track for the jump to leave the track at the progress
+   `interludeAnchorVh` computed. Same expression as the CSS rule, so the two
+   cannot drift.
+   ════════════════════════════════════════════════════════════════════════════ */
+function InterludeAnchors() {
+  return (
+    <>
+      {WORD_STACK_NAV_ANCHORS.map((a) => (
+        <span
+          key={a.id}
+          id={a.id}
+          data-landing-anchor
+          aria-hidden="true"
+          className="pointer-events-none absolute start-0 block h-0 w-0"
+          style={{
+            top: `calc(${interludeAnchorVh(a.interlude, a.q).toFixed(3)}svh + max(var(--nav-height), 68px))`,
+          }}
+        />
+      ))}
+    </>
+  );
+}
 
 /**
  * The two panels. Owner: *"make the right side all blue and left side white"*.
@@ -508,12 +555,25 @@ export function WordStack() {
             the text as end states, no rise, no drain. Owner: *"a dark
             overlay… with the paragraph in white text over it"*. Same ground
             (`--loud`), same type, same measure. */}
-        {WORD_STACK_INTERLUDES.map(({ key }) => (
+        {WORD_STACK_INTERLUDES.map(({ key }, k) => (
           <div
             key={key}
-            className="py-[18svh]"
+            className="relative py-[18svh]"
             style={{ background: "var(--loud)", color: "var(--loud-text)" }}
           >
+            {/* The same nav anchors as the animated branch, but this branch has
+                no track and no progress: the paragraph is simply HERE, so the
+                anchor sits at the top of its own panel. `relative` positions
+                them and creates no stacking context (`z-index: auto`). */}
+            {WORD_STACK_NAV_ANCHORS.filter((a) => a.interlude === k).map((a) => (
+              <span
+                key={a.id}
+                id={a.id}
+                data-landing-anchor
+                aria-hidden="true"
+                className="pointer-events-none absolute start-0 top-0 block h-0 w-0"
+              />
+            ))}
             <div className="landing-container">
               <h3 className="font-extrabold tracking-tight text-[clamp(2rem,3.4vw,3.2rem)] leading-[1.05]">
                 {t(`wordStack.interlude.${key}.heading`)}
@@ -567,6 +627,7 @@ export function WordStack() {
         marginTop: "calc(var(--nav-height) - 100svh)",
       }}
     >
+      <InterludeAnchors />
       <div
         ref={stageRef}
         data-word-stack-stage=""

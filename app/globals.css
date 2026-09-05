@@ -1672,6 +1672,32 @@
     color: var(--landing-ink); /* 15.1:1 */
     opacity: 1;
   }
+  /* ═══ THE SECTION YOU ARE LOOKING AT (2026-09-04) ═════════════════════════
+     The run is five links now (owner: *"all the different main features on
+     there too"*), so it needs a current-position mark. The mark is the SAME
+     step the hover already spends — full ink, full opacity — and nothing else:
+     no underline, no pill, no weight change. A second visual device on a
+     floating glass bar would compete with the one call to action beside it,
+     and a weight change would reflow the run every time the reader crosses a
+     section boundary.
+
+     ⚠️ AN ATTRIBUTE, NOT A CLASS, and it is written by an IntersectionObserver
+     in app/LandingClient.tsx rather than by React. `landing-nav-one-plate`
+     bans a conditional className inside the nav; this keeps every visual
+     consequence in CSS, which is the rule that ban exists to protect.
+
+     ⚠️ THE DARK-GROUND RULE MUST COME AFTER ITS BASE. `.landing-nav[data-at-top]
+     .landing-nav-link` outranks a bare `.landing-nav-link[data-nav-active]`, so
+     over the hero the active link needs its own two-attribute selector or it
+     silently does nothing there. */
+  .landing-nav-link[data-nav-active] {
+    color: var(--landing-ink);
+    opacity: 1;
+  }
+  .landing-nav[data-at-top="true"] .landing-nav-link[data-nav-active] {
+    color: #ffffff;
+    opacity: 1;
+  }
   /* The one call to action in the first viewport — the hero's own was removed
      by owner ruling — so it is a filled button rather than a link: it never
      dims, and it does not have to invert any more because the ground under it

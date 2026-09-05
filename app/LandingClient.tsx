@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { HeroRivers } from "@/components/landing/HeroRivers";
 import { StatementWaves } from "@/components/landing/StatementWaves";
 import { WordStack } from "@/components/landing/WordStack";
+import { WORD_STACK_NAV_ANCHORS } from "@/components/landing/word-stack-motion";
 import BrandRibbon from "@/components/landing/BrandRibbon";
 import dynamic from "next/dynamic";
 // ⚠️ `SECTION_OVERLAP` IS IMPORTED, NOT RETYPED. It is the one frame height
@@ -244,6 +245,101 @@ function LandingPageBody() {
     io.observe(hero);
     return () => io.disconnect();
   }, []);
+
+  /**
+   * WHICH LINK IS THE SECTION YOU ARE LOOKING AT.
+   *
+   * Owner, 2026-09-04, on the same pass that added the feature links: the run
+   * is five items now, and a five-item run with no current-position mark is a
+   * list of places rather than a map of one.
+   *
+   * ⚠️ THE SAME SHAPE AS THE `data-at-top` OBSERVER ABOVE, AND FOR THE SAME
+   * REASON: an attribute written straight onto the element, so there is no
+   * React state, no re-render per scroll frame, no conditional className, and
+   * CSS owns every visual consequence (`.landing-nav-link[data-nav-active]`).
+   * `app/__tests__/landing-nav-one-plate.test.ts` bans both a scroll listener
+   * in this file and a conditional class in the nav; this satisfies both by
+   * construction rather than by care.
+   *
+   * ⚠️ THE ROOT IS THE TOP 20% OF THE VIEWPORT, NOT THE WHOLE OF IT, AND NOT
+   * THE MIDDLE. Two wrong answers were measured before this one:
+   *
+   *   · the full viewport — the word stack is 1100svh, so all three of its
+   *     links would read active for eleven screens at once, which is no
+   *     information at all.
+   *   · a band across the MIDDLE (`-45% 0px -45%`) — it reads correctly while
+   *     scrolling and then fails on the one gesture this mark exists to
+   *     confirm: `[data-landing-anchor]` parks a hash target 68px down the
+   *     viewport, so a link you have just CLICKED leaves its own anchor near
+   *     the top edge and a middle band never sees it. Clicking Editing lit
+   *     nothing. Measured, not reasoned about.
+   *
+   * The top band is where a jump lands AND where a section arrives, so it
+   * answers both.
+   *
+   * ⚠️ THE TARGETS ARE THE ZERO-SIZE ANCHORS THEMSELVES, not their section.
+   * The three feature anchors sit at three different offsets inside ONE
+   * section, so observing the section could never tell them apart.
+   *
+   * ⚠️ EXACTLY ONE LINK IS EVER MARKED. Auto-posting and Auto-warmup point at
+   * two beats of the SAME interlude paragraph and sit 58px apart in the
+   * document, so any band wide enough to be useful holds both at once for a
+   * moment. Two lit links read as a bug, so the callback picks the one nearest
+   * the top edge and clears the rest: the hand-off between neighbours stays a
+   * hand-off instead of a double.
+   */
+  useEffect(() => {
+    const links = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-nav-target]"),
+    );
+    // A hash target can be missing for one legitimate reason: the section that
+    // owns it is not mounted (reduced motion swaps the word stack's markup).
+    // A missing target simply gets no mark; it never throws and never leaves a
+    // stale one behind.
+    const byTarget = new Map<Element, HTMLElement[]>();
+    for (const link of links) {
+      const id = link.dataset.navTarget;
+      const target = id ? document.getElementById(id) : null;
+      if (!target) continue;
+      byTarget.set(target, [...(byTarget.get(target) ?? []), link]);
+    }
+    if (byTarget.size === 0) return;
+    const inBand = new Set<Element>();
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) inBand.add(entry.target);
+          else inBand.delete(entry.target);
+        }
+        let nearest: Element | null = null;
+        let best = Infinity;
+        for (const target of inBand) {
+          // ⚠️ MEASURED AGAINST THE TARGET'S OWN `scroll-margin-top`, NOT
+          // AGAINST THE VIEWPORT'S TOP EDGE. That margin IS where a hash jump
+          // parks the anchor, so "nearest to its own resting position" is the
+          // only rule that answers "which one did you just click" correctly
+          // when two anchors share a band. Against the raw top edge, clicking
+          // Auto-posting lit Auto-warmup, because warmup then sits 10px above
+          // posting's 68px. Read off the element so the 68 stays in the CSS
+          // (`[data-landing-anchor]` in app/globals.css) and nowhere else.
+          const rest = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+          const d = Math.abs(target.getBoundingClientRect().top - rest);
+          if (d < best) {
+            best = d;
+            nearest = target;
+          }
+        }
+        for (const [target, group] of byTarget) {
+          for (const link of group) {
+            link.toggleAttribute("data-nav-active", target === nearest);
+          }
+        }
+      },
+      { rootMargin: "0px 0px -80% 0px", threshold: 0 },
+    );
+    for (const target of byTarget.keys()) io.observe(target);
+    return () => io.disconnect();
+  }, []);
   const [yearly, setYearly] = useState(true);
   /**
    * THE VISITOR'S OWN ANSWERS, once they finish the typeform — `null` until
@@ -385,32 +481,69 @@ function LandingPageBody() {
           untouched. What it is made of — the frost, the hairline, the shadow,
           the two tints — lives in `.landing-nav` in app/globals.css. */}
       <nav ref={navRef} data-at-top="true" className="landing-nav fixed top-3 inset-x-0 z-50 mx-auto flex h-14 w-[calc(100%-2*var(--landing-gutter))] max-w-[var(--landing-max)] items-center justify-between gap-4 rounded-full ps-5 pe-3 md:ps-6 md:pe-3">
-        {/* Both logos are in the DOM; `.landing-nav[data-at-top]` in
-            app/globals.css shows the white one over the hero and the black
-            one on the plate. No conditional markup. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        {/* i18n-exempt: brand name — the product's own name is its alt text. */}
-        <img src="/logo-black.webp" alt="RippleUGC logo" className="landing-nav-logo-dark h-7 w-auto" width={1353} height={341} />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo-white.webp" alt="" aria-hidden="true" className="landing-nav-logo-light h-7 w-auto" width={1353} height={341} />
+        {/* ═══ THE LEFT GROUP: THE MARK, THEN THE FEATURES ═════════════════
+            ⬅️ THE LINKS USED TO BE ONE RIGHT-HAND RUN OF FOUR. Owner,
+            2026-09-04: *"For the nav bar why is pricing The only item on there
+            should be all the different main features on there too. Like
+            auto-posting, auto-warm-up, editing"*. Five section links crammed
+            in beside Sign In and Get Started reads as one undifferentiated
+            list of seven; split, the bar says what it means: what the product
+            DOES on the left, who you are and what to do next on the right.
 
-        <div className="flex items-center gap-1">
-          {/* ⬅️ "Pricing" USED TO BE ALONE, ABSOLUTELY CENTRED (E1). A
-              `left-1/2 -translate-x-1/2` group is the idiom for a RUN of
-              section links — Features / How It Works / Pricing, as this once
-              was. Two of the three came out with the sections they pointed at,
-              and what was left was one word marooned in the middle of the bar
-              with a third of the nav's width of nothing on either side of it,
-              reading as a mistake rather than as a centred group.
+            ⚠️ `For Editors` MOVED WITH THEM, AND THAT REVERSES ITS OWN NOTE.
+            It sat at the head of the right-hand run because that run was the
+            "who are you and what now" group and an audience switch belongs at
+            its head. It still is that group, but Sign In and Get Started are
+            now the ONLY two things in it, and a third item there would put an
+            audience switch inside what is otherwise a two-button account
+            block. It goes last in the left run instead, after the funnel it is
+            an alternative to. It still points at `/editors` (the pitch), never
+            `/become-editor` (the form) and never `/editor` (middleware confines
+            that to accounts holding a seat) — see app/editors/page.tsx. */}
+        <div className="flex min-w-0 items-center gap-1">
+          {/* Both logos are in the DOM; `.landing-nav[data-at-top]` in
+              app/globals.css shows the white one over the hero and the black
+              one on the plate. No conditional markup. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {/* i18n-exempt: brand name — the product's own name is its alt text. */}
+          <img src="/logo-black.webp" alt="RippleUGC logo" className="landing-nav-logo-dark h-7 w-auto" width={1353} height={341} />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo-white.webp" alt="" aria-hidden="true" className="landing-nav-logo-light h-7 w-auto" width={1353} height={341} />
 
-              It joins the right-hand run, which is where the rest of the
-              page's navigation already is, and the absolutely-positioned
-              wrapper is deleted rather than left holding one child. */}
-          <div className="hidden items-center gap-1 md:flex">
-            {/* Features / How It Works came out with the sections they pointed
-                at (2026-09-03). A nav link to a dead `#` anchor is worse than no
-                link: it scrolls nowhere and reports success. */}
-            <a href="#pricing" className="landing-nav-link px-3 py-1.5 text-control">
+          {/* ⚠️ `lg:flex`, NOT `md:flex`, AND THAT IS THE WIDTH BUDGET, NOT A
+              PREFERENCE. Five section links plus two account actions plus the
+              mark do not fit one line inside the pill below 1024; at `md`
+              (768) the run wrapped and the pill grew a second row, which a
+              fixed-height `h-14` pill cannot show. Between 768 and 1023 the
+              whole set now lives in the sheet, which lists all seven. The
+              hamburger's own breakpoint moved with it, so there is never a
+              width with neither the run nor the button.
+
+              ⛔ THE THREE FEATURE LINKS ARE HASH LINKS INTO THE WORD STACK,
+              and their ids come from `WORD_STACK_NAV_ANCHORS` rather than
+              being typed here, so a rename cannot leave the nav pointing at an
+              anchor that no longer exists. See the block in
+              components/landing/word-stack-motion.ts for why the offsets are
+              what they are, and `InterludeAnchors` in WordStack.tsx for the
+              zero-size targets themselves.
+
+              ⚠️ A NAV LINK TO A DEAD `#` ANCHOR IS WORSE THAN NO LINK: it
+              scrolls nowhere and reports success. Features / How It Works came
+              out on 2026-09-03 for exactly that reason. These three are
+              covered by app/__tests__/landing-nav-features.test.ts, which pins
+              every id in this file against the anchors in WordStack. */}
+          <div className="ms-2 hidden items-center gap-0.5 lg:flex">
+            {WORD_STACK_NAV_ANCHORS.map((a) => (
+              <a
+                key={a.id}
+                href={`#${a.id}`}
+                data-nav-target={a.id}
+                className="landing-nav-link whitespace-nowrap px-2.5 py-1.5 text-control"
+              >
+                {t(`nav.${a.labelKey}`)}
+              </a>
+            ))}
+            <a href="#pricing" data-nav-target="pricing" className="landing-nav-link whitespace-nowrap px-2.5 py-1.5 text-control">
               {t("nav.pricing")}
             </a>
             {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
@@ -418,52 +551,32 @@ function LandingPageBody() {
               Marketplace
             </Link>
             */}
-            {/* ⛔ NO LANGUAGE SELECTOR IN THIS NAV. Owner, 2026-09-01: *"I
-                wante the language selector more on the editing page not on the
-                main landing page"*, then *"move it over"*. It shipped here on
-                2026-08-31 and lasted a day.
-
-                ⚠️ THE SLOT IS NOT EMPTY — READ THE `/editors` LINK BELOW
-                BEFORE ADDING ANYTHING BACK HERE.
-
-                The reason it reads wrong here: the five locales (en/hi/tl/ur/id)
-                were written for EDITORS, who are in Pakistan, India, the
-                Philippines and Indonesia. A visitor reading the marketing page
-                is not that audience. The control now sits on `/editing`, where
-                the translated work actually happens — see the header of
-                `components/creator-editing/EditingQueueView.tsx`.
-
-                ⚠️ THE PROVIDER STAYS (see `LandingPage` below). This page and
-                the three components it mounts all call `useEditorT`, and the
-                language somebody chose on `/editing` or `/become-editor` is in
-                the SAME `localStorage` key, so the landing still renders in
-                their language. Only the CONTROL moved. */}
-            {/* ═══ THE EDITORS' DOOR ═══════════════════════════════════════
-                Owner, 2026-09-01: *"add an editors item in the nav bar on the
-                landing page to get to the editors landing page"*.
-
-                ⚠️ `/editors`, THE PITCH — NOT `/become-editor`, THE FORM. The
-                plural path is the public front door (see the docblock in
-                `app/editors/page.tsx`); the application is the step it leads
-                to. Pointing the nav at the form skips the pitch, which is the
-                only thing that would make somebody fill the form in. And it
-                cannot be `/editor` at all: middleware confines that surface to
-                accounts that already hold a seat, which no prospect does.
-
-                ⚠️ WHY IT SITS HERE AND NOT IN THE CENTRE GROUP. Features / How
-                It Works / Pricing is ONE funnel for ONE audience — the creator
-                or brand who will pay. A video editor is a different person
-                arriving for a different reason, and dropping their link into
-                the middle of that run makes the primary path read as four
-                choices instead of three. This right-hand group is already the
-                "who are you and what now" group (Sign In, Get Started), so an
-                audience switch belongs at its head. It is also the exact slot
-                the language selector just vacated, so the nav width is known
-                to hold it at every breakpoint. */}
-            <Link href="/editors" className="landing-nav-link px-3 py-1.5 text-control">
+            <Link href="/editors" className="landing-nav-link whitespace-nowrap px-2.5 py-1.5 text-control">
               {t("nav.forEditors")}
             </Link>
-            <Link href="/login" className="landing-nav-link px-3 py-1.5 text-control">
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1">
+          {/* ⛔ NO LANGUAGE SELECTOR IN THIS NAV. Owner, 2026-09-01: *"I
+              wante the language selector more on the editing page not on the
+              main landing page"*, then *"move it over"*. It shipped here on
+              2026-08-31 and lasted a day.
+
+              The reason it reads wrong here: the five locales (en/hi/tl/ur/id)
+              were written for EDITORS, who are in Pakistan, India, the
+              Philippines and Indonesia. A visitor reading the marketing page
+              is not that audience. The control now sits on `/editing`, where
+              the translated work actually happens — see the header of
+              `components/creator-editing/EditingQueueView.tsx`.
+
+              ⚠️ THE PROVIDER STAYS (see `LandingPage` below). This page and
+              the three components it mounts all call `useEditorT`, and the
+              language somebody chose on `/editing` or `/become-editor` is in
+              the SAME `localStorage` key, so the landing still renders in
+              their language. Only the CONTROL moved. */}
+          <div className="hidden items-center gap-1 lg:flex">
+            <Link href="/login" className="landing-nav-link whitespace-nowrap px-3 py-1.5 text-control">
               {t("nav.signIn")}
             </Link>
             {/* ⚠️ THIS IS THE ONLY CALL TO ACTION IN THE FIRST VIEWPORT — the
@@ -475,14 +588,14 @@ function LandingPageBody() {
                 through. See `.landing-nav-cta` in app/globals.css. */}
             <Link
               href="/register"
-              className="landing-nav-cta ms-2 rounded-xl px-4 py-1.5 text-control font-semibold"
+              className="landing-nav-cta ms-2 whitespace-nowrap rounded-xl px-4 py-1.5 text-control font-semibold"
             >
               {t("nav.getStarted")}
             </Link>
           </div>
           <button
             type="button"
-            className="landing-nav-link p-2 md:hidden"
+            className="landing-nav-link p-2 lg:hidden"
             onClick={() => setMobileNavOpen(prev => !prev)}
             aria-label={t("nav.toggleMenu")}
             aria-expanded={mobileNavOpen}
@@ -509,10 +622,26 @@ function LandingPageBody() {
                `.landing-nav-sheet` only rounds it as a panel rather than a
                pill and sits it under the bar. It never carries `data-at-top`,
                so it is always the light glass with dark ink. */
-            className="landing-nav landing-nav-sheet fixed top-[76px] inset-x-[var(--landing-gutter)] z-40 rounded-3xl md:hidden"
+            className="landing-nav landing-nav-sheet fixed top-[76px] inset-x-[var(--landing-gutter)] z-40 rounded-3xl lg:hidden"
           >
             <div className="flex flex-col gap-1 px-[var(--landing-gutter)] py-4">
-              <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.pricing")}</a>
+              {/* ⚠️ THE SHEET CARRIES ALL SEVEN LINKS, NOT A SUBSET. It is the
+                  ONLY navigation below 1024 now (the pill's run is `lg:flex`),
+                  so anything missing here is unreachable at 390 and at 768
+                  alike. Same source array and the same order as the pill, so
+                  the two cannot drift apart. */}
+              {WORD_STACK_NAV_ANCHORS.map((a) => (
+                <a
+                  key={a.id}
+                  href={`#${a.id}`}
+                  data-nav-target={a.id}
+                  onClick={() => setMobileNavOpen(false)}
+                  className="landing-nav-link py-2 text-sm"
+                >
+                  {t(`nav.${a.labelKey}`)}
+                </a>
+              ))}
+              <a href="#pricing" data-nav-target="pricing" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.pricing")}</a>
               {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
               <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Marketplace</Link>
               */}

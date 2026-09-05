@@ -25,6 +25,9 @@ import type { Namespace } from "../catalogue";
 
 export const landing = {
   // ─── Nav ────────────────────────────────────────────────────────────────
+  "nav.autoPosting": "آٹو پوسٹنگ",
+  "nav.autoWarmup": "آٹو وارم اپ",
+  "nav.editing": "ایڈیٹنگ",
   "nav.pricing": "قیمتیں",
   "nav.forEditors": "ایڈیٹرز کے لیے",
   "nav.signIn": "سائن ان",

@@ -258,6 +258,78 @@ export function interludeProgress(p: number, k: number): number {
   return clamp01((u - interludeStartVh(k)) / WORD_STACK_INTERLUDE_VH);
 }
 
+/* ════════════════════════════════════════════════════════════════════════════
+   THE NAV'S FEATURE ANCHORS
+
+   Owner, 2026-09-04: *"For the nav bar why is pricing The only item on there
+   should be all the different main features on there too. Like auto-posting,
+   auto-warm-up, editing"*.
+
+   ⚠️ THE PAGE EXPLAINS ALL THREE INSIDE THIS PINNED TRACK, NOT IN A CARD.
+   `FEATURE_CARDS` covers the MINOR features (agent, planner, drive, earnings,
+   portfolio); the three the owner named are the interludes on the phone
+   screen. So a nav link to any of them is a hash link into 1100svh of pinned
+   scroll, and the only thing that decides whether it lands on a readable
+   paragraph or on blank water is the OFFSET, which is what this block owns.
+
+   ⚠️ WARMUP AND POSTING SHARE ONE PARAGRAPH, AND THE TWO LINKS ARE HONEST
+   ABOUT IT. `wordStack.interlude.warmupPosting` is headed "Ripple Auto Warmup
+   + Posting" and its body explains both ("...handles auto warmup and posting
+   from phone farms..."). There is no separate posting paragraph to point at,
+   so both links land inside that one window, at two different beats of its
+   readable plateau rather than at the same pixel.
+
+   ⛔ DO NOT MOVE AN ANCHOR OUTSIDE `[textIn[1], textOut[0]]`. Outside that the
+   paragraph is mid-fade or absent and the click reports success onto a blank
+   phone, which is the same failure a dead `#` anchor is.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * Where inside an interlude's own window a nav jump should land, as that
+ * window's 0..1. Both sit on the plateau where `interludeTextOpacity` is
+ * exactly 1 (`textIn[1]` = 0.44 through `textOut[0]` = 0.6) and the water is
+ * fully up, so the paragraph is at full strength the moment the jump settles.
+ */
+export const INTERLUDE_ANCHOR_Q = 0.5;
+export const INTERLUDE_ANCHOR_Q_SECOND = 0.56;
+
+/**
+ * The nav's three feature links, each bound to the interlude that explains it.
+ *
+ * `id` is the DOM id the anchor carries and the `#hash` the nav points at;
+ * `labelKey` is the catalogue suffix under `nav.`. Both files read this array
+ * rather than repeating the ids, so a rename cannot leave the nav pointing at
+ * an anchor that no longer exists.
+ */
+export const WORD_STACK_NAV_ANCHORS = [
+  { id: "auto-posting", labelKey: "autoPosting", interlude: 2, q: INTERLUDE_ANCHOR_Q_SECOND },
+  { id: "auto-warmup", labelKey: "autoWarmup", interlude: 2, q: INTERLUDE_ANCHOR_Q },
+  { id: "editing", labelKey: "editing", interlude: 1, q: INTERLUDE_ANCHOR_Q },
+] as const;
+
+/**
+ * How far below the TRACK'S TOP EDGE, in svh, a zero-size anchor must sit so
+ * that a hash jump to it leaves the track at raw progress `q` through
+ * interlude `k`.
+ *
+ * ⚠️ THE DIVISOR IS THE TRACK'S SCROLLABLE RANGE, NOT ITS HEIGHT. `useScroll`
+ * in WordStack.tsx runs `["start start", "end end"]`, so progress 1 is reached
+ * when the track's BOTTOM meets the viewport's bottom: the scroll it spends is
+ * `WORD_STACK_TRACK_VH - 100` viewport heights, not `WORD_STACK_TRACK_VH`.
+ * Using the raw height here would land every jump ~9% short, which on this
+ * track is a whole interlude window out.
+ *
+ * ⛔ THE `scroll-margin-top` IS NOT INCLUDED. `[data-landing-anchor]` in
+ * app/globals.css parks a target 68px below the viewport top so the floating
+ * pill never covers it; the caller adds that clearance back to this offset in
+ * CSS (`calc(<vh>svh + max(var(--nav-height), 68px))`) so the token stays in
+ * one place.
+ */
+export function interludeAnchorVh(k: number, q: number): number {
+  const u = interludeStartVh(k) + clamp01(q) * WORD_STACK_INTERLUDE_VH;
+  return (u / WORD_STACK_TRACK_VH) * (WORD_STACK_TRACK_VH - 100);
+}
+
 /**
  * THE FIVE BEATS OF ONE INTERLUDE, as fractions of its own window. In the
  * owner's order: the water rises and covers the frame; the paragraph comes
