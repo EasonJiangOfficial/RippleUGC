@@ -1598,6 +1598,30 @@ function PlanRecommendation({
         {t("flow.plan.pick", { plan: TIER_NAME[rec.recommended] })}
       </p>
 
+      {/* ⛳ WHY THAT TIER, IN ONE SENTENCE. Owner, 2026-09-04: *"How this app
+          works is that it scales UGC creators. Let's say they're making 5
+          videos a day, Ripple will help them make 10 videos, 20 videos a day,
+          so it should never recommend the light plan."* The plan is sized for
+          the month Ripple gets them to, so the screen says so out loud rather
+          than leaving the reader to wonder why a five-a-day answer is not a
+          five-a-day plan. Every number comes from `recommendPlan`.
+          ⚠️ HIDDEN AT ZERO. "Ripple gets you to 0 to 0" is the arithmetic
+          talking, not English — the same reason the chips have zero keys. */}
+      {rec.postsPerDay > 0 ? (
+        <p
+          data-flow-scale=""
+          className="nums mt-3 max-w-[52ch] text-body text-[var(--loud-muted)]"
+          dir="ltr"
+        >
+          {t("flow.plan.scale", {
+            perDay: rec.postsPerDay,
+            low: rec.growthFloorPerDay,
+            high: rec.growthCeilingPerDay,
+            plan: TIER_NAME[rec.recommended],
+          })}
+        </p>
+      ) : null}
+
       {/* THE MONTH THEY DESCRIBED, restated so the verdict is checkable.
           ⚠️ IN SENTENCES A FIRST-TIMER GETS. Owner, 2026-09-03: *"Make this
           breakdown easier to understand for someone who doesn't even know

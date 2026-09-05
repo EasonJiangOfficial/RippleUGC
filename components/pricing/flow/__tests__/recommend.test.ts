@@ -15,7 +15,11 @@
 import { describe, it, expect } from "vitest";
 
 import {
+  GROWTH_CEILING,
+  GROWTH_FLOOR,
   NEED_DEFAULTS,
+  NEED_LIMITS,
+  RECOMMENDABLE_TIERS,
   clampNeeds,
   parseNeeds,
   recommendPlan,
@@ -77,22 +81,38 @@ describe("clamping and parsing", () => {
 });
 
 describe("the smallest tier that fits", () => {
-  it("recommends LITE for a month inside every one of LITE's caps", () => {
-    const out = recommendPlan(
-      needs({
-        posted: PLAN_LIMITS.lite.postsPerDay * DAYS_PER_MONTH,
-        edited: 0,
-        boosted: 0,
-        deals: PLAN_LIMITS.lite.campaigns,
-      }),
-    );
-    expect(out.recommended).toBe("lite");
+  /*
+   * ⬅️ THIS TEST USED TO PIN A LITE RECOMMENDATION, and it was the only place
+   * a Lite verdict was asserted. Owner, 2026-09-04, verbatim: *"For
+   * recommending plans the light plan should never really be recommended. How
+   * this app works is that it scales UGC creators. Let's say they're making 5
+   * videos a day, Ripple will help them make 10 videos, 20 videos a day, so it
+   * should never recommend the light plan."* The month below is unchanged; the
+   * RULING is. It now lands on PRO, and Lite keeps its column and its card.
+   */
+  it("lands on PRO for the DEFAULT month, which used to land on LITE", () => {
+    // The answers a visitor gets by just pressing Next: five videos a day and
+    // the entry tier's deal count, no editing, no boosting. Inside every one
+    // of Lite's caps, and Lite is still not the answer.
+    const out = recommendPlan(needs());
+    expect(out.needs.deals).toBeLessThanOrEqual(PLAN_LIMITS.lite.campaigns);
+    expect(out.postsPerDay).toBeLessThanOrEqual(PLAN_LIMITS.lite.postsPerDay);
+    expect(out.recommended).toBe("pro");
+    // ⛔ AND LITE IS STILL ON SCREEN. It loses the badge, not the column.
+    expect(out.tiers.map((row) => row.tier)).toContain("lite");
+  });
+
+  it("keeps a small month on PRO rather than dropping it to LITE", () => {
+    // The smallest month anybody can describe and still be recommended
+    // something: one post, one deal, no editing, no boosting.
+    const out = recommendPlan(needs({ posted: 1, edited: 0, boosted: 0, deals: 1 }));
+    expect(out.recommended).toBe("pro");
     expect(out.shortfall).toBe(0);
     expect(out.topUp).toBeNull();
   });
 
   it("steps UP when the DEAL COUNT alone is over the cap", () => {
-    // Everything else identical to the LITE case above; only deals move. So a
+    // Everything else identical to the case above; only deals move. So a
     // change in the verdict can only be the deal cap doing its job.
     const overLite = needs({
       posted: PLAN_LIMITS.lite.postsPerDay * DAYS_PER_MONTH,
@@ -100,21 +120,30 @@ describe("the smallest tier that fits", () => {
       boosted: 0,
       deals: PLAN_LIMITS.lite.campaigns + 1,
     });
-    expect(recommendPlan(overLite).recommended).not.toBe("lite");
     expect(recommendPlan(overLite).tiers[0].dealsFit).toBe(false);
   });
 
-  it("steps UP when the POSTING VOLUME alone is over the daily cap", () => {
-    const overLite = needs({
-      posted: (PLAN_LIMITS.lite.postsPerDay + 1) * DAYS_PER_MONTH,
-      edited: 0,
-      boosted: 0,
-      deals: PLAN_LIMITS.lite.campaigns,
-    });
-    const out = recommendPlan(overLite);
-    expect(out.postsPerDay).toBeGreaterThan(PLAN_LIMITS.lite.postsPerDay);
-    expect(out.tiers[0].postsFit).toBe(false);
-    expect(out.recommended).not.toBe("lite");
+  it("steps UP to MAX when the SCALED posting volume is past PRO's daily cap", () => {
+    // ⛳ THE THRESHOLD THE OWNER'S FRAMING CREATES. PRO posts 60 a day, and the
+    // plan is sized at GROWTH_CEILING times the stated day, so one video a day
+    // past 60 / GROWTH_CEILING is a MAX month even with no editing, no
+    // boosting and one deal.
+    const perDay =
+      Math.floor(PLAN_LIMITS.pro.postsPerDay / GROWTH_CEILING) + 1;
+    const out = recommendPlan(
+      needs({ posted: perDay * DAYS_PER_MONTH, edited: 0, boosted: 0, deals: 1 }),
+    );
+    expect(out.postsPerDay).toBe(perDay);
+    expect(out.growthCeilingPerDay).toBeGreaterThan(PLAN_LIMITS.pro.postsPerDay);
+    expect(out.tiers.find((row) => row.tier === "pro")?.postsFit).toBe(false);
+    expect(out.recommended).toBe("max");
+  });
+
+  it("sizes the plan for the month Ripple gets them to, not the one stated", () => {
+    const out = recommendPlan(needs({ posted: 30, edited: 0, boosted: 0, deals: 1 }));
+    expect(out.growthFloorPerDay).toBe(out.postsPerDay * GROWTH_FLOOR);
+    expect(out.growthCeilingPerDay).toBe(out.postsPerDay * GROWTH_CEILING);
+    expect(GROWTH_CEILING).toBeGreaterThan(GROWTH_FLOOR);
   });
 
   it("EXCLUDES LITE the moment any boosting is asked for", () => {
@@ -259,5 +288,74 @@ describe("boosted DEALS derived from boosted VIDEOS", () => {
   it("is zero when no boosting is asked for", () => {
     expect(recommendPlan(needs({ posted: 100, boosted: 0, deals: 5 })).boostedDeals)
       .toBe(0);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ⛳ THE OWNER'S RULING, AS A PROPERTY
+   ══════════════════════════════════════════════════════════════════════════ */
+
+describe("LITE is never the recommendation, for any answer the flow can give", () => {
+  it("excludes LITE from the candidates while keeping it a sold tier", () => {
+    expect(RECOMMENDABLE_TIERS).not.toContain("lite");
+    expect(SOLD_TIERS).toContain("lite");
+  });
+
+  /**
+   * A sweep of the answer SPACE, not a handful of cases. Every value below is
+   * an edge of the real controls: the slider floor, the slider ceiling, the
+   * default, the deal chips, and the boundaries either side of each plan cap.
+   * The cross product is every month the four screens can produce in shape,
+   * and the ruling has to hold on all of it.
+   */
+  const axis = (max: number) => [
+    0,
+    1,
+    NEED_DEFAULTS.posted,
+    PLAN_LIMITS.lite.postsPerDay * DAYS_PER_MONTH,
+    PLAN_LIMITS.pro.postsPerDay * DAYS_PER_MONTH,
+    max,
+  ];
+  const POSTED = axis(NEED_LIMITS.posted.max);
+  const SUBSETS = [0, 1, NEED_DEFAULTS.posted, NEED_LIMITS.edited.max];
+  const DEALS = [
+    NEED_LIMITS.deals.min,
+    PLAN_LIMITS.lite.campaigns,
+    PLAN_LIMITS.pro.campaigns,
+    PLAN_LIMITS.lite.campaigns + PLAN_LIMITS.pro.campaigns,
+    NEED_LIMITS.deals.max,
+  ];
+
+  it("never returns LITE across the whole answer space", () => {
+    const offenders: PlanNeeds[] = [];
+    let checked = 0;
+    for (const posted of POSTED) {
+      for (const edited of SUBSETS) {
+        for (const boosted of SUBSETS) {
+          for (const deals of DEALS) {
+            const input = { posted, edited, boosted, deals };
+            checked += 1;
+            if (recommendPlan(input).recommended === "lite") {
+              offenders.push(input);
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(
+      POSTED.length * SUBSETS.length * SUBSETS.length * DEALS.length,
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it("always names a tier that is actually for sale", () => {
+    for (const posted of POSTED) {
+      for (const deals of DEALS) {
+        const out = recommendPlan({ posted, edited: 0, boosted: 0, deals });
+        expect(RECOMMENDABLE_TIERS).toContain(out.recommended);
+        // And the table still shows all three, so the reader sees Lite lose.
+        expect(out.tiers.map((row) => row.tier)).toEqual([...SOLD_TIERS]);
+      }
+    }
   });
 });

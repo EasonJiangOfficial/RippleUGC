@@ -377,6 +377,7 @@ export const landing = {
 
   "flow.plan.heading": "Ang plan na kasya sa buwan mo",
   "flow.plan.pick": "{plan} ang bagay sa iyo.",
+  "flow.plan.scale": "Mga {perDay} video ka kada araw. Dadalhin ka ng Ripple sa {low} hanggang {high}, kaya {plan} ang bagay.",
   "flow.plan.needPosts": "Nagpo-post ka ng {posts} video kada buwan, mga {perDay} kada araw",
   "flow.plan.needEdits": "{edits} sa mga iyon ang ie-edit ng Ripple para sa iyo",
   "flow.plan.needBoosted": "{boosted} sa mga iyon ang ipo-post sa boosted deal ({deals} deal)",

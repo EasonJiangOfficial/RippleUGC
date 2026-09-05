@@ -362,6 +362,7 @@ export const landing = {
 
   "flow.plan.heading": "Paket yang pas untuk sebulan kamu",
   "flow.plan.pick": "{plan} pilihannya.",
+  "flow.plan.scale": "Kamu bikin sekitar {perDay} video sehari. Ripple membawa kamu ke {low} sampai {high}, jadi {plan} yang pas.",
   "flow.plan.needPosts": "Kamu posting {posts} video sebulan, sekitar {perDay} sehari",
   "flow.plan.needEdits": "{edits} di antaranya diedit untuk kamu oleh Ripple",
   "flow.plan.needBoosted": "{boosted} di antaranya diposting lewat deal boosted ({deals} deal)",

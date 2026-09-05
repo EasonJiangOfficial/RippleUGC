@@ -383,7 +383,15 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   // gone from lib/i18n/en/landing/testimonials.ts, and the band's header is
   // the heading alone. `testimonials.heading` is untouched.
   //   -2: `testimonials.eyebrow`, `testimonials.caption`
-  landing: 414,
+  //
+  // 414 -> 415 (2026-09-04): `flow.plan.scale`, one key, RAISED because the
+  // English side added it. Owner: *"How this app works is that it scales UGC
+  // creators. Let's say they're making 5 videos a day, Ripple will help them
+  // make 10 videos, 20 videos a day, so it should never recommend the light
+  // plan."* The reveal now says what the recommended plan is sized for.
+  // Translated in hi, tl, ur and id in the same commit; nothing parked as
+  // pending.
+  landing: 415,
 };
 
 describe("the Indonesian catalogue", () => {

@@ -44,6 +44,21 @@
  * who boosts a little, and "one deal is boosted" under-quotes an agency.
  * ⚠️ `clampNeeds` guarantees `deals >= 1` whenever `boosted > 0`, because a
  * boosted video with no deal to sit in is not an input the product has.
+ *
+ * ═══ THE PLAN IS SIZED FOR THE MONTH RIPPLE GETS THEM TO ═══════════════════
+ * Owner, 2026-09-04, verbatim: *"For recommending plans the light plan should
+ * never really be recommended. How this app works is that it scales UGC
+ * creators. Let's say they're making 5 videos a day, Ripple will help them
+ * make 10 videos, 20 videos a day, so it should never recommend the light
+ * plan."*
+ *
+ * Two things follow, and they are the whole of this change:
+ *   • LITE is never the pick. It stays a sold tier, stays on the cards and
+ *     stays a column in `tiers` so the reader can see it lose. It is simply
+ *     not a candidate. See {@link RECOMMENDABLE_TIERS}.
+ *   • The posting volume is judged at the SCALED month, not the stated one.
+ *     Five a day is not a five-a-day plan, it is a ten to twenty a day plan.
+ *     See {@link GROWTH_FLOOR} / {@link GROWTH_CEILING}.
  */
 import {
   BOOSTED_CAMPAIGN_CEILING,
@@ -170,6 +185,45 @@ export function parseNeeds(raw: unknown): PlanNeeds | null {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
+   THE OWNER'S FRAMING: WHAT RIPPLE GETS THEM TO
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * The low end of the lift: Ripple doubles the day. The owner's own example is
+ * *"making 5 videos a day, Ripple will help them make 10 videos, 20 videos a
+ * day"* — ten is this floor, twenty is {@link GROWTH_CEILING}.
+ */
+export const GROWTH_FLOOR = 2;
+
+/**
+ * The high end, and the one the SIZING uses. A plan that only covers today's
+ * output is the wrong plan the week it works, so posts a day is checked at the
+ * top of the band, not the bottom.
+ *
+ * Written as twice the floor because this file may not spell out a bare
+ * numeral (`__tests__/flow-recommender-has-no-literals.guard.test.ts`), and
+ * because that is what it IS: the owner's 10, doubled again, is his 20.
+ *
+ * ⛳ THIS IS THE THRESHOLD THAT PICKS MAX ON VOLUME ALONE. A stated day past
+ * `PLAN_LIMITS.pro.postsPerDay / GROWTH_CEILING` (60 / 4, so 16 videos a day
+ * and up) scales past what PRO may post, and MAX is the only tier left.
+ */
+export const GROWTH_CEILING = GROWTH_FLOOR + GROWTH_FLOOR;
+
+/**
+ * The tiers the recommender may PICK. Owner, 2026-09-04: *"it should never
+ * recommend the light plan"*.
+ *
+ * ⛔ NOT A FILTER ON THE TABLE. Every sold tier keeps its column in
+ * `Recommendation.tiers`, ticks and crosses and all, and LITE keeps its card
+ * on the pricing surface. What it loses is the badge, because the answer to
+ * "which plan scales me" is never the tier with no editing and no boosting.
+ */
+export const RECOMMENDABLE_TIERS: readonly SoldTier[] = SOLD_TIERS.filter(
+  (tier) => tier !== "lite",
+);
+
+/* ══════════════════════════════════════════════════════════════════════════
    THE RULE
    ══════════════════════════════════════════════════════════════════════════ */
 
@@ -213,8 +267,15 @@ export interface TierFit {
 export interface Recommendation {
   /** The answers after clamping, so the screen echoes what was actually used. */
   needs: PlanNeeds;
-  /** Posts a day, rounded up — what `postsPerDay` is compared against. */
+  /** Posts a day today, rounded up. What the visitor told us. */
   postsPerDay: number;
+  /** `postsPerDay * GROWTH_FLOOR` — the low end of what Ripple gets them to. */
+  growthFloorPerDay: number;
+  /**
+   * `postsPerDay * GROWTH_CEILING` — the high end, and the figure the plan is
+   * actually sized against. This is what `postsFit` compares to the cap.
+   */
+  growthCeilingPerDay: number;
   /** Deals that must be boosted. See the module header for the derivation. */
   boostedDeals: number;
   /** Platforms assumed per boosted post, so the screen can label it. */
@@ -234,7 +295,8 @@ export interface Recommendation {
  *
  * A tier fits when ALL of these hold:
  *   1. the deal count is within `PLAN_LIMITS[tier].campaigns`
- *   2. posts a day is within `PLAN_LIMITS[tier].postsPerDay`
+ *   2. the SCALED posts a day (`growthCeilingPerDay`) is within
+ *      `PLAN_LIMITS[tier].postsPerDay`
  *   3. if they want any boosting, the tier may boost, and the derived boosted
  *      DEAL count is within `BOOSTED_CAMPAIGN_CEILING`
  *   4. if they want any editing, the tier may hand off to the editors
@@ -245,10 +307,15 @@ export interface Recommendation {
  * is closed with `recommendPack`. If nothing clears 1-4 either — an input past
  * MAX's own caps — the pick is the largest tier, because "we cannot help you"
  * is never the right answer to somebody describing more work than anyone else.
+ *
+ * ⚠️ "SMALLEST" MEANS SMALLEST OF {@link RECOMMENDABLE_TIERS}, so the floor is
+ * PRO. A month that would once have landed on LITE lands on PRO now.
  */
 export function recommendPlan(input: PlanNeeds): Recommendation {
   const needs = clampNeeds(input);
   const postsPerDay = Math.ceil(needs.posted / DAYS_PER_MONTH);
+  const growthFloorPerDay = postsPerDay * GROWTH_FLOOR;
+  const growthCeilingPerDay = postsPerDay * GROWTH_CEILING;
   const boostedDeals =
     needs.posted > 0 && needs.boosted > 0
       ? Math.min(needs.deals, Math.ceil((needs.deals * needs.boosted) / needs.posted))
@@ -277,7 +344,8 @@ export function recommendPlan(input: PlanNeeds): Recommendation {
       usage.totalCredits + extraBoostedDeals * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
 
     const dealsFit = needs.deals <= limits.campaigns;
-    const postsFit = postsPerDay <= limits.postsPerDay;
+    // ⚠️ THE SCALED DAY, NOT THE STATED ONE. See the module header.
+    const postsFit = growthCeilingPerDay <= limits.postsPerDay;
     const boostedFit = needs.boosted === 0 || boostedDeals <= boostedCeiling;
     const creditsFit = creditsNeeded <= creditsIncluded;
     const capsFit = dealsFit && postsFit && boostedFit && editingFit;
@@ -302,13 +370,18 @@ export function recommendPlan(input: PlanNeeds): Recommendation {
     };
   });
 
-  const last = tiers[tiers.length - 1];
+  const candidates = tiers.filter((t) => RECOMMENDABLE_TIERS.includes(t.tier));
+  const last = candidates[candidates.length - 1];
   const pick =
-    tiers.find((t) => t.fits) ?? tiers.find((t) => t.capsFit) ?? last;
+    candidates.find((t) => t.fits) ??
+    candidates.find((t) => t.capsFit) ??
+    last;
 
   return {
     needs,
     postsPerDay,
+    growthFloorPerDay,
+    growthCeilingPerDay,
     boostedDeals,
     platforms,
     tiers,

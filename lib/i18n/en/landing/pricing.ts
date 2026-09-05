@@ -175,6 +175,14 @@ export const landingPricing = {
 
   "flow.plan.heading": "The plan that fits your month",
   "flow.plan.pick": "{plan} is the one.",
+  // ⛳ 2026-09-04, owner: *"How this app works is that it scales UGC creators.
+  // Let's say they're making 5 videos a day, Ripple will help them make 10
+  // videos, 20 videos a day, so it should never recommend the light plan."*
+  // The sentence says what the plan is sized for, which is the month AFTER
+  // Ripple, not the month they walked in with. {low} and {high} are that day
+  // doubled and doubled again, both computed in `recommend.ts`.
+  "flow.plan.scale":
+    "You make about {perDay} videos a day. Ripple gets you to {low} to {high}, so {plan} is the fit.",
   "flow.plan.needPosts": "You post {posts} videos a month, about {perDay} a day",
   "flow.plan.needEdits": "{edits} of them edited for you by Ripple",
   // ⚠️ "on {deals} of your deals", NOT "across {deals} boosted deals". There

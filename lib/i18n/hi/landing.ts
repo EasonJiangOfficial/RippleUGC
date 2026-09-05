@@ -380,6 +380,7 @@ export const landing = {
 
   "flow.plan.heading": "आपके महीने पर फिट बैठने वाला प्लान",
   "flow.plan.pick": "{plan} सही रहेगा.",
+  "flow.plan.scale": "आप दिन में लगभग {perDay} वीडियो बनाते हैं. Ripple आपको {low} से {high} तक ले जाएगा, इसलिए {plan} सही रहेगा.",
   "flow.plan.needPosts": "आप महीने में {posts} वीडियो पोस्ट करते हैं, यानी दिन में लगभग {perDay}",
   "flow.plan.needEdits": "उनमें से {edits} Ripple आपके लिए एडिट करेगा",
   "flow.plan.needBoosted": "उनमें से {boosted} बूस्टेड डील पर पोस्ट होंगे ({deals} डील)",
