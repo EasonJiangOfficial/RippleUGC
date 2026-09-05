@@ -81,6 +81,29 @@ describe("the fallback reels come off the hero's own tiles", () => {
   });
 });
 
+describe("the fallback screen draws the stills it loaded", () => {
+  it("redraws the moment a still lands, not only when the feed steps", () => {
+    // Measured 2026-09-04, recording blocked, scrollY 12000: steps 0, draws 2,
+    // images complete 000000000. `step()` runs from ONE branch of the frame
+    // loop (the ribbon's) while the same canvas is on the glass in every
+    // phase whenever there is no recording, so marking `last` stale bought
+    // nothing and the screen stayed the blank grey it was built with.
+    const at = CODE.indexOf("im.onload = () => {");
+    expect(at).toBeGreaterThan(-1);
+    const body = CODE.slice(at, CODE.indexOf("};", at));
+    expect(body).toContain("this.redraw()");
+  });
+
+  it("uploads the canvas on every draw path, load and step alike", () => {
+    const at = CODE.indexOf("private redraw()");
+    expect(at).toBeGreaterThan(-1);
+    expect(CODE.slice(at, at + 200)).toContain("this.texture.needsUpdate = true");
+    // `step()` goes through the same door.
+    const step = CODE.indexOf("step(target: number, dt: number)");
+    expect(CODE.slice(step, at)).toContain("this.redraw();");
+  });
+});
+
 describe("the phone mounts late and hands over cleanly", () => {
   const LANDING = fs.readFileSync(
     path.join(process.cwd(), "app/LandingClient.tsx"),
@@ -95,6 +118,13 @@ describe("the phone mounts late and hands over cleanly", () => {
     expect(LANDING).toContain("const phoneNear = statementNear && idle;");
     expect(LANDING).toContain("{phoneNear && <Phone3D />}");
     expect(LANDING).toContain("useNearViewport(statementRef, 1.5)");
+  });
+
+  it("gives that gate a box with area to observe", () => {
+    // A zero-area target is reported as intersecting by Chrome and the phone
+    // does mount, but every frame of the 3D phone hangs on that one reading.
+    // `h-px -mb-px` is one real pixel that takes up no room.
+    expect(LANDING).toMatch(/ref=\{statementRef\}[^/>]*className="h-px -mb-px"/);
   });
 
   it("holds the sticker until the 3D phone's first frame, not until the scroll", () => {

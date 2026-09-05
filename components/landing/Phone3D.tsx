@@ -458,7 +458,18 @@ class ReelScreen {
       im.decoding = "async";
       im.src = `${REEL_DIR}/${file.replace(/\.jpg$/, ".webp")}`;
       im.onload = () => {
+        // ⚠️ THE STILL HAS TO PUSH ITSELF ONTO THE GLASS. Marking `last`
+        // stale only helps if `step()` runs again, and `step()` is called
+        // from ONE branch of the frame loop: the ribbon's, where
+        // `p.screen === "reels"`. A visitor whose recording never arrives
+        // sees this same canvas in every other phase (`videoTex ?? reelsTex`),
+        // where nothing steps it, so the only draw it ever got was the
+        // constructor's, with all nine images still in flight. Measured
+        // 2026-09-04 at scrollY 12000 with the recording blocked: steps 0,
+        // draws 2, images complete 000000000, i.e. the chrome over flat #111
+        // and no photograph at all. So redraw on the spot instead.
         this.last = -1;
+        this.redraw();
       };
       return im;
     });
@@ -478,6 +489,11 @@ class ReelScreen {
     this.pos += (t - this.pos) * k;
     if (Math.abs(this.pos - this.last) < 0.0015) return;
     this.last = this.pos;
+    this.redraw();
+  }
+
+  /** Draw the feed and hand the pixels to the GPU. */
+  private redraw() {
     this.draw();
     this.texture.needsUpdate = true;
   }

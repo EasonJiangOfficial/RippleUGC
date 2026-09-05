@@ -544,9 +544,14 @@ function LandingPageBody() {
           second section. The background should be completely white. with
           textured waves in the background, And large text on screen"*. Plain
           flow, white ground; everything it needs lives in the component. */}
-      {/* Zero height, zero margin: it exists only so the phone's gate above
-          has a box to observe at the statement's top edge. */}
-      <div ref={statementRef} aria-hidden="true" />
+      {/* The phone's gate observes this, and nothing else uses it. One pixel
+          tall with a matching negative margin, so it takes no room and paints
+          nothing (the statement's own white ground covers the band), while
+          still giving `IntersectionObserver` a box with area. A zero-area
+          target is reported as intersecting by Chrome, and it did mount on
+          every measured run, but the whole 3D phone hangs on that reading and
+          it is not a promise every engine makes. */}
+      <div ref={statementRef} aria-hidden="true" className="h-px -mb-px" />
       <StatementWaves />
 
       {/* ── SECTION 3: the word stack ──────────────────────────────
