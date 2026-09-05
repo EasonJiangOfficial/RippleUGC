@@ -10,7 +10,7 @@
  * clock, invisible to `drawImage`). So each animated one becomes a real video
  * the composite can hold a frame of, and the still one becomes a WebP.
  *
- * The sources live beside the outputs, in `src/`, so this is reproducible from
+ * The sources live in assets/landing/interludes (not public/), so this is reproducible from
  * the checkout alone:
  *
  *   npx tsx scripts/build-landing-interludes.mts
@@ -48,7 +48,9 @@ import sharp from "sharp";
 const run = promisify(execFile);
 
 const DIR = path.join(process.cwd(), "public/landing/interludes");
-const SRC_DIR = path.join(DIR, "src");
+// The source GIFs live OUTSIDE public/ (assets/landing/interludes) so the
+// 1.2 MB originals are never served or deployed; only the outputs ship.
+const SRC_DIR = path.join(process.cwd(), "assets", "landing", "interludes");
 
 /** The three, in the order `WORD_STACK_INTERLUDES` runs them, with their CRFs. */
 const SOURCES = [

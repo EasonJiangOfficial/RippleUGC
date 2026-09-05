@@ -71,17 +71,18 @@ describe("the three feature pictures are on disk, in the formats the element ask
     }
   });
 
-  it("ships no GIF outside src/, and stays under 2 MB all in", () => {
+  it("ships no GIF at all (sources live outside public/), and stays under 1 MB all in", () => {
     const gifs = readdirSync(DIR).filter((f) => f.endsWith(".gif"));
     expect(gifs).toEqual([]);
     // The sources sit beside the outputs so the build script is reproducible.
-    for (const { file } of ASSETS) expect(existsSync(join(DIR, "src", `${file}.gif`))).toBe(true);
+    for (const { file } of ASSETS) expect(existsSync(join(process.cwd(), "assets", "landing", "interludes", `${file}.gif`))).toBe(true);
+    expect(existsSync(join(DIR, "src"))).toBe(false);
     const bytes = (dir: string): number =>
       readdirSync(dir, { withFileTypes: true }).reduce(
         (s, e) => s + (e.isDirectory() ? bytes(join(dir, e.name)) : statSync(join(dir, e.name)).size),
         0,
       );
-    expect(bytes(DIR)).toBeLessThan(2 * 1024 * 1024);
+    expect(bytes(DIR)).toBeLessThan(1024 * 1024);
   });
 
   it("regenerates from those sources with one script", () => {
