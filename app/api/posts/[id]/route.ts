@@ -74,9 +74,10 @@ import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   editorHoldReason,
   entersEditorHoldWithoutHandOff,
+  hasOpenPaidEditRequest,
   EDIT_HOLD_REQUEST_SELECT,
+  EDIT_REQUEST_OPEN_STATUSES,
   EDITOR_PHASE_IS_NOT_SELF_SERVE,
-  OPEN_PAID_EDIT_REQUEST_WHERE,
 } from "@/lib/posts/editor-hold";
 import {
   revisionEventCreateData,
@@ -1487,6 +1488,24 @@ async function patchHandler(
   const { id } = await params;
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
+    // ⛳ THE ONE RELATION THIS HANDLER'S PUBLISH DECISION NEEDS (reason 3 of the
+    // editor hold, editing-assignment-14). `canEnqueue` ~3,300 lines below has
+    // to know whether a paid Ripple-pool edit is still out, and the row it
+    // judges (`updated`) is a bare `ScheduledPost` with no relations — so the
+    // answer has to come from a read that carries one. It comes from HERE, the
+    // read the handler already makes on every PATCH, rather than from a fresh
+    // query at the decision point: an `include` is part of this same call, it
+    // is the indexed `EditRequest.scheduledPostId` lookup bounded to one row,
+    // and — the reason that matters — it CANNOT introduce a new way for
+    // `PATCH /api/posts/[id]` to fail. A query issued at the decision point
+    // can, and did.
+    include: {
+      plannedEditRequests: {
+        where: { status: { in: [...EDIT_REQUEST_OPEN_STATUSES] } },
+        select: EDIT_HOLD_REQUEST_SELECT,
+        take: 1,
+      },
+    },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
@@ -4792,28 +4811,62 @@ async function patchHandler(
     Boolean(effectiveScheduledAt) &&
     (updated.status === "SCHEDULED" || isReschedule) &&
     Boolean(updated.videoId) &&
-    // #1349 / #1351 regressions: while the row is out at an editor, OR the
-    // editor's delivered cut has not been chosen, `videoId` is the creator's
+    // #1349 / #1351 / editing-assignment-14: while the row is out at an editor,
+    // OR the editor's delivered cut has not been chosen, OR a paid Ripple-pool
+    // edit is still open, `videoId` is the creator's
     // RAW clips, so never queue a publish for it. The worker holds the same
     // rows too (worker/index.ts) — that is the real chokepoint; this keeps a
     // raw-clips job from ever reaching the queue in the first place. Nothing is
     // lost: the overdue-SCHEDULED recovery cron enqueues the row once the hold
     // clears, and accepting the cut is itself a PATCH that lands right here.
+    // Reasons 1 and 2 read columns this PATCH may have just WRITTEN
+    // (`creativePhase`, `videoId`, `editedVideoId`), so they are answered from
+    // `updated` — and `worker/__tests__/unaccepted-edit-hold.test.ts` pins this
+    // exact spelling as the wiring between the two chokepoints.
     !editorHoldReason(updated) &&
-    // ⛳ REASON 3 CANNOT RIDE ON `updated`. That value is a bare
-    // `ScheduledPost` — a model row with no relations — so
-    // `editorHoldReason(updated)` above answers reason 3 from an ABSENT
-    // relation, which means "there are none": it fails OPEN here. Nothing raw
-    // publishes (the worker refuses and its claim re-asserts the same
+    // ⛳ REASON 3 IS A SEPARATE CONJUNCT, FROM A DIFFERENT ROW, ON PURPOSE.
+    //
+    // `updated` is a bare `ScheduledPost` — a model row with NO relations — so
+    // reason 3 asked of it reads an ABSENT relation, which `editorHoldReason`
+    // treats as "there are none": inside that call it fails OPEN. Nothing raw
+    // publishes even then (the worker refuses, and its claim re-asserts the
     // predicate in SQL), but every PATCH on a pool-held row still minted a
     // `publishJobId` and a BullMQ job that fired, held, and wrote another WARN
-    // PostLog to the creator's Activity list. Ask Postgres instead — the same
-    // exported fragment, a NOT EXISTS over the indexed
-    // `EditRequest.scheduledPostId`, and `&&` means it only runs on a PATCH
-    // that was otherwise going to enqueue.
-    (await prisma.scheduledPost.count({
-      where: { id, ...OPEN_PAID_EDIT_REQUEST_WHERE },
-    })) === 0 &&
+    // PostLog to the creator's Activity list. That leak is real and this closes
+    // it.
+    //
+    // ⛔ WHAT IT MUST NOT DO IS ASK POSTGRES *HERE*. The first repair did —
+    // `prisma.scheduledPost.count({ where: { id, ...OPEN_PAID_EDIT_REQUEST_WHERE } })`
+    // spliced into this `&&` chain. It was right about the fact and wrong about
+    // where to get it: it put a NEW database call on the hot path of every PATCH
+    // that was otherwise going to enqueue — i.e. on the publish path of posts
+    // with no editor at all — and a call that throws THERE does not hold a post,
+    // it 500s the endpoint. Five suites that drive this route (reschedule CAS,
+    // retarget CAS, draft finalize, the accounts gate, and the raw-clips hold's
+    // own INVERSE cases) went 200 → 500, including the two that assert a post
+    // with NO editor still enqueues. A hold that breaks PATCH for every post is
+    // worse than the leak it closes.
+    //
+    // So the fact comes from the relation this handler ALREADY READ at the top
+    // of the request (see the `include` on the `findFirst` ~1488). No new call
+    // at the decision point, and therefore no new way for this endpoint to fail.
+    //
+    // ⚠️ IT IS A SNAPSHOT, AND HERE IS THE WINDOW. `post` was read ~3,300 lines
+    // up; a concurrent `createEditRequest` landing between that read and this
+    // line makes us enqueue a job for a row that has just become held. The cost
+    // stays the cosmetic one above (a fired job, a hold, a WARN PostLog) because
+    // `worker/index.ts`'s claim `updateMany` carries
+    // `NO_OPEN_PAID_EDIT_REQUEST_WHERE` — Postgres re-asserts the predicate in
+    // the statement that claims the row, so the raw clips still cannot publish.
+    // The count query had the SAME gap, only narrower; neither is transactional
+    // with the enqueue.
+    //
+    // ⚠️ AND NOTHING ON THE WAY HERE CAN HAVE CHANGED THE RELATION. The only
+    // door in this handler that creates a pool request is the
+    // `RIPPLE_POOL_TARGET` arm (~1913), and that arm RETURNS — see its docblock.
+    // Nothing here cancels or delivers one either. So for a single-writer
+    // request the snapshot is still true at this line.
+    !hasOpenPaidEditRequest(post) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   if (canEnqueue && effectiveScheduledAt) {
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.

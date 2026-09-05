@@ -165,3 +165,70 @@ describe("the hold is re-asserted by Postgres inside the claim", () => {
     expect(raceAt).toBeGreaterThan(holdAt);
   });
 });
+
+/**
+ * ── THE OTHER DOOR, AND THE WAY IT BROKE ───────────────────────────────────
+ *
+ * `PATCH /api/posts/[id]` is not the chokepoint (the worker above is), but it
+ * is what keeps a raw-clips job from reaching the queue at all. Reason 3 has to
+ * be answered there too, and the FIRST attempt answered it with a fresh query
+ * spliced into `canEnqueue`'s `&&` chain:
+ *
+ *     (await prisma.scheduledPost.count({
+ *       where: { id, ...OPEN_PAID_EDIT_REQUEST_WHERE },
+ *     })) === 0 &&
+ *
+ * That is a NEW database call on the hot path of every PATCH that was otherwise
+ * going to enqueue — which is the publish path of posts that have no editor at
+ * all. A call that throws there does not hold a post: it 500s the endpoint.
+ * Five suites that drive this route went 200 → 500, INCLUDING the two that
+ * assert a post with no editor, and a post whose edit was accepted, still
+ * enqueue. A hold that breaks PATCH for every post is worse than the leak it
+ * closes.
+ *
+ * The shape that cannot repeat it: the fact comes from the relation the handler
+ * ALREADY READ at the top of the request. The two pins below are that shape —
+ * the read carries it, and the decision point asks no database.
+ */
+const ROUTE = stripComments(
+  readFileSync(
+    join(__dirname, "..", "..", "app", "api", "posts", "[id]", "route.ts"),
+    "utf8",
+  ),
+);
+
+describe("PATCH /api/posts/[id] answers reason 3 from the row it already read", () => {
+  /** `canEnqueue`'s own text, from its `const` to the block that consumes it. */
+  function canEnqueueSource(): string {
+    const from = ROUTE.indexOf("const canEnqueue =");
+    const to = ROUTE.indexOf("if (canEnqueue && effectiveScheduledAt)");
+    expect(from, "route must still declare canEnqueue").toBeGreaterThan(-1);
+    expect(to).toBeGreaterThan(from);
+    return ROUTE.slice(from, to);
+  }
+
+  it("the handler's own read carries the linked requests", () => {
+    // Without this the relation is `undefined` on the row the decision reads,
+    // reason 3 fails open, and a pool-held post is enqueued on every PATCH.
+    const patch = ROUTE.slice(ROUTE.indexOf("async function patchHandler"));
+    expect(patch).toMatch(
+      /plannedEditRequests:\s*\{[\s\S]{0,200}?select:\s*EDIT_HOLD_REQUEST_SELECT/,
+    );
+  });
+
+  it("the enqueue decision asks the ROW, not the database", () => {
+    const canEnqueue = canEnqueueSource();
+    // Reasons 1 and 2 from the post-update row…
+    expect(canEnqueue).toContain("!editorHoldReason(updated) &&");
+    // …reason 3 from the pre-update read, which is the one that has the
+    // relation. `updated` is a bare `ScheduledPost` and would fail open.
+    expect(canEnqueue).toContain("!hasOpenPaidEditRequest(post) &&");
+    expect(canEnqueue).not.toContain("hasOpenPaidEditRequest(updated)");
+  });
+
+  it("⛔ no ScheduledPost query is spliced into the enqueue predicate", () => {
+    // THE REGRESSION ITSELF. Any `prisma.scheduledPost.*` inside this `&&`
+    // chain can throw, and a throw here is a 500 on PATCH — not a hold.
+    expect(canEnqueueSource()).not.toMatch(/prisma\.scheduledPost\./);
+  });
+});
