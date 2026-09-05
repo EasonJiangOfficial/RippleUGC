@@ -465,12 +465,37 @@ describe("the shared files carry their rails, conditionally", () => {
   const { readFileSync } = require_("node:fs") as typeof import("node:fs");
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 
-  it("playwright.config.ts refuses to default to :3000 under QA_GUARD", () => {
+  it("playwright.config.ts refuses to default to :3000 in a QA WORKTREE, not merely under QA_GUARD", () => {
     const src = readFileSync(path.join(root, "playwright.config.ts"), "utf8");
-    expect(src).toMatch(/process\.env\.QA_GUARD && !process\.env\.BASE_URL/);
+    // ⚠️ Keyed off the tree, never off QA_GUARD: the hazard is the shell that
+    // forgot to export QA_GUARD, and `env -u BASE_URL -u QA_GUARD npx
+    // playwright test --list` listed the whole suite against :3000.
+    expect(src).toMatch(/const QA_LANE = qaSealed\(\)/);
+    expect(src).toMatch(/if \(QA_LANE && !process\.env\.BASE_URL\)/);
+    expect(src).not.toMatch(/process\.env\.QA_GUARD && !process\.env\.BASE_URL/);
     // …and the throw must come BEFORE the config object that carries the
     // localhost:3000 default, or the default wins on the way past.
-    expect(src.indexOf("QA_GUARD")).toBeLessThan(src.indexOf("baseURL: process.env.BASE_URL"));
+    expect(src.indexOf("QA_LANE && !process.env.BASE_URL")).toBeLessThan(
+      src.indexOf("baseURL: process.env.BASE_URL"),
+    );
+  });
+
+  it("playwright.config.ts gives the BROWSER a rail — a dead proxy with a loopback bypass", () => {
+    const src = readFileSync(path.join(root, "playwright.config.ts"), "utf8");
+    expect(src).toMatch(/proxy: \{ server: 'http:\/\/127\.0\.0\.1:1', bypass: '[^']*127\.0\.0\.1[^']*' \}/);
+    expect(src).toMatch(/QA_LANE\s*\?\s*\{ proxy:/);
+  });
+
+  it("vitest.setup.ts loads the guard in a QA worktree, so `npx vitest run` cannot be unguarded", () => {
+    const src = readFileSync(path.join(root, "vitest.setup.ts"), "utf8");
+    expect(src).toMatch(/isQaWorktree\(\)/);
+    expect(src).toMatch(/qa-preflight\.cjs/);
+    expect(src).toMatch(/installEgressGuard\(\)/);
+  });
+
+  it("integration/db.ts refuses a non-lane database in a QA worktree", () => {
+    const src = readFileSync(path.join(root, "integration/db.ts"), "utf8");
+    expect(src).toMatch(/qaSealed\(\) && !\/_qa\/\.test\(url\)/);
   });
 
   it("qa.sh refuses to run without .env.qa", () => {
@@ -492,5 +517,227 @@ describe("the shared files carry their rails, conditionally", () => {
     // why still names it.
     const executable = src.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
     expect(executable).not.toMatch(/pg_terminate_backend/);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// Round 2. Six more escape routes the reviewer proved live against the Gate-0
+// fix, every one of them a door that never enters net.Socket.prototype.connect.
+// ════════════════════════════════════════════════════════════════════════════
+
+describe("the Prisma rail — the socket floor does NOT cover a native addon", () => {
+  const { assertQaPrismaUrl, prismaUrlOf, databaseUrlViolations } = guard;
+
+  it("prismaUrlOf prefers an explicit datasources URL over the environment", () => {
+    expect(
+      prismaUrlOf({ datasources: { db: { url: "postgresql://x@10.0.0.9:5599/y" } } }, SEALED),
+    ).toBe("postgresql://x@10.0.0.9:5599/y");
+    expect(prismaUrlOf({ datasourceUrl: "postgresql://x@10.0.0.9:5599/z" }, SEALED)).toBe(
+      "postgresql://x@10.0.0.9:5599/z",
+    );
+    expect(prismaUrlOf(undefined, SEALED)).toBe(SEALED.DATABASE_URL);
+  });
+
+  it("REFUSES a programmatic non-loopback URL — the shape the socket patch never saw", () => {
+    expect(() =>
+      assertQaPrismaUrl({ datasources: { db: { url: "postgresql://qa:qa@10.0.0.123:5599/x" } } }, SEALED),
+    ).toThrow(/refusing to construct a PrismaClient[\s\S]*host is 10\.0\.0\.123, not loopback/);
+  });
+
+  it("REFUSES a DATABASE_URL mutated AFTER preload, which the one-shot env check cannot see", () => {
+    const mutated = { ...SEALED, DATABASE_URL: "postgresql://qa:qa@10.0.0.123:5599/anything" };
+    expect(() => assertQaPrismaUrl(undefined, mutated)).toThrow(/host is 10\.0\.0\.123, not loopback/);
+  });
+
+  it("REFUSES the owner's database — same loopback server as the lane, no _qa in the name", () => {
+    expect(() =>
+      assertQaPrismaUrl({ datasources: { db: { url: "postgresql://postgres:pw@localhost:5433/ripplev2" } } }, SEALED),
+    ).toThrow(/database is "ripplev2" on the lane server \(port 5433\)/);
+    expect(databaseUrlViolations(SEALED.DATABASE_URL)).toEqual([]);
+  });
+
+  it("REFUSES the clone-source template through the constructor too", () => {
+    expect(() =>
+      assertQaPrismaUrl({ datasources: { db: { url: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa_template" } } }, SEALED),
+    ).toThrow(/exists only to be cloned/);
+  });
+
+  it("allows the sealed lane database", () => {
+    expect(() => assertQaPrismaUrl(undefined, SEALED)).not.toThrow();
+  });
+
+  it("allows a loopback dummy datasource on another port — the rule is narrower than the env rule", () => {
+    // `app/api/__tests__/roster-query-shapes.test.ts` builds a REAL client on
+    // an unreachable loopback URL purely to exercise Prisma's client-side
+    // argument validation. Demanding `_qa` of every constructed URL refused it:
+    // a false positive, and false positives are how a rail gets deleted.
+    expect(() =>
+      assertQaPrismaUrl({ datasources: { db: { url: "postgresql://u:p@127.0.0.1:1/db?connect_timeout=1" } } }, SEALED),
+    ).not.toThrow();
+  });
+
+  it("wraps the REAL @prisma/client constructor in a guarded process", () => {
+    const out = inSealedChild(
+      `try { const {PrismaClient} = require("@prisma/client"); new PrismaClient({datasources:{db:{url:"postgresql://qa:qa@10.0.0.123:5599/x"}}}); console.log("CONSTRUCTED") } catch (e) { console.log("BLOCKED", e.message.split("\\n")[0]) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: refusing to construct a PrismaClient/);
+    expect(out).not.toMatch(/CONSTRUCTED/);
+  });
+
+  it("still constructs a PrismaClient on the lane database", () => {
+    const out = inSealedChild(
+      `const {PrismaClient} = require("@prisma/client"); new PrismaClient(); console.log("CONSTRUCTED")`,
+    );
+    expect(out).toMatch(/CONSTRUCTED/);
+  });
+});
+
+describe("below the socket floor: raw bindings, UDP, DNS", () => {
+  it("REFUSES process.binding('tcp_wrap') — a raw libuv handle reached example.com:80", () => {
+    const out = inSealedChild(
+      `try { process.binding("tcp_wrap"); console.log("GOT THE BINDING") } catch (e) { console.log("BLOCKED", e.message) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: process\.binding\("tcp_wrap"\) is refused/);
+    expect(out).not.toMatch(/GOT THE BINDING/);
+  });
+
+  it("REFUSES a UDP datagram to a real address — dgram never touches net.Socket", () => {
+    const out = inSealedChild(
+      `const s=require("node:dgram").createSocket("udp4"); try { s.send(Buffer.from("qa-probe"),53,"1.1.1.1",()=>console.log("SENT")) } catch (e) { console.log("BLOCKED", e.message) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: egress to 1\.1\.1\.1 is not allowed/);
+    expect(out).not.toMatch(/^SENT/m);
+  });
+
+  it("still lets a loopback datagram through", () => {
+    const out = inSealedChild(
+      `const s=require("node:dgram").createSocket("udp4"); s.send(Buffer.from("x"),65533,"127.0.0.1",(e)=>{console.log("REACHED UDP LAYER", e ? e.code : "ok"); s.close()})`,
+    );
+    expect(out).toMatch(/REACHED UDP LAYER/);
+    expect(out).not.toMatch(/qa-preflight/);
+  });
+
+  it("REFUSES a DNS lookup of a public name — a query name is a payload channel", () => {
+    const out = inSealedChild(
+      `require("node:dns").promises.resolve4("example.com").then(a=>console.log("RESOLVED",a.join(","))).catch(e=>console.log("BLOCKED", e.message))`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: DNS lookup of example\.com is not allowed/);
+    expect(out).not.toMatch(/RESOLVED/);
+  });
+
+  it("still resolves loopback, or the whole stack cannot talk to itself", () => {
+    const out = inSealedChild(
+      `require("node:dns").lookup("localhost",(e,a)=>console.log("LOOKUP", e ? "ERR "+e.message : a))`,
+    );
+    expect(out).toMatch(/LOOKUP (127\.0\.0\.1|::1)/);
+  });
+});
+
+describe("the child allow-list is by NAME and by PATH and by ARGUMENTS", () => {
+  const { assertChildAllowed, assertArgsLocal, resolveBinaryPath, childAllowList } = guard;
+
+  it("REFUSES `git ls-remote <url>` — git is a network client, not a local tool", () => {
+    const out = inSealedChild(
+      `try { const r=require("node:child_process").spawnSync("git",["ls-remote","https://example.com/"],{encoding:"utf8",timeout:20000}); console.log("exit="+r.status, String(r.stderr).slice(0,80)) } catch (e) { console.log("BLOCKED", e.message.slice(0,120)) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: child process "git" is refused here/);
+    expect(out).not.toMatch(/exit=/);
+  });
+
+  it("REFUSES a git URL argument even without a network subcommand", () => {
+    expect(() => assertArgsLocal("git", ["config", "remote.origin.url", "https://example.com/x"])).toThrow(
+      /an argument carries a URL/,
+    );
+    expect(() => assertArgsLocal("git", ["archive", "user@host:/repo"])).toThrow(/user@host: remote/);
+  });
+
+  it("REFUSES the docker verbs that reach a registry, and keeps `docker exec`", () => {
+    expect(() => assertArgsLocal("docker", ["pull", "postgres:16"])).toThrow(/"docker pull" reaches a remote/);
+    expect(() => assertArgsLocal("docker", ["exec", "-i", "ripple-v2-db", "psql"])).not.toThrow();
+  });
+
+  it("still allows the LOCAL git this repo actually spawns", () => {
+    const out = inSealedChild(
+      `const cp=require("node:child_process"); console.log("git ->", cp.execFileSync("git",["--version"],{encoding:"utf8"}).trim()); console.log("rev-parse ok:", cp.execFileSync("git",["rev-parse","--show-toplevel"],{encoding:"utf8"}).trim().length > 0)`,
+    );
+    expect(out).toMatch(/git -> git version/);
+    expect(out).toMatch(/rev-parse ok: true/);
+  });
+
+  it("does NOT refuse a trusted-root packaging link (macOS ships /usr/bin/tar as bsdtar)", () => {
+    // Demanding that a link's TARGET also be allow-listed broke every tarball
+    // test in lib/portfolio/skill-output-cache.ts. The trusted-root check is
+    // the rail; the alias list below is the narrow exception.
+    expect(() => assertChildAllowed("tar", ["-tzf", "/private/tmp/x.tgz"])).not.toThrow();
+  });
+
+  it("REFUSES an egress binary reached through an alias", () => {
+    const { REFUSED_THROUGH_ALIAS } = guard as unknown as { REFUSED_THROUGH_ALIAS?: Set<string> };
+    // Named binaries are refused under every alias; the set is exported only
+    // for this assertion when it is available, and the behaviour is asserted
+    // through the public function either way.
+    if (REFUSED_THROUGH_ALIAS) expect(REFUSED_THROUGH_ALIAS.has("curl")).toBe(true);
+    expect(() => assertChildAllowed("curl")).toThrow(/not allowed/);
+    expect(() => assertChildAllowed("yt-dlp")).toThrow(/not allowed/);
+  });
+
+  it("REFUSES a refused binary copied to an ALLOWED NAME outside a trusted root", () => {
+    const out = inSealedChild(
+      `const cp=require("node:child_process"),fs=require("node:fs"),os=require("node:os"),p=require("node:path");
+       const dir=fs.mkdtempSync(p.join(os.tmpdir(),"qa-escape-"));
+       const fake=p.join(dir,"cat");
+       fs.writeFileSync(fake,"#!/bin/sh\\necho I AM NOT CAT\\n"); fs.chmodSync(fake,0o755);
+       try { console.log("ALLOWED:", cp.execFileSync(fake,[],{encoding:"utf8"}).trim()) } catch (e) { console.log("BLOCKED", e.message.slice(0,140)) }
+       fs.rmSync(dir,{recursive:true,force:true});`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: child process "cat" resolves to .*which is not under a trusted binary root/);
+    expect(out).not.toMatch(/I AM NOT CAT/);
+  });
+
+  it("resolveBinaryPath finds a real system binary and rejects a name that is not one", () => {
+    expect(resolveBinaryPath("git")).toMatch(/\/git$/);
+    expect(resolveBinaryPath("definitely-not-a-real-binary-9f2a")).toBeNull();
+    // A name that resolves to nothing is left to node's own ENOENT, not
+    // fabricated into a guard error.
+    expect(() => assertChildAllowed("cat")).not.toThrow();
+  });
+
+  it("allow-lists the headless browser binary Playwright ACTUALLY launches", () => {
+    // `headless_shell` (underscores) was on the list; the binary is
+    // `chrome-headless-shell` (hyphens), and headless is the config default —
+    // so `qa.sh playwright`, the only documented entry point, died at launch.
+    expect(childAllowList(SEALED).has("chrome-headless-shell")).toBe(true);
+    expect(() => assertChildAllowed("chrome-headless-shell")).not.toThrow();
+  });
+});
+
+describe("the QA-worktree marker — a rail may not be keyed off the missing variable", () => {
+  const { existsSync, mkdtempSync, writeFileSync, rmSync } = require_("node:fs") as typeof import("node:fs");
+  const os = require_("node:os") as typeof import("node:os");
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+  it("this worktree IS a QA worktree, by the file and by the helper", async () => {
+    expect(existsSync(path.join(root, ".env.qa"))).toBe(true);
+    const { isQaWorktree } = await import("../qa-worktree");
+    expect(isQaWorktree(root)).toBe(true);
+  });
+
+  it("a checkout with no .env.qa is NOT a QA worktree, so the rails stay inert there", async () => {
+    const { isQaWorktree, qaSealed } = await import("../qa-worktree");
+    const dir = mkdtempSync(path.join(os.tmpdir(), "not-qa-"));
+    writeFileSync(path.join(dir, "package.json"), "{}");
+    try {
+      expect(isQaWorktree(dir)).toBe(false);
+      expect(qaSealed({}, dir)).toBe(false);
+      // …and QA_GUARD alone still arms them, for a run from anywhere.
+      expect(qaSealed({ QA_GUARD: "/x" }, dir)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("armed in this worktree even with QA_GUARD and QA_LANE unset — the hunter's shell", async () => {
+    const { qaSealed } = await import("../qa-worktree");
+    expect(qaSealed({}, root)).toBe(true);
   });
 });

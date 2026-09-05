@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   assertLocalDatabase,
@@ -18,14 +19,27 @@ import {
 const PROD_LIKE = "postgresql://u:p@aws-1-us-east-1.pooler.supabase.com:6543/postgres";
 const LOCAL = "postgresql://postgres:pw@localhost:5434/ripple_main";
 
+/**
+ * A checkout that is NOT a QA worktree. The `_qa` NAME rule is conditional on
+ * the sealed QA environment, and after the round-2 review that condition is the
+ * TREE (a `.env.qa` at the repo root), not only `QA_GUARD`/`QA_LANE` — because
+ * the hazard those rules exist for is the shell that forgot to export them. So
+ * "outside QA" is now a directory, and every non-QA case below states it
+ * explicitly instead of relying on an unset variable.
+ */
+const NON_QA_CHECKOUT = tmpdir();
+
 describe("E2E refuses a non-local database", () => {
-  // The `_qa` NAME rule below is CONDITIONAL on the sealed QA environment
-  // (QA_GUARD / QA_LANE). These cases assert the ordinary, non-QA behaviour, so
-  // they must not see a QA marker leaking in from the shell that started vitest
-  // — `. scripts/qa/infra/env.sh` exports QA_GUARD into every process.
+  // Also unset the markers: a case must not see a QA_GUARD leaking in from the
+  // shell that started vitest — `. scripts/qa/infra/env.sh` exports it.
+  // DATABASE_URL is unset for the same reason: "FAILS CLOSED on a missing URL"
+  // below passes `undefined`, which falls through to the DEFAULT parameter
+  // `process.env.DATABASE_URL` — and the one door into vitest here
+  // (`scripts/qa/infra/qa.sh vitest`) exports a real lane URL, so the case was
+  // silently asserting the opposite of its name.
   const saved: Record<string, string | undefined> = {};
   beforeEach(() => {
-    for (const k of ["QA_GUARD", "QA_LANE"]) {
+    for (const k of ["QA_GUARD", "QA_LANE", "DATABASE_URL"]) {
       saved[k] = process.env[k];
       delete process.env[k];
     }
@@ -39,9 +53,9 @@ describe("E2E refuses a non-local database", () => {
 
   it("accepts localhost and the usual local aliases", () => {
     for (const host of ["localhost", "127.0.0.1", "0.0.0.0", "host.docker.internal"]) {
-      expect(isLocalDatabase(`postgresql://u:p@${host}:5432/db`)).toBe(true);
+      expect(isLocalDatabase(`postgresql://u:p@${host}:5432/db`, {}, NON_QA_CHECKOUT)).toBe(true);
     }
-    expect(() => assertLocalDatabase(LOCAL)).not.toThrow();
+    expect(() => assertLocalDatabase(LOCAL, {}, NON_QA_CHECKOUT)).not.toThrow();
   });
 
   it("REFUSES the production pooler", () => {
@@ -104,8 +118,18 @@ describe("inside the sealed QA environment, the database NAME is checked too", (
   });
 
   it("is INERT outside QA — the owner's own local runs are unchanged", () => {
-    expect(isLocalDatabase(OWNERS, {})).toBe(true);
-    expect(() => assertLocalDatabase(OWNERS, {})).not.toThrow();
+    // "Outside QA" is a CHECKOUT WITH NO .env.qa, not merely a shell with
+    // QA_GUARD unset. That distinction is the round-2 correction: the old
+    // version of this test passed while the rail was switched off in the QA
+    // worktree itself, which was the only place it mattered.
+    expect(isLocalDatabase(OWNERS, {}, NON_QA_CHECKOUT)).toBe(true);
+    expect(() => assertLocalDatabase(OWNERS, {}, NON_QA_CHECKOUT)).not.toThrow();
+  });
+
+  it("is ARMED in the QA worktree even with QA_GUARD and QA_LANE unset", () => {
+    // The hunter's shell: a lane DATABASE_URL exported, `. env.sh` forgotten.
+    expect(isLocalDatabase(OWNERS, {})).toBe(false);
+    expect(() => assertLocalDatabase(OWNERS, {})).toThrow(/not a QA database/i);
   });
 
   it("still refuses a remote host even with a _qa name", () => {

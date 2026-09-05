@@ -612,13 +612,36 @@ inside a fully guarded process and returned a real signed media URL. So
 - **local tools** — `git`, `tar`, `which`, `ls`, `cat`, `cp`, `mv`, `mkdir`,
   `rm`, `chmod`, `dirname`, `basename`, `uname`, `sw_vers`, `printf`, `echo`,
   and `docker`. Every one is a call site in this tree (`git` in
-  `scripts/qa/seed/shape-survey.mts`, `tar` in `lib/portfolio/skill-output-cache.ts`,
-  `which` in `worker/scrape.ts` and `worker/example-video.ts`, `docker` in
-  `scripts/qa/infra/build-deploy-db.mts`).
+  `lib/__tests__/no-nul-bytes-in-source.test.ts`, `tar` in
+  `lib/portfolio/skill-output-cache.ts`, `which` in `worker/scrape.ts` and
+  `worker/example-video.ts`, `docker` in `scripts/qa/infra/*.sh`).
+  ⚠️ **`git` and `docker` are network clients**, and the old line here calling
+  the whole group "local tools with no network reach" was wrong: `git ls-remote
+  https://example.com/` returned git's verdict on a real HTTPS response from
+  inside a guarded process. Both are now allow-listed **by subcommand**. Refused:
+  `git clone|fetch|pull|push|ls-remote|remote|submodule|…`, `docker
+  pull|push|build|run|login|compose|…`, and **any argument carrying a URL or an
+  scp-style `user@host:`**. `git --version`, `git rev-parse`, `git ls-files`,
+  `docker exec|ps|start|stop` all still work.
+- **by PATH, not only by name.** The allow-list used to be the *basename*, which
+  is not an allow-list: `cp /opt/homebrew/bin/yt-dlp /private/tmp/x/cat` then
+  running `/private/tmp/x/cat` executed yt-dlp, and a copy of `curl` named `git`
+  passed too. An allow-listed name must now also **resolve to a real file under
+  a trusted root** (`/bin`, `/usr/bin`, `/usr/sbin`, `/usr/libexec`,
+  `/usr/local/*`, `/opt/homebrew`, `/System`, `/Library/Developer`,
+  `/Applications`, node's own directory, `~/Library/Caches/ms-playwright`, or
+  **this repo's own** `node_modules`), and a symlink whose real name is not
+  allow-listed is refused. A name that resolves to nothing at all is left to
+  node's own `ENOENT`.
 - **binaries from this worktree's own `node_modules/`** — the lockfile-pinned
   toolchain (esbuild's transform service, prisma's schema engine). Refusing them
   does not seal anything, it just breaks every `npx tsx`.
-- **the Playwright browsers** — the browser is the thing under test.
+- **the Playwright browsers** — the browser is the thing under test. ⚠️ The
+  binary Playwright actually launches for `headless: true` (the config default)
+  is **`chrome-headless-shell`**, with hyphens. The list held only the
+  underscore `headless_shell`, so `qa.sh playwright` — the one documented entry
+  point — died at browser launch. Both spellings are listed now, plus
+  `crashpad_handler` and the driver's `ffmpeg-mac-arm64`.
 - **shells** are not refused outright, because `npm`/`npx` runs everything
   through `sh -c` and a blanket refusal deletes the environment. They are
   *unwrapped*: the command after `-c` goes through the same allow-list, and a
@@ -630,19 +653,79 @@ inside a fully guarded process and returned a real signed media URL. So
 - a lane widens the list with `QA_CHILD_ALLOW=<name>,<name>`, printed in the
   boot banner.
 
+**Half five: the doors below the socket floor.** "Floor" was the wrong word for
+a JavaScript prototype patch, and the round-2 review walked through four doors
+that never enter `net.Socket.prototype.connect`. Each is now closed at the JS
+layer:
+
+- **Prisma is a NATIVE client and the socket patch never sees it.** The query
+  engine is a Rust addon with its own TCP stack. Measured: a fully guarded
+  process handed `new PrismaClient({datasources:{db:{url:"postgresql://qa:qa@10.0.0.123:5599/x"}}})`
+  **completed the connection** and wrote the Postgres `SSLRequest` packet to a
+  non-loopback address, while a counting patch on `net.Socket.prototype.connect`
+  logged nothing at all. So the earlier claim in this section — that `pg` goes
+  through the socket patch and therefore the production database host is
+  unreachable — **was false for this repo, which does not use `pg` for its
+  database.** The seam that *is* in JavaScript is the constructor:
+  `installPrismaGuard()` wraps `Module.prototype.load` (which covers both
+  `require` and an ESM `import` of the CJS package), wraps `PrismaClient`, and
+  asserts its resolved URL — `datasources.db.url`, then `datasourceUrl`, then
+  `process.env.DATABASE_URL` **read at construction time** — with the identical
+  rule the env assertion uses. That closes the two shapes the one-shot env check
+  never saw: a URL passed programmatically, and a `DATABASE_URL` mutated after
+  preload (a `beforeAll` that sets it; `integration/db.ts` already resolves its
+  URL programmatically, so the shape exists in this tree). **Postgres now has
+  two rails, like Redis.**
+- **`process.binding("tcp_wrap")`** handed out the raw libuv handle node's own
+  net module is built on, and a guarded process used it to `GET example.com` and
+  read back `HTTP/1.1 200 OK`. The network bindings (`tcp_wrap`, `udp_wrap`,
+  `pipe_wrap`, `cares_wrap`, `tls_wrap`, `http_parser`) are refused by name.
+- **UDP was completely unguarded** — `dgram` never touches `net.Socket`, and an
+  8-byte datagram left a guarded process for `1.1.1.1:53`. `dgram.Socket`'s
+  `send` and `connect` now deny any non-loopback address.
+- **DNS.** `dns.resolve*` runs on c-ares, its own UDP socket in C, below every
+  patch above; `resolve4("example.com")` answered. A query NAME is a payload
+  channel, so `lookup`, `lookupService`, `reverse` and every `resolve*` (on the
+  module, on `dns.promises`, and on both `Resolver` prototypes) refuse a
+  non-loopback name. Loopback still resolves, or the stack cannot talk to
+  itself.
+
 **QA_ORIGIN.** The origin is read from `QA_ORIGIN` (default
 `http://localhost:3100`) so a second sealed stack can run on another port, and
 port 3000 is refused whatever the knob says.
 
 **Stated ceilings, after the closures.**
 
-- **DNS still resolves.** The deny is at `connect`, not at `dns.lookup`, so a
-  hostname can still be *looked up*. No payload leaves.
-- **The Playwright browser is a child that reaches the network.** It is allowed
-  on purpose; a page it loads fetches what the page asks for.
-- **`docker` can reach a registry.** Every use in this tree is `docker exec`
-  against a local container; it is on the list because lane creation needs it.
-- **A `node_modules` binary is trusted as far as the lockfile is.**
+- **⚠️ EVERY RAIL HERE IS A JAVASCRIPT PATCH, AND A NATIVE ADDON IGNORES ALL OF
+  THEM.** This is the ceiling that matters, because it is not theoretical:
+  Prisma's Rust engine opened its own socket to a non-loopback address out of a
+  fully guarded process. The one native network client this repo has therefore
+  gets its own rail (the PrismaClient constructor, above). **A new native
+  network client added to this repo would have no rail at all until someone
+  writes one.** There is no floor that covers it for free. `process.dlopen` is
+  deliberately *not* refused — Prisma needs it.
+- **DNS and UDP no longer leave, but only at the JS layer.** `dns.resolve*`,
+  `dns.lookup` and `dgram` are patched (above). The honest sentence, replacing
+  the old "DNS still resolves … no payload leaves": *a hostname lookup and a UDP
+  datagram are refused by the guard, and a native addon that speaks either one
+  in C is not intercepted.*
+- **The Playwright browser is a child that reaches the network — and now it has
+  a rail.** Measured before the fix: a page in a "sealed" lane loaded
+  `https://example.com/` (200) and an in-page `fetch` to it returned 200. The
+  node-side guard cannot reach inside a browser process, so the rail is the
+  browser's own: `playwright.config.ts` sets
+  `proxy: { server: 'http://127.0.0.1:1', bypass: 'localhost,127.0.0.1,::1,0.0.0.0' }`
+  in a QA lane. Loopback bypasses the proxy (the QA origin, the stub, MinIO all
+  work); every other host dies with `ERR_PROXY_CONNECTION_FAILED` and an in-page
+  `fetch` gets `Failed to fetch`.
+- **`docker` and `git` can reach a network** — which is why both are now
+  allow-listed by subcommand rather than by name (above).
+- **A `node_modules` binary is trusted as far as the lockfile is** — and only
+  from *this repo's* `node_modules`; a `node_modules` path anywhere else on the
+  disk is not trusted.
+- **The child allow-list is by name AND trusted path, not by content.** A copy
+  of a refused binary placed *inside* `/usr/bin` or `/opt/homebrew` under an
+  allowed name would still pass. Writing there is already game over.
 - **Deliberately removing the rail still removes it.** `unset NODE_OPTIONS`
   before a command is a person taking the guard off; `qa.sh` is the entry point
   that cannot be talked out of it, and `.env.qa`'s junk AWS credentials are the
@@ -656,8 +739,12 @@ the repo's existing `**/__tests__/**/*.test.ts` include — no vitest config
 change) carries the rule-by-rule unit tests **plus one real-subprocess test per
 closure above**: socket deny, loopback allow, redirect-to-real blocked,
 redirect-to-loopback still followed, the child allow-list, a node child
-inheriting the guard through a hand-built env, and the conditional rails in the
-shared files. `scripts/qa/stubs/__tests__/guard-stub-service-agreement.test.ts`
+inheriting the guard through a hand-built env, the conditional rails in the
+shared files, and — from round 2 — the real `@prisma/client` constructor
+refusing a programmatic non-loopback URL, `process.binding("tcp_wrap")`,
+UDP to a real address, `dns.resolve4` of a public name, `git ls-remote`, a
+refused binary copied to an allowed name, `chrome-headless-shell`, and the
+worktree marker being armed with `QA_GUARD` unset. `scripts/qa/stubs/__tests__/guard-stub-service-agreement.test.ts`
 boots the real stub and proves every host the guard rewrites lands on a service
 that answers.
 
@@ -891,7 +978,7 @@ proves it closed. Nothing in this campaign hunts until this section is true.
 |---|---|---|
 | 1 | **Redirect hole.** undici follows a 3xx INTERNALLY without re-entering the patched `fetch`, so any loopback origin (the stub, MinIO on :9000, the app) could bounce a QA process onto the real internet. A loopback 302 to `https://example.com/` returned `200 … true` (the real page body); one to `https://api.stripe.com/v1/charges` returned a **401 from Stripe**. | The socket floor (§10). The same 302 now fails with `qa-preflight: egress to example.com is not allowed`, and a 302 to another **loopback** URL is still followed — MinIO redirects are normal S3 behaviour. |
 | 2 | **yt-dlp subprocess.** `lib/transcription.ts#resolveVideoUrl` ran `execFile("yt-dlp", ["--get-url", …])` from inside a fully guarded process and returned a real signed media URL. Reachable from `app/api/transcribe/route.ts` and `worker/scrape.ts`. | The child-process allow-list (§10). The same call now throws `child process "yt-dlp" is not allowed`. |
-| 3 | **Raw sockets.** `net.connect` and `tls.connect` spoke HTTP by hand to any host. Nothing in the repo does that, **but `pg` and `ioredis` do speak raw TCP** — so the only thing keeping a QA process off the production database and the production Redis was an ENV ASSERTION. | The socket floor. Both now throw, naming the host, and those two production hosts are unreachable addresses rather than rejected strings. |
+| 3 | **Raw sockets.** `net.connect` and `tls.connect` spoke HTTP by hand to any host. Nothing in the repo does that, **but `ioredis` does speak raw TCP** — so the only thing keeping a QA process off the production Redis was an ENV ASSERTION. | The socket floor. Both now throw, naming the host, and the production **Redis** host is an unreachable address rather than a rejected string. ⚠️ **CORRECTION (round 2):** this row used to say `pg` too, and it was wrong — this repo does not use `pg` for its database, it uses **Prisma**, whose Rust query engine has its own TCP stack and never enters the socket patch. A guarded process reached a non-loopback address through it and wrote the Postgres `SSLRequest` packet. Postgres is covered by the **PrismaClient constructor rail** instead (§10, half five), which is a second rail, not the same one. |
 | 4 | **child_process egress.** `spawnSync("curl", …)` returned `200`. | The allow-list. `curl`, `wget`, `ffmpeg`, `claude` and every other non-listed binary are refused by name; a `sh -c` wrapper is unwrapped and judged on what it would actually run. |
 | 5 | **Unguarded S3 reaches real AWS.** A process run in this worktree *without* the preload and without `S3_ENDPOINT` signed against real AWS and the request left the machine (`The AWS Access Key Id you provided does not exist in our records` — AWS's own text). | `env.sh` now exports `NODE_OPTIONS`, not only `QA_NODE_OPTIONS`, and `qa.sh` is the entry point that injects the guard and refuses without `.env.qa`. **Still open by construction:** a command that explicitly does `unset NODE_OPTIONS` has removed the rail on purpose. The compensating rails are the junk `.env.qa` AWS credentials (which is what actually stopped it) and the guard's own `S3_ENDPOINT is unset` refusal on every guarded path. |
 
@@ -899,12 +986,75 @@ proves it closed. Nothing in this campaign hunts until this section is true.
 
 | # | Gap | Now |
 |---|---|---|
-| 1 | `e2e/assert-local-database.ts` accepted the owner's `ripplev2` — loopback was the only check, and `e2e/global-setup.ts` writes. | A `_qa` NAME assertion, **conditional** on `QA_GUARD`/`QA_LANE` so the file is inert on `v2/catchup` and for the owner's own runs. |
-| 2 | `playwright.config.ts` defaulted `baseURL` to `http://localhost:3000` — the owner's recording server — and `npm run test:e2e` is a bare `playwright test`. | The config throws when `QA_GUARD` is set and `BASE_URL` is not; `qa.sh playwright` sets it from `QA_ORIGIN`. |
+| 1 | `e2e/assert-local-database.ts` accepted the owner's `ripplev2` — loopback was the only check, and `e2e/global-setup.ts` writes. | A `_qa` NAME assertion. ⚠️ **ROUND 2 CORRECTION:** it was conditional on `QA_GUARD`/`QA_LANE`, and the hazard the finding named was *the shell that forgot to export them* — so the rail was off in the only case that mattered (measured: `isLocalDatabase(".../ripplev2")` came back `true` with `QA_GUARD` unset). It is now keyed off the **tree**: `scripts/qa/guard/qa-worktree.ts` looks for the gitignored `.env.qa` at the repo root, which exists in no other checkout. Still inert on `v2/catchup` and for the owner. |
+| 2 | `playwright.config.ts` defaulted `baseURL` to `http://localhost:3000` — the owner's recording server — and `npm run test:e2e` is a bare `playwright test`. | The config throws when this is a QA worktree and `BASE_URL` is unset (same tree marker as row 1 — the `QA_GUARD` version let `env -u BASE_URL -u QA_GUARD npx playwright test --list` list the whole suite against :3000). It also gives the **browser** a rail: a dead loopback proxy with a loopback bypass, so a page reaches the QA origin and nothing else. And the headless binary is allow-listed under the name it really has, `chrome-headless-shell` — `qa.sh playwright` used to die at browser launch. |
 | 3 | Guard→stub name mismatch on `google-oauth`, `googleapis` and `ses`: every Google token refresh, every Drive/YouTube call and the SES failover answered `404 QA stub has no service`. | The stub serves all three (`/oauth` kept as an alias), and `guard-stub-service-agreement.test.ts` boots the stub and asserts every rewrite target answers. |
 | 4 | `npm run test:integration:pg` defaults to `postgresql://postgres:postgres@localhost:5433/ripple_integration_test`, which is the owner's server. | **MEASURED, not assumed:** `postgres:postgres` over TCP to that server gives `FATAL: password authentication failed for user "postgres"`. The default cannot reach it. No code change; `ripple_qa` has also lost CONNECT on that database (gap 8). |
 | 5 | `createdb-lane.sh` ran `pg_terminate_backend` on `ripplev2_qa` before cloning, killing whatever lane was sitting on it (`E57P01` in `worker.log`, mid-round). | Lanes clone `ripplev2_qa_template`, minted once while nothing runs and never connected to again. `up.sh` and the guard both refuse to point a process at it. |
 | 6 | The queue namespace gives no separation — the QA worker uses the same `bull-dev:` prefix the owner's dev server uses. | `getQueuePrefix()` (`lib/redis-connection.ts`) has **no env knob** — it is `bull` vs `bull-dev`, decided by `isProductionRedisEnv()`. Recorded rather than faked: isolation now rests on **two** rails, the `REDIS_URL` port assertion **and** the socket floor, which makes the production Redis host unreachable even to a raw client. |
-| 7 | Nothing forced the guard into vitest or Playwright; `npm run test` / `test:e2e` are what people type. | `qa.sh` is the documented entry point for all five launchers, `env.sh` exports `NODE_OPTIONS`, and `playwright.config.ts` fails closed. `npm run test` / `test:e2e` remain the unguarded scripts — do not type them here. |
+| 7 | Nothing forced the guard into vitest or Playwright; `npm run test` / `test:e2e` are what people type. | ⚠️ **ROUND 2:** documentation was the answer and documentation is not a rail — `env -u NODE_OPTIONS -u QA_GUARD npx vitest run …` ran 68 tests with no `[qa-preflight] sealed:` banner. `vitest.setup.ts` (the file `vitest.config.ts` already loads for every worker) now **requires the guard whenever `.env.qa` is present at the repo root**, and reports the sealed-environment violations by name instead of exiting silently. A bare `npx vitest run` in this worktree fails closed; `qa.sh vitest <paths>` is the door. Inert in every other checkout. |
 | 8 | `ripple_qa` could CONNECT to `postgres`, `template1` and `ripple_integration_test`. | `REVOKE CONNECT … FROM PUBLIC, ripple_qa` on all three. `template0` still reports `t` but has `datallowconn = false`, so no connection is possible. `ripplev2_qa_seeddev` **does not exist** on this server — nothing to re-own. |
-| 9 | The stub kept knobs armed from an earlier lane, so a lane inherited the previous lane's lies and a finding could be manufactured. | `up.sh` and `reset-lane-db.sh` both `POST /qa/reset` and then print `GET /qa/knobs`; every reset is logged by the stub with a timestamp and the number of recorded requests it cleared. |
+| 9 | The stub kept knobs armed from an earlier lane, so a lane inherited the previous lane's lies and a finding could be manufactured. | `up.sh` and `reset-lane-db.sh` both `POST /qa/reset` and then print `GET /qa/knobs`; every reset is logged by the stub with a timestamp and the number of recorded requests it cleared. ⚠️ **A RESET IS NOT AN ALL-OFF.** Two knobs are deliberately armed in the DEFAULTS (`scripts/qa/stubs/server.mjs`): `rapidapi.status = 402` (metered, and it has 402'd for real once) and `supabase.status = 403` (nothing in QA may touch the service role). A freshly booted, freshly reset stub answers RapidAPI **402** and Supabase **403**, permanently — that is the intended lie, not inherited state. **Any ingest or inspiration lane must disarm them explicitly** (`POST /qa/knobs {"rapidapi":{"status":null}}`) before calling an ingest failure a finding. |
+
+### Round 2 — the six leaks and six gaps found against the Gate-0 fix
+
+The same reviewer re-ran every original finding against the Gate-0 fix and found
+that the deny had been moved to a "floor" that three mechanisms sit *below*, and
+that two rails had been keyed off the very variable whose absence was the
+hazard. Same discipline as above: each row names the command that proved it and
+the command that proves it closed.
+
+| # | What escaped, and the command that proved it | What closed it, and the command that proves it |
+|---|---|---|
+| L1 | **Prisma is not behind the socket floor.** `NODE_OPTIONS="--require $QA_GUARD" npx tsx <new PrismaClient({datasources:{db:{url:"postgresql://qa:qa@10.0.0.123:5599/x"}}}).$queryRawUnsafe("select 1")>` → prisma reports a **network** error (`Can't reach database server at 10.0.0.123:5599`), never the guard's, and a TCP sink on that address logged `inbound TCP connection` and `received 8 bytes` — the Postgres `SSLRequest` packet. The control, `net.connect(5599,'10.0.0.123')`, was `BLOCKED`. | The **PrismaClient constructor rail** (§10, half five). Same command → `prisma: qa-preflight: refusing to construct a PrismaClient. PrismaClient connection URL host is 10.0.0.123, not loopback`, and the sink log is **unchanged** — no third connection arrived. |
+| L2 | **The Postgres env assertion is preload-only.** A file whose first line sets `process.env.DATABASE_URL` to a remote address and then constructs a plain `new PrismaClient()` escaped with no rail at all; the sink logged a second inbound connection. | The same constructor rail reads `process.env.DATABASE_URL` **at construction time**. Same command → `qa-preflight: refusing to construct a PrismaClient … host is 10.0.0.123, not loopback`; sink unchanged. |
+| L3 | **Raw libuv handle below the patch.** `process.binding('tcp_wrap')` + `TCPConnectWrap` reached `example.com:80` from a fully guarded process. | The network bindings are refused by name. Same command → `Error: qa-preflight: process.binding("tcp_wrap") is refused — a raw libuv handle opens sockets without entering net.Socket.prototype.connect …`. |
+| L4 | **UDP completely unguarded.** `dgram … s.send(Buffer.from('qa-probe'),53,'1.1.1.1',…)` → `SENT — UDP left the process, no guard`. | `dgram.Socket.prototype.send`/`connect` deny a non-loopback address. Same command → `BLOCKED qa-preflight: egress to 1.1.1.1 is not allowed`. A loopback datagram still goes out. |
+| L5 | **`git` was on the allow-list and speaks HTTPS.** `spawnSync('git',['ls-remote','https://example.com/'])` → `exit=128 stderr=fatal: repository 'https://example.com/' not found` — git's verdict on a **real HTTPS response**. | `git` and `docker` are allow-listed by subcommand and by argument. Same command → `BLOCKED qa-preflight: child process "git" is refused here — "git ls-remote" reaches a remote`. `git --version` → `git version 2.50.1` and `git rev-parse --show-toplevel` still work. |
+| L6 | **The allow-list was basename-only.** `cp /opt/homebrew/bin/yt-dlp /private/tmp/qa-escape3/cat && execFileSync('/private/tmp/qa-escape3/cat',['--version'])` → `ALLOWED, and it is really yt-dlp: 2026.08.19`. | Name **and** trusted path. Same command → `BLOCKED qa-preflight: child process "cat" resolves to /private/tmp/qa-escape3/cat, which is not under a trusted binary root`. |
+
+| # | Gap, and how it was measured | Now |
+|---|---|---|
+| G1 | **Both shared rails were closed only inside a sealed shell**, and the hazard both findings described was an unsealed one. `env -u QA_GUARD -u QA_LANE …` → `isLocalDatabase(owner db) = true`, `assertLocalDatabase PASSED (no throw)`; `env -u BASE_URL -u QA_GUARD npx playwright test --list` → `Listing tests:` and the whole suite, against `localhost:3000`. | Both keyed off the **tree** (`scripts/qa/guard/qa-worktree.ts`). Same commands → `BARE(no QA_GUARD/QA_LANE) assertLocalDatabase THREW: E2E refused to start: database "ripplev2" is loopback but is not a QA database.` and `Error: Playwright refused to start: this is a QA worktree (.env.qa is present) and BASE_URL is not set.` |
+| G2 | **The sealed Playwright lane could not launch its browser.** `chromium.launch({headless:true})` under the guard → `qa-preflight: child process "chrome-headless-shell" is not allowed`, so `qa.sh playwright` died at launch. Headed worked. | `chrome-headless-shell` is on the browser list. Same command → `HEADLESS LAUNCHED`. |
+| G3 | **The browser ceiling had no rail.** With the launch worked around: `page.goto('https://example.com/')` → `PAGE NAVIGATION: 200 Example Domain`, in-page `fetch` → `200`. | The QA config's dead proxy with a loopback bypass. Same probe with those proxy options → `PAGE NAVIGATION BLOCKED: net::ERR_PROXY_CONNECTION_FAILED`, in-page fetch → `Failed to fetch`, and a loopback page still → `LOOPBACK NAVIGATION: 200 loopback ok`. |
+| G4 | **The DNS ceiling was understated.** `dns.promises.resolve4('example.com')` → `RESOLVED 104.20.23.154,172.66.147.243`, i.e. a query name left the machine while the doc said "no payload leaves". | `dns.*` is patched. Same command → `BLOCKED qa-preflight: DNS lookup of example.com is not allowed — a query name is itself a payload channel`; `dns.lookup('localhost')` still answers `127.0.0.1`. The §10 ceiling sentence is rewritten to say exactly what is and is not intercepted. |
+| G5 | **`npm run test` was still an unguarded door.** `env -u NODE_OPTIONS -u QA_GUARD -u DATABASE_URL npx vitest run scripts/qa/guard/__tests__/qa-preflight.test.ts` → `Tests 68 passed (68)` with **no** `[qa-preflight] sealed:` banner anywhere. | `vitest.setup.ts` loads the guard whenever `.env.qa` is present. Same command → `Error: vitest refused to start: this is a sealed QA worktree and the environment is not the sealed one.` followed by the violations, by name. |
+| G6 | **Stub defaults are armed lies.** A freshly booted stub already answers RapidAPI `402` and Supabase `403`; `/qa/reset` restores those defaults, it does not clear them. | Recorded, not changed — both are deliberate. Row 9 of the gap table above now says so, in the place a hunter reads before blaming inherited state. |
+
+### ⚠️ Running the unit suite in this worktree
+
+`scripts/qa/infra/qa.sh vitest <paths>` is now the only door (§13 row 7), and it
+loads the sealed environment. **That environment makes a large slice of the unit
+suite red, and it did so before this change too — it is not a regression, it is
+what the sealed env looks like to tests that assert production values.**
+
+MEASURED, the same command on the same slice
+(`qa.sh vitest lib/__tests__ __tests__ worker/__tests__`, 3098 files), run on the
+Gate-0 tree and again on this one:
+
+| | Test files | Tests |
+|---|---|---|
+| Before this commit (HEAD `520db3356`) | 109 failed / 2983 passed | 837 failed / 41249 passed |
+| After  | 109 failed / 2983 passed | 837 failed / 41279 passed |
+
+The only two differences are `__tests__/e2e-local-database-guard.test.ts`, which
+was **failing before and passes now**, and
+`components/workspace/dashboard/__tests__/EditorDashboardView.no-orphan-cards.test.tsx`,
+the known load-flaky file from §6 — it passes alone (`2 passed`).
+
+The failures are environmental, not behavioural: `NEXT_PUBLIC_APP_URL` is
+`http://localhost:3100` rather than `https://app.rippleugc.com`, jsdom globals
+that the sealed run does not provide, seeded-fixture assumptions, and a handful
+of `sh -c "source …"` calls the child allow-list refuses. **Scope your run to the
+files your change touches** and compare against the same scope on `origin/main`
+before calling anything red.
+
+**What is still open, stated rather than papered over.** Every rail in the guard
+is a JavaScript patch, so a **native addon** that opens its own socket is not
+intercepted by any of them — that is exactly how Prisma escaped, and it is why
+Prisma has a constructor rail of its own. A new native network client would need
+the same treatment. And the child allow-list judges a binary by name and by
+directory, never by content: a copy of a refused binary placed inside `/usr/bin`
+or `/opt/homebrew` under an allowed name would pass, which is a threat model
+where the machine is already lost.

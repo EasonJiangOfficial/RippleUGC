@@ -29,10 +29,28 @@
  * preloaded into.
  *
  * ⚠️ CEILINGS, stated rather than papered over:
- *   - `fetch` is patched, plus `http`/`https` `request`/`get` (the AWS SDK,
- *     the Stripe SDK and every `node:https` caller route through those).
- *     A raw `net.connect`/`tls.connect` speaking HTTP by hand would slip
- *     past — nothing in this repo does that.
+ *   - Every rail here is a JAVASCRIPT patch. A NATIVE ADDON opens its own
+ *     sockets in C and never enters any of them. That is not a theory: the
+ *     Prisma query engine is a Rust addon, and it wrote a Postgres SSLRequest
+ *     packet to a non-loopback address out of a fully guarded process. So the
+ *     one native client this repo actually has gets its OWN rail — the
+ *     PrismaClient constructor is wrapped and its resolved connection URL is
+ *     asserted loopback-and-_qa before the engine ever sees it
+ *     (`installPrismaGuard`). A NEW native network client added to this repo
+ *     would need the same treatment; there is no floor that covers it for free.
+ *   - `process.binding("tcp_wrap")` handed out a raw libuv handle that reached
+ *     example.com straight past the socket patch, so the network bindings are
+ *     refused outright (`installProcessBindingGuard`). `process.dlopen` is NOT
+ *     refused — Prisma needs it — which is the same ceiling as the line above.
+ *   - The child allow-list is by NAME plus TRUSTED PATH: a refused binary
+ *     copied to an allowed name in /private/tmp is refused, because the
+ *     resolved real path must sit under a system/toolchain root. A copy placed
+ *     INSIDE /usr/bin or /opt/homebrew under an allowed name would still pass;
+ *     at that point the box is already lost.
+ *   - The Playwright browser is a child that reaches the network by design.
+ *     The QA Playwright config points it at a dead proxy with a loopback
+ *     bypass, so a page can reach the QA origin and nothing else — that rail
+ *     lives in playwright.config.ts, not here.
  *   - `undici` is not a dependency of this repo (Node's built-in fetch uses
  *     the bundled internal copy, which the `globalThis.fetch` patch covers).
  *     If it is ever added, the block at the bottom patches its `fetch` and
@@ -205,6 +223,35 @@ const QA_ORIGIN = DEFAULT_QA_ORIGIN;
  * Pure and exported so `__tests__/qa-preflight.test.ts` can assert each rule
  * without a subprocess.
  */
+/**
+ * Everything wrong with one Postgres URL, as human sentences. Extracted from
+ * rule 1 below so the PRISMA CONSTRUCTOR RAIL can reuse the identical rule:
+ * the preload assertion is a one-shot check of `process.env.DATABASE_URL`, and
+ * a URL handed to `new PrismaClient({datasources:{db:{url}}})` — or one written
+ * into `process.env` after preload — never went past it. Same rule, two places.
+ *
+ * @param {string | undefined} rawDb
+ * @param {string} [label]
+ */
+function databaseUrlViolations(rawDb, label = "DATABASE_URL") {
+  const bad = [];
+  const say = (m) => bad.push(m);
+  if (!rawDb) {
+    say(`${label} is unset — a QA worktree with no DATABASE_URL resolves to the MAIN checkout's production pooler`);
+    return bad;
+  }
+  let db = null;
+  try { db = new URL(rawDb); } catch { /* handled below */ }
+  if (!db) { say(`${label} is unparseable — refusing to guess`); return bad; }
+  const name = db.pathname.replace(/^\//, "");
+  if (!isLoopbackHost(db.hostname)) say(`${label} host is ${db.hostname}, not loopback`);
+  if (!name.includes("_qa")) say(`${label} database is "${name}" — a QA database name must contain _qa (the owner's is ripplev2)`);
+  // The clone source. Nothing runs on it, so creating the next lane never has
+  // to terminate a live backend the way it used to.
+  if (name === "ripplev2_qa_template") say(`${label} is "ripplev2_qa_template" — that database exists only to be cloned by createdb-lane.sh; no process may run on it`);
+  return bad;
+}
+
 function environmentViolations(env) {
   const bad = [];
   const say = (m) => bad.push(`qa-preflight: ${m}`);
@@ -212,21 +259,7 @@ function environmentViolations(env) {
   // 1. Database: loopback AND a _qa name. `lib/local-db-guard.ts` only checks
   //    loopback, which is why `ripplev2` and `ripplev2_qa` look alike to it.
   const rawDb = env.DATABASE_URL;
-  if (!rawDb) {
-    say("DATABASE_URL is unset — a QA worktree with no DATABASE_URL resolves to the MAIN checkout's production pooler");
-  } else {
-    let db = null;
-    try { db = new URL(rawDb); } catch { /* handled below */ }
-    if (!db) say("DATABASE_URL is unparseable — refusing to guess");
-    else {
-      const name = db.pathname.replace(/^\//, "");
-      if (!isLoopbackHost(db.hostname)) say(`DATABASE_URL host is ${db.hostname}, not loopback`);
-      if (!name.includes("_qa")) say(`DATABASE_URL database is "${name}" — a QA database name must contain _qa (the owner's is ripplev2)`);
-      // The clone source. Nothing runs on it, so creating the next lane never
-      // has to terminate a live backend the way it used to.
-      if (name === "ripplev2_qa_template") say('DATABASE_URL is "ripplev2_qa_template" — that database exists only to be cloned by createdb-lane.sh; no process may run on it');
-    }
-  }
+  for (const v of databaseUrlViolations(rawDb)) say(v);
   if (env.DIRECT_URL && env.DIRECT_URL !== rawDb) {
     let direct = null;
     try { direct = new URL(env.DIRECT_URL); } catch { /* fall through */ }
@@ -444,6 +477,248 @@ function installSocketGuard() {
   net.Socket.prototype.connect = qaGuardedSocketConnect;
 }
 
+// ─── Below the socket floor: raw bindings, UDP, DNS ────────────────────────
+//
+// "Floor" was the wrong word for a JS prototype patch, and three probes proved
+// it. Each of these is the same shape: a door that never enters
+// `net.Socket.prototype.connect`.
+
+/** `process.binding("tcp_wrap")` still hands out the raw libuv handle node's
+ *  own net module is built on. A guarded process used it to GET example.com.
+ *  It is deprecated, nothing in this tree calls it, so the network bindings
+ *  are refused by name. (`process.dlopen` is deliberately NOT refused: Prisma
+ *  needs it, and that ceiling is why Prisma gets its own rail below.) */
+const REFUSED_BINDINGS = new Set([
+  "tcp_wrap", "udp_wrap", "pipe_wrap", "cares_wrap", "tls_wrap", "http_parser",
+]);
+
+function installProcessBindingGuard() {
+  if (typeof process.binding !== "function" || process.binding.__qaGuarded) return;
+  const original = process.binding.bind(process);
+  const guarded = function qaGuardedBinding(name) {
+    if (REFUSED_BINDINGS.has(String(name))) {
+      throw new Error(
+        `qa-preflight: process.binding("${name}") is refused — a raw libuv handle opens sockets without entering net.Socket.prototype.connect, which is how a guarded process reached example.com:80`,
+      );
+    }
+    return original(name);
+  };
+  guarded.__qaGuarded = true;
+  try { process.binding = guarded; } catch { /* frozen: nothing else to do */ }
+}
+
+/** UDP never touches `net.Socket`, so `dgram` was completely unguarded: an
+ *  8-byte datagram left a fully guarded process for 1.1.1.1:53. Nothing in
+ *  this tree speaks UDP today; that is a reason to deny it, not to skip it. */
+function installDgramGuard() {
+  const dgram = require("node:dgram");
+  const proto = dgram.Socket.prototype;
+  if (proto.send.__qaGuarded) return;
+  const originals = { send: proto.send, connect: proto.connect };
+
+  /** The first non-loopback host among the string arguments from `from` on.
+   *  `send()`'s message is argument 0 and may itself be a string, so it is
+   *  never inspected; every later string argument is a candidate address. */
+  const remoteHost = (args, from) => {
+    for (let i = from; i < args.length; i++) {
+      const a = args[i];
+      if (typeof a === "string" && !isLoopbackHost(a)) return a;
+    }
+    return null;
+  };
+
+  const wrap = (name, from) => {
+    const fn = function qaGuardedDgram(...args) {
+      const host = remoteHost(args, from);
+      if (host !== null) throw denialError(host);
+      return originals[name].apply(this, args);
+    };
+    fn.__qaGuarded = true;
+    proto[name] = fn;
+  };
+  wrap("send", 1);
+  wrap("connect", 1);
+}
+
+/** A DNS QUERY NAME is a payload channel, and `dns.resolve*` runs on c-ares —
+ *  its own UDP socket in C, below every patch above. The doc used to claim
+ *  "no payload leaves"; this makes that true at the JS layer by refusing to
+ *  look up anything that is not loopback. Nothing legitimate here resolves a
+ *  public name: the socket floor would refuse the connection anyway. */
+function installDnsGuard() {
+  const dns = require("node:dns");
+  const denyDns = (host) =>
+    new Error(`qa-preflight: DNS lookup of ${host} is not allowed — a query name is itself a payload channel`);
+
+  const METHODS = [
+    "lookup", "lookupService", "resolve", "resolve4", "resolve6", "resolveAny",
+    "resolveCname", "resolveCaa", "resolveMx", "resolveNaptr", "resolveNs",
+    "resolvePtr", "resolveSoa", "resolveSrv", "resolveTxt", "reverse",
+  ];
+
+  const patch = (target, promiseStyle) => {
+    if (!target) return;
+    for (const name of METHODS) {
+      const original = target[name];
+      if (typeof original !== "function" || original.__qaGuarded) continue;
+      const fn = function qaGuardedDns(...args) {
+        const host = args[0];
+        if (typeof host === "string" && host && !isLoopbackHost(host)) {
+          const err = denyDns(host);
+          if (promiseStyle) return Promise.reject(err);
+          const cb = args[args.length - 1];
+          // Callback style: report asynchronously, the way a real DNS failure
+          // arrives, so a caller's error path runs instead of its stack
+          // unwinding from inside node's own net internals.
+          if (typeof cb === "function") { process.nextTick(cb, err); return undefined; }
+          throw err;
+        }
+        return original.apply(this, args);
+      };
+      fn.__qaGuarded = true;
+      try { target[name] = fn; } catch { /* getter-only: leave it */ }
+    }
+  };
+
+  patch(dns, false);
+  patch(dns.Resolver && dns.Resolver.prototype, false);
+  patch(dns.promises, true);
+  patch(dns.promises && dns.promises.Resolver && dns.promises.Resolver.prototype, true);
+}
+
+// ─── The Prisma rail — the one native client this repo has ──────────────────
+//
+// The socket patch does NOT cover Prisma. Its query engine is a Rust addon
+// with its own TCP stack: a guarded process handed `new PrismaClient({
+// datasources:{db:{url:"postgresql://qa:qa@10.0.0.123:5599/x"}}})` completed
+// the connection and wrote the Postgres SSLRequest packet to a non-loopback
+// address, and a counting patch on `net.Socket.prototype.connect` logged
+// nothing. So Postgres had ONE rail — the preload-time env assertion — and a
+// URL passed programmatically, or written into `process.env` after preload,
+// had none at all.
+//
+// The seam that IS in JavaScript is the constructor. Every Prisma connection
+// in this process is configured there, so the URL is asserted there with the
+// SAME rule the env assertion uses. That is the second rail.
+
+/** The connection URL a `new PrismaClient(options)` will actually use.
+ *  @param {any} options
+ *  @param {Record<string, string | undefined>} [env] */
+function prismaUrlOf(options, env = process.env) {
+  if (options && typeof options === "object") {
+    const explicit =
+      (options.datasources && options.datasources.db && options.datasources.db.url) ||
+      options.datasourceUrl;
+    if (explicit) return String(explicit);
+  }
+  return env.DATABASE_URL;
+}
+
+/**
+ * What is wrong with a Prisma connection URL, as human sentences.
+ *
+ * ⚠️ This is NARROWER than `databaseUrlViolations` on purpose, and the
+ * difference is measured, not guessed. The env rule demands a `_qa` name of
+ * `DATABASE_URL`, because that is the one database the whole process runs on.
+ * A constructor rule that demanded the same refused
+ * `app/api/__tests__/roster-query-shapes.test.ts`, which builds a REAL client on
+ * `postgresql://u:p@127.0.0.1:1/db?connect_timeout=1` precisely so it can
+ * exercise Prisma's client-side argument validation and never connect. That is
+ * not a hazard; refusing it is a false positive.
+ *
+ * The two things that ARE hazards, both proven live:
+ *   1. a NON-LOOPBACK host — the reviewer's `10.0.0.123:5599` completed a TCP
+ *      connection and wrote the Postgres SSLRequest packet;
+ *   2. a database on the SAME SERVER as the lane database whose name is not a
+ *      `_qa` one — that server is the owner's `ripple-v2-db` container, and
+ *      `ripplev2` on it is the database he is recording against.
+ * @param {string | undefined} rawUrl
+ * @param {Record<string, string | undefined>} [env]
+ */
+function prismaUrlViolations(rawUrl, env = process.env) {
+  const bad = [];
+  if (!rawUrl) return ["no connection URL at all — neither datasources.db.url, datasourceUrl, nor DATABASE_URL"];
+  let url = null;
+  try { url = new URL(String(rawUrl)); } catch { /* below */ }
+  if (!url) return ["the connection URL is unparseable — refusing to guess"];
+  if (!isLoopbackHost(url.hostname)) {
+    bad.push(`host is ${url.hostname}, not loopback — Prisma's engine is a native addon and would open that socket itself`);
+    return bad;
+  }
+  const name = decodeURIComponent(url.pathname.replace(/^\//, ""));
+  if (name === "ripplev2_qa_template") {
+    bad.push('database is "ripplev2_qa_template" — that database exists only to be cloned by createdb-lane.sh; no process may run on it');
+  }
+  // The lane server, taken from the sealed DATABASE_URL rather than hardcoded.
+  let lanePort = null;
+  try { lanePort = new URL(String(env.DATABASE_URL)).port; } catch { /* no lane URL: the env assertion already refused */ }
+  if (lanePort && url.port === lanePort && !name.includes("_qa")) {
+    bad.push(`database is "${name}" on the lane server (port ${lanePort}) and its name does not contain _qa — that server holds the owner's ripplev2`);
+  }
+  return bad;
+}
+
+/** Throw unless a Prisma connection URL is one this process may open.
+ *  @param {any} options
+ *  @param {Record<string, string | undefined>} [env] */
+function assertQaPrismaUrl(options, env = process.env) {
+  const url = prismaUrlOf(options, env);
+  const violations = prismaUrlViolations(url, env);
+  if (violations.length === 0) return;
+  throw new Error(
+    [
+      "qa-preflight: refusing to construct a PrismaClient.",
+      ...violations.map((v) => `  PrismaClient connection URL ${v}`),
+      "",
+      "  Prisma's query engine is a native addon — it opens its own sockets and",
+      "  never enters the socket guard, so this constructor is the rail.",
+    ].join("\n"),
+  );
+}
+
+/** Wrap the `PrismaClient` on one module's exports, in place. */
+function guardPrismaExports(exports) {
+  if (!exports || typeof exports !== "object") return;
+  let Original;
+  try { Original = exports.PrismaClient; } catch { return; }
+  if (typeof Original !== "function" || Original.__qaGuarded) return;
+  class GuardedPrismaClient extends Original {
+    constructor(options) {
+      assertQaPrismaUrl(options);
+      super(options);
+    }
+  }
+  Object.defineProperty(GuardedPrismaClient, "name", { value: "PrismaClient" });
+  GuardedPrismaClient.__qaGuarded = true;
+  try {
+    Object.defineProperty(exports, "PrismaClient", {
+      value: GuardedPrismaClient,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  } catch { /* frozen exports: the env assertion is still the first rail */ }
+}
+
+/** Every CJS module goes through `Module.prototype.load`, whether it was
+ *  reached by `require` or by an ESM `import` of a CommonJS package — which
+ *  `Module._load` alone does not cover, and `@prisma/client` is imported both
+ *  ways in this tree. */
+const PRISMA_CLIENT_FILE = /[\\/](?:@prisma|\.prisma)[\\/]client[\\/]/;
+
+function installPrismaGuard() {
+  const Module = require("node:module");
+  const originalLoad = Module.prototype.load;
+  if (originalLoad.__qaGuarded) return;
+  function qaGuardedModuleLoad(filename) {
+    const result = originalLoad.call(this, filename);
+    if (PRISMA_CLIENT_FILE.test(String(filename))) guardPrismaExports(this.exports);
+    return result;
+  }
+  qaGuardedModuleLoad.__qaGuarded = true;
+  Module.prototype.load = qaGuardedModuleLoad;
+}
+
 // ─── The child-process allow-list ──────────────────────────────────────────
 //
 // A NODE_OPTIONS preload cannot follow a child binary, so every rail above is
@@ -463,14 +738,18 @@ const NODE_FAMILY = new Set([
   "node", "npm", "npx", "pnpm", "yarn", "tsx", "next", "prisma", "vitest", "playwright",
 ]);
 
-/** Local tools with no network reach, taken from the spawn call sites in this
- *  tree (`git` in scripts/qa/seed/shape-survey.mts, `tar` in
+/** Local tools, taken from the spawn call sites in this tree (`git` in
+ *  lib/__tests__/no-nul-bytes-in-source.test.ts, `tar` in
  *  lib/portfolio/skill-output-cache.ts, `which` in worker/scrape.ts and
  *  worker/example-video.ts).
- *  ⚠️ `docker` is the one entry that CAN reach a registry; it is here because
- *  scripts/qa/infra/build-deploy-db.mts and createdb-lane.sh reach the local
- *  ripple-v2-db container through it, and every use in this tree is `docker
- *  exec`. Named rather than hidden. */
+ *
+ *  ⚠️ "Local tools with no network reach" was WRONG about two of them, and
+ *  `git ls-remote https://example.com/` proved it: a guarded process got
+ *  git's verdict on a real HTTPS response. `git` and `docker` are network
+ *  clients, so they are allow-listed BY SUBCOMMAND (`assertArgsLocal` below):
+ *  the local verbs this tree actually uses pass, and clone/fetch/push/pull/
+ *  ls-remote, `docker pull|push|build|run|login`, and any argument carrying a
+ *  URL or an scp-style `user@host:path` are refused. */
 const LOCAL_TOOLS = new Set([
   "git", "tar", "which", "ls", "cat", "cp", "mv", "mkdir", "rm", "chmod",
   "dirname", "basename", "uname", "sw_vers", "printf", "echo", "docker",
@@ -481,7 +760,13 @@ const LOCAL_TOOLS = new Set([
  *  ceiling: a page it loads can fetch whatever the page asks for. */
 const BROWSERS = new Set([
   "Chromium", "chrome", "Google Chrome", "Google Chrome for Testing",
-  "headless_shell", "chrome_crashpad_handler",
+  // ⚠️ `chrome-headless-shell` (hyphens) is the binary Playwright ACTUALLY
+  // launches for `headless: true`, which is the config default. Listing only
+  // the underscore form meant `qa.sh playwright` — the one documented entry
+  // point — died at browser launch with "child process chrome-headless-shell
+  // is not allowed". Both spellings, plus the driver's helper processes.
+  "headless_shell", "chrome-headless-shell", "chrome_crashpad_handler",
+  "crashpad_handler", "ffmpeg-mac-arm64", "firefox", "webkit", "pw_run.sh",
 ]);
 
 /** @param {Record<string, string | undefined>} [env] */
@@ -565,27 +850,129 @@ function shellHead(command) {
  *  lockfile is. */
 const TOOLCHAIN_PATH = /[\\/]node_modules[\\/]/;
 
-/** The real binary a spawn will run: a shell's `-c` command is unwrapped to
- *  the command inside it, so the allow-list judges what actually executes. */
-function effectiveBinary(file, args = [], options = {}) {
-  if (options.shell) return shellHead(file);
-  if (!SHELL_NAMES.has(binaryName(file))) return file;
+/** The real binary a spawn will run AND the arguments it will run with: a
+ *  shell's `-c` command is unwrapped to the command inside it, so the
+ *  allow-list judges what actually executes — and so `sh -c "git ls-remote
+ *  <url>"` is vetted on its arguments the same way `spawn("git", [...])` is. */
+function effectiveCommand(file, args = [], options = {}) {
+  const words = (command) => String(command).trim().split(/\s+/).slice(1);
+  if (options.shell) return { bin: shellHead(file), argv: words(file) };
+  if (!SHELL_NAMES.has(binaryName(file))) return { bin: file, argv: args };
   const i = args.indexOf("-c");
   if (i === -1 || typeof args[i + 1] !== "string") {
     throw new Error(
       `qa-preflight: child process "${binaryName(file)}" is a shell with no -c command — refused (an interactive shell is an unvetted door to every binary)`,
     );
   }
-  return shellHead(args[i + 1]);
+  return { bin: shellHead(args[i + 1]), argv: words(args[i + 1]) };
 }
 
-function assertChildAllowed(file) {
-  const name = binaryName(file);
-  if (TOOLCHAIN_PATH.test(String(file))) return name;
-  if (childAllowList().has(name)) return name;
+/** Where a trusted binary is allowed to live. The allow-list was BASENAME
+ *  ONLY, and that is not an allow-list: `cp /opt/homebrew/bin/yt-dlp
+ *  /private/tmp/x/cat && execFileSync("/private/tmp/x/cat")` ran yt-dlp, and
+ *  a copy of curl named `git` passed too. So an allow-listed name must also
+ *  RESOLVE to a real file under one of these roots. Stated ceiling: a copy
+ *  placed inside /usr/bin or /opt/homebrew under an allowed name still
+ *  passes — writing there is already game over. */
+const TRUSTED_BIN_ROOTS = [
+  "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/libexec",
+  "/usr/local/bin", "/usr/local/sbin", "/usr/local/opt", "/usr/local/Cellar",
+  "/opt/homebrew", "/System", "/Library/Developer", "/Applications",
+  require("node:path").dirname(process.execPath),
+  require("node:path").join(require("node:os").homedir(), "Library/Caches/ms-playwright"),
+];
+
+/** The repo's own root — the only tree whose node_modules is the trusted
+ *  lockfile-pinned toolchain. `/private/tmp/node_modules/anything` is not. */
+const REPO_ROOT = require("node:path").resolve(__dirname, "..", "..", "..");
+
+/** The real file a spawn of `file` would execute, or null when there is none
+ *  on disk (a shell builtin, or a typo node will ENOENT on by itself). */
+function resolveBinaryPath(file) {
+  const path = require("node:path");
+  const fs = require("node:fs");
+  const raw = String(file);
+  const candidates = raw.includes("/")
+    ? [path.resolve(raw)]
+    : String(process.env.PATH || "").split(path.delimiter).filter(Boolean).map((d) => path.join(d, raw));
+  for (const candidate of candidates) {
+    try {
+      if (!fs.statSync(candidate).isFile()) continue;
+      return fs.realpathSync(candidate);
+    } catch { /* next candidate */ }
+  }
+  return null;
+}
+
+/** The egress binaries the allow-list exists to refuse. Named so a rename or a
+ *  symlink cannot launder one into an allowed name. (A COPY inside a trusted
+ *  root under an allowed name is the stated ceiling — see the header.) */
+const REFUSED_THROUGH_ALIAS = new Set([
+  "yt-dlp", "youtube-dl", "curl", "wget", "nc", "ncat", "netcat", "ssh", "scp",
+  "sftp", "rsync", "ftp", "telnet", "openssl", "socat", "aria2c", "http", "httpie",
+]);
+
+function underTrustedRoot(resolved) {
+  if (TOOLCHAIN_PATH.test(resolved)) return resolved.startsWith(`${REPO_ROOT}/`);
+  return TRUSTED_BIN_ROOTS.some((root) => resolved === root || resolved.startsWith(`${root}/`));
+}
+
+/** git and docker are network clients that happen to be useful locally. The
+ *  local verbs pass; every verb that reaches a remote — and every argument
+ *  carrying a URL or an scp-style `user@host:path` — is refused. */
+const NETWORK_SUBCOMMANDS = {
+  git: new Set(["clone", "fetch", "pull", "push", "ls-remote", "remote", "submodule", "request-pull", "fetch-pack", "send-pack", "upload-pack", "credential", "svn", "p4"]),
+  docker: new Set(["pull", "push", "build", "buildx", "run", "login", "logout", "search", "create", "compose", "manifest", "import", "save", "load"]),
+};
+const REMOTE_ARG = /(^|\s)[a-z][a-z0-9+.-]*:\/\//i;
+const SCP_STYLE_ARG = /(^|\s)[\w.+-]+@[\w.-]+:/;
+
+function assertArgsLocal(name, argv) {
+  const network = NETWORK_SUBCOMMANDS[name];
+  if (!network) return;
+  const args = (argv || []).map(String);
+  const verb = args.find((a) => !a.startsWith("-"));
+  const joined = args.join(" ");
+  const why =
+    (verb && network.has(verb) && `"${name} ${verb}" reaches a remote`) ||
+    (REMOTE_ARG.test(joined) && `an argument carries a URL`) ||
+    (SCP_STYLE_ARG.test(joined) && `an argument carries a user@host: remote`);
+  if (!why) return;
   throw new Error(
-    `qa-preflight: child process "${name}" is not allowed. A NODE_OPTIONS preload cannot follow a non-node binary, so this one would reach the real internet unguarded (that is how yt-dlp and curl escaped). Allowed: the node family (${[...NODE_FAMILY].join(", ")}), local tools (${[...LOCAL_TOOLS].join(", ")}) and the Playwright browsers. Extend a lane with QA_CHILD_ALLOW=<name>,<name>.`,
+    `qa-preflight: child process "${name}" is refused here — ${why}. ${name} is allow-listed for LOCAL work only (git rev-parse/ls-files/--version, docker exec/ps/start/stop); "${name} ${verb ?? ""}" is unguarded egress, exactly like curl. Allowed ${name} verbs are every one NOT in: ${[...network].join(", ")}.`,
   );
+}
+
+function assertChildAllowed(file, argv) {
+  const name = binaryName(file);
+  if (!childAllowList().has(name) && !TOOLCHAIN_PATH.test(String(file))) {
+    throw new Error(
+      `qa-preflight: child process "${name}" is not allowed. A NODE_OPTIONS preload cannot follow a non-node binary, so this one would reach the real internet unguarded (that is how yt-dlp and curl escaped). Allowed: the node family (${[...NODE_FAMILY].join(", ")}), local tools (${[...LOCAL_TOOLS].join(", ")}) and the Playwright browsers. Extend a lane with QA_CHILD_ALLOW=<name>,<name>.`,
+    );
+  }
+  // The name passed. Now the FILE has to be the file that name means.
+  const resolved = resolveBinaryPath(file);
+  if (resolved !== null) {
+    if (!underTrustedRoot(resolved)) {
+      throw new Error(
+        `qa-preflight: child process "${name}" resolves to ${resolved}, which is not under a trusted binary root. The allow-list is by name AND by path: copying a refused binary to an allowed name (yt-dlp -> /private/tmp/x/cat) is how the name-only list was walked through. Trusted roots: ${TRUSTED_BIN_ROOTS.join(", ")} and this repo's own node_modules.`,
+      );
+    }
+    // ⚠️ NOT "the real name must also be allow-listed". macOS ships
+    // `/usr/bin/tar` as a link to `bsdtar`, and demanding that broke every
+    // tarball test in `lib/portfolio/skill-output-cache.ts`. A trusted-root
+    // link is a packaging detail. What is NOT a packaging detail is a link
+    // whose target is one of the egress binaries this list exists to refuse,
+    // so those are named and refused through any alias.
+    const realName = binaryName(resolved);
+    if (REFUSED_THROUGH_ALIAS.has(realName)) {
+      throw new Error(
+        `qa-preflight: child process "${name}" is a link to "${realName}" (${resolved}) — that binary is refused under every name it is reachable by.`,
+      );
+    }
+  }
+  assertArgsLocal(name, argv);
+  return name;
 }
 
 /** A child env that carries this guard, whatever env the caller supplied. The
@@ -623,8 +1010,8 @@ function installChildProcessGuard() {
   const spawnStyle = (name) => {
     const fn = function qaGuardedSpawn(command, ...rest) {
       const { args, options } = splitSpawnArgs(rest);
-      const bin = effectiveBinary(command, args, options);
-      assertChildAllowed(bin);
+      const { bin, argv } = effectiveCommand(command, args, options);
+      assertChildAllowed(bin, argv);
       const opts = isNodeChild(bin) ? { ...options, env: envWithGuard(options.env) } : options;
       return original[name](command, args, opts);
     };
@@ -639,8 +1026,8 @@ function installChildProcessGuard() {
     const fn = function qaGuardedExecFile(file, ...rest) {
       const cb = typeof rest[rest.length - 1] === "function" ? rest.pop() : undefined;
       const { args, options } = splitSpawnArgs(rest);
-      const bin = effectiveBinary(file, args, options);
-      assertChildAllowed(bin);
+      const { bin, argv } = effectiveCommand(file, args, options);
+      assertChildAllowed(bin, argv);
       const opts = isNodeChild(bin) ? { ...options, env: envWithGuard(options.env) } : options;
       return cb ? original[name](file, args, opts, cb) : original[name](file, args, opts);
     };
@@ -656,7 +1043,7 @@ function installChildProcessGuard() {
       const cb = typeof rest[rest.length - 1] === "function" ? rest.pop() : undefined;
       const options = rest[0] || {};
       const bin = shellHead(command);
-      assertChildAllowed(bin);
+      assertChildAllowed(bin, String(command).trim().split(/\s+/).slice(1));
       const opts = isNodeChild(bin) ? { ...options, env: envWithGuard(options.env) } : options;
       return cb ? original[name](command, opts, cb) : original[name](command, opts);
     };
@@ -694,6 +1081,10 @@ function installEgressGuard() {
   installFetchGuard(globalThis);
   installNodeHttpGuard();
   installSocketGuard();
+  installProcessBindingGuard();
+  installDgramGuard();
+  installDnsGuard();
+  installPrismaGuard();
   installChildProcessGuard();
   // undici is not a dependency today; if it becomes one, its own fetch is a
   // second door into the network and gets the same patch.
@@ -726,7 +1117,7 @@ function run(env = process.env) {
   installEgressGuard();
   if (process.env.QA_PREFLIGHT_QUIET !== "1") {
     process.stderr.write(
-      `[qa-preflight] sealed: db=${new URL(env.DATABASE_URL).pathname.slice(1)} redis=:63801 origin=${qaOrigin(env)} bucket=ripple-qa roles=${env.WORKER_ROLES} — sockets loopback-only, known hosts -> ${stubBase()}, children allow-listed${extraChildAllow(env).length ? ` (+QA_CHILD_ALLOW: ${extraChildAllow(env).join(", ")})` : ""}\n`,
+      `[qa-preflight] sealed: db=${new URL(env.DATABASE_URL).pathname.slice(1)} redis=:63801 origin=${qaOrigin(env)} bucket=ripple-qa roles=${env.WORKER_ROLES} — sockets+udp+dns loopback-only, prisma URLs asserted, known hosts -> ${stubBase()}, children allow-listed${extraChildAllow(env).length ? ` (+QA_CHILD_ALLOW: ${extraChildAllow(env).join(", ")})` : ""}\n`,
     );
   }
 }
@@ -743,7 +1134,18 @@ module.exports = {
   envWithGuard,
   childAllowList,
   installSocketGuard,
+  installProcessBindingGuard,
+  installDgramGuard,
+  installDnsGuard,
+  installPrismaGuard,
   installChildProcessGuard,
+  databaseUrlViolations,
+  prismaUrlOf,
+  assertQaPrismaUrl,
+  resolveBinaryPath,
+  assertArgsLocal,
+  prismaUrlViolations,
+  effectiveCommand,
   stubServiceFor,
   rewrittenUrl,
   classify,

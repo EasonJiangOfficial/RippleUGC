@@ -45,18 +45,24 @@ export function databaseName(url: string | undefined): string | null {
 }
 
 /**
- * True inside the sealed V2 QA environment (`. scripts/qa/infra/env.sh` exports
- * both of these). The extra rule below is CONDITIONAL on it so this module stays
- * exactly as permissive as it was on `v2/catchup` and for the owner's own local
- * runs — a shared file must not start refusing their `ripplev2`.
+ * True inside the sealed V2 QA environment. Keyed off the TREE (a `.env.qa` at
+ * the repo root), not only off QA_GUARD/QA_LANE: the hazard this rule exists
+ * for is a hunter who exported a lane DATABASE_URL and FORGOT
+ * `. scripts/qa/infra/env.sh`, and in that shell QA_GUARD is unset. Keying the
+ * rail off the variable whose absence is the hazard left it switched off in
+ * the only case that mattered — measured, `isLocalDatabase(".../ripplev2")`
+ * came back `true` there. Still inert on v2/catchup and for the owner's own
+ * runs, because neither has a `.env.qa`. See scripts/qa/guard/qa-worktree.ts.
  */
-function qaSealed(env: Record<string, string | undefined>): boolean {
-  return Boolean(env.QA_GUARD || env.QA_LANE);
-}
+import { qaSealed } from "../scripts/qa/guard/qa-worktree";
 
 export function isLocalDatabase(
   url: string | undefined,
   env: Record<string, string | undefined> = process.env,
+  /** The checkout to judge. Only tests pass it: they need to assert the rule is
+   *  INERT in a non-QA checkout, and since the rule is now keyed off the tree
+   *  rather than off an env var, the tree is an input. */
+  cwd: string = process.cwd(),
 ): boolean {
   const host = databaseHost(url);
   if (host === null || !LOCAL_HOSTS.has(host)) return false;
@@ -65,7 +71,7 @@ export function isLocalDatabase(
   // yes to it — and `e2e/global-setup.ts` then runs `user.upsert({plan:"PRO"})`
   // and `campaign.create`. A hunter who exported ANY loopback DATABASE_URL and
   // forgot the lane one would have seeded the owner's recording database.
-  if (!qaSealed(env)) return true;
+  if (!qaSealed(env, cwd)) return true;
   return (databaseName(url) ?? "").includes("_qa");
 }
 
@@ -76,12 +82,13 @@ export function isLocalDatabase(
 export function assertLocalDatabase(
   url: string | undefined = process.env.DATABASE_URL,
   env: Record<string, string | undefined> = process.env,
+  cwd: string = process.cwd(),
 ): void {
-  if (isLocalDatabase(url, env)) return;
+  if (isLocalDatabase(url, env, cwd)) return;
 
   const host = databaseHost(url);
   const name = databaseName(url);
-  if (qaSealed(env) && host !== null && LOCAL_HOSTS.has(host)) {
+  if (qaSealed(env, cwd) && host !== null && LOCAL_HOSTS.has(host)) {
     throw new Error(
       [
         `E2E refused to start: database "${name}" is loopback but is not a QA database.`,
