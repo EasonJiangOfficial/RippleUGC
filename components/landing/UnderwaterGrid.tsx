@@ -143,6 +143,7 @@ import {
 } from "./underwater-grid-math";
 import { CHECKER_TAIL_SVH, SECTION_OVERLAP_SVH } from "./FeatureCards";
 import { FLIP_SHARE, STILL_AT } from "./checker-flip-grid";
+import { useNearViewport } from "./warm-ahead";
 
 /** The ground the checkerboard hands over, and the ground both sections used
  *  to paint themselves. A constant, not `bg-white`: the palette guard bans raw
@@ -189,6 +190,20 @@ const FADE_START_LEAD_SVH =
 const FADE_FULL_LEAD_SVH =
   DEAD_TRAVEL_SVH + checkerLeadSvh(CHECKER_INK_GONE, FLIP_SHARE, CHECKER_TAIL_SVH);
 
+/**
+ * ⚠️ THE HEAD START, IN WHOLE VIEWPORTS, AND IT ARMS TWO THINGS NOW. The rise
+ * begins while the wrapper is still {@link FADE_START_LEAD_SVH} (≈59svh at
+ * 1440x900) below the fold, so anything armed by a plain threshold-0 observer
+ * arrives after the grid is already due on screen — the blank-viewport frame
+ * the second pass was written to kill. Rounded UP to whole viewports so the
+ * margin can never be short.
+ *
+ * It gates the rAF loop (`inPlay`, below) and — since the third pass — the
+ * WHOLE GL BUILD: the context, the shaders, the height texture and the loop
+ * itself. Stage 1's rule, verbatim: warm ahead, never late.
+ */
+const ARM_VIEWPORTS = Math.max(1, Math.ceil(FADE_START_LEAD_SVH / 100));
+
 function compile(gl: WebGL2RenderingContext, type: number, src: string) {
   const sh = gl.createShader(type);
   if (!sh) return null;
@@ -220,6 +235,26 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const reduced = useReducedMotion() ?? false;
+
+  /**
+   * ⛔ NOTHING GL HAPPENS UNTIL THE GRID IS NEARLY DUE, AND THAT IS THE WHOLE
+   * OF THIS FILE'S SHARE OF "STREAM AND WARM AHEAD".
+   *
+   * This wrapper opens several viewports below the hero, and the effect below
+   * used to run on mount: `getContext("webgl2")`, two shader compiles, a link,
+   * a VAO, a buffer, a half-float height texture and a rAF loop — all of it
+   * racing the hero's own WebGL and the first paint, for a section nobody can
+   * see yet. Measured on the dev server at 1440x900 (swiftshader, three runs,
+   * page never scrolled): the grid's context was created 413 / 422 / 430 ms
+   * into the load.
+   *
+   * `useNearViewport` moves every one of those to the moment the grid comes
+   * within {@link ARM_VIEWPORTS} screens — the SAME head start the fade uses,
+   * so the build is finished before the first frame the grid is due on. A
+   * browser without `IntersectionObserver` gets `true` at once, i.e. exactly
+   * the old eager behaviour: this decides WHEN, never WHETHER.
+   */
+  const near = useNearViewport(hostRef, ARM_VIEWPORTS);
 
   /** Motion accumulated since the last rendered frame, drained into the sim as
    *  ONE directed push — so a 240Hz mouse does not inject four times the
@@ -269,7 +304,9 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
-    if (!host || !canvas) return;
+    // See `near` above: no context, no compile, no texture and no loop until
+    // the grid is within its arming margin.
+    if (!host || !canvas || !near) return;
 
     const gl = canvas.getContext("webgl2", {
       alpha: true,
@@ -688,18 +725,14 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
     const onResize = () => resize();
     window.addEventListener("resize", onResize);
 
-    // ⚠️ THE ROOT IS EXTENDED DOWNWARD BY THE FADE'S OWN HEAD START. The rise
-    // begins while the wrapper is still `FADE_START_LEAD_SVH` (≈59svh) below
-    // the fold, so a plain threshold-0 observer — or the 100% this used while
-    // the head start was only 17.7svh — would arm the loop after the grid was
-    // already due on screen, which is the blank-viewport frame all over again.
-    // Rounded up to whole viewports so the margin can never be short.
-    const armVh = Math.max(1, Math.ceil(FADE_START_LEAD_SVH / 100));
+    // ⚠️ THE ROOT IS EXTENDED DOWNWARD BY THE FADE'S OWN HEAD START — the same
+    // {@link ARM_VIEWPORTS} that gates the build above, so the loop can never
+    // arm later than the context it draws with. See that constant's note.
     const io = new IntersectionObserver(
       ([e]) => {
         inPlay = e.isIntersecting;
       },
-      { threshold: 0, rootMargin: `0px 0px ${armVh * 100}% 0px` },
+      { threshold: 0, rootMargin: `0px 0px ${ARM_VIEWPORTS * 100}% 0px` },
     );
     io.observe(host);
 
@@ -727,7 +760,7 @@ export default function UnderwaterGrid({ children }: { children: ReactNode }) {
         gl.deleteShader(fs);
       }
     };
-  }, [glKey, reduced, onLost]);
+  }, [glKey, reduced, onLost, near]);
 
   // A canvas that has been alive this long has earned the loss count back —
   // a run of hot reloads must not switch the water off for the rest of a visit

@@ -642,11 +642,16 @@ export default function BrandRibbon() {
         </svg>
 
         {/* ⚠️ KEYED ON `compact`. The helix effect re-runs when the breakpoint
-            flips, and its cleanup LOSES the old contexts (see `destroy()` in
-            brand-ribbon-helix.ts). A lost context cannot be handed out again
-            by the same canvas, so the re-run needs new canvas elements — the
-            key remounts them. Without it the second run got the dead context
-            back and the band vanished (measured: 20 getContext calls, 2 lost). */}
+            flips, and the re-run needs new canvas elements: without the key the
+            second run got a dead context back and the band vanished (measured:
+            20 getContext calls, 2 lost).
+
+            ⚠️ AND THE KEY IS WHAT MAKES LOSING THE CONTEXT SAFE HERE. `destroy()`
+            in brand-ribbon-helix.ts now gives the context back only when the
+            canvas is no longer in the document — which is true on this keyed
+            swap and on unmount, and false on every re-run that reuses these
+            same elements (StrictMode, a Fast Refresh, a `reduced` or `label`
+            change). Those used to end with a permanently dead canvas. */}
         <canvas
           key={`back-${compact ? "c" : "w"}`}
           ref={backCanvasRef}
