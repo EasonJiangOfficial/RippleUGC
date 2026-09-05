@@ -96,6 +96,46 @@ describe("PostCard staff-handoff in-progress", () => {
     expect(screen.queryByText(STAFF_HANDOFF_IN_PROGRESS_LABEL)).toBeNull();
   });
 
+  /**
+   * ⛳ boosted-writeback-04 — THE MARKER IS NOT "IN FLIGHT" ON ITS OWN.
+   *
+   * Nothing in the repo ever writes `publishHandoff` back to null
+   * (lib/sheets/handoff-recovery.ts says so in as many words), so a post the
+   * creator CANCELLED keeps SHEET_WRITTEN forever. Reading the badge from the
+   * marker alone therefore showed a cancelled post the same "In progress" chip
+   * a live handoff wears. Reproduced on the lane: PATCH {status:"CANCELLED"}
+   * on a SHEET_WRITTEN post -> GET returns {status:"CANCELLED",
+   * publishHandoff:"SHEET_WRITTEN"}.
+   */
+  it("does NOT show In progress for a post the creator cancelled", () => {
+    render(
+      <PostCard
+        {...scheduledWithTarget}
+        status="CANCELLED"
+        publishHandoff="SHEET_WRITTEN"
+      />,
+    );
+    expect(screen.queryByText(STAFF_HANDOFF_IN_PROGRESS_LABEL)).toBeNull();
+    expect(screen.getByText("CANCELLED")).toBeInTheDocument();
+  });
+
+  it("does NOT show In progress for a REJECTED or FAILED post either", () => {
+    // The sibling statuses. A fix that only names CANCELLED leaves these two
+    // wearing the in-flight badge for exactly the same reason.
+    for (const status of ["REJECTED", "FAILED"] as const) {
+      const { unmount } = render(
+        <PostCard
+          {...scheduledWithTarget}
+          status={status}
+          publishHandoff="SHEET_WRITTEN"
+        />,
+      );
+      expect(screen.queryByText(STAFF_HANDOFF_IN_PROGRESS_LABEL)).toBeNull();
+      expect(screen.getByText(status)).toBeInTheDocument();
+      unmount();
+    }
+  });
+
   it("wins over the targetless-incomplete pill — staff already own the row", () => {
     render(
       <PostCard

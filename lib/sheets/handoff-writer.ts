@@ -141,6 +141,21 @@ import {
  *   AA tt_allow_comment   — Ripple writes, "YES"/"NO".
  *   AB tt_allow_duet      — Ripple writes, "YES"/"NO".
  *   AC tt_allow_stitch    — Ripple writes, "YES"/"NO".
+ *   AD slot_utc           — Ripple writes. THE ROW'S IDENTITY HALF, added
+ *                            2026-09-05. `ScheduledPost.scheduledAt` as a UTC
+ *                            ISO instant, EXACTLY as stored. H and I are the
+ *                            same moment for a HUMAN to read; this is the same
+ *                            moment for CODE to match on. See
+ *                            {@link readHandoffRowIdentity} for why the two had to
+ *                            stop being the same cell (boosted-rail-09 /
+ *                            boosted-writeback-02: the America/New_York
+ *                            fall-back hour occurs TWICE, so 05:30Z and 06:30Z
+ *                            on 2026-11-01 both write `01:30` and the ET cells
+ *                            can never tell them apart again).
+ *
+ * ⚠️ AD IS RIPPLE'S, AND IT IS NOT A DUPLICATE OF H/I. Staff read H/I; nothing
+ * reads AD but this module. Blank AD on a row written before 2026-09-05 is
+ * expected and handled — see the LEGACY ROW branch in `readHandoffRowIdentity`.
  *
  * A post with two accounts on the SAME platform gets one cell carrying both
  * answers, each prefixed with its handle — see {@link platformSettingCell}.
@@ -163,6 +178,10 @@ import {
  *     R  tt_your_brand        U  first_comment    X  yt_category_id
  *     S  tt_branded_content   V  yt_title         Y  ig_trial_reel
  *     Z  tt_privacy   AA tt_allow_comment   AB tt_allow_duet   AC tt_allow_stitch
+ *
+ *   and ONE more, added 2026-09-05 with the identity fix:
+ *
+ *     AD slot_utc
  *
  *   (Shift every letter one to the right — R..AD — if the tab still carries a
  *   leftover `creator_email` column at C; `padHandoffAppendForLiveHeader`
@@ -214,6 +233,7 @@ export const HANDOFF_SHEET_HEADER_ROW = [
   "tt_allow_comment",
   "tt_allow_duet",
   "tt_allow_stitch",
+  "slot_utc",
 ] as const;
 
 /**
@@ -339,6 +359,7 @@ const POST_TIME_COLUMN = HANDOFF_SHEET_HEADER_ROW.indexOf("post_time_et");
 const POST_LINK_COLUMN = HANDOFF_SHEET_HEADER_ROW.indexOf("post_link");
 const RIPPLE_STATUS_COLUMN = HANDOFF_SHEET_HEADER_ROW.indexOf("ripple_status");
 const HANDED_OFF_COLUMN = HANDOFF_SHEET_HEADER_ROW.indexOf("handed_off");
+const SLOT_UTC_COLUMN = HANDOFF_SHEET_HEADER_ROW.indexOf("slot_utc");
 
 /** IANA zone `post_date`/`post_time_et` are written and read in. */
 export const HANDOFF_SHEET_TIMEZONE = "America/New_York";
@@ -486,24 +507,65 @@ export function findHandoffSheetHeaderMismatch(
  *
  * `\u0000` as the separator because it cannot occur in a cuid or an ISO
  * timestamp, so no pair of distinct rows can collide onto one key.
+ *
+ * ═══ THE KEY IS MINUTE-GRANULAR, BECAUSE THE SHEET IS ══════════════════════
+ * (2026-09-05, boosted-rail-08 / boosted-writeback-01.) `POST /api/posts`
+ * accepts ANY ISO instant and stores it unrounded, so `scheduledAt` routinely
+ * carries seconds and milliseconds. The sheet cannot hold them: `post_time_et`
+ * is `HH:MM`. Hashing the RAW instant on the WRITE side while rebuilding it
+ * from a MINUTE on the READ side made this a NON-identity for every post whose
+ * slot carried a non-zero second — the recovery sweep marked the real row
+ * SUPERSEDED and appended a duplicate, and the write-back counted the post
+ * `missingFromSheet` on every tick forever: never published, never minted,
+ * never told to the creator, and (with the boosted freeze) frozen for good.
+ *
+ * ⛔ SO THE TRUNCATION IS THE FIX, NOT A SHORTCUT, and it has to be on BOTH
+ * sides — which is why it lives HERE, in the one function both sides call,
+ * rather than in either caller. Two slots inside one minute are
+ * indistinguishable to the human holding the sheet, so they are deliberately
+ * ONE row identity: a reschedule from 15:37:00 to 15:37:45 correctly appends
+ * nothing, because nothing a staff member could act on changed.
  */
 export function handoffSheetRowKey(
   postId: string,
   scheduledAt: Date | string,
 ): string {
-  const iso = scheduledAt instanceof Date ? scheduledAt.toISOString() : scheduledAt;
-  return `${postId}\u0000${iso}`;
+  return `${postId}\u0000${truncateToMinuteIso(scheduledAt)}`;
 }
 
 /**
- * A1 range covering the columns {@link readRowIdentity} needs — `post_date`,
- * `post_time_et`, `post_id` — derived as the min/max span of their indices
- * rather than hardcoded, so a header reorder shifts this automatically.
- * Unbounded rows on purpose — the sweep needs every row that exists, and
- * Sheets omits trailing empties rather than padding to a fixed height.
+ * An instant as the SHEET can express it: whole minutes, UTC ISO.
+ *
+ * A value that is not a parseable instant comes back unchanged rather than
+ * throwing. This builds a key shared by three sweeps, and a malformed cell
+ * must produce a key that simply matches nothing — never an exception that
+ * aborts a batch of fifty other people's posts.
+ */
+function truncateToMinuteIso(at: Date | string): string {
+  const ms = (at instanceof Date ? at : new Date(at)).getTime();
+  if (!Number.isFinite(ms)) return at instanceof Date ? "" : at;
+  return new Date(ms - ((ms % 60_000) + 60_000) % 60_000).toISOString();
+}
+
+/**
+ * A1 range covering the columns {@link readHandoffRowIdentity} needs —
+ * `post_date`, `post_time_et`, `post_id` and (since 2026-09-05) `slot_utc` —
+ * derived as the min/max span of their indices rather than hardcoded, so a
+ * header reorder shifts this automatically. Unbounded rows on purpose — the
+ * sweep needs every row that exists, and Sheets omits trailing empties rather
+ * than padding to a fixed height.
+ *
+ * ⚠️ `slot_utc` sits at the far right, so this span is now nearly the whole
+ * sheet. That is honest rather than wasteful: the identity IS spread that wide,
+ * and a narrower range would read cells that cannot answer the question.
  */
 export function handoffSheetIdentityRange(tab: string): string {
-  const indices = [POST_DATE_COLUMN, POST_TIME_COLUMN, POST_ID_COLUMN];
+  const indices = [
+    POST_DATE_COLUMN,
+    POST_TIME_COLUMN,
+    POST_ID_COLUMN,
+    SLOT_UTC_COLUMN,
+  ];
   const start = Math.min(...indices);
   const end = Math.max(...indices);
   return `${tab}!${columnLetter(start)}:${columnLetter(end)}`;
@@ -535,15 +597,40 @@ export function handoffSheetWritebackRange(tab: string): string {
  * should never occur for a Ripple-written cell but is refused rather than
  * risking a wrong key if it somehow does).
  */
-function readRowIdentity(
+export function readHandoffRowIdentity(
   row: readonly string[],
 ): { postId: string; scheduledAt: string } | null {
   const postId = (row[POST_ID_COLUMN] ?? "").trim();
-  const postDate = (row[POST_DATE_COLUMN] ?? "").trim();
-  const postTimeEt = (row[POST_TIME_COLUMN] ?? "").trim();
-  if (postId.length === 0 || postDate.length === 0 || postTimeEt.length === 0) {
+  if (postId.length === 0) return null;
+
+  // ── THE IDENTITY CELL, when the row has one ────────────────────────────
+  // Written by every append since 2026-09-05. Exact, unambiguous, and — the
+  // whole point — the SAME value the write side hashes, so the round trip is
+  // a round trip.
+  const slotUtc = (row[SLOT_UTC_COLUMN] ?? "").trim();
+  if (slotUtc.length > 0) {
+    const exact = new Date(slotUtc);
+    if (Number.isFinite(exact.getTime())) {
+      return { postId, scheduledAt: exact.toISOString() };
+    }
+    // A slot cell that is present but NOT an instant is a corrupted row, not a
+    // legacy one. Falling through to the ET cells would silently answer with a
+    // different moment than the cell claims, so refuse the row instead.
     return null;
   }
+
+  // ── LEGACY ROW: appended before `slot_utc` existed ─────────────────────
+  // The ET cells are all it has. They are minute-granular (so
+  // `handoffSheetRowKey` truncates BOTH sides — see its docblock, which is
+  // what makes a legacy row with seconds match again) and they FOLD the
+  // America/New_York fall-back hour onto one wall minute, which no amount of
+  // reading can undo. A legacy row at 01:30 on a fall-back date therefore
+  // resolves to the EARLIER (EDT) instant; the LATER one no longer matches it
+  // and is re-appended WITH a slot cell on the next sweep, which is how the
+  // fleet heals itself rather than needing a backfill.
+  const postDate = (row[POST_DATE_COLUMN] ?? "").trim();
+  const postTimeEt = (row[POST_TIME_COLUMN] ?? "").trim();
+  if (postDate.length === 0 || postTimeEt.length === 0) return null;
   const instant = etCellsToUtc(postDate, postTimeEt);
   if (!instant) return null;
   return { postId, scheduledAt: instant.toISOString() };
@@ -577,7 +664,7 @@ export async function fetchHandoffSheetRowKeys(
   const keys = new Set<string>();
   for (const row of read.value) {
     const aligned = alignHandoffSheetRow(row, header.length > 0 ? header : row);
-    const identity = readRowIdentity(aligned);
+    const identity = readHandoffRowIdentity(aligned);
     if (identity) {
       keys.add(handoffSheetRowKey(identity.postId, identity.scheduledAt));
     }
@@ -674,7 +761,7 @@ export async function fetchHandoffSheetRows(
   const rows: HandoffSheetStaffRow[] = [];
   read.value.forEach((row, index) => {
     const aligned = alignHandoffSheetRow(row, header.length > 0 ? header : row);
-    const identity = readRowIdentity(aligned);
+    const identity = readHandoffRowIdentity(aligned);
     if (!identity) return;
     rows.push({
       key: handoffSheetRowKey(identity.postId, identity.scheduledAt),
@@ -960,6 +1047,12 @@ function buildAppendValues(
     post_id: post.id,
     hashtags: post.hashtags ?? "",
     handed_off: now.toISOString(),
+    // ⛳ THE OTHER HALF OF THE ROW'S IDENTITY, and the reason `post_date` /
+    // `post_time_et` above are now DISPLAY ONLY. Exact, unfolded, unrounded:
+    // the ET pair cannot represent seconds and cannot tell 01:30 EDT from
+    // 01:30 EST, and reading the identity back out of them is what stranded
+    // boosted posts forever (boosted-rail-08/-09, boosted-writeback-01/-02).
+    slot_utc: post.scheduledAt.toISOString(),
   };
 
   return HANDOFF_SHEET_HEADER_ROW.map((name) => values[name as RippleWrittenColumn] ?? "");
@@ -1416,6 +1509,11 @@ export const HANDOFF_CONTENT_COLUMNS = [
  *     `handoffSheetRowKey`; rewriting these in place would silently retime a
  *     row a partner may already be working from, instead of superseding it
  *     visibly. Owned by `appendScheduledPostRow`.
+ *   `slot_utc` — the OTHER half of the row's identity, and the WHEN question
+ *     in its exact form. Same rule as `post_date`/`post_time_et` above: a
+ *     moved slot is a NEW row, never a rewritten one. Rewriting this in place
+ *     would silently retime a row a partner may already be working from AND
+ *     re-key it out from under the sweep that is mid-scan.
  *   `post_id` — the row's IDENTITY. Rewriting it would orphan the row from
  *     every lookup that finds it.
  *   `handed_off` — the instant Ripple APPENDED this row. It is a fact about

@@ -347,7 +347,7 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     expect(read.method).toBe("GET");
     expect(read.url).toContain(encodeURIComponent(handoffSheetWritebackRange("Fulfilment")));
     expect(read.url).toContain("valueRenderOption=UNFORMATTED_VALUE");
-    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:AE");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:AF");
   });
 
   it("NEVER appends when the sheet could not be READ — an unreadable sheet is not an empty one", async () => {
@@ -556,8 +556,22 @@ describe("GUARDS THE GUARD", () => {
     // idempotency assertion above pass vacuously.
     expect(handoffSheetRowKey("a", SLOT)).toBe(handoffSheetRowKey("a", SLOT.toISOString()));
     expect(handoffSheetRowKey("a", SLOT)).not.toBe(handoffSheetRowKey("b", SLOT));
-    expect(handoffSheetRowKey("a", SLOT)).not.toBe(
+    // MOVED 2026-09-05 — this used to assert that ONE MILLISECOND made a
+    // different key. It did, and that was the defect (boosted-rail-08 /
+    // boosted-writeback-01): the sheet is minute-granular, so a key that
+    // resolved milliseconds could never be re-derived from the row it wrote,
+    // and every post whose slot carried seconds was stranded forever. The key
+    // is now truncated to the minute on BOTH sides; the rule it pins is
+    // therefore a DIFFERENT MINUTE, which is the finest distinction a staff
+    // member holding the sheet can act on.
+    expect(handoffSheetRowKey("a", SLOT)).toBe(
       handoffSheetRowKey("a", new Date(SLOT.getTime() + 1)),
+    );
+    expect(handoffSheetRowKey("a", SLOT)).toBe(
+      handoffSheetRowKey("a", new Date(SLOT.getTime() + 59_999)),
+    );
+    expect(handoffSheetRowKey("a", SLOT)).not.toBe(
+      handoffSheetRowKey("a", new Date(SLOT.getTime() + 60_000)),
     );
   });
 

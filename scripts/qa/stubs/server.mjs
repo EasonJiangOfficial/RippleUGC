@@ -85,6 +85,7 @@ export const HANDOFF_SHEET_HEADER_ROW = [
   "tt_allow_comment",
   "tt_allow_duet",
   "tt_allow_stitch",
+  "slot_utc",
 ];
 
 /** Every knob, with its OFF value. A hunter arms one by POSTing a partial. */

@@ -209,8 +209,34 @@ describe("runBoostedYouTubeRefresh — selection", () => {
       platform: "YOUTUBE",
       provider: "PARTNER",
       disconnectedAt: null,
-      campaign: { isNot: null },
     });
+  });
+
+  /**
+   * ⛳ boosted-writeback-09 — THE FILTER IS `fulfilment: BOOSTED`, NOT
+   * "attached to any campaign".
+   *
+   * Un-boosting, the nightly boost suspension and archiving ALL leave the
+   * partner handle attached: `detachPartnerAccountsFromCampaign` is a no-op on
+   * an admin-set row and `suspendBoost` never detaches. Selecting on the
+   * attachment alone kept walking the channel every six hours on the owner's
+   * metered YouTube quota AND kept minting a PlatformPost — stamped with the
+   * deal's pay snapshot — for every new video: a boosted earnings row on a deal
+   * nobody is paying the partner for.
+   *
+   * MOVED (the assertion above): `campaign: { isNot: null }` was the OLD rule
+   * and is exactly the defect, so it is gone from that test rather than
+   * loosened here.
+   */
+  it("refuses a handle whose deal is no longer BOOSTED — reading fulfilment at SCAN time", async () => {
+    installFetch([]);
+    await runBoostedYouTubeRefresh();
+    const where = accountFindMany.mock.calls[0]?.[0]?.where as
+      | { campaign?: unknown }
+      | undefined;
+    expect(where?.campaign).toEqual({ is: { fulfilment: "BOOSTED" } });
+    // …and NOT the old predicate, which admitted every un-boosted deal.
+    expect(where?.campaign).not.toEqual({ isNot: null });
   });
 });
 

@@ -29,6 +29,8 @@ import {
   liveHandoffColumnLetter,
   utcToEtCells,
   etCellsToUtc,
+  handoffSheetRowKey,
+  readHandoffRowIdentity,
   uniqueSortedHandoffTargets,
 } from "../handoff-writer";
 import {
@@ -157,7 +159,7 @@ describe("handoff sheet config", () => {
 });
 
 describe("the owner's live header — pinned character for character", () => {
-  it("matches the header confirmed against the live sheet, 29 columns, A–AC", () => {
+  it("matches the header confirmed against the live sheet, 30 columns, A–AD", () => {
     expect([...HANDOFF_SHEET_HEADER_ROW]).toEqual([
       "submitted_at",
       "creator_name",
@@ -188,6 +190,11 @@ describe("the owner's live header — pinned character for character", () => {
       "tt_allow_comment",
       "tt_allow_duet",
       "tt_allow_stitch",
+      // MOVED 2026-09-05: appended at AD. The 29 above are still the live
+      // sheet character for character; this one is Ripple's own identity cell
+      // and the operator has to type its heading once, exactly like the
+      // thirteen posting-parameter headings before it.
+      "slot_utc",
     ]);
   });
 
@@ -195,7 +202,13 @@ describe("the owner's live header — pinned character for character", () => {
     expect(HANDOFF_SHEET_HEADER_ROW.includes("creator_email" as never)).toBe(
       false,
     );
-    expect(HANDOFF_SHEET_HEADER_ROW).toHaveLength(29);
+    // MOVED 2026-09-05 (29 -> 30): `slot_utc` was appended at AD as the row's
+    // exact identity cell. boosted-rail-09 / boosted-writeback-02 — the ET
+    // pair folds the America/New_York fall-back hour onto ONE wall minute, so
+    // 05:30Z and 06:30Z on 2026-11-01 both read "01:30" and the later post
+    // could never be settled. Adding a column, not widening one, is what keeps
+    // every letter staff already work from untouched.
+    expect(HANDOFF_SHEET_HEADER_ROW).toHaveLength(30);
   });
 
   it("appends the Ripple columns AFTER his 12, never before", () => {
@@ -227,15 +240,22 @@ describe("the owner's live header — pinned character for character", () => {
       "tt_your_brand",
       "tt_branded_content",
     ]);
+    // …and `slot_utc` is appended after THOSE, last of all, so nothing the
+    // owner or the posting-parameter block already occupies moves.
+    expect(HANDOFF_SHEET_HEADER_ROW[HANDOFF_SHEET_HEADER_ROW.length - 1]).toBe(
+      "slot_utc",
+    );
   });
 
   it("widens the write-back read to A:R so a duplicate leftover creator_email cannot hide handed_off", () => {
-    // A:AE — two past the 29th column (AC), the same two-column margin that
+    // A:AF — two past the 30th column (AD), the same two-column margin that
     // survives a duplicate leftover creator_email. Multi-letter, which is the
     // whole reason `columnLetter` had to stop throwing past Z.
-    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:AE");
-    expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:M");
-    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:AE");
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:AF");
+    // MOVED 2026-09-05: the identity is no longer H..M. `slot_utc` (AD) is the
+    // cell the sweeps actually key on, so the identity SPAN now runs H:AD.
+    expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:AD");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:AF");
   });
 });
 
@@ -338,6 +358,10 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     expect(at("hashtags")).toBe("#a #b");
     expect(at("ripple_status")).toBe(""); // blank = live; only retraction writes this
     expect(at("handed_off")).toBe(NOW.toISOString());
+    // ⛳ THE ROW'S EXACT IDENTITY (AD). `post_date`/`post_time_et` above are
+    // the SAME moment for a human; this is the same moment for the sweeps,
+    // unfolded and unrounded — see `readHandoffRowIdentity`.
+    expect(at("slot_utc")).toBe("2026-08-02T09:00:00.000Z");
 
     expect(db.scheduledPost.updateMany).toHaveBeenCalledWith({
       where: { id: "post-1", publishHandoff: "SHEET_PENDING" },
@@ -668,6 +692,128 @@ describe("writeScheduledPostToHandoffSheet — provider failures", () => {
     expect(result.kind).toBe("SCHEMA_MISMATCH");
     expect(result.error).toContain("column B");
     expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+// ─── THE ROW'S IDENTITY — the one thing three sweeps agree on ──────────────
+
+/**
+ * ⛳ boosted-rail-08 / -09, boosted-writeback-01 / -02.
+ *
+ * THE INVARIANT: THE KEY THE WRITE SIDE HASHES IS THE KEY THE READ SIDE
+ * REBUILDS, for every instant `POST /api/posts` accepts. It was not, in two
+ * independent ways, and both stranded a charged boosted post forever — the
+ * recovery sweep marked the real row SUPERSEDED and appended a duplicate, and
+ * the write-back counted the post `missingFromSheet` on every tick, so it was
+ * never published, never minted, never emailed, and (past its slot) frozen.
+ *
+ *   SECONDS  `scheduledAt` is stored unrounded; the sheet holds `HH:MM`.
+ *   DST      America/New_York's fall-back hour occurs TWICE, so 05:30Z and
+ *            06:30Z on 2026-11-01 both render `01:30`.
+ *
+ * The fix is two halves and this block pins both: the key is truncated to the
+ * MINUTE on both sides (seconds), and the row carries `slot_utc` — an exact
+ * UTC instant Ripple writes and only Ripple reads (DST).
+ */
+function identityRow(
+  postId: string,
+  at: Date,
+  opts: { legacy?: boolean; slotCell?: string } = {},
+): string[] {
+  const { postDate, postTimeEt } = utcToEtCells(at);
+  const values: Record<string, string> = {
+    post_id: postId,
+    post_date: postDate,
+    post_time_et: postTimeEt,
+    slot_utc: opts.legacy ? "" : (opts.slotCell ?? at.toISOString()),
+  };
+  return HANDOFF_SHEET_HEADER_ROW.map((name) => values[name] ?? "");
+}
+
+/** The key a sweep rebuilds from a row it read back out of the sheet. */
+function keyOfRow(row: readonly string[]): string | null {
+  const id = readHandoffRowIdentity(row);
+  return id ? handoffSheetRowKey(id.postId, id.scheduledAt) : null;
+}
+
+describe("handoffSheetRowKey — minute-granular, because the sheet is", () => {
+  const whole = new Date("2026-09-05T19:55:00.000Z");
+
+  it("collapses seconds and milliseconds onto the minute the sheet shows", () => {
+    expect(handoffSheetRowKey("p", new Date("2026-09-05T19:55:15.762Z"))).toBe(
+      handoffSheetRowKey("p", whole),
+    );
+    expect(handoffSheetRowKey("p", new Date("2026-09-05T19:55:59.999Z"))).toBe(
+      handoffSheetRowKey("p", whole),
+    );
+  });
+
+  it("still separates two DIFFERENT minutes, and two different posts", () => {
+    expect(handoffSheetRowKey("p", new Date("2026-09-05T19:56:00.000Z"))).not.toBe(
+      handoffSheetRowKey("p", whole),
+    );
+    expect(handoffSheetRowKey("q", whole)).not.toBe(handoffSheetRowKey("p", whole));
+  });
+
+  it("takes a Date and its own ISO string as the same instant", () => {
+    expect(handoffSheetRowKey("p", whole)).toBe(
+      handoffSheetRowKey("p", whole.toISOString()),
+    );
+  });
+
+  it("never throws on an unparseable value — a bad cell matches nothing", () => {
+    expect(() => handoffSheetRowKey("p", "not a date")).not.toThrow();
+    expect(handoffSheetRowKey("p", "not a date")).not.toBe(
+      handoffSheetRowKey("p", whole),
+    );
+  });
+});
+
+describe("readHandoffRowIdentity — the round trip that stranded boosted posts", () => {
+  it("a slot with SECONDS round-trips through its own row", () => {
+    const at = new Date("2026-09-05T19:55:15.762Z");
+    expect(keyOfRow(identityRow("post-1", at))).toBe(handoffSheetRowKey("post-1", at));
+  });
+
+  it("BOTH 01:30s on a fall-back date round-trip, and they are two identities", () => {
+    const edt = new Date("2026-11-01T05:30:00.000Z");
+    const est = new Date("2026-11-01T06:30:00.000Z");
+    // The cells staff read are identical — that is exactly why AD exists.
+    expect(utcToEtCells(edt)).toEqual(utcToEtCells(est));
+    expect(keyOfRow(identityRow("post-1", edt))).toBe(handoffSheetRowKey("post-1", edt));
+    expect(keyOfRow(identityRow("post-1", est))).toBe(handoffSheetRowKey("post-1", est));
+    expect(keyOfRow(identityRow("post-1", edt))).not.toBe(
+      keyOfRow(identityRow("post-1", est)),
+    );
+  });
+
+  it("a LEGACY row (no slot_utc) still matches — including one with seconds", () => {
+    // Every row already in the owner's sheet. The minute truncation is what
+    // makes these keep working, so the fix rescues them rather than orphaning
+    // the exact population it was written for.
+    const at = new Date("2026-09-05T19:55:15.762Z");
+    expect(keyOfRow(identityRow("post-1", at, { legacy: true }))).toBe(
+      handoffSheetRowKey("post-1", at),
+    );
+  });
+
+  it("REFUSES a row whose slot cell is present but not an instant", () => {
+    // Not a legacy row — a corrupted one. Falling back to the ET cells would
+    // answer with a different moment than the cell claims, which is how a
+    // settle lands on the wrong slot.
+    expect(readHandoffRowIdentity(identityRow("post-1", new Date(), { slotCell: "soon" })))
+      .toBeNull();
+  });
+
+  it("REFUSES a row with no post_id at all — the header and blank spacers", () => {
+    expect(readHandoffRowIdentity([...HANDOFF_SHEET_HEADER_ROW])).toBeNull();
+    expect(readHandoffRowIdentity([])).toBeNull();
+  });
+
+  it("trims both the id and the slot cell — a staff space is not a new row", () => {
+    const at = new Date("2026-09-05T19:55:00.000Z");
+    const row = identityRow(" post-1 ", at, { slotCell: `  ${at.toISOString()}  ` });
+    expect(keyOfRow(row)).toBe(handoffSheetRowKey("post-1", at));
   });
 });
 

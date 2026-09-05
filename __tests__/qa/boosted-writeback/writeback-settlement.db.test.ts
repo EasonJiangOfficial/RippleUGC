@@ -5,8 +5,10 @@
  * appends the row, the stub's staff simulator fills `post_link`, the real
  * sweep settles.
  *
- *   boosted-writeback-03  partial staff publish settles EVERY target
- *                         (lib/sheets/handoff-writeback.ts:640-665).
+ *   boosted-writeback-03  BY DESIGN since the owner's 2026-09-05 ruling — see
+ *                         the docblock on that test. It now pins the ruling
+ *                         (all three settle) plus the line the ruling does NOT
+ *                         cross (no id on a target the link does not name).
  *   boosted-writeback-05  50 permanently-missing SHEET_WRITTEN rows starve a
  *                         newer, answered row forever (:436-453, batch of 50,
  *                         scheduledAt asc, nothing excluded).
@@ -66,22 +68,45 @@ describe("staff-sheet write-back settlement (lane DB + stub)", () => {
     await prisma.$disconnect();
   }, 60_000);
 
-  it("boosted-writeback-03: one TikTok link on a three-platform post leaves YouTube and Facebook SCHEDULED", async () => {
+  /**
+   * ═══ MOVED 2026-09-05 — THE OWNER RULED THIS IS BY DESIGN ════════════════
+   * This test used to demand that a single pasted link publish only the target
+   * it names. Asked directly, the owner said (2026-09-05 10:20): *"the post
+   * link should mark all three platforms. Yes."* One human posts the video to
+   * every account on the row and pastes the one permalink they have; refusing
+   * the other two would leave a post that IS live reading as unpublished
+   * forever, which is the worse of the two wrongs.
+   *
+   * So the rule this pins is the RULING: every still-SCHEDULED target settles,
+   * the one link's id lands on the target it actually names and on NO other
+   * (attributing A's views and earnings to B is the thing that must never
+   * happen), and the untracked pair is left for
+   * SHEET_WRITEBACK_PUBLISHED_UNTRACKED to shout about.
+   */
+  it("boosted-writeback-03 (by design): one TikTok link settles all three targets, and only TikTok gets the id", async () => {
     const id = `bw-p3-${RUN}`;
     await post(id, minute(Date.now() + 5 * 3600e3), "SHEET_PENDING", [TT, YT, FB]);
     await append(id);
     await staffFill({ postId: id, postLink: `https://www.tiktok.com/@${TT}/video/7400000000000000031` });
     const r = await syncStaffPublishedHandoffs();
     expect(r.settledIds).toContain(id);
-    const targets = await prisma.postTarget.findMany({ where: { scheduledPostId: id }, orderBy: { id: "asc" }, select: { connectedAccountId: true, status: true, platformPostId: true } });
+    const targets = await prisma.postTarget.findMany({ where: { scheduledPostId: id }, orderBy: { id: "asc" }, select: { connectedAccountId: true, status: true, platformPostId: true, platformPost: { select: { id: true } } } });
     const byAcct = Object.fromEntries(targets.map((t) => [t.connectedAccountId, t]));
     expect(byAcct[TT].status).toBe("PUBLISHED");
     expect(byAcct[TT].platformPostId).toBe("7400000000000000031");
-    // INVARIANT: a target no link accounts for was not published. Both flip to
-    // PUBLISHED, the parent goes PUBLISHED, and the creator is emailed "live on
-    // 3 platforms" (lane repro: post cmtob93fx000js5wl3is3gve5).
-    expect(byAcct[YT].status).toBe("SCHEDULED");
-    expect(byAcct[FB].status).toBe("SCHEDULED");
+    expect(byAcct[TT].platformPost).not.toBeNull();
+    // The owner's ruling: the link marks every platform on the row.
+    expect(byAcct[YT].status).toBe("PUBLISHED");
+    expect(byAcct[FB].status).toBe("PUBLISHED");
+    // ⛔ AND THE ONE THING THAT IS NOT BY DESIGN: a TikTok video id must never
+    // be stamped on a YouTube or Facebook target, or its views and earnings
+    // would accrue to an account that never posted it. No id, no mint, and the
+    // untracked alert is what tells a human to go and find the real links.
+    expect(byAcct[YT].platformPostId).toBeNull();
+    expect(byAcct[FB].platformPostId).toBeNull();
+    expect(byAcct[YT].platformPost).toBeNull();
+    expect(byAcct[FB].platformPost).toBeNull();
+    expect(r.untrackedPublished.filter((u) => u.postId === id).map((u) => u.platform).sort()).toEqual(["FACEBOOK", "YOUTUBE"]);
   }, 120_000);
 
   it("boosted-writeback-08: re-entry after a crash between the target CAS and the mint never mints", async () => {

@@ -128,7 +128,8 @@ describe("sheets — happy path", () => {
   it("appends a row and reports where Google put it", async () => {
     const { status, body } = await append(rowFor("post-1"));
     expect(status).toBe(200);
-    expect(body.updates.updatedRange).toBe(`${TAB}!A2:AC2`);
+    // MOVED 2026-09-05: A2:AD2 — the header grew by `slot_utc` at AD.
+    expect(body.updates.updatedRange).toBe(`${TAB}!A2:AD2`);
   });
 
   it("reads the header back at row 1 and the appended row at row 2", async () => {
