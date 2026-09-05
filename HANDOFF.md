@@ -1,5 +1,7 @@
 # HANDOFF: Fable 5.1 to Opus 5, 2026-09-05 11:10 PDT
 
+DURABLE COPIES of every scratchpad file named below live on branch `v2/qa` under `docs/qa-campaign/` (checklists, maps, ledgers, triage JSON, workflow briefs, the Grok runner). Use those paths if the scratchpad is gone.
+
 Read in this order: this file, `CLAUDE.md`, `docs/METHOD.md`, `.claude/handoff-session-state.md`
 (the turn-by-turn log), `docs/QA-FIX-DOSSIER.md`, then the QA worktree's `docs/QA-ENV.md`.
 Everything below is committed and pushed. All work is PAUSED; nothing is running.
