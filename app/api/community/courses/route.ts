@@ -5,11 +5,28 @@
  *
  * Guarded by requireOrgLeader() — a COMMUNITY or BRAND org leader, scoped to
  * their own org (Course rows are keyed by the org id).
+ *
+ * ═══ THE ONE EXCEPTION: `GET ?scope=all` ════════════════════════════════════
+ *
+ * Owner, 2026-09-05: *"There are already courses, like the course 'Feature Build
+ * Out for Organizations'. Repurpose that for Ripple onboarding in general."*
+ *
+ * Adopting a course into the platform org (POST /api/admin/creator-roadmap/
+ * adopt-course) means first SEEING it, and every course listing in this repo is
+ * `brandId`-scoped by design — which is exactly the tenant boundary that must
+ * not be loosened. So the cross-org read is a separate, explicit branch that
+ * runs BEFORE `requireOrgLeader` and is gated on `requireAdmin(
+ * "page:creator-roadmap")` instead: a platform admin, never an org leader, and
+ * never reachable by omitting a header. It adds `orgName` / `isPlatformOrg` per
+ * course so the admin tab can say which library a lesson actually lives in —
+ * `resolveCreatorStepMedia` refuses a lesson outside the platform org, so a
+ * foreign lesson has to be VISIBLY unusable until its course is adopted.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
+import { requireAdmin } from "@/lib/admin-auth";
 import { refusePlatformStaffWrite } from "@/lib/org/staff-write-guard";
 import { getCoursesForLeader } from "@/lib/community/courses";
 import { parseCourseKind, navFeatureKeyForCourseKind } from "@/lib/community/course-kind";
@@ -17,10 +34,62 @@ import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
 import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { routeHandler } from "@/lib/api/json-boundary";
 
+/**
+ * Every course in every org, for a platform admin picking one to adopt.
+ *
+ * ponytail: one `getCoursesForLeader` call per org that actually owns a course,
+ * rather than a second copy of that function's include/projection tree. N is
+ * "orgs with at least one course", not "orgs" — a handful today. If that ever
+ * grows into the hundreds, widen `getCoursesForLeader` to take a brandId list
+ * instead of duplicating the projection here.
+ */
+async function coursesForPlatformAdmin(kind: ReturnType<typeof parseCourseKind>) {
+  const orgIds = (
+    await prisma.course.findMany({
+      where: { kind },
+      select: { brandId: true },
+      distinct: ["brandId"],
+    })
+  ).map((c) => c.brandId);
+
+  // `Course.brandId` is a bare org id with no FK, so the org row is a second
+  // read. A course whose org has since been deleted still lists — with an
+  // honest "Unknown org" — rather than vanishing from the adopt screen.
+  const orgs = await prisma.user.findMany({
+    where: { id: { in: orgIds } },
+    select: { id: true, name: true, email: true, isPlatformOrg: true },
+  });
+  const byId = new Map(orgs.map((o) => [o.id, o]));
+
+  const out = [];
+  for (const orgId of orgIds) {
+    const org = byId.get(orgId);
+    for (const course of await getCoursesForLeader(orgId, kind)) {
+      out.push({
+        ...course,
+        orgName: org?.name ?? org?.email ?? "Unknown org",
+        isPlatformOrg: org?.isPlatformOrg === true,
+      });
+    }
+  }
+  return out;
+}
+
 export async function GET(req: NextRequest) {
+  const kindParam = new URL(req.url).searchParams.get("kind");
+  // BEFORE requireOrgLeader on purpose: a platform admin need not hold an org
+  // leader seat, and this branch has its own, stricter guard.
+  if (new URL(req.url).searchParams.get("scope") === "all") {
+    const { error: adminError } = await requireAdmin("page:creator-roadmap");
+    if (adminError) return adminError;
+    return NextResponse.json({
+      courses: await coursesForPlatformAdmin(parseCourseKind(kindParam)),
+    });
+  }
+
   const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
-  const kind = parseCourseKind(new URL(req.url).searchParams.get("kind"));
+  const kind = parseCourseKind(kindParam);
   // The nav key FOLLOWS THE KIND. Recorded calls is a Course twin with its own
   // nav row and its own toggle, so gating both on "course" would make hiding
   // Course silently hide Recorded calls too.

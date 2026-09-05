@@ -106,8 +106,18 @@ interface LessonLink {
 interface LessonOpt {
   id: string;
   title: string;
+  courseId: string;
   courseTitle: string;
   moduleTitle: string;
+  /** The org whose library this lesson lives in — shown so a foreign one reads as foreign. */
+  orgName: string;
+  /**
+   * TRUE iff this lesson is in the PLATFORM org, which is the only place a
+   * roadmap step can point at. `resolveCreatorStepMedia` scopes by platform org
+   * and renders anything else as no material at all, so a lesson with this
+   * false is listed but NOT selectable — adopt its course first.
+   */
+  isPlatformOrg: boolean;
   /** "Video · PDF · 2 links" — what a creator would actually get. */
   summary: string;
   /** No video, PDF, text or attachments: nothing to show a creator. */
@@ -118,6 +128,15 @@ interface LessonOpt {
   textContent: string;
   /** The lesson's own outbound links. PLURAL — `resources` is an array. */
   links: LessonLink[];
+}
+
+/** One course in the admin's whole-platform view, for the adopt action. */
+interface CourseOpt {
+  id: string;
+  title: string;
+  orgName: string;
+  isPlatformOrg: boolean;
+  lessonCount: number;
 }
 
 interface RawLesson {
@@ -261,6 +280,10 @@ export default function AdminCreatorRoadmapTab() {
    * uploading fine. Two collections, one fetch.
    */
   const [allLessons, setAllLessons] = useState<LessonOpt[]>([]);
+  /** Every course in every org — the adopt list. Empty until `?scope=all` answers. */
+  const [courses, setCourses] = useState<CourseOpt[]>([]);
+  const [adopting, setAdopting] = useState<string | null>(null);
+  const [adoptError, setAdoptError] = useState<string | null>(null);
   const [lessonsState, setLessonsState] = useState<"loading" | "ok" | "failed">("loading");
   /**
    * Bumped after any write to the library (upload, link, notes, removal) so the
@@ -308,24 +331,45 @@ export default function AdminCreatorRoadmapTab() {
     let alive = true;
     (async () => {
       try {
-        const res = await fetch("/api/community/courses", {
+        // `?scope=all` is the ADMIN branch: every org's courses, not just the
+        // platform org's, so a course built in the wrong org can be found and
+        // adopted. It carries `isPlatformOrg` per course, which is what tells
+        // the picker whether a lesson is usable yet.
+        const res = await fetch("/api/community/courses?scope=all", {
           headers: adminPlatformScopeHeader(),
         });
         if (!res.ok) throw new Error(`the library request failed (${res.status})`);
         const body = await res.json();
         if (!alive) return;
         const courses = (body?.courses ?? []) as {
+          id?: string;
           title?: string;
+          orgName?: string;
+          isPlatformOrg?: boolean;
           modules?: { title?: string; lessons?: RawLesson[] }[];
         }[];
         const flat: LessonOpt[] = [];
+        const courseOpts: CourseOpt[] = [];
         for (const c of courses) {
+          courseOpts.push({
+            id: c.id ?? "",
+            title: c.title ?? "Course",
+            orgName: c.orgName ?? "Ripple",
+            isPlatformOrg: c.isPlatformOrg !== false,
+            lessonCount: (c.modules ?? []).reduce((n, m) => n + (m.lessons?.length ?? 0), 0),
+          });
           for (const m of c.modules ?? []) {
             for (const l of m.lessons ?? []) {
               flat.push({
                 id: l.id,
                 title: l.title,
+                courseId: c.id ?? "",
                 courseTitle: c.title ?? "Course",
+                orgName: c.orgName ?? "Ripple",
+                // An older payload with no flag is treated as the platform
+                // org's — that is exactly what the pre-`?scope=all` response
+                // was, so a stale deploy keeps the picker working.
+                isPlatformOrg: c.isPlatformOrg !== false,
                 moduleTitle: m.title ?? "Module",
                 summary: lessonSummary(l),
                 isEmpty: l.isEmpty === true,
@@ -338,6 +382,7 @@ export default function AdminCreatorRoadmapTab() {
           }
         }
         setAllLessons(flat);
+        setCourses(courseOpts);
         setLessons(flat.filter((l) => !l.isEmpty));
         setLessonsState("ok");
       } catch {
@@ -356,7 +401,80 @@ export default function AdminCreatorRoadmapTab() {
     [allLessons],
   );
 
+  /** Courses a step cannot use yet, because they live in someone else's library. */
+  const foreignCourses = useMemo(
+    () => courses.filter((c) => !c.isPlatformOrg && c.id !== ""),
+    [courses],
+  );
+
+  /** Attached video is homework unless the admin has explicitly excused it. */
+  const videoRequired = useCallback(
+    (id: CreatorOnboardingStepId) => !(draft.optionalVideoSteps ?? []).includes(id),
+    [draft.optionalVideoSteps],
+  );
+
   const reloadLibrary = useCallback(() => setLibraryNonce((n) => n + 1), []);
+
+  /**
+   * Take a course over as Ripple's own onboarding course.
+   *
+   * Owner, 2026-09-04: *"There are already courses, like the course 'Feature
+   * Build Out for Organizations'. Repurpose that for Ripple onboarding in
+   * general."* The course MOVES into the platform org — nothing is copied, so
+   * every lesson keeps its id and becomes attachable to a step immediately.
+   */
+  const adoptCourse = useCallback(
+    async (courseId: string) => {
+      setAdoptError(null);
+      setAdopting(courseId);
+      try {
+        const res = await fetch("/api/admin/creator-roadmap/adopt-course", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ courseId }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          throw new Error(
+            (body as { error?: string } | null)?.error ??
+              `the course could not be adopted (${res.status})`,
+          );
+        }
+        // Re-read the library ONLY. `reloadNonce` would also re-read the
+        // override blob and throw away unsaved copy edits.
+        setLibraryNonce((n) => n + 1);
+      } catch (e) {
+        setAdoptError(e instanceof Error ? e.message : "the course could not be adopted");
+      } finally {
+        setAdopting(null);
+      }
+    },
+    [],
+  );
+
+  /**
+   * "Is this step's video homework?" — stored INVERTED, as the ids whose video
+   * is optional (`optionalVideoSteps`), because the owner's default is
+   * mandatory: *"Make it mandatory for them to watch it."* Only the
+   * non-default is ever written, the same one-meaningful-value convention
+   * `optional` and `hidden` use, so an untouched deployment stores nothing and
+   * every attached video is required.
+   */
+  const setVideoRequired = useCallback((id: CreatorOnboardingStepId, required: boolean) => {
+    setSavedNote(false);
+    setDraft((d) => {
+      const current = d.optionalVideoSteps ?? [];
+      const next = required
+        ? current.filter((s) => s !== id)
+        : current.includes(id)
+          ? current
+          : [...current, id];
+      const out: CreatorRoadmapOverrides = { ...d };
+      if (next.length === 0) delete out.optionalVideoSteps;
+      else out.optionalVideoSteps = next;
+      return out;
+    });
+  }, []);
 
   /**
    * The steps as a creator would see them ordered, with the draft's copy
@@ -612,6 +730,50 @@ export default function AdminCreatorRoadmapTab() {
         </p>
       </div>
 
+      {/* ── THE ONBOARDING COURSE ───────────────────────────────────────────
+          A step can only point at a lesson in RIPPLE'S OWN library:
+          `resolveCreatorStepMedia` scopes by the platform org and renders
+          anything else as no material at all. So a course built in another org
+          — the owner's "Feature Build Out for Organizations" — has to be moved
+          before its videos can be used, and this is the button that moves it.
+          Hidden entirely when there is nothing to adopt. */}
+      {foreignCourses.length > 0 && (
+        <div className={`${CARD} mb-6 px-4 py-3`} data-testid="creator-roadmap-adopt">
+          <p className={MICRO}>Courses in other libraries</p>
+          <p className={`mt-2 ${HELP}`}>
+            Adopting a course moves it into Ripple&apos;s own library and renames it
+            &ldquo;Ripple onboarding&rdquo;. It stays unpublished, keeps every lesson, and
+            its videos become attachable to the steps below. The org that built it loses
+            it from their library, so only adopt a course Ripple owns.
+          </p>
+          {adoptError !== null && (
+            <p role="alert" className="mt-2 text-body-sm text-[var(--color-danger)]">
+              {adoptError}
+            </p>
+          )}
+          <ul className="mt-3 space-y-2">
+            {foreignCourses.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span className="min-w-0 flex-1 truncate text-body-sm text-themed">
+                  {c.title}
+                  <span className={`ml-2 ${MICRO}`}>
+                    {c.orgName} · {c.lessonCount} lesson{c.lessonCount === 1 ? "" : "s"}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`${BTN_SECONDARY} shrink-0`}
+                  disabled={adopting !== null}
+                  onClick={() => void adoptCourse(c.id)}
+                >
+                  {adopting === c.id ? "Adopting" : "Adopt as the Ripple onboarding course"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <ol className="space-y-2">
         {ordered.map((step, index) => {
           const override = draft.steps?.[step.id] ?? {};
@@ -756,6 +918,29 @@ export default function AdminCreatorRoadmapTab() {
                         setDraft((d) => withStepField(d, step.id, "mediaUrl", undefined));
                       }}
                     />
+
+                    {/* Only shown once something IS attached: a "must watch it"
+                        switch over a step with no video is a control with no
+                        subject. */}
+                    {override.lessonId !== undefined && (
+                      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                        <label className={`flex items-center gap-1.5 ${MICRO}`}>
+                          <input
+                            data-testid={`creator-roadmap-${step.id}-video-required`}
+                            type="checkbox"
+                            className="h-4 w-4 rounded-sm accent-[var(--color-primary)]"
+                            checked={videoRequired(step.id)}
+                            onChange={(e) => setVideoRequired(step.id, e.target.checked)}
+                          />
+                          Video required
+                        </label>
+                        <p className={HELP}>
+                          On, the creator has to play this video to the end before the step
+                          can be finished. Off, it is there to watch but nothing waits for
+                          it.
+                        </p>
+                      </div>
+                    )}
 
                     {toggleable ? (
                       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -1357,15 +1542,36 @@ function StepMaterial({
                 >
                   <option value="">No material</option>
                   {dangling && <option value={attachedId}>Missing material ({attachedId})</option>}
-                  {lessons.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.courseTitle} · {l.moduleTitle} · {l.title} - {l.summary}
-                    </option>
-                  ))}
+                  {lessons
+                    .filter((l) => l.isPlatformOrg)
+                    .map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.courseTitle} · {l.moduleTitle} · {l.title} - {l.summary}
+                      </option>
+                    ))}
+                  {/* LISTED, NOT SELECTABLE. A lesson outside the platform org
+                      is refused by `resolveCreatorStepMedia`, so attaching one
+                      would put a video on the step that renders as nothing at
+                      all. Showing it disabled is how the admin learns the
+                      course has to be adopted first, instead of finding an
+                      empty step later. */}
+                  {lessons.some((l) => !l.isPlatformOrg) && (
+                    <optgroup label="Adopt the course first">
+                      {lessons
+                        .filter((l) => !l.isPlatformOrg)
+                        .map((l) => (
+                          <option key={l.id} value={l.id} disabled>
+                            {l.orgName} · {l.courseTitle} · {l.title} - {l.summary}
+                          </option>
+                        ))}
+                    </optgroup>
+                  )}
                 </select>
                 <p className={`mt-1 ${HELP}`}>
                   Points this step at material that already exists, so one video can serve
-                  several steps. Removing it from a step never deletes it.
+                  several steps. Removing it from a step never deletes it. Material in
+                  another org&apos;s library is greyed out until that course is adopted at
+                  the top of this page.
                 </p>
               </div>
             )}
