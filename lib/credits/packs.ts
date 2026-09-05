@@ -37,8 +37,9 @@
  * median 3, p90 4, max 4 (there are only 4 platforms —
  * `SUPPORTED_PLATFORMS`/prisma `enum Platform`: Instagram, TikTok, YouTube,
  * Facebook). `estimateCredits` now takes an explicit `platforms` argument,
- * DEFAULT_PLATFORM_COUNT (3, the median) when the caller doesn't have a
- * better number, clamped to [1, MAX_PLATFORMS_PER_POST]. The result carries
+ * DEFAULT_PLATFORM_COUNT (4 since the owner’s 2026-09-05 ruling; it was the
+ * measured median 3 before that) when the caller has no better number,
+ * clamped to [1, MAX_PLATFORMS_PER_POST]. The result carries
  * `platforms` back so the UI can LABEL the assumption instead of silently
  * baking it in — an unlabelled number that assumes 1 platform is the actual
  * defect this replaces. `lib/scheduling/hooks.ts` still charges the real
@@ -69,12 +70,25 @@ export interface UsageEstimate {
 
 /**
  * Default platform fan-out assumed per premium post, when the caller doesn't
- * pass a better number. THE MEASURED MEDIAN, not a guess: production fan-out
- * over 2,757 posts (2026-08-13) was mean 2.65, median 3, p90 4, max 4 — see
- * the module header. 1 (the old implicit assumption) is the FLOOR of what a
- * multi-platform creator is actually charged, not a typical figure.
+ * pass a better number.
+ *
+ * ⛳ FOUR SINCE 2026-09-05, BY OWNER RULING, NOT BY MEASUREMENT. Owner, of the
+ * credits page: *"on the credits page for calculating how many credits a person
+ * needs for 4 platforms instead of 3"*. It was 3 — the measured MEDIAN of
+ * production fan-out over 2,757 posts on 2026-08-13 (mean 2.65, median 3, p90 4,
+ * max 4). That measurement is not wrong and is kept in the module header; the
+ * owner is choosing a different default, and the reason is that this is a
+ * PLANNING QUOTE. Quoting the median leaves the p90 creator short mid-month,
+ * which is the failure that costs them posts; quoting all four leaves a
+ * three-platform creator with credits in hand, which costs them nothing.
+ *
+ * 4 is also the CEILING (`MAX_PLATFORMS_PER_POST`) — there are only four
+ * platforms in `enum Platform` — so this default can never over-quote.
+ *
+ * ⚠️ Still only a quote. `lib/scheduling/hooks.ts` charges the REAL per-post
+ * target count at schedule time, whatever this page estimated.
  */
-export const DEFAULT_PLATFORM_COUNT = 3;
+export const DEFAULT_PLATFORM_COUNT = 4;
 
 /**
  * There are only 4 platforms — `enum Platform` in prisma/schema.prisma

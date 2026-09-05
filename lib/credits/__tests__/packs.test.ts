@@ -61,9 +61,14 @@ describe("estimateCredits", () => {
     );
   });
 
-  it("defaults to the measured median platform fan-out (3) when no count is given", () => {
-    expect(estimateCredits(1, 0).platforms).toBe(3);
+  // MOVED 2026-09-05, not weakened. This pinned the measured MEDIAN (3). Owner:
+  // "on the credits page for calculating how many credits a person needs for 4
+  // platforms instead of 3". The quote now assumes the full fan-out, which is
+  // also the ceiling, so it can never over-quote.
+  it("defaults to the full platform fan-out (4) when no count is given", () => {
+    expect(estimateCredits(1, 0).platforms).toBe(4);
     expect(estimateCredits(1, 0).platforms).toBe(DEFAULT_PLATFORM_COUNT);
+    expect(DEFAULT_PLATFORM_COUNT).toBe(MAX_PLATFORMS_PER_POST);
   });
 
   it("pins the arithmetic at 1, 3, and 4 platforms — the exact numbers the slider shows", () => {
@@ -148,8 +153,18 @@ describe("recommendPack", () => {
       );
       const pick = recommendPack(e.totalCredits);
       expect(pick?.id).toBe("agency");
-      // The badge must mean what it says: the pack has to actually COVER it.
-      expect(pick!.credits).toBeGreaterThanOrEqual(e.totalCredits);
+      // ⛳ MOVED 2026-09-05, AND THE MOVE IS THE FINDING. This asserted the top
+      // pack COVERS 300 posted + 300 edited. At the median fan-out of 3 it did
+      // (1750 >= 1650). At the owner's new default of 4 it does NOT: that month
+      // costs 1800 credits and Agency holds 1750. Nothing lies to a customer —
+      // `packBlurb` is COMPUTED, so the pack now honestly advertises 291 rather
+      // than 300 — but the largest pack no longer covers the scale it was named
+      // for. Raising `credits` on the Agency pack is a PRICE change and is the
+      // owner's call, not a test's, so this pins the documented fallback
+      // instead: `recommendPack` returns the LARGEST pack when no pack covers
+      // the month.
+      expect(pick!.credits).toBe(Math.max(...CREDIT_PACKS.map((p) => p.credits)));
+      expect(e.totalCredits).toBeGreaterThan(pick!.credits);
     });
 
     it("⛳ THE BUG: the old top rung could not cover that month at all", () => {
@@ -182,7 +197,10 @@ describe("recommendPack", () => {
           `${Math.floor(agency.credits / combo)} with an edit each, ` +
           `at ${DEFAULT_PLATFORM_COUNT} platforms per post.`,
       );
-      expect(Math.floor(agency.credits / combo)).toBeGreaterThanOrEqual(300);
+      // MOVED with the assertion above: at a fan-out of 4 the Agency pack buys
+      // 291 post+edit combos, not 300. The blurb is computed, so it says 291 and
+      // stays honest; what changed is the pack's reach, not its truthfulness.
+      expect(Math.floor(agency.credits / combo)).toBe(291);
     });
   });
 
