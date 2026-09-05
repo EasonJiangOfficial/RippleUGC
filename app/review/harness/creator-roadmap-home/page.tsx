@@ -81,7 +81,7 @@ const SEQUENCE: Array<{ id: CreatorOnboardingStepId; title: string; description:
   { id: "inspiration", title: "Find your inspiration", description: "The library of what is working right now.", href: "/inspiration", lesson: "lesson-inspiration" },
   { id: "editing", title: "Send a video to editing", description: "Hand a clip to an editor without leaving Ripple.", href: "/editing", lesson: "lesson-editing" },
   { id: "credits", title: "See your credits", description: "What each action costs, and what you have left.", href: "/credits", lesson: "lesson-credits" },
-  { id: "finances", title: "Check your finances", description: "Where the money from a deal lands.", href: "/earnings", lesson: "lesson-finances" },
+  { id: "finances", title: "Check your finances", description: "Where the money from a deal lands.", href: "/finances", lesson: "lesson-finances" },
   { id: "publish", title: "Publish your first video", description: "Post it, or line it up in the planner.", href: "/posts/create?tab=new", lesson: "lesson-publish" },
 ];
 

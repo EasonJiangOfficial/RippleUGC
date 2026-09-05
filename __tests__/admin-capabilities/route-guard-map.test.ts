@@ -179,6 +179,7 @@ const ROUTE_GRANTS: Record<string, string[]> = {
 
   // ── creator roadmap ──────────────────────────────────────────────────────
   "app/api/admin/creator-roadmap/material/route.ts": ["page:creator-roadmap"],
+  "app/api/admin/creator-roadmap/adopt-course/route.ts": ["page:creator-roadmap"],
 
   // ── system health ────────────────────────────────────────────────────────
   "app/api/admin/alerts/route.ts": ["page:system-health"],
