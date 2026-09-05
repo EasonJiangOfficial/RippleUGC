@@ -171,7 +171,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
       s.id === "accounts"
         ? {
             ...s,
-            media: {
+            media: [{
               lessonId: "lesson-1",
               title: "How to connect Instagram",
               videoUrl: "https://signed.example/web.mp4",
@@ -188,16 +188,25 @@ describe("CreatorOnboardingRoadmapCard", () => {
                   downloadUrl: "https://signed.example/kit.pdf",
                 },
               ],
-            },
+            }],
           }
         : s,
     ),
   };
 
-  it("renders a step's video, PDF, notes, links and library files", () => {
-    // UPDATED 2026-09-04: material lives INSIDE the open row now, and only one
-    // row is open at a time. `accounts` is the step carrying the media, so it
-    // is the step this case puts the creator on.
+  it("renders a step's lessons as POSTERS pointing at the course page", () => {
+    /**
+     * ⛳ MOVED 2026-09-05. It used to assert the video, the PDF link, the notes,
+     * the outbound links and the library files all rendered INSIDE the open
+     * row. Owner: *"I was thinking htey click on the video and it takes them to
+     * a page with course videos for how to use ripple."*
+     *
+     * ⚠️ WHAT IS OWED, AND WHERE. The MATERIAL half — the player, "Open the
+     * PDF", the notes, the links and the library files — belongs to
+     * `CreatorRoadmapCourseBody` and is owed a test file of its own on
+     * /roadmap/course. Asserting it against the card would pin the wrong
+     * surface; what the card owes is a titled tile that goes there.
+     */
     mockHook.mockReturnValue({
       roadmap: { ...withMedia, nextStep: withMedia.steps[1] },
       loading: false,
@@ -205,15 +214,14 @@ describe("CreatorOnboardingRoadmapCard", () => {
     });
     const { container } = render(<CreatorOnboardingRoadmapCard />);
 
-    expect(screen.getByTestId("step-media-lesson-1")).toBeInTheDocument();
-    expect(container.querySelector("video")).toHaveAttribute(
-      "src",
-      "https://signed.example/web.mp4",
-    );
-    expect(screen.getByText("Open the PDF")).toBeInTheDocument();
-    expect(screen.getByText("Follow along.")).toBeInTheDocument();
-    expect(screen.getByText("Meta docs")).toBeInTheDocument();
-    expect(screen.getByText("Brand kit")).toBeInTheDocument();
+    const poster = screen.getByTestId("step-lesson-poster-lesson-1");
+    expect(poster).toHaveAttribute("href", "/roadmap/course#accounts");
+    expect(poster).toHaveTextContent("How to connect Instagram");
+    // ⛔ NO PLAYER ON THE CARD. A second place to watch a lesson is a second
+    // signed-URL request per open row, and a finish that only counts in one.
+    expect(container.querySelectorAll("video")).toHaveLength(0);
+    expect(screen.queryByText("Open the PDF")).toBeNull();
+    expect(screen.queryByText("Follow along.")).toBeNull();
   });
 
   it("keeps material off the dense inline card", () => {
@@ -223,7 +231,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
       reload: vi.fn(),
     });
     render(<CreatorOnboardingRoadmapCard compact />);
-    expect(screen.queryByTestId("step-media-lesson-1")).toBeNull();
+    expect(screen.queryByTestId("step-lesson-poster-lesson-1")).toBeNull();
   });
 
   it("a step whose material failed to resolve renders exactly as it does today", () => {
@@ -233,7 +241,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
         s.id === "accounts"
           ? {
               ...s,
-              media: {
+              media: [{
                 lessonId: "lesson-2",
                 title: "Gone",
                 videoUrl: null,
@@ -242,7 +250,7 @@ describe("CreatorOnboardingRoadmapCard", () => {
                 textContent: null,
                 links: [],
                 resources: [],
-              },
+              }],
             }
           : s,
       ),

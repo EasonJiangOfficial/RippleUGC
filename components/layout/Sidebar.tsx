@@ -78,7 +78,6 @@ import { PlanUpgradePrompt } from "@/components/layout/PlanUpgradePrompt";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import {
   CREATOR_ROADMAP_PATH,
-  creatorRoadmapPutAway,
   navLockReason,
   type CreatorNavRules,
   type CreatorOnboardingStep,
@@ -906,27 +905,29 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
        (owner 2026-09-03, *"limit the inspiration page to pro and max plan no
        lite"*) - only the CONSEQUENCE changed, from hide to grey. Nothing else
        in the repo reads the flag (grep: this file only). */
-    /* Onboarding, put away. Owner, 2026-08-28: *"there should be a button to
-       basically dismiss onboarding or something That gets rid of the page"* —
-       and the nav entry is half of "the page" going away.
+    /* ⛔ THE ONBOARDING ROW IS NO LONGER FILTERED BY PUT-AWAY (2026-09-05).
+       Owner, shown the Max account's sidebar: *"wheres onboarding in the nav
+       bar"*, against his own V2 ruling of 2026-09-04: *"everyone should get the
+       onboarding roadmap page, people who are already onboarded too"*.
 
-       ⚠️ `creatorRoadmapPutAway` IS A DISPLAY PREFERENCE, NOT PROGRESS. Its own
-       docblock says so: it reads `display.dismissed`, a stamp the creator set,
-       and it is explicitly not allowed to gate a route, unlock a feature or
-       decide a bounce. `applyOnboardingLock` below still runs on every other
-       row from the LIVE predicates, so a creator who dismisses this and then
-       disconnects every account keeps every lock they have earned — they are
-       simply not shown the checklist. `/roadmap` itself still resolves and
-       offers "Bring onboarding back", so this hides an entry, never a way in.
+       A `.filter` on `creatorRoadmapPutAway(creatorRoadmap)` stood here and
+       removed the row for any creator who had ever pressed "Put onboarding
+       away" — which by construction is every creator who FINISHED, i.e.
+       precisely the people the new ruling is about. The roadmap is a video
+       course now, not a wall, and a course you cannot navigate to is a course
+       nobody re-opens.
 
-       Deliberately BEFORE the lock maps: there is no point computing a lock for
-       a row that is not rendered. (It used to say "after the proOnly filter"
-       too; that filter is gone - see the note above it.) */
-    .filter(
-      (item) =>
-        item.href !== CREATOR_ROADMAP_PATH ||
-        !creatorRoadmapPutAway(creatorRoadmap),
-    )
+       ⛳ THE STAMP ITSELF IS UNTOUCHED AND IS STILL NOT PROGRESS.
+       `User.roadmapDismissedAt`, `creatorRoadmapPutAway` and the "Bring
+       onboarding back" control in Settings all still exist; what changed is
+       that nothing hides a DESTINATION on the strength of them. The dashboard
+       card is unaffected either way — it self-hides at `done >= total` from the
+       live predicates alone (`CreatorOnboardingRoadmapCard`), which is a
+       different mechanism and always was.
+
+       ⚠️ It can never carry a padlock: `CREATOR_ROADMAP_PATH` is in
+       `CREATOR_UNGATEABLE_PATHS`, so `applyOnboardingLock` below finds no rule
+       naming it. */
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
     /* THE PLAN LOCK - greyed, badged, and it OVERWRITES an onboarding reason.
        A row can be both (a LITE creator who has not connected an account), and

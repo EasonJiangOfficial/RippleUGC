@@ -78,6 +78,7 @@ import {
   isSafeRoadmapHref,
   isSafeRoadmapMediaUrl,
   parseCreatorRoadmapOverrides,
+  stepLessonIds,
   type CreatorRoadmapOverrides,
   type CreatorRoadmapStepOverride,
 } from "@/lib/creator/onboarding-roadmap-overrides";
@@ -195,11 +196,22 @@ function StatusDot({ tone, children }: { tone: string; children: React.ReactNode
 
 type StepTextField = "title" | "description" | "href";
 
-/** Immutably set one field of one step's override, or DELETE it when cleared. */
+/**
+ * Immutably set one SCALAR field of one step's override, or DELETE it when
+ * cleared.
+ *
+ * ⛳ `lessonIds` IS EXCLUDED ON PURPOSE, not forgotten. Every other override
+ * field holds a string or `true`; `lessonIds` holds an ORDERED LIST, and the
+ * order is behaviour (owner, 2026-09-05: the second lesson *"unlocks when the
+ * first is finished"*). Writing it through a setter whose value is
+ * `string | true | undefined` would have to cast the list past the compiler,
+ * which is exactly how the two lesson fields would come to disagree. The
+ * ordered picker gets its own setter.
+ */
 function withStepField(
   overrides: CreatorRoadmapOverrides,
   id: CreatorOnboardingStepId,
-  field: keyof CreatorRoadmapStepOverride,
+  field: Exclude<keyof CreatorRoadmapStepOverride, "lessonIds">,
   value: string | true | undefined,
 ): CreatorRoadmapOverrides {
   const steps = { ...(overrides.steps ?? {}) };
@@ -219,6 +231,39 @@ function withStepField(
   } else {
     steps[id] = step;
   }
+  const next: CreatorRoadmapOverrides = { ...overrides };
+  if (Object.keys(steps).length === 0) delete next.steps;
+  else next.steps = steps;
+  return next;
+}
+
+/**
+ * THE STEP'S LESSONS, IN ORDER — the one writer of `lessonIds`.
+ *
+ * Owner, 2026-09-05, on the renamed credits step: *"have both the credits video
+ * and the boosted video under that"*. Order is BEHAVIOUR, not presentation: the
+ * second lesson is locked until the first is finished, so this list is what an
+ * admin is actually editing when they drag one video above another.
+ *
+ * ⛳ IT ALWAYS DELETES THE LEGACY `lessonId`. `stepLessonIds` reads `lessonIds`
+ * first and falls back to the single field, so leaving a stale `lessonId`
+ * behind would be a second, invisible answer to "what does this step play"
+ * waiting for the list to be emptied. One field, written whole.
+ */
+function withStepLessons(
+  overrides: CreatorRoadmapOverrides,
+  id: CreatorOnboardingStepId,
+  ids: string[],
+): CreatorRoadmapOverrides {
+  const steps = { ...(overrides.steps ?? {}) };
+  const { lessonId: _legacy, lessonIds: _old, ...rest } = steps[id] ?? {};
+  const step: CreatorRoadmapStepOverride =
+    ids.length > 0 ? { ...rest, lessonIds: ids } : rest;
+  // An override with no fields left is not an override — same reset shape as
+  // `withStepField`, so "remove the last video" is indistinguishable from
+  // "this step was never touched".
+  if (Object.keys(step).length === 0) delete steps[id];
+  else steps[id] = step;
   const next: CreatorRoadmapOverrides = { ...overrides };
   if (Object.keys(steps).length === 0) delete next.steps;
   else next.steps = steps;
@@ -794,6 +839,10 @@ export default function AdminCreatorRoadmapTab() {
           // What the row actually SHOWS. The move buttons name this and not the
           // code default, so a screen reader hears the same step the eye sees.
           const shown = override.title ?? step.title;
+          // ⛳ ORDERED, AND READ THROUGH THE ONE READER. `stepLessonIds` folds
+          // the legacy single `lessonId` in as a one-element list, so a step
+          // saved before 2026-09-05 edits here exactly like a new one.
+          const attachedIds = stepLessonIds(override);
 
           return (
             <li key={step.id}>
@@ -838,18 +887,20 @@ export default function AdminCreatorRoadmapTab() {
                     <span className="text-body-sm text-themed hover:underline">{shown}</span>
                     <span className={`ml-2 ${MICRO}`}>{step.id}</span>
                     {edited && <span className={`ml-2 ${MICRO}`}>· Edited</span>}
-                    {override.lessonId && (
+                    {/* EVERY attached lesson, in play order. A step carries a
+                        list since 2026-09-05, and showing only the first would
+                        hide the very thing the owner asked for. */}
+                    {attachedIds.map((lessonId, i) => (
                       <span
+                        key={lessonId}
                         className={`ml-2 ${MICRO}`}
                         style={
-                          lessonById.has(override.lessonId)
-                            ? undefined
-                            : { color: "var(--color-danger)" }
+                          lessonById.has(lessonId) ? undefined : { color: "var(--color-danger)" }
                         }
                       >
-                        · {lessonById.get(override.lessonId)?.summary ?? "Material missing"}
+                        · {i + 1}. {lessonById.get(lessonId)?.summary ?? "Material missing"}
                       </span>
-                    )}
+                    ))}
                   </button>
 
                   <div className="flex shrink-0 items-center gap-3">
@@ -910,16 +961,14 @@ export default function AdminCreatorRoadmapTab() {
                       id={step.id}
                       stepTitle={shown}
                       lessons={lessons}
-                      attached={
-                        override.lessonId ? lessonById.get(override.lessonId) : undefined
-                      }
-                      attachedId={override.lessonId}
+                      lessonById={lessonById}
+                      attachedIds={attachedIds}
                       state={lessonsState}
                       legacyMediaUrl={override.mediaUrl}
                       onLibraryChanged={reloadLibrary}
-                      onChange={(lessonId) => {
+                      onChangeIds={(ids) => {
                         setSavedNote(false);
-                        setDraft((d) => withStepField(d, step.id, "lessonId", lessonId));
+                        setDraft((d) => withStepLessons(d, step.id, ids));
                       }}
                       onClearLegacyMediaUrl={() => {
                         setSavedNote(false);
@@ -930,7 +979,7 @@ export default function AdminCreatorRoadmapTab() {
                     {/* Only shown once something IS attached: a "must watch it"
                         switch over a step with no video is a control with no
                         subject. */}
-                    {override.lessonId !== undefined && (
+                    {attachedIds.length > 0 && (
                       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                         <label className={`flex items-center gap-1.5 ${MICRO}`}>
                           <input
@@ -1130,15 +1179,31 @@ export default function AdminCreatorRoadmapTab() {
  *    because an admin clearing one step should never silently destroy content.
  *    Said out loud in the UI rather than left to be discovered.
  */
+/**
+ * ONE STEP'S MATERIAL: the ORDERED LIST of lessons on it, plus a full editor
+ * for whichever one is selected.
+ *
+ * Owner, 2026-09-05, on the renamed credits step: *"have both the credits video
+ * and the boosted video under that"*, and *"the second unlocks when the first
+ * is finished"*. So the picker is an ORDERED MULTI-SELECT: the list decides
+ * both what plays and in what sequence, and moving a row up changes what a
+ * creator has to watch next.
+ *
+ * ⛳ THE EDITOR BELOW STILL EDITS EXACTLY ONE LESSON, AND THAT IS DELIBERATE.
+ * A video slot, a PDF slot, one notes box and one link list are the shape of a
+ * `Lesson`, not of a step. Making them edit "the step" would have to invent an
+ * answer to "which lesson does this upload go on", so instead the list carries
+ * a selection and the editor names the lesson it is editing.
+ */
 function StepMaterial({
   id,
   stepTitle,
   lessons,
-  attached,
-  attachedId,
+  lessonById,
+  attachedIds,
   state,
   legacyMediaUrl,
-  onChange,
+  onChangeIds,
   onClearLegacyMediaUrl,
   onLibraryChanged,
 }: {
@@ -1147,15 +1212,17 @@ function StepMaterial({
   stepTitle: string;
   /** Lessons that already have content, for the reuse picker. */
   lessons: LessonOpt[];
-  attached: LessonOpt | undefined;
-  attachedId: string | undefined;
+  /** EVERY lesson, empty ones included — what an attachment resolves through. */
+  lessonById: Map<string, LessonOpt>;
+  /** This step's lessons, in the order a creator must watch them. */
+  attachedIds: string[];
   state: "loading" | "ok" | "failed";
   /**
    * A URL saved by the retired MEDIA paste box. See the removal note below —
    * it can be removed here, but there is no way to add a new one.
    */
   legacyMediaUrl: string | undefined;
-  onChange: (lessonId: string | undefined) => void;
+  onChangeIds: (ids: string[]) => void;
   onClearLegacyMediaUrl: () => void;
   onLibraryChanged: () => void;
 }) {
@@ -1165,14 +1232,31 @@ function StepMaterial({
   const [error, setError] = useState<string | null>(null);
   const [linkLabel, setLinkLabel] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
-  const [notes, setNotes] = useState(attached?.textContent ?? "");
   const [showPicker, setShowPicker] = useState(false);
+  /**
+   * WHICH lesson the editor below is editing, by id rather than by index.
+   * An index would silently re-point at a different lesson the moment the list
+   * is reordered — which is the one thing this list exists to let an admin do.
+   */
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const selectedId =
+    editingId !== null && attachedIds.includes(editingId) ? editingId : (attachedIds[0] ?? undefined);
+  const attached = selectedId ? lessonById.get(selectedId) : undefined;
+  const [notes, setNotes] = useState(attached?.textContent ?? "");
 
-  // Adopt the server's copy whenever the library is re-read, so a note saved in
-  // one place is not shadowed by a stale local draft.
-  useEffect(() => setNotes(attached?.textContent ?? ""), [attached?.textContent]);
+  /** Append a lesson, keeping the list a set — a repeat could never unlock. */
+  const attachLesson = (lessonId: string) => {
+    setEditingId(lessonId);
+    if (attachedIds.includes(lessonId)) return;
+    onChangeIds([...attachedIds, lessonId]);
+  };
 
-  const dangling = !!attachedId && !attached && state === "ok";
+  // Adopt the server's copy whenever the library is re-read OR the selection
+  // moves, so a note saved in one place is not shadowed by a stale local draft
+  // and switching lesson does not carry the previous one's notes across.
+  useEffect(() => setNotes(attached?.textContent ?? ""), [attached?.textContent, selectedId]);
+
+  const dangling = !!selectedId && !attached && state === "ok";
   const links = attached?.links ?? [];
 
   /**
@@ -1180,7 +1264,7 @@ function StepMaterial({
    * `created` tells the caller whether a failure afterwards is safe to clean up.
    */
   async function ensureLesson(): Promise<{ lessonId: string; created: boolean }> {
-    if (attachedId) return { lessonId: attachedId, created: false };
+    if (selectedId) return { lessonId: selectedId, created: false };
     const res = await fetch("/api/admin/creator-roadmap/material", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1250,7 +1334,7 @@ function StepMaterial({
           : { pdfPath: path },
       );
       minted = null; // it holds content now; never clean it up
-      onChange(lessonId);
+      attachLesson(lessonId);
       onLibraryChanged();
     } catch (e) {
       // A cancel is the admin getting what they asked for, not a failure — but
@@ -1285,7 +1369,7 @@ function StepMaterial({
       if (created) minted = lessonId;
       await run(lessonId);
       minted = null;
-      onChange(lessonId);
+      attachLesson(lessonId);
       onLibraryChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : failureMessage);
@@ -1314,15 +1398,15 @@ function StepMaterial({
     <div className="border-t border-[var(--hairline)] pt-3">
       <div className="mb-1 flex items-center justify-between gap-2">
         <span className={MICRO}>
-          Material{attached ? ` · ${attached.summary}` : attachedId ? " · Attached" : ""}
+          Material{attachedIds.length > 1 ? ` · ${attachedIds.length} videos, in order` : ""}
         </span>
         <button
           type="button"
           className={`${ICON_BTN} -my-2`}
-          aria-label="Remove the material from this step"
-          title="Remove the material from this step. It stays in Ripple's library."
-          disabled={!attachedId}
-          onClick={() => onChange(undefined)}
+          aria-label="Remove all material from this step"
+          title="Remove every video from this step. They stay in Ripple's library."
+          disabled={attachedIds.length === 0}
+          onClick={() => onChangeIds([])}
         >
           <RotateCcw className="h-3.5 w-3.5" />
         </button>
@@ -1338,9 +1422,91 @@ function StepMaterial({
       ) : (
         <div className="space-y-3">
           <p className={HELP}>
-            Upload a video, a PDF, links and notes straight onto this step. Creators see
-            all of it on the step itself. None of it changes when the step counts as done:
+            Upload a video, a PDF, links and notes straight onto this step. Creators watch
+            them on How to use Ripple, in the order below, and the second one is locked
+            until they finish the first. None of it changes when the step counts as done:
             that stays a live check on their account.
+          </p>
+
+          {/* ── THE ORDERED LIST. The whole point of the multi-select: the
+              order is what a creator has to do, so it is edited here with the
+              same up/down vocabulary the step list itself uses. Selecting a row
+              points the editor below at that lesson. ── */}
+          {attachedIds.length > 0 && (
+            <ol data-testid={`creator-roadmap-${id}-lessons`} className="space-y-1">
+              {attachedIds.map((lessonId, i) => {
+                const opt = lessonById.get(lessonId);
+                const isSelected = lessonId === selectedId;
+                return (
+                  <li
+                    key={lessonId}
+                    data-testid={`creator-roadmap-${id}-lesson-${i}`}
+                    data-lesson-id={lessonId}
+                    data-selected={isSelected ? "true" : undefined}
+                    className={`flex items-center gap-2 border px-2 py-1.5 ${
+                      isSelected
+                        ? "border-[var(--color-primary)]"
+                        : "border-[var(--hairline)]"
+                    }`}
+                  >
+                    <span className={`${MICRO} shrink-0 tabular-nums`}>{i + 1}</span>
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 truncate text-left text-body-sm text-themed hover:underline"
+                      aria-label={`Edit ${opt?.title ?? lessonId}`}
+                      onClick={() => setEditingId(lessonId)}
+                      style={opt ? undefined : { color: "var(--color-danger)" }}
+                    >
+                      {opt?.summary ? `${opt.title} - ${opt.summary}` : `Missing material (${lessonId})`}
+                    </button>
+                    <div className="-my-2 flex shrink-0 flex-col">
+                      <button
+                        type="button"
+                        className={`${ICON_BTN} min-h-[22px]`}
+                        aria-label={`Move ${opt?.title ?? lessonId} up`}
+                        disabled={i === 0}
+                        onClick={() => {
+                          const next = [...attachedIds];
+                          [next[i - 1], next[i]] = [next[i], next[i - 1]];
+                          onChangeIds(next);
+                        }}
+                      >
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        className={`${ICON_BTN} min-h-[22px]`}
+                        aria-label={`Move ${opt?.title ?? lessonId} down`}
+                        disabled={i === attachedIds.length - 1}
+                        onClick={() => {
+                          const next = [...attachedIds];
+                          [next[i], next[i + 1]] = [next[i + 1], next[i]];
+                          onChangeIds(next);
+                        }}
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className={`${ICON_BTN} -my-2 shrink-0`}
+                      aria-label={`Remove ${opt?.title ?? lessonId} from this step`}
+                      onClick={() => onChangeIds(attachedIds.filter((x) => x !== lessonId))}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+
+          <p className={MICRO}>
+            {attached
+              ? `Editing: ${attached.title}`
+              : attachedIds.length === 0
+                ? "Nothing attached yet. Uploading below makes the first video."
+                : "Editing the selected video"}
           </p>
 
           {dangling && (
@@ -1537,19 +1703,26 @@ function StepMaterial({
               ) : (
                 <ChevronDown className="h-3 w-3" />
               )}
-              Use material from Ripple&apos;s library instead
+              Add material from Ripple&apos;s library
             </button>
             {showPicker && (
               <div className="mt-2">
+                {/* ⛳ AN "ADD" PICKER, NOT A "SET" PICKER (2026-09-05). It
+                    APPENDS to the ordered list above and snaps back to its
+                    placeholder, because a step carries a list now and a control
+                    that showed one selected value would be lying about the
+                    other. Removing and reordering live in the list itself. */}
                 <select
                   data-testid={`creator-roadmap-${id}-lessonId`}
-                  aria-label="Material for this step"
+                  aria-label="Add material to this step"
                   className={INPUT}
-                  value={attachedId ?? ""}
-                  onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value)}
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value === "") return;
+                    attachLesson(e.target.value);
+                  }}
                 >
-                  <option value="">No material</option>
-                  {dangling && <option value={attachedId}>Missing material ({attachedId})</option>}
+                  <option value="">Add a video…</option>
                   {lessons
                     .filter((l) => l.isPlatformOrg)
                     .map((l) => (
@@ -1576,10 +1749,10 @@ function StepMaterial({
                   )}
                 </select>
                 <p className={`mt-1 ${HELP}`}>
-                  Points this step at material that already exists, so one video can serve
-                  several steps. Removing it from a step never deletes it. Material in
-                  another org&apos;s library is greyed out until that course is adopted at
-                  the top of this page.
+                  Adds material that already exists, so one video can serve several steps.
+                  Removing it from a step never deletes it. Material in another org&apos;s
+                  library is greyed out until that course is adopted at the top of this
+                  page.
                 </p>
               </div>
             )}

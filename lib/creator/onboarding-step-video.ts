@@ -30,6 +30,15 @@
  * the whole "can't watch ahead" ruling. The roadmap payload enforces the same
  * rule by never signing a locked step's asset (`resolveCreatorStepMedia`), so
  * there is no URL to replay either.
+ *
+ * ═══ AND SINCE 2026-09-05, THE SAME RULE INSIDE ONE STEP ════════════════════
+ * Owner, on the "Set up your UGC deal" row: *"this is boosted vs normal posting
+ * video theres another video on how to set up ugc deals thats what I was
+ * thinking to have, but you can have both videos here"* — a step carries an
+ * ORDERED LIST of lessons, and the second is refused until the first is
+ * finished. Every route here therefore takes an optional `lessonId`; absent
+ * means the step's FIRST lesson, which is what every pre-2026-09-05 caller
+ * meant and is byte-identical for a one-lesson step.
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -127,6 +136,13 @@ export interface CreatorStepVideoContext {
  */
 export async function resolveCreatorStepVideo(
   stepId: string,
+  /**
+   * WHICH lesson on the step. Absent ⇒ the first one, which is what a
+   * one-lesson step has always meant. An id that is not on this step is
+   * `step_not_found`-shaped: `no_video`, because from this creator's roadmap it
+   * is not a lesson of theirs.
+   */
+  lessonId?: string | null,
 ): Promise<{ ok: true; ctx: CreatorStepVideoContext } | { ok: false; response: NextResponse }> {
   const acting = await resolveActingUserId();
   if (acting.error) return { ok: false, response: acting.error };
@@ -157,11 +173,30 @@ export async function resolveCreatorStepVideo(
     };
   }
 
-  const video = step.video ?? null;
+  const videos = step.videos ?? [];
+  const video =
+    (typeof lessonId === "string" && lessonId.length > 0
+      ? videos.find((v) => v.lessonId === lessonId)
+      : videos[0]) ?? null;
   if (!video) {
     return {
       ok: false,
       response: refuse(404, CREATOR_STEP_VIDEO_REASONS.noVideo, "No video on this step."),
+    };
+  }
+
+  // ⛔ THE SAME "CAN'T WATCH AHEAD" REFUSAL, ONE LEVEL DOWN. The step is open,
+  // but an EARLIER lesson on it is unfinished, so this one is not playable yet.
+  // Owner: *"the second unlocks when the first is finished"*. Reported with the
+  // step-locked code because it is the same rule and the same sentence.
+  if (video.locked) {
+    return {
+      ok: false,
+      response: refuse(
+        403,
+        CREATOR_STEP_VIDEO_REASONS.stepLocked,
+        "Finish the video before this one first.",
+      ),
     };
   }
 
@@ -241,24 +276,54 @@ export function refuseImpersonatedWrite(ctx: CreatorStepVideoContext): NextRespo
 }
 
 /**
- * Stamp `videoWatchedAt` on this creator's step, write-once.
+ * Record that this creator reached the end of ONE lesson on this step.
  *
- * Guarded by `videoWatchedAt: null` rather than read-then-write so two racing
- * finishes produce one timestamp — the same shape the community finish route
- * uses for `LessonProgress.watchedAt`.
+ * TWO writes, and they are two different facts:
+ *  · `watchedLessonIds` gains this lesson — which is what unlocks the NEXT
+ *    lesson on the same step, and what the step's gate counts.
+ *  · `videoWatchedAt` is stamped write-once, as it always was. It is the step's
+ *    "a video was finished here" instant, and the compatibility signal an
+ *    older row uses (see the column's docblock).
+ *
+ * Both are GUARDED updates rather than read-then-write, so two racing finishes
+ * produce one timestamp and one array entry — the same shape the community
+ * finish route uses for `LessonProgress.watchedAt`.
  */
 export async function markStepVideoWatched(
   userId: string,
   stepId: string,
+  /**
+   * EVERY lesson on this step that is now finished — the one just watched AND
+   * every one the roadmap already reported watched.
+   *
+   * ⚠️ THE SECOND HALF IS NOT PADDING, IT IS THE LEGACY-ROW FIX. A row written
+   * before this column existed has `videoWatchedAt` set and the array EMPTY,
+   * which the builder reads as "every lesson on this step is watched". Pushing
+   * only the one lesson would end that reading and silently un-watch the step's
+   * other lessons — a creator replaying a finished video would have
+   * un-completed their own step. Writing the full set keeps the two readings
+   * agreeing at the moment the row stops being legacy.
+   */
+  lessonIds: readonly string[],
   at: Date,
 ): Promise<void> {
+  const ids = [...new Set(lessonIds)].filter((id) => id.length > 0);
   await prisma.creatorOnboardingStepProgress.upsert({
     where: { userId_stepId: { userId, stepId } },
-    // No-op on update; the guarded write below is what sets the stamp, so the
-    // transition is atomic and can only happen once.
+    // No-op on update; the guarded writes below are what set the stamp and the
+    // ids, so each transition is atomic and can only happen once.
     update: {},
-    create: { userId, stepId, videoWatchedAt: at },
+    create: { userId, stepId, videoWatchedAt: at, watchedLessonIds: ids },
   });
+  // One guarded push per id rather than a `set` of the union: `set` would
+  // clobber a lesson a concurrent finish added between our read and this write.
+  // At most a handful of ids, and each call is a no-op once the id is there.
+  for (const id of ids) {
+    await prisma.creatorOnboardingStepProgress.updateMany({
+      where: { userId, stepId, NOT: { watchedLessonIds: { has: id } } },
+      data: { watchedLessonIds: { push: id } },
+    });
+  }
   await prisma.creatorOnboardingStepProgress.updateMany({
     where: { userId, stepId, videoWatchedAt: null },
     data: { videoWatchedAt: at },

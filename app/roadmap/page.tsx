@@ -5,10 +5,7 @@ import { CreatorRoadmapPageBody } from "@/components/creator/CreatorRoadmapPageB
 import { authOptions } from "@/lib/auth";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
-import {
-  creatorOnboardingUnfinished,
-  creatorRoadmapPutAway,
-} from "@/lib/creator/onboarding-roadmap-shared";
+
 
 export const metadata: Metadata = {
   title: "Onboarding",
@@ -44,46 +41,39 @@ export const metadata: Metadata = {
  * away. The inline card used to hide itself at 100%, so a finished creator had
  * no way to look at their own roadmap; that is why the page exists at all.
  *
- * ═══ PUT AWAY MEANS GONE, NOT A PLACEHOLDER ═════════════════════════════════
- * Owner, 2026-08-28, shown a "You put this away" page with a bring-it-back
- * button: *"you misunderstand me, after onboaridng is put away the onboarding
- * page sho8uld no longer show up"*.
+ * ═══ PUT AWAY NO LONGER HIDES THIS PAGE (2026-09-05) ════════════════════════
+ * Owner, shown the Max account's sidebar with no Onboarding row: *"wheres
+ * onboarding in the nav bar"*, against his own V2 ruling of 2026-09-04:
+ * *"everyone should get the onboarding roadmap page, people who are already
+ * onboarded too"*.
  *
- * So a dismissed creator is REDIRECTED to /dashboard. Not a 404: the route is
- * in `CREATOR_UNGATEABLE_PATHS`, a real destination the app still links to
- * internally, and 404-ing a live route to express a preference turns a
- * mis-timed click into a dead end.
+ * A `creatorRoadmapPutAway(roadmap) && !creatorOnboardingUnfinished(roadmap)`
+ * redirect to /dashboard stood here, and the Sidebar filtered its own row on
+ * the same stamp. Together they removed the roadmap from exactly the creators
+ * the new ruling is about — the finished ones, who are the only ones ever
+ * offered the "Put onboarding away" button in the first place. The roadmap is a
+ * video course now (see /roadmap/course), and a course you cannot navigate to
+ * is a course nobody re-opens.
  *
- * Recovery moved to Settings → Setup Guide → "Bring onboarding back", which is
- * where "Replay Setup Guide" already lives. The page can no longer host its own
- * undo, because the page is the thing being removed.
+ * ⛳ THIS SUPERSEDES 2026-08-28, and the sentence it superseded is worth
+ * keeping legible: *"you misunderstand me, after onboaridng is put away the
+ * onboarding page sho8uld no longer show up"*. That was said about a checklist
+ * a finished creator had no further use for. The V2 ruling changed what the
+ * page IS, not what "put away" means.
  *
- * ⚠️ THE REDIRECT IS A DISPLAY PREFERENCE AND MUST STAY ONE. It reads
- * `creatorRoadmapPutAway` (display.dismissed), never progress, and it gates
- * NOTHING else — `creatorOnboardingBounce` still sends an unfinished creator
- * here from other surfaces off the LIVE predicates, and this redirect runs
- * after that, so a creator who dismissed and then disconnected everything is
- * still bounced, still lands, and still sees the real list.
+ * ⚠️ THE COLUMN IS UNTOUCHED; ITS LAST CONSUMER IS NOT. `User.roadmapDismissedAt`,
+ * `creatorRoadmapPutAway` and "Bring onboarding back" in Settings → Setup Guide
+ * all still exist. What is gone is anything that hides a DESTINATION on the
+ * strength of them — which retires the 2026-08-31 blank-page ping-pong
+ * (AppLayout bounced an unfinished creator here; this line sent them straight
+ * back) by removing one of its two halves outright.
  *
- * ⛔ AND THAT LAST SENTENCE IS WHY THE REDIRECT IS CONDITIONAL ON `UNFINISHED`
- * (fixed 2026-08-31). It used to fire on dismissal ALONE, which made the
- * sentence above false and turned the two rules into a ping-pong: AppLayout
- * bounces an unfinished creator /dashboard → /roadmap, this line sent them
- * /roadmap → /dashboard, and they sat on a blank content area with no way out.
- *
- * It is not a rare state. Dismissal is offered once, but `nextStep` is
- * recomputed from live predicates forever, so anything that re-opens the
- * checklist re-opens the loop — a disconnected account, an archived deal, or
- * the Discord join step becoming real on a deployment that finally set
- * DISCORD_BOT_TOKEN + DISCORD_COMMUNITY_GUILD_ID. Reproduced live on
- * 2026-08-31 on `max@ripple.local` the moment the Discord step started
- * applying: a put-away creator, bounced here, served an empty page.
- *
- * A creator who is genuinely FINISHED and dismissed still gets what the owner
- * asked for — the page does not show up. An UNFINISHED one lands and sees the
- * honest list, which is the behaviour
- * `lib/creator/__tests__/roadmap-display-is-not-progress.test.ts` already
- * asserts the bounce provides.
+ * ⛔ AND DELETING THE REDIRECT ALONE LEFT A DIFFERENT BLANK PAGE STANDING FOR
+ * FOUR HOURS. `CreatorRoadmapPageBody` kept an `if (dismissed) return null`
+ * whose own comment named this redirect as the reason emptiness was safe, so a
+ * put-away creator clicked the nav row the ruling had just restored and was
+ * served an empty `<main>`. Both halves are gone now, and the "Put onboarding
+ * away" button with them — see that component's docblock.
  */
 export default async function CreatorRoadmapPage() {
   const session = await getServerSession(authOptions);
@@ -94,11 +84,6 @@ export default async function CreatorRoadmapPage() {
   if (("error" in acting && acting.error) || !acting.actingUserId) redirect("/login");
 
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
-  // Put away AND finished ⇒ the page is not here. See the docblock for why
-  // /dashboard and not a 404, why this can never become a gate, and why the
-  // `unfinished` half is what stops the blank-page ping-pong.
-  if (creatorRoadmapPutAway(roadmap) && !creatorOnboardingUnfinished(roadmap)) {
-    redirect("/dashboard");
-  }
+  // ⛔ NO PUT-AWAY REDIRECT. See the ruling in the docblock above.
   return <CreatorRoadmapPageBody roadmap={roadmap} />;
 }

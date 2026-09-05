@@ -257,14 +257,14 @@ describe("the Material picker attaches a lesson without taking the editor down",
     expect(screen.getByRole("button", { name: /save roadmap/i })).toBeTruthy();
   });
 
-  it("picking a lesson puts lessonId in the save blob", async () => {
+  it("picking a lesson puts lessonIds in the save blob", async () => {
     mockReads();
     render(<AdminCreatorRoadmapTab />);
     await screen.findByTestId("creator-roadmap-row-campaign");
     fireEvent.click(screen.getByText("Connect your accounts"));
     // Reusing library material is still here, but DEMOTED behind a disclosure:
     // uploading straight onto the step is the primary action now.
-    fireEvent.click(await screen.findByRole("button", { name: /library instead/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /from ripple's library/i }));
     const select = await screen.findByTestId("creator-roadmap-accounts-lessonId");
     fireEvent.change(select, { target: { value: "clx-lesson-1" } });
 
@@ -275,10 +275,13 @@ describe("the Material picker attaches a lesson without taking the editor down",
 
     await waitFor(() => expect(patchBodies()).toHaveLength(1));
     const body = patchBodies()[0];
+    // ⛳ `lessonIds`, NOT `lessonId` (2026-09-05). A step carries an ORDERED
+    // LIST since the owner asked for two videos on one row, and the picker
+    // APPENDS to it — so a one-video step is a one-element list.
     expect(
-      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonId: string } } }).steps
-        .accounts.lessonId,
-    ).toBe("clx-lesson-1");
+      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonIds: string[] } } }).steps
+        .accounts.lessonIds,
+    ).toEqual(["clx-lesson-1"]);
   });
 
   it("spells out what the attached lesson carries on the collapsed row", async () => {

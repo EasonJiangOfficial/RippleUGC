@@ -126,8 +126,11 @@ describe("resolveCreatorStepMedia", () => {
       steps: { publish: { lessonId: "lesson-1" } },
     });
 
-    const m = media.get("publish");
+    // ONE ENTRY PER LESSON since 2026-09-05 (owner: *"you can have both videos
+    // here"*), so a one-lesson step is a one-element list.
+    const m = media.get("publish")?.[0];
     expect(m).toBeDefined();
+    expect(media.get("publish")).toHaveLength(1);
     expect(m!.title).toBe("How to connect Instagram");
     expect(m!.videoUrl).toBe("signed:lessons/web.mp4");
     expect(m!.pdfUrl).toBe("signed:lessons/checklist.pdf");
@@ -149,7 +152,7 @@ describe("resolveCreatorStepMedia", () => {
     const media = await resolveCreatorStepMedia({
       steps: { publish: { lessonId: "lesson-1" } },
     });
-    const m = media.get("publish")!;
+    const m = media.get("publish")![0];
     expect(m.videoUrl).toBe("signed:lessons/web.mp4");
     expect(m.videoUrl).not.toBe("lessons/original.mov");
     expect(m.videoUrl).not.toBe("lessons/web.mp4");
@@ -165,7 +168,7 @@ describe("resolveCreatorStepMedia", () => {
     const media = await resolveCreatorStepMedia({
       steps: { publish: { lessonId: "lesson-1" } },
     });
-    expect(media.get("publish")!.videoUrl).toBe("signed:lessons/original.mov");
+    expect(media.get("publish")![0].videoUrl).toBe("signed:lessons/original.mov");
   });
 
   it("a signing failure costs that one asset, not the step", async () => {
@@ -175,7 +178,7 @@ describe("resolveCreatorStepMedia", () => {
       steps: { publish: { lessonId: "lesson-1" } },
     });
 
-    const m = media.get("publish")!;
+    const m = media.get("publish")![0];
     expect(m.videoUrl).toBeNull();
     expect(m.pdfUrl).toBeNull();
     expect(m.textContent).toBe("Follow along.");
@@ -217,8 +220,8 @@ describe("resolveCreatorStepMedia", () => {
       },
     });
 
-    expect(media.get("publish")!.videoUrl).toBe("signed:lessons/web.mp4");
-    expect(media.get("accounts")!.videoUrl).toBe("signed:lessons/web.mp4");
+    expect(media.get("publish")![0].videoUrl).toBe("signed:lessons/web.mp4");
+    expect(media.get("accounts")![0].videoUrl).toBe("signed:lessons/web.mp4");
     expect(mocks.prisma.lesson.findMany.mock.calls[0][0].where.id.in).toEqual(["lesson-1"]);
     expect(mocks.createSignedDownloadUrl).toHaveBeenCalledTimes(2);
   });
@@ -231,31 +234,114 @@ describe("resolveCreatorStepMedia", () => {
  * they can't watch ahead."* Hiding a locked row's player client-side is not
  * enough — a signed Supabase URL in the payload is a bearer token, and anyone
  * reading the JSON has the video. So a locked step's asset is never signed.
+ *
+ * ⛳ MOVED 2026-09-05, AND THE MOVE IS THE COURSE PAGE. The single
+ * `allowedStepIds` set became `{ sign, only }`, because owner ruling 4 — *"they
+ * click on the video and it takes them to a page with course videos for how to
+ * use ripple"* — needs a locked step's lesson TITLE and LENGTH to draw the
+ * padlocked row, and neither of those is a URL. So "locked" stopped meaning
+ * ABSENT and started meaning UNSIGNED, which is the stronger statement: the
+ * entry is in the payload and there is still nothing playable in it.
+ *
+ * ⛳ AND `sign` WENT PER-LESSON THE SAME DAY, which is why every case here
+ * passes a Map rather than a Set. A step carries an ORDERED list now, and while
+ * the set was keyed by STEP a signable step signed ALL of its lessons — so the
+ * second lesson of an open step arrived with a live URL beside its own
+ * `locked: true`. See the "a LOCKED LESSON inside an unlocked step" case.
  */
 describe("resolveCreatorStepMedia — locked steps are never signed", () => {
   const twoSteps = {
     steps: { accounts: { lessonId: "lesson-1" }, publish: { lessonId: "lesson-1" } },
   };
 
-  it("signs only the steps the sequence allows", async () => {
-    const media = await resolveCreatorStepMedia(twoSteps, new Set(["accounts"]));
+  it("signs only the steps the sequence allows, and hands the rest a padlock", async () => {
+    const media = await resolveCreatorStepMedia(twoSteps, {
+      sign: new Map([["accounts", new Set(["lesson-1"])]]),
+    });
+
+    expect(media.get("accounts")![0].videoUrl).toBe("signed:lessons/web.mp4");
+
+    // The locked step is PRESENT — the course page draws its row — and holds
+    // nothing it could be played or read from.
+    const locked = media.get("publish")![0];
+    expect(locked.title).toBe("How to connect Instagram");
+    expect(locked.durationSec).toBe(154);
+    expect(locked.videoUrl).toBeNull();
+    expect(locked.pdfUrl).toBeNull();
+    expect(locked.textContent).toBeNull();
+    expect(locked.links).toEqual([]);
+    expect(locked.resources).toEqual([]);
+  });
+
+  it("an ALL-locked set signs nothing at all", async () => {
+    const media = await resolveCreatorStepMedia(twoSteps, { sign: new Map() });
+
+    expect(media.get("accounts")![0].videoUrl).toBeNull();
+    expect(media.get("publish")![0].videoUrl).toBeNull();
+    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  /**
+   * ⛳ THE INTRA-STEP HALF OF THE SAME RULE, AND IT WAS A LIVE HOLE UNTIL
+   * 2026-09-05.
+   *
+   * `sign` was a set of STEP ids, so every lesson on an unlocked step was
+   * signed — including one the builder had marked `locked: true` because the
+   * lesson before it was unfinished. Measured on a real account with the
+   * `credits` step `current`: lesson 2 came back `locked: true` with a URL that
+   * answered 206 with 1024 bytes of video from bare node, no cookie. The play,
+   * progress and finish routes 403 it, so the sequence could not be COMPLETED
+   * out of order — it could only be WATCHED out of order, which is exactly what
+   * *"they can't watch ahead"* forbids.
+   *
+   * The lesson entry is still PRESENT, for the same reason a locked step's is:
+   * the course page draws a padlocked row from its title and length.
+   */
+  it("a LOCKED LESSON inside an unlocked step is present but unsigned", async () => {
+    mocks.prisma.lesson.findMany.mockResolvedValue([
+      LESSON,
+      { ...LESSON, id: "lesson-2", title: "Second lesson", videoRenditionPath: "lessons/two.mp4" },
+    ]);
+
+    const media = await resolveCreatorStepMedia(
+      { steps: { credits: { lessonIds: ["lesson-1", "lesson-2"] } } },
+      // What `getCreatorOnboardingRoadmap` builds: the step is open, lesson 1
+      // is the one that may be played, lesson 2 waits for it.
+      { sign: new Map([["credits", new Set(["lesson-1"])]]) },
+    );
+
+    const [first, second] = media.get("credits")!;
+    expect(first.videoUrl).toBe("signed:lessons/web.mp4");
+    expect(second.title).toBe("Second lesson");
+    expect(second.durationSec).toBe(154);
+    expect(second.videoUrl).toBeNull();
+    expect(second.pdfUrl).toBeNull();
+    expect(second.textContent).toBeNull();
+    expect(second.links).toEqual([]);
+    expect(second.resources).toEqual([]);
+    // And nothing was signed for it either — the cost tracks what may be opened.
+    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalledWith("lessons/two.mp4");
+  });
+
+  it("`only` scopes the RESOLVE — a step this creator's plan skips is never queried", async () => {
+    const media = await resolveCreatorStepMedia(twoSteps, { only: new Set(["accounts"]) });
 
     expect(media.has("accounts")).toBe(true);
     expect(media.has("publish")).toBe(false);
   });
 
-  it("an ALL-locked set does not touch the database at all", async () => {
-    const media = await resolveCreatorStepMedia(twoSteps, new Set());
+  it("an empty `only` does not touch the database at all", async () => {
+    const media = await resolveCreatorStepMedia(twoSteps, { only: new Set() });
 
     expect(media).toEqual(new Map());
     expect(mocks.prisma.lesson.findMany).not.toHaveBeenCalled();
     expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
   });
 
-  it("an ABSENT set means every step — the admin and fixture callers are unchanged", async () => {
+  it("an ABSENT set means every step, signed — the admin and fixture callers are unchanged", async () => {
     const media = await resolveCreatorStepMedia(twoSteps);
 
-    expect(media.has("accounts")).toBe(true);
-    expect(media.has("publish")).toBe(true);
+    expect(media.get("accounts")![0].videoUrl).toBe("signed:lessons/web.mp4");
+    expect(media.get("publish")![0].videoUrl).toBe("signed:lessons/web.mp4");
   });
 });

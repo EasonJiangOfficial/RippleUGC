@@ -220,10 +220,15 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
     fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
     await waitFor(() => expect(lastBody("/api/admin/settings", "PATCH")).not.toBeNull());
     const body = lastBody("/api/admin/settings", "PATCH")!;
+    // ⛳ `lessonIds`, NOT `lessonId` (2026-09-05). A step carries an ORDERED
+    // LIST since the owner asked for two videos on one row (*"have both the
+    // credits video and the boosted video under that"*), and the admin tab
+    // writes only the list — leaving a stale single field behind would be a
+    // second, invisible answer to "what does this step play".
     expect(
-      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonId: string } } }).steps.accounts
-        .lessonId,
-    ).toBe(NEW_LESSON_ID);
+      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonIds: string[] } } }).steps
+        .accounts.lessonIds,
+    ).toEqual([NEW_LESSON_ID]);
   });
 
   it("a failed upload leaves NO half-created lesson attached to the step", async () => {
@@ -346,16 +351,23 @@ describe("a roadmap step can carry media uploaded right on the step", () => {
     await openAccountsStep();
     // The picker is DEMOTED behind a disclosure now: uploading is the primary
     // action, reusing existing material is the secondary one.
-    fireEvent.click(await screen.findByRole("button", { name: /library instead/i }));
+    // ⛳ ITS LABEL CHANGED 2026-09-05 from "instead" to "Add": it APPENDS to
+    // the step's ordered list rather than replacing what is on it.
+    fireEvent.click(await screen.findByRole("button", { name: /from ripple's library/i }));
     const select = await screen.findByTestId("creator-roadmap-accounts-lessonId");
     fireEvent.change(select, { target: { value: "clx-reusable" } });
 
     fireEvent.click(screen.getByRole("button", { name: /save roadmap/i }));
     await waitFor(() => expect(lastBody("/api/admin/settings", "PATCH")).not.toBeNull());
     const body = lastBody("/api/admin/settings", "PATCH")!;
+    // ⛳ `lessonIds`, NOT `lessonId` (2026-09-05). A step carries an ORDERED
+    // LIST since the owner asked for two videos on one row (*"have both the
+    // credits video and the boosted video under that"*), and the admin tab
+    // writes only the list — leaving a stale single field behind would be a
+    // second, invisible answer to "what does this step play".
     expect(
-      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonId: string } } }).steps.accounts
-        .lessonId,
-    ).toBe("clx-reusable");
+      (body.creatorRoadmapOverrides as { steps: { accounts: { lessonIds: string[] } } }).steps
+        .accounts.lessonIds,
+    ).toEqual(["clx-reusable"]);
   });
 });

@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 /**
- * The onboarding page's two owner-requested behaviours (2026-08-26):
- * confetti ONCE when a finished creator comes back, and a button that puts the
- * page away without touching what the roadmap actually reports.
+ * The onboarding page's behaviour: confetti ONCE when a finished creator comes
+ * back (owner, 2026-08-26), and a page that is ALWAYS the roadmap.
+ *
+ * ⛳ THE "PUT AWAY" CASES MOVED TO THE 2026-09-04 RULING, not deleted. Owner:
+ * *"everyone should get the onboarding roadmap page, people who are already
+ * onboarded too"*, and the next day *"wheres onboarding in the nav bar"*. What
+ * they used to assert — an empty container once put away — became a live blank
+ * page the moment `app/roadmap/page.tsx` lost its redirect, because that
+ * redirect was the early return's whole stated precondition. They now assert
+ * the opposite, and the button they pressed is gone with the stamp's last job.
+ * See `CreatorRoadmapPageBody`'s own docblock.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -15,10 +23,8 @@ import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-
 vi.mock("../CreatorOnboardingRoadmapCard", () => ({
   CreatorOnboardingRoadmapCard: () => <div data-testid="roadmap-card" />,
 }));
-// The dismissal LEAVES the page now (matching the editor's `putAway`): the
-// early return below renders nothing, and app/roadmap/page.tsx only redirects a
-// dismissed creator on a SERVER render, so without this the creator sat on a
-// blank page.
+// Kept only so `next/navigation` resolves for anything this tree imports. The
+// page no longer navigates: there is nothing left to leave for.
 const routerReplace = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: routerReplace, push: vi.fn(), refresh: vi.fn() }),
@@ -125,55 +131,60 @@ describe("CreatorRoadmapPageBody — the celebration", () => {
   });
 });
 
-describe("CreatorRoadmapPageBody — the dismissal", () => {
-  it("hides the checklist and persists the dismissal", async () => {
-    const user = userEvent.setup();
+describe("CreatorRoadmapPageBody — put away hides NOTHING", () => {
+  /**
+   * ⛔ THE BLANK PAGE. This case is the inversion of "renders NOTHING once put
+   * away", and it is written from a browser drive, not from the fixture: as a
+   * MANUAL/MAX creator at 100% I pressed the product's own "Put onboarding
+   * away", reloaded /roadmap, and got a `<main>` with 106 characters of HTML
+   * and zero text while the sidebar still highlighted "Onboarding".
+   *
+   * The old assertion was not wrong when it was written — `app/roadmap/page.tsx`
+   * redirected a dismissed creator away before this component was reached, and
+   * its comment said so. The redirect was deleted by the 2026-09-04 ruling and
+   * the early return was not, so a green test went on green-lighting a page
+   * that had stopped working.
+   */
+  it("renders the FULL roadmap to a creator who put it away", () => {
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: true } })}
+      />,
+    );
+    expect(screen.getByTestId("roadmap-card")).toBeTruthy();
+    expect(screen.getByTestId("roadmap-celebration")).toBeTruthy();
+    // …and the way to the course from a page with no open step row.
+    expect(screen.getByTestId("roadmap-course-link").getAttribute("href")).toBe(
+      "/roadmap/course",
+    );
+  });
+
+  it("offers no put-away button at all — the stamp drives nothing a creator sees", () => {
+    // `roadmapDismissedAt` drove three things: this component's early return,
+    // the Sidebar row and the /roadmap redirect. The 2026-09-04 ruling deleted
+    // the last two, and the dashboard card never read it (it self-hides at
+    // `done >= total`). A button whose only effect was the blank page above is
+    // the defect, not the feature.
     render(
       <CreatorRoadmapPageBody
         roadmap={roadmapFixture({ display: { celebrated: true, dismissed: false } })}
       />,
     );
-    await user.click(screen.getByTestId("roadmap-dismiss"));
-    await waitFor(() => expect(screen.queryByTestId("roadmap-card")).toBeNull());
-    expect(patchBodies()).toContainEqual({ roadmapDismissed: true });
+    expect(screen.queryByTestId("roadmap-dismiss")).toBeNull();
+    expect(screen.queryByRole("button", { name: /put onboarding away/i })).toBeNull();
+    // Nothing is written either: the only PATCH this page still makes is the
+    // celebration stamp, and this fixture has already celebrated.
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(routerReplace).not.toHaveBeenCalled();
   });
 
-  it("renders NOTHING once put away, not a farewell card", () => {
-    // ⚠️ RE-EXPRESSED 2026-08-28. This asserted a "You put this away" page with
-    // a bring-it-back button, and the owner was shown exactly that: *"you
-    // misunderstand me, after onboaridng is put away the onboarding page
-    // sho8uld no longer show up"*. A placeholder explaining its own absence IS
-    // the page still showing up.
-    //
-    // `app/roadmap/page.tsx` now redirects a dismissed creator to /dashboard
-    // before this component is reached, so this branch only fires in the same
-    // tick as an optimistic dismissal — the press, before the router moves.
-    // It must render nothing rather than flash a card on the way out.
-    const { container } = render(
-      <CreatorRoadmapPageBody
-        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: true } })}
-      />,
-    );
-    expect(container).toBeEmptyDOMElement();
-    expect(screen.queryByTestId("roadmap-card")).toBeNull();
-    expect(screen.queryByTestId("confetti")).toBeNull();
-    // The undo moved to Settings -> Setup Guide, because this page is the thing
-    // being removed and cannot host its own way back.
-    expect(screen.queryByRole("button", { name: /bring onboarding back/i })).toBeNull();
-  });
-
-  it("still shows the list to a DISMISSED creator whose roadmap re-opened", async () => {
+  it("still shows the list to a DISMISSED creator whose roadmap re-opened", () => {
     // ⛳ THE BLANK-PAGE PING-PONG, reproduced live 2026-08-31 on a real local
     // account: onboarding had been put away, then the Discord step started
-    // applying (the deployment configured DISCORD_BOT_TOKEN +
-    // DISCORD_COMMUNITY_GUILD_ID), so `nextStep` was non-null again.
-    // AppLayout bounced /dashboard -> /roadmap and the page redirected
-    // /roadmap -> /dashboard, so the creator was served an empty content area
-    // and could not use the product.
-    //
-    // `app/roadmap/page.tsx` now only redirects a dismissed creator who is
-    // FINISHED, so an unfinished one reaches this component on purpose - and
-    // it must render the honest checklist, not the same blank page.
+    // applying, so `nextStep` was non-null again. AppLayout bounced /dashboard
+    // -> /roadmap and the page redirected /roadmap -> /dashboard, so the
+    // creator was served an empty content area and could not use the product.
+    // Both halves are gone now; this pins the honest checklist either way.
     render(
       <CreatorRoadmapPageBody
         roadmap={roadmapFixture({
@@ -187,36 +198,7 @@ describe("CreatorRoadmapPageBody — the dismissal", () => {
       />,
     );
     expect(screen.getByTestId("roadmap-card")).toBeTruthy();
-    // Not finished, so neither the celebration nor the put-away button belongs.
+    // Not finished, so no celebration — that half is unchanged.
     expect(screen.queryByTestId("roadmap-celebration")).toBeNull();
-    expect(screen.queryByTestId("roadmap-dismiss")).toBeNull();
-  });
-
-  it("rolls the optimistic hide back when the write fails", async () => {
-    fetchMock.mockResolvedValue({ ok: false });
-    const user = userEvent.setup();
-    render(
-      <CreatorRoadmapPageBody
-        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: false } })}
-      />,
-    );
-    await user.click(screen.getByTestId("roadmap-dismiss"));
-    // A dismissal the server never stored must not look stored: the next page
-    // load would bring the checklist straight back and read as a broken button.
-    await waitFor(() => expect(screen.getByTestId("roadmap-card")).toBeTruthy());
-    // ...and it must not navigate away either. Leaving on a write that failed
-    // would tell the creator the page is gone when it is not.
-    expect(routerReplace).not.toHaveBeenCalled();
-  });
-
-  it("leaves the page once the dismissal is accepted", async () => {
-    const user = userEvent.setup();
-    render(
-      <CreatorRoadmapPageBody
-        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: false } })}
-      />,
-    );
-    await user.click(screen.getByTestId("roadmap-dismiss"));
-    await waitFor(() => expect(routerReplace).toHaveBeenCalledWith("/dashboard"));
   });
 });

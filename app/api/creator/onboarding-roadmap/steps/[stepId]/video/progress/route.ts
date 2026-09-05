@@ -30,6 +30,8 @@ import {
 
 const schema = z.object({
   positionSec: z.number().int().min(0).max(86400),
+  /** WHICH lesson on the step. Absent ⇒ the first one. See the play route. */
+  lessonId: z.string().min(1).max(128).optional(),
 });
 
 async function postHandler(
@@ -37,12 +39,8 @@ async function postHandler(
   ctx: { params: Promise<{ stepId: string }> },
 ) {
   const { stepId } = await ctx.params;
-  const resolved = await resolveCreatorStepVideo(stepId);
-  if (!resolved.ok) return resolved.response;
-  const readOnly = refuseImpersonatedWrite(resolved.ctx);
-  if (readOnly) return readOnly;
-  const { userId, lessonId, lesson, progress } = resolved.ctx;
-
+  // The body is parsed BEFORE the roadmap read, because it names which lesson
+  // the roadmap is being asked about.
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json(
@@ -51,6 +49,12 @@ async function postHandler(
     );
   }
   const { positionSec } = parsed.data;
+
+  const resolved = await resolveCreatorStepVideo(stepId, parsed.data.lessonId);
+  if (!resolved.ok) return resolved.response;
+  const readOnly = refuseImpersonatedWrite(resolved.ctx);
+  if (readOnly) return readOnly;
+  const { userId, lessonId, lesson, progress } = resolved.ctx;
 
   const now = new Date();
   // The mark the SERVER is willing to believe on this write: never below what

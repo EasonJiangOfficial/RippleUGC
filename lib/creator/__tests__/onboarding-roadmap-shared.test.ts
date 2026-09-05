@@ -113,9 +113,22 @@ describe("buildCreatorOnboardingRoadmap", () => {
     // ⛳ "finances" JOINED 2026-09-05 (owner, handing over `finances.mp4`:
     // *"you might need to make more steps on onboarding for some of these"*).
     // EVERY plan gets it — getting paid is not a tier feature — so it lands on
-    // the FREE list too. "credits" does not: FREE is not credit-metered, so
-    // that step is skipped exactly the way "editing" is.
-    expect(countableIds(free)).toEqual(["campaign", "accounts", "inspiration", "finances"]);
+    // the FREE list too.
+    //
+    // ⛳ SO DOES "credits", SINCE LATER THE SAME DAY, AND THIS LINE MOVED WITH
+    // THE RULING. It used to be absent here: FREE is not credit-metered, so the
+    // step was skipped exactly the way "editing" is. The owner then renamed it
+    // *"How boosted versus normal UGC deals and credits work"* and gave it the
+    // boosted lesson as well, which is plan-neutral — skipping the step would
+    // hide that video from every LITE and FREE creator. Only the COMPLETION
+    // predicate is plan-keyed now, so the step is countable on every plan.
+    expect(countableIds(free)).toEqual([
+      "credits",
+      "campaign",
+      "accounts",
+      "inspiration",
+      "finances",
+    ]);
     // ⛳ CHANGED 2026-09-04, AND THE OLD LINE WAS `expect(free.steps.map(...))
     // .toEqual(pro.steps.map(...))`. Owner, verbatim: *"I need to add, chekc out
     // editing page to it for pro and max plan"* — so a tier-keyed step is back
@@ -127,19 +140,18 @@ describe("buildCreatorOnboardingRoadmap", () => {
     // The property is now the TIGHTER one: the two lists differ by EXACTLY the
     // editing step and nothing else. A second tier-keyed step, or a tier
     // difference anywhere else, still fails here.
-    // ⚠️ TWO tier-keyed steps since 2026-09-05, not one, and they are keyed on
-    // DIFFERENT questions: "editing" on whether the plan includes the feature
-    // (`isLiteEditingLocked`), "credits" on whether the plan is inside the
-    // credit system at all (`isCreditMeteredPlan`; owner spec Q8: *"LITE isn't
-    // credit-metered at all"*). The property this case really pins is
-    // unchanged — the tiers differ by EXACTLY the plan-keyed steps and nothing
-    // else.
+    // ⛳ BACK TO ONE TIER-KEYED STEP (2026-09-05, later the same day). For a
+    // few hours there were two: "credits" was `skipped` outside the credit
+    // system. The owner's rename put a plan-neutral lesson on it, so the step
+    // now applies to every tier and only "editing" differs by plan. The
+    // property this case really pins is unchanged — the tiers differ by EXACTLY
+    // the plan-keyed step and nothing else.
     expect(countableIds(pro)).toEqual([
+      "credits",
       "campaign",
       "accounts",
       "inspiration",
       "editing",
-      "credits",
       "finances",
     ]);
     // The step ROW is built for every tier — `skipped` is what differs, and
@@ -147,20 +159,16 @@ describe("buildCreatorOnboardingRoadmap", () => {
     // the id lists still match, and the ONE difference is this flag.
     expect(pro.steps.map((s) => s.id)).toEqual(free.steps.map((s) => s.id));
     expect(
-      pro.steps
-        .filter((s) => s.id !== "editing" && s.id !== "credits")
-        .map((s) => `${s.id}:${s.skipped}`),
+      pro.steps.filter((s) => s.id !== "editing").map((s) => `${s.id}:${s.skipped}`),
     ).toEqual(
-      free.steps
-        .filter((s) => s.id !== "editing" && s.id !== "credits")
-        .map((s) => `${s.id}:${s.skipped}`),
+      free.steps.filter((s) => s.id !== "editing").map((s) => `${s.id}:${s.skipped}`),
     );
     expect(free.steps.find((s) => s.id === "editing")?.skipped).toBe(true);
     expect(pro.steps.find((s) => s.id === "editing")?.skipped).toBe(false);
-    // ⛳ THE SECOND PLAN-KEYED STEP (2026-09-05), asserted the same way and in
-    // the same direction: built for every tier, `skipped` on the tiers that are
-    // outside the credit system. FREE is one of those, PRO is not.
-    expect(free.steps.find((s) => s.id === "credits")?.skipped).toBe(true);
+    // ⛳ INVERTED 2026-09-05: "credits" is NOT skipped on any plan any more.
+    // Pinned in both directions so a re-added `skipped: !isCreditMeteredPlan`
+    // fails here rather than quietly hiding the boosted video from LITE.
+    expect(free.steps.find((s) => s.id === "credits")?.skipped).toBe(false);
     expect(pro.steps.find((s) => s.id === "credits")?.skipped).toBe(false);
   });
 
@@ -921,7 +929,7 @@ describe("the discord onboarding step (the surviving half of the 2026-08-08 pair
     discordJoinConfigured: true,
   };
 
-  it("orders the steps discord → campaign → accounts → inspiration → publish", () => {
+  it("orders the steps discord → credits → campaign → accounts → inspiration → publish", () => {
     // The ORDER is the product decision, not an implementation detail: the
     // owner tied Discord to account creation ("when they create a new account,
     // force them to join the discord") and the partner call to campaign
@@ -961,13 +969,19 @@ describe("the discord onboarding step (the surviving half of the 2026-08-08 pair
     // onboarding items ... you might need to make more steps on onboarding for
     // some of these"*. `credits.mp4` and `finances.mp4` had no step, so they
     // got one each, both between "editing" and "publish".
+    // ⛳ "credits" THEN MOVED TO SECOND, LATER THE SAME DAY, and its position is
+    // now a ruling in its own right. Owner, walking their own onboarding:
+    // *"For this step rename it to How boosted versus normal UGC deals and
+    // credits work: have both the credits video and the boosted video under
+    // that. Move this step above the campaign creation thing."* It teaches what
+    // a UGC deal IS, so it has to come before the row that says to set one up.
     expect(r.steps.map((s) => s.id)).toEqual([
       "discord",
+      "credits",
       "campaign",
       "accounts",
       "inspiration",
       "editing",
-      "credits",
       "finances",
       "publish",
     ]);
@@ -1009,6 +1023,10 @@ describe("the discord onboarding step (the surviving half of the 2026-08-08 pair
     );
     expect(countableIds(r)).toEqual([
       "discord",
+      // ⛳ SECOND SINCE 2026-09-05, and countable on EVERY plan since the same
+      // day: the step stopped being plan-skipped when it gained the
+      // plan-neutral boosted lesson.
+      "credits",
       "campaign",
       "accounts",
       "inspiration",
@@ -1017,10 +1035,7 @@ describe("the discord onboarding step (the surviving half of the 2026-08-08 pair
       // and max plan"*. On LITE/FREE it is skipped, so it never lengthens their
       // denominator; see onboarding-roadmap-server.test.ts for that half.
       "editing",
-      // ⛳ ADDED 2026-09-05 with their videos. "credits" is countable on this
-      // PRO fixture because PRO is credit-metered; "finances" is countable on
-      // every plan.
-      "credits",
+      // ⛳ ADDED 2026-09-05 with its video, countable on every plan.
       "finances",
     ]);
     expect(r.total).toBe(countableIds(r).length);
@@ -1153,16 +1168,21 @@ describe("attachMediaToRoadmap — presentation only, never a completion signal"
   });
 
   it("hangs material on the matching step AND re-points nextStep at that same object", () => {
+    // ⛳ `creditsVisited` ADDED 2026-09-05 — fixture upkeep, not a change of
+    // subject. The "credits" step moved to SECOND that day, so without it the
+    // first incomplete step is "credits" and every `nextStep` assertion below
+    // would be a statement about the wrong row. The subject is still
+    // `attachMediaToRoadmap`.
     const roadmap = buildCreatorOnboardingRoadmap(
-      { ...base, campaignCount: 1, accountCount: 0 },
+      { ...base, campaignCount: 1, accountCount: 0, creditsVisited: true },
       "PRO",
     );
     expect(roadmap.nextStep?.id).toBe("accounts");
 
-    const merged = attachMediaToRoadmap(roadmap, new Map([["accounts", media]]));
+    const merged = attachMediaToRoadmap(roadmap, new Map([["accounts", [media]]]));
     const accounts = merged.steps.find((s) => s.id === "accounts");
-    expect(accounts?.media).toEqual(media);
-    expect(merged.nextStep?.media).toEqual(media);
+    expect(accounts?.media).toEqual([media]);
+    expect(merged.nextStep?.media).toEqual([media]);
     expect(merged.nextStep).toBe(accounts);
     expect(merged.pct).toBe(roadmap.pct);
     expect(merged.nextStep?.id).toBe("accounts");
@@ -1171,59 +1191,13 @@ describe("attachMediaToRoadmap — presentation only, never a completion signal"
 
   it("a step with no matching media is unchanged, including nextStep", () => {
     const roadmap = buildCreatorOnboardingRoadmap(
-      { ...base, campaignCount: 1, accountCount: 0 },
+      { ...base, campaignCount: 1, accountCount: 0, creditsVisited: true },
       "PRO",
     );
-    const merged = attachMediaToRoadmap(roadmap, new Map([["publish", media]]));
+    const merged = attachMediaToRoadmap(roadmap, new Map([["publish", [media]]]));
     expect(merged.steps.find((s) => s.id === "accounts")?.media).toBeUndefined();
     expect(merged.nextStep?.media).toBeUndefined();
-    expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual(media);
-  });
-});
-
-describe("attachMediaToRoadmap — presentation only, never a completion signal", () => {
-  const media: CreatorStepMedia = {
-    lessonId: "lesson-1",
-    title: "How to connect Instagram",
-    videoUrl: "https://signed.example/web.mp4",
-    durationSec: 154,
-    pdfUrl: null,
-    textContent: null,
-    links: [],
-    resources: [],
-  };
-
-  it("returns the same object when nothing is attached", () => {
-    const roadmap = buildCreatorOnboardingRoadmap(base, "PRO");
-    expect(attachMediaToRoadmap(roadmap, new Map())).toBe(roadmap);
-  });
-
-  it("hangs material on the matching step AND re-points nextStep at that same object", () => {
-    const roadmap = buildCreatorOnboardingRoadmap(
-      { ...base, campaignCount: 1, accountCount: 0 },
-      "PRO",
-    );
-    expect(roadmap.nextStep?.id).toBe("accounts");
-
-    const merged = attachMediaToRoadmap(roadmap, new Map([["accounts", media]]));
-    const accounts = merged.steps.find((s) => s.id === "accounts");
-    expect(accounts?.media).toEqual(media);
-    expect(merged.nextStep?.media).toEqual(media);
-    expect(merged.nextStep).toBe(accounts);
-    expect(merged.pct).toBe(roadmap.pct);
-    expect(merged.nextStep?.id).toBe("accounts");
-    expect(merged.done).toBe(roadmap.done);
-  });
-
-  it("a step with no matching media is unchanged, including nextStep", () => {
-    const roadmap = buildCreatorOnboardingRoadmap(
-      { ...base, campaignCount: 1, accountCount: 0 },
-      "PRO",
-    );
-    const merged = attachMediaToRoadmap(roadmap, new Map([["publish", media]]));
-    expect(merged.steps.find((s) => s.id === "accounts")?.media).toBeUndefined();
-    expect(merged.nextStep?.media).toBeUndefined();
-    expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual(media);
+    expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual([media]);
   });
 });
 
@@ -1250,34 +1224,77 @@ describe("the credits and finances onboarding steps", () => {
     editingVisited: true,
   };
 
-  it("sit between editing and publish, in that order", () => {
+  it("credits sits second, immediately above campaign; finances between editing and publish", () => {
+    // ⛳ MOVED 2026-09-05, LATER THE SAME DAY IT WAS ADDED. Both steps landed
+    // between "editing" and "publish" that morning. Then the owner walked their
+    // own onboarding and said, at the credits row: *"For this step rename it to
+    // How boosted versus normal UGC deals and credits work: have both the
+    // credits video and the boosted video under that. Move this step above the
+    // campaign creation thing."*
+    //
+    // The POSITION is the ruling, not an implementation detail: the step now
+    // teaches what a boosted UGC deal is, so it has to be read before the row
+    // that says to set one up. "finances" did not move.
     const ids = buildCreatorOnboardingRoadmap(configured, "PRO").steps.map((s) => s.id);
-    expect(ids.slice(ids.indexOf("editing"))).toEqual([
-      "editing",
-      "credits",
-      "finances",
-      "publish",
-    ]);
+    expect(ids.indexOf("credits")).toBe(ids.indexOf("campaign") - 1);
+    expect(ids.indexOf("discord")).toBe(ids.indexOf("credits") - 1);
+    expect(ids.slice(ids.indexOf("editing"))).toEqual(["editing", "finances", "publish"]);
   });
 
-  it("credits applies on the CREDIT-METERED plans and is absent everywhere else", () => {
-    // ⚠️ A DIFFERENT PREDICATE FROM `editing`'s, AND THEY DISAGREE ABOUT ADMIN.
-    // `isLiteEditingLocked` leaves ADMIN open (they run the marketplace);
-    // `isCreditMeteredPlan` is PRO/MAX only, because an admin is never charged.
-    // The checklist agrees with the credit system rather than inventing a third
-    // answer about who credits are for. Owner spec Q8: *"LITE isn't
-    // credit-metered at all"*.
-    for (const plan of ["PRO", "MAX"] as const) {
+  it("credits is RENAMED, and says what both of its videos are about", () => {
+    // Owner, verbatim, and this is the string a creator reads: *"rename it to
+    // How boosted versus normal UGC deals and credits work"*.
+    const step = buildCreatorOnboardingRoadmap(configured, "PRO").steps.find(
+      (s) => s.id === "credits",
+    );
+    expect(step?.title).toBe("How boosted versus normal UGC deals and credits work");
+    // The old copy described the credits half only, so it moved with the title.
+    expect(step?.description).not.toBe(
+      "What you have, what a post and an edit cost, and how to buy more.",
+    );
+    expect(step?.description).toMatch(/boosted/i);
+    expect(step?.description).toMatch(/credits/i);
+  });
+
+  it("credits applies on EVERY plan — only its COMPLETION is credit-metered", () => {
+    // ⛔ THIS CASE IS INVERTED FROM THE ONE IT REPLACES, AND THE INVERSION IS
+    // THE RULING. It used to assert `skipped: true` on LITE, FREE and ADMIN —
+    // owner spec Q8, *"LITE isn't credit-metered at all"* — which was right
+    // while the step was only about credits.
+    //
+    // The owner then renamed it *"How boosted versus normal UGC deals and
+    // credits work"* and put the boosted lesson on it. That half is
+    // plan-neutral AND it is the second thing a creator meets, so skipping the
+    // step would hide it from every LITE creator entirely. The step therefore
+    // applies to everyone; what stayed plan-keyed is the PREDICATE.
+    for (const plan of ["PRO", "MAX", "LITE", "FREE", "ADMIN"] as const) {
       const r = buildCreatorOnboardingRoadmap(configured, plan);
       expect(r.steps.find((s) => s.id === "credits")?.skipped, plan).toBe(false);
       expect(countableIds(r), plan).toContain("credits");
     }
+
+    // METERED: /credits still has to be opened. `configured` does not visit it.
+    for (const plan of ["PRO", "MAX"] as const) {
+      const r = buildCreatorOnboardingRoadmap(configured, plan);
+      expect(r.steps.find((s) => s.id === "credits")?.completed, plan).toBe(false);
+      const visited = buildCreatorOnboardingRoadmap({ ...configured, creditsVisited: true }, plan);
+      expect(visited.steps.find((s) => s.id === "credits")?.completed, plan).toBe(true);
+    }
+
+    // NOT METERED: there is nothing on /credits for them, so the lessons alone
+    // finish it. ⚠️ NOT A FREE TICK — with lessons attached the walk still
+    // holds the step until every required one is watched; that half is pinned
+    // in onboarding-roadmap-sequence.test.ts. With none attached it completes
+    // immediately, which is the honest answer for a step with nothing left to
+    // ask. What matters here is that NO creator is stranded on it.
+    // ⚠️ ULTRA is deliberately absent, and its absence is not a coverage gap.
+    // The old `skipped` docblock named it because `isCreditMeteredPlan` takes
+    // the full Prisma `Plan`, but `buildCreatorOnboardingRoadmap` takes
+    // `CreatorPlan` = "FREE" | "LITE" | "PRO" | "MAX" | "ADMIN", so an ULTRA
+    // plan cannot reach this function at all. Passing it here only type-errors.
     for (const plan of ["LITE", "FREE", "ADMIN"] as const) {
       const r = buildCreatorOnboardingRoadmap(configured, plan);
-      // ABSENT, not "shown and unticked" — `skipped` keeps it out of the card
-      // AND out of the denominator, so those creators still reach 100%.
-      expect(r.steps.find((s) => s.id === "credits")?.skipped, plan).toBe(true);
-      expect(countableIds(r), plan).not.toContain("credits");
+      expect(r.steps.find((s) => s.id === "credits")?.completed, plan).toBe(true);
       expect(r.nextStep?.id, plan).not.toBe("credits");
     }
   });
@@ -1297,6 +1314,10 @@ describe("the credits and finances onboarding steps", () => {
 
     const half = buildCreatorOnboardingRoadmap({ ...configured, creditsVisited: true }, "MAX");
     expect(half.steps.find((s) => s.id === "credits")?.completed).toBe(true);
+    // ⛳ WAS "finances". "credits" moved to SECOND on 2026-09-05, so the row
+    // after it is no longer the one that follows it in the code literal — every
+    // step between them is already complete on this fixture, which is why the
+    // next outstanding row is still "finances".
     expect(half.nextStep?.id).toBe("finances");
 
     const all = buildCreatorOnboardingRoadmap(
@@ -1373,7 +1394,7 @@ describe("the editing onboarding step", () => {
     financesVisited: true,
   };
 
-  it("sits after inspiration, and before the two steps added with their videos", () => {
+  it("sits after inspiration, and before finances and publish", () => {
     const ids = buildCreatorOnboardingRoadmap(configured, "PRO").steps.map((s) => s.id);
     expect(ids.indexOf("editing")).toBe(ids.indexOf("inspiration") + 1);
     // ⛳ CHANGED 2026-09-05, AND THE OLD LINE WAS
@@ -1384,12 +1405,10 @@ describe("the editing onboarding step", () => {
     // The property this case is really about — editing comes AFTER inspiration
     // and BEFORE publishing — is unchanged and still asserted.
     expect(ids.indexOf("editing")).toBeLessThan(ids.indexOf("publish"));
-    expect(ids.slice(ids.indexOf("editing"))).toEqual([
-      "editing",
-      "credits",
-      "finances",
-      "publish",
-    ]);
+    // ⛳ "credits" LEFT THIS TAIL ON 2026-09-05, later the same day it joined
+    // it. Owner: *"Move this step above the campaign creation thing."* It now
+    // sits second, so what follows "editing" is "finances" and "publish".
+    expect(ids.slice(ids.indexOf("editing"))).toEqual(["editing", "finances", "publish"]);
   });
 
   it("applies on PRO, MAX and ADMIN, and is ABSENT on LITE and FREE", () => {
@@ -1420,10 +1439,15 @@ describe("the editing onboarding step", () => {
     const free = buildCreatorOnboardingRoadmap(configured, "FREE");
     // ⛳ "finances" ADDED 2026-09-05 — it applies to every plan, LITE included,
     // so it lengthens LITE's denominator by one and the fixture visits it
-    // below. "credits" is absent here for the same reason "editing" is: LITE is
-    // outside the credit system (owner spec Q8), so that step is skipped.
+    // below.
+    // ⛳ SO IS "credits", SINCE LATER THAT DAY. It used to be absent here for
+    // the same reason "editing" is (LITE is outside the credit system, owner
+    // spec Q8). The rename put a plan-neutral boosted lesson on it, so it
+    // applies to LITE too — and it still reaches 100%, because on an unmetered
+    // plan the step completes without a visit to /credits.
     expect(countableIds(lite)).toEqual([
       "discord",
+      "credits",
       "campaign",
       "accounts",
       "inspiration",

@@ -30,6 +30,19 @@ import { isCreditMeteredPlan } from "@/lib/credits/plans";
 // direction would be a module cycle. `import type` is erased at compile time,
 // so this pair is a type-level cycle only — which is legal and free.
 import type { CreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
+// ⛳ THE ONE READER OF BOTH LESSON FIELDS. A runtime import, unlike the type
+// above, and safe in that direction: the overrides module imports only a TYPE
+// back from here, so nothing is evaluated in a cycle.
+import { stepLessonIds } from "@/lib/creator/onboarding-roadmap-overrides";
+
+/**
+ * The `watchedAt` a lesson reports when the row says it is watched but carries
+ * no instant (a legacy row with a null `videoWatchedAt`, which is possible only
+ * if the stamp was cleared by hand). Every reader asks `!== null`; nothing
+ * renders the value, so a sentinel beats widening the type to `boolean | null`
+ * across four surfaces.
+ */
+const WATCHED_WITHOUT_STAMP = "1970-01-01T00:00:00.000Z";
 
 /**
  * Where the Discord connection card is mounted. Declared here rather than
@@ -46,6 +59,41 @@ export const DISCORD_SETTINGS_PATH = "/settings";
  * middleware all share this literal.
  */
 export const CREATOR_ROADMAP_PATH = "/roadmap";
+
+/**
+ * "How to use Ripple" — the creator-facing course page every roadmap lesson is
+ * played on (app/roadmap/course/page.tsx).
+ *
+ * Owner, 2026-09-05: *"I was thinking htey click on the video and it takes them
+ * to a page with course videos for how to use ripple."* So the roadmap row
+ * carries the POSTER and this page carries the PLAYER. It is reachable for
+ * every creator and is never locked — it is in `CREATOR_UNGATEABLE_PATHS` for
+ * the same reason `/roadmap` is: a padlock on the page the checklist sends you
+ * to is a dead end.
+ */
+export const CREATOR_ROADMAP_COURSE_PATH = "/roadmap/course";
+
+/** The course page's per-step anchor, so one row links to its own group. */
+export function creatorRoadmapCourseHref(stepId: string): string {
+  return `${CREATOR_ROADMAP_COURSE_PATH}#${stepId}`;
+}
+
+/**
+ * m:ss, or h:mm:ss past an hour. Mirrors the course pane's readout.
+ *
+ * Lives here rather than in a component because THREE surfaces print a lesson
+ * length now — the roadmap row's poster, the course page's lesson header, and
+ * `CreatorStepMediaBlock` — and three copies is how they come to disagree about
+ * what 61 seconds looks like.
+ */
+export function formatLessonDuration(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const seconds = s % 60;
+  const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
+  return `${hours > 0 ? `${hours}:` : ""}${mm}:${String(seconds).padStart(2, "0")}`;
+}
 
 // ═══ THE POSTING AND PLANNING SURFACE KEYS ══════════════════════════════════
 // `NAV_RULES` lookup is EXACT-STRING, so the Auto Poster's two feature tabs are
@@ -113,6 +161,33 @@ export type CreatorOnboardingStepId =
   // deployment with a bot token and a guild id configure the REAL gate, where
   // `isDiscordJoinConfigured()` returns true and this step applies.
   | "discord"
+  // Owner, 2026-09-05, handing the seven step videos over: *"these are the
+  // videos you need to attach to the onboarding items, use the names of the
+  // files to figure out what to attach, you might need to make more steps on
+  // onboarding for some of these"*. `credits.mp4` was one of the files and had
+  // no step to hang on, so this is that step.
+  //
+  // ⛳ SECOND IN THE UNION SINCE 2026-09-05, AND THE MOVE IS THE RULING.
+  // Owner, walking their own onboarding and pointing at this row: *"For this
+  // step rename it to How boosted versus normal UGC deals and credits work:
+  // have both the credits video and the boosted video under that. Move this
+  // step above the campaign creation thing."* It stood between `editing` and
+  // `finances` until then. It teaches what a UGC deal IS before the checklist
+  // asks the creator to set one up, so it has to come first.
+  //
+  // ⛔ AND IT IS NO LONGER PLAN-KEYED. It was `skipped` on every plan outside
+  // the credit system (owner spec Q8: *"LITE isn't credit-metered at all"*),
+  // which was right while the step was only about credits. It now also carries
+  // the boosted-versus-normal lesson, which is plan-neutral and is the SECOND
+  // thing every creator meets — skipping the step would hide that video from
+  // LITE entirely. So the step applies to every plan and only its COMPLETION
+  // predicate is plan-keyed: see the draft in `buildCreatorOnboardingRoadmap`.
+  //
+  // ⛳ IT GATES NO ROUTE. `NAV_RULES` names only "discord", "campaign" and
+  // "accounts", and "/credits" is not a key in it, so moving this step could
+  // not strand a page behind a prerequisite that now comes later. Pinned by a
+  // case in onboarding-roadmap-shared.test.ts rather than by this sentence.
+  | "credits"
   | "campaign"
   // ⛔ TOMBSTONE — "partner-call" ("Book your partner call") was a step here
   // from 2026-08-08 until 2026-09-01.
@@ -203,21 +278,6 @@ export type CreatorOnboardingStepId =
   // ⛔ IT GATES NO ROUTE. `NAV_RULES` is untouched: this is a checklist item,
   // not a lock. /editing already has two server guards of its own.
   | "editing"
-  // Owner, 2026-09-05, handing the seven step videos over: *"these are the
-  // videos you need to attach to the onboarding items, use the names of the
-  // files to figure out what to attach, you might need to make more steps on
-  // onboarding for some of these"*. `credits.mp4` was one of the files and had
-  // no step to hang on, so this is that step.
-  //
-  // ⚠️ THE SECOND PLAN-KEYED STEP, and keyed on a DIFFERENT question from
-  // `editing`'s. Editing asks "does this plan include the feature"
-  // (`isLiteEditingLocked`); this asks "is this plan inside the credit system
-  // at all" (`isCreditMeteredPlan` — owner spec Q8: *"LITE isn't credit-metered
-  // at all"*). They disagree about ADMIN, and that is correct: an admin has the
-  // editing page and is not metered. `skipped`, not `optional`, for the same
-  // reason `editing` is — on an unmetered plan the step does not apply, so the
-  // denominator must not carry it and that creator still reaches 100%.
-  | "credits"
   // The same 2026-09-05 message: `finances.mp4`. EVERY plan, no skip — getting
   // paid is not a tier feature, and `/finances` is already in the sidebar for
   // every creator.
@@ -295,35 +355,41 @@ export interface CreatorOnboardingStep {
    * `completed` is not the question being asked.
    *
    * ═══ OPTIONAL, LIKE EVERY OTHER FIELD ON THIS INTERFACE THE BUILDER FILLS ══
-   * `buildCreatorOnboardingRoadmap` ALWAYS produces `state`, `video` and
+   * `buildCreatorOnboardingRoadmap` ALWAYS produces `state`, `videos` and
    * `canCheckOff`, so nothing a creator loads is ever missing them. The `?` is
    * for the hundreds of hand-built fixtures, harnesses and tests that construct
    * a step literal — the same reason `optional`, `media`, `discord` and
    * `display` are optional — and it keeps the three parallel lanes building
    * against this type from having to restate a sequence they are not computing.
    *
-   * ⚠️ THE FAIL-OPEN READING IS `state ?? "current"`, `video ?? null`,
+   * ⚠️ THE FAIL-OPEN READING IS `state ?? "current"`, `videos ?? []`,
    * `canCheckOff ?? false`. Absent must never render a padlock: a lock that
    * flashes because a fixture (or a half-loaded fetch) said nothing is the
    * exact failure `navLockStep` already fails open to avoid.
    */
   state?: CreatorStepState;
   /**
-   * The video the creator must reach the end of before this step can finish,
-   * or null when the admin attached none.
+   * THE LESSONS ON THIS STEP, IN THE ORDER THE CREATOR MUST WATCH THEM. Empty
+   * when the admin attached none.
    *
-   * `required` is true whenever a lesson is attached, unless the admin turned
-   * it off for this step (`CreatorRoadmapStepOverride.videoRequired: false`).
-   * Owner: *"Make it mandatory for them to watch it. Don't make it so it
-   * tracks how much of the video is watched. If it just reaches the end then
-   * you can just complete the video."*
+   * Owner, 2026-09-05, on the "Set up your UGC deal" row: *"this is boosted vs
+   * normal posting video theres another video on how to set up ugc deals thats
+   * what I was thinking to have, but you can have both videos here"*. So this
+   * is a LIST, and the order is behaviour: the second lesson is `locked` until
+   * the first is finished, and the step's video requirement is satisfied only
+   * when EVERY required lesson has been reached the end of.
+   *
+   * `required` is true whenever a lesson is attached, unless the admin listed
+   * this step in `optionalVideoSteps`. Owner: *"Make it mandatory for them to
+   * watch it. Don't make it so it tracks how much of the video is watched. If
+   * it just reaches the end then you can just complete the video."*
    *
    * `watchedAt` is an ISO STRING, not a Date, and deliberately: this object is
    * serialised straight to the client by GET /api/creator/onboarding-roadmap,
    * where a Date is a string anyway. Typing it as a Date would be a lie on
    * every client read — the same reason `display` is flattened to booleans.
    */
-  video?: CreatorStepVideo | null;
+  videos?: CreatorStepVideo[];
   /**
    * May THIS creator tick this step off by hand right now? MANUAL mode only,
    * current step only, and only once the video (if required) is finished.
@@ -339,17 +405,24 @@ export interface CreatorOnboardingStep {
    */
   mediaUrl?: string;
   /**
-   * OPTIONAL MATERIAL an admin attached to this step — a video, files, links
-   * and/or written notes, resolved from a platform-org `Lesson`.
+   * OPTIONAL MATERIAL an admin attached to this step — videos, files, links
+   * and/or written notes, resolved from platform-org `Lesson` rows.
+   *
+   * ONE ENTRY PER LESSON, in the same order as `videos`, and matched to it by
+   * `lessonId` rather than by index: resolution drops a lesson that is gone or
+   * not the platform org's, so the two lists can be different lengths.
    *
    * Resolved SERVER-side only (`resolveCreatorStepMedia`). Absent means no
-   * admin attached anything, the lesson is gone / not the platform org's, or
-   * resolution failed. Every one of those renders the step as it does today.
+   * admin attached anything, or resolution failed. Both render the step as it
+   * does today.
    *
    * ⚠️ IT IS NOT A COMPLETION SIGNAL. `completed` stays a predicate over live
    * product state; watching the video ticks nothing.
+   *
+   * ⛔ `videoUrl` IS NULL ON A LOCKED STEP, and that is the "can't watch ahead"
+   * rule rather than a resolution failure — see `resolveCreatorStepMedia`.
    */
-  media?: CreatorStepMedia;
+  media?: CreatorStepMedia[];
 }
 
 /**
@@ -377,13 +450,13 @@ export type CreatorStepState = "done" | "current" | "locked";
  * the admin's content overrides decide, and nothing the walk decides.
  *
  * It exists so the six step literals in `buildCreatorOnboardingRoadmap` cannot
- * hand-write a `state`. There is exactly one producer of `state`, `video` and
+ * hand-write a `state`. There is exactly one producer of `state`, `videos` and
  * `canCheckOff` (the walk), and this type is what makes that a compile error
  * rather than a convention.
  */
 export type CreatorStepDraft = Omit<
   CreatorOnboardingStep,
-  "state" | "video" | "canCheckOff"
+  "state" | "videos" | "canCheckOff"
 >;
 
 /**
@@ -400,6 +473,14 @@ export interface CreatorStepVideo {
   readonly required: boolean;
   /** ISO timestamp of the finish, or null. See the field's docblock. */
   readonly watchedAt: string | null;
+  /**
+   * An EARLIER lesson on this same step is unfinished, so this one may not be
+   * played yet. Owner: *"the second unlocks when the first is finished"*.
+   *
+   * The step's own `state` is the OTHER half of the same rule (a locked STEP
+   * plays nothing at all); this one orders the lessons inside one open step.
+   */
+  readonly locked: boolean;
 }
 
 /**
@@ -412,6 +493,16 @@ export interface CreatorStepVideo {
 export interface CreatorStepProgressSignal {
   readonly videoWatchedAt?: Date | string | null;
   readonly manualCompletedAt?: Date | string | null;
+  /**
+   * WHICH of this step's lessons have been reached the end of.
+   *
+   * ⚠️ AN EMPTY LIST BESIDE A SET `videoWatchedAt` MEANS "ALL OF THEM", and
+   * that one rule is the whole compatibility story for rows written before a
+   * step could carry more than one lesson. Without it, every creator who had
+   * already finished a step's video would be asked to watch it again the day
+   * this shipped.
+   */
+  readonly watchedLessonIds?: readonly string[];
 }
 
 /**
@@ -504,6 +595,22 @@ export interface CreatorOnboardingRoadmap {
    */
   discord?: CreatorDiscordJoinGateView;
   /**
+   * DEEP LINK INTO THIS CREATOR'S OWN PRIVATE DISCORD CHANNEL, or null.
+   *
+   * Owner, 2026-09-05: the joined Discord row offers *"Open your Discord
+   * channel"* beside *"Reconnect Discord"*. Built by
+   * `discordChannelUrl` (lib/discord/support-link.ts) from the provisioning
+   * row, SERVER-side, in `getCreatorOnboardingRoadmap`.
+   *
+   * ⚠️ NULL IS THE COMMON ANSWER AND IS NOT AN ERROR. The sweep that opens the
+   * channels runs on a different service; a creator can be a confirmed member
+   * for ten minutes before their room exists, and on a deployment with no
+   * staff roles configured it never will. A null renders NO button rather than
+   * `discord.com/channels/null/null` — the dead link `resolveSupportDestination`
+   * already refuses to build.
+   */
+  discordChannelUrl?: string | null;
+  /**
    * THE EFFECTIVE ROUTE GATING for this creator — the code table with the
    * admin's configuration merged in and validated.
    *
@@ -578,12 +685,12 @@ export function creatorRoadmapPutAway(
  */
 export function attachMediaToRoadmap(
   roadmap: CreatorOnboardingRoadmap,
-  mediaByStep: ReadonlyMap<string, CreatorStepMedia>,
+  mediaByStep: ReadonlyMap<string, CreatorStepMedia[]>,
 ): CreatorOnboardingRoadmap {
   if (mediaByStep.size === 0) return roadmap;
   const steps = roadmap.steps.map((step) => {
     const media = mediaByStep.get(step.id);
-    return media ? { ...step, media } : step;
+    return media && media.length > 0 ? { ...step, media } : step;
   });
   return {
     ...roadmap,
@@ -911,6 +1018,49 @@ export function buildCreatorOnboardingRoadmap(
       optional: signals.discordIndeterminate === true,
     },
     {
+      id: "credits",
+      // ⛳ RENAMED AND MOVED 2026-09-05, BOTH IN ONE OWNER MESSAGE. Verbatim,
+      // pointing at the row that then read "See how credits work": *"For this
+      // step rename it to How boosted versus normal UGC deals and credits
+      // work: have both the credits video and the boosted video under that.
+      // Move this step above the campaign creation thing."*
+      //
+      // ⚠️ THE LESSON ORDER FOLLOWS THE TITLE, NOT THE SENTENCE. The owner
+      // listed them as "the credits video and the boosted video" but titled the
+      // step boosted-first, and the title is what a creator reads before they
+      // press play. So `campaign-boosted-vs-normal` plays first and `credits`
+      // second (scripts/attach-onboarding-videos.mts). Flipping it is one line
+      // in that mapping if the owner wants the other order.
+      title: "How boosted versus normal UGC deals and credits work",
+      description:
+        "How a boosted deal differs from a normal one, and what your credits pay for.",
+      href: "/credits",
+      // ⛳ PLAN-KEYED COMPLETION, NOT PLAN-KEYED PRESENCE (2026-09-05). This
+      // step used to be `skipped: !isCreditMeteredPlan(effectivePlan)` — owner
+      // spec Q8, *"LITE isn't credit-metered at all"* — which was right while
+      // the step was only about credits: pointing a required row at a page
+      // whose nav link a creator cannot see is a dead end.
+      //
+      // ⛔ SKIPPING IT NOW WOULD HIDE THE BOOSTED VIDEO FROM EVERY LITE
+      // CREATOR, and that video is the second thing anyone meets. Half the
+      // step is plan-neutral, so the step applies to every plan and the
+      // credit-metered half moved into the PREDICATE instead:
+      //   · metered (PRO, MAX, and a TRIAL, which resolves to MAX here) — the
+      //     creator must open /credits, exactly as before;
+      //   · not metered (LITE, FREE, ADMIN, ULTRA) — there is nothing on
+      //     /credits for them to see, so the lessons alone finish the step.
+      //     `videoSatisfied` in the walk below still holds it until both are
+      //     watched, so it is not a free tick; and with no lessons attached at
+      //     all it completes immediately, which is the honest answer for a step
+      //     that has nothing left to ask of them.
+      //
+      // Either way it is "just going and looking", never a balance and never a
+      // purchase: a step that waited on money changing hands would be a
+      // checklist item a creator cannot finish without paying.
+      completed: !isCreditMeteredPlan(effectivePlan) || signals.creditsVisited === true,
+      skipped: false,
+    },
+    {
       id: "campaign",
       title: "Set up your UGC deal",
       description: "Create a UGC deal or join your brand's program.",
@@ -1004,27 +1154,6 @@ export function buildCreatorOnboardingRoadmap(
       skipped: isLiteEditingLocked(effectivePlan) || signals.editingAutoEnabled === false,
     },
     {
-      id: "credits",
-      title: "See how credits work",
-      description: "What you have, what a post and an edit cost, and how to buy more.",
-      href: "/credits",
-      // "Just going and looking" is the whole predicate, exactly as it is for
-      // inspiration and editing. NOT a balance, NOT a purchase: a step that
-      // waited on money changing hands would be a checklist item a creator
-      // cannot finish without paying.
-      completed: signals.creditsVisited === true,
-      // ⛳ PLAN-KEYED PRESENCE, on the credit system's OWN predicate. Owner spec
-      // Q8, verbatim: *"LITE isn't credit-metered at all"* — so on LITE (and
-      // FREE, and ADMIN, and ULTRA) this step does not apply, it is not merely
-      // unticked, and `SidebarCredits` already renders nothing for those plans.
-      // Pointing a required row at a page whose nav link they cannot see is the
-      // dead end `skipped` exists to prevent.
-      //
-      // A TRIALING creator resolves to MAX here (`effectivePlan`), so the trial
-      // gets the step — which is right: a trial spends real credits.
-      skipped: !isCreditMeteredPlan(effectivePlan),
-    },
-    {
       id: "finances",
       title: "Check your finances",
       description: "Every payment you have earned, per deal and per video.",
@@ -1092,55 +1221,78 @@ export function buildCreatorOnboardingRoadmap(
   // BOTH: the attached video, if there is one and it is required, must have
   //   been watched to the end. *"Make it mandatory for them to watch it."*
   //
-  // ── THE ONE MANUAL EXCEPTION (owner, 2026-09-05) ────────────────────────
-  // Shown a MANUAL creator whose Discord channels were already open, still
-  // being asked to tick the join step: a step the SYSTEM can already see is
-  // finished must not be homework. So in MANUAL mode a step with NO video
-  // whose live predicate is DEFINITIVELY true counts as done as well.
-  //
-  // Two halves of that sentence carry the whole rule:
-  //  · NO VIDEO — a step with a lesson still needs the tick, because the tick
-  //    is what says the creator reached the end of a lesson we only know they
-  //    opened. *"Make it mandatory for them to watch it."*
-  //  · DEFINITIVELY — `completed` is a live predicate, and an INDETERMINATE
-  //    one (Discord unreachable) reports `false`, so it can never tick a step
-  //    off by accident. The check-off is exactly what survives for every step
-  //    the system cannot see for itself: no deal made yet, nothing published.
+  // ⛔ THERE IS NO "THE SYSTEM CAN SEE IT" EXCEPTION, AND THE ONE THAT EXISTED
+  // FOR FOUR HOURS ON 2026-09-05 IS REVERTED. It said a MANUAL step with no
+  // video whose live predicate was true counted as done. Owner, same day, on
+  // the Max account: *"dont mark it as done on the max account I need to
+  // reconnect to the discord."* A step the system reads as finished is exactly
+  // the step a creator may still have work to do on — reconnecting a Discord
+  // link that is technically live is the case that proved it — so in MANUAL
+  // mode EVERY step waits for the creator's own check-off, with no exceptions.
   const progressOf = (id: string): CreatorStepProgressSignal =>
     signals.stepProgress?.[id] ?? {};
   const stamp = (v: Date | string | null | undefined): string | null =>
     v == null ? null : typeof v === "string" ? v : v.toISOString();
 
-  const stepVideo = (id: string): CreatorStepVideo | null => {
-    const lessonId = overrides?.steps?.[id]?.lessonId;
-    if (typeof lessonId !== "string" || lessonId.length === 0) return null;
-    return {
-      lessonId,
-      // Attached ⇒ required, unless the admin listed this step in
-      // `optionalVideoSteps`. The default is the strict one because the owner's
-      // sentence was unconditional; the list is the escape hatch for material
-      // that is genuinely a reference rather than a lesson.
-      required: !(overrides?.optionalVideoSteps ?? []).includes(id),
-      watchedAt: stamp(progressOf(id).videoWatchedAt),
-    };
+  /**
+   * THE STEP'S LESSONS, IN ORDER, WITH THE ONE THAT MAY BE PLAYED NEXT OPEN.
+   *
+   * Owner, 2026-09-05: *"you can have both videos here"*, and the second only
+   * *"unlocks when the first is finished"*. So this walks the list the same way
+   * the outer walk walks the steps: one unfinished lesson is open, everything
+   * after it is `locked`.
+   *
+   * ⛳ THE COMPATIBILITY RULE LIVES HERE, IN ONE PLACE. A progress row written
+   * before a step could carry more than one lesson has `videoWatchedAt` set and
+   * `watchedLessonIds` EMPTY. Read literally that is "nothing watched", which
+   * would ask every creator who had already finished a step's video to watch it
+   * again. So an empty list beside a set stamp reads as "all of them".
+   */
+  const stepVideos = (id: string): CreatorStepVideo[] => {
+    const lessonIds = stepLessonIds(overrides?.steps?.[id]);
+    if (lessonIds.length === 0) return [];
+    // Attached ⇒ required, unless the admin listed this step in
+    // `optionalVideoSteps`. The default is the strict one because the owner's
+    // sentence was unconditional; the list is the escape hatch for material
+    // that is genuinely a reference rather than a lesson.
+    const required = !(overrides?.optionalVideoSteps ?? []).includes(id);
+    const progress = progressOf(id);
+    const legacyAllWatched =
+      progress.videoWatchedAt != null && (progress.watchedLessonIds?.length ?? 0) === 0;
+    const watchedIds = new Set(progress.watchedLessonIds ?? []);
+    const at = stamp(progress.videoWatchedAt);
+    let locked = false;
+    return lessonIds.map((lessonId) => {
+      const watched = legacyAllWatched || watchedIds.has(lessonId);
+      const entry: CreatorStepVideo = {
+        lessonId,
+        required,
+        // ONE stamp for the whole step, so a legacy row still reads as watched.
+        // The instant is not rendered anywhere; `!== null` is the whole signal.
+        watchedAt: watched ? (at ?? WATCHED_WITHOUT_STAMP) : null,
+        locked,
+      };
+      if (!watched) locked = true;
+      return entry;
+    });
   };
 
   let blocked = false;
   const steps: CreatorOnboardingStep[] = drafts.map((draft) => {
-    const video = stepVideo(draft.id);
-    const videoSatisfied = video === null || !video.required || video.watchedAt !== null;
+    const videos = stepVideos(draft.id);
+    // EVERY required lesson, not the first one: *"you can have both videos
+    // here"* means the step waits for both.
+    const videoSatisfied = videos.every((v) => !v.required || v.watchedAt !== null);
     const progress = progressOf(draft.id);
     const finished =
       videoSatisfied &&
-      (mode === "MANUAL"
-        ? progress.manualCompletedAt != null || (video === null && draft.completed)
-        : draft.completed);
+      (mode === "MANUAL" ? progress.manualCompletedAt != null : draft.completed);
 
     // A SKIPPED step does not apply to this creator at all (no Discord on this
     // deployment, editing on LITE). It is not rendered, so it must not be able
     // to hold up the steps after it — reported `done`, never blocking.
     if (draft.skipped) {
-      return { ...draft, state: "done" as const, video, canCheckOff: false };
+      return { ...draft, state: "done" as const, videos, canCheckOff: false };
     }
 
     // ⚠️ `blocked` OUTRANKS `finished`, AND THAT ORDERING IS THE RULING.
@@ -1164,7 +1316,7 @@ export function buildCreatorOnboardingRoadmap(
     return {
       ...draft,
       state,
-      video,
+      videos,
       // MANUAL only, the current step only, and only once the video is done.
       // Re-checked server-side by POST .../steps/[stepId]/complete — this field
       // renders a button, it does not authorise a write.
@@ -1481,6 +1633,7 @@ export const CREATOR_UNGATEABLE_PATHS: readonly string[] = [
   DISCORD_SETTINGS_PATH,
   PARTNER_CALL_SURFACE_PATH,
   CREATOR_ROADMAP_PATH,
+  CREATOR_ROADMAP_COURSE_PATH,
   "/pricing",
   "/pricing/decide",
   // ⛳ THE THREE WAYS TO COMPLETE THE `campaign` STEP (owner, 2026-08-27:

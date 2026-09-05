@@ -16,7 +16,14 @@ const mocks = vi.hoisted(() => ({
     // ticked in MANUAL mode). It rides the same Promise.all. Defaults to [] in
     // `seedGates` — no rows is the correct starting state for every creator.
     creatorOnboardingStepProgress: { findMany: vi.fn() },
+    // The roadmap payload resolves the admin's attached lessons on this same
+    // path. Mocked so the "which lessons get SIGNED" seam can be driven end to
+    // end here rather than only at `resolveCreatorStepMedia`'s own door.
+    lesson: { findMany: vi.fn() },
+    discordMemberProvision: { findFirst: vi.fn() },
   },
+  platformCourseOrgId: vi.fn(),
+  createSignedDownloadUrl: vi.fn(),
   getPlanStatus: vi.fn(),
   getPartnerCallBookingUrl: vi.fn(),
   // The CREATOR roadmap's admin CONTENT overrides live in one Json column on
@@ -55,6 +62,21 @@ vi.mock("@/lib/discord/creator-join-gate", () => ({
   // same definitive/indeterminate split production uses.
   discordJoinBlocks: (gate: { allowed: boolean; reason: string }) =>
     !gate.allowed && (gate.reason === "not_linked" || gate.reason === "not_in_guild"),
+}));
+
+// The three collaborators `resolveCreatorStepMedia` uses. Replaced wholesale
+// (rather than spread over the real modules) exactly as
+// `creator-step-media.test.ts` does: importing the real `@/lib/storage` drags
+// in an S3 client this suite has no business constructing.
+vi.mock("@/lib/editor/course-access", () => ({
+  platformCourseOrgId: () => mocks.platformCourseOrgId(),
+}));
+vi.mock("@/lib/storage", () => ({
+  createSignedDownloadUrl: (path: string) => mocks.createSignedDownloadUrl(path),
+}));
+vi.mock("@/lib/org/resources", () => ({
+  orgResourceLinksInclude: {},
+  projectAttachedOrgResources: async () => [],
 }));
 
 import {
@@ -206,6 +228,13 @@ function seedGates(over: {
     stepId: string;
     videoWatchedAt?: Date | null;
     manualCompletedAt?: Date | null;
+    /**
+     * WHICH lessons on the step are finished (2026-09-05, a step carries an
+     * ordered list now). DEFAULTS TO an empty array, which beside a set
+     * `videoWatchedAt` is the pre-2026-09-05 row shape and reads as "all of
+     * them" — see the column's own docblock.
+     */
+    watchedLessonIds?: string[];
   }>;
   bookingUrl?: string | null;
 } = {}) {
@@ -237,8 +266,16 @@ function seedGates(over: {
       stepId: row.stepId,
       videoWatchedAt: row.videoWatchedAt ?? null,
       manualCompletedAt: row.manualCompletedAt ?? null,
+      watchedLessonIds: row.watchedLessonIds ?? [],
     })),
   );
+  // No material attached and no platform course — the state of every unedited
+  // deployment, and what keeps every media-blind expectation in this file
+  // describing exactly the roadmap it was written against.
+  mocks.platformCourseOrgId.mockResolvedValue(null);
+  mocks.prisma.lesson.findMany.mockResolvedValue([]);
+  mocks.prisma.discordMemberProvision.findFirst.mockResolvedValue(null);
+  mocks.createSignedDownloadUrl.mockImplementation(async (path: string) => `signed:${path}`);
   mocks.getPartnerCallBookingUrl.mockResolvedValue(
     over.bookingUrl === undefined ? "https://calendar.app.google/seeded" : over.bookingUrl,
   );
@@ -452,24 +489,49 @@ describe("getCreatorOnboardingRoadmap", () => {
     const countable = (r: typeof free) =>
       r.steps.filter((st) => !st.skipped && st.optional !== true).map((st) => st.id);
     // ⛳ "finances" JOINED 2026-09-05 (owner, handing over `finances.mp4`). It
-    // applies to EVERY plan, so it lands on the FREE list too.
-    expect(countable(free)).toEqual(["campaign", "accounts", "inspiration", "finances"]);
-    // A LITE/FREE creator's denominator is UNCHANGED by the new step — that is
-    // the half of the ruling that protects them: the step is absent, not an
+    // applies to EVERY plan, so it lands on the FREE list too — and so does
+    // "credits", since later the same day.
+    expect(countable(free)).toEqual([
+      "credits",
+      "campaign",
+      "accounts",
+      "inspiration",
+      "finances",
+    ]);
+    // A LITE/FREE creator's denominator is UNCHANGED by the EDITING step — that
+    // is the half of the ruling that protects them: the step is absent, not an
     // unreachable row holding their percentage down.
-    // ⚠️ TWO tier-keyed steps since 2026-09-05, keyed on different questions:
-    // "editing" on whether the plan includes the feature, "credits" on whether
-    // the plan is inside the credit system at all (owner spec Q8: *"LITE isn't
-    // credit-metered at all"*). The property is unchanged — the tiers differ by
-    // EXACTLY the plan-keyed steps — and the order still follows the code list,
-    // so "editing" and "credits" sit before "finances" rather than after it.
-    expect(countable(pro)).toEqual(["campaign", "accounts", "inspiration", "editing", "credits", "finances"]);
-    expect(free.steps.find((st) => st.id === "credits")?.skipped).toBe(true);
+    // ⛳ BACK TO ONE TIER-KEYED STEP (2026-09-05, later the same day). For a few
+    // hours there were two: "credits" was `skipped` outside the credit system
+    // (owner spec Q8: *"LITE isn't credit-metered at all"*). The owner then
+    // renamed it *"How boosted versus normal UGC deals and credits work"* and
+    // gave it the plan-neutral boosted lesson, so it applies to every tier and
+    // only its completion predicate is metered. The property is unchanged — the
+    // tiers differ by EXACTLY the plan-keyed step.
+    expect(countable(pro)).toEqual([
+      "credits",
+      "campaign",
+      "accounts",
+      "inspiration",
+      "editing",
+      "finances",
+    ]);
+    expect(free.steps.find((st) => st.id === "credits")?.skipped).toBe(false);
     expect(pro.steps.find((st) => st.id === "credits")?.skipped).toBe(false);
     expect(free.total).toBe(countable(free).length);
     expect(pro.total).toBe(countable(pro).length);
+    // ⛳ THE TWO PLANS DIVERGE HERE SINCE 2026-09-05, AND THAT DIVERGENCE IS
+    // THE WHOLE POINT OF THE NEW CREDITS RULE, seen end to end through the
+    // loader:
+    //  · FREE is not credit-metered, so the "credits" step completes on its
+    //    lessons alone and the walk carries straight on to "accounts". A LITE
+    //    or FREE creator is never stranded on a page that has nothing for them.
+    //  · PRO IS metered, so that creator still has to open /credits, and the
+    //    step holds the CTA until they do.
     expect(free.nextStep?.id).toBe("accounts");
-    expect(pro.nextStep?.id).toBe("accounts");
+    expect(pro.nextStep?.id).toBe("credits");
+    expect(free.steps.find((st) => st.id === "credits")?.completed).toBe(true);
+    expect(pro.steps.find((st) => st.id === "credits")?.completed).toBe(false);
   });
 
   it("returns completed roadmap when all signals are satisfied", async () => {
@@ -922,15 +984,16 @@ describe("admin roadmap overrides reach the creator", () => {
     // ⛳ "credits" AND "finances" JOINED THE LIST 2026-09-05, when the owner
     // handed over the step videos (*"you might need to make more steps on
     // onboarding for some of these"*) — the fifth checklist edit this
-    // expectation has absorbed. "credits" is the SECOND tier-keyed step, on the
-    // credit system's own predicate; this suite seeds PRO, which is metered.
+    // expectation has absorbed. "credits" then MOVED to second later the same
+    // day (*"Move this step above the campaign creation thing."*) and stopped
+    // being tier-keyed at all.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
+      "credits",
       "campaign",
       "accounts",
       "inspiration",
       "editing",
-      "credits",
       "finances",
       "publish",
     ]);
@@ -974,15 +1037,16 @@ describe("admin roadmap overrides reach the creator", () => {
     // ⛳ "credits" AND "finances" JOINED THE LIST 2026-09-05, when the owner
     // handed over the step videos (*"you might need to make more steps on
     // onboarding for some of these"*) — the fifth checklist edit this
-    // expectation has absorbed. "credits" is the SECOND tier-keyed step, on the
-    // credit system's own predicate; this suite seeds PRO, which is metered.
+    // expectation has absorbed. "credits" then MOVED to second later the same
+    // day (*"Move this step above the campaign creation thing."*) and stopped
+    // being tier-keyed at all.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
+      "credits",
       "campaign",
       "accounts",
       "inspiration",
       "editing",
-      "credits",
       "finances",
       "publish",
     ]);
@@ -1027,7 +1091,13 @@ describe("the editing step's signals are read off the User row", () => {
   it("NULL editingVisitedAt ⇒ incomplete; a stamp ⇒ complete", async () => {
     // Inspiration is seeded VISITED so that `nextStep` landing on "editing" is a
     // statement about this step rather than about the one before it.
-    seedGates({ inspirationVisitedAt: new Date("2026-08-27T00:00:00Z") });
+    // ⛳ SO IS CREDITS, SINCE 2026-09-05: the "credits" step moved above
+    // "campaign" that day and this suite seeds PRO, which is credit-metered,
+    // so an unvisited /credits would capture `nextStep` two rows earlier.
+    seedGates({
+      inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
+      creditsVisitedAt: new Date("2026-09-05T00:00:00Z"),
+    });
     seedCounts({ campaigns: 1, accounts: 1 });
     const before = await getCreatorOnboardingRoadmap(USER_ID);
     expect(before.steps.find((s) => s.id === "editing")?.completed).toBe(false);
@@ -1035,6 +1105,7 @@ describe("the editing step's signals are read off the User row", () => {
 
     seedGates({
       inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
+      creditsVisitedAt: new Date("2026-09-05T00:00:00Z"),
       editingVisitedAt: new Date("2026-09-04T10:00:00Z"),
     });
     seedCounts({ campaigns: 1, accounts: 1 });
@@ -1112,7 +1183,10 @@ describe("roadmapMode and per-step progress reach the builder", () => {
     });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("done");
-    expect(roadmap.nextStep?.id).toBe("campaign");
+    // ⛳ WAS "campaign". "credits" sits between them since 2026-09-05, and in
+    // MANUAL mode it waits for its own tick like every other row — which is
+    // exactly the property this case is about.
+    expect(roadmap.nextStep?.id).toBe("credits");
   });
 
   it("progress rows are queried for the acting user and nothing else", async () => {
@@ -1126,19 +1200,23 @@ describe("roadmapMode and per-step progress reach the builder", () => {
     // The fail direction is the whole point: every field this read feeds is a
     // completion, so losing it must under-report, never over-report.
     //
-    // ⛳ UPDATED 2026-09-05. It used to assert `discord: "current"` and
-    // `done: 0` with `discordJoined: true` — which pinned the OLD MANUAL rule
-    // (only a hand tick completes a step), not this read's fail direction.
-    // A video-less step whose live predicate is definitively true is done in
-    // MANUAL mode now, and `discordJoined` does not come from this read at all.
-    // What the read feeds is every row BELOW it, and those are what must stay
-    // unfinished.
+    // ⛳ MOVED BACK 2026-09-05, and the round trip is worth reading once.
+    // For four hours this case asserted `discord: "done"` and `done: 1`,
+    // because a MANUAL step with no video whose live predicate was true counted
+    // as finished. Owner, same day, on the Max account: *"dont mark it as done
+    // on the max account I need to reconnect to the discord."* That exception
+    // is reverted, so a MANUAL creator's tick is the ONLY thing that finishes a
+    // step — and losing the read that carries every tick must leave every row
+    // unfinished, which is the fail direction this case is really about.
     mocks.prisma.creatorOnboardingStepProgress.findMany.mockRejectedValue(new Error("P2022"));
     seedGates({ discordConfigured: true, roadmapMode: "MANUAL", discordJoined: true });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("done");
-    expect(roadmap.done).toBe(1);
-    expect(roadmap.nextStep?.id).toBe("campaign");
+    // The live predicate survives — it does not come from this read at all…
+    expect(roadmap.steps.find((s) => s.id === "discord")?.completed).toBe(true);
+    // …and the row is still open, because the tick is what was lost.
+    expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("current");
+    expect(roadmap.done).toBe(0);
+    expect(roadmap.nextStep?.id).toBe("discord");
   });
 
   it("a FAILED User row read falls back to SYSTEM — the STRICTER mode", async () => {
@@ -1147,5 +1225,112 @@ describe("roadmapMode and per-step progress reach the builder", () => {
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.mode).toBe("SYSTEM");
     expect(Object.keys(roadmap.navRules).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * WHICH LESSON URLS THE PAYLOAD ACTUALLY HANDS OUT — the seam between the
+ * sequence walk and the signer, driven through the real loader.
+ *
+ * ⛔ THIS WAS A LIVE HOLE UNTIL 2026-09-05, and the shape of the bug is the
+ * reason the case lives HERE rather than at `resolveCreatorStepMedia`'s own
+ * door. Both halves were individually correct: the builder marked lesson 2
+ * `locked: true`, and the resolver refused to sign what it was told not to
+ * sign. What was wrong was the sentence between them — the loader passed a set
+ * of STEP ids, so "this step may be signed" signed every lesson on it.
+ * Measured on a real account with `credits` current: lesson 2 arrived
+ * `locked: true` beside a URL that answered 206 with 1024 bytes of video from
+ * bare node, no cookie, no session.
+ *
+ * Owner, 2026-09-04: *"The video should be gated sequentially to make sure that
+ * they can't watch ahead."* Owner, 2026-09-05: *"the second unlocks when the
+ * first is finished"*. One ruling, two levels, one mechanism.
+ */
+describe("the payload signs the open lesson and nothing past it", () => {
+  const TWO_ON_CREDITS = {
+    creatorRoadmapOverrides: {
+      steps: { credits: { lessonIds: ["boosted", "credits-video"] } },
+    },
+  };
+
+  const lesson = (id: string) => ({
+    id,
+    title: id,
+    videoPath: `lessons/${id}.mov`,
+    videoRenditionPath: `lessons/${id}.mp4`,
+    pdfPath: null,
+    textContent: null,
+    durationSec: 200,
+    resources: [],
+    orgResources: [],
+  });
+
+  const urlsOn = (roadmap: Awaited<ReturnType<typeof getCreatorOnboardingRoadmap>>, id: string) =>
+    (roadmap.steps.find((s) => s.id === id)?.media ?? []).map(
+      (m) => `${m.lessonId}:${m.videoUrl ?? "null"}`,
+    );
+
+  /**
+   * The material seeds, re-applied after every `seedGates` call — `seedGates`
+   * resets them to "no platform course, no lessons", which is the default this
+   * suite's other 50 cases rely on.
+   */
+  const seedMaterial = () => {
+    mocks.getSiteSettings.mockResolvedValue(TWO_ON_CREDITS);
+    mocks.platformCourseOrgId.mockResolvedValue("org-ripple");
+    mocks.prisma.lesson.findMany.mockResolvedValue([lesson("boosted"), lesson("credits-video")]);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedPlan("MAX");
+    seedCounts({});
+    seedGates({ discordConfigured: true, discordJoined: true });
+    seedMaterial();
+  });
+
+  it("a LOCKED lesson on the CURRENT step is present, titled, and unsigned", async () => {
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    const credits = roadmap.steps.find((s) => s.id === "credits")!;
+    expect(credits.state).toBe("current");
+    expect(credits.videos!.map((v) => v.locked)).toEqual([false, true]);
+    expect(urlsOn(roadmap, "credits")).toEqual([
+      "boosted:signed:lessons/boosted.mp4",
+      "credits-video:null",
+    ]);
+    // The padlocked row still has what it needs to be DRAWN.
+    expect(credits.media![1].durationSec).toBe(200);
+    // …and nothing was even minted for it.
+    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalledWith("lessons/credits-video.mp4");
+  });
+
+  it("finishing the first lesson is what signs the second", async () => {
+    seedGates({
+      discordConfigured: true,
+      discordJoined: true,
+      stepProgress: [
+        {
+          stepId: "credits",
+          videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+          watchedLessonIds: ["boosted"],
+        },
+      ],
+    });
+    seedMaterial();
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(urlsOn(roadmap, "credits")).toEqual([
+      "boosted:signed:lessons/boosted.mp4",
+      "credits-video:signed:lessons/credits-video.mp4",
+    ]);
+  });
+
+  it("a LOCKED STEP still signs nothing at all — the outer half of the same rule", async () => {
+    // Nothing done, so `discord` is current and `credits` is locked behind it.
+    seedGates({ discordConfigured: true, discordJoined: false });
+    seedMaterial();
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "credits")!.state).toBe("locked");
+    expect(urlsOn(roadmap, "credits")).toEqual(["boosted:null", "credits-video:null"]);
+    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
   });
 });

@@ -16,11 +16,31 @@
  * see whether the state ever changes. Both components are rendered in ONE tree
  * and nothing between the press and the assertion remounts either of them.
  *
+ * ⛳ WHAT IS OBSERVED MOVED 2026-09-05; THE MECHANISM DID NOT. The row used to
+ * DISAPPEAR on the press, and that is what these cases watched. Owner, shown
+ * the Max account's sidebar: *"wheres onboarding in the nav bar"*, against his
+ * V2 ruling *"everyone should get the onboarding roadmap page, people who are
+ * already onboarded too"* — so put-away no longer hides the row at all.
+ *
+ * ⛳ AND THE PRESS ITSELF WENT LATER THE SAME DAY. Two of these cases clicked
+ * `roadmap-dismiss` on /roadmap. With the row and the /roadmap redirect both
+ * retired by the ruling above, and the dashboard card never having read the
+ * stamp, the only thing that button still did was hand a put-away creator a
+ * BLANK /roadmap — so it was retired and the page is always the roadmap. See
+ * `CreatorRoadmapPageBody`'s docblock. Its writer moved: the one caller of
+ * `notifyOnboardingDisplayChanged` for this stamp is now Settings -> Setup
+ * Guide -> "Bring back".
+ *
+ * The live re-read is still exactly as load-bearing, because the sidebar's
+ * roadmap is what every OTHER row's padlock is computed from. So these cases
+ * watch the RE-READ (a fresh GET, no remount, no reload) and assert the
+ * Onboarding row survives it, which is the pair of facts the 08-29 sentence and
+ * the 09-05 rulings ask for together.
+ *
  * Pins:
- *  1. dismiss → the row is gone, no remount, no reload;
- *  2. un-dismiss → the row is back, same way;
- *  3. a REFUSED write leaves the row exactly where it was. The write is best
- *     effort — a failure costs a repeated press, never a wrong answer.
+ *  1. a put-away creator gets the row AND the page, and is offered no control
+ *     that could take either away;
+ *  2. the Settings un-dismiss → the sidebar re-reads live, and the row stays.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
@@ -80,7 +100,6 @@ import { SidebarContent } from "@/components/layout/Sidebar";
 import { CreatorRoadmapPageBody } from "@/components/creator/CreatorRoadmapPageBody";
 
 let serverDismissed = false;
-let patchOk = true;
 const patchBodies: unknown[] = [];
 
 function roadmap(dismissed: boolean) {
@@ -98,10 +117,19 @@ function roadmap(dismissed: boolean) {
 
 const onboardingLink = () => screen.queryByRole("link", { name: /onboarding/i });
 
+/** How many times the sidebar has READ the roadmap. A re-read is the mechanism. */
+function roadmapReads(): number {
+  const calls = (globalThis.fetch as unknown as { mock: { calls: [unknown, RequestInit?][] } })
+    .mock.calls;
+  return calls.filter(
+    ([input, init]) =>
+      init?.method !== "PATCH" && String(input).includes("/api/creator/onboarding-roadmap"),
+  ).length;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   serverDismissed = false;
-  patchOk = true;
   patchBodies.length = 0;
   vi.stubGlobal(
     "fetch",
@@ -110,7 +138,6 @@ beforeEach(() => {
       if (init?.method === "PATCH") {
         const body = JSON.parse(String(init.body)) as { roadmapDismissed?: boolean };
         patchBodies.push(body);
-        if (!patchOk) return { ok: false, json: async () => ({}) };
         if (body.roadmapDismissed !== undefined) serverDismissed = body.roadmapDismissed;
         return { ok: true, json: async () => ({}) };
       }
@@ -129,27 +156,34 @@ beforeEach(() => {
 });
 
 describe("creator onboarding sidebar row — live, no reload", () => {
-  it("disappears the moment the dismissal is accepted", async () => {
+  it("a put-away creator gets the row, the page, and no way to lose either", async () => {
+    serverDismissed = true;
     render(
       <>
         <SidebarContent />
         {/* The page body holds the SERVER-resolved roadmap, exactly as
-            app/roadmap/page.tsx hands it over. */}
-        <CreatorRoadmapPageBody roadmap={roadmap(false) as never} />
+            app/roadmap/page.tsx hands it over — dismissed and complete, which
+            is the only creator the old button was ever offered to. */}
+        <CreatorRoadmapPageBody roadmap={roadmap(true) as never} />
       </>,
     );
+    // *"wheres onboarding in the nav bar"* — put away on the server, still here.
     await waitFor(() => expect(onboardingLink()).not.toBeNull());
-
-    fireEvent.click(screen.getByTestId("roadmap-dismiss"));
-
-    await waitFor(() => expect(patchBodies).toEqual([{ roadmapDismissed: true }]));
-    await waitFor(() => expect(onboardingLink()).toBeNull());
+    // ⛔ AND THE PAGE IS NOT BLANK. This is the regression the button's removal
+    // closes: the row pointed at a `<main>` with no text in it.
+    expect(screen.getByTestId("roadmap-card")).toBeInTheDocument();
+    // Nothing on the page can set the stamp any more…
+    expect(screen.queryByTestId("roadmap-dismiss")).toBeNull();
+    // …so no PATCH is sent at all (the celebration already played).
+    expect(patchBodies).toEqual([]);
   });
 
-  it("comes back the moment an un-dismiss is accepted", async () => {
+  it("an already put-away creator has the row, and an un-dismiss re-reads without one", async () => {
     serverDismissed = true;
     render(<SidebarContent />);
-    await waitFor(() => expect(onboardingLink()).toBeNull());
+    // *"wheres onboarding in the nav bar"* — put away on the server, still here.
+    await waitFor(() => expect(onboardingLink()).not.toBeNull());
+    const before = roadmapReads();
 
     // What the Settings "Bring back" button does once its PATCH is accepted.
     serverDismissed = false;
@@ -158,25 +192,8 @@ describe("creator onboarding sidebar row — live, no reload", () => {
     );
     notifyOnboardingDisplayChanged();
 
-    await waitFor(() => expect(onboardingLink()).not.toBeNull());
-  });
-
-  it("⛔ a REFUSED write leaves the row visible", async () => {
-    patchOk = false;
-    render(
-      <>
-        <SidebarContent />
-        <CreatorRoadmapPageBody roadmap={roadmap(false) as never} />
-      </>,
-    );
-    await waitFor(() => expect(onboardingLink()).not.toBeNull());
-
-    fireEvent.click(screen.getByTestId("roadmap-dismiss"));
-
-    await waitFor(() => expect(patchBodies).toEqual([{ roadmapDismissed: true }]));
-    // The optimistic local hide on the PAGE is reverted, and the SIDEBAR was
-    // never told anything: the stamp did not land, so the row stays.
-    await waitFor(() => expect(screen.getByTestId("roadmap-dismiss")).toBeInTheDocument());
+    await waitFor(() => expect(roadmapReads()).toBeGreaterThan(before));
     expect(onboardingLink()).not.toBeNull();
   });
+
 });

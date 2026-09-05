@@ -55,15 +55,17 @@ describe("the walk: one current step, everything after it locked", () => {
     const r = build();
     expect(stateOf(r)).toEqual({
       discord: "current",
+      // ⛳ "credits" AND "finances" JOINED 2026-09-05, when the owner handed
+      // over the step videos (*"you might need to make more steps on onboarding
+      // for some of these"* — `credits.mp4`, `finances.mp4`), and "credits"
+      // MOVED to second later that day (*"Move this step above the campaign
+      // creation thing."*). This fixture is PRO, which is credit-metered, so it
+      // is not complete and everything under it locks.
+      credits: "locked",
       campaign: "locked",
       accounts: "locked",
       inspiration: "locked",
       editing: "locked",
-      // ⛳ "credits" AND "finances" JOINED 2026-09-05, when the owner handed
-      // over the step videos (*"you might need to make more steps on onboarding
-      // for some of these"* — `credits.mp4`, `finances.mp4`). This fixture is
-      // PRO, which is credit-metered, so both are present and both lock.
-      credits: "locked",
       finances: "locked",
       // `publish` is optional, but it still LOCKS while required steps above it
       // are unfinished — that is the "can't watch ahead" half of the ruling
@@ -75,13 +77,16 @@ describe("the walk: one current step, everything after it locked", () => {
 
   it("finishing a step moves `current` down exactly one row", () => {
     const r = build({ discordJoined: true });
+    // ⛳ THE ROW BELOW `discord` IS "credits" SINCE 2026-09-05, not "campaign".
+    // Owner: *"Move this step above the campaign creation thing."* The property
+    // this case pins — exactly ONE row moves — is unchanged.
     expect(stateOf(r)).toEqual({
       discord: "done",
-      campaign: "current",
+      credits: "current",
+      campaign: "locked",
       accounts: "locked",
       inspiration: "locked",
       editing: "locked",
-      credits: "locked",
       finances: "locked",
       publish: "locked",
     });
@@ -108,10 +113,15 @@ describe("the walk: one current step, everything after it locked", () => {
     );
     expect(step(r, "editing").skipped).toBe(true);
     expect(step(r, "editing").state).toBe("done");
-    // ⛳ TWO skipped steps on LITE since 2026-09-05, not one: LITE is also
-    // outside the credit system (owner spec Q8), so "credits" is skipped for
-    // the same reason and must not hold anyone up either.
-    expect(step(r, "credits").skipped).toBe(true);
+    // ⛳ "credits" IS NOT SKIPPED ANY MORE, AND IT STILL DOES NOT HOLD LITE UP
+    // — which is the point worth pinning. It was skipped for a few hours on
+    // 2026-09-05 (LITE is outside the credit system, owner spec Q8), then the
+    // owner renamed it *"How boosted versus normal UGC deals and credits
+    // work"* and gave it a plan-neutral lesson, so it applies to LITE too. On
+    // an unmetered plan it COMPLETES rather than being hidden: the step is
+    // there, the video is watchable, and nobody is stranded on it.
+    expect(step(r, "credits").skipped).toBe(false);
+    expect(step(r, "credits").completed).toBe(true);
     expect(step(r, "credits").state).toBe("done");
     // "finances" applies to every plan, so on LITE it is the step that opens.
     expect(step(r, "finances").state).toBe("current");
@@ -136,10 +146,14 @@ describe("the walk: one current step, everything after it locked", () => {
     const r = build({ discordIndeterminate: true });
     expect(step(r, "discord").optional).toBe(true);
     expect(step(r, "discord").state).toBe("current");
-    expect(step(r, "campaign").state).toBe("current");
+    // ⛳ "credits", NOT "campaign" — the row directly under `discord` since
+    // 2026-09-05. The property is the same: the step AFTER the optional one
+    // opens anyway.
+    expect(step(r, "credits").state).toBe("current");
+    expect(step(r, "campaign").state).toBe("locked");
     expect(step(r, "accounts").state).toBe("locked");
     // …and it is still not anybody's `nextStep`.
-    expect(r.nextStep?.id).toBe("campaign");
+    expect(r.nextStep?.id).toBe("credits");
   });
 
   it("`publish` becomes current — never blocking — once every required step is done", () => {
@@ -170,7 +184,9 @@ describe("the video gate: attached means mandatory", () => {
   it("an attached lesson is REQUIRED by default and holds the step open", () => {
     const r = build({ discordJoined: true }, withLesson);
     const s = step(r, "discord");
-    expect(s.video).toEqual({ lessonId: "lesson-1", required: true, watchedAt: null });
+    expect(s.videos).toEqual([
+      { lessonId: "lesson-1", required: true, watchedAt: null, locked: false },
+    ]);
     // The live predicate is met and the step is STILL not done.
     expect(s.completed).toBe(true);
     expect(s.state).toBe("current");
@@ -183,9 +199,10 @@ describe("the video gate: attached means mandatory", () => {
       { discordJoined: true, stepProgress: { discord: { videoWatchedAt: watched } } },
       withLesson,
     );
-    expect(step(r, "discord").video?.watchedAt).toBe(watched.toISOString());
+    expect(step(r, "discord").videos?.[0]?.watchedAt).toBe(watched.toISOString());
     expect(step(r, "discord").state).toBe("done");
-    expect(step(r, "campaign").state).toBe("current");
+    // ⛳ "credits" is the row after `discord` since 2026-09-05.
+    expect(step(r, "credits").state).toBe("current");
   });
 
   it("an ISO string is accepted as well as a Date — a re-hydrated payload must not lie", () => {
@@ -201,27 +218,262 @@ describe("the video gate: attached means mandatory", () => {
 
   it("the admin can make one step's video a reference rather than homework", () => {
     const r = build({ discordJoined: true }, { ...withLesson, optionalVideoSteps: ["discord"] });
-    expect(step(r, "discord").video?.required).toBe(false);
+    expect(step(r, "discord").videos?.[0]?.required).toBe(false);
     expect(step(r, "discord").state).toBe("done");
   });
 
   it("no lesson attached ⇒ no video, and nothing changes", () => {
     const r = build({ discordJoined: true });
-    expect(step(r, "discord").video).toBeNull();
+    expect(step(r, "discord").videos).toEqual([]);
     expect(step(r, "discord").state).toBe("done");
   });
 
   it("an unwatched required video keeps the step OUT of `done` and out of the percentage", () => {
+    // ⛳ `creditsVisited` ADDED 2026-09-05 — fixture upkeep. "credits" moved
+    // above "campaign" that day, so without it the walk stops one row early and
+    // this case would be about the wrong step.
     const r = build(
-      { discordJoined: true, campaignCount: 1, accountCount: 1 },
+      { discordJoined: true, creditsVisited: true, campaignCount: 1, accountCount: 1 },
       { steps: { campaign: { lessonId: "lesson-2" } } },
     );
     expect(step(r, "campaign").completed).toBe(true);
     expect(step(r, "campaign").state).toBe("current");
     // done counts `state === "done"`, so the met-but-unwatched step is
     // excluded — and so is `accounts` below it, which is locked behind it.
-    expect(r.done).toBe(1);
+    // TWO done now, not one: `discord` and `credits`.
+    expect(r.done).toBe(2);
     expect(r.nextStep?.id).toBe("campaign");
+  });
+});
+
+/**
+ * THE ORDERED LIST OF LESSONS ON ONE STEP — the load-bearing half of ruling 3.
+ *
+ * Owner, 2026-09-05, on the "Set up your UGC deal" row: *"this is boosted vs
+ * normal posting video theres another video on how to set up ugc deals thats
+ * what I was thinking to have, but you can have both videos here"*, and later
+ * the same day, on "See how credits work": *"rename it to How boosted versus
+ * normal UGC deals and credits work: have both the credits video and the
+ * boosted video under that"*.
+ *
+ * ⚠️ WRITTEN BECAUSE NOTHING PINNED IT. `watchedLessonIds` appeared in exactly
+ * one test in the repo — a migration DIRECTORY NAME — while the behaviour it
+ * carries is now the second row every creator meets. Each case here was driven
+ * by hand against a real account first and then written down, so a regression
+ * in any of them stops being a green suite.
+ */
+describe("a step with TWO lessons: in order, and both required", () => {
+  const twoOnCredits = {
+    steps: { credits: { lessonIds: ["boosted", "credits-video"] } },
+  };
+  /** Everything above `credits` done, so the step itself is `current`. */
+  const atCredits = { discordJoined: true };
+
+  it("the SECOND lesson is locked until the first is finished", () => {
+    const r = build(atCredits, twoOnCredits);
+    expect(step(r, "credits").state).toBe("current");
+    expect(step(r, "credits").videos).toEqual([
+      { lessonId: "boosted", required: true, watchedAt: null, locked: false },
+      { lessonId: "credits-video", required: true, watchedAt: null, locked: true },
+    ]);
+  });
+
+  it("finishing the first UNLOCKS the second and finishes nothing else", () => {
+    const r = build(
+      {
+        ...atCredits,
+        stepProgress: {
+          credits: {
+            videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+            watchedLessonIds: ["boosted"],
+          },
+        },
+      },
+      twoOnCredits,
+    );
+    const videos = step(r, "credits").videos!;
+    expect(videos[0].watchedAt).toBe("2026-09-05T12:00:00.000Z");
+    expect(videos[1].watchedAt).toBeNull();
+    expect(videos[1].locked).toBe(false);
+    // ⛳ THE STEP STILL WAITS. *"you can have both videos here"* means the step
+    // is satisfied by EVERY required lesson, not by the first one.
+    expect(step(r, "credits").state).toBe("current");
+    expect(step(r, "campaign").state).toBe("locked");
+  });
+
+  it("only BOTH release the step", () => {
+    const r = build(
+      {
+        ...atCredits,
+        creditsVisited: true,
+        stepProgress: {
+          credits: {
+            videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+            watchedLessonIds: ["boosted", "credits-video"],
+          },
+        },
+      },
+      twoOnCredits,
+    );
+    expect(step(r, "credits").state).toBe("done");
+    expect(step(r, "campaign").state).toBe("current");
+  });
+
+  /**
+   * ⛳ THE COMPATIBILITY RULE, AND IT IS THE ONE THE SCHEMA, THE MIGRATION AND
+   * THE RUNBOOK ALL CALL OUT. A progress row written before a step could carry
+   * more than one lesson has `videoWatchedAt` set and `watchedLessonIds` EMPTY.
+   * Read literally that is "nothing watched", which would ask every creator who
+   * had already finished a step's video to sit through it again.
+   *
+   * ⚠️ AND ITS COST, STATED RATHER THAN HIDDEN: a creator who finished the OLD
+   * one-lesson credits video is credited with the NEW boosted lesson too. It is
+   * unreachable on production — `CreatorOnboardingStepProgress` does not exist
+   * on `main` at all, so the table and this column ship in the same deploy and
+   * no legacy row can exist — and the alternative re-asks everyone.
+   */
+  it("a legacy row (a stamp, an EMPTY list) reads as every lesson watched", () => {
+    const r = build(
+      {
+        ...atCredits,
+        creditsVisited: true,
+        stepProgress: {
+          credits: { videoWatchedAt: new Date("2026-09-01T12:00:00.000Z"), watchedLessonIds: [] },
+        },
+      },
+      twoOnCredits,
+    );
+    expect(step(r, "credits").videos!.every((v) => v.watchedAt !== null)).toBe(true);
+    expect(step(r, "credits").state).toBe("done");
+  });
+
+  it("the same holds when the column is ABSENT — an older client selects no array", () => {
+    const r = build(
+      {
+        ...atCredits,
+        creditsVisited: true,
+        stepProgress: { credits: { videoWatchedAt: new Date("2026-09-01T12:00:00.000Z") } },
+      },
+      twoOnCredits,
+    );
+    expect(step(r, "credits").state).toBe("done");
+  });
+
+  it("a STALE id in the list watches nothing — the step re-opens rather than passing", () => {
+    // The admin swapped the lesson. The row still names the one that left, and
+    // the honest reading is "this creator has not seen what is there now".
+    const r = build(
+      {
+        ...atCredits,
+        creditsVisited: true,
+        stepProgress: {
+          credits: {
+            videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+            watchedLessonIds: ["a-lesson-that-left"],
+          },
+        },
+      },
+      twoOnCredits,
+    );
+    expect(step(r, "credits").videos!.every((v) => v.watchedAt === null)).toBe(true);
+    expect(step(r, "credits").state).toBe("current");
+  });
+
+  it("`canCheckOff` waits for BOTH lessons, not the first — MANUAL mode", () => {
+    // `discord` is ticked by hand, so `credits` is the CURRENT row: in MANUAL
+    // mode a live predicate finishes nothing, so without the tick the walk
+    // stops one row early and this case would be about the wrong step.
+    const manualAtCredits = (watchedLessonIds: string[]) =>
+      build(
+        {
+          ...atCredits,
+          roadmapMode: "MANUAL" as const,
+          stepProgress: {
+            discord: { manualCompletedAt: new Date("2026-09-05T11:00:00.000Z") },
+            credits: {
+              videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+              watchedLessonIds,
+            },
+          },
+        },
+        twoOnCredits,
+      );
+
+    const half = manualAtCredits(["boosted"]);
+    expect(step(half, "credits").state).toBe("current");
+    expect(step(half, "credits").canCheckOff).toBe(false);
+
+    const both = manualAtCredits(["boosted", "credits-video"]);
+    expect(step(both, "credits").canCheckOff).toBe(true);
+  });
+
+  it("`lessonIds` WINS over the legacy `lessonId` on the same step", () => {
+    // `stepLessonIds` is the one reader of both, so the builder, the payload and
+    // the admin tab cannot disagree about what is attached or in what order.
+    const r = build(atCredits, {
+      steps: { credits: { lessonId: "the-old-one", lessonIds: ["boosted", "credits-video"] } },
+    });
+    expect(step(r, "credits").videos!.map((v) => v.lessonId)).toEqual([
+      "boosted",
+      "credits-video",
+    ]);
+  });
+
+  it("a bare legacy `lessonId` still reads as a one-element list", () => {
+    const r = build(atCredits, { steps: { credits: { lessonId: "the-old-one" } } });
+    expect(step(r, "credits").videos!.map((v) => v.lessonId)).toEqual(["the-old-one"]);
+  });
+});
+
+/**
+ * ⛳ THE `credits` STEP STOPPED BEING PLAN-SKIPPED ON 2026-09-05, AND THE REASON
+ * IS ITS NEW CONTENT.
+ *
+ * It used to carry `skipped: !isCreditMeteredPlan(plan)` — LITE is not
+ * credit-metered, so a LITE creator never saw the step. Then the owner moved
+ * the boosted-versus-normal lesson onto it (*"have both the credits video and
+ * the boosted video under that"*) and moved it above the deal step, so skipping
+ * it means a LITE creator is never shown the boosted video at all — the second
+ * thing anyone sees. The step is now plan-neutral; only its COMPLETION
+ * predicate is plan-keyed.
+ */
+describe("`credits` applies on every plan; only its predicate is metered", () => {
+  const withLessons = { steps: { credits: { lessonIds: ["boosted", "credits-video"] } } };
+  const bothWatched = {
+    discordJoined: true,
+    stepProgress: {
+      credits: {
+        videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+        watchedLessonIds: ["boosted", "credits-video"],
+      },
+    },
+  };
+
+  it("a LITE creator SEES the step and finishes it on the lessons alone", () => {
+    const lite = buildCreatorOnboardingRoadmap(
+      { ...BASE, ...bothWatched },
+      "LITE",
+      withLessons,
+    );
+    const s = lite.steps.find((x) => x.id === "credits")!;
+    expect(s.skipped).toBe(false);
+    expect(s.state).toBe("done");
+    expect(lite.nextStep?.id).toBe("campaign");
+  });
+
+  it("a MAX creator still has to visit /credits after watching both", () => {
+    const max = buildCreatorOnboardingRoadmap({ ...BASE, ...bothWatched }, "MAX", withLessons);
+    const s = max.steps.find((x) => x.id === "credits")!;
+    expect(s.skipped).toBe(false);
+    expect(s.completed).toBe(false);
+    expect(s.state).toBe("current");
+
+    const visited = buildCreatorOnboardingRoadmap(
+      { ...BASE, ...bothWatched, creditsVisited: true },
+      "MAX",
+      withLessons,
+    );
+    expect(visited.steps.find((x) => x.id === "credits")!.state).toBe("done");
   });
 });
 
@@ -229,28 +481,42 @@ describe("MANUAL mode: the creator ticks their own steps", () => {
   const manual = { roadmapMode: "MANUAL" as const };
 
   /**
-   * ⛳ REWRITTEN 2026-09-05, and the old assertion is the point of the change.
+   * ⛳ MOVED BACK 2026-09-05, and the assertion it replaces is the ruling.
    *
-   * It read `state === "current"` and `canCheckOff === true` — a MANUAL creator
-   * whose Discord channels were ALREADY OPEN was still being asked to tick the
-   * join step by hand. Owner, on a /roadmap screenshot: a step the system can
-   * see is complete must not be homework. The check-off did not go anywhere; it
-   * is what still carries every step the system CANNOT see (below).
+   * For four hours this file said *"a live predicate DOES complete a video-less
+   * step"*: a MANUAL creator whose Discord channels were already open had the
+   * join row ticked FOR them. Owner, same day, looking at the Max account:
+   * *"dont mark it as done on the max account I need to reconnect to the
+   * discord."* A step the system reads as finished is exactly the step a
+   * creator may still have work to do on — a Discord link that is technically
+   * live but needs reconnecting is the case that proved it.
+   *
+   * So MANUAL mode has NO exception: every step waits for the creator's tick,
+   * whatever the live predicate says.
    */
-  it("a live predicate DOES complete a video-less step — the system can see this one", () => {
+  it("a live predicate does NOT complete a video-less step — MANUAL waits for the tick", () => {
     const r = build({ ...manual, discordJoined: true });
+    // The predicate is true and visible…
     expect(step(r, "discord").completed).toBe(true);
-    expect(step(r, "discord").state).toBe("done");
-    expect(step(r, "discord").canCheckOff).toBe(false);
-    // And the row after it opens, exactly as a hand tick would have opened it.
-    expect(step(r, "campaign").state).toBe("current");
-    expect(r.nextStep?.id).toBe("campaign");
+    // …and the row is still open, with the button on it.
+    expect(step(r, "discord").state).toBe("current");
+    expect(step(r, "discord").canCheckOff).toBe(true);
+    // Nothing below it opens until they tick.
+    expect(step(r, "campaign").state).toBe("locked");
+    expect(r.nextStep?.id).toBe("discord");
   });
 
-  it("a step the system CANNOT see still waits for the tick", () => {
-    // `campaign` has no deal behind it, so its live predicate is false. Nothing
-    // about the exception above ticks it; only the creator can.
-    const r = build({ ...manual, discordJoined: true });
+  it("a step the system CANNOT see waits for the tick as well — one rule, not two", () => {
+    // `campaign` has no deal behind it, so its live predicate is false. It is
+    // reached the only way any MANUAL step is reached: the row above was ticked.
+    // ⛳ TWO ticks, not one, since 2026-09-05: "credits" sits between them and
+    // in MANUAL mode it waits for its own tick like every other row.
+    const ticked = { manualCompletedAt: new Date("2026-09-05T12:00:00.000Z") };
+    const r = build({
+      ...manual,
+      discordJoined: true,
+      stepProgress: { discord: ticked, credits: ticked },
+    });
     expect(step(r, "campaign").completed).toBe(false);
     expect(step(r, "campaign").state).toBe("current");
     expect(step(r, "campaign").canCheckOff).toBe(true);
@@ -296,8 +562,10 @@ describe("MANUAL mode: the creator ticks their own steps", () => {
       stepProgress: { discord: { manualCompletedAt: new Date("2026-09-04T12:00:00.000Z") } },
     });
     expect(step(r, "discord").state).toBe("done");
-    expect(step(r, "campaign").state).toBe("current");
-    expect(step(r, "campaign").canCheckOff).toBe(true);
+    // ⛳ "credits" is the row under `discord` since 2026-09-05, and a MANUAL
+    // creator ticks it themselves like any other.
+    expect(step(r, "credits").state).toBe("current");
+    expect(step(r, "credits").canCheckOff).toBe(true);
   });
 
   it("`canCheckOff` is false while a required video is unwatched", () => {

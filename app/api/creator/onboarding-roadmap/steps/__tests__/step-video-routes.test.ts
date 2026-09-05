@@ -78,9 +78,9 @@ function roadmap(over: {
       completed: states[id] === "done",
       skipped: (over.skipped ?? []).includes(id),
       state: states[id],
-      video: videoOn.includes(id)
-        ? { lessonId: LESSON, required: true, watchedAt: null }
-        : null,
+      videos: videoOn.includes(id)
+        ? [{ lessonId: LESSON, required: true, watchedAt: null, locked: false }]
+        : [],
       canCheckOff: (over.canCheckOff ?? []).includes(id),
     })),
   };
@@ -301,6 +301,223 @@ describe("finish — reaching the end", () => {
   it("a LOCKED step cannot be finished", async () => {
     const res = await finish(post(), ctx("third"));
     expect(res.status).toBe(403);
+  });
+});
+
+/**
+ * THE SAME REFUSAL, ONE LEVEL DOWN — a step is open, a lesson on it is not.
+ *
+ * Owner, 2026-09-05: a step carries an ORDERED list and *"the second unlocks
+ * when the first is finished"*. Every case above builds `locked: false` on its
+ * single lesson, so nothing in this file exercised the second half of the rule
+ * until now — and the roadmap payload was signing those lessons for real while
+ * these routes refused them, which is the mismatch that made it worth pinning
+ * on BOTH doors.
+ */
+/**
+ * WHOSE ANSWER `finished` IS — the STEP's, not the LESSON's.
+ *
+ * ⛔ DRIVEN, NOT REASONED. `LessonProgress.watchedAt` is org-wide and
+ * deliberately not scoped to a step; `CreatorOnboardingStepProgress
+ * .watchedLessonIds` is this step's own record. They part company the instant
+ * an admin MOVES a lesson between steps — which is precisely what this branch
+ * did to `campaign-boosted-vs-normal` (campaign → credits, owner 2026-09-05),
+ * so it is the shipped configuration.
+ *
+ * `CreatorStepVideo` uses this one field BOTH to draw the "Video watched" pill
+ * AND to decide it need not send `finish`. Reported from the lesson, a creator
+ * who had watched that video on its OLD step was shown "Video watched" beside a
+ * next lesson still padlocked "Finish the video above this one first.", and no
+ * amount of re-watching could clear it: the pill suppressed the only call that
+ * stamps the step. Measured on a real account (`LessonProgress.watchedAt` set,
+ * `watchedLessonIds` empty) before the fix.
+ *
+ * The finish route was always ready for it — its already-finished branch stamps
+ * the step anyway. This is what lets the client ask.
+ */
+describe("`finished` follows the STEP's record, so a moved lesson can heal", () => {
+  /** Watched org-wide (a finish on some other step), unrecorded on THIS one. */
+  beforeEach(() => {
+    mocks.prisma.lessonProgress.findUnique.mockResolvedValue({
+      watchedAt: new Date("2026-09-01T10:00:00.000Z"),
+      lastPositionSec: 100,
+      maxPositionSec: 100,
+      updatedAt: new Date(),
+    });
+  });
+
+  it("says NOT finished while the step has no record of it", async () => {
+    const res = await play(new Request("http://localhost/x"), ctx("second"));
+    expect(res.status).toBe(200);
+    // The lesson IS watched — the resume point proves this is the same row —
+    // but this step has never recorded it, so the gate stays visible and the
+    // player will send `finish` when it reaches the end.
+    await expect(res.json()).resolves.toMatchObject({
+      finished: false,
+      lastPositionSec: 100,
+    });
+  });
+
+  it("…and that finish stamps the step without re-gating the creator", async () => {
+    const res = await finish(post({}), ctx("second"));
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({ alreadyFinished: true });
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ watchedLessonIds: [LESSON] }),
+      }),
+    );
+  });
+
+  it("says finished once the STEP records it", async () => {
+    const base = roadmap();
+    mocks.getCreatorOnboardingRoadmap.mockResolvedValue({
+      ...base,
+      steps: base.steps.map((s) =>
+        s.id === "second"
+          ? {
+              ...s,
+              videos: [
+                {
+                  lessonId: LESSON,
+                  required: true,
+                  watchedAt: "2026-09-05T12:00:00.000Z",
+                  locked: false,
+                },
+              ],
+            }
+          : s,
+      ),
+    });
+    await expect(
+      play(new Request("http://localhost/x"), ctx("second")).then((r) => r.json()),
+    ).resolves.toMatchObject({ finished: true });
+  });
+});
+
+describe("the lesson lock inside an open step", () => {
+  const TWO = "lesson-2";
+
+  /** `second` is CURRENT and carries two lessons; the first is unfinished. */
+  function twoLessonRoadmap(over: { firstWatchedAt?: Date | null } = {}) {
+    const base = roadmap();
+    const watchedAt = over.firstWatchedAt ?? null;
+    return {
+      ...base,
+      steps: base.steps.map((s) =>
+        s.id === "second"
+          ? {
+              ...s,
+              videos: [
+                { lessonId: LESSON, required: true, watchedAt, locked: false },
+                {
+                  lessonId: TWO,
+                  required: true,
+                  watchedAt: null,
+                  locked: watchedAt === null,
+                },
+              ],
+            }
+          : s,
+      ),
+    };
+  }
+
+  beforeEach(() => {
+    mocks.getCreatorOnboardingRoadmap.mockResolvedValue(twoLessonRoadmap());
+  });
+
+  it("the SECOND lesson is refused 403 while the first is unfinished, and nothing is signed", async () => {
+    const res = await play(
+      new Request(`http://localhost/x?lessonId=${TWO}`),
+      ctx("second"),
+    );
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({ code: "step_locked" });
+    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it("…and it cannot bank progress or be finished either", async () => {
+    const p = await progress(post({ positionSec: 10, lessonId: TWO }), ctx("second"));
+    expect(p.status).toBe(403);
+    const f = await finish(post({ lessonId: TWO }), ctx("second"));
+    expect(f.status).toBe(403);
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).not.toHaveBeenCalled();
+  });
+
+  it("the FIRST lesson plays, and an absent `lessonId` still means it", async () => {
+    const named = await play(
+      new Request(`http://localhost/x?lessonId=${LESSON}`),
+      ctx("second"),
+    );
+    expect(named.status).toBe(200);
+    const bare = await play(new Request("http://localhost/x"), ctx("second"));
+    expect(bare.status).toBe(200);
+  });
+
+  it("once the first is finished the second plays", async () => {
+    mocks.getCreatorOnboardingRoadmap.mockResolvedValue(
+      twoLessonRoadmap({ firstWatchedAt: new Date("2026-09-05T12:00:00.000Z") }),
+    );
+    mocks.prisma.lesson.findFirst.mockResolvedValue({
+      id: TWO,
+      videoPath: `community-courses/${ORG}/${TWO}/b.mp4`,
+      videoRenditionPath: null,
+      pdfPath: null,
+      textContent: null,
+      durationSec: 100,
+      _count: { orgResources: 0 },
+    });
+    const res = await play(
+      new Request(`http://localhost/x?lessonId=${TWO}`),
+      ctx("second"),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  /**
+   * ⛳ THE FULL SET, NOT THE ONE JUST WATCHED. A row written before this column
+   * existed has `videoWatchedAt` set and `watchedLessonIds` EMPTY, which the
+   * builder reads as "all of them". Pushing only the new id would end that
+   * reading and silently un-watch the step's other lessons — a creator
+   * replaying a finished video would have un-completed their own step.
+   */
+  it("finishing the second banks BOTH ids, and pushes each one guarded", async () => {
+    mocks.getCreatorOnboardingRoadmap.mockResolvedValue(
+      twoLessonRoadmap({ firstWatchedAt: new Date("2026-09-05T12:00:00.000Z") }),
+    );
+    mocks.prisma.lesson.findFirst.mockResolvedValue({
+      id: TWO,
+      videoPath: `community-courses/${ORG}/${TWO}/b.mp4`,
+      videoRenditionPath: null,
+      pdfPath: null,
+      textContent: null,
+      durationSec: 100,
+      _count: { orgResources: 0 },
+    });
+    mocks.prisma.lessonProgress.findUnique.mockResolvedValue({
+      watchedAt: null,
+      lastPositionSec: 98,
+      maxPositionSec: 98,
+      updatedAt: new Date(),
+    });
+
+    const res = await finish(post({ lessonId: TWO }), ctx("second"));
+    expect(res.status).toBe(200);
+
+    expect(mocks.prisma.creatorOnboardingStepProgress.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ watchedLessonIds: [LESSON, TWO] }),
+      }),
+    );
+    // One guarded push per id — `set` of the union would clobber a lesson a
+    // concurrent finish added between the read and this write.
+    for (const id of [LESSON, TWO]) {
+      expect(mocks.prisma.creatorOnboardingStepProgress.updateMany).toHaveBeenCalledWith({
+        where: { userId: USER, stepId: "second", NOT: { watchedLessonIds: { has: id } } },
+        data: { watchedLessonIds: { push: id } },
+      });
+    }
   });
 });
 

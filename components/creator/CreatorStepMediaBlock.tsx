@@ -2,7 +2,10 @@
 
 import { FileText, Link as LinkIcon, PlayCircle } from "lucide-react";
 import { OrgResourceAttachmentList } from "@/components/community/OrgResourceAttachmentList";
-import type { CreatorStepMedia } from "@/lib/creator/onboarding-roadmap-shared";
+import {
+  formatLessonDuration,
+  type CreatorStepMedia,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
  * The material an admin attached to one creator-roadmap step: a video, a PDF,
@@ -20,13 +23,17 @@ import type { CreatorStepMedia } from "@/lib/creator/onboarding-roadmap-shared";
  * Every URL here can be `null` (no asset OR signing failed). Each section
  * simply does not render. If NOTHING resolved, the whole block returns null.
  *
- * ⛳ `showVideo` IS OFF WHENEVER THE STEP HAS A GATING VIDEO (2026-09-04). The
- * sequence's player is `CreatorStepVideo`, which plays the SAME lesson through
- * the creator video routes so the watch can be banked and the step can finish.
- * Rendering this block's own `<video>` beside it would put two players of one
- * lesson in one row, and only one of them would count. So the card passes
- * `showVideo={!step.video}` and this block falls back to what it is for:
- * the PDF, the notes, the links and the library files under the player.
+ * ⛳ `showVideo` IS OFF ON /roadmap/course, WHICH IS NOW ITS ONLY CALLER
+ * (2026-09-05). The player there is `CreatorStepVideo`, which plays the SAME
+ * lesson through the creator video routes so the watch can be banked and the
+ * step can finish. Rendering this block's own `<video>` beside it would put two
+ * players of one lesson on one page, and only one of them would count. So the
+ * course page passes `showVideo={false}` and this block is what it was always
+ * for underneath: the PDF, the notes, the links and the library files.
+ *
+ * ⛔ IT IS NO LONGER MOUNTED BY THE ROADMAP ROW AT ALL. Owner, 2026-09-05:
+ * *"they click on the video and it takes them to a page with course videos"* —
+ * the row carries posters, and nothing that plays.
  */
 export function CreatorStepMediaBlock({
   media,
@@ -54,7 +61,7 @@ export function CreatorStepMediaBlock({
         <span className="min-w-0 truncate">{media.title}</span>
         {media.durationSec !== null && (
           <span className="shrink-0 tabular-nums text-themed-dim">
-            {formatDuration(media.durationSec)}
+            {formatLessonDuration(media.durationSec)}
           </span>
         )}
       </p>
@@ -117,14 +124,4 @@ export function CreatorStepMediaBlock({
       )}
     </div>
   );
-}
-
-/** m:ss, or h:mm:ss past an hour. Mirrors the course pane's readout. */
-function formatDuration(totalSec: number): string {
-  const s = Math.max(0, Math.floor(totalSec));
-  const hours = Math.floor(s / 3600);
-  const minutes = Math.floor((s % 3600) / 60);
-  const seconds = s % 60;
-  const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
-  return `${hours > 0 ? `${hours}:` : ""}${mm}:${String(seconds).padStart(2, "0")}`;
 }

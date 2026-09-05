@@ -13,9 +13,9 @@ import {
 
 const done: CreatorOnboardingRoadmap = {
   steps: [
-    { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false, state: "done", video: null, canCheckOff: false },
-    { id: "accounts", title: "Connect your accounts", description: "d", href: "/posts/create?accounts=1", completed: true, skipped: false, state: "done", video: null, canCheckOff: false },
-    { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create?tab=new", completed: true, skipped: false, state: "done", video: null, canCheckOff: false },
+    { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false, state: "done", videos: [], canCheckOff: false },
+    { id: "accounts", title: "Connect your accounts", description: "d", href: "/posts/create?accounts=1", completed: true, skipped: false, state: "done", videos: [], canCheckOff: false },
+    { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create?tab=new", completed: true, skipped: false, state: "done", videos: [], canCheckOff: false },
   ],
   trail: [
     { status: "done", completed: true },
@@ -58,7 +58,10 @@ const SAMPLE_MEDIA = {
 const withMaterial: CreatorOnboardingRoadmap = {
   ...done,
   steps: done.steps.map((s) =>
-    s.id === "accounts" ? { ...s, media: SAMPLE_MEDIA } : s,
+    // ⛳ "campaign", NOT "accounts" (2026-09-05). The accounts step carries no
+    // video at all now — its own live predicate completes it — so hanging the
+    // sample material there would show a state the product cannot produce.
+    s.id === "campaign" ? { ...s, media: [SAMPLE_MEDIA] } : s,
   ),
 };
 
@@ -74,15 +77,43 @@ const withMaterial: CreatorOnboardingRoadmap = {
  * builder's own sequence walk is covered by its unit tests; this file exists so
  * the RENDERING of each state can be captured with no session and no rows.
  */
-const SEQUENCE: Array<{ id: CreatorOnboardingStepId; title: string; description: string; href: string; lesson?: string }> = [
+/** What each fixture lesson is called and how long it runs, for the posters. */
+const LESSON_TITLES: Record<string, string> = {
+  "lesson-boosted": "Boosted vs normal posting, and UGC deals",
+  "lesson-credits": "How credits work",
+  "lesson-campaign": "Connecting your accounts to UGC deals",
+  "lesson-inspiration": "Finding ideas in the inspiration section",
+  "lesson-editing": "Sending a post to editing",
+  "lesson-finances": "Your finances page",
+  "lesson-publish": "Posting and planning",
+};
+const LESSON_SECONDS: Record<string, number> = {
+  "lesson-boosted": 238,
+  "lesson-credits": 217,
+  "lesson-campaign": 204,
+  "lesson-inspiration": 343,
+  "lesson-editing": 162,
+  "lesson-finances": 87,
+  "lesson-publish": 218,
+};
+
+/**
+ * ⛳ THE ORDER AND THE SECOND ROW ARE THE 2026-09-05 RULING. The owner walked
+ * their own onboarding and said, at the credits row: *"For this step rename it
+ * to How boosted versus normal UGC deals and credits work: have both the
+ * credits video and the boosted video under that. Move this step above the
+ * campaign creation thing."* So `credits` sits second and carries TWO lessons,
+ * and `accounts` carries none — its own live predicate completes it.
+ */
+const SEQUENCE: Array<{ id: CreatorOnboardingStepId; title: string; description: string; href: string; lessons?: string[] }> = [
   { id: "discord", title: "Join the Ripple Discord", description: "Your private support channel opens the moment you join.", href: "/settings" },
-  { id: "campaign", title: "Set up your UGC deal", description: "Normal posting or boosted: pick how this deal runs.", href: "/campaigns", lesson: "lesson-campaign" },
-  { id: "accounts", title: "Connect your accounts", description: "Attach the accounts this deal posts from.", href: "/posts/create?accounts=1", lesson: "lesson-accounts" },
-  { id: "inspiration", title: "Find your inspiration", description: "The library of what is working right now.", href: "/inspiration", lesson: "lesson-inspiration" },
-  { id: "editing", title: "Send a video to editing", description: "Hand a clip to an editor without leaving Ripple.", href: "/editing", lesson: "lesson-editing" },
-  { id: "credits", title: "See your credits", description: "What each action costs, and what you have left.", href: "/credits", lesson: "lesson-credits" },
-  { id: "finances", title: "Check your finances", description: "Where the money from a deal lands.", href: "/finances", lesson: "lesson-finances" },
-  { id: "publish", title: "Publish your first video", description: "Post it, or line it up in the planner.", href: "/posts/create?tab=new", lesson: "lesson-publish" },
+  { id: "credits", title: "How boosted versus normal UGC deals and credits work", description: "How a boosted deal differs from a normal one, and what your credits pay for.", href: "/credits", lessons: ["lesson-boosted", "lesson-credits"] },
+  { id: "campaign", title: "Set up your UGC deal", description: "Create a UGC deal or join your brand's program.", href: "/campaigns", lessons: ["lesson-campaign"] },
+  { id: "accounts", title: "Connect your accounts", description: "Attach the accounts this deal posts from.", href: "/posts/create?accounts=1" },
+  { id: "inspiration", title: "Find your inspiration", description: "The library of what is working right now.", href: "/inspiration", lessons: ["lesson-inspiration"] },
+  { id: "editing", title: "Send a video to editing", description: "Hand a clip to an editor without leaving Ripple.", href: "/editing", lessons: ["lesson-editing"] },
+  { id: "finances", title: "Check your finances", description: "Where the money from a deal lands.", href: "/finances", lessons: ["lesson-finances"] },
+  { id: "publish", title: "Publish your first video", description: "Post it, or line it up in the planner.", href: "/posts/create?tab=new", lessons: ["lesson-publish"] },
 ];
 
 /** Build one fixture: `currentIndex` is the row the creator is on. */
@@ -99,6 +130,16 @@ function sequenceRoadmap(opts: {
       state === "done" || (state === "current" && opts.watched)
         ? "2026-09-04T10:00:00.000Z"
         : null;
+    // ⛳ THE SECOND LESSON IS LOCKED UNTIL THE FIRST IS FINISHED, and this
+    // fixture reproduces that rather than restating it: only the FIRST
+    // unfinished lesson is open. So the credits row is where the rule can be
+    // LOOKED at — one open poster and one padlocked one on a single step.
+    const videos = (s.lessons ?? []).map((lessonId, li) => ({
+      lessonId,
+      required: true,
+      watchedAt: li === 0 ? watchedAt : null,
+      locked: li > 0 && watchedAt === null,
+    }));
     return {
       id: s.id,
       title: s.title,
@@ -107,10 +148,33 @@ function sequenceRoadmap(opts: {
       completed: state === "done",
       skipped: false,
       state,
-      // A LOCKED row carries no media — the server never signs one (see
-      // `getCreatorOnboardingRoadmap`), and the card renders no player for one.
-      video: s.lesson ? { lessonId: s.lesson, required: true, watchedAt } : null,
-      canCheckOff: opts.mode === "MANUAL" && state === "current" && (s.lesson === undefined || opts.watched),
+      videos,
+      // The row's POSTERS. Omitted on a locked STEP because a locked row cannot
+      // be opened in this card, so nothing here would ever draw them — the
+      // course page is where a locked step's (unsigned) lessons are listed.
+      media:
+        state === "locked"
+          ? undefined
+          : (s.lessons ?? []).map((lessonId) => ({
+              lessonId,
+              title: LESSON_TITLES[lessonId] ?? lessonId,
+              videoUrl: null,
+              durationSec: LESSON_SECONDS[lessonId] ?? null,
+              pdfUrl: null,
+              textContent: null,
+              links: [],
+              resources: [],
+            })),
+      // ⛳ EVERY REQUIRED LESSON, NOT `opts.watched`. This read
+      // `lessons.length === 0 || opts.watched`, which on the two-lesson credits
+      // row drew an ENABLED "Mark as done" beside a second lesson still saying
+      // "WATCH 3:37" — a state `buildCreatorOnboardingRoadmap` cannot produce,
+      // on the one harness that exists so this rule can be looked at. Same
+      // expression the builder uses.
+      canCheckOff:
+        opts.mode === "MANUAL" &&
+        state === "current" &&
+        videos.every((v) => !v.required || v.watchedAt !== null),
     };
   });
   const total = steps.length;
@@ -176,7 +240,14 @@ const CASES: Record<string, CreatorOnboardingRoadmap> = {
     },
   },
   "manual-discord-connected": {
-    ...sequenceRoadmap({ mode: "MANUAL", currentIndex: 1, watched: false }),
+    ...sequenceRoadmap({ mode: "MANUAL", currentIndex: 0, watched: false }),
+    // ⛳ THE DEEP LINK, so the joined row can be SEEN with both of its buttons.
+    // Owner, 2026-09-05: the joined Discord row offers *"Reconnect Discord"*
+    // beside *"Open your Discord channel"*. The real value comes from
+    // `resolveCreatorDiscordChannelUrl`, which needs a `DiscordMemberProvision`
+    // row and a confirmed membership — neither of which this lane may
+    // manufacture, so the harness states it directly.
+    discordChannelUrl: "https://discord.com/channels/111111111111111111/222222222222222222",
     discord: {
       allowed: true,
       reason: "member",

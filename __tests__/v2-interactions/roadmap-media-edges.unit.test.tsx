@@ -141,24 +141,32 @@ describe("bad type", () => {
     );
   });
 
-  it("renders a video file as <video> and an unknown host as a link", () => {
-    mockHook.mockReturnValue({
-      roadmap: cardRoadmap("https://cdn.example.com/how.mp4"),
-      loading: false,
-      reload: vi.fn(),
-    });
-    const { rerender } = render(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByTestId("roadmap-step-media").tagName).toBe("VIDEO");
-
-    mockHook.mockReturnValue({
-      roadmap: cardRoadmap("https://docs.example.com/brief.pdf"),
-      loading: false,
-      reload: vi.fn(),
-    });
-    rerender(<CreatorOnboardingRoadmapCard />);
-    const link = screen.getByTestId("roadmap-step-media");
-    expect(link.tagName).toBe("A");
-    expect(link).toHaveAttribute("href", "https://docs.example.com/brief.pdf");
+  it("STILL renders nothing in the row — the legacy URL is stored, never played there", () => {
+    // ⛔ INVERTED 2026-09-05, AND THE INVERSION IS THE RULING. This case used to
+    // assert the row rendered `<video data-testid="roadmap-step-media">` for an
+    // .mp4 and an `<a>` for anything else. Owner, verbatim: *"I was thinking
+    // htey click on the video and it takes them to a page with course videos
+    // for how to use ripple."*
+    //
+    // So a roadmap ROW carries posters and nothing that plays; the player lives
+    // on /roadmap/course. The legacy `mediaUrl` rendered its own `<video>`,
+    // which is exactly the thing a row must not contain, so it went with it.
+    //
+    // ⚠️ THE FIELD IS NOT DELETED, and the case above this one still proves it:
+    // a saved URL is still parsed and still kept, so nothing an admin stored
+    // disappears — and the admin panel can still REMOVE one. What changed is
+    // only where a creator meets it.
+    for (const url of ["https://cdn.example.com/how.mp4", "https://docs.example.com/brief.pdf"]) {
+      mockHook.mockReturnValue({
+        roadmap: cardRoadmap(url),
+        loading: false,
+        reload: vi.fn(),
+      });
+      const { unmount } = render(<CreatorOnboardingRoadmapCard />);
+      expect(screen.queryByTestId("roadmap-step-media"), url).toBeNull();
+      expect(document.querySelector("video"), url).toBeNull();
+      unmount();
+    }
   });
 });
 
@@ -186,7 +194,11 @@ describe("member vs creator", () => {
     expect(campaign).not.toHaveProperty("orgResources");
   });
 
-  it("compact creator chrome hides media; the full page shows it", () => {
+  it("neither the compact chrome NOR the full page plays anything in a row", () => {
+    // ⛳ THE SECOND HALF OF THIS CASE INVERTED 2026-09-05 (see the note in
+    // "bad type" above). It read `expect(getByTestId("roadmap-step-media"))
+    // .toBeInTheDocument()` for the full page. A roadmap row is now posters
+    // only, in every placement, so the two halves agree instead of differing.
     mockHook.mockReturnValue({
       roadmap: cardRoadmap("https://cdn.example.com/how.mp4"),
       loading: false,
@@ -196,6 +208,7 @@ describe("member vs creator", () => {
     expect(screen.queryByTestId("roadmap-step-media")).toBeNull();
 
     rerender(<CreatorOnboardingRoadmapCard />);
-    expect(screen.getByTestId("roadmap-step-media")).toBeInTheDocument();
+    expect(screen.queryByTestId("roadmap-step-media")).toBeNull();
+    expect(document.querySelector("video")).toBeNull();
   });
 });

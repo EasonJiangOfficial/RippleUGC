@@ -24,6 +24,9 @@ import {
   CREATOR_GATEABLE_ROUTES,
   CREATOR_UNGATEABLE_PATHS,
   CREATOR_ROADMAP_PATH,
+  CREATOR_ROADMAP_COURSE_PATH,
+  CREATOR_ONBOARDING_BOUNCE_EXEMPT,
+  creatorOnboardingBounce,
   type CreatorOnboardingSignals,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { parseCreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
@@ -212,6 +215,48 @@ describe("escape hatches can never be gated", () => {
     );
     expect(violations.map((v) => v.reason)).toContain("ungateable");
     expect(rules[CREATOR_ROADMAP_PATH]).toBeUndefined();
+  });
+
+  it("the COURSE page can never be gated either, and it is never bounced off", () => {
+    // Owner, 2026-09-05: *"I was thinking htey click on the video and it takes
+    // them to a page with course videos for how to use ripple."* Every roadmap
+    // row links here, so a padlock on it would be a dead end at the end of the
+    // one CTA a creator is given — the same failure `/roadmap` is exempt for.
+    expect(CREATOR_UNGATEABLE_PATHS).toContain(CREATOR_ROADMAP_COURSE_PATH);
+    const { rules, violations } = resolveCreatorNavRules(
+      { [CREATOR_ROADMAP_COURSE_PATH]: ["accounts"] },
+      steps(),
+    );
+    expect(violations.map((v) => v.reason)).toContain("ungateable");
+    expect(rules[CREATOR_ROADMAP_COURSE_PATH]).toBeUndefined();
+
+    // …and an un-onboarded creator is not thrown off it mid-course. Derived
+    // from the ungateable list, but asserted here because "can't be locked" and
+    // "isn't bounced" are two different mechanisms and only one is implied.
+    expect(CREATOR_ONBOARDING_BOUNCE_EXEMPT).toContain(CREATOR_ROADMAP_COURSE_PATH);
+    const unfinished = buildCreatorOnboardingRoadmap(newCreator, "PRO");
+    expect(unfinished.nextStep).not.toBeNull();
+    expect(creatorOnboardingBounce(CREATOR_ROADMAP_COURSE_PATH, unfinished)).toBeNull();
+  });
+
+  it("moving the credits step gates NOTHING, and adds no cycle", () => {
+    // Owner, 2026-09-05: *"Move this step above the campaign creation thing."*
+    // Moving a step is only safe while no route waits on it — otherwise a page
+    // whose prerequisite now comes LATER becomes unreachable at the moment the
+    // step that opens it does. Measured rather than assumed: "credits" is in no
+    // rule's value list, and "/credits" is in no rule's key set.
+    const r = buildCreatorOnboardingRoadmap(newCreator, "PRO");
+    for (const [route, need] of Object.entries(defaultCreatorNavRules())) {
+      expect(need, route).not.toContain("credits");
+    }
+    expect(Object.keys(defaultCreatorNavRules())).not.toContain("/credits");
+    // And the code table is still acyclic with the new order. `findNavRuleCycle`
+    // is private, so this asks the one public door that runs it: an ACCEPTED
+    // table with no violations is a table with no cycle, and a cycle would come
+    // back as `reason: "cycle"` with the whole admin table discarded.
+    expect(resolveCreatorNavRules(defaultCreatorNavRules(), r.steps).violations).toEqual([]);
+    const ids = r.steps.map((st) => st.id);
+    expect(ids.indexOf("credits")).toBe(ids.indexOf("campaign") - 1);
   });
 
   it("settings stays reachable, and it is where two steps send people", () => {
