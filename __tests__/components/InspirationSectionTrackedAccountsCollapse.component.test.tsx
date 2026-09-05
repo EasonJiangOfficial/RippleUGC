@@ -96,7 +96,7 @@ describe("InspirationSection — Tracked Accounts collapse", () => {
 
     // Wait for the tracked-accounts list to render.
     await waitFor(() => {
-      expect(screen.getByText("Tracked Creators")).toBeTruthy();
+      expect(pillUsernames()).toHaveLength(5);
     });
 
     // Exactly the first 5 pills are shown.
@@ -115,7 +115,7 @@ describe("InspirationSection — Tracked Accounts collapse", () => {
   it("reveals every account on Show more and re-collapses on Show less", async () => {
     render(<InspirationSection campaignId="camp_1" />);
     await waitFor(() => {
-      expect(screen.getByText("Tracked Creators")).toBeTruthy();
+      expect(pillUsernames()).toHaveLength(5);
     });
 
     fireEvent.click(screen.getByRole("button", { name: /show 3 more/i }));
@@ -156,7 +156,7 @@ describe("InspirationSection — Tracked Accounts collapse", () => {
     });
     render(<InspirationSection campaignId="camp_1" />);
     await waitFor(() => {
-      expect(screen.getByText("Tracked Creators")).toBeTruthy();
+      expect(pillUsernames()).toHaveLength(4);
     });
     expect(pillUsernames()).toHaveLength(4);
     expect(screen.queryByRole("button", { name: /show more|show \d+ more|show less/i })).toBeNull();
