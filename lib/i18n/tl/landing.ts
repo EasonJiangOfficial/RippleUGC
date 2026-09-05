@@ -385,6 +385,10 @@ export const landing = {
     "May {deals} kang UGC deal at humihinto ang Pro sa {proDeals}, kaya Max.",
   "flow.plan.whyMaxBoosted":
     "May {deals} kang boosted deal. Kasama na sa Max ang {maxIncluded}, kasama sa Pro ang {proIncluded} at may bayad na {credits} credit kada buwan sa bawat sobra, mula sa parehong credit na pambayad sa pag-edit mo.",
+  "flow.plan.whyMaxCredits":
+    "Kailangan ng buwan mo ng {needed} credit at {proIncluded} lang ang kasama sa Pro, kaya Max ito.",
+  "flow.plan.whyMaxEdits":
+    "Kasya ang buwan mo sa Pro, pero dadalhin ka ng Max sa {maxVideos} video kada araw, hindi {proVideos}.",
   "flow.plan.fig.posts": "video kada buwan",
   "flow.plan.fig.edited": "ie-edit para sa iyo",
   "flow.plan.fig.boosted": "boosted",

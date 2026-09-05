@@ -370,6 +370,10 @@ export const landing = {
     "Kamu menjalankan {deals} deal UGC dan Pro berhenti di {proDeals}, jadi Max.",
   "flow.plan.whyMaxBoosted":
     "Kamu menjalankan {deals} boosted deal. Max sudah termasuk {maxIncluded}, Pro termasuk {proIncluded} dan menagih {credits} kredit sebulan untuk tiap tambahan, dari kredit yang sama yang membayar editing kamu.",
+  "flow.plan.whyMaxCredits":
+    "Bulan kamu butuh {needed} kredit dan Pro hanya termasuk {proIncluded}, jadi pilihannya Max.",
+  "flow.plan.whyMaxEdits":
+    "Pro cukup untuk bulan kamu, tapi Max membawa kamu ke {maxVideos} video sehari, bukan {proVideos}.",
   "flow.plan.fig.posts": "video sebulan",
   "flow.plan.fig.edited": "diedit untukmu",
   "flow.plan.fig.boosted": "boosted",

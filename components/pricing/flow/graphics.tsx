@@ -162,6 +162,7 @@ export function TimeSplit({
   todayMinutes,
   planMinutes,
   editedLabel = null,
+  editRequestedShare = 0,
 }: {
   t: Translator<"landing">;
   /** In the order they happen: ideate, film, edit, post. */
@@ -194,6 +195,26 @@ export function TimeSplit({
    * `planMinutes`; this sentence is what turns that split into a fact.
    */
   editedLabel?: string | null;
+  /**
+   * ⛳ 0..1 — THE SHARE OF THEIR MONTH THEY ASKED RIPPLE TO EDIT, which is the
+   * denominator {@link TimeSplit.editedLabel} counts against.
+   *
+   * THE DISAGREEMENT IT SETTLES (2026-09-05). The edit segment's hollow half
+   * is `coverage.edit`, the share of the edit MINUTES Ripple really takes —
+   * and it has to be, because the two halves must sum to `planMinutes` or the
+   * bar prints a total it does not add up to. The label beneath it counts
+   * VIDEOS against the ones they asked for. Both are true and they are
+   * different ratios, so on a month asking for half the videos edited the eye
+   * measured 8.7% hollow under a label reading "22 of 135". Nothing was wrong;
+   * the picture simply had no mark for where the ASK ended.
+   *
+   * This draws that mark: the inked remainder of the edit leg is split at the
+   * ask, so `hollow / (hollow + asked-and-not-covered)` is exactly
+   * covered-of-requested, and the leftover is the editing they never handed
+   * over. ⛔ NO NEW TONE AND NO NEW WIDTH — the same ink, one dashed hairline,
+   * and every minute lands where it did before.
+   */
+  editRequestedShare?: number;
 }) {
   const LEG_LABEL: Record<VideoLeg, MessageKey<"landing">> = {
     ideate: "flow.jump.leg.ideate",
@@ -223,11 +244,34 @@ export function TimeSplit({
          * carries the tick, the inked half is still theirs, and the two
          * together are exactly `planMinutes`.
          */
+        /*
+         * ⛳ AND THE EDIT LEG IS DRAWN AS THREE, so the hollow half reads
+         * against the ASK rather than against the whole leg — see
+         * `editRequestedShare`. `asked` collapses to `done` on every other
+         * leg and on the "today" row, and the middle part then filters out,
+         * so this is one segment for everything that is not a partly
+         * handed-over edit leg.
+         */
+        const asked =
+          hollow && leg === "edit"
+            ? Math.min(1, Math.max(done, editRequestedShare))
+            : done;
         const parts = [
-          { part: "done", minutes: minutes * done, off: true },
-          { part: "left", minutes: minutes * (1 - done), off: false },
+          { part: "done", minutes: minutes * done, off: true, askEdge: false },
+          {
+            part: "asked",
+            minutes: minutes * (asked - done),
+            off: false,
+            askEdge: true,
+          },
+          {
+            part: "left",
+            minutes: minutes * (1 - asked),
+            off: false,
+            askEdge: false,
+          },
         ].filter((p) => p.minutes > 0);
-        return parts.map(({ part, minutes: span, off }, i) => (
+        return parts.map(({ part, minutes: span, off, askEdge }, i) => (
           <div
             key={`${leg}-${part}`}
             title={`${t(LEG_LABEL[leg])} ${t("flow.jump.minutes", { minutes })}`}
@@ -241,10 +285,15 @@ export function TimeSplit({
               background: off ? "transparent" : ink(leg === "film" ? 92 : 45),
               border: off ? `1px dashed var(--loud-hairline)` : undefined,
               // The separator belongs to the LAST part of a leg, so a split
-              // leg does not draw a rule through its own middle.
-              borderInlineEnd:
-                off || i < parts.length - 1
-                  ? undefined
+              // leg does not draw a rule through its own middle — except at
+              // the ASK, which is a boundary inside the leg and is marked with
+              // the same dashed hairline the covered half is outlined in.
+              borderInlineEnd: off
+                ? undefined
+                : i < parts.length - 1
+                  ? askEdge
+                    ? `1px dashed var(--loud-hairline)`
+                    : undefined
                   : `1px solid var(--loud)`,
             }}
           >

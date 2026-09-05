@@ -260,6 +260,24 @@ export const landingPricing = {
     "You run {deals} UGC deals and Pro stops at {proDeals}, so it is Max.",
   "flow.plan.whyMaxBoosted":
     "You run {deals} boosted deals. Max includes {maxIncluded}, Pro includes {proIncluded} and charges {credits} credits a month for each extra, out of the same credits that pay for your editing.",
+  // ⛳ AND THE TWO THAT WERE MISSING (2026-09-05). `maxReason` was three
+  // reasons and a `null`, and the screen printed `whyMax` — the POSTING cap —
+  // for the `null`. Two live paths through `recommendPlan` land there, and on
+  // both of them the posting sentence is false:
+  //   `credits` — every cap of Pro's fits and its INCLUDED CREDITS do not.
+  //               Reached by anyone asking for a modest month to be edited:
+  //               one video a day, thirty of them edited, one deal. Pro and
+  //               Max then show the SAME videos a day two lines above, which
+  //               is what made the false sentence obvious on the screen.
+  //   `edits`   — Pro fits outright and `MAX_UPLIFT_SHARE` still fired, so
+  //               nothing was refused at all; Max's spare credits simply edit
+  //               enough more to buy a bigger day.
+  // ⛔ BOTH READ THEIR NUMBERS FROM PRO'S OWN ROW AND FROM THE TWO MODELLED
+  // DAYS, never from a cap, so neither can claim a ceiling nobody hit.
+  "flow.plan.whyMaxCredits":
+    "Your month needs {needed} credits and Pro includes {proIncluded}, so it is Max.",
+  "flow.plan.whyMaxEdits":
+    "Pro fits your month, but Max gets you to {maxVideos} videos a day instead of {proVideos}.",
   // ⛳ THE FIVE ANSWER LABELS, AND THEY ARE LABELS NOW RATHER THAN SENTENCES.
   //
   // ⬅️ REPLACES `flow.plan.need{Posts,Edits,Boosted,Deals,Credits}` AND THEIR

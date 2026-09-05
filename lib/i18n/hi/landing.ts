@@ -388,6 +388,10 @@ export const landing = {
     "आप {deals} UGC डील चलाते हैं और Pro {proDeals} पर रुक जाता है, इसलिए Max.",
   "flow.plan.whyMaxBoosted":
     "आप {deals} बूस्टेड डील चलाते हैं. Max में {maxIncluded} शामिल हैं, Pro में {proIncluded} और हर अतिरिक्त के लिए महीने के {credits} क्रेडिट लगते हैं, उन्हीं क्रेडिट में से जो आपकी एडिटिंग के लिए हैं.",
+  "flow.plan.whyMaxCredits":
+    "आपके महीने के लिए {needed} क्रेडिट चाहिए और Pro में {proIncluded} शामिल हैं, इसलिए यह Max है.",
+  "flow.plan.whyMaxEdits":
+    "Pro आपके महीने के लिए काफी है, लेकिन Max आपको {proVideos} की जगह {maxVideos} वीडियो हर दिन तक ले जाता है.",
   "flow.plan.fig.posts": "वीडियो हर महीने",
   "flow.plan.fig.edited": "आपके लिए एडिट",
   "flow.plan.fig.boosted": "बूस्टेड",

@@ -52,6 +52,11 @@ import {
 } from "@/lib/pricing/credit-breakdown";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { PRICING, MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
+import { TimeSplit } from "@/components/pricing/flow/graphics";
+import { translatorFor } from "@/lib/i18n/catalogue";
+
+/** The bar's own labels are English here; the geometry is what is under test. */
+const translate = translatorFor("en", "landing");
 
 /**
  * ⚠️ COMMENTS STRIPPED, and it is load-bearing here. This file's docblocks
@@ -1864,5 +1869,87 @@ describe("house rules", () => {
     advanceToReveal();
     expect(container.querySelector(".animate-spin")).toBeNull();
     expect(source).not.toContain("animation-iteration-count: infinite");
+  });
+});
+
+describe("⛳ THE EDIT LEG READS AGAINST WHAT THEY ASKED FOR", () => {
+  /*
+   * THE DISAGREEMENT (2026-09-05). The hollow half of the edit segment is
+   * `coverage.edit`, the share of the edit MINUTES Ripple takes, and it must
+   * stay that — the two halves sum to `planMinutes`. The label under it counts
+   * VIDEOS against the ones they ASKED to have edited. Two true ratios with
+   * different denominators, so a month asking for half its videos edited drew
+   * 8.7% hollow under a label reading "22 of 135 edited for you", and the only
+   * way to read the picture was to not measure it.
+   *
+   * The inked remainder is now split at the ask. This pins the ratio the eye
+   * actually measures, out of the rendered `flex-grow` values.
+   */
+  const editParts = () => {
+    const { container } = render(
+      <TimeSplit
+        t={translate}
+        legs={[
+          { leg: "ideate", minutes: 10 },
+          { leg: "film", minutes: 10 },
+          { leg: "edit", minutes: 20 },
+          { leg: "post", minutes: 10 },
+        ]}
+        /* Ripple takes a quarter of the edit MINUTES… */
+        coverage={{ ideate: 1, film: 0, edit: 0.25, post: 1 }}
+        planName="Max"
+        todayMinutes={50}
+        planMinutes={35}
+        /* …because they asked for half their videos edited. So of what they
+           asked for, half is covered — and that is what must be measurable. */
+        editRequestedShare={0.5}
+        editedLabel="10 of 20 edited for you."
+      />,
+    );
+    const grows = Array.from(container.querySelectorAll<HTMLElement>("div[title]"))
+      .filter((el) => el.getAttribute("title")?.startsWith("Edit"))
+      .map((el) => Number(el.style.flexGrow));
+    // Two rows on one scale: the "today" row's edit leg is one undivided part.
+    return { today: grows.slice(0, 1), plan: grows.slice(1) };
+  };
+
+  it("draws the today row's edit leg whole and the plan row's in three", () => {
+    const { today, plan } = editParts();
+    expect(today).toEqual([20]);
+    expect(plan).toHaveLength(3);
+    // ⛔ EVERY MINUTE STILL LANDS WHERE IT DID. The split is a boundary, not a
+    // new width: the three parts sum to the leg, and the covered part is still
+    // exactly `coverage.edit` of it, which is what `planMinutes` was summed
+    // from. This is the assertion that fails if the geometry is ever
+    // "corrected" into disagreeing with the total.
+    expect(plan[0] + plan[1] + plan[2]).toBeCloseTo(20);
+    expect(plan[0]).toBeCloseTo(20 * 0.25);
+  });
+
+  it("makes hollow-of-asked equal covered-of-requested", () => {
+    const { plan } = editParts();
+    const [covered, askedNotCovered] = plan;
+    expect(covered / (covered + askedNotCovered)).toBeCloseTo(10 / 20);
+  });
+
+  it("leaves a fully covered ask as one hollow segment, tick and all", () => {
+    // The 100% case is the one the owner asked about (*"why is editing not
+    // covered and chekced off when max campaign allwos auto editing"*), and it
+    // must not gain a boundary it has no room for.
+    const { container } = render(
+      <TimeSplit
+        t={translate}
+        legs={[{ leg: "edit", minutes: 20 }]}
+        coverage={{ ideate: 1, film: 0, edit: 1, post: 1 }}
+        planName="Max"
+        todayMinutes={20}
+        planMinutes={0}
+        editRequestedShare={1}
+        editedLabel="20 of 20 edited for you."
+      />,
+    );
+    const plan = Array.from(container.querySelectorAll<HTMLElement>("div[title]")).slice(1);
+    expect(plan).toHaveLength(1);
+    expect(Number(plan[0].style.flexGrow)).toBeCloseTo(20);
   });
 });

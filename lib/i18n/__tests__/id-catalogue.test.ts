@@ -550,7 +550,13 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //        `flow.plan.dealsRoom` — what the deal cap means for THEIR month;
   //        `flow.plan.credits.edits` and `.editsPack` — how many of their
   //          videos the allotment really edits, on the beat that draws it.
-  landing: 477,
+  //   +2, the two ways `recommendPlan` reaches MAX that beat two could not
+  //        name (2026-09-05): `flow.plan.whyMaxCredits` and `.whyMaxEdits`.
+  //        `maxReason` was three reasons and a `null`, and the screen read
+  //        that `null` as the POSTING cap — so a month picked for MAX because
+  //        PRO's INCLUDED CREDITS fell short, or because the uplift fired at
+  //        all, was told it posts more than Pro allows when no cap was hit.
+  landing: 479,
 };
 
 describe("the Indonesian catalogue", () => {

@@ -915,6 +915,126 @@ describe("⛳ WHAT SEPARATES PRO FROM MAX, RULE BY RULE", () => {
       ).toBe(IDEATION_COVERED_SHARE[tier]);
     }
   });
+
+  /*
+   * ⛳ RULES 4 AND 5 — THE TWO PICKS THAT HAD NO REASON, AND SO GOT A FALSE
+   * ONE (2026-09-05).
+   *
+   * `maxReason` shipped as three reasons and a `null`, and beat two read the
+   * `null` as the POSTING cap: `flow.plan.whyMax`, "you would be posting more
+   * than the {n} a day Pro allows, so it is Max." Two live paths through
+   * `recommendPlan` land on that `null` without any cap being touched, and on
+   * both of them the sentence is false — and visibly so, because the same
+   * screen prints Pro's and Max's videos a day two lines above it.
+   *
+   * ⛔ THE LAST ASSERTION OF EACH IS `not.toBeNull()`, ON PURPOSE. A reason
+   * that is merely CORRECT when present is not enough here; the screen has a
+   * fallback shape and a missing reason silently prints it.
+   */
+  it("RULE 4 — Pro's INCLUDED CREDITS can fall short with every cap of Pro's cleared", () => {
+    /*
+     * The reviewer's own reproducing set, typed back: one video a day, thirty
+     * of them edited, one deal, nothing boosted. Nobody is near a cap.
+     */
+    const day: EarningsFlowInput = { ...FLOW_DEFAULTS, videosPerDay: 1 };
+    const out = recommendPlan(
+      clampNeeds({ posted: derivePosted(day), edited: 30, boosted: 0, deals: 1 }),
+      day,
+    );
+    const pro = out.tiers.find((t) => t.tier === "pro")!;
+    const max = out.tiers.find((t) => t.tier === "max")!;
+    // Every HARD rule of Pro's holds — this is the whole point of the case.
+    expect(pro.dealsFit).toBe(true);
+    expect(pro.postsFit).toBe(true);
+    expect(out.boostedDeals).toBeLessThanOrEqual(pro.boostedIncluded);
+    // And the credits do not.
+    expect(pro.creditsFit).toBe(false);
+    expect(max.fits).toBe(true);
+    expect(out.recommended).toBe("max");
+    expect(out.maxReason).not.toBeNull();
+    expect(out.maxReason).toBe("credits");
+    // The two figures beat two quotes, and both come from PRO's own row.
+    expect(pro.creditsNeeded).toBeGreaterThan(pro.creditsIncluded);
+  });
+
+  it("RULE 5 — the uplift can pick Max with nothing refused at all", () => {
+    /*
+     * `MAX_UPLIFT_SHARE`: Pro fits outright and Max's spare credits still buy
+     * a meaningfully bigger day. Nothing was refused, so naming a cap here is
+     * the same false sentence by a different road.
+     */
+    /*
+     * ⚠️ THE MINUTE ANSWERS ARE PART OF THE CASE, and leaving them at
+     * `FLOW_DEFAULTS` is what made the first draft of this test fail on a
+     * branch a sweep of the answer space reaches 2,801 ways. The uplift
+     * compares the two MODELLED days, and at one fixed set of minutes Pro's
+     * credits either cover the month (no uplift is left to fire) or do not
+     * (that is rule 4). It is the SHORT-EDIT, LONG-POST shapes — an edit that
+     * costs a minute of their time but a whole credit either way — that put
+     * Max's day ahead of a month Pro still fits outright.
+     */
+    const uplift = [0, 1, 3].map((deals) => {
+      const day: EarningsFlowInput = {
+        ...FLOW_DEFAULTS,
+        videosPerDay: 1,
+        minutesPerLeg: { ideate: 1, film: 1, edit: 1, post: 10 },
+      };
+      return recommendPlan(
+        clampNeeds({ posted: derivePosted(day), edited: 5, boosted: 0, deals }),
+        day,
+      );
+    });
+    /*
+     * ⚠️ FOUND, NOT ASSUMED. If no answer set in the sweep reaches MAX with
+     * PRO fitting, this branch is unreachable and the test says so rather than
+     * passing vacuously.
+     */
+    const found = uplift.filter(
+      (out) =>
+        out.recommended === "max" &&
+        out.tiers.find((t) => t.tier === "pro")!.fits,
+    );
+    expect(found.length).toBeGreaterThan(0);
+    for (const out of found) {
+      expect(out.maxReason).not.toBeNull();
+      expect(out.maxReason).toBe("edits");
+      // The sentence this reason licenses names the DAY GAP, so there must be
+      // one: the uplift compares exactly these two figures.
+      expect(out.videosPerDay.max).toBeGreaterThan(out.videosPerDay.pro);
+    }
+  });
+
+  it("⛔ A MAX PICK ALWAYS CARRIES A REASON, AND A PRO PICK NEVER DOES", () => {
+    /*
+     * The invariant the screen depends on, swept rather than argued. A `null`
+     * on a MAX pick is a false sentence, and a reason on a PRO pick is a
+     * sentence about the tier we did not sell.
+     */
+    for (const videosPerDay of [1, 2, 5, 10, 20, 40]) {
+      for (const edited of [0, 10, 60, 200, 900]) {
+        for (const boosted of [0, 20, 200]) {
+          for (const deals of [0, 1, 3, 5, 9]) {
+            const day: EarningsFlowInput = { ...FLOW_DEFAULTS, videosPerDay };
+            const out = recommendPlan(
+              clampNeeds({
+                posted: derivePosted(day),
+                edited,
+                boosted,
+                deals,
+              }),
+              day,
+            );
+            const where = `${videosPerDay}/${edited}/${boosted}/${deals}`;
+            if (out.recommended === "max") {
+              expect(out.maxReason, where).not.toBeNull();
+            } else {
+              expect(out.maxReason, where).toBeNull();
+            }
+          }
+        }
+      }
+    }
+  });
 });
 
 describe("⛳ THE DEALS STORY — their own per-deal rate, and what each plan carries", () => {

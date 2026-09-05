@@ -469,10 +469,27 @@ export interface Recommendation {
   dealsPossible: Readonly<Record<SoldTier, number>>;
   /**
    * ⛳ WHY THE PICK IS MAX, when it is — so beat two's one line can say which
-   * of the three real ceilings PRO ran into rather than always claiming the
-   * posting one. `null` on a PRO pick.
+   * of the real ceilings PRO ran into rather than always claiming the posting
+   * one. `null` on a PRO pick, and ⛔ NEVER null on a MAX pick.
+   *
+   * THE BUG THAT MADE IT EXHAUSTIVE (2026-09-05). It was three reasons and a
+   * `null`, and the screen read that `null` as "posts" — so a month picked for
+   * MAX by either of the OTHER two paths through {@link recommendPlan} was
+   * told "you would be posting more than the {n} a day Pro allows" when no
+   * posting cap had been touched, in the same view as a figure strip showing
+   * PRO and MAX on the SAME videos a day. Reproduced with
+   * `{videosPerDay: 1, edited: 30, deals: 1}`: every cap fits on PRO, PRO's
+   * included credits do not, and the sentence was false.
+   *
+   * The two paths that were missing:
+   *   `"credits"` — PRO clears every cap but its included credits do not cover
+   *                 the month while MAX's do, so `fits` is false on PRO and
+   *                 true on MAX (rule 5 of the fit list).
+   *   `"edits"`   — PRO fits outright and {@link MAX_UPLIFT_SHARE} still fired:
+   *                 MAX's spare credits edit enough more to put its day ahead.
+   *                 Nothing was refused; the bigger plan simply buys more day.
    */
-  maxReason: "deals" | "posts" | "boosted" | null;
+  maxReason: "deals" | "posts" | "boosted" | "credits" | "edits" | null;
   /**
    * Credits the BOOSTED half of their month costs, alone — the premium posts
    * and nothing else. The plan beat says "you asked for {n} boosted videos,
@@ -697,7 +714,15 @@ export function recommendPlan(
           ? "posts"
           : boostedDeals > proRow.boostedIncluded
             ? "boosted"
-            : null;
+            : // ⛔ AND THE LADDER ENDS IN A REASON, NEVER IN `null`. Every
+              // remaining way `pick` can be MAX is one of these two, and the
+              // proof is the pick itself: with every cap of PRO's cleared,
+              // `smallest` is PRO unless PRO's credits fell short, and when
+              // PRO does fit the only thing left that can move the pick is the
+              // uplift. A `null` here is a false sentence on the screen.
+              !proRow.creditsFit
+              ? "credits"
+              : "edits";
 
   return {
     needs,

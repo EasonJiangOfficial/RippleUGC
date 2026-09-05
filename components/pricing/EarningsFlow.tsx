@@ -1564,6 +1564,10 @@ function JumpBeat({
           /* ⛳ ITEM 5. The segment was already split honestly; what it could
              not say was WHAT the split was of. ⛔ Absent when they asked for
              no editing: "0 of 0 edited for you" is arithmetic, not a fact. */
+          /* ⛳ AND THE DENOMINATOR THAT LABEL COUNTS AGAINST (2026-09-05).
+             The bar marks where the ask ends, so the hollow half reads as
+             covered-of-requested rather than as a share of the whole leg. */
+          editRequestedShare={day.editedShare}
           editedLabel={
             day.editsRequestedPerMonth > 0
               ? t("flow.jump.editedOf", {
@@ -1708,6 +1712,8 @@ function PlanBeat({
   rec: Recommendation;
 }) {
   const pick = rec.tiers.find((row) => row.tier === rec.recommended);
+  /** PRO's own row — the credits half of `maxReason` is quoted from it. */
+  const proRow = rec.tiers.find((row) => row.tier === "pro");
   // Nothing to recommend from: they asked for no posting, no editing, no
   // boosting and no deals. Saying "we recommend Pro" to that is noise.
   if (!pick || (rec.needs.posted === 0 && rec.needs.deals === 0)) return null;
@@ -1909,9 +1915,27 @@ function PlanBeat({
                   proIncluded: INCLUDED_BOOSTED_CAMPAIGNS.PRO,
                   credits: BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
                 })
-              : t("flow.plan.whyMax", {
-                  proPosts: PLAN_LIMITS.pro.postsPerDay,
-                })
+              : /* ⛳ THE TWO SHAPES THAT WERE A FALSE SENTENCE (2026-09-05).
+                   `maxReason` used to be three reasons and a `null`, and this
+                   slot printed the POSTING cap for the `null` — so a month
+                   that reached MAX on credits, or on the uplift, was told "you
+                   would be posting more than the 60 a day Pro allows" directly
+                   under a figure strip showing Pro and Max on the SAME videos
+                   a day. Both new shapes read PRO'S OWN ROW and the two
+                   modelled days, so neither can claim a cap nobody hit. */
+                rec.maxReason === "credits" && proRow
+                ? t("flow.plan.whyMaxCredits", {
+                    needed: proRow.creditsNeeded,
+                    proIncluded: proRow.creditsIncluded,
+                  })
+                : rec.maxReason === "edits"
+                  ? t("flow.plan.whyMaxEdits", {
+                      maxVideos: maxDay.videosPerDay,
+                      proVideos: proDay.videosPerDay,
+                    })
+                  : t("flow.plan.whyMax", {
+                      proPosts: PLAN_LIMITS.pro.postsPerDay,
+                    })
           : t("flow.plan.why", {
               plan,
               posts: Number.isFinite(pick.postCap)
