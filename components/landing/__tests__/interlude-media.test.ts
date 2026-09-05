@@ -39,7 +39,8 @@ const head = (file: string, n: number) => [...readFileSync(join(DIR, file)).suba
 /** The three, in the order the interludes run. `posting` covers warmup + posting. */
 const ASSETS = [
   { file: "ideation", key: "ideation", animated: true },
-  { file: "editing", key: "editing", animated: false },
+  // Owner, 2026-09-04: the still baby was swapped for a flame ("use this instead"), so all three move.
+  { file: "editing", key: "editing", animated: true },
   { file: "posting", key: "warmupPosting", animated: true },
 ] as const;
 
@@ -56,7 +57,7 @@ describe("the three feature pictures are on disk, in the formats the element ask
     }
   });
 
-  it("has a poster for all three and a video for the two that move", () => {
+  it("has a poster for all three and a video for each one that moves", () => {
     for (const { file, animated } of ASSETS) {
       // RIFF....WEBP: the poster, and for the still the whole asset.
       expect(head(`${file}.webp`, 4), file).toEqual([0x52, 0x49, 0x46, 0x46]);

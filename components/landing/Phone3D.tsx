@@ -696,7 +696,9 @@ const INTERLUDE_MEDIA_DIR = "/landing/interludes/";
  */
 const INTERLUDE_MEDIA = [
   { file: "ideation", animated: true, focal: 0.5 },
-  { file: "editing", animated: false, focal: 0.6 },
+  // Owner, 2026-09-04, on the still baby: "use this instead" (a flame in the
+  // dark, 30 frames). Animated now; the focal point is the flame, mid-frame.
+  { file: "editing", animated: true, focal: 0.5 },
   { file: "posting", animated: true, focal: 0.58 },
 ] as const;
 
