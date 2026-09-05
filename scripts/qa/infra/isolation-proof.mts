@@ -148,6 +148,9 @@ for (const [label, patch, expected] of REFUSALS) {
 // ── C. Redis ────────────────────────────────────────────────────────────────
 
 console.log("\nC. REDIS — the QA instance is reachable, the production one is not\n");
+// ROUND 7: this lane's OWN Redis port, not a shared 63801. Declared out here
+// because both blocks below name it.
+const lanePort = process.env.QA_REDIS_PORT ?? "(unset)";
 {
   const r = underGuard(`
     const Redis = require("ioredis");
@@ -155,8 +158,11 @@ console.log("\nC. REDIS — the QA instance is reachable, the production one is 
     c.connect().then(() => c.ping()).then((p) => { console.log("QA_REDIS " + p); return c.quit(); })
       .catch((e) => { console.log("QA_REDIS_FAIL " + e.message); process.exit(1); });
   `);
-  if (r.out.includes("QA_REDIS PONG")) ok("QA Redis on :63801 answers PING under the guard");
-  else bad("QA Redis on :63801", `${r.out} ${r.err.slice(0, 160)}`);
+  // ROUND 7: this lane's OWN Redis, not a shared 63801. Each lane has its own
+  // server because BullMQ's `bull-dev` prefix takes no knob and a logical db
+  // does not separate it (getRedisConnection() never copies `db` out of the URL).
+  if (r.out.includes("QA_REDIS PONG")) ok(`this lane's QA Redis on :${lanePort} answers PING under the guard`);
+  else bad(`this lane's QA Redis on :${lanePort}`, `${r.out} ${r.err.slice(0, 160)}`);
 }
 {
   // The production Redis host comes from the MAIN checkout's .env.local. Its
@@ -178,7 +184,7 @@ console.log("\nC. REDIS — the QA instance is reachable, the production one is 
     const host = new URL(prodRedis).hostname;
     const isRemote = !/^(localhost|127\.|::1|0\.0\.0\.0)/.test(host);
     const r1 = underGuard('console.log("THE PROCESS RAN")', { REDIS_URL: prodRedis });
-    if (r1.status === 1 && /not 63801/.test(r1.err)) ok("the guard REFUSES to start with the production REDIS_URL", "port assertion");
+    if (r1.status === 1 && /(not \d+ — that is not THIS lane's QA Redis|not loopback)/.test(r1.err)) ok("the guard REFUSES to start with the production REDIS_URL", "port + loopback assertion");
     else bad("the guard REFUSES to start with the production REDIS_URL", `exit=${r1.status}`);
 
     const r2 = underGuard(
@@ -188,7 +194,7 @@ console.log("\nC. REDIS — the QA instance is reachable, the production one is 
     if (r2.out.startsWith("BLOCKED qa-preflight: egress to")) ok("HTTP egress to the production Redis host is denied", "host not printed");
     else bad("HTTP egress to the production Redis host", r2.out.slice(0, 80));
 
-    if (isRemote) ok("the production Redis host is remote, and the QA one is loopback:63801", "confirmed, value not printed");
+    if (isRemote) ok(`the production Redis host is remote, and this lane's is loopback:${lanePort}`, "confirmed, value not printed");
   }
 }
 

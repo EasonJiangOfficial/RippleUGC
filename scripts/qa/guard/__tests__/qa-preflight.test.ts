@@ -24,6 +24,10 @@ const SEALED = Object.freeze({
   DATABASE_URL: "postgresql://ripple_qa:pw@localhost:5434/ripplev2_qa",
   DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5434/ripplev2_qa",
   REDIS_URL: "redis://localhost:63801",
+  // ROUND 7: one Redis SERVER per lane (BullMQ's `bull-dev` prefix is not a
+  // knob and a logical db does not separate it), so the port the guard
+  // asserts against is derived per lane by env.sh, not the literal 63801.
+  QA_REDIS_PORT: "63801",
   NEXTAUTH_URL: "http://localhost:3100",
   NEXT_PUBLIC_APP_URL: "http://localhost:3100",
   S3_ENDPOINT: "http://localhost:9000",
@@ -139,10 +143,31 @@ describe("the sealed-environment assertions", () => {
   });
 
   // ═══ Redis ═══════════════════════════════════════════════════════════════
-  it("refuses the shared production Redis, and any port that is not 63801", () => {
+  it("refuses the shared production Redis, and any port that is not THIS lane's", () => {
     expect(withEnv({ REDIS_URL: "redis://default:pw@junction.example.rlwy.net:19324" }).join("\n"))
       .toMatch(/port is 19324, not 63801/);
+    expect(withEnv({ REDIS_URL: "redis://default:pw@junction.example.rlwy.net:19324" }).join("\n"))
+      .toMatch(/host is junction\.example\.rlwy\.net, not loopback/);
     expect(withEnv({ REDIS_URL: "redis://localhost:6379" }).join("\n")).toMatch(/port is 6379, not 63801/);
+  });
+
+  it("follows the LANE's Redis port, so one lane cannot sit on another's queue", () => {
+    // ROUND 7. Lane ra is on 63806; the base lane's 63801 is now a foreign
+    // server to it, and sharing one would share the `bull-dev` keyspace —
+    // either worker claiming either lane's job.
+    expect(withEnv({ QA_REDIS_PORT: "63806", REDIS_URL: "redis://127.0.0.1:63806" })).toEqual([]);
+    expect(withEnv({ QA_REDIS_PORT: "63806", REDIS_URL: "redis://127.0.0.1:63801" }).join("\n"))
+      .toMatch(/port is 63801, not 63806 — that is not THIS lane's QA Redis/);
+  });
+
+  it("FAILS CLOSED when QA_REDIS_PORT is unset — it never falls back to a default", () => {
+    // Unset means the environment was not assembled by env.sh. Guessing a port
+    // here is how a lane ends up calling ANOTHER lane's Redis "the QA Redis".
+    const v = withEnv({ QA_REDIS_PORT: undefined }).join("\n");
+    expect(v).toMatch(/QA_REDIS_PORT is unset/);
+    // …and the loopback rail still fires independently of the missing knob.
+    expect(withEnv({ QA_REDIS_PORT: undefined, REDIS_URL: "redis://default:pw@junction.example.rlwy.net:19324" }).join("\n"))
+      .toMatch(/host is junction\.example\.rlwy\.net, not loopback/);
   });
 
   // ═══ Origin, storage, Stripe, Sheets, PFM, publish, roles ════════════════
@@ -415,7 +440,7 @@ describe("the child-process allow-list", () => {
 
   it("a node CHILD inherits the guard even with a hand-built env", () => {
     const out = inSealedChild(
-      `const env={PATH:process.env.PATH,DATABASE_URL:process.env.DATABASE_URL,DIRECT_URL:process.env.DIRECT_URL,REDIS_URL:process.env.REDIS_URL,NEXTAUTH_URL:process.env.NEXTAUTH_URL,NEXT_PUBLIC_APP_URL:process.env.NEXT_PUBLIC_APP_URL,S3_ENDPOINT:process.env.S3_ENDPOINT,S3_BUCKET_NAME:process.env.S3_BUCKET_NAME,STRIPE_SECRET_KEY:process.env.STRIPE_SECRET_KEY,HANDOFF_SHEET_ID:process.env.HANDOFF_SHEET_ID,HANDOFF_SHEET_TAB:process.env.HANDOFF_SHEET_TAB,HANDOFF_SHEET_REFRESH_TOKEN:process.env.HANDOFF_SHEET_REFRESH_TOKEN,POST_FOR_ME_API_BASE:process.env.POST_FOR_ME_API_BASE,ALLOW_REAL_PUBLISH:"true",WORKER_ROLES:"publish",QA_PREFLIGHT_QUIET:"1"};` +
+      `const env={PATH:process.env.PATH,DATABASE_URL:process.env.DATABASE_URL,DIRECT_URL:process.env.DIRECT_URL,REDIS_URL:process.env.REDIS_URL,QA_REDIS_PORT:process.env.QA_REDIS_PORT,NEXTAUTH_URL:process.env.NEXTAUTH_URL,NEXT_PUBLIC_APP_URL:process.env.NEXT_PUBLIC_APP_URL,S3_ENDPOINT:process.env.S3_ENDPOINT,S3_BUCKET_NAME:process.env.S3_BUCKET_NAME,STRIPE_SECRET_KEY:process.env.STRIPE_SECRET_KEY,HANDOFF_SHEET_ID:process.env.HANDOFF_SHEET_ID,HANDOFF_SHEET_TAB:process.env.HANDOFF_SHEET_TAB,HANDOFF_SHEET_REFRESH_TOKEN:process.env.HANDOFF_SHEET_REFRESH_TOKEN,POST_FOR_ME_API_BASE:process.env.POST_FOR_ME_API_BASE,ALLOW_REAL_PUBLISH:"true",WORKER_ROLES:"publish",QA_PREFLIGHT_QUIET:"1"};` +
       `console.log(require("node:child_process").spawnSync(process.execPath,["-e",'fetch("https://example.com/").then(r=>console.log("REACHED",r.status)).catch(e=>console.log("BLOCKED",(e.cause&&e.cause.message)||e.message))'],{encoding:"utf8",env}).stdout)`,
     );
     expect(out).toMatch(/BLOCKED qa-preflight: egress to example\.com is not allowed/);
@@ -608,8 +633,26 @@ describe("the shared files carry their rails, conditionally", () => {
       const executable = src.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
       expect(executable).not.toMatch(/docker[^\n]*ripple-v2-db/);
     }
-    // The worker is opt-in, because two lanes share one BullMQ prefix.
+    // The worker is opt-in, but ROUND 7 removed the one-lane restriction: each
+    // lane has its own Redis SERVER (BullMQ's `bull-dev` prefix is app code and
+    // takes no knob; a logical db does not separate it because
+    // getRedisConnection() never copies `db` out of the URL).
     expect(up).toMatch(/QA_WORKER/);
+    expect(env).toMatch(/QA_REDIS_PORT=\$\(\(63801 \+ QA_PORT - 3100\)\)/);
+    expect(env).toMatch(/REDIS_URL="redis:\/\/127\.0\.0\.1:\$QA_REDIS_PORT"/);
+    expect(env).toMatch(/export QA_REDIS_PORT QA_REDIS_CONTAINER REDIS_URL/);
+    // up.sh creates the lane's own container, on the no-egress bridge, on
+    // loopback only, with no persistence.
+    expect(up).toMatch(/docker run -d --name "\$QA_REDIS_CONTAINER" --network "\$NET"/);
+    expect(up).toMatch(/-p "127\.0\.0\.1:\$QA_REDIS_PORT:6379" redis:7 --save '' --appendonly no/);
+    // down.sh stops THIS lane's Redis, and leaves the shared three alone
+    // unless the lane is the default one.
+    expect(down).toMatch(/LANE_REDIS="ripple-qa-redis-\$LANE"/);
+    expect(down).toMatch(/if \[ "\$LANE" = "default" \]; then/);
+    // The one-lane worker warning is GONE — it would be false now, and a
+    // false warning is how a real one stops being read.
+    const upExec = up.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+    expect(upExec).not.toMatch(/another lane's worker is already running/);
   });
 
   it("NOTHING under scripts/qa/infra names the owner's container in an executable line", () => {

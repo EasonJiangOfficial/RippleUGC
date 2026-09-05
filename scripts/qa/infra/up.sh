@@ -10,17 +10,20 @@
 # A lane is QA_LANE + QA_PORT + QA_STUB_PORT, and env.sh derives everything else
 # from those three — the origin, every vendor base, the lane database, and the
 # directory under /private/tmp/ripple-qa/<lane>/ that holds this lane's pidfiles
-# and logs. Two lanes therefore share NOTHING except the Postgres server, the
-# Redis container and MinIO. Stop one with `down.sh <lane>`.
+# and logs — and, since round 7, its own Redis server on QA_REDIS_PORT. Two
+# lanes therefore share NOTHING except the Postgres server and MinIO. Stop one
+# with `down.sh <lane>`.
 #
-# ⚠️ THE ONE THING TWO LANES DO SHARE IS THE BullMQ KEYSPACE. `getQueuePrefix()`
-# (lib/redis-connection.ts) returns `bull-dev` for every non-production
-# environment and takes NO env knob, and `getKeyPrefix()` (lib/redis-namespace.ts)
-# returns `dev:` the same way — adding a per-lane knob is an app-code change and
-# this environment deliberately has none (docs/QA-ENV.md §12). So two lanes with
-# a worker running compete for the same jobs, and lane beta's worker can pick up
-# lane alpha's job and look the row up in the WRONG database. That is why the
-# worker is OPT-IN per lane: `QA_WORKER=1`. Only one lane should have one.
+# ROUND 7: EVERY LANE MAY NOW RUN ITS OWN WORKER. `getQueuePrefix()`
+# (lib/redis-connection.ts) still returns `bull-dev` for every non-production
+# environment and still takes NO env knob — that is app code and this
+# environment deliberately changes none (docs/QA-ENV.md §12). The keyspace is
+# separated by giving each lane its own Redis SERVER instead: env.sh derives
+# QA_REDIS_PORT from QA_PORT and this script starts `ripple-qa-redis-<lane>` on
+# it. A logical database (`…:63801/5`) would NOT have worked — measured, see
+# env.sh — because `getRedisConnection()` never copies `db` out of the URL.
+# `QA_WORKER=1` is still opt-in, but only because most lanes do not need a
+# worker; it is no longer limited to one lane.
 #
 # Every node process started here is preloaded with the guard. ⚠️ The quoting
 # in QA_NODE_OPTIONS is load-bearing — this repo's path has spaces in it and
@@ -67,7 +70,30 @@ for c in ripple-qa-db ripple-qa-redis ripple-qa-minio; do
     exit 1
   fi
 done
-redis-cli -p 63801 ping >/dev/null
+# ── this lane's OWN Redis ───────────────────────────────────────────────────
+# ROUND 7. The base lane (QA_PORT 3100) is on 63801 and uses the shared
+# `ripple-qa-redis` started just above. Every other lane gets a server of its
+# own, because BullMQ's `bull-dev` prefix is not a knob and a logical database
+# does not separate the queues (`getRedisConnection()` never copies `db` out of
+# the URL — measured, see env.sh). Same no-egress bridge, published on
+# loopback only, and no persistence: a lane's queue is scratch by definition.
+if [ "$QA_REDIS_PORT" != "63801" ]; then
+  if [ -z "$(docker ps -aq -f "name=^${QA_REDIS_CONTAINER}$")" ]; then
+    echo "creating $QA_REDIS_CONTAINER on 127.0.0.1:$QA_REDIS_PORT"
+    docker run -d --name "$QA_REDIS_CONTAINER" --network "$NET" \
+      -p "127.0.0.1:$QA_REDIS_PORT:6379" redis:7 --save '' --appendonly no >/dev/null
+  elif [ -z "$(docker ps -q -f "name=^${QA_REDIS_CONTAINER}$")" ]; then
+    echo "starting container $QA_REDIS_CONTAINER"
+    docker start "$QA_REDIS_CONTAINER" >/dev/null
+  fi
+  if [ -z "$(docker inspect "$QA_REDIS_CONTAINER" --format "{{index .NetworkSettings.Networks \"$NET\"}}" 2>/dev/null)" ]; then
+    echo "⛔ $QA_REDIS_CONTAINER is NOT on the $NET network — it still has a route to the real internet." >&2
+    echo "   Rebuild it with:  docker rm -f $QA_REDIS_CONTAINER  then re-run this script." >&2
+    exit 1
+  fi
+fi
+for _ in $(seq 1 60); do redis-cli -p "$QA_REDIS_PORT" ping >/dev/null 2>&1 && break; sleep 0.5; done
+redis-cli -p "$QA_REDIS_PORT" ping >/dev/null
 for _ in $(seq 1 60); do docker exec ripple-qa-db pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
 node "$HERE/minio-bucket.mjs" >/dev/null
 
@@ -84,6 +110,7 @@ case "$DATABASE_URL" in
     exit 1 ;;
 esac
 echo "lane         : ${QA_LANE:-(default)}"
+echo "lane redis   : $QA_REDIS_CONTAINER on 127.0.0.1:$QA_REDIS_PORT"
 echo "lane database: $(node -e 'process.stdout.write(new URL(process.env.DATABASE_URL).pathname.slice(1))')"
 echo "app origin   : $QA_ORIGIN"
 echo "stub base    : $QA_STUB_BASE"
@@ -118,22 +145,18 @@ fi
 # ── app ─────────────────────────────────────────────────────────────────────
 NODE_OPTIONS="$QA_NODE_OPTIONS" start qa-app "$LOGS/app.log" -- npx next dev -p "$QA_PORT"
 
-# ── worker — OPT-IN, because the BullMQ keyspace is shared (header) ─────────
+# ── worker — OPT-IN per lane, and ANY NUMBER OF LANES may have one ──────────
+# ROUND 7 removed the one-lane warning that used to live here. It was correct
+# when every lane shared 63801: two workers on one `bull-dev` keyspace compete,
+# and the loser looks the row up in the wrong lane database. Each lane now has
+# its own Redis server (QA_REDIS_PORT, above), so the keyspaces cannot touch
+# and the warning would be false. `QA_WORKER=1` stays opt-in only because most
+# lanes have no use for a worker.
 if [ -n "${QA_WORKER:-}" ] && [ -z "${QA_NO_WORKER:-}" ]; then
-  for other in /private/tmp/ripple-qa/*/qa-worker.pid; do
-    [ -e "$other" ] || continue
-    [ "$other" = "$LOGS/qa-worker.pid" ] && continue
-    if kill -0 "$(cat "$other")" 2>/dev/null; then
-      echo "⚠️  another lane's worker is already running ($other). BullMQ's prefix is 'bull-dev' for" >&2
-      echo "    EVERY non-production environment and takes no env knob, so these two workers share one" >&2
-      echo "    queue: either can pick up either lane's job and look the row up in the wrong database." >&2
-      echo "    Run a worker in ONE lane at a time. See the header of this script." >&2
-    fi
-  done
   NODE_OPTIONS="$QA_NODE_OPTIONS" start qa-worker "$LOGS/worker.log" -- npx tsx worker/index.ts
   echo "worker roles : ${WORKER_ROLES}"
 else
-  echo "qa-worker    (not started — set QA_WORKER=1 for the ONE lane that needs it)"
+  echo "qa-worker    (not started — set QA_WORKER=1 in any lane that needs one)"
 fi
 
 # ── clear the stub's knobs, so a lane cannot inherit the last one's lies ────

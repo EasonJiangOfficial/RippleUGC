@@ -1532,7 +1532,25 @@ everything else is derived from them.
 | `QA_STUB_PORT` | `4100` | this lane's own stub. `QA_STUB_BASE`, `POST_FOR_ME_API_BASE`, `DISCORD_API_BASE` and `SUPABASE_URL` all come from it, and the guard rewrites every known third-party host to it. |
 
 Also derived: `QA_DIST_DIR=.next-qa-<lane>` — see §12, Next 16 refuses a second
-`next dev` out of one build directory.
+`next dev` out of one build directory — and, since round 7, **`QA_REDIS_PORT`
+and this lane's own Redis container**:
+
+| Derived | From | Value |
+|---|---|---|
+| `QA_REDIS_PORT` | `QA_PORT` | `63801 + (QA_PORT - 3100)` — so 3100→63801, 3105→63806, 3106→63807 |
+| `REDIS_URL` | `QA_REDIS_PORT` | `redis://127.0.0.1:$QA_REDIS_PORT` |
+| `QA_REDIS_CONTAINER` | the lane | `ripple-qa-redis` at 63801, else `ripple-qa-redis-<lane>` |
+
+`up.sh` creates that container on first use (`redis:7 --save '' --appendonly no`,
+on the `qa-internal` no-egress bridge, published on `127.0.0.1:$QA_REDIS_PORT`
+only) and `down.sh <lane> --containers` stops it. **A hunter still types only
+the three lane values** — this is output, never input.
+
+⚠️ **Derived, never prefixed.** `env.sh` loads `.env.qa` under `set -a`, so a
+caller's `REDIS_URL=… some-command` prefix is silently overwritten. Measured: a
+probe passed `redis://127.0.0.1:63801/5` on the command line and the process
+read `redis://localhost:63801`. Same shape as the `NODE_OPTIONS` trap in §9,
+different variable.
 
 ### The commands a hunter types
 
@@ -1568,26 +1586,89 @@ scripts/qa/infra/qa.sh playwright e2e/some.spec.ts
 
 # ── DOWN. Only this lane; every other lane keeps answering. ──
 scripts/qa/infra/down.sh alpha
-scripts/qa/infra/down.sh alpha --containers         # …and ripple-qa-{db,redis,minio}
+scripts/qa/infra/down.sh alpha --containers         # …and THIS lane's ripple-qa-redis-alpha
+# ⚠️ For a NAMED lane, --containers stops only that lane's Redis. The shared
+#    ripple-qa-{db,redis,minio} are stopped only by the DEFAULT lane's
+#    `down.sh --containers`, once every lane is down. Before round 7,
+#    `down.sh alpha --containers` stopped ripple-qa-db for EVERYBODY — one
+#    hunter tidying up took every other lane's database out from under it.
 ```
 
-### ⚠️ The worker is OPT-IN, and only ONE lane may have one
+### The worker: opt-in per lane, and EVERY lane may have one (round 7)
 
 ```sh
-QA_LANE=alpha QA_PORT=3101 QA_STUB_PORT=4101 QA_WORKER=1 WORKER_ROLES=publish \
+QA_LANE=ra QA_PORT=3105 QA_STUB_PORT=4105 QA_WORKER=1 WORKER_ROLES=publish \
+  scripts/qa/infra/up.sh
+QA_LANE=rb QA_PORT=3106 QA_STUB_PORT=4106 QA_WORKER=1 WORKER_ROLES=publish \
   scripts/qa/infra/up.sh
 ```
 
-**There is no per-lane BullMQ prefix, and there is no knob to add one.**
-`getQueuePrefix()` (`lib/redis-connection.ts`) returns `bull-dev` for every
-non-production environment and reads no env var; `getKeyPrefix()`
-(`lib/redis-namespace.ts`) returns `dev:` the same way. Those two files' own
-headers say why they are not casually edited — a producer/consumer disagreement
-is a job that vanishes silently — and adding a knob is an app-code change this
-environment deliberately does not make (§12). So **two lanes with workers share
-one queue**, and either worker can pick up the other's job and look the row up in
-the wrong database. `up.sh` prints a warning when another lane's worker pidfile
-is alive; heed it. Every other part of a lane is separate.
+**There is still no per-lane BullMQ prefix.** `getQueuePrefix()`
+(`lib/redis-connection.ts`) returns `bull-dev` for every non-production
+environment and reads no env var; `getKeyPrefix()` (`lib/redis-namespace.ts`)
+returns `dev:` the same way. Those two files' own headers say why they are not
+casually edited — a producer/consumer disagreement is a job that vanishes
+silently — and adding a knob is an app-code change this environment deliberately
+does not make (§12). Round 6 therefore made the worker opt-in for ONE lane.
+
+Round 7 separates the keyspace **without touching `lib/`**, by giving each lane
+its own Redis SERVER. `up.sh` no longer warns about another lane's worker; that
+warning would now be false.
+
+#### ⛔ The obvious fix does not work, and it fails silently
+
+A Redis logical database (`redis://…:63801/5`) looks like it should do this, and
+the guard would accept it. It does not. `getRedisConnection()` **does not hand
+the URL to ioredis** — it parses the URL and rebuilds an options object field by
+field, and `db` is not one of the fields it copies:
+
+```ts
+const parsed = new URL(url);
+return {
+  host: parsed.hostname,
+  port: Number(parsed.port) || 6379,
+  password: parsed.password || undefined,
+  username: parsed.username || undefined,
+  tls: parsed.protocol === "rediss:" ? {} : undefined,
+};
+```
+
+Measured through the app's own producer, twice:
+
+```
+REDIS_URL            = redis://127.0.0.1:63801/5
+new URL().pathname   = /5   <- the db index is RIGHT THERE
+getRedisConnection() = {"host":"127.0.0.1","port":63801}
+has 'db' key?        = false
+ENQUEUED jobId       = dbprobe-1788606581024  (asked for db 5)
+
+redis-cli -p 63801 -n 5 keys 'bull-dev:*'  ->  (empty)
+redis-cli -p 63801 -n 0 keys 'bull-dev:*'  ->  bull-dev:publish-post:dbprobe-1788606566778
+                                               bull-dev:publish-post:dbprobe-1788606581024
+```
+
+Both jobs asked for db 5; both landed in db 0. It would have been **worse than
+useless**: the app has two client shapes, and only one honours the path —
+
+| Shape | Sites | Honours `/db`? |
+|---|---|---|
+| `new IORedis(url, {…})` | `rate-limit.ts`, `oauth-state.ts`, `oauth-connect-start.ts`, `oauth-pfm-pending-attach.ts`, `two-factor-store.ts`, `portfolio/rate-limit.ts`, `drive/access-token.ts` | **yes** |
+| `new IORedis({ …parsedOpts })` | `redis-connection.ts` (all BullMQ), `cron-lock.ts`, `redis-pubsub.ts`, `worker-heartbeat.ts`, `alerts/throttle.ts` | **no** |
+
+The rate limiters and OAuth state would have split while every worker stayed on
+db 0 — lanes that LOOK isolated and are not.
+
+`port` **is** a field `getRedisConnection()` copies. Hence a server per lane.
+
+#### The guard follows the lane
+
+`qa-preflight.cjs`'s `REDIS_URL` assertion is no longer the literal `63801`. It
+now requires a loopback host **and** a port equal to `QA_REDIS_PORT` from the
+environment, and **fails closed when `QA_REDIS_PORT` is unset** — unset means the
+environment was not assembled by `env.sh`, and guessing a port is exactly how a
+lane ends up calling another lane's Redis "the QA Redis". The loopback check
+fires independently of the knob, so the production Redis is still refused either
+way. The sealed banner names the lane's port: `redis=:63806`.
 
 ### Proof — two lanes, measured
 
@@ -1649,6 +1730,107 @@ worker.log: [worker] Stale job qa-roundtrip-1788604952075 for post
 qa-job-api-scheduled`), and the same worker's sweeps wrote 12 recorded calls to
 **beta's** stub on 4102 (google-oauth token, sheets read, sheets append) while
 alpha's stub on 4101 stayed at its own count.
+
+### Round 7 — TWO lanes, two workers, measured
+
+```
+$ QA_LANE=ra QA_PORT=3105 QA_STUB_PORT=4105 QA_WORKER=1 WORKER_ROLES=publish scripts/qa/infra/up.sh
+creating ripple-qa-redis-ra on 127.0.0.1:63806
+lane         : ra
+lane redis   : ripple-qa-redis-ra on 127.0.0.1:63806
+lane database: ripplev2_qa_ra
+
+$ QA_LANE=rb QA_PORT=3106 QA_STUB_PORT=4106 QA_WORKER=1 WORKER_ROLES=publish scripts/qa/infra/up.sh
+creating ripple-qa-redis-rb on 127.0.0.1:63807
+lane         : rb
+lane redis   : ripple-qa-redis-rb on 127.0.0.1:63807
+lane database: ripplev2_qa_rb
+```
+
+Each worker's own banner names its own Redis port — no warning, both running:
+
+```
+ra/worker.log:1  [qa-preflight] sealed: db=ripplev2_qa_ra redis=:63806 origin=http://localhost:3105 …
+rb/worker.log:1  [qa-preflight] sealed: db=ripplev2_qa_rb redis=:63807 origin=http://localhost:3106 …
+```
+
+A `publish-post` job enqueued from **ra** through `lib/queue`, and the reverse:
+
+```
+$ (lane ra)  lane = ra  redis = redis://127.0.0.1:63806
+             connection = {"host":"127.0.0.1","port":63806}  prefix = bull-dev
+             ENQUEUED = RA-ONLY-1788606948 queue=publish-post
+
+ra/worker.log  grep RA-ONLY-1788606948 -> 2 lines
+   [worker] Post RA-ONLY-1788606948 not found (deleted?) — skipping
+   [worker] Job RA-ONLY-1788606948 completed
+rb/worker.log  grep RA-ONLY-1788606948 -> 0 lines      ← rb never saw it
+
+$ (lane rb)  lane = rb  redis = redis://127.0.0.1:63807
+             connection = {"host":"127.0.0.1","port":63807}  prefix = bull-dev
+             ENQUEUED = RB-ONLY-1788606965 queue=publish-post
+
+rb/worker.log  grep RB-ONLY-1788606965 -> 2 lines
+   [worker] Post RB-ONLY-1788606965 not found (deleted?) — skipping
+   [worker] Job RB-ONLY-1788606965 completed
+ra/worker.log  grep RB-ONLY-1788606965 -> 0 lines      ← ra never saw it
+```
+
+(`Post … not found` is correct and is not the point — no such row was seeded.
+The point is WHICH worker claimed the job.)
+
+The two keyspaces. The queue-structure key NAMES are identical on both servers —
+same `bull-dev` prefix, same queues — which is exactly why one shared server did
+not work. What is disjoint is the **jobs**, because the servers are separate:
+
+```
+$ redis-cli -p 63806 keys 'bull-dev:*'      $ redis-cli -p 63807 keys 'bull-dev:*'
+  …                                           …
+  bull-dev:publish-post:meta                  bull-dev:publish-post:meta
+  bull-dev:publish-post:RA-ONLY-1788606948    bull-dev:publish-post:RB-ONLY-1788606965
+  …                                           …
+
+$ redis-cli -p 63807 exists bull-dev:publish-post:RA-ONLY-1788606948  ->  0
+$ redis-cli -p 63806 exists bull-dev:publish-post:RB-ONLY-1788606965  ->  0
+```
+
+Down, and each lane took only its own container:
+
+```
+$ scripts/qa/infra/down.sh ra --containers
+stopped qa-app (pid 12589) in lane ra
+stopped qa-worker (pid 12591) in lane ra
+stopped qa-stubs (pid 12586) in lane ra
+stopped ripple-qa-redis-ra (lane ra's own Redis)
+(ripple-qa-db, ripple-qa-redis and ripple-qa-minio are SHARED — left running.)
+
+$ scripts/qa/infra/down.sh rb --containers      … stopped ripple-qa-redis-rb …
+
+  :3105 -> 000  :3106 -> 000  :4105 -> 000  :4106 -> 000
+  redis :63806 -> Connection refused   :63807 -> Connection refused
+  redis :63801 -> PONG                 ← the base lane's, untouched
+  docker ps: ripple-qa-db  ripple-qa-minio  ripple-qa-redis
+```
+
+Gates, same round:
+
+```
+$ scripts/qa/infra/qa.sh vitest scripts/qa/guard/__tests__/qa-preflight.test.ts
+ Test Files  1 passed (1)
+      Tests  167 passed (167)
+
+$ QA_LANE=ra QA_PORT=3105 QA_STUB_PORT=4105 WORKER_ROLES=publish \
+    scripts/qa/infra/qa.sh tsx scripts/qa/infra/isolation-proof.mts
+  PASS  this lane's QA Redis on :63806 answers PING under the guard
+  PASS  the guard REFUSES to start with the production REDIS_URL — port + loopback assertion
+  PASS  the production Redis host is remote, and this lane's is loopback:63806
+ISOLATION PROOF GREEN            (real exit code 0)
+```
+
+⚠️ **`qa-preflight.test.ts` must be run in the BASE lane.** It hardcodes the
+stub port `4100`, so under `QA_STUB_PORT=4105` its rewrite case fails on
+`4105 !== 4100`. That is the test being lane-agnostic, not a regression —
+`scripts/qa/infra/qa.sh vitest …` with no lane values is the way to run it.
 
 ### How many lanes this box takes: FOUR, and memory is the ceiling
 

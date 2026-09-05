@@ -357,16 +357,39 @@ function environmentViolations(env) {
     }
   }
 
-  // 2. Redis: the QA container's port, not the shared production instance.
+  // 2. Redis: THIS LANE's container port, not another lane's and not the
+  //    shared production instance.
+  //
+  //    ROUND 7. This used to be the literal `63801`, because there was one QA
+  //    Redis. There is one PER LANE now: `getQueuePrefix()` returns `bull-dev`
+  //    for every non-production environment and takes no knob, so two lanes on
+  //    one Redis share one BullMQ keyspace and either worker can claim the
+  //    other's job. A logical database (`…:63801/5`) does NOT separate them —
+  //    `getRedisConnection()` rebuilds its options field by field and never
+  //    copies `db` (measured; see scripts/qa/infra/env.sh) — so the separation
+  //    is a server per lane, and the port is what identifies it.
+  //
+  //    FAIL CLOSED when QA_REDIS_PORT is unset. It is derived and exported by
+  //    env.sh for every lane including the base one, so unset means the
+  //    environment was assembled by something other than env.sh — and the one
+  //    thing this check must never do is fall back to a default port and call
+  //    another lane's Redis "the QA Redis".
   const rawRedis = env.REDIS_URL;
+  const wantRedisPort = env.QA_REDIS_PORT;
   if (!rawRedis) say("REDIS_URL is unset");
   else {
     let redis = null;
     try { redis = new URL(rawRedis); } catch { /* handled below */ }
     if (!redis) say("REDIS_URL is unparseable — refusing to guess");
     else {
-      if (redis.port !== "63801") say(`REDIS_URL port is ${redis.port || "(default)"}, not 63801 — that is not the QA Redis`);
+      // The loopback check first, and unconditionally: it is what refuses the
+      // shared production Redis, and it must not be skipped by a missing knob.
       if (!isLoopbackHost(redis.hostname)) say(`REDIS_URL host is ${redis.hostname}, not loopback`);
+      if (!wantRedisPort) {
+        say("QA_REDIS_PORT is unset — this lane's Redis port is unknown, so REDIS_URL cannot be checked against it. Refusing to guess (source scripts/qa/infra/env.sh)");
+      } else if (redis.port !== String(wantRedisPort)) {
+        say(`REDIS_URL port is ${redis.port || "(default)"}, not ${wantRedisPort} — that is not THIS lane's QA Redis`);
+      }
     }
   }
 
@@ -1919,7 +1942,7 @@ function run(env = process.env) {
   installEgressGuard();
   if (process.env.QA_PREFLIGHT_QUIET !== "1") {
     process.stderr.write(
-      `[qa-preflight] sealed: db=${new URL(env.DATABASE_URL).pathname.slice(1)} redis=:63801 origin=${qaOrigin(env)} bucket=ripple-qa roles=${env.WORKER_ROLES} — sockets+udp+dns loopback-only (:3000 DENIED), docker.sock denied, prisma URLs asserted, playwright railed, known hosts -> ${stubBase()}, children allow-listed${extraChildAllow(env).length ? ` (+QA_CHILD_ALLOW: ${extraChildAllow(env).join(", ")})` : ""}\n`,
+      `[qa-preflight] sealed: db=${new URL(env.DATABASE_URL).pathname.slice(1)} redis=:${env.QA_REDIS_PORT} origin=${qaOrigin(env)} bucket=ripple-qa roles=${env.WORKER_ROLES} — sockets+udp+dns loopback-only (:3000 DENIED), docker.sock denied, prisma URLs asserted, playwright railed, known hosts -> ${stubBase()}, children allow-listed${extraChildAllow(env).length ? ` (+QA_CHILD_ALLOW: ${extraChildAllow(env).join(", ")})` : ""}\n`,
     );
   }
 }

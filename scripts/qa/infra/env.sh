@@ -102,6 +102,53 @@ if [ -n "$QA_LANE" ]; then
   DIRECT_URL="$DATABASE_URL"
 fi
 
+# ── the lane's OWN Redis, because the BullMQ prefix is NOT a knob ───────────
+#
+# ROUND 7. `getQueuePrefix()` (lib/redis-connection.ts) returns `bull-dev` for
+# EVERY non-production environment and reads no env var, so two lanes' workers
+# on one Redis compete for the same jobs — either can claim the other's job and
+# then look the row up in the WRONG lane database. That is why the worker used
+# to be opt-in for one lane only.
+#
+# ⛔ THE OBVIOUS FIX DOES NOT WORK, AND IT FAILS SILENTLY. A Redis logical
+# database (`redis://…:63801/5`) looks like it should separate them, and the
+# guard would accept it. It does not. `getRedisConnection()` does not hand the
+# URL to ioredis — it PARSES the URL and rebuilds an options object field by
+# field (host, port, password, username, tls), and `db` is not one of the
+# fields it copies. Measured, twice, through the app's own producer:
+#
+#   REDIS_URL            = redis://127.0.0.1:63801/5
+#   new URL().pathname   = /5            <- the index is right there
+#   getRedisConnection() = {"host":"127.0.0.1","port":63801}
+#   has 'db' key?        = false
+#   ENQUEUED jobId       = dbprobe-1788606581024   (asked for db 5)
+#   redis-cli -n 5 keys 'bull-dev:*'  ->  (empty)
+#   redis-cli -n 0 keys 'bull-dev:*'  ->  bull-dev:publish-post:dbprobe-…
+#
+# Both jobs asked for db 5 and both landed in db 0. Worse than useless: the
+# rate limiters and OAuth state (which use `new IORedis(url, …)` and DO honour
+# the path) would have split while every worker stayed on db 0, so the lanes
+# would LOOK isolated and would not be.
+#
+# `port` is a field `getRedisConnection()` does copy. So the separation is a
+# SERVER per lane, not a database per lane, and it needs no lib/ change:
+QA_REDIS_PORT=$((63801 + QA_PORT - 3100))
+REDIS_URL="redis://127.0.0.1:$QA_REDIS_PORT"
+# The base lane (QA_PORT 3100) lands on 63801 by construction and keeps the
+# original `ripple-qa-redis`. Every other lane gets its own container, named
+# for the lane so `down.sh <lane> --containers` can find it without guessing.
+if [ "$QA_REDIS_PORT" = "63801" ]; then
+  QA_REDIS_CONTAINER="ripple-qa-redis"
+else
+  QA_REDIS_CONTAINER="ripple-qa-redis-${QA_LANE:-$QA_REDIS_PORT}"
+fi
+# ⚠️ DERIVED HERE, NEVER PREFIXED. `.env.qa` sets REDIS_URL and this file loads
+# it under `set -a`, so a caller's `REDIS_URL=… some-command` prefix is
+# OVERWRITTEN by the block above with no error — measured: a probe passed
+# `redis://127.0.0.1:63801/5` on the command line and the process read
+# `redis://localhost:63801`. Same shape as the NODE_OPTIONS trap, different
+# variable. The three lane values are the only input; this is the output.
+
 # Pidfiles and logs, per lane. One flat directory meant `down.sh` in lane beta
 # killed lane alpha's app: the pidfile name was the same file.
 QA_LANE_DIR="/private/tmp/ripple-qa/${QA_LANE:-default}"
@@ -118,6 +165,10 @@ if [ -n "$QA_LANE" ]; then
 fi
 
 export QA_LANE QA_PORT QA_STUB_PORT QA_ORIGIN QA_STUB_BASE QA_LANE_DIR
+# QA_REDIS_PORT is exported for the GUARD, not only for the launchers: the
+# guard's REDIS_URL assertion checks the port against this value and fails
+# closed when it is unset, so an unexported one is a refusal, not a bypass.
+export QA_REDIS_PORT QA_REDIS_CONTAINER REDIS_URL
 export PORT NEXTAUTH_URL NEXT_PUBLIC_APP_URL BASE_URL
 export POST_FOR_ME_API_BASE DISCORD_API_BASE SUPABASE_URL DATABASE_URL DIRECT_URL
 
