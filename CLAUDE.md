@@ -9,6 +9,10 @@ You can do every job here. What good work looks like is a method, and this is th
   write down: every caller, every sibling route or component that carries the same guard or
   rule, and the invariant that spans them. Then trace what the graph cannot see: transactions,
   sweeps with clocks, two requests at once. Every seam you wrote down gets a test.
+- **For races, crashes, money and clocks, run `docs/METHOD.md` before you touch anything.** Six
+  questions per write path (two at once, death between steps, retry after partial success, read
+  outside the transaction, the clock, the row changed under you), each answered with a test.
+  That file is the difference between finding the local bugs and finding all of them.
 - **Prove, never infer.** A real exit code, a screenshot you opened, a DOM read, a row printed.
   When you cannot measure, say "not seen". State the measurement, then stop: no confident
   sentence bolted on after a correct fact.
