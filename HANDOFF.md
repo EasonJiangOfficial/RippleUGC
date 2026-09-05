@@ -99,6 +99,39 @@ query at the decision point, and adds behaviour tests proven to fail without the
 ⚠️ **I have NOT independently verified that repair.** Its own verifier passed it. **The first
 job of the next session is to re-run the base-vs-head diff and confirm 53 / 361 or better.**
 
+### ⚠️ THE LESSON-SHAPE TRAP — it wiped every onboarding video once and WILL do it again
+Owner, 13:45: *"can you fix the video thing not appearing in onboarding real quick"*.
+
+Cause, measured: `SiteSettings.creatorRoadmapOverrides` held the NEW shape,
+`{"credits":{"lessonIds":[...]}}`, written by the REWRITTEN
+`scripts/attach-onboarding-videos.mts` on `wip/roadmap-course-page` when that lane ran it
+against this SHARED local database. The owner's server runs `v2/catchup`, whose
+`parseCreatorRoadmapOverrides` understands only `lessonId: string`. It dropped the whole blob,
+`resolveCreatorStepMedia` returned an EMPTY MAP, and **every step video vanished from
+onboarding**. Nothing was broken in the UI; the data was in a shape the running branch cannot
+read.
+
+Fixed by writing BOTH keys on every step — `lessonId` = the first lesson, `lessonIds` = the
+full ordered list — so both branches read it. Verified through the page's own loader: 7 steps,
+all `videoUrl=SIGNED`.
+
+⛔ **RUNNING THE NEW ATTACH SCRIPT AGAIN AGAINST THIS DATABASE WILL BREAK IT AGAIN**, because
+it writes `lessonIds` only. Before that script is used again, make it write the singular
+`lessonId` alongside the array (head of the list) — or merge the branch first so the reader and
+the writer agree. This is the general hazard of one shared local database and two branches with
+different parsers.
+
+### The Discord onboarding video — DONE (ruling 8)
+`/Users/easonjiangabc/Desktop/Discord.mp4` was 3598×2086 / 176 MB / 118.8 s, far heavier than
+the other lessons (reference `campaign-boosted-vs-normal`: 2444×1440 / 21 MB). Transcoded to
+**2484×1440 h264 + faststart, 15.4 MB**, which is what `videoTranscodeStatus: "SKIPPED"`
+asserts, then uploaded through the app's own lesson path into the platform course and attached
+to the `discord` step as lesson `cmtouiohp0001s5169zv5yyza`, "Joining the Ripple Discord", 119 s.
+The Max account's roadmap now reads: `discord` **current** with that video, and seven of the
+eight steps carry one (`accounts` carries none, by ruling).
+Still owed on the roadmap branch: the same mapping entry in `scripts/attach-onboarding-videos.mts`
+(add the `discord` slug, drop `"discord"` from `NO_LESSONS`) so a fresh database converges too.
+
 ### The owner's Max account
 `roadmapDismissedAt` (set 2026-08-30) was the single thing hiding the Onboarding nav item and
 redirecting `/roadmap`. Cleared, along with `roadmapCelebratedAt`. Step progress was already
@@ -123,7 +156,7 @@ empty. Verified through the same server loader the sidebar reads.
    filled it out before"*
 7. *"delete those 10"* (the duplicate Discord channels — done)
 8. `/Users/easonjiangabc/Desktop/Discord.mp4` → *"use this video for the discord step on
-   onboarding"* (staged, NOT done — §4)
+   onboarding"* (DONE — §1)
 9. *"Standardize the language: it's boosted UGC deal and boosted posting. There's no premium
    posting, premium whatever, or usually premium campaign, boosted campaign."* (NOT started —
    §4; 2,195 hits across 100 files)
@@ -175,47 +208,7 @@ the branch is not merged. The delivery path is: verify → merge `wip/roadmap-co
 
 ## 4. NOT STARTED / staged
 
-### The Discord onboarding video (ruling 8)
-`/Users/easonjiangabc/Desktop/Discord.mp4` is 3598×2086, **176 MB**, 118.8 s — far heavier than
-the other lesson videos (reference: `campaign-boosted-vs-normal.mp4` is 2444×1440, 21 MB).
-I transcoded it to match: **2484×1440, h264, faststart, 16.1 MB**, and copied it to
-`<videos>/discord.mp4` where the attach script reads.
-
-**Owed:** add `{ slug: "discord", stepId: "discord", title: … }` to `MAPPING` in
-`scripts/attach-onboarding-videos.mts`, remove `"discord"` from `NO_LESSONS`, re-run the script.
-I did NOT edit that file because the roadmap lane owns it and was mid-verify.
-
-### Standardise the boosted / premium language (ruling 9) — NOT STARTED
-Owner, 2026-09-05 13:35, verbatim:
-> *"Throughout the UI there are a lot of different references, like premium posting versus
-> boosted posting versus boosted UGC deal versus premium, whatever. Standardize the language:
-> it's boosted UGC deal and boosted posting. There's no premium posting, premium whatever, or
-> usually premium campaign, boosted campaign. Just standardize the language across the
-> codebase."*
-
-**The vocabulary, and it is only two terms:**
-- **boosted UGC deal** — never "premium campaign", "boosted campaign", "premium UGC deal"
-- **boosted posting** — never "premium posting", "premium rail", "premium post"
-
-**Scope, measured:** `premium` appears **2,195 times across 100 non-test files** under
-`app/ components/ lib/ worker/`. It is a whole vocabulary, not a find-and-replace:
-`lib/plan/premium-rail.ts`, `lib/credits/premium-post-cost.ts`, `PREMIUM_POST` in
-`lib/credits/rates.ts`, `premiumPostTotalCredits`, `PREMIUM_RAIL_CAMPAIGN_NOT_BOOSTED_DETAIL`,
-test ids like `drive-premium-rail-toggle` and `premium-post-cost-label`, and harness worlds
-named `premiumShortfall`.
-
-⚠️ **Split it in two and do the user-facing half first.** Copy a creator reads is the ruling;
-internal symbol names are a refactor with a much larger blast radius and no user benefit today.
-A known live example of the wrong copy: `components/settings/CreatorSettingsSections.tsx:873`
-— *"Lite: every feature except boosted campaigns. Upgrade for credits to run editing and
-premium posting."* — uses BOTH wrong terms in one sentence.
-
-⚠️ **`PREMIUM_POST` is a credit-rate key and an enum-shaped value, not copy.** Renaming it
-touches money paths and stored rows. Treat any identifier that reaches the database or a
-credits ledger as OUT of the copy pass, and ask before touching it.
-
-⚠️ Do NOT rename the word "campaign" to "UGC deal" everywhere in the same pass. `Campaign` is
-the Prisma model; the ruling is about what the USER is shown. Two different jobs.
+### The Discord onboarding video (ruling 8) — DONE, see §1.
 
 ### Free users → the decide screen (ruling 6)
 Branch `fix/free-plan-decide-typeform` exists off `v2/catchup` with **no commits yet**. The
