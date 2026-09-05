@@ -34,19 +34,68 @@ export function databaseHost(url: string | undefined): string | null {
   }
 }
 
-export function isLocalDatabase(url: string | undefined): boolean {
+/** The database NAME a Postgres URL points at, or null. */
+export function databaseName(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    return decodeURIComponent(new URL(url).pathname.replace(/^\//, "")) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True inside the sealed V2 QA environment (`. scripts/qa/infra/env.sh` exports
+ * both of these). The extra rule below is CONDITIONAL on it so this module stays
+ * exactly as permissive as it was on `v2/catchup` and for the owner's own local
+ * runs — a shared file must not start refusing their `ripplev2`.
+ */
+function qaSealed(env: Record<string, string | undefined>): boolean {
+  return Boolean(env.QA_GUARD || env.QA_LANE);
+}
+
+export function isLocalDatabase(
+  url: string | undefined,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
   const host = databaseHost(url);
-  return host !== null && LOCAL_HOSTS.has(host);
+  if (host === null || !LOCAL_HOSTS.has(host)) return false;
+  // ⛔ Loopback is NOT enough in QA. The owner's `ripplev2` sits on the same
+  // loopback host and port as every QA database, so the host check alone said
+  // yes to it — and `e2e/global-setup.ts` then runs `user.upsert({plan:"PRO"})`
+  // and `campaign.create`. A hunter who exported ANY loopback DATABASE_URL and
+  // forgot the lane one would have seeded the owner's recording database.
+  if (!qaSealed(env)) return true;
+  return (databaseName(url) ?? "").includes("_qa");
 }
 
 /**
  * Throw unless `DATABASE_URL` is local. Call BEFORE constructing a client that
  * writes.
  */
-export function assertLocalDatabase(url: string | undefined = process.env.DATABASE_URL): void {
-  if (isLocalDatabase(url)) return;
+export function assertLocalDatabase(
+  url: string | undefined = process.env.DATABASE_URL,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  if (isLocalDatabase(url, env)) return;
 
   const host = databaseHost(url);
+  const name = databaseName(url);
+  if (qaSealed(env) && host !== null && LOCAL_HOSTS.has(host)) {
+    throw new Error(
+      [
+        `E2E refused to start: database "${name}" is loopback but is not a QA database.`,
+        "",
+        "  The sealed QA environment is loaded (QA_GUARD / QA_LANE is set), and in it a",
+        "  QA database name must contain _qa. The owner's `ripplev2` is on the same",
+        "  loopback host and port as every QA database, and this harness WRITES:",
+        "  e2e/global-setup.ts upserts a PRO user and creates a campaign.",
+        "",
+        "  Point DATABASE_URL at your lane database:",
+        "    . scripts/qa/infra/env.sh && scripts/qa/infra/createdb-lane.sh <lane>",
+      ].join("\n"),
+    );
+  }
   throw new Error(
     [
       "E2E refused to start: DATABASE_URL is not a local database.",

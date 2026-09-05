@@ -60,6 +60,7 @@ function isLoopbackHost(hostname) {
   if (typeof hostname !== "string" || hostname.length === 0) return false;
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (LOOPBACK_NAMES.has(h) || LOOPBACK_NAMES.has(hostname.toLowerCase())) return true;
+  if (/^::ffff:127(?:\.\d{1,3}){3}$/.test(h)) return true;
   return /^127(?:\.\d{1,3}){3}$/.test(h);
 }
 
@@ -98,7 +99,8 @@ const EXACT_HOSTS = {
   "api.deepgram.com": "deepgram",
 };
 
-/** [regexp, stub service segment] for the host families. */
+/** [regexp, stub service segment] for the host families.
+ *  @type {Array<[RegExp, string]>} */
 const HOST_PATTERNS = [
   // instagram-looter2.p.rapidapi.com, tiktok-api23.p.rapidapi.com (metered!)
   [/(^|\.)rapidapi\.com$/, "rapidapi"],
@@ -109,6 +111,18 @@ const HOST_PATTERNS = [
   // S3, so "remove RESEND_API_KEY" does not disable email, it fails OVER.
   [/^email(?:-smtp)?[.-][a-z0-9-]+\.amazonaws\.com$/, "ses"],
 ];
+
+/**
+ * Every stub service segment this guard can rewrite a host onto, derived from
+ * the two tables above rather than typed a second time. `scripts/qa/stubs/
+ * __tests__/guard-stub-service-agreement.test.ts` boots the real stub and
+ * asserts it answers on every one of these — three of them (google-oauth,
+ * googleapis, ses) were 404 "no service" for a whole lane because the two
+ * sides were written from separate lists.
+ */
+const KNOWN_SERVICES = Object.freeze(
+  [...new Set([...Object.values(EXACT_HOSTS), ...HOST_PATTERNS.map(([, svc]) => svc)])].sort(),
+);
 
 /** The stub service segment for a hostname, or null if it is not a known one. */
 function stubServiceFor(hostname) {
@@ -168,7 +182,21 @@ function denialError(host) {
 
 // ─── The environment invariants (methodology §2) ────────────────────────────
 
-const QA_ORIGIN = "http://localhost:3100";
+const DEFAULT_QA_ORIGIN = "http://localhost:3100";
+
+/**
+ * The sealed app origin. Read from QA_ORIGIN so a SECOND sealed stack (the
+ * onboarding rebuild) can run on its own port against its own database; 3100
+ * stays the default, so every existing lane is unchanged by this knob. :3000
+ * is refused outright whatever the knob says — the owner records there.
+ */
+/** @param {Record<string, string | undefined>} [env] */
+function qaOrigin(env = process.env) {
+  const raw = env.QA_ORIGIN;
+  return (raw && raw.trim() ? raw.trim() : DEFAULT_QA_ORIGIN).replace(/\/+$/, "");
+}
+
+const QA_ORIGIN = DEFAULT_QA_ORIGIN;
 
 /**
  * Every violation of the sealed-environment contract, in a fixed order, as
@@ -194,6 +222,9 @@ function environmentViolations(env) {
       const name = db.pathname.replace(/^\//, "");
       if (!isLoopbackHost(db.hostname)) say(`DATABASE_URL host is ${db.hostname}, not loopback`);
       if (!name.includes("_qa")) say(`DATABASE_URL database is "${name}" — a QA database name must contain _qa (the owner's is ripplev2)`);
+      // The clone source. Nothing runs on it, so creating the next lane never
+      // has to terminate a live backend the way it used to.
+      if (name === "ripplev2_qa_template") say('DATABASE_URL is "ripplev2_qa_template" — that database exists only to be cloned by createdb-lane.sh; no process may run on it');
     }
   }
   if (env.DIRECT_URL && env.DIRECT_URL !== rawDb) {
@@ -217,9 +248,14 @@ function environmentViolations(env) {
     }
   }
 
-  // 3. Origin: 3100. The owner records on 3000.
+  // 3. Origin: QA_ORIGIN (3100 by default). The owner records on 3000.
+  const origin = qaOrigin(env);
+  let originPort = null;
+  try { originPort = new URL(origin).port || "80"; } catch { /* reported below */ }
+  if (originPort === null) say(`QA_ORIGIN is ${env.QA_ORIGIN} — unparseable, refusing to guess`);
+  else if (originPort === "3000") say("QA_ORIGIN resolves to port 3000 — that is the owner's recording server, never a QA stack");
   for (const key of ["NEXTAUTH_URL", "NEXT_PUBLIC_APP_URL"]) {
-    if (env[key] !== QA_ORIGIN) say(`${key} is ${env[key] || "(unset)"}, not ${QA_ORIGIN}`);
+    if (env[key] !== origin) say(`${key} is ${env[key] || "(unset)"}, not ${origin}`);
   }
 
   // 4. Storage: the endpoint override must be ON, and never the real bucket.
@@ -350,10 +386,315 @@ function installNodeHttpGuard() {
   patch(https, "https:");
 }
 
+// ─── The socket floor — only loopback destinations exist ────────────────────
+//
+// The fetch/http patch above is a REWRITE layer (known host -> stub path). It
+// was also, wrongly, the deny, and two holes proved it cannot be:
+//
+//   * an HTTP 3xx out of an ALLOWED loopback origin escaped it entirely —
+//     undici follows redirects INTERNALLY without re-entering the patched
+//     `fetch`, so the QA stub, MinIO on :9000 or the app itself could bounce a
+//     process onto the real internet (a loopback 302 to api.stripe.com came
+//     back 401 FROM STRIPE);
+//   * `net.connect` / `tls.connect` spoke HTTP by hand straight past it.
+//
+// Both are the same hole one level down, so the deny moves down there.
+// `net.Socket.prototype.connect` is the single funnel every TCP client in this
+// process goes through: node's http/https agents, undici (the built-in fetch,
+// redirects included), `pg`, `ioredis`, the AWS and Stripe SDKs, and
+// `tls.connect` (a TLSSocket IS a net.Socket). One patch, and the production
+// database host and the production Redis host stop being addresses a QA
+// process can reach — that is no longer an env assertion, it is a floor.
+//
+// Unix-domain sockets (an `options.path`, or a non-numeric string first
+// argument) are local by construction and pass.
+
+/** The destination host of a `Socket.prototype.connect` call, or null when the
+ *  call is a local IPC/unix-socket connect that has no host at all. */
+function socketTargetHost(args) {
+  const first = args[0];
+  // node's own `net.createConnection` calls `socket.connect(normalizeArgs(...))`,
+  // i.e. it hands the prototype a SINGLE ARRAY `[options, cb]`. Missing that
+  // shape is how `net.connect({host:"example.com"})` walked straight through
+  // the first version of this patch while `tls.connect` was correctly denied.
+  if (Array.isArray(first)) return socketTargetHost(first);
+  if (first && typeof first === "object") {
+    if (first.path) return null;
+    return first.host || first.hostname || "localhost";
+  }
+  // connect(path[, cb]) — a unix socket, never a network destination.
+  if (typeof first === "string" && !/^\d+$/.test(first)) return null;
+  // connect(port[, host][, cb])
+  return typeof args[1] === "string" ? args[1] : "localhost";
+}
+
+function installSocketGuard() {
+  const net = require("node:net");
+  const originalConnect = net.Socket.prototype.connect;
+  if (originalConnect.__qaGuarded) return;
+  function qaGuardedSocketConnect(...args) {
+    const host = socketTargetHost(args);
+    // Synchronous throw, with the host named: `net.connect` and `tls.connect`
+    // both surface it to their caller, and undici turns it into a rejected
+    // fetch — the same shape a denied fetch already had.
+    if (host !== null && !isLoopbackHost(host)) throw denialError(host);
+    return originalConnect.apply(this, args);
+  }
+  qaGuardedSocketConnect.__qaGuarded = true;
+  net.Socket.prototype.connect = qaGuardedSocketConnect;
+}
+
+// ─── The child-process allow-list ──────────────────────────────────────────
+//
+// A NODE_OPTIONS preload cannot follow a child binary, so every rail above is
+// worth nothing to a `spawn`. Proven twice: `lib/transcription.ts#resolveVideoUrl`
+// ran `yt-dlp --get-url <youtube url>` from inside a fully guarded process and
+// came back with a real signed media URL, and `spawnSync("curl", …)` returned
+// 200 from example.com.
+//
+// So: default-deny here too. A node-family child is allowed AND gets the guard
+// injected into its NODE_OPTIONS (even when the caller passes a custom env), so
+// the rails follow it down. A short list of local tools this repo actually
+// spawns is allowed. Everything else — yt-dlp, curl, wget, ffmpeg with a URL,
+// `claude`, and every shell — is refused by name.
+
+/** node itself and the launchers that ARE node — these inherit the guard. */
+const NODE_FAMILY = new Set([
+  "node", "npm", "npx", "pnpm", "yarn", "tsx", "next", "prisma", "vitest", "playwright",
+]);
+
+/** Local tools with no network reach, taken from the spawn call sites in this
+ *  tree (`git` in scripts/qa/seed/shape-survey.mts, `tar` in
+ *  lib/portfolio/skill-output-cache.ts, `which` in worker/scrape.ts and
+ *  worker/example-video.ts).
+ *  ⚠️ `docker` is the one entry that CAN reach a registry; it is here because
+ *  scripts/qa/infra/build-deploy-db.mts and createdb-lane.sh reach the local
+ *  ripple-v2-db container through it, and every use in this tree is `docker
+ *  exec`. Named rather than hidden. */
+const LOCAL_TOOLS = new Set([
+  "git", "tar", "which", "ls", "cat", "cp", "mv", "mkdir", "rm", "chmod",
+  "dirname", "basename", "uname", "sw_vers", "printf", "echo", "docker",
+]);
+
+/** Playwright launches its browser as a child. The browser is the thing under
+ *  test and it drives the QA origin, so it is allowed — and it is a stated
+ *  ceiling: a page it loads can fetch whatever the page asks for. */
+const BROWSERS = new Set([
+  "Chromium", "chrome", "Google Chrome", "Google Chrome for Testing",
+  "headless_shell", "chrome_crashpad_handler",
+]);
+
+/** @param {Record<string, string | undefined>} [env] */
+function extraChildAllow(env = process.env) {
+  return String(env.QA_CHILD_ALLOW || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** @param {Record<string, string | undefined>} [env] */
+function childAllowList(env = process.env) {
+  return new Set([...NODE_FAMILY, ...LOCAL_TOOLS, ...BROWSERS, ...extraChildAllow(env)]);
+}
+
+function binaryName(file) {
+  return String(file).replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "");
+}
+
+function isNodeChild(file) {
+  return file === process.execPath || NODE_FAMILY.has(binaryName(file));
+}
+
+/** The shells. They are not refused outright — `npm`/`npx` runs everything
+ *  through `sh -c`, so a blanket refusal simply deletes the environment. They
+ *  are UNWRAPPED instead: the command after `-c` is put through the same
+ *  allow-list, so `sh -c "tsx …"` passes and `sh -c "curl …"` does not. */
+const SHELL_NAMES = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
+
+/** The chaining characters — the ones that turn one allowed word into a
+ *  second, unvetted command. They are only chaining when UNQUOTED: the
+ *  argument `-e 'const {x}=await import("y"); …'` contains a `;` inside a
+ *  quote and is one command, and refusing it refused every `npx` in the
+ *  environment (npm runs everything through `sh -c`, and it swallows the
+ *  spawn error, so the refusal looked like a silent exit 1). */
+const CHAINING_CHARS = ";|&`\n\r<>";
+
+/**
+ * The binary a `sh -c` style command string would actually run, scanning the
+ * string with quote awareness rather than pattern-matching it. Leading
+ * `VAR=value` assignments are skipped. Throws when the string chains.
+ */
+function shellHead(command) {
+  const cmd = String(command).trim();
+  let quote = null;
+  let token = "";
+  let head = null;
+  const finish = () => {
+    if (!token) return;
+    if (head === null && /^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) { token = ""; return; }
+    if (head === null) head = token;
+    token = "";
+  };
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else token += c;
+      continue;
+    }
+    if (c === '"' || c === "'") { quote = c; continue; }
+    if (c === "\\") { token += cmd[++i] ?? ""; continue; }
+    if (/\s/.test(c)) { finish(); continue; }
+    if (CHAINING_CHARS.includes(c) || (c === "$" && cmd[i + 1] === "(")) {
+      throw new Error(
+        `qa-preflight: shell command "${cmd.slice(0, 80)}" chains a second command (unquoted "${c}") — refused, because a chain reaches every binary the allow-list refuses`,
+      );
+    }
+    token += c;
+  }
+  finish();
+  return head === null ? cmd : head;
+}
+
+/** A binary that came out of this worktree's own node_modules: the
+ *  lockfile-pinned toolchain (esbuild's transform service, prisma's schema
+ *  engine, the Playwright driver). Refusing these does not seal anything, it
+ *  just breaks `tsx` — the first version of this patch killed every `npx tsx`
+ *  in the environment because esbuild's helper binary was not on the list.
+ *  Stated ceiling: a dependency's own binary is trusted exactly as far as the
+ *  lockfile is. */
+const TOOLCHAIN_PATH = /[\\/]node_modules[\\/]/;
+
+/** The real binary a spawn will run: a shell's `-c` command is unwrapped to
+ *  the command inside it, so the allow-list judges what actually executes. */
+function effectiveBinary(file, args = [], options = {}) {
+  if (options.shell) return shellHead(file);
+  if (!SHELL_NAMES.has(binaryName(file))) return file;
+  const i = args.indexOf("-c");
+  if (i === -1 || typeof args[i + 1] !== "string") {
+    throw new Error(
+      `qa-preflight: child process "${binaryName(file)}" is a shell with no -c command — refused (an interactive shell is an unvetted door to every binary)`,
+    );
+  }
+  return shellHead(args[i + 1]);
+}
+
+function assertChildAllowed(file) {
+  const name = binaryName(file);
+  if (TOOLCHAIN_PATH.test(String(file))) return name;
+  if (childAllowList().has(name)) return name;
+  throw new Error(
+    `qa-preflight: child process "${name}" is not allowed. A NODE_OPTIONS preload cannot follow a non-node binary, so this one would reach the real internet unguarded (that is how yt-dlp and curl escaped). Allowed: the node family (${[...NODE_FAMILY].join(", ")}), local tools (${[...LOCAL_TOOLS].join(", ")}) and the Playwright browsers. Extend a lane with QA_CHILD_ALLOW=<name>,<name>.`,
+  );
+}
+
+/** A child env that carries this guard, whatever env the caller supplied. The
+ *  quotes are load-bearing: this repo's path contains spaces and node silently
+ *  ignores a NODE_OPTIONS it cannot split. */
+/** @param {Record<string, string | undefined>} [env] */
+function envWithGuard(env) {
+  const base = { ...(env || process.env) };
+  if (!String(base.NODE_OPTIONS || "").includes(__filename)) {
+    const line = `--require "${__filename}"`;
+    base.NODE_OPTIONS = base.NODE_OPTIONS ? `${base.NODE_OPTIONS} ${line}` : line;
+  }
+  return base;
+}
+
+/** (args?, options?) as node's spawn family accepts them, normalised. */
+function splitSpawnArgs(rest) {
+  const args = Array.isArray(rest[0]) ? rest[0] : [];
+  const options = (Array.isArray(rest[0]) ? rest[1] : rest[0]) || {};
+  return { args, options };
+}
+
+function installChildProcessGuard() {
+  const cp = require("node:child_process");
+  if (cp.spawn.__qaGuarded) return;
+  const util = require("node:util");
+  const original = {
+    spawn: cp.spawn, spawnSync: cp.spawnSync,
+    exec: cp.exec, execSync: cp.execSync,
+    execFile: cp.execFile, execFileSync: cp.execFileSync,
+    fork: cp.fork,
+  };
+
+  /** spawn / spawnSync: (command, args?, options?) */
+  const spawnStyle = (name) => {
+    const fn = function qaGuardedSpawn(command, ...rest) {
+      const { args, options } = splitSpawnArgs(rest);
+      const bin = effectiveBinary(command, args, options);
+      assertChildAllowed(bin);
+      const opts = isNodeChild(bin) ? { ...options, env: envWithGuard(options.env) } : options;
+      return original[name](command, args, opts);
+    };
+    fn.__qaGuarded = true;
+    cp[name] = fn;
+  };
+  spawnStyle("spawn");
+  spawnStyle("spawnSync");
+
+  /** execFile / execFileSync: (file, args?, options?[, callback]) */
+  const execFileStyle = (name) => {
+    const fn = function qaGuardedExecFile(file, ...rest) {
+      const cb = typeof rest[rest.length - 1] === "function" ? rest.pop() : undefined;
+      const { args, options } = splitSpawnArgs(rest);
+      const bin = effectiveBinary(file, args, options);
+      assertChildAllowed(bin);
+      const opts = isNodeChild(bin) ? { ...options, env: envWithGuard(options.env) } : options;
+      return cb ? original[name](file, args, opts, cb) : original[name](file, args, opts);
+    };
+    fn.__qaGuarded = true;
+    cp[name] = fn;
+  };
+  execFileStyle("execFile");
+  execFileStyle("execFileSync");
+
+  /** exec / execSync: (command, options?[, callback]) — a shell string. */
+  const execStyle = (name) => {
+    const fn = function qaGuardedExec(command, ...rest) {
+      const cb = typeof rest[rest.length - 1] === "function" ? rest.pop() : undefined;
+      const options = rest[0] || {};
+      const bin = shellHead(command);
+      assertChildAllowed(bin);
+      const opts = isNodeChild(bin) ? { ...options, env: envWithGuard(options.env) } : options;
+      return cb ? original[name](command, opts, cb) : original[name](command, opts);
+    };
+    fn.__qaGuarded = true;
+    cp[name] = fn;
+  };
+  execStyle("exec");
+  execStyle("execSync");
+
+  // `fork` is always node — it needs no allow check, only the injection.
+  const forked = function qaGuardedFork(modulePath, ...rest) {
+    const { args, options } = splitSpawnArgs(rest);
+    return original.fork(modulePath, args, { ...options, env: envWithGuard(options.env) });
+  };
+  forked.__qaGuarded = true;
+  cp.fork = forked;
+
+  // `promisify(execFile)` is used by worker/cover-render.ts, worker/filmstrip.ts
+  // and worker/lesson-transcode.ts. Copying node's own promisify.custom would
+  // hand those callers the UNGUARDED original, so define one that goes through
+  // the guarded function and keeps the { stdout, stderr } resolution shape.
+  for (const name of ["exec", "execFile"]) {
+    cp[name][util.promisify.custom] = (...args) =>
+      new Promise((resolve, reject) => {
+        cp[name](...args, (err, stdout, stderr) => {
+          if (err) reject(Object.assign(err, { stdout, stderr }));
+          else resolve({ stdout, stderr });
+        });
+      });
+  }
+}
+
 function installEgressGuard() {
   if (globalThis.__qaPreflightInstalled) return;
   installFetchGuard(globalThis);
   installNodeHttpGuard();
+  installSocketGuard();
+  installChildProcessGuard();
   // undici is not a dependency today; if it becomes one, its own fetch is a
   // second door into the network and gets the same patch.
   try {
@@ -385,13 +726,24 @@ function run(env = process.env) {
   installEgressGuard();
   if (process.env.QA_PREFLIGHT_QUIET !== "1") {
     process.stderr.write(
-      `[qa-preflight] sealed: db=${new URL(env.DATABASE_URL).pathname.slice(1)} redis=:63801 origin=${QA_ORIGIN} bucket=ripple-qa roles=${env.WORKER_ROLES} — egress default-deny, known hosts -> ${stubBase()}\n`,
+      `[qa-preflight] sealed: db=${new URL(env.DATABASE_URL).pathname.slice(1)} redis=:63801 origin=${qaOrigin(env)} bucket=ripple-qa roles=${env.WORKER_ROLES} — sockets loopback-only, known hosts -> ${stubBase()}, children allow-listed${extraChildAllow(env).length ? ` (+QA_CHILD_ALLOW: ${extraChildAllow(env).join(", ")})` : ""}\n`,
     );
   }
 }
 
 module.exports = {
   isLoopbackHost,
+  KNOWN_SERVICES,
+  qaOrigin,
+  socketTargetHost,
+  binaryName,
+  isNodeChild,
+  shellHead,
+  assertChildAllowed,
+  envWithGuard,
+  childAllowList,
+  installSocketGuard,
+  installChildProcessGuard,
   stubServiceFor,
   rewrittenUrl,
   classify,

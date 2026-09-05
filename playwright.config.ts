@@ -8,6 +8,27 @@ import {
 /** Specs that run as the brand or the brand-linked creator, not as the
  *  suite's own creator — each gets its own project and its own storage
  *  state below. */
+/**
+ * ⛔ In the sealed V2 QA environment, BASE_URL is not optional.
+ *
+ * `npm run test:e2e` is a bare `playwright test`, and the default below is
+ * http://localhost:3000 — the owner's RECORDING server. A hunter who exported a
+ * lane DATABASE_URL and forgot `. scripts/qa/infra/env.sh` would have driven a
+ * live tutorial session. This is conditional on QA_GUARD, so it is inert on
+ * v2/catchup and for the owner's own `playwright test`.
+ */
+if (process.env.QA_GUARD && !process.env.BASE_URL) {
+  throw new Error(
+    [
+      "Playwright refused to start: QA_GUARD is set but BASE_URL is not.",
+      "",
+      "  The default baseURL is http://localhost:3000 — the owner's recording server.",
+      "  Run the sealed harness instead:  scripts/qa/infra/qa.sh playwright",
+      "  (or export BASE_URL yourself; . scripts/qa/infra/env.sh already does).",
+    ].join("\n"),
+  );
+}
+
 const BRAND_SPECS = /e2e[/\\]brand[/\\].*\.spec\.ts$/;
 const CREATOR_SPECS = /e2e[/\\]creator[/\\].*\.spec\.ts$/;
 

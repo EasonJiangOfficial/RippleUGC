@@ -67,11 +67,14 @@ database.
 | App origin | `http://localhost:3100` (`NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL`, `PORT`, `BASE_URL`) | **done** |
 | Owner's recording server | `http://localhost:3000` — **off limits**, never drive it | done |
 | Postgres | `ripple-v2-db` on 5433; role `ripple_qa`, `REVOKE ALL ON DATABASE ripplev2`, non-superuser | **done** — refusal proven over TCP, below |
-| Hunt databases | `ripplev2_qa` (144 migrations), `ripplev2_qa_deploy` (launch shape), `ripplev2_qa_<lane>` cloned from the template | **done** — `scripts/qa/infra/createdb-lane.sh`, `reset-lane-db.sh` |
+| Hunt databases | `ripplev2_qa` (144 migrations), `ripplev2_qa_deploy` (launch shape), `ripplev2_qa_<lane>` cloned from `ripplev2_qa_template` | **done** — `scripts/qa/infra/createdb-lane.sh`, `reset-lane-db.sh` |
+| Clone source | `ripplev2_qa_template` — minted once from `ripplev2_qa`, **never connected to**. `up.sh` and the guard both refuse to point a process at it | **done** |
 | Redis | container `ripple-qa-redis`, redis:7 on **63801**, `--save '' --appendonly no` | **done** — `redis-cli -p 63801 ping` → `PONG` |
 | Object storage | `ripple-qa-minio` on 9000/9001, bucket `ripple-qa`, via the existing `S3_ENDPOINT` + `S3_FORCE_PATH_STYLE` | **done** — upload + presigned GET through `lib/storage.ts`, below |
 | Stub server | one process on **4100** (`QA_STUB_BASE`): Sheets, Google token, Post-for-Me, Discord, Resend, Stripe, RapidAPI, Supabase, OpenAI/Groq/Deepgram, SES | env + routing **done**; the stub process itself is the stubs lane |
-| Egress guard | `scripts/qa/guard/qa-preflight.cjs`, preloaded with `NODE_OPTIONS=--require` into dev server, worker, vitest and Playwright | **done** — 41 unit tests + the isolation proof, §4 and §10 |
+| Egress guard | `scripts/qa/guard/qa-preflight.cjs`, preloaded with `NODE_OPTIONS=--require` into dev server, worker, vitest and Playwright | **done** — the guard suite + the isolation proof, §4 and §10 |
+| Entry point | `scripts/qa/infra/qa.sh <next\|worker\|vitest\|playwright\|tsx>` — sources `env.sh`, injects the guard, refuses to run without `.env.qa`. **The only supported way to run anything.** | **done** — §7, §9 |
+| App port | `QA_PORT` (default `3100`). `env.sh` derives `QA_ORIGIN`, `PORT`, `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL` and `BASE_URL` from it, so a second sealed stack runs on another port with its own lane database | **done** — §9 |
 | QA env file | `.env.qa`, 75 variables, built from the whitelist in §8, gitignored | **done** |
 
 ### Why each one exists (the traps, named)
@@ -166,7 +169,7 @@ The script refuses to run against any bucket but `ripple-qa`.
 
 Every case is a real child process with the real guard preloaded and the real
 `.env.qa` loaded — not a unit test of the guard's functions (that is
-`scripts/qa/guard/__tests__/qa-preflight.test.ts`, 41 tests). The two halves answer
+`scripts/qa/guard/__tests__/qa-preflight.test.ts`). The two halves answer
 different questions: the unit tests say the rules are right, the proof says the rules
 are actually installed in a process that behaves like a lane.
 
@@ -304,12 +307,43 @@ Treat a red on this file as this flake unless the message differs.
 cd .claude/worktrees/v2-qa
 . scripts/qa/infra/env.sh
 
-scripts/qa/infra/createdb-lane.sh boosted        # ripplev2_qa_boosted, cloned from the template
-scripts/qa/infra/reset-lane-db.sh  boosted        # between rounds
+scripts/qa/infra/createdb-lane.sh boosted        # ripplev2_qa_boosted, cloned from ripplev2_qa_template
+scripts/qa/infra/reset-lane-db.sh  boosted        # between rounds — DB *and* stub knobs
 
 QA_LANE=boosted WORKER_ROLES=publish scripts/qa/infra/up.sh
 scripts/qa/infra/down.sh                          # …--containers to stop redis+minio too
 ```
+
+Anything you run by hand goes through **`qa.sh`**, never a bare `npx`:
+
+```sh
+scripts/qa/infra/qa.sh vitest lib/__tests__/foo.test.ts
+scripts/qa/infra/qa.sh playwright e2e/some.spec.ts
+scripts/qa/infra/qa.sh tsx scripts/qa/infra/isolation-proof.mts
+scripts/qa/infra/qa.sh next dev            # up.sh already does this for a lane
+scripts/qa/infra/qa.sh worker
+```
+
+`qa.sh` refuses to start when `.env.qa` is absent and injects the guard itself,
+so "I forgot the preload" is no longer a way to reach the real world. `npm run
+test` and `npm run test:e2e` are the UNGUARDED scripts — do not type them in this
+worktree.
+
+A **second sealed stack** (e.g. the onboarding rebuild) runs beside this one:
+
+```sh
+QA_PORT=3200 QA_LANE=onboarding WORKER_ROLES=publish scripts/qa/infra/up.sh
+```
+
+`env.sh` derives `QA_ORIGIN`, `PORT`, `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL` and
+`BASE_URL` from `QA_PORT`, and both `env.sh` and the guard refuse port 3000.
+
+**`ripplev2_qa_template` is minted once, from `ripplev2_qa`, while nothing is
+running.** Creating a lane used to `pg_terminate_backend` every connection to
+`ripplev2_qa` first, which killed the lane that was already sitting on it —
+`prisma:error … FATAL: terminating connection due to administrator command
+(E57P01)` in `worker.log`, mid-round. Lanes now clone the template, which has no
+backends because nothing is ever pointed at it.
 
 `up.sh` starts the stubs if `scripts/qa/stubs/server.mts` exists, the dev server on
 3100 with the guard, and one worker with the guard and the given `WORKER_ROLES`.
@@ -491,16 +525,25 @@ $ NODE_OPTIONS="--require \"/Users/…/Local Dev Projects/…/qa-preflight.cjs\"
 installed? true
 ```
 
-So always use `$QA_NODE_OPTIONS`, which carries the inner quotes:
+So `env.sh` exports the quoted form as `QA_NODE_OPTIONS` **and sets
+`NODE_OPTIONS` to it**. Exporting only the former left the hole the Gate-0
+review walked through: a plain `npx tsx …` in a shell that HAD sourced `env.sh`
+ran with no guard, and `lib/storage.ts` with no `S3_ENDPOINT` signed against
+real AWS S3 and the request left the machine. Every node process started from a
+sourced shell now carries the rail.
 
 | Process | Line |
 |---|---|
-| dev server | `NODE_OPTIONS="$QA_NODE_OPTIONS" npx next dev -p 3100` |
-| worker | `NODE_OPTIONS="$QA_NODE_OPTIONS" WORKER_ROLES=publish npx tsx worker/index.ts` |
-| vitest | `NODE_OPTIONS="$QA_NODE_OPTIONS" npx vitest run <scoped paths>` |
-| Playwright | `NODE_OPTIONS="$QA_NODE_OPTIONS" BASE_URL=http://localhost:3100 npx playwright test` |
+| anything | `scripts/qa/infra/qa.sh <next\|worker\|vitest\|playwright\|tsx> …` |
+| dev server | `scripts/qa/infra/qa.sh next dev` (up.sh does this, on `$QA_PORT`) |
+| worker | `scripts/qa/infra/qa.sh worker` (up.sh does this) |
+| vitest | `scripts/qa/infra/qa.sh vitest <scoped paths>` |
+| Playwright | `scripts/qa/infra/qa.sh playwright` |
 
-(`scripts/qa/infra/up.sh` does the first two for you.)
+⚠️ **One documented command must now opt OUT.** `scripts/qa/infra/production-migration-set.mts`
+reads production's `_prisma_migrations`; from a sourced shell it is correctly
+refused. Run it as `env -u NODE_OPTIONS -u DATABASE_URL -u DIRECT_URL npx tsx …`,
+in a shell you have not sealed.
 
 ---
 
@@ -541,17 +584,82 @@ with no env knob. SES is the second reason: `lib/email/providers.ts` fails **ove
 from Resend to SES using the *same AWS credentials as S3*, so removing
 `RESEND_API_KEY` does not disable email.
 
-**Stated ceilings.** A raw `net.connect`/`tls.connect` speaking HTTP by hand would
-slip past — nothing in this repo does that. `undici` is not a dependency (Node's
-built-in fetch uses the bundled internal copy, which the `globalThis.fetch` patch
-covers); if it is ever added, the guard patches its `fetch` too. A denied `fetch`
-returns a **rejected promise** rather than throwing synchronously, so `await` still
-throws and existing `.catch(…)` handlers still see it; `http.request` throws
-synchronously, as its callers expect.
+**Half three: the socket floor.** The rewrite layer above is *not* the deny, and
+the Gate-0 review proved it twice. `net.Socket.prototype.connect` is patched, and
+only loopback destinations (`127.0.0.0/8`, `::1`, `localhost`, `0.0.0.0`,
+`host.docker.internal`, a unix socket path) are allowed; anything else **throws
+synchronously with the host in the message**. That one funnel covers node's
+http/https agents, undici (the built-in `fetch`, *including the redirects it
+follows internally*), `pg`, `ioredis`, the AWS and Stripe SDKs and `tls.connect`
+(a TLSSocket is a net.Socket). ⚠️ node's own `net.createConnection` hands the
+prototype a single normalised **array** `[options, cb]` — missing that shape is
+how the first version of this patch was walked straight past.
 
-41 unit tests in `scripts/qa/guard/__tests__/qa-preflight.test.ts` (node environment,
-picked up by the repo's existing `**/__tests__/**/*.test.ts` include — no vitest
-config change).
+What this changes, honestly: the production Redis host and the production
+database host are now **unreachable addresses** for a QA process, not merely
+values an env assertion rejects. Two rails, not one.
+
+**Half four: the child-process allow-list.** A `NODE_OPTIONS` preload cannot
+follow a child binary, so every rail above was worth nothing to a `spawn` —
+`lib/transcription.ts#resolveVideoUrl` ran `yt-dlp --get-url <youtube url>` from
+inside a fully guarded process and returned a real signed media URL. So
+`spawn`/`spawnSync`/`exec`/`execSync`/`execFile`/`execFileSync`/`fork` are patched:
+
+- **node family** (`process.execPath`, `node`, `npm`, `npx`, `pnpm`, `yarn`,
+  `tsx`, `next`, `prisma`, `vitest`, `playwright`) — allowed, and the guard is
+  injected into the child's `NODE_OPTIONS` *even when the caller passes a custom
+  env*, so the rails follow it down.
+- **local tools** — `git`, `tar`, `which`, `ls`, `cat`, `cp`, `mv`, `mkdir`,
+  `rm`, `chmod`, `dirname`, `basename`, `uname`, `sw_vers`, `printf`, `echo`,
+  and `docker`. Every one is a call site in this tree (`git` in
+  `scripts/qa/seed/shape-survey.mts`, `tar` in `lib/portfolio/skill-output-cache.ts`,
+  `which` in `worker/scrape.ts` and `worker/example-video.ts`, `docker` in
+  `scripts/qa/infra/build-deploy-db.mts`).
+- **binaries from this worktree's own `node_modules/`** — the lockfile-pinned
+  toolchain (esbuild's transform service, prisma's schema engine). Refusing them
+  does not seal anything, it just breaks every `npx tsx`.
+- **the Playwright browsers** — the browser is the thing under test.
+- **shells** are not refused outright, because `npm`/`npx` runs everything
+  through `sh -c` and a blanket refusal deletes the environment. They are
+  *unwrapped*: the command after `-c` goes through the same allow-list, and a
+  command that CHAINS (an unquoted `;` `|` `&` `` ` `` `<` `>` `$(`) is refused
+  outright. `sh -c "tsx …"` passes; `sh -c "curl …"` and `sh -c "git --version;
+  curl …"` do not.
+- **everything else** — `yt-dlp`, `curl`, `wget`, `ffmpeg`, `claude` — refused
+  by name, in a message that says so.
+- a lane widens the list with `QA_CHILD_ALLOW=<name>,<name>`, printed in the
+  boot banner.
+
+**QA_ORIGIN.** The origin is read from `QA_ORIGIN` (default
+`http://localhost:3100`) so a second sealed stack can run on another port, and
+port 3000 is refused whatever the knob says.
+
+**Stated ceilings, after the closures.**
+
+- **DNS still resolves.** The deny is at `connect`, not at `dns.lookup`, so a
+  hostname can still be *looked up*. No payload leaves.
+- **The Playwright browser is a child that reaches the network.** It is allowed
+  on purpose; a page it loads fetches what the page asks for.
+- **`docker` can reach a registry.** Every use in this tree is `docker exec`
+  against a local container; it is on the list because lane creation needs it.
+- **A `node_modules` binary is trusted as far as the lockfile is.**
+- **Deliberately removing the rail still removes it.** `unset NODE_OPTIONS`
+  before a command is a person taking the guard off; `qa.sh` is the entry point
+  that cannot be talked out of it, and `.env.qa`'s junk AWS credentials are the
+  second rail behind it (§13).
+- A denied `fetch` returns a **rejected promise** rather than throwing
+  synchronously, so `await` still throws and existing `.catch(…)` handlers still
+  see it; `http.request` and `connect` throw synchronously, as callers expect.
+
+`scripts/qa/guard/__tests__/qa-preflight.test.ts` (node environment, picked up by
+the repo's existing `**/__tests__/**/*.test.ts` include — no vitest config
+change) carries the rule-by-rule unit tests **plus one real-subprocess test per
+closure above**: socket deny, loopback allow, redirect-to-real blocked,
+redirect-to-loopback still followed, the child allow-list, a node child
+inheriting the guard through a hand-built env, and the conditional rails in the
+shared files. `scripts/qa/stubs/__tests__/guard-stub-service-agreement.test.ts`
+boots the real stub and proves every host the guard rewrites lands on a service
+that answers.
 
 ---
 
@@ -768,3 +876,35 @@ and `S3_ENDPOINT`/`S3_FORCE_PATH_STYLE` (`lib/storage.ts`, guarded by
 `lib/__tests__/storage-endpoint-override.test.ts`) — already existed. Everything
 else is the interceptor, which is why there is no diff in `lib/` or `app/` to review.
 
+
+---
+
+## 13. Gate 0 — the escape routes the review found, and what closed them
+
+The independent Gate-0 review failed this environment on five live leaks and
+nine gaps. Each row names the command that proved it and the command that now
+proves it closed. Nothing in this campaign hunts until this section is true.
+
+### The five leaks
+
+| # | What escaped | What closed it |
+|---|---|---|
+| 1 | **Redirect hole.** undici follows a 3xx INTERNALLY without re-entering the patched `fetch`, so any loopback origin (the stub, MinIO on :9000, the app) could bounce a QA process onto the real internet. A loopback 302 to `https://example.com/` returned `200 … true` (the real page body); one to `https://api.stripe.com/v1/charges` returned a **401 from Stripe**. | The socket floor (§10). The same 302 now fails with `qa-preflight: egress to example.com is not allowed`, and a 302 to another **loopback** URL is still followed — MinIO redirects are normal S3 behaviour. |
+| 2 | **yt-dlp subprocess.** `lib/transcription.ts#resolveVideoUrl` ran `execFile("yt-dlp", ["--get-url", …])` from inside a fully guarded process and returned a real signed media URL. Reachable from `app/api/transcribe/route.ts` and `worker/scrape.ts`. | The child-process allow-list (§10). The same call now throws `child process "yt-dlp" is not allowed`. |
+| 3 | **Raw sockets.** `net.connect` and `tls.connect` spoke HTTP by hand to any host. Nothing in the repo does that, **but `pg` and `ioredis` do speak raw TCP** — so the only thing keeping a QA process off the production database and the production Redis was an ENV ASSERTION. | The socket floor. Both now throw, naming the host, and those two production hosts are unreachable addresses rather than rejected strings. |
+| 4 | **child_process egress.** `spawnSync("curl", …)` returned `200`. | The allow-list. `curl`, `wget`, `ffmpeg`, `claude` and every other non-listed binary are refused by name; a `sh -c` wrapper is unwrapped and judged on what it would actually run. |
+| 5 | **Unguarded S3 reaches real AWS.** A process run in this worktree *without* the preload and without `S3_ENDPOINT` signed against real AWS and the request left the machine (`The AWS Access Key Id you provided does not exist in our records` — AWS's own text). | `env.sh` now exports `NODE_OPTIONS`, not only `QA_NODE_OPTIONS`, and `qa.sh` is the entry point that injects the guard and refuses without `.env.qa`. **Still open by construction:** a command that explicitly does `unset NODE_OPTIONS` has removed the rail on purpose. The compensating rails are the junk `.env.qa` AWS credentials (which is what actually stopped it) and the guard's own `S3_ENDPOINT is unset` refusal on every guarded path. |
+
+### The nine gaps
+
+| # | Gap | Now |
+|---|---|---|
+| 1 | `e2e/assert-local-database.ts` accepted the owner's `ripplev2` — loopback was the only check, and `e2e/global-setup.ts` writes. | A `_qa` NAME assertion, **conditional** on `QA_GUARD`/`QA_LANE` so the file is inert on `v2/catchup` and for the owner's own runs. |
+| 2 | `playwright.config.ts` defaulted `baseURL` to `http://localhost:3000` — the owner's recording server — and `npm run test:e2e` is a bare `playwright test`. | The config throws when `QA_GUARD` is set and `BASE_URL` is not; `qa.sh playwright` sets it from `QA_ORIGIN`. |
+| 3 | Guard→stub name mismatch on `google-oauth`, `googleapis` and `ses`: every Google token refresh, every Drive/YouTube call and the SES failover answered `404 QA stub has no service`. | The stub serves all three (`/oauth` kept as an alias), and `guard-stub-service-agreement.test.ts` boots the stub and asserts every rewrite target answers. |
+| 4 | `npm run test:integration:pg` defaults to `postgresql://postgres:postgres@localhost:5433/ripple_integration_test`, which is the owner's server. | **MEASURED, not assumed:** `postgres:postgres` over TCP to that server gives `FATAL: password authentication failed for user "postgres"`. The default cannot reach it. No code change; `ripple_qa` has also lost CONNECT on that database (gap 8). |
+| 5 | `createdb-lane.sh` ran `pg_terminate_backend` on `ripplev2_qa` before cloning, killing whatever lane was sitting on it (`E57P01` in `worker.log`, mid-round). | Lanes clone `ripplev2_qa_template`, minted once while nothing runs and never connected to again. `up.sh` and the guard both refuse to point a process at it. |
+| 6 | The queue namespace gives no separation — the QA worker uses the same `bull-dev:` prefix the owner's dev server uses. | `getQueuePrefix()` (`lib/redis-connection.ts`) has **no env knob** — it is `bull` vs `bull-dev`, decided by `isProductionRedisEnv()`. Recorded rather than faked: isolation now rests on **two** rails, the `REDIS_URL` port assertion **and** the socket floor, which makes the production Redis host unreachable even to a raw client. |
+| 7 | Nothing forced the guard into vitest or Playwright; `npm run test` / `test:e2e` are what people type. | `qa.sh` is the documented entry point for all five launchers, `env.sh` exports `NODE_OPTIONS`, and `playwright.config.ts` fails closed. `npm run test` / `test:e2e` remain the unguarded scripts — do not type them here. |
+| 8 | `ripple_qa` could CONNECT to `postgres`, `template1` and `ripple_integration_test`. | `REVOKE CONNECT … FROM PUBLIC, ripple_qa` on all three. `template0` still reports `t` but has `datallowconn = false`, so no connection is possible. `ripplev2_qa_seeddev` **does not exist** on this server — nothing to re-own. |
+| 9 | The stub kept knobs armed from an earlier lane, so a lane inherited the previous lane's lies and a finding could be manufactured. | `up.sh` and `reset-lane-db.sh` both `POST /qa/reset` and then print `GET /qa/knobs`; every reset is logged by the stub with a timestamp and the number of recorded requests it cleared. |

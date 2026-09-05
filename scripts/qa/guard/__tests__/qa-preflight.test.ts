@@ -212,3 +212,285 @@ describe("classify()", () => {
     expect(classify("data:text/plain,hi")).toEqual({ kind: "allow" });
   });
 });
+
+// ════════════════════════════════════════════════════════════════════════════
+// The Gate-0 closures. Every case below is one escape route the independent
+// review PROVED live, so each is asserted the way it was broken.
+//
+// The egress cases run in a REAL subprocess with the real preload. Installing
+// the socket and child_process patches inside the vitest worker would leak into
+// every other file that worker later runs.
+// ════════════════════════════════════════════════════════════════════════════
+
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "qa-preflight.cjs");
+
+/** Run `code` in a node child with the guard preloaded and a sealed env. */
+function inSealedChild(code: string, extraEnv: Record<string, string> = {}) {
+  const r = spawnSync(process.execPath, ["--require", GUARD, "-e", code], {
+    encoding: "utf8",
+    timeout: 30_000,
+    env: { ...SEALED, NODE_ENV: "test", PATH: process.env.PATH ?? "", QA_PREFLIGHT_QUIET: "1", ...extraEnv },
+  });
+  return `${r.stdout ?? ""}${r.stderr ?? ""}`;
+}
+
+describe("the socket floor — the deny is below fetch, not inside it", () => {
+  it("REFUSES net.connect to a real host, naming it", () => {
+    const out = inSealedChild(
+      `try { require("node:net").connect({host:"example.com",port:443}).on("connect",function(){console.log("CONNECTED");this.destroy()}) } catch (e) { console.log("BLOCKED", e.message) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: egress to example\.com is not allowed/);
+    expect(out).not.toMatch(/CONNECTED/);
+  });
+
+  it("REFUSES the positional net.connect(port, host) shape too", () => {
+    // node's own net.createConnection hands the prototype a single normalised
+    // ARRAY, which is exactly how the first version of this patch was walked
+    // past while tls.connect was correctly denied.
+    const out = inSealedChild(
+      `try { require("node:net").connect(443,"example.com").on("connect",function(){console.log("CONNECTED");this.destroy()}) } catch (e) { console.log("BLOCKED", e.message) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: egress to example\.com/);
+  });
+
+  it("REFUSES tls.connect speaking HTTP by hand", () => {
+    const out = inSealedChild(
+      `try { const s=require("node:tls").connect({host:"example.com",port:443,servername:"example.com"},()=>s.write("GET / HTTP/1.1\\r\\n\\r\\n")); s.on("data",d=>console.log(String(d).split("\\r")[0])) } catch (e) { console.log("BLOCKED", e.message) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: egress to example\.com/);
+    expect(out).not.toMatch(/HTTP\/1\.1 200/);
+  });
+
+  it("still lets a loopback socket through (pg and ioredis speak raw TCP)", () => {
+    // Port 1 on loopback refuses the connection — an ECONNREFUSED proves the
+    // guard let the connect ATTEMPT happen, which is the whole point.
+    const out = inSealedChild(
+      `const s=require("node:net").connect(1,"127.0.0.1"); s.on("error",e=>console.log("REACHED SOCKET LAYER:", e.code)); s.on("connect",()=>{console.log("CONNECTED");s.destroy()})`,
+    );
+    expect(out).toMatch(/REACHED SOCKET LAYER: ECONNREFUSED/);
+    expect(out).not.toMatch(/qa-preflight/);
+  });
+});
+
+describe("the redirect hole — a 3xx out of an allowed origin", () => {
+  /**
+   * The redirector runs INSIDE the sealed child, not in this worker.
+   * `spawnSync` blocks the worker's event loop, so a server hosted here can
+   * never answer the child — the first version of this test deadlocked and
+   * spent undici's 300s headers timeout twice.
+   */
+  const withRedirector = (target: string, onResult: string) => `
+    const http = require("node:http");
+    const s = http.createServer((req, res) => {
+      const to = new URL(req.url, "http://127.0.0.1").searchParams.get("to");
+      if (!to) { res.writeHead(200, {"content-type":"text/plain"}); return res.end("final loopback body"); }
+      res.writeHead(302, { Location: to });
+      res.end();
+    });
+    s.listen(0, "127.0.0.1", () => {
+      const base = "http://127.0.0.1:" + s.address().port;
+      fetch(base + "/?to=" + encodeURIComponent(${target}))
+        .then(${onResult})
+        .catch(e => console.log("BLOCKED", (e.cause && e.cause.message) || e.message))
+        .finally(() => { s.closeAllConnections(); s.close(); });
+    });
+  `;
+
+  it("REFUSES a loopback 302 that lands on the real internet", () => {
+    // undici follows redirects INTERNALLY, without re-entering the patched
+    // fetch. Before the socket floor this returned 200 and the real page body.
+    const out = inSealedChild(
+      withRedirector('"https://example.com/"', 'async r => console.log("FOLLOWED", r.status, r.url)'),
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: egress to example\.com is not allowed/);
+    expect(out).not.toMatch(/FOLLOWED/);
+  });
+
+  it("REFUSES a loopback 302 onto a vendor host — that 401 came from Stripe", () => {
+    const out = inSealedChild(
+      withRedirector('"https://api.stripe.com/v1/charges"', 'async r => console.log("FOLLOWED", r.status, r.url)'),
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: egress to api\.stripe\.com is not allowed/);
+    expect(out).not.toMatch(/FOLLOWED/);
+  });
+
+  it("still FOLLOWS a loopback 302 to another loopback URL (MinIO does this)", () => {
+    const out = inSealedChild(
+      withRedirector('base + "/final"', 'async r => console.log("FOLLOWED", r.status, await r.text())'),
+    );
+    expect(out).toMatch(/FOLLOWED 200 final loopback body/);
+  });
+});
+
+describe("the child-process allow-list", () => {
+  it("REFUSES curl, naming the binary", () => {
+    const out = inSealedChild(
+      `try { require("node:child_process").spawnSync("curl",["-s","https://example.com/"]) } catch (e) { console.log("BLOCKED", e.message) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: child process "curl" is not allowed/);
+  });
+
+  it("REFUSES yt-dlp — the binary that reached YouTube from a guarded process", () => {
+    const out = inSealedChild(
+      `try { require("node:child_process").execFileSync("yt-dlp",["--get-url","https://www.youtube.com/watch?v=x"]) } catch (e) { console.log("BLOCKED", e.message) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: child process "yt-dlp" is not allowed/);
+  });
+
+  it("REFUSES a shell that would reach a refused binary", () => {
+    const out = inSealedChild(
+      `try { require("node:child_process").spawnSync("sh",["-c","curl -s https://example.com/"]) } catch (e) { console.log("BLOCKED", e.message) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: child process "curl" is not allowed/);
+  });
+
+  it("REFUSES a chained shell command even when the first word is allowed", () => {
+    const out = inSealedChild(
+      `try { require("node:child_process").spawnSync("sh",["-c","git --version; curl -s https://example.com/"]) } catch (e) { console.log("BLOCKED", e.message) }`,
+    );
+    expect(out).toMatch(/chains a second command/);
+  });
+
+  it("ALLOWS a local tool the repo actually spawns", () => {
+    const out = inSealedChild(
+      `console.log("git ->", require("node:child_process").execFileSync("git",["--version"],{encoding:"utf8"}).trim())`,
+    );
+    expect(out).toMatch(/git -> git version/);
+  });
+
+  it("a node CHILD inherits the guard even with a hand-built env", () => {
+    const out = inSealedChild(
+      `const env={PATH:process.env.PATH,DATABASE_URL:process.env.DATABASE_URL,DIRECT_URL:process.env.DIRECT_URL,REDIS_URL:process.env.REDIS_URL,NEXTAUTH_URL:process.env.NEXTAUTH_URL,NEXT_PUBLIC_APP_URL:process.env.NEXT_PUBLIC_APP_URL,S3_ENDPOINT:process.env.S3_ENDPOINT,S3_BUCKET_NAME:process.env.S3_BUCKET_NAME,STRIPE_SECRET_KEY:process.env.STRIPE_SECRET_KEY,HANDOFF_SHEET_ID:process.env.HANDOFF_SHEET_ID,HANDOFF_SHEET_TAB:process.env.HANDOFF_SHEET_TAB,HANDOFF_SHEET_REFRESH_TOKEN:process.env.HANDOFF_SHEET_REFRESH_TOKEN,POST_FOR_ME_API_BASE:process.env.POST_FOR_ME_API_BASE,ALLOW_REAL_PUBLISH:"true",WORKER_ROLES:"publish",QA_PREFLIGHT_QUIET:"1"};` +
+      `console.log(require("node:child_process").spawnSync(process.execPath,["-e",'fetch("https://example.com/").then(r=>console.log("REACHED",r.status)).catch(e=>console.log("BLOCKED",(e.cause&&e.cause.message)||e.message))'],{encoding:"utf8",env}).stdout)`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight: egress to example\.com is not allowed/);
+    expect(out).not.toMatch(/REACHED/);
+  });
+
+  it("a lane can widen the list with QA_CHILD_ALLOW", () => {
+    const out = inSealedChild(
+      `console.log("uname ->", require("node:child_process").execFileSync("uname",["-s"],{encoding:"utf8"}).trim())`,
+      { QA_CHILD_ALLOW: "uname" },
+    );
+    expect(out).toMatch(/uname -> /);
+  });
+});
+
+describe("the pure halves of the child rules", () => {
+  const { shellHead, binaryName, isNodeChild, childAllowList, envWithGuard, socketTargetHost } = guard;
+
+  it("reads the real binary out of a quoted shell command", () => {
+    // npm runs everything through `sh -c`, and its command string carries a
+    // `;` INSIDE quotes. Refusing that refused every npx in the environment.
+    expect(shellHead(`'tsx' -e 'const x=1; console.log(x)'`)).toBe("tsx");
+    expect(shellHead("FOO=1 git --version")).toBe("git");
+    expect(() => shellHead("git --version; curl x")).toThrow(/chains a second command/);
+    expect(() => shellHead("git --version && curl x")).toThrow(/chains a second command/);
+    expect(() => shellHead("echo $(curl x)")).toThrow(/chains a second command/);
+  });
+
+  it("knows which binaries are node and therefore inherit the guard", () => {
+    expect(binaryName("/opt/homebrew/bin/yt-dlp")).toBe("yt-dlp");
+    expect(isNodeChild(process.execPath)).toBe(true);
+    expect(isNodeChild("npx")).toBe(true);
+    expect(isNodeChild("/usr/bin/curl")).toBe(false);
+  });
+
+  it("QA_CHILD_ALLOW widens the list and nothing else does", () => {
+    expect(childAllowList({ QA_CHILD_ALLOW: "ffprobe" }).has("ffprobe")).toBe(true);
+    expect(childAllowList({}).has("ffprobe")).toBe(false);
+  });
+
+  it("injects the guard into a child env with the quotes intact", () => {
+    const env = envWithGuard({ PATH: "/bin" });
+    expect(env.NODE_OPTIONS).toMatch(/--require "/);
+    expect(env.NODE_OPTIONS).toContain("qa-preflight.cjs");
+    // Idempotent: a child of a child must not accumulate --require lines.
+    expect(envWithGuard(env).NODE_OPTIONS).toBe(env.NODE_OPTIONS);
+  });
+
+  it("reads the destination host out of every connect() shape", () => {
+    expect(socketTargetHost([{ host: "example.com", port: 443 }])).toBe("example.com");
+    expect(socketTargetHost([[{ host: "example.com", port: 443 }, () => {}]])).toBe("example.com");
+    expect(socketTargetHost([443, "example.com"])).toBe("example.com");
+    expect(socketTargetHost([443])).toBe("localhost");
+    // A unix socket has no network destination at all.
+    expect(socketTargetHost([{ path: "/tmp/x.sock" }])).toBeNull();
+    expect(socketTargetHost(["/tmp/x.sock"])).toBeNull();
+  });
+});
+
+describe("QA_ORIGIN is configurable, and never :3000", () => {
+  const { qaOrigin } = guard;
+
+  it("defaults to 3100", () => {
+    expect(qaOrigin({})).toBe("http://localhost:3100");
+  });
+
+  it("takes a second sealed stack's origin from the env", () => {
+    expect(qaOrigin({ QA_ORIGIN: "http://localhost:3200/" })).toBe("http://localhost:3200");
+    const v = withEnv({
+      QA_ORIGIN: "http://localhost:3200",
+      NEXTAUTH_URL: "http://localhost:3200",
+      NEXT_PUBLIC_APP_URL: "http://localhost:3200",
+    });
+    expect(v).toEqual([]);
+  });
+
+  it("REFUSES the owner's recording port however it is spelled", () => {
+    const v = withEnv({
+      QA_ORIGIN: "http://localhost:3000",
+      NEXTAUTH_URL: "http://localhost:3000",
+      NEXT_PUBLIC_APP_URL: "http://localhost:3000",
+    });
+    expect(v.join("\n")).toMatch(/port 3000 — that is the owner's recording server/);
+  });
+});
+
+describe("the clone-source database is not a place to run", () => {
+  it("REFUSES ripplev2_qa_template even though the name contains _qa", () => {
+    const v = withEnv({
+      DATABASE_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa_template",
+      DIRECT_URL: "postgresql://ripple_qa:pw@localhost:5433/ripplev2_qa_template",
+    });
+    expect(v.join("\n")).toMatch(/exists only to be cloned/);
+  });
+});
+
+describe("the shared files carry their rails, conditionally", () => {
+  const { readFileSync } = require_("node:fs") as typeof import("node:fs");
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+  it("playwright.config.ts refuses to default to :3000 under QA_GUARD", () => {
+    const src = readFileSync(path.join(root, "playwright.config.ts"), "utf8");
+    expect(src).toMatch(/process\.env\.QA_GUARD && !process\.env\.BASE_URL/);
+    // …and the throw must come BEFORE the config object that carries the
+    // localhost:3000 default, or the default wins on the way past.
+    expect(src.indexOf("QA_GUARD")).toBeLessThan(src.indexOf("baseURL: process.env.BASE_URL"));
+  });
+
+  it("qa.sh refuses to run without .env.qa", () => {
+    const src = readFileSync(path.join(root, "scripts/qa/infra/qa.sh"), "utf8");
+    expect(src).toMatch(/\.env\.qa is absent/);
+    expect(src).toMatch(/NODE_OPTIONS="\$QA_NODE_OPTIONS"/);
+  });
+
+  it("env.sh exports NODE_OPTIONS itself, not only QA_NODE_OPTIONS", () => {
+    const src = readFileSync(path.join(root, "scripts/qa/infra/env.sh"), "utf8");
+    expect(src).toMatch(/^NODE_OPTIONS="\$QA_NODE_OPTIONS"$/m);
+    expect(src).toMatch(/export .*\bNODE_OPTIONS\b/);
+  });
+
+  it("createdb-lane.sh clones the template and never terminates a live lane", () => {
+    const src = readFileSync(path.join(root, "scripts/qa/infra/createdb-lane.sh"), "utf8");
+    expect(src).toMatch(/TEMPLATE="ripplev2_qa_template"/);
+    // The terminate is gone from the EXECUTABLE part; the comment explaining
+    // why still names it.
+    const executable = src.split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+    expect(executable).not.toMatch(/pg_terminate_backend/);
+  });
+});

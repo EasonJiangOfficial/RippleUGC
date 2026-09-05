@@ -28,4 +28,18 @@ docker exec -i "$CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 \
   -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='${DB}' AND pid <> pg_backend_pid()" >/dev/null
 docker exec -i "$CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"${DB}\""
 echo "dropped ${DB}"
-exec "$(dirname "$0")/createdb-lane.sh" "$LANE"
+"$(dirname "$0")/createdb-lane.sh" "$LANE"
+
+# The stub keeps its armed knobs in memory across rounds. A lane that inherits
+# the previous lane's lies manufactures findings — an audit arrived to find
+# sheets.shortRows, oauth.tokenError=invalid_grant, rapidapi.status=402 and
+# supabase 4xx still armed, and a healthy sheets append answering HTTP 500.
+# Resetting the database without resetting the stub only resets half the round.
+STUB_BASE="${QA_STUB_BASE:-http://localhost:4100}"
+if curl -fsS -X POST "$STUB_BASE/qa/reset" >/dev/null 2>&1; then
+  echo "stub reset — knobs now:"
+  curl -fsS "$STUB_BASE/qa/knobs" || true
+  echo
+else
+  echo "(stub not answering on $STUB_BASE — nothing to reset)"
+fi

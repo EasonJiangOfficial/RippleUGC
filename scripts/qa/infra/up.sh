@@ -3,6 +3,7 @@
 #
 #   scripts/qa/infra/up.sh                      # hunt DB, WORKER_ROLES from .env.qa
 #   QA_LANE=boosted scripts/qa/infra/up.sh      # ripplev2_qa_boosted
+#   QA_PORT=3200 QA_LANE=onboarding scripts/qa/infra/up.sh   # a 2nd sealed stack
 #   WORKER_ROLES=publish,housekeeping scripts/qa/infra/up.sh
 #   QA_NO_WORKER=1 scripts/qa/infra/up.sh       # app only
 #
@@ -43,6 +44,13 @@ if [ -n "${QA_LANE:-}" ]; then
   DIRECT_URL="$DATABASE_URL"
   export DATABASE_URL DIRECT_URL
 fi
+# The clone source is never something a process runs on — if it were, creating
+# the next lane would be back to terminating live backends.
+case "$DATABASE_URL" in
+  *"/ripplev2_qa_template"*)
+    echo "⛔ DATABASE_URL points at ripplev2_qa_template. That database exists only to be cloned. Refusing." >&2
+    exit 1 ;;
+esac
 echo "lane database: $(node -e 'process.stdout.write(new URL(process.env.DATABASE_URL).pathname.slice(1))')"
 echo "worker roles : ${WORKER_ROLES}"
 
@@ -73,18 +81,37 @@ else
 fi
 
 # ── app on 3100 ─────────────────────────────────────────────────────────────
-NODE_OPTIONS="$QA_NODE_OPTIONS" start qa-app "$LOGS/app.log" -- npx next dev -p 3100
+NODE_OPTIONS="$QA_NODE_OPTIONS" start qa-app "$LOGS/app.log" -- npx next dev -p "$QA_PORT"
 
 # ── worker ──────────────────────────────────────────────────────────────────
 if [ -z "${QA_NO_WORKER:-}" ]; then
   NODE_OPTIONS="$QA_NODE_OPTIONS" start qa-worker "$LOGS/worker.log" -- npx tsx worker/index.ts
 fi
 
+# ── clear the stub's knobs, so a lane cannot inherit the last one's lies ────
+# An audit found sheets.shortRows, oauth.tokenError=invalid_grant,
+# rapidapi.status=402 and supabase 4xx still armed from an earlier lane, and a
+# healthy sheets append answering HTTP 500 because of it. A lane must start
+# from the OFF values, and must be able to SHOW that it did.
+if [ -n "$STUB_ENTRY" ]; then
+  for _ in $(seq 1 30); do
+    curl -fsS -o /dev/null "${QA_STUB_BASE:-http://localhost:4100}/qa/health" 2>/dev/null && break
+    sleep 0.2
+  done
+  if curl -fsS -X POST "${QA_STUB_BASE:-http://localhost:4100}/qa/reset" >/dev/null 2>&1; then
+    echo "stub reset — knobs at lane start:"
+    curl -fsS "${QA_STUB_BASE:-http://localhost:4100}/qa/knobs" || true
+    echo
+  else
+    echo "⚠️  could not reset the stub on ${QA_STUB_BASE:-http://localhost:4100} — a lane may be inheriting armed knobs. STOP and check." >&2
+  fi
+fi
+
 # ── wait for the app, and prove the guard is in it ──────────────────────────
 for _ in $(seq 1 60); do
-  if curl -sS -o /dev/null "http://localhost:3100/api/health" 2>/dev/null \
-     || curl -sS -o /dev/null "http://localhost:3100/" 2>/dev/null; then
-    echo "app answering on http://localhost:3100"
+  if curl -sS -o /dev/null "$QA_ORIGIN/api/health" 2>/dev/null \
+     || curl -sS -o /dev/null "$QA_ORIGIN/" 2>/dev/null; then
+    echo "app answering on $QA_ORIGIN"
     break
   fi
   sleep 1

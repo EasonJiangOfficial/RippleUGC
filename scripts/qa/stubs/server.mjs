@@ -142,6 +142,12 @@ function freshKnobs() {
     },
     discord: { status: null },
     resend: { status: null },
+    /** SES is the FAILOVER path out of lib/email/providers.ts, on the same AWS
+     *  credentials as S3 — "remove RESEND_API_KEY" does not disable email. */
+    ses: { status: null },
+    /** Drive metadata / download and the YouTube Data API, both on
+     *  www.googleapis.com. */
+    googleapis: { status: null },
     stripe: { status: null },
     /** RapidAPI is metered and has already 402'd once for real — 402 is the
      *  DEFAULT here so a lane that forgets to arm anything still cannot pretend
@@ -637,6 +643,78 @@ function handleDiscord(req, res, url, body, rest) {
   return send(res, 204);
 }
 
+// ─── /googleapis — www.googleapis.com: Drive v3 and the YouTube Data API ─────
+//
+// lib/drive/folder-metadata.ts, lib/sync/youtube-sync.ts,
+// lib/posting/youtube-insights.ts, lib/posting/youtube.ts and
+// app/api/oauth/youtube/callback/route.ts all live on this host. It answered
+// 404 "no service" for a whole lane because the guard rewrote it to
+// `googleapis` and nothing here carried that name.
+function handleGoogleApis(req, res, url, body, rest) {
+  const k = state.knobs.googleapis;
+  if (k.status) return send(res, k.status, googleError(k.status, "QA stub: googleapis rejected", "INTERNAL"));
+
+  // Drive: a resumable/streamed download of a file's bytes.
+  if (/^\/drive\/v3\/files\/[^/]+$/.test(rest) && url.searchParams.get("alt") === "media") {
+    return send(res, 200, "qa-drive-bytes", { "Content-Type": "video/mp4" });
+  }
+  let m;
+  if ((m = /^\/drive\/v3\/files\/([^/]+)$/.exec(rest))) {
+    return send(res, 200, {
+      id: m[1],
+      name: `qa-${m[1]}`,
+      mimeType: "application/vnd.google-apps.folder",
+      driveId: null,
+      modifiedTime: new Date().toISOString(),
+    });
+  }
+  if (rest === "/drive/v3/files") {
+    return send(res, 200, { files: [], incompleteSearch: false, nextPageToken: null });
+  }
+
+  // YouTube Data API v3 — an empty but well-formed page, which is what a
+  // channel with no matching video legitimately returns.
+  if (/^\/youtube\/v3\/(videos|channels|search)$/.test(rest)) {
+    return send(res, 200, {
+      kind: `youtube#${rest.split("/").pop()}ListResponse`,
+      items: [],
+      pageInfo: { totalResults: 0, resultsPerPage: 0 },
+    });
+  }
+  // The resumable upload handshake: the real API answers with a Location.
+  if (rest.startsWith("/upload/youtube/v3/videos")) {
+    if (req.method === "POST") {
+      return send(res, 200, { ok: true }, { Location: `${selfOrigin(req)}/googleapis/upload/youtube/v3/videos?upload_id=${nextId("qaup_")}` });
+    }
+    return send(res, 200, { kind: "youtube#video", id: nextId("qayt_") });
+  }
+  return send(res, 404, googleError(404, `no stub route for ${rest}`, "NOT_FOUND"));
+}
+
+// ─── /ses — the SES failover out of lib/email/providers.ts ───────────────────
+//
+// `@aws-sdk/client-ses` speaks the AWS Query protocol: POST / with a form body
+// and an XML reply. Returning JSON here would make the SDK throw a parse error
+// that looks nothing like a mail failure, so the shape matters.
+function handleSes(req, res) {
+  const k = state.knobs.ses;
+  if (k.status) {
+    return send(
+      res,
+      k.status,
+      `<ErrorResponse xmlns="http://ses.amazonaws.com/doc/2010-12-01/"><Error><Type>Sender</Type><Code>MessageRejected</Code><Message>QA stub: SES rejected</Message></Error><RequestId>qa</RequestId></ErrorResponse>`,
+      { "Content-Type": "text/xml; charset=utf-8" },
+    );
+  }
+  const id = nextId("qa-ses-");
+  return send(
+    res,
+    200,
+    `<SendEmailResponse xmlns="http://ses.amazonaws.com/doc/2010-12-01/"><SendEmailResult><MessageId>${id}</MessageId></SendEmailResult><ResponseMetadata><RequestId>qa</RequestId></ResponseMetadata></SendEmailResponse>`,
+    { "Content-Type": "text/xml; charset=utf-8" },
+  );
+}
+
 // ─── /resend ─────────────────────────────────────────────────────────────────
 
 function handleResend(req, res, url, body, rest) {
@@ -910,6 +988,11 @@ function handleQa(req, res, url, body, rest) {
     });
   }
   if (rest === "/reset" && req.method === "POST") {
+    // A lane inheriting the PREVIOUS lane's armed knobs manufactures findings
+    // (a stale sheets.shortRows + oauth.tokenError turned a healthy append into
+    // an HTTP 500). Every reset is logged so a repro can prove the lane started
+    // from the OFF values.
+    console.log(`[qa-stubs] RESET at ${new Date().toISOString()} — ${state.recorded.length} recorded request(s) and every knob cleared`);
     const next = freshState();
     state.recorded = next.recorded;
     state.knobs = next.knobs;
@@ -952,7 +1035,13 @@ function selfOrigin(req) {
 
 const SERVICES = {
   sheets: handleSheets,
+  // The guard rewrites oauth2.googleapis.com and accounts.google.com onto
+  // `google-oauth`. `oauth` is kept as an alias so older recorded evidence and
+  // hand-written probes still resolve.
+  "google-oauth": handleOauth,
   oauth: handleOauth,
+  googleapis: handleGoogleApis,
+  ses: handleSes,
   pfm: handlePfm,
   discord: handleDiscord,
   resend: handleResend,
@@ -996,6 +1085,12 @@ export function createQaStubServer() {
   });
 }
 
+/** The services this stub answers on. The guard's own rewrite table
+ *  (`KNOWN_SERVICES` in scripts/qa/guard/qa-preflight.cjs) must be a subset of
+ *  this; `__tests__/guard-stub-service-agreement.test.ts` boots this server and
+ *  proves it, because three names silently disagreed for a whole lane. */
+export const QA_STUB_SERVICES = Object.freeze(Object.keys(SERVICES).sort());
+
 /** Exposed for tests: the live state object, so assertions read it directly. */
 export const qaStubState = state;
 
@@ -1008,7 +1103,7 @@ if (isMain) {
   createQaStubServer().listen(port, "127.0.0.1", () => {
     console.log(`[qa-stubs] listening on http://127.0.0.1:${port}`);
     console.log(
-      `[qa-stubs] services: ${Object.keys(SERVICES).join(", ")} | control: /qa/recorded /qa/reset /qa/knobs /qa/sheet /qa/staff/fill`,
+      `[qa-stubs] services: ${QA_STUB_SERVICES.join(", ")} | control: /qa/recorded /qa/reset /qa/knobs /qa/sheet /qa/staff/fill`,
     );
   });
 }
