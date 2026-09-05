@@ -1159,10 +1159,10 @@ describe("attachMediaToRoadmap — presentation only, never a completion signal"
     );
     expect(roadmap.nextStep?.id).toBe("accounts");
 
-    const merged = attachMediaToRoadmap(roadmap, new Map([["accounts", media]]));
+    const merged = attachMediaToRoadmap(roadmap, new Map([["accounts", [media]]]));
     const accounts = merged.steps.find((s) => s.id === "accounts");
-    expect(accounts?.media).toEqual(media);
-    expect(merged.nextStep?.media).toEqual(media);
+    expect(accounts?.media).toEqual([media]);
+    expect(merged.nextStep?.media).toEqual([media]);
     expect(merged.nextStep).toBe(accounts);
     expect(merged.pct).toBe(roadmap.pct);
     expect(merged.nextStep?.id).toBe("accounts");
@@ -1174,10 +1174,10 @@ describe("attachMediaToRoadmap — presentation only, never a completion signal"
       { ...base, campaignCount: 1, accountCount: 0 },
       "PRO",
     );
-    const merged = attachMediaToRoadmap(roadmap, new Map([["publish", media]]));
+    const merged = attachMediaToRoadmap(roadmap, new Map([["publish", [media]]]));
     expect(merged.steps.find((s) => s.id === "accounts")?.media).toBeUndefined();
     expect(merged.nextStep?.media).toBeUndefined();
-    expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual(media);
+    expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual([media]);
   });
 });
 
@@ -1205,10 +1205,10 @@ describe("attachMediaToRoadmap — presentation only, never a completion signal"
     );
     expect(roadmap.nextStep?.id).toBe("accounts");
 
-    const merged = attachMediaToRoadmap(roadmap, new Map([["accounts", media]]));
+    const merged = attachMediaToRoadmap(roadmap, new Map([["accounts", [media]]]));
     const accounts = merged.steps.find((s) => s.id === "accounts");
-    expect(accounts?.media).toEqual(media);
-    expect(merged.nextStep?.media).toEqual(media);
+    expect(accounts?.media).toEqual([media]);
+    expect(merged.nextStep?.media).toEqual([media]);
     expect(merged.nextStep).toBe(accounts);
     expect(merged.pct).toBe(roadmap.pct);
     expect(merged.nextStep?.id).toBe("accounts");
@@ -1220,10 +1220,10 @@ describe("attachMediaToRoadmap — presentation only, never a completion signal"
       { ...base, campaignCount: 1, accountCount: 0 },
       "PRO",
     );
-    const merged = attachMediaToRoadmap(roadmap, new Map([["publish", media]]));
+    const merged = attachMediaToRoadmap(roadmap, new Map([["publish", [media]]]));
     expect(merged.steps.find((s) => s.id === "accounts")?.media).toBeUndefined();
     expect(merged.nextStep?.media).toBeUndefined();
-    expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual(media);
+    expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual([media]);
   });
 });
 

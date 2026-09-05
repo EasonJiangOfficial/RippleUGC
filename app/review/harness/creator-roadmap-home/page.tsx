@@ -13,9 +13,9 @@ import {
 
 const done: CreatorOnboardingRoadmap = {
   steps: [
-    { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false, state: "done", video: null, canCheckOff: false },
-    { id: "accounts", title: "Connect your accounts", description: "d", href: "/posts/create?accounts=1", completed: true, skipped: false, state: "done", video: null, canCheckOff: false },
-    { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create?tab=new", completed: true, skipped: false, state: "done", video: null, canCheckOff: false },
+    { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false, state: "done", videos: [], canCheckOff: false },
+    { id: "accounts", title: "Connect your accounts", description: "d", href: "/posts/create?accounts=1", completed: true, skipped: false, state: "done", videos: [], canCheckOff: false },
+    { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create?tab=new", completed: true, skipped: false, state: "done", videos: [], canCheckOff: false },
   ],
   trail: [
     { status: "done", completed: true },
@@ -58,7 +58,7 @@ const SAMPLE_MEDIA = {
 const withMaterial: CreatorOnboardingRoadmap = {
   ...done,
   steps: done.steps.map((s) =>
-    s.id === "accounts" ? { ...s, media: SAMPLE_MEDIA } : s,
+    s.id === "accounts" ? { ...s, media: [SAMPLE_MEDIA] } : s,
   ),
 };
 
@@ -109,7 +109,11 @@ function sequenceRoadmap(opts: {
       state,
       // A LOCKED row carries no media — the server never signs one (see
       // `getCreatorOnboardingRoadmap`), and the card renders no player for one.
-      video: s.lesson ? { lessonId: s.lesson, required: true, watchedAt } : null,
+      //
+      // ONE lesson per fixture row: these cases are about the STEP sequence, and
+      // the second-lesson-locked rule is a case of its own. `locked: false`
+      // because a step's FIRST lesson is never waiting on an earlier one.
+      videos: s.lesson ? [{ lessonId: s.lesson, required: true, watchedAt, locked: false }] : [],
       canCheckOff: opts.mode === "MANUAL" && state === "current" && (s.lesson === undefined || opts.watched),
     };
   });

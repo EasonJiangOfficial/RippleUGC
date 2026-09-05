@@ -195,11 +195,22 @@ function StatusDot({ tone, children }: { tone: string; children: React.ReactNode
 
 type StepTextField = "title" | "description" | "href";
 
-/** Immutably set one field of one step's override, or DELETE it when cleared. */
+/**
+ * Immutably set one SCALAR field of one step's override, or DELETE it when
+ * cleared.
+ *
+ * ⛳ `lessonIds` IS EXCLUDED ON PURPOSE, not forgotten. Every other override
+ * field holds a string or `true`; `lessonIds` holds an ORDERED LIST, and the
+ * order is behaviour (owner, 2026-09-05: the second lesson *"unlocks when the
+ * first is finished"*). Writing it through a setter whose value is
+ * `string | true | undefined` would have to cast the list past the compiler,
+ * which is exactly how the two lesson fields would come to disagree. The
+ * ordered picker gets its own setter.
+ */
 function withStepField(
   overrides: CreatorRoadmapOverrides,
   id: CreatorOnboardingStepId,
-  field: keyof CreatorRoadmapStepOverride,
+  field: Exclude<keyof CreatorRoadmapStepOverride, "lessonIds">,
   value: string | true | undefined,
 ): CreatorRoadmapOverrides {
   const steps = { ...(overrides.steps ?? {}) };

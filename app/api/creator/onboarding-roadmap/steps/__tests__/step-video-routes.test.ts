@@ -78,9 +78,9 @@ function roadmap(over: {
       completed: states[id] === "done",
       skipped: (over.skipped ?? []).includes(id),
       state: states[id],
-      video: videoOn.includes(id)
-        ? { lessonId: LESSON, required: true, watchedAt: null }
-        : null,
+      videos: videoOn.includes(id)
+        ? [{ lessonId: LESSON, required: true, watchedAt: null, locked: false }]
+        : [],
       canCheckOff: (over.canCheckOff ?? []).includes(id),
     })),
   };

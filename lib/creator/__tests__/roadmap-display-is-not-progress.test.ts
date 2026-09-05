@@ -120,20 +120,37 @@ describe("the source-level separation", () => {
     ).not.toMatch(/\bdisplay\b/);
   });
 
-  it("the /roadmap redirect is conditional on FINISHED, not on dismissal alone", () => {
-    // ⛳ THE OTHER HALF OF THE BOUNCE ABOVE. `creatorOnboardingBounce` sends an
-    // unfinished dismissed creator to /roadmap on purpose (see the case above).
-    // While the page redirected on dismissal ALONE, that bounce landed on a
-    // page that immediately sent them back — a ping-pong that served a blank
-    // content area. Reproduced live 2026-08-31 when the Discord step started
-    // applying to an already-dismissed account.
+  it("/roadmap has NO put-away redirect at all — the page is a destination now", () => {
+    /**
+     * ⛳ MOVED 2026-09-05, and the assertion it replaces is the ruling.
+     *
+     * It used to demand the line
+     * `if (creatorRoadmapPutAway(roadmap) && !creatorOnboardingUnfinished(roadmap))`,
+     * which was the SAFER half of a ping-pong: `creatorOnboardingBounce` sends
+     * an unfinished dismissed creator to /roadmap, and while the page
+     * redirected on dismissal ALONE that bounce landed on a page that sent
+     * them straight back (reproduced live 2026-08-31).
+     *
+     * Owner, shown the Max account's sidebar: *"wheres onboarding in the nav
+     * bar"*, against his V2 ruling *"everyone should get the onboarding
+     * roadmap page, people who are already onboarded too"*. So the redirect is
+     * gone outright — which retires the ping-pong by deleting one of its two
+     * halves rather than by tuning its condition.
+     *
+     * ⚠️ THE STAMP IS UNTOUCHED, and this case says so: put-away still exists
+     * and still hides the dashboard CARD. What may never come back is a
+     * redirect that hides the DESTINATION.
+     */
     const PAGE_SRC = readFileSync(
       fileURLToPath(new URL("../../../app/roadmap/page.tsx", import.meta.url)),
       "utf8",
     );
-    expect(PAGE_SRC).toContain(
-      "if (creatorRoadmapPutAway(roadmap) && !creatorOnboardingUnfinished(roadmap)) {",
-    );
+    const code = PAGE_SRC.slice(PAGE_SRC.indexOf("export default async function"));
+    expect(code).not.toMatch(/creatorRoadmapPutAway/);
+    expect(code).not.toMatch(/redirect\(\s*["'`]\/dashboard/);
+    // The stamp itself is still a real thing elsewhere — this is not a claim
+    // that put-away was deleted.
+    expect(SHARED_SRC).toContain("export function creatorRoadmapPutAway(");
   });
 
   it("the server loader strips `display` before it calls the builder", () => {

@@ -200,18 +200,48 @@ describe("DiscordJoinValuePanel — what it renders", () => {
     expect(panel.getAttribute("data-status")).toBe("Opening channels");
   });
 
-  it("offers the way forward ONLY while the gate is closed", () => {
+  it("offers the way forward in EVERY state, JOINED included", () => {
+    /**
+     * ⛳ REVERSED 2026-09-05, and the sentence it replaces is the ruling. This
+     * case used to say the panel offered a CTA *only* while the gate was
+     * closed, on the reasoning that *"a member with open channels has nothing
+     * left to do"*. Owner, on the Max account: *"dont mark it as done on the
+     * max account I need to reconnect to the discord."* A link that is
+     * technically live is exactly the one that needs re-running, and there was
+     * nowhere in the product to re-run it from.
+     */
     const { rerender } = render(<DiscordJoinValuePanel gate={gate({})} />);
-    expect(screen.queryByTestId("auto-edit-gate-notice")).toBeTruthy();
+    expect(screen.getByTestId("discord-join-action-join")).toBeTruthy();
 
     rerender(
       <DiscordJoinValuePanel
         gate={gate({ allowed: true, reason: "member", channels: "ready", channelMessage: "open" })}
       />,
     );
-    // A member with open channels has nothing left to do; a CTA here would be
-    // a button that accomplishes nothing.
-    expect(screen.queryByTestId("auto-edit-gate-notice")).toBeNull();
+    expect(screen.getByTestId("discord-join-action-reconnect")).toBeTruthy();
+    // No room handed over ⇒ no button. See below.
+    expect(screen.queryByTestId("discord-join-action-channel")).toBeNull();
+  });
+
+  it("adds the channel deep link only once the room actually exists", () => {
+    // ⚠️ NULL IS THE COMMON ANSWER AND IS NOT AN ERROR: the sweep that opens a
+    // creator's room runs on a different service, so a confirmed member can be
+    // roomless for minutes. Rendering one anyway is `discord.com/channels/null/null`.
+    const joined = gate({ allowed: true, reason: "member", channels: "ready" });
+    const { rerender } = render(<DiscordJoinValuePanel gate={joined} channelUrl={null} />);
+    expect(screen.queryByTestId("discord-join-action-channel")).toBeNull();
+
+    rerender(
+      <DiscordJoinValuePanel
+        gate={joined}
+        channelUrl="https://discord.com/channels/111/222"
+      />,
+    );
+    const link = screen.getByTestId("discord-join-action-channel");
+    expect(link.getAttribute("href")).toBe("https://discord.com/channels/111/222");
+    expect(link.getAttribute("target")).toBe("_blank");
+    // The relink stays first: it is the one that fixes something.
+    expect(screen.getByTestId("discord-join-action-reconnect")).toBeTruthy();
   });
 
   it("does NOT print the server's sentence twice when the gate is closed", () => {

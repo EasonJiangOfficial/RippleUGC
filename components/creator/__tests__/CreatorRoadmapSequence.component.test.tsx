@@ -70,7 +70,25 @@ function sequence(opts: {
       completed: state === "done",
       skipped: false,
       state,
-      video: { lessonId: `lesson-${id}`, required: true, watchedAt },
+      // ONE lesson per row. `locked: false` because a step's FIRST lesson is
+      // never waiting on an earlier one — the second-lesson gate is its own case.
+      videos: [{ lessonId: `lesson-${id}`, required: true, watchedAt, locked: false }],
+      // The POSTER is drawn from `media`, which the server resolves for every
+      // step the creator owns — a locked one included, with every signed field
+      // null (`resolveCreatorStepMedia`). So a locked row still has a titled
+      // tile, and still has no URL in it.
+      media: [
+        {
+          lessonId: `lesson-${id}`,
+          title: `${TITLES[id]} lesson`,
+          videoUrl: state === "locked" ? null : "https://signed.example/web.mp4",
+          durationSec: 154,
+          pdfUrl: null,
+          textContent: null,
+          links: [],
+          resources: [],
+        },
+      ],
       canCheckOff: opts.mode === "MANUAL" && state === "current" && opts.watched === true,
     };
   });
@@ -147,15 +165,26 @@ describe("one row is open, and it is the row the creator is on", () => {
     expect(screen.queryByText("publish description")).toBeNull();
   });
 
-  it("a done row is closed, keeps its check, and carries no player", async () => {
+  it("a done row is closed, keeps its check, and NO row carries a player", async () => {
+    /**
+     * ⛳ MOVED 2026-09-05. It used to allow exactly ONE `<video>` on the card —
+     * the open row's. Owner: *"I was thinking htey click on the video and it
+     * takes them to a page with course videos for how to use ripple."* The card
+     * carries posters now and the player lives on /roadmap/course, so the right
+     * number of players here is zero, on every row.
+     */
     mockHook.mockReturnValue({ roadmap: sequence({ currentIndex: 1 }), loading: false, reload: vi.fn() });
     const { container } = render(<CreatorOnboardingRoadmapCard alwaysShow />);
 
     await waitFor(() => expect(openRows()).toEqual(["accounts"]));
     const doneRow = screen.getByTestId("onboarding-step-campaign");
     expect(doneRow.dataset.state).toBe("done");
-    expect(doneRow.querySelector("video")).toBeNull();
-    expect(container.querySelectorAll("video")).toHaveLength(1);
+    expect(container.querySelectorAll("video")).toHaveLength(0);
+    // The open row offers the poster instead, pointing at its own group.
+    expect(screen.getByTestId("step-lesson-poster-lesson-accounts")).toHaveAttribute(
+      "href",
+      "/roadmap/course#accounts",
+    );
   });
 
   it("a creator can collapse the open row, leaving nothing open", async () => {
@@ -170,20 +199,37 @@ describe("one row is open, and it is the row the creator is on", () => {
 });
 
 describe("a locked step cannot be watched ahead", () => {
-  it("renders no video element on a locked row, and never asks for its play URL", async () => {
+  it("renders no video element anywhere, and asks for NO play URL at all", async () => {
+    /**
+     * ⛳ MOVED 2026-09-05, AND THE RULE GOT STRICTER, NOT LOOSER. It used to
+     * permit exactly one play request — the open row's. The card has no player
+     * now (owner ruling: the lessons play on /roadmap/course), so the card must
+     * mint no signed URL for ANY row, open one included. A locked row's poster
+     * is a padlocked tile: a title and a length, and nothing to play.
+     */
     mockHook.mockReturnValue({ roadmap: sequence({ currentIndex: 0 }), loading: false, reload: vi.fn() });
-    render(<CreatorOnboardingRoadmapCard alwaysShow />);
+    const { container } = render(<CreatorOnboardingRoadmapCard alwaysShow />);
 
-    await waitFor(() => expect(screen.getByTestId("step-video-campaign")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId("step-lesson-poster-lesson-campaign")).toBeInTheDocument(),
+    );
 
+    // A locked row is CLOSED, so its body — poster included — is not rendered at
+    // all. The padlocked TILE is a /roadmap/course thing; here the row simply
+    // does not open, which is the older and stronger half of the same rule.
     for (const locked of ["accounts", "publish"]) {
       const row = screen.getByTestId(`onboarding-step-${locked}`);
       expect(row.dataset.state).toBe("locked");
-      expect(row.querySelector("video")).toBeNull();
+      expect(screen.queryByTestId(`step-lesson-poster-lesson-${locked}`)).toBeNull();
     }
+    // The OPEN row's poster is not padlocked — the lock is the step's, not the tile's.
+    expect(
+      screen.getByTestId("step-lesson-poster-lesson-campaign").getAttribute("data-locked"),
+    ).toBeNull();
 
+    expect(container.querySelectorAll("video")).toHaveLength(0);
     const asked = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.includes("/video/play"));
-    expect(asked).toEqual(["/api/creator/onboarding-roadmap/steps/campaign/video/play"]);
+    expect(asked).toEqual([]);
   });
 
   it("clicking a locked row does not open it", async () => {
@@ -210,27 +256,45 @@ describe("a locked step cannot be watched ahead", () => {
 });
 
 describe("the video gate, and the row that opens after it", () => {
-  it("shows the watch-to-the-end line, then the check once the finish is accepted", async () => {
+  /**
+   * ⛳ THIS CASE MOVED SURFACES 2026-09-05, AND HALF OF IT MOVED OUT OF THIS
+   * FILE. It used to press `ended` on the row's own player and watch the gate
+   * line become a check. Owner: *"I was thinking htey click on the video and it
+   * takes them to a page with course videos for how to use ripple."*
+   *
+   * ⚠️ WHAT IS OWED, AND WHERE. The PLAYER half — the play request, the
+   * "Watch to the end to continue" line, `ended` → finish, and the progress
+   * ping that must land BEFORE the finish — belongs to
+   * `CreatorRoadmapCourseBody` and is owed a test file of its own on
+   * /roadmap/course. It is not asserted here because it does not happen here
+   * any more; asserting it against the card would pin the wrong surface.
+   */
+  it("the open row's poster says where the lesson plays, and reads WATCHED once it is", async () => {
     mockHook.mockReturnValue({ roadmap: sequence({ currentIndex: 0 }), loading: false, reload: vi.fn() });
-    render(<CreatorOnboardingRoadmapCard alwaysShow />);
+    const { rerender } = render(<CreatorOnboardingRoadmapCard alwaysShow />);
 
-    await waitFor(() => expect(screen.getByTestId("step-video-gate-campaign")).toHaveTextContent(
-      "Watch to the end to continue",
-    ));
+    const poster = await screen.findByTestId("step-lesson-poster-lesson-campaign");
+    expect(poster).toHaveAttribute("href", "/roadmap/course#campaign");
+    expect(poster).toHaveTextContent("Watch on How to use Ripple");
+    expect(poster.getAttribute("data-watched")).toBeNull();
+    // 154s, printed the one way `formatLessonDuration` prints it.
+    expect(poster).toHaveTextContent("2:34");
 
-    const player = screen.getByTestId("step-video-player-campaign") as HTMLVideoElement;
-    await act(async () => {
-      player.dispatchEvent(new Event("ended"));
+    // The same row once the server reports the lesson finished.
+    mockHook.mockReturnValue({
+      roadmap: sequence({ currentIndex: 0, watched: true }),
+      loading: false,
+      reload: vi.fn(),
     });
+    rerender(<CreatorOnboardingRoadmapCard alwaysShow />);
 
-    await waitFor(() => expect(screen.getByTestId("step-video-watched-campaign")).toBeInTheDocument());
-    // A final ping BEFORE the finish: the mark the server's gate reads is the
-    // one the last accepted ping banked, and that is up to 15s short of the end.
-    const posted = fetchMock.mock.calls.map((c) => String(c[0]));
-    expect(posted).toContain("/api/creator/onboarding-roadmap/steps/campaign/video/progress");
-    expect(posted.indexOf("/api/creator/onboarding-roadmap/steps/campaign/video/progress")).toBeLessThan(
-      posted.indexOf("/api/creator/onboarding-roadmap/steps/campaign/video/finish"),
+    await waitFor(() =>
+      expect(screen.getByTestId("step-lesson-poster-lesson-campaign")).toHaveAttribute(
+        "data-watched",
+        "true",
+      ),
     );
+    expect(screen.getByTestId("step-lesson-poster-lesson-campaign")).toHaveTextContent("Watched");
   });
 
   it("closes the finished row and opens the next one when the server moves the sequence", async () => {
@@ -297,7 +361,7 @@ describe("the \"Not checked\" badge belongs to Discord and to nothing else", () 
       skipped: false,
       optional,
       state,
-      video: null,
+      videos: [],
     };
   }
 

@@ -384,7 +384,16 @@ const RUNBOOK_PATH = fileURLToPath(
 // `migrate resolve`. Applied here with `migrate deploy` (exit 0), because this
 // dev database carries unrelated drift and `migrate dev` would have demanded a
 // full reset of the owner's local data.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 146;
+// 146 -> 147 on 2026-09-05: 20260905180000_creator_step_watched_lesson_ids adds
+// ONE column, "CreatorOnboardingStepProgress"."watchedLessonIds" TEXT[] NOT NULL
+// DEFAULT ARRAY[]::TEXT[] — WHICH of a step's lessons the creator has reached the
+// end of, which a step could not need until a step could carry more than one
+// (owner, on the "Set up your UGC deal" row: *"you can have both videos here"*).
+// Defaulted and NO BACKFILL, deliberately: a row written before the column reads
+// as `videoWatchedAt` set beside an EMPTY array, and the builder reads that pair
+// as "every lesson on this step is watched", so nobody who already finished a
+// step's video is asked to watch it again. It cannot fail on apply.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 147;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -444,6 +453,7 @@ const EXPECTED_PENDING = [
   "20260904120000_user_editing_visited_at",
   "20260904140000_creator_roadmap_mode_and_step_progress",
   "20260905000000_user_credits_finances_visited_at",
+  "20260905180000_creator_step_watched_lesson_ids",
 ];
 
 function migrationDirs(): string[] {

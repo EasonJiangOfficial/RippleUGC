@@ -87,7 +87,7 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-05 this tree carries 146 migration
+   both move. **As of 2026-09-05 this tree carries 147 migration
    directories and 56 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
@@ -327,7 +327,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (146 dirs / 56 pending as of 2026-09-05, and both
+      live query (147 dirs / 57 pending as of 2026-09-05, and both
       WILL have moved), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] `git rm -r` **BOTH** warmup-drop folders and commit. Keep both
@@ -473,7 +473,7 @@ changes the file's checksum: anyone who applied it locally gets `P3006` on their
 `npx prisma migrate resolve --applied 20260731140000_delete_ultra_plan_tier`. Production is
 unaffected by the edit itself, because `migrate deploy` does not validate checksums.
 
-`prisma/migrations/` on this branch has **146** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **147** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -749,7 +749,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**56 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**57 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -809,6 +809,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260904120000_user_editing_visited_at
 20260904140000_creator_roadmap_mode_and_step_progress
 20260905000000_user_credits_finances_visited_at
+20260905180000_creator_step_watched_lesson_ids
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL
@@ -852,6 +853,22 @@ migration was already applied to local databases when these two columns were ask
 Prisma records a checksum: editing an applied migration is the `P3006` injury §5 of this
 document already describes. Applied locally with `migrate deploy` (exit 0) rather than
 `migrate dev`, which wanted to reset the whole dev database over unrelated pre-existing drift.
+
+`20260905180000_creator_step_watched_lesson_ids` is additive only: ONE column on
+`CreatorOnboardingStepProgress`, `watchedLessonIds TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]`.
+No index, no constraint, no FK and NO BACKFILL, so it cannot fail on apply and carries no
+pre-flight query. It records WHICH of a step's lessons the creator has reached the end of,
+which a step could not need until a step could carry more than one — owner, 2026-09-05, on the
+"Set up your UGC deal" row: *"this is boosted vs normal posting video theres another video on
+how to set up ugc deals thats what I was thinking to have, but you can have both videos
+here"*.
+
+⚠️ THE ABSENT BACKFILL IS THE COMPATIBILITY RULE, NOT AN OMISSION. A row written before this
+column exists has `videoWatchedAt` set and the array EMPTY, and the builder reads that pair as
+*"every lesson on this step is watched"* (`stepVideos`, lib/creator/onboarding-roadmap-shared.ts).
+Backfilling would have to invent which lesson id an old row meant; not backfilling is exactly
+what stops every creator who already finished a step's video from being asked to watch it
+again on deploy day.
 
 `20260819120000_campaign_partner_call_booked_at` is additive only: ONE nullable, defaultless
 `TIMESTAMP(3)` on `Campaign` (`partnerCallBookedAt`). No index, no constraint, no FK and no

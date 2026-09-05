@@ -1126,19 +1126,23 @@ describe("roadmapMode and per-step progress reach the builder", () => {
     // The fail direction is the whole point: every field this read feeds is a
     // completion, so losing it must under-report, never over-report.
     //
-    // ⛳ UPDATED 2026-09-05. It used to assert `discord: "current"` and
-    // `done: 0` with `discordJoined: true` — which pinned the OLD MANUAL rule
-    // (only a hand tick completes a step), not this read's fail direction.
-    // A video-less step whose live predicate is definitively true is done in
-    // MANUAL mode now, and `discordJoined` does not come from this read at all.
-    // What the read feeds is every row BELOW it, and those are what must stay
-    // unfinished.
+    // ⛳ MOVED BACK 2026-09-05, and the round trip is worth reading once.
+    // For four hours this case asserted `discord: "done"` and `done: 1`,
+    // because a MANUAL step with no video whose live predicate was true counted
+    // as finished. Owner, same day, on the Max account: *"dont mark it as done
+    // on the max account I need to reconnect to the discord."* That exception
+    // is reverted, so a MANUAL creator's tick is the ONLY thing that finishes a
+    // step — and losing the read that carries every tick must leave every row
+    // unfinished, which is the fail direction this case is really about.
     mocks.prisma.creatorOnboardingStepProgress.findMany.mockRejectedValue(new Error("P2022"));
     seedGates({ discordConfigured: true, roadmapMode: "MANUAL", discordJoined: true });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("done");
-    expect(roadmap.done).toBe(1);
-    expect(roadmap.nextStep?.id).toBe("campaign");
+    // The live predicate survives — it does not come from this read at all…
+    expect(roadmap.steps.find((s) => s.id === "discord")?.completed).toBe(true);
+    // …and the row is still open, because the tick is what was lost.
+    expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("current");
+    expect(roadmap.done).toBe(0);
+    expect(roadmap.nextStep?.id).toBe("discord");
   });
 
   it("a FAILED User row read falls back to SYSTEM — the STRICTER mode", async () => {

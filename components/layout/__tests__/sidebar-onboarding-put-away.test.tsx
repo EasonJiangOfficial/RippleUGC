@@ -1,18 +1,26 @@
 // @vitest-environment jsdom
 /**
- * PUTTING ONBOARDING AWAY HIDES ITS NAV ENTRY — AND NOTHING ELSE.
+ * PUTTING ONBOARDING AWAY HIDES NOTHING IN THE NAV — AND UNLOCKS NOTHING.
  *
- * Owner, 2026-08-28: *"there should be a button to basically dismiss
- * onboarding or something That gets rid of the page"*. The page itself was
- * handled in `d9e478f14`; the sidebar entry is the other half of "the page"
- * going away, and it lives in a file that change could not touch.
+ * ⛳ MOVED 2026-09-05, and the assertion it replaces is the ruling. This file
+ * used to demand that dismissal REMOVED the Onboarding row (owner, 2026-08-28:
+ * *"there should be a button to basically dismiss onboarding or something That
+ * gets rid of the page"*). Owner, shown the Max account's sidebar with no such
+ * row: *"wheres onboarding in the nav bar"*, against his own V2 ruling of
+ * 2026-09-04: *"everyone should get the onboarding roadmap page, people who are
+ * already onboarded too"*.
  *
- * ⚠️ THE PROPERTY THAT MATTERS IS THE SECOND TEST, NOT THE FIRST. Dismissal is
- * a DISPLAY preference read off `display.dismissed`, never progress. The
- * roadmap's locks come from live predicates — accounts actually connected, a
- * deal actually existing — and a creator who puts the checklist away keeps
- * every one of them. If hiding the entry ever started unlocking rows, a
- * "hide this" button would have become a way to skip setup.
+ * The 08-28 sentence was said about a CHECKLIST a finished creator had no
+ * further use for. The roadmap is a video course now (/roadmap/course), so the
+ * row stays for everybody; put-away keeps its other job, hiding the dashboard
+ * card. What changed is the CONSEQUENCE of the stamp, not the stamp.
+ *
+ * ⚠️ THE PROPERTY THAT MATTERS IS THE LAST TEST, AND IT DID NOT MOVE.
+ * Dismissal is a DISPLAY preference read off `display.dismissed`, never
+ * progress. The roadmap's locks come from live predicates — accounts actually
+ * connected, a deal actually existing — and a creator who puts the checklist
+ * away keeps every one of them. If hiding the entry ever started unlocking
+ * rows, a "hide this" button would have become a way to skip setup.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -111,10 +119,12 @@ describe("onboarding put away", () => {
     expect(screen.getByRole("link", { name: /onboarding/i })).toBeTruthy();
   });
 
-  it("hides the Onboarding entry once the creator puts it away", () => {
+  it("KEEPS the Onboarding entry once the creator puts it away", () => {
+    // *"wheres onboarding in the nav bar"* — the row a finished creator needs
+    // to re-open the course is exactly the row put-away used to delete.
     mockRoadmap.mockReturnValue(roadmapWith(true));
     render(<SidebarContent />);
-    expect(screen.queryByRole("link", { name: /onboarding/i })).toBeNull();
+    expect(screen.getByRole("link", { name: /onboarding/i })).toBeTruthy();
   });
 
   it("⛔ putting it away unlocks NOTHING — the live locks still apply", () => {

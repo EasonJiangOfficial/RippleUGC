@@ -16,9 +16,21 @@
  * see whether the state ever changes. Both components are rendered in ONE tree
  * and nothing between the press and the assertion remounts either of them.
  *
+ * ⛳ WHAT IS OBSERVED MOVED 2026-09-05; THE MECHANISM DID NOT. The row used to
+ * DISAPPEAR on the press, and that is what these cases watched. Owner, shown
+ * the Max account's sidebar: *"wheres onboarding in the nav bar"*, against his
+ * V2 ruling *"everyone should get the onboarding roadmap page, people who are
+ * already onboarded too"* — so put-away no longer hides the row at all.
+ *
+ * The live re-read is still exactly as load-bearing, because the sidebar's
+ * roadmap is what every OTHER row's padlock is computed from. So these cases
+ * now watch the RE-READ (a fresh GET, no remount, no reload) and assert the
+ * Onboarding row survives it, which is the pair of facts the 08-29 sentence and
+ * the 09-05 ruling ask for together.
+ *
  * Pins:
- *  1. dismiss → the row is gone, no remount, no reload;
- *  2. un-dismiss → the row is back, same way;
+ *  1. dismiss → the sidebar re-reads, and the row STAYS;
+ *  2. un-dismiss → the sidebar re-reads, and the row stays, same way;
  *  3. a REFUSED write leaves the row exactly where it was. The write is best
  *     effort — a failure costs a repeated press, never a wrong answer.
  */
@@ -98,6 +110,16 @@ function roadmap(dismissed: boolean) {
 
 const onboardingLink = () => screen.queryByRole("link", { name: /onboarding/i });
 
+/** How many times the sidebar has READ the roadmap. A re-read is the mechanism. */
+function roadmapReads(): number {
+  const calls = (globalThis.fetch as unknown as { mock: { calls: [unknown, RequestInit?][] } })
+    .mock.calls;
+  return calls.filter(
+    ([input, init]) =>
+      init?.method !== "PATCH" && String(input).includes("/api/creator/onboarding-roadmap"),
+  ).length;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   serverDismissed = false;
@@ -129,7 +151,7 @@ beforeEach(() => {
 });
 
 describe("creator onboarding sidebar row — live, no reload", () => {
-  it("disappears the moment the dismissal is accepted", async () => {
+  it("re-reads the moment the dismissal is accepted — and KEEPS the row", async () => {
     render(
       <>
         <SidebarContent />
@@ -139,17 +161,23 @@ describe("creator onboarding sidebar row — live, no reload", () => {
       </>,
     );
     await waitFor(() => expect(onboardingLink()).not.toBeNull());
+    const before = roadmapReads();
 
     fireEvent.click(screen.getByTestId("roadmap-dismiss"));
 
     await waitFor(() => expect(patchBodies).toEqual([{ roadmapDismissed: true }]));
-    await waitFor(() => expect(onboardingLink()).toBeNull());
+    // The mechanism: a fresh read, with no remount and no reload.
+    await waitFor(() => expect(roadmapReads()).toBeGreaterThan(before));
+    // The ruling: the row is still there afterwards.
+    expect(onboardingLink()).not.toBeNull();
   });
 
-  it("comes back the moment an un-dismiss is accepted", async () => {
+  it("an already put-away creator has the row, and an un-dismiss re-reads without one", async () => {
     serverDismissed = true;
     render(<SidebarContent />);
-    await waitFor(() => expect(onboardingLink()).toBeNull());
+    // *"wheres onboarding in the nav bar"* — put away on the server, still here.
+    await waitFor(() => expect(onboardingLink()).not.toBeNull());
+    const before = roadmapReads();
 
     // What the Settings "Bring back" button does once its PATCH is accepted.
     serverDismissed = false;
@@ -158,7 +186,8 @@ describe("creator onboarding sidebar row — live, no reload", () => {
     );
     notifyOnboardingDisplayChanged();
 
-    await waitFor(() => expect(onboardingLink()).not.toBeNull());
+    await waitFor(() => expect(roadmapReads()).toBeGreaterThan(before));
+    expect(onboardingLink()).not.toBeNull();
   });
 
   it("⛔ a REFUSED write leaves the row visible", async () => {

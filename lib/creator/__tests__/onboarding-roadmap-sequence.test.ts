@@ -170,7 +170,9 @@ describe("the video gate: attached means mandatory", () => {
   it("an attached lesson is REQUIRED by default and holds the step open", () => {
     const r = build({ discordJoined: true }, withLesson);
     const s = step(r, "discord");
-    expect(s.video).toEqual({ lessonId: "lesson-1", required: true, watchedAt: null });
+    expect(s.videos).toEqual([
+      { lessonId: "lesson-1", required: true, watchedAt: null, locked: false },
+    ]);
     // The live predicate is met and the step is STILL not done.
     expect(s.completed).toBe(true);
     expect(s.state).toBe("current");
@@ -183,7 +185,7 @@ describe("the video gate: attached means mandatory", () => {
       { discordJoined: true, stepProgress: { discord: { videoWatchedAt: watched } } },
       withLesson,
     );
-    expect(step(r, "discord").video?.watchedAt).toBe(watched.toISOString());
+    expect(step(r, "discord").videos?.[0]?.watchedAt).toBe(watched.toISOString());
     expect(step(r, "discord").state).toBe("done");
     expect(step(r, "campaign").state).toBe("current");
   });
@@ -201,13 +203,13 @@ describe("the video gate: attached means mandatory", () => {
 
   it("the admin can make one step's video a reference rather than homework", () => {
     const r = build({ discordJoined: true }, { ...withLesson, optionalVideoSteps: ["discord"] });
-    expect(step(r, "discord").video?.required).toBe(false);
+    expect(step(r, "discord").videos?.[0]?.required).toBe(false);
     expect(step(r, "discord").state).toBe("done");
   });
 
   it("no lesson attached ⇒ no video, and nothing changes", () => {
     const r = build({ discordJoined: true });
-    expect(step(r, "discord").video).toBeNull();
+    expect(step(r, "discord").videos).toEqual([]);
     expect(step(r, "discord").state).toBe("done");
   });
 
@@ -229,28 +231,39 @@ describe("MANUAL mode: the creator ticks their own steps", () => {
   const manual = { roadmapMode: "MANUAL" as const };
 
   /**
-   * ⛳ REWRITTEN 2026-09-05, and the old assertion is the point of the change.
+   * ⛳ MOVED BACK 2026-09-05, and the assertion it replaces is the ruling.
    *
-   * It read `state === "current"` and `canCheckOff === true` — a MANUAL creator
-   * whose Discord channels were ALREADY OPEN was still being asked to tick the
-   * join step by hand. Owner, on a /roadmap screenshot: a step the system can
-   * see is complete must not be homework. The check-off did not go anywhere; it
-   * is what still carries every step the system CANNOT see (below).
+   * For four hours this file said *"a live predicate DOES complete a video-less
+   * step"*: a MANUAL creator whose Discord channels were already open had the
+   * join row ticked FOR them. Owner, same day, looking at the Max account:
+   * *"dont mark it as done on the max account I need to reconnect to the
+   * discord."* A step the system reads as finished is exactly the step a
+   * creator may still have work to do on — a Discord link that is technically
+   * live but needs reconnecting is the case that proved it.
+   *
+   * So MANUAL mode has NO exception: every step waits for the creator's tick,
+   * whatever the live predicate says.
    */
-  it("a live predicate DOES complete a video-less step — the system can see this one", () => {
+  it("a live predicate does NOT complete a video-less step — MANUAL waits for the tick", () => {
     const r = build({ ...manual, discordJoined: true });
+    // The predicate is true and visible…
     expect(step(r, "discord").completed).toBe(true);
-    expect(step(r, "discord").state).toBe("done");
-    expect(step(r, "discord").canCheckOff).toBe(false);
-    // And the row after it opens, exactly as a hand tick would have opened it.
-    expect(step(r, "campaign").state).toBe("current");
-    expect(r.nextStep?.id).toBe("campaign");
+    // …and the row is still open, with the button on it.
+    expect(step(r, "discord").state).toBe("current");
+    expect(step(r, "discord").canCheckOff).toBe(true);
+    // Nothing below it opens until they tick.
+    expect(step(r, "campaign").state).toBe("locked");
+    expect(r.nextStep?.id).toBe("discord");
   });
 
-  it("a step the system CANNOT see still waits for the tick", () => {
-    // `campaign` has no deal behind it, so its live predicate is false. Nothing
-    // about the exception above ticks it; only the creator can.
-    const r = build({ ...manual, discordJoined: true });
+  it("a step the system CANNOT see waits for the tick as well — one rule, not two", () => {
+    // `campaign` has no deal behind it, so its live predicate is false. It is
+    // reached the only way any MANUAL step is reached: the row above was ticked.
+    const r = build({
+      ...manual,
+      discordJoined: true,
+      stepProgress: { discord: { manualCompletedAt: new Date("2026-09-05T12:00:00.000Z") } },
+    });
     expect(step(r, "campaign").completed).toBe(false);
     expect(step(r, "campaign").state).toBe("current");
     expect(step(r, "campaign").canCheckOff).toBe(true);
