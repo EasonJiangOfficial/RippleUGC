@@ -1,5 +1,19 @@
 # RippleUGC (Auto-Poster)
 
+## Agent models (owner ruling, 2026-09-04)
+- **The orchestrator is Fable 5.1. Every other agent is Opus 5.** Owner: *"the executor agents
+  like Opus 5 should never be Fable 5.1. It just drains the usage way too much. You, as the
+  orchestrator, are Fable but all the other agents running when executing, when verifying, and
+  when testing should be Opus 5."*
+- So: every `Agent` dispatch and every Workflow `agent()` call passes `model: "opus"` explicitly
+  (builders `effort: "high"`, verifiers `effort: "medium"`; owner: *"just high effort is fine for
+  the Opus agents"*). Never `subagent_type: "fork"` for build, verify or test work (a fork is
+  Fable). Never let a built-in agent type (Explore, Plan, general-purpose) inherit the session
+  model for that work: pass `model: "opus"`.
+- Fable's own work is the brief (the owner's verbatim words, the design with numbers, file
+  ownership, the proof the verifier must demand), reading the verdicts and the landed captures,
+  small mechanical edits, and pushing.
+
 ## Watch Out
 - Worker runs separately on Railway — never import worker code into Next.js app
 - OAuth tokens are AES-256-GCM encrypted — always use `lib/encrypt.ts`
