@@ -87,6 +87,7 @@ import {
   shaftIntensity,
   shaftReach,
 } from "./brand-ribbon-light";
+import { ribbonPassOrder } from "./brand-ribbon-sequence";
 
 export type HelixConfig = {
   /** Cylinder radius, world units. Sets how wide the loop swings. */
@@ -138,6 +139,24 @@ export type HelixConfig = {
    * widening the atlas is exactly how the band goes soft again.
    */
   readonly atlasWidth: number;
+  /**
+   * How many DIFFERENT runs the strip carries before it repeats itself.
+   *
+   * ⚠️ THIS IS THE FIX FOR *"I'm seeing the same logos on each line"*. The
+   * strip's `u` advances by `runsPerTurn` per turn, so a single tiled run puts
+   * the identical picture on every turn — see `brand-ribbon-sequence.ts` for
+   * the arithmetic. Baking `passes` differently-ordered runs and picking the
+   * layer from `floor(u)` moves the repeat from once per turn to once per
+   * `passes` turns.
+   *
+   * ⚠️ IT COSTS TEXTURE MEMORY LINEARLY AND NOTHING ELSE. Same draw call, same
+   * geometry, same sampler; a 2D ARRAY texture rather than a 2D one. Four is
+   * chosen because ~2.5 turns are in frame at once, so no repeat can ever be
+   * on screen twice, and because the near/far coverage the sequence module
+   * guarantees needs four passes to be satisfiable at all (three leaves a
+   * brand that never reaches the inner band).
+   */
+  readonly passes: number;
 };
 
 /**
@@ -166,6 +185,7 @@ export const DESKTOP_HELIX: HelixConfig = {
      repetition, not the content. */
   runsPerTurn: 1,
   atlasWidth: 8192,
+  passes: 4,
   cameraDistance: 2200,
   labelScale: 0.26,
   rollAmplitude: 0.95,
@@ -188,6 +208,7 @@ export const COMPACT_HELIX: HelixConfig = {
   turns: 7,
   runsPerTurn: 0.9,
   atlasWidth: 6144,
+  passes: 4,
   cameraDistance: 1200,
   labelScale: 0.3,
   rollAmplitude: 0.8,
@@ -218,7 +239,7 @@ const EDGE_FEATHER = 0.045;
  * its slot, came out at 14% of the band's height on a phone. Widening its share
  * puts it back to something you can read at arm's length.
  */
-const LABEL_SLOTS = 3;
+export const LABEL_SLOTS = 3;
 
 const VERT = `#version 300 es
 precision highp float;
@@ -256,9 +277,13 @@ precision highp float;
 in vec2 v_uv;
 in float v_near;
 in float v_end;
-uniform sampler2D u_atlas;
+// ⚠️ AN ARRAY, AND THE PRECISION IS NOT OPTIONAL. GLSL ES 3.00 gives a default
+// precision to sampler2D and to nothing else, so an undeclared
+// sampler2DArray is a compile error and a band that never appears.
+uniform highp sampler2DArray u_atlas;
 uniform float u_feather;
 uniform float u_sideSel;
+uniform float u_passes;
 uniform vec3 u_ground;
 out vec4 outColor;
 void main() {
@@ -293,7 +318,23 @@ void main() {
   // forwards. The flip is discontinuous, but only at the silhouette, where the
   // band has collapsed to a sliver and nothing is legible anyway.
   vec2 uv = gl_FrontFacing ? v_uv : vec2(-v_uv.x, v_uv.y);
-  vec4 ink = texture(u_atlas, uv);
+  // ═══ WHICH PASS THIS PART OF THE STRIP IS SHOWING ═══════════════════════
+  // uv.x counts RUNS along the band, so its integer part is which run and
+  // its fraction is where inside that run — one pass per turn at
+  // runsPerTurn = 1. Tiling one baked run (the old texture() call with
+  // WRAP_S = REPEAT) is precisely why every turn carried the same marks at
+  // the same place: fract was all the sampler ever saw. Reading the integer
+  // part as an ARRAY LAYER instead puts a different order on each turn, at
+  // the same one draw call and the same one sampler.
+  //
+  // ⚠️ textureGrad, NOT texture. fract is discontinuous once per run and
+  // the layer steps there too, so automatic LOD would read a huge derivative
+  // on that one fragment quad and blur a column into the band at every join.
+  // The derivatives are taken from the CONTINUOUS coordinate instead.
+  vec2 dx = vec2(dFdx(uv.x), dFdx(uv.y));
+  vec2 dy = vec2(dFdy(uv.x), dFdy(uv.y));
+  float layer = mod(floor(uv.x), u_passes);
+  vec4 ink = textureGrad(u_atlas, vec3(fract(uv.x), uv.y, layer), dx, dy);
   vec3 col = mix(vec3(1.0), ink.rgb, ink.a);
   // Depth: the far pass sinks toward the ground colour so the turns read as
   // turns rather than as two bands crossing.
@@ -707,11 +748,20 @@ function compile(gl: WebGL2RenderingContext, type: number, src: string) {
 }
 
 /**
- * Bakes one run of [label, ...logos] onto a 2D canvas.
+ * Bakes the strip: ONE CANVAS PER PASS, each carrying [label, ...logos] with
+ * the brands in that pass's own order.
  *
  * The canvas is sized to the run's WORLD aspect ratio so nothing is stretched:
  * one run spans `runLength` world units along the band and `2·halfWidth`
  * across, and the atlas keeps that same ratio at higher resolution.
+ *
+ * ⚠️ IT USED TO BAKE ONE RUN AND LET `WRAP_S = REPEAT` TILE IT. That is the
+ * whole of the owner's *"I'm seeing the same logos on each line"*: the strip's
+ * `u` advances by exactly `runsPerTurn` per turn, so a tiled run puts the same
+ * texels at the same angle on every turn, and the near half — a fixed half-turn
+ * of `t` — could only ever reach a fixed half of the run. `passes` differently
+ * ordered runs, picked per fragment from `floor(u)`, break both. See
+ * `brand-ribbon-sequence.ts` for the ordering and the invariants it holds.
  */
 export function drawRunAtlas(
   images: readonly (HTMLImageElement | null)[],
@@ -725,24 +775,22 @@ export function drawRunAtlas(
    * `--font-pixel` and waits for the face to load before baking.
    */
   labelFontFamily = "ui-monospace, SFMono-Regular, Menlo, monospace",
-): HTMLCanvasElement | null {
+): HTMLCanvasElement[] | null {
   const arcPerTurn = Math.hypot(2 * Math.PI * cfg.radius, cfg.pitch);
   const runLength = arcPerTurn / cfg.runsPerTurn;
   const height = Math.round((cfg.atlasWidth * 2 * cfg.halfWidth) / runLength);
-  const canvas = document.createElement("canvas");
-  canvas.width = cfg.atlasWidth;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
 
   const slots = LABEL_SLOTS + brands.length;
   const slotW = cfg.atlasWidth / slots;
+  const orders = ribbonPassOrder({
+    brands: brands.length,
+    passes: Math.max(1, Math.round(cfg.passes)),
+    labelSlots: LABEL_SLOTS,
+  });
+  if (orders.length === 0) return null;
 
-  ctx.clearRect(0, 0, cfg.atlasWidth, height);
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#04123B";
-
+  const text = label.toUpperCase();
+  const budget = slotW * LABEL_SLOTS * 0.9;
   /**
    * ⚠️ THE LABEL IS MEASURED AND SHRUNK TO FIT, NOT TRUSTED TO. `labelScale` is
    * a fraction of the BAND'S WIDTH, and the band is proportionally much thicker
@@ -751,52 +799,75 @@ export function drawRunAtlas(
    * logos; it ran off the LEFT EDGE OF THE ATLAS and the word "USED" was simply
    * cut away, on every pass, at every scroll position. Nothing about that is
    * visible in the config, which is why the fit is computed here instead.
+   *
+   * It is measured ONCE and reused: every pass carries the same label at the
+   * same slot, so a per-pass fit could only produce passes whose labels differ
+   * in size from each other.
    */
-  const text = label.toUpperCase();
-  const budget = slotW * LABEL_SLOTS * 0.9;
   let fontPx = Math.round(height * cfg.labelScale);
-  const setFont = () => {
-    ctx.font = `400 ${fontPx}px ${labelFontFamily}`;
-    ctx.letterSpacing = `${Math.round(fontPx * 0.1)}px`;
-  };
-  setFont();
-  while (fontPx > 8 && ctx.measureText(text).width > budget) {
-    fontPx -= 1;
-    setFont();
-  }
-  ctx.fillText(text, (slotW * LABEL_SLOTS) / 2, height / 2);
+  let fitted = false;
 
-  // Logos are fitted, never stretched: the shorter of the two limits wins.
-  const boxW = slotW * 0.74;
-  const boxH = height * 0.5;
-  brands.forEach((brand, i) => {
-    const img = images[i];
-    if (!img || !img.naturalWidth) return;
-    const cx = slotW * (LABEL_SLOTS + i + 0.5);
-    const cy = height / 2;
-    if (brand.tile) {
-      // An app icon: drawn as the rounded square it was designed as, clipped
-      // so its own background never lands on the band as a hard rectangle.
-      const side = Math.min(boxW, height * 0.62);
-      const r = side * 0.22;
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(cx - side / 2, cy - side / 2, side, side, r);
-      ctx.clip();
-      // Cover, so a non-square source fills the tile instead of letterboxing.
-      const k = Math.max(side / img.naturalWidth, side / img.naturalHeight);
+  const out: HTMLCanvasElement[] = [];
+  for (const order of orders) {
+    const canvas = document.createElement("canvas");
+    canvas.width = cfg.atlasWidth;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    ctx.clearRect(0, 0, cfg.atlasWidth, height);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#04123B";
+
+    const setFont = () => {
+      ctx.font = `400 ${fontPx}px ${labelFontFamily}`;
+      ctx.letterSpacing = `${Math.round(fontPx * 0.1)}px`;
+    };
+    setFont();
+    if (!fitted) {
+      while (fontPx > 8 && ctx.measureText(text).width > budget) {
+        fontPx -= 1;
+        setFont();
+      }
+      fitted = true;
+    }
+    ctx.fillText(text, (slotW * LABEL_SLOTS) / 2, height / 2);
+
+    // Logos are fitted, never stretched: the shorter of the two limits wins.
+    const boxW = slotW * 0.74;
+    const boxH = height * 0.5;
+    order.forEach((brandIndex, position) => {
+      const brand = brands[brandIndex];
+      const img = images[brandIndex];
+      if (!brand || !img || !img.naturalWidth) return;
+      const cx = slotW * (LABEL_SLOTS + position + 0.5);
+      const cy = height / 2;
+      if (brand.tile) {
+        // An app icon: drawn as the rounded square it was designed as, clipped
+        // so its own background never lands on the band as a hard rectangle.
+        const side = Math.min(boxW, height * 0.62);
+        const r = side * 0.22;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(cx - side / 2, cy - side / 2, side, side, r);
+        ctx.clip();
+        // Cover, so a non-square source fills the tile instead of letterboxing.
+        const k = Math.max(side / img.naturalWidth, side / img.naturalHeight);
+        const w = img.naturalWidth * k;
+        const h = img.naturalHeight * k;
+        ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+        ctx.restore();
+        return;
+      }
+      const k = Math.min(boxW / img.naturalWidth, boxH / img.naturalHeight);
       const w = img.naturalWidth * k;
       const h = img.naturalHeight * k;
       ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
-      ctx.restore();
-      return;
-    }
-    const k = Math.min(boxW / img.naturalWidth, boxH / img.naturalHeight);
-    const w = img.naturalWidth * k;
-    const h = img.naturalHeight * k;
-    ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
-  });
-  return canvas;
+    });
+    out.push(canvas);
+  }
+  return out;
 }
 
 /**
@@ -869,7 +940,8 @@ export type HelixSide = -1 | 0 | 1;
 
 export function createHelix(
   canvas: HTMLCanvasElement,
-  atlas: HTMLCanvasElement,
+  /** One canvas per pass of the strip — see `drawRunAtlas`. */
+  atlas: readonly HTMLCanvasElement[],
   cfg: HelixConfig,
   ground: readonly [number, number, number],
   side: HelixSide = 0,
@@ -925,22 +997,64 @@ export function createHelix(
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
 
-  // A run this long can ask for an 8192-wide atlas; a weak GPU that cannot
-  // take it would otherwise give a black band with no error at all.
+  /* ═══ THE STRIP IS A TEXTURE ARRAY, ONE LAYER PER PASS ══════════════════
+     A run this long can ask for an 8192-wide atlas; a weak GPU that cannot
+     take it would otherwise give a black band with no error at all. The same
+     goes for the layer count, which is small everywhere but is still a limit.
+
+     ⚠️ AN ARRAY AND NOT ONE TALL 2D TEXTURE, and the reason is mipmaps. Rows
+     packed into a single image blur INTO EACH OTHER at the coarse levels the
+     far pass reads, which would put a ghost of the turn above onto the band.
+     An array texture mips each layer on its own, and it costs the same bytes
+     and the same one sampler. */
+  const first = atlas[0];
+  if (!first) return null;
   const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-  if (atlas.width > maxTex || atlas.height > maxTex) return null;
+  const maxLayers = gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number;
+  if (first.width > maxTex || first.height > maxTex) return null;
+  if (atlas.length > maxLayers) return null;
 
   const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas);
-  // REPEAT tiles the run along the band; mipmaps keep the FAR pass crisp
-  // instead of sparkling, which is what "low res" looks like in motion.
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.generateMipmap(gl.TEXTURE_2D);
+  const levels = Math.floor(Math.log2(Math.max(first.width, first.height))) + 1;
+  gl.texStorage3D(
+    gl.TEXTURE_2D_ARRAY,
+    levels,
+    gl.RGBA8,
+    first.width,
+    first.height,
+    atlas.length,
+  );
+  atlas.forEach((pass, layer) => {
+    gl.texSubImage3D(
+      gl.TEXTURE_2D_ARRAY,
+      0,
+      0,
+      0,
+      layer,
+      first.width,
+      first.height,
+      1,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      pass,
+    );
+  });
+  // REPEAT still matters at the joins: the shader hands the sampler a
+  // `fract`ed coordinate, so the bilinear tap at the very edge of a pass wraps
+  // to that same pass rather than to a clamped column of its own edge texel.
+  // Mipmaps keep the FAR pass crisp instead of sparkling, which is what "low
+  // res" looks like in motion.
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(
+    gl.TEXTURE_2D_ARRAY,
+    gl.TEXTURE_MIN_FILTER,
+    gl.LINEAR_MIPMAP_LINEAR,
+  );
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
 
   const u = (name: string) => gl.getUniformLocation(prog, name);
   const uRadius = u("u_radius");
@@ -966,6 +1080,7 @@ export function createHelix(
   gl.uniform1f(u("u_tMax"), cfg.turns * Math.PI * 2);
   gl.uniform1f(uFeather, EDGE_FEATHER);
   gl.uniform1f(u("u_sideSel"), side);
+  gl.uniform1f(u("u_passes"), Math.max(1, atlas.length));
   gl.uniform3f(uGround, ground[0], ground[1], ground[2]);
   gl.uniform1i(u("u_atlas"), 0);
 
@@ -1094,7 +1209,7 @@ export function createHelix(
     gl.uniform1f(uUOffset, shown * cfg.contentDrift);
     gl.bindVertexArray(vao);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
     gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
   }
 

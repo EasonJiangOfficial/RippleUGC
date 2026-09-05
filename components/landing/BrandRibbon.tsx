@@ -409,8 +409,11 @@ export default function BrandRibbon() {
 
     Promise.all([loadBrandImages(), fontsReady]).then(([images]) => {
       if (cancelled) return;
+      // One canvas per pass of the strip: the band carries several differently
+      // ordered runs so that no two turns show the same marks in the same
+      // place. See `brand-ribbon-sequence.ts`.
       const atlas = drawRunAtlas(images, BRANDS, label, cfg, `"${firstFamily}"`);
-      if (!atlas) return;
+      if (!atlas || atlas.length === 0) return;
       const far = createHelix(back, atlas, cfg, KLEIN_RGB, -1);
       const near = createHelix(front, atlas, cfg, KLEIN_RGB, 1);
       // ⚠️ ALL OR NOTHING. Half a helix is worse than the SVG fallback, so if
