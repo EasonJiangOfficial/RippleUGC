@@ -61,6 +61,24 @@ export type VerifyCredentialsResult =
  * attempt is metered exactly once while a real brute-force against the oracle
  * (start) stays fully limited at the intended ~10/15min.
  */
+/**
+ * The login limiter's ceiling: 10 attempts per e-mail per 15 minutes,
+ * everywhere. ⚠️ DEV ONLY OVERRIDE: on a dev server the same seeded account
+ * is signed into by the owner AND by every verification agent's browser at
+ * once, and the ten-per-quarter-hour ceiling locked the owner out
+ * (2026-09-04: "I'm not able to log in. Please fix this."). When NODE_ENV is
+ * not "production", `DEV_LOGIN_RATE_LIMIT_MAX` (a positive integer in
+ * .env.local) raises the ceiling. Production ignores the variable entirely,
+ * so a leaked or copied env file cannot weaken the real limiter; guarded by
+ * lib/auth/__tests__/login-rate-limit-dev-override.test.ts.
+ */
+export function loginRateLimitMax(): number {
+  if (process.env.NODE_ENV === "production") return 10;
+  const raw = process.env.DEV_LOGIN_RATE_LIMIT_MAX;
+  const n = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  return Number.isInteger(n) && n > 0 ? n : 10;
+}
+
 export async function verifyCredentials(
   email: string | undefined | null,
   password: string | undefined | null,
@@ -80,12 +98,12 @@ export async function verifyCredentials(
   // without each adding a fresh entry (which would triple-count one login).
   const rl = countTowardRateLimit
     ? await checkRateLimit(`login:${normEmail}`, {
-        maxRequests: 10,
+        maxRequests: loginRateLimitMax(),
         windowSec: 900,
         failClosed: true,
       })
     : await peekRateLimit(`login:${normEmail}`, {
-        maxRequests: 10,
+        maxRequests: loginRateLimitMax(),
         windowSec: 900,
         failClosed: true,
       });
