@@ -195,8 +195,16 @@ describe("a locked step cannot be watched ahead", () => {
     expect(lockedButton).toHaveAttribute("aria-disabled", "true");
     await user.click(lockedButton);
     expect(openRows()).toEqual(["campaign"]);
+    // Plural: a row further down has a LOCKED step above it too, so the
+    // singular named something the creator equally could not do.
     expect(screen.getByTestId("onboarding-step-lock-reason-accounts")).toHaveTextContent(
-      "Finish the step above first",
+      "Finish the steps above first",
+    );
+    // And the reason is DESCRIBED, not merely drawn next to the title — the
+    // span is `sr-only` under 640px, where it used to be `hidden` outright.
+    expect(lockedButton).toHaveAttribute(
+      "aria-describedby",
+      "onboarding-step-lock-reason-accounts",
     );
   });
 });
@@ -241,6 +249,85 @@ describe("the video gate, and the row that opens after it", () => {
       behavior: "auto",
       block: "nearest",
     });
+  });
+});
+
+
+describe("the \"Not checked\" badge belongs to Discord and to nothing else", () => {
+  /**
+   * `optional` has TWO producers: an INDETERMINATE Discord membership answer,
+   * and `publish`, which is permanently optional because publishing never
+   * blocks. Only the first one means "we could not check this".
+   *
+   * The badge was tied to the flag rather than to the step, so a padlocked
+   * bottom row read "Publish your first video  NOT CHECKED" — two contradictory
+   * statuses on one line, and a label that lied about why.
+   */
+  function roadmapOf(steps: CreatorOnboardingStep[]): CreatorOnboardingRoadmap {
+    return {
+      steps,
+      trail: steps.map((s) => ({
+        status: s.state === "done" ? ("done" as const) : ("upcoming" as const),
+        completed: s.state === "done",
+      })),
+      done: 0,
+      total: steps.length,
+      pct: 0,
+      nextStep: steps.find((s) => s.state === "current") ?? null,
+      focusMode: true,
+      requiresDrive: false,
+      driveLinked: false,
+      effectivePlan: "MAX",
+      mode: "SYSTEM",
+      navRules: {},
+    };
+  }
+
+  function step(
+    id: "discord" | "publish",
+    state: CreatorStepState,
+    optional: boolean,
+  ): CreatorOnboardingStep {
+    return {
+      id,
+      title: id === "discord" ? "Join the Discord" : "Publish your first video",
+      description: `${id} description`,
+      href: `/${id}`,
+      completed: state === "done",
+      skipped: false,
+      optional,
+      state,
+      video: null,
+    };
+  }
+
+  it("does not badge the permanently optional publish row", async () => {
+    mockHook.mockReturnValue({
+      roadmap: roadmapOf([step("discord", "current", false), step("publish", "locked", true)]),
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard alwaysShow />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("onboarding-step-publish").dataset.state).toBe("locked"),
+    );
+    // The flag is still on the row for anything that reads it…
+    expect(screen.getByTestId("onboarding-step-publish").dataset.optional).toBe("true");
+    // …but the label that means "Discord did not answer" is nowhere on screen.
+    expect(screen.queryByText("Not checked")).toBeNull();
+  });
+
+  it("keeps the badge on the Discord row when the membership check is indeterminate", async () => {
+    mockHook.mockReturnValue({
+      roadmap: roadmapOf([step("discord", "current", true), step("publish", "locked", true)]),
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard alwaysShow />);
+
+    await waitFor(() => expect(screen.getByText("Not checked")).toBeInTheDocument());
+    expect(screen.getAllByText("Not checked")).toHaveLength(1);
   });
 });
 
@@ -293,6 +380,26 @@ describe("MANUAL creators tick their own steps", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+  });
+
+  it("re-fetches even when the server REFUSES the tick, so the row re-states the truth", async () => {
+    const user = userEvent.setup();
+    const reload = vi.fn();
+    // A tick the server will not accept (a tick-ahead, or a video it does not
+    // agree is finished). This used to do nothing at all on screen: the
+    // creator pressed the button and the page sat there.
+    fetchMock.mockImplementation(
+      async () => ({ ok: false, status: 409, json: async () => ({ code: "video_not_finished" }) }) as unknown as Response,
+    );
+    mockHook.mockReturnValue({
+      roadmap: sequence({ currentIndex: 0, mode: "MANUAL", watched: true }),
+      loading: false,
+      reload,
+    });
+    render(<CreatorOnboardingRoadmapCard alwaysShow />);
+
+    await user.click(screen.getByTestId("onboarding-step-check-campaign"));
     await waitFor(() => expect(reload).toHaveBeenCalled());
   });
 });

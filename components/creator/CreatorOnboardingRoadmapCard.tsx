@@ -178,18 +178,22 @@ export function CreatorOnboardingRoadmapCard({
     async (stepId: string) => {
       setCheckingOff(stepId);
       try {
-        const res = await fetch(
+        // The server is the sequence, so the answer to BOTH outcomes is the
+        // same one, and it is in the `finally` below: re-fetch, and let the row
+        // re-state the truth. Only the ACCEPTED tick used to reload, which
+        // meant a refusal (a tick-ahead, a video the server does not agree is
+        // finished) changed nothing on screen at all — the creator pressed a
+        // button and the page sat there.
+        await fetch(
           `/api/creator/onboarding-roadmap/steps/${encodeURIComponent(stepId)}/complete`,
           { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
         );
-        // The server is the sequence. A refusal (a tick-ahead, a video not
-        // finished) simply leaves the row where it is — re-fetching is how the
-        // creator sees the truth either way.
-        if (res.ok) reload();
       } catch {
-        // Same reasoning: nothing local to correct.
+        // A network error is the same: nothing local to correct, and the
+        // re-fetch is what tells the creator whether the tick landed.
       } finally {
         setCheckingOff(null);
+        reload();
       }
     },
     [reload],
@@ -281,6 +285,9 @@ export function CreatorOnboardingRoadmapCard({
                   // as a pointer. It just does not open.
                   aria-disabled={locked ? true : undefined}
                   aria-expanded={locked ? undefined : open}
+                  // The reason is the whole point of a row you cannot press,
+                  // so it is DESCRIBED, not merely drawn beside the title.
+                  aria-describedby={locked ? `onboarding-step-lock-reason-${step.id}` : undefined}
                   onClick={() => {
                     if (locked) return;
                     setOpenId(open ? null : step.id);
@@ -307,10 +314,22 @@ export function CreatorOnboardingRoadmapCard({
                     }`}
                   >
                     {step.title}
-                    {/* `optional` here means ONE thing: we could not get a
-                        definitive answer from Discord, so this required step is
-                        not being enforced right now (see the flag's docblock). */}
-                    {step.optional === true && (
+                    {/* ⚠️ `optional` HAS TWO PRODUCERS, AND ONLY ONE OF THEM
+                        MEANS "not checked".
+
+                        · discord  — set when the membership call gave an
+                          INDETERMINATE answer, so a required step is not being
+                          enforced right now. That is what this badge says.
+                        · publish  — set PERMANENTLY (the builder's own
+                          `optional: true`) because publishing is a checklist
+                          item that never blocks. Nothing failed to be checked.
+
+                        Badging the second one printed "Publish your first video
+                        NOT CHECKED" on a row that was ALSO wearing a padlock:
+                        two contradictory statuses on one line, and a label that
+                        lied about why. So the badge is tied to the step it was
+                        written for, not to the flag two steps share. */}
+                    {step.id === "discord" && step.optional === true && (
                       <span className="ml-2 font-mono text-micro uppercase text-themed-dim">
                         Not checked
                       </span>
@@ -319,15 +338,26 @@ export function CreatorOnboardingRoadmapCard({
 
                   {locked ? (
                     <span
+                      id={`onboarding-step-lock-reason-${step.id}`}
                       data-testid={`onboarding-step-lock-reason-${step.id}`}
-                      // ⚠️ `max-sm:hidden`, and it is a layout fix rather than a
-                      // preference. The span holds its width while invisible, so
-                      // at 390px it was eating the title column and every locked
-                      // row read "Connect y…", "Find your i…". A pointer-only
-                      // affordance has nothing to say on a touch screen anyway.
-                      className="hidden shrink-0 text-xs text-themed-muted opacity-0 transition-opacity duration-state ease-state group-hover:opacity-100 group-focus-visible:opacity-100 sm:block"
+                      // ⚠️ `sr-only` under `sm`, and it is a layout fix rather
+                      // than a preference: as an ordinary span it HOLDS ITS
+                      // WIDTH while invisible, so at 390px it ate the title
+                      // column and every locked row read "Connect y…", "Find
+                      // your i…".
+                      //
+                      // It was `hidden` at first, which fixed the layout by
+                      // deleting the sentence — a keyboard or screen-reader user
+                      // on a narrow window got a padlock and no reason at all.
+                      // `sr-only` takes the span out of FLOW instead of out of
+                      // the DOM, so the layout is fixed and `aria-describedby`
+                      // above still has something to read at every width.
+                      className="sr-only shrink-0 text-xs text-themed-muted transition-opacity duration-state ease-state sm:not-sr-only sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-visible:opacity-100"
                     >
-                      Finish the step above first
+                      {/* "steps", plural: the row five below the current one has
+                          a locked step above it too, so "the step above" named
+                          something the creator equally could not do. */}
+                      Finish the steps above first
                     </span>
                   ) : (
                     <ChevronDown
