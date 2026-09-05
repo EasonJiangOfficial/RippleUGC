@@ -289,7 +289,13 @@ export function CreatorOnboardingRoadmapCard({
                     if (locked) return;
                     setOpenId(open ? null : step.id);
                   }}
-                  className="group flex h-14 w-full items-center gap-3 text-left"
+                  // ⛳ `min-h-14 py-3`, NOT `h-14` (2026-09-05). The owner
+                  // renamed one step to "How boosted versus normal UGC deals
+                  // and credits work"; at 390px a fixed-height row with a
+                  // truncating title rendered that as "How boosted versus
+                  // normal U…", which hides the half of the name that says
+                  // what the step is for. The row grows instead.
+                  className="group flex min-h-14 w-full items-center gap-3 py-3 text-left"
                 >
                   {state === "done" ? (
                     <Check
@@ -306,7 +312,7 @@ export function CreatorOnboardingRoadmapCard({
                   )}
 
                   <span
-                    className={`min-w-0 flex-1 truncate text-sm ${
+                    className={`min-w-0 flex-1 text-sm ${
                       locked ? "text-themed-dim" : "text-themed"
                     }`}
                   >
@@ -514,9 +520,14 @@ function StepLessonPosters({ step }: { step: CreatorOnboardingStep }) {
               data-watched={watched ? "true" : undefined}
               className="flex items-center gap-3 border border-[var(--hairline)] bg-[var(--surface)] p-3 transition-colors duration-state ease-state hover:border-[var(--border-strong)]"
             >
+              {/* ⛳ A GLYPH BADGE, NOT A 64x40 FRAME (2026-09-05). The wide
+                  empty rectangle read as a thumbnail that had failed to load —
+                  which is exactly what it was not: there is no poster IMAGE to
+                  show, only the lesson's state. A square badge says "status",
+                  and a landscape frame says "picture missing". */}
               <span
                 aria-hidden="true"
-                className="flex h-10 w-16 shrink-0 items-center justify-center border border-[var(--hairline)] bg-[var(--surface-secondary)]"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--hairline)] bg-[var(--surface-secondary)]"
               >
                 {locked ? (
                   <Lock className="h-4 w-4 text-themed-dim" />
@@ -527,13 +538,16 @@ function StepLessonPosters({ step }: { step: CreatorOnboardingStep }) {
                 )}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm text-themed">{lesson.title}</span>
+                {/* WRAPS. "Boosted vs normal …" was the 390px reading. */}
+                <span className="block text-sm text-themed">{lesson.title}</span>
+                {/* ⛳ "Watch", NOT "Watch on How to use Ripple" (2026-09-05).
+                    At 390px the long label wrapped and orphaned the duration on
+                    a line of its own, under a title that already runs to two —
+                    a four-line tile for one lesson. The destination is not lost:
+                    the whole tile is a link, and the page it opens says "How to
+                    use Ripple" in its own header. */}
                 <span className="mt-0.5 block font-mono text-micro uppercase text-themed-dim">
-                  {locked
-                    ? "Locked"
-                    : watched
-                      ? "Watched"
-                      : "Watch on How to use Ripple"}
+                  {locked ? "Locked" : watched ? "Watched" : "Watch"}
                   {lesson.durationSec !== null && (
                     <span className="ml-2 tabular-nums">
                       {formatLessonDuration(lesson.durationSec)}

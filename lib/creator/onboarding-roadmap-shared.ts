@@ -161,6 +161,33 @@ export type CreatorOnboardingStepId =
   // deployment with a bot token and a guild id configure the REAL gate, where
   // `isDiscordJoinConfigured()` returns true and this step applies.
   | "discord"
+  // Owner, 2026-09-05, handing the seven step videos over: *"these are the
+  // videos you need to attach to the onboarding items, use the names of the
+  // files to figure out what to attach, you might need to make more steps on
+  // onboarding for some of these"*. `credits.mp4` was one of the files and had
+  // no step to hang on, so this is that step.
+  //
+  // ⛳ SECOND IN THE UNION SINCE 2026-09-05, AND THE MOVE IS THE RULING.
+  // Owner, walking their own onboarding and pointing at this row: *"For this
+  // step rename it to How boosted versus normal UGC deals and credits work:
+  // have both the credits video and the boosted video under that. Move this
+  // step above the campaign creation thing."* It stood between `editing` and
+  // `finances` until then. It teaches what a UGC deal IS before the checklist
+  // asks the creator to set one up, so it has to come first.
+  //
+  // ⛔ AND IT IS NO LONGER PLAN-KEYED. It was `skipped` on every plan outside
+  // the credit system (owner spec Q8: *"LITE isn't credit-metered at all"*),
+  // which was right while the step was only about credits. It now also carries
+  // the boosted-versus-normal lesson, which is plan-neutral and is the SECOND
+  // thing every creator meets — skipping the step would hide that video from
+  // LITE entirely. So the step applies to every plan and only its COMPLETION
+  // predicate is plan-keyed: see the draft in `buildCreatorOnboardingRoadmap`.
+  //
+  // ⛳ IT GATES NO ROUTE. `NAV_RULES` names only "discord", "campaign" and
+  // "accounts", and "/credits" is not a key in it, so moving this step could
+  // not strand a page behind a prerequisite that now comes later. Pinned by a
+  // case in onboarding-roadmap-shared.test.ts rather than by this sentence.
+  | "credits"
   | "campaign"
   // ⛔ TOMBSTONE — "partner-call" ("Book your partner call") was a step here
   // from 2026-08-08 until 2026-09-01.
@@ -251,21 +278,6 @@ export type CreatorOnboardingStepId =
   // ⛔ IT GATES NO ROUTE. `NAV_RULES` is untouched: this is a checklist item,
   // not a lock. /editing already has two server guards of its own.
   | "editing"
-  // Owner, 2026-09-05, handing the seven step videos over: *"these are the
-  // videos you need to attach to the onboarding items, use the names of the
-  // files to figure out what to attach, you might need to make more steps on
-  // onboarding for some of these"*. `credits.mp4` was one of the files and had
-  // no step to hang on, so this is that step.
-  //
-  // ⚠️ THE SECOND PLAN-KEYED STEP, and keyed on a DIFFERENT question from
-  // `editing`'s. Editing asks "does this plan include the feature"
-  // (`isLiteEditingLocked`); this asks "is this plan inside the credit system
-  // at all" (`isCreditMeteredPlan` — owner spec Q8: *"LITE isn't credit-metered
-  // at all"*). They disagree about ADMIN, and that is correct: an admin has the
-  // editing page and is not metered. `skipped`, not `optional`, for the same
-  // reason `editing` is — on an unmetered plan the step does not apply, so the
-  // denominator must not carry it and that creator still reaches 100%.
-  | "credits"
   // The same 2026-09-05 message: `finances.mp4`. EVERY plan, no skip — getting
   // paid is not a tier feature, and `/finances` is already in the sidebar for
   // every creator.
@@ -1006,6 +1018,49 @@ export function buildCreatorOnboardingRoadmap(
       optional: signals.discordIndeterminate === true,
     },
     {
+      id: "credits",
+      // ⛳ RENAMED AND MOVED 2026-09-05, BOTH IN ONE OWNER MESSAGE. Verbatim,
+      // pointing at the row that then read "See how credits work": *"For this
+      // step rename it to How boosted versus normal UGC deals and credits
+      // work: have both the credits video and the boosted video under that.
+      // Move this step above the campaign creation thing."*
+      //
+      // ⚠️ THE LESSON ORDER FOLLOWS THE TITLE, NOT THE SENTENCE. The owner
+      // listed them as "the credits video and the boosted video" but titled the
+      // step boosted-first, and the title is what a creator reads before they
+      // press play. So `campaign-boosted-vs-normal` plays first and `credits`
+      // second (scripts/attach-onboarding-videos.mts). Flipping it is one line
+      // in that mapping if the owner wants the other order.
+      title: "How boosted versus normal UGC deals and credits work",
+      description:
+        "How a boosted deal differs from a normal one, and what your credits pay for.",
+      href: "/credits",
+      // ⛳ PLAN-KEYED COMPLETION, NOT PLAN-KEYED PRESENCE (2026-09-05). This
+      // step used to be `skipped: !isCreditMeteredPlan(effectivePlan)` — owner
+      // spec Q8, *"LITE isn't credit-metered at all"* — which was right while
+      // the step was only about credits: pointing a required row at a page
+      // whose nav link a creator cannot see is a dead end.
+      //
+      // ⛔ SKIPPING IT NOW WOULD HIDE THE BOOSTED VIDEO FROM EVERY LITE
+      // CREATOR, and that video is the second thing anyone meets. Half the
+      // step is plan-neutral, so the step applies to every plan and the
+      // credit-metered half moved into the PREDICATE instead:
+      //   · metered (PRO, MAX, and a TRIAL, which resolves to MAX here) — the
+      //     creator must open /credits, exactly as before;
+      //   · not metered (LITE, FREE, ADMIN, ULTRA) — there is nothing on
+      //     /credits for them to see, so the lessons alone finish the step.
+      //     `videoSatisfied` in the walk below still holds it until both are
+      //     watched, so it is not a free tick; and with no lessons attached at
+      //     all it completes immediately, which is the honest answer for a step
+      //     that has nothing left to ask of them.
+      //
+      // Either way it is "just going and looking", never a balance and never a
+      // purchase: a step that waited on money changing hands would be a
+      // checklist item a creator cannot finish without paying.
+      completed: !isCreditMeteredPlan(effectivePlan) || signals.creditsVisited === true,
+      skipped: false,
+    },
+    {
       id: "campaign",
       title: "Set up your UGC deal",
       description: "Create a UGC deal or join your brand's program.",
@@ -1097,27 +1152,6 @@ export function buildCreatorOnboardingRoadmap(
       // /editing, so the step must not be a required row pointing at a page
       // that bounces them. See `editingAutoEnabled`.
       skipped: isLiteEditingLocked(effectivePlan) || signals.editingAutoEnabled === false,
-    },
-    {
-      id: "credits",
-      title: "See how credits work",
-      description: "What you have, what a post and an edit cost, and how to buy more.",
-      href: "/credits",
-      // "Just going and looking" is the whole predicate, exactly as it is for
-      // inspiration and editing. NOT a balance, NOT a purchase: a step that
-      // waited on money changing hands would be a checklist item a creator
-      // cannot finish without paying.
-      completed: signals.creditsVisited === true,
-      // ⛳ PLAN-KEYED PRESENCE, on the credit system's OWN predicate. Owner spec
-      // Q8, verbatim: *"LITE isn't credit-metered at all"* — so on LITE (and
-      // FREE, and ADMIN, and ULTRA) this step does not apply, it is not merely
-      // unticked, and `SidebarCredits` already renders nothing for those plans.
-      // Pointing a required row at a page whose nav link they cannot see is the
-      // dead end `skipped` exists to prevent.
-      //
-      // A TRIALING creator resolves to MAX here (`effectivePlan`), so the trial
-      // gets the step — which is right: a trial spends real credits.
-      skipped: !isCreditMeteredPlan(effectivePlan),
     },
     {
       id: "finances",

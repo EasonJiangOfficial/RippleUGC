@@ -269,13 +269,17 @@ describe("the video gate, and the row that opens after it", () => {
    * /roadmap/course. It is not asserted here because it does not happen here
    * any more; asserting it against the card would pin the wrong surface.
    */
-  it("the open row's poster says where the lesson plays, and reads WATCHED once it is", async () => {
+  it("the open row's poster LINKS to where the lesson plays, and reads WATCHED once it is", async () => {
     mockHook.mockReturnValue({ roadmap: sequence({ currentIndex: 0 }), loading: false, reload: vi.fn() });
     const { rerender } = render(<CreatorOnboardingRoadmapCard alwaysShow />);
 
     const poster = await screen.findByTestId("step-lesson-poster-lesson-campaign");
     expect(poster).toHaveAttribute("href", "/roadmap/course#campaign");
-    expect(poster).toHaveTextContent("Watch on How to use Ripple");
+    // ⛳ "Watch", NOT "Watch on How to use Ripple" (2026-09-05). The long label
+    // wrapped at 390px and orphaned the duration onto its own line, under a
+    // title that already ran to two — caught in the 390px capture. The HREF is
+    // what carries the destination, and it is asserted on the line above.
+    expect(poster).toHaveTextContent("Watch");
     expect(poster.getAttribute("data-watched")).toBeNull();
     // 154s, printed the one way `formatLessonDuration` prints it.
     expect(poster).toHaveTextContent("2:34");

@@ -135,7 +135,7 @@ async function openAccountsPicker() {
   render(<AdminCreatorRoadmapTab />);
   await screen.findByTestId("creator-roadmap-row-accounts");
   fireEvent.click(screen.getByText("Connect your accounts"));
-  fireEvent.click(await screen.findByRole("button", { name: /library instead/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /from ripple's library/i }));
   return (await screen.findByTestId("creator-roadmap-accounts-lessonId")) as HTMLSelectElement;
 }
 
@@ -221,7 +221,7 @@ describe("an attached video is homework unless the admin says otherwise", () => 
     render(<AdminCreatorRoadmapTab />);
     await screen.findByTestId("creator-roadmap-row-accounts");
     fireEvent.click(screen.getByText("Connect your accounts"));
-    await screen.findByRole("button", { name: /library instead/i });
+    await screen.findByRole("button", { name: /from ripple's library/i });
     expect(screen.queryByTestId("creator-roadmap-accounts-video-required")).toBeNull();
   });
 

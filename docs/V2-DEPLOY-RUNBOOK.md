@@ -88,7 +88,7 @@ on `main`):
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
    both move. **As of 2026-09-05 this tree carries 147 migration
-   directories and 56 pending** (the figures §1 states, and the two
+   directories and 57 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration

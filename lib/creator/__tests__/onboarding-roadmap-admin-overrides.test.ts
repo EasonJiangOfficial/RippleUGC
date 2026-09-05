@@ -228,6 +228,10 @@ describe("editing copy and order changes what a creator sees", () => {
     expect(r.steps.map((s) => s.id)).toEqual([
       "publish",
       "discord",
+      // ⛳ "credits" MOVED UP HERE 2026-09-05 (*"Move this step above the
+      // campaign creation thing."*). It is still APPENDED behind the ids the
+      // admin named — the tail is CODE order, and code order changed.
+      "credits",
       "campaign",
       "accounts",
       "inspiration",
@@ -241,7 +245,6 @@ describe("editing copy and order changes what a creator sees", () => {
       // ⛳ APPENDED 2026-09-05 with the two steps the owner's videos needed,
       // same property again: this stored order predates them, so they survive
       // in code order behind everything the admin named.
-      "credits",
       "finances",
     ]);
   });

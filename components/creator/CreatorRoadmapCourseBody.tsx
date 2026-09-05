@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { GraduationCap, Check, Lock } from "lucide-react";
+import { ArrowLeft, GraduationCap, Check, Lock } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CreatorStepMediaBlock } from "./CreatorStepMediaBlock";
 import { CreatorStepVideo } from "./CreatorStepVideo";
@@ -74,11 +74,12 @@ export function CreatorRoadmapCourseBody({
         description="Every onboarding video, in the order you work through them."
       />
 
-      <p className="mb-6 text-sm text-themed-muted">
+      <p className="mb-8">
         <Link
           href={CREATOR_ROADMAP_PATH}
-          className="font-medium text-[var(--color-primary)] hover:opacity-80"
+          className="inline-flex items-center gap-1.5 text-control text-[var(--color-primary)] hover:opacity-80"
         >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Back to onboarding
         </Link>
       </p>
@@ -118,19 +119,27 @@ function StepGroup({
       data-state={step.state ?? "current"}
       className="scroll-mt-20"
     >
-      <header className="mb-3 flex items-center gap-2">
-        <span className="font-mono text-micro uppercase tabular-nums text-themed-dim">
+      {/* ⛳ WRAPS, NEVER TRUNCATES, AND IT IS THE 390px CAPTURE THAT SETTLED IT.
+          As a `truncate text-heading-3` row this read "How boosted vers…" on a
+          phone — a step the owner renamed precisely so a creator could tell
+          what it covers before pressing play. `items-start` keeps the number
+          and the badge on the FIRST line of a title that now runs to two. */}
+      <header className="mb-3 flex items-start gap-2">
+        <span className="mt-[3px] font-mono text-micro uppercase tabular-nums text-themed-dim">
           {String(index + 1).padStart(2, "0")}
         </span>
-        <h2 className="min-w-0 flex-1 truncate text-heading-3 text-themed">{step.title}</h2>
+        {/* `text-body-lg` (20/590), not `text-heading-3` (24/400): a group title
+            inside a page must sit visibly BELOW the page's own title, and at
+            390px a 24px line took the whole row on its own. */}
+        <h2 className="min-w-0 flex-1 text-body-lg text-themed">{step.title}</h2>
         {stepLocked ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-micro uppercase text-themed-dim">
+          <span className="mt-1 inline-flex shrink-0 items-center gap-1.5 font-mono text-micro uppercase text-themed-dim">
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
             Locked
           </span>
         ) : (
           step.state === "done" && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
+            <span className="mt-1 inline-flex shrink-0 items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
               <Check className="h-3.5 w-3.5" aria-hidden="true" />
               Done
             </span>
@@ -143,7 +152,7 @@ function StepGroup({
       {media.length === 0 ? (
         <p
           data-testid={`course-step-empty-${step.id}`}
-          className="border border-[var(--hairline)] bg-[var(--surface)] p-4 text-sm text-themed-dim"
+          className="border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2.5 text-sm text-themed-dim"
         >
           {stepLocked
             ? "Finish the steps above to see what is here."
@@ -161,12 +170,14 @@ function StepGroup({
                 data-locked={locked ? "true" : undefined}
                 className="border border-[var(--hairline)] bg-[var(--surface)] p-4"
               >
-                <p className="mb-3 flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
+                {/* Same rule as the group title: WRAP. "Boosted vs normal
+                    posting, and U…" was the 390px reading. */}
+                <p className="mb-3 flex items-start gap-3">
+                  <span className="min-w-0 flex-1 text-sm font-medium text-themed">
                     {lesson.title}
                   </span>
                   {lesson.durationSec !== null && (
-                    <span className="shrink-0 font-mono text-micro tabular-nums text-themed-dim">
+                    <span className="mt-0.5 shrink-0 font-mono text-micro tabular-nums text-themed-dim">
                       {formatLessonDuration(lesson.durationSec)}
                     </span>
                   )}
@@ -179,7 +190,7 @@ function StepGroup({
                   // 403 in the play route, which does not trust this one.
                   <p
                     data-testid={`course-lesson-locked-${lesson.lessonId}`}
-                    className="flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4 text-sm text-themed-dim"
+                    className="flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5 text-sm text-themed-dim"
                   >
                     <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
                     {video?.locked === true && !stepLocked

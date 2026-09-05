@@ -48,13 +48,21 @@ async function patchRoadmapDisplay(
  *  1. THIS PAGE stops being a checklist and becomes a one-line "put away" note
  *     with a way back. The URL keeps working, which is the whole reversibility
  *     story: a page that reports live setup state must never be a one-way door.
- *  2. THE SIDEBAR ENTRY, via `creatorRoadmapPutAway(roadmap)` — the Sidebar
- *     already holds this same roadmap object, so that is one call there.
- *  3. NOTHING ELSE NEEDS TOUCHING. Every other onboarding nudge renders
- *     `CreatorOnboardingRoadmapCard` WITHOUT `alwaysShow`, and that card
- *     already self-hides at `done >= total`. Dismissal is only offered once the
- *     roadmap is complete, so by the time this stamp can exist those surfaces
- *     have hidden themselves from the live predicates alone.
+ *     ⛳ SINCE 2026-09-05 THIS IS THE ONLY THING THE STAMP DOES. Measured, not
+ *     assumed: grep `creatorRoadmapPutAway` and the only consumer left that
+ *     changes what a creator can reach is this component's own body state.
+ *  2. ⛔ NOT THE SIDEBAR ENTRY, ANY MORE. It filtered the Onboarding row on
+ *     `creatorRoadmapPutAway(roadmap)` until 2026-09-05, when the owner asked
+ *     *"wheres onboarding in the nav bar"* against his own V2 ruling
+ *     (*"everyone should get the onboarding roadmap page, people who are
+ *     already onboarded too"*). The row is always there now, and so is the
+ *     page — see the ⛔ notes in components/layout/Sidebar.tsx and
+ *     app/roadmap/page.tsx.
+ *  3. AND NOT THE DASHBOARD CARD EITHER, which never read this stamp. Every
+ *     other onboarding nudge renders `CreatorOnboardingRoadmapCard` WITHOUT
+ *     `alwaysShow`, and that card self-hides at `done >= total` from the live
+ *     predicates alone. Dismissal is only offered once the roadmap is complete,
+ *     so by the time this stamp can exist those surfaces have already gone.
  *
  * ⛔ AND WHAT IT DOES NOT TOUCH. `roadmap.display` is attached AFTER
  * `buildCreatorOnboardingRoadmap` runs (see `getCreatorOnboardingRoadmap`), so

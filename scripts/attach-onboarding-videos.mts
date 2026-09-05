@@ -67,16 +67,46 @@ const DEFAULT_DIR =
 /**
  * file slug → the step it belongs to and the lesson title a creator reads.
  * The owner's own words for each recording, trimmed to a lesson title.
+ *
+ * ⛳ TWO ENTRIES SHARE A STEP, AND THE ORDER OF THIS ARRAY IS THE ORDER THE
+ * CREATOR MUST WATCH THEM IN. A step's lessons are stored as
+ * `CreatorRoadmapStepOverride.lessonIds`, where the second is LOCKED until the
+ * first is finished, so a reorder here changes what a creator has to do next.
+ *
+ * ⛔ THE FIRST TWO ROWS ARE THE OWNER'S BUG REPORT, FIXED. They read
+ * `campaign → campaign-boosted-vs-normal` and `accounts →
+ * accounts-connect-to-deals` until 2026-09-05, when the owner walked their own
+ * onboarding and said, at the "Set up your UGC deal" row: *"This is the wrong
+ * video for this section. It should be the setup UGC deal video not this one.
+ * There should be another step talking about boosted and normal UGCD."* Then,
+ * at the credits row: *"For this step rename it to How boosted versus normal
+ * UGC deals and credits work: have both the credits video and the boosted
+ * video under that. Move this step above the campaign creation thing."*
+ *
+ * So: `campaign` carries the SET-UP video and nothing else, `accounts` carries
+ * none (its own live predicate completes it), and the renamed `credits` step
+ * carries the boosted video followed by the credits video.
  */
 const MAPPING: { slug: string; stepId: string; title: string }[] = [
-  { slug: "campaign-boosted-vs-normal", stepId: "campaign", title: "Boosted vs normal posting, and UGC deals" },
-  { slug: "accounts-connect-to-deals", stepId: "accounts", title: "Connecting your accounts to UGC deals" },
+  { slug: "campaign-boosted-vs-normal", stepId: "credits", title: "Boosted vs normal posting, and UGC deals" },
+  { slug: "credits", stepId: "credits", title: "How credits work" },
+  { slug: "accounts-connect-to-deals", stepId: "campaign", title: "Connecting your accounts to UGC deals" },
   { slug: "inspiration", stepId: "inspiration", title: "Finding ideas in the inspiration section" },
   { slug: "editing", stepId: "editing", title: "Sending a post to editing" },
-  { slug: "credits", stepId: "credits", title: "How credits work" },
   { slug: "finances", stepId: "finances", title: "Your finances page" },
   { slug: "publish-posting-and-planning", stepId: "publish", title: "Posting and planning" },
 ];
+
+/**
+ * STEPS THAT MUST END UP CARRYING NOTHING, and this list is the reason the
+ * script CONVERGES rather than merely adds.
+ *
+ * `accounts` held `accounts-connect-to-deals` until 2026-09-05. Re-running a
+ * script that only ever writes the steps in `MAPPING` would leave that stale
+ * attachment in place forever, so the target state has to name the steps whose
+ * lesson fields are cleared as well as the ones that are set.
+ */
+const NO_LESSONS = ["accounts", "discord"] as const;
 
 const db = new PrismaClient();
 const url = process.env.DATABASE_URL ?? "";
@@ -139,6 +169,8 @@ const overrides: CreatorRoadmapOverrides = parseCreatorRoadmapOverrides(
 const steps = { ...(overrides.steps ?? {}) };
 
 const rows: string[][] = [];
+/** step id → its lessons, in the order the creator must watch them. */
+const targetLessonIds = new Map<string, string[]>();
 
 for (const [index, entry] of MAPPING.entries()) {
   const file = path.join(dir, `${entry.slug}.mp4`);
@@ -148,20 +180,18 @@ for (const [index, entry] of MAPPING.entries()) {
   }
   const bytes = fs.statSync(file).size;
 
-  // The lesson this step already points at, but only if it really is one of
-  // ours — a stale id from another module must not be overwritten in place.
-  const attachedId = steps[entry.stepId]?.lessonId;
-  const existing =
-    (attachedId
-      ? await db.lesson.findFirst({
-          where: { id: attachedId, moduleId: courseModule.id },
-          select: { id: true, videoPath: true },
-        })
-      : null) ??
-    (await db.lesson.findFirst({
-      where: { moduleId: courseModule.id, title: entry.title },
-      select: { id: true, videoPath: true },
-    }));
+  // ⛳ FOUND BY TITLE FIRST SINCE 2026-09-05, and the inversion is the whole
+  // re-pointing story. The step's CURRENT attachment is no longer a reliable
+  // handle on the lesson this row means: the owner's correction moved two
+  // videos between steps, so `steps["campaign"].lessonId` still named the
+  // BOOSTED lesson while this row now wants the SET-UP one. Overwriting in
+  // place would have retitled the boosted lesson and uploaded the wrong bytes
+  // over it. The lesson title is the stable identity — it is what the previous
+  // run wrote and what the admin panel shows — so it is what we look up.
+  const existing = await db.lesson.findFirst({
+    where: { moduleId: courseModule.id, title: entry.title },
+    select: { id: true, videoPath: true },
+  });
 
   const lesson =
     existing ??
@@ -198,7 +228,11 @@ for (const [index, entry] of MAPPING.entries()) {
     },
   });
 
-  steps[entry.stepId] = { ...(steps[entry.stepId] ?? {}), lessonId: lesson.id };
+  // ORDERED, AND APPENDED IN `MAPPING` ORDER. `lessonIds` is the field the
+  // builder reads (`stepLessonIds`); the legacy single `lessonId` is DELETED on
+  // every step this script touches, so there is exactly one answer to "what
+  // does this step play" in the stored blob.
+  targetLessonIds.set(entry.stepId, [...(targetLessonIds.get(entry.stepId) ?? []), lesson.id]);
   rows.push([
     entry.stepId,
     lesson.id,
@@ -207,6 +241,23 @@ for (const [index, entry] of MAPPING.entries()) {
     `${(bytes / 1_048_576).toFixed(1)} MB`,
     uploaded ? "uploaded" : "already there",
   ]);
+}
+
+// ─── CONVERGE ON THE TARGET STATE ───────────────────────────────────────────
+// Every step this script has an opinion about is written from scratch: the ones
+// it attached get `lessonIds`, the ones in NO_LESSONS get both lesson fields
+// removed. A step it has no opinion about (an admin's own attachment on a step
+// with no recording) is untouched.
+for (const [stepId, ids] of targetLessonIds) {
+  const { lessonId: _legacy, ...rest } = steps[stepId] ?? {};
+  steps[stepId] = { ...rest, lessonIds: ids };
+}
+for (const stepId of NO_LESSONS) {
+  const { lessonId: _legacy, lessonIds: _ids, ...rest } = steps[stepId] ?? {};
+  // An override with no fields left is not an override — drop the whole entry,
+  // exactly as the admin panel's own reset does.
+  if (Object.keys(rest).length === 0) delete steps[stepId];
+  else steps[stepId] = rest;
 }
 
 // Every attached video is REQUIRED (owner: "Make it mandatory for them to watch
@@ -231,6 +282,8 @@ const line = (cells: string[]) => cells.map((c, i) => c.padEnd(widths[i])).join(
 console.log(line(header));
 console.log(line(widths.map((w) => "-".repeat(w))));
 for (const r of rows) console.log(line(r));
-console.log(`\n${rows.length}/${MAPPING.length} videos attached. Every one is required.`);
+console.log(`\n${rows.length}/${MAPPING.length} videos attached across ${targetLessonIds.size} steps. Every one is required.`);
+for (const [stepId, ids] of targetLessonIds) console.log(`  ${stepId}: ${ids.join(", ")}`);
+console.log(`  cleared: ${NO_LESSONS.join(", ")}`);
 
 await db.$disconnect();
