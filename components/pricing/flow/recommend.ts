@@ -510,10 +510,18 @@ export function recommendPlan(
    * ⚠️ IT CANNOT FIRE ON A MADE-UP NUMBER. Both sides are
    * `computePlanVideoDay`, so with no earnings answers in hand every tier's
    * day is the SAME stated day and the comparison is never true.
+   *
+   * ⛔ AND IT CANNOT FIRE ON ZERO. `0 >= 0 * 1.1` is TRUE, so an answer set
+   * that models to no videos at all on ANY tier — filming at zero minutes,
+   * only reachable by hand-editing the stored answers, since the question
+   * clamps to a one-minute floor — used to hand the visitor the most
+   * expensive plan on the strength of two zeroes. A ratio needs a real
+   * denominator; below it there is no uplift to be ahead by.
    */
   const pick =
     smallest !== last &&
     last.capsFit &&
+    videosPerDay[smallest.tier] > 0 &&
     videosPerDay[last.tier] >= videosPerDay[smallest.tier] * (1 + MAX_UPLIFT_SHARE)
       ? last
       : smallest;

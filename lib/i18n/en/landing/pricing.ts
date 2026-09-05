@@ -211,6 +211,16 @@ export const landingPricing = {
   // same figure on PRO — what MAX really edits, against the month they really
   // post, not a difference of two allotments.
   "flow.plan.maxEdits": "Max edits {edits} more videos a month for you than Pro.",
+  // ⛳ THE SAME FACT WHEN **PRO** IS THE PICK, ADDED 2026-09-04 AFTER A READ
+  // BACK. `flow.plan.maxEdits` is gated on a MAX recommendation, so a month
+  // where PRO wins and MAX still reaches further printed NOTHING in this slot
+  // — the exact case the chapter most owes the visitor a line. This states the
+  // difference and lands on the tier we picked, which is the ruling on this
+  // slot: never an advert for MAX under "Pro is the one".
+  // `{edits}` is the same `editedPerMonth` difference; `{videos}` is MAX's own
+  // day, so the sentence shows the gap rather than asserting there is none.
+  "flow.plan.proEnough":
+    "Max would edit {edits} more a month and still only get you to {videos} a day, so Pro is the buy.",
   // And the honest tie. ⛔ NOT AN EDGE CASE: somebody who asked for no editing
   // buys no edit minutes back on either tier, so the two plans give them the
   // identical day. Saying so is the alternative to inventing a gap.
@@ -226,7 +236,12 @@ export const landingPricing = {
   // is grammatical at every count, which is how a one-key string stays
   // correct without one.
   "flow.plan.needBoosted": "{boosted} of them warmed up and posted for you, on {deals} of your deals",
-  "flow.plan.needDeals": "{deals} UGC deals (brand campaigns you post for)",
+  // ⚠️ COUNT-LAST, FOR THE SAME REASON `flow.plan.needBoosted` IS PARTITIVE.
+  // This shipped as "{deals} UGC deals (brand campaigns you post for)" and a
+  // visitor with one deal read "1 UGC deals". There is no plural engine in
+  // this catalogue by design, so the count goes where a bare number is
+  // grammatical at every value.
+  "flow.plan.needDeals": "UGC deals (brand campaigns you post for): {deals}",
   "flow.plan.needCredits": "About {credits} credits a month (credits pay for editing and boosted deals)",
   // The ZERO cases, as sentences. "0 of them edited for you" and "About 0
   // credits a month" are arithmetic, not English (owner, 2026-09-04: *"Make
@@ -471,8 +486,15 @@ export const landingPricing = {
   // month with no editing at all and `flow.plan.maxEdits` covers the month
   // where MAX's credits genuinely reach further; this is what is left.
   // `{posts}` is `PLAN_LIMITS.pro.postsPerDay`, never typed.
+  // ⛔ AND IT IS A CLAIM ABOUT **THIS** MONTH, NOT A RULE. It read "Max earns
+  // the same as Pro until you post more than {posts} a day", which is a
+  // general law about the two tiers, and the model disproves it: a month at 30
+  // a day comes out 37 on PRO and 38 on MAX, both nowhere near the cap. The
+  // sentence is only ever true of a visitor whose editing ask fits inside
+  // PRO's credits, which is exactly the condition the component now checks
+  // before reaching for it, so it says so about them and stops.
   "flow.reveal.savingsTie":
-    "Max earns the same as Pro until you post more than {posts} a day. Above that Pro is capped and Max keeps going.",
+    "For the month you described, Max gives you back the same time as Pro. Pro stops at {posts} posts a day; past that you would need Max.",
   // ⬅️ `flow.reveal.seePlans` ("See what each plan gets you") DELETED
   // 2026-09-04. Owner, pointing at the button in the reveal's top-right:
   // *"Why is there a button to go to the prices of the plans when, legit, the

@@ -791,11 +791,22 @@ describe("the reveal", () => {
     const pro = computePlanVideoDay(FLOW_DEFAULTS, "pro", planEditingBudget(needs, "pro"));
     const max = computePlanVideoDay(FLOW_DEFAULTS, "max", planEditingBudget(needs, "max"));
     expect(pro.cappedByCredits).toBe(false);
-    expect(pro.videosPerDay).toBe(max.videosPerDay);
+    /*
+     * ⛔ THE TIE IS ASSERTED ON THE **EXACT** DAY, NOT THE ROUNDED ONE, and so
+     * is the component's. `videosPerDay` is floored, so 9.44 and 9.94 both
+     * print "9": the old check passed on a month where MAX edits 25 more
+     * videos, and the sentence it let through told that visitor the two tiers
+     * are equal until PRO's cap binds. They are not, and the cap is nowhere
+     * near. A tie means MAX buys no extra editing and the unrounded days match.
+     */
+    expect(pro.videosPerDayExact).toBe(max.videosPerDayExact);
     expect(pro.editedPerMonth).toBe(max.editedPerMonth);
     expect(container.textContent).toContain(
-      `more than ${PLAN_LIMITS.pro.postsPerDay} a day`,
+      `Pro stops at ${PLAN_LIMITS.pro.postsPerDay} posts a day`,
     );
+    // ⛔ AND IT NO LONGER STATES A LAW ABOUT THE TWO TIERS. The claim is about
+    // the month this visitor described, which is the only month it is true of.
+    expect(container.textContent).toContain("For the month you described");
   });
 
   it("⛳ SAYS HOW MANY MORE VIDEOS MAX EDITS, when its credits reach further", () => {
@@ -859,6 +870,28 @@ describe("the reveal", () => {
     advanceToPlanBeat();
     expect(onPro.container.textContent).toContain("Pro is the one.");
     expect(onPro.container.textContent).not.toContain("Max edits");
+    /*
+     * ⛳ BUT IT IS NOT SILENT — that was the second half of the defect. With
+     * `flow.plan.maxEdits` gated on a MAX pick, this month printed NOTHING in
+     * the slot whose whole job is to say how the tiers differ, or worse fell
+     * through to the capacity tie and claimed they do not differ at all.
+     * `flow.plan.proEnough` names the gap and still lands on PRO.
+     */
+    const proExtra =
+      computePlanVideoDay(proAnswers, "max", planEditingBudget(proNeeds, "max"))
+        .editedPerMonth -
+      computePlanVideoDay(proAnswers, "pro", planEditingBudget(proNeeds, "pro"))
+        .editedPerMonth;
+    const proMaxDay = computePlanVideoDay(
+      proAnswers,
+      "max",
+      planEditingBudget(proNeeds, "max"),
+    ).videosPerDay;
+    expect(onPro.container.textContent).toContain(
+      `Max would edit ${proExtra} more a month and still only get you to ${proMaxDay} a day, so Pro is the buy.`,
+    );
+    // ⛔ AND THE FALSE GENERAL CLAIM IS NOT ANYWHERE NEAR IT.
+    expect(onPro.container.textContent).not.toContain("For the month you described");
   });
 
   it("⛳ DRAWS FACEBOOK, AND PRICES THE VIDEO ACROSS ALL FOUR PLATFORMS", () => {

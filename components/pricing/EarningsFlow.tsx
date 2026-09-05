@@ -1667,7 +1667,24 @@ function PlanBeat({
    * them the identical day and the screen says so rather than inventing a gap.
    */
   const noEditing = rec.needs.edited === 0;
-  const tied = proDay.videosPerDay === maxDay.videosPerDay;
+  /**
+   * ⛔ THE TIE IS AN EXACT TIE, AND `videosPerDay` ALONE DOES NOT PROVE ONE.
+   *
+   * It shipped as `proDay.videosPerDay === maxDay.videosPerDay` and that is a
+   * comparison of two ROUNDED figures: 9.44 on PRO and 9.94 on MAX both print
+   * "9", so a month where MAX genuinely edits 25 more videos read as a tie and
+   * was handed `flow.reveal.savingsTie` — a sentence that then told the
+   * visitor the two tiers are equal until they post past PRO's cap, in a model
+   * where they are not equal and the cap is nowhere near binding. A false
+   * general claim on the one screen whose whole job is to say how the tiers
+   * differ.
+   *
+   * A tie is therefore: MAX buys no extra editing AND the unrounded days are
+   * the same number. Under that, and only under that, the remaining difference
+   * really is posting capacity and `savingsTie` is true.
+   */
+  const tied =
+    extraEdits === 0 && proDay.videosPerDayExact === maxDay.videosPerDayExact;
 
   /**
    * WHAT A TOP-UP PACK WOULD ACTUALLY BUY, run through the same model rather
@@ -1759,6 +1776,20 @@ function PlanBeat({
       ) : rec.recommended === "max" && extraEdits > 0 ? (
         <p className="nums mt-3 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
           {t("flow.plan.maxEdits", { edits: extraEdits })}
+        </p>
+      ) : extraEdits > 0 ? (
+        /* ⛳ THE FOURTH SHAPE, AND THE SLOT WAS EMPTY WITHOUT IT. PRO is the
+           pick and MAX really does reach further: the old chain fell to `tied`,
+           found the two rounded days equal, and printed the capacity sentence —
+           or, once the tie was made exact, printed nothing at all in the one
+           case the chapter most needs a line. This says the difference and
+           still concludes for the tier we picked, which is the owner's ruling
+           on this slot: not an advert for MAX under "Pro is the one". */
+        <p className="nums mt-3 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
+          {t("flow.plan.proEnough", {
+            edits: extraEdits,
+            videos: maxDay.videosPerDay,
+          })}
         </p>
       ) : tied ? (
         <p className="nums mt-3 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
@@ -1952,7 +1983,10 @@ function CardsBeat({ t, rec }: { t: Translator<"landing">; rec: Recommendation }
                   pick.creditsNeeded === 0
                     ? t("flow.plan.needCreditsNone")
                     : t("flow.plan.needCredits", {
-                        credits: pick.creditsNeeded,
+                        /* ⚠️ THROUGH THE FORMATTER, like every figure beside
+                           it. "About 3600 credits a month" sat in a chip row
+                           next to "$22,500" and "1,002.8 hours". */
+                        credits: formatCredits(pick.creditsNeeded),
                       }),
               },
             ].map(({ key, line }) => (
@@ -2001,13 +2035,22 @@ function TierColumn({
    * those credits will get you"*), and a second bare boolean would have made
    * which tooltip renders a question about column ORDER.
    */
-  const rows: [string, string, boolean, ("boosted" | "credits")?][] = [
+  /*
+   * ⛔ A ROW THE TIER DOES NOT OFFER GETS NO GLYPH, AND `null` IS HOW IT SAYS
+   * SO. The tick means "covers your month", so LITE's boosted row — value
+   * "Not on this plan", and `boostedFit` true because they asked for none —
+   * drew a TICK beside the words "Not on this plan". Read as a column, that is
+   * "you have this", directly under a heading that says you do not; and it sat
+   * one line above LITE's editing row, which prints the same words with a
+   * CROSS. The words already carry the fact. `null` means print nothing.
+   */
+  const rows: [string, string, boolean | null, ("boosted" | "credits")?][] = [
     [t("flow.plan.col.deals"), cap(row.dealCap), row.dealsFit],
     [t("flow.plan.col.posts"), cap(row.postCap), row.postsFit],
     [
       t("flow.plan.col.boosted"),
       row.boostedCeiling > 0 ? cap(row.boostedCeiling) : t("flow.plan.none"),
-      row.boostedFit,
+      row.boostedCeiling === 0 && row.boostedFit ? null : row.boostedFit,
       "boosted",
     ],
     // ⚠️ THE VALUE IS THE PLAN FACT, THE TICK IS THE FIT. This cell used to
@@ -2018,7 +2061,7 @@ function TierColumn({
     [
       t("flow.plan.col.editing"),
       row.editingIncluded ? t("flow.plan.yes") : t("flow.plan.none"),
-      row.editingFit,
+      !row.editingIncluded && row.editingFit ? null : row.editingFit,
     ],
     /*
      * ⛔ THE `i` IS GATED ON THE TIER HOLDING CREDITS AT ALL, not on the row
@@ -2072,7 +2115,7 @@ function TierColumn({
               {/* ⚠️ NEVER COLOUR ALONE. The glyph differs (a tick or a cross)
                   and both carry a text alternative, so the pass/fail survives
                   monochrome, forced-colors and colour blindness. */}
-              {ok ? (
+              {ok === null ? null : ok ? (
                 <Check
                   className="h-3.5 w-3.5 shrink-0 text-[var(--loud-link)]"
                   aria-label={t("flow.plan.fits")}

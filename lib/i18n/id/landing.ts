@@ -371,7 +371,7 @@ export const landing = {
   "flow.plan.needPosts": "Kamu posting {posts} video sebulan, sekitar {perDay} sehari",
   "flow.plan.needEdits": "{edits} di antaranya diedit untuk kamu oleh Ripple",
   "flow.plan.needBoosted": "{boosted} di antaranya diposting lewat deal boosted ({deals} deal)",
-  "flow.plan.needDeals": "{deals} deal UGC (kampanye brand yang kamu posting)",
+  "flow.plan.needDeals": "Deal UGC (kampanye brand yang kamu posting): {deals}",
   "flow.plan.needCredits": "Sekitar {credits} kredit sebulan (kredit membayar editing dan deal boosted)",
   "flow.plan.needEditsNone": "Tidak ada yang diedit untuk kamu",
   "flow.plan.needBoostedNone": "Tidak perlu deal boosted",
@@ -417,9 +417,11 @@ export const landing = {
     "Itu lebih dari satu hari kerja penuh dalam sehari. Coba cek lagi menitnya?",
   "flow.reveal.takes": "Ripple mengambil {saved} dari {total} menit itu.",
   "flow.reveal.savingsTie":
-    "Max menghasilkan sama seperti Pro sampai kamu posting lebih dari {posts} per hari. Di atas itu Pro sudah mentok dan Max terus jalan.",
+    "Untuk bulan yang kamu ceritakan, Max mengembalikan waktu yang sama seperti Pro. Pro berhenti di {posts} posting per hari; lewat itu kamu butuh Max.",
   "flow.plan.maxEdits":
     "Max mengedit {edits} video lebih banyak per bulan untukmu dibanding Pro.",
+  "flow.plan.proEnough":
+    "Max akan mengedit {edits} video lagi per bulan dan tetap hanya membawamu ke {videos} per hari, jadi Pro yang paling pas.",
   "flow.plan.noEditingTie":
     "Kamu tidak minta editing, jadi Pro dan Max mengembalikan waktu yang sama.",
   "flow.result.plan":

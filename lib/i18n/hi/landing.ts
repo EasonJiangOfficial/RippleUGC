@@ -389,7 +389,7 @@ export const landing = {
   "flow.plan.needPosts": "आप महीने में {posts} वीडियो पोस्ट करते हैं, यानी दिन में लगभग {perDay}",
   "flow.plan.needEdits": "उनमें से {edits} Ripple आपके लिए एडिट करेगा",
   "flow.plan.needBoosted": "उनमें से {boosted} बूस्टेड डील पर पोस्ट होंगे ({deals} डील)",
-  "flow.plan.needDeals": "{deals} UGC डील (ब्रांड कैंपेन जिनके लिए आप पोस्ट करते हैं)",
+  "flow.plan.needDeals": "UGC डील (ब्रांड कैंपेन जिनके लिए आप पोस्ट करते हैं): {deals}",
   "flow.plan.needCredits": "महीने में लगभग {credits} क्रेडिट (क्रेडिट से एडिटिंग और बूस्टेड डील का भुगतान होता है)",
   "flow.plan.needEditsNone": "उनमें से कोई एडिट नहीं होगा",
   "flow.plan.needBoostedNone": "बूस्टेड डील की ज़रूरत नहीं",
@@ -435,9 +435,11 @@ export const landing = {
     "यह एक दिन में एक दिन से ज़्यादा के काम जितना है. अपने मिनट एक बार देख लें?",
   "flow.reveal.takes": "उन {total} मिनटों में से {saved} मिनट Ripple ले लेता है.",
   "flow.reveal.savingsTie":
-    "जब तक आप दिन में {posts} से ज़्यादा पोस्ट नहीं करते, Max से कमाई Pro जितनी ही रहती है. उससे ऊपर Pro की सीमा आ जाती है और Max चलता रहता है.",
+    "आपने जो महीना बताया, उसके लिए Max आपको Pro जितना ही समय लौटाता है. Pro दिन में {posts} पोस्ट पर रुक जाता है; उससे आगे आपको Max चाहिए होगा.",
   "flow.plan.maxEdits":
     "Max आपके लिए Pro से {edits} और वीडियो हर महीने एडिट करता है.",
+  "flow.plan.proEnough":
+    "Max हर महीने {edits} और वीडियो एडिट करता, फिर भी आप दिन में {videos} तक ही पहुँचते, इसलिए Pro ही सही सौदा है.",
   "flow.plan.noEditingTie":
     "आपने एडिटिंग नहीं मांगी, इसलिए Pro और Max दोनों आपको एक जितना समय लौटाते हैं.",
   "flow.result.plan":

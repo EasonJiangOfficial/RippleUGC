@@ -597,6 +597,31 @@ describe("the editing budget, and what it does to the pick", () => {
     expect(out.recommended).toBe("max");
   });
 
+  it("⛔ DOES NOT HAND THE DEAREST PLAN TO AN ANSWER SET THAT MODELS TO ZERO", () => {
+    /*
+     * `0 >= 0 * 1.1` IS TRUE. With filming at zero minutes every tier models to
+     * no videos at all, so the uplift ratio compared two zeroes, found MAX
+     * "meaningfully ahead", and recommended the most expensive plan to someone
+     * the model could not answer for. The question clamps to a one-minute
+     * floor so this is only reachable by hand-editing the stored answers, but
+     * the answers ARE stored in localStorage, and a recommendation is a price.
+     *
+     * ⚠️ A ratio needs a real denominator. Below one there is no uplift to be
+     * ahead by, and the smallest fitting tier is the honest answer.
+     */
+    const noFilm = {
+      ...slowEdit,
+      minutesPerLeg: { ...slowEdit.minutesPerLeg, film: 0 },
+    };
+    const out = recommendPlan(
+      { posted: 60, edited: 60, boosted: 0, deals: 1 },
+      noFilm,
+    );
+    expect(out.videosPerDay.pro).toBe(0);
+    expect(out.videosPerDay.max).toBe(0);
+    expect(out.recommended).toBe("pro");
+  });
+
   it("stays on PRO when MAX's extra credits do not move the day", () => {
     // The same creator asking for no editing. Nothing is bought on either
     // tier, so the two give back the identical day and the bigger bill buys

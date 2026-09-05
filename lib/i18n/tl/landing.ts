@@ -386,7 +386,7 @@ export const landing = {
   "flow.plan.needPosts": "Nagpo-post ka ng {posts} video kada buwan, mga {perDay} kada araw",
   "flow.plan.needEdits": "{edits} sa mga iyon ang ie-edit ng Ripple para sa iyo",
   "flow.plan.needBoosted": "{boosted} sa mga iyon ang ipo-post sa boosted deal ({deals} deal)",
-  "flow.plan.needDeals": "{deals} UGC deal (mga brand campaign na pino-post mo)",
+  "flow.plan.needDeals": "Mga UGC deal (mga brand campaign na pino-post mo): {deals}",
   "flow.plan.needCredits": "Mga {credits} credit kada buwan (ang credit ang bayad sa pag-edit at boosted deal)",
   "flow.plan.needEditsNone": "Wala sa mga iyon ang ie-edit para sa iyo",
   "flow.plan.needBoostedNone": "Hindi kailangan ng boosted deal",
@@ -432,9 +432,11 @@ export const landing = {
     "Mas marami pa iyon kaysa sa isang buong araw na trabaho kada araw. Pakisuri ang mga minuto mo?",
   "flow.reveal.takes": "Kinukuha ng Ripple ang {saved} sa {total} minutong iyon.",
   "flow.reveal.savingsTie":
-    "Pareho lang ang kita sa Max at sa Pro hangga't hindi ka nagpo-post nang higit sa {posts} kada araw. Lampas doon, may hangganan ang Pro at tuloy pa rin ang Max.",
+    "Para sa buwang inilarawan mo, pareho ang oras na ibinabalik ng Max at ng Pro. Hanggang {posts} post kada araw lang ang Pro; lampas doon, Max na ang kailangan mo.",
   "flow.plan.maxEdits":
     "Nag-eedit ang Max ng {edits} pang video kada buwan para sa iyo kaysa sa Pro.",
+  "flow.plan.proEnough":
+    "Mag-eedit ang Max ng {edits} pang video kada buwan pero {videos} pa rin kada araw ang aabutin mo, kaya Pro ang tama.",
   "flow.plan.noEditingTie":
     "Hindi ka humingi ng editing, kaya pareho ang oras na ibinabalik ng Pro at Max.",
   "flow.result.plan":

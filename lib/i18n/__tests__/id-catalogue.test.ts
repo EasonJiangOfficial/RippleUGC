@@ -460,12 +460,17 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //        savingsHeading,savingsRow,savingsWarmup}`. Deleted from `en` FIRST
   //        and mirrored here, which is the one legal reason this number falls.
   //
-  // 456 -> 460 (2026-09-04, the same day again, on the last two rulings against
+  // 456 -> 461 (2026-09-04, the same day again, on the last two rulings against
   // the chapter). On the boosted diagram: *"have facebook on there an include
   // it in calculations"*; and on a build where PRO and MAX both read the same
   // day: *"I swear pro and max are different, max has more features than pro
-  // that reduce time more doesnt it?"* Net +4, all four locales translated in
+  // that reduce time more doesnt it?"* Net +5, all four locales translated in
   // the same commit, nothing parked, nothing deleted.
+  // ⚠️ THE HEADER READ "456 -> 460 ... Net +4" AND THEN LISTED FIVE KEYS. The
+  // five below are the real move and the value has always been 461; the two
+  // figures in the sentence were the typo. Corrected rather than reconciled,
+  // because a ledger whose total disagrees with its own entries is worse than
+  // no ledger.
   //   +1: `flow.plan.diagram.facebook` — the fourth platform mark. The credit
   //       figures beside all four moved with it, but a number is not a key.
   //   +1: `flow.plan.bar.topUpVideos` — the top-up pill when the pack buys a
@@ -477,7 +482,15 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //   +1: `flow.plan.bar.included` — the dashed marker on the credit-spend
   //       bar, added after reading the capture: a month spending 360 credits
   //       against PRO's 90 drew a full bar that said "you are covered".
-  landing: 461,
+  //
+  // 461 -> 462 (2026-09-04, reading the built screen back). PRO recommended
+  // with MAX genuinely ahead printed NOTHING in the slot that is supposed to
+  // say how the two tiers differ, because `flow.plan.maxEdits` is gated on a
+  // MAX recommendation. Net +1.
+  //   +1: `flow.plan.proEnough` — the fourth shape of that one line: names the
+  //       gap and still lands on PRO, so it is not an advert for the tier we
+  //       did not pick. Translated in all four locales in this commit.
+  landing: 462,
 };
 
 describe("the Indonesian catalogue", () => {

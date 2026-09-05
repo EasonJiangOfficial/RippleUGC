@@ -819,6 +819,11 @@ export const NO_EDITING_BUDGET: PlanEditingBudget = Object.freeze({
  * visitor's own answers, and this is only the margin at which the difference
  * between two computed figures is worth a bigger bill. Below it the two plans
  * are, for this creator, the same plan.
+ *
+ * ⛳ THE 10% IS THE OWNER'S OWN FIGURE, not a tuned one: the brief for this
+ * chapter names it — *"Max when videos(Max) is at least 10% above
+ * videos(Pro)"*. Written here so the next reader does not mistake a stated
+ * threshold for an invented one and delete it the way `GROWTH_FLOOR` went.
  */
 export const MAX_UPLIFT_SHARE = 0.1;
 
