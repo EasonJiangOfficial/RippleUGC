@@ -75,7 +75,8 @@ export type VerifyCredentialsResult =
 export function loginRateLimitMax(): number {
   if (process.env.NODE_ENV === "production") return 10;
   const raw = process.env.DEV_LOGIN_RATE_LIMIT_MAX;
-  const n = raw ? Number.parseInt(raw, 10) : Number.NaN;
+  // Number(), not parseInt(): "1.5" must be junk, not 1.
+  const n = raw ? Number(raw) : Number.NaN;
   return Number.isInteger(n) && n > 0 ? n : 10;
 }
 
