@@ -61,7 +61,6 @@ import {
   type SegmentedTabOption,
 } from "@/components/dashboard/RangeControls";
 import { postRailCost, type PostRail } from "@/lib/credits/premium-post-cost";
-import { useCreditBalance } from "@/components/credits/use-credit-balance";
 import { cn } from "@/lib/utils";
 
 const NOTE = "text-control text-themed-dim";
@@ -84,20 +83,6 @@ export function NormalRailWarmupNote({
   readonly className?: string;
   readonly testId?: string;
 }) {
-  // ═══ SPEC Q8 — THE CREDIT CLAUSE IS GATED, THE ADVICE IS NOT ═════════════
-  // A creator outside the credit system (LITE/FREE) must never be shown credit
-  // copy, not even a zero, so "and costs no credits" is read from the SAME
-  // `balance.metered` narrowing `ActionCostNote` uses. This note had no Q8 gate
-  // before today because it named no credits.
-  //
-  // ⛔ IT GATES THE CLAUSE, NOT THE PARAGRAPH. `ActionCostNote` renders null for
-  // an unmetered plan because it is nothing BUT a price. This note is warm-up
-  // advice the owner asked for on 2026-08-29, and a Lite creator needs that
-  // advice exactly as much as anybody else — returning null here would delete
-  // it for them to hide one clause.
-  const { balance } = useCreditBalance();
-  const creditClause = balance?.metered ? " and costs no credits" : "";
-
   // ⛳ THE CLAIM IS READ, NOT ASSERTED. `warmupIncluded` is a returned field of
   // the shared cost helper (`PREMIUM_POST` is one coupled action, so a normal
   // post structurally has no warm-up). If that coupling is ever broken, this
@@ -108,7 +93,8 @@ export function NormalRailWarmupNote({
   }
   return (
     <p data-testid={testId} className={cn(NOTE, "text-start", className)}>
-      {`Normal posting publishes through the API. It is free${creditClause}; auto-warm-up is not included, so it works best on accounts that already post regularly. `}
+      Normal posting publishes through the API. It is free, and auto-warm-up is
+      not included, so it works best on accounts that already post regularly.{" "}
       {canSwitchToBoosted
         ? "For a newer account, pick Boosted, and it is warmed up before each post."
         : "For a newer account, use a boosted UGC deal instead, because those warm the account up with each post."}
