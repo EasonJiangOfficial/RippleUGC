@@ -19,10 +19,23 @@
  * *"It should not be like a switch toggle"*). Both labels stay on screen in
  * both states, and the unselected one must not read as disabled.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 
+const mockUseCreditBalance = vi.fn();
+vi.mock("@/components/credits/use-credit-balance", () => ({
+  useCreditBalance: () => mockUseCreditBalance(),
+  credits: (n: number) => `${n} credits`,
+}));
+
 import { PostRailChoice } from "@/components/posts/PostRailChoice";
+
+beforeEach(() => {
+  mockUseCreditBalance.mockReturnValue({
+    balance: { metered: true, plan: "PRO", postCostCredits: 0.5 },
+    loading: false,
+  });
+});
 
 const SUBTEXT = /warms the account up and posts by hand/i;
 
@@ -47,6 +60,33 @@ describe("PostRailChoice copy", () => {
       "auto-warm-up is not included",
     );
     expect(screen.queryByText(SUBTEXT)).toBeNull();
+  });
+
+  /**
+   * Owner, 2026-09-05: *"Does it mention in the UI anywhere that normal posting
+   * doesn't cost credits?"*. It is said HERE, once, in the shared note, so
+   * every surface that mounts it reads the same.
+   */
+  it("says normal posting costs no credits", () => {
+    render(<PostRailChoice boostLive rail="NORMAL" onRailChange={vi.fn()} />);
+
+    expect(screen.getByTestId("normal-rail-warmup-note").textContent).toContain(
+      "It is free and costs no credits",
+    );
+  });
+
+  /** Spec Q8 — a creator outside the credit system sees no credit copy, not
+   *  even a zero, but keeps the warm-up advice the note exists for. */
+  it("drops the credit clause for an unmetered plan, and keeps the advice", () => {
+    mockUseCreditBalance.mockReturnValue({
+      balance: { metered: false, plan: "LITE" },
+      loading: false,
+    });
+    render(<PostRailChoice boostLive rail="NORMAL" onRailChange={vi.fn()} />);
+
+    const note = screen.getByTestId("normal-rail-warmup-note");
+    expect(note.textContent).not.toMatch(/credit/i);
+    expect(note.textContent).toContain("auto-warm-up is not included");
   });
 
   it("wears the emphasised geometry, and only the SELECTED boosted segment takes the boosted colour", () => {

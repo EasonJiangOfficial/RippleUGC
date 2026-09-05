@@ -31,6 +31,7 @@ import {
   FulfilmentChoice,
   type FulfilmentValue,
 } from "@/components/campaigns/wizard/FulfilmentChoice";
+import { NormalRailWarmupNote } from "@/components/posts/PostRailChoice";
 
 export interface StepFulfilmentProps {
   readonly value: FulfilmentValue | null;
@@ -59,6 +60,28 @@ export function StepFulfilment({
       <motion.div variants={stepItemVariants}>
         <div className="surface-card p-5">
           <FulfilmentChoice value={value} onChange={onChange} />
+          {/* ⛳ "DOES THE UI SAY NORMAL POSTING COSTS NO CREDITS?" — owner,
+              2026-09-05: *"I mean for the wizzard add it"*. The deal page's
+              (i), the compose rail note and /credits all said it; the screen
+              where the rail is CHOSEN for the first time said nothing.
+
+              ⛔ THE SAME COMPONENT, NOT A SECOND SENTENCE. This is the note
+              every compose surface mounts (`NormalRailWarmupNote`), so the
+              credit clause and the warm-up advice cannot drift into two
+              versions here. `canSwitchToBoosted` is true because the Boosted
+              card is one radio away on this very step.
+
+              It renders only once NORMAL is picked, exactly as the compose
+              control does (`rail === "NORMAL"`), and the `sm:` width is one
+              grid column so it lands under the Normal card rather than under
+              the pair. */}
+          {value === "NORMAL" && (
+            <NormalRailWarmupNote
+              canSwitchToBoosted
+              testId="fulfilment-normal-warmup-note"
+              className="mt-3 sm:w-[calc(50%-0.375rem)]"
+            />
+          )}
         </div>
       </motion.div>
 
