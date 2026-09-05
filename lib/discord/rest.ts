@@ -38,9 +38,16 @@
  * placed in a URL, a log line, or an error message.
  */
 import { httpRequest, MessagingApiError } from "@/lib/messaging/http";
+import { discordApiBase } from "./api-base";
 
-/** Discord HTTP API base (v10) — same version the messaging provider pins. */
-export const DISCORD_API = "https://discord.com/api/v10";
+/**
+ * Discord HTTP API base (v10) — same version the messaging provider pins, and
+ * now the SAME derivation: both this module and `lib/messaging/discord.ts` read
+ * `discordApiBase()`, so a sealed test environment cannot redirect one and
+ * leave the other pointed at the real guild. Unset `DISCORD_API_BASE` (every
+ * real deployment) resolves to `https://discord.com/api/v10`, unchanged.
+ */
+export const DISCORD_API = discordApiBase();
 
 /** Discord channel type 0 — a normal guild text channel. */
 export const CHANNEL_TYPE_GUILD_TEXT = 0;

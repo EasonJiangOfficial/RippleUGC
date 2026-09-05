@@ -25,9 +25,16 @@ import { webcrypto } from "crypto";
 import { httpRequest, MessagingApiError } from "./http";
 import { buildDiscordRejectModalId, MAX_REJECT_REASON_LENGTH } from "./decision";
 import { approveSpendsCreditsCopy } from "@/lib/plan/premium-rail";
+import { discordApiBase } from "@/lib/discord/api-base";
 
-/** Discord HTTP API base (v10). */
-const DISCORD_API = "https://discord.com/api/v10";
+/**
+ * Discord HTTP API base (v10). Derived in ONE place (`lib/discord/api-base.ts`)
+ * shared with `lib/discord/rest.ts` — this constant used to be a second literal,
+ * which meant a test seam that redirected the REST module still let this one
+ * post into the real guild. Unset `DISCORD_API_BASE` resolves to
+ * `https://discord.com/api/v10`, unchanged.
+ */
+const DISCORD_API = discordApiBase();
 
 /** Discord interaction type: PING (endpoint verification). */
 export const DISCORD_INTERACTION_PING = 1;
