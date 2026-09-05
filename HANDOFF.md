@@ -1,232 +1,146 @@
-# HANDOFF — 2026-08-24, ~03:20 local (10:20 UTC)
+# HANDOFF: Fable 5.1 to Opus 5, 2026-09-05 11:10 PDT
 
-Everything below is verified, not assumed.
-Previous handoff: `HANDOFF-2026-08-17-superseded.md`.
+Read in this order: this file, `CLAUDE.md`, `docs/METHOD.md`, `.claude/handoff-session-state.md`
+(the turn-by-turn log), `docs/QA-FIX-DOSSIER.md`, then the QA worktree's `docs/QA-ENV.md`.
+Everything below is committed and pushed. All work is PAUSED; nothing is running.
 
-## 🆕 TWO OWNER DECISIONS, 2026-08-24 ~03:15 — both dispatched, both in flight
+## 0. Where you are
+- Repo: RippleUGC. Owner: Eason (creator platform: UGC deals, boosted posting on partner phones,
+  auto-editing by a pool of editors, credits). V2 launch is being prepared on branch `v2/catchup`.
+- Worktrees: `.claude/worktrees/v2-lite-editing-lock` = the owner's working copy of `v2/catchup`,
+  served by the owner's dev server at http://localhost:3000 (NEVER restart or break it; the owner
+  records and tests there). `.claude/worktrees/v2-qa` = the sealed QA worktree on branch `v2/qa`
+  (launch code merged in at a8a1515cb, plus the QA environment). Each worktree has its own
+  `.codegraph/` index (built 2026-09-05 10:31); use `codegraph explore` there.
+- Databases: local dev `postgresql://postgres:v2local@localhost:5433/ripplev2` (the owner's, used
+  by :3000). QA: `ripple-qa-db` container on 127.0.0.1:5434, role `ripple_qa`, databases
+  `ripplev2_qa_template`, `ripplev2_qa`, `ripplev2_qa_deploy`, per-lane clones. Production is
+  READ-ONLY for agents (only `_prisma_migrations` and shape surveys were ever read).
+- Models (owner rulings): orchestrator = whatever the session runs; dispatched agents `model:
+  "opus"`; hunt hunters were Fable; NO second Fable agent to verify (use Grok read-only, Codex is
+  out of quota until 2026-09-07 18:23); fixes = Opus 5 (owner: "I will probably use Opus 5 to fix
+  them").
 
-**"I canceld outstand and am using postforme, for postforme view freeze apply it"**
+## 1. Hard rules (verbatim intent; every one has bitten)
+- Never restart, kill or break the dev server on :3000. Never sign in as `max@ripple.local` or
+  change that account (10 failed logins lock an account 15 minutes; `DEV_LOGIN_RATE_LIMIT_MAX=1000`
+  is in `.env.local` but do not lean on it). Lane accounts: `onboarding-lane@ripple.local`,
+  `onboarding-manual@ripple.local`, `wizard-lane@ripple.local`, password `ripple123`; recreate with
+  `TRIAL_EMAIL=<email> TRIAL_PASSWORD=ripple123 node --env-file=.env.local --import tsx scripts/seed-trial-account.mts`.
+- `.env.local` pairs the LOCAL database with a LIVE Stripe key, the PRODUCTION S3 bucket,
+  PRODUCTION Redis (namespaced `dev:`), real Sheets/Discord/Resend/RapidAPI keys. Never a purchase
+  or checkout path, never delete S3 objects, never write the staff sheet, never enqueue publish
+  jobs on purpose, never copy `.env.local` into the QA env, never print secrets.
+- Git: stage by explicit filename, never `git add -A`/`-u`/`.`, never bare `git stash`, never
+  rebase or force-push a published branch, never `gh pr merge --auto`, never amend. Keep every save
+  compilable in the owner's worktree (hot reload). Never weaken, skip or delete a test.
+- Never `pkill -f` (it killed the owner's server once). Never edit `.claude/hooks/enforce-tests.sh`.
+- In the QA worktree: ALWAYS `. scripts/qa/infra/env.sh` first, NEVER prefix your own
+  `NODE_OPTIONS` (the guard lives there), run everything through `scripts/qa/infra/qa.sh`.
+- Do not mention Sift Q (unreachable; owner asked to stop raising it).
+- Fonts under `lib/fonts/pp/` and `lib/fonts/sloop/` are personal-use only: must not ship until
+  licensed. The removed CC BY 4.0 phone-model attribution must exist somewhere reachable before
+  production.
 
-Measured on production, read-only, at the moment of the decision:
-```
-ConnectedAccount:  POST_FOR_ME 537 (531 live) · OUTSTAND 4 (1 LIVE) · META_DIRECT 3 (3 live)
-PlatformPost total                          25,704
-posted more than 14 days ago                22,000
-ALREADY view-synced past their own day 14   18,550
-currently carrying viewsFrozen = true            0
-```
+## 2. What landed (on `v2/catchup`, pushed, verified by an independent agent each)
+- Landing: all design rulings (hero, ribbon water depth + light, testimonials, phone logo,
+  interludes with the owner's GIFs: editing = the old still, flame = auto warmup + posting), speed
+  stages 1 to 3 (pre-sized tiles, warm-ahead, grid WebGL deferred, helix teardown guard).
+- Typeform (pricing): credit-aware Pro vs Max model, Facebook as 4th platform, no defaults, cards
+  as their own step, Monthly/Yearly toggle that travels to /register and /pricing, credits (i)
+  list, story pass (figures not chips, recommended card never shows a cross, boosted diagram only
+  when asked for), round 3 (duplicate volume question deleted = the owner's "10 vs 5" bug, one
+  boosted question, deals story, Pro/Max split by deals cap + boosted slots + credits + uplift,
+  every "why Max" line true, edit coverage drawn). NOT DONE: `wip/typeform-ideation` (section 4).
+- Onboarding roadmap rebuilt: sequential, video gated on the server (can't watch ahead), eight
+  steps (discord, campaign, accounts, inspiration, editing PRO/MAX, credits metered plans, finances,
+  publish), MANUAL mode (check-off) for pre-existing accounts, SYSTEM for new; the owner's seven
+  videos attached locally (`scripts/attach-onboarding-videos.mts`, uploaded to the media bucket
+  under the platform course); admin adopt-course + video-required toggle; Discord panel inside the
+  Discord row (ca1639cb0). NOT DONE: `wip/roadmap-course-page` (section 4).
+- Deal wizard Step 1: Lite creators no longer see credit copy (the "No credits, ever" chip was
+  already there; my earlier claim that the wizard said nothing was wrong).
+- Boosted cost chips credits-only. Login limiter dev override. Ripple agent works locally
+  (`OPENAI_BASE_URL`, `OPENAI_CHAT_MODEL=openai.gpt-oss-120b`; ask worker:
+  `npx tsx --env-file=.env.local scripts/qa-demo-ask-worker.ts`; scrape worker:
+  `WORKER_ROLES=scrape TREND_INGEST_ENABLED=false npx tsx --env-file=.env.local worker/start.ts`).
+- Docs: `CLAUDE.md` (82 lines, the method), `docs/METHOD.md`, `docs/QA-FIX-DOSSIER.md`.
 
-**DECISION 1 — apply the Post-for-Me view freeze.** Ticket `f69a48e3` (P1), agent live.
-⚠️ **The ruling splits in two and the split must not be collapsed:**
-  1. FORWARD-LOOKING — stop `lib/providers/post-for-me.ts` destructuring the window into a discard,
-     so new syncs honour it. Unambiguously authorised. Ships as a merged PR.
-  2. RETROACTIVE — setting `viewsFrozen` on the **18,550** posts already synced past day 14. This
-     **retroactively stops counting views on posts brands were ALREADY INVOICED FOR.**
-     The owner has NOT been shown that figure and has NOT been told invoiced posts are in scope, so
-     this half is being delivered as a **dry-run-only script with a measured earnings delta** for
-     them to decide on. **Do not run it without an explicit yes.**
-⚠️ **38 live campaigns set their own freeze override** (34 at 14, one at 30, one at 36, two at 60)
-and every one is inert today. They become real the instant part 1 lands.
+## 3. The QA campaign (branch `v2/qa`, worktree `.claude/worktrees/v2-qa`, pushed)
+- Environment: five Gate 0 rounds sealed it (socket-layer egress deny, child allow-list,
+  Playwright railed at module and CLI level, :3000 a denied destination, docker scoped to
+  `ripple-qa-*`, QA databases on their own container, per-lane Redis containers, vitest refuses an
+  unsealed shell, `vitest.qa.config.ts` for the hunters' red tests). Ceilings (deliberate-only
+  escapes) are listed in `docs/QA-ENV.md` section 14/15. How to run a lane: `docs/QA-ENV.md`
+  section 16. A lane = `QA_LANE=<name> QA_PORT=31xx QA_STUB_PORT=41xx [QA_WORKER=1 WORKER_ROLES=..] scripts/qa/infra/up.sh`;
+  `down.sh <lane> --containers`. Stubs on the lane's stub port: `/qa/knobs`, `/qa/recorded`,
+  `/qa/reset`, `/qa/staff/fill`. Reconciler: `scripts/qa/infra/qa.sh tsx scripts/qa/seed/reconcile.mts`.
+- Hunt status: 5 of 12 streams DONE and verified (boosted-rail, boosted-writeback, editing-intake,
+  editing-assignment, editing-delivery-and-money-out): 49 confirmed findings (7 BLOCKER, 25
+  SERIOUS, 17 MINOR), 0 refuted. Records: `scratchpad/qa-triage-wave1.json`, ledgers under
+  `scratchpad/qa-ledger/`, failing tests under `__tests__/qa/<stream>/` on `v2/qa`.
+  7 streams NOT DONE: credits-plans-billing, tenancy-and-security (the owner wants Fable on these
+  two, Opus on the rest), publishing, workers-crons, discord-notifications, onboarding, journey.
+  Two hunters left partial untracked tests in the QA worktree (`__tests__/qa/publishing/`,
+  `__tests__/qa/workers-crons/`): read them, keep what is useful.
+  To run the remaining hunt: `Workflow({scriptPath: "<scratchpad>/v2-hunt.js", args: {only: [..7 streams..], fableStreams: [...]}})`
+  (scratchpad = `/private/tmp/claude-501/-Users-easonjiangabc-Documents-Local-Dev-Projects-RippleUGC/56ee4dfb-0d9f-4525-a850-67629ae463f7/scratchpad`;
+  copy the scripts you need out of it, it is session-scoped). Note: the workflow's cache replay is
+  order-dependent with the slot pool, so never resume a partial run; launch fresh with `only`.
+- Verification without Fable: `node <scratchpad>/xverify/run.mjs <triage.json> <stream> grok`
+  (Grok 4.6, read-only, in the QA worktree). Copy `xverify/` out of the scratchpad too.
+- Checklists and maps (the hunters' inputs): `scratchpad/qa-checklists/*.md` (incl. `registers.md`
+  = by-design rulings, known defects, severity rubric), `scratchpad/qa-maps/*.md`,
+  `scratchpad/v2-qa-methodology.md`.
 
-**DECISION 2 — Outstand is cancelled; retire it.** Ticket `ff20c2b0` (P1), agent live.
-⚠️ **One account is still `disconnectedAt IS NULL` on the cancelled provider.** Outstand answers
-402 `subscription_inactive` on every route, so it can never sync or post, and the system thinks it
-is live. Rescue or disconnect it — that is the urgent half.
-**Five open tickets are now moot and are being closed explicitly** rather than left to rot:
-`3d7cf7d1`, `8d251064`, `b3ab27b0`, `f04c2a55`, `ebe482c8`.
-⚠️ Do NOT delete the `OUTSTAND` enum value or any column while those 4 rows reference it.
+## 4. Paused work, exactly where it stopped
+- `wip/roadmap-course-page` (branch from v2/catchup, NOT compilable): the Opus lane was mid-refactor
+  (`video` -> `videos[]` on the step, routes moved; card, harness, two tests, the course page at
+  `app/roadmap/course`, the attach mapping campaign -> [accounts-connect-to-deals,
+  campaign-boosted-vs-normal], accounts -> none, still to do). Brief: `scratchpad/roadmap-course-page.js`.
+  Owner rulings it implements: Discord row carries a button in every state (Connect / Join /
+  Reconnect + Open your Discord channel); NO automatic done in MANUAL mode (revert ca1639cb0's
+  rule: "dont mark it as done on the max account I need to reconnect to the discord"); the
+  Onboarding nav item ALWAYS shows for creators (Sidebar hides it when put away; owner: "wheres
+  onboarding in the nav bar"); steps carry an ordered list of videos; clicking a video opens the
+  "How to use Ripple" course page. Resume: `git switch wip/roadmap-course-page`, finish the
+  consumers until tsc is clean, then the rest of the brief, verify with captures, merge into
+  v2/catchup by a normal merge commit.
+- `wip/typeform-ideation`: one file. Brief: `scratchpad/typeform-ideation.js`. Owner numbers:
+  find-ideas time Pro halves (10 -> 5 min), Max quarters (10 -> 2.5 min) =>
+  `IDEATION_COVERED_SHARE` pro 0.5, max 0.75 in `lib/landing/earnings-flow.ts`; credits = included
+  only; label the dashed "ask" line on the edit bar.
 
-## What this session was
+## 5. The fixes (the main job now)
+Follow `docs/QA-FIX-DOSSIER.md`: nine clusters, fix order C7, C2, C1 (blockers), then C4, C3,
+then C5, C6, then C8, C9. One lane per cluster, disjoint paths, on `v2/qa`, in a sealed lane.
+A fix is done when the hunter's test under `__tests__/qa/<stream>/` is green, a regression test
+lives beside the code, the scoped main-suite files are green, the reconciler is green after money
+scenarios, Grok's cross-check says closed, and the commit is by explicit filename. Then: re-hunt the
+four delicate streams, ONE full `npx vitest run` from a sealed shell holding
+`/private/tmp/ripple-fullsuite.lock`, golden-path Playwright suites, launch report with a rollback
+line per delicate flow, merge `v2/qa` into `v2/catchup` when the owner is not recording (decide
+whether the tree-keyed QA rails in next.config.ts / vitest.setup.ts / playwright.config.ts ride
+along; they are inert outside the QA worktree).
+Owner rulings that bound the fixes (2026-09-05): never-posted boosted posts unfreeze once the slot
+passes with no staff answer, reschedule allowed to any time >= now + 3 h; ONE result link per sheet
+row marks every platform posted (by design; boosted-writeback-03 closed); creator un-boost stays
+admin-only; no FREE plan exists (the seed must not mint one; the credits stream records what the
+23 production FREE rows become at launch); both editing rails coexist; boosted views are
+YouTube-only until the owner attaches IG/FB scrapers.
 
-The owner's earlier session died on context overload. This session picked up its in-flight
-work and ran a `/loop` draining the RippleUGC Sift Q queue, dispatching executor subagents.
+## 6. Open questions for the owner (ask once, then decide)
+- None blocking. Recorded reminders for go-live: attach the IG/FB scrapers to boosted (owner);
+  the "Ripple V2 is now live... contact support in your private Discord channel" banner with a
+  Discord link; font licences; CC BY attribution surface; an empty duplicate "Ripple onboarding"
+  course in the LOCAL database to delete when the owner allows; the sidebar trial widget on a
+  trial account reads "30 days left of 7 days" and "0 credits in your trial" (filed to the
+  credits checklist, unproven on a real LITE account).
 
-**Sift Q is the system of record. Not this file.** Project `RippleUGC`
-(`919128e0-2629-4bb9-bbbe-a6d35d4cff54`), Objective `423acfa7-9e4a-424f-a1ef-4f51e51bf4b5`.
-Project NAMES work wherever a `projectId` is wanted. Start with `q_list_structure`, then
-`q_list_my_claims`. **Do not plan from this file alone** — several tickets on the board still
-carry premises that were disproved tonight (see "Tickets whose premises are wrong").
-
-## 🔵 LIVE NOW — two agents
-
-| ticket | what |
-|---|---|
-| `f69a48e3` | apply the Post-for-Me view freeze (forward-looking ships; retroactive is dry-run only) |
-| `ff20c2b0` | retire Outstand; rescue the one account still live on the cancelled provider |
-
-## ⏸ PAUSED — three agents were stopped mid-flight, earlier
-
-Stopped by the owner's "pause everything". Their tickets are **still claimed** by our shared
-identity and their worktrees still exist. Resume by re-dispatching with the same briefs.
-
-| tickets | what | worktree |
-|---|---|---|
-| `9775a574`, `db043820` | staff walled out of /editor and /va by an ORG-onboarding gate; one account rendering as two cards | `/private/tmp/wt-staffdup` |
-| `145e15fe`, `aeefaa88` | e2e cold-compile timeout; audit the 63 skipped specs | `/private/tmp/wt-e2ehealth` |
-| `ce90a1c1`, `ac171e57` | zero-post account invisible to roster freshness; phantom promotion never retries | `/private/tmp/wt-rosterblind` |
-
-⚠️ The first agent's last words were: *"d9a92b03 says production is untouched — contradicts my
-brief."* It was right that the TICKET was stale. The owner HAS since run that script; I verified
-production directly (247 Outstand rows → 0). Anyone resuming should trust the measurement, not
-the ticket text.
-
-## ✅ Shipped tonight: 27 PRs, 62 commits on `main` (#1479–#1506)
-
-All verified merged on `origin/main`, all real squash-merges (`autoMergeRequest: null`).
-
-| PR | what |
-|----|------|
-| #1479 | payments roster stops inventing a views-sync time before a payout |
-| #1480 | landing page's dead `/calendar` link; calendar arrows named |
-| #1481 | batch-composer leftovers (the six owner corrections were already shipped) |
-| #1483 | a never-measured view count renders as an em dash, never `0` |
-| #1484 | **impersonation P0** — six routes hand-wrote a tenant filter that denied every campaignless row |
-| #1485 | three sync functions wrote a view count and stamped no timestamp |
-| #1486 | settings column gaps (the owner's FOURTH report) |
-| #1487 | four write doors accepted campaigns the picker never offers |
-| #1488 | the hidden-campaign disclosure was FALSE under a brand scope |
-| #1489 | editing job cards: stepper replaces "4/4 done", cards open, editor row actions |
-| #1490 | profile pictures: dual-format `User.image`, plus a shared avatar fallback |
-| #1491 | no query actually asked the "no reading" question; a false docstring corrected |
-| #1492 | clips hand-off proven reachable-but-unused; the write route had zero tests |
-| #1493 | view-as toast no longer covers Exit; "Community community" fixed at the composition |
-| #1494 | **e2e: 39 failed → 0**, 22.1 min → 4.1 min |
-| #1495 | 30 dead Tailwind classes; found a dark-mode header at **1.6:1 contrast** |
-| #1496 | duplicate provider rows inflating counts; dedupe wired into the PFM webhook |
-| #1497 | V2 branch forward-merged (0 conflicts, 42 radius escapes → 0); dead sapient deleted |
-| #1498 | native date/time pickers retired; the helper had FOUR copies, not three |
-| #1499 | toast provider "landmine" was not reachable; the toast was deleted instead |
-| #1500 | **post-merge canary** + a load-safe Stop hook |
-| #1501 | dashboard empty states; settings copy now says "My planner" |
-| #1502 | five P3 cleanups; three orphaned refresh functions proven genuinely dead |
-| #1503 | view-freeze window: three modules shadowed the shared 14 with a local 30 |
-| #1504 | Facebook/TikTok phantom ids; `scripts/reconcile-phantom-duplicate-posts.ts` |
-| #1505 | Discord bot filter; `classifyDiscordError` stopped swallowing Discord's own message |
-| #1506 | focus ring instant; sticky bars opaque; disclosure says "UGC Deal" |
-
-## ✅ Production changes the owner ran, and I verified
-
-1. **`viewsSyncedAt` backfill.** 6,526 rows held a real reading with no timestamp because the
-   column shipped 2026-07-11 with no backfill. Verified after: `should_be_zero: 0`,
-   `genuinely_unread: 2598`, `stamped: 23350`.
-2. **Outstand fill-then-remove.** 247 rows filled from their Post-for-Me twins and retired in ONE
-   transaction. Verified after: **provider OUTSTAND no longer appears** — 25,701 rows, all
-   POST_FOR_ME. Filling without deleting would have created **$8,085 of duplicate base pay**.
-   Backups: `~/ripple-backups/outstand-rows-*.json` (moved out of the repo root, where they were
-   untracked and would have been lost).
-
-## 🔴 WAITING ON THE OWNER
-
-**1. Run the phantom-duplicate reconcile. Command verified working just now:**
-```
-node --env-file=.env.local --import tsx scripts/reconcile-phantom-duplicate-posts.ts
-```
-Dry run output: `plan: retire 519 (TIKTOK 121, FACEBOOK 398), skip 19` · `money: $0.00`.
-Add `--apply` to execute the 519. Add `--include-paying` as well for the 19 skipped TikTok pairs
-worth **$430** — those carry `basePayMinViewsSnapshot = 0`, so both twins pay the same rate at
-zero views. It is duplicate pay, but **it may already have been paid out**, so that half is a
-conversation not a script.
-⚠️ `scripts/reconcile-phantom-duplicate-posts.ts` is UNTRACKED in the working tree — I copied it
-from `origin/main` because this checkout is on `design/v2-visual-language`, which predates it.
-⚠️ `npx dotenv -e .env.local` does NOT work — `dotenv-cli` is not installed. Use the command above.
-
-**2. ~~Outstand's subscription is lapsed.~~ DECIDED 2026-08-24: the owner cancelled Outstand and is
-staying on Post-for-Me.** Retirement is in flight under `ff20c2b0`. The five P1s that collapsed into
-this billing question are being closed as part of it. See the decisions block at the top.
-
-**3. Discord categories are full.** Three guild members have no channels — Discord's
-50-channels-per-category cap, not a bug. One is on a 403 (bot role likely below theirs). **No code
-fixes this**; someone with guild admin must add categories. Ticket `b25704e9`.
-
-**4. Post-for-Me never applies the view-freeze window** (`f69a48e3`, P1). It destructures it into a
-discard. `viewsFrozen` is true on **0 of 25,701** rows; **18,550** posts synced past day 14, 2,115
-past day 30; 38 campaigns set overrides that are all inert. **Views count toward pay forever.**
-Deliberately not fixed: switching it on freezes many currently-counting posts at once, and a
-backfill would retroactively stop counting on posts brands were **already invoiced for**.
-
-**5. Landing page redesign** (`54abc2aa`) — the owner does this one WITH us. It shipped alone once
-and had to be reverted (#1446). One-line href fixes are fine; anything else is not.
-
-**6. Supavisor pool spend** (`d4807230`) and **logo round two** (`07fb01bf`).
-
-## Tickets whose premises are wrong — read before acting on any of them
-
-Tonight, **six** tickets turned out to assert something false. Agents checked instead of building
-on the claim, which is the only reason this went well. Expect more.
-
-- `53968f84` / `31ab689c` — "Facebook has no refresh path." **False.**
-  `worker/refresh-orchestrator-tick.ts:324` has no platform filter. Titles corrected in place.
-- `4a420b7f` — "the 553-vs-679-day window is an identity bug." **False.** `displayDays` read
-  `fittedWeeks * 7`, a ResizeObserver measurement of PIXEL WIDTH. Two viewports, not two windows.
-- `72a3e946` — "the no-reading predicate over-counts across the codebase." **No query anywhere
-  asks that question**; every site is a write or a freshness read.
-- `14b5dffe` — "the editor route group has no toast provider, so a date field crashes it."
-  **False.** `app/layout.tsx` is the only root layout and both `AppLayout` branches return inside
-  the provider. A stale comment said otherwise; it was corrected.
-- `962e3f81` — "2,591 rows are unrecoverable, no code change can recover them." **Mostly false.**
-- `ce054a52` — "`components/sapient` is dead." **Half false.** `ScanResults` is LIVE
-  (`VideoFeedback` imports it, mounted on two pages). Only `BrainViz`/`TimelineChart` were dead.
-
-## The readability finding — the most valuable measurement of the night
-
-Post for Me answered **200 on every request, all four platforms, with live view counts.** Of the
-~2,273 genuinely stuck rows, four different causes:
-
-| platform | stuck | cause |
-|---|---|---|
-| Facebook | 602 | publish stores a bare Reel id; the feed returns a Page-post composite. **426 have a twin holding real views.** |
-| TikTok | 358 | **315** store a PFM publish handle (`v_pub_file~…`) not a video id. All 7,897 numeric-id rows are fine. |
-| Instagram | 397 | genuine provider limit — metrics stop at Dec 2025; **365 predate their account connecting**. |
-| YouTube | 689 | the provider answers honestly with **0**. True zeros on low-view channels. |
-
-## Machine gotchas that cost real time
-
-- **One full vitest suite at a time.** Mutex `mkdir /private/tmp/ripple-fullsuite.lock`. Wait on it
-  with the `Monitor` tool, never a foreground `sleep`; always `rmdir`. Load hit **181** once tonight.
-  When an agent keeps losing the race, the orchestrator can take the lock and hand it over —
-  that worked twice.
-- **Foreground `sleep` is blocked.** Five agents ended their task by "waiting". Stopping a turn does
-  not wait, it ENDS the task. Use `Monitor` with an until-condition or `Bash run_in_background`.
-- **Orphan dev servers are a recurring load source.** Two had been running 10h43m in
-  `/private/tmp/wt-redesign` serving stale code on port 3477 — killed. Always start your own server
-  on a free port and check `lsof -ti :<port>` first.
-- **The main checkout sits on `design/v2-visual-language`, not `main`.** Branch worktrees off
-  `origin/main` and run a FULL `npm ci` — a partial install resolves to the parent repo's
-  `node_modules` and turns `tsc` green while hiding real errors.
-- **A stale Prisma client looks like 21 TypeScript errors.** After the V2 forward-merge, `npx prisma
-  generate` cleared them all. Verified `tsc --noEmit` exit 0 afterwards.
-- **Dark mode must be set BEFORE page boot**, or the "dark" screenshot is really light.
-- **There is no local Postgres.** Every UI agent tonight verified via `app/review/harness/*` against
-  fixtures and said so. **Signed-in pages, brand-org editor/VA workspaces and HEAD_EDITOR seats are
-  still unphotographed.** A seeded local database is the unlock.
-- **Production is READ-ONLY for agents.** Reads work fine (proven repeatedly). Writes are refused by
-  the Claude Code permission classifier, not by the database.
-
-## Delivery policy (do not ask permission)
-
-Commit, push, PR base `main`, `gh pr checks <n> --watch --fail-fast`, `git worktree remove` FIRST,
-then `gh pr merge <n> --squash --delete-branch`.
-⛔ **Never `gh pr merge --auto`** — this repo has no auto-merge, so `--auto` merges IMMEDIATELY.
-GitHub Actions `test` does NOT run on PRs. Do NOT wait for it. **Do** wait for `Vercel`/`ripple-ugc`.
-Forward-merge `origin/main` BEFORE gating — a stale branch can be green while `main` added a guard
-it breaks. That rule caught a real failure on the V2 merge tonight.
-
-## The queue
-
-46 open: **P0 1 · P1 13 · P2 16 · P3 16**. Six held (the paused agents above). Seven need the owner,
-and five of those thirteen P1s are the single Outstand billing decision.
-
-The board is 4 top-level batches: *Product defects*, *Platform health/debt/blocked decisions*,
-*Ask retrieval scope*, *Analytics empty states*. It was 38 loose items at the start of the session.
-
-⚠️ The count has stayed near 46 all night because agents file what they find. That is deliberate —
-it caught the $8,085 trap, the $430 duplicate pay, and the 1.6:1 contrast bug, none of which anyone
-asked about. The owner has noticed the number not falling and was offered a choice on raising the
-filing bar; **that choice is still unanswered.**
-
-## Uncommitted in the working tree
-
-- `components/inspiration/AddToPlannerSlideout.tsx` — the owner's button-width fix. Survived the V2
-  forward-merge intact, still uncommitted, exists ONLY here. **Commit it.**
-- `scripts/reconcile-phantom-duplicate-posts.ts` — untracked copy from `origin/main` (see above).
-- `HANDOFF.md`, plus scratch files (`connchk-tmp.mjs`, `tmp/`, `.agents/`, `skills-lock.json`).
+## 7. Memory and state files
+- Memory dir: `~/.claude/projects/-Users-easonjiangabc-Documents-Local-Dev-Projects-RippleUGC/memory/`
+  (index `MEMORY.md`; most recent: `boosted-unfreeze-and-typeform-rulings.md`,
+  `boosted-scrapers-attach-reminder.md`, `v2-launch-announcement-banner.md`).
+- `.claude/handoff-session-state.md` in the owner's worktree: the turn-by-turn log of the last two
+  days; gitignored, keep appending to it.
+- `scratchpad/morning-brief.md`: what was found and done overnight, in the owner's words.
