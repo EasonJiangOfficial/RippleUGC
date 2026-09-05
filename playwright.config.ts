@@ -4,6 +4,7 @@ import {
   BRAND_STORAGE_STATE,
   CREATOR_STORAGE_STATE,
 } from './e2e/helpers';
+import { createRequire } from 'node:module';
 import { qaSealed } from './scripts/qa/guard/qa-worktree';
 
 /** A sealed QA lane — keyed off the `.env.qa` at the repo root, not off
@@ -42,6 +43,38 @@ const QA_ORIGIN = (process.env.QA_ORIGIN?.trim() || 'http://localhost:3100').rep
  * owner's live recording session. BASE_URL is the one variable that aims the
  * browser, so it must EQUAL the lane origin — nothing else is a QA target.
  */
+/**
+ * ⛔ ROUND 4: THE CONFIG ASSERTED THE TARGET AND NEVER THE RAILS.
+ *
+ * A caller's `NODE_OPTIONS=…` prefix REPLACES the `--require` the guard lives
+ * in, and this file's only job was BASE_URL — so a sealed shell with a heap
+ * flag on the front ran the whole suite with a correct target and NO egress
+ * guard. `vitest.setup.ts` already loads the guard itself for exactly this
+ * reason; this is the same three lines. Tree-keyed, so it is inert in every
+ * other checkout.
+ */
+if (QA_LANE && !(globalThis as { __qaPreflightInstalled?: boolean }).__qaPreflightInstalled) {
+  const previous = process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS;
+  process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS = '1';
+  const guard = createRequire(import.meta.url)('./scripts/qa/guard/qa-preflight.cjs');
+  if (previous === undefined) delete process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS;
+  else process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS = previous;
+
+  const violations: string[] = guard.environmentViolations(process.env);
+  if (violations.length > 0) {
+    throw new Error(
+      [
+        'Playwright refused to start: this is a sealed QA worktree and the environment is not the sealed one.',
+        '',
+        ...violations.map((v: string) => `  ${v}`),
+        '',
+        '  Run it through the one door:  scripts/qa/infra/qa.sh playwright',
+      ].join('\n'),
+    );
+  }
+  guard.installEgressGuard();
+}
+
 if (QA_LANE && process.env.BASE_URL !== QA_ORIGIN) {
   throw new Error(
     [

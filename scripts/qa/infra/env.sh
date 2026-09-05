@@ -50,7 +50,24 @@ export QA_PORT QA_ORIGIN PORT NEXTAUTH_URL NEXT_PUBLIC_APP_URL BASE_URL
 # Proven: `node -e "console.log(process.execArgv)"` shows an empty execArgv
 # with the unquoted form and the guard's banner with this one.
 QA_GUARD="$QA_REPO_ROOT/scripts/qa/guard/qa-preflight.cjs"
-QA_NODE_OPTIONS="--require \"$QA_GUARD\""
+#
+# ⛔⛔ NEVER SET NODE_OPTIONS YOURSELF IN THIS WORKTREE. ⛔⛔
+#
+# ROUND 4. This is a PLAIN ASSIGNMENT, and a caller's `NODE_OPTIONS=… cmd`
+# prefix REPLACES it — node reads NODE_OPTIONS and nothing else, so the guard
+# is silently gone with no error and no banner. Measured:
+#   . env.sh && NODE_OPTIONS="--max-old-space-size=9216" npx tsx -e '<net.connect
+#   10.0.0.123:5599>'  ->  guarded = false, and the LAN sink logged
+#   `TCP recv 18 bytes: "tsx-heapflag-probe"`.
+# Nobody reads "I raised the heap" as "I took a safety rail off", and this
+# campaign's own ground rules asked for a heap flag — so THE HEAP FLAG IS IN
+# HERE, and there is no longer a reason to type one. `tsc` runs through
+# `scripts/qa/infra/qa.sh tsc`; a script runs through `npm run qa:tsx` /
+# `npm run qa:node` (or `qa.sh tsx` / `qa.sh node`).
+#
+# 9216 MB: the repo's own `npm run build` pins 6144 and CLAUDE.md's local gate
+# uses 5120 for `tsc --noEmit`; this is above both, so no lane needs more.
+QA_NODE_OPTIONS="--require \"$QA_GUARD\" --max-old-space-size=9216"
 
 # NODE_OPTIONS itself, not just QA_NODE_OPTIONS. Exporting only the latter left
 # a hole the reviewer walked through: a plain `npx tsx …` in a shell that HAD

@@ -1065,13 +1065,19 @@ describe("next dev is tree-keyed, like every other launcher", () => {
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
   const { readFileSync } = require_("node:fs") as typeof import("node:fs");
 
-  it("next.config.ts refuses to start in a QA worktree with no QA_GUARD", () => {
+  it("next.config.ts refuses to start unless the guard is INSTALLED, not merely QA_GUARD set", () => {
     // grep -rn "qa-worktree" showed playwright.config.ts, vitest.setup.ts,
     // integration/db.ts and e2e/assert-local-database.ts consuming the marker —
     // and NOT next.config.ts, while package.json ships `dev = next dev`.
+    // ROUND 4: the predicate was `!process.env.QA_GUARD` — PRESENCE, the same
+    // mistake round 3 fixed for BASE_URL. env.sh exports QA_GUARD and a
+    // `NODE_OPTIONS=` prefix strips the --require, so it read "armed" for a
+    // process with no guard in it (measured: QA_GUARD present = true,
+    // guard installed = false).
     const source = readFileSync(path.join(root, "next.config.ts"), "utf8");
     expect(source).toMatch(/isQaWorktree/);
-    expect(source).toMatch(/QA_GUARD/);
+    expect(source).toMatch(/__qaPreflightInstalled/);
+    expect(source).not.toMatch(/isQaWorktree\(\) && !process\.env\.QA_GUARD/);
     expect(source).toMatch(/next refused to start/);
   });
 
@@ -1095,5 +1101,227 @@ describe("next dev is tree-keyed, like every other launcher", () => {
     const source = readFileSync(path.join(root, "scripts/qa/infra/up.sh"), "utf8");
     expect(source).toMatch(/enable_ip_masquerade=false/);
     expect(source).toMatch(/is NOT on the \$NET network/);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ROUND 4 — the last three MISTAKE-reachable escapes.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("round 4 — {shell:true} must not delete argument vetting", () => {
+  const { effectiveCommand, assertChildAllowed } = guard;
+
+  it("joins file AND args the way the shell does, so the arguments are judged", () => {
+    // Measured before: effectiveCommand("docker",["exec","ripple-v2-db",…],
+    // {shell:true}) -> {"bin":"docker","argv":[]} — `words(file)` is the words
+    // of the COMMAND STRING only, and with node's normal array shape there
+    // were none, so assertArgsLocal had nothing to look at.
+    expect(effectiveCommand("docker", ["exec", "ripple-v2-db", "psql"], { shell: true })).toEqual({
+      bin: "docker",
+      argv: ["exec", "ripple-v2-db", "psql"],
+    });
+    expect(effectiveCommand("git", ["ls-remote", "https://example.com/x"], { shell: true })).toEqual({
+      bin: "git",
+      argv: ["ls-remote", "https://example.com/x"],
+    });
+    // A plain shell STRING (no args array) still works exactly as before.
+    expect(effectiveCommand("git rev-parse --abbrev-ref HEAD", [], { shell: true })).toEqual({
+      bin: "git",
+      argv: ["rev-parse", "--abbrev-ref", "HEAD"],
+    });
+  });
+
+  it("REFUSES the shapes that walked through, and still allows the local ones", () => {
+    for (const shell of [true, "/bin/sh"] as const) {
+      const g = effectiveCommand("git", ["ls-remote", "http://10.0.0.123:5600/x"], { shell });
+      expect(() => assertChildAllowed(g.bin, g.argv as string[])).toThrow(/qa-preflight/);
+      const d = effectiveCommand("docker", ["exec", "ripple-v2-db", "psql", "-U", "postgres"], { shell });
+      expect(() => assertChildAllowed(d.bin, d.argv as string[])).toThrow(/ripple-qa-\* container/);
+      const ok = effectiveCommand("git", ["--version"], { shell });
+      expect(() => assertChildAllowed(ok.bin, ok.argv as string[])).not.toThrow();
+    }
+  });
+
+  it("still refuses a shell string that CHAINS, whether or not args are supplied", () => {
+    expect(() => effectiveCommand("git", ["--version", ";", "curl", "x"], { shell: true })).toThrow(/chains a second command/);
+    expect(() => effectiveCommand("echo hi | curl x", [], { shell: true })).toThrow(/chains a second command/);
+  });
+
+  it("BLOCKS git ls-remote {shell:true} in a real guarded child", () => {
+    // Measured before: the same call without {shell:true} was BLOCKED, and
+    // WITH it exited 0 while a LAN sink logged
+    // `GET /shell-true-bypass/info/refs?service=git-upload-pack`.
+    const out = inSealedChild(
+      `const {spawnSync}=require("node:child_process");
+       try { const r=spawnSync("git",["ls-remote","http://10.0.0.123:5600/shell-true-bypass"],{encoding:"utf8",shell:true}); console.log("RAN exit="+r.status) }
+       catch (e) { console.log("BLOCKED", e.message.slice(0,60)) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight/);
+    expect(out).not.toMatch(/RAN exit=/);
+  });
+});
+
+describe("round 4 — the verb is PARSED, and git/docker are ALLOW-LISTS", () => {
+  const { assertArgsLocal, parseVerb } = guard;
+
+  it("skips global flags that carry a value, and resolves a management group", () => {
+    expect(parseVerb("docker", ["container", "exec", "ripple-v2-db"])).toMatchObject({ group: "container", verb: "exec" });
+    expect(parseVerb("docker", ["--context", "foo", "exec", "x"])).toMatchObject({ group: null, verb: "exec" });
+    expect(parseVerb("docker", ["--log-level", "info", "run", "alpine"])).toMatchObject({ verb: "run" });
+    expect(parseVerb("docker", ["--log-level=info", "ps"])).toMatchObject({ verb: "ps" });
+    expect(parseVerb("git", ["-C", ".", "fetch", "origin"])).toMatchObject({ verb: "fetch" });
+    expect(parseVerb("git", ["-c", "a=b", "fetch", "origin"])).toMatchObject({ verb: "fetch" });
+    expect(parseVerb("git", ["--version"])).toMatchObject({ verb: null });
+  });
+
+  it("REFUSES every spelling of the owner's database container the reviewer found", () => {
+    // Measured before: only the bare `docker exec ripple-v2-db` was refused.
+    // `docker container exec` (the DOCUMENTED modern spelling),
+    // `docker --context foo exec` and `docker --log-level info exec` all PASSED.
+    for (const argv of [
+      ["exec", "ripple-v2-db", "psql"],
+      ["container", "exec", "ripple-v2-db", "psql"],
+      ["--context", "foo", "exec", "ripple-v2-db", "psql"],
+      ["--log-level", "info", "exec", "ripple-v2-db", "psql"],
+      ["container", "cp", "x.txt", "ripple-v2-db:/tmp/x"],
+    ]) {
+      expect(() => assertArgsLocal("docker", argv)).toThrow(/ripple-qa-\* container/);
+    }
+    // …and the QA containers still work, in both spellings.
+    expect(() => assertArgsLocal("docker", ["exec", "ripple-qa-minio", "sh", "-c", "echo hi"])).not.toThrow();
+    expect(() => assertArgsLocal("docker", ["container", "exec", "ripple-qa-minio", "sh", "-c", "echo hi"])).not.toThrow();
+  });
+
+  it("REFUSES every docker verb that is not on the allow-list, however it is spelled", () => {
+    for (const argv of [
+      ["--log-level", "info", "run", "--net=host", "alpine"],
+      ["run", "--privileged", "alpine"],
+      ["image", "pull", "alpine"],
+      ["pull", "alpine"],
+      ["create", "alpine"],
+      ["build", "."],
+      ["push", "x"],
+      ["login"],
+      ["compose", "up"],
+      ["system", "prune"],
+      ["network", "create", "x"],
+      ["volume", "ls"],
+      ["some-verb-invented-tomorrow"],
+    ]) {
+      expect(() => assertArgsLocal("docker", argv)).toThrow(/qa-preflight/);
+    }
+    for (const argv of [["ps"], ["ps", "-q"], ["version"], ["info"], ["inspect", "x"], ["network", "ls", "-q"], ["network", "inspect", "qa-internal"]]) {
+      expect(() => assertArgsLocal("docker", argv)).not.toThrow();
+    }
+  });
+
+  it("REFUSES every git verb that is not local, including the ones a flag used to hide", () => {
+    for (const argv of [
+      ["-C", ".", "fetch", "origin"],
+      ["-c", "a=b", "fetch", "origin"],
+      ["fetch"], ["pull"], ["push"], ["clone", "x"], ["ls-remote", "x"],
+      ["archive", "HEAD"], ["submodule", "update"], ["remote", "-v"],
+      ["request-pull", "a", "b"], ["send-email", "--smtp-server", "10.0.0.123"],
+      ["daemon"], ["bundle", "create", "x"], ["some-verb-invented-tomorrow"],
+      ["config", "--global", "user.name", "x"],
+      ["worktree", "add", "/tmp/x"],
+      ["stash", "push"],
+    ]) {
+      expect(() => assertArgsLocal("git", argv)).toThrow(/qa-preflight/);
+    }
+  });
+
+  it("keeps every local git verb this tree and the sync lane actually run", () => {
+    // `git merge` is deliberately allowed: it is purely local and the sync lane
+    // merges. `git fetch` is NOT — the sync lane fetches from the owner's
+    // worktree, or the orchestrator fetches for it (docs/QA-ENV.md §14).
+    for (const argv of [
+      ["--version"], ["rev-parse", "--show-toplevel"], ["rev-parse", "--git-common-dir"],
+      ["status", "--porcelain"], ["log", "-1", "--pretty=format:%H"], ["diff", "--stat"],
+      ["show", "HEAD:path"], ["add", "file.ts"], ["commit", "-m", "a message"],
+      ["checkout", "--", "next-env.d.ts"], ["restore", "x"], ["switch", "-c", "b"],
+      ["branch", "--show-current"], ["merge", "origin/main"], ["apply", "p.diff"],
+      ["check-ignore", "-v", "x"], ["ls-files", "-z"], ["ls-tree", "-r", "HEAD"],
+      ["grep", "-c", "x"], ["blame", "x"], ["cat-file", "-p", "HEAD"],
+      ["describe", "--tags"], ["tag", "-l"],
+      ["config", "--get", "core.bare"], ["worktree", "list"], ["stash", "list"],
+    ]) {
+      expect(() => assertArgsLocal("git", argv)).not.toThrow();
+    }
+  });
+
+  it("REFUSES docker exec against ripple-v2-db in its MODERN spelling, in a real child", () => {
+    const out = inSealedChild(
+      `const {spawnSync}=require("node:child_process");
+       try { const r=spawnSync("docker",["container","exec","ripple-v2-db","psql","-U","postgres","-tAc","select 1"],{encoding:"utf8"}); console.log("RAN exit="+r.status+" out="+String(r.stdout).trim()) }
+       catch (e) { console.log("BLOCKED", e.message.slice(0,70)) }`,
+    );
+    expect(out).toMatch(/BLOCKED qa-preflight/);
+    expect(out).not.toMatch(/RAN exit=0/);
+  });
+});
+
+describe("round 4 — NODE_OPTIONS is the guard, so nothing may need a prefix", () => {
+  const { readFileSync } = require_("node:fs") as typeof import("node:fs");
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+  it("guardInstalled() reports the FACT, not QA_GUARD's presence", () => {
+    // In this vitest worker the guard is installed by vitest.setup.ts.
+    const installed = (globalThis as { __qaPreflightInstalled?: boolean }).__qaPreflightInstalled === true;
+    expect(guard.guardInstalled()).toBe(installed);
+    const out = inSealedChild(`console.log("installed =", globalThis.__qaPreflightInstalled === true)`);
+    expect(out).toMatch(/installed = true/);
+  });
+
+  it("env.sh puts the heap flag INSIDE QA_NODE_OPTIONS, so no lane needs a prefix", () => {
+    const src = readFileSync(path.join(root, "scripts/qa/infra/env.sh"), "utf8");
+    expect(src).toContain('QA_NODE_OPTIONS="--require \\"$QA_GUARD\\" --max-old-space-size=9216"');
+    expect(src).toMatch(/NEVER SET NODE_OPTIONS YOURSELF IN THIS WORKTREE/);
+  });
+
+  it("qa.sh has a verb for the two launchers that used to need a bare prefix", () => {
+    const src = readFileSync(path.join(root, "scripts/qa/infra/qa.sh"), "utf8");
+    for (const verb of ["tsc)", "node)", "tsx)", "vitest)", "playwright)", "next)"]) {
+      expect(src).toContain(verb);
+    }
+    // Every verb must inject QA_NODE_OPTIONS — that is the whole point of it.
+    for (const line of src.split("\n").filter((l) => /^\s{2}[a-z]+\)\s+exec/.test(l))) {
+      expect(line).toContain('NODE_OPTIONS="$QA_NODE_OPTIONS"');
+    }
+    // …and `tsc` has to be spawnable, or the wrapper for the one command that
+    // needed a heap prefix is a door that does not open. Measured before:
+    // `qa.sh tsc --noEmit` exited in 0.15s printing only the banner, because
+    // `tsc` was not node-family and npm swallows a refused spawn.
+    expect(guard.childAllowList().has("tsc")).toBe(true);
+    expect(guard.isNodeChild("tsc")).toBe(true);
+  });
+
+  it("package.json ships the shims that force the guard back on", () => {
+    const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+    expect(pkg.scripts["qa:tsx"]).toBe("scripts/qa/infra/qa.sh tsx");
+    expect(pkg.scripts["qa:node"]).toBe("scripts/qa/infra/qa.sh node");
+    expect(pkg.scripts["qa:tsc"]).toBe("scripts/qa/infra/qa.sh tsc");
+  });
+
+  it("the guard allows its own front door — npm run qa:tsx spawns qa.sh", () => {
+    // `npm run qa:tsx` is `sh -c "scripts/qa/infra/qa.sh tsx …"`, whose head is
+    // qa.sh: not node-family, not a local tool, not under a trusted root. From
+    // an already-guarded npm it was refused, and npm swallows a spawn error, so
+    // the shim exited 1 in SILENCE.
+    const qa = path.join(root, "scripts/qa/infra/qa.sh");
+    expect(() => guard.assertChildAllowed(qa, ["tsx", "x.ts"])).not.toThrow();
+    // …and it is an exact path list, not "any .sh in the repo".
+    expect(() => guard.assertChildAllowed(path.join(root, "scripts/qa/infra/lane-db.mts"), [])).toThrow(/qa-preflight/);
+  });
+
+  it("playwright.config.ts INSTALLS the guard, it does not only assert BASE_URL", () => {
+    const src = readFileSync(path.join(root, "playwright.config.ts"), "utf8");
+    expect(src).toMatch(/__qaPreflightInstalled/);
+    expect(src).toMatch(/installEgressGuard\(\)/);
+  });
+
+  it("docs/QA-ENV.md carries the rule in bold, at the top", () => {
+    const doc = readFileSync(path.join(root, "docs/QA-ENV.md"), "utf8");
+    expect(doc.slice(0, 2500)).toMatch(/NEVER SET `NODE_OPTIONS`/);
   });
 });

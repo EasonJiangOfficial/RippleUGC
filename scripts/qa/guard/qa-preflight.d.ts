@@ -41,3 +41,18 @@ export declare function effectiveCommand(
   args?: readonly string[],
   options?: { shell?: boolean | string },
 ): { bin: string; argv: readonly string[] };
+
+/** Round 4 — the last mistake-reachable escapes. */
+/** Is the guard actually installed in THIS process? The fact, not `QA_GUARD`'s
+ *  presence — a `NODE_OPTIONS=` prefix strips the preload and leaves the
+ *  variable behind. */
+export declare function guardInstalled(): boolean;
+/** The verb a git/docker argv really runs: global flags with separate values
+ *  skipped, a docker management group resolved. */
+export declare function parseVerb(
+  name: string,
+  argv: readonly string[],
+): { group: string | null; verb: string | null; rest: string[] };
+export declare const GIT_LOCAL_VERBS: ReadonlySet<string>;
+export declare const DOCKER_LOCAL_VERBS: ReadonlySet<string>;
+export declare const DOCKER_CONTAINER_SUBCOMMANDS: ReadonlySet<string>;

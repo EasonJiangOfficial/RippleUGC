@@ -1014,7 +1014,13 @@ function installPrismaGuard() {
 
 /** node itself and the launchers that ARE node — these inherit the guard. */
 const NODE_FAMILY = new Set([
-  "node", "npm", "npx", "pnpm", "yarn", "tsx", "next", "prisma", "vitest", "playwright",
+  // ⚠️ ROUND 4 added `tsc`. It is `node_modules/.bin/tsc`, a node script that
+  // inherits the guard like every other launcher — and it was NOT on this list,
+  // so `qa.sh tsc --noEmit` was refused and npm swallowed the spawn error: the
+  // sealed type-check exited 0.15s with nothing but the banner. The one command
+  // that used to need a heap prefix has to have a working door, or the ceiling
+  // this round closes reopens as "the wrapper does not work".
+  "node", "npm", "npx", "pnpm", "yarn", "tsx", "tsc", "next", "prisma", "vitest", "playwright",
 ]);
 
 /** Local tools, taken from the spawn call sites in this tree (`git` in
@@ -1173,7 +1179,25 @@ function toolchainAllowance(p) {
  *  <url>"` is vetted on its arguments the same way `spawn("git", [...])` is. */
 function effectiveCommand(file, args = [], options = {}) {
   const words = (command) => String(command).trim().split(/\s+/).slice(1);
-  if (options.shell) return { bin: shellHead(file), argv: words(file) };
+  /** ⛔ ROUND 4: `{shell:true}` DELETED ARGUMENT VETTING. This line used to be
+   *  `return { bin: shellHead(file), argv: words(file) }` — the words of the
+   *  COMMAND STRING only. With node's normal array shape the args live in
+   *  `args`, so `argv` came back `[]` and `assertArgsLocal` had nothing to
+   *  judge. Measured, one guarded process:
+   *    spawnSync("git",["ls-remote","http://10.0.0.123:5600/x"])              -> BLOCKED
+   *    the same call + {shell:true}                                          -> exit 0,
+   *  and the sink logged `GET /x/info/refs?service=git-upload-pack` — real
+   *  unguarded egress to a non-loopback address. `{shell:true}` is the reflex
+   *  option on a throwaway spawn, so this was reachable by habit.
+   *
+   *  node runs `sh -c "<file> <args joined by spaces>"`, so JOIN THEM THE WAY
+   *  THE SHELL WOULD and vet the result: `shellHead` still refuses a string
+   *  that chains, pipes, redirects or substitutes, and `words` now carries the
+   *  arguments into the same subcommand and argument checks. */
+  if (options.shell) {
+    const joined = [String(file), ...(args || []).map(String)].join(" ").trim();
+    return { bin: shellHead(joined), argv: words(joined) };
+  }
   if (!SHELL_NAMES.has(binaryName(file))) return { bin: file, argv: args };
   const i = args.indexOf("-c");
   if (i === -1 || typeof args[i + 1] !== "string") {
@@ -1202,6 +1226,21 @@ const TRUSTED_BIN_ROOTS = [
 /** The repo's own root — the only tree whose node_modules is the trusted
  *  lockfile-pinned toolchain. `/private/tmp/node_modules/anything` is not. */
 const REPO_ROOT = require("node:path").resolve(__dirname, "..", "..", "..");
+
+/** ⛔ ROUND 4: THE GUARD REFUSED ITS OWN FRONT DOOR.
+ *
+ *  `npm run qa:tsx` — the shim that FORCES the guard when a caller's
+ *  NODE_OPTIONS prefix has stripped it — runs as
+ *  `sh -c "scripts/qa/infra/qa.sh tsx …"`, whose head is `qa.sh`: not a
+ *  node-family name, not a local tool, not under a trusted binary root. From
+ *  an ALREADY-guarded npm it was refused, and npm swallows a spawn error, so
+ *  the shim exited 1 in silence. These are tracked files in this repo, named
+ *  by exact resolved path — not "any .sh under the repo", which would be the
+ *  node_modules door again. */
+const REPO_ENTRY_SCRIPTS = new Set(
+  ["scripts/qa/infra/qa.sh", "scripts/qa/infra/up.sh", "scripts/qa/infra/down.sh"]
+    .map((rel) => require("node:path").join(REPO_ROOT, rel)),
+);
 
 /** The real file a spawn of `file` would execute, or null when there is none
  *  on disk (a shell builtin, or a typo node will ENOENT on by itself). */
@@ -1238,18 +1277,113 @@ function underTrustedRoot(resolved) {
   return Boolean(toolchain && toolchain.ok);
 }
 
-/** git and docker are network clients that happen to be useful locally. The
- *  local verbs pass; every verb that reaches a remote — and every argument
- *  carrying a URL or an scp-style `user@host:path` — is refused. */
-const NETWORK_SUBCOMMANDS = {
-  // ⚠️ ROUND 3 added `archive`. `git archive --remote=10.0.0.123:repo.git HEAD`
-  // spawned `ssh` as a GRANDCHILD and made a real TCP connection attempt to a
-  // non-loopback address — outside the socket floor, outside the child
-  // allow-list, outside everything, because `archive` was not on this list and
-  // the scp-style remote had no `user@` to catch.
-  git: new Set(["clone", "fetch", "pull", "push", "ls-remote", "remote", "submodule", "request-pull", "fetch-pack", "send-pack", "upload-pack", "credential", "svn", "p4", "archive", "bundle"]),
-  docker: new Set(["pull", "push", "build", "buildx", "run", "login", "logout", "search", "create", "compose", "manifest", "import", "save", "load", "context", "swarm", "network", "system", "volume"]),
+/** ⛔ ROUND 4: `git` AND `docker` ARE NOW ALLOW-LISTS, NOT DENY-LISTS, AND THE
+ *  VERB IS PARSED RATHER THAN GUESSED.
+ *
+ *  The old scan was `args.find(a => !a.startsWith("-"))` — the first non-dash
+ *  word. Any global flag that carries a SEPARATE value, and any docker
+ *  MANAGEMENT GROUP, shifts the verb one word and walked past both the
+ *  subcommand check and the `ripple-qa-` container check. Measured, before:
+ *    docker container exec ripple-v2-db psql        -> PASSES
+ *    docker --context foo exec ripple-v2-db psql    -> PASSES
+ *    docker --log-level info run --net=host alpine  -> PASSES
+ *    docker image pull alpine                       -> PASSES
+ *    git -C . fetch origin / git -c a=b fetch origin-> PASSES
+ *  and `docker container exec ripple-qa-minio sh -c 'echo BYPASS-EXECUTED'`
+ *  really ran. `docker container exec` is the DOCUMENTED modern spelling and
+ *  `git -C <path>` is what people type without thinking, so this needed no
+ *  intent at all.
+ *
+ *  A deny-list also loses by construction: it has to name every verb that
+ *  reaches a remote, forever. An allow-list only has to name the verbs this
+ *  tree actually uses, and anything unknown — a new verb, a new management
+ *  group, a misparse — fails CLOSED. */
+
+/** Global flags that consume the NEXT word, so the verb is one further along. */
+const GLOBAL_FLAGS_WITH_VALUE = {
+  docker: new Set([
+    "--context", "-c", "--config", "--host", "-H", "--log-level", "-l",
+    "--tlscacert", "--tlscert", "--tlskey",
+  ]),
+  git: new Set([
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path",
+    "--config-env", "--super-prefix", "--attr-source",
+  ]),
 };
+
+/** Docker's management-command groups: `docker container exec` === `docker exec`. */
+const MANAGEMENT_GROUPS = {
+  docker: new Set([
+    "container", "image", "network", "volume", "context", "compose", "system",
+    "buildx", "builder", "plugin", "trust", "swarm", "node", "service", "stack",
+    "secret", "config", "checkpoint", "manifest",
+  ]),
+  git: new Set(),
+};
+
+const EMPTY_SET = new Set();
+
+/**
+ * The verb a `git`/`docker` argv really runs, with global flags and their
+ * values skipped and a management group resolved. `{ group, verb, rest }`;
+ * `verb` is null when there is none (`git --version`, bare `docker`).
+ */
+function parseVerb(name, argv) {
+  const args = (argv || []).map(String);
+  const flags = GLOBAL_FLAGS_WITH_VALUE[name] || EMPTY_SET;
+  const groups = MANAGEMENT_GROUPS[name] || EMPTY_SET;
+  let group = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a.startsWith("-")) {
+      if (!a.includes("=") && flags.has(a)) i += 1; // it eats the next word
+      continue;
+    }
+    if (group === null && groups.has(a)) { group = a; continue; }
+    return { group, verb: a, rest: args.slice(i + 1) };
+  }
+  return { group, verb: null, rest: [] };
+}
+
+/** git verbs that cannot reach a remote. Everything else — fetch, pull, push,
+ *  clone, ls-remote, archive, submodule, remote, request-pull, send-email,
+ *  daemon, and every verb not named here — is refused. `merge` is on the list
+ *  on purpose: it is purely local, and the sync lane merges. */
+const GIT_LOCAL_VERBS = new Set([
+  "rev-parse", "status", "log", "diff", "show", "add", "commit", "checkout",
+  "restore", "switch", "branch", "merge", "apply", "check-ignore", "ls-files",
+  "ls-tree", "grep", "blame", "cat-file", "describe", "tag",
+]);
+
+/** git verbs allowed only in their read-only shape. */
+const GIT_RESTRICTED_VERBS = {
+  config: {
+    ok: (rest) => rest.some((a) => /^(--get|--get-all|--get-regexp|--list|-l)$/.test(a)),
+    shape: "config --get/--get-all/--get-regexp/--list",
+  },
+  worktree: { ok: (rest) => firstWord(rest) === "list", shape: "worktree list" },
+  stash: { ok: (rest) => firstWord(rest) === "list", shape: "stash list" },
+};
+
+const firstWord = (rest) => rest.find((a) => !a.startsWith("-")) ?? null;
+
+/** Verbs we KNOW reach a remote. Only the wording of the refusal depends on
+ *  this — the allow-lists above decide. Naming them keeps the message honest:
+ *  `"git fetch" reaches a remote` is more use than `"git fetch" is unknown`. */
+const KNOWN_REMOTE_VERBS = {
+  git: new Set(["clone", "fetch", "pull", "push", "ls-remote", "remote", "submodule",
+                "request-pull", "fetch-pack", "send-pack", "upload-pack", "credential",
+                "svn", "p4", "archive", "bundle", "send-email", "daemon"]),
+  docker: new Set(["pull", "push", "build", "buildx", "run", "login", "logout", "search",
+                   "create", "compose", "manifest", "import", "save", "load", "swarm"]),
+};
+
+/** docker verbs that need no container target. */
+const DOCKER_LOCAL_VERBS = new Set(["ps", "inspect", "version", "info"]);
+/** `docker network <verb>` — read-only only. `network create` is up.sh's job,
+ *  and up.sh is a shell script the guard never sees. */
+const DOCKER_NETWORK_VERBS = new Set(["inspect", "ls"]);
+
 const REMOTE_ARG = /(^|\s)[a-z][a-z0-9+.-]*:\/\//i;
 const SCP_STYLE_ARG = /(^|\s)[\w.+-]+@[\w.-]+:/;
 /** An scp-style remote WITHOUT a `user@`: `10.0.0.123:repo.git`,
@@ -1257,6 +1391,11 @@ const SCP_STYLE_ARG = /(^|\s)[\w.+-]+@[\w.-]+:/;
  *  walked past both argument checks. The dotted host is what keeps this off
  *  ordinary git arguments (`--pretty=format:%H`, `HEAD:path`). */
 const BARE_HOST_PATH_ARG = /(^|\s|=)[A-Za-z0-9][\w-]*(?:\.[\w-]+)+:(?!\/\/)\S/;
+
+/** Container-escape flags. `run`/`create` are already off the allow-list, so
+ *  this is the second rail rather than the only one — it names the flag in the
+ *  refusal, and it survives someone widening the verb list later. */
+const ESCAPE_FLAG = /(^|\s)(--privileged|--net(=|\s)host|--network(=|\s)host|--pid(=|\s)host|--ipc(=|\s)host|--userns(=|\s)host|--cap-add)/;
 
 /** ⛔ `docker exec` IS UNGUARDED EGRESS AND UNGUARDED SUPERUSER SQL, and both
  *  were measured from a fully guarded process:
@@ -1274,7 +1413,7 @@ const BARE_HOST_PATH_ARG = /(^|\s|=)[A-Za-z0-9][\w-]*(?:\.[\w-]+)+:(?!\/\/)\S/;
  *  from those is closed a second way — they sit on the `qa-internal` docker
  *  network, which has no NAT to the outside (see scripts/qa/infra/up.sh). */
 const DOCKER_CONTAINER_SUBCOMMANDS = new Set([
-  "exec", "cp", "attach", "start", "stop", "kill", "rm", "restart",
+  "exec", "cp", "attach", "start", "stop", "kill", "rm", "restart", "logs",
 ]);
 const QA_CONTAINER_PREFIX = "ripple-qa-";
 
@@ -1288,33 +1427,68 @@ function dockerContainerArg(verb, after) {
   return after.find((a) => !a.startsWith("-")) ?? null;
 }
 
+const whyNotLocal = (name, verb) =>
+  KNOWN_REMOTE_VERBS[name].has(verb)
+    ? `"${name} ${verb}" reaches a remote`
+    : `"${name} ${verb}" is not a local verb, and an unrecognised verb fails closed`;
+
+const refuse = (name, spelled, why) => {
+  throw new Error(
+    `qa-preflight: child process "${name}" is refused here — ${why}. ${name} is allow-listed for LOCAL work only, as an ALLOW-LIST (round 4): git = ${[...GIT_LOCAL_VERBS].join(", ")}, ${Object.values(GIT_RESTRICTED_VERBS).map((r) => r.shape).join(", ")}; docker = ${[...DOCKER_LOCAL_VERBS].join(", ")}, network inspect/ls, and ${[...DOCKER_CONTAINER_SUBCOMMANDS].join("/")} against a ${QA_CONTAINER_PREFIX}* container. "${spelled}" is not one of them, and an unrecognised verb fails CLOSED — a deny-list has to name every remote verb forever, an allow-list does not.`,
+  );
+};
+
 function assertArgsLocal(name, argv) {
-  const network = NETWORK_SUBCOMMANDS[name];
-  if (!network) return;
+  if (name !== "git" && name !== "docker") return;
   const args = (argv || []).map(String);
-  const verb = args.find((a) => !a.startsWith("-"));
   const joined = args.join(" ");
-  const why =
-    (verb && network.has(verb) && `"${name} ${verb}" reaches a remote`) ||
-    (REMOTE_ARG.test(joined) && `an argument carries a URL`) ||
-    (SCP_STYLE_ARG.test(joined) && `an argument carries a user@host: remote`) ||
-    (BARE_HOST_PATH_ARG.test(joined) && `an argument carries a bare host:path remote`);
-  if (why) {
+  const { group, verb, rest } = parseVerb(name, args);
+  const spelled = `${name} ${[group, verb].filter(Boolean).join(" ") || "(no verb)"}`;
+
+  // The argument rails first — they catch a remote hiding in an allowed verb.
+  if (REMOTE_ARG.test(joined)) refuse(name, spelled, "an argument carries a URL");
+  if (SCP_STYLE_ARG.test(joined)) refuse(name, spelled, "an argument carries a user@host: remote");
+  if (BARE_HOST_PATH_ARG.test(joined)) refuse(name, spelled, "an argument carries a bare host:path remote");
+  if (name === "docker" && ESCAPE_FLAG.test(joined)) {
+    refuse(name, spelled, "an argument carries a container-escape flag (--privileged / --net host / --cap-add), which puts a container on the host's network below every rail in this file");
+  }
+
+  // No verb at all cannot reach anything: `git --version`, bare `docker`.
+  if (verb === null) return;
+
+  if (name === "git") {
+    const restricted = GIT_RESTRICTED_VERBS[verb];
+    if (restricted) {
+      if (!restricted.ok(rest)) refuse(name, spelled, `"git ${verb}" is allowed only as \`${restricted.shape}\``);
+      return;
+    }
+    if (!GIT_LOCAL_VERBS.has(verb)) refuse(name, spelled, whyNotLocal("git", verb));
+    return;
+  }
+
+  // docker. A management group is resolved: `container exec` === `exec`.
+  if (group === "network") {
+    if (!DOCKER_NETWORK_VERBS.has(verb)) refuse(name, spelled, `"docker network ${verb}" is not read-only, and a docker network reaches a remote`);
+    return;
+  }
+  if (group !== null && group !== "container") {
+    refuse(name, spelled, `"docker ${group} ${verb}" is a management group with no allowed verb here${(KNOWN_REMOTE_VERBS.docker.has(verb) ? ` — "docker ${verb}" reaches a remote` : "")}`);
+  }
+  if (DOCKER_CONTAINER_SUBCOMMANDS.has(verb)) {
+    const container = dockerContainerArg(verb, rest);
+    if (container && container.startsWith(QA_CONTAINER_PREFIX)) return;
     throw new Error(
-      `qa-preflight: child process "${name}" is refused here — ${why}. ${name} is allow-listed for LOCAL work only (git rev-parse/ls-files/--version, docker exec/ps/start/stop on ripple-qa-* containers); "${name} ${verb ?? ""}" is unguarded egress, exactly like curl. Allowed ${name} verbs are every one NOT in: ${[...network].join(", ")}.`,
+      `qa-preflight: "docker ${verb} ${container ?? "(no container named)"}" is refused — a docker container subcommand may only target a ${QA_CONTAINER_PREFIX}* container. "${container ?? "(unreadable)"}" is not one, and \`ripple-v2-db\` in particular holds the owner's ripplev2: \`docker exec ripple-v2-db psql -U postgres\` is a SUPERUSER session that bypasses the ripple_qa role, the REVOKE, the _qa name assertion and the Prisma constructor rail at once. (Round 4: \`docker container exec\` and \`docker --log-level info exec\` are the same command and are judged the same way.)`,
     );
   }
-  if (name !== "docker" || !verb || !DOCKER_CONTAINER_SUBCOMMANDS.has(verb)) return;
-  const container = dockerContainerArg(verb, args.slice(args.indexOf(verb) + 1));
-  if (container && container.startsWith(QA_CONTAINER_PREFIX)) return;
-  throw new Error(
-    `qa-preflight: "docker ${verb} ${container ?? "(no container named)"}" is refused — a docker container subcommand may only target a ${QA_CONTAINER_PREFIX}* container. "${container ?? "(unreadable)"}" is not one, and \`ripple-v2-db\` in particular holds the owner's ripplev2: \`docker exec ripple-v2-db psql -U postgres\` is a SUPERUSER session that bypasses the ripple_qa role, the REVOKE, the _qa name assertion and the Prisma constructor rail at once.`,
-  );
+  if (!DOCKER_LOCAL_VERBS.has(verb)) refuse(name, spelled, whyNotLocal("docker", verb));
 }
 
 function assertChildAllowed(file, argv) {
   const name = binaryName(file);
   const resolved = resolveBinaryPath(file);
+  // This repo's own sealed entry scripts — the shim that re-arms the guard.
+  if (resolved !== null && REPO_ENTRY_SCRIPTS.has(resolved)) return name;
   // ROUND 3: the toolchain allowance is judged on the RESOLVED path when there
   // is one, and it is no longer "anything under node_modules".
   const toolchain = toolchainAllowance(resolved ?? file);
@@ -1524,7 +1698,27 @@ function run(env = process.env) {
   }
 }
 
+/** ⛔ ROUND 4: THE ONE-LINE ANSWER TO "IS THE GUARD ACTUALLY IN THIS PROCESS?"
+ *
+ *  `next.config.ts` used to ask `!process.env.QA_GUARD` — PRESENCE, not the
+ *  round-3 lesson of VALUE. `env.sh` exports QA_GUARD in the same shell that a
+ *  `NODE_OPTIONS=` prefix strips the preload out of, so the predicate said
+ *  "armed" for a process with no guard in it. This is the fact itself, not a
+ *  proxy for it, and it is what the sync and hunt briefs check:
+ *
+ *    node -e 'console.log(require(process.env.QA_GUARD).guardInstalled())'
+ *
+ *  (`true` = the rails are in this process; `false` = it has none, whatever
+ *  QA_GUARD says.) */
+function guardInstalled() {
+  return Boolean(globalThis.__qaPreflightInstalled);
+}
+
 module.exports = {
+  guardInstalled,
+  parseVerb,
+  GIT_LOCAL_VERBS,
+  DOCKER_LOCAL_VERBS,
   isLoopbackHost,
   isOwnerServerPort,
   OWNER_SERVER_PORT,

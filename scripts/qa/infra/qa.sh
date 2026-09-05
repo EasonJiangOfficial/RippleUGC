@@ -7,6 +7,13 @@
 #   scripts/qa/infra/qa.sh vitest lib/__tests__/foo.test.ts
 #   scripts/qa/infra/qa.sh playwright e2e/some.spec.ts
 #   scripts/qa/infra/qa.sh tsx scripts/qa/infra/isolation-proof.mts
+#   scripts/qa/infra/qa.sh tsc --noEmit
+#   scripts/qa/infra/qa.sh node -e '…'
+#
+# ⛔ AND NEVER `NODE_OPTIONS=… <anything>` IN THIS WORKTREE: node reads that one
+# variable, so a prefix REPLACES the --require that IS the guard. The heap flag
+# lives in QA_NODE_OPTIONS (env.sh) precisely so the one command that used to
+# need a prefix — tsc — has a verb here instead.
 #
 # WHY IT EXISTS: package.json ships `test = vitest run` and `test:e2e =
 # playwright test`, both unguarded, and those are what people type. The
@@ -40,7 +47,14 @@ case "$kind" in
     # braces rather than the only rail.
     exec env NODE_OPTIONS="$QA_NODE_OPTIONS" BASE_URL="$QA_ORIGIN" npx playwright test "$@" ;;
   tsx)        exec env NODE_OPTIONS="$QA_NODE_OPTIONS" npx tsx "$@" ;;
+  # ROUND 4. `tsc` and `node` exist so nobody has a REASON to type a
+  # NODE_OPTIONS prefix — a prefix REPLACES the variable the guard lives in, so
+  # `NODE_OPTIONS=--max-old-space-size=9216 npx tsc` runs the type-check with no
+  # rails at all. The heap is in QA_NODE_OPTIONS now (env.sh), so these two
+  # inherit it: `qa.sh tsc --noEmit` is the sealed local gate.
+  tsc)        exec env NODE_OPTIONS="$QA_NODE_OPTIONS" npx tsc "$@" ;;
+  node)       exec env NODE_OPTIONS="$QA_NODE_OPTIONS" node "$@" ;;
   *)
-    echo "usage: $0 <next|worker|vitest|playwright|tsx> [args…]" >&2
+    echo "usage: $0 <next|worker|vitest|playwright|tsx|tsc|node> [args…]" >&2
     exit 2 ;;
 esac

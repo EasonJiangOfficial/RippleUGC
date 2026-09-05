@@ -17,11 +17,24 @@ import { isQaWorktree } from "./scripts/qa/guard/qa-worktree";
  * `scripts/qa/infra/qa.sh` both do. `scripts/qa/infra/up.sh` goes through the
  * same door, so the documented way to boot a lane is unaffected.
  */
-if (isQaWorktree() && !process.env.QA_GUARD) {
+/**
+ * ⛔ ROUND 4: THE PREDICATE IS THE GUARD ITSELF, NOT `QA_GUARD`'S PRESENCE.
+ *
+ * This line was `!process.env.QA_GUARD` — presence, exactly the mistake round 3
+ * fixed for BASE_URL and repeated here. `env.sh` exports QA_GUARD, and a
+ * caller's `NODE_OPTIONS=--max-old-space-size=9216` prefix REPLACES the
+ * `--require` while leaving QA_GUARD behind, so the rail read "armed" for a
+ * process with no guard in it. Measured: `QA_GUARD present = true` with
+ * `guard installed = false`. `globalThis.__qaPreflightInstalled` is set by the
+ * guard's own installEgressGuard(), so it cannot be true without the rails.
+ */
+if (isQaWorktree() && !(globalThis as { __qaPreflightInstalled?: boolean }).__qaPreflightInstalled) {
   throw new Error(
     [
-      "next refused to start: this is a sealed QA worktree (.env.qa is present) and QA_GUARD is not set,",
-      "so the egress guard is not preloaded and this server would reach the real internet.",
+      "next refused to start: this is a sealed QA worktree (.env.qa is present) and the egress",
+      "guard is NOT installed in this process, so this server would reach the real internet.",
+      `(QA_GUARD is ${process.env.QA_GUARD ? "set" : "unset"} — that variable is not the rail. A`,
+      " NODE_OPTIONS= prefix replaces the --require that is.)",
       "",
       "  Boot a lane:            scripts/qa/infra/up.sh",
       "  Or one process by hand: scripts/qa/infra/qa.sh next dev",

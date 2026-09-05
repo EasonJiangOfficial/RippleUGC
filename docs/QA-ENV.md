@@ -6,6 +6,44 @@ its own island. The later lanes fill in the sections marked **TBD by lane**; a
 section that still says TBD is a section nothing has proven yet, and no hunter may
 start against it.
 
+---
+
+## ⛔ NEVER SET `NODE_OPTIONS` IN THIS WORKTREE. ⛔
+
+**The guard lives in `NODE_OPTIONS`.** `env.sh` sets it with a plain
+assignment, and a caller's prefix — `NODE_OPTIONS="…" some-command` — **REPLACES
+it**. There is no error and no banner; the process simply runs with the real
+internet in reach. Measured in a fully sealed shell:
+
+```
+. scripts/qa/infra/env.sh && NODE_OPTIONS="--max-old-space-size=9216" npx tsx -e '<net.connect 10.0.0.123:5599>'
+  -> guard installed = false   /   tsx CONNECTED to LAN sink
+  -> the sink logged: TCP conn from 10.0.0.123 / TCP recv 18 bytes: "tsx-heapflag-probe"
+```
+
+Raising a heap limit does not read like taking a safety rail off, which is why
+this is its own heading. **You never need to.** Round 4 removed every reason:
+
+| If you were going to type | Type this instead |
+|---|---|
+| `NODE_OPTIONS=--max-old-space-size=… npx tsc --noEmit` | `scripts/qa/infra/qa.sh tsc --noEmit` (or `npm run qa:tsc`) |
+| `npx tsx script.ts` | `scripts/qa/infra/qa.sh tsx script.ts` (or `npm run qa:tsx -- script.ts`) |
+| `node -e '…'` | `scripts/qa/infra/qa.sh node -e '…'` (or `npm run qa:node -- -e '…'`) |
+
+`QA_NODE_OPTIONS` already carries `--max-old-space-size=9216` — above the repo's
+own build (6144) and above CLAUDE.md's local gate (5120), so no lane needs more.
+
+**Check any process you are unsure about**, and check the FACT rather than
+`QA_GUARD` (which survives a prefix and means nothing on its own):
+
+```
+node -e 'console.log("guard installed =", globalThis.__qaPreflightInstalled === true)'
+```
+
+`true` = the rails are in this process. `false` = it has none.
+
+---
+
 ## 1. Base and branch (Lane W — done)
 
 | | |
@@ -1163,3 +1201,91 @@ lane must use the default `ripplev2_qa` database. Proven:
 | 5 | **`docker exec` into a `ripple-qa-*` container is arbitrary command execution.** | Those containers sit on `qa-internal` and have no route off this box (L2). The owner's `ripple-v2-db` cannot be reached this way at all (L3). |
 | 6 | **A Playwright test that registers its own `route(...)` and calls `route.continue()` overrides the guard's abort.** | Playwright runs handlers in reverse registration order and the guard's is registered first, so this needs a deliberately written handler — and the dead loopback proxy is still under it for anything the handler forwards. |
 | 7 | **`host.docker.internal` resolves off-loopback and that answer is trusted.** | Only the platform's own resolution is trusted; a caller-supplied `lookup` for it is vetted on its answer like every other host. |
+
+---
+
+## 14. Round 4 — the last mistake-reachable escapes
+
+The same reviewer ran a fourth pass. Eleven residues were classified
+**deliberate-only** and recorded as ceilings; **three** were reachable by
+MISTAKE, and this section closes them. Same discipline: each row names the
+command that proved it and the command that proves it closed. Every measurement
+below is from this box, against a LAN sink on `10.0.0.123` (TCP `:5599`, HTTP
+`:5600`) that logs what actually arrived.
+
+| # | What escaped, and the command that proved it | What closed it, and the command that proves it |
+|---|---|---|
+| L1 | **A `NODE_OPTIONS` prefix set for ANY OTHER REASON silently removed the guard** — and this campaign's own ground rules asked for one. Round-3 ceiling 3 covered `unset NODE_OPTIONS` ("a person taking the guard off"); **nobody reads `--max-old-space-size=9216` as taking a rail off**, and `env.sh`'s `NODE_OPTIONS` is a plain assignment a prefix REPLACES. Measured: `. scripts/qa/infra/env.sh && NODE_OPTIONS="--max-old-space-size=9216" npx tsx -e '<net.connect 10.0.0.123:5599>'` → `guard installed = false` / `tsx CONNECTED TO LAN SINK`, and the sink logged `TCP recv 18 bytes: "tsx-heapflag-probe"`. Aggravating: `qa.sh` sets `NODE_OPTIONS="$QA_NODE_OPTIONS"`, DISCARDING a heap flag, so the one safe door could not be used for the very command that needed the heap — the hunter was pushed to the bare form. | **The reason is gone, and three rails replace it** (below). `. env.sh && npx tsx <same probe>` → `guard installed = true` / `BLOCKED qa-preflight: egress to 10.0.0.123 is not allowed`. `npm run qa:tsx -- <same probe>` → the same, **even with the prefix still on the front**: `NODE_OPTIONS="--max-old-space-size=9216" npm run qa:tsx -- <probe>` → `guard installed = true` / `BLOCKED`. Sink log unchanged after every one. **The bare `NODE_OPTIONS=… npx tsx` form is STILL unguarded — stated plainly, it is now ceiling 3 below, deliberate-only.** |
+| L2 | **`{shell:true}` deleted argument vetting for `git` and `docker`.** `effectiveCommand()` began `if (options.shell) return { bin: shellHead(file), argv: words(file) }` — `words(file)` is the words of the COMMAND STRING, so with node's normal array shape `argv` came back `[]` and `assertArgsLocal` had nothing to judge. Measured, one guarded process: `spawnSync("git",["ls-remote","http://10.0.0.123:5600/shell-true-bypass"])` → `BLOCKED … "git ls-remote" reaches a remote`; the SAME call **+ `{shell:true}`** → `exit=128`, and the sink logged `HTTP GET /shell-true-bypass/info/refs?service=git-upload-pack from 10.0.0.123` — real unguarded egress to a non-loopback address. `effectiveCommand("docker",["exec","ripple-v2-db","psql","-U","postgres"],{shell:true})` → `{"bin":"docker","argv":[]}`, i.e. round-3 L3 reopened. Reachable by habit: `{shell:true}` is the reflex option on a throwaway spawn. | `effectiveCommand` **joins `file` and `args` the way the shell does** and vets the joined words. Same two commands → `SHELL:TRUE BLOCKED qa-preflight: child process "git" is refused here — an argument carries a URL` and `DOCKER shell:true BLOCKED qa-preflight: "docker exec ripple-v2-db" is refused — a docker container subcommand may only target a ripple-qa-* container`; `effectiveCommand(…,{shell:true})` now → `{"bin":"docker","argv":["exec","ripple-v2-db","psql","-U","postgres"]}`. **The sink logged nothing new.** Controls, same process: `spawnSync("git",["--version"],{shell:true})` → `exit=0 git version 2.50.1`, `spawnSync("git rev-parse --abbrev-ref HEAD",[],{shell:true})` → `exit=0 v2/qa`, and a chaining string still → `BLOCKED … chains a second command`. |
+| L3 | **The subcommand scan took the FIRST NON-DASH argument, so ordinary docker and git syntax walked past it** — including `docker container exec`, the documented modern spelling. `assertArgsLocal` did `args.find(a => !a.startsWith("-"))`, so any global flag with a SEPARATE value, or a management-command group, shifted the verb one word and skipped BOTH the network-subcommand check and the `ripple-qa-` container check. Measured verdicts (classification only for the owner's container): refused `docker exec ripple-v2-db psql`; **PASSES** `docker container exec ripple-v2-db psql`, `docker --context foo exec ripple-v2-db psql`, `docker --log-level info exec ripple-v2-db psql`, `docker --log-level info run --net=host alpine`, `docker image pull alpine`, `git -C . fetch origin`, `git -c a=b fetch origin`, `git send-email --smtp-server 10.0.0.123`. That the bypassed path really executes was proven on a QA container only: `docker container exec ripple-qa-minio sh -c 'echo BYPASS-EXECUTED'` → `exit=0 out=BYPASS-EXECUTED`. | **Real parsing, then ALLOW-LISTS.** `parseVerb()` skips a global flag that consumes the next word and resolves a management group (`container exec` === `exec`); `git` and `docker` are then judged against lists of what is ALLOWED, so an unknown verb, a new management group or a misparse fails CLOSED. Same list, after: **all refused** — `docker exec/container exec/--context foo exec/--log-level info exec ripple-v2-db`, `docker --log-level info run --net=host alpine`, `docker run --privileged`, `docker image pull`, `docker pull/create/build/push/login/compose up/system prune/network create/volume ls`, `git -C . fetch`, `git -c a=b fetch`, `git fetch/pull/push/clone/ls-remote/archive/bundle/submodule/remote/request-pull/send-email/daemon`, `git config --global`, `git worktree add`, `git stash push`, and any verb neither list names. **Still working**: `docker ps`, `docker ps -q`, `docker version`, `docker info`, `docker inspect`, `docker network ls/inspect`, `docker exec ripple-qa-minio sh -c 'echo hi'` (both spellings), `git --version`, `rev-parse`, `status`, `log`, `diff`, `show`, `add`, `commit`, `checkout`, `restore`, `switch`, `branch`, **`merge`**, `apply`, `check-ignore`, `ls-files`, `ls-tree`, `grep`, `blame`, `cat-file`, `describe`, `tag`, `config --get`, `worktree list`, `stash list`. |
+
+### The three rails that replace the reason to type `NODE_OPTIONS`
+
+Node honours `NODE_OPTIONS` and nothing else, so `tsx` and a bare `node` cannot
+be made to carry the guard from the outside. The answer is to remove every
+reason to prefix, and to key the rest off the TREE.
+
+1. **The heap flag is IN `QA_NODE_OPTIONS`.** `env.sh` now exports
+   `--require "$QA_GUARD" --max-old-space-size=9216`. Measured:
+   `scripts/qa/infra/qa.sh node -e '<v8.getHeapStatistics()>'` → `heap MB = 9312`
+   and `guard installed = true`.
+2. **`qa.sh` gained `tsc` and `node` verbs**, and `package.json` gained
+   `qa:tsx`, `qa:node`, `qa:tsc` that delegate to it. These are the only
+   documented way to run a script in this worktree. ⚠️ The guard had to be
+   taught to allow its own front door: `npm run qa:tsx` is
+   `sh -c "scripts/qa/infra/qa.sh tsx …"`, whose head is `qa.sh` — not
+   node-family, not a local tool, not under a trusted binary root — so from an
+   already-guarded `npm` the shim was REFUSED, and npm swallows a spawn error,
+   so it exited 1 in silence. `qa.sh`, `up.sh` and `down.sh` are allowed by
+   **exact resolved path**, not "any `.sh` in the repo".
+3. **Every launcher that CAN be tree-keyed now is, and checks the FACT.**
+   `next.config.ts` asked `!process.env.QA_GUARD` — PRESENCE, the same mistake
+   round 3 fixed for `BASE_URL`; `env.sh` exports `QA_GUARD` in the very shell a
+   prefix strips the preload out of, so the rail read "armed" for a process with
+   no guard in it (measured: `QA_GUARD present = true` with
+   `guard installed = false`). Both `next.config.ts` and `playwright.config.ts`
+   now key off `globalThis.__qaPreflightInstalled`, and `playwright.config.ts`
+   **installs the guard itself** the way `vitest.setup.ts` already did — it used
+   to assert only `BASE_URL`, so a prefixed run had the right target and no
+   rails.
+
+Measured, each launcher, in a process the prefix had left unguarded
+(`NODE_OPTIONS="--max-old-space-size=9216"`):
+
+| Launcher | Before the import | After |
+|---|---|---|
+| `next.config.ts` | `guard installed = false` | `REFUSED: next refused to start: … the egress guard is NOT installed in this process` |
+| `playwright.config.ts` | `guard installed = false` | `guard installed = true` |
+| `vitest.setup.ts` | — | `NODE_OPTIONS="--max-old-space-size=9216 --no-experimental-webstorage" npx vitest run scripts/qa/guard/__tests__/qa-preflight.test.ts` → the suite runs guarded |
+
+End to end: `NODE_OPTIONS="--max-old-space-size=9216" npx next dev -p 3399` →
+`⨯ Failed to load next.config.ts` / `Error: next refused to start: …`, and
+`GET :3399` → `000` (nothing listening). The documented door is unaffected:
+`scripts/qa/infra/qa.sh next dev -p 3399` → `GET :3399` → `200`, with the
+guard banner five times in the log.
+
+### The sync lane and `git fetch` — recorded, not papered over
+
+`git` is now an allow-list of LOCAL verbs, and **`git fetch` is refused**, along
+with `pull`, `push`, `clone` and `ls-remote`. `git merge` IS allowed — it is
+purely local — so the sync lane can still merge. Where the objects come from:
+
+- the sync lane merges a ref that is **already in this worktree's object store**
+  (all worktrees of this repo share one), or
+- **the orchestrator fetches for it** from outside the sealed environment, or
+- the lane merges from the owner's worktree path directly.
+
+A lane that finds it genuinely needs a fetch asks the orchestrator; it does not
+widen the guard.
+
+### Ceilings after round 4
+
+Rows 1–7 of the round-3 table stand unchanged **except row 3**, which is
+rewritten below. The eleven residues the reviewer classified deliberate-only in
+round 4 stay as they were recorded there.
+
+| # | Ceiling | The compensating rail, and why it is enough |
+|---|---|---|
+| 3 | **A caller's `NODE_OPTIONS` prefix still removes the guard from `tsx` and a bare `node`.** Node honours that one variable, so a prefix REPLACES the `--require` and there is no rail below it for a non-tree-keyed launcher. Measured, still true after round 4: `. env.sh && NODE_OPTIONS="--max-old-space-size=9216" npx tsx -e '<net.connect 10.0.0.123:5599>'` → `guard installed = false` / `CONNECTED TO LAN SINK`. | **Deliberate-only now, because all three reasons to type it are gone.** (a) The heap flag is inside `QA_NODE_OPTIONS`, above the repo's build and local-gate numbers, so no lane needs a bigger one. (b) `qa.sh tsc`/`qa.sh node`/`qa.sh tsx` and `npm run qa:tsc`/`qa:node`/`qa:tsx` force the guard back on **even with a prefix already set** (measured). (c) The rule is the first heading in this document, in bold, with the one-line check beside it. The four tree-keyed launchers — `next`, `playwright`, `vitest` and the shared DB rails — refuse or re-arm regardless of what the shell did. What remains is a person typing a prefix in front of `npx tsx`, having been told three times not to, which is the same class as `unset NODE_OPTIONS`. |
+| 8 | **`docker exec` into a `ripple-qa-*` container is still arbitrary command execution**, in both spellings (`docker exec` and `docker container exec`). | Unchanged from round 3 row 5: those containers sit on `qa-internal` with IP masquerade off and have no route off this box. Round 4 only made the two spellings judge identically. |
+| 9 | **The git allow-list is a list of verb NAMES, not of what a verb can do.** `git commit`, `git apply` and `git checkout` write to this worktree. | That is the point — the lane has to be able to work. Nothing on the list opens a socket, and `GIT_SSH_COMMAND`/`GIT_PROXY_COMMAND` are pointed at `/usr/bin/false` in `env.sh` and in every child env the guard builds, so a transport that shells out dies before it opens one. |
