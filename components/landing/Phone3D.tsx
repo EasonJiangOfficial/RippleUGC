@@ -182,6 +182,8 @@ const SCREEN_CUES = {
 } as const;
 
 const SCREEN_SRC = "/landing/devices/phone-screen.mp4";
+/** The VP9 proxy, for a browser that cannot decode the h264. */
+const SCREEN_WEBM = "/landing/devices/phone-screen.webm";
 /** Seconds of screen time per reel in the drawn feed. */
 const REEL_SECONDS = (10.5 - 2.4) / 8;
 /**
@@ -409,7 +411,21 @@ function buildScreen(tex: THREE.Texture, spec: ScreenSpec): THREE.Group {
  * are drawn on top. `<video>` takes over when the owner's recording lands at
  * `/landing/devices/phone-screen.mp4` (see `pickScreen`).
  */
-const REEL_DIR = "/landing/inspiration";
+/**
+ * The stills are the hero's own 2x tiles (webp, at most 448x796), not the
+ * source jpgs: the 9 raw jpgs were 493 KB fetched at mount on EVERY visit,
+ * including the many where the recording lands a frame later and the stills
+ * are never seen. The same 9 tiles are 229 KB.
+ *
+ * Resolution was not the reason to keep the jpgs. The screen canvas is
+ * 540x1170, so `cover()` upscales anything under ~660px wide — and 8 of these
+ * 9 sources are 480px or narrower, i.e. they were ALREADY being upscaled. Only
+ * `52.jpg` (1080x1920, 175 KB on its own) loses real detail here, in a
+ * fallback that the recording replaces, so it is not the picture anyone is
+ * meant to study. The 2x tiles never upscale: `scripts/build-landing-tiles.mts`
+ * caps a small source at its own size (see `__tests__/landing-tiles-guard`).
+ */
+const REEL_DIR = "/landing/inspiration/tiles/2x";
 const REELS = [
   ["04.jpg", "rojeru_", "13.3M"],
   ["12.jpg", "alfonsostudy", "5.1M"],
@@ -440,7 +456,7 @@ class ReelScreen {
     this.imgs = REELS.map(([file]) => {
       const im = new Image();
       im.decoding = "async";
-      im.src = `${REEL_DIR}/${file}`;
+      im.src = `${REEL_DIR}/${file.replace(/\.jpg$/, ".webp")}`;
       im.onload = () => {
         this.last = -1;
       };
@@ -788,25 +804,30 @@ class InterludeScreen {
 /** The owner's recording, if it has landed (a scroll-scrubbed VideoTexture). */
 async function pickScreen(): Promise<{ texture?: THREE.Texture; video?: HTMLVideoElement }> {
   try {
-    const head = await fetch(SCREEN_SRC, { method: "HEAD" });
+    const video = document.createElement("video");
+    // The recording (h264) when the browser decodes it, else the VP9 proxy
+    // (Playwright's Chromium, which is also how the proofs run). ONE `src`,
+    // not `<source>` children, and no `crossOrigin` on a same-origin file:
+    // measured 2026-09-03, the `<source>` form left the GL upload with
+    // "texImage2D: no video" (a black screen) although the element itself
+    // reported readyState 4 and the right currentTime.
+    //
+    // ⚠️ THE PICK COMES BEFORE THE PROBE. It used to `HEAD` the mp4 whatever
+    // the browser could play, so a VP9-only browser touched a 5.5 MB file it
+    // would never decode; now the probe and the load name the same URL.
+    const src = video.canPlayType("video/mp4") ? SCREEN_SRC : SCREEN_WEBM;
+    const head = await fetch(src, { method: "HEAD" });
     if (head.ok && /video/.test(head.headers.get("content-type") ?? "")) {
-      const video = document.createElement("video");
       video.muted = true;
       video.playsInline = true;
+      // `auto`, and NO `<link rel=preload as=video>` beside it. The link
+      // named the mp4 unconditionally while `src` could be the webm, and even
+      // when they agreed the two were separate fetches: measured 2026-09-04,
+      // the recording arrived TWICE in one run of three. The element's own
+      // `preload="auto"` already asks for the bytes as early, and the phone
+      // only mounts when it is near, so "as early" is now late enough.
       video.preload = "auto";
-      // The recording (h264) when the browser decodes it, else the VP9 proxy
-      // (Playwright's Chromium, which is also how the proofs run). ONE `src`,
-      // not `<source>` children, and no `crossOrigin` on a same-origin file:
-      // measured 2026-09-03, the `<source>` form left the GL upload with
-      // "texImage2D: no video" (a black screen) although the element itself
-      // reported readyState 4 and the right currentTime.
-      video.src = video.canPlayType("video/mp4") ? SCREEN_SRC : SCREEN_SRC.replace(/\.mp4$/, ".webm");
-      // Ask for the bytes early — the first seek waits on them otherwise.
-      const link = document.createElement("link");
-      link.rel = "preload";
-      link.as = "video";
-      link.href = SCREEN_SRC;
-      document.head.appendChild(link);
+      video.src = src;
       video.load();
       if (process.env.NODE_ENV !== "production") {
         (window as unknown as { __phone3dVideo?: HTMLVideoElement }).__phone3dVideo = video;

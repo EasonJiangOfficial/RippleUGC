@@ -149,14 +149,19 @@ describe("the hero renders every scraped thumbnail", () => {
       document.querySelectorAll<HTMLImageElement>("img"),
     ).map((el) => decodeURIComponent(el.getAttribute("src") ?? ""));
 
-    // next/image rewrites the src through the optimiser, so match on the
-    // filename rather than on the whole URL.
+    // ⚠️ THE TILE IS A WEBP, NOT THE SOURCE JPG. The hero came off
+    // `next/image` on 2026-09-04 (owner: *"how would you optimizie all this
+    // for speed"*) and draws `tiles/1x/<name>.webp` with a 2x srcSet, so
+    // matching on `<name>.jpg` matches nothing — see
+    // `components/landing/__tests__/hero-rivers-tiles.test.ts`.
     for (const file of RIVER_FILES) {
+      const tile = file.replace(/\.jpg$/, ".webp");
       // Exactly twice: once per copy of the duplicated strip, never more,
       // which is the render-level restatement of the no-repeat rule.
       expect(
-        imgs.filter((src) => src.includes(`/landing/inspiration/${file}`))
-          .length,
+        imgs.filter((src) =>
+          src.includes(`/landing/inspiration/tiles/1x/${tile}`),
+        ).length,
         `${file} is not on screen exactly twice`,
       ).toBe(2);
     }

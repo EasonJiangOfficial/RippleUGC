@@ -260,6 +260,13 @@ export function StatementWaves() {
   // The sticker hides on the hand-off frame; a boolean because `opacity` on
   // the sticker must be a hard 0/1, never a fade, or the 3D phone would sit
   // over a ghost of itself.
+  //
+  // ⚠️ IT HIDES FOR THE 3D PHONE, NOT FOR THE SCROLL POSITION — see
+  // `hidden={phoneHidden && phone3dLive}` below. Measured 2026-09-04 on the
+  // baseline, scrolling to the hand-off with the phone's assets clamped to
+  // Fast 3G: `data-phone3d` unset, sticker opacity 0. Nothing at all in the
+  // slot. The sticker now holds until the phone's first frame, which is the
+  // same rule the no-WebGL visitor has always wanted.
   const [phoneHidden, setPhoneHidden] = useState(false);
   useMotionValueEvent(exit, "change", (v) =>
     setPhoneHidden(v > STATEMENT_PHONE_HANDOFF),
@@ -374,7 +381,7 @@ export function StatementWaves() {
                 sticker={STICKERS.phone}
                 reduced={reduced}
                 phone
-                hidden={phoneHidden}
+                hidden={phoneHidden && phone3dLive}
                 live={phone3dLive}
                 overlap="end"
               />

@@ -18,6 +18,7 @@ import dynamic from "next/dynamic";
 import CheckerFlip from "@/components/landing/CheckerFlip";
 import FeatureCards from "@/components/landing/FeatureCards";
 import HallOfFame from "@/components/landing/HallOfFame";
+import { useNearViewport, whenIdle } from "@/components/landing/warm-ahead";
 import UnderwaterGrid from "@/components/landing/UnderwaterGrid";
 import Testimonials from "@/components/landing/Testimonials";
 import { SmoothScroll } from "@/components/landing/SmoothScroll";
@@ -191,6 +192,46 @@ function LandingPageBody() {
   // IntersectionObserver on the hero, written straight onto the element as
   // `data-at-top`, so there is no React state, no scroll listener and no
   // conditional className. CSS owns every visual consequence.
+  /* ── THE PHONE WAITS FOR THE MAIN THREAD ─────────────────────────────
+     The 3D phone is three.js (491 KB of chunk), an unpacked glTF (916 KB)
+     and 9 fallback stills, and it used to ask for all of it during
+     hydration, shoulder to shoulder with the hero. Measured 2026-09-04 by
+     mounting nothing in its place: 723 KB and 848 ms of long tasks in the
+     first 8 s, and the LCP median moved 2220 -> 728 ms. Owner: *"Okay stream
+     and warm ahead then."*
+
+     ⚠️ THE SCROLL-DISTANCE GATE IS THE INSURANCE, NOT THE SAVING, AND THE
+     ARITHMETIC IS WHY. `phoneNear` watches the STATEMENT — the phone's first
+     duty is that section's sticker slot, and it has to be drawing before the
+     statement's exit begins or the hand-off has nothing to hand to. But the
+     hero is exactly one viewport tall, so the statement's top is 1.0
+     viewport down and its exit begins 1.8 viewports down: 1.5 viewports of
+     lead covers both from a standing start, at EVERY viewport size. Measured,
+     not assumed — the observer reports near on its first callback on every
+     screen this page has. It is kept because it is the correct thing to
+     watch the day the hero gets shorter or the phone's first pose moves;
+     it is not what makes this load cheaper.
+
+     What makes it cheaper is `idle`: the phone mounts at the first quiet
+     moment of the main thread, or 2 s in at the latest, so three.js and the
+     model can never be what the visitor is waiting for during first paint.
+     A visitor scrolling at speed still needs ~1.8 viewports — about 1.8 s at
+     a natural 1,000 px/s — before the phone owes anyone a frame, and the
+     sticker holds the slot until its first frame lands either way (see
+     `data-phone3d` in StatementWaves.tsx).
+
+     ⛔ NO SPECULATIVE WARM QUEUE FOR THE MODEL. Warming it would have to
+     start at the same idle tick that mounts the phone, so the warm fetch and
+     the loader would be racing for one file; `public/` is served
+     `cache-control: public, max-age=0`, so the second of the pair is a
+     revalidation, not a hit. The bytes are already off the critical path
+     once the mount is. */
+  const statementRef = useRef<HTMLDivElement>(null);
+  const statementNear = useNearViewport(statementRef, 1.5);
+  const [idle, setIdle] = useState(false);
+  useEffect(() => whenIdle(() => setIdle(true), 2000), []);
+  const phoneNear = statementNear && idle;
+
   const navRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const nav = navRef.current;
@@ -503,6 +544,9 @@ function LandingPageBody() {
           second section. The background should be completely white. with
           textured waves in the background, And large text on screen"*. Plain
           flow, white ground; everything it needs lives in the component. */}
+      {/* Zero height, zero margin: it exists only so the phone's gate above
+          has a box to observe at the statement's top edge. */}
+      <div ref={statementRef} aria-hidden="true" />
       <StatementWaves />
 
       {/* ── SECTION 3: the word stack ──────────────────────────────
@@ -535,8 +579,10 @@ function LandingPageBody() {
           and the transition the flood exists for is gone. */}
       <BrandRibbon />
       {/* The one real 3D phone: a fixed canvas above every section, driven by
-          scrollY. See components/landing/Phone3D.tsx. */}
-      <Phone3D />
+          scrollY. See components/landing/Phone3D.tsx. It is `position: fixed`,
+          so WHERE it mounts in this tree has never mattered; WHEN it mounts
+          now does — see `phoneNear` above. */}
+      {phoneNear && <Phone3D />}
       {/* Blue → white: the checkerboard flip (owner, 2026-09-03). Pins on the
           pixel the ribbon unpins and ends on flat white for the pricing section. */}
       <CheckerFlip />
