@@ -121,6 +121,33 @@ it writes `lessonIds` only. Before that script is used again, make it write the 
 the writer agree. This is the general hazard of one shared local database and two branches with
 different parsers.
 
+⛔ **AND ITS `NO_LESSONS` LIST WOULD NOW STRIP TWO REAL VIDEOS.** On
+`wip/roadmap-course-page` the script holds `const NO_LESSONS = ["accounts", "discord"]`, and it
+CONVERGES — it clears the lesson fields of every step named there. Both of those steps now carry
+a video the owner supplied by hand (below). Running it unchanged deletes both attachments.
+**Remove `"accounts"` and `"discord"` from `NO_LESSONS` and add both slugs to `MAPPING` before
+that script is ever run again.**
+
+### The two videos the owner supplied by hand — DONE (rulings 8 and 10)
+Both arrived as huge screen recordings and both were transcoded to match the existing lessons
+(reference `campaign-boosted-vs-normal`: 2444x1440 / 21 MB) before upload, which is what
+`videoTranscodeStatus: "SKIPPED"` asserts. Uploaded through the app's own lesson path into the
+platform course, and attached with BOTH `lessonId` and `lessonIds`.
+
+| step | source | shipped | lesson id | title |
+|---|---|---|---|---|
+| `discord` | 3598x2110, 176 MB, 118.8 s | 2484x1440, 15.4 MB | `cmtouiohp0001s5169zv5yyza` | Joining the Ripple Discord |
+| `accounts` | 3598x2110, 194 MB, 155.2 s | 2456x1440, 19.6 MB | `cmtoulx7a0001s5zsvg7vbkjs` | Connecting your social media accounts |
+
+⚠️ **Ruling 10 SUPERSEDES the earlier "accounts carries no video".** The 11:10 handoff and the
+roadmap brief both said the accounts step keeps none because its own live predicate completes
+it. The owner then handed over `Connecting Social Media accounts.mp4` for exactly that step, so
+it now has one. All EIGHT steps carry a video; none is video-less.
+
+Verified through the page's own loader on the owner's account — every step `SIGNED`:
+discord ▶119s · campaign ▶204s · accounts ▶155s · inspiration ▶343s · editing ▶162s ·
+credits ▶238s · finances ▶87s · publish ▶218s.
+
 ### The Discord onboarding video — DONE (ruling 8)
 `/Users/easonjiangabc/Desktop/Discord.mp4` was 3598×2086 / 176 MB / 118.8 s, far heavier than
 the other lessons (reference `campaign-boosted-vs-normal`: 2444×1440 / 21 MB). Transcoded to
@@ -157,6 +184,8 @@ empty. Verified through the same server loader the sidebar reads.
 7. *"delete those 10"* (the duplicate Discord channels — done)
 8. `/Users/easonjiangabc/Desktop/Discord.mp4` → *"use this video for the discord step on
    onboarding"* (DONE — §1)
+10. `/Users/easonjiangabc/Desktop/Connecting Social Media accounts.mp4` -> *"use this video for
+    the connecting social media accounts"* (DONE - §1; SUPERSEDES "accounts carries no video")
 9. *"Standardize the language: it's boosted UGC deal and boosted posting. There's no premium
    posting, premium whatever, or usually premium campaign, boosted campaign."* (NOT started —
    §4; 2,195 hits across 100 files)
