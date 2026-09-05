@@ -26,10 +26,28 @@
  * the defects.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { PrismaClient } from "@prisma/client";
 import { createFakeMarketplacePrisma } from "@/lib/editor/__tests__/fake-marketplace-prisma";
 
 const fake = createFakeMarketplacePrisma();
 const fakeRef = fake;
+
+/**
+ * ONE CONTAINED CAST, and it is the convention this harness already uses on
+ * itself: `createFakeMarketplacePrisma().client` is deliberately typed
+ * `Record<string, unknown>` because the fake implements a SUBSET of the Prisma
+ * surface (see the docblock on its own `tx` cast in
+ * `lib/editor/__tests__/fake-marketplace-prisma.ts`). Without this, every read
+ * through it is `unknown` (TS18046) and it cannot be passed to the production
+ * helpers below, whose parameter is `typeof prisma | Prisma.TransactionClient`
+ * (TS2345).
+ *
+ * ⚠️ It is NOT a claim that the fake satisfies the whole client, and it weakens
+ * no assertion: the calls below still run against the fake's real in-memory
+ * implementations, and a model the fake does not implement still fails at
+ * runtime exactly as before.
+ */
+const db = fake.client as unknown as PrismaClient;
 
 vi.mock("@/lib/prisma", () => ({
   get prisma() {
@@ -100,7 +118,7 @@ describe("editing-intake-02 — auto-editing switched OFF must refuse every subm
     // charged for an editing request (the page they would read it on redirects
     // them to /posts/create, and the queue reports visible:false).
     expect(res.ok).toBe(false);
-    expect((await fake.client.creditAccount.findUnique({ where: { userId: "u_off" } }))?.balanceCredits.toNumber()).toBe(20);
+    expect((await db.creditAccount.findUnique({ where: { userId: "u_off" } }))?.balanceCredits.toNumber()).toBe(20);
     expect(fake.editRequests.size).toBe(0);
   });
 });
@@ -139,22 +157,22 @@ describe("editing-intake-03 — the trial cap counts only edits raised ON the tr
 
   it("control — a fresh trial account has all five edits available", async () => {
     await seedLapsedThenTrial("u_fresh", 0);
-    expect(await remainingTrialEdits("u_fresh", fake.client)).toBe(TRIAL_FREE_EDITS);
+    expect(await remainingTrialEdits("u_fresh", db)).toBe(TRIAL_FREE_EDITS);
   });
 
   it("editing-intake-03 — six edits paid for BEFORE the trial leave the trial with five, not zero", async () => {
     await seedLapsedThenTrial("u_lapsed", 6);
-    const user = await fake.client.user.findUnique({
+    const user = await db.user.findUnique({
       where: { id: "u_lapsed" },
       select: { stripeSubscriptionId: true, trialEndsAt: true, plan: true },
     });
-    const verdict = await assertTrialEditBudget(fake.client, "u_lapsed", user, new Date());
+    const verdict = await assertTrialEditBudget(db, "u_lapsed", user, new Date());
     // INVARIANT: the five-edit subsidy is a bound on Ripple's editor spend on
     // THIS trial; requests charged in full on a paid plan a month earlier were
     // never subsidised and cannot consume it. Today `used` is 6 and the creator
     // is told "you have used all 5".
     expect(verdict.subsidised).toBe(true);
     expect(verdict.allowed).toBe(true);
-    expect(await remainingTrialEdits("u_lapsed", fake.client)).toBe(TRIAL_FREE_EDITS);
+    expect(await remainingTrialEdits("u_lapsed", db)).toBe(TRIAL_FREE_EDITS);
   });
 });
