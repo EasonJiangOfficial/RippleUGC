@@ -62,6 +62,14 @@ const finished = buildCreatorOnboardingRoadmap({
   plannedPostCount: 1,
   publishedPostCount: 1,
   inspirationVisited: true,
+  // ⛳ ADDED 2026-09-05 for the two steps the owner's videos brought with them
+  // (*"you might need to make more steps on onboarding for some of these"* —
+  // `credits.mp4`, `finances.mp4`), which is exactly the upkeep the comment
+  // above this fixture asks for. "finances" applies to every plan; "credits" is
+  // skipped on FREE (unmetered) but is set here so the fixture states the whole
+  // world rather than relying on a plan default.
+  creditsVisited: true,
+  financesVisited: true,
 });
 
 describe("the four surfaces the owner named are gated on a connected account", () => {
@@ -194,6 +202,11 @@ describe("creatorOnboardingUnfinished reads the predicates, never a flag", () =>
       // a second, unrelated reason and the case would no longer prove that a
       // SKIPPED discord step cannot hold the roadmap open.
       inspirationVisited: true,
+      // ⛳ ADDED 2026-09-05, same upkeep again, for the two steps the owner's
+      // videos brought with them (`credits.mp4`, `finances.mp4`). The fixture
+      // has to mean "done with everything EXCEPT the step under test".
+      creditsVisited: true,
+      financesVisited: true,
       discordJoinConfigured: false,
       discordJoined: false,
     });
@@ -211,6 +224,11 @@ describe("creatorOnboardingUnfinished reads the predicates, never a flag", () =>
       // indeterminate discord step must be the ONLY thing outstanding, or
       // `creatorOnboardingUnfinished` being false proves nothing about it.
       inspirationVisited: true,
+      // ⛳ ADDED 2026-09-05, same upkeep again, for the two steps the owner's
+      // videos brought with them (`credits.mp4`, `finances.mp4`). The fixture
+      // has to mean "done with everything EXCEPT the step under test".
+      creditsVisited: true,
+      financesVisited: true,
       discordJoinConfigured: true,
       discordJoined: false,
       discordIndeterminate: true,
@@ -230,6 +248,11 @@ describe("creatorOnboardingUnfinished reads the predicates, never a flag", () =>
       // open" to mean anything — an unfinished inspiration step would have
       // held it open by itself and hidden whether publish does.
       inspirationVisited: true,
+      // ⛳ ADDED 2026-09-05, same upkeep again, for the two steps the owner's
+      // videos brought with them (`credits.mp4`, `finances.mp4`). The fixture
+      // has to mean "done with everything EXCEPT the step under test".
+      creditsVisited: true,
+      financesVisited: true,
     });
     expect(r.steps.find((s) => s.id === "publish")!.completed).toBe(false);
     expect(creatorOnboardingUnfinished(r)).toBe(false);

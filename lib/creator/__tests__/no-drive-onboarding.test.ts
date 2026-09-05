@@ -111,7 +111,14 @@ describe("no roadmap, for any tier or signal shape, contains a Drive step", () =
     const shapes = new Set(
       combos.map(({ plan, over }) =>
         buildCreatorOnboardingRoadmap(signals(over), plan)
-          .steps.filter((s) => s.id !== "editing")
+          // ⛳ "credits" JOINED "editing" HERE 2026-09-05. There are now TWO
+          // plan-keyed steps, keyed on different questions — does the plan
+          // include editing (`isLiteEditingLocked`), and is the plan inside the
+          // credit system (`isCreditMeteredPlan`, owner spec Q8). This case's
+          // subject is unchanged: apart from the plan-keyed steps, every tier
+          // gets a byte-identical checklist, which is what "Drive left no tier
+          // dependence behind" means.
+          .steps.filter((s) => s.id !== "editing" && s.id !== "credits")
           .map((s) => `${s.id}:${s.skipped}`)
           .join(","),
       ),
@@ -184,6 +191,12 @@ describe("the two cohorts the owner asked about", () => {
         // link Drive", and the step is PRO-only, so without it `nextStep` would
         // be "editing" for a reason having nothing to do with Drive.
         editingVisited: true,
+        // ⛳ ADDED 2026-09-05: the two steps that came with the owner's videos.
+        // This case is "a PRO creator can reach 100%", so every step that
+        // applies to PRO — and PRO is credit-metered, so both of these do — has
+        // to be satisfied for the assertion to still be about Drive.
+        creditsVisited: true,
+        financesVisited: true,
       }),
       "PRO",
     );

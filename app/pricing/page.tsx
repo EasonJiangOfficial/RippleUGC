@@ -28,6 +28,10 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { planRefusalAction } from "@/lib/plan/refusal-action";
+import {
+  parseBillingInterval,
+  type BillingInterval,
+} from "@/lib/pricing/interval";
 
 /**
  * RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md) — the in-app
@@ -50,7 +54,12 @@ import { planRefusalAction } from "@/lib/plan/refusal-action";
  * the "Already subscribed" bounce to /dashboard, and the alert() failure path.
  */
 
-type Interval = "monthly" | "yearly";
+/**
+ * ⛳ THE UNION MOVED TO lib/pricing/interval.ts (2026-09-04), because three
+ * surfaces now have to agree on it: this page, the landing cards' toggle and
+ * `app/register/page.tsx`, which forwards the choice between them.
+ */
+type Interval = BillingInterval;
 /** Upper-case tier ids, as `/api/stripe/checkout` expects them. */
 type Tier = "LITE" | "PRO" | "MAX";
 
@@ -120,7 +129,27 @@ const DELTA_FEATURES: Readonly<Record<SoldTier, readonly PlanFeature[]>> = {
 function PricingPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [interval, setInterval] = useState<Interval>("yearly");
+  /**
+   * ⛳ THE INTERVAL IS READ OFF THE URL FIRST (2026-09-04), AND YEARLY IS ONLY
+   * THE FALLBACK.
+   *
+   * It was a bare `useState<Interval>("yearly")` and this page never looked at
+   * a param, so the Monthly/Yearly toggle on the landing cards was decorative:
+   * a visitor who chose Monthly, clicked a plan and signed up arrived here on
+   * the yearly card, with no sign their answer had been dropped. The landing
+   * card carries `&interval=` now and `app/register/page.tsx` forwards it.
+   *
+   * ⚠️ YEARLY REMAINS THIS SURFACE'S OWN DEFAULT and that is unchanged — a
+   * direct visit, a bookmarked `/pricing`, or a junk `?interval=annual` all
+   * open exactly as they did. `parseBillingInterval` never guesses.
+   *
+   * ⚠️ A LAZY INITIALISER, NOT AN EFFECT. The param is on hand at the first
+   * render, so this paints the right card once instead of showing yearly and
+   * then flipping under the reader.
+   */
+  const [interval, setInterval] = useState<Interval>(() =>
+    parseBillingInterval(searchParams?.get("interval"), "yearly"),
+  );
   const [loading, setLoading] = useState<Tier | null>(null);
   const [checkoutError, setCheckoutError] = useState("");
 

@@ -91,6 +91,67 @@ describe("useNearViewport", () => {
     }
   });
 
+  it("says yes on the spot when the element is already inside the band", () => {
+    // ⛔ THE DEEP LINK. An observer's first callback waits for the browser's
+    // next rendering step, and on a page still hydrating that is ~1s away —
+    // measured as 0.8–1.5s of an on-screen underwater grid painting nothing.
+    // A box that can be measured, and is already inside the same band the
+    // rootMargin describes, is answered before the observer is ever built.
+    const io = installObserver();
+    try {
+      window.innerHeight = 800;
+      const el = document.createElement("div");
+      // 400px down the viewport, 600 tall: on screen right now.
+      el.getBoundingClientRect = () =>
+        ({ top: 400, bottom: 1000, height: 600, left: 0, right: 0, width: 300, x: 0, y: 400, toJSON: () => ({}) }) as DOMRect;
+      const ref = createRef<HTMLDivElement>();
+      (ref as { current: HTMLDivElement | null }).current = el;
+
+      const { result } = renderHook(() => useNearViewport(ref, 2));
+      expect(result.current).toBe(true);
+      // And it never built one: nothing to disconnect, nothing to wait for.
+      expect(io.instances).toHaveLength(0);
+    } finally {
+      io.restore();
+    }
+  });
+
+  it("still waits for the observer when the element is below the band", () => {
+    const io = installObserver();
+    try {
+      window.innerHeight = 800;
+      const el = document.createElement("div");
+      // Four viewports down, with a two-viewport head start: not yet.
+      el.getBoundingClientRect = () =>
+        ({ top: 3200, bottom: 3800, height: 600, left: 0, right: 0, width: 300, x: 0, y: 3200, toJSON: () => ({}) }) as DOMRect;
+      const ref = createRef<HTMLDivElement>();
+      (ref as { current: HTMLDivElement | null }).current = el;
+
+      const { result } = renderHook(() => useNearViewport(ref, 2));
+      expect(result.current).toBe(false);
+      expect(io.instances).toHaveLength(1);
+    } finally {
+      io.restore();
+    }
+  });
+
+  it("keeps waiting for the observer where nothing can be measured", () => {
+    // jsdom, and any element still `display: none`, measures every box as
+    // 0x0 at the origin. That must NOT read as "already here" — it would
+    // defeat the gate for every caller at once.
+    const io = installObserver();
+    try {
+      window.innerHeight = 800;
+      const ref = createRef<HTMLDivElement>();
+      (ref as { current: HTMLDivElement | null }).current = document.createElement("div");
+      const { result } = renderHook(() => useNearViewport(ref, 2));
+      expect(result.current).toBe(false);
+      expect(io.instances).toHaveLength(1);
+    } finally {
+      io.restore();
+    }
+  });
+
   it("stays true after the section leaves again", () => {
     // Work gated on this hook (a decode, a GPU upload) must never be undone.
     const io = installObserver();

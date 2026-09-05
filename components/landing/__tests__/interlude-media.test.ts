@@ -39,8 +39,10 @@ const head = (file: string, n: number) => [...readFileSync(join(DIR, file)).suba
 /** The three, in the order the interludes run. `posting` covers warmup + posting. */
 const ASSETS = [
   { file: "ideation", key: "ideation", animated: true },
-  // Owner, 2026-09-04: the still baby was swapped for a flame ("use this instead"), so all three move.
-  { file: "editing", key: "editing", animated: true },
+  // Owner, 2026-09-05: "replace this on editing with the old one and use this
+  // gif on the auto warmup and posting" — the flame moved to `posting` and
+  // `editing` is the earlier still again, so it is the WebP and nothing else.
+  { file: "editing", key: "editing", animated: false },
   { file: "posting", key: "warmupPosting", animated: true },
 ] as const;
 
@@ -157,11 +159,11 @@ describe("the box is a card on the water, above the heading", () => {
   });
 
   it("crops object-cover at each picture's own focal point, never past its edges", () => {
-    // The pirate is 292x480 and only 38% of its height fits a 16:10 box; at
-    // 0.5 that is his nose and none of the map he is drawing.
+    // The still's caption sat half under the bottom edge at centre; 0.6 brings
+    // it up whole. (Was 0.58 for the pirate, who left with the 09-05 swap.)
     expect(screen).toContain("const s = Math.max(w / sw, h / sh);");
     expect(screen).toContain("const dy = Math.min(y, Math.max(y + h - dh, y + h / 2 - media.focal * dh));");
-    expect(screen).toMatch(/focal: 0\.58/);
+    expect(screen).toMatch(/focal: 0\.6/);
   });
 
   it("draws nothing until the element has a frame to give", () => {

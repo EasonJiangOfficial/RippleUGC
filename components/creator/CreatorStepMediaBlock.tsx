@@ -19,10 +19,25 @@ import type { CreatorStepMedia } from "@/lib/creator/onboarding-roadmap-shared";
  *
  * Every URL here can be `null` (no asset OR signing failed). Each section
  * simply does not render. If NOTHING resolved, the whole block returns null.
+ *
+ * ⛳ `showVideo` IS OFF WHENEVER THE STEP HAS A GATING VIDEO (2026-09-04). The
+ * sequence's player is `CreatorStepVideo`, which plays the SAME lesson through
+ * the creator video routes so the watch can be banked and the step can finish.
+ * Rendering this block's own `<video>` beside it would put two players of one
+ * lesson in one row, and only one of them would count. So the card passes
+ * `showVideo={!step.video}` and this block falls back to what it is for:
+ * the PDF, the notes, the links and the library files under the player.
  */
-export function CreatorStepMediaBlock({ media }: { media: CreatorStepMedia }) {
+export function CreatorStepMediaBlock({
+  media,
+  showVideo = true,
+}: {
+  media: CreatorStepMedia;
+  showVideo?: boolean;
+}) {
+  const video = showVideo ? media.videoUrl : null;
   const hasAnything =
-    !!media.videoUrl ||
+    !!video ||
     !!media.pdfUrl ||
     !!media.textContent ||
     media.links.length > 0 ||
@@ -44,9 +59,9 @@ export function CreatorStepMediaBlock({ media }: { media: CreatorStepMedia }) {
         )}
       </p>
 
-      {media.videoUrl && (
+      {video && (
         <video
-          src={media.videoUrl}
+          src={video}
           controls
           preload="metadata"
           playsInline

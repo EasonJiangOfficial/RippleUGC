@@ -100,7 +100,16 @@ describe("CreatorOnboardingRoadmapCard", () => {
     render(<CreatorOnboardingRoadmapCard compact />);
 
     expect(screen.getByText("Getting started")).toBeInTheDocument();
-    expect(screen.getByText("Connect your accounts")).toBeInTheDocument();
+    // UPDATED 2026-09-04 — this used to assert "Connect your accounts", i.e.
+    // that compact mode listed EVERY outstanding step. It does not any more:
+    // owner, *"I don't want the onboarding thing to look kind of bloated"*, so
+    // the dense placement names the CURRENT step and nothing else. The property
+    // this case exists for is unchanged and is what is asserted: the card is
+    // still on screen with work outstanding, instead of vanishing the moment
+    // focusMode cleared.
+    expect(screen.getByTestId("roadmap-compact-current")).toHaveTextContent(
+      "Publish your first video",
+    );
   });
 
   it("hides in compact mode when onboarding complete", () => {
@@ -186,7 +195,14 @@ describe("CreatorOnboardingRoadmapCard", () => {
   };
 
   it("renders a step's video, PDF, notes, links and library files", () => {
-    mockHook.mockReturnValue({ roadmap: withMedia, loading: false, reload: vi.fn() });
+    // UPDATED 2026-09-04: material lives INSIDE the open row now, and only one
+    // row is open at a time. `accounts` is the step carrying the media, so it
+    // is the step this case puts the creator on.
+    mockHook.mockReturnValue({
+      roadmap: { ...withMedia, nextStep: withMedia.steps[1] },
+      loading: false,
+      reload: vi.fn(),
+    });
     const { container } = render(<CreatorOnboardingRoadmapCard />);
 
     expect(screen.getByTestId("step-media-lesson-1")).toBeInTheDocument();
@@ -201,7 +217,11 @@ describe("CreatorOnboardingRoadmapCard", () => {
   });
 
   it("keeps material off the dense inline card", () => {
-    mockHook.mockReturnValue({ roadmap: withMedia, loading: false, reload: vi.fn() });
+    mockHook.mockReturnValue({
+      roadmap: { ...withMedia, nextStep: withMedia.steps[1] },
+      loading: false,
+      reload: vi.fn(),
+    });
     render(<CreatorOnboardingRoadmapCard compact />);
     expect(screen.queryByTestId("step-media-lesson-1")).toBeNull();
   });
@@ -227,7 +247,11 @@ describe("CreatorOnboardingRoadmapCard", () => {
           : s,
       ),
     };
-    mockHook.mockReturnValue({ roadmap: empty, loading: false, reload: vi.fn() });
+    mockHook.mockReturnValue({
+      roadmap: { ...empty, nextStep: empty.steps[1] },
+      loading: false,
+      reload: vi.fn(),
+    });
     const { container } = render(<CreatorOnboardingRoadmapCard />);
 
     expect(screen.queryByTestId("step-media-lesson-2")).toBeNull();

@@ -473,10 +473,20 @@ function creditsCell(tier: "LITE" | "PRO" | "MAX"): string | boolean {
  * explained what the free rail is, so the word could not simply be deleted:
  * the sentence had to say what the rail DOES instead of how it is plumbed.
  */
-export const PLAN_RAILS_SUMMARY =
+/**
+ * ⛳ SPEC Q8 — THE CREDIT SENTENCE IS SPLIT OFF, NOT REWRITTEN. A creator
+ * outside the credit system (LITE) must never be shown credit copy, and the
+ * UGC deal wizard's Step 1 renders this summary to everybody. So the three
+ * facts that are true for every creator live here, and the credit sentence is
+ * appended below. `PLAN_RAILS_SUMMARY` is byte-identical to what it always
+ * was, so every surface that renders the whole thing is untouched.
+ */
+export const PLAN_RAILS_SUMMARY_NO_CREDITS =
   "Automatic posting is free on every plan, and it needs an account that is " +
   "already warmed up, because it does not warm one up for you. " +
-  `${BOOSTED_BENEFIT_HEADLINE} Credits are only for hands-on posting and for editing.`;
+  BOOSTED_BENEFIT_HEADLINE;
+
+export const PLAN_RAILS_SUMMARY = `${PLAN_RAILS_SUMMARY_NO_CREDITS} Credits are only for hands-on posting and for editing.`;
 
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {

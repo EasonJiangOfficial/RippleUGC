@@ -235,8 +235,17 @@ export function isStale(answeredAt: string, now: number = Date.now()): boolean {
    back to MONTHLY, which is the owner's default.
    ══════════════════════════════════════════════════════════════════════════ */
 
-/** The two ways this product bills. Mirrors `/pricing`'s own `Interval`. */
-export type BillingInterval = "monthly" | "yearly";
+/**
+ * The two ways this product bills.
+ *
+ * ⛳ RE-EXPORTED, NOT RESTATED (2026-09-04). It was spelled out here AND in
+ * `app/pricing/page.tsx` as a local `Interval`, and the day the landing
+ * toggle started travelling in the URL a third copy would have appeared in
+ * `app/register/page.tsx`. lib/pricing/interval.ts owns the union and the
+ * parser that validates a URL param against it.
+ */
+export type { BillingInterval } from "@/lib/pricing/interval";
+import type { BillingInterval } from "@/lib/pricing/interval";
 
 /** Precedent: `ripple.earnings.answers`, `ripple.editor.locale`. */
 export const INTERVAL_KEY = "ripple.pricing.interval";

@@ -62,7 +62,7 @@ import {
   Instagram,
   Youtube,
 } from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { TikTokIcon, FacebookIcon } from "@/components/ui/PlatformIcon";
 import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 import type { VideoLeg } from "@/lib/landing/earnings-flow";
 
@@ -78,6 +78,18 @@ export function GraphicHeading({ children }: { children: React.ReactNode }) {
     </p>
   );
 }
+
+/**
+ * How much of a leg Ripple must cover before the bar draws the tick on it.
+ *
+ * ⛳ A RENDERING THRESHOLD, NOT A RATE. Editing is metered, so a real answer
+ * set covers 2% of the edit leg — a 4px sliver of a 500px bar. Drawn with a
+ * tick it read as a stray glyph floating on a border, and the legend's accent
+ * outline beside it claimed "Ripple does this" about a leg Ripple barely
+ * touches. Under this share the ghost slice is still drawn (the total has to
+ * add up) but it makes no claim.
+ */
+const CLAIM_MIN_SHARE = 0.2;
 
 /** White at N% on the loud plate. The one tint idiom this file uses. */
 function ink(percent: number): string {
@@ -100,30 +112,109 @@ function ink(percent: number): string {
  * would draw a full-width bar for a ten-minute video and say the opposite of
  * what the graphic is for.
  *
- * ⚠️ THE MINUTE LABEL LIVES IN THE LEGEND, NOT IN THE SEGMENT. A five-minute
- * leg of a twenty-minute video is 25% of the bar, which at 390px is ~70px and
- * fine — but a one-minute leg is 14px and would clip its own number. The
- * legend carries name + minutes once, at a size that is always legible, and
- * the bar carries proportion. `title` puts the pair back on hover for a
- * pointer user, and `aria-hidden` keeps the bar out of the a11y tree because
- * the legend already said all of it.
+ * ⛳ THE LEGEND ROW IS DELETED, AND THE LABELS SIT ON THE SEGMENTS (2026-09-04).
+ *
+ * It carried a four-item key — "Find ideas 10 min / Film 10 min / Edit 15 min
+ * / Warm up and post 10 min" — over a bar whose segments were unlabelled, so
+ * reading the graphic meant matching four swatches to four slices and holding
+ * the pairs in your head. Owner: *"everything should be understandable to the
+ * creator, the graphics and everything ... it should be easy to understand and
+ * intuitive"*. A chart you have to decode with a key is the opposite of that.
+ *
+ * ⚠️ EVERY LABEL IS **ABOVE** THE BAR ON A LEADER, NOT INSIDE THE SEGMENT, and
+ * that is the whole reason this reads at 390 as well as at 1440. A label
+ * inside its slice is legible only while the slice is wide, and the widths are
+ * the visitor's own answers: a two-minute leg of a 62-minute video is 3% of
+ * the bar, which is 11px on a phone and 29px on a desktop. Neither fits "Film
+ * 2 min", and a rule that puts SOME labels inside and some outside has to
+ * decide the threshold at a width CSS does not know. Anchored above, on a
+ * hairline leader that lands exactly on the segment's own boundary, a label is
+ * never clipped at any width and the mapping is still unambiguous.
+ *
+ * ⚠️ THE LABELS ALTERNATE BETWEEN TWO ROWS, for the same reason. Four labels
+ * across one line collide the moment two adjacent legs are both short; on two
+ * staggered rows only every OTHER label competes for horizontal space, which
+ * four legs cannot exhaust.
+ *
+ * ⚠️ AND A LABEL PAST {@link LABEL_FLIP_SHARE} IS ANCHORED TO ITS SEGMENT'S
+ * **END** rather than its start, so the last leg's label cannot run off the
+ * right edge of the bar. That is the one asymmetry, and it is what "never
+ * clipped" costs.
+ *
+ * `aria-hidden` still keeps the bar itself out of the a11y tree: the labels
+ * are real text above it and `flow.jump.timeSummary` states the totals.
  */
+
+/**
+ * The share past which a label is anchored to its segment's END.
+ *
+ * ⛳ A LAYOUT BOUND, NOT A RATE. A label anchored to a start at 87% of the bar
+ * grows rightwards out of the graphic; anchored to that segment's end it grows
+ * leftwards into it. Two thirds is where the longest of the four labels stops
+ * fitting to the right of its own start on the narrowest supported width.
+ */
+const LABEL_FLIP_SHARE = 66;
 export function TimeSplit({
   t,
   legs,
-  covered,
+  coverage,
   planName,
   todayMinutes,
   planMinutes,
+  editedLabel = null,
+  editRequestedShare = 0,
 }: {
   t: Translator<"landing">;
   /** In the order they happen: ideate, film, edit, post. */
   legs: readonly { leg: VideoLeg; minutes: number }[];
-  /** The legs this plan automates. */
-  covered: readonly VideoLeg[];
+  /**
+   * ⛳ A FRACTION PER LEG, NOT A LIST OF LEGS (2026-09-04).
+   *
+   * It was `covered: VideoLeg[]`, which could only say "Ripple does this" or
+   * "Ripple does not" — and on the EDIT leg neither is true. Editing is
+   * credit-metered: a plan edits as many videos a month as its leftover
+   * credits pay for, so it covers a SHARE of the edit leg, and a visitor who
+   * asked for no editing has it covered at zero however loudly the plan
+   * "includes editing". Drawing that leg hollow anyway was the graphic
+   * claiming a saving the model does not make.
+   *
+   * `computePlanVideoDay(...).coverage` is the source, and `planMinutes` is
+   * the same fractions summed, so the bar and the total cannot disagree.
+   */
+  coverage: Readonly<Record<VideoLeg, number>>;
   planName: string;
   todayMinutes: number;
   planMinutes: number;
+  /**
+   * ⛳ "{covered} of {requested} edited for you", or null when they asked for
+   * none. Owner, 2026-09-04: *"why is editing not covered and chekced off when
+   * max campaign allwos auto editing"* — the segment was drawn honestly and
+   * read as a refusal, because the picture had no way to say WHAT was covered.
+   * ⛔ IT IS A LABEL, NOT THE GEOMETRY. The edit segment is still split by
+   * `coverage.edit`, the minutes Ripple really takes, so the two halves sum to
+   * `planMinutes`; this sentence is what turns that split into a fact.
+   */
+  editedLabel?: string | null;
+  /**
+   * ⛳ 0..1 — THE SHARE OF THEIR MONTH THEY ASKED RIPPLE TO EDIT, which is the
+   * denominator {@link TimeSplit.editedLabel} counts against.
+   *
+   * THE DISAGREEMENT IT SETTLES (2026-09-05). The edit segment's hollow half
+   * is `coverage.edit`, the share of the edit MINUTES Ripple really takes —
+   * and it has to be, because the two halves must sum to `planMinutes` or the
+   * bar prints a total it does not add up to. The label beneath it counts
+   * VIDEOS against the ones they asked for. Both are true and they are
+   * different ratios, so on a month asking for half the videos edited the eye
+   * measured 8.7% hollow under a label reading "22 of 135". Nothing was wrong;
+   * the picture simply had no mark for where the ASK ended.
+   *
+   * This draws that mark: the inked remainder of the edit leg is split at the
+   * ask, so `hollow / (hollow + asked-and-not-covered)` is exactly
+   * covered-of-requested, and the leftover is the editing they never handed
+   * over. ⛔ NO NEW TONE AND NO NEW WIDTH — the same ink, one dashed hairline,
+   * and every minute lands where it did before.
+   */
+  editRequestedShare?: number;
 }) {
   const LEG_LABEL: Record<VideoLeg, MessageKey<"landing">> = {
     ideate: "flow.jump.leg.ideate",
@@ -143,32 +234,85 @@ export function TimeSplit({
         hollow ? undefined : { border: `1px solid var(--loud-hairline)` }
       }
     >
-      {legs.map(({ leg, minutes }) => {
-        const off = hollow && covered.includes(leg);
-        return (
+      {legs.flatMap(({ leg, minutes }) => {
+        const done = hollow ? Math.min(1, Math.max(0, coverage[leg] ?? 0)) : 0;
+        /*
+         * ⚠️ A PARTLY COVERED LEG IS DRAWN AS TWO PARTS, not rounded to one.
+         * On PRO with a half-edited month Ripple genuinely takes half of the
+         * edit minutes; a leg that flipped to fully hollow at some threshold
+         * would print a total the bar does not add up to. The ghost half
+         * carries the tick, the inked half is still theirs, and the two
+         * together are exactly `planMinutes`.
+         */
+        /*
+         * ⛳ AND THE EDIT LEG IS DRAWN AS THREE, so the hollow half reads
+         * against the ASK rather than against the whole leg — see
+         * `editRequestedShare`. `asked` collapses to `done` on every other
+         * leg and on the "today" row, and the middle part then filters out,
+         * so this is one segment for everything that is not a partly
+         * handed-over edit leg.
+         */
+        const asked =
+          hollow && leg === "edit"
+            ? Math.min(1, Math.max(done, editRequestedShare))
+            : done;
+        const parts = [
+          { part: "done", minutes: minutes * done, off: true, askEdge: false },
+          {
+            part: "asked",
+            minutes: minutes * (asked - done),
+            off: false,
+            askEdge: true,
+          },
+          {
+            part: "left",
+            minutes: minutes * (1 - asked),
+            off: false,
+            askEdge: false,
+          },
+        ].filter((p) => p.minutes > 0);
+        return parts.map(({ part, minutes: span, off, askEdge }, i) => (
           <div
-            key={leg}
+            key={`${leg}-${part}`}
             title={`${t(LEG_LABEL[leg])} ${t("flow.jump.minutes", { minutes })}`}
             className="relative flex items-center justify-center"
             style={{
-              flexGrow: Math.max(minutes, 0),
+              flexGrow: span,
               flexBasis: 0,
-              minWidth: minutes > 0 ? "2px" : 0,
+              minWidth: "2px",
               // Filming is the leg Ripple never takes, so it is the heaviest
               // ink on both rows and the only ink left on the second.
               background: off ? "transparent" : ink(leg === "film" ? 92 : 45),
               border: off ? `1px dashed var(--loud-hairline)` : undefined,
-              borderInlineEnd: off ? undefined : `1px solid var(--loud)`,
+              // The separator belongs to the LAST part of a leg, so a split
+              // leg does not draw a rule through its own middle — except at
+              // the ASK, which is a boundary inside the leg and is marked with
+              // the same dashed hairline the covered half is outlined in.
+              borderInlineEnd: off
+                ? undefined
+                : i < parts.length - 1
+                  ? askEdge
+                    ? `1px dashed var(--loud-hairline)`
+                    : undefined
+                  : `1px solid var(--loud)`,
             }}
           >
-            {off ? (
+            {/* ⛳ THE EDIT LEG IS EXEMPT FROM {@link CLAIM_MIN_SHARE}, AND THAT
+                IS THE OWNER'S ITEM 5 (2026-09-04): *"why is editing not
+                covered and chekced off when max campaign allwos auto
+                editing"*. The threshold exists so a 2% sliver does not float a
+                tick on a leg nobody would call covered — but the edit leg now
+                carries its OWN label under the bar saying exactly how many of
+                their videos are edited for them, so the tick is not an
+                unqualified claim there; it is the key to a labelled figure. */}
+            {off && (leg === "edit" || done >= CLAIM_MIN_SHARE) ? (
               <Check
                 className="h-3 w-3 shrink-0 text-[var(--loud-link)]"
                 aria-hidden="true"
               />
             ) : null}
           </div>
-        );
+        ));
       })}
     </div>
   );
@@ -204,37 +348,110 @@ export function TimeSplit({
     </div>
   );
 
+  /**
+   * Where each leg starts and ends along the bar, as a percentage of the whole
+   * video. ⛔ THE SAME PROPORTIONS THE BAR ITSELF FLEXES BY — one arithmetic
+   * for the ink and the labels, so a leader can never point between two legs.
+   */
+  const total = legs.reduce((sum, l) => sum + l.minutes, 0);
+  let run = 0;
+  const marks = legs.map(({ leg, minutes }, i) => {
+    const start = total > 0 ? (run / total) * 100 : 0;
+    run += minutes;
+    return {
+      leg,
+      minutes,
+      start,
+      end: total > 0 ? (run / total) * 100 : 0,
+      // Alternating rows: only every other label competes for width.
+      lower: i % 2 === 1,
+    };
+  });
+
   return (
     <div data-flow-timesplit="">
-      {/* The key. Name and minutes once, at a size that never clips. */}
-      <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
-        {legs.map(({ leg, minutes }) => (
-          <li
-            key={leg}
-            className="nums flex flex-wrap items-baseline gap-x-2 text-body-sm text-[var(--loud-muted)]"
-          >
-            <span
-              aria-hidden="true"
-              className="h-2.5 w-2.5 shrink-0 self-center"
-              style={{
-                background: leg === "film" ? ink(92) : ink(45),
-                outline: covered.includes(leg)
-                  ? `1px solid var(--loud-link)`
-                  : undefined,
-              }}
-            />
-            <span className="text-[var(--loud-text)]">{t(LEG_LABEL[leg])}</span>
-            <span dir="ltr">{t("flow.jump.minutes", { minutes })}</span>
-          </li>
-        ))}
-      </ul>
-
       <div className="mt-5 flex flex-col gap-4">
-        <Row
-          label={t("flow.jump.rowToday")}
-          minutes={todayMinutes}
-          hollow={false}
-        />
+        {/* ═══ THE LABELS, ANCHORED TO THE TODAY ROW'S OWN SEGMENTS ═════════
+            One block with the label layer and the bar, so the leaders land on
+            the boundaries rather than near them. The label layer is `relative`
+            and each label is absolutely placed at its segment's edge. */}
+        {/* ⚠️ `items-end` PLUS A BOTTOM PAD ON THE LABEL PAIR, not
+            `items-center`: the flex line is the label layer AND the bar, so
+            centring would float the row's name half a label-layer above the
+            bar it names. The pad is half the bar's height less half a line. */}
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-end sm:gap-4">
+          {/* ⚠️ THE PAD IS ON THE TWO `p`s, NOT ON THIS WRAPPER: at `sm` the
+              wrapper is `display: contents` and has no box of its own to pad. */}
+          <div className="flex items-baseline justify-between gap-3 sm:contents">
+            <p className="text-body-sm text-[var(--loud-muted)] sm:w-[7.5rem] sm:shrink-0 sm:pb-3.5">
+              {t("flow.jump.rowToday")}
+            </p>
+            <p
+              className="nums text-body-sm font-semibold text-[var(--loud-text)] sm:order-last sm:w-[4.5rem] sm:shrink-0 sm:pb-3.5 sm:text-end"
+              dir="ltr"
+            >
+              {t("flow.jump.minutes", { minutes: todayMinutes })}
+            </p>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div
+              data-flow-timelabels=""
+              className="relative h-[3.25rem] w-full"
+            >
+              {marks.map(({ leg, minutes, start, end, lower }) => {
+                const flip = start >= LABEL_FLIP_SHARE;
+                return (
+                  <div
+                    key={leg}
+                    className="absolute bottom-0 top-0"
+                    style={
+                      flip
+                        ? { insetInlineEnd: `${100 - end}%` }
+                        : { insetInlineStart: `${start}%` }
+                    }
+                  >
+                    <p
+                      /* ⚠️ A SIZE DOWN BELOW `sm`, AND IT IS A MEASUREMENT.
+                         At 390 the bar is ~350px and "Warm up and post 20 min"
+                         is 178px at `body-sm`: on the answer set with a
+                         two-minute film leg its neighbour on the lower row
+                         overlapped it by 12px. At `micro` (with the token's
+                         caps tracking cancelled — these are sentence-case
+                         labels, not eyebrows) the same label is ~150px and the
+                         tightest pair on any of the three proof sets clears by
+                         26px. ⛔ Measured with Playwright at 390 and 1440, not
+                         estimated: `typeform-story/*-bar.json`. */
+                      className={`nums whitespace-nowrap text-micro leading-tight tracking-normal sm:text-body-sm ${
+                        flip ? "text-end" : ""
+                      }`}
+                      style={{ paddingTop: lower ? "1.5rem" : undefined }}
+                    >
+                      <span className="text-[var(--loud-text)]">
+                        {t(LEG_LABEL[leg])}
+                      </span>{" "}
+                      <span className="text-[var(--loud-muted)]" dir="ltr">
+                        {t("flow.jump.minutes", { minutes })}
+                      </span>
+                    </p>
+                    {/* The leader. A hairline from under the label to the top
+                        of the bar, on the segment's own edge. */}
+                    <span
+                      aria-hidden="true"
+                      className={`absolute bottom-0 ${
+                        flip ? "end-0" : "start-0"
+                      }`}
+                      style={{
+                        top: lower ? "2.75rem" : "1.25rem",
+                        borderInlineStart: `1px solid var(--loud-hairline)`,
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <Bar hollow={false} />
+          </div>
+        </div>
         <Row
           label={t("flow.jump.rowPlan", { plan: planName })}
           minutes={planMinutes}
@@ -249,6 +466,14 @@ export function TimeSplit({
         />
         {t("flow.jump.rippleDoes")}
       </p>
+      {editedLabel ? (
+        <p
+          data-flow-edited-label=""
+          className="nums mt-1 text-body-sm text-[var(--loud-muted)]"
+        >
+          {editedLabel}
+        </p>
+      ) : null}
       {/* The scale is stated for a screen reader, which cannot see a width. */}
       <p className="sr-only">
         {t("flow.jump.timeSummary", {
@@ -269,6 +494,12 @@ export interface DayColumn {
   key: string;
   label: string;
   videos: number;
+  /**
+   * The same figure unrounded, for the bar's HEIGHT only. Two plans one video
+   * apart draw two visibly different bars; two plans 0.4 apart should not draw
+   * the same one. ⛔ Never printed — {@link DayColumn.videos} is the label.
+   */
+  exact?: number;
   /** The plan's own posting ceiling, when this column is a plan. */
   cap?: number;
   /** True when {@link DayColumn.cap} is what held the figure down. */
@@ -292,14 +523,17 @@ export function VideosADay({
   t: Translator<"landing">;
   columns: readonly DayColumn[];
 }) {
-  const peak = Math.max(1, ...columns.map((c) => c.videos));
+  const peak = Math.max(1, ...columns.map((c) => c.exact ?? c.videos));
   return (
     <div
       data-flow-videos=""
       className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4"
     >
       {columns.map((c) => {
-        const height = Math.max(3, Math.round((c.videos / peak) * 100));
+        const height = Math.max(
+          3,
+          Math.round(((c.exact ?? c.videos) / peak) * 100),
+        );
         const capAt =
           c.capped && c.cap
             ? Math.min(100, Math.round((c.cap / peak) * 100))
@@ -328,13 +562,15 @@ export function VideosADay({
               full height at a faint ink, so a short bar is visibly short
               AGAINST something instead of merely small.
             */}
-            {/* ⚠️ THE BAR TAKES THE COLUMN, capped at 8rem. A 24px bar in a
-                250px column is the blank-half layout the owner keeps flagging,
-                and a bar that thin reads as a tally mark rather than as a
-                measurement. */}
+            {/* ⚠️ TALLER THAN IT IS WIDE, AND BOTH HALVES MATTER. A 24px bar
+                in a 250px column is the blank-half layout the owner keeps
+                flagging; a 128x80 block is the opposite failure — measured at
+                1440 and 390 it read as a colour swatch rather than as a
+                height, and Today's part-filled track looked like two stacked
+                blocks. Portrait is what makes a column a measurement. */}
             <div
               aria-hidden="true"
-              className="relative mt-4 h-20 w-full max-w-[8rem]"
+              className="relative mt-4 h-36 w-full max-w-[7rem]"
             >
               <div
                 className="absolute inset-x-0 bottom-0 top-0"
@@ -371,6 +607,189 @@ export function VideosADay({
         );
       })}
     </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   BEAT ONE (c) — UGC DEALS YOU COULD RUN
+   ══════════════════════════════════════════════════════════════════════════ */
+
+export interface DealColumn {
+  key: string;
+  label: string;
+  /** Deals of THEIR OWN size this column can carry. */
+  deals: number;
+  recommended?: boolean;
+}
+
+/**
+ * The most tiles drawn before the count stops being a picture and starts being
+ * a wall. ⛳ A LAYOUT BOUND, NOT A LIMIT ON THE ANSWER: the figure above the
+ * tiles is always the real number, and MAX's deal cap is `Infinity`, so a
+ * generous per-deal rate can legitimately produce a two-figure count. Past
+ * this the row draws the cap's worth and the figure carries the rest.
+ */
+const MAX_DEAL_TILES = 12;
+
+/**
+ * ⛳ THE DEALS STORY, AS FOUR COUNTS OF TILES (2026-09-04).
+ *
+ * Owner, on the deals question: *"whats this info used for, the monthly amount
+ * of vids is divided across these deals, do you meanion how many more ugc
+ * deals a person can onboard and how many more vids they can do a day with
+ * ripple if they used it? Say a ugc deal makes them post 3 vids a day, thats
+ * the basline you should do calculations from"*.
+ *
+ * So the question now pays for itself: their videos a day divided by their
+ * deals is what ONE deal costs them, and each plan's day divided by that is
+ * how many deals of the same size it could carry. Drawn as tiles rather than
+ * as four more numerals because the claim is "more of these", and a count of
+ * objects says that in one look; the tiles past TODAY's count are the accent,
+ * so the extra ones are the thing the eye lands on.
+ *
+ * ⛔ NOTHING IS COMPUTED HERE. `recommendPlan(...).dealsPossible` is the
+ * source, capped there by `PLAN_LIMITS[tier].campaigns`.
+ */
+export function DealsPossible({
+  t,
+  columns,
+  today,
+}: {
+  t: Translator<"landing">;
+  columns: readonly DealColumn[];
+  /** Deals they run right now — the count the accent tiles begin after. */
+  today: number;
+}) {
+  return (
+    <div
+      data-flow-deals=""
+      className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4"
+    >
+      {columns.map((c) => {
+        const drawn = Math.min(c.deals, MAX_DEAL_TILES);
+        return (
+          <div key={c.key} data-deal-column={c.key} className="flex flex-col">
+            <p
+              className={`nums font-display font-[700] leading-[0.85] tracking-[-0.02em] text-[clamp(2rem,4.5vw,3.25rem)] ${
+                c.recommended
+                  ? "text-[var(--loud-link)]"
+                  : "text-[var(--loud-text)]"
+              }`}
+              dir="ltr"
+            >
+              {c.deals}
+            </p>
+            <p className="mt-1 text-body-sm text-[var(--loud-muted)]">
+              {c.label}
+            </p>
+            {/* ⚠️ `aria-hidden`: the figure above IS the value, and twelve
+                squares in the accessibility tree are twelve announcements of
+                nothing. The tiles wrap, so a wide count grows downwards rather
+                than off the column. */}
+            {/* ⚠️ `max-w-[7rem]` AND A FLOOR, BOTH MEASURED. The width is
+                {@link VideosADay}'s own column so the two graphics stack as
+                one pair rather than as two grids that nearly line up; the
+                floor keeps four columns of different counts on one baseline,
+                which is what stops a two-tile column reading as a broken one.
+                24px squares: at 14px the accent tile and the ink tile were the
+                same mark at arm's length, which is the whole claim lost. */}
+            <div
+              aria-hidden="true"
+              className="mt-4 flex min-h-[3.5rem] w-full max-w-[7rem] flex-wrap content-start gap-1.5"
+            >
+              {Array.from({ length: drawn }, (_, i) => (
+                <span
+                  key={i}
+                  className="h-6 w-6"
+                  style={{
+                    background: i < today ? ink(38) : "var(--loud-link)",
+                  }}
+                />
+              ))}
+              {c.deals === 0 ? (
+                <span
+                  className="h-6 w-6"
+                  style={{ border: `1px dashed var(--loud-hairline)` }}
+                />
+              ) : null}
+            </div>
+            {c.deals > MAX_DEAL_TILES ? (
+              <p className="nums mt-2 text-micro uppercase tracking-[0.12em] text-[var(--loud-muted)]">
+                {t("flow.jump.dealsMoreTiles", {
+                  count: c.deals - MAX_DEAL_TILES,
+                })}
+              </p>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   BEAT THREE (a) — THE MONTH THEY DESCRIBED, AS FIGURES
+   ══════════════════════════════════════════════════════════════════════════ */
+
+export interface AnswerFigure {
+  key: string;
+  /** Their own number, already formatted. */
+  value: string;
+  /** One short noun phrase. ⛔ Never a sentence, never a parenthesis. */
+  label: string;
+}
+
+/**
+ * The five answers, as five figures.
+ *
+ * ⬅️ WAS FIVE BORDERED CHIPS, EACH A WHOLE SENTENCE (2026-09-04): "You post
+ * 150 videos a month, about 5 a day", "75 of them edited for you by Ripple",
+ * "No boosted deals needed", "UGC deals (brand campaigns you post for): 2",
+ * "About 300 credits a month (credits pay for editing and boosted deals)". At
+ * 1440 that is a paragraph cut into boxes; at 390 it is five stacked
+ * paragraphs, one of them three lines long, above the thing the reader came
+ * for. Owner, 2026-09-04: *"everything should be understandable to the
+ * creator, the graphics and everything, dont overwhelm them, it should be easy
+ * to understand and intuitive"*.
+ *
+ * ⚠️ THE DISPLAY FACE IS ALLOWED HERE, and it is the one place on this beat
+ * that gets it: these are the visitor's OWN numbers, echoed back, and the
+ * whole point of the strip is that they are recognisable at a glance rather
+ * than read. Same idiom as {@link VideosADay} one beat earlier, deliberately.
+ *
+ * ⛔ NO EXPLANATIONS IN THE STRIP. What a boosted deal is, what a UGC deal is
+ * and what credits pay for were all just explained on the beat before this
+ * one, as pictures. Repeating them in a parenthesis is the reiteration the
+ * owner keeps cutting.
+ *
+ * ⚠️ THREE ACROSS AT 390, FIVE AT `sm`. Five figures on a phone row is a 78px
+ * column, in which "videos a month" wraps to three lines; three across is
+ * 110px and two rows, which is what the strip was asked to do.
+ */
+export function AnswerFigures({
+  figures,
+}: {
+  figures: readonly AnswerFigure[];
+}) {
+  return (
+    <ul
+      data-flow-answers=""
+      className="mt-7 grid grid-cols-3 gap-x-4 gap-y-5 sm:grid-cols-5"
+    >
+      {figures.map((f) => (
+        <li key={f.key} data-answer-figure={f.key}>
+          <p
+            className="nums font-display font-[700] leading-[0.9] tracking-[-0.02em] text-[clamp(1.75rem,3.2vw,2.5rem)] text-[var(--loud-text)]"
+            dir="ltr"
+          >
+            {f.value}
+          </p>
+          <p className="mt-1 text-body-sm leading-tight text-[var(--loud-muted)]">
+            {f.label}
+          </p>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -478,8 +897,15 @@ function Arrow() {
 }
 
 /**
- * Your video → Ripple's phones → three platforms, with the per-platform price
- * under each mark and the per-video total at the end.
+ * Your video → Ripple's phones → every platform Ripple posts to, with the
+ * per-platform price under each mark and the per-video total at the end.
+ *
+ * ⛳ FACEBOOK IS ON IT, AND IN THE ARITHMETIC (2026-09-04). Owner, reading a
+ * diagram that drew three marks and priced a video across three: *"have
+ * facebook on there an include it in calculations"*. The count is not a prop
+ * decision — `BOOSTED_PLATFORMS` (lib/pricing/credit-breakdown.ts) is what the
+ * cards, the credit bar and the recommender all read, so the marks drawn here
+ * and the credits quoted under them can never be a different number.
  *
  * That is the whole of the owner's *"explain stuff like boosted campaigns:
  * what they mean, how many credits it costs per video"*, in one look. The six
@@ -489,7 +915,7 @@ function Arrow() {
  * is what the dashboard draws; a second set of brand glyphs on the marketing
  * surface is how two surfaces start disagreeing about which platforms exist.
  *
- * ⚠️ MOBILE WRAPS TO TWO ROWS by design (`flex-wrap`): at 390 the five nodes
+ * ⚠️ MOBILE WRAPS TO TWO ROWS by design (`flex-wrap`): at 390 the six nodes
  * and their arrows do not fit on one line, and shrinking the glyphs to make
  * them fit would put a 28px brand mark on a phone.
  */
@@ -518,6 +944,7 @@ export function BoostedDiagram({
     { key: "instagram", label: "flow.plan.diagram.instagram", Icon: Instagram },
     { key: "tiktok", label: "flow.plan.diagram.tiktok", Icon: TikTokIcon },
     { key: "youtube", label: "flow.plan.diagram.youtube", Icon: Youtube },
+    { key: "facebook", label: "flow.plan.diagram.facebook", Icon: FacebookIcon },
   ];
   return (
     <div
@@ -542,7 +969,15 @@ export function BoostedDiagram({
           caption={t(label)}
           badge={t("flow.plan.diagram.perPlatform", { credits: perPlatform })}
         >
-          <Icon className={key === "tiktok" ? "h-5 w-5" : "h-6 w-6"} />
+          {/* ⚠️ THE FILLED GLYPHS GO A SIZE DOWN. TikTok's and Facebook's
+              marks are solid paths; at the same box as a stroked lucide icon
+              they carry visibly more optical weight and the row stops reading
+              as one set. */}
+          <Icon
+            className={
+              key === "tiktok" || key === "facebook" ? "h-5 w-5" : "h-6 w-6"
+            }
+          />
         </Node>
       ))}
       <div className="flex min-h-14 items-center">
@@ -563,9 +998,23 @@ export function BoostedDiagram({
    ══════════════════════════════════════════════════════════════════════════ */
 
 export interface CreditSegment {
-  key: "edits" | "boosted" | "left";
+  /**
+   * ⛳ `"deals"` ADDED 2026-09-04. A boosted DEAL past the tier's included
+   * count is charged monthly, and it is inside the one figure the cards beat
+   * prints as "what your month uses" — so a bar without it drew a month
+   * visibly cheaper than the number one beat later.
+   */
+  key: "edits" | "boosted" | "deals" | "left";
   credits: number;
   label: string;
+}
+
+/** The one place a segment's ink is decided. Used by the bar and its key. */
+function segmentInk(key: CreditSegment["key"]): string {
+  if (key === "left") return ink(24);
+  if (key === "edits") return "var(--loud-link)";
+  if (key === "boosted") return ink(56);
+  return ink(38);
 }
 
 /**
@@ -587,19 +1036,40 @@ export function CreditSpend({
   t,
   tiles,
   segments,
+  allotment,
   topUp,
+  topUpVideosPerDay,
 }: {
   t: Translator<"landing">;
   tiles: readonly { key: string; name: string; cost: string }[];
   segments: readonly CreditSegment[];
+  /**
+   * The plan's own monthly allotment, so the bar can mark where it runs out.
+   *
+   * ⛳ ADDED 2026-09-04 AFTER READING THE CAPTURE. The bar is drawn from what
+   * the visitor's answers SPEND, and a month that spends 360 against PRO's 90
+   * drew a full, confident bar with a small pill on the end — a picture that
+   * said "you are covered" about a month four times over budget. The marker is
+   * the same dashed-ceiling idiom `VideosADay` already uses for a posting cap.
+   */
+  allotment: number;
   /** The pack that closes a gap, as "+{credits}". Null when nothing is short. */
   topUp: string | null;
+  /**
+   * Videos a day that pack actually adds, or 0 when it adds none. Derived by
+   * re-running `computePlanVideoDay` with the pack's credits in the editing
+   * budget — never a rate multiplied by hand.
+   */
+  topUpVideosPerDay?: number;
 }) {
   const TILE_ICON: Record<string, typeof Scissors> = {
     edit: Scissors,
     boost: Radio,
   };
   const shown = segments.filter((s) => s.credits > 0);
+  const spent = shown.reduce((n, s) => n + s.credits, 0);
+  /** Their month costs more than the plan includes: say where the line is. */
+  const overspends = allotment > 0 && spent > allotment;
   return (
     <div data-flow-credit-spend="">
       <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -637,30 +1107,40 @@ export function CreditSpend({
       {shown.length > 0 ? (
         <>
           <div
-            aria-hidden="true"
             className="mt-5 flex h-9 w-full overflow-hidden"
             style={{ border: `1px solid var(--loud-hairline)` }}
           >
-            {shown.map((s) => (
-              <div
-                key={s.key}
-                title={s.label}
-                style={{
-                  flexGrow: s.credits,
-                  flexBasis: 0,
-                  minWidth: "2px",
-                  borderInlineEnd: `1px solid var(--loud)`,
-                  background:
-                    s.key === "left"
-                      ? ink(24)
-                      : s.key === "edits"
-                        ? "var(--loud-link)"
-                        : ink(56),
-                }}
-              />
-            ))}
+            {/* ⚠️ THE SEGMENTS GET THEIR OWN BOX so the allotment marker is a
+                percentage OF THEM. The top-up pill is sized by its label, in
+                px, and a marker positioned across both would sit wherever the
+                text happened to be wide. */}
+            <div aria-hidden="true" className="relative flex min-w-0 flex-1">
+              {shown.map((s) => (
+                <div
+                  key={s.key}
+                  title={s.label}
+                  style={{
+                    flexGrow: s.credits,
+                    flexBasis: 0,
+                    minWidth: "2px",
+                    borderInlineEnd: `1px solid var(--loud)`,
+                    background: segmentInk(s.key),
+                  }}
+                />
+              ))}
+              {overspends ? (
+                <div
+                  className="absolute inset-y-0"
+                  style={{
+                    insetInlineStart: `${(allotment / spent) * 100}%`,
+                    borderInlineStart: `1px dashed var(--loud-text)`,
+                  }}
+                />
+              ) : null}
+            </div>
             {topUp ? (
               <div
+                aria-hidden="true"
                 className="nums flex shrink-0 items-center px-3 text-micro font-semibold text-[var(--loud-text)]"
                 style={{ background: ink(28) }}
               >
@@ -678,21 +1158,32 @@ export function CreditSpend({
                 <span
                   aria-hidden="true"
                   className="mt-[0.45em] h-2.5 w-2.5 shrink-0"
-                  style={{
-                    background:
-                      s.key === "left"
-                        ? ink(24)
-                        : s.key === "edits"
-                          ? "var(--loud-link)"
-                          : ink(56),
-                  }}
+                  style={{ background: segmentInk(s.key) }}
                 />
                 {s.label}
               </li>
             ))}
+            {overspends ? (
+              <li className="nums flex items-center gap-2 text-body-sm text-[var(--loud-muted)]">
+                <span
+                  aria-hidden="true"
+                  className="mt-[0.45em] h-2.5 w-0 shrink-0 self-stretch"
+                  style={{ borderInlineStart: `1px dashed var(--loud-text)` }}
+                />
+                {t("flow.plan.bar.included", { credits: allotment })}
+              </li>
+            ) : null}
             {topUp ? (
               <li className="nums flex items-center gap-2 text-body-sm text-[var(--loud-link)]">
-                {t("flow.plan.bar.topUp", { credits: topUp })}
+                {/* ⚠️ TWO KEYS, because a pack that buys no extra day must not
+                    claim one: at the posting cap the extra credits pay for
+                    editing they have no room to post. */}
+                {topUpVideosPerDay && topUpVideosPerDay > 0
+                  ? t("flow.plan.bar.topUpVideos", {
+                      credits: topUp,
+                      videos: topUpVideosPerDay,
+                    })
+                  : t("flow.plan.bar.topUp", { credits: topUp })}
               </li>
             ) : null}
           </ul>

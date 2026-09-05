@@ -26,11 +26,12 @@ import {
   computePlanVideoDay,
   formatHours,
   formatMoney,
-  minutesPerVideoOnPlan,
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
 import { SOLD_TIERS } from "@/lib/pricing-display";
 import { PLAN_LIMITS } from "@/lib/plan-features";
+import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
+import { planEditingBudget } from "@/components/pricing/flow/recommend";
 
 describe("the owner's defaults, verbatim", () => {
   it("is 5 videos/day, $25 base pay, and 15 / 10 / 10 / 10 minutes", () => {
@@ -325,19 +326,111 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
     }
   });
 
-  it("re-prices one video with THIS plan's automated legs removed", () => {
+  /**
+   * ⛳ CHANGED TO THE NEW RULING, 2026-09-04, NOT WEAKENED. It asserted that
+   * EVERY automated leg came off every video, editing included. Owner, on the
+   * build that produced: *"I swear pro and max are different, max has more
+   * features than pro that reduce time more doesnt it?"* — and the reason they
+   * were not was exactly this rule. Editing is credit-metered, so it comes off
+   * only the videos the plan's credits pay for; the other legs still come off
+   * all of them. The old assertion is the `fullyEdited` case below.
+   *
+   * ⬅️ `minutesPerVideoOnPlan(input, plan)` was also asserted here and is
+   * DELETED — it modelled the same too-generous rule as a second exported
+   * function, which is how a screen and a recommender start quoting two costs
+   * for one video.
+   */
+  it("re-prices one video with the legs this plan automates FOR FREE removed", () => {
     for (const tier of SOLD_TIERS) {
       const day = computePlanVideoDay(even, tier);
-      const saved = PLAN_AUTOMATED_LEGS[tier].reduce(
-        (n, leg) => n + even.minutesPerLeg[leg],
-        0,
-      );
+      // No editing budget: Ripple edits nothing, so the edit leg stays theirs.
+      const free = PLAN_AUTOMATED_LEGS[tier].filter((leg) => leg !== "edit");
+      const saved = free.reduce((n, leg) => n + even.minutesPerLeg[leg], 0);
       expect(day.minutesSavedPerVideo).toBe(saved);
       expect(day.minutesPerVideoOnPlan).toBe(day.minutesPerVideoToday - saved);
-      // …and the standalone helper agrees, so the copy and the model cannot
-      // quote two different costs for the same video.
-      expect(minutesPerVideoOnPlan(even, tier)).toBe(day.minutesPerVideoOnPlan);
+      expect(day.editCoverage).toBe(0);
+      expect(day.coverage.edit).toBe(0);
+      expect(day.coverage.film).toBe(0);
     }
+  });
+
+  it("takes the WHOLE edit leg only when the credits pay for every video", () => {
+    // Every video edited, and a budget with room for all of them: this is the
+    // old unconditional rule, now as the case where it is actually true.
+    const fullyEdited = computePlanVideoDay(even, "pro", {
+      editedShare: 1,
+      maxEditedPerMonth: Number.MAX_SAFE_INTEGER,
+    });
+    expect(fullyEdited.editCoverage).toBe(1);
+    expect(fullyEdited.coverage.edit).toBe(1);
+    expect(fullyEdited.minutesPerVideoOnPlan).toBe(even.minutesPerLeg.film);
+    expect(fullyEdited.minutesSavedPerVideo).toBe(
+      PLAN_AUTOMATED_LEGS.pro.reduce((n, leg) => n + even.minutesPerLeg[leg], 0),
+    );
+    expect(fullyEdited.videosPerDay).toBeGreaterThan(
+      computePlanVideoDay(even, "pro").videosPerDay,
+    );
+  });
+
+  it("⛳ MAX OUT-EDITS PRO ON THE SAME ANSWERS, WHICH IS THE WHOLE RULING", () => {
+    /*
+     * Owner, 2026-09-04: *"I swear pro and max are different, max has more
+     * features than pro that reduce time more doesnt it?"*
+     *
+     * ⛔ THE BUDGETS ARE NOT TYPED. `planEditingBudget` prices the visitor's
+     * ask against each tier's real allotment; all this test knows is that
+     * MAX's allotment is bigger than PRO's, which `MONTHLY_CREDIT_ALLOTMENT`
+     * asserts for the record.
+     */
+    expect(MONTHLY_CREDIT_ALLOTMENT.MAX).toBeGreaterThan(
+      MONTHLY_CREDIT_ALLOTMENT.PRO,
+    );
+    /*
+     * ⚠️ A HEAVY EDIT LEG, ON PURPOSE, AND IT IS THE HONEST SHAPE OF THE RULE.
+     * The credits gap is 25 videos a MONTH; against a five-minute edit leg
+     * that is 125 minutes out of a month with thousands in it, and the two
+     * tiers land on the same rounded day. The gap only moves the DAY for a
+     * creator whose editing is the expensive leg — an hour a video here — and
+     * the model must say so rather than manufacture a difference for everyone.
+     * (Above PRO's posting cap they part company for the other reason; that is
+     * `⛔ NEVER PROMISES MORE THAN THE PLAN CAN POST`.)
+     */
+    const slowEdit: EarningsFlowInput = {
+      videosPerDay: 2,
+      basePayPerVideo: 25,
+      minutesPerLeg: { ideate: 5, film: 5, edit: 60, post: 5 },
+    };
+    // Every video edited, so the credits are the binding constraint on both.
+    const needs = { posted: 60, edited: 60, boosted: 0, deals: 1 };
+    const pro = computePlanVideoDay(slowEdit, "pro", planEditingBudget(needs, "pro"));
+    const max = computePlanVideoDay(slowEdit, "max", planEditingBudget(needs, "max"));
+    expect(pro.cappedByCredits).toBe(true);
+    expect(max.editedPerMonth).toBeGreaterThan(pro.editedPerMonth);
+    expect(max.videosPerDay).toBeGreaterThan(pro.videosPerDay);
+  });
+
+  it("ties PRO and MAX when the visitor asked for no editing at all", () => {
+    // The honest tie the plan beat states in one line. Nothing bought, nothing
+    // saved, and the screen says so instead of inventing a gap.
+    const none = { posted: 150, edited: 0, boosted: 0, deals: 1 };
+    const pro = computePlanVideoDay(even, "pro", planEditingBudget(none, "pro"));
+    const max = computePlanVideoDay(even, "max", planEditingBudget(none, "max"));
+    expect(pro.editCoverage).toBe(0);
+    expect(pro.videosPerDay).toBe(max.videosPerDay);
+  });
+
+  it("gives LITE no automated editing however big the budget passed to it", () => {
+    // LITE is outside the credit system, so a caller handing it a generous
+    // budget must not buy it a leg the product does not sell.
+    const lite = computePlanVideoDay(even, "lite", {
+      editedShare: 1,
+      maxEditedPerMonth: Number.MAX_SAFE_INTEGER,
+    });
+    expect(lite.editCoverage).toBe(0);
+    expect(lite.maxEditedPerMonth).toBe(0);
+    expect(lite.minutesPerVideoOnPlan).toBe(
+      even.minutesPerLeg.ideate + even.minutesPerLeg.film + even.minutesPerLeg.edit,
+    );
   });
 
   it("gives LITE a SMALLER day than PRO out of the same budget", () => {
@@ -364,8 +457,23 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
     };
     const odd = computePlanVideoDay(lopsided, "pro");
     expect(odd.uncappedVideosPerDay).not.toBe(lopsided.videosPerDay * 4);
+    // ⛳ THE DIVISOR IS FILM **PLUS EDIT** with no editing bought (2026-09-04):
+    // 2 + 20 out of a 5 x 42 minute day. It was film alone, which assumed
+    // every video is edited for free — see the ruling above.
     expect(odd.uncappedVideosPerDay).toBe(
-      Math.floor((lopsided.videosPerDay * 42) / 2),
+      Math.floor(
+        (lopsided.videosPerDay * 42) /
+          (lopsided.minutesPerLeg.film + lopsided.minutesPerLeg.edit),
+      ),
+    );
+    // …and with the edits paid for, the divisor is filming alone again.
+    expect(
+      computePlanVideoDay(lopsided, "pro", {
+        editedShare: 1,
+        maxEditedPerMonth: Number.MAX_SAFE_INTEGER,
+      }).uncappedVideosPerDay,
+    ).toBe(
+      Math.floor((lopsided.videosPerDay * 42) / lopsided.minutesPerLeg.film),
     );
   });
 
@@ -380,14 +488,21 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
         day.uncappedVideosPerDay > day.postsPerDay,
       );
     }
-    // PRO stops at 60 and MAX at 100 on the same answers, which is the ONE
-    // thing MAX buys (see `PLAN_AUTOMATED_LEGS`: the legs are identical).
-    expect(computePlanVideoDay(heavy, "pro").videosPerDay).toBe(
+    // ⛳ CHANGED TO THE NEW RULING (2026-09-04). It asserted PRO stops at 60
+    // and MAX at 100 on these answers, which was only true while editing was
+    // free on both. With nothing bought the two tiers reach the SAME day and
+    // PRO's cap is what parts them — so the cap is asserted where it bites.
+    const paid = {
+      editedShare: 1,
+      maxEditedPerMonth: Number.MAX_SAFE_INTEGER,
+    };
+    expect(computePlanVideoDay(heavy, "pro", paid).videosPerDay).toBe(
       PLAN_LIMITS.pro.postsPerDay,
     );
-    expect(computePlanVideoDay(heavy, "max").videosPerDay).toBe(
+    expect(computePlanVideoDay(heavy, "max", paid).videosPerDay).toBe(
       PLAN_LIMITS.max.postsPerDay,
     );
+    expect(computePlanVideoDay(heavy, "pro", paid).cappedByPlan).toBe(true);
   });
 
   it("refuses to divide by a zero film leg instead of printing Infinity", () => {

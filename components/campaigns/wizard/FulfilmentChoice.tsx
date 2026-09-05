@@ -67,7 +67,10 @@ import {
 } from "@/lib/plan/boosted-campaigns";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { BoostedDealCostSummary } from "@/components/campaigns/BoostedDealCostSummary";
-import { PLAN_RAILS_SUMMARY } from "@/lib/plan-features";
+import {
+  PLAN_RAILS_SUMMARY,
+  PLAN_RAILS_SUMMARY_NO_CREDITS,
+} from "@/lib/plan-features";
 
 export type FulfilmentValue = "NORMAL" | "BOOSTED";
 
@@ -116,6 +119,19 @@ export function FulfilmentChoice({
   // still-loading plan (that would flash "upgrade to boost" at a MAX creator).
   const planKnown = plan !== null && !loading;
   const eligible = planKnown && isExternalHandoffPlan(plan);
+  // ═══ SPEC Q8 — THIS SCREEN IS THE ONE THAT NAMES CREDITS TO EVERYBODY ═════
+  // A creator outside the credit system (LITE/FREE) must never be shown credit
+  // copy, not even a zero. Two strings on this screen were unconditional: the
+  // summary's closing "Credits are only for hands-on posting and for editing."
+  // and the Normal card's "No credits, ever" chip. Both are read from the SAME
+  // `balance.metered` narrowing `ActionCostNote` and `BoostedDealCostSummary`
+  // use, so there is one rule on the page rather than three.
+  //
+  // ⛳ It waits for the fetch on purpose. An unresolved balance shows the
+  // credit-free copy and the credit line appears when the plan is known, which
+  // is what `BoostedDealCostSummary` on the same card already does — the other
+  // order would flash credit copy at the creator who must not see it.
+  const metered = !loading && balance?.metered === true;
 
   return (
     <div className="space-y-3" data-testid="fulfilment-choice">
@@ -123,7 +139,9 @@ export function FulfilmentChoice({
         <p className="text-xs uppercase tracking-wide text-themed-dim">
           Normal or boosted?
         </p>
-        <p className="mt-1 text-sm text-themed-muted">{PLAN_RAILS_SUMMARY}</p>
+        <p className="mt-1 text-sm text-themed-muted">
+          {metered ? PLAN_RAILS_SUMMARY : PLAN_RAILS_SUMMARY_NO_CREDITS}
+        </p>
       </div>
 
       <div
@@ -176,10 +194,19 @@ export function FulfilmentChoice({
             ))}
           </ul>
           {/* The counterweight to the boosted card's price chips: the whole
-              point of this rail is that there is no price to print. */}
-          <span className="mt-auto w-fit border border-[var(--color-success)] px-2 py-0.5 text-[11px] text-[var(--color-success)]">
-            No credits, ever
-          </span>
+              point of this rail is that there is no price to print. Hidden for
+              a creator outside the credit system — see the Q8 note above; the
+              "Free on every plan, and unlimited." bullet still tells them the
+              rail costs nothing, in words that name no currency they do not
+              have. */}
+          {metered && (
+            <span
+              data-testid="normal-no-credits"
+              className="mt-auto w-fit border border-[var(--color-success)] px-2 py-0.5 text-[11px] text-[var(--color-success)]"
+            >
+              No credits, ever
+            </span>
+          )}
         </label>
 
         {(

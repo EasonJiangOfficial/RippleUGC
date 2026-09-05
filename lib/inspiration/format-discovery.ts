@@ -32,7 +32,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { meterUsage } from "@/lib/usage/meter";
 import { systemAttributionKey } from "@/lib/usage/attribution";
-import { EMBEDDING_DIMENSIONS } from "./openai";
+import { EMBEDDING_DIMENSIONS, openAiBaseUrl, openAiChatModel } from "./openai";
 import {
   pickExperimentalNiches,
   cosineSimilarity,
@@ -1261,8 +1261,18 @@ async function judgeStructuralDuplicateWithExistingFormats(
 
 // ─── LLM naming ─────────────────────────────────────────────────────────────
 
-const LLM_MODEL = "gpt-4o-mini";
-const LLM_BASE = "https://api.openai.com/v1";
+/**
+ * Default naming/judge model. `OPENAI_CHAT_MODEL` overrides it (see
+ * openAiChatModel) so a machine pointed at an OpenAI-compatible gateway can
+ * name that gateway's own model id without editing code. Unset = gpt-4o-mini,
+ * unchanged.
+ *
+ * Both call sites below send `response_format: { type: "json_object" }`. That
+ * is kept as-is on purpose: it is what makes the real OpenAI path reliable,
+ * and a gateway that does not honour it still returns text the two-attempt
+ * JSON.parse + zod validation already handles.
+ */
+const LLM_MODEL_DEFAULT = "gpt-4o-mini";
 
 /**
  * Book a completed OpenAI chat call to the cost dashboard. Background format
@@ -1278,6 +1288,9 @@ async function meterFormatDiscoveryChat(
   usage: { prompt_tokens?: number; completion_tokens?: number } | undefined,
 ): Promise<void> {
   const attributionKey = systemAttributionKey(reason);
+  // Book the model that was actually SENT, not the default, or a gateway run
+  // would meter every row against a model it never called.
+  const model = openAiChatModel(LLM_MODEL_DEFAULT);
   const promptTokens = usage?.prompt_tokens;
   const completionTokens = usage?.completion_tokens;
   await meterUsage({
@@ -1285,7 +1298,7 @@ async function meterFormatDiscoveryChat(
     occurredAt,
     provider: "openai",
     operation: "chat",
-    model: LLM_MODEL,
+    model,
     unit: "input_token",
     quantity: promptTokens ?? Math.ceil(prompt.length / 4),
     estimatedQty: promptTokens === undefined,
@@ -1296,7 +1309,7 @@ async function meterFormatDiscoveryChat(
       occurredAt,
       provider: "openai",
       operation: "chat",
-      model: LLM_MODEL,
+      model,
       unit: "output_token",
       quantity: completionTokens,
       estimatedQty: false,
@@ -1334,14 +1347,14 @@ export async function nameFormatViaLLM(
       // Capture BEFORE the provider call so a request straddling a month
       // boundary books to the month the work started in (meter.ts contract).
       const occurredAt = new Date();
-      const res = await fetch(`${LLM_BASE}/chat/completions`, {
+      const res = await fetch(`${openAiBaseUrl()}/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model: LLM_MODEL,
+          model: openAiChatModel(LLM_MODEL_DEFAULT),
           temperature: 0.4,
           response_format: { type: "json_object" },
           messages: [{ role: "user", content: prompt }],
@@ -1423,14 +1436,14 @@ async function judgeStructuralDuplicateViaLLM(
   try {
     // occurredAt BEFORE the provider call (meter.ts month-boundary contract).
     const occurredAt = new Date();
-    const res = await fetch(`${LLM_BASE}/chat/completions`, {
+    const res = await fetch(`${openAiBaseUrl()}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: LLM_MODEL,
+        model: openAiChatModel(LLM_MODEL_DEFAULT),
         temperature: 0,
         response_format: { type: "json_object" },
         messages: [{ role: "user", content: prompt }],

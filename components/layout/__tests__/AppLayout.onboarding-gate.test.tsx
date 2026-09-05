@@ -182,6 +182,12 @@ const finishedRoadmap = buildCreatorOnboardingRoadmap({
   plannedPostCount: 1,
   publishedPostCount: 1,
   inspirationVisited: true,
+  // ⛳ ADDED 2026-09-05 with the two steps the owner's videos needed (*"you
+  // might need to make more steps on onboarding for some of these"* —
+  // `credits.mp4`, `finances.mp4`). "Finished" has to keep meaning finished, or
+  // the bounce cases below assert nothing.
+  creditsVisited: true,
+  financesVisited: true,
 });
 
 function mockCreatorSession() {
@@ -364,6 +370,10 @@ describe("AppLayout — onboarding-completion bounce", () => {
       // thing left, or the creator is held on /roadmap by an unrelated
       // outstanding step and the case proves nothing about skipping.
       inspirationVisited: true,
+      // ⛳ ADDED 2026-09-05, same reason as the line above: the SKIPPED discord
+      // step has to be the ONLY thing outstanding.
+      creditsVisited: true,
+      financesVisited: true,
       discordJoinConfigured: false,
       discordJoined: false,
     });

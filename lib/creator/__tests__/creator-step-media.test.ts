@@ -223,3 +223,39 @@ describe("resolveCreatorStepMedia", () => {
     expect(mocks.createSignedDownloadUrl).toHaveBeenCalledTimes(2);
   });
 });
+
+/**
+ * THE "CAN'T WATCH AHEAD" RULE, ENFORCED WHERE THE URL IS MINTED.
+ *
+ * Owner, 2026-09-04: *"The video should be gated sequentially to make sure that
+ * they can't watch ahead."* Hiding a locked row's player client-side is not
+ * enough — a signed Supabase URL in the payload is a bearer token, and anyone
+ * reading the JSON has the video. So a locked step's asset is never signed.
+ */
+describe("resolveCreatorStepMedia — locked steps are never signed", () => {
+  const twoSteps = {
+    steps: { accounts: { lessonId: "lesson-1" }, publish: { lessonId: "lesson-1" } },
+  };
+
+  it("signs only the steps the sequence allows", async () => {
+    const media = await resolveCreatorStepMedia(twoSteps, new Set(["accounts"]));
+
+    expect(media.has("accounts")).toBe(true);
+    expect(media.has("publish")).toBe(false);
+  });
+
+  it("an ALL-locked set does not touch the database at all", async () => {
+    const media = await resolveCreatorStepMedia(twoSteps, new Set());
+
+    expect(media).toEqual(new Map());
+    expect(mocks.prisma.lesson.findMany).not.toHaveBeenCalled();
+    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it("an ABSENT set means every step — the admin and fixture callers are unchanged", async () => {
+    const media = await resolveCreatorStepMedia(twoSteps);
+
+    expect(media.has("accounts")).toBe(true);
+    expect(media.has("publish")).toBe(true);
+  });
+});

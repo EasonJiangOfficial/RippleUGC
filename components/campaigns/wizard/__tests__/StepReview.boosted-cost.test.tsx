@@ -74,7 +74,8 @@ describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () 
     // Asserted against the CONSTANTS, never a literal — if the rate table
     // moves, this test moves with it instead of passing a drifted number.
     expect(price.textContent).toContain(String(PREMIUM_POST_CREDITS));
-    expect(price.textContent).toContain(`$${PREMIUM_POST_CREDITS.toFixed(2)}`);
+    // Owner, 2026-09-04: "Don't mention dollars on this." Credits only, no $.
+    expect(price.textContent).not.toContain("$");
 
     // ⛳ THE MONTHLY EXTRA IS BACK ON THE CARD, AND BOUNDED. Owner,
     // 2026-08-31: *"no for pro it's 1 boosted campaign included, with a
@@ -82,9 +83,6 @@ describe("StepReview · a boosted UGC Deal is priced where it is confirmed", () 
     // `BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`, so the chip must quote it — a
     // revision that deleted this chip also deleted the sale and made Pro
     // loss-making. Read from the rate table, never a literal.
-    expect(price.textContent).toContain(
-      `$${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH.toFixed(2)}`,
-    );
     expect(price.textContent).toMatch(
       new RegExp(`${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits`),
     );

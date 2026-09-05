@@ -643,6 +643,30 @@ model User {
   /// A one-way door on a page that shows real setup state is a support ticket.
   roadmapDismissedAt DateTime?
 
+  /// SYSTEM (the default, every account created from 2026-09-04 on) or MANUAL
+  /// (every account that already existed when the sequenced roadmap shipped).
+  ///
+  /// Owner, 2026-09-04: *"for v2 everyone should get the onboarding roadmap
+  /// page, people who are already onboarded too, but those people should be
+  /// able to check things off themselves instead of the system checking for
+  /// them"*.
+  ///
+  /// ⛔ IT IS NOT DERIVED FROM `onboardingCompleted`, AND IT CANNOT BE. That
+  /// flag is PATCHed to true the first time ANY creator loads the app ("we
+  /// showed them the product"), so it is true for brand-new accounts too and
+  /// says nothing about who predates this feature. A stored column, backfilled
+  /// once by the migration that adds it, is the only honest answer.
+  ///
+  /// WHAT IT CHANGES — two things, both in `buildCreatorOnboardingRoadmap`:
+  ///   1. a step completes from `CreatorOnboardingStepProgress.manualCompletedAt`
+  ///      (the creator ticked it) instead of from its live predicate;
+  ///   2. the roadmap's effective `navRules` is EMPTY, so a MANUAL creator is
+  ///      never padlocked out of a route and never bounced to /roadmap.
+  /// Both directions are strictly LOOSENING: a MANUAL creator can reach every
+  /// surface a finished creator can, which is right — they already run the
+  /// product and the checklist is now a video course, not a gate.
+  roadmapMode RoadmapMode @default(SYSTEM)
+
   /// ─── Discord identity link (the ONLY thing that makes a membership check
   /// or a slash command possible) ─────────────────────────────────────────
   /// The user's Discord SNOWFLAKE, captured by the per-user link flow
@@ -721,6 +745,39 @@ model User {
   /// Nullable, no default, no backfill: NULL means "not yet", and stamping
   /// existing rows would tick the step for every creator who has never looked.
   editingVisitedAt DateTime?
+
+  /// WHEN the creator first OPENED `/credits` — the only signal behind the
+  /// "See how credits work" onboarding step (owner, 2026-09-05, delivering the
+  /// step's video: *"these are the videos you need to attach to the onboarding
+  /// items ... you might need to make more steps on onboarding for some of
+  /// these"*, one of which is `credits.mp4`).
+  ///
+  /// The third of the same family (`inspirationVisitedAt`, `editingVisitedAt`,
+  /// this): a step completed by GOING AND LOOKING, first-wins, stamped by
+  /// `markCreditsVisited` (lib/creator/credits-visit.ts) from the `/credits`
+  /// server layout.
+  ///
+  /// ⚠️ THE STEP IT FEEDS IS SKIPPED ON AN UNMETERED PLAN, THIS COLUMN IS NOT.
+  /// A LITE creator who opens `/credits` still gets stamped — the plan rule
+  /// lives in the roadmap builder (`isCreditMeteredPlan`), where it can follow
+  /// them if they upgrade. Making the stamp itself plan-aware would leave an
+  /// upgraded creator's step permanently unticked for a page they had read.
+  ///
+  /// Nullable, no default, no backfill: NULL means "not yet".
+  creditsVisitedAt DateTime?
+
+  /// WHEN the creator first OPENED `/finances` — the only signal behind the
+  /// "Check your finances" onboarding step (owner, 2026-09-05: the same
+  /// message, whose `finances.mp4` is that step's video).
+  ///
+  /// Same family and same shape as the two columns above. Stamped by
+  /// `markFinancesVisited` (lib/creator/finances-visit.ts) from the `/finances`
+  /// server layout, AFTER `redirectIfCreatorNavLocked` — a creator bounced off
+  /// the page must never be credited with having read it, which is the same
+  /// ordering rule `/editing` states.
+  ///
+  /// Nullable, no default, no backfill: NULL means "not yet".
+  financesVisitedAt DateTime?
 
   /// ─── THE EDITOR'S COUNTRY AND UI LANGUAGE (owner, 2026-08-27) ───────────
   /// Owner, verbatim: *"add a language selector in settings, hindi, tagalog,
@@ -1140,6 +1197,60 @@ model User {
   creditAccount CreditAccount? @relation
   editTasksAsCreator  EditTask[]         @relation("EditTaskCreator")
   editTasksAsEditor   EditTask[]         @relation("EditTaskEditor")
+  /// Per-step onboarding progress: which step videos this creator watched to
+  /// the end, and (MANUAL mode only) which steps they ticked themselves.
+  onboardingStepProgress CreatorOnboardingStepProgress[]
+}
+
+/// How a creator's onboarding roadmap decides a step is done.
+///
+/// SYSTEM — the live predicate (a campaign exists, an account is connected, the
+/// page was opened). MANUAL — the creator ticks the step themselves. See
+/// `User.roadmapMode`, which is the only column of this type.
+enum RoadmapMode {
+  SYSTEM
+  MANUAL
+}
+
+/// ONE ROW PER (creator, roadmap step) — the two facts the code predicates
+/// cannot answer on their own.
+///
+/// Owner, 2026-09-04: *"make sure videos are attachable ... Make it mandatory
+/// for them to watch it. Don't make it so it tracks how much of the video is
+/// watched. If it just reaches the end then you can just complete the video."*
+///
+/// ⚠️ ROWS ARE CREATED LAZILY. No row means "nothing watched, nothing ticked",
+/// which is the correct starting state for every creator including the MANUAL
+/// backfill cohort — so the migration writes none.
+///
+/// ⛔ `stepId` IS A PLAIN STRING, NOT AN ENUM, and deliberately: the step list
+/// is CODE (`CreatorOnboardingStepId`) and has already lost three ids to
+/// tombstones. An enum would turn deleting a step into a type migration, and a
+/// stranded row for a step that no longer exists is simply never read.
+model CreatorOnboardingStepProgress {
+  id     String @id @default(cuid())
+  userId String
+  stepId String
+
+  /// WHEN the creator reached the end of this step's attached video. Written
+  /// once, by POST /api/creator/onboarding-roadmap/steps/[stepId]/video/finish,
+  /// which delegates the "did they reach the end" judgement to the SAME
+  /// `canFinishLesson` / `allowedMaxPosition` pair the community courses use —
+  /// so there is one wall-clock anti-skip rule in the product, not two.
+  videoWatchedAt DateTime?
+
+  /// WHEN the creator ticked this step off by hand. MANUAL mode only: the
+  /// complete route refuses a SYSTEM creator outright, so this column can never
+  /// stand in for a live predicate or satisfy a nav gate.
+  manualCompletedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, stepId])
+  @@index([userId])
 }
 
 /// Email-code 2FA trusted device.

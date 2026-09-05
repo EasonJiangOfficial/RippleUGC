@@ -11,6 +11,11 @@ const mocks = vi.hoisted(() => ({
     // reshaped to avoid it: it is a single indexed lookup that runs inside the
     // existing Promise.all.
     user: { findUnique: vi.fn() },
+    // The 2026-09-04 sequenced roadmap reads one more table: this creator's
+    // per-step progress (which step videos they finished, which steps they
+    // ticked in MANUAL mode). It rides the same Promise.all. Defaults to [] in
+    // `seedGates` — no rows is the correct starting state for every creator.
+    creatorOnboardingStepProgress: { findMany: vi.fn() },
   },
   getPlanStatus: vi.fn(),
   getPartnerCallBookingUrl: vi.fn(),
@@ -164,12 +169,44 @@ function seedGates(over: {
    */
   editingVisitedAt?: Date | null;
   /**
+   * `User.creditsVisitedAt` / `User.financesVisitedAt` — the ONLY signals
+   * behind the two steps added 2026-09-05, when the owner handed the step
+   * videos over: *"these are the videos you need to attach to the onboarding
+   * items ... you might need to make more steps on onboarding for some of
+   * these"* (`credits.mp4`, `finances.mp4`).
+   *
+   * BOTH DEFAULT TO null, for the same two reasons as their two siblings above:
+   * it is the state of every existing row (nullable, no backfill), and a
+   * fixture that has not thought about the step must leave it UNTICKED rather
+   * than credit a visit that never happened.
+   */
+  creditsVisitedAt?: Date | null;
+  financesVisitedAt?: Date | null;
+  /**
    * `User.autoEditingEnabled` — NOT a completion signal. The creator's own
    * switch; off means /editing redirects them, so the step is SKIPPED rather
    * than left required and unreachable. DEFAULTS TO true, matching the column's
    * `@default(true)`.
    */
   autoEditingEnabled?: boolean;
+  /**
+   * `User.roadmapMode` — SYSTEM or MANUAL (owner, 2026-09-04: *"people who are
+   * already onboarded too ... should be able to check things off themselves"*).
+   *
+   * DEFAULTS TO "SYSTEM" so every pre-existing expectation in this file keeps
+   * describing the live-predicate roadmap it was written against. It is also
+   * the safe absent-reading in production: SYSTEM is the stricter mode.
+   */
+  roadmapMode?: "SYSTEM" | "MANUAL";
+  /**
+   * `CreatorOnboardingStepProgress` rows. DEFAULTS TO NONE — nothing watched,
+   * nothing ticked, which is where every creator starts.
+   */
+  stepProgress?: Array<{
+    stepId: string;
+    videoWatchedAt?: Date | null;
+    manualCompletedAt?: Date | null;
+  }>;
   bookingUrl?: string | null;
 } = {}) {
   const configured = over.discordConfigured ?? false;
@@ -190,8 +227,18 @@ function seedGates(over: {
     partnerCallBookedAt: over.partnerCallBookedAt ?? null,
     inspirationVisitedAt: over.inspirationVisitedAt ?? null,
     editingVisitedAt: over.editingVisitedAt ?? null,
+    creditsVisitedAt: over.creditsVisitedAt ?? null,
+    financesVisitedAt: over.financesVisitedAt ?? null,
     autoEditingEnabled: over.autoEditingEnabled ?? true,
+    roadmapMode: over.roadmapMode ?? "SYSTEM",
   });
+  mocks.prisma.creatorOnboardingStepProgress.findMany.mockResolvedValue(
+    (over.stepProgress ?? []).map((row) => ({
+      stepId: row.stepId,
+      videoWatchedAt: row.videoWatchedAt ?? null,
+      manualCompletedAt: row.manualCompletedAt ?? null,
+    })),
+  );
   mocks.getPartnerCallBookingUrl.mockResolvedValue(
     over.bookingUrl === undefined ? "https://calendar.app.google/seeded" : over.bookingUrl,
   );
@@ -333,9 +380,18 @@ describe("getCreatorOnboardingRoadmap", () => {
     // fixture is PRO, so leaving it unvisited would have captured `nextStep` and
     // broken the assertion below for a reason having nothing to do with the
     // loader wiring this case is about.
+    // ⛳ `creditsVisitedAt` / `financesVisitedAt` ADDED 2026-09-05 with the two
+    // steps the owner's videos needed (*"you might need to make more steps on
+    // onboarding for some of these"* — `credits.mp4`, `finances.mp4`), for
+    // exactly the reason `editingVisitedAt` was added the day before: this
+    // fixture's premise is that only the OPTIONAL publish step is outstanding,
+    // and an unvisited new step would capture `nextStep` and make the assertion
+    // below a statement about that step instead of about the loader wiring.
     seedGates({
       inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
       editingVisitedAt: new Date("2026-09-04T00:00:00Z"),
+      creditsVisitedAt: new Date("2026-09-05T00:00:00Z"),
+      financesVisitedAt: new Date("2026-09-05T00:00:00Z"),
     });
 
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
@@ -395,11 +451,21 @@ describe("getCreatorOnboardingRoadmap", () => {
     // survives the next checklist edit without a hand recount.
     const countable = (r: typeof free) =>
       r.steps.filter((st) => !st.skipped && st.optional !== true).map((st) => st.id);
-    expect(countable(free)).toEqual(["campaign", "accounts", "inspiration"]);
+    // ⛳ "finances" JOINED 2026-09-05 (owner, handing over `finances.mp4`). It
+    // applies to EVERY plan, so it lands on the FREE list too.
+    expect(countable(free)).toEqual(["campaign", "accounts", "inspiration", "finances"]);
     // A LITE/FREE creator's denominator is UNCHANGED by the new step — that is
     // the half of the ruling that protects them: the step is absent, not an
     // unreachable row holding their percentage down.
-    expect(countable(pro)).toEqual([...countable(free), "editing"]);
+    // ⚠️ TWO tier-keyed steps since 2026-09-05, keyed on different questions:
+    // "editing" on whether the plan includes the feature, "credits" on whether
+    // the plan is inside the credit system at all (owner spec Q8: *"LITE isn't
+    // credit-metered at all"*). The property is unchanged — the tiers differ by
+    // EXACTLY the plan-keyed steps — and the order still follows the code list,
+    // so "editing" and "credits" sit before "finances" rather than after it.
+    expect(countable(pro)).toEqual(["campaign", "accounts", "inspiration", "editing", "credits", "finances"]);
+    expect(free.steps.find((st) => st.id === "credits")?.skipped).toBe(true);
+    expect(pro.steps.find((st) => st.id === "credits")?.skipped).toBe(false);
     expect(free.total).toBe(countable(free).length);
     expect(pro.total).toBe(countable(pro).length);
     expect(free.nextStep?.id).toBe("accounts");
@@ -427,9 +493,18 @@ describe("getCreatorOnboardingRoadmap", () => {
     // the fixture is MAX, so the step applies and has to be satisfied too —
     // otherwise `pct === 100` would be asserting that an unfinished checklist
     // reads as finished.
+    // ⛳ `creditsVisitedAt` / `financesVisitedAt` ADDED 2026-09-05 with the two
+    // steps the owner's videos needed (*"you might need to make more steps on
+    // onboarding for some of these"* — `credits.mp4`, `finances.mp4`), for
+    // exactly the reason `editingVisitedAt` was added the day before: this
+    // fixture's premise is that only the OPTIONAL publish step is outstanding,
+    // and an unvisited new step would capture `nextStep` and make the assertion
+    // below a statement about that step instead of about the loader wiring.
     seedGates({
       inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
       editingVisitedAt: new Date("2026-09-04T00:00:00Z"),
+      creditsVisitedAt: new Date("2026-09-05T00:00:00Z"),
+      financesVisitedAt: new Date("2026-09-05T00:00:00Z"),
     });
 
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
@@ -844,12 +919,19 @@ describe("admin roadmap overrides reach the creator", () => {
     // editing page to it for pro and max plan"*) — the fourth checklist edit
     // this expectation has absorbed, and the first that is TIER-KEYED: this
     // suite seeds PRO, so the step applies. On LITE/FREE it is skipped.
+    // ⛳ "credits" AND "finances" JOINED THE LIST 2026-09-05, when the owner
+    // handed over the step videos (*"you might need to make more steps on
+    // onboarding for some of these"*) — the fifth checklist edit this
+    // expectation has absorbed. "credits" is the SECOND tier-keyed step, on the
+    // credit system's own predicate; this suite seeds PRO, which is metered.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
       "accounts",
       "inspiration",
       "editing",
+      "credits",
+      "finances",
       "publish",
     ]);
   });
@@ -889,12 +971,19 @@ describe("admin roadmap overrides reach the creator", () => {
     // editing page to it for pro and max plan"*) — the fourth checklist edit
     // this expectation has absorbed, and the first that is TIER-KEYED: this
     // suite seeds PRO, so the step applies. On LITE/FREE it is skipped.
+    // ⛳ "credits" AND "finances" JOINED THE LIST 2026-09-05, when the owner
+    // handed over the step videos (*"you might need to make more steps on
+    // onboarding for some of these"*) — the fifth checklist edit this
+    // expectation has absorbed. "credits" is the SECOND tier-keyed step, on the
+    // credit system's own predicate; this suite seeds PRO, which is metered.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
       "accounts",
       "inspiration",
       "editing",
+      "credits",
+      "finances",
       "publish",
     ]);
     // No booking URL resolvable ⇒ the partner-call SIGNAL is ABSENT, which is
@@ -982,5 +1071,72 @@ describe("the editing step's signals are read off the User row", () => {
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "editing")?.skipped).toBe(true);
     expect(roadmap.steps.filter((s) => !s.skipped).map((s) => s.id)).not.toContain("editing");
+  });
+});
+
+/**
+ * THE SEQUENCED ROADMAP'S TWO NEW SERVER READS (owner, 2026-09-04).
+ *
+ * `User.roadmapMode` and the `CreatorOnboardingStepProgress` rows. Both ride the
+ * loader's existing `Promise.all`; what these cases pin is that they reach the
+ * BUILDER through `signals` (so they move `done`/`pct`/`nextStep`) and that both
+ * fail in the direction that cannot hand anyone something they did not earn.
+ */
+describe("roadmapMode and per-step progress reach the builder", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedPlan("PRO");
+    seedCounts({});
+    seedGates({ discordConfigured: true });
+  });
+
+  it("MANUAL is carried onto the roadmap and empties the nav table", async () => {
+    seedGates({ discordConfigured: true, roadmapMode: "MANUAL" });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.mode).toBe("MANUAL");
+    expect(roadmap.navRules).toEqual({});
+  });
+
+  it("SYSTEM keeps today's nav table exactly — this loosens nobody else", async () => {
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.mode).toBe("SYSTEM");
+    expect(Object.keys(roadmap.navRules).length).toBeGreaterThan(0);
+  });
+
+  it("a MANUAL creator's own tick completes a step; the live predicate does not", async () => {
+    seedGates({
+      discordConfigured: true,
+      discordJoined: true,
+      roadmapMode: "MANUAL",
+      stepProgress: [{ stepId: "discord", manualCompletedAt: new Date("2026-09-04T10:00:00Z") }],
+    });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("done");
+    expect(roadmap.nextStep?.id).toBe("campaign");
+  });
+
+  it("progress rows are queried for the acting user and nothing else", async () => {
+    await loadCreatorOnboardingSignals(USER_ID);
+    expect(mocks.prisma.creatorOnboardingStepProgress.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: USER_ID } }),
+    );
+  });
+
+  it("a FAILED progress read leaves everything UNWATCHED and UNTICKED, never done", async () => {
+    // The fail direction is the whole point: every field this read feeds is a
+    // completion, so losing it must under-report, never over-report.
+    mocks.prisma.creatorOnboardingStepProgress.findMany.mockRejectedValue(new Error("P2022"));
+    seedGates({ discordConfigured: true, roadmapMode: "MANUAL", discordJoined: true });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("current");
+    expect(roadmap.done).toBe(0);
+  });
+
+  it("a FAILED User row read falls back to SYSTEM — the STRICTER mode", async () => {
+    // An unknown mode must not unlock the product. SYSTEM keeps every nav rule.
+    mocks.prisma.user.findUnique.mockRejectedValue(new Error("P2022"));
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.mode).toBe("SYSTEM");
+    expect(Object.keys(roadmap.navRules).length).toBeGreaterThan(0);
   });
 });

@@ -1260,8 +1260,18 @@ function LandingPageBody() {
                   ⛔ THE HREF IS THE SAME `/register?plan=${card.key}` every card
                   uses — registration, never a Stripe checkout. */}
               <div className="mt-auto pt-6">
+                {/* ⛳ THE INTERVAL TRAVELS WITH THE TIER NOW (2026-09-04).
+                    ⚠️ THE RULE ABOVE IS UNCHANGED: every card links to the
+                    SAME shape, registration and never a Stripe checkout. What
+                    is added is the answer the visitor already gave on this
+                    screen. The toggle over these cards was decorative past the
+                    first click: `/register` forwarded only `plan`, and
+                    `/pricing` opened on a hard-coded yearly, so somebody who
+                    deliberately chose Monthly, picked a plan and signed up
+                    landed on a yearly card. `app/register/page.tsx` forwards
+                    both hops now and `app/pricing/page.tsx` reads them. */}
                 <Link
-                  href={`/register?plan=${card.key}`}
+                  href={`/register?plan=${card.key}&interval=${yearly ? "yearly" : "monthly"}`}
                   className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured || card.key === "max" ? "bg-[var(--landing-blue)] text-white hover:bg-[var(--landing-blue-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
                 >
                   {card.key === "max"

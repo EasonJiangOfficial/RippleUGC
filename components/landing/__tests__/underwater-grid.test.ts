@@ -408,10 +408,17 @@ describe("the hand-off", () => {
     // that arms the render loop used a flat 100% bottom margin, which was
     // sized for the old 17.7svh head start; short and the first frames of the
     // rise simply do not run.
+    //
+    // ⬅️ THE LOCAL `armVh` THIS USED TO SPELL OUT IS NOW THE MODULE CONSTANT
+    // `ARM_VIEWPORTS`, because the same head start arms a second thing: the
+    // whole GL build is deferred to `useNearViewport(hostRef, ARM_VIEWPORTS)`
+    // rather than running on mount. One constant, so the loop can never arm
+    // later than the context it draws with. See `underwater-grid-defer.test.tsx`.
     const grid = read("components/landing/UnderwaterGrid.tsx");
-    const armed = /Math\.ceil\(FADE_START_LEAD_SVH \/ 100\)/.test(grid);
+    const armed = /ARM_VIEWPORTS = Math\.max\(1, Math\.ceil\(FADE_START_LEAD_SVH \/ 100\)\)/.test(grid);
     expect(armed).toBe(true);
-    expect(grid).toContain("${armVh * 100}%");
+    expect(grid).toContain("${ARM_VIEWPORTS * 100}%");
+    expect(grid).toContain("useNearViewport(hostRef, ARM_VIEWPORTS)");
   });
 });
 

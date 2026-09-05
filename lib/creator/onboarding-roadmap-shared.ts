@@ -19,6 +19,12 @@ import {
   isLiteEditingLocked,
   LITE_EDITING_NAV_HREF,
 } from "@/lib/editor/lite-editing-lock";
+// THE SAME RULE, FROM THE SAME PLACE, for the credits step. `lib/credits/plans.ts`
+// is the one module that answers "is this plan inside the credit system", and it
+// is client-safe by construction (its only imports are `import type`). Writing
+// `plan === "PRO" || plan === "MAX"` here instead would be a second opinion that
+// silently disagrees the day a tier is added or ULTRA is migrated.
+import { isCreditMeteredPlan } from "@/lib/credits/plans";
 // TYPE-ONLY, and it has to stay that way: the overrides module imports
 // `CreatorOnboardingStepId` back from here, so a runtime import in either
 // direction would be a module cycle. `import type` is erased at compile time,
@@ -197,6 +203,25 @@ export type CreatorOnboardingStepId =
   // ⛔ IT GATES NO ROUTE. `NAV_RULES` is untouched: this is a checklist item,
   // not a lock. /editing already has two server guards of its own.
   | "editing"
+  // Owner, 2026-09-05, handing the seven step videos over: *"these are the
+  // videos you need to attach to the onboarding items, use the names of the
+  // files to figure out what to attach, you might need to make more steps on
+  // onboarding for some of these"*. `credits.mp4` was one of the files and had
+  // no step to hang on, so this is that step.
+  //
+  // ⚠️ THE SECOND PLAN-KEYED STEP, and keyed on a DIFFERENT question from
+  // `editing`'s. Editing asks "does this plan include the feature"
+  // (`isLiteEditingLocked`); this asks "is this plan inside the credit system
+  // at all" (`isCreditMeteredPlan` — owner spec Q8: *"LITE isn't credit-metered
+  // at all"*). They disagree about ADMIN, and that is correct: an admin has the
+  // editing page and is not metered. `skipped`, not `optional`, for the same
+  // reason `editing` is — on an unmetered plan the step does not apply, so the
+  // denominator must not carry it and that creator still reaches 100%.
+  | "credits"
+  // The same 2026-09-05 message: `finances.mp4`. EVERY plan, no skip — getting
+  // paid is not a tier feature, and `/finances` is already in the sidebar for
+  // every creator.
+  | "finances"
   | "publish";
 
 /**
@@ -247,6 +272,68 @@ export interface CreatorOnboardingStep {
    */
   optional?: boolean;
   /**
+   * WHERE THIS STEP SITS IN THE SEQUENCE (2026-09-04). Owner, verbatim:
+   * *"You can't move on to the next step until you've completed the steps in
+   * order."* and *"The video should be gated sequentially to make sure that
+   * they can't watch ahead."*
+   *
+   * · `done`    — finished (see the sequence walk in the builder).
+   * · `current` — the row the creator is on. Its video may be played.
+   * · `locked`  — a step above it is not done. NOTHING about it may be opened:
+   *               the server does not even sign its video, and the play route
+   *               refuses it 403.
+   *
+   * An OPTIONAL step (today: `publish`, and `discord` during a Discord outage)
+   * takes a state like any other but never BLOCKS the steps after it — see the
+   * walk. A SKIPPED step is not in the sequence at all and is reported `done`
+   * so it can never hold anyone up.
+   *
+   * ⛔ IT IS NOT A SECOND OPINION ABOUT `completed`. `completed` stays exactly
+   * what it was — the live predicate — and `state` is derived from it (plus the
+   * video and, in MANUAL mode, the creator's own tick). A surface that wants
+   * "is this finished" must read `state === "done"`, because in MANUAL mode
+   * `completed` is not the question being asked.
+   *
+   * ═══ OPTIONAL, LIKE EVERY OTHER FIELD ON THIS INTERFACE THE BUILDER FILLS ══
+   * `buildCreatorOnboardingRoadmap` ALWAYS produces `state`, `video` and
+   * `canCheckOff`, so nothing a creator loads is ever missing them. The `?` is
+   * for the hundreds of hand-built fixtures, harnesses and tests that construct
+   * a step literal — the same reason `optional`, `media`, `discord` and
+   * `display` are optional — and it keeps the three parallel lanes building
+   * against this type from having to restate a sequence they are not computing.
+   *
+   * ⚠️ THE FAIL-OPEN READING IS `state ?? "current"`, `video ?? null`,
+   * `canCheckOff ?? false`. Absent must never render a padlock: a lock that
+   * flashes because a fixture (or a half-loaded fetch) said nothing is the
+   * exact failure `navLockStep` already fails open to avoid.
+   */
+  state?: CreatorStepState;
+  /**
+   * The video the creator must reach the end of before this step can finish,
+   * or null when the admin attached none.
+   *
+   * `required` is true whenever a lesson is attached, unless the admin turned
+   * it off for this step (`CreatorRoadmapStepOverride.videoRequired: false`).
+   * Owner: *"Make it mandatory for them to watch it. Don't make it so it
+   * tracks how much of the video is watched. If it just reaches the end then
+   * you can just complete the video."*
+   *
+   * `watchedAt` is an ISO STRING, not a Date, and deliberately: this object is
+   * serialised straight to the client by GET /api/creator/onboarding-roadmap,
+   * where a Date is a string anyway. Typing it as a Date would be a lie on
+   * every client read — the same reason `display` is flattened to booleans.
+   */
+  video?: CreatorStepVideo | null;
+  /**
+   * May THIS creator tick this step off by hand right now? MANUAL mode only,
+   * current step only, and only once the video (if required) is finished.
+   *
+   * ⛔ FALSE FOR EVERY SYSTEM CREATOR, ALWAYS. The complete route re-checks all
+   * three conditions server-side; this field is what stops the button being
+   * rendered, never what authorises the write.
+   */
+  canCheckOff?: boolean;
+  /**
    * Optional instructional media an admin attached as a raw http(s) URL.
    * Absent on an untouched deployment. Used when no platform-org lesson is set.
    */
@@ -263,6 +350,68 @@ export interface CreatorOnboardingStep {
    * product state; watching the video ticks nothing.
    */
   media?: CreatorStepMedia;
+}
+
+/**
+ * How this creator's roadmap decides a step is done. Mirrors the Prisma enum
+ * `RoadmapMode` (`User.roadmapMode`), structurally rather than by import
+ * because this module is loaded by client components.
+ *
+ * · SYSTEM — the live predicate (a deal exists, an account is connected, the
+ *   page was opened). Every account created from 2026-09-04 on.
+ * · MANUAL — the creator ticks each step themselves. Every account that
+ *   already existed when this shipped, set once by the backfill in
+ *   `20260904140000_creator_roadmap_mode_and_step_progress`.
+ *
+ * Owner, 2026-09-04: *"for v2 everyone should get the onboarding roadmap page,
+ * people who are already onboarded too, but those people should be able to
+ * check things off themselves instead of the system checking for them."*
+ */
+export type CreatorRoadmapMode = "SYSTEM" | "MANUAL";
+
+/** Where a step sits in the sequence. See `CreatorOnboardingStep.state`. */
+export type CreatorStepState = "done" | "current" | "locked";
+
+/**
+ * A step BEFORE the sequence has been walked — everything the code literals and
+ * the admin's content overrides decide, and nothing the walk decides.
+ *
+ * It exists so the six step literals in `buildCreatorOnboardingRoadmap` cannot
+ * hand-write a `state`. There is exactly one producer of `state`, `video` and
+ * `canCheckOff` (the walk), and this type is what makes that a compile error
+ * rather than a convention.
+ */
+export type CreatorStepDraft = Omit<
+  CreatorOnboardingStep,
+  "state" | "video" | "canCheckOff"
+>;
+
+/**
+ * The step's gating video, as the client sees it.
+ *
+ * ⛔ NO URL HERE. A play URL is minted per request by
+ * `GET /api/creator/onboarding-roadmap/steps/[stepId]/video/play`, which
+ * refuses a LOCKED step — that refusal is the "can't watch ahead" rule, and it
+ * only works because the roadmap payload never carries a playable link.
+ */
+export interface CreatorStepVideo {
+  readonly lessonId: string;
+  /** Must be watched to the end before the step can finish. */
+  readonly required: boolean;
+  /** ISO timestamp of the finish, or null. See the field's docblock. */
+  readonly watchedAt: string | null;
+}
+
+/**
+ * One creator's stored progress on one step — the two facts no code predicate
+ * can answer. Rows are lazy: absent means nothing watched and nothing ticked.
+ *
+ * Accepts a `Date` (the server loader hands Prisma rows straight through) or an
+ * ISO string (a fixture, a harness, a re-hydrated payload).
+ */
+export interface CreatorStepProgressSignal {
+  readonly videoWatchedAt?: Date | string | null;
+  readonly manualCompletedAt?: Date | string | null;
 }
 
 /**
@@ -319,6 +468,21 @@ export interface CreatorOnboardingRoadmap {
    * future regression would have to flip.
    */
   requiresDrive: false;
+  /**
+   * SYSTEM or MANUAL for this creator. See {@link CreatorRoadmapMode}.
+   *
+   * ⚠️ OPTIONAL FOR FIXTURES ONLY, AND ABSENT MEANS "SYSTEM". Every builder
+   * call produces one, so nothing a creator loads is ever missing it; the `?`
+   * exists so a hand-built harness roadmap stays valid, exactly as `discord`
+   * and `display` are optional for the same reason.
+   *
+   * ⛳ "SYSTEM" IS THE RIGHT ABSENT-READING BECAUSE IT IS THE STRICTER ONE.
+   * Every check in the tree is `mode === "MANUAL"`, so a missing value falls
+   * through to today's behaviour — a fixture cannot accidentally hand a creator
+   * an unlocked product. The loader is what makes it true for real creators; it
+   * reads the column rather than guessing.
+   */
+  mode?: CreatorRoadmapMode;
   /**
    * Still a REAL fact, still queried, still worth surfacing: this creator has
    * at least one Google Drive watch folder with live tokens. It is what
@@ -464,6 +628,30 @@ export interface CreatorDiscordJoinGateView {
 }
 
 export interface CreatorOnboardingSignals {
+  /**
+   * SYSTEM or MANUAL — `User.roadmapMode`, read by the server loader.
+   *
+   * ABSENT ⇒ "SYSTEM", and that default is the safe one for a FIXTURE: it
+   * keeps every existing caller, harness and test producing exactly the
+   * roadmap they produced before. It is NOT the safe default for a real
+   * creator, which is why the loader reads the column rather than guessing —
+   * a pre-cutover creator wrongly treated as SYSTEM is walled behind steps
+   * they finished months ago.
+   */
+  roadmapMode?: CreatorRoadmapMode;
+  /**
+   * Stored per-step progress, keyed by step id (`CreatorOnboardingStepProgress`
+   * rows). Absent, or a step with no entry, means nothing watched and nothing
+   * ticked — the correct starting state for every creator.
+   *
+   * ⛳ IT ENTERS THROUGH THE SIGNALS, WHICH IS THE WHOLE POINT. `display` is
+   * the counter-example directly beside it: presentation is bolted on AFTER
+   * the build so it can never move a percentage. This IS progress, so it must
+   * go in the front door where `done`, `pct`, `trail` and `nextStep` are
+   * derived from it. Bolting it on afterwards is how the sequence and the
+   * percentage would come to disagree.
+   */
+  stepProgress?: Readonly<Record<string, CreatorStepProgressSignal>>;
   campaignCount: number;
   /**
    * Has the creator OPENED the inspiration library at least once?
@@ -489,6 +677,19 @@ export interface CreatorOnboardingSignals {
    * leave the step INCOMPLETE rather than tick something unearned.
    */
   editingVisited?: boolean;
+  /**
+   * Has the creator OPENED `/credits` at least once? Derived from
+   * `User.creditsVisitedAt`, stamped first-wins by `markCreditsVisited` from
+   * the `/credits` server layout. Absent ⇒ not yet, the same fail-open
+   * direction as its two siblings: a read error must never tick a step.
+   */
+  creditsVisited?: boolean;
+  /**
+   * Has the creator OPENED `/finances` at least once? Derived from
+   * `User.financesVisitedAt`, stamped first-wins by `markFinancesVisited`.
+   * Absent ⇒ not yet.
+   */
+  financesVisited?: boolean;
   /**
    * The creator's OWN auto-editing switch (`User.autoEditingEnabled`).
    *
@@ -659,7 +860,7 @@ export function buildCreatorOnboardingRoadmap(
    */
   overrides?: CreatorRoadmapOverrides,
 ): CreatorOnboardingRoadmap {
-  const baseSteps: CreatorOnboardingStep[] = [
+  const baseSteps: CreatorStepDraft[] = [
     {
       id: "discord",
       title: "Join the Ripple Discord",
@@ -803,6 +1004,36 @@ export function buildCreatorOnboardingRoadmap(
       skipped: isLiteEditingLocked(effectivePlan) || signals.editingAutoEnabled === false,
     },
     {
+      id: "credits",
+      title: "See how credits work",
+      description: "What you have, what a post and an edit cost, and how to buy more.",
+      href: "/credits",
+      // "Just going and looking" is the whole predicate, exactly as it is for
+      // inspiration and editing. NOT a balance, NOT a purchase: a step that
+      // waited on money changing hands would be a checklist item a creator
+      // cannot finish without paying.
+      completed: signals.creditsVisited === true,
+      // ⛳ PLAN-KEYED PRESENCE, on the credit system's OWN predicate. Owner spec
+      // Q8, verbatim: *"LITE isn't credit-metered at all"* — so on LITE (and
+      // FREE, and ADMIN, and ULTRA) this step does not apply, it is not merely
+      // unticked, and `SidebarCredits` already renders nothing for those plans.
+      // Pointing a required row at a page whose nav link they cannot see is the
+      // dead end `skipped` exists to prevent.
+      //
+      // A TRIALING creator resolves to MAX here (`effectivePlan`), so the trial
+      // gets the step — which is right: a trial spends real credits.
+      skipped: !isCreditMeteredPlan(effectivePlan),
+    },
+    {
+      id: "finances",
+      title: "Check your finances",
+      description: "Every payment you have earned, per deal and per video.",
+      href: "/finances",
+      completed: signals.financesVisited === true,
+      // EVERY PLAN. Getting paid is not a tier feature.
+      skipped: false,
+    },
+    {
       id: "publish",
       title: "Publish your first video",
       // THIS STEP INHERITED THE DELETED "drive" STEP'S JOB: it is now the
@@ -827,38 +1058,139 @@ export function buildCreatorOnboardingRoadmap(
   // not in the override's reach, while `done`/`total`/`pct`/`trail`/`nextStep`
   // below are computed from the FINAL list, so a hidden or reordered step can
   // never leave the percentage disagreeing with what the creator sees.
-  const steps = applyCreatorRoadmapOverrides(baseSteps, overrides);
+  const drafts = applyCreatorRoadmapOverrides(baseSteps, overrides);
 
   // Route gating resolves AFTER the step overrides, because the cycle check
   // reads each step's EFFECTIVE href — an admin who repoints a step's link has
   // moved the very edge that decides whether the gating is a trap. Anything
   // unsafe is dropped here and the code table stands in, so a bad stored
   // configuration degrades to today's rules instead of walling creators out.
-  const { rules: navRules } = resolveCreatorNavRules(overrides?.navRules, steps);
+  const { rules: resolvedNavRules } = resolveCreatorNavRules(overrides?.navRules, drafts);
+
+  const mode: CreatorRoadmapMode = signals.roadmapMode === "MANUAL" ? "MANUAL" : "SYSTEM";
+
+  // ═══ THE SEQUENCE WALK (owner, 2026-09-04) ════════════════════════════════
+  //
+  // *"Check if the steps are sequential ... Honestly I probably want it
+  // sequential. Just do that: make it so it's sequential. You can't move on to
+  // the next step until you've completed the steps in order. Which also means
+  // watching the videos."*
+  //
+  // Walked in DISPLAY order — the list the admin's `order` override produced —
+  // because the order a creator reads is the order they must work in. Deriving
+  // it from the code order instead would let a reorder show step 3 at the top
+  // while step 1 silently held the lock.
+  //
+  // ── What "done" means, and why it is TWO different questions ─────────────
+  // SYSTEM: the live predicate (`completed`), exactly as before.
+  // MANUAL: the creator's own tick (`manualCompletedAt`), because the owner
+  //   asked for precisely that — *"those people should be able to check things
+  //   off themselves instead of the system checking for them"*. A MANUAL
+  //   creator who already has five deals still ticks the deal step; that is the
+  //   ruling, not an oversight, and it costs them one click on a page that is
+  //   now a video course rather than a wall (they are never nav-locked).
+  // BOTH: the attached video, if there is one and it is required, must have
+  //   been watched to the end. *"Make it mandatory for them to watch it."*
+  const progressOf = (id: string): CreatorStepProgressSignal =>
+    signals.stepProgress?.[id] ?? {};
+  const stamp = (v: Date | string | null | undefined): string | null =>
+    v == null ? null : typeof v === "string" ? v : v.toISOString();
+
+  const stepVideo = (id: string): CreatorStepVideo | null => {
+    const lessonId = overrides?.steps?.[id]?.lessonId;
+    if (typeof lessonId !== "string" || lessonId.length === 0) return null;
+    return {
+      lessonId,
+      // Attached ⇒ required, unless the admin listed this step in
+      // `optionalVideoSteps`. The default is the strict one because the owner's
+      // sentence was unconditional; the list is the escape hatch for material
+      // that is genuinely a reference rather than a lesson.
+      required: !(overrides?.optionalVideoSteps ?? []).includes(id),
+      watchedAt: stamp(progressOf(id).videoWatchedAt),
+    };
+  };
+
+  let blocked = false;
+  const steps: CreatorOnboardingStep[] = drafts.map((draft) => {
+    const video = stepVideo(draft.id);
+    const videoSatisfied = video === null || !video.required || video.watchedAt !== null;
+    const progress = progressOf(draft.id);
+    const finished =
+      videoSatisfied &&
+      (mode === "MANUAL" ? progress.manualCompletedAt != null : draft.completed);
+
+    // A SKIPPED step does not apply to this creator at all (no Discord on this
+    // deployment, editing on LITE). It is not rendered, so it must not be able
+    // to hold up the steps after it — reported `done`, never blocking.
+    if (draft.skipped) {
+      return { ...draft, state: "done" as const, video, canCheckOff: false };
+    }
+
+    // ⚠️ `blocked` OUTRANKS `finished`, AND THAT ORDERING IS THE RULING.
+    // A creator who connected an account before making a deal HAS met the
+    // `accounts` predicate — but the step above it is unfinished, so the row
+    // stays LOCKED and reads as done the instant the blocker clears. Reporting
+    // it `done` instead would be the "watch ahead" hole in another costume: a
+    // done step's video is signed into the payload and playable.
+    const state: CreatorStepState = blocked ? "locked" : finished ? "done" : "current";
+    // ⚠️ AN OPTIONAL STEP NEVER BLOCKS, AND THAT IS THE EXISTING RULE, NOT A NEW
+    // ONE. `optional` already meant "shown, encouraged, enforced nowhere" (the
+    // Discord outage valve, and `publish`), and `stepSatisfied` has always
+    // treated it as satisfied for nav. Letting one block the sequence would wall
+    // every creator behind an unpublished first video, or behind a Discord
+    // outage — the two dead ends `optional` exists to prevent.
+    //
+    // It still takes a `locked` state when something ABOVE it is unfinished,
+    // which is what keeps `publish`'s video from being watched ahead.
+    if (state === "current" && draft.optional !== true) blocked = true;
+
+    return {
+      ...draft,
+      state,
+      video,
+      // MANUAL only, the current step only, and only once the video is done.
+      // Re-checked server-side by POST .../steps/[stepId]/complete — this field
+      // renders a button, it does not authorise a write.
+      canCheckOff: mode === "MANUAL" && state === "current" && videoSatisfied,
+    };
+  });
 
   // COUNTABLE = neither skipped (does not apply) nor optional (applies, but is
   // encouraged rather than required). See `CreatorOnboardingStep.optional`.
   const countable = steps.filter((s) => !s.skipped && s.optional !== true);
-  const done = countable.filter((s) => s.completed).length;
+  // ⚠️ `state === "done"`, NOT `completed`. In MANUAL mode `completed` is the
+  // live predicate the owner asked us to STOP consulting, and in either mode a
+  // step with an unwatched required video is not finished. Counting `completed`
+  // here is how the percentage would come to disagree with the padlocks the
+  // creator can see.
+  const done = countable.filter((s) => s.state === "done").length;
   const total = countable.length;
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
   const trail = countable.map((s) => ({
-    status: s.completed ? ("done" as const) : ("upcoming" as const),
-    completed: s.completed,
+    status: s.state === "done" ? ("done" as const) : ("upcoming" as const),
+    completed: s.state === "done",
   }));
-  // An optional step is never THE next thing. Before this rule the Discord
-  // step — which is FIRST — captured `nextStep` for every un-joined creator,
-  // so the card's one "Continue:" CTA and its only per-step "Start" link both
-  // pointed at Discord and the four required steps had no affordance at all.
-  // Making the step harder to complete (membership, not a link) would have
-  // made that permanent.
-  const nextStep = steps.find((s) => !s.skipped && s.optional !== true && !s.completed) ?? null;
+  // THE CURRENT STEP. Identical in meaning to the old "first non-skipped,
+  // non-optional, incomplete step" — the walk sets `current` on exactly that
+  // one — so `creatorOnboardingUnfinished` and `creatorOnboardingBounce` keep
+  // behaving as they did for a SYSTEM creator with no videos attached.
+  const nextStep =
+    steps.find((s) => !s.skipped && s.optional !== true && s.state === "current") ?? null;
   // Owner directive 2026-07-17: focus mode clears at the same point the nav
   // tabs it hides unlock. That WAS the "plan" step; that step was removed on
   // 2026-08-27 (owner: *"open planner shouldnt even be a step"*), and the rules
   // it carried moved to "accounts" — so focus mode follows them rather than
   // inventing a second predicate. Keying it off a step that no longer exists
   // would have pinned `focusMode` to true forever.
+  //
+  // ⚠️ `completed`, NOT `state === "done"` — and that is deliberate, not a
+  // line the sequence forgot to update. Focus mode's whole contract is that it
+  // clears at the same point the nav tabs it hides unlock, and those tabs
+  // unlock on `stepSatisfied`, which reads `completed`. Keying it to the
+  // sequence instead would re-hide the dashboard header from a creator whose
+  // accounts are connected and whose tabs are already open, because a step
+  // ABOVE `accounts` is still outstanding. Pinned by
+  // `onboarding-gates-fail-safe.test.ts`.
   const planDone = steps.find((s) => s.id === "accounts")?.completed ?? false;
 
   return {
@@ -875,8 +1207,33 @@ export function buildCreatorOnboardingRoadmap(
     // door. The literal `false` type on CreatorOnboardingRoadmap makes any
     // attempt to widen this a compile error.
     requiresDrive: false,
+    mode,
     driveLinked: signals.driveLinked === true,
-    navRules,
+    // ═══ MANUAL CREATORS ARE NEVER NAV-LOCKED, AND THIS ONE LINE IS HOW ══════
+    //
+    // Owner, 2026-09-04: a creator who was already onboarded gets the roadmap
+    // as a video course, not as a wall. They tick their own steps, so a lock
+    // keyed to those ticks would padlock a paying creator out of the product
+    // they have been using for months — on the strength of a checkbox they have
+    // not clicked yet.
+    //
+    // ⛳ IT IS DONE BY EMPTYING THE EFFECTIVE TABLE RATHER THAN BY TEACHING
+    // EVERY READER ABOUT THE MODE, AND THAT IS THE WHOLE ARGUMENT. There are
+    // FIVE production surfaces that lock a route — the sidebar, the accounts
+    // modal, the tools hub, the Auto Poster's two tabs, and the server guard
+    // `redirectIfCreatorNavLocked` — and every one of them already receives
+    // `roadmap.navRules` (pinned by `nav-rule-consumers.test.ts`). An empty
+    // table means `navLockStep` finds no rule and returns null on all five at
+    // the same instant. A fourth `mode` argument would have had to be threaded
+    // through each of them by hand, and the one that was forgotten would be a
+    // creator locked out of exactly one page.
+    //
+    // ⛔ IT DOES NOT WEAKEN ANY REAL ENFORCEMENT. Nav rules are a NUDGE — the
+    // refusals that matter live at the actions (`isAdminControlledConnect` on
+    // an OAuth bind, `redirectIfLiteEditingLocked` on /editing, the plan gates
+    // in the sidebar, which are applied AFTER the onboarding lock and win).
+    // None of them reads this table.
+    navRules: mode === "MANUAL" ? {} : resolvedNavRules,
     effectivePlan,
     ...(signals.discord ? { discord: signals.discord } : {}),
   };
@@ -1206,7 +1563,10 @@ export interface CreatorNavRuleViolation {
  */
 export function resolveCreatorNavRules(
   proposed: Record<string, string[]> | undefined,
-  steps: readonly CreatorOnboardingStep[],
+  // The DRAFT shape: this runs INSIDE the builder, before the sequence walk has
+  // produced a `state` for anything. It reads only `id` and `href`, and a full
+  // `CreatorOnboardingStep[]` (what the admin panel passes) is assignable.
+  steps: readonly CreatorStepDraft[],
 ): { rules: CreatorNavRules; violations: CreatorNavRuleViolation[] } {
   const rules = defaultCreatorNavRules();
   const violations: CreatorNavRuleViolation[] = [];
@@ -1271,7 +1631,7 @@ export function resolveCreatorNavRules(
  */
 function findNavRuleCycle(
   rules: CreatorNavRules,
-  steps: readonly CreatorOnboardingStep[],
+  steps: readonly CreatorStepDraft[],
 ): { route: string; path: string[] } | null {
   // Keyed by plain `string`: the walk visits ids that came out of a stored
   // blob, so it must be able to ask about an id this build does not have.
@@ -1378,9 +1738,9 @@ export function isCreatorRoadmapStepToggleable(id: CreatorOnboardingStepId): boo
  *      and of a hand-written database row.
  */
 function applyCreatorRoadmapOverrides(
-  steps: CreatorOnboardingStep[],
+  steps: CreatorStepDraft[],
   overrides: CreatorRoadmapOverrides | undefined,
-): CreatorOnboardingStep[] {
+): CreatorStepDraft[] {
   if (!overrides || (!overrides.steps && !overrides.order)) return steps;
 
   const byId = overrides.steps ?? {};
@@ -1411,7 +1771,7 @@ function applyCreatorRoadmapOverrides(
   // step since deleted, degrades to "the new step goes last" rather than
   // vanishing a step the roadmap still depends on.
   const seen = new Set<string>();
-  const ordered: CreatorOnboardingStep[] = [];
+  const ordered: CreatorStepDraft[] = [];
   for (const id of order) {
     if (seen.has(id)) continue;
     const step = edited.find((s) => s.id === id);
@@ -1603,8 +1963,22 @@ export function creatorOnboardingUnfinished(
  */
 export function creatorOnboardingBounce(
   pathname: string,
-  roadmap: Pick<CreatorOnboardingRoadmap, "nextStep">,
+  roadmap: Pick<CreatorOnboardingRoadmap, "nextStep" | "mode">,
 ): string | null {
+  // ═══ A MANUAL CREATOR IS NEVER BOUNCED INTO ONBOARDING (2026-09-04) ═══════
+  //
+  // Their steps complete from their OWN ticks, so an unfinished roadmap here
+  // means "they have not clicked the checkboxes yet" — not "they have not set
+  // the product up". Bouncing on that would throw a creator who has been
+  // publishing for months out of the page they opened, every single navigation,
+  // until they went and ticked six boxes. The roadmap is a video course for
+  // them; a course does not hold the door shut.
+  //
+  // ⛳ THE OTHER HALF OF THE SAME RULING lives in the builder, which gives a
+  // MANUAL creator an EMPTY `navRules` — so the server guard and the four
+  // client surfaces stop locking at the same moment this stops bouncing. Both
+  // halves are needed: this one is chrome, that one is the boundary.
+  if (roadmap.mode === "MANUAL") return null;
   if (!creatorOnboardingUnfinished(roadmap)) return null;
   if (pathname === CREATOR_ROADMAP_PATH) return null;
   const nextStepPathname = (roadmap.nextStep?.href ?? "").split(/[?#]/)[0];

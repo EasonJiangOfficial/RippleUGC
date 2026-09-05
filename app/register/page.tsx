@@ -25,6 +25,10 @@ import { stashPendingInviteToken } from "@/lib/invites/pending-invite-storage";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { TRIAL_INCLUDES_SENTENCE, TRIAL_TOTAL_DAYS } from "@/app/trial-copy";
 import { SOLD_TIERS } from "@/lib/pricing-display";
+import {
+  BILLING_INTERVALS,
+  parseBillingInterval,
+} from "@/lib/pricing/interval";
 
 /** Mirrors the server's `min(8)` so the ordinary case never round-trips. */
 const MIN_PASSWORD_LENGTH = 8;
@@ -95,6 +99,32 @@ export default function RegisterPage() {
   )
     ? requestedTier.charAt(0).toUpperCase() + requestedTier.slice(1)
     : null;
+  /**
+   * ⛳ AND THE BILLING INTERVAL THEY CHOSE ON THE SAME CARD (2026-09-04).
+   *
+   * The landing page's plan cards sit under a Monthly/Yearly toggle, and the
+   * choice used to die here: this page forwarded only `plan` to `/pricing`,
+   * which then opened on its own hard-coded yearly default. Somebody who
+   * deliberately switched to Monthly and signed up met a yearly checkout card.
+   *
+   * ⚠️ VALIDATED, NEVER PASSED THROUGH. `parseBillingInterval` accepts only
+   * the two intervals this product sells; anything else forwards NOTHING and
+   * `/pricing` keeps its own default, which is the same behaviour as a visitor
+   * who arrived without the param at all.
+   *
+   * ⛔ NOT A GRANT, exactly like `requestedTier` two lines up: it preselects a
+   * card and nothing more. The tier that drives routing is still the one the
+   * SERVER echoed back.
+   */
+  const requestedInterval = searchParams?.get("interval") ?? null;
+  const forwardedInterval = (BILLING_INTERVALS as readonly string[]).includes(
+    (requestedInterval ?? "").trim().toLowerCase(),
+  )
+    ? `&interval=${parseBillingInterval(requestedInterval, "monthly")}`
+    : "";
+  /** `/pricing`, carrying both answers. One builder, used by both hops. */
+  const pricingHref = (tier: string) =>
+    `/pricing?plan=${tier}${forwardedInterval}`;
   const [selectedTier, setSelectedTier] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [emailTaken, setEmailTaken] = useState(false);
@@ -253,7 +283,7 @@ export default function RegisterPage() {
       // on its checkout surface with the card preselected. An explicit
       // callbackUrl still wins; a plain /register signup still goes to
       // /dashboard exactly as before.
-      const tierTarget = selectedTier ? `/pricing?plan=${selectedTier}` : "";
+      const tierTarget = selectedTier ? pricingHref(selectedTier) : "";
       router.push(safeCb || tierTarget || "/dashboard");
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred");
@@ -335,7 +365,7 @@ export default function RegisterPage() {
                       callbackUrl: isEditorArrival
                         ? "/become-editor"
                         : requestedTierLabel
-                          ? `/pricing?plan=${requestedTier}`
+                          ? pricingHref(requestedTier)
                           : "/dashboard",
                     });
                   } catch {

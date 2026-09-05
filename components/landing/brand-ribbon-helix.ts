@@ -1234,15 +1234,34 @@ export function createHelix(
       gl.deleteBuffer(vbo);
       gl.deleteBuffer(ibo);
       gl.deleteVertexArray(vao);
-      // ⚠️ GIVE THE CONTEXT BACK. Deleting the objects does not free the
-      // context itself: it lives until the canvas is garbage-collected, and a
-      // hot reload (or any remount) makes a new one first. Chrome caps live
-      // WebGL contexts per page and evicts the OLDEST when the cap is hit —
-      // which is the hero's water, born lost over and over in the owner's tab
-      // (2026-09-03: "the hero water dragging effect is still not back").
-      // Two canvases per helix made this twice as fast. The hero's own canvas
-      // does the same on unmount (`WaterRiverCanvas`).
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      // ⛔ THE GPU OBJECTS GO; THE CONTEXT GOES ONLY WITH THE CANVAS.
+      //
+      // Giving the context back still matters: deleting the objects does not
+      // free the context itself, it lives until the canvas is collected, and
+      // Chrome caps live WebGL contexts per page and evicts the OLDEST when
+      // the cap is hit — which is the hero's water, born lost over and over in
+      // the owner's tab (2026-09-03: "the hero water dragging effect is still
+      // not back"). Two canvases per helix made that twice as fast.
+      //
+      // ⚠️ BUT IT WAS UNCONDITIONAL, AND THAT IS THE REGRESSION `UnderwaterGrid`
+      // AND `HallOfFameField` BOTH CARRY A NOTE ABOUT. A canvas hands out ONE
+      // context for its whole life: measured in this Chromium, a canvas whose
+      // context was lost this way returns that same still-lost object from
+      // every later `getContext("webgl2")`, for ever, with no restore. So on
+      // every path that REUSES the canvas element — React StrictMode's double
+      // effect, a Fast Refresh, and any re-run of `BrandRibbon`'s helix effect
+      // that is not a `compact` flip (`reduced`, `label`, `mounted`) — killing
+      // the context is killing the section, silently and permanently.
+      //
+      // `isConnected` is exactly that question. React removes the old canvas
+      // in the commit's mutation phase, BEFORE this passive cleanup runs, so a
+      // canvas that is going away for good (the keyed `compact` swap, or the
+      // whole section unmounting) is already detached here and its context is
+      // freed; a canvas that is merely being rebuilt is still in the document
+      // and keeps the context it is about to be handed back.
+      if (!canvas.isConnected) {
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      }
     },
     fps: () => fps,
   };

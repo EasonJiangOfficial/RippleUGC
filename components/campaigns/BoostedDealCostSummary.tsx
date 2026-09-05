@@ -52,9 +52,10 @@ import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
 import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
 
 /** `0.5 -> "$0.50"`. 1 credit is exactly $1.00 (lib/credits/cash-value.ts). */
-function dollars(credits: number): string {
-  return `$${credits.toFixed(2)}`;
-}
+/* The dollar equivalent used to sit beside every credit figure here ("30
+   credits ($30.00)"). Owner, 2026-09-04: "Don't mention dollars on this."
+   Credits are the unit the creator buys and spends; the price of a credit
+   lives on the credits page, not on the deal. */
 
 export interface BoostedDealCostSummaryProps {
   /** Rendered under the chips, inside the SAME eligibility gate, so a timing
@@ -206,7 +207,7 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
           <span className="font-mono tabular-nums">
             {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}
           </span>{" "}
-          credits ({dollars(BOOSTED_CAMPAIGN_CREDITS_PER_MONTH)}) a month
+          credits a month
           {spareIncluded === null ? " per UGC Deal" : ""}
           {isUnlimitedIncluded(boostedCampaignCeiling(plan)) ? (
             ", no cap"
@@ -228,7 +229,7 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
           leaning on it to mean "in addition to". */}
       <span className="border border-themed px-2 py-0.5 text-[11px] text-themed-muted">
         <span className="font-mono tabular-nums">{PREMIUM_POST_CREDITS}</span>{" "}
-        credits ({dollars(PREMIUM_POST_CREDITS)}) per platform, per post
+        credits per platform, per post
       </span>
       {footnote && (
         <span

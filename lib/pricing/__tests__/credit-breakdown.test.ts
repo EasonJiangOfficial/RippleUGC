@@ -10,6 +10,7 @@
 import { describe, it, expect } from "vitest";
 
 import {
+  BOOSTED_PLATFORMS,
   BREAKDOWN_PLATFORMS,
   creditBreakdown,
   creditsPerBoostedVideo,
@@ -50,18 +51,32 @@ describe("the per-video prices come from the ledger's own rate table", () => {
     }
   });
 
-  it("quotes the same platform count /credits and the recommender price against", () => {
-    expect(BREAKDOWN_PLATFORMS).toBe(DEFAULT_PLATFORM_COUNT);
-    // The owner asked for "3 platforms" and this is where that 3 comes from.
-    expect(BREAKDOWN_PLATFORMS).toBe(3);
+  /**
+   * ⛳ CHANGED TO THE NEW RULING, 2026-09-04, NOT WEAKENED. It pinned
+   * `BREAKDOWN_PLATFORMS` to `DEFAULT_PLATFORM_COUNT` and to the literal 3.
+   * Owner, on the boosted diagram: *"have facebook on there an include it in
+   * calculations"*. Ripple boosts to FOUR platforms and every plan card
+   * already lists all four, so the pricing surface quotes four — and the
+   * SOURCE it quotes them from is what this now pins.
+   *
+   * ⛔ `DEFAULT_PLATFORM_COUNT` IS DELIBERATELY NOT THE SOURCE ANY MORE. It is
+   * the measured MEDIAN fan-out, which is the right assumption for /credits
+   * (a signed-in creator estimating against their own mixed history) and the
+   * wrong one here (the quote for the thing being sold).
+   */
+  it("quotes every platform this product posts to, not the median fan-out", () => {
+    expect(BOOSTED_PLATFORMS).toBe(MAX_PLATFORMS_PER_POST);
+    expect(BREAKDOWN_PLATFORMS).toBe(BOOSTED_PLATFORMS);
+    // Instagram, TikTok, YouTube and Facebook — the four the cards list.
+    expect(BOOSTED_PLATFORMS).toBeGreaterThan(DEFAULT_PLATFORM_COUNT);
   });
 
   it("an absent, zero or oversized platform count never prices nonsense", () => {
     expect(creditsPerBoostedVideo()).toBe(
-      creditsPerBoostedVideo(DEFAULT_PLATFORM_COUNT),
+      creditsPerBoostedVideo(BOOSTED_PLATFORMS),
     );
     expect(creditsPerBoostedVideo(0)).toBe(
-      creditsPerBoostedVideo(DEFAULT_PLATFORM_COUNT),
+      creditsPerBoostedVideo(BOOSTED_PLATFORMS),
     );
     expect(creditsPerBoostedVideo(99)).toBe(
       creditsPerBoostedVideo(MAX_PLATFORMS_PER_POST),
@@ -75,7 +90,7 @@ describe("a plan's allotment, said in videos", () => {
     (plan) => {
       const b = creditBreakdown(plan);
       expect(b.credits).toBe(MONTHLY_CREDIT_ALLOTMENT[plan]);
-      expect(b.platforms).toBe(DEFAULT_PLATFORM_COUNT);
+      expect(b.platforms).toBe(BOOSTED_PLATFORMS);
       expect(b.fullVideos).toBe(
         Math.floor(b.credits / creditsPerFullVideo(b.platforms)),
       );

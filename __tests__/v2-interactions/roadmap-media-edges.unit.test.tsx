@@ -40,7 +40,15 @@ const newCreator: CreatorOnboardingSignals = {
   accountCount: 0,
   plannedPostCount: 0,
   publishedPostCount: 0,
-  discordJoinConfigured: true,
+  // ⛳ FALSE SINCE 2026-09-04, and it is the fixture that changed, not the rule.
+  // The card is a SEQUENTIAL accordion now: only the CURRENT row is open, and a
+  // locked row renders nothing (owner: *"The video should be gated sequentially
+  // to make sure that they can't watch ahead."*). With Discord configured, the
+  // join step is first and current, which makes `campaign` — the step every case
+  // below hangs its mediaUrl on — a LOCKED row with nothing to render. Turning
+  // the join check off is how this deployment says "there is no Discord here",
+  // which skips the step entirely and puts the creator on `campaign`.
+  discordJoinConfigured: false,
   partnerCallRequired: true,
 };
 

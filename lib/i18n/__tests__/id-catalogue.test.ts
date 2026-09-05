@@ -459,7 +459,104 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //        `flow.plan.topUp`, `flow.reveal.{hoursLine,videosLine,
   //        savingsHeading,savingsRow,savingsWarmup}`. Deleted from `en` FIRST
   //        and mirrored here, which is the one legal reason this number falls.
-  landing: 456,
+  //
+  // 456 -> 461 (2026-09-04, the same day again, on the last two rulings against
+  // the chapter). On the boosted diagram: *"have facebook on there an include
+  // it in calculations"*; and on a build where PRO and MAX both read the same
+  // day: *"I swear pro and max are different, max has more features than pro
+  // that reduce time more doesnt it?"* Net +5, all four locales translated in
+  // the same commit, nothing parked, nothing deleted.
+  // ⚠️ THE HEADER READ "456 -> 460 ... Net +4" AND THEN LISTED FIVE KEYS. The
+  // five below are the real move and the value has always been 461; the two
+  // figures in the sentence were the typo. Corrected rather than reconciled,
+  // because a ledger whose total disagrees with its own entries is worse than
+  // no ledger.
+  //   +1: `flow.plan.diagram.facebook` — the fourth platform mark. The credit
+  //       figures beside all four moved with it, but a number is not a key.
+  //   +1: `flow.plan.bar.topUpVideos` — the top-up pill when the pack buys a
+  //       bigger day, kept separate from `.topUp` so a pack that buys none
+  //       cannot advertise "0 more videos a day".
+  //   +2: `flow.plan.maxEdits` and `flow.plan.noEditingTie` — the one line
+  //       that says how PRO and MAX differ FOR THIS VISITOR, in its two
+  //       shapes. `flow.reveal.savingsTie` is the third and was already here.
+  //   +1: `flow.plan.bar.included` — the dashed marker on the credit-spend
+  //       bar, added after reading the capture: a month spending 360 credits
+  //       against PRO's 90 drew a full bar that said "you are covered".
+  //
+  // 461 -> 462 (2026-09-04, reading the built screen back). PRO recommended
+  // with MAX genuinely ahead printed NOTHING in the slot that is supposed to
+  // say how the two tiers differ, because `flow.plan.maxEdits` is gated on a
+  // MAX recommendation. Net +1.
+  //   +1: `flow.plan.proEnough` — the fourth shape of that one line: names the
+  //       gap and still lands on PRO, so it is not an advert for the tier we
+  //       did not pick. Translated in all four locales in this commit.
+  //
+  // 462 -> 467 (2026-09-04, the design director's pass over the same chapter).
+  // Owner, verbatim: *"for the typeform it should tell a story about the
+  // creator's workflow and the potential, everything should be understandable
+  // to the creator, the graphics and everything, dont overwhelm them, it
+  // should be easy to understand and intuitive"*. Net +5, all four locales
+  // translated in the same commit, nothing parked.
+  //   +13, the story's own keys:
+  //        `flow.plan.fig.{posts,edited,boosted,deals,credits}` — the five
+  //          answers as a figure strip, labels rather than sentences;
+  //        `flow.plan.creditsEdits` and `.creditsEditsPack` — what a tier's
+  //          credits DO to their month, on the row that used to cross itself
+  //          out under a badge saying RECOMMENDED;
+  //        `flow.plan.boosted.notYours` and `.yours` — the explainer sized to
+  //          their month: one line when they asked for none, their own figure
+  //          on the diagram when they did;
+  //        `flow.plan.bar.deals` — the third thing credits pay for, which the
+  //          spend bar never drew;
+  //        `flow.plan.credits.nothing` — the bar's one-line form for a month
+  //          that spends nothing;
+  //        `flow.result.jump` and `flow.result.cards` — the first and third
+  //          chapter marks. ⚠️ `flow.progressResult` and `pricing.costEyebrow`
+  //          are NOT deleted: they are still the progress rail's label and the
+  //          cards' own label on the landing page. Only what the beat PRINTS
+  //          moved, which is a different job from what a landmark announces.
+  //   -8:  the five answer sentences and their three zero variants,
+  //        `flow.plan.need{Posts,Edits,Boosted,Deals,Credits}` +
+  //        `.need{Edits,Boosted,Credits}None`. They rendered as five bordered
+  //        chips, each a whole sentence with its own parenthesis — a paragraph
+  //        cut into boxes, and five stacked paragraphs at 390. Deleted from
+  //        `en` FIRST and mirrored here, which is the one legal reason this
+  //        number falls.
+  //
+  // ⛳ 467 → 476, THE TYPEFORM'S THIRD ROUND OF OWNER FEEDBACK (2026-09-04).
+  //   -2:  `flow.question.posted` and `flow.hint.posted`. The plan chapter
+  //        asked the volume a SECOND time, nine screens after screen one asked
+  //        it, and the slider opened on the DEFAULT day — so a visitor who
+  //        answered ten a day and left it alone had a form that believed five.
+  //        Owner: *"initially in the form I said I can make 10 but its saying
+  //        5 without ripple? this is a bug"* and *"why are there 2 steps with
+  //        this when it's suppoesd to be just 1"*. `posted` is DERIVED from
+  //        the volume answer now (`derivePosted`) and is not a question.
+  //        Deleted from `en` FIRST and mirrored here, which is the one legal
+  //        reason this number falls.
+  //   +12, the three things the owner asked the result to say:
+  //        `flow.jump.deals{Heading,More,Same,None,MoreTiles}` — the deals
+  //          story, four tile counts out of THEIR own per-deal rate (*"the
+  //          monthly amount of vids is divided across these deals, do you
+  //          meanion how many more ugc deals a person can onboard"*);
+  //        `flow.jump.editedOf` and `.editedNone` — the edit leg's own label
+  //          under the time bar, both halves of *"why is editing not covered
+  //          and chekced off when max campaign allwos auto editing"*: what is
+  //          covered of what they asked for, and why a month that asked for
+  //          none is inked;
+  //        `flow.plan.whyMaxDeals` and `.whyMaxBoosted` — the other two
+  //          ceilings Pro can run into, so beat two stops claiming the posting
+  //          one every time (*"why is pro and max the same"*);
+  //        `flow.plan.dealsRoom` — what the deal cap means for THEIR month;
+  //        `flow.plan.credits.edits` and `.editsPack` — how many of their
+  //          videos the allotment really edits, on the beat that draws it.
+  //   +2, the two ways `recommendPlan` reaches MAX that beat two could not
+  //        name (2026-09-05): `flow.plan.whyMaxCredits` and `.whyMaxEdits`.
+  //        `maxReason` was three reasons and a `null`, and the screen read
+  //        that `null` as the POSTING cap — so a month picked for MAX because
+  //        PRO's INCLUDED CREDITS fell short, or because the uplift fired at
+  //        all, was told it posts more than Pro allows when no cap was hit.
+  landing: 479,
 };
 
 describe("the Indonesian catalogue", () => {

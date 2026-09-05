@@ -83,6 +83,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/admin/costs/per-user/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/costs/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/credits/[userId]/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET is gated on requireAdmin (which never resolves an act-as swap) and does not call resolveActingUserId; it returns ONE named user's Hyper Credits balance + ledger for the operator, never a connected-account token or credential. POST posts an audited ADJUSTMENT and is additionally blocked for a view-as session by the non-GET middleware rule
+  "app/api/admin/creator-roadmap/adopt-course/route.ts": "mutation-only (middleware-blocked)", // POST-only (clones a platform course into the creator-roadmap step tree); no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/creator-roadmap/material/route.ts": "mutation-only (middleware-blocked)", // POST-only (mints the empty platform-org Lesson a creator-roadmap step hangs its uploaded material on); no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/creators/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/debug-requests/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
@@ -415,6 +416,27 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/creator/inquiries/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/creator/inquiries/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/creator/onboarding-roadmap/route.ts": "scoped-by-relation", // now calls resolveActingUserId -> under View-as serves the IMPERSONATED creator's roadmap (a verified current member of the bound org); off-impersonation byte-identical to requireSession. Data is account-DERIVED (campaign/drive/accounts/plan/publish completion counts) scoped to the acting creator; carries NO connected-account identity (username/platform) data.
+  // ═══ THE FOUR CREATOR STEP-VIDEO ROUTES (2026-09-04) ══════════════════════
+  // Owner: *"The video should be gated sequentially to make sure that they
+  // can't watch ahead."* All four resolve the acting user and then read THAT
+  // creator's own roadmap to decide whether the step is current/done/locked.
+  //
+  // The GET mirrors the roadmap route directly above: under View-as it serves
+  // the impersonated creator's own step material, which is a lesson in the
+  // PLATFORM org's course — no connected-account identity anywhere near it.
+  //
+  // The three POSTs are writes and are blocked by middleware under View-as;
+  // `refuseImpersonatedWrite` / the complete route's own `acting.impersonating`
+  // check is the second lock on that door, stated where the write happens,
+  // because the failure it prevents (a leader's idle scrubbing marking a
+  // creator's video watched) is silent and unattributable.
+  "app/api/creator/onboarding-roadmap/steps/[stepId]/video/play/route.ts": "scoped-by-relation",
+  "app/api/creator/onboarding-roadmap/steps/[stepId]/video/progress/route.ts":
+    "mutation-only (middleware-blocked)",
+  "app/api/creator/onboarding-roadmap/steps/[stepId]/video/finish/route.ts":
+    "mutation-only (middleware-blocked)",
+  "app/api/creator/onboarding-roadmap/steps/[stepId]/complete/route.ts":
+    "mutation-only (middleware-blocked)",
   "app/api/creator/partner-call/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // V2 forced onboarding gate — the SELF-ATTESTED partner-call marker. GET/POST/DELETE all use requireSession self-scope and never call resolveActingUserId, so a view-as session reads and writes only its OWN row; POST/DELETE are mutations and are middleware-blocked under a view-as cookie anyway. Returns a boolean gate state + a timestamp, never any connected-account identity data.
   "app/api/creator/payout-account/onboarding/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/creator/payout-account/route.ts": "exempt: creator self-session (not view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator

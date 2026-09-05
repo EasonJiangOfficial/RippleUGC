@@ -160,12 +160,26 @@ export const landingPricing = {
   // price comes after the flow applies to them exactly as it does to the six
   // above. Everything under `flow.plan.` is REVEAL copy.
   "flow.question.plan": "What do you want Ripple to do for you?",
-  "flow.question.posted": "How many videos a month do you want posted for you?",
-  "flow.hint.posted": "Every brand, every platform, added up.",
-  "flow.question.edited": "How many of those do you want edited for you?",
+  // ⬅️ `flow.question.posted` AND `flow.hint.posted` DELETED 2026-09-04.
+  // Owner, on the two needs questions: *"why are there 2 steps with this when
+  // it's suppoesd to be just 1, boosting postina and warmup come hand and
+  // hand"*, and, reading his own result: *"initially in the form I said I can
+  // make 10 but its saying 5 without ripple? this is a bug"*.
+  // The screen asked the volume a SECOND time and opened on the DEFAULT day,
+  // so a visitor who answered ten and left it alone had a form that believed
+  // five. `posted` is derived from the volume answer now (`derivePosted`,
+  // components/pricing/flow/recommend.ts) and is never a question.
+  // ⛳ AND "of those" HAD TO GO WITH IT: the phrase pointed at the deleted
+  // screen's number, so the sentence names the month itself.
+  "flow.question.edited":
+    "How many videos a month do you want edited for you?",
   "flow.hint.edited": "Cuts, captions, sound, export. Handed over, not done by you.",
+  // ⛳ THE ONE BOOSTED QUESTION, AND IT IS THE WHOLE OF THE OWNER'S *"boosting
+  // postina and warmup come hand and hand"*. Warm-up and posting are one
+  // product (lib/plan/boosted-campaigns.ts: the partner warms the accounts and
+  // posts by hand), so they are one question, and the hint is what says it.
   "flow.question.boosted":
-    "How many do you want warmed up and posted for you?",
+    "How many videos a month do you want warmed up and posted for you?",
   "flow.hint.boosted":
     "Our team warms your accounts on real phones, then posts for you.",
   "flow.question.deals": "How many UGC deals do you run at once?",
@@ -199,31 +213,125 @@ export const landingPricing = {
   // shouldnt use default numbers, use calculations from the quesitons"*.
   "flow.plan.why":
     "{plan} posts up to {posts} a day, which covers the {videos} a day it gets you to.",
+  // ⛳ THE TWO LINES THAT SAY HOW PRO AND MAX DIFFER FOR **THIS** VISITOR.
+  // Owner, 2026-09-04, reading a build where both tiers said 22 a day: *"I
+  // swear pro and max are different, max has more features than pro that
+  // reduce time more doesnt it?"* They are, and the difference is credits:
+  // editing is metered, so MAX's bigger allotment edits more videos a month
+  // and editing is the leg with the minutes in it.
+  //
+  // ⚠️ ONLY ONE OF THESE EVER RENDERS, and `flow.reveal.savingsTie` is the
+  // third in the same slot. `{edits}` is `editedPerMonth` on MAX minus the
+  // same figure on PRO — what MAX really edits, against the month they really
+  // post, not a difference of two allotments.
+  "flow.plan.maxEdits": "Max edits {edits} more videos a month for you than Pro.",
+  // ⛳ THE SAME FACT WHEN **PRO** IS THE PICK, ADDED 2026-09-04 AFTER A READ
+  // BACK. `flow.plan.maxEdits` is gated on a MAX recommendation, so a month
+  // where PRO wins and MAX still reaches further printed NOTHING in this slot
+  // — the exact case the chapter most owes the visitor a line. This states the
+  // difference and lands on the tier we picked, which is the ruling on this
+  // slot: never an advert for MAX under "Pro is the one".
+  // `{edits}` is the same `editedPerMonth` difference; `{videos}` is MAX's own
+  // day, so the sentence shows the gap rather than asserting there is none.
+  // ⛳ REWORDED 2026-09-04, SAME TWO NUMBERS. It read "Max would edit {edits}
+  // more a month and still only get you to {videos} a day, so Pro is the buy."
+  // Read once as the creator, "still only get you to" is a put-down of the
+  // tier we are also selling, in the one sentence whose job is to make the
+  // cheaper plan feel like enough rather than like a consolation. Owner:
+  // *"everything should be understandable to the creator"*. Plain words, the
+  // gap still named, and it still lands on PRO.
+  "flow.plan.proEnough":
+    "Max would edit {edits} more for you a month, but you would still make {videos} a day. Pro is enough.",
+  // And the honest tie. ⛔ NOT AN EDGE CASE: somebody who asked for no editing
+  // buys no edit minutes back on either tier, so the two plans give them the
+  // identical day. Saying so is the alternative to inventing a gap.
+  "flow.plan.noEditingTie":
+    "You asked for no editing, so Pro and Max give you back the same time.",
   "flow.plan.whyMax":
     "You would be posting more than the {proPosts} a day Pro allows, so it is Max.",
-  "flow.plan.needPosts": "You post {posts} videos a month, about {perDay} a day",
-  "flow.plan.needEdits": "{edits} of them edited for you by Ripple",
-  // ⚠️ "on {deals} of your deals", NOT "across {deals} boosted deals". There
-  // is no plural engine in this catalogue by design, and the second phrasing
-  // shipped "across 1 boosted deals" in the first screenshot pass. A partitive
-  // is grammatical at every count, which is how a one-key string stays
-  // correct without one.
-  "flow.plan.needBoosted": "{boosted} of them warmed up and posted for you, on {deals} of your deals",
-  "flow.plan.needDeals": "{deals} UGC deals (brand campaigns you post for)",
-  "flow.plan.needCredits": "About {credits} credits a month (credits pay for editing and boosted deals)",
-  // The ZERO cases, as sentences. "0 of them edited for you" and "About 0
-  // credits a month" are arithmetic, not English (owner, 2026-09-04: *"Make
-  // this breakdown easier to understand for someone who doesn't even know what
-  // a boosted deal is"*). There is no plural engine in this catalogue by
-  // design, so zero gets its own key rather than a count-shaped template.
-  "flow.plan.needEditsNone": "None of them edited for you",
-  "flow.plan.needBoostedNone": "No boosted deals needed",
-  "flow.plan.needCreditsNone": "No credits needed",
+  // ⛳ THE OTHER TWO REASONS PRO CAN LOSE (2026-09-04). Owner: *"why is pro and
+  // max the same"* and *"is there a piece of information you dont have thats
+  // making max and pro posting the same"*. There were two, and both are hard
+  // facts in the limits tables rather than judgements: the DEAL CAP
+  // (`PLAN_LIMITS.pro.campaigns`, a refusal) and the BOOSTED DEAL SLOTS
+  // (`INCLUDED_BOOSTED_CAMPAIGNS`, a monthly bill out of the same credits that
+  // were going to buy the editing). Only one of the three ever renders.
+  "flow.plan.whyMaxDeals":
+    "You run {deals} UGC deals and Pro stops at {proDeals}, so it is Max.",
+  "flow.plan.whyMaxBoosted":
+    "You run {deals} boosted deals. Max includes {maxIncluded}, Pro includes {proIncluded} and charges {credits} credits a month for each extra, out of the same credits that pay for your editing.",
+  // ⛳ AND THE TWO THAT WERE MISSING (2026-09-05). `maxReason` was three
+  // reasons and a `null`, and the screen printed `whyMax` — the POSTING cap —
+  // for the `null`. Two live paths through `recommendPlan` land there, and on
+  // both of them the posting sentence is false:
+  //   `credits` — every cap of Pro's fits and its INCLUDED CREDITS do not.
+  //               Reached by anyone asking for a modest month to be edited:
+  //               one video a day, thirty of them edited, one deal. Pro and
+  //               Max then show the SAME videos a day two lines above, which
+  //               is what made the false sentence obvious on the screen.
+  //   `edits`   — Pro fits outright and `MAX_UPLIFT_SHARE` still fired, so
+  //               nothing was refused at all; Max's spare credits simply edit
+  //               enough more to buy a bigger day.
+  // ⛔ BOTH READ THEIR NUMBERS FROM PRO'S OWN ROW AND FROM THE TWO MODELLED
+  // DAYS, never from a cap, so neither can claim a ceiling nobody hit.
+  "flow.plan.whyMaxCredits":
+    "Your month needs {needed} credits and Pro includes {proIncluded}, so it is Max.",
+  "flow.plan.whyMaxEdits":
+    "Pro fits your month, but Max gets you to {maxVideos} videos a day instead of {proVideos}.",
+  // ⛳ THE FIVE ANSWER LABELS, AND THEY ARE LABELS NOW RATHER THAN SENTENCES.
+  //
+  // ⬅️ REPLACES `flow.plan.need{Posts,Edits,Boosted,Deals,Credits}` AND THEIR
+  // THREE ZERO VARIANTS, eight keys, deleted 2026-09-04. They rendered as five
+  // bordered chips reading "You post 150 videos a month, about 5 a day / 75 of
+  // them edited for you by Ripple / No boosted deals needed / UGC deals (brand
+  // campaigns you post for): 2 / About 300 credits a month (credits pay for
+  // editing and boosted deals)" — a paragraph cut into boxes, and at 390 a
+  // wall of five stacked sentences. Owner, 2026-09-04: *"everything should be
+  // understandable to the creator, the graphics and everything, dont overwhelm
+  // them"*.
+  //
+  // They are one figure strip now: the visitor's own number, large, with the
+  // label under it. ⛔ NO PARENTHESES AND NO EXPLANATION IN THE STRIP. What a
+  // boosted deal is, what a UGC deal is and what credits pay for are all
+  // explained on the beat immediately before this one, which the reader has
+  // just come through; saying it again here is the reiteration the owner keeps
+  // cutting. ⛔ AND NO ZERO VARIANTS: a figure strip prints "0" and the label
+  // beside it, which is a fact rather than the arithmetic-shaped English
+  // ("0 of them edited for you") those three keys existed to avoid.
+  "flow.plan.fig.posts": "videos a month",
+  "flow.plan.fig.edited": "edited for you",
+  "flow.plan.fig.boosted": "boosted",
+  "flow.plan.fig.deals": "deals",
+  "flow.plan.fig.credits": "credits",
   "flow.plan.col.deals": "Max UGC deals",
   "flow.plan.col.posts": "Posts a day",
   "flow.plan.col.boosted": "Included boosted deals",
   "flow.plan.col.editing": "Editing done for you",
   "flow.plan.col.credits": "Credits a month",
+  // ⛳ WHAT THE TIER'S CREDITS DO TO **THEIR** MONTH, ON THE ROW THAT QUOTES
+  // THEM. Owner, 2026-09-04: *"it should tell a story about the creator's
+  // workflow and the potential"*.
+  //
+  // ⬅️ THE ROW READ "Credits a month 90 ✗" UNDER A BADGE SAYING RECOMMENDED,
+  // one line under a figure strip saying their month wants 300 credits. A
+  // visitor reads that as: the plan you picked for me does not cover my month.
+  // The story one beat earlier is different and true — 90 credits edit 22 of
+  // the 75 videos they asked for, and the rest they edit themselves or top up
+  // — so the row says THAT and the cross is gone. `{edits}` is
+  // `computePlanVideoDay(...).editedPerMonth`, the same figure the time bar's
+  // coverage is drawn from, so the two beats cannot quote different counts.
+  // ⛳ THE DEALS ROW SAYS WHAT THE CAP MEANS FOR THEM (2026-09-04). A cap on
+  // its own is a number about the plan; this is a number about their month —
+  // how many deals of their own size the day this tier gets them to could
+  // carry, against the count they run today.
+  "flow.plan.dealsRoom": "Room for {possible}, you run {asked}",
+  "flow.plan.creditsEdits": "Edits {edits} of your {asked}",
+  // The same line when the tier's own credits do not reach the whole ask.
+  // ⛔ NOT A FAILURE, AND NOT A GLYPH. `{credits}` is `recommendPack`'s answer
+  // to the shortfall — the same pack the spend bar draws as a pill one beat
+  // earlier — so a gap is a number with a way to close it.
+  "flow.plan.creditsEditsPack":
+    "Edits {edits} of your {asked}, +{credits} from a pack",
   "flow.plan.unlimited": "Unlimited",
   "flow.plan.none": "Not on this plan",
   "flow.plan.yes": "Included",
@@ -315,6 +423,22 @@ export const landingPricing = {
   // that Ripple, not the creator, is doing it.
   "flow.plan.boosted.what":
     "Our team warms up real phones and posts your video on {platforms} platforms at once.",
+  // ⛳ THE SAME EXPLAINER FOR SOMEBODY WHO ASKED FOR NONE OF IT (2026-09-04).
+  //
+  // Owner: *"dont overwhelm them, it should be easy to understand and
+  // intuitive"*. A visitor who answered "no boosted deals" was still shown the
+  // full diagram — their video, Ripple's phones, four platform marks, four
+  // credit badges and a per-video total — a picture explaining, in detail, a
+  // thing that is not in their month. So when they asked for none, the whole
+  // block is this ONE line. The `i` stays on the heading and the tooltip still
+  // holds what a boosted deal is, for the reader who wants it.
+  "flow.plan.boosted.notYours":
+    "Our phones warm up and post your video on {platforms} platforms, {credits} credits a video. You asked for none for now.",
+  // And when they DID ask: their own number, under the diagram that just
+  // explained what one costs. Both figures are derived — `needs.boosted` is
+  // their answer, `{credits}` is `recommendPlan(...).boostedCredits`, priced
+  // through the same table the ledger charges.
+  "flow.plan.boosted.yours": "{boosted} boosted a month, {credits} credits",
   // ⬅️ `.cost`, `.budget`, `.yours`, `.yoursNone` AND `.free` DELETED
   // 2026-09-04, ONE PASS AFTER THEY LANDED. Owner, reading the six-line block
   // they made: *"all this is too wordy it needs to be expressed with graphics
@@ -337,6 +461,12 @@ export const landingPricing = {
   "flow.plan.diagram.instagram": "Instagram",
   "flow.plan.diagram.tiktok": "TikTok",
   "flow.plan.diagram.youtube": "YouTube",
+  // ⛳ FACEBOOK, ADDED 2026-09-04. Owner, on a diagram that drew three marks:
+  // *"have facebook on there an include it in calculations"*. It is the fourth
+  // platform every plan card already lists, and the credit figures beside the
+  // marks moved with it — see `BOOSTED_PLATFORMS` in
+  // lib/pricing/credit-breakdown.ts, which is the one count all of them read.
+  "flow.plan.diagram.facebook": "Facebook",
   "flow.plan.diagram.perPlatform": "{credits} credits",
   "flow.plan.diagram.perVideo": "{credits} credits a video",
   "flow.plan.creditsHeading": "What credits pay for",
@@ -352,19 +482,65 @@ export const landingPricing = {
   // carries the proportion, so the label must never repeat it.
   "flow.plan.bar.edits": "{count} edits",
   "flow.plan.bar.boosted": "{count} boosted videos",
+  // ⛳ THE THIRD THING CREDITS PAY FOR, AND THE BAR NEVER DREW IT. A boosted
+  // DEAL past the tier's included count is charged monthly
+  // (`BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`), and it is inside the figure the
+  // cards beat prints — so a month with a 4th boosted deal on PRO drew a bar
+  // that was quietly shorter than the number one beat later. Absent at zero,
+  // like every other segment.
+  "flow.plan.bar.deals": "{count} extra boosted deals",
   "flow.plan.bar.left": "Left over: {edits} more edits or {boosted} more boosted videos",
   // ⬅️ REPLACES `flow.plan.topUp` ("Add the {pack} pack ({credits} credits) to
   // cover the {short} you are short"), which was a sentence under the block.
   // The pack is a pill on the END of the bar now, so the label only has to say
   // what the pill is.
   "flow.plan.bar.topUp": "{credits} from a credit pack",
+  // The same pill when the pack buys a bigger day. ⚠️ A SECOND KEY RATHER THAN
+  // AN INTERPOLATED CLAUSE: at the posting cap the extra credits pay for edits
+  // there is no room to publish, and "0 more videos a day" is a sentence that
+  // argues against the thing it is advertising. `{videos}` is the difference
+  // between two runs of `computePlanVideoDay`, never a rate multiplied by hand.
+  // ⚠️ "{videos} more a day", NOT "{videos} more videos a day". There is no
+  // plural engine in this catalogue by design, and the first spelling shipped
+  // "1 more videos a day" in the capture. The bare comparative is grammatical
+  // at every count, and the noun is already in the heading above the bar.
+  "flow.plan.bar.topUpVideos":
+    "{credits} from a credit pack, {videos} more a day",
+  // The dashed marker on the spend bar, when their month costs more than the
+  // plan includes. ⛳ ADDED 2026-09-04 after reading the capture: without it a
+  // month spending 360 against PRO's 90 drew a full, confident bar.
+  "flow.plan.bar.included": "{credits} included",
   // ⚠️ MOVED, NOT WRITTEN. This is `flow.plan.creditsTip.packs` word for word,
   // rehoused on the beat that has room for it. Owner, 2026-09-04: *"also
   // mention how you can buy more credits at a discount"*. ⛔ Still no percent:
   // pack prices live in Stripe and an anonymous visitor cannot reach them (see
   // lib/pricing/credit-breakdown.ts, "WHAT IS DELIBERATELY ABSENT").
+  // ⛳ WHAT THE ALLOTMENT REALLY EDITS, IN THEIR OWN MONTH (2026-09-04). Owner,
+  // item 5: *"why is editing not covered and chekced off when max campaign
+  // allwos auto editing"*. The credits graphic drew the budget and the pack
+  // pill; neither said the one number a creator wants, which is how many of
+  // their videos get edited for them. `{covered}` is
+  // `computePlanVideoDay(...).editedPerMonth` — the same figure beat one's bar
+  // is drawn from, so the two beats cannot quote different counts.
+  //
+  // ⚠️ TWO KEYS, AND THE SECOND ONLY WHEN A PACK IS ACTUALLY SHORT. The owner
+  // was asked whether to assume top-ups and has not answered, so the INCLUDED
+  // credits stay the number and the pack is a path shown in figures rather
+  // than a promise folded into the allotment.
+  "flow.plan.credits.edits":
+    "On {plan} your credits edit {covered} of your videos a month.",
+  "flow.plan.credits.editsPack":
+    "On {plan} your credits edit {covered} of your videos a month, and a {credits} credit pack covers the rest.",
   "flow.plan.credits.packs":
     "Need more? Credit packs get cheaper per credit the bigger the pack.",
+  // ⛳ THE BAR, WHEN THERE IS NOTHING TO DRAW (2026-09-04). Somebody who asked
+  // for no editing and no boosting spends no credits, and the bar drew one
+  // full segment of leftovers with a label about edits they never asked for —
+  // a picture of a budget being used, for a month that uses none. Owner:
+  // *"dont overwhelm them"*. One line instead, and it says the thing that
+  // actually applies to their month: the rail they ARE on is free.
+  "flow.plan.credits.nothing":
+    "Your month uses no credits. Normal posting is free.",
   // ⛳ THE FREE RAIL, AS ONE LINE WITH A CHECK. Owner: *"how you can post
   // normally to all platforms without warmup and editing for free up to
   // posting limit"*, *"and it doesn't cost any credits"*. `{posts}` is
@@ -423,15 +599,25 @@ export const landingPricing = {
   // puts TODAY and all three plans on one axis — so the comparison is a length
   // before it is a number, and Lite is in it, which the two boxes never were.
   // The hours survive as `flow.jump.hoursBack` under that graphic.
-  // ⚠️ SHOWN ONLY WHEN THE TWO FIGURES ARE ACTUALLY EQUAL, and they are equal
-  // for most visitors. Owner, 2026-09-01: *"also how is pro and max the same
-  // earnings"*. They are the same because PRO and MAX automate the IDENTICAL
-  // legs; the only thing MAX buys is posting capacity, which does not bind
-  // until you post more than PRO's cap a day. That is a true fact about the
-  // model, so the page states it instead of inventing a difference.
+  // ⚠️ SHOWN ONLY WHEN THE TWO FIGURES ARE ACTUALLY EQUAL. Owner, 2026-09-01:
+  // *"also how is pro and max the same earnings"*. They are equal whenever the
+  // visitor's editing ask fits inside PRO's credits: below that point the two
+  // tiers automate the same legs for the same share of the month, and the only
+  // thing MAX buys is posting capacity, which does not bind until you post
+  // more than PRO's cap a day.
+  // ⬅️ THIS IS NOW THE THIRD OF THREE. `flow.plan.noEditingTie` covers the
+  // month with no editing at all and `flow.plan.maxEdits` covers the month
+  // where MAX's credits genuinely reach further; this is what is left.
   // `{posts}` is `PLAN_LIMITS.pro.postsPerDay`, never typed.
+  // ⛔ AND IT IS A CLAIM ABOUT **THIS** MONTH, NOT A RULE. It read "Max earns
+  // the same as Pro until you post more than {posts} a day", which is a
+  // general law about the two tiers, and the model disproves it: a month at 30
+  // a day comes out 37 on PRO and 38 on MAX, both nowhere near the cap. The
+  // sentence is only ever true of a visitor whose editing ask fits inside
+  // PRO's credits, which is exactly the condition the component now checks
+  // before reaching for it, so it says so about them and stops.
   "flow.reveal.savingsTie":
-    "Max earns the same as Pro until you post more than {posts} a day. Above that Pro is capped and Max keeps going.",
+    "For the month you described, Max gives you back the same time as Pro. Pro stops at {posts} posts a day; past that you would need Max.",
   // ⬅️ `flow.reveal.seePlans` ("See what each plan gets you") DELETED
   // 2026-09-04. Owner, pointing at the button in the reveal's top-right:
   // *"Why is there a button to go to the prices of the plans when, legit, the
@@ -443,13 +629,21 @@ export const landingPricing = {
   // below are those Nexts.
   "flow.result.next.plan": "Which plan fits",
   "flow.result.next.cards": "See all plans",
-  // The three beats' eyebrows. ⚠️ ONLY ONE IS NEW: beat one reuses
-  // `flow.progressResult` ("Your result") — the same words its landmark is
-  // already announced with — and beat three reuses `pricing.costEyebrow`
-  // ("And what it costs"), which is the label the cards already carry on the
-  // landing page. A third and fourth spelling of the same two labels is how
-  // the section starts contradicting itself.
+  // ⛳ THE THREE CHAPTER MARKS. Owner, 2026-09-04: *"for the typeform it should
+  // tell a story about the creator's workflow and the potential"*. A story has
+  // chapters and they say where you are, so the eyebrows now name the beat
+  // rather than the screen: where you are today and where Ripple takes you,
+  // then the plan, then the bill.
+  //
+  // ⬅️ BEAT ONE WAS `flow.progressResult` ("Your result") and beat three was
+  // `pricing.costEyebrow` ("And what it costs"). Both of those keys STAY where
+  // they are — `flow.progressResult` is still the progress rail's label and
+  // still beat one's landmark name, and `pricing.costEyebrow` is still the
+  // cards' own label on the landing page. What changed is only what is PRINTED
+  // above each beat, which is a different job from what a landmark announces.
+  "flow.result.jump": "Today, and with Ripple",
   "flow.result.plan": "Your plan",
+  "flow.result.cards": "What it costs",
 
   // ── BEAT ONE: THE REALISATION ──────────────────────────────────────────
   // Owner, 2026-09-04: *"The goal of the typeform is to make the creator
@@ -514,6 +708,45 @@ export const landingPricing = {
   // On a column whose figure was held down by that plan's own posting limit.
   "flow.jump.capMark": "Capped at {cap}",
   "flow.jump.hoursBack": "{hours} hours back a month.",
+  // ⛳ BEAT ONE, GRAPHIC (c): THE DEALS STORY (2026-09-04).
+  // Owner, on the deals question: *"whats this info used for, the monthly
+  // amount of vids is divided across these deals, do you meanion how many more
+  // ugc deals a person can onboard and how many more vids they can do a day
+  // with ripple if they used it? Say a ugc deal makes them post 3 vids a day,
+  // thats the basline you should do calculations from"*.
+  // `{count}` is their own per-deal rate applied to the day the plan gets them
+  // to, capped at that tier's campaign limit. ⛔ The owner's "3 vids a day" is
+  // an illustration of the SHAPE; the rate is theirs, never a constant.
+  "flow.jump.dealsHeading": "UGC deals you could run",
+  // ⚠️ "Room for {n} more", NOT "{n} more deals". English needs a plural for
+  // the noun and this catalogue has no plural machinery, so a count of one
+  // printed "1 more deals with Pro" in the first capture. The noun moves to
+  // the invariant half of the sentence.
+  "flow.jump.dealsMore": "Room for {count} more with {plan}, at your own rate.",
+  // The honest no-change case. A plan that carries the same number of deals is
+  // not a failure, and inventing a gap is what this chapter keeps refusing.
+  "flow.jump.dealsSame":
+    "{plan} carries the deals you already run, with room to post more in each.",
+  // Shown INSTEAD of the four columns when they told us no deals. There is no
+  // per-deal rate to divide by, so the beat asks rather than drawing zeroes.
+  "flow.jump.dealsNone":
+    "Tell us your deals to see how many more you could run.",
+  // Under a column whose real count is past what the tile row draws.
+  "flow.jump.dealsMoreTiles": "+{count} more",
+  // ⛳ THE EDIT LEG'S OWN LABEL, UNDER THE TIME BAR (2026-09-04). Owner: *"why
+  // is editing not covered and chekced off when max campaign allwos auto
+  // editing"*. The segment was always split by the minutes Ripple really
+  // takes; what it could not say is what the split was OF. `{covered}` is
+  // `editedPerMonth` and `{requested}` is the same month at the share they
+  // asked for, so the sentence and the width are one figure.
+  "flow.jump.editedOf": "{covered} of {requested} edited for you.",
+  // ⛳ AND THE OTHER HALF OF THE SAME QUESTION. A visitor who asked for no
+  // editing sees the edit leg fully inked with no tick — true, and it reads as
+  // a refusal on a tier that plainly does edit. The owner asked exactly that,
+  // so the bar answers it in place rather than leaving him to find the tie
+  // sentence one beat later.
+  "flow.jump.editedNone":
+    "You asked for no editing, so it stays yours. {plan} edits for you whenever you want it.",
 
   // ── BEAT ONE, THE MONEY ────────────────────────────────────────────────
   // ⬅️ `flow.jump.money` AND `.moneyCapped` DELETED 2026-09-04. They were a
