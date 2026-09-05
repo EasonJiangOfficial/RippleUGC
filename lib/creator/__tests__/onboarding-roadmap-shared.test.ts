@@ -17,6 +17,9 @@ import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
 // property is asserted against the constant the surface is defined by rather
 // than against a step href that no longer exists.
 import { PARTNER_CALL_SURFACE_PATH } from "@/lib/creator/partner-call";
+// ⛳ ADDED 2026-09-04 with the "Check out the editing page" step: its href is
+// the sidebar row's own constant, not a second copy of the string.
+import { LITE_EDITING_NAV_HREF } from "@/lib/editor/lite-editing-lock";
 
 const base = {
   campaignCount: 0,
@@ -99,14 +102,35 @@ describe("buildCreatorOnboardingRoadmap", () => {
       // at all: FREE and PRO get the SAME checklist, and no plan tier makes it
       // longer or shorter. Naming the ids instead of counting them keeps that
       // property and stops the next step from costing a hand-recount.
-      expect(countableIds(r)).toEqual(["campaign", "accounts", "inspiration"]);
+      expect(r.steps.map((s) => s.id)).not.toContain("drive");
       expect(r.total).toBe(countableIds(r).length);
       // INVERTED: "plan" is gone, so pin it gone. A resurrected step would
       // silently re-add a checklist obligation the owner deleted.
       expect(r.steps.some((st) => (st.id as string) === "plan")).toBe(false);
       expect(r.requiresDrive).toBe(false);
     }
-    expect(free.steps.map((s) => s.id)).toEqual(pro.steps.map((s) => s.id));
+    expect(countableIds(free)).toEqual(["campaign", "accounts", "inspiration"]);
+    // ⛳ CHANGED 2026-09-04, AND THE OLD LINE WAS `expect(free.steps.map(...))
+    // .toEqual(pro.steps.map(...))`. Owner, verbatim: *"I need to add, chekc out
+    // editing page to it for pro and max plan"* — so a tier-keyed step is back
+    // on the checklist, on purpose, and "every tier gets the same list" stopped
+    // being true. It was never the rule: it was the true statement left behind
+    // when the tier-keyed "drive" step was deleted, and this case's real subject
+    // is Drive, which is still asserted absent on both roadmaps above.
+    //
+    // The property is now the TIGHTER one: the two lists differ by EXACTLY the
+    // editing step and nothing else. A second tier-keyed step, or a tier
+    // difference anywhere else, still fails here.
+    expect(countableIds(pro)).toEqual(["campaign", "accounts", "inspiration", "editing"]);
+    // The step ROW is built for every tier — `skipped` is what differs, and
+    // `skipped` is what removes it from the card and from the denominator. So
+    // the id lists still match, and the ONE difference is this flag.
+    expect(pro.steps.map((s) => s.id)).toEqual(free.steps.map((s) => s.id));
+    expect(
+      pro.steps.filter((s) => s.id !== "editing").map((s) => `${s.id}:${s.skipped}`),
+    ).toEqual(free.steps.filter((s) => s.id !== "editing").map((s) => `${s.id}:${s.skipped}`));
+    expect(free.steps.find((s) => s.id === "editing")?.skipped).toBe(true);
+    expect(pro.steps.find((s) => s.id === "editing")?.skipped).toBe(false);
   });
 
   it("no step is titled 'Connect posting source' or 'Connect Google Drive' any more", () => {
@@ -885,11 +909,17 @@ describe("the discord onboarding step (the surviving half of the 2026-08-08 pair
       { ...configured, requiresDrive: true },
       "PRO",
     );
+    // ⛳ "editing" JOINED THE LIST 2026-09-04 (owner: *"I need to add, chekc out
+    // editing page to it for pro and max plan"*), between "inspiration" and
+    // "publish" — you check out the editing page before you publish your first
+    // video, not after. This fixture is "PRO", which is why it appears at all:
+    // on LITE and FREE the step is skipped and absent.
     expect(r.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
       "accounts",
       "inspiration",
+      "editing",
       "publish",
     ]);
     // INVERTED: pin the deleted steps GONE, so a resurrected one fails here
@@ -933,6 +963,11 @@ describe("the discord onboarding step (the surviving half of the 2026-08-08 pair
       "campaign",
       "accounts",
       "inspiration",
+      // ⛳ ADDED 2026-09-04 — and it is COUNTABLE, not optional, on a PRO
+      // fixture. Owner: *"I need to add, chekc out editing page to it for pro
+      // and max plan"*. On LITE/FREE it is skipped, so it never lengthens their
+      // denominator; see onboarding-roadmap-server.test.ts for that half.
+      "editing",
     ]);
     expect(r.total).toBe(countableIds(r).length);
     expect(r.trail).toHaveLength(countableIds(r).length);
@@ -1135,5 +1170,139 @@ describe("attachMediaToRoadmap — presentation only, never a completion signal"
     expect(merged.steps.find((s) => s.id === "accounts")?.media).toBeUndefined();
     expect(merged.nextStep?.media).toBeUndefined();
     expect(merged.steps.find((s) => s.id === "publish")?.media).toEqual(media);
+  });
+});
+
+/**
+ * ═══ THE "CHECK OUT THE EDITING PAGE" STEP (owner, 2026-09-04) ══════════════
+ *
+ * Owner, verbatim: *"I need to add, chekc out editing page to it for pro and
+ * max plan"*.
+ *
+ * The sibling of "inspiration": completed by GOING AND LOOKING. What is new
+ * here, and what these cases exist for, is that it is the ONE tier-keyed step
+ * on this checklist — the first since "drive" was deleted on 2026-08-08.
+ */
+describe("the editing onboarding step", () => {
+  const configured = {
+    ...base,
+    campaignCount: 1,
+    accountCount: 1,
+    discordJoinConfigured: true,
+    discordJoined: true,
+    inspirationVisited: true,
+  };
+
+  it("sits between inspiration and publish — you check editing out before you publish", () => {
+    const ids = buildCreatorOnboardingRoadmap(configured, "PRO").steps.map((s) => s.id);
+    expect(ids.indexOf("editing")).toBe(ids.indexOf("inspiration") + 1);
+    expect(ids.indexOf("editing")).toBe(ids.indexOf("publish") - 1);
+  });
+
+  it("applies on PRO, MAX and ADMIN, and is ABSENT on LITE and FREE", () => {
+    // ADMIN is included deliberately: `isLiteEditingLocked` leaves ADMIN open
+    // (they run the marketplace), so the checklist agrees with the page guard
+    // rather than inventing a third answer about who editing is for.
+    for (const plan of ["PRO", "MAX", "ADMIN"] as const) {
+      const step = buildCreatorOnboardingRoadmap(configured, plan).steps.find(
+        (s) => s.id === "editing",
+      );
+      expect(step?.skipped, plan).toBe(false);
+      expect(countableIds(buildCreatorOnboardingRoadmap(configured, plan)), plan).toContain(
+        "editing",
+      );
+    }
+    for (const plan of ["LITE", "FREE"] as const) {
+      const r = buildCreatorOnboardingRoadmap(configured, plan);
+      expect(r.steps.find((s) => s.id === "editing")?.skipped, plan).toBe(true);
+      // ABSENT, not "shown and unticked": `skipped` is what the card filters on
+      // and what keeps it out of done/total/pct/trail/nextStep.
+      expect(countableIds(r), plan).not.toContain("editing");
+      expect(r.nextStep?.id, plan).not.toBe("editing");
+    }
+  });
+
+  it("a LITE creator's denominator and 100% are untouched by the new step", () => {
+    const lite = buildCreatorOnboardingRoadmap(configured, "LITE");
+    const free = buildCreatorOnboardingRoadmap(configured, "FREE");
+    expect(countableIds(lite)).toEqual(["discord", "campaign", "accounts", "inspiration"]);
+    expect(lite.total).toBe(countableIds(lite).length);
+    expect(lite.pct).toBe(100);
+    expect(free.pct).toBe(100);
+    expect(lite.nextStep).toBeNull();
+  });
+
+  it("completes on the visit, and ONLY on the visit", () => {
+    const unvisited = buildCreatorOnboardingRoadmap(configured, "PRO");
+    expect(unvisited.steps.find((s) => s.id === "editing")?.completed).toBe(false);
+    // It is the outstanding step, so it is what the card's one CTA points at.
+    expect(unvisited.nextStep?.id).toBe("editing");
+    expect(unvisited.pct).toBeLessThan(100);
+
+    const visited = buildCreatorOnboardingRoadmap(
+      { ...configured, editingVisited: true },
+      "PRO",
+    );
+    expect(visited.steps.find((s) => s.id === "editing")?.completed).toBe(true);
+    expect(visited.nextStep).toBeNull();
+    expect(visited.pct).toBe(100);
+  });
+
+  it("points at /editing — the same href the sidebar row carries", () => {
+    const step = buildCreatorOnboardingRoadmap(configured, "PRO").steps.find(
+      (s) => s.id === "editing",
+    );
+    expect(step?.href).toBe(LITE_EDITING_NAV_HREF);
+    expect(step?.href).toBe("/editing");
+  });
+
+  /**
+   * ⚠️ THE DEAD END THIS CLOSES. `/editing` redirects a creator whose own
+   * auto-editing switch is off (app/editing/require-editing-access.ts). A
+   * REQUIRED step pointing at a page that bounces them would hold them in
+   * onboarding forever: `creatorOnboardingBounce` lets them onto the step's own
+   * pathname, the guard throws them to /posts/create, and the bounce sends them
+   * back to /roadmap with the same step outstanding.
+   *
+   * Same rule as `discordJoinConfigured`: never show a step nobody can complete.
+   */
+  it("is SKIPPED when the creator turned auto-editing off, so nobody is wedged", () => {
+    const off = buildCreatorOnboardingRoadmap(
+      { ...configured, editingAutoEnabled: false },
+      "PRO",
+    );
+    expect(off.steps.find((s) => s.id === "editing")?.skipped).toBe(true);
+    expect(off.nextStep).toBeNull();
+    expect(off.pct).toBe(100);
+
+    // ABSENT ⇒ ON. A caller that does not pass the switch (a fixture, a
+    // client-side rebuild) must get the step, matching the column's default and
+    // the guard's "a missing row is not a switched-off row" reading.
+    expect(
+      buildCreatorOnboardingRoadmap(configured, "PRO").steps.find((s) => s.id === "editing")
+        ?.skipped,
+    ).toBe(false);
+  });
+
+  /**
+   * IT IS A CHECKLIST ITEM, NOT A GATE. `NAV_RULES` was deliberately left
+   * alone: no route waits on this step, and the step's own route waits on
+   * nothing. /editing already has two server guards of its own, which is where
+   * editing access is actually enforced.
+   */
+  it("locks no route — NAV_RULES never names it, and /editing is not gated", () => {
+    const unvisited = buildCreatorOnboardingRoadmap(configured, "PRO");
+    const gatedRoutes = ["/finances", "/tools", "/inspiration", ACCOUNTS_SURFACE_PATH];
+    for (const route of gatedRoutes) {
+      // Every gated route still opens on the same prerequisites as before —
+      // this creator has met them all, and the outstanding editing step does
+      // not close any of them.
+      expect(isNavUnlocked(route, unvisited.steps, unvisited.navRules), route).toBe(true);
+    }
+    // No rule names the step, so nothing can be locked BY it.
+    expect(Object.values(unvisited.navRules).flat()).not.toContain("editing");
+    // And the step's own destination is ungated.
+    expect(isNavUnlocked("/editing", unvisited.steps, unvisited.navRules)).toBe(true);
+    expect(navLockStep("/editing", unvisited.steps, unvisited.navRules)).toBeNull();
   });
 });

@@ -62,9 +62,9 @@
  * both left the protected set the moment their step was deleted, with no edit
  * in this file.
  *
- * Today that leaves two toggleable steps ("publish" and "inspiration"). That is
- * the honest answer, not a bug: the other three creator steps are load-bearing
- * gates.
+ * Today that leaves three toggleable steps ("publish", "inspiration" and
+ * "editing", the last added 2026-09-04). That is the honest answer, not a bug:
+ * the other three creator steps are load-bearing gates.
  */
 
 import type { CreatorOnboardingStepId } from "@/lib/creator/onboarding-roadmap-shared";

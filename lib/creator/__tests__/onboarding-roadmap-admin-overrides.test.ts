@@ -168,12 +168,19 @@ describe("editing copy and order changes what a creator sees", () => {
   // it into a duplicate of the partial-order case directly below it.
   it("order is applied to the steps AND to the trail the card renders", () => {
     const r = buildCreatorOnboardingRoadmap(newCreator, "FREE", {
-      order: ["publish", "accounts", "inspiration", "campaign", "discord"],
+      order: ["publish", "accounts", "inspiration", "editing", "campaign", "discord"],
     });
     expect(r.steps.map((s) => s.id)).toEqual([
       "publish",
       "accounts",
       "inspiration",
+      // ⛳ "editing" ADDED to the stored order 2026-09-04, with the new "Check
+      // out the editing page" step (owner: *"I need to add, chekc out editing
+      // page to it for pro and max plan"*), for the same reason "inspiration"
+      // was: this is the COMPLETE-reorder case, so every step must be named.
+      // The fixture plan is FREE, so the row is `skipped` — an admin may still
+      // order a step their own creators do not all see, and it still sorts.
+      "editing",
       "campaign",
       "discord",
     ]);
@@ -210,6 +217,13 @@ describe("editing copy and order changes what a creator sees", () => {
       "campaign",
       "accounts",
       "inspiration",
+      // ⛳ "editing" APPENDED 2026-09-04 with the new step (owner: *"I need to
+      // add, chekc out editing page to it for pro and max plan"*), for exactly
+      // the reason "inspiration" was appended above: a stored order written
+      // before the step existed must still carry it through, in code order,
+      // behind the ids the admin named. That an override blob naming ONLY old
+      // ids does not crash or lose a step is the whole point of this case.
+      "editing",
     ]);
   });
 });

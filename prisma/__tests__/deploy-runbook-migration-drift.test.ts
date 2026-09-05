@@ -331,7 +331,23 @@ const RUNBOOK_PATH = fileURLToPath(
 // holds exactly one row (id = "default"), the default IS the intended starting
 // value, and nothing reads the column until a conversion lands. It cannot fail
 // on apply and no existing commission is repriced.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 143;
+// 143 -> 144 on 2026-09-04: 20260904120000_user_editing_visited_at adds ONE
+// column, "User"."editingVisitedAt" TIMESTAMP(3) — the only signal behind the
+// new "Check out the editing page" onboarding step (owner: *"I need to add,
+// chekc out editing page to it for pro and max plan"*). ADD COLUMN IF NOT
+// EXISTS, nullable, no default and NO BACKFILL: every existing row legitimately
+// has not opened the page yet, and NULL is the safe direction (step incomplete)
+// rather than handing every creator a step they never did. It cannot fail on
+// apply and nothing else reads the column. It is the exact twin of
+// 20260827140000_user_inspiration_visited_at above.
+//
+// ⚠️ VERIFIED AGAINST THE LOCAL DEV DATABASE ONLY (migrate deploy exit 0, then
+// "Database schema is up to date!"), NOT re-derived from production's
+// `_prisma_migrations`. §6's pre-flight query is still owed before the cutover,
+// exactly as §1 already says — this entry adds a migration production has
+// certainly never seen, so it is pending by construction, but the REST of the
+// list keeps whatever staleness it had.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 144;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -388,6 +404,7 @@ const EXPECTED_PENDING = [
   "20260903130000_batch_operation_flow_check_widen",
   "20260903150000_edit_request_creator_set_null",
   "20260903170000_referral_reward_lite_cents",
+  "20260904120000_user_editing_visited_at",
 ];
 
 function migrationDirs(): string[] {

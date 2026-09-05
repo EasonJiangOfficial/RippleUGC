@@ -707,6 +707,21 @@ model User {
   /// step for every existing creator who has never opened the page.
   inspirationVisitedAt DateTime?
 
+  /// WHEN the creator first OPENED `/editing` — the only signal behind the
+  /// "Check out the editing page" onboarding step (owner, 2026-09-04: *"I need
+  /// to add, chekc out editing page to it for pro and max plan"*).
+  ///
+  /// The exact twin of `inspirationVisitedAt` directly above, deliberately: the
+  /// step is the same shape ("just go and look"), so it gets the same shape of
+  /// column rather than a second, cleverer mechanism. FIRST-WINS, stamped by
+  /// `markEditingVisited` (lib/creator/editing-visit.ts) AFTER the page's two
+  /// access guards pass, so a creator who is bounced off `/editing` is never
+  /// credited with having seen it.
+  ///
+  /// Nullable, no default, no backfill: NULL means "not yet", and stamping
+  /// existing rows would tick the step for every creator who has never looked.
+  editingVisitedAt DateTime?
+
   /// ─── THE EDITOR'S COUNTRY AND UI LANGUAGE (owner, 2026-08-27) ───────────
   /// Owner, verbatim: *"add a language selector in settings, hindi, tagalog,
   /// indonesian, and pakastani that trnaslates everythign to their lagnguage on

@@ -30,6 +30,26 @@ vi.mock("@/app/editing/require-editing-access", () => ({
   }),
 }));
 
+// ⛳ ADDED 2026-09-04 with the "Check out the editing page" onboarding step
+// (owner: *"I need to add, chekc out editing page to it for pro and max
+// plan"*). The page now stamps `User.editingVisitedAt` on the way past its two
+// gates, so it reads the session — and `getServerSession` throws outside a
+// request scope, which is what this file runs a page in. Stubbed, and the stamp
+// records itself in `gateOrder` so the ORDER it happens in is asserted rather
+// than assumed: it MUST come last, because either gate can redirect and a
+// redirect must not leave a creator credited with a page they were bounced off.
+vi.mock("next-auth", () => ({
+  getServerSession: vi.fn(async () => ({ user: { id: "creator-1" } })),
+}));
+
+vi.mock("@/lib/auth", () => ({ authOptions: {} }));
+
+vi.mock("@/lib/creator/editing-visit", () => ({
+  markEditingVisited: vi.fn(async () => {
+    gateOrder.push("visit-stamp");
+  }),
+}));
+
 vi.mock("@/lib/referral/settings", () => ({
   isReferralProgramActive: vi.fn().mockResolvedValue(true),
 }));
@@ -129,7 +149,9 @@ describe("gated creator layouts call redirectIfCreatorNavLocked", () => {
 
     expect(redirectIfLiteEditingLocked).toHaveBeenCalledTimes(1);
     expect(requireEditingAccess).toHaveBeenCalledTimes(1);
-    expect(gateOrder).toEqual(["lite-lock", "editing-access"]);
+    // ⛳ "visit-stamp" APPENDED 2026-09-04. Both gates, THEN the onboarding
+    // stamp — see the next-auth mock above for why the order is the point.
+    expect(gateOrder).toEqual(["lite-lock", "editing-access", "visit-stamp"]);
   });
 
   it("/video-feedback page is DISABLED (UI cleanup batch 2): it redirects to /posts/create and no longer runs the nav-lock gate", async () => {

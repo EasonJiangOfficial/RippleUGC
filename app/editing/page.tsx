@@ -12,6 +12,9 @@
  * enough on its own.
  */
 import type { Metadata } from "next";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
+import { markEditingVisited } from "@/lib/creator/editing-visit";
 import { requireEditingAccess } from "@/app/editing/require-editing-access";
 import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
@@ -35,6 +38,29 @@ export default async function EditingPage() {
   //      already in flight, and the creator's own auto-editing switch.
   await redirectIfLiteEditingLocked();
   await requireEditingAccess();
+
+  // ⛳ THE "CHECK OUT THE EDITING PAGE" ONBOARDING STEP'S ONLY SIGNAL (owner,
+  // 2026-09-04: *"I need to add, chekc out editing page to it for pro and max
+  // plan"*). See `markEditingVisited` for why it is first-wins and never throws.
+  //
+  // ⚠️ AFTER BOTH GUARDS, and that ordering is the whole honesty of the step.
+  // Either guard can `redirect()`, and a redirect throws — so stamping above
+  // them would credit a creator who was bounced straight back off the page with
+  // having looked at it. /inspiration stamps first because it has no guard to
+  // wait for.
+  //
+  // ⚠️ THE SESSION USER, NOT THE ACTING ONE. Under admin "view as" the acting
+  // id is the CREATOR being inspected, and an admin opening this page is not
+  // that creator checking anything out. Stamping the session user keeps the
+  // creator's own step honest; the admin's own row is stamped instead, which is
+  // exactly what happened (they opened the page).
+  //
+  // Awaited rather than fired and forgotten: an un-awaited promise in a server
+  // component is not guaranteed to run to completion, and this is one indexed
+  // no-op update on every visit after the first.
+  const session = await getServerSession(authOptions);
+  const userId = (session?.user as { id?: string } | undefined)?.id;
+  if (userId) await markEditingVisited(userId);
   /**
    * ⛔ NO LOCALE PROVIDER AND NO LANGUAGE SELECTOR ON THIS PAGE, ON PURPOSE.
    *

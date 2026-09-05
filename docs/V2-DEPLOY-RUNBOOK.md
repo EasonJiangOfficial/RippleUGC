@@ -473,7 +473,7 @@ changes the file's checksum: anyone who applied it locally gets `P3006` on their
 `npx prisma migrate resolve --applied 20260731140000_delete_ultra_plan_tier`. Production is
 unaffected by the edit itself, because `migrate deploy` does not validate checksums.
 
-`prisma/migrations/` on this branch has **143** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **144** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -749,7 +749,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**53 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**54 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -806,6 +806,7 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260903130000_batch_operation_flow_check_widen   ← ⚠️ UNBRICKS BATCH WRITES — see below
 20260903150000_edit_request_creator_set_null
 20260903170000_referral_reward_lite_cents
+20260904120000_user_editing_visited_at
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL

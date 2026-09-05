@@ -9,6 +9,16 @@ import { ACCOUNTS_SURFACE_PATH, ACCOUNTS_SURFACE_PATHNAME } from "@/lib/accounts
 // `PARTNER_CALL_SURFACE_PATH` stays, because the booking surface must remain
 // UNGATEABLE — see `CREATOR_UNGATEABLE_PATHS`.
 import { PARTNER_CALL_SURFACE_PATH } from "@/lib/creator/partner-call";
+// ⛳ ONE PREDICATE AND ONE LITERAL FOR THE EDITING DESTINATION, SHARED WITH THE
+// SIDEBAR ROW AND THE PAGE GUARD. `lib/editor/lite-editing-lock.ts` is a leaf
+// (no Prisma, no next/*) for exactly this reason — it is already read by a
+// client component and a server guard. Re-deriving "does this plan include
+// editing?" here would be the second opinion that lets the checklist offer a
+// step the page then redirects away from.
+import {
+  isLiteEditingLocked,
+  LITE_EDITING_NAV_HREF,
+} from "@/lib/editor/lite-editing-lock";
 // TYPE-ONLY, and it has to stay that way: the overrides module imports
 // `CreatorOnboardingStepId` back from here, so a runtime import in either
 // direction would be a module cycle. `import type` is erased at compile time,
@@ -165,6 +175,28 @@ export type CreatorOnboardingStepId =
   // NAV_RULES gates /inspiration on that step — a creator cannot open the
   // page, so cannot complete this, until their accounts are connected.
   | "inspiration"
+  // Owner, 2026-09-04, verbatim: *"I need to add, chekc out editing page to it
+  // for pro and max plan"*. The sibling of "inspiration": a step completed by
+  // GOING AND LOOKING, stamped once on the first open of /editing.
+  //
+  // ⚠️ THE ONE PLAN-KEYED STEP ON THIS CHECKLIST, and it is `skipped`, not
+  // `optional`. Editing IS a plan feature — `isLiteEditingLocked` (PRO / MAX /
+  // ADMIN) is the SAME predicate the page guard `redirectIfLiteEditingLocked`
+  // and the greyed sidebar row already read — so on LITE and FREE the step is
+  // not "encouraged but unmet", it does not apply at all. `skipped` is the flag
+  // that means that, and it also keeps the percentage honest: a LITE creator's
+  // denominator is unchanged and they still reach 100%.
+  //
+  // ⛳ THIS BREAKS THE "EVERY TIER GETS THE SAME STEP LIST" INVARIANT, WHICH WAS
+  // NEVER A RULE — it was the true statement left behind when the tier-keyed
+  // "drive" step was deleted on 2026-08-08 (see that tombstone), and two tests
+  // pinned it as an invariant. The owner has now asked for a tier-keyed step
+  // again, in those words, so those two assertions were changed to say what is
+  // now true: the tiers differ by EXACTLY this step and nothing else.
+  //
+  // ⛔ IT GATES NO ROUTE. `NAV_RULES` is untouched: this is a checklist item,
+  // not a lock. /editing already has two server guards of its own.
+  | "editing"
   | "publish";
 
 /**
@@ -446,6 +478,36 @@ export interface CreatorOnboardingSignals {
    */
   inspirationVisited?: boolean;
   /**
+   * Has the creator OPENED the editing page at least once?
+   *
+   * Owner, 2026-09-04: *"I need to add, chekc out editing page to it for pro and
+   * max plan"*. Derived from `User.editingVisitedAt`, stamped first-wins after
+   * the page's own access guards pass — not from clips sent or cuts accepted,
+   * which would all be a stricter step than the one asked for.
+   *
+   * OPTIONAL, defaulting false: a hand-built fixture or a degraded read must
+   * leave the step INCOMPLETE rather than tick something unearned.
+   */
+  editingVisited?: boolean;
+  /**
+   * The creator's OWN auto-editing switch (`User.autoEditingEnabled`).
+   *
+   * ⚠️ IT EXISTS HERE TO STOP A DEAD END, AND FOR NOTHING ELSE. `/editing`
+   * redirects anyone with the switch off (app/editing/require-editing-access.ts),
+   * so for that creator the "Check out the editing page" step would be a
+   * required row whose own CTA bounces them straight back to the roadmap —
+   * `creatorOnboardingBounce` would then hold them in onboarding forever. Same
+   * "never show a step nobody can complete" rule `discordJoinConfigured`
+   * carries, applied to the one arm of the page guard a PRO/MAX plan does not
+   * already satisfy (the plan arm is `isPoolEligiblePlan`, true for PRO, MAX and
+   * ADMIN — the same tiers this step appears on).
+   *
+   * ABSENT ⇒ TREATED AS ON, matching the column's `@default(true)` and the
+   * guard's own "a missing row is not a switched-off row" reading. A caller that
+   * does not pass it gets the step.
+   */
+  editingAutoEnabled?: boolean;
+  /**
    * Has a Google Drive watch folder with live tokens. Passed straight through
    * to `CreatorOnboardingRoadmap.driveLinked`; it no longer completes, skips
    * or blocks anything, because there is no Drive STEP any more.
@@ -718,6 +780,27 @@ export function buildCreatorOnboardingRoadmap(
       // CHECKLIST. That may well be wanted. If it is not, this line is the
       // one-line change, and the two tests above are what must move with it.
       skipped: false,
+    },
+    {
+      id: "editing",
+      title: "Check out the editing page",
+      description: "Send a video over and an editor sends the cut back to you.",
+      // ⛳ THE SIDEBAR ROW'S OWN HREF, imported rather than typed out — one
+      // literal, two consumers. `/auto-edit` was this path until 2026-08-27 and
+      // is now a redirect; a second copy of the string here is how a rename
+      // silently points the checklist at the old one.
+      href: LITE_EDITING_NAV_HREF,
+      // "Just checking out" is the whole predicate — opening the page ticks it.
+      completed: signals.editingVisited === true,
+      // ⛳ PLAN-KEYED PRESENCE. `isLiteEditingLocked` is PRO / MAX / ADMIN; on
+      // LITE and FREE the step is absent, not merely unticked. See the step id's
+      // own comment for why `skipped` and not `optional`.
+      //
+      // The second arm is the dead-end guard, NOT a second opinion about the
+      // plan: a creator who switched auto-editing off is redirected off
+      // /editing, so the step must not be a required row pointing at a page
+      // that bounces them. See `editingAutoEnabled`.
+      skipped: isLiteEditingLocked(effectivePlan) || signals.editingAutoEnabled === false,
     },
     {
       id: "publish",
@@ -1263,8 +1346,10 @@ function stepSatisfied(step: CreatorOnboardingStep): boolean {
  * (2026-09-01, owner: *"dont make this a step for onboarding"*).
  * "inspiration" is deliberately NOT in it, because no rule in `NAV_RULES`
  * names it — the step is a nudge to look around, not a prerequisite for
- * anything. So "publish" and "inspiration" are the toggleable ones, and that
- * is the honest count, not an oversight.
+ * anything. "editing" (2026-09-04) is the same: it is a checklist item, not a
+ * gate, and NAV_RULES was left alone when it was added. So "publish",
+ * "inspiration" and "editing" are the toggleable ones, and that is the honest
+ * count, not an oversight.
  */
 export const CREATOR_ROADMAP_NAV_GATED_STEP_IDS: ReadonlySet<CreatorOnboardingStepId> = new Set(
   Object.values(NAV_RULES).flatMap((need) => (typeof need === "string" ? [need] : [...need])),

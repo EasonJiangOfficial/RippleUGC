@@ -238,6 +238,15 @@ export async function loadCreatorOnboardingSignals(userId: string) {
           where: { id: userId },
           select: {
             inspirationVisitedAt: true,
+            // ⛳ THE "CHECK OUT THE EDITING PAGE" STEP'S ONLY SIGNAL (owner,
+            // 2026-09-04). Rides this existing read rather than adding a query
+            // to the roadmap's hot path, exactly as the two display stamps do.
+            editingVisitedAt: true,
+            // ⛳ NOT A COMPLETION SIGNAL — the dead-end guard. A creator who
+            // turned auto-editing off is redirected off /editing, so the step
+            // must be SKIPPED for them rather than required and unreachable.
+            // See `CreatorOnboardingSignals.editingAutoEnabled`.
+            autoEditingEnabled: true,
             roadmapCelebratedAt: true,
             roadmapDismissedAt: true,
           },
@@ -270,6 +279,12 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     plannedPostCount,
     publishedPostCount,
     inspirationVisited: roadmapUser?.inspirationVisitedAt != null,
+    editingVisited: roadmapUser?.editingVisitedAt != null,
+    // ⚠️ `!== false`, NOT `=== true`. A failed row read gives `undefined`, and
+    // the column defaults to true — so the safe reading of "we do not know" is
+    // "the switch is on", which SHOWS the step. Reading it as off would hide a
+    // step from a paying creator on a database hiccup.
+    editingAutoEnabled: roadmapUser?.autoEditingEnabled !== false,
     requiresDrive,
     // ⚠️ MEMBERSHIP CONFIG, reading process.env, NOT the database. Re-keyed
     // 2026-08-14 from `isDiscordLinkConfigured()` (DISCORD_CLIENT_ID +

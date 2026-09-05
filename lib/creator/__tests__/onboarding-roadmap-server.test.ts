@@ -153,6 +153,23 @@ function seedGates(over: {
    * step they never did.
    */
   inspirationVisitedAt?: Date | null;
+  /**
+   * `User.editingVisitedAt` — the ONLY signal behind the "Check out the editing
+   * page" step added 2026-09-04 (owner: *"I need to add, chekc out editing page
+   * to it for pro and max plan"*).
+   *
+   * DEFAULTS TO null for the same two reasons its inspiration twin does: it is
+   * the state of every existing row, and an unthought-about fixture must leave
+   * the step UNTICKED rather than credit a visit that never happened.
+   */
+  editingVisitedAt?: Date | null;
+  /**
+   * `User.autoEditingEnabled` — NOT a completion signal. The creator's own
+   * switch; off means /editing redirects them, so the step is SKIPPED rather
+   * than left required and unreachable. DEFAULTS TO true, matching the column's
+   * `@default(true)`.
+   */
+  autoEditingEnabled?: boolean;
   bookingUrl?: string | null;
 } = {}) {
   const configured = over.discordConfigured ?? false;
@@ -172,6 +189,8 @@ function seedGates(over: {
     discordUserId: over.discordUserId ?? null,
     partnerCallBookedAt: over.partnerCallBookedAt ?? null,
     inspirationVisitedAt: over.inspirationVisitedAt ?? null,
+    editingVisitedAt: over.editingVisitedAt ?? null,
+    autoEditingEnabled: over.autoEditingEnabled ?? true,
   });
   mocks.getPartnerCallBookingUrl.mockResolvedValue(
     over.bookingUrl === undefined ? "https://calendar.app.google/seeded" : over.bookingUrl,
@@ -309,7 +328,15 @@ describe("getCreatorOnboardingRoadmap", () => {
     // `nextStep === null` below a statement about the loader wiring rather
     // than an accident. An unvisited inspiration library would have captured
     // `nextStep` and said nothing about anything.
-    seedGates({ inspirationVisitedAt: new Date("2026-08-27T00:00:00Z") });
+    // ⛳ `editingVisitedAt` ADDED 2026-09-04 for the same reason, and it matters
+    // MORE here: the new "Check out the editing page" step is PRO-only, and this
+    // fixture is PRO, so leaving it unvisited would have captured `nextStep` and
+    // broken the assertion below for a reason having nothing to do with the
+    // loader wiring this case is about.
+    seedGates({
+      inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
+      editingVisitedAt: new Date("2026-09-04T00:00:00Z"),
+    });
 
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
 
@@ -325,7 +352,7 @@ describe("getCreatorOnboardingRoadmap", () => {
     expect(roadmap.steps.map((s) => s.id)).not.toContain("drive");
   });
 
-  it("a PRO roadmap and a FREE roadmap now have the SAME step list (was: drive only on PRO)", async () => {
+  it("a PRO roadmap and a FREE roadmap differ by EXACTLY the editing step (was: drive only on PRO)", async () => {
     // INVERTED 2026-08-08. This case used to be "skips drive in roadmap for
     // free non-trial users" — i.e. it asserted the ONE tier-dependent
     // difference in the checklist. That difference is gone, so the case now
@@ -350,6 +377,15 @@ describe("getCreatorOnboardingRoadmap", () => {
     expect(pro.requiresDrive).toBe(false);
     expect(free.steps.map((s) => s.id)).not.toContain("drive");
     expect(pro.steps.map((s) => s.id)).toEqual(free.steps.map((s) => s.id));
+    // ⛳ RE-TITLED 2026-09-04. Owner, verbatim: *"I need to add, chekc out
+    // editing page to it for pro and max plan"* — so a tier-keyed step is back,
+    // by instruction, and "the SAME step list" is no longer the property. The id
+    // lists still match (a skipped row is still BUILT for every tier); what
+    // differs is `skipped`, which is what removes the row from the card and from
+    // the denominator. The assertions below pin that the difference is exactly
+    // this one step, so a SECOND tier-keyed step still fails here.
+    expect(free.steps.find((s) => s.id === "editing")?.skipped).toBe(true);
+    expect(pro.steps.find((s) => s.id === "editing")?.skipped).toBe(false);
     // ⛳ WAS `expect(free.total).toBe(2)` / `expect(pro.total).toBe(2)`. The
     // "plan" step was deleted and "inspiration" added, both 2026-08-27 (owner:
     // *"use inspiration library should be a step just checking out the
@@ -360,7 +396,10 @@ describe("getCreatorOnboardingRoadmap", () => {
     const countable = (r: typeof free) =>
       r.steps.filter((st) => !st.skipped && st.optional !== true).map((st) => st.id);
     expect(countable(free)).toEqual(["campaign", "accounts", "inspiration"]);
-    expect(countable(pro)).toEqual(countable(free));
+    // A LITE/FREE creator's denominator is UNCHANGED by the new step — that is
+    // the half of the ruling that protects them: the step is absent, not an
+    // unreachable row holding their percentage down.
+    expect(countable(pro)).toEqual([...countable(free), "editing"]);
     expect(free.total).toBe(countable(free).length);
     expect(pro.total).toBe(countable(pro).length);
     expect(free.nextStep?.id).toBe("accounts");
@@ -382,7 +421,16 @@ describe("getCreatorOnboardingRoadmap", () => {
     // library"*) has to be satisfied too — otherwise `pct === 100` is asserting
     // that an unfinished checklist reads as finished, which is the opposite of
     // what this case is for.
-    seedGates({ inspirationVisitedAt: new Date("2026-08-27T00:00:00Z") });
+    // ⛳ `editingVisitedAt` ADDED 2026-09-04 with the new "Check out the editing
+    // page" step (owner: *"I need to add, chekc out editing page to it for pro
+    // and max plan"*). "ALL SIGNALS SATISFIED" is this case's whole premise and
+    // the fixture is MAX, so the step applies and has to be satisfied too —
+    // otherwise `pct === 100` would be asserting that an unfinished checklist
+    // reads as finished.
+    seedGates({
+      inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
+      editingVisitedAt: new Date("2026-09-04T00:00:00Z"),
+    });
 
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
 
@@ -792,11 +840,16 @@ describe("admin roadmap overrides reach the creator", () => {
     // come to mean "short a step".
     // ⛳ "partner-call" LEFT THE LIST 2026-09-01 (owner: *"dont make this a
     // step for onboarding"*) — the third removal this expectation has absorbed.
+    // ⛳ "editing" JOINED THE LIST 2026-09-04 (owner: *"I need to add, chekc out
+    // editing page to it for pro and max plan"*) — the fourth checklist edit
+    // this expectation has absorbed, and the first that is TIER-KEYED: this
+    // suite seeds PRO, so the step applies. On LITE/FREE it is skipped.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
       "accounts",
       "inspiration",
+      "editing",
       "publish",
     ]);
   });
@@ -832,11 +885,16 @@ describe("admin roadmap overrides reach the creator", () => {
     // come to mean "short a step".
     // ⛳ "partner-call" LEFT THE LIST 2026-09-01 (owner: *"dont make this a step
     // for onboarding"*), the third removal this expectation has absorbed.
+    // ⛳ "editing" JOINED THE LIST 2026-09-04 (owner: *"I need to add, chekc out
+    // editing page to it for pro and max plan"*) — the fourth checklist edit
+    // this expectation has absorbed, and the first that is TIER-KEYED: this
+    // suite seeds PRO, so the step applies. On LITE/FREE it is skipped.
     expect(roadmap.steps.map((s) => s.id)).toEqual([
       "discord",
       "campaign",
       "accounts",
       "inspiration",
+      "editing",
       "publish",
     ]);
     // No booking URL resolvable ⇒ the partner-call SIGNAL is ABSENT, which is
@@ -855,5 +913,74 @@ describe("admin roadmap overrides reach the creator", () => {
     mocks.getSiteSettings.mockRejectedValue(new Error("P2022"));
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.steps.find((s) => s.id === "campaign")?.title).toBe("Set up your UGC deal");
+  });
+});
+
+/**
+ * ═══ THE "CHECK OUT THE EDITING PAGE" STEP, THROUGH THE LOADER ═════════════
+ *
+ * Owner, 2026-09-04, verbatim: *"I need to add, chekc out editing page to it
+ * for pro and max plan"*.
+ *
+ * The BUILDER half (position, plan presence, the auto-editing skip) is pinned
+ * in onboarding-roadmap-shared.test.ts. What these cases prove is only that the
+ * loader reads the two columns and hands them over, and what happens when it
+ * cannot read them at all.
+ */
+describe("the editing step's signals are read off the User row", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedPlan("PRO");
+    seedGates();
+    seedCounts({ campaigns: 1, accounts: 1 });
+  });
+
+  it("NULL editingVisitedAt ⇒ incomplete; a stamp ⇒ complete", async () => {
+    // Inspiration is seeded VISITED so that `nextStep` landing on "editing" is a
+    // statement about this step rather than about the one before it.
+    seedGates({ inspirationVisitedAt: new Date("2026-08-27T00:00:00Z") });
+    seedCounts({ campaigns: 1, accounts: 1 });
+    const before = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(before.steps.find((s) => s.id === "editing")?.completed).toBe(false);
+    expect(before.nextStep?.id).toBe("editing");
+
+    seedGates({
+      inspirationVisitedAt: new Date("2026-08-27T00:00:00Z"),
+      editingVisitedAt: new Date("2026-09-04T10:00:00Z"),
+    });
+    seedCounts({ campaigns: 1, accounts: 1 });
+    const after = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(after.steps.find((s) => s.id === "editing")?.completed).toBe(true);
+  });
+
+  it("autoEditingEnabled false ⇒ the step is SKIPPED, not required-and-unreachable", async () => {
+    seedGates({ autoEditingEnabled: false });
+    seedCounts({ campaigns: 1, accounts: 1 });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "editing")?.skipped).toBe(true);
+    expect(roadmap.nextStep?.id).not.toBe("editing");
+  });
+
+  it("a FAILED row read leaves the step INCOMPLETE but still SHOWN", async () => {
+    // The loader's `.catch(() => null)` on the User read. Two directions matter
+    // and they are opposite: an unreadable row must not TICK a step the creator
+    // never earned, and must not HIDE a step from a creator who is paying for
+    // the feature. So: incomplete, and not skipped.
+    mocks.prisma.user.findUnique.mockRejectedValue(new Error("P2022 column does not exist"));
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    const step = roadmap.steps.find((s) => s.id === "editing");
+    expect(step?.completed).toBe(false);
+    expect(step?.skipped).toBe(false);
+  });
+
+  it("LITE reads the same row and still gets no editing step", async () => {
+    // The columns are read for every creator — the PLAN is what decides
+    // presence, so a LITE creator who somehow has a stamp still sees nothing.
+    seedPlan("LITE");
+    seedGates({ editingVisitedAt: new Date("2026-09-04T10:00:00Z") });
+    seedCounts({ campaigns: 1, accounts: 1 });
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "editing")?.skipped).toBe(true);
+    expect(roadmap.steps.filter((s) => !s.skipped).map((s) => s.id)).not.toContain("editing");
   });
 });

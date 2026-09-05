@@ -37,6 +37,7 @@ import {
   type CreatorOnboardingStepId,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { PLAN_TIERS } from "@/lib/plan-tiers";
+import { isLiteEditingLocked } from "@/lib/editor/lite-editing-lock";
 
 const SHARED_SRC_PATH = "lib/creator/onboarding-roadmap-shared.ts";
 
@@ -94,15 +95,39 @@ describe("no roadmap, for any tier or signal shape, contains a Drive step", () =
     expect(r.requiresDrive).toBe(false);
   });
 
-  it("the STEP LIST is identical across every tier and signal shape (Drive was the last tier-dependent step)", () => {
+  // ⛳ REWRITTEN 2026-09-04. This case used to be "the STEP LIST is identical
+  // across every tier and signal shape (Drive was the last tier-dependent
+  // step)" and asserted ONE distinct shape across every combo.
+  //
+  // Owner, verbatim: *"I need to add, chekc out editing page to it for pro and
+  // max plan"*. So the checklist has a tier-keyed step again, deliberately, and
+  // the old assertion was pinning a statement that happened to be true after
+  // the Drive deletion rather than a rule anybody chose.
+  //
+  // What this file is FOR is unchanged and is still asserted above: no tier and
+  // no signal shape brings Drive back. What is asserted here now is the tighter
+  // property — the ONLY thing a plan tier may change is the editing step.
+  it("the only tier-dependent step is 'editing' (Drive left no tier dependence behind)", () => {
     const shapes = new Set(
       combos.map(({ plan, over }) =>
         buildCreatorOnboardingRoadmap(signals(over), plan)
-          .steps.map((s) => `${s.id}:${s.skipped}`)
+          .steps.filter((s) => s.id !== "editing")
+          .map((s) => `${s.id}:${s.skipped}`)
           .join(","),
       ),
     );
     expect([...shapes]).toHaveLength(1);
+
+    // And the editing step itself is present exactly on the tiers whose plan
+    // includes editing — the same predicate the page guard and the sidebar row
+    // read, so the checklist can never offer a step the page redirects away.
+    for (const plan of PLAN_TIERS) {
+      const editing = buildCreatorOnboardingRoadmap(signals(), plan).steps.find(
+        (s) => s.id === "editing",
+      );
+      expect(editing, plan).toBeDefined();
+      expect(editing?.skipped, plan).toBe(isLiteEditingLocked(plan));
+    }
   });
 });
 
@@ -152,6 +177,13 @@ describe("the two cohorts the owner asked about", () => {
         // do with Drive. The property survives verbatim: a PRO creator who
         // never linked Drive still reaches 100% with nothing left to do.
         inspirationVisited: true,
+        // ⛳ ADDED 2026-09-04 with the new "Check out the editing page" step
+        // (owner: *"I need to add, chekc out editing page to it for pro and max
+        // plan"*), for the SAME reason `inspirationVisited` was added above:
+        // this fixture's job is "a PRO creator who has done EVERYTHING except
+        // link Drive", and the step is PRO-only, so without it `nextStep` would
+        // be "editing" for a reason having nothing to do with Drive.
+        editingVisited: true,
       }),
       "PRO",
     );
