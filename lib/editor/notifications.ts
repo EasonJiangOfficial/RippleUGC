@@ -118,6 +118,11 @@ import {
   EDIT_GATE_RESCHEDULE_EXPLANATION,
   type EditGateId,
 } from "@/lib/posts/edit-gates";
+import {
+  EDITOR_HOLD_OPEN_REQUEST_EXPLANATION,
+  EDITOR_HOLD_OPEN_REQUEST_LABEL,
+  EDITOR_HOLD_OPEN_REQUEST_TITLE,
+} from "@/lib/posts/editor-hold";
 import { EDITOR_MAX_ACTIVE_CLAIMS } from "@/lib/editor/capacity";
 import { editorPayCreditsLabel } from "@/lib/editor/earnings";
 import type { CreatorRequestCancelledCause } from "@/lib/email/editor-marketplace";
@@ -926,6 +931,60 @@ export async function notifyCreatorPostHeldByEditGate(
       gate,
       gateLabel: EDIT_GATE_LABEL[gate],
       gateExplanation: EDIT_GATE_EXPLANATION[gate],
+      linkPath: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
+    }).catch(() => undefined);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ═══ THE RIPPLE-POOL PUBLISH HOLD — the same promise, on the other rail ════
+ *
+ * editing-assignment-14. A planner row sent to the Ripple pool is held from
+ * publishing while the paid job is AVAILABLE or CLAIMED (reason 3 in
+ * lib/posts/editor-hold.ts). The owner's rule for a hold does not care which
+ * rail produced it: a hold nobody is told about is indistinguishable from the
+ * post disappearing, so this is the pool rail's half of that instruction.
+ *
+ * ⚠️ THE TYPE IS REUSED, DELIBERATELY. `POST_HELD_EDIT_GATE` appears in exactly
+ * one place in production code (the sibling above) — `Notification.type` is a
+ * free-form String column with no enum and no UI switch, and no registry maps
+ * it — so reusing it needs no migration and renders identically in the inbox.
+ *
+ * ⚠️ THE DEDUPE KEY IS PER-POST, NOT PER-STATUS, and that is the opposite of
+ * the gate sibling on purpose. The gate key carries the gate because the three
+ * gates have three DIFFERENT sentences, so a change of gate is genuinely new
+ * information. AVAILABLE and CLAIMED share ONE sentence — the creator's next
+ * move is the same in both — so a second message on the status change would
+ * say nothing new. Exactly one message per post for the whole hold.
+ *
+ * The title is a LITERAL constant, not `label.toLowerCase()`: lower-casing this
+ * label would print "waiting on ripple editors" and lower-case the brand name.
+ *
+ * Best-effort and non-throwing, like every function in this module.
+ */
+export async function notifyCreatorPostHeldByOpenEditRequest(
+  scheduledPostId: string,
+  creatorUserId: string,
+): Promise<boolean> {
+  try {
+    const res = await createNotification({
+      userId: creatorUserId,
+      type: "POST_HELD_EDIT_GATE",
+      title: EDITOR_HOLD_OPEN_REQUEST_TITLE,
+      body: truncate(EDITOR_HOLD_OPEN_REQUEST_EXPLANATION, 200),
+      linkUrl: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
+      dedupeKey: `post-held-open-edit-request:${scheduledPostId}`,
+      skipEmail: true,
+    });
+    await sendCreatorPostHeldEmail({
+      scheduledPostId,
+      creatorUserId,
+      gate: "OPEN_EDIT_REQUEST",
+      gateLabel: EDITOR_HOLD_OPEN_REQUEST_LABEL,
+      gateExplanation: EDITOR_HOLD_OPEN_REQUEST_EXPLANATION,
       linkPath: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
     }).catch(() => undefined);
     return res.ok;

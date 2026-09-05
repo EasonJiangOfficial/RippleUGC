@@ -25,7 +25,12 @@ describe("editing-assignment-14: a live pool claim must hold the post's raw clip
     const requests = [{ autoEdit: false, status: "CLAIMED" }];
     const gate = evaluateEditGates(post, requests);
     const heldByGates = gate.applies && !gate.mayPublish;
-    const heldByRoundTrip = editorHoldReason(post) !== null;
+    // MOVED: the production caller (worker/index.ts:837) passes the linked
+    // requests ON the same post object it selected at :689, so the fixture
+    // now matches the production call. worker/__tests__/open-edit-request-hold.source.test.ts
+    // pins that the worker really does pass the relation.
+    const heldByRoundTrip =
+      editorHoldReason({ ...post, plannedEditRequests: requests }) !== null;
     // FAILS TODAY: neither hold applies, so the worker publishes the raw clips.
     expect(heldByGates || heldByRoundTrip).toBe(true);
   });

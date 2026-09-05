@@ -194,7 +194,10 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
-import { editorHoldReason } from "@/lib/posts/editor-hold";
+import {
+  editorHoldReason,
+  NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+} from "@/lib/posts/editor-hold";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -899,6 +902,13 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         id: scheduledPostId,
         publishJobId: post.publishJobId,
         status: { in: ["SCHEDULED", "PUBLISHING"] },
+        // ⛔ THE HOLD, RE-ASSERTED BY POSTGRES IN THE STATEMENT THAT CLAIMS THE
+        // ROW. `editorHoldReason` above read a snapshot taken ~one round trip
+        // earlier (there is an `await log(...)` between them). A creator who
+        // presses "Send to Ripple editors" inside that window has ALREADY been
+        // charged 4 credits; without this the raw clips go out anyway. Compiles
+        // to a NOT EXISTS over the indexed `EditRequest.scheduledPostId`.
+        ...NO_OPEN_PAID_EDIT_REQUEST_WHERE,
       },
       data: { status: "PUBLISHING" },
     });

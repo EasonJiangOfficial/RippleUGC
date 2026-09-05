@@ -50,12 +50,26 @@
  * only for campaign-less posts, so it cannot even cover a brand-sponsored row.
  * Flipping status here would strand exactly the posts this hold protects.
  */
+// Type-only (erased at build), exactly as lib/posts/edit-gates.ts does — this
+// module must stay importable from components/posts/RawClipsArea.tsx and
+// lib/editor/use-awaiting-editor.ts as well as from the Railway worker.
+import type { Prisma } from "@prisma/client";
+
 export const EDITOR_HOLD_PHASE = "EDITING";
 
 export interface EditorHoldRow {
   creativePhase?: string | null;
   videoId?: string | null;
   editedVideoId?: string | null;
+  /**
+   * The row's linked `EditRequest`s, projected through
+   * {@link EDIT_HOLD_REQUEST_SELECT}. ABSENT is deliberately the same answer as
+   * "there are none": every caller that does not select the relation keeps
+   * exactly today's behaviour, and the ONE caller where a wrong answer publishes
+   * raw clips (worker/index.ts) both selects it AND re-asserts it inside the
+   * publish claim's own WHERE, so this failing open can never publish anything.
+   */
+  plannedEditRequests?: ReadonlyArray<{ status?: string | null }> | null;
 }
 
 /** Reason 1 — the row is with the editor and nothing has come back. */
@@ -73,6 +87,111 @@ export function hasUnacceptedEdit(row: EditorHoldRow): boolean {
 }
 
 /**
+ * ── Reason 3: A PAID EDIT IS OUT AND NOTHING IS BACK YET (editing-assignment-14)
+ *
+ * Reasons 1 and 2 cover the NAMED-editor rail end to end because that rail
+ * MOVES THE POST: HAND_OFF flips `creativePhase` to EDITING (reason 1) and the
+ * delivery writes `editedVideoId` (reason 2). The RIPPLE POOL rail deliberately
+ * moves nothing — `PATCH /api/posts/[id]` with `handOffEditorUserId: "ripple:pool"`
+ * creates the EditRequest, charges 4 EDIT credits and returns with
+ * `creativePhase: post.creativePhase` (app/api/posts/[id]/route.ts:1914-1923;
+ * the docblock at :1810-1824 says why it returns early). So between SUBMIT and
+ * DELIVERY the post carries NO column saying "spoken for", both existing
+ * reasons are inert, and the worker published the creator's RAW clips while a
+ * pool editor was cutting the job they had already paid for.
+ *
+ * THE WINDOW THIS CLOSES IS EXACTLY AVAILABLE..CLAIMED, and it hands over with
+ * no gap: `attachDeliveredCutInTx` writes `editedVideoId` INSIDE the same
+ * transaction that flips the status to DELIVERED (lib/editor/requests.ts:1447),
+ * so the instant reason 3 stops, reason 2 starts.
+ *
+ * ⚠️ IT IS NOT `EditRequest.autoEdit`. That flag means "this request must carry
+ * material" — `createEditRequest` returns 400 AUTO_EDIT_WITHOUT_MATERIAL when it
+ * is true with no assets (lib/editor/requests.ts:744) — and the pool arm sends
+ * no assets, so the flag CANNOT be set at that door. The fact that matters here
+ * is the one the relation already states: a live job is linked to this row.
+ *
+ * ⚠️ WHY NOT WIDEN `LIVE_AUTO_EDIT_REQUEST` (lib/posts/edit-gates.ts:235). That
+ * frozen object does TWO jobs and only one wants widening: it also spreads into
+ * `recoverOverdueScheduledPosts` as `NOT_EDIT_GATED_WHERE`
+ * (lib/posts/recover-scheduled.ts:415), and DELIVERED is forever (nothing but
+ * `requestEditRevision` ever leaves it). Widening would take every pool post out
+ * of the overdue sweep PERMANENTLY — the exact opposite of the promise 40 lines
+ * above this block. A hold that belongs in this file is written in this file.
+ *
+ * BOUNDED, SO IT CANNOT STRAND: an open request leaves AVAILABLE/CLAIMED within
+ * ~48h with nobody doing anything — `sweepUnclaimedRequests` cancels at
+ * `claimDeadlineAt`, `sweepAbandonedClaims` at `deliveryDeadlineAt` + grace
+ * (lib/editor/request-sweep.ts). Both are status-only and rail-agnostic, and
+ * cancelling refunds the 4 credits, which releases this hold.
+ */
+export const EDIT_REQUEST_OPEN_STATUSES = Object.freeze([
+  "AVAILABLE",
+  "CLAIMED",
+] as const);
+
+/**
+ * The Prisma mirror of {@link hasOpenPaidEditRequest} and its exact inverse,
+ * built from ONE frozen inner object so they cannot drift. Spread the `NO_` form
+ * into any statement that must not act on a row whose paid edit is out.
+ */
+const OPEN_PAID_EDIT_REQUEST = Object.freeze({
+  status: { in: [...EDIT_REQUEST_OPEN_STATUSES] },
+}) satisfies Prisma.EditRequestWhereInput;
+
+export const OPEN_PAID_EDIT_REQUEST_WHERE = Object.freeze({
+  plannedEditRequests: { some: OPEN_PAID_EDIT_REQUEST },
+}) satisfies Prisma.ScheduledPostWhereInput;
+
+export const NO_OPEN_PAID_EDIT_REQUEST_WHERE = Object.freeze({
+  plannedEditRequests: { none: OPEN_PAID_EDIT_REQUEST },
+}) satisfies Prisma.ScheduledPostWhereInput;
+
+/** The `EditRequest` columns reason 3 reads. */
+export const EDIT_HOLD_REQUEST_SELECT = Object.freeze({
+  status: true,
+}) satisfies Prisma.EditRequestSelect;
+
+/** Reason 3 — a paid edit is out at the Ripple pool and nothing is back yet. */
+export function hasOpenPaidEditRequest(row: EditorHoldRow): boolean {
+  return (row.plannedEditRequests ?? []).some(
+    (r) =>
+      typeof r.status === "string" &&
+      (EDIT_REQUEST_OPEN_STATUSES as readonly string[]).includes(r.status),
+  );
+}
+
+/**
+ * ── REASON 3'S COPY, IN ONE PLACE ──────────────────────────────────────────
+ *
+ * Four strings, and no surface may re-word them: the worker logs the sentence
+ * verbatim to PostLog, the sweep hands the label and the explanation to the
+ * in-app notification and to the email, and a creator reading two different
+ * phrasings of one hold concludes the system is confused.
+ *
+ * ⚠️ THE COPY DELIBERATELY DOES NOT SAY "CANCEL THE EDIT".
+ * `cancelEditRequestByCreator` is AVAILABLE-only, so telling a creator whose job
+ * is already CLAIMED to cancel points them at a button that is not there. Every
+ * word below is true in BOTH open states.
+ */
+export const EDITOR_HOLD_OPEN_REQUEST_REASON =
+  "Held: your clips are with Ripple editors, so Ripple did not publish the raw footage. It will publish once the finished video comes back and you choose it.";
+
+/** Notification title. A LITERAL, not `label.toLowerCase()` — that would print "ripple". */
+export const EDITOR_HOLD_OPEN_REQUEST_TITLE =
+  "Post on hold: waiting on Ripple editors";
+
+/** Short label for a row chip / the email's subject line. */
+export const EDITOR_HOLD_OPEN_REQUEST_LABEL = "Waiting on Ripple editors";
+
+/**
+ * Notification body + email body. NO "Held:" prefix — the sender adds none and
+ * the worker adds its own.
+ */
+export const EDITOR_HOLD_OPEN_REQUEST_EXPLANATION =
+  "This post is on hold because the edit you paid for hasn't come back yet. It won't publish until the finished video is here and you choose it.";
+
+/**
  * The single publish-path predicate: a creator-facing sentence when the row
  * must be held, otherwise `null`. Callers log the sentence to PostLog so a
  * missed slot is never silent.
@@ -84,6 +203,9 @@ export function editorHoldReason(row: EditorHoldRow): string | null {
   if (hasUnacceptedEdit(row)) {
     return "Held: your editor sent a finished video back and it has not been chosen yet, so Ripple did not publish your raw clips. Open the post and press \"Use this video\", or \"Keep my original\" to publish the clips you filmed.";
   }
+  // Reason 3 is LAST: reasons 1 and 2 are LATER phases of the same round trip
+  // and their sentences are more specific, so whichever of them applies wins.
+  if (hasOpenPaidEditRequest(row)) return EDITOR_HOLD_OPEN_REQUEST_REASON;
   return null;
 }
 

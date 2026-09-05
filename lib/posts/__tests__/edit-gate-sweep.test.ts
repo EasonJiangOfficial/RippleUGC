@@ -36,12 +36,15 @@ const mocks = vi.hoisted(() => ({
     },
   },
   notifyCreatorPostHeldByEditGate: vi.fn(),
+  notifyCreatorPostHeldByOpenEditRequest: vi.fn(),
   notifyCreatorPostNeedsReschedule: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/editor/notifications", () => ({
   notifyCreatorPostHeldByEditGate: mocks.notifyCreatorPostHeldByEditGate,
+  notifyCreatorPostHeldByOpenEditRequest:
+    mocks.notifyCreatorPostHeldByOpenEditRequest,
   notifyCreatorPostNeedsReschedule: mocks.notifyCreatorPostNeedsReschedule,
 }));
 
@@ -57,6 +60,7 @@ import {
   EDIT_GATE_STALE_GRACE_MS,
 } from "@/lib/posts/edit-gates";
 import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
+import { OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
 
 const NOW = new Date("2026-08-10T09:00:00.000Z").getTime();
 const VIDEO = "vid_cut";
@@ -69,7 +73,7 @@ function row(
     videoId: string | null;
     scheduledAt: Date;
     reviewDecidedVideoId: string | null;
-    plannedEditRequests: Array<{ autoEdit: boolean; status: string }>;
+    plannedEditRequests: Array<{ autoEdit?: boolean; status: string }>;
   }> = {},
 ) {
   return {
@@ -88,6 +92,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
   mocks.notifyCreatorPostHeldByEditGate.mockResolvedValue(true);
+  mocks.notifyCreatorPostHeldByOpenEditRequest.mockResolvedValue(true);
   mocks.notifyCreatorPostNeedsReschedule.mockResolvedValue(true);
 });
 
@@ -96,14 +101,25 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("the sweep reads exactly the set the publish path excludes", () => {
-  it("carries the EDIT_GATED_WHERE relation filter verbatim", () => {
-    // Derived from the same frozen predicate the exclusion uses. If these ever
-    // diverge, a post can be held by one and unknown to the other — which is
-    // precisely a silent disappearance.
-    const where = buildEditGateSweepWhere(NOW) as Record<string, unknown>;
-    expect(where.plannedEditRequests).toEqual(
-      (EDIT_GATED_WHERE as Record<string, unknown>).plannedEditRequests,
-    );
+  it("carries BOTH hold fragments verbatim, under an OR", () => {
+    // MOVED (editing-assignment-14): the sweep now selects the UNION of
+    // auto-edit-gated rows and rows with an open paid Ripple-pool request, so
+    // its relation filter lives under `OR` instead of at the top level — both
+    // fragments key `plannedEditRequests` and a spread would silently drop one.
+    // Both arms are still compared to the EXPORTED frozen fragments and never
+    // retyped, so the "derived, never restated" property this test exists to
+    // protect is preserved. If either diverges, a post can be held by one
+    // module and unknown to this one — precisely a silent disappearance.
+    const where = buildEditGateSweepWhere(NOW) as {
+      OR: Array<Record<string, unknown>>;
+      plannedEditRequests?: unknown;
+    };
+    expect(where.OR).toHaveLength(2);
+    expect(where.OR[0]).toEqual(EDIT_GATED_WHERE);
+    expect(where.OR[1]).toEqual(OPEN_PAID_EDIT_REQUEST_WHERE);
+    // …and NOT also at the top level, where it would AND with the OR and
+    // narrow the pool arm back out of existence.
+    expect(where.plannedEditRequests).toBeUndefined();
   });
 
   it("covers BOTH holdable statuses — dropping PENDING_APPROVAL would lose the whole G3 audience", () => {
@@ -256,6 +272,86 @@ describe("a held creator is told WHICH step is blocking", () => {
     mocks.prisma.scheduledPost.findMany.mockResolvedValue([row({ videoId: null })]);
     const res = await sweepEditGateHeldPosts(NOW);
     expect(res.heldByGate.EDIT_ATTACHED).toBe(1);
+    expect(res.notified).toBe(0);
+  });
+
+  // ═════ THE RIPPLE-POOL ARM (editing-assignment-14) ═════════════════════
+  // These rows are NOT auto-edit rows: `evaluateEditGates` answers
+  // `applies: false` for every one of them, which is exactly why the old
+  // `continue` at the top of the loop left their creators told nothing.
+
+  it("tells a pool creator their post is waiting on Ripple editors", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ plannedEditRequests: [{ autoEdit: false, status: "CLAIMED" }] }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+    );
+    expect(mocks.notifyCreatorPostHeldByEditGate).not.toHaveBeenCalled();
+    expect(mocks.notifyCreatorPostNeedsReschedule).not.toHaveBeenCalled();
+    expect(res.heldByOpenEditRequest).toBe(1);
+    expect(res.notified).toBe(1);
+  });
+
+  it("an AVAILABLE pool request holds and announces exactly as a CLAIMED one does", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ plannedEditRequests: [{ autoEdit: false, status: "AVAILABLE" }] }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).toHaveBeenCalledTimes(1);
+    expect(res.heldByOpenEditRequest).toBe(1);
+  });
+
+  it("says nothing about a pool row whose only request is DELIVERED or CANCELLED", async () => {
+    // DELIVERED hands over to reason 2 of lib/posts/editor-hold.ts on the row
+    // itself; CANCELLED refunded the credits. Neither arm of the `where`
+    // selects these, and neither branch of the loop speaks about them.
+    for (const status of ["DELIVERED", "CANCELLED"]) {
+      vi.clearAllMocks();
+      mocks.notifyCreatorPostHeldByOpenEditRequest.mockResolvedValue(true);
+      mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+        row({ plannedEditRequests: [{ autoEdit: false, status }] }),
+      ]);
+      const res = await sweepEditGateHeldPosts(NOW);
+      expect(mocks.notifyCreatorPostHeldByOpenEditRequest).not.toHaveBeenCalled();
+      expect(mocks.notifyCreatorPostHeldByEditGate).not.toHaveBeenCalled();
+      expect(mocks.notifyCreatorPostNeedsReschedule).not.toHaveBeenCalled();
+      expect(res.heldByOpenEditRequest).toBe(0);
+    }
+  });
+
+  it("a row carrying BOTH takes the gate branch — one hold, one message", async () => {
+    // "Waiting on the editor" is true of both rails, and two messages about one
+    // post would read as two different problems.
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({
+        plannedEditRequests: [
+          { autoEdit: true, status: "CLAIMED" },
+          { autoEdit: false, status: "CLAIMED" },
+        ],
+      }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByEditGate).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+      EDIT_GATE.EDIT_DELIVERED,
+    );
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).not.toHaveBeenCalled();
+    expect(res.heldByGate.EDIT_DELIVERED).toBe(1);
+    expect(res.heldByOpenEditRequest).toBe(0);
+  });
+
+  it("a failed pool notification is counted as held but never as notified", async () => {
+    mocks.notifyCreatorPostHeldByOpenEditRequest.mockResolvedValue(false);
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ plannedEditRequests: [{ autoEdit: false, status: "CLAIMED" }] }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(res.heldByOpenEditRequest).toBe(1);
     expect(res.notified).toBe(0);
   });
 
