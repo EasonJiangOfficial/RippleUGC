@@ -564,14 +564,29 @@ export function WordStack() {
             {/* The same nav anchors as the animated branch, but this branch has
                 no track and no progress: the paragraph is simply HERE, so the
                 anchor sits at the top of its own panel. `relative` positions
-                them and creates no stacking context (`z-index: auto`). */}
-            {WORD_STACK_NAV_ANCHORS.filter((a) => a.interlude === k).map((a) => (
+                them and creates no stacking context (`z-index: auto`).
+
+                ⚠️ ONE PIXEL APART, AND THAT PIXEL IS THE ONLY REASON THE RIGHT
+                LINK LIGHTS. Two of these (Auto-posting and Auto-warmup) point
+                at the SAME paragraph, which the animated branch tells apart by
+                58px of track. This branch has no track, so stacked at `top-0`
+                they were coincident and the nav's observer — which marks the
+                target nearest its own resting position — could only ever pick
+                the first in array order: clicking Auto-warmup lit Auto-posting.
+                An index pixel is the smallest separation that makes them
+                distinguishable, and it is correct in BOTH directions, because
+                whichever one you clicked is the one resting at exactly its
+                `scroll-margin-top` while its neighbour sits 1px off. It is
+                zero-size and `pointer-events-none`, so a pixel of `top`
+                changes nothing anyone can see. */}
+            {WORD_STACK_NAV_ANCHORS.filter((a) => a.interlude === k).map((a, i) => (
               <span
                 key={a.id}
                 id={a.id}
                 data-landing-anchor
                 aria-hidden="true"
-                className="pointer-events-none absolute start-0 top-0 block h-0 w-0"
+                className="pointer-events-none absolute start-0 block h-0 w-0"
+                style={{ top: `${i}px` }}
               />
             ))}
             <div className="landing-container">

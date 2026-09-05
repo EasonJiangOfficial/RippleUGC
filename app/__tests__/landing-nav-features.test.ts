@@ -119,22 +119,53 @@ describe("the nav's feature links", () => {
   });
 
   it("the run and the hamburger share ONE breakpoint, so no width has neither", () => {
-    // ⚠️ `lg`, NOT `md`. Five section links plus two account actions plus the
-    // mark do not fit inside the pill below 1024 — measured at 1440 (last
-    // element right edge 1328 of 1340) and at 1024 (966 of 978). A width where
-    // the run is hidden AND the button is hidden is a nav with no links in it.
-    expect(nav).toContain("lg:flex");
-    expect(nav).toContain("lg:hidden");
+    // A width where the run is hidden AND the button is hidden is a nav with
+    // no links in it. Read the token off the run and require the other two to
+    // spend the SAME one, rather than asserting a literal in three places.
+    const run = nav.match(/className="ms-2 hidden items-center gap-0\.5 (\w+):flex"/);
+    const burger = nav.match(/className="landing-nav-link p-2 (\w+):hidden"/);
+    expect(run).not.toBeNull();
+    expect(burger).not.toBeNull();
+    expect(burger![1]).toBe(run![1]);
+    expect(sheet.slice(0, 400)).toContain(`${run![1]}:hidden`);
     expect(nav).not.toContain("md:flex");
     expect(nav).not.toContain("md:hidden");
-    expect(sheet.slice(0, 400)).toContain("lg:hidden");
   });
 
-  it("the sheet carries all seven links, because below 1024 it is the only nav", () => {
+  it("the run's breakpoint is sized by the LONGEST locale, not by English", () => {
+    // ⬅️ IT WAS `lg` (1024) FOR ONE ROUND AND TAGALOG COLLIDED THERE. The run
+    // wants 723px inside the 655px the pill offers at 1024, and `min-w-0` lets
+    // a flex row shrink under its content without clipping, so "Para sa mga
+    // editor" painted straight through "Mag-sign in". Measured every 25px: over
+    // its box from 1024 to 1099, clean from 1100. Indonesian had 78px left at
+    // 1024, i.e. the next one over. `/editing` and `/become-editor` write
+    // `ripple.editor.locale` and this page reads it, so a real visitor is there.
+    //
+    // ⛔ DO NOT LOWER THIS BACK TO `lg` ON AN ENGLISH MEASUREMENT. English
+    // cleared 1024 by 12px, which is a budget with no room for a language.
+    const run = nav.match(/className="ms-2 hidden items-center gap-0\.5 (\w+):flex"/);
+    expect(run![1]).toBe("xl");
+  });
+
+  it("the sheet carries all seven links, because below 1280 it is the only run", () => {
     for (const key of ["nav.pricing", "nav.forEditors", "nav.signIn", "nav.getStarted"]) {
       expect(sheet).toContain(key);
     }
     expect(sheet).toMatch(/WORD_STACK_NAV_ANCHORS\.map/);
+  });
+
+  it("the sheet's own Sign In and Get Started stand down once the pill has them", () => {
+    // The pill keeps the account pair from `lg` while the run folds at `xl`,
+    // so between 1024 and 1279 both are on screen — and two Get Started
+    // buttons at once read as a bug rather than as a menu.
+    expect(nav).toContain('<div className="hidden items-center gap-1 lg:flex">');
+    for (const m of [/nav\.signIn/, /nav\.getStarted/]) {
+      const line = sheet.split("\n").find((l) => m.test(l))!;
+      expect(line).toContain("lg:hidden");
+    }
+    // The five section links have no twin in the pill at that band and stay.
+    const editors = sheet.split("\n").find((l) => /nav\.forEditors/.test(l))!;
+    expect(editors).not.toContain("lg:hidden");
   });
 });
 
@@ -147,6 +178,25 @@ describe("the anchors the links point at", () => {
     // Two call sites, one per branch.
     expect(wordStackCode.match(/id=\{a\.id\}/g)?.length).toBe(2);
     expect(wordStackCode.match(/data-landing-anchor/g)?.length).toBe(2);
+  });
+
+  it("the still branch separates the two that share a paragraph, or the mark lies", () => {
+    // ⬅️ THEY WERE BOTH `top-0` FOR ONE ROUND. Auto-posting and Auto-warmup
+    // point at the same paragraph; the animated branch tells them apart by the
+    // 58px of track between their two `q` beats, and the reduced-motion branch
+    // has no track at all. Coincident, the nav's observer — which marks the
+    // target nearest its own `scroll-margin-top` — could only ever pick the
+    // first in array order, so clicking Auto-warmup lit Auto-posting. An index
+    // pixel is the smallest thing that makes them distinguishable, and it is
+    // right in both directions: the one you clicked is the one resting at
+    // exactly its margin.
+    const still = wordStackCode.slice(
+      wordStackCode.indexOf("WORD_STACK_NAV_ANCHORS.filter((a) => a.interlude === k)"),
+    );
+    const block = still.slice(0, still.indexOf("landing-container"));
+    expect(block).toContain("(a, i)");
+    expect(block).toContain("top: `${i}px`");
+    expect(block).not.toContain("top-0");
   });
 
   it("is zero-size, absolute and creates NO stacking context", () => {
@@ -239,6 +289,16 @@ describe("the active mark", () => {
     expect(pageCode).toContain('toggleAttribute("data-nav-active"');
     expect(pageCode).not.toMatch(/addEventListener\(\s*["']scroll["']/);
     expect(nav).not.toMatch(/className=\{[^}]*\?/);
+  });
+
+  it("is re-established after the reduced-motion branch swap, not once at mount", () => {
+    // ⬅️ THE DEP WAS `[]` FOR ONE ROUND AND THE MARK WAS DEAD UNDER
+    // `prefers-reduced-motion: reduce`. WordStack swaps to its static branch on
+    // the first client frame, which destroys the three anchors this observer
+    // holds and mounts three new ones; the observer went on watching detached
+    // nodes, so all three links landed correctly and none ever lit. `#pricing`
+    // survives the swap, so `byTarget.size === 0` could not catch it either.
+    expect(pageCode).toMatch(/io\.disconnect\(\);\s*\},\s*\[mounted\]\)/);
   });
 
   it("watches a band at the TOP of the viewport, where a hash jump lands", () => {

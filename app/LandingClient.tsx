@@ -288,6 +288,22 @@ function LandingPageBody() {
    * the top edge and clears the rest: the hand-off between neighbours stays a
    * hand-off instead of a double.
    */
+  /*
+   * ⚠️ THE DEP IS `mounted`, AND `[]` WAS A REAL BUG UNDER REDUCED MOTION.
+   * WordStack renders its ANIMATED branch on the server pass and swaps to the
+   * static one on its first client frame (`still = mounted && prefersReduced`),
+   * which DESTROYS the three anchors this observer is holding and mounts three
+   * new ones. With `[]` the observer kept watching detached nodes: all three
+   * links clicked and landed correctly and none of them ever lit. `byTarget`
+   * was never empty either, because `#pricing` survives the swap, so the
+   * early return could not catch it.
+   *
+   * `mounted` here flips in the SAME passive-effect flush as WordStack's, and
+   * a child's effect runs before its parent's, so by the time this re-runs the
+   * static branch is committed and the new anchors are in the DOM. It costs
+   * one observer teardown per page load, and `IntersectionObserver` reports
+   * every target on `observe`, so the mark is correct on the next frame.
+   */
   useEffect(() => {
     const links = Array.from(
       document.querySelectorAll<HTMLElement>("[data-nav-target]"),
@@ -339,7 +355,7 @@ function LandingPageBody() {
     );
     for (const target of byTarget.keys()) io.observe(target);
     return () => io.disconnect();
-  }, []);
+  }, [mounted]);
   const [yearly, setYearly] = useState(true);
   /**
    * THE VISITOR'S OWN ANSWERS, once they finish the typeform — `null` until
@@ -510,14 +526,37 @@ function LandingPageBody() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo-white.webp" alt="" aria-hidden="true" className="landing-nav-logo-light h-7 w-auto" width={1353} height={341} />
 
-          {/* ⚠️ `lg:flex`, NOT `md:flex`, AND THAT IS THE WIDTH BUDGET, NOT A
-              PREFERENCE. Five section links plus two account actions plus the
-              mark do not fit one line inside the pill below 1024; at `md`
-              (768) the run wrapped and the pill grew a second row, which a
-              fixed-height `h-14` pill cannot show. Between 768 and 1023 the
-              whole set now lives in the sheet, which lists all seven. The
-              hamburger's own breakpoint moved with it, so there is never a
-              width with neither the run nor the button.
+          {/* ⚠️ `xl:flex` (1280), AND THE 256px IT COSTS BOUGHT A LOCALE THAT
+              WAS BROKEN AT `lg`. THIS RUN IS SIZED BY ITS LONGEST TRANSLATION,
+              NOT BY ENGLISH.
+
+              ⬅️ IT SHIPPED AS `lg:flex` (1024) FOR ONE ROUND AND COLLIDED.
+              English cleared 1024 by 12px — a budget with no room for a
+              language. Tagalog needs 723px of run inside the 655px the pill
+              offers at 1024, and `min-w-0` lets a flex row shrink below its
+              content without clipping it, so "Para sa mga editor" painted
+              straight through "Mag-sign in" as overlapping glyphs. Measured
+              every 25px: the run is over its box from 1024 to 1099 and clean
+              only from 1100. Indonesian had 78px left at 1024, i.e. the next
+              one over the edge. A real visitor reaches this — `/editing` and
+              `/become-editor` write `ripple.editor.locale` and this page reads
+              it (see the provider note below).
+
+              ⛔ SO THE BREAKPOINT IS NOT AN ENGLISH MEASUREMENT. 1280 clears
+              the widest of the five catalogues with 180px of margin, which is
+              a budget that survives the next label rather than one that
+              happens to fit today.
+
+              ⚠️ THE ACCOUNT PAIR STAYS AT `lg`. Sign In and Get Started are
+              two short items and the page's only call to action, so they hold
+              their place in the pill from 1024 up; only the five section links
+              fold. Between 1024 and 1279 the pill therefore reads mark ·
+              hamburger · Sign In · Get Started, and the sheet carries the
+              five — with its own Sign In and Get Started hidden at `lg`, so
+              the CTA is never on screen twice.
+
+              The hamburger's breakpoint moved with the run, so there is never
+              a width with neither the run nor the button.
 
               ⛔ THE THREE FEATURE LINKS ARE HASH LINKS INTO THE WORD STACK,
               and their ids come from `WORD_STACK_NAV_ANCHORS` rather than
@@ -532,7 +571,7 @@ function LandingPageBody() {
               out on 2026-09-03 for exactly that reason. These three are
               covered by app/__tests__/landing-nav-features.test.ts, which pins
               every id in this file against the anchors in WordStack. */}
-          <div className="ms-2 hidden items-center gap-0.5 lg:flex">
+          <div className="ms-2 hidden items-center gap-0.5 xl:flex">
             {WORD_STACK_NAV_ANCHORS.map((a) => (
               <a
                 key={a.id}
@@ -595,7 +634,7 @@ function LandingPageBody() {
           </div>
           <button
             type="button"
-            className="landing-nav-link p-2 lg:hidden"
+            className="landing-nav-link p-2 xl:hidden"
             onClick={() => setMobileNavOpen(prev => !prev)}
             aria-label={t("nav.toggleMenu")}
             aria-expanded={mobileNavOpen}
@@ -622,7 +661,7 @@ function LandingPageBody() {
                `.landing-nav-sheet` only rounds it as a panel rather than a
                pill and sits it under the bar. It never carries `data-at-top`,
                so it is always the light glass with dark ink. */
-            className="landing-nav landing-nav-sheet fixed top-[76px] inset-x-[var(--landing-gutter)] z-40 rounded-3xl lg:hidden"
+            className="landing-nav landing-nav-sheet fixed top-[76px] inset-x-[var(--landing-gutter)] z-40 rounded-3xl xl:hidden"
           >
             <div className="flex flex-col gap-1 px-[var(--landing-gutter)] py-4">
               {/* ⚠️ THE SHEET CARRIES ALL SEVEN LINKS, NOT A SUBSET. It is the
@@ -655,8 +694,13 @@ function LandingPageBody() {
                   relative to the account actions: below the divider, at the
                   head of the "who are you" group. See the long note there. */}
               <Link href="/editors" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.forEditors")}</Link>
-              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.signIn")}</Link>
-              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="landing-nav-cta mt-1 block rounded-xl py-2.5 text-center text-sm font-semibold">{t("nav.getStarted")}</Link>
+              {/* ⚠️ `lg:hidden`, AND ONLY THESE TWO. The sheet runs to 1279
+                  now, but the pill keeps the account pair from 1024, so
+                  without this the visitor at 1150 sees two Get Started
+                  buttons at once — which reads as a bug, not as a menu. The
+                  five section links above have no such twin and stay. */}
+              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm lg:hidden">{t("nav.signIn")}</Link>
+              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="landing-nav-cta mt-1 block rounded-xl py-2.5 text-center text-sm font-semibold lg:hidden">{t("nav.getStarted")}</Link>
             </div>
           </motion.div>
         )}
