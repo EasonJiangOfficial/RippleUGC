@@ -85,7 +85,6 @@ import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from "lucide-react";
 import {
   DAYS_PER_MONTH,
   FLOW_DEFAULTS,
-  PLAN_AUTOMATED_LEGS,
   VIDEO_LEGS,
   computeEarningsFlow,
   computePlanVideoDay,
@@ -121,6 +120,7 @@ import {
 } from "./flow/screens";
 import { writeAnswers } from "./flow/storage";
 import {
+  planEditingBudget,
   recommendPlan,
   type PlanNeeds,
   type Recommendation,
@@ -1410,7 +1410,19 @@ function JumpBeat({
   result: ReturnType<typeof computeEarningsFlow>;
 }) {
   const plan = TIER_NAME[rec.recommended];
-  const day = computePlanVideoDay(answers, rec.recommended);
+  /**
+   * ⚠️ THE EDITING BUDGET IS PASSED, AND IT IS WHAT SEPARATES PRO FROM MAX.
+   * `planEditingBudget` (./flow/recommend) prices the visitor's own boosted
+   * ask against the tier's allotment and says how many videos a month its
+   * leftover credits can edit. Without it every credit-metered tier would
+   * claim the whole edit leg for free, which is the build the owner rejected:
+   * *"I swear pro and max are different"*.
+   */
+  const day = computePlanVideoDay(
+    answers,
+    rec.recommended,
+    planEditingBudget(rec.needs, rec.recommended),
+  );
   const impossibleDay = exceedsPhysicalDay(answers);
   /**
    * Today first, then every sold tier — Lite included, because a comparison
@@ -1424,11 +1436,12 @@ function JumpBeat({
       videos: result.input.videosPerDay,
     },
     ...SOLD_TIERS.map((tier) => {
-      const d = computePlanVideoDay(answers, tier);
+      const d = computePlanVideoDay(answers, tier, planEditingBudget(rec.needs, tier));
       return {
         key: tier,
         label: TIER_NAME[tier],
         videos: d.videosPerDay,
+        exact: d.videosPerDayExact,
         cap: d.postsPerDay,
         capped: d.cappedByPlan,
         recommended: tier === rec.recommended,
@@ -1488,7 +1501,7 @@ function JumpBeat({
         <TimeSplit
           t={t}
           legs={legs}
-          covered={PLAN_AUTOMATED_LEGS[rec.recommended]}
+          coverage={day.coverage}
           planName={plan}
           todayMinutes={day.minutesPerVideoToday}
           planMinutes={day.minutesPerVideoOnPlan}
@@ -1633,15 +1646,47 @@ function PlanBeat({
   ];
 
   /**
-   * The one case where MAX and PRO genuinely land on the same day: they
-   * automate the identical legs, so MAX buys posting capacity alone and cannot
-   * pull ahead until the visitor passes PRO's cap. Owner, 2026-09-01: *"also
-   * how is pro and max the same earnings"* — stated, in one line, and only
-   * when it is true.
+   * ⛳ HOW PRO AND MAX ACTUALLY DIFFER FOR THIS VISITOR, IN ONE LINE.
+   *
+   * Owner, 2026-09-04, on a build where both read the same day: *"I swear pro
+   * and max are different, max has more features than pro that reduce time
+   * more doesnt it?"* They are, and the difference is CREDITS: MAX's bigger
+   * allotment edits more videos a month, and editing is the leg with the
+   * minutes in it. So the line says which of three true things is true here,
+   * and never more than one of them.
    */
-  const tied =
-    computePlanVideoDay(answers, "pro").videosPerDay ===
-    computePlanVideoDay(answers, "max").videosPerDay;
+  const budget = planEditingBudget(rec.needs, rec.recommended);
+  const day = computePlanVideoDay(answers, rec.recommended, budget);
+  const proDay = computePlanVideoDay(answers, "pro", planEditingBudget(rec.needs, "pro"));
+  const maxDay = computePlanVideoDay(answers, "max", planEditingBudget(rec.needs, "max"));
+  /** Videos a month MAX edits for them that PRO's credits cannot reach. */
+  const extraEdits = maxDay.editedPerMonth - proDay.editedPerMonth;
+  /**
+   * ⚠️ THE HONEST TIE, AND IT IS NOT AN EDGE CASE. Someone who asked for no
+   * editing buys no edit minutes back on either tier, so the two plans give
+   * them the identical day and the screen says so rather than inventing a gap.
+   */
+  const noEditing = rec.needs.edited === 0;
+  const tied = proDay.videosPerDay === maxDay.videosPerDay;
+
+  /**
+   * WHAT A TOP-UP PACK WOULD ACTUALLY BUY, run through the same model rather
+   * than multiplied out. The pack's credits go into the editing budget and the
+   * day is recomputed; if the posting cap eats the difference the answer is
+   * legitimately zero and the pill says nothing about days.
+   */
+  const packDay =
+    rec.topUp && credits.perEdit > 0
+      ? computePlanVideoDay(answers, rec.recommended, {
+          editedShare: budget.editedShare,
+          maxEditedPerMonth:
+            budget.maxEditedPerMonth +
+            Math.floor(rec.topUp.credits / credits.perEdit),
+        })
+      : null;
+  const topUpVideosPerDay = packDay
+    ? Math.max(0, packDay.videosPerDay - day.videosPerDay)
+    : 0;
 
   return (
     /* ⚠️ ONE ELEMENT, AND IT KEEPS THE `data-flow-recommendation` NAME, which
@@ -1701,7 +1746,21 @@ function PlanBeat({
               videos: rec.uncappedVideosPerDay[rec.recommended],
             })}
       </p>
-      {tied ? (
+      {/* ⛔ EXACTLY ONE OF THESE, EVER, and the middle one only under MAX.
+          Read back on a PRO recommendation it said "Max edits 25 more videos a
+          month for you than Pro" directly under "Pro is the one." — an advert
+          for the tier we did not pick, in the sentence slot that is supposed
+          to justify the one we did. Owner's ruling names the placement:
+          *"under Max, {extraEdits} more edited for you a month"*. */}
+      {noEditing ? (
+        <p className="nums mt-3 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
+          {t("flow.plan.noEditingTie")}
+        </p>
+      ) : rec.recommended === "max" && extraEdits > 0 ? (
+        <p className="nums mt-3 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
+          {t("flow.plan.maxEdits", { edits: extraEdits })}
+        </p>
+      ) : tied ? (
         <p className="nums mt-3 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
           {t("flow.reveal.savingsTie", { posts: PLAN_LIMITS.pro.postsPerDay })}
         </p>
@@ -1758,11 +1817,13 @@ function PlanBeat({
             },
           ]}
           segments={segments}
+          allotment={credits.credits}
           topUp={
             rec.shortfall > 0 && rec.topUp
               ? `+${rec.topUp.credits}`
               : null
           }
+          topUpVideosPerDay={topUpVideosPerDay}
         />
         <p className="mt-4 max-w-[52ch] text-body-sm text-[var(--loud-muted)]">
           {t("flow.plan.credits.packs")}

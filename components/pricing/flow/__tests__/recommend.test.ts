@@ -20,6 +20,7 @@ import {
   RECOMMENDABLE_TIERS,
   clampNeeds,
   parseNeeds,
+  planEditingBudget,
   recommendPlan,
   type PlanNeeds,
 } from "../recommend";
@@ -37,10 +38,12 @@ import {
 } from "@/lib/credits/packs";
 import {
   DAYS_PER_MONTH,
+  MAX_UPLIFT_SHARE,
   PLAN_AUTOMATED_LEGS,
   computePlanVideoDay,
   type EarningsFlowInput,
 } from "@/lib/landing/earnings-flow";
+import { BOOSTED_PLATFORMS } from "@/lib/pricing/credit-breakdown";
 import { SOLD_TIERS } from "@/lib/pricing-display";
 
 const needs = (over: Partial<PlanNeeds> = {}): PlanNeeds => ({
@@ -139,19 +142,27 @@ describe("the smallest tier that fits", () => {
    */
   it("steps UP to MAX when PRO's own automation would pass PRO's daily cap", () => {
     // A day the visitor states in minutes, not a multiple of anything: filming
-    // is cheap and the other three legs are expensive, so Pro's automation
-    // multiplies their throughput far past 60 a day.
+    // is cheap and ideation and posting are expensive, so Pro's automation
+    // multiplies their throughput past 60 a day.
+    //
+    // ⛳ THE EDIT LEG WAS 20 MINUTES HERE UNTIL 2026-09-04 and the case no
+    // longer worked, which is the new ruling doing its job: editing is
+    // credit-metered, so a month with `edited: 0` keeps every edit minute and
+    // the day never reaches the cap. The legs below are a creator whose
+    // editing is quick and whose ideation and posting are not — the shape
+    // where Pro's automation genuinely does run into its own ceiling.
     const day: EarningsFlowInput = {
       videosPerDay: 20,
       basePayPerVideo: 25,
-      minutesPerLeg: { ideate: 10, film: 2, edit: 20, post: 10 },
+      minutesPerLeg: { ideate: 10, film: 3, edit: 3, post: 10 },
     };
     const out = recommendPlan(
       needs({ posted: 20 * DAYS_PER_MONTH, edited: 0, boosted: 0, deals: 1 }),
       day,
     );
     expect(out.uncappedVideosPerDay.pro).toBe(
-      computePlanVideoDay(day, "pro").uncappedVideosPerDay,
+      computePlanVideoDay(day, "pro", planEditingBudget(out.needs, "pro"))
+        .uncappedVideosPerDay,
     );
     expect(out.uncappedVideosPerDay.pro).toBeGreaterThan(
       PLAN_LIMITS.pro.postsPerDay,
@@ -498,5 +509,128 @@ describe("boostedCredits — the premium posts alone", () => {
   it("is zero when they asked for no boosting, so the copy can say so", () => {
     const out = recommendPlan({ posted: 150, edited: 10, boosted: 0, deals: 2 });
     expect(out.boostedCredits).toBe(0);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════
+   PRO AND MAX ARE DIFFERENT PLANS, AND THE DIFFERENCE IS CREDITS
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * Owner, 2026-09-04, reading a build where PRO and MAX both said 22 videos a
+ * day: *"I swear pro and max are different, max has more features than pro
+ * that reduce time more doesnt it?"*
+ *
+ * They are, and the first model missed WHY: it took the whole EDIT leg off
+ * every video on both tiers, so below PRO's posting cap they were identical by
+ * construction. Editing is metered — `planEditingBudget` prices the visitor's
+ * boosted ask against the tier's allotment and what is left buys edits — so
+ * MAX's bigger allotment buys a bigger month.
+ *
+ * ⛔ NOT ONE ALLOTMENT, RATE OR CAP IS TYPED BELOW.
+ */
+describe("the editing budget, and what it does to the pick", () => {
+  /** An hour of editing a video, which is where the credits gap moves a day. */
+  const slowEdit: EarningsFlowInput = {
+    videosPerDay: 2,
+    basePayPerVideo: 25,
+    minutesPerLeg: { ideate: 5, film: 5, edit: 60, post: 5 },
+  };
+
+  it("buys edits out of what the BOOSTED posts left behind", () => {
+    const perEdit = estimateCreditsFor({
+      premiumPosts: 0,
+      edits: 1,
+      platforms: BOOSTED_PLATFORMS,
+    }).totalCredits;
+    const none = planEditingBudget(
+      { posted: 60, edited: 30, boosted: 0, deals: 1 },
+      "pro",
+    );
+    expect(none.maxEditedPerMonth).toBe(
+      Math.floor(MONTHLY_CREDIT_ALLOTMENT.PRO / perEdit),
+    );
+    // Boosting the same month spends from the same allotment, so fewer edits.
+    const boosting = planEditingBudget(
+      { posted: 60, edited: 30, boosted: 20, deals: 1 },
+      "pro",
+    );
+    expect(boosting.maxEditedPerMonth).toBeLessThan(none.maxEditedPerMonth);
+    // And MAX's allotment always buys more of them than PRO's.
+    expect(
+      planEditingBudget({ posted: 60, edited: 30, boosted: 20, deals: 1 }, "max")
+        .maxEditedPerMonth,
+    ).toBeGreaterThan(boosting.maxEditedPerMonth);
+  });
+
+  it("is a SHARE of the month, so it grows with the month Ripple gets them to", () => {
+    // ⚠️ NOT their stated absolute. Carrying that forward would shrink the ask
+    // every time the model made them more productive.
+    expect(
+      planEditingBudget({ posted: 100, edited: 50, boosted: 0, deals: 1 }, "pro")
+        .editedShare,
+    ).toBe(0.5);
+    expect(
+      planEditingBudget({ posted: 0, edited: 0, boosted: 0, deals: 1 }, "pro")
+        .editedShare,
+    ).toBe(0);
+  });
+
+  it("gives LITE no editing budget at all — it is outside the credit system", () => {
+    expect(
+      planEditingBudget({ posted: 60, edited: 60, boosted: 0, deals: 1 }, "lite")
+        .maxEditedPerMonth,
+    ).toBe(0);
+  });
+
+  it("⛳ RECOMMENDS MAX when its credits buy a meaningfully bigger day", () => {
+    const out = recommendPlan(
+      { posted: 60, edited: 60, boosted: 0, deals: 1 },
+      slowEdit,
+    );
+    // Pro's caps all fit — this is the uplift rule firing, not a cap failing.
+    expect(out.tiers.find((t) => t.tier === "pro")!.capsFit).toBe(true);
+    expect(out.videosPerDay.max).toBeGreaterThanOrEqual(
+      out.videosPerDay.pro * (1 + MAX_UPLIFT_SHARE),
+    );
+    expect(out.maxEditedPerMonth.max).toBeGreaterThan(out.maxEditedPerMonth.pro);
+    expect(out.recommended).toBe("max");
+  });
+
+  it("stays on PRO when MAX's extra credits do not move the day", () => {
+    // The same creator asking for no editing. Nothing is bought on either
+    // tier, so the two give back the identical day and the bigger bill buys
+    // nothing — which is the line the plan beat prints.
+    const out = recommendPlan(
+      { posted: 60, edited: 0, boosted: 0, deals: 1 },
+      slowEdit,
+    );
+    expect(out.videosPerDay.pro).toBe(out.videosPerDay.max);
+    expect(out.recommended).toBe("pro");
+  });
+
+  it("cannot fire the uplift on answers it does not have", () => {
+    // ⛔ With no earnings half every tier's day is the SAME stated day, so the
+    // comparison is never true and the pick stays the smallest that fits. A
+    // rule that promoted on a fallback would be the deleted growth band again.
+    const out = recommendPlan({ posted: 60, edited: 60, boosted: 0, deals: 1 });
+    expect(new Set(Object.values(out.videosPerDay)).size).toBeLessThanOrEqual(
+      SOLD_TIERS.length,
+    );
+    expect(out.uncappedVideosPerDay.pro).toBe(out.uncappedVideosPerDay.max);
+  });
+
+  it("prices the boosted half across every platform Ripple posts to", () => {
+    // Owner, 2026-09-04: *"have facebook on there an include it in
+    // calculations"*. The recommender reads the same count the diagram draws.
+    const out = recommendPlan({ posted: 60, edited: 0, boosted: 10, deals: 1 });
+    expect(out.platforms).toBe(BOOSTED_PLATFORMS);
+    expect(out.boostedCredits).toBe(
+      estimateCreditsFor({
+        premiumPosts: 10,
+        edits: 0,
+        platforms: BOOSTED_PLATFORMS,
+      }).totalCredits,
+    );
   });
 });

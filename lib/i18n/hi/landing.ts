@@ -436,6 +436,10 @@ export const landing = {
   "flow.reveal.takes": "उन {total} मिनटों में से {saved} मिनट Ripple ले लेता है.",
   "flow.reveal.savingsTie":
     "जब तक आप दिन में {posts} से ज़्यादा पोस्ट नहीं करते, Max से कमाई Pro जितनी ही रहती है. उससे ऊपर Pro की सीमा आ जाती है और Max चलता रहता है.",
+  "flow.plan.maxEdits":
+    "Max आपके लिए Pro से {edits} और वीडियो हर महीने एडिट करता है.",
+  "flow.plan.noEditingTie":
+    "आपने एडिटिंग नहीं मांगी, इसलिए Pro और Max दोनों आपको एक जितना समय लौटाते हैं.",
   "flow.result.plan":
     "आपका प्लान",
   "flow.result.next.plan":
@@ -458,6 +462,8 @@ export const landing = {
     "TikTok",
   "flow.plan.diagram.youtube":
     "YouTube",
+  "flow.plan.diagram.facebook":
+    "Facebook",
   "flow.plan.diagram.perPlatform":
     "{credits} क्रेडिट",
   "flow.plan.diagram.perVideo":
@@ -478,6 +484,10 @@ export const landing = {
     "बचे हुए: {edits} और एडिट या {boosted} और बूस्टेड वीडियो",
   "flow.plan.bar.topUp":
     "क्रेडिट पैक से {credits}",
+  "flow.plan.bar.topUpVideos":
+    "क्रेडिट पैक से {credits}, रोज़ {videos} और",
+  "flow.plan.bar.included":
+    "{credits} शामिल",
   "flow.plan.freePosting":
     "सामान्य पोस्टिंग मुफ़्त है, रोज़ {posts} तक.",
   "flow.jump.checkMinutes":

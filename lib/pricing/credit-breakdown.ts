@@ -46,22 +46,50 @@
  * This module is PURE: no React, no I/O, no Prisma.
  */
 import { MONTHLY_CREDIT_ALLOTMENT, type CreditMeteredPlan } from "@/lib/credits/plans";
-import { DEFAULT_PLATFORM_COUNT, MAX_PLATFORMS_PER_POST } from "@/lib/credits/packs";
+import { MAX_PLATFORMS_PER_POST } from "@/lib/credits/packs";
 import { priceCredits } from "@/lib/credits/rates";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 
 /**
- * The platform count the tooltip quotes. The owner said "3 platforms" and
- * `DEFAULT_PLATFORM_COUNT` IS 3 — the measured median fan-out that
- * /credits and the plan recommender already price against. Read, not retyped,
- * so the sentence and the quote can never disagree.
+ * ⛳ HOW MANY PLATFORMS A BOOSTED VIDEO GOES TO — THE PRICING SURFACE'S ONE
+ * SOURCE (2026-09-04).
+ *
+ * Owner, on the boosted diagram, which drew Instagram, TikTok and YouTube and
+ * priced a video across three: *"have facebook on there an include it in
+ * calculations"*.
+ *
+ * Ripple boosts to FOUR platforms, and every card already says so:
+ * `lib/pricing-display.ts` ("Auto-post to Instagram, TikTok, YouTube &
+ * Facebook"), `lib/plan-features.ts` and the Lite card's own
+ * `plan.line.lite.2`. So the diagram, the tooltip, the credit bar and the
+ * recommender all read THIS, and a fifth platform moves them together.
+ *
+ * ⚠️ IT IS `MAX_PLATFORMS_PER_POST`, NOT A TYPED 4. That constant is the count
+ * of platforms one post may fan out to at all (lib/credits/packs.ts) — i.e.
+ * the platforms this product HAS — which is exactly what "boost it everywhere"
+ * means. Typing 4 here would be a second platform list that goes stale the day
+ * a fifth network ships.
+ *
+ * ⛔ IT IS NOT `DEFAULT_PLATFORM_COUNT`, AND THE DIFFERENCE IS THE POINT.
+ * That one is the measured MEDIAN fan-out (3) — the right assumption for
+ * /credits, where a signed-in creator is estimating a bill against their own
+ * mixed history. This surface is not an estimate of past behaviour; it is the
+ * quote for the thing being sold, and the thing being sold posts to all four.
  */
-export const BREAKDOWN_PLATFORMS = DEFAULT_PLATFORM_COUNT;
+export const BOOSTED_PLATFORMS = MAX_PLATFORMS_PER_POST;
+
+/**
+ * The platform count the tooltip quotes. One alias, kept because the tooltip
+ * is a different reader's question ("what do MY credits buy") than the
+ * diagram's ("where does a boosted video go") even though the answer is now
+ * the same number.
+ */
+export const BREAKDOWN_PLATFORMS = BOOSTED_PLATFORMS;
 
 /** Clamp to the range `priceCredits` will accept: a whole 1..4 platforms. */
 function platformsOrDefault(platforms: number): number {
   const p = Math.floor(platforms);
-  return p > 0 ? Math.min(MAX_PLATFORMS_PER_POST, p) : DEFAULT_PLATFORM_COUNT;
+  return p > 0 ? Math.min(MAX_PLATFORMS_PER_POST, p) : BOOSTED_PLATFORMS;
 }
 
 /**
@@ -70,7 +98,7 @@ function platformsOrDefault(platforms: number): number {
  * 3 platforms"*.
  */
 export function creditsPerBoostedVideo(
-  platforms: number = DEFAULT_PLATFORM_COUNT,
+  platforms: number = BOOSTED_PLATFORMS,
 ): number {
   return priceCredits("PREMIUM_POST", platformsOrDefault(platforms));
 }
@@ -84,7 +112,7 @@ export function creditsPerBoostedVideo(
  * understate what a plan covers by a factor of nearly three.
  */
 export function creditsPerFullVideo(
-  platforms: number = DEFAULT_PLATFORM_COUNT,
+  platforms: number = BOOSTED_PLATFORMS,
 ): number {
   return priceCredits("EDIT") + creditsPerBoostedVideo(platforms);
 }
@@ -165,7 +193,7 @@ export interface CreditBreakdown {
  */
 export function creditBreakdown(
   plan: CreditMeteredPlan,
-  platforms: number = DEFAULT_PLATFORM_COUNT,
+  platforms: number = BOOSTED_PLATFORMS,
 ): CreditBreakdown {
   const p = platformsOrDefault(platforms);
   const credits = MONTHLY_CREDIT_ALLOTMENT[plan];

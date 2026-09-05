@@ -740,16 +740,18 @@ export function exceedsPhysicalDay(input: EarningsFlowInput): boolean {
  *   2. `minutesPerDayToday` = that, times the videos a day they stated. This
  *      is the TIME BUDGET, and it is the only thing carried forward: Ripple
  *      does not give anybody a longer day, it gives them a cheaper video.
- *   3. `minutesPerVideoOnPlan` = the same video with the legs THIS plan
- *      automates removed (`PLAN_AUTOMATED_LEGS` — post everywhere, plus edit
- *      and ideate on Pro and Max). Filming is never removed.
+ *   3. the cost of one video on this plan = the same video with the legs THIS
+ *      plan automates removed (`PLAN_AUTOMATED_LEGS` — post everywhere, plus
+ *      ideate on Pro and Max) — except EDITING, which is credit-metered and
+ *      therefore covered only on as many videos as the credits pay for. See
+ *      {@link PlanEditingBudget}. Filming is never removed.
  *   4. `uncappedVideosPerDay` = floor(budget / cost). The same hours, at the
  *      cheaper price.
  *   5. capped by `PLAN_LIMITS[plan].postsPerDay`, because a number the plan
  *      cannot publish is not an answer, it is a lie the checkout cannot honour.
  *
  * ⚠️ FILM IS THE DIVISOR AND IT MAY NOT BE ZERO. `film: 0` on Pro or Max makes
- * `minutesPerVideoOnPlan` zero and the division infinite. The question now
+ * the cost of a video zero and the division infinite. The question now
  * REQUIRES a minute ({@link FILM_MIN_MINUTES}, which is the `min` on that
  * screen's input); an answer that still arrives at zero — a hand-edited
  * localStorage payload — sets {@link PlanVideoDay.filmMissing} and yields zero
@@ -758,18 +760,76 @@ export function exceedsPhysicalDay(input: EarningsFlowInput): boolean {
  */
 export const FILM_MIN_MINUTES = 1;
 
-/** Minutes of the creator's OWN hands in one video, on one plan. */
-export function minutesPerVideoOnPlan(
-  input: EarningsFlowInput,
-  plan: "free" | SoldTier,
-): number {
-  const flow = computeEarningsFlow(input);
-  const saved = PLAN_AUTOMATED_LEGS[plan].reduce(
-    (sum, leg) => sum + flow.input.minutesPerLeg[leg],
-    0,
-  );
-  return flow.minutesPerVideoToday - saved;
+/* ── AND THE SECOND HALF OF IT: EDITING IS BOUGHT, NOT GIVEN ───────────────
+ *
+ * Owner, 2026-09-04, reading a build where PRO and MAX both said 22 videos a
+ * day: *"I swear pro and max are different, max has more features than pro
+ * that reduce time more doesnt it?"*
+ *
+ * They are, and the first model missed WHY. It removed the whole EDIT leg from
+ * every video on both tiers, because both tiers "include editing" — so the two
+ * differed only once PRO's posting cap bound, and below that they were
+ * identical by construction. But editing is CREDIT-METERED: an edit costs
+ * credits, PRO includes 90 a month and MAX 190, and the boosted posts the
+ * visitor asked for are spending from the same allotment. A plan therefore
+ * edits only as many videos a month as its leftover credits pay for, and MAX
+ * pays for more than twice as many.
+ *
+ * So `computePlanVideoDay` takes a BUDGET as well as a plan, and the caller
+ * that knows the rates ({@link file://components/pricing/flow/recommend.ts})
+ * is the one that fills it in. This module stays free of the rate table on
+ * purpose: it does time, and a second copy of "an edit is 4 credits" here is
+ * the exact defect `__tests__/flow-recommender-has-no-literals.guard.test.ts`
+ * exists to prevent.
+ */
+export interface PlanEditingBudget {
+  /**
+   * 0..1 — the share of their videos they asked Ripple to EDIT for them.
+   *
+   * ⚠️ A SHARE AND NOT A COUNT, because the whole point of the beat is that
+   * the month GROWS. Someone who wants half their videos edited wants half of
+   * the bigger month edited too; carrying their stated absolute forward would
+   * quietly shrink the ask every time the model made them more productive.
+   */
+  editedShare: number;
+  /**
+   * Videos a MONTH this plan's credits can pay to edit, AFTER the boosted
+   * posts they asked for are paid for. 0 for a tier outside the credit system.
+   */
+  maxEditedPerMonth: number;
 }
+
+/**
+ * The default: Ripple edits nothing. ⚠️ NOT "Ripple edits everything" — a
+ * caller with no budget in hand does not know that any edit was bought, and
+ * assuming the generous case is how the old model came to promise Lite-like
+ * creators a Pro-sized day. Every product call site passes a real budget.
+ */
+export const NO_EDITING_BUDGET: PlanEditingBudget = Object.freeze({
+  editedShare: 0,
+  maxEditedPerMonth: 0,
+});
+
+/**
+ * How far ahead of PRO's day MAX must be before MAX is the recommendation.
+ *
+ * ⛔ NOT A GROWTH MULTIPLIER — the thing the owner deleted on 2026-09-04 was a
+ * constant that MADE UP a number ("your day, times four"). This makes up
+ * nothing: both days either side of the comparison are computed from the
+ * visitor's own answers, and this is only the margin at which the difference
+ * between two computed figures is worth a bigger bill. Below it the two plans
+ * are, for this creator, the same plan.
+ */
+export const MAX_UPLIFT_SHARE = 0.1;
+
+/*
+ * ⬅️ `minutesPerVideoOnPlan(input, plan)` DELETED 2026-09-04, with the credit
+ * metering above. It subtracted EVERY automated leg including the edit one, so
+ * it answered "what a video costs if Ripple edits it" and was read as "what a
+ * video costs" — a second, more generous model of the same fact living beside
+ * the real one. `computePlanVideoDay(...).minutesPerVideoOnPlan` is the figure,
+ * and it weights the edit leg by what the credits actually bought.
+ */
 
 export interface PlanVideoDay {
   plan: "free" | SoldTier;
@@ -779,9 +839,19 @@ export interface PlanVideoDay {
   videosPerDayToday: number;
   /** All four legs, in minutes. */
   minutesPerVideoToday: number;
-  /** The legs this plan removes, in minutes. */
+  /** The legs this plan removes from ONE AVERAGE video, in minutes. */
   minutesSavedPerVideo: number;
-  /** What one video still costs them on this plan. Filming, at least. */
+  /**
+   * What one average video still costs them on this plan. Filming, at least.
+   *
+   * ⚠️ ROUNDED TO A WHOLE MINUTE, and it has to be. Since editing became a
+   * SHARE of the video rather than a whole leg (2026-09-04) this figure is
+   * genuinely fractional — a real answer set produced 27.62962962962963 — and
+   * the time bar prints it as "{minutes} min" beside four whole-minute legs
+   * the visitor typed themselves. The bar's own widths come from
+   * {@link PlanVideoDay.coverage}, which stays exact, so nothing is measured
+   * from the rounded number.
+   */
   minutesPerVideoOnPlan: number;
   /** Their whole day today, in minutes. The budget every figure divides. */
   minutesPerDayToday: number;
@@ -791,10 +861,33 @@ export interface PlanVideoDay {
   postsPerDay: number;
   /** The answer: the same hours, at this plan's cost per video. */
   videosPerDay: number;
+  /**
+   * The same answer unrounded, for a bar's WIDTH.
+   *
+   * ⚠️ WIDTHS ONLY, NEVER A LABEL. Two figures for one fact is how a hero
+   * saying "9 a day" ends up over a bar labelled "9.4"; the graphic draws this
+   * and prints {@link PlanVideoDay.videosPerDay}.
+   */
+  videosPerDayExact: number;
   /** True when {@link PlanVideoDay.postsPerDay} is what held it down. */
   cappedByPlan: boolean;
+  /** True when the plan's CREDITS, not the clock, held the editing down. */
+  cappedByCredits: boolean;
   /** True when filming is zero and the division could not be made. */
   filmMissing: boolean;
+  /** 0..1 — the share of their videos they asked Ripple to edit. */
+  editedShare: number;
+  /** Videos a month this plan's spare credits could edit. */
+  maxEditedPerMonth: number;
+  /** Videos a month this plan actually edits for them. */
+  editedPerMonth: number;
+  /**
+   * 0..1 — `editedPerMonth / videosPerMonth`. The fraction of the EDIT leg
+   * this plan really takes off them, which is what the time bar must draw.
+   */
+  editCoverage: number;
+  /** Per leg, the fraction of it Ripple covers. The time bar's own input. */
+  coverage: Readonly<Record<VideoLeg, number>>;
   /** Videos a month, at {@link PlanVideoDay.videosPerDay}. */
   videosPerMonth: number;
   /** Base pay times the month they make today. Never capped: it is a fact. */
@@ -809,24 +902,107 @@ export interface PlanVideoDay {
   hoursSavedPerMonth: number;
 }
 
-/** One plan's day, out of the visitor's own four answers. PURE. */
+/** 0..1, and never `NaN`. */
+function share01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}
+
+/**
+ * One plan's day, out of the visitor's own four answers and its own credits.
+ * PURE.
+ *
+ * THE EQUATION IT SOLVES. `N` is videos a MONTH; `B` is the time budget they
+ * already spend; `h` is what one video costs their own hands once the legs
+ * this plan always automates are gone; `e` is their edit minutes; `s` is the
+ * share they want edited and `E` the videos a month the credits can edit:
+ *
+ *     N·h + (N − min(N·s, E))·e = B
+ *
+ * Two cases, and which one holds is decided rather than assumed:
+ *   A  the credits are not binding (N·s ≤ E) → N = B / (h + e·(1 − s))
+ *   B  the credits ran out (N·s > E)         → N = (B + E·e) / (h + e)
+ *
+ * ⚠️ CASE B IS WHERE PRO AND MAX SEPARATE, and it is the owner's *"max has
+ * more features than pro that reduce time more"*. Same `h`, same `e`, same
+ * `s` — a bigger `E`, so a bigger month. Below case B they genuinely tie, and
+ * the screen says so rather than inventing a gap.
+ */
 export function computePlanVideoDay(
   raw: EarningsFlowInput,
   plan: "free" | SoldTier,
+  editing: PlanEditingBudget = NO_EDITING_BUDGET,
 ): PlanVideoDay {
   const flow = computeEarningsFlow(raw);
   const input = flow.input;
-  const minutesSavedPerVideo = PLAN_AUTOMATED_LEGS[plan].reduce(
-    (sum, leg) => sum + input.minutesPerLeg[leg],
+  const automated = PLAN_AUTOMATED_LEGS[plan];
+  const editMinutes = input.minutesPerLeg.edit;
+  const editIsAutomated = automated.includes("edit");
+
+  // Minutes this plan takes off EVERY video whatever they asked for: posting
+  // on every sold tier, plus ideation on the tiers with the library. Editing
+  // is deliberately absent — it is bought below, one video at a time.
+  const alwaysSaved = automated.reduce(
+    (sum, leg) => (leg === "edit" ? sum : sum + input.minutesPerLeg[leg]),
     0,
   );
-  const cost = flow.minutesPerVideoToday - minutesSavedPerVideo;
-  const budget = input.videosPerDay * flow.minutesPerVideoToday;
+  /** `h` — one video, minus what the plan always covers, minus the edit leg. */
+  const handsCost = flow.minutesPerVideoToday - alwaysSaved - editMinutes;
+  /** `B` — the month they already work. The only thing carried forward. */
+  const budget =
+    input.videosPerDay * flow.minutesPerVideoToday * DAYS_PER_MONTH;
   const postsPerDay = PLAN_LIMITS[plan].postsPerDay;
 
-  const filmMissing = cost <= 0;
-  const uncappedVideosPerDay = filmMissing ? 0 : Math.floor(budget / cost);
+  const editedShare = editIsAutomated ? share01(editing.editedShare) : 0;
+  const maxEditedPerMonth = editIsAutomated
+    ? Math.max(0, Math.floor(editing.maxEditedPerMonth))
+    : 0;
+
+  // ⚠️ FILMING IS THE DIVISOR. `handsCost` is filming alone on Pro and Max, so
+  // a hand-edited `film: 0` makes it zero and the division infinite. The
+  // question requires a minute; an answer that still arrives at zero yields no
+  // videos and the beat asks them to check it. ⛔ Never silently defaulted.
+  const filmMissing = handsCost <= 0;
+
+  let monthUncapped = 0;
+  let cappedByCredits = false;
+  if (!filmMissing) {
+    const costIfCreditsCover = handsCost + editMinutes * (1 - editedShare);
+    const caseA = budget / costIfCreditsCover;
+    if (caseA * editedShare <= maxEditedPerMonth) {
+      monthUncapped = caseA;
+    } else {
+      monthUncapped =
+        (budget + maxEditedPerMonth * editMinutes) / (handsCost + editMinutes);
+      cappedByCredits = true;
+    }
+  }
+
+  const uncappedVideosPerDayExact = monthUncapped / DAYS_PER_MONTH;
+  const uncappedVideosPerDay = Math.floor(uncappedVideosPerDayExact);
   const videosPerDay = Math.min(uncappedVideosPerDay, postsPerDay);
+  const videosPerMonth = videosPerDay * DAYS_PER_MONTH;
+
+  // What the plan really edits, against the month it really posts.
+  const editedPerMonth = Math.min(
+    maxEditedPerMonth,
+    Math.floor(videosPerMonth * editedShare),
+  );
+  const editCoverage =
+    videosPerMonth > 0 ? share01(editedPerMonth / videosPerMonth) : 0;
+
+  const coverage = Object.fromEntries(
+    VIDEO_LEGS.map((leg) => [
+      leg,
+      leg === "edit"
+        ? editCoverage
+        : automated.includes(leg)
+          ? 1
+          : 0,
+    ]),
+  ) as Record<VideoLeg, number>;
+
+  const minutesSavedPerVideo = alwaysSaved + editMinutes * editCoverage;
 
   return {
     plan,
@@ -834,14 +1010,24 @@ export function computePlanVideoDay(
     videosPerDayToday: input.videosPerDay,
     minutesPerVideoToday: flow.minutesPerVideoToday,
     minutesSavedPerVideo,
-    minutesPerVideoOnPlan: Math.max(0, cost),
-    minutesPerDayToday: budget,
+    minutesPerVideoOnPlan: Math.max(
+      0,
+      Math.round(flow.minutesPerVideoToday - minutesSavedPerVideo),
+    ),
+    minutesPerDayToday: input.videosPerDay * flow.minutesPerVideoToday,
     uncappedVideosPerDay,
     postsPerDay,
     videosPerDay,
+    videosPerDayExact: Math.min(uncappedVideosPerDayExact, postsPerDay),
     cappedByPlan: !filmMissing && uncappedVideosPerDay > postsPerDay,
+    cappedByCredits,
     filmMissing,
-    videosPerMonth: videosPerDay * DAYS_PER_MONTH,
+    editedShare,
+    maxEditedPerMonth,
+    editedPerMonth,
+    editCoverage,
+    coverage,
+    videosPerMonth,
     monthlyEarningsToday: flow.monthlyBasePay,
     monthlyEarningsOnPlan:
       videosPerDay * DAYS_PER_MONTH * input.basePayPerVideo,

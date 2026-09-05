@@ -199,6 +199,23 @@ export const landingPricing = {
   // shouldnt use default numbers, use calculations from the quesitons"*.
   "flow.plan.why":
     "{plan} posts up to {posts} a day, which covers the {videos} a day it gets you to.",
+  // ⛳ THE TWO LINES THAT SAY HOW PRO AND MAX DIFFER FOR **THIS** VISITOR.
+  // Owner, 2026-09-04, reading a build where both tiers said 22 a day: *"I
+  // swear pro and max are different, max has more features than pro that
+  // reduce time more doesnt it?"* They are, and the difference is credits:
+  // editing is metered, so MAX's bigger allotment edits more videos a month
+  // and editing is the leg with the minutes in it.
+  //
+  // ⚠️ ONLY ONE OF THESE EVER RENDERS, and `flow.reveal.savingsTie` is the
+  // third in the same slot. `{edits}` is `editedPerMonth` on MAX minus the
+  // same figure on PRO — what MAX really edits, against the month they really
+  // post, not a difference of two allotments.
+  "flow.plan.maxEdits": "Max edits {edits} more videos a month for you than Pro.",
+  // And the honest tie. ⛔ NOT AN EDGE CASE: somebody who asked for no editing
+  // buys no edit minutes back on either tier, so the two plans give them the
+  // identical day. Saying so is the alternative to inventing a gap.
+  "flow.plan.noEditingTie":
+    "You asked for no editing, so Pro and Max give you back the same time.",
   "flow.plan.whyMax":
     "You would be posting more than the {proPosts} a day Pro allows, so it is Max.",
   "flow.plan.needPosts": "You post {posts} videos a month, about {perDay} a day",
@@ -337,6 +354,12 @@ export const landingPricing = {
   "flow.plan.diagram.instagram": "Instagram",
   "flow.plan.diagram.tiktok": "TikTok",
   "flow.plan.diagram.youtube": "YouTube",
+  // ⛳ FACEBOOK, ADDED 2026-09-04. Owner, on a diagram that drew three marks:
+  // *"have facebook on there an include it in calculations"*. It is the fourth
+  // platform every plan card already lists, and the credit figures beside the
+  // marks moved with it — see `BOOSTED_PLATFORMS` in
+  // lib/pricing/credit-breakdown.ts, which is the one count all of them read.
+  "flow.plan.diagram.facebook": "Facebook",
   "flow.plan.diagram.perPlatform": "{credits} credits",
   "flow.plan.diagram.perVideo": "{credits} credits a video",
   "flow.plan.creditsHeading": "What credits pay for",
@@ -358,6 +381,21 @@ export const landingPricing = {
   // The pack is a pill on the END of the bar now, so the label only has to say
   // what the pill is.
   "flow.plan.bar.topUp": "{credits} from a credit pack",
+  // The same pill when the pack buys a bigger day. ⚠️ A SECOND KEY RATHER THAN
+  // AN INTERPOLATED CLAUSE: at the posting cap the extra credits pay for edits
+  // there is no room to publish, and "0 more videos a day" is a sentence that
+  // argues against the thing it is advertising. `{videos}` is the difference
+  // between two runs of `computePlanVideoDay`, never a rate multiplied by hand.
+  // ⚠️ "{videos} more a day", NOT "{videos} more videos a day". There is no
+  // plural engine in this catalogue by design, and the first spelling shipped
+  // "1 more videos a day" in the capture. The bare comparative is grammatical
+  // at every count, and the noun is already in the heading above the bar.
+  "flow.plan.bar.topUpVideos":
+    "{credits} from a credit pack, {videos} more a day",
+  // The dashed marker on the spend bar, when their month costs more than the
+  // plan includes. ⛳ ADDED 2026-09-04 after reading the capture: without it a
+  // month spending 360 against PRO's 90 drew a full, confident bar.
+  "flow.plan.bar.included": "{credits} included",
   // ⚠️ MOVED, NOT WRITTEN. This is `flow.plan.creditsTip.packs` word for word,
   // rehoused on the beat that has room for it. Owner, 2026-09-04: *"also
   // mention how you can buy more credits at a discount"*. ⛔ Still no percent:
@@ -423,12 +461,15 @@ export const landingPricing = {
   // puts TODAY and all three plans on one axis — so the comparison is a length
   // before it is a number, and Lite is in it, which the two boxes never were.
   // The hours survive as `flow.jump.hoursBack` under that graphic.
-  // ⚠️ SHOWN ONLY WHEN THE TWO FIGURES ARE ACTUALLY EQUAL, and they are equal
-  // for most visitors. Owner, 2026-09-01: *"also how is pro and max the same
-  // earnings"*. They are the same because PRO and MAX automate the IDENTICAL
-  // legs; the only thing MAX buys is posting capacity, which does not bind
-  // until you post more than PRO's cap a day. That is a true fact about the
-  // model, so the page states it instead of inventing a difference.
+  // ⚠️ SHOWN ONLY WHEN THE TWO FIGURES ARE ACTUALLY EQUAL. Owner, 2026-09-01:
+  // *"also how is pro and max the same earnings"*. They are equal whenever the
+  // visitor's editing ask fits inside PRO's credits: below that point the two
+  // tiers automate the same legs for the same share of the month, and the only
+  // thing MAX buys is posting capacity, which does not bind until you post
+  // more than PRO's cap a day.
+  // ⬅️ THIS IS NOW THE THIRD OF THREE. `flow.plan.noEditingTie` covers the
+  // month with no editing at all and `flow.plan.maxEdits` covers the month
+  // where MAX's credits genuinely reach further; this is what is left.
   // `{posts}` is `PLAN_LIMITS.pro.postsPerDay`, never typed.
   "flow.reveal.savingsTie":
     "Max earns the same as Pro until you post more than {posts} a day. Above that Pro is capped and Max keeps going.",

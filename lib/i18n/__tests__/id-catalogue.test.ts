@@ -459,7 +459,25 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //        `flow.plan.topUp`, `flow.reveal.{hoursLine,videosLine,
   //        savingsHeading,savingsRow,savingsWarmup}`. Deleted from `en` FIRST
   //        and mirrored here, which is the one legal reason this number falls.
-  landing: 456,
+  //
+  // 456 -> 460 (2026-09-04, the same day again, on the last two rulings against
+  // the chapter). On the boosted diagram: *"have facebook on there an include
+  // it in calculations"*; and on a build where PRO and MAX both read the same
+  // day: *"I swear pro and max are different, max has more features than pro
+  // that reduce time more doesnt it?"* Net +4, all four locales translated in
+  // the same commit, nothing parked, nothing deleted.
+  //   +1: `flow.plan.diagram.facebook` — the fourth platform mark. The credit
+  //       figures beside all four moved with it, but a number is not a key.
+  //   +1: `flow.plan.bar.topUpVideos` — the top-up pill when the pack buys a
+  //       bigger day, kept separate from `.topUp` so a pack that buys none
+  //       cannot advertise "0 more videos a day".
+  //   +2: `flow.plan.maxEdits` and `flow.plan.noEditingTie` — the one line
+  //       that says how PRO and MAX differ FOR THIS VISITOR, in its two
+  //       shapes. `flow.reveal.savingsTie` is the third and was already here.
+  //   +1: `flow.plan.bar.included` — the dashed marker on the credit-spend
+  //       bar, added after reading the capture: a month spending 360 credits
+  //       against PRO's 90 drew a full bar that said "you are covered".
+  landing: 461,
 };
 
 describe("the Indonesian catalogue", () => {

@@ -418,6 +418,10 @@ export const landing = {
   "flow.reveal.takes": "Ripple mengambil {saved} dari {total} menit itu.",
   "flow.reveal.savingsTie":
     "Max menghasilkan sama seperti Pro sampai kamu posting lebih dari {posts} per hari. Di atas itu Pro sudah mentok dan Max terus jalan.",
+  "flow.plan.maxEdits":
+    "Max mengedit {edits} video lebih banyak per bulan untukmu dibanding Pro.",
+  "flow.plan.noEditingTie":
+    "Kamu tidak minta editing, jadi Pro dan Max mengembalikan waktu yang sama.",
   "flow.result.plan":
     "Paket kamu",
   "flow.result.next.plan":
@@ -440,6 +444,8 @@ export const landing = {
     "TikTok",
   "flow.plan.diagram.youtube":
     "YouTube",
+  "flow.plan.diagram.facebook":
+    "Facebook",
   "flow.plan.diagram.perPlatform":
     "{credits} kredit",
   "flow.plan.diagram.perVideo":
@@ -460,6 +466,10 @@ export const landing = {
     "Sisa: {edits} editan lagi atau {boosted} video boosted lagi",
   "flow.plan.bar.topUp":
     "{credits} dari paket kredit",
+  "flow.plan.bar.topUpVideos":
+    "{credits} dari paket kredit, {videos} lagi per hari",
+  "flow.plan.bar.included":
+    "{credits} sudah termasuk",
   "flow.plan.freePosting":
     "Posting biasa gratis, sampai {posts} sehari.",
   "flow.jump.checkMinutes":

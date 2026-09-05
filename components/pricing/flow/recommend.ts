@@ -70,17 +70,19 @@ import { PLAN_PUBLISH_ROUTING } from "@/lib/plan/publish-routing";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { monthlyCreditAllotment } from "@/lib/credits/plans";
 import {
-  DEFAULT_PLATFORM_COUNT,
   MAX_VIDEOS_PER_MONTH,
   estimateCreditsFor,
   recommendPack,
   type CreditPack,
 } from "@/lib/credits/packs";
+import { BOOSTED_PLATFORMS } from "@/lib/pricing/credit-breakdown";
 import {
   DAYS_PER_MONTH,
   FLOW_DEFAULTS,
+  MAX_UPLIFT_SHARE,
   computePlanVideoDay,
   type EarningsFlowInput,
+  type PlanEditingBudget,
 } from "@/lib/landing/earnings-flow";
 import { SOLD_TIERS, type SoldTier } from "@/lib/pricing-display";
 import type { PlanTier } from "@/lib/plan-tiers";
@@ -229,6 +231,55 @@ export function parseNeeds(raw: unknown): PlanNeeds | null {
  * on the pricing surface. What it loses is the badge, because the answer to
  * "which plan scales me" is never the tier with no editing and no boosting.
  */
+/**
+ * ⛳ WHAT ONE PLAN CAN ACTUALLY EDIT FOR THEM IN A MONTH.
+ *
+ * Owner, 2026-09-04, on a build where PRO and MAX both read 22 videos a day:
+ * *"I swear pro and max are different, max has more features than pro that
+ * reduce time more doesnt it?"*
+ *
+ * They are, and this is the difference. Editing is not a switch a plan turns
+ * on, it is CREDITS: an edit costs `EDIT`, the boosted posts they asked for
+ * spend from the same monthly allotment, and what is left is what Ripple can
+ * edit. PRO's 90 and MAX's 190 therefore buy very different months, and
+ * `computePlanVideoDay` turns that into different DAYS.
+ *
+ * ⛔ NOTHING HERE IS PRICED BY HAND. `estimateCreditsFor` is the same call the
+ * quote and the charge share, asked for exactly one edit and exactly the
+ * boosted posts they requested.
+ *
+ * ⚠️ THE SHARE IS A RATIO, NOT THEIR STATED COUNT. The whole point of the beat
+ * is that the month grows; someone who wants half of it edited wants half of
+ * the BIGGER month edited. Carrying the absolute forward would quietly shrink
+ * the ask every time the model made them more productive.
+ */
+export function planEditingBudget(
+  input: PlanNeeds,
+  tier: SoldTier,
+): PlanEditingBudget {
+  const needs = clampNeeds(input);
+  const perEdit = estimateCreditsFor({
+    premiumPosts: 0,
+    edits: 1,
+    platforms: BOOSTED_PLATFORMS,
+  }).totalCredits;
+  const boostedCredits = estimateCreditsFor({
+    premiumPosts: needs.boosted,
+    edits: 0,
+    platforms: BOOSTED_PLATFORMS,
+  }).totalCredits;
+  // `null` for a tier outside the credit system (LITE), which is exactly
+  // "can edit nothing" here — and `PLAN_AUTOMATED_LEGS` already agrees.
+  const included = monthlyCreditAllotment(tierKey(tier) as PrismaPlan) ?? 0;
+  return {
+    editedShare: needs.posted > 0 ? needs.edited / needs.posted : 0,
+    maxEditedPerMonth:
+      perEdit > 0
+        ? Math.max(0, Math.floor((included - boostedCredits) / perEdit))
+        : 0,
+  };
+}
+
 export const RECOMMENDABLE_TIERS: readonly SoldTier[] = SOLD_TIERS.filter(
   (tier) => tier !== "lite",
 );
@@ -292,6 +343,17 @@ export interface Recommendation {
    * {@link RECOMMENDABLE_TIERS}.
    */
   uncappedVideosPerDay: Readonly<Record<SoldTier, number>>;
+  /**
+   * The same days AFTER each tier's posting limit — the figure the visitor
+   * would really get, and the one the uplift rule compares.
+   */
+  videosPerDay: Readonly<Record<SoldTier, number>>;
+  /**
+   * Videos a month each tier's spare credits could edit, once the boosted
+   * posts they asked for are paid for. The gap between PRO's and MAX's is what
+   * the plan beat states in one line.
+   */
+  maxEditedPerMonth: Readonly<Record<SoldTier, number>>;
   /** Deals that must be boosted. See the module header for the derivation. */
   boostedDeals: number;
   /**
@@ -346,17 +408,35 @@ export function recommendPlan(
    * earnings half is absent there is nothing to compute from and the stated
    * day stands in — never a multiple of it.
    */
+  const days = SOLD_TIERS.map((tier) =>
+    day ? computePlanVideoDay(day, tier, planEditingBudget(needs, tier)) : null,
+  );
   const uncappedVideosPerDay = Object.fromEntries(
-    SOLD_TIERS.map((tier) => [
+    SOLD_TIERS.map((tier, i) => [
       tier,
-      day ? computePlanVideoDay(day, tier).uncappedVideosPerDay : postsPerDay,
+      days[i]?.uncappedVideosPerDay ?? postsPerDay,
     ]),
+  ) as Record<SoldTier, number>;
+  /**
+   * The same days after each tier's own posting limit — what the visitor would
+   * really get. This is what the uplift below compares, because MAX's bigger
+   * cap is one of the two things it sells.
+   */
+  const videosPerDay = Object.fromEntries(
+    SOLD_TIERS.map((tier, i) => [
+      tier,
+      days[i]?.videosPerDay ??
+        Math.min(postsPerDay, PLAN_LIMITS[tier].postsPerDay),
+    ]),
+  ) as Record<SoldTier, number>;
+  const maxEditedPerMonth = Object.fromEntries(
+    SOLD_TIERS.map((tier) => [tier, planEditingBudget(needs, tier).maxEditedPerMonth]),
   ) as Record<SoldTier, number>;
   const boostedDeals =
     needs.posted > 0 && needs.boosted > 0
       ? Math.min(needs.deals, Math.ceil((needs.deals * needs.boosted) / needs.posted))
       : 0;
-  const platforms = DEFAULT_PLATFORM_COUNT;
+  const platforms = BOOSTED_PLATFORMS;
   const boostedCredits = estimateCreditsFor({
     premiumPosts: needs.boosted,
     edits: 0,
@@ -415,15 +495,35 @@ export function recommendPlan(
 
   const candidates = tiers.filter((t) => RECOMMENDABLE_TIERS.includes(t.tier));
   const last = candidates[candidates.length - 1];
-  const pick =
+  const smallest =
     candidates.find((t) => t.fits) ??
     candidates.find((t) => t.capsFit) ??
     last;
+  /**
+   * ⛳ AND THEN THE UPLIFT. The rules above are about what a month FITS INTO;
+   * this one is about what it GETS YOU, which is the question the chapter is
+   * actually asking (owner: *"how many more videos they could be pumping
+   * out"*). When the biggest tier's own credits buy enough extra editing to
+   * put its day meaningfully ahead — {@link MAX_UPLIFT_SHARE} — that is the
+   * plan, even though the smaller one "fits".
+   *
+   * ⚠️ IT CANNOT FIRE ON A MADE-UP NUMBER. Both sides are
+   * `computePlanVideoDay`, so with no earnings answers in hand every tier's
+   * day is the SAME stated day and the comparison is never true.
+   */
+  const pick =
+    smallest !== last &&
+    last.capsFit &&
+    videosPerDay[last.tier] >= videosPerDay[smallest.tier] * (1 + MAX_UPLIFT_SHARE)
+      ? last
+      : smallest;
 
   return {
     needs,
     postsPerDay,
     uncappedVideosPerDay,
+    videosPerDay,
+    maxEditedPerMonth,
     boostedDeals,
     boostedCredits,
     platforms,

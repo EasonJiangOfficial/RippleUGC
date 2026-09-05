@@ -433,6 +433,10 @@ export const landing = {
   "flow.reveal.takes": "Kinukuha ng Ripple ang {saved} sa {total} minutong iyon.",
   "flow.reveal.savingsTie":
     "Pareho lang ang kita sa Max at sa Pro hangga't hindi ka nagpo-post nang higit sa {posts} kada araw. Lampas doon, may hangganan ang Pro at tuloy pa rin ang Max.",
+  "flow.plan.maxEdits":
+    "Nag-eedit ang Max ng {edits} pang video kada buwan para sa iyo kaysa sa Pro.",
+  "flow.plan.noEditingTie":
+    "Hindi ka humingi ng editing, kaya pareho ang oras na ibinabalik ng Pro at Max.",
   "flow.result.plan":
     "Ang plan mo",
   "flow.result.next.plan":
@@ -455,6 +459,8 @@ export const landing = {
     "TikTok",
   "flow.plan.diagram.youtube":
     "YouTube",
+  "flow.plan.diagram.facebook":
+    "Facebook",
   "flow.plan.diagram.perPlatform":
     "{credits} credits",
   "flow.plan.diagram.perVideo":
@@ -475,6 +481,10 @@ export const landing = {
     "Natitira: {edits} pang edit o {boosted} pang boosted video",
   "flow.plan.bar.topUp":
     "{credits} mula sa credit pack",
+  "flow.plan.bar.topUpVideos":
+    "{credits} mula sa credit pack, {videos} pa kada araw",
+  "flow.plan.bar.included":
+    "{credits} kasama na",
   "flow.plan.freePosting":
     "Libre ang normal na pag-post, hanggang {posts} kada araw.",
   "flow.jump.checkMinutes":

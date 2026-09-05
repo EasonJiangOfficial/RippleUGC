@@ -29,6 +29,7 @@ import {
 } from "@/components/pricing/flow/screens";
 import {
   NEED_DEFAULTS,
+  planEditingBudget,
   recommendPlan,
   type PlanNeeds,
 } from "@/components/pricing/flow/recommend";
@@ -42,7 +43,11 @@ import {
   formatHours,
   formatMoney,
 } from "@/lib/landing/earnings-flow";
-import { creditBreakdown, formatCredits } from "@/lib/pricing/credit-breakdown";
+import {
+  BOOSTED_PLATFORMS,
+  creditBreakdown,
+  formatCredits,
+} from "@/lib/pricing/credit-breakdown";
 import { PLAN_LIMITS } from "@/lib/plan-features";
 import { PRICING, MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
 
@@ -502,13 +507,27 @@ describe("the reveal", () => {
      * past the plan's own `postsPerDay` is held at the cap, and the beat says
      * whose cap it is rather than quietly printing a smaller number.
      */
-    const big = render(
-      <EarningsFlow initialAnswers={{ ...FLOW_DEFAULTS, videosPerDay: 30 }} />,
-    );
+    /*
+     * ⛳ THE ANSWERS MOVED 2026-09-04, NOT THE CLAIM. It was 30 videos a day at
+     * the default legs, which used to overshoot every cap because the model
+     * took the whole EDIT leg off for free. Editing is credit-metered now
+     * (owner: *"I swear pro and max are different"*) and `NEED_DEFAULTS` asks
+     * for none of it, so those answers no longer reach a ceiling — this is a
+     * creator who films fast and posts a lot, which does.
+     */
+    const bigAnswers = {
+      ...FLOW_DEFAULTS,
+      videosPerDay: 50,
+      minutesPerLeg: { ideate: 10, film: 2, edit: 15, post: 10 },
+    };
+    const big = render(<EarningsFlow initialAnswers={bigAnswers} />);
     advanceToReveal();
-    const bigAnswers = { ...FLOW_DEFAULTS, videosPerDay: 30 };
     const bigRec = recommendPlan(NEED_DEFAULTS, bigAnswers);
-    const bigDay = computePlanVideoDay(bigAnswers, bigRec.recommended);
+    const bigDay = computePlanVideoDay(
+      bigAnswers,
+      bigRec.recommended,
+      planEditingBudget(NEED_DEFAULTS, bigRec.recommended),
+    );
     expect(bigDay.cappedByPlan).toBe(true);
     expect(bigDay.videosPerDay).toBe(PLAN_LIMITS[bigRec.recommended].postsPerDay);
     expect(
@@ -665,13 +684,34 @@ describe("the reveal", () => {
     advanceToReveal();
     const rec = recommendPlan(NEED_DEFAULTS, FLOW_DEFAULTS);
     expect(PLAN_AUTOMATED_LEGS[rec.recommended]).not.toContain("film");
-    const day = computePlanVideoDay(FLOW_DEFAULTS, rec.recommended);
-    // What one video still costs them IS the filming minutes, and the graphic
-    // prints that total. If a future plan ever automated filming this fails.
-    expect(day.minutesPerVideoOnPlan).toBe(FLOW_DEFAULTS.minutesPerLeg.film);
+    const day = computePlanVideoDay(
+      FLOW_DEFAULTS,
+      rec.recommended,
+      planEditingBudget(NEED_DEFAULTS, rec.recommended),
+    );
+    /*
+     * ⛳ CHANGED TO THE NEW RULING, 2026-09-04, AND IT IS A STRONGER CLAIM.
+     * It asserted the plan row collapses to the FILM minutes. That was only
+     * true because the old model gave every plan the whole edit leg for free.
+     * `NEED_DEFAULTS` asks for no editing, so what a video still costs is
+     * filming AND editing — and the graphic prints that, rather than a saving
+     * nobody bought. Filming is what is left when the edits ARE paid for,
+     * which is the second half below.
+     */
+    expect(day.editCoverage).toBe(0);
+    expect(day.minutesPerVideoOnPlan).toBe(
+      FLOW_DEFAULTS.minutesPerLeg.film + FLOW_DEFAULTS.minutesPerLeg.edit,
+    );
     expect(
       container.querySelector("[data-flow-timesplit]")?.textContent,
     ).toContain(`${day.minutesPerVideoOnPlan} min`);
+    // …and filming is still the one leg NO budget can buy back.
+    const paid = computePlanVideoDay(FLOW_DEFAULTS, rec.recommended, {
+      editedShare: 1,
+      maxEditedPerMonth: Number.MAX_SAFE_INTEGER,
+    });
+    expect(paid.minutesPerVideoOnPlan).toBe(FLOW_DEFAULTS.minutesPerLeg.film);
+    expect(paid.coverage.film).toBe(0);
     expect(container.textContent).not.toMatch(/warm-up saves you no time/i);
   });
   it("prints exactly ONE price on the plan beat, the recommended tier's", () => {
@@ -723,13 +763,132 @@ describe("the reveal", () => {
      * ⬅️ RETARGETED 2026-09-04 onto the DAY rather than onto the deleted
      * savings boxes. Same claim, said against the figure the beats now print.
      */
-    const { container } = render(<EarningsFlow />);
+    /*
+     * ⛳ NOW THE THIRD OF THREE SHAPES (2026-09-04). Editing is credit-metered,
+     * so PRO and MAX can also differ — owner: *"I swear pro and max are
+     * different, max has more features than pro that reduce time more doesnt
+     * it?"* The beat prints exactly one line, and which one is a fact about
+     * this visitor's answers:
+     *   no editing asked for  → `flow.plan.noEditingTie`
+     *   MAX's credits reach further → `flow.plan.maxEdits`
+     *   neither → this one, the posting-capacity tie.
+     */
+    // `NEED_DEFAULTS` asks for no editing at all, so nothing is bought on
+    // either tier and the beat says exactly that.
+    const bare = render(<EarningsFlow />);
     advanceToPlanBeat();
-    expect(computePlanVideoDay(FLOW_DEFAULTS, "pro").videosPerDay).toBe(
-      computePlanVideoDay(FLOW_DEFAULTS, "max").videosPerDay,
+    expect(NEED_DEFAULTS.edited).toBe(0);
+    expect(bare.container.textContent).toContain(
+      "You asked for no editing, so Pro and Max give you back the same time.",
     );
+    bare.unmount();
+
+    // A month with a LITTLE editing, well inside PRO's credits: the two tiers
+    // buy the same day and the difference is posting capacity alone.
+    const needs = { posted: 150, edited: 10, boosted: 0, deals: 1 };
+    const { container } = render(<EarningsFlow initialNeeds={needs} />);
+    advanceToPlanBeat();
+    const pro = computePlanVideoDay(FLOW_DEFAULTS, "pro", planEditingBudget(needs, "pro"));
+    const max = computePlanVideoDay(FLOW_DEFAULTS, "max", planEditingBudget(needs, "max"));
+    expect(pro.cappedByCredits).toBe(false);
+    expect(pro.videosPerDay).toBe(max.videosPerDay);
+    expect(pro.editedPerMonth).toBe(max.editedPerMonth);
     expect(container.textContent).toContain(
       `more than ${PLAN_LIMITS.pro.postsPerDay} a day`,
+    );
+  });
+
+  it("⛳ SAYS HOW MANY MORE VIDEOS MAX EDITS, when its credits reach further", () => {
+    /*
+     * Owner, 2026-09-04: *"I swear pro and max are different, max has more
+     * features than pro that reduce time more doesnt it?"*
+     *
+     * An hour of editing a video is where the credits gap moves a real day: at
+     * five minutes a video the 25-edit-a-month difference is 125 minutes out
+     * of thousands and the two tiers round to the same figure, which the line
+     * above states honestly instead of dressing up.
+     */
+    const answers = {
+      ...FLOW_DEFAULTS,
+      videosPerDay: 2,
+      minutesPerLeg: { ideate: 5, film: 5, edit: 60, post: 5 },
+    };
+    const needs = { posted: 60, edited: 60, boosted: 0, deals: 1 };
+    const { container, unmount } = render(
+      <EarningsFlow initialAnswers={answers} initialNeeds={needs} />,
+    );
+    advanceToPlanBeat();
+    const pro = computePlanVideoDay(answers, "pro", planEditingBudget(needs, "pro"));
+    const max = computePlanVideoDay(answers, "max", planEditingBudget(needs, "max"));
+    expect(pro.cappedByCredits).toBe(true);
+    const extra = max.editedPerMonth - pro.editedPerMonth;
+    expect(extra).toBeGreaterThan(0);
+    expect(container.textContent).toContain(
+      `Max edits ${extra} more videos a month for you than Pro.`,
+    );
+    expect(recommendPlan(needs, answers).recommended).toBe("max");
+    // ⛔ AND ONLY ONE OF THE THREE LINES EVER RENDERS.
+    expect(container.textContent).not.toContain("You asked for no editing");
+    unmount();
+
+    /*
+     * ⛳ AND IT IS SILENT UNDER A PRO RECOMMENDATION, which is the placement
+     * the owner's ruling names: *"under Max, {extraEdits} more edited for you
+     * a month"*. Read back on a Pro pick it printed "Max edits 25 more videos
+     * a month for you than Pro" directly beneath "Pro is the one." — an advert
+     * for the tier we did not choose, in the slot that justifies the one we
+     * did. The FACT is unchanged; only the tier that may say it is.
+     */
+    const proNeeds = { posted: 150, edited: 75, boosted: 30, deals: 2 };
+    const proAnswers = {
+      ...FLOW_DEFAULTS,
+      minutesPerLeg: { ideate: 6, film: 4, edit: 4, post: 6 },
+    };
+    const proRec = recommendPlan(proNeeds, proAnswers);
+    expect(proRec.recommended).toBe("pro");
+    expect(
+      computePlanVideoDay(proAnswers, "max", planEditingBudget(proNeeds, "max"))
+        .editedPerMonth,
+    ).toBeGreaterThan(
+      computePlanVideoDay(proAnswers, "pro", planEditingBudget(proNeeds, "pro"))
+        .editedPerMonth,
+    );
+    const onPro = render(
+      <EarningsFlow initialAnswers={proAnswers} initialNeeds={proNeeds} />,
+    );
+    advanceToPlanBeat();
+    expect(onPro.container.textContent).toContain("Pro is the one.");
+    expect(onPro.container.textContent).not.toContain("Max edits");
+  });
+
+  it("⛳ DRAWS FACEBOOK, AND PRICES THE VIDEO ACROSS ALL FOUR PLATFORMS", () => {
+    /*
+     * Owner, 2026-09-04, on a diagram that showed three marks and priced a
+     * boosted video across three: *"have facebook on there an include it in
+     * calculations"*.
+     *
+     * ⛔ THE COUNT IS NOT ASSERTED AS 4. `BOOSTED_PLATFORMS` is the one source
+     * the diagram, the credit tiles and the recommender all read; pinning a
+     * literal here would be the second platform list the constant exists to
+     * prevent.
+     */
+    const { container } = render(<EarningsFlow />);
+    advanceToPlanBeat();
+    const diagram = container.querySelector("[data-flow-boosted-diagram]")!;
+    const text = diagram.textContent ?? "";
+    for (const mark of ["Instagram", "TikTok", "YouTube", "Facebook"]) {
+      expect(text).toContain(mark);
+    }
+    const credits = creditBreakdown("PRO");
+    expect(credits.platforms).toBe(BOOSTED_PLATFORMS);
+    // The per-video total is the per-platform price times every platform.
+    expect(credits.perBoostedVideo).toBe(
+      credits.perBoostedPlatform * BOOSTED_PLATFORMS,
+    );
+    expect(text).toContain(`${formatCredits(credits.perBoostedVideo)} credits a video`);
+    // …and the recommender prices the same month against the same count.
+    expect(recommendPlan(NEED_DEFAULTS, FLOW_DEFAULTS).platforms).toBe(
+      BOOSTED_PLATFORMS,
     );
   });
   it("withholds the HOURS CLAIM when the answers describe an impossible day", () => {
