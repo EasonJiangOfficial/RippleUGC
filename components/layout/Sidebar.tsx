@@ -81,6 +81,42 @@ import {
 } from "@/lib/org/staff-role-visibility";
 import { CreatorProgramNav } from "@/components/layout/CreatorProgramNav";
 
+/**
+ * The plans that HAVE somewhere to upgrade to, and therefore get the sidebar
+ * upgrade entry. Ascending order matches `enum Plan` (prisma/schema.prisma).
+ *
+ * MAX and ADMIN are absent ON PURPOSE. MAX is the top billable tier and ADMIN
+ * is not a billing tier at all, so an "Upgrade" link on either is a permanent
+ * dead end — worse than no link, because it advertises something that does not
+ * exist. A NEW tier above MAX would have to be added here deliberately; that is
+ * the intended failure mode (no link) rather than a wrong link.
+ *
+ * `string[]` rather than a Prisma `Plan[]` because `PlanData.plan` is the raw
+ * `/api/user/plan` payload, which is a string. LITE is the V2 tier and does not
+ * exist in this branch's `enum Plan` — it is kept so this list stays identical
+ * to the one on `v2/catchup`, and a plan name that never occurs matches
+ * nothing, exactly like the ULTRA tombstone.
+ */
+const UPGRADEABLE_PLANS: readonly string[] = ["FREE", "LITE", "PRO"];
+
+/**
+ * The plans that HAVE a subscription to manage, and therefore get the account
+ * menu's "Manage Subscription" entry rather than a sell.
+ *
+ * ⚠️ MAX WAS MISSING AND THAT IS THE BUG THIS CONSTANT EXISTS TO PREVENT. The
+ * menu tested `userPlan === "PRO" || userPlan === "ADMIN"` inline, so a MAX
+ * creator fell through the whole chain to the final else and was told
+ * **"Subscribe to Pro"** — an offer to downgrade, shown to the top paying tier.
+ * Owner, 2026-08-28: *"the subscribe to pro button is still showing up on my
+ * max local account"*.
+ *
+ * It is deliberately NOT the inverse of {@link UPGRADEABLE_PLANS}: PRO appears
+ * in BOTH, because a PRO creator can both manage a subscription and upgrade to
+ * MAX. Two different questions, two lists, and writing either as `!other` is
+ * how they drift.
+ */
+const SUBSCRIBED_PLANS: readonly string[] = ["PRO", "MAX", "ADMIN"];
+
 type CreatorNavItem = {
   name: string;
   href: string;
@@ -1261,23 +1297,47 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
       {/* Plan CTAs — hidden in the icon rail (no room for the promo cards). */}
       {!collapsed && (
       <>
-      {/* Upgrade to Pro — only for genuine FREE creators. Trial users are on
-          MAX (effectivePlan) and get the "Stay Max" trial block below; expired
-          users get the "Choose your plan" block. Showing "Upgrade to Pro" to a
-          MAX trial user would contradict the trial CTA. Suppressed while the
-          org-workspace (coach) nav is active — coaching is an org-side role
-          with no plan, so creator plan CTAs would only confuse. */}
-      {!isBrand && !coachOnlyNav && userPlan === "FREE" && !isTrialUser && !trialExpired && (
+      {/* Upgrade — for any creator who HAS somewhere to upgrade TO, labelled
+          with the plan they are actually on (owner, 2026-09-05: "make sure a
+          peroson on pro has an upgrade button to upgrade to max").
+
+          WHY IT IS NOT `userPlan === "FREE"` ANY MORE. That gate showed a PRO
+          creator NOTHING — no upgrade control anywhere in the app chrome, even
+          though PRO → MAX is a real, purchasable upgrade
+          (app/api/stripe/checkout/route.ts: "PRO can still upgrade to MAX").
+
+          VISIBILITY IS {@link UPGRADEABLE_PLANS} — FREE, LITE, PRO. MAX and
+          ADMIN are deliberately absent: a permanent dead "Upgrade" link on a
+          top-tier account is worse than no link. `planLoaded` is required
+          because `planData` defaults to FREE and this now PRINTS the plan — an
+          unloaded render would state a plan the user is not on.
+
+          Trial/expired/expiring users keep their own, more specific blocks
+          below ("Stay Max", "Choose your plan", "Regain Pro"); a second generic
+          upgrade CTA alongside one of those would contradict it. Suppressed
+          while the org-workspace (coach) nav is active — coaching is an
+          org-side role with no plan. */}
+      {!isBrand &&
+        !coachOnlyNav &&
+        planLoaded &&
+        !isTrialUser &&
+        !trialExpired &&
+        !isExpiring &&
+        UPGRADEABLE_PLANS.includes(userPlan) && (
         <div className="mx-3 mb-3">
+          <p className="mb-2 text-label font-medium text-themed-dim">
+            Current plan · {userPlan}
+          </p>
           {/* GHOST, not filled. Spec §6: one filled accent element per view,
               and the page's own primary action owns it — a permanently filled
               blue button in the chrome would out-shout every page it frames. */}
           <Link
             href="/pricing"
+            data-testid="sidebar-upgrade"
             className="flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-primary-tint bg-primary-tint px-3 py-2 text-control font-medium text-[var(--color-primary)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] lg:min-h-0"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Upgrade to Pro
+            Upgrade
           </Link>
         </div>
       )}
@@ -1416,7 +1476,19 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
                   )}
                 </Link>
               )}
-              {isBrand ? null : (userPlan === "PRO" || userPlan === "ADMIN") && !isExpiring ? (
+              {/* ⚠️ `!isTrialUser` IS LOAD-BEARING, AND IT IS NEW HERE. The old
+                  inline test was `userPlan === "PRO" || userPlan === "ADMIN"`,
+                  and a trial creator's `effectivePlan` resolves to MAX — so
+                  they never matched it and correctly fell through to "Stay
+                  Max". Widening the test to {@link SUBSCRIBED_PLANS} (which
+                  contains MAX) would have swept them in and offered them
+                  "Manage Subscription", a button that CANNOT work for them:
+                  `trialUser` is defined as trialing AND no Stripe subscription,
+                  so POST /api/stripe/portal answers 404 "No billing account
+                  found" and the click ends in an alert. `trialUser` is exactly
+                  the "has nothing to manage" signal, which is why it is the
+                  right guard rather than a plan test. */}
+              {isBrand ? null : SUBSCRIBED_PLANS.includes(userPlan) && !isTrialUser && !isExpiring ? (
                 <button
                   onClick={async () => {
                     setMenuOpen(false);
