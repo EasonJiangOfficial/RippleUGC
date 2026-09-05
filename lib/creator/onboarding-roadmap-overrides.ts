@@ -136,9 +136,46 @@ export interface CreatorRoadmapStepOverride {
    * checked at resolution time (`resolveCreatorStepMedia` scopes to the
    * platform org). A missing or foreign id renders as no material.
    *
-   * Not a completion signal. Watching the video ticks nothing.
+   * Not a completion signal on its own — see `lessonIds` below, which is what
+   * the builder actually reads.
+   *
+   * ⛳ KEPT, AND STILL WRITTEN BY NOTHING NEW. It is the ONE-LESSON spelling of
+   * `lessonIds`, and every stored blob written before 2026-09-05 uses it. Read
+   * both through {@link stepLessonIds} and never directly, so there is one
+   * answer to "what does this step play" and not two.
    */
   lessonId?: string;
+  /**
+   * THE STEP'S LESSONS, IN THE ORDER THE CREATOR MUST WATCH THEM.
+   *
+   * Owner, 2026-09-05, on the "Set up your UGC deal" row: *"this is boosted vs
+   * normal posting video theres another video on how to set up ugc deals thats
+   * what I was thinking to have, but you can have both videos here"*.
+   *
+   * ⚠️ ORDER IS BEHAVIOUR, NOT PRESENTATION. The second lesson is LOCKED until
+   * the first is finished, and the step's video requirement is met only when
+   * every required lesson has been reached the end of. So a reorder in the
+   * admin picker changes what a creator has to do next, which is why this is a
+   * list and not a set.
+   */
+  lessonIds?: string[];
+}
+
+/**
+ * THE ONE READER OF BOTH LESSON FIELDS — ordered, de-duped, possibly empty.
+ *
+ * `lessonIds` wins when it is present; otherwise the legacy single `lessonId`
+ * is read as a one-element list. Nothing else in the repo may look at either
+ * field directly: two readers is how a step comes to play one video and gate on
+ * another.
+ */
+export function stepLessonIds(
+  override: CreatorRoadmapStepOverride | undefined,
+): string[] {
+  if (override?.lessonIds && override.lessonIds.length > 0) return override.lessonIds;
+  return typeof override?.lessonId === "string" && override.lessonId.length > 0
+    ? [override.lessonId]
+    : [];
 }
 
 export interface CreatorRoadmapOverrides {
@@ -294,6 +331,21 @@ export function parseCreatorRoadmapOverrides(raw: unknown): CreatorRoadmapOverri
       // are checked where the database is, in `resolveCreatorStepMedia`.
       const lessonId = text(v.lessonId, CREATOR_ROADMAP_LESSON_ID_MAX);
       if (lessonId) step.lessonId = lessonId;
+      // ORDER-STABLE AND DE-DUPED. A repeated id would give the step two rows
+      // for one lesson, the second of which could never unlock (it waits on
+      // itself). Shape only, same as `lessonId`: existence and ownership are
+      // checked where the database is.
+      if (Array.isArray(v.lessonIds)) {
+        const seen = new Set<string>();
+        const ids: string[] = [];
+        for (const raw of v.lessonIds) {
+          const id = text(raw, CREATOR_ROADMAP_LESSON_ID_MAX);
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          ids.push(id);
+        }
+        if (ids.length > 0) step.lessonIds = ids;
+      }
       // An entry with no surviving field is not an override — drop it, so a
       // saved-then-fully-reset step leaves no residue in the stored blob.
       if (Object.keys(step).length > 0) steps[id] = step;

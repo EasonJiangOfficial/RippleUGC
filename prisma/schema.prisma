@@ -1239,6 +1239,25 @@ model CreatorOnboardingStepProgress {
   /// so there is one wall-clock anti-skip rule in the product, not two.
   videoWatchedAt DateTime?
 
+  /// WHICH of this step's lessons the creator has reached the end of.
+  ///
+  /// Owner, 2026-09-05, on the "Set up your UGC deal" row: *"this is boosted vs
+  /// normal posting video theres another video on how to set up ugc deals thats
+  /// what I was thinking to have, but you can have both videos here"* — so a
+  /// step carries an ORDERED LIST of lessons, and its video requirement is
+  /// satisfied only when EVERY required lesson has been finished, in order.
+  ///
+  /// ⚠️ `videoWatchedAt` ABOVE IS NOT REPLACED, AND THE PAIR IS NOT REDUNDANT.
+  /// That column is the STEP's gate ("the video requirement is met"); this one
+  /// is the per-LESSON detail that decides which lesson unlocks next. A row
+  /// written before this column existed has `videoWatchedAt` set and this array
+  /// empty, which the builder reads as "every lesson on this step is watched"
+  /// — the one compatibility rule, stated in `buildCreatorOnboardingRoadmap`.
+  ///
+  /// A scalar list rather than a join table: it is read only through its own
+  /// step row, never queried across users, and it is at most a handful of ids.
+  watchedLessonIds String[] @default([])
+
   /// WHEN the creator ticked this step off by hand. MANUAL mode only: the
   /// complete route refuses a SYSTEM creator outright, so this column can never
   /// stand in for a live predicate or satisfy a nav gate.

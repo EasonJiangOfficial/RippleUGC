@@ -34,24 +34,35 @@ import {
 } from "@/lib/creator/onboarding-step-video";
 
 async function postHandler(
-  _req: Request,
+  req: Request,
   ctx: { params: Promise<{ stepId: string }> },
 ) {
   const { stepId } = await ctx.params;
-  const resolved = await resolveCreatorStepVideo(stepId);
+  // `{ lessonId }` names which lesson on the step. Absent ⇒ the first one, the
+  // only thing a step could carry before 2026-09-05. A malformed body is not an
+  // error here: it simply names no lesson.
+  const body = (await req.json().catch(() => null)) as { lessonId?: unknown } | null;
+  const wanted = typeof body?.lessonId === "string" ? body.lessonId : null;
+  const resolved = await resolveCreatorStepVideo(stepId, wanted);
   if (!resolved.ok) return resolved.response;
   const readOnly = refuseImpersonatedWrite(resolved.ctx);
   if (readOnly) return readOnly;
   const { userId, lessonId, lesson, progress, step } = resolved.ctx;
 
   const now = new Date();
+  // Every lesson on this step that is finished ONCE this one is — see
+  // `markStepVideoWatched`, which explains why the whole set is written.
+  const watchedIds = [
+    ...(step.videos ?? []).filter((v) => v.watchedAt !== null).map((v) => v.lessonId),
+    lessonId,
+  ];
 
   // Already finished — idempotent. Deliberately BEFORE the gate: a creator who
   // finished and then scrubbed back must never be re-gated out of a completion
   // they already earned. Still stamps the STEP, because the lesson may have
   // been finished through a different step (or before this feature shipped).
   if (progress.finished) {
-    await markStepVideoWatched(userId, stepId, now);
+    await markStepVideoWatched(userId, stepId, watchedIds, now);
     return NextResponse.json({ finished: true, alreadyFinished: true });
   }
 
@@ -80,12 +91,13 @@ async function postHandler(
     where: { lessonId, userId, watchedAt: null },
     data: { watchedAt: now },
   });
-  await markStepVideoWatched(userId, stepId, now);
+  await markStepVideoWatched(userId, stepId, watchedIds, now);
 
   return NextResponse.json({
     finished: true,
     alreadyFinished: false,
     stepId: step.id,
+    lessonId,
   });
 }
 

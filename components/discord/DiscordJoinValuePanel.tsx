@@ -24,11 +24,23 @@
  * meant to avoid, so each is its own state with its own sentence, straight from
  * the server (`lib/discord/creator-join-gate.ts`).
  *
- * ═══ NOTHING IS REBUILT ════════════════════════════════════════════════════
- * The blocked state reuses `AutoEditGateNoticeBody` verbatim — the gate this
- * panel receives is a structural superset of `AutoEditGatePayload`, and that
- * component's `not_linked` → link-route vs `not_in_guild` → invite branch is
- * exactly the logic this needs. No second copy of it exists.
+ * ═══ THE ROW CARRIES A BUTTON IN EVERY STATE (owner, 2026-09-05) ═══════════
+ * Verbatim: not linked → *"Connect Discord"*; linked but not in the server →
+ * *"Join the Ripple Discord"*; joined with channels open → *"Reconnect
+ * Discord"* beside *"Open your Discord channel"*.
+ *
+ * ⛳ THAT LAST STATE IS WHY THE ACTIONS ARE OWNED HERE RATHER THAN DELEGATED TO
+ * `AutoEditGateNoticeBody`, WHICH THIS PANEL USED TO RENDER. That component
+ * returns NULL for an allowed gate — correct for an auto-edit gate, which has
+ * nothing to say once it opens, and wrong for a roadmap row, which must still
+ * offer the way back in when a creator's link has gone stale. Owner, same day:
+ * *"dont mark it as done on the max account I need to reconnect to the
+ * discord."* A joined creator with no button is exactly the dead end that
+ * report describes. The gate's own `actionLabel` is not used for the same
+ * reason: it says "Join the Discord", and the owner named these words.
+ *
+ * The refusal SENTENCE is still the server's, verbatim (`gate.message`), and
+ * the "we could not check" retry is still a retry, not a join.
  *
  * ═══ DESIGN (docs/design/ripple-v2-visual-spec.md) ═════════════════════════
  * Radius 0. Depth is structural: a 1px hairline frame plus a 2px inset edge in
@@ -38,7 +50,7 @@
  * Semantic tokens only, so both themes are correct by construction.
  */
 import { DiscordIcon } from "@/components/ui/PlatformIcon";
-import { AutoEditGateNoticeBody } from "./AutoEditGateNotice";
+import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
 import type { CreatorDiscordJoinGateView } from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
@@ -120,17 +132,89 @@ export function resolveJoinStatus(gate: CreatorDiscordJoinGateView): JoinStatusL
  * you in, did the channels open) and the way forward.
  */
 
+/** One action on the panel's footer row. Off-site links open in a new tab. */
+interface JoinAction {
+  readonly key: string;
+  readonly href: string;
+  readonly label: string;
+  readonly external: boolean;
+}
+
+/**
+ * WHAT THE CREATOR CAN PRESS, IN EVERY STATE — pure, and exported so the
+ * branch is asserted directly rather than through a DOM.
+ *
+ * ⚠️ THE LINK ROUTE IS IN-TAB AND THE INVITE IS NOT, and that is not a style
+ * choice: `/api/oauth/discord/link` is our own redirect and its callback has to
+ * land back in this tab, while `discord.gg/...` is somebody else's site.
+ *
+ * `channelUrl` is null on every deployment where the provisioning sweep has not
+ * opened the creator's room yet, and a null one renders NO button rather than a
+ * `discord.com/channels/null/null` — the dead link `resolveSupportDestination`
+ * already refuses to build.
+ */
+export function resolveJoinActions(
+  gate: CreatorDiscordJoinGateView,
+  channelUrl?: string | null,
+): JoinAction[] {
+  if (!gate.allowed) {
+    // "We could not check" is not a state anyone can act their way out of; the
+    // panel offers `Try again` instead, below.
+    if (!gate.userActionable) return [];
+    return gate.reason === "not_linked"
+      ? [
+          {
+            key: "connect",
+            href: DISCORD_LINK_START_PATH,
+            label: "Connect Discord",
+            external: false,
+          },
+        ]
+      : [
+          {
+            key: "join",
+            href: gate.joinUrl,
+            label: "Join the Ripple Discord",
+            external: true,
+          },
+        ];
+  }
+  // JOINED. The relink comes first because it is the one that fixes something:
+  // owner, 2026-09-05, *"I need to reconnect to the discord"*.
+  const actions: JoinAction[] = [
+    {
+      key: "reconnect",
+      href: DISCORD_LINK_START_PATH,
+      label: "Reconnect Discord",
+      external: false,
+    },
+  ];
+  if (typeof channelUrl === "string" && channelUrl.length > 0) {
+    actions.push({
+      key: "channel",
+      href: channelUrl,
+      label: "Open your Discord channel",
+      external: true,
+    });
+  }
+  return actions;
+}
+
 export function DiscordJoinValuePanel({
   gate,
+  channelUrl,
   onRetry,
 }: {
   /** The server's answer. Null while unknown: render nothing, claim nothing. */
   gate: CreatorDiscordJoinGateView | null;
+  /** Deep link into this creator's own private support channel, or null. */
+  channelUrl?: string | null;
   onRetry?: () => void;
 }) {
   if (gate === null) return null;
   const status = resolveJoinStatus(gate);
   const color = TONE_COLOR[status.tone];
+  const actions = resolveJoinActions(gate, channelUrl);
 
   return (
     <section
@@ -175,26 +259,49 @@ export function DiscordJoinValuePanel({
         </p>
       )}
 
-      {/* ── The way forward, when there is one. Renders NOTHING for a member
-             whose channels are open, because there is nothing left to do.
-             `AutoEditGateNoticeBody` brings its own frame, so this wrapper adds
-             only the separating rule and the padding. ── */}
+      {/* ── The refusal sentence, verbatim from the server. Only when the gate
+             is closed: the joined path already printed its own detail above. ── */}
       {!gate.allowed && (
-        <div
+        <p
           data-testid="discord-join-status-detail"
-          className="border-t border-[var(--hairline)] p-3.5"
+          className="border-t border-[var(--hairline)] p-3.5 text-body-sm text-themed-muted"
         >
-          {/* ⚠️ FRAMELESS HERE, AND THAT IS NOT A PREFERENCE. The body brings
-                 its own hairline box and its own 2px warning inset edge — the
-                 same two things this panel already draws around it. Nested, it
-                 read as a box inside an identical box, which got twice as loud
-                 on 2026-09-05 when the panel moved INSIDE the Discord step's
-                 accordion row. The panel is the frame; the body is its content. */}
-          <AutoEditGateNoticeBody
-            gate={gate}
-            onRetry={onRetry}
-            className="border-0 p-0 shadow-none"
-          />
+          {gate.message}
+        </p>
+      )}
+
+      {/* ── THE WAY FORWARD, IN EVERY STATE. See `resolveJoinActions`: the
+             joined row keeps "Reconnect Discord" because a creator whose link
+             has gone stale has nowhere else to fix it. ── */}
+      {(actions.length > 0 || (!gate.allowed && !gate.userActionable && onRetry)) && (
+        <div
+          data-testid="discord-join-actions"
+          className="flex flex-wrap items-center gap-2 border-t border-[var(--hairline)] p-3.5"
+        >
+          {actions.map((action) => (
+            <a
+              key={action.key}
+              href={action.href}
+              data-testid={`discord-join-action-${action.key}`}
+              {...(action.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+              className="inline-flex h-8 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 text-control text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
+            >
+              {/* currentColor, not Discord blurple: this lane is under a
+                  semantic-tokens-only rule, and the mark reads as Discord from
+                  its shape alone at 14px. */}
+              <DiscordIcon className="h-3.5 w-3.5" />
+              {action.label}
+            </a>
+          ))}
+          {!gate.allowed && !gate.userActionable && onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex h-8 items-center border border-[var(--border-strong)] px-2.5 text-control text-themed-muted transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] hover:text-themed"
+            >
+              Try again
+            </button>
+          )}
         </div>
       )}
     </section>

@@ -27,11 +27,16 @@ import {
 } from "@/lib/creator/onboarding-step-video";
 
 async function getHandler(
-  _req: Request,
+  req: Request,
   ctx: { params: Promise<{ stepId: string }> },
 ) {
   const { stepId } = await ctx.params;
-  const resolved = await resolveCreatorStepVideo(stepId);
+  // ⛳ `?lessonId=` NAMES WHICH LESSON ON THE STEP (2026-09-05). Absent ⇒ the
+  // first one, which is what every caller meant while a step could only carry
+  // one. The roadmap — not this parameter — decides whether it may be played:
+  // a lesson whose predecessor is unfinished is refused 403 by the resolver.
+  const lessonId = new URL(req.url).searchParams.get("lessonId");
+  const resolved = await resolveCreatorStepVideo(stepId, lessonId);
   if (!resolved.ok) return resolved.response;
   const { lesson, progress, required, platformOrgId } = resolved.ctx;
 
@@ -75,6 +80,7 @@ async function getHandler(
     maxPositionSec: progress.maxPositionSec,
     finished: progress.finished,
     required,
+    lessonId: lesson.id,
   });
 }
 

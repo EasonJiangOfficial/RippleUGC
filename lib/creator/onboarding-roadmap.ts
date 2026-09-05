@@ -19,10 +19,11 @@ import {
   isDiscordJoinConfigured,
 } from "@/lib/discord/creator-join-gate";
 import { getPartnerCallBookingUrl, getSiteSettings } from "@/lib/site-settings";
-import { parseCreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
+import { parseCreatorRoadmapOverrides, stepLessonIds } from "@/lib/creator/onboarding-roadmap-overrides";
 import { resolvePartnerCallState } from "@/lib/creator/partner-call";
 import { BOOSTED_CAMPAIGN_WHERE } from "@/lib/plan/boosted-campaigns";
 import { platformCourseOrgId } from "@/lib/editor/course-access";
+import { discordChannelUrl } from "@/lib/discord/support-link";
 import { createSignedDownloadUrl } from "@/lib/storage";
 
 export * from "@/lib/creator/onboarding-roadmap-shared";
@@ -290,7 +291,17 @@ export async function loadCreatorOnboardingSignals(userId: string) {
       (prisma.creatorOnboardingStepProgress
         ?.findMany({
           where: { userId },
-          select: { stepId: true, videoWatchedAt: true, manualCompletedAt: true },
+          select: {
+            stepId: true,
+            videoWatchedAt: true,
+            manualCompletedAt: true,
+            // ⛳ PER-LESSON, for a step that carries more than one (owner,
+            // 2026-09-05: *"you can have both videos here"*). An EMPTY array
+            // beside a set `videoWatchedAt` is the pre-2026-09-05 row shape and
+            // the builder reads it as "all of them" — see the column's own
+            // docblock and `stepVideos`.
+            watchedLessonIds: true,
+          },
         })
         .catch(() => []) ?? []),
     ]);
@@ -338,7 +349,11 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     stepProgress: Object.fromEntries(
       stepProgressRows.map((row) => [
         row.stepId,
-        { videoWatchedAt: row.videoWatchedAt, manualCompletedAt: row.manualCompletedAt },
+        {
+          videoWatchedAt: row.videoWatchedAt,
+          manualCompletedAt: row.manualCompletedAt,
+          watchedLessonIds: row.watchedLessonIds ?? [],
+        },
       ]),
     ),
     requiresDrive,
@@ -430,30 +445,43 @@ function lessonLinks(raw: unknown): { label: string; url: string }[] {
  */
 export async function resolveCreatorStepMedia(
   overrides: CreatorRoadmapOverrides,
-  /**
-   * THE STEPS THIS CREATOR IS ALLOWED TO SEE MATERIAL FOR — everything the
-   * sequence walk marked `done` or `current`.
-   *
-   * ⛳ THIS IS THE "CAN'T WATCH AHEAD" RULE, ENFORCED WHERE THE URL IS MINTED.
-   * Owner, 2026-09-04: *"The video should be gated sequentially to make sure
-   * that they can't watch ahead."* A signed Supabase URL is a bearer token: once
-   * it is in the payload the video is watchable, whatever the UI renders. So a
-   * LOCKED step's asset is never signed at all — not hidden, not omitted from
-   * the DOM, not signed. The play route enforces the same rule for the
-   * per-request URL; this is the roadmap payload's half.
-   *
-   * OPTIONAL, and absent means EVERY step — which is what the admin-side and
-   * fixture callers want, and is byte-identical to this function's behaviour
-   * before the sequence existed.
-   */
-  allowedStepIds?: ReadonlySet<string>,
-): Promise<Map<string, CreatorStepMedia>> {
-  const byStep = new Map<string, CreatorStepMedia>();
+  opts?: {
+    /**
+     * THE STEPS WHOSE ASSETS MAY BE SIGNED — everything the sequence walk
+     * marked `done` or `current`.
+     *
+     * ⛳ THIS IS THE "CAN'T WATCH AHEAD" RULE, ENFORCED WHERE THE URL IS MINTED.
+     * Owner, 2026-09-04: *"The video should be gated sequentially to make sure
+     * that they can't watch ahead."* A signed Supabase URL is a bearer token:
+     * once it is in the payload the video is watchable, whatever the UI
+     * renders. So a LOCKED step's asset is never signed at all.
+     *
+     * ⚠️ IT IS "SIGN", NOT "RESOLVE", SINCE 2026-09-05, AND THE DIFFERENCE IS
+     * THE COURSE PAGE. Owner: the course page lists every step's lessons and
+     * *"locked steps' lessons show a padlock"* — which needs the lesson's TITLE
+     * and DURATION, neither of which is a secret and neither of which is a URL.
+     * So a step outside this set still comes back, with every signed field
+     * null. Absent means sign everything, which is what the admin-side and
+     * fixture callers want.
+     */
+    readonly sign?: ReadonlySet<string>;
+    /**
+     * RESOLVE ONLY THESE STEPS. Absent means all of them. The creator loader
+     * passes the non-SKIPPED steps: a step this creator's plan skips
+     * (`editing` and `credits` on LITE) is not theirs to watch at all, and the
+     * creator video routes already answer 404 `step_not_found` for it.
+     */
+    readonly only?: ReadonlySet<string>;
+  },
+): Promise<Map<string, CreatorStepMedia[]>> {
+  const byStep = new Map<string, CreatorStepMedia[]>();
 
+  // ⚠️ ORDERED, AND THE ORDER IS THE STEP'S. `stepLessonIds` is the one reader
+  // of `lessonIds` / the legacy `lessonId`, so the roadmap row, this payload
+  // and the builder's own `videos` list can never disagree about the sequence.
   const wanted = Object.entries(overrides.steps ?? {})
-    .map(([stepId, o]) => [stepId, o.lessonId] as const)
-    .filter((pair): pair is readonly [string, string] => typeof pair[1] === "string")
-    .filter(([stepId]) => allowedStepIds === undefined || allowedStepIds.has(stepId));
+    .map(([stepId, o]) => [stepId, stepLessonIds(o)] as const)
+    .filter(([stepId, ids]) => ids.length > 0 && (opts?.only === undefined || opts.only.has(stepId)));
   if (wanted.length === 0) return byStep;
 
   try {
@@ -462,7 +490,7 @@ export async function resolveCreatorStepMedia(
 
     const lessons = await prisma.lesson.findMany({
       where: {
-        id: { in: [...new Set(wanted.map(([, lessonId]) => lessonId))] },
+        id: { in: [...new Set(wanted.flatMap(([, ids]) => ids))] },
         // THE TENANT BOUNDARY — a community (member) lesson id must not land
         // on every creator's roadmap.
         module: { course: { brandId: platformOrgId } },
@@ -480,9 +508,33 @@ export async function resolveCreatorStepMedia(
       },
     });
 
-    const mediaByLesson = new Map<string, CreatorStepMedia>();
+    // ONE signed projection per lesson, built only for the lessons at least one
+    // SIGNABLE step points at. A lesson nothing may play is never signed, so
+    // the signing cost tracks what the creator can actually open.
+    const signable = new Set(
+      wanted
+        .filter(([stepId]) => opts?.sign === undefined || opts.sign.has(stepId))
+        .flatMap(([, ids]) => ids),
+    );
+
+    const signedByLesson = new Map<string, CreatorStepMedia>();
+    const lockedByLesson = new Map<string, CreatorStepMedia>();
     await Promise.all(
       lessons.map(async (l) => {
+        // The padlocked projection: what a lesson IS, with nothing it holds.
+        // No URL, no notes, no links, no library files — a title, a length and
+        // the fact that it exists.
+        lockedByLesson.set(l.id, {
+          lessonId: l.id,
+          title: l.title,
+          videoUrl: null,
+          durationSec: l.durationSec,
+          pdfUrl: null,
+          textContent: null,
+          links: [],
+          resources: [],
+        });
+        if (!signable.has(l.id)) return;
         const playback = resolveLessonVideoPlayback(l);
         const [videoUrl, pdfUrl, resources] = await Promise.all([
           playback.path
@@ -491,7 +543,7 @@ export async function resolveCreatorStepMedia(
           l.pdfPath ? createSignedDownloadUrl(l.pdfPath).catch(() => null) : Promise.resolve(null),
           projectAttachedOrgResources(l.orgResources, { sign: true }).catch(() => []),
         ]);
-        mediaByLesson.set(l.id, {
+        signedByLesson.set(l.id, {
           lessonId: l.id,
           title: l.title,
           videoUrl,
@@ -510,15 +562,49 @@ export async function resolveCreatorStepMedia(
       }),
     );
 
-    for (const [stepId, lessonId] of wanted) {
-      const media = mediaByLesson.get(lessonId);
-      if (media) byStep.set(stepId, media);
+    for (const [stepId, lessonIds] of wanted) {
+      const maySign = opts?.sign === undefined || opts.sign.has(stepId);
+      const media = lessonIds
+        .map((id) => (maySign ? signedByLesson.get(id) : lockedByLesson.get(id)))
+        .filter((m): m is CreatorStepMedia => m !== undefined);
+      if (media.length > 0) byStep.set(stepId, media);
     }
   } catch {
     return new Map();
   }
 
   return byStep;
+}
+
+/**
+ * The deep link into this creator's own private Discord support channel, or
+ * null. Owner, 2026-09-05: the joined Discord row offers *"Open your Discord
+ * channel"*.
+ *
+ * ⚠️ ONLY FOR A CONFIRMED MEMBER, and only ever null otherwise. Offering the
+ * room to somebody who is not in the server is a link that 404s inside Discord.
+ *
+ * ⚠️ ITS OWN GUARDED QUERY, for the reason `app/support/page.tsx` states at
+ * length: `DiscordMemberProvision` is in the schema but does not exist in every
+ * live database, and this loader backs `redirectIfCreatorNavLocked`. A missing
+ * table must cost one button, never a page.
+ */
+async function resolveCreatorDiscordChannelUrl(
+  userId: string,
+  joined: boolean,
+): Promise<string | null> {
+  if (!joined) return null;
+  try {
+    const provision = await prisma.discordMemberProvision.findFirst({
+      where: { userId, supportChannelId: { not: null } },
+      select: { guildId: true, supportChannelId: true },
+      orderBy: { provisionedAt: "desc" },
+    });
+    if (!provision?.guildId || !provision.supportChannelId) return null;
+    return discordChannelUrl(provision.guildId, provision.supportChannelId);
+  } catch {
+    return null;
+  }
 }
 
 export async function getCreatorOnboardingRoadmap(userId: string): Promise<CreatorOnboardingRoadmap> {
@@ -553,6 +639,17 @@ export async function getCreatorOnboardingRoadmap(userId: string): Promise<Creat
       .filter((s) => (s.state ?? "current") !== "locked" && !s.skipped)
       .map((s) => s.id),
   );
-  const mediaByStep = await resolveCreatorStepMedia(overrides, unlockedStepIds);
-  return { ...attachMediaToRoadmap(roadmap, mediaByStep), display };
+  // ⛳ RESOLVED FOR EVERY STEP THIS CREATOR HAS, SIGNED ONLY FOR THE UNLOCKED
+  // ONES (2026-09-05). The course page lists a locked step's lessons behind a
+  // padlock, which needs their titles; nothing about that hands out a URL.
+  const ownStepIds = new Set(roadmap.steps.filter((s) => !s.skipped).map((s) => s.id));
+  const [mediaByStep, channelUrl] = await Promise.all([
+    resolveCreatorStepMedia(overrides, { sign: unlockedStepIds, only: ownStepIds }),
+    resolveCreatorDiscordChannelUrl(userId, roadmap.discord?.allowed === true),
+  ]);
+  return {
+    ...attachMediaToRoadmap(roadmap, mediaByStep),
+    discordChannelUrl: channelUrl,
+    display,
+  };
 }

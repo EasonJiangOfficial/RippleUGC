@@ -3,15 +3,17 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Map as MapIcon, Check, ChevronDown, Lock } from "lucide-react";
+import { Map as MapIcon, Check, ChevronDown, Lock, PlayCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
 import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
 import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
-import { CreatorStepMediaBlock } from "./CreatorStepMediaBlock";
-import { CreatorStepVideo } from "./CreatorStepVideo";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
+import {
+  creatorRoadmapCourseHref,
+  formatLessonDuration,
+} from "@/lib/creator/onboarding-roadmap-shared";
 import type {
   CreatorOnboardingRoadmap,
   CreatorOnboardingStep,
@@ -380,32 +382,20 @@ export function CreatorOnboardingRoadmapCard({
                       <div className="space-y-3 pb-4 pl-7">
                         <p className="text-sm text-themed-muted">{step.description}</p>
 
-                        {/* ⛔ NO PLAYER ON A LOCKED ROW — and no play URL
-                            requested for one either. `open` is false whenever
-                            the row is locked, so this subtree never mounts.
-                            That is the client half of "can't watch ahead"; the
-                            server half is the 403 in the play route. */}
-                        {step.video && (
-                          <CreatorStepVideo
-                            stepId={step.id}
-                            video={step.video}
-                            onFinished={reload}
-                          />
-                        )}
+                        {/* ⛔ NO PLAYER IN A ROADMAP ROW, IN ANY STATE. Owner,
+                            2026-09-05: *"I was thinking htey click on the video
+                            and it takes them to a page with course videos for
+                            how to use ripple."* So the row carries the POSTERS
+                            and /roadmap/course carries the player. That also
+                            retires the two-players-of-one-lesson problem the
+                            old `showVideo` prop existed to dodge: there is
+                            exactly one player for a lesson now, and it is on
+                            the course page.
 
-                        {/* The lesson's OTHER material (PDF, notes, links,
-                            library files). Its own video is suppressed when the
-                            step has a gating one, so the row never shows two
-                            players of the same lesson. */}
-                        {step.media && (
-                          <CreatorStepMediaBlock
-                            media={step.media}
-                            showVideo={!step.video}
-                          />
-                        )}
-                        {!step.media && step.mediaUrl && (
-                          <RoadmapStepMedia url={step.mediaUrl} title={step.title} />
-                        )}
+                            The legacy raw-URL `mediaUrl` moved with it — it
+                            rendered a `<video>` of its own, which is the very
+                            thing this row must not contain. */}
+                        <StepLessonPosters step={step} />
 
                         {/* ── THE JOIN STEP'S ARGUMENT, IN ITS OWN ROW ──────
                             Owner, 2026-09-05, on a /roadmap screenshot: *"There
@@ -424,7 +414,11 @@ export function CreatorOnboardingRoadmapCard({
                             the plain Start link stays as the fallback and the
                             row is never left with no way forward. */}
                         {step.id === "discord" && roadmap.discord && (
-                          <DiscordJoinValuePanel gate={roadmap.discord} onRetry={reload} />
+                          <DiscordJoinValuePanel
+                            gate={roadmap.discord}
+                            channelUrl={roadmap.discordChannelUrl}
+                            onRetry={reload}
+                          />
                         )}
 
                         <div className="flex flex-wrap items-center gap-3">
@@ -482,57 +476,75 @@ export function CreatorOnboardingRoadmapCard({
   );
 }
 
-function mediaKind(url: string): "video" | "image" | "link" {
-  try {
-    const parsed = new URL(url);
-    const host = parsed.hostname.replace(/^www\./, "");
-    if (host === "youtube.com" || host === "youtu.be" || host === "vimeo.com") {
-      return "video";
-    }
-    const path = parsed.pathname.toLowerCase();
-    if (/\.(mp4|webm|mov)$/.test(path)) return "video";
-    if (/\.(png|jpe?g|webp|gif)$/.test(path)) return "image";
-  } catch {
-    return "link";
-  }
-  return "link";
-}
-
-function RoadmapStepMedia({ url, title }: { url: string; title: string }) {
-  const kind = mediaKind(url);
-  if (kind === "image") {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={url}
-        alt=""
-        data-testid="roadmap-step-media"
-        className="max-h-40 w-full rounded-lg object-cover"
-      />
-    );
-  }
-  if (kind === "video") {
-    return (
-      <video
-        src={url}
-        controls
-        preload="metadata"
-        data-testid="roadmap-step-media"
-        className="max-h-40 w-full rounded-lg"
-      >
-        Watch {title}
-      </video>
-    );
-  }
+/**
+ * THE STEP'S LESSONS AS POSTERS, LINKING TO WHERE THEY PLAY.
+ *
+ * Owner, 2026-09-05: *"I was thinking htey click on the video and it takes them
+ * to a page with course videos for how to use ripple."*
+ *
+ * ⛔ THERE IS NO `<video>` HERE, AND THAT IS THE POINT RATHER THAN AN
+ * OVERSIGHT. A muted, controls-less player would still be a player: it would
+ * request the signed asset on mount for every open row, and it would give a
+ * creator a second place to watch a lesson whose finish only counts in one.
+ * The poster is a titled tile with a play glyph and the length.
+ *
+ * `media` is absent whenever the admin attached nothing, or resolution failed;
+ * `videos` without `media` is a step whose lesson row has gone. Both render
+ * nothing, exactly as the row did before any material existed.
+ */
+function StepLessonPosters({ step }: { step: CreatorOnboardingStep }) {
+  const media = step.media ?? [];
+  if (media.length === 0) return null;
+  const videos = step.videos ?? [];
   return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-testid="roadmap-step-media"
-      className="inline-block text-xs font-medium text-[var(--color-primary)] hover:opacity-80"
-    >
-      Open media
-    </a>
+    <ul data-testid={`step-lesson-posters-${step.id}`} className="space-y-2">
+      {media.map((lesson) => {
+        // A lesson with no entry in `videos` cannot be locked by an entry that
+        // is not there — absent reads as open, the fail-open direction this
+        // whole module uses.
+        const video = videos.find((v) => v.lessonId === lesson.lessonId) ?? null;
+        const locked = stateOf(step) === "locked" || video?.locked === true;
+        const watched = video?.watchedAt != null;
+        return (
+          <li key={lesson.lessonId}>
+            <Link
+              href={creatorRoadmapCourseHref(step.id)}
+              data-testid={`step-lesson-poster-${lesson.lessonId}`}
+              data-locked={locked ? "true" : undefined}
+              data-watched={watched ? "true" : undefined}
+              className="flex items-center gap-3 border border-[var(--hairline)] bg-[var(--surface)] p-3 transition-colors duration-state ease-state hover:border-[var(--border-strong)]"
+            >
+              <span
+                aria-hidden="true"
+                className="flex h-10 w-16 shrink-0 items-center justify-center border border-[var(--hairline)] bg-[var(--surface-secondary)]"
+              >
+                {locked ? (
+                  <Lock className="h-4 w-4 text-themed-dim" />
+                ) : watched ? (
+                  <Check className="h-4 w-4 text-[var(--color-success)]" />
+                ) : (
+                  <PlayCircle className="h-4 w-4 text-[var(--color-primary)]" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm text-themed">{lesson.title}</span>
+                <span className="mt-0.5 block font-mono text-micro uppercase text-themed-dim">
+                  {locked
+                    ? "Locked"
+                    : watched
+                      ? "Watched"
+                      : "Watch on How to use Ripple"}
+                  {lesson.durationSec !== null && (
+                    <span className="ml-2 tabular-nums">
+                      {formatLessonDuration(lesson.durationSec)}
+                    </span>
+                  )}
+                </span>
+              </span>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

@@ -13,17 +13,23 @@ import type { CreatorStepVideo as CreatorStepVideoInfo } from "@/lib/creator/onb
  * you can just complete the video."* and *"The video should be gated
  * sequentially to make sure that they can't watch ahead."*
  *
+ * ═══ WHERE IT IS MOUNTED (owner, 2026-09-05) ════════════════════════════════
+ * ON /roadmap/course ONLY. Verbatim: *"I was thinking htey click on the video
+ * and it takes them to a page with course videos for how to use ripple."* The
+ * roadmap row carries the POSTER and links here; nothing plays in a checklist
+ * row any more.
+ *
  * ═══ WHY THE URL IS FETCHED HERE AND NOT READ OFF THE ROADMAP ═══════════════
- * `CreatorOnboardingStep.video` deliberately carries NO url (see its docblock).
- * The playable link is minted per request by
- * `GET /api/creator/onboarding-roadmap/steps/[stepId]/video/play`, which
- * refuses a LOCKED step 403. That refusal IS the "can't watch ahead" rule, and
+ * `CreatorOnboardingStep.videos` deliberately carries NO url (see its
+ * docblock). The playable link is minted per request by
+ * `GET /api/creator/onboarding-roadmap/steps/[stepId]/video/play?lessonId=...`,
+ * which refuses a LOCKED step — and a lesson whose predecessor on the same step
+ * is unfinished — with a 403. That refusal IS the "can't watch ahead" rule, and
  * it only works because the payload never carries a link.
  *
- * This component is therefore mounted ONLY by an open, non-locked row — see
- * `CreatorOnboardingRoadmapCard`. A locked row renders no player, so the play
- * URL is never even requested for one. Both halves are asserted:
- * `components/creator/__tests__/CreatorOnboardingRoadmapCard.component.test.tsx`.
+ * This component is therefore mounted ONLY for a lesson the course page has
+ * already decided is playable. A locked one renders a padlock, so the play URL
+ * is never even requested for it.
  *
  * ═══ THE THREE CALLS, AND WHY THERE ARE THREE ═══════════════════════════════
  *  1. `play`     — the signed url plus the resume point and the high-water mark.
@@ -58,6 +64,13 @@ interface PlayPayload {
   required: boolean;
 }
 
+/**
+ * `?lessonId=` on every call. A step can carry more than one lesson since
+ * 2026-09-05 (owner: *"you can have both videos here"*), so "the step's video"
+ * is no longer a thing a route can guess.
+ */
+const withLesson = (lessonId: string) => `?lessonId=${encodeURIComponent(lessonId)}`;
+
 export function CreatorStepVideo({
   stepId,
   video,
@@ -68,6 +81,7 @@ export function CreatorStepVideo({
   /** Called once the server has accepted the finish. Re-fetches the roadmap. */
   onFinished: () => void;
 }) {
+  const lessonId = video.lessonId;
   const [play, setPlay] = useState<PlayPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Seeded from the roadmap so a step whose video was already watched renders
@@ -84,7 +98,8 @@ export function CreatorStepVideo({
     (async () => {
       try {
         const res = await fetch(
-          `/api/creator/onboarding-roadmap/steps/${encodeURIComponent(stepId)}/video/play`,
+          `/api/creator/onboarding-roadmap/steps/${encodeURIComponent(stepId)}/video/play` +
+            withLesson(lessonId),
         );
         const body = (await res.json().catch(() => null)) as
           | (PlayPayload & { error?: string })
@@ -104,7 +119,7 @@ export function CreatorStepVideo({
     return () => {
       live = false;
     };
-  }, [stepId]);
+  }, [stepId, lessonId]);
 
   const ping = useCallback(
     async (positionSec: number) => {
@@ -114,7 +129,10 @@ export function CreatorStepVideo({
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ positionSec: Math.max(0, Math.floor(positionSec)) }),
+            body: JSON.stringify({
+              positionSec: Math.max(0, Math.floor(positionSec)),
+              lessonId,
+            }),
           },
         );
       } catch {
@@ -122,7 +140,7 @@ export function CreatorStepVideo({
         // carries the same playhead. Only `finish` reports failure.
       }
     },
-    [stepId],
+    [stepId, lessonId],
   );
 
   const handleEnded = useCallback(
@@ -135,7 +153,11 @@ export function CreatorStepVideo({
       try {
         const res = await fetch(
           `/api/creator/onboarding-roadmap/steps/${encodeURIComponent(stepId)}/video/finish`,
-          { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ lessonId }),
+          },
         );
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         if (res.ok) {
@@ -151,12 +173,12 @@ export function CreatorStepVideo({
         finishing.current = false;
       }
     },
-    [finished, onFinished, ping, stepId],
+    [finished, lessonId, onFinished, ping, stepId],
   );
 
   if (loadError) {
     return (
-      <p data-testid={`step-video-error-${stepId}`} className="text-sm text-themed-muted">
+      <p data-testid={`step-video-error-${lessonId}`} className="text-sm text-themed-muted">
         {loadError}
       </p>
     );
@@ -165,7 +187,7 @@ export function CreatorStepVideo({
   if (!play) {
     return (
       <div
-        data-testid={`step-video-loading-${stepId}`}
+        data-testid={`step-video-loading-${lessonId}`}
         className="flex aspect-video w-full items-center justify-center border border-[var(--hairline)] bg-[var(--surface)]"
       >
         <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={32} />
@@ -174,13 +196,13 @@ export function CreatorStepVideo({
   }
 
   return (
-    <div data-testid={`step-video-${stepId}`}>
+    <div data-testid={`step-video-${lessonId}`}>
       <video
         src={play.url}
         controls
         playsInline
         preload="metadata"
-        data-testid={`step-video-player-${stepId}`}
+        data-testid={`step-video-player-${lessonId}`}
         className="aspect-video w-full bg-[var(--surface)]"
         onLoadedMetadata={(e) => {
           if (resumed.current) return;
@@ -206,7 +228,7 @@ export function CreatorStepVideo({
 
       {finished ? (
         <p
-          data-testid={`step-video-watched-${stepId}`}
+          data-testid={`step-video-watched-${lessonId}`}
           className="mt-2 flex items-center gap-1.5 text-sm text-[var(--color-success)]"
         >
           <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -215,7 +237,7 @@ export function CreatorStepVideo({
       ) : (
         video.required && (
           <p
-            data-testid={`step-video-gate-${stepId}`}
+            data-testid={`step-video-gate-${lessonId}`}
             className="mt-2 text-sm text-themed-muted"
           >
             {finishError ?? "Watch to the end to continue"}
