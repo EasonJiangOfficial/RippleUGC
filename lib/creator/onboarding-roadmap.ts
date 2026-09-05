@@ -50,6 +50,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     partnerCallBookingUrl,
     discordJoin,
     roadmapUser,
+    stepProgressRows,
   ] =
     await Promise.all([
       prisma.campaign.count({ where: { userId, archivedAt: null } }),
@@ -242,6 +243,12 @@ export async function loadCreatorOnboardingSignals(userId: string) {
             // 2026-09-04). Rides this existing read rather than adding a query
             // to the roadmap's hot path, exactly as the two display stamps do.
             editingVisitedAt: true,
+            // ⛳ THE TWO STEPS ADDED WITH THEIR VIDEOS (owner, 2026-09-05:
+            // *"you might need to make more steps on onboarding for some of
+            // these"* — `credits.mp4` and `finances.mp4`). Same family as the
+            // line above, riding the same read for the same reason.
+            creditsVisitedAt: true,
+            financesVisitedAt: true,
             // ⛳ NOT A COMPLETION SIGNAL — the dead-end guard. A creator who
             // turned auto-editing off is redirected off /editing, so the step
             // must be SKIPPED for them rather than required and unreachable.
@@ -249,12 +256,43 @@ export async function loadCreatorOnboardingSignals(userId: string) {
             autoEditingEnabled: true,
             roadmapCelebratedAt: true,
             roadmapDismissedAt: true,
+            // ⛳ SYSTEM or MANUAL — the 2026-09-04 sequenced-roadmap ruling.
+            // Rides this same read; see `User.roadmapMode`. A failed read
+            // leaves it undefined, which the builder reads as SYSTEM — the
+            // STRICTER direction, and the one that cannot hand an unlocked
+            // product to somebody on a database hiccup.
+            roadmapMode: true,
           },
         })
         // Fails OPEN to nulls ⇒ step incomplete AND page visible. A read error
         // must not tick a step the creator has not earned, and must not hide a
         // page they never put away; both opposite directions would.
         .catch(() => null),
+      // ⛳ PER-STEP PROGRESS — the two facts no code predicate can answer:
+      // which step videos were watched to the end, and (MANUAL mode) which
+      // steps the creator ticked. Rows are LAZY, so the common answer for a
+      // new creator is an empty array and this is a cheap indexed read.
+      //
+      // ⚠️ FAILS TO EMPTY, WHICH IS INCOMPLETE, NOT COMPLETE. Every field it
+      // feeds is a completion, so losing the read must leave steps unticked and
+      // videos unwatched — never the reverse. The cost is a creator briefly
+      // asked to re-watch; the cost of the other direction is a step ticked
+      // that nobody did. Same fail direction as the row read above.
+      //
+      // ⚠️ `?.` AND `?? []`, NOT JUST `.catch()`, AND IT IS NOT BELT-AND-BRACES.
+      // `.catch()` only fires once a promise exists. When the RUNNING process's
+      // generated client predates this model — a `next dev` server that was
+      // started before the migration, and this repo's recurring "the app ships
+      // ahead of its migration" window — the delegate is `undefined` and
+      // `.findMany` throws a TypeError SYNCHRONOUSLY, before any catch can see
+      // it. That took the whole roadmap route to a 500 rather than degrading,
+      // which is the exact opposite of what every other read on this path does.
+      (prisma.creatorOnboardingStepProgress
+        ?.findMany({
+          where: { userId },
+          select: { stepId: true, videoWatchedAt: true, manualCompletedAt: true },
+        })
+        .catch(() => []) ?? []),
     ]);
 
   const partnerCall = resolvePartnerCallState({
@@ -280,11 +318,29 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     publishedPostCount,
     inspirationVisited: roadmapUser?.inspirationVisitedAt != null,
     editingVisited: roadmapUser?.editingVisitedAt != null,
+    // `!= null`, so a failed read (undefined) reads as NOT visited. Every one
+    // of these is a completion, so losing the row must leave a step unticked
+    // and never tick one nobody earned.
+    creditsVisited: roadmapUser?.creditsVisitedAt != null,
+    financesVisited: roadmapUser?.financesVisitedAt != null,
     // ⚠️ `!== false`, NOT `=== true`. A failed row read gives `undefined`, and
     // the column defaults to true — so the safe reading of "we do not know" is
     // "the switch is on", which SHOWS the step. Reading it as off would hide a
     // step from a paying creator on a database hiccup.
     editingAutoEnabled: roadmapUser?.autoEditingEnabled !== false,
+    // ⚠️ `=== "MANUAL"`, NOT `!== "SYSTEM"`. A failed row read gives
+    // `undefined`, and the safe reading of "we do not know" is the STRICTER
+    // mode: SYSTEM keeps today's nav locks and today's live predicates. Reading
+    // an unknown as MANUAL would unlock every gated route on a hiccup.
+    roadmapMode: roadmapUser?.roadmapMode === "MANUAL" ? ("MANUAL" as const) : ("SYSTEM" as const),
+    // Keyed by step id, Prisma `Date`s handed straight through — the builder
+    // accepts a Date or an ISO string and normalises.
+    stepProgress: Object.fromEntries(
+      stepProgressRows.map((row) => [
+        row.stepId,
+        { videoWatchedAt: row.videoWatchedAt, manualCompletedAt: row.manualCompletedAt },
+      ]),
+    ),
     requiresDrive,
     // ⚠️ MEMBERSHIP CONFIG, reading process.env, NOT the database. Re-keyed
     // 2026-08-14 from `isDiscordLinkConfigured()` (DISCORD_CLIENT_ID +
@@ -374,12 +430,30 @@ function lessonLinks(raw: unknown): { label: string; url: string }[] {
  */
 export async function resolveCreatorStepMedia(
   overrides: CreatorRoadmapOverrides,
+  /**
+   * THE STEPS THIS CREATOR IS ALLOWED TO SEE MATERIAL FOR — everything the
+   * sequence walk marked `done` or `current`.
+   *
+   * ⛳ THIS IS THE "CAN'T WATCH AHEAD" RULE, ENFORCED WHERE THE URL IS MINTED.
+   * Owner, 2026-09-04: *"The video should be gated sequentially to make sure
+   * that they can't watch ahead."* A signed Supabase URL is a bearer token: once
+   * it is in the payload the video is watchable, whatever the UI renders. So a
+   * LOCKED step's asset is never signed at all — not hidden, not omitted from
+   * the DOM, not signed. The play route enforces the same rule for the
+   * per-request URL; this is the roadmap payload's half.
+   *
+   * OPTIONAL, and absent means EVERY step — which is what the admin-side and
+   * fixture callers want, and is byte-identical to this function's behaviour
+   * before the sequence existed.
+   */
+  allowedStepIds?: ReadonlySet<string>,
 ): Promise<Map<string, CreatorStepMedia>> {
   const byStep = new Map<string, CreatorStepMedia>();
 
   const wanted = Object.entries(overrides.steps ?? {})
     .map(([stepId, o]) => [stepId, o.lessonId] as const)
-    .filter((pair): pair is readonly [string, string] => typeof pair[1] === "string");
+    .filter((pair): pair is readonly [string, string] => typeof pair[1] === "string")
+    .filter(([stepId]) => allowedStepIds === undefined || allowedStepIds.has(stepId));
   if (wanted.length === 0) return byStep;
 
   try {
@@ -459,6 +533,17 @@ export async function getCreatorOnboardingRoadmap(userId: string): Promise<Creat
   // the build, next to `media`, where it can only be read by a renderer.
   const { effectivePlan, isTrialing: _t, display, ...signals } = loaded;
   const roadmap = buildCreatorOnboardingRoadmap(signals, effectivePlan, overrides);
-  const mediaByStep = await resolveCreatorStepMedia(overrides);
+  // ⛔ LOCKED STEPS GET NOTHING SIGNED. The set is derived from the finished
+  // roadmap, so the sequence decides it exactly once and the payload cannot
+  // disagree with the padlocks. See `resolveCreatorStepMedia`'s second
+  // parameter for why hiding it client-side would not have been enough.
+  //
+  // `state` is absent only on a hand-built step, and absent reads as `current`
+  // — the fail-open direction this whole module uses, so a fixture is never
+  // stripped of the material it was written to render.
+  const unlockedStepIds = new Set(
+    roadmap.steps.filter((s) => (s.state ?? "current") !== "locked").map((s) => s.id),
+  );
+  const mediaByStep = await resolveCreatorStepMedia(overrides, unlockedStepIds);
   return { ...attachMediaToRoadmap(roadmap, mediaByStep), display };
 }

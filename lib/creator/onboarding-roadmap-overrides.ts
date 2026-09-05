@@ -171,6 +171,27 @@ export interface CreatorRoadmapOverrides {
    * WHICH existing steps gate WHICH routes. Every predicate stays in code.
    */
   navRules?: Record<string, string[]>;
+  /**
+   * STEPS WHOSE ATTACHED VIDEO IS A REFERENCE, NOT HOMEWORK — by step id.
+   *
+   * Owner, 2026-09-04: *"Make it mandatory for them to watch it."* So the
+   * DEFAULT for an attached lesson is REQUIRED, and this list is the admin's
+   * escape hatch for the odd step where the video is a nice-to-have. A step id
+   * that is not here, or that has no `lessonId` at all, is untouched.
+   *
+   * ⛳ A TOP-LEVEL LIST RATHER THAN A PER-STEP FIELD, and that is a real
+   * constraint, not a preference. `CreatorRoadmapStepOverride` is written
+   * through one generic setter (`withStepField` in the admin tab) whose value
+   * type is `string | true | undefined`; every field on that interface is a
+   * string except the two true-only toggles, and a third value type there makes
+   * that setter uninferrable. `navRules` is already a top-level map keyed by
+   * something other than a step field, so this shape has precedent.
+   *
+   * Only the NON-DEFAULT is ever stored — the same "one meaningful value"
+   * convention `optional` and `hidden` use — so an untouched deployment holds
+   * nothing here and every attached video is mandatory.
+   */
+  optionalVideoSteps?: string[];
 }
 
 /**
@@ -278,6 +299,20 @@ export function parseCreatorRoadmapOverrides(raw: unknown): CreatorRoadmapOverri
       if (Object.keys(step).length > 0) steps[id] = step;
     }
     if (Object.keys(steps).length > 0) out.steps = steps;
+  }
+
+  // Shape only: non-empty strings, de-duped, order-stable. An id for a step
+  // that does not exist is inert — the builder looks this list up BY step, so a
+  // stale id simply never matches.
+  if (Array.isArray(input.optionalVideoSteps)) {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const id of input.optionalVideoSteps) {
+      if (typeof id !== "string" || id.length === 0 || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+    if (ids.length > 0) out.optionalVideoSteps = ids;
   }
 
   const rawRules = input.navRules;

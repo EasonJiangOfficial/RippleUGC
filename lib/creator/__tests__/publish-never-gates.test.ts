@@ -25,6 +25,15 @@ const noPublish = {
   plannedPostCount: 1,
   publishedPostCount: 0,
   inspirationVisited: true,
+  // ⛳ ADDED 2026-09-05 with the two steps the owner's videos needed (*"you
+  // might need to make more steps on onboarding for some of these"* —
+  // `credits.mp4`, `finances.mp4`). This fixture's job is "every REQUIRED step
+  // is done and publish still is not nextStep", so a new required step has to
+  // be satisfied here or the case silently becomes a statement about that step
+  // instead. No plan argument ⇒ FREE, which skips "credits" anyway; it is set
+  // for the same reason `driveLinked` is — the fixture states the whole world.
+  creditsVisited: true,
+  financesVisited: true,
 };
 
 describe("first published video is a checklist item, never a lock", () => {

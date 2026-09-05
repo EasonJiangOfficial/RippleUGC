@@ -87,8 +87,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-03 this tree carries 143 migration
-   directories and 53 pending** (the figures §1 states, and the two
+   both move. **As of 2026-09-05 this tree carries 146 migration
+   directories and 56 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -97,7 +97,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The pending V2 migrations in §1** (53 as of 2026-09-03).
+2. **The pending V2 migrations in §1** (56 as of 2026-09-05).
    Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -327,7 +327,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (143 dirs / 53 pending as of 2026-09-03, and both
+      live query (146 dirs / 56 pending as of 2026-09-05, and both
       WILL have moved), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] `git rm -r` **BOTH** warmup-drop folders and commit. Keep both
@@ -473,7 +473,7 @@ changes the file's checksum: anyone who applied it locally gets `P3006` on their
 `npx prisma migrate resolve --applied 20260731140000_delete_ultra_plan_tier`. Production is
 unaffected by the edit itself, because `migrate deploy` does not validate checksums.
 
-`prisma/migrations/` on this branch has **144** migration directories (98 at this doc's
+`prisma/migrations/` on this branch has **146** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -749,7 +749,7 @@ Production is unaffected (it applied main's copies first and will simply skip th
 Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**54 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**56 are pending**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
@@ -807,6 +807,8 @@ Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
 20260903150000_edit_request_creator_set_null
 20260903170000_referral_reward_lite_cents
 20260904120000_user_editing_visited_at
+20260904140000_creator_roadmap_mode_and_step_progress
+20260905000000_user_credits_finances_visited_at
 ```
 
 `20260820120000_user_editors_may_work_outside` is additive only: ONE NOT NULL
@@ -815,6 +817,35 @@ permissive — the default cannot reject a pre-existing row. No index, no constr
 no FK and no backfill, so it cannot fail on apply and carries no pre-flight query.
 It is the org switch that blocks NEW outside marketplace claims for seated editors;
 in-flight jobs still finish.
+
+`20260904140000_creator_roadmap_mode_and_step_progress` is additive, and it is the ONE
+pending migration that WRITES TO EXISTING ROWS. It adds the `RoadmapMode` enum, the NOT NULL
+`User.roadmapMode` column (DEFAULT 'SYSTEM'), and the `CreatorOnboardingStepProgress` table
+with its unique index and its cascading FK — then runs ONE backfill,
+`UPDATE "User" SET "roadmapMode" = 'MANUAL' WHERE "createdAt" < TIMESTAMP '2026-09-04 14:00:00'`,
+which touches every account that exists at cutover (measured locally: 222 of 222 rows).
+
+⚠️ THE BACKFILL DIRECTION IS THE SAFETY ARGUMENT, not a detail. MANUAL is the LOOSER state:
+those creators tick their own steps, are never nav-locked and are never bounced to /roadmap.
+Getting it wrong the other way — leaving an existing paying creator on SYSTEM — would wall
+them behind steps they finished months ago and behind videos that do not exist yet. It cannot
+fail on apply (one enum, one defaulted column, one new table, one bounded UPDATE), and every
+statement is guarded so an empty-database replay in either order succeeds.
+
+`20260905000000_user_credits_finances_visited_at` is additive only: TWO nullable, defaultless
+`TIMESTAMP(3)` columns on `User` (`creditsVisitedAt`, `financesVisitedAt`). No index, no
+constraint, no FK and NO BACKFILL, so it cannot fail on apply and carries no pre-flight query.
+They are the "did they go and look" signals behind the two onboarding steps the owner's videos
+needed (2026-09-05: *"you might need to make more steps on onboarding for some of these"* —
+`credits.mp4` and `finances.mp4`), stamped first-wins from each route's server layout. NULL
+means "not yet", which is why there is no backfill: stamping existing rows would tick a step
+for every creator who has never opened the page.
+
+⚠️ IT IS A SEPARATE DIRECTORY FROM `20260904140000` DESPITE BEING THE SAME RULING. That
+migration was already applied to local databases when these two columns were asked for, and
+Prisma records a checksum: editing an applied migration is the `P3006` injury §5 of this
+document already describes. Applied locally with `migrate deploy` (exit 0) rather than
+`migrate dev`, which wanted to reset the whole dev database over unrelated pre-existing drift.
 
 `20260819120000_campaign_partner_call_booked_at` is additive only: ONE nullable, defaultless
 `TIMESTAMP(3)` on `Campaign` (`partnerCallBookedAt`). No index, no constraint, no FK and no

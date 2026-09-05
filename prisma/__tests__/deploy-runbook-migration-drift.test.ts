@@ -347,7 +347,44 @@ const RUNBOOK_PATH = fileURLToPath(
 // exactly as §1 already says — this entry adds a migration production has
 // certainly never seen, so it is pending by construction, but the REST of the
 // list keeps whatever staleness it had.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 144;
+// 144 -> 145 on 2026-09-04: 20260904140000_creator_roadmap_mode_and_step_progress
+// adds the "RoadmapMode" enum, "User"."roadmapMode" (NOT NULL, DEFAULT 'SYSTEM')
+// and the "CreatorOnboardingStepProgress" table — the storage behind the
+// sequenced, video-gated roadmap (owner: *"people who are already onboarded
+// too, but those people should be able to check things off themselves"*, and
+// *"You can't move on to the next step until you've completed the steps in
+// order. Which also means watching the videos."*).
+//
+// ⚠️ THE ONLY PENDING MIGRATION THAT WRITES TO EXISTING ROWS. Its backfill,
+// UPDATE "User" SET "roadmapMode"='MANUAL' WHERE "createdAt" < TIMESTAMP
+// '2026-09-04 14:00:00', puts every pre-cutover account into MANUAL mode.
+// MANUAL is the LOOSER state (self-ticked steps, no nav lock, no bounce), so
+// the failure direction is a creator who could have been auto-ticked and now
+// ticks by hand — never a paying creator walled behind steps they finished
+// months ago. The bound is a literal timestamp rather than a blanket UPDATE so
+// the statement names a CLOSED SET and a replay cannot demote a post-cutover
+// account. Every statement is guarded (duplicate_object on the enum and the FK,
+// IF NOT EXISTS on the column, table and both indexes), so an empty-database
+// replay in either order succeeds.
+//
+// ⚠️ VERIFIED AGAINST THE LOCAL DEV DATABASE ONLY (migrate deploy exit 0; 222
+// of 222 User rows MANUAL, 0 SYSTEM), NOT re-derived from production's
+// `_prisma_migrations`. §6's pre-flight is still owed before the cutover.
+// 145 -> 146 on 2026-09-05: 20260905000000_user_credits_finances_visited_at
+// adds "User"."creditsVisitedAt" and "User"."financesVisitedAt" — the two
+// "did they go and look" signals behind the two steps the owner's videos
+// needed (*"you might need to make more steps on onboarding for some of
+// these"*, with `credits.mp4` and `finances.mp4` in hand). Nullable, no
+// default, no backfill, `IF NOT EXISTS`: it cannot fail on apply and cannot
+// tick a step for a creator who has never opened the page.
+//
+// ⛳ ITS OWN DIRECTORY RATHER THAN TWO LINES APPENDED TO 20260904140000, which
+// is the same ruling. That one was already applied to local databases, and
+// Prisma records a checksum — editing it hands everyone a P3006 and a manual
+// `migrate resolve`. Applied here with `migrate deploy` (exit 0), because this
+// dev database carries unrelated drift and `migrate dev` would have demanded a
+// full reset of the owner's local data.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 146;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
@@ -405,6 +442,8 @@ const EXPECTED_PENDING = [
   "20260903150000_edit_request_creator_set_null",
   "20260903170000_referral_reward_lite_cents",
   "20260904120000_user_editing_visited_at",
+  "20260904140000_creator_roadmap_mode_and_step_progress",
+  "20260905000000_user_credits_finances_visited_at",
 ];
 
 function migrationDirs(): string[] {

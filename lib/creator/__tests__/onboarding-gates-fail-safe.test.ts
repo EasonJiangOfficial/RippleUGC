@@ -102,7 +102,17 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
     // discord step costs a creator nothing — is what this is here to prove,
     // and it is intact: "discord" is absent from the countable list below
     // while every OTHER required step is present.
-    expect(countableIds(r)).toEqual(["campaign", "accounts", "inspiration"]);
+    expect(countableIds(r)).toEqual([
+      "campaign",
+      "accounts",
+      "inspiration",
+      // ⛳ "finances" JOINED 2026-09-05, when the owner handed over the step
+      // videos (*"you might need to make more steps on onboarding for some of
+      // these"* — `finances.mp4`). It applies to EVERY plan, so it is countable
+      // on these unplanned (FREE) fixtures. Its metered sibling "credits" is
+      // not: FREE is outside the credit system (owner spec Q8) and skips it.
+      "finances",
+    ]);
     expect(r.total).toBe(countableIds(r).length);
     expect(r.steps.filter((s) => !s.skipped).some((s) => s.id === "discord")).toBe(false);
   });
@@ -193,6 +203,12 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
       "campaign",
       "accounts",
       "inspiration",
+      // ⛳ "finances" JOINED 2026-09-05, when the owner handed over the step
+      // videos (*"you might need to make more steps on onboarding for some of
+      // these"* — `finances.mp4`). It applies to EVERY plan, so it is countable
+      // on these unplanned (FREE) fixtures. Its metered sibling "credits" is
+      // not: FREE is outside the credit system (owner spec Q8) and skips it.
+      "finances",
     ]);
     expect(r.total).toBe(countableIds(r).length);
     expect(r.nextStep?.id).toBe("discord");
@@ -246,12 +262,21 @@ describe("UNCONFIGURED DISCORD MUST NOT BLOCK ANYTHING", () => {
         // reason: an unfinished inspiration step rather than a discord step
         // wrongly counted.
         inspirationVisited: true,
+        // ⛳ ADDED 2026-09-05 for the same reason as the line above it: the
+        // every-plan "Check your finances" step has to be satisfied, or `pct`
+        // is short of 100 for a reason unrelated to the discord check.
+        financesVisited: true,
       });
       // ⛳ WAS `expect(r.total).toBe(2)`. The property is 100% REACHABLE while
       // discord is indeterminate, not the number itself — so the countable
       // list is named instead, which is what actually carries the claim:
       // "discord" is not in it.
-      expect(countableIds(r)).toEqual(["campaign", "accounts", "inspiration"]);
+      expect(countableIds(r)).toEqual([
+        "campaign",
+        "accounts",
+        "inspiration",
+        "finances",
+      ]);
       expect(r.total).toBe(countableIds(r).length);
       expect(r.pct).toBe(100);
       expect(r.nextStep).toBeNull();
@@ -350,6 +375,10 @@ describe("AN UNCONFIGURED / NOT-APPLICABLE PARTNER CALL MUST NOT BLOCK ANYTHING"
         "campaign",
         "accounts",
         "inspiration",
+        // ⛳ ADDED 2026-09-05 (the every-plan "Check your finances" step). The
+        // property is unchanged: the retired partner-call signal cannot add,
+        // remove or de-count a row, whichever way it is set.
+        "finances",
       ]);
       expect(r.total).toBe(countableIds(r).length);
     }
