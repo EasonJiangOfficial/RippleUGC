@@ -69,10 +69,12 @@ describe("tenancy-and-security-07: one live act-as row per admin, even under a r
     // the server's slot ceiling and the engine panics instead of queueing.
     await prisma.user.findUnique({ where: { id: TARGET }, select: { id: true } });
 
+    // Positional, per lib/admin/impersonation.ts:153-156
+    // (adminId, targetUserId, reason?) — NOT an options object.
     await Promise.all([
-      startAdminImpersonation({ adminId: ADMIN, targetUserId: TARGET }),
-      startAdminImpersonation({ adminId: ADMIN, targetUserId: TARGET }),
-      startAdminImpersonation({ adminId: ADMIN, targetUserId: TARGET }),
+      startAdminImpersonation(ADMIN, TARGET),
+      startAdminImpersonation(ADMIN, TARGET),
+      startAdminImpersonation(ADMIN, TARGET),
     ]);
 
     const live = await prisma.adminImpersonationSession.count({
