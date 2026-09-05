@@ -189,6 +189,18 @@ describe("the picker reaches every library, but only Ripple's is attachable", ()
     });
   });
 
+  it("warns that the move is one-way and that borrowed library files are dropped", async () => {
+    // The route has no undo — a second adopt moves a SECOND course, it does not
+    // give the first back — and it detaches the origin org's OrgResource joins
+    // so Ripple never signs a customer's private PDF into a creator roadmap.
+    // The admin reads both facts before clicking, or neither is true for them.
+    mockReads();
+    render(<AdminCreatorRoadmapTab />);
+    const card = await screen.findByTestId("creator-roadmap-adopt");
+    expect(card.textContent).toContain("There is no way to give it back");
+    expect(card.textContent).toContain("resource library are unattached");
+  });
+
   it("says nothing about adopting when every course is already Ripple's", async () => {
     fetchMock.mockImplementation((url: RequestInfo | URL) => {
       const href = String(url);

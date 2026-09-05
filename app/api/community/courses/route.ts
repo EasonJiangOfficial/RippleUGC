@@ -35,6 +35,38 @@ import { refuseHiddenNavFeature } from "@/lib/org/nav-feature-guard";
 import { routeHandler } from "@/lib/api/json-boundary";
 
 /**
+ * A FOREIGN course's lesson, reduced to what the adopt screen actually renders.
+ *
+ * `getCoursesForLeader` returns the LEADER projection — raw `videoPath` and
+ * `pdfPath` (S3 object keys), the whole `textContent` body, the lesson's
+ * outbound links and its attached library items. That is correct for a leader
+ * reading their OWN org. It is not correct for `?scope=all`, which is gated on
+ * `page:creator-roadmap` — a grant declared NOT sensitive (`GRANT_IS_SENSITIVE`,
+ * lib/admin/surfaces.ts), so a scoped partner admin holding only the roadmap
+ * page would otherwise read every customer org's course bodies and storage keys
+ * off one screen the grant picker never warns about.
+ *
+ * The admin picking a course to adopt needs one thing: which course, in whose
+ * library, holding how many lessons, and does each lesson have anything in it.
+ * So the flags survive and the content does not. Once the course IS adopted it
+ * is the platform org's own, and the full projection returns with it.
+ */
+function redactForeignLesson(lesson: Record<string, unknown>) {
+  return {
+    id: lesson.id,
+    title: lesson.title,
+    sortOrder: lesson.sortOrder,
+    durationSec: lesson.durationSec,
+    hasVideo: lesson.hasVideo,
+    hasPdf: lesson.hasPdf,
+    hasText: lesson.hasText,
+    isEmpty: lesson.isEmpty,
+    // Deliberately absent: videoPath, pdfPath, textContent, description,
+    // resources, orgResources.
+  };
+}
+
+/**
  * Every course in every org, for a platform admin picking one to adopt.
  *
  * ponytail: one `getCoursesForLeader` call per org that actually owns a course,
@@ -64,11 +96,20 @@ async function coursesForPlatformAdmin(kind: ReturnType<typeof parseCourseKind>)
   const out = [];
   for (const orgId of orgIds) {
     const org = byId.get(orgId);
+    const isPlatformOrg = org?.isPlatformOrg === true;
     for (const course of await getCoursesForLeader(orgId, kind)) {
       out.push({
         ...course,
+        modules: isPlatformOrg
+          ? course.modules
+          : course.modules.map((m) => ({
+              id: m.id,
+              title: m.title,
+              sortOrder: m.sortOrder,
+              lessons: m.lessons.map(redactForeignLesson),
+            })),
         orgName: org?.name ?? org?.email ?? "Unknown org",
-        isPlatformOrg: org?.isPlatformOrg === true,
+        isPlatformOrg,
       });
     }
   }

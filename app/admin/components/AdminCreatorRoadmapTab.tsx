@@ -746,6 +746,14 @@ export default function AdminCreatorRoadmapTab() {
             its videos become attachable to the steps below. The org that built it loses
             it from their library, so only adopt a course Ripple owns.
           </p>
+          {/* The one-way warning. Adopting a SECOND course moves a second course;
+              nothing here gives the first one back, and the route detaches the
+              origin org's library files so Ripple never signs a customer's PDF. */}
+          <p className={`mt-2 ${HELP}`}>
+            There is no way to give it back, and any files it borrowed from that
+            org&apos;s resource library are unattached. Only the lessons&apos; own videos,
+            PDFs and text come across.
+          </p>
           {adoptError !== null && (
             <p role="alert" className="mt-2 text-body-sm text-[var(--color-danger)]">
               {adoptError}

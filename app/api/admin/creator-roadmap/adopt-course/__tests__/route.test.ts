@@ -11,6 +11,11 @@
  *  3. A SECOND CLICK DOES NOT RE-RENAME. The title stays editable in the course
  *     builder afterwards, which is only true if adopting an already-adopted
  *     course leaves the title alone.
+ *  4. THE ORIGIN ORG'S LIBRARY FILES DO NOT TRAVEL. `LessonOrgResource` points
+ *     at an `OrgResource` with its own brandId and its own S3 key, and
+ *     `resolveCreatorStepMedia` signs those into every creator's roadmap with
+ *     no brand check. If the move leaves them attached, adopting a customer's
+ *     course hands every creator a signed URL for that customer's private PDF.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -18,7 +23,13 @@ import { NextRequest, NextResponse } from "next/server";
 const { requireAdminMock, platformOrgMock, prismaMock } = vi.hoisted(() => ({
   requireAdminMock: vi.fn(),
   platformOrgMock: vi.fn(),
-  prismaMock: { course: { findUnique: vi.fn(), update: vi.fn() } },
+  prismaMock: {
+    course: { findUnique: vi.fn(), update: vi.fn() },
+    lessonOrgResource: { deleteMany: vi.fn() },
+    // The route sends the detach and the move as ONE array transaction. The
+    // mocked members resolve eagerly, so awaiting them all is a faithful stand-in.
+    $transaction: vi.fn(async (ops: unknown[]) => Promise.all(ops)),
+  },
 }));
 
 vi.mock("@/lib/admin-auth", () => ({ requireAdmin: requireAdminMock }));
@@ -40,6 +51,7 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   requireAdminMock.mockResolvedValue({ userId: "admin-1", error: null });
   platformOrgMock.mockResolvedValue({ id: "ripple-org", isPlatformOrg: true });
+  prismaMock.lessonOrgResource.deleteMany.mockResolvedValue({ count: 0 });
   prismaMock.course.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
     id: "course-1",
     published: false,
@@ -122,11 +134,39 @@ describe("POST /api/admin/creator-roadmap/adopt-course", () => {
     );
   });
 
+  it("detaches the origin org's library files in the same write as the move", async () => {
+    prismaMock.course.findUnique.mockResolvedValue({
+      id: "course-1",
+      brandId: "customer-org",
+      title: "Jomar Presentations",
+    });
+    prismaMock.lessonOrgResource.deleteMany.mockResolvedValue({ count: 2 });
+
+    const res = await POST(req({ courseId: "course-1" }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ detachedForeignResources: 2 });
+    // Scoped to THIS course's lessons, and only resources belonging to another
+    // org — Ripple's own attachments survive, which is what keeps a re-adopt
+    // a no-op.
+    expect(prismaMock.lessonOrgResource.deleteMany).toHaveBeenCalledWith({
+      where: {
+        lesson: { module: { courseId: "course-1" } },
+        resource: { brandId: { not: "ripple-org" } },
+      },
+    });
+    // ONE transaction: the course is never in the platform org with a foreign
+    // file still attached, not even for the width of a request.
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaMock.$transaction.mock.calls[0]![0]).toHaveLength(2);
+  });
+
   it("404s an unknown course rather than creating one", async () => {
     prismaMock.course.findUnique.mockResolvedValue(null);
     const res = await POST(req({ courseId: "nope" }));
     expect(res.status).toBe(404);
     expect(prismaMock.course.update).not.toHaveBeenCalled();
+    expect(prismaMock.lessonOrgResource.deleteMany).not.toHaveBeenCalled();
   });
 
   it("refuses a request with no course id", async () => {
