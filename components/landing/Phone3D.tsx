@@ -633,6 +633,17 @@ const INTERLUDE = {
   /** The measure, in characters of the body face. */
   MEASURE: 30,
   /**
+   * One CSS pixel, in texture pixels. The 720x1566 canvas is shown on the
+   * glass at roughly 0.45x on a 1440 viewport (the same measurement the text
+   * rise is tuned to), so a hairline and a radius authored in CSS px have to
+   * be scaled up to survive the trip onto the screen.
+   */
+  CSS_PX: 2.2,
+  /** The media box above the heading: the content column, 16:10. */
+  MEDIA_ASPECT: 16 / 10,
+  /** Between the bottom of the box and the heading's first baseline. */
+  MEDIA_GAP: 38,
+  /**
    * The seabed's navy, OPAQUE.
    *
    * ⬅️ 0.92 -> 1 (2026-09-04). The viewport overlay was 0.92 so the words on
@@ -648,6 +659,121 @@ const INTERLUDE = {
 /** The heading and body of one interlude, already translated. */
 type InterludeCopy = { heading: string; body: string };
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE PICTURE ON EACH FEATURE SCREEN
+
+   Owner, 2026-09-04: *"add images to th phone feature explanaiton screens,
+   [image] this is for inspo, [image] this is for auto editing, [image] is for
+   auto warmup and posting"*.
+
+   ⚠️ THE SOURCES ARE GIFS AND NONE OF THEM SHIPS AS ONE. An `<img>` animates
+   a GIF on its own clock, which `drawImage` cannot see, so the composite would
+   paint the same first frame every tick. `scripts/build-landing-interludes.mts`
+   turns each animated source into a webm and an mp4 the element can hold a
+   frame of, and each into a WebP poster; `editing` decodes to ONE frame, so it
+   is the WebP and nothing else.
+
+   ⚠️ NO NEW `<canvas>`, NO SECOND GL CONTEXT. These are detached `<video>` and
+   `Image` elements drawn into the screen texture that already exists, the same
+   way the recording is.
+
+   Reduced motion needs no branch here: `Phone3D` returns null before it builds
+   a renderer (`if (reduced) return null`), so under that setting there is no
+   phone, no composite and not one of these bytes is asked for.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+const INTERLUDE_MEDIA_DIR = "/landing/interludes/";
+
+/**
+ * One entry per interlude, in the order `WORD_STACK_INTERLUDES` runs them.
+ *
+ * `focal` is the fraction of the SOURCE height that lands in the middle of the
+ * 16:10 box, so a source taller than the box is cropped where its subject is
+ * rather than at its centre. Both were moved after reading the captures: the
+ * pirate is 292x480 and only 38% of his height fits, and at 0.5 that is his
+ * nose and none of the map he is drawing; the baby's caption sat half under
+ * the bottom edge until 0.6 brought it up whole.
+ */
+const INTERLUDE_MEDIA = [
+  { file: "ideation", animated: true, focal: 0.5 },
+  { file: "editing", animated: false, focal: 0.6 },
+  { file: "posting", animated: true, focal: 0.58 },
+] as const;
+
+/** What the composite draws in the box: an element and where to crop it. */
+type InterludeMedia = { el: HTMLVideoElement | HTMLImageElement; focal: number };
+
+/**
+ * The three pictures, each created on the first frame its interlude opens and
+ * kept afterwards. Not at page load, where they would compete with the
+ * recording and the model for the bytes that decide whether the phone appears.
+ * Only the open one plays; every other is paused on the frame it stopped at.
+ */
+class InterludeMediaSet {
+  private readonly els = new Map<number, InterludeMedia>();
+  private live = -1;
+
+  private make(k: number): InterludeMedia | undefined {
+    const m = INTERLUDE_MEDIA[k];
+    if (!m) return undefined;
+    if (!m.animated) {
+      const im = new Image();
+      im.src = `${INTERLUDE_MEDIA_DIR}${m.file}.webp`;
+      return { el: im, focal: m.focal };
+    }
+    const v = document.createElement("video");
+    v.muted = true;
+    v.loop = true;
+    v.playsInline = true;
+    // `metadata`: the bytes are wanted now (the interlude is open) but the
+    // element is 60 KB, not the recording, so there is nothing to schedule.
+    v.preload = "metadata";
+    // VP9 first, the opposite of the recording's pick: both files here are
+    // ours and the webm is the smaller one, where the mp4 is the owner's own
+    // master and the webm beside it only a proxy.
+    v.src = `${INTERLUDE_MEDIA_DIR}${m.file}.${v.canPlayType("video/webm; codecs=vp9") ? "webm" : "mp4"}`;
+    v.load();
+    return { el: v, focal: m.focal };
+  }
+
+  /** `k` is the open interlude, or -1. Called every frame, including outside. */
+  at(k: number): InterludeMedia | undefined {
+    if (k !== this.live) {
+      const was = this.els.get(this.live)?.el;
+      if (was instanceof HTMLVideoElement) was.pause();
+      this.live = k;
+    }
+    if (k < 0) return undefined;
+    let media = this.els.get(k);
+    if (!media) {
+      media = this.make(k);
+      if (!media) return undefined;
+      this.els.set(k, media);
+      if (process.env.NODE_ENV !== "production") {
+        // Dev only: the proof harness reads `currentTime` off these to show
+        // the open one is running and every other is parked.
+        (window as unknown as { __interludeMedia?: Map<number, InterludeMedia> }).__interludeMedia = this.els;
+      }
+    }
+    if (media.el instanceof HTMLVideoElement && media.el.paused && media.el.readyState >= 2) {
+      void media.el.play().catch(() => {});
+    }
+    return media;
+  }
+
+  dispose() {
+    for (const { el } of this.els.values()) {
+      if (el instanceof HTMLVideoElement) {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+      }
+    }
+    this.els.clear();
+    this.live = -1;
+  }
+}
+
 class InterludeScreen {
   readonly texture: THREE.CanvasTexture;
   private readonly canvas: HTMLCanvasElement;
@@ -657,6 +783,8 @@ class InterludeScreen {
   private water = "#02093a";
   private ink = "#ffffff";
   private rtl = false;
+  /** `--radius-card`, in texture px: the media box's corner. */
+  private radius = 26;
   /** Wrapped lines per body string — re-measuring 20 lines a frame is waste. */
   private readonly wrapped = new Map<string, string[]>();
 
@@ -700,6 +828,13 @@ class InterludeScreen {
     this.water = css.getPropertyValue("--loud").trim() || this.water;
     this.ink = css.getPropertyValue("--loud-text").trim() || this.ink;
     this.rtl = document.documentElement.dir === "rtl";
+    // The card radius is authored in rem; the canvas only knows px.
+    const r = css.getPropertyValue("--radius-card").trim();
+    const n = Number.parseFloat(r);
+    if (Number.isFinite(n)) {
+      const root = Number.parseFloat(css.fontSize) || 16;
+      this.radius = (/rem$/.test(r) ? n * root : n) * INTERLUDE.CSS_PX;
+    }
   }
 
   private get headingFont() {
@@ -732,10 +867,48 @@ class InterludeScreen {
   }
 
   /**
-   * One frame: the paused footage, the water at `interludeWater(q)`, the
-   * paragraph at `interludeTextOpacity(q)`. `q` is the interlude's own 0..1.
+   * The picture, object-cover inside a `--radius-card` box, under a hairline
+   * so it reads as a card against the water. It rides the paragraph's own
+   * `globalAlpha`, so it arrives and leaves with the words.
    */
-  draw(video: HTMLVideoElement | undefined, copy: InterludeCopy, q: number) {
+  private drawMedia(media: InterludeMedia, x: number, y: number, w: number, h: number) {
+    const ctx = this.ctx;
+    const { el } = media;
+    const sw = el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth;
+    const sh = el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;
+    const ready = el instanceof HTMLVideoElement ? el.readyState >= 2 : el.complete;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, this.radius);
+    ctx.clip();
+    if (ready && sw > 0 && sh > 0) {
+      const s = Math.max(w / sw, h / sh);
+      const dw = sw * s;
+      const dh = sh * s;
+      // The focal point of the SOURCE lands in the middle of the box, then
+      // slides back inside its own edges so no gap can open.
+      const dy = Math.min(y, Math.max(y + h - dh, y + h / 2 - media.focal * dh));
+      ctx.drawImage(el, x + (w - dw) / 2, dy, dw, dh);
+    }
+    ctx.restore();
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, this.radius);
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = INTERLUDE.CSS_PX;
+    ctx.stroke();
+  }
+
+  /**
+   * One frame: the paused footage, the water at `interludeWater(q)`, the
+   * picture and the paragraph at `interludeTextOpacity(q)`. `q` is the
+   * interlude's own 0..1.
+   */
+  draw(
+    video: HTMLVideoElement | undefined,
+    copy: InterludeCopy,
+    q: number,
+    media?: InterludeMedia,
+  ) {
     const { W, H, MARGIN } = INTERLUDE;
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -780,7 +953,7 @@ class InterludeScreen {
       ctx.stroke(line);
     }
 
-    // 3. THE PARAGRAPH, ON THE WATER.
+    // 3. THE PICTURE AND THE PARAGRAPH, ON THE WATER.
     const opacity = interludeTextOpacity(q);
     if (opacity > 0.002) {
       const wide = W - MARGIN * 2;
@@ -792,9 +965,15 @@ class InterludeScreen {
       const body = this.lines(copy.body, this.bodyFont, measure);
       const hl = INTERLUDE.HEADING * INTERLUDE.HEADING_LEADING;
       const bl = INTERLUDE.BODY * INTERLUDE.BODY_LEADING;
-      const block = head.length * hl + INTERLUDE.GAP + body.length * bl;
-      let y = (H - block) / 2 + hl * 0.78 + interludeTextRise(q);
+      // The box, the gap and the type are ONE block, centred together: the
+      // paragraph keeps the same optical centre it had before the picture.
+      const boxH = media ? Math.round(wide / INTERLUDE.MEDIA_ASPECT) : 0;
+      const lead = media ? boxH + INTERLUDE.MEDIA_GAP : 0;
+      const block = lead + head.length * hl + INTERLUDE.GAP + body.length * bl;
+      const top = (H - block) / 2 + interludeTextRise(q);
+      let y = top + lead + hl * 0.78;
       ctx.globalAlpha = opacity;
+      if (media) this.drawMedia(media, MARGIN, top, wide, boxH);
       ctx.fillStyle = this.ink;
       // Logical alignment: Urdu reads from the other margin, same inset.
       ctx.direction = this.rtl ? "rtl" : "ltr";
@@ -1582,6 +1761,8 @@ export default function Phone3D() {
     const reelsTex = reels.texture;
     // The interlude composite: the paused frame, the water, the paragraph.
     const interludeScreen = new InterludeScreen();
+    // The three feature pictures, each loaded the first time its interlude opens.
+    const interludeMedia = new InterludeMediaSet();
     let disposed = false;
     let frontMesh: THREE.Mesh | null = null;
     let currentTex: THREE.Texture | null = null;
@@ -1954,11 +2135,15 @@ export default function Phone3D() {
           lastInterlude = k;
           if (k >= 0) interludeScreen.readTokens();
         }
+        // Every frame, inside a window or not: this is what pauses the
+        // picture of the interlude that just closed.
+        const media = interludeMedia.at(inInterlude ? k : -1);
         if (inInterlude) {
           interludeScreen.draw(
             video,
             copy.current[k] ?? { heading: "", body: "" },
             p.interludeQ ?? 0,
+            media,
           );
           if (process.env.NODE_ENV !== "production") {
             // Dev only: the proof harness waits for the composite to have
@@ -2095,6 +2280,7 @@ export default function Phone3D() {
       renderer.forceContextLoss();
       renderer.domElement.remove();
       window.clearInterval(seekWatch);
+      interludeMedia.dispose();
       debug?.remove();
       if (video) {
         for (const ev of ["seeked", "canplay", "loadedmetadata", "progress"]) video.removeEventListener(ev, applySeek);
