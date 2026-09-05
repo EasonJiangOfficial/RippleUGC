@@ -111,6 +111,7 @@ import {
   EDITOR_FANOUT_MAX_RECIPIENTS,
   EDITOR_MARKETPLACE_PATH,
   EDITOR_JOBS_PATH,
+  notifyCreatorPostHeldByOpenEditRequest,
   notifyCreatorRequestCancelled,
   notifyCreatorRequestReturnedToPool,
   notifyEditorClaimConfirmed,
@@ -634,5 +635,70 @@ describe("owner decision 2026-08-03 — the creator is told when their job goes 
     expect(
       notify.calls.some((c) => c.type === "EDIT_REQUEST_CANCELLED"),
     ).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE POOL HOLD IS ANNOUNCED ONCE PER JOB, NOT ONCE PER POST (review 2026-09-05)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The defect: `notifyCreatorPostHeldByOpenEditRequest` keyed the inbox message
+ * `post-held-open-edit-request:<postId>` and the email
+ * `creator-post-held:<postId>:OPEN_EDIT_REQUEST`. Both dedupes are PERMANENT —
+ * `createNotification` catches P2002 on the unique `dedupeKey`, and the outbox
+ * collapses on `messageKey` — while the product deliberately supports sending
+ * the SAME row to the pool again (`spentAttempts`, app/api/posts/[id]/route.ts)
+ * after a job is cancelled or times out.
+ *
+ * So on the SECOND hold the creator got no inbox message and no email — only a
+ * WARN PostLog. The owner's rule ("a hold nobody is told about is
+ * indistinguishable from the post disappearing") broken for every hold after
+ * the first. `edit-request-returned-to-pool:<id>:<reclaimCount>` above already
+ * carries an id for exactly this reason.
+ */
+describe("the pool hold's dedupe key carries the HOLDING JOB", () => {
+  const POST = "sp_held";
+
+  it("keys both channels on the job, so a second job is a second message", async () => {
+    await notifyCreatorPostHeldByOpenEditRequest(POST, CREATOR, "er_first");
+    await notifyCreatorPostHeldByOpenEditRequest(POST, CREATOR, "er_second");
+
+    const held = notify.calls.filter((c) => c.type === "POST_HELD_EDIT_GATE");
+    expect(held.map((c) => c.dedupeKey)).toEqual([
+      `post-held-open-edit-request:${POST}:er_first`,
+      `post-held-open-edit-request:${POST}:er_second`,
+    ]);
+
+    // ONE suffix, BOTH channels: an inbox key that partitions differently from
+    // the outbox key means the creator gets the email and not the in-app
+    // message (or the reverse) on their second hold.
+    const sent = emails.calls.filter((c) => c.fn === "creatorPostHeld");
+    expect(sent.map((c) => c.params.gate)).toEqual([
+      "OPEN_EDIT_REQUEST:er_first",
+      "OPEN_EDIT_REQUEST:er_second",
+    ]);
+  });
+
+  it("the SAME job re-announced on the next sweep tick keeps ONE key", async () => {
+    // The sweep re-evaluates every tick; the dedupe is what makes that safe.
+    await notifyCreatorPostHeldByOpenEditRequest(POST, CREATOR, "er_first");
+    await notifyCreatorPostHeldByOpenEditRequest(POST, CREATOR, "er_first");
+
+    const keys = notify.calls
+      .filter((c) => c.type === "POST_HELD_EDIT_GATE")
+      .map((c) => c.dedupeKey);
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  it("falls back to the per-post key when no job id was projected", async () => {
+    // `openPaidEditRequestId` is total and a caller may not have selected `id`.
+    // Worse than per-job, still better than silence — and never a crash.
+    await notifyCreatorPostHeldByOpenEditRequest(POST, CREATOR, null);
+    const held = notify.calls.filter((c) => c.type === "POST_HELD_EDIT_GATE");
+    expect(held[0].dedupeKey).toBe(`post-held-open-edit-request:${POST}`);
+    expect(
+      emails.calls.filter((c) => c.fn === "creatorPostHeld")[0].params.gate,
+    ).toBe("OPEN_EDIT_REQUEST");
   });
 });

@@ -44,7 +44,10 @@
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { CreatorRequestDto } from "@/components/editing/edit-request-dto";
-import { isOutAtEditor } from "@/lib/posts/editor-hold";
+import {
+  EDIT_REQUEST_OPEN_STATUSES,
+  isOutAtEditor,
+} from "@/lib/posts/editor-hold";
 import { shortDate } from "@/lib/editor/creator-request-state-meta";
 import { RIPPLE_POOL_LABEL } from "@/lib/editor/send-clips-copy";
 
@@ -55,11 +58,20 @@ export interface AwaitingPostRow {
   readonly editedVideoId?: string | null;
 }
 
-/** The two request states that mean "gone to an editor, not back yet". */
-const LIVE_REQUEST_STATES: ReadonlySet<string> = new Set([
-  "AVAILABLE",
-  "CLAIMED",
-]);
+/**
+ * The two request states that mean "gone to an editor, not back yet".
+ *
+ * ⛳ THE SHARED CONSTANT, not a third hand-written copy. It used to be a local
+ * `new Set(["AVAILABLE", "CLAIMED"])` alongside `LIVE_EDIT_REQUEST_STATUSES`
+ * in lib/editor/requests.ts and `EDIT_REQUEST_OPEN_STATUSES` in
+ * lib/posts/editor-hold.ts — and since the last of those became a PUBLISH
+ * decision (reason 3 of the hold), a drift between them would let the card say
+ * "nothing is in flight" about a post the worker is refusing to publish. This
+ * file already imported `isOutAtEditor` from that module, so it costs nothing.
+ */
+const LIVE_REQUEST_STATES: ReadonlySet<string> = new Set(
+  EDIT_REQUEST_OPEN_STATUSES,
+);
 
 /**
  * The pool request came back and the creator has not accepted or rejected the

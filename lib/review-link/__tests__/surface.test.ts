@@ -36,6 +36,9 @@ function post(over: Partial<Parameters<typeof buildReviewLinkSurface>[0]> = {}) 
     ownerLinksDisabled: false,
     creativePhase: "NOT_STARTED",
     editedVideoId: null,
+    // MOVED, 2026-09-05 — see the same note in gate.test.ts. A required gate
+    // input now; empty means "no editing job on this row".
+    plannedEditRequests: [] as ReadonlyArray<{ status?: string | null }>,
     reviewPublicId: TOKEN,
     reviewLinkExpiresAt: new Date("2026-07-30T12:00:00.000Z"),
     reviewLinkRevokedAt: null,

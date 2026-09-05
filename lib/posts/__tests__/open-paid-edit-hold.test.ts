@@ -40,6 +40,7 @@ import {
   OPEN_PAID_EDIT_REQUEST_WHERE,
   editorHoldReason,
   hasOpenPaidEditRequest,
+  openPaidEditRequestId,
   type EditorHoldRow,
 } from "@/lib/posts/editor-hold";
 import { evaluateEditGates } from "@/lib/posts/edit-gates";
@@ -147,6 +148,8 @@ describe("editing-assignment-14 — the exact row that published raw clips", () 
     expect(held).toContain("Ripple editors");
     // ⚠️ It must NOT tell a CLAIMED creator to cancel: `cancelEditRequestByCreator`
     // is AVAILABLE-only, so that would point them at a button that is not there.
+    // Describing the OUTCOME ("if no editor finishes it") does the job without
+    // the verb, which is how the timeout exit got named without breaking this.
     expect(held?.toLowerCase()).not.toContain("cancel");
     expect(EDITOR_HOLD_OPEN_REQUEST_EXPLANATION.toLowerCase()).not.toContain(
       "cancel",
@@ -254,9 +257,12 @@ describe("the open-status allowlist partitions EditRequest.status", () => {
   it("is frozen, and so is the select it publishes", () => {
     expect(Object.isFrozen(EDIT_REQUEST_OPEN_STATUSES)).toBe(true);
     expect(Object.isFrozen(EDIT_HOLD_REQUEST_SELECT)).toBe(true);
-    // The columns reason 3 reads. A projection that forgets `status` reads as
-    // `undefined` and silently publishes.
-    expect(EDIT_HOLD_REQUEST_SELECT).toEqual({ status: true });
+    // MOVED 2026-09-05: was `{ status: true }`. `id` joined it when the
+    // creator's hold message became per-JOB rather than per-post — see
+    // `openPaidEditRequestId`. A projection that forgets `status` reads as
+    // `undefined` and silently publishes; one that forgets `id` silences every
+    // hold after the first.
+    expect(EDIT_HOLD_REQUEST_SELECT).toEqual({ id: true, status: true });
   });
 });
 
@@ -323,11 +329,22 @@ describe("OPEN_PAID_EDIT_REQUEST_WHERE mirrors the predicate", () => {
   });
 
   it("the `none` fragment is the exact inverse of the `some` fragment", () => {
+    // MOVED 2026-09-05. The old loop asserted `sqlSome === !sqlNone` where
+    // `sqlNone` was itself defined as `!sqlSome` — i.e. `x === !!x`, which can
+    // never fail. It read as coverage it did not provide. The inner predicates
+    // being equal is what makes `some`/`none` inverses, and THAT is asserted
+    // first; the loop now interprets each Prisma operator by its own meaning
+    // (`some` = at least one match, `none` = zero matches) and demands they
+    // partition every request set.
     expect(nonePred).toEqual(somePred);
     for (const requests of REQUEST_SETS) {
-      const sqlSome = requests.some((r) => requestMatches(somePred, r));
-      const sqlNone = !requests.some((r) => requestMatches(nonePred, r));
-      expect(sqlSome).toBe(!sqlNone);
+      const some = requests.some((r) => requestMatches(somePred, r));
+      const none = requests.every((r) => !requestMatches(nonePred, r));
+      expect(some).toBe(!none);
+      // …and the pair really is a partition of the matrix, not two always-true
+      // answers: the worker claims on `none`, the sweep selects on `some`.
+      expect(some || none).toBe(true);
+      expect(some && none).toBe(false);
     }
   });
 
@@ -342,5 +359,155 @@ describe("OPEN_PAID_EDIT_REQUEST_WHERE mirrors the predicate", () => {
     ]);
     expect(Object.isFrozen(OPEN_PAID_EDIT_REQUEST_WHERE)).toBe(true);
     expect(Object.isFrozen(NO_OPEN_PAID_EDIT_REQUEST_WHERE)).toBe(true);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE COPY — TRUE IN EVERY ROW STATE REASON 3 FIRES IN, AND ON BOTH EXITS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Added by the 2026-09-05 repair round. The first draft's sentence was FALSE
+ * twice over, and both were reachable:
+ *
+ *  ① "so Ripple did not publish the raw footage … you choose it" on a row whose
+ *    `videoId` IS an accepted, approved cut and which merely carries a SECOND
+ *    live request. Reason 3 is unconditional — it never consults the gate
+ *    verdict — so it fires there, and that row has no raw footage on it and the
+ *    creator has already chosen a video.
+ *  ② "It will publish once the finished video comes back and you choose it" on
+ *    the TIMEOUT exit, where no video ever comes back and nothing is chosen:
+ *    `sweepUnclaimedRequests` / `sweepAbandonedClaims` cancel + refund, the
+ *    hold releases, and the post goes out as it stands.
+ */
+describe("reason 3's sentence is true in every state it can fire in", () => {
+  /** The gate-cleared row: accepted cut on the row, plus a second live job. */
+  const gateCleared: EditorHoldRow = {
+    creativePhase: "FEEDBACK",
+    videoId: "cut",
+    editedVideoId: "cut",
+    plannedEditRequests: [
+      { id: "req_done", status: "DELIVERED" },
+      { id: "req_second", status: "CLAIMED" },
+    ],
+  };
+
+  it("still fires on a gate-cleared row — the predicate is unconditional", () => {
+    // This is the PREMISE, not the finding: reason 3 deliberately does not ask
+    // the gates, so the SENTENCE has to be true here too.
+    expect(editorHoldReason(gateCleared)).toBe(EDITOR_HOLD_OPEN_REQUEST_REASON);
+  });
+
+  it("never calls an accepted cut 'the raw footage'", () => {
+    expect(EDITOR_HOLD_OPEN_REQUEST_REASON).not.toMatch(/raw footage/i);
+    expect(EDITOR_HOLD_OPEN_REQUEST_EXPLANATION).not.toMatch(/raw footage/i);
+  });
+
+  it("names BOTH exits: the delivery AND the refund", () => {
+    for (const copy of [
+      EDITOR_HOLD_OPEN_REQUEST_REASON,
+      EDITOR_HOLD_OPEN_REQUEST_EXPLANATION,
+    ]) {
+      // Exit 1 — a cut arrives, reason 2 takes over, the creator decides.
+      expect(copy).toMatch(/choose whether to use it/);
+      // Exit 2 — nobody finishes it, the credits are refunded, the post goes
+      // out as it stands. THIS is the clause the first draft was missing.
+      expect(copy).toMatch(/if no editor finishes it/);
+      expect(copy).toMatch(/credits come back/);
+    }
+  });
+
+  it("the explanation fits the notification body without truncation", () => {
+    // `notifyCreatorPostHeldByOpenEditRequest` runs it through
+    // `truncate(…, 200)`. A hold sentence cut mid-word is its own small failure.
+    expect(EDITOR_HOLD_OPEN_REQUEST_EXPLANATION.length).toBeLessThanOrEqual(200);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// WHICH JOB IS HOLDING THE ROW — the per-post dedupe key went silent
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("openPaidEditRequestId names the holding job", () => {
+  it("is null when nothing is open, and when an open row carries no id", () => {
+    expect(openPaidEditRequestId({})).toBeNull();
+    expect(
+      openPaidEditRequestId({ plannedEditRequests: [{ status: "CANCELLED" }] }),
+    ).toBeNull();
+    // A caller that projected `status` but not `id` falls back to the per-post
+    // key rather than throwing — worse than per-job, still better than silence.
+    expect(
+      openPaidEditRequestId({ plannedEditRequests: [{ status: "CLAIMED" }] }),
+    ).toBeNull();
+  });
+
+  it("returns the open job's id, never a terminal one's", () => {
+    expect(
+      openPaidEditRequestId({
+        plannedEditRequests: [
+          { id: "req_old", status: "CANCELLED" },
+          { id: "req_live", status: "AVAILABLE" },
+        ],
+      }),
+    ).toBe("req_live");
+  });
+
+  it("is DETERMINISTIC when two jobs are open at once", () => {
+    // Two live requests on one post is a supported shape (`EditRequest` has
+    // `@@index([scheduledPostId])` and NO unique). Order of the relation is not
+    // guaranteed, so the key must not depend on it — otherwise the same hold
+    // alternates between two keys and messages the creator twice per tick.
+    const forward = openPaidEditRequestId({
+      plannedEditRequests: [
+        { id: "req_b", status: "CLAIMED" },
+        { id: "req_a", status: "AVAILABLE" },
+      ],
+    });
+    const backward = openPaidEditRequestId({
+      plannedEditRequests: [
+        { id: "req_a", status: "AVAILABLE" },
+        { id: "req_b", status: "CLAIMED" },
+      ],
+    });
+    expect(forward).toBe(backward);
+    expect(forward).toBe("req_a");
+  });
+
+  it("a SECOND send against the same post yields a DIFFERENT key", () => {
+    // The whole point. `spentAttempts` (app/api/posts/[id]/route.ts) exists so
+    // a creator whose job timed out can send the same row again; on that second
+    // send `post-held-open-edit-request:<postId>` was already claimed and the
+    // creator was told nothing at all.
+    const first = openPaidEditRequestId({
+      plannedEditRequests: [{ id: "req_1", status: "CLAIMED" }],
+    });
+    const second = openPaidEditRequestId({
+      plannedEditRequests: [
+        { id: "req_1", status: "CANCELLED" },
+        { id: "req_2", status: "AVAILABLE" },
+      ],
+    });
+    expect(first).not.toBe(second);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// HOW LONG THE HOLD CAN LAST — the docblock said ~48h and the constants say 72
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("the hold's stated bound matches the constants it rests on", () => {
+  it("one untouched claim cycle is 72h, not ~48h", async () => {
+    const {
+      EDIT_REQUEST_CLAIM_WINDOW_MS,
+      EDIT_REQUEST_DELIVERY_WINDOW_MS,
+      EDIT_REQUEST_LATE_DECISION_GRACE_MS,
+    } = await import("@/lib/editor/windows");
+    const HOUR = 60 * 60 * 1000;
+    expect(
+      (EDIT_REQUEST_CLAIM_WINDOW_MS +
+        EDIT_REQUEST_DELIVERY_WINDOW_MS +
+        EDIT_REQUEST_LATE_DECISION_GRACE_MS) /
+        HOUR,
+    ).toBe(72);
   });
 });

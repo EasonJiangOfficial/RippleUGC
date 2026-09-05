@@ -26,6 +26,7 @@
  * ────────────────────────────────────────────────────────────────────────────
  */
 import { getPublicUrl } from "@/lib/storage";
+import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { resolvePublishHashtags } from "@/lib/posts/final-caption";
 import { REVIEW_DECIDED_VIA_PUBLIC_LINK } from "./constants";
 import type {
@@ -95,6 +96,11 @@ export const PUBLIC_REVIEW_SELECT = {
   // never reach `toPublicReviewView` at all.
   creativePhase: true,
   editedVideoId: true,
+  // Same class, third column: reason 3 of the hold (a paid Ripple-pool edit is
+  // AVAILABLE or CLAIMED) moves NEITHER of the two above, so without this the
+  // gate failed open and a brand could approve the creator's RAW clips while
+  // the paid cut was being made. DECISION-ONLY, never serialized.
+  plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
   rejectionReason: true,
   // The reviewer's OWN note, whichever way they decided. Echoed back (gated on
   // PUBLIC_LINK provenance, exactly as `rejectionReason` already is) so a

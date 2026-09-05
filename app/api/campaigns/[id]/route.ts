@@ -4,6 +4,9 @@
  * DELETE /api/campaigns/[id] — delete a campaign (accounts become unassigned)
  */
 import { NextRequest, NextResponse } from "next/server";
+import {
+  EDIT_HOLD_REQUEST_SELECT,
+} from "@/lib/posts/editor-hold";
 import { z } from "zod";
 import { differenceInDays, isBefore } from "date-fns";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
@@ -309,6 +312,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // posts are not guaranteed to share one owner, and the gate must
     // read the actual post owner's setting, never the viewer's.
     user: { select: { reviewLinksDisabled: true } },
+    // Reason 3 of the editor hold — a paid Ripple-pool edit still AVAILABLE or
+    // CLAIMED. Required by `buildReviewLinkSurface`'s gate: that rail moves
+    // neither `creativePhase` nor `editedVideoId`, so without this the share
+    // box advertised a URL `resolveReviewLink` refuses as NOT_READY.
+    plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
     video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
     targets: {
       // Reassignment escape (codex F3-r4): admit only targets whose
@@ -377,6 +385,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
         creativePhase: post.creativePhase,
         editedVideoId: post.editedVideoId,
+        plannedEditRequests: post.plannedEditRequests,
         reviewPublicId: post.reviewPublicId,
         reviewLinkExpiresAt: post.reviewLinkExpiresAt,
         reviewLinkRevokedAt: post.reviewLinkRevokedAt,

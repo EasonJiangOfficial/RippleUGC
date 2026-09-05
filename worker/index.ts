@@ -196,6 +196,9 @@ import {
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
 import {
   editorHoldReason,
+  hasOpenPaidEditRequest,
+  EDIT_HOLD_REQUEST_SELECT,
+  EDITOR_HOLD_OPEN_REQUEST_REASON,
   NO_OPEN_PAID_EDIT_REQUEST_WHERE,
 } from "@/lib/posts/editor-hold";
 import {
@@ -913,6 +916,27 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       data: { status: "PUBLISHING" },
     });
     if (claim.count === 0) {
+      // ⛳ WHICH PREDICATE REFUSED? The message below is CREATOR-VISIBLE, and it
+      // became false the moment `NO_OPEN_PAID_EDIT_REQUEST_WHERE` joined this
+      // WHERE: on that cause nothing else "owns" the row — the creator's own
+      // 4-credit job does — and the tick wrote no hold PostLog at all, so the
+      // one path the CAS exists to cover was the one path that told the creator
+      // nothing true. Re-read the relation (only on this rare zero-claim path,
+      // and it is the indexed `EditRequest.scheduledPostId` lookup the claim
+      // already does) and write the SAME sentence every other hold surface
+      // uses. The sweep announces it on its own tick; this is the PostLog half.
+      const raced = await prisma.scheduledPost
+        .findUnique({
+          where: { id: scheduledPostId },
+          select: {
+            plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+          },
+        })
+        .catch(() => null);
+      if (raced && hasOpenPaidEditRequest(raced)) {
+        await log("WARN", EDITOR_HOLD_OPEN_REQUEST_REASON);
+        return;
+      }
       await log(
         "WARN",
         "Could not claim post for publishing — another worker or a newer job already owns it. Aborting.",

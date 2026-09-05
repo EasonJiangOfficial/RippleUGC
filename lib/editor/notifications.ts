@@ -953,22 +953,46 @@ export async function notifyCreatorPostHeldByEditGate(
  * free-form String column with no enum and no UI switch, and no registry maps
  * it — so reusing it needs no migration and renders identically in the inbox.
  *
- * ⚠️ THE DEDUPE KEY IS PER-POST, NOT PER-STATUS, and that is the opposite of
- * the gate sibling on purpose. The gate key carries the gate because the three
- * gates have three DIFFERENT sentences, so a change of gate is genuinely new
- * information. AVAILABLE and CLAIMED share ONE sentence — the creator's next
- * move is the same in both — so a second message on the status change would
- * say nothing new. Exactly one message per post for the whole hold.
+ * ⚠️ THE DEDUPE KEY IS PER-JOB, NOT PER-STATUS AND NOT PER-POST.
+ *
+ * NOT per-status, and that half is the opposite of the gate sibling on purpose:
+ * the gate key carries the gate because the three gates have three DIFFERENT
+ * sentences, so a change of gate is genuinely new information. AVAILABLE and
+ * CLAIMED share ONE sentence — the creator's next move is the same in both — so
+ * a second message on the status change would say nothing new.
+ *
+ * NOT per-post either, and the first draft's per-post key was a real defect
+ * (2026-09-05 review). `createNotification` dedupes PERMANENTLY (a P2002 on the
+ * unique `dedupeKey`, lib/notification-service.ts) and the outbox collapses on
+ * `messageKey`, while `app/api/posts/[id]/route.ts` carries `spentAttempts`
+ * precisely so a creator whose pool job was cancelled or timed out can send the
+ * SAME row again. On that second send the post was held again and the creator
+ * got NOTHING — no inbox message, no email, only a WARN PostLog. The owner's
+ * rule ("a hold nobody is told about is indistinguishable from the post
+ * disappearing") was broken for every hold after the first.
+ * `edit-request-returned-to-pool:${id}:${reclaimCount}` above already carries
+ * an id for the identical reason.
+ *
+ * `editRequestId` is nullable only because {@link openPaidEditRequestId} is
+ * total; a null falls back to the per-post key, which is the pre-existing
+ * behaviour and still better than silence.
  *
  * The title is a LITERAL constant, not `label.toLowerCase()`: lower-casing this
  * label would print "waiting on ripple editors" and lower-case the brand name.
+ * The EMAIL had exactly that bug — `buildCreatorPostHeldEmail` lower-cased the
+ * whole label — fixed at the template (lib/email/editor-marketplace.ts).
  *
  * Best-effort and non-throwing, like every function in this module.
  */
 export async function notifyCreatorPostHeldByOpenEditRequest(
   scheduledPostId: string,
   creatorUserId: string,
+  editRequestId: string | null = null,
 ): Promise<boolean> {
+  // ONE suffix, both channels: the inbox dedupe key and the outbox message key
+  // must partition the same way or the creator gets the email and not the
+  // in-app message (or the reverse) on their second hold.
+  const jobSuffix = editRequestId ? `:${editRequestId}` : "";
   try {
     const res = await createNotification({
       userId: creatorUserId,
@@ -976,13 +1000,13 @@ export async function notifyCreatorPostHeldByOpenEditRequest(
       title: EDITOR_HOLD_OPEN_REQUEST_TITLE,
       body: truncate(EDITOR_HOLD_OPEN_REQUEST_EXPLANATION, 200),
       linkUrl: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
-      dedupeKey: `post-held-open-edit-request:${scheduledPostId}`,
+      dedupeKey: `post-held-open-edit-request:${scheduledPostId}${jobSuffix}`,
       skipEmail: true,
     });
     await sendCreatorPostHeldEmail({
       scheduledPostId,
       creatorUserId,
-      gate: "OPEN_EDIT_REQUEST",
+      gate: `OPEN_EDIT_REQUEST${jobSuffix}`,
       gateLabel: EDITOR_HOLD_OPEN_REQUEST_LABEL,
       gateExplanation: EDITOR_HOLD_OPEN_REQUEST_EXPLANATION,
       linkPath: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,

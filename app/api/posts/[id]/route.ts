@@ -74,7 +74,9 @@ import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   editorHoldReason,
   entersEditorHoldWithoutHandOff,
+  EDIT_HOLD_REQUEST_SELECT,
   EDITOR_PHASE_IS_NOT_SELF_SERVE,
+  OPEN_PAID_EDIT_REQUEST_WHERE,
 } from "@/lib/posts/editor-hold";
 import {
   revisionEventCreateData,
@@ -813,6 +815,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
       creativePhase: post.creativePhase,
       editedVideoId: post.editedVideoId,
+      plannedEditRequests: post.plannedEditRequests,
       reviewPublicId: post.reviewPublicId,
       reviewLinkExpiresAt: post.reviewLinkExpiresAt,
       reviewLinkRevokedAt: post.reviewLinkRevokedAt,
@@ -4797,6 +4800,20 @@ async function patchHandler(
     // lost: the overdue-SCHEDULED recovery cron enqueues the row once the hold
     // clears, and accepting the cut is itself a PATCH that lands right here.
     !editorHoldReason(updated) &&
+    // ⛳ REASON 3 CANNOT RIDE ON `updated`. That value is a bare
+    // `ScheduledPost` — a model row with no relations — so
+    // `editorHoldReason(updated)` above answers reason 3 from an ABSENT
+    // relation, which means "there are none": it fails OPEN here. Nothing raw
+    // publishes (the worker refuses and its claim re-asserts the same
+    // predicate in SQL), but every PATCH on a pool-held row still minted a
+    // `publishJobId` and a BullMQ job that fired, held, and wrote another WARN
+    // PostLog to the creator's Activity list. Ask Postgres instead — the same
+    // exported fragment, a NOT EXISTS over the indexed
+    // `EditRequest.scheduledPostId`, and `&&` means it only runs on a PATCH
+    // that was otherwise going to enqueue.
+    (await prisma.scheduledPost.count({
+      where: { id, ...OPEN_PAID_EDIT_REQUEST_WHERE },
+    })) === 0 &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   if (canEnqueue && effectiveScheduledAt) {
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.
@@ -5458,6 +5475,7 @@ async function patchHandler(
         videoId: true,
         creativePhase: true,
         editedVideoId: true,
+        plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
         autoFeedbackOverride: true,
         reviewPublicId: true,
         reviewLinkExpiresAt: true,
@@ -5478,6 +5496,7 @@ async function patchHandler(
             ownerLinksDisabled: linkRow.user?.reviewLinksDisabled ?? false,
             creativePhase: linkRow.creativePhase,
             editedVideoId: linkRow.editedVideoId,
+            plannedEditRequests: linkRow.plannedEditRequests,
             reviewPublicId: linkRow.reviewPublicId,
             reviewLinkExpiresAt: linkRow.reviewLinkExpiresAt,
             reviewLinkRevokedAt: linkRow.reviewLinkRevokedAt,

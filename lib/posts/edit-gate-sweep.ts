@@ -42,7 +42,9 @@ import {
   notifyCreatorPostNeedsReschedule,
 } from "@/lib/editor/notifications";
 import {
+  EDIT_HOLD_REQUEST_SELECT,
   hasOpenPaidEditRequest,
+  openPaidEditRequestId,
   OPEN_PAID_EDIT_REQUEST_WHERE,
 } from "@/lib/posts/editor-hold";
 import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
@@ -153,7 +155,11 @@ export async function sweepEditGateHeldPosts(
       id: true,
       userId: true,
       ...EDIT_GATE_POST_SELECT,
-      plannedEditRequests: { select: EDIT_GATE_REQUEST_SELECT },
+      // BOTH selects: the gate half needs `autoEdit`, reason 3's half needs
+      // `status` (which they share) and the `id` its dedupe key is built from.
+      plannedEditRequests: {
+        select: { ...EDIT_GATE_REQUEST_SELECT, ...EDIT_HOLD_REQUEST_SELECT },
+      },
     },
   });
 
@@ -172,19 +178,48 @@ export async function sweepEditGateHeldPosts(
     const verdict = evaluateEditGates(row, row.plannedEditRequests ?? [], {
       now,
     });
-    // Not an auto-edit row — but the OR arm above also selects POOL rows,
-    // whose hold lives in lib/posts/editor-hold.ts (reason 3), not here. And a
-    // row whose last live request was cancelled between the read and here is
-    // simply not our business any more, on either arm.
-    if (!verdict.applies) {
-      if (hasOpenPaidEditRequest(row)) {
-        heldByOpenEditRequest += 1;
-        if (await notifyCreatorPostHeldByOpenEditRequest(row.id, row.userId)) {
-          notified += 1;
-        }
+
+    // ⛔ REASON 3 OUTRANKS EVERY NON-BLOCKING OUTCOME. It is checked BEFORE the
+    // gate verdict is dispatched on, not inside one branch of it.
+    //
+    // WHY (2026-09-05 review, and the first draft of this file got it wrong):
+    // reason 3 in lib/posts/editor-hold.ts is UNCONDITIONAL — it never consults
+    // the gates — so it also holds a row whose auto-edit gates are ALL CLEAR
+    // (a live request DELIVERED, the cut attached, the approval anchored) that
+    // ALSO carries a SECOND live paid request. That row's verdict is
+    // `applies: true, blocking: null, needsReschedule: true`, so it fell into
+    // the reschedule branch below and the creator was told, verbatim:
+    //   "The edit is done and approved, but the time you picked has passed.
+    //    Choose a new time and this post will publish then."
+    // It will not. `editorHoldReason` holds the same row at the new time and
+    // `NO_OPEN_PAID_EDIT_REQUEST_WHERE` re-asserts it inside the worker's
+    // publish claim — and `post-needs-reschedule:<postId>` is a permanent
+    // per-post dedupe key, so the creator reschedules, nothing publishes, and
+    // nothing ever corrects them. Two live requests on one post is a supported
+    // shape (`EditRequest` has `@@index([scheduledPostId])` and no unique, and
+    // `firstUnmetGate`'s own G1 docblock names the case).
+    //
+    // A BLOCKING gate still wins: its sentence is strictly more specific, it is
+    // also true, and "one hold, one message" is the rule. Only the two outcomes
+    // that would otherwise say NOTHING (`!applies`) or say something FALSE
+    // (`needsReschedule`) are re-routed here.
+    if (!verdict.blocking && hasOpenPaidEditRequest(row)) {
+      heldByOpenEditRequest += 1;
+      if (
+        await notifyCreatorPostHeldByOpenEditRequest(
+          row.id,
+          row.userId,
+          openPaidEditRequestId(row),
+        )
+      ) {
+        notified += 1;
       }
       continue;
     }
+
+    // Not an auto-edit row, and reason 3 does not hold it either — the row's
+    // last live request was cancelled between the read and here, on either arm.
+    if (!verdict.applies) continue;
 
     if (verdict.blocking) {
       heldByGate[verdict.blocking] += 1;
@@ -204,9 +239,10 @@ export async function sweepEditGateHeldPosts(
     }
   }
 
-  // A row carrying BOTH an autoEdit request and an open pool request took the
-  // GATE branch above and got G1's message. That is correct: one hold, one
-  // message, and "Waiting on the editor" is true of both rails.
+  // A row carrying BOTH an autoEdit request and an open pool request gets ONE
+  // message: G1's if a gate is BLOCKING (more specific, and true of both
+  // rails), otherwise reason 3's, via the pre-emption above. The earlier claim
+  // that the gate branch always covered it was wrong for a gate-CLEARED row.
   const heldTotal =
     heldByGate.EDIT_DELIVERED +
     heldByGate.EDIT_ATTACHED +
@@ -214,7 +250,9 @@ export async function sweepEditGateHeldPosts(
     heldByOpenEditRequest;
   if (heldTotal > 0 || needingReschedule > 0) {
     console.log(
-      `[edit-gate-sweep] ${rows.length} overdue auto-edit post(s): ` +
+      // "held post(s)", not "auto-edit post(s)": the second OR arm selects
+      // Ripple-pool rows, which this file's own comments call NOT auto-edit.
+      `[edit-gate-sweep] ${rows.length} overdue held post(s): ` +
         `${heldByGate.EDIT_DELIVERED} awaiting delivery, ` +
         `${heldByGate.EDIT_ATTACHED} delivered but not attached, ` +
         `${heldByGate.BRAND_APPROVAL} awaiting approval, ` +

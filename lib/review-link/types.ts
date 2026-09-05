@@ -36,6 +36,26 @@ export interface ReviewLinkEligibilityInput {
    * `videoId` is still the raw footage.
    */
   readonly editedVideoId: string | null;
+  /**
+   * The post's linked `EditRequest`s, projected through
+   * `EDIT_HOLD_REQUEST_SELECT` (lib/posts/editor-hold.ts).
+   *
+   * REQUIRED, for the same reason `creativePhase` above is, and it was found
+   * missing by the 2026-09-05 review. `editorHoldReason`'s reason 3 holds a row
+   * whose PAID Ripple-pool edit is AVAILABLE or CLAIMED, and that rail
+   * deliberately moves NO column on the post — `creativePhase` stays FILMING
+   * and `editedVideoId` stays null. `EditorHoldRow.plannedEditRequests` is
+   * optional and absent means "there are none", so `rawFootageOnly` answered
+   * `false` for such a row with no type error and no failing test, and a brand
+   * was shown the creator's RAW CLIPS to approve while the paid cut was being
+   * made. That is precisely what this gate's header forbids: *"the org never
+   * sees raw clips, they dont approve raw clips, the org only cares about the
+   * final videos"*. Required means the next caller must answer the question
+   * rather than fail open past it.
+   */
+  readonly plannedEditRequests: ReadonlyArray<{
+    readonly status?: string | null;
+  }>;
 }
 
 /**

@@ -40,6 +40,7 @@
  * ────────────────────────────────────────────────────────────────────────────
  */
 import { NextRequest, NextResponse } from "next/server";
+import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { prisma } from "@/lib/prisma";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -67,6 +68,7 @@ async function resolvePost(brandId: string, postId: string) {
       id: true,
       videoId: true,
       creativePhase: true,
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
       editedVideoId: true,
       autoFeedbackOverride: true,
       user: { select: { reviewLinksDisabled: true } },
@@ -111,6 +113,7 @@ async function postHandler(req: NextRequest, { params }: Params) {
     ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
     creativePhase: post.creativePhase,
     editedVideoId: post.editedVideoId,
+    plannedEditRequests: post.plannedEditRequests,
   };
   if (!publicReviewLinkAllowed(eligibility)) {
     return NextResponse.json(

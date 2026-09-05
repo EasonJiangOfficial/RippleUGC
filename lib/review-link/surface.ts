@@ -61,6 +61,17 @@ export interface ReviewLinkSurfaceInput {
    */
   readonly creativePhase: string | null;
   readonly editedVideoId: string | null;
+  /**
+   * Third gate input, REQUIRED for the reason the two above are. Reason 3 of
+   * the hold (a paid Ripple-pool edit still AVAILABLE or CLAIMED) moves NEITHER
+   * of them, so without it this surface advertised a copyable URL for a post
+   * `resolveReviewLink` refuses as NOT_READY — the two answers disagreeing
+   * about one row, which is exactly what lib/review-link/gate.ts's header
+   * forbids.
+   */
+  readonly plannedEditRequests: ReadonlyArray<{
+    readonly status?: string | null;
+  }>;
   readonly reviewPublicId: string | null;
   readonly reviewLinkExpiresAt: Date | null;
   readonly reviewLinkRevokedAt: Date | null;
@@ -127,6 +138,7 @@ export function buildReviewLinkSurface(
     ownerLinksDisabled: post.ownerLinksDisabled,
     creativePhase: post.creativePhase,
     editedVideoId: post.editedVideoId,
+    plannedEditRequests: post.plannedEditRequests,
   });
   if (!eligible) return null;
 

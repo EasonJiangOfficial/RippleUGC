@@ -37,6 +37,8 @@ import {
   sendEditorJobAvailableEmail,
 } from "@/lib/editor/request-emails";
 import { EDIT_REQUEST_STATUS } from "@/lib/editor/requests";
+import { buildCreatorPostHeldEmail } from "@/lib/email/editor-marketplace";
+import { EDITOR_HOLD_OPEN_REQUEST_LABEL } from "@/lib/posts/editor-hold";
 
 const CREATOR = "u_creator";
 const EDITOR = "ed_1";
@@ -449,5 +451,58 @@ describe("sendEditorJobAvailableEmail", () => {
       marketplacePath: "/editor/marketplace",
     });
     expect(rows()[0].costOwnerUserId).toBe(CREATOR);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE HOLD EMAIL KEEPS THE BRAND NAME CAPITALISED (review 2026-09-05)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * `buildCreatorPostHeldEmail` reused the Title-Case gate label mid-sentence and
+ * ran it through `.toLowerCase()`. That was safe for exactly as long as every
+ * hold label was made of common nouns ("Waiting on the editor", "Waiting on
+ * approval"). editing-assignment-14 added the first label carrying a PROPER
+ * NOUN, and the MEASURED output became:
+ *
+ *   subject   "Post on hold: waiting on ripple editors"
+ *   body      "…didn't go out, because waiting on ripple editors."
+ *
+ * — Ripple's own transactional email lower-casing Ripple's name, on the primary
+ * creator-facing channel for a hold. `lib/posts/editor-hold.ts` had already
+ * written the rule for the in-app title ("A LITERAL, not `label.toLowerCase()`
+ * — that would print 'ripple'"); the email is where it was not applied.
+ *
+ * The fix lowers only the FIRST character, so the three pre-existing labels are
+ * byte-identical to before.
+ */
+describe("buildCreatorPostHeldEmail — mid-sentence, not lower-cased", () => {
+  const held = (gateLabel: string) =>
+    buildCreatorPostHeldEmail({
+      creatorName: "Eason",
+      gateLabel,
+      gateExplanation: "Explanation.",
+      linkPath: "/posts/sp_1",
+    });
+
+  it("keeps a proper noun inside the label", () => {
+    const mail = held(EDITOR_HOLD_OPEN_REQUEST_LABEL);
+    expect(mail.subject).toBe("Post on hold: waiting on Ripple editors");
+    expect(mail.html).toContain("waiting on Ripple editors");
+    // The regression, stated as the reviewer measured it.
+    expect(mail.subject).not.toMatch(/\bripple\b/);
+    expect(mail.html).not.toMatch(/\bripple\b/);
+  });
+
+  it("still lower-cases the leading word of an ordinary label", () => {
+    // UNCHANGED behaviour for every label that existed before — the whole
+    // reason the template lower-cased at all.
+    const mail = held("Waiting on the editor");
+    expect(mail.subject).toBe("Post on hold: waiting on the editor");
+    expect(mail.html).toContain("waiting on the editor");
+  });
+
+  it("does not throw on an empty label", () => {
+    expect(held("").subject).toBe("Post on hold: ");
   });
 });

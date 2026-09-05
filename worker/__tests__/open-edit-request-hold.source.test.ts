@@ -136,4 +136,32 @@ describe("the hold is re-asserted by Postgres inside the claim", () => {
     expect(body).toMatch(/if\s*\(claim\.count\s*===\s*0\)/);
     expect(body).toMatch(/\breturn;/);
   });
+
+  /**
+   * ⚠️ ADDED 2026-09-05. The test above acknowledged the new cause and the
+   * MESSAGE was never changed for it. On that cause the creator-visible PostLog
+   * read "Could not claim post for publishing — another worker or a newer job
+   * already owns it. Aborting." — which is FALSE: nothing else owns the row,
+   * the creator's own 4-credit job does. Worse, that tick wrote no hold PostLog
+   * and sent no notification at all, so the ONE path the compare-and-set exists
+   * to cover was the one path that told the creator nothing true. It is the
+   * truth-to-user protocol, and it is cheap: the branch is already the rare one.
+   */
+  it("a zero-row claim NAMES the pool hold when that is what refused it", () => {
+    const claim = at("const claim = await prisma.scheduledPost.updateMany({");
+    const body = CODE.slice(claim, claim + 2600);
+    // It re-reads the relation rather than trusting the stale snapshot — the
+    // whole point of this branch is that the row changed under us.
+    expect(body).toMatch(/plannedEditRequests:\s*\{\s*select:\s*EDIT_HOLD_REQUEST_SELECT\s*\}/);
+    expect(body).toMatch(/hasOpenPaidEditRequest\(/);
+    // …and logs the SAME sentence every other hold surface uses, never a
+    // re-worded local copy.
+    expect(body).toMatch(/EDITOR_HOLD_OPEN_REQUEST_REASON/);
+    // The "another worker owns it" sentence survives for the cause it is
+    // actually true of, and is reached only AFTER the hold branch returns.
+    const holdAt = body.indexOf("EDITOR_HOLD_OPEN_REQUEST_REASON");
+    const raceAt = body.indexOf("another worker or a newer job already owns it");
+    expect(holdAt).toBeGreaterThan(-1);
+    expect(raceAt).toBeGreaterThan(holdAt);
+  });
 });

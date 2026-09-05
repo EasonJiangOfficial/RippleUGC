@@ -29,7 +29,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
-import { editorHoldReason } from "@/lib/posts/editor-hold";
+import {
+  editorHoldReason,
+  EDIT_HOLD_REQUEST_SELECT,
+} from "@/lib/posts/editor-hold";
 // Type-only (erased at build): the client component owns the view model, and
 // route.ts may export NOTHING but its handlers — Next type-checks that.
 import type { AdminEditJobDto } from "@/app/admin/components/AdminEditJobQueue";
@@ -92,6 +95,9 @@ export async function GET(req: NextRequest) {
         scheduledAt: true,
         createdAt: true,
         creativePhase: true,
+        // Reason 3 of the hold. Without it this endpoint reported
+        // `heldReason: null` for a row the worker refuses to publish.
+        plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
         editorState: true,
         editedByUserId: true,
         editRevisionCount: true,

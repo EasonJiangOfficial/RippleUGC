@@ -45,6 +45,7 @@ import {
   resolvePublishDestination,
 } from "@/lib/scheduling/destination";
 import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
+import { NO_OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
@@ -412,7 +413,27 @@ export async function recoverOverdueScheduledPosts(
     // approved. Both are `null` on every row that exists today, so they change
     // nothing for anyone but PRO/MAX.
     ...NOT_HANDED_OFF_WHERE,
-    ...NOT_EDIT_GATED_WHERE,
+    // ⚠️ THESE TWO CANNOT BE SPREAD SIDE BY SIDE. Both key
+    // `plannedEditRequests`, so a second spread would SILENTLY OVERWRITE the
+    // first and drop the auto-edit exclusion entirely — the exact collision
+    // lib/posts/edit-gate-sweep.ts documents for its own `OR`. `AND` composes
+    // them instead.
+    //
+    // WHY THE SECOND ONE IS HERE (2026-09-05 review, publishing-06's new row
+    // class). A Ripple-pool row held by reason 3 is not excluded by
+    // `NOT_EDIT_GATED_WHERE` — that fragment only ever matches
+    // `autoEdit: true`, and the pool arm creates `autoEdit: false` — so this
+    // sweep re-enqueued it every ~2 minutes for as long as the hold lasted, the
+    // worker refused it every time, and each refusal wrote a WARN PostLog: on a
+    // 72h hold, ~2000 identical lines in that post's creator-visible Activity
+    // list. Nothing published either way; this removes the noise and the wasted
+    // BullMQ jobs.
+    //
+    // IT CANNOT STRAND, and the reason is exactly the one that made widening
+    // `LIVE_AUTO_EDIT_REQUEST` unacceptable: DELIVERED is forever, but OPEN is
+    // not. Both exits (a delivery, or a timeout's cancel+refund) leave
+    // AVAILABLE/CLAIMED, so the row re-enters this sweep on the next tick.
+    AND: [NOT_EDIT_GATED_WHERE, NO_OPEN_PAID_EDIT_REQUEST_WHERE],
   };
   const overdue = await prisma.scheduledPost.findMany({
     where: publishableWhere,

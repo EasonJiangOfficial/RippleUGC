@@ -58,6 +58,7 @@
  * every re-attach would look like a replacement.
  */
 import { prisma } from "@/lib/prisma";
+import { EDIT_HOLD_REQUEST_SELECT } from "@/lib/posts/editor-hold";
 import { publicReviewLinkAllowed, rawFootageOnly } from "./gate";
 import { generateReviewToken } from "./token";
 import { REVIEW_LINK_TTL_MS } from "./constants";
@@ -143,6 +144,7 @@ export async function syncReviewLinkForPost(
       reviewLinkExpiresAt: true,
       reviewLinkRevokedAt: true,
       user: { select: { reviewLinksDisabled: true } },
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
     },
   });
   if (!post) return NO_LINK("SKIPPED_GONE");
@@ -156,6 +158,7 @@ export async function syncReviewLinkForPost(
     ownerLinksDisabled,
     creativePhase: post.creativePhase,
     editedVideoId: post.editedVideoId,
+    plannedEditRequests: post.plannedEditRequests,
   };
 
   if (!publicReviewLinkAllowed(eligibility)) {
