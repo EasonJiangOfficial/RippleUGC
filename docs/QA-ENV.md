@@ -58,18 +58,21 @@ RapidAPI and a Supabase service role).
 
 ## 3. Environment layout
 
-Ports and hosts. **TBD by the environment lane** except where marked done.
+Ports and hosts. Every row below is now built and proven; §7 is how you run one, §8
+is the variable whitelist, §9 how it loads, §10 the guard, §11 the deploy-shape
+database.
 
 | Piece | QA value | Status |
 |---|---|---|
-| App origin | `http://localhost:3100` (`NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL`) | TBD |
+| App origin | `http://localhost:3100` (`NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL`, `PORT`, `BASE_URL`) | **done** |
 | Owner's recording server | `http://localhost:3000` — **off limits**, never drive it | done |
-| Postgres | `ripple-v2-db` on 5433; role `ripple_qa` with **no** rights on `ripplev2` | TBD |
-| Hunt databases | `ripplev2_qa`, `ripplev2_qa_deploy`, `ripplev2_qa_<lane>` per hunter | TBD |
-| Redis | own container `ripple-qa-redis`, redis:7 on **63801**, `--save '' --appendonly no` | TBD |
-| Object storage | `ripple-qa-minio` on 9000/9001, bucket `ripple-qa`, via the existing `S3_ENDPOINT` + `S3_FORCE_PATH_STYLE` | TBD |
-| Stub server | one process on **4100**: Sheets, Google token, Post-for-Me, Discord, Resend, Stripe, RapidAPI | TBD |
-| Egress guard | `scripts/qa/guard/qa-preflight.cjs`, preloaded with `NODE_OPTIONS=--require` into dev server, worker, vitest and Playwright | TBD |
+| Postgres | `ripple-v2-db` on 5433; role `ripple_qa`, `REVOKE ALL ON DATABASE ripplev2`, non-superuser | **done** — refusal proven over TCP, below |
+| Hunt databases | `ripplev2_qa` (144 migrations), `ripplev2_qa_deploy` (launch shape), `ripplev2_qa_<lane>` cloned from the template | **done** — `scripts/qa/infra/createdb-lane.sh`, `reset-lane-db.sh` |
+| Redis | container `ripple-qa-redis`, redis:7 on **63801**, `--save '' --appendonly no` | **done** — `redis-cli -p 63801 ping` → `PONG` |
+| Object storage | `ripple-qa-minio` on 9000/9001, bucket `ripple-qa`, via the existing `S3_ENDPOINT` + `S3_FORCE_PATH_STYLE` | **done** — upload + presigned GET through `lib/storage.ts`, below |
+| Stub server | one process on **4100** (`QA_STUB_BASE`): Sheets, Google token, Post-for-Me, Discord, Resend, Stripe, RapidAPI, Supabase, OpenAI/Groq/Deepgram, SES | env + routing **done**; the stub process itself is the stubs lane |
+| Egress guard | `scripts/qa/guard/qa-preflight.cjs`, preloaded with `NODE_OPTIONS=--require` into dev server, worker, vitest and Playwright | **done** — 41 unit tests + the isolation proof, §4 and §10 |
+| QA env file | `.env.qa`, 75 variables, built from the whitelist in §8, gitignored | **done** |
 
 ### Why each one exists (the traps, named)
 
@@ -107,13 +110,126 @@ Ports and hosts. **TBD by the environment lane** except where marked done.
   deliberate no-op without its env var): redirect the known third-party hosts at
   their stubs and THROW, naming the host, on any other non-loopback request.
 
-## 4. Isolation proof
+### The Postgres role, and why it is not a superuser
 
-**TBD by the environment lane.** Nothing else starts until a scripted negative run
-shows each production host (sheets, oauth2, PFM, Discord, Resend, Stripe, RapidAPI,
-Supabase), the production Redis host and the production DB host all throw under the
-guard, and that the guard refuses database `ripplev2`, an unset `S3_ENDPOINT`, a
-live-looking Stripe key and unset `WORKER_ROLES`.
+```
+CREATE ROLE ripple_qa LOGIN PASSWORD '<fresh random, stored only in .env.qa>';
+REVOKE ALL ON DATABASE ripplev2 FROM PUBLIC;
+REVOKE ALL ON DATABASE ripplev2 FROM ripple_qa;
+CREATE DATABASE ripplev2_qa        OWNER ripple_qa;
+CREATE DATABASE ripplev2_qa_deploy OWNER ripple_qa;
+```
+
+Proven, over TCP on the same port the app uses:
+
+```
+$ psql -h host.docker.internal -p 5433 -U ripple_qa -d ripplev2
+psql: error: FATAL:  permission denied for database "ripplev2"
+DETAIL:  User does not have CONNECT privilege.
+
+$ psql -h host.docker.internal -p 5433 -U ripple_qa -d ripplev2_qa -tAc '…'
+ripple_qa @ ripplev2_qa | superuser=false
+
+$ psql -h host.docker.internal -p 5433 -U postgres -d ripplev2 -tAc '…'   # the owner's app
+OWNER DB STILL REACHABLE AS postgres over TCP: 168 public tables
+```
+
+`ripple_qa` must stay non-superuser: **a superuser bypasses that REVOKE entirely.**
+The cost is that it cannot `CREATE EXTENSION`, so `vector` and `pg_trgm` are created
+once per QA database by the `postgres` superuser before the first migrate (the
+baseline's `CREATE EXTENSION IF NOT EXISTS` then no-ops). Lane databases inherit
+both from the template.
+
+### The storage rail, proven through the app's own code
+
+```
+$ . scripts/qa/infra/env.sh && npx tsx scripts/qa/infra/storage-proof.mts
+client config: endpoint=http://localhost:9000 forcePathStyle=true region=us-east-1
+uploaded qa-proof/1788581240288.txt (49 bytes) via lib/storage.uploadBuffer
+presigned GET host: localhost:9000
+presigned GET -> 200, body matches: true
+deleted the proof object — storage rail PROVEN against MinIO
+```
+
+Not "MinIO answers" — `lib/storage.ts` is what the app calls, and it is the only
+place that decides whether the endpoint override takes effect.
+`lib/__tests__/storage-endpoint-override.test.ts` asserts the option is **inert**
+when unset, which is exactly why proving it **active** is worth a script: an unset
+`S3_ENDPOINT` silently signs against the production bucket, with no error anywhere.
+The script refuses to run against any bucket but `ripple-qa`.
+
+## 4. Isolation proof — GREEN
+
+```sh
+. scripts/qa/infra/env.sh && npx tsx scripts/qa/infra/isolation-proof.mts
+```
+
+Every case is a real child process with the real guard preloaded and the real
+`.env.qa` loaded — not a unit test of the guard's functions (that is
+`scripts/qa/guard/__tests__/qa-preflight.test.ts`, 41 tests). The two halves answer
+different questions: the unit tests say the rules are right, the proof says the rules
+are actually installed in a process that behaves like a lane.
+
+**Last run: `ISOLATION PROOF GREEN`** — 8 hosts denied through `fetch` *and*
+`node:https`, 15 known hosts rewritten to the stub, 10 refusal cases, 4 Redis cases.
+Full output:
+
+```
+A. EGRESS — every production host, through fetch AND node:https
+
+  PASS  DENIED  graph.instagram.com  — fetch + node:https
+  PASS  DENIED  open.tiktokapis.com  — fetch + node:https
+  PASS  DENIED  www.instagram.com  — fetch + node:https
+  PASS  DENIED  api.wise.com  — fetch + node:https
+  PASS  DENIED  api-m.paypal.com  — fetch + node:https
+  PASS  DENIED  ripple-videos.s3.us-east-1.amazonaws.com  — fetch + node:https
+  PASS  DENIED  api.anthropic.com  — fetch + node:https
+  PASS  DENIED  example.com  — fetch + node:https
+  PASS  STUBBED sheets.googleapis.com  — -> http://localhost:4100/sheets/v4/spreadsheets/S/values/Untitled!A1:append
+  PASS  STUBBED oauth2.googleapis.com  — -> http://localhost:4100/google-oauth/token
+  PASS  STUBBED www.googleapis.com  — -> http://localhost:4100/googleapis/drive/v3/files
+  PASS  STUBBED api.postforme.dev  — -> http://localhost:4100/pfm/v1/social-posts
+  PASS  STUBBED discord.com  — -> http://localhost:4100/discord/api/v10/channels/1/messages
+  PASS  STUBBED discordapp.com  — -> http://localhost:4100/discord/api/v10/guilds/1/members/2
+  PASS  STUBBED api.resend.com  — -> http://localhost:4100/resend/emails
+  PASS  STUBBED email.us-east-1.amazonaws.com  — -> http://localhost:4100/ses/
+  PASS  STUBBED api.stripe.com  — -> http://localhost:4100/stripe/v1/checkout/sessions
+  PASS  STUBBED instagram-looter2.p.rapidapi.com  — -> http://localhost:4100/rapidapi/profile
+  PASS  STUBBED tiktok-api23.p.rapidapi.com  — -> http://localhost:4100/rapidapi/api/user/info
+  PASS  STUBBED abcdefgh.supabase.co  — -> http://localhost:4100/supabase/rest/v1/x
+  PASS  STUBBED api.openai.com  — -> http://localhost:4100/openai/v1/responses
+  PASS  STUBBED api.groq.com  — -> http://localhost:4100/groq/openai/v1/chat/completions
+  PASS  STUBBED api.deepgram.com  — -> http://localhost:4100/deepgram/v1/listen
+
+B. REFUSAL — the guard exits on each way the environment could be wrong
+
+  PASS  REFUSED DATABASE_URL naming the owner's database ripplev2
+  PASS  REFUSED DATABASE_URL unset (would resolve to the MAIN checkout's production pooler)
+  PASS  REFUSED S3_ENDPOINT unset (would sign against the production bucket)
+  PASS  REFUSED a live-looking Stripe key
+  PASS  REFUSED WORKER_ROLES unset (means ALL roles: escrow disburse, metered scrape)
+  PASS  REFUSED the owner's recording origin on :3000
+  PASS  REFUSED the production S3 bucket
+  PASS  REFUSED the real Post-for-Me base
+  PASS  REFUSED the Sheets vars dropped (a boosted post would AUTO-PUBLISH)
+  PASS  REFUSED ALLOW_REAL_PUBLISH not explicitly true
+
+C. REDIS — the QA instance is reachable, the production one is not
+
+  PASS  QA Redis on :63801 answers PING under the guard
+  PASS  the guard REFUSES to start with the production REDIS_URL  — port assertion
+  PASS  HTTP egress to the production Redis host is denied  — host not printed
+  PASS  the production Redis host is remote, and the QA one is loopback:63801  — confirmed, value not printed
+
+ISOLATION PROOF GREEN
+```
+
+On Redis, two rails, honestly separated: the guard **refuses to start** when
+`REDIS_URL` is the production instance (a port assertion), and HTTP egress to that
+host is denied. A raw TCP socket to it is *not* firewalled — the assertion is what
+stops `ioredis`, and it is an assertion, not a firewall. The production Redis host
+is read from the MAIN checkout's `.env.local` at runtime and never printed; only its
+verdict is.
 
 ## 5. Rules that hold for every lane
 
@@ -179,3 +295,476 @@ Treat a red on this file as this flake unless the message differs.
   have no view source.
 - Bulk editing charges 0 credits where the single path charges 4 — a known revenue
   hole, recorded as a verdict rather than rediscovered as a finding.
+
+---
+
+## 7. Running a lane
+
+```sh
+cd .claude/worktrees/v2-qa
+. scripts/qa/infra/env.sh
+
+scripts/qa/infra/createdb-lane.sh boosted        # ripplev2_qa_boosted, cloned from the template
+scripts/qa/infra/reset-lane-db.sh  boosted        # between rounds
+
+QA_LANE=boosted WORKER_ROLES=publish scripts/qa/infra/up.sh
+scripts/qa/infra/down.sh                          # …--containers to stop redis+minio too
+```
+
+`up.sh` starts the stubs if `scripts/qa/stubs/server.mts` exists, the dev server on
+3100 with the guard, and one worker with the guard and the given `WORKER_ROLES`.
+Logs and pidfiles under `/private/tmp/ripple-qa/`. It warns if the guard banner is
+missing from `app.log` — that is the NODE_OPTIONS quoting trap in §9, and it means
+stop.
+
+`down.sh` never touches `ripple-v2-db` (it holds the owner's `ripplev2`) and never
+touches anything on :3000.
+
+**`WORKER_ROLES` is per lane and belongs in every finding's repro header.** Unset
+means ALL roles: escrow disburse every five minutes, metered RapidAPI ingest, the
+email crons. `publish` for the boosted and publishing lanes; add `housekeeping` only
+for the lane deliberately testing escrow, email and payouts.
+
+---
+
+## 8. The whitelist — `.env.qa`
+
+`.env.qa` is **built from this list**, never copied from any `.env.local`. The
+recording worktree's `.env.local` carries a live Stripe key, the production S3
+bucket, the shared production Redis, real Sheets/Discord/Resend/PFM/RapidAPI
+credentials and a Supabase service-role key — copying it is the failure this
+whole document exists to prevent.
+
+It is gitignored (`.gitignore:207` `.env*`), proven with
+`git check-ignore -v .env.qa` → `.gitignore:207:.env*	.env.qa`.
+
+| Variable | QA value |
+|---|---|
+| **Database — ripplev2_qa, owned by ripple_qa (no CONNECT on ripplev2)** | |
+| `DATABASE_URL` | `postgresql://ripple_qa:<fresh random>@localhost:5433/ripplev2_qa` — the role has NO CONNECT on `ripplev2` |
+| `DIRECT_URL` | same as `DATABASE_URL` (no pooler in QA) |
+| **Redis — the QA-only container on 63801, no persistence** | |
+| `REDIS_URL` | `redis://localhost:63801` |
+| **App origin — 3100, never 3000 (the owner records on 3000)** | |
+| `NEXTAUTH_URL` | `http://localhost:3100` |
+| `NEXT_PUBLIC_APP_URL` | `http://localhost:3100` |
+| `PORT` | `3100` |
+| `BASE_URL` | `http://localhost:3100` |
+| **Fresh secrets — minted for QA, used nowhere else** | |
+| `NEXTAUTH_SECRET` | fresh random, 32 bytes base64 |
+| `ENCRYPTION_KEY` | fresh random, 32 bytes hex (`lib/encrypt.ts` requires 64 hex chars) |
+| `S3_ENDPOINT` | `http://localhost:9000` |
+| `S3_FORCE_PATH_STYLE` | `true` |
+| `S3_BUCKET_NAME` | `ripple-qa` |
+| `AWS_ACCESS_KEY_ID` | the MinIO root user |
+| `AWS_SECRET_ACCESS_KEY` | the MinIO root password, fresh random |
+| `AWS_REGION` | `us-east-1` |
+| `STRIPE_SECRET_KEY` | `sk_test_qa_<fresh random>` — the guard asserts this prefix |
+| `STRIPE_WEBHOOK_SECRET` | `whsec_qa_<fresh random>` — events are signed offline with `stripe.webhooks.generateTestHeaderString` |
+| `STRIPE_CONNECT_WEBHOOK_SECRET` | `whsec_qa_<fresh random>` |
+| `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | `pk_test_qa_<fresh random>` |
+| `STRIPE_PRICE_MONTHLY` | `price_qa_price_monthly` |
+| `STRIPE_PRICE_YEARLY` | `price_qa_price_yearly` |
+| `STRIPE_PRICE_MAX_MONTHLY` | `price_qa_price_max_monthly` |
+| `STRIPE_PRICE_MAX_YEARLY` | `price_qa_price_max_yearly` |
+| `STRIPE_LITE_PRICE_MONTHLY` | `price_qa_lite_price_monthly` |
+| `STRIPE_LITE_PRICE_YEARLY` | `price_qa_lite_price_yearly` |
+| `STRIPE_PRICE_LEGACY_LITE` | `price_qa_price_legacy_lite` |
+| `STRIPE_PRICE_LEGACY_PRO` | `price_qa_price_legacy_pro` |
+| `STRIPE_PRICE_LEGACY_MAX` | `price_qa_price_legacy_max` |
+| `STRIPE_CREDIT_TOPUP_PRICE_ID` | `price_qa_credit_topup` |
+| `STRIPE_CREDIT_PACK_REFILL_PRICE_ID` | `price_qa_credit_pack_refill` |
+| `STRIPE_CREDIT_PACK_CREATOR_PRICE_ID` | `price_qa_credit_pack_creator` |
+| `STRIPE_CREDIT_PACK_STUDIO_PRICE_ID` | `price_qa_credit_pack_studio` |
+| `STRIPE_CREDIT_PACK_AGENCY_PRICE_ID` | `price_qa_credit_pack_agency` |
+| `STRIPE_V2_LOYALTY_COUPON_ID` | `coupon_qa_v2loyalty` |
+| `HANDOFF_SHEET_ID` | `qa-sheet` |
+| `HANDOFF_SHEET_TAB` | `Untitled` |
+| `HANDOFF_SHEET_REFRESH_TOKEN` | `qa-token` |
+| `GOOGLE_CLIENT_ID` | `qa-google-client-id` |
+| `GOOGLE_CLIENT_SECRET` | `qa-google-client-secret` |
+| `GOOGLE_API_KEY` | `qa-google-api-key` |
+| `POST_FOR_ME_API_KEY` | `qa` |
+| `POST_FOR_ME_API_BASE` | `http://localhost:4100/pfm` |
+| `POST_FOR_ME_WEBHOOK_SECRET` | fresh random |
+| `ALLOW_REAL_PUBLISH` | `true` |
+| `DISCORD_BOT_TOKEN` | `qa` |
+| `DISCORD_APP_ID` | `900000000000000001` |
+| `DISCORD_CLIENT_ID` | `900000000000000001` |
+| `DISCORD_CLIENT_SECRET` | `qa-discord-client-secret` |
+| `DISCORD_PUBLIC_KEY` | `0000000000000000000000000000000000000000000000000000000000000000` |
+| `DISCORD_COMMUNITY_GUILD_ID` | `900000000000000010` |
+| `DISCORD_COMMUNITY_MEMBER_CATEGORY_ID` | `900000000000000011` |
+| `DISCORD_COMMUNITY_STAFF_ROLE_IDS` | `900000000000000012` |
+| `DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID` | `900000000000000013` |
+| `DISCORD_EDITOR_CATEGORY_ID` | `900000000000000014` |
+| `DISCORD_EDITOR_ROLE_ID` | `900000000000000015` |
+| `DISCORD_CREATOR_ROLE_ID` | `900000000000000016` |
+| `DISCORD_OWNER_USER_ID` | `900000000000000017` |
+| `DISCORD_OWNER_ALERT_CHANNEL_ID` | `900000000000000018` |
+| `DISCORD_STAFF_ROLE_IDS` | `900000000000000012` |
+| `RESEND_API_KEY` | `re_qa` |
+| `RESEND_FROM` | `qa@qa.rippleugc.test` |
+| `RESEND_WEBHOOK_SECRET` | fresh random |
+| `ADMIN_EMAIL` | `qa-admin@qa.rippleugc.test` |
+| `ADMIN_PASSWORD` | fresh random |
+| **Scrape / inspiration — metered upstreams answered by the stub** | |
+| `RAPIDAPI_KEY` | `qa` |
+| `LOOTER2_RAPIDAPI_KEY` | `qa` |
+| **Supabase — stub base; the service-role key here is junk** | |
+| `SUPABASE_URL` | `http://localhost:4100/supabase` |
+| `SUPABASE_SERVICE_ROLE_KEY` | `qa-service-role` |
+| `SUPABASE_ANON_KEY` | `qa-anon` |
+| `OPENAI_API_KEY` | `qa` |
+| `GROQ_API_KEY` | `qa` |
+| `DEEPGRAM_API_KEY` | `qa` |
+| **Worker + QA harness** | |
+| `WORKER_ROLES` | `publish` |
+| `QA_STUB_BASE` | `http://localhost:4100` |
+| `DEV_LOGIN_RATE_LIMIT_MAX` | `1000` |
+
+**75 variables.** Anything not in this table is deliberately absent, and the
+guard does not need it.
+
+### Deliberately absent
+
+Present in the recording worktree's `.env.local`, and left out on purpose:
+
+```
+CONTACT_EMAIL ENGAGEMENT_HEADLESS ENGAGEMENT_RECORD_VIDEO INSTAGRAM_APP_ID INSTAGRAM_APP_SECRET NEXT_PUBLIC_COOKIE_BRIDGE_EXTENSION_ID RESEND_ULTRA_WAITLIST_SEGMENT_ID SLACK_CLIENT_ID SLACK_CLIENT_SECRET SLACK_SIGNING_SECRET VERCEL_OIDC_TOKEN CONVEX_DEPLOYMENT NEXT_PUBLIC_CONVEX_URL NEXT_PUBLIC_CONVEX_SITE_URL OPENAI_BASE_URL TWO_FACTOR_ENABLED POST_FOR_ME_USE_REDIRECT_OVERRIDE MEDIA_CDN_URL OPENAI_CHAT_MODEL
+```
+
+- `INSTAGRAM_APP_*`, `SLACK_*`, `NEXT_PUBLIC_COOKIE_BRIDGE_EXTENSION_ID`, `CONVEX_*`,
+  `ENGAGEMENT_*` — surfaces outside this campaign's eight subsystems.
+- `MEDIA_CDN_URL` — unset so media resolves to MinIO rather than a CDN in front of
+  the production bucket.
+- `OPENAI_BASE_URL`, `POST_FOR_ME_USE_REDIRECT_OVERRIDE` — redirect knobs that would
+  compete with the guard. The guard is the single seam.
+- `RESEND_ULTRA_WAITLIST_SEGMENT_ID`, `VERCEL_OIDC_TOKEN`, `CONTACT_EMAIL`,
+  `TWO_FACTOR_ENABLED` — real-account identifiers or unused here.
+
+### Two entries that look wrong and are not
+
+- **`HANDOFF_SHEET_TAB="Untitled"`.** `lib/sheets/handoff-config.ts` defaults this to
+  `"Scheduled"`, which deliberately does **not** match the only tab in the real sheet,
+  so a deployment that drops the variable fails loudly. Every real environment sets
+  `Untitled` explicitly, and so does QA — and the guard refuses `Scheduled`.
+  All three Sheets variables must be set: if any is missing,
+  `getHandoffSheetConfig()` returns `configured: false` and a boosted post takes the
+  publish-queue path and **auto-publishes on the API rail** instead of landing on the
+  staff sheet.
+- **`ALLOW_REAL_PUBLISH="true"`.** This removes the last in-app rail
+  (`lib/publish-kill-switch.ts`). It is set only because the egress guard replaces it,
+  and `POST_FOR_ME_API_KEY="qa"` means an escaped call 401s rather than posting.
+  **Never set this flag in a process the guard is not preloaded into.**
+
+---
+
+## 9. Loading it
+
+```sh
+. scripts/qa/infra/env.sh          # from the v2-qa worktree root
+```
+
+`set -a` + `.` on `.env.qa`, then it also exports `QA_GUARD` and `QA_NODE_OPTIONS`.
+
+Not dotenv-cli (not a dependency) and not `--env-file` (four launchers, four
+different stories). Exported process env is the one input `next dev`, `tsx`,
+`vitest` and `playwright` all already agree on, and Next.js gives real process env
+precedence over any `.env` file. The QA worktree has **no `.env.local`** on purpose:
+a missing one makes `envLocalPath()` resolve through `git rev-parse --git-common-dir`
+to the MAIN checkout, whose `DATABASE_URL` is the production Supabase pooler
+(`e2e/assert-local-database.ts` exists because that already happened once).
+
+### ⚠️ The NODE_OPTIONS quoting trap
+
+This repo's path contains spaces (`Local Dev Projects`). Node splits `NODE_OPTIONS`
+on whitespace and, when the result does not parse, **silently ignores the whole
+variable** — no error, no preload, real egress. Measured:
+
+```
+$ NODE_OPTIONS="--require /Users/…/Local Dev Projects/…/qa-preflight.cjs" node probe.cjs
+installed? false                      ← execArgv is empty. No warning.
+
+$ NODE_OPTIONS="--require \"/Users/…/Local Dev Projects/…/qa-preflight.cjs\"" node probe.cjs
+[qa-preflight] sealed: …
+installed? true
+```
+
+So always use `$QA_NODE_OPTIONS`, which carries the inner quotes:
+
+| Process | Line |
+|---|---|
+| dev server | `NODE_OPTIONS="$QA_NODE_OPTIONS" npx next dev -p 3100` |
+| worker | `NODE_OPTIONS="$QA_NODE_OPTIONS" WORKER_ROLES=publish npx tsx worker/index.ts` |
+| vitest | `NODE_OPTIONS="$QA_NODE_OPTIONS" npx vitest run <scoped paths>` |
+| Playwright | `NODE_OPTIONS="$QA_NODE_OPTIONS" BASE_URL=http://localhost:3100 npx playwright test` |
+
+(`scripts/qa/infra/up.sh` does the first two for you.)
+
+---
+
+## 10. The guard — `scripts/qa/guard/qa-preflight.cjs`
+
+CommonJS, node core only, preloaded with `--require`. Two halves.
+
+**Half one: assert, then exit.** Database host loopback **and** name containing
+`_qa`; `DIRECT_URL` agreeing; `REDIS_URL` on port 63801; both app URLs exactly
+`http://localhost:3100`; `S3_ENDPOINT` set and `S3_BUCKET_NAME=ripple-qa`;
+`STRIPE_SECRET_KEY` starting `sk_test_qa`; the three Sheets variables at their QA
+values; `POST_FOR_ME_API_BASE` on loopback; `ALLOW_REAL_PUBLISH=true`;
+`WORKER_ROLES` non-empty. Unparseable is a violation, not a pass.
+
+The name check is the one that matters most: `lib/local-db-guard.ts` and
+`e2e/assert-local-database.ts` only check the HOST, and `ripplev2` on
+`localhost:5433` passes both of them.
+
+**Half two: default-deny egress.** Patches `globalThis.fetch` and
+`http`/`https` `request`/`get` (extending the shape of
+`e2e/fixtures/wise-fetch-intercept.cjs` from three Wise hosts to everything):
+
+- loopback (`localhost`, `127.x`, `::1`, `0.0.0.0`, `host.docker.internal`) → through, untouched
+- a known third-party host → **rewritten** to `$QA_STUB_BASE/<service><original path><query>`
+- anything else → `Error("qa-preflight: egress to <host> is not allowed")`
+
+Rewritten: `sheets.googleapis.com`→`sheets`, `oauth2.googleapis.com` and
+`accounts.google.com`→`google-oauth`, `www.googleapis.com`→`googleapis`,
+`api.postforme.dev`/`app.postforme.dev`→`pfm`, `discord.com`/`discordapp.com`
+(+`www.`/`cdn.`)→`discord`, `api.resend.com`→`resend`, `email*.<region>.amazonaws.com`
+→`ses`, `api.stripe.com`/`files.stripe.com`→`stripe`, `*.rapidapi.com`→`rapidapi`,
+`*.supabase.co|.in`→`supabase`, `api.openai.com`→`openai`, `api.groq.com`→`groq`,
+`api.deepgram.com`→`deepgram`.
+
+Discord is the reason the seam is outside the app: its base is hardcoded in
+`lib/discord/rest.ts` **and** `lib/messaging/discord.ts` plus three route handlers,
+with no env knob. SES is the second reason: `lib/email/providers.ts` fails **over**
+from Resend to SES using the *same AWS credentials as S3*, so removing
+`RESEND_API_KEY` does not disable email.
+
+**Stated ceilings.** A raw `net.connect`/`tls.connect` speaking HTTP by hand would
+slip past — nothing in this repo does that. `undici` is not a dependency (Node's
+built-in fetch uses the bundled internal copy, which the `globalThis.fetch` patch
+covers); if it is ever added, the guard patches its `fetch` too. A denied `fetch`
+returns a **rejected promise** rather than throwing synchronously, so `await` still
+throws and existing `.catch(…)` handlers still see it; `http.request` throws
+synchronously, as its callers expect.
+
+41 unit tests in `scripts/qa/guard/__tests__/qa-preflight.test.ts` (node environment,
+picked up by the repo's existing `**/__tests__/**/*.test.ts` include — no vitest
+config change).
+
+---
+
+## 11. The deploy-rehearsal database `ripplev2_qa_deploy`
+
+Launch day does not produce a fresh `migrate deploy` of the whole tree, so the
+rehearsal does not either (methodology §3).
+
+Production's `_prisma_migrations`, read with one read-only SELECT on 2026-09-05:
+**300 applied cleanly**, 6 not cleanly applied
+(`20260405_base_pay_min_views`, `20260412_add_warmup_proxy_fingerprint`, `20260524_scheduled_post_sort_order`, `20260527055904_format_discovery`, `20260706120000_creative_phase_error`, `20260708140000_ultra_inc8_video_drive_dedupe` — all pre-baseline).
+Of production's applied names, **92** still have a folder on this branch; the other
+208 are pre-baseline history squashed into `20260717000000_baseline`, which
+production has applied.
+
+```
+pass 1  92 folders   the set production already has
+pass 2  50 folders   the launch set, MINUS the two held back
+held back  2         applied by hand later, per docs/V2-DEPLOY-RUNBOOK.md §0.2 / §2
+```
+
+Both passes: `All migrations have been successfully applied.` Afterwards,
+`prisma migrate status` against the full tree reports exactly:
+
+```
+144 migrations found in prisma/migrations
+Following migrations have not yet been applied:
+20260808170000_delete_in_app_warmup_product
+20260826120000_drop_in_app_warmup_product
+```
+
+which is the launch-day state, by construction. The visible difference from a fresh
+migrate, and the reason the rehearsal exists:
+
+```
+ripplev2_qa_deploy : VaTrendAlert, VaWarmupTask, WarmupEntitlement, WarmupTask  ← still there
+ripplev2_qa        : (none — dropped, as a fresh migrate produces)
+```
+
+Not seeded (`User` rows: 0). The seed lane owns that.
+
+Rebuild with:
+
+```sh
+env -u DATABASE_URL -u DIRECT_URL npx tsx scripts/qa/infra/production-migration-set.mts
+. scripts/qa/infra/env.sh && npx tsx scripts/qa/infra/build-deploy-db.mts
+```
+
+### Held back (destructive; NOT in the first push)
+
+```
+20260808170000_delete_in_app_warmup_product
+20260826120000_drop_in_app_warmup_product
+```
+
+### Pass 1 — the 92 migrations production already has
+
+```
+20260717000000_baseline
+20260717010000_dashboard_block_visibility
+20260717010000_usage_monthly_metering
+20260718010000_brand_approval_carry_backfill
+20260720154500_dual_account_max_backfill
+20260721000000_member_status_definitions
+20260721010000_enable_rls_flagged_tables
+20260721020000_popular_creator_campaign
+20260722000000_wise_launch_gate
+20260722100000_creator_payout_info_version
+20260722120000_per_creator_payout_rail
+20260722130000_bump_inspiration_rotation_cap_default
+20260722180000_post_view_snapshot
+20260723000000_creator_tracker
+20260723010000_hidden_nav_items
+20260723020000_member_community_analytics_flag
+20260723030000_preview_role_session
+20260723040000_campaign_budget_cap
+20260723040000_campaign_required_platforms
+20260723040000_progress_log_entries
+20260723050000_pay_stack2_view_agg_freeze_retainer
+20260723060000_connected_account_popular_creators
+20260723060000_escrow_ledger_core
+20260723060000_join_discord_dismissed
+20260723070000_escrow_adjustment_proposal
+20260723070000_escrow_deposit
+20260723070000_pay_cycle_status_held
+20260723080000_pay_cycle_escrow_round2
+20260723090000_pay_maturity_window
+20260723100000_pay_maturity_ledger_entry_types
+20260724090000_maturity_payment_dispatch
+20260724100000_maturity_rolling_settlement
+20260724100000_trending_format_example_media_url
+20260724110000_inspiration_video_mirror
+20260724110000_maturity_settled_owed_snapshot
+20260724110000_thumbnail_mirrored_at
+20260724120000_escrow_kill_switch
+20260724120000_thumbnail_dead_state
+20260724130000_paypal_all_sends_kill_switch
+20260724130000_thumbnail_dead_attempt_spacing
+20260724130000_transcript_cache
+20260724140000_community_student_view_session
+20260724140000_public_creator_profile_synced_at
+20260724180000_public_review_link
+20260725000000_course_multiformat_roadmap_linking
+20260725000000_maturity_reservation_release_and_held_provenance
+20260725000000_transcript_cache_source_index
+20260726000000_drop_roadmapstep_lessonid
+20260726000001_drop_lesson_contenttype
+20260726000002_public_creator_promoted_by_admin
+20260726100000_campaign_one_time_flat_rate
+20260726120000_trending_format_last_trending_at
+20260726140000_public_creator_ci_unique_username
+20260726140000_review_link_auto_mint
+20260726140000_video_mirror_warm_attempted_at
+20260726150000_grandfather_popular_creators
+20260728000000_password_reset_code_split
+20260728010000_public_creator_handle_dead_state
+20260729211016_org_resources
+20260729211017_attach_org_resources
+20260730000000_auth_reset_hardening
+20260730120000_org_resource_storage_path_unique
+20260730130000_scheduled_post_creator_require_approval
+20260730160000_scheduled_post_review_feedback
+20260731120000_scheduled_post_review_decided_video
+20260802090000_lesson_video_transcoding
+20260808160000_user_hidden_member_blocks
+20260809120000_creator_reminders
+20260809140000_discord_user_link
+20260809160000_private_notes_and_channel_lookup
+20260809180000_campaign_messaging_guild_lookup
+20260810120000_user_todos_weekly_goals_enabled
+20260810180000_weekly_goal_completed_by
+20260815120000_membership_personal_brand
+20260816010000_drive_watch_caption_settings
+20260816020000_campaign_trend_alert_strip_campaign_noun
+20260818120000_course_kind_recorded_calls
+20260818200000_org_editors_exclusive
+20260818210000_auto_editing_toggle_and_editor_delivery
+20260819174054_post_edit_assets
+20260820030443_remove_ultra_plan_and_editor_pool
+20260820180000_editor_workflow_and_identity
+20260822120000_batch_operation
+20260822130000_discord_member_provisioning
+20260823120000_community_opportunity_image_url
+20260823180000_banner_dismissal_per_user
+20260824200000_user_marketplace_profile
+20260831120000_video_cover_image
+20260901120000_platform_degraded_banner_dismissal
+20260901160000_tiktok_business_connection
+20260902120000_public_creator_yt_channel_id
+20260903120000_connected_account_boosted_scan
+```
+
+### Pass 2 — the 50 launch-set migrations
+
+```
+20260730000000_hyper_credits
+20260730005000_repair_editor_profile_and_batch_operation_shape
+20260730010000_editor_marketplace
+20260731130000_publish_handoff_and_editor_payout
+20260731140000_delete_ultra_plan_tier
+20260803090000_discord_member_provisioning
+20260803090000_user_stripe_price_amount
+20260803120000_edit_request_auto_edit_and_planner_link
+20260803140000_publish_handoff_sheet_published
+20260808120000_editor_job_digest_optout
+20260808120000_partner_call_onboarding_gate
+20260808150000_edit_request_trial_subsidy
+20260809120000_v2_pricing_ladder
+20260810120000_campaign_boosted_at
+20260811120000_editor_payout_destination_and_withdrawal_requests
+20260812120000_editor_tax_forms
+20260813120000_admin_account_connection
+20260814120000_editor_self_signup_and_batch_operation
+20260814130000_credit_amounts_decimal
+20260815090000_credit_cycle_event_decimal
+20260815100000_editor_org_applications
+20260815110000_edit_request_batch_group
+20260815120000_roadmap_step_progress_completed_by
+20260815130000_discord_trending_drops_spine
+20260816090000_edit_request_revision
+20260816100000_creator_roadmap_overrides
+20260816110000_campaign_messaging_guild_unique
+20260817090000_editor_application_answers
+20260817090000_user_v1_migration_marker
+20260817120000_edit_request_issue
+20260818090000_drive_watch_folder_premium_rail
+20260818120000_editor_earning_forfeit
+20260819120000_campaign_partner_call_booked_at
+20260820120000_user_editors_may_work_outside
+20260826230000_restore_edit_task_and_lite_plan
+20260827090000_user_admin_capabilities
+20260827120000_campaign_boost_requested_at
+20260827140000_user_inspiration_visited_at
+20260827160000_editor_country_and_locale
+20260828120000_creator_roadmap_display_stamps
+20260829120000_editor_onboarding_dismissed
+20260831120000_drive_watch_folder_post_window
+20260831130000_video_clips_deleted_at
+20260831140000_edit_request_asset_clips_deleted_at
+20260901090000_v2_loyalty_claimed_at
+20260901120000_video_cover_crop
+20260903130000_batch_operation_flow_check_widen
+20260903150000_edit_request_creator_set_null
+20260903170000_referral_reward_lite_cents
+20260904120000_user_editing_visited_at
+```
+
+---
+
+## 12. App-code changes
+
+**None.** The two knobs used — `POST_FOR_ME_API_BASE` (`lib/providers/post-for-me.ts`)
+and `S3_ENDPOINT`/`S3_FORCE_PATH_STYLE` (`lib/storage.ts`, guarded by
+`lib/__tests__/storage-endpoint-override.test.ts`) — already existed. Everything
+else is the interceptor, which is why there is no diff in `lib/` or `app/` to review.
+
