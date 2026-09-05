@@ -14,7 +14,13 @@
  *  2. upload the mp4 to the SAME key layout the admin lesson upload uses
  *     (`lessonUploadKey(orgId, lessonId, uuid, ext)`), never a new prefix;
  *  3. set `videoPath`, `durationSec` (ffprobe) and `videoTranscodeStatus`;
- *  4. point the step's override at the lesson id, with its video REQUIRED.
+ *  4. point the step's override at the lesson ids (BOTH `lessonIds` and the
+ *     legacy `lessonId`, see the write-back block for why).
+ *
+ * ⛔ IT DOES NOT DECIDE WHETHER A VIDEO IS MANDATORY. It used to, on the
+ * 2026-09-04 ruling. The owner reversed that on 2026-09-05 (*"dont maek them
+ * complete the video"*), and `optionalVideoSteps` is now an owner setting this
+ * script carries through untouched.
  *
  * ─── WHY `videoTranscodeStatus = SKIPPED` ───────────────────────────────────
  * These files are already 1440p H.264 + faststart mp4, which is exactly what
@@ -37,7 +43,7 @@
  *
  * ⚠️ GO-LIVE IS AN OWNER ACTION, NOT AN AUTOMATED ONE. On production the same
  * result is reached through the admin panel: Admin → Creator Roadmap → open a
- * step → upload the video onto it, then leave "Video required" on. That path
+ * step → upload the video onto it. That path
  * goes through the audited admin routes and the optimistic-concurrency check on
  * the override blob. This script exists so the LOCAL database can be brought to
  * the same state for review; it is deliberately unable to run against
@@ -83,14 +89,25 @@ const DEFAULT_DIR =
  * UGC deals and credits work: have both the credits video and the boosted
  * video under that. Move this step above the campaign creation thing."*
  *
- * So: `campaign` carries the SET-UP video and nothing else, `accounts` carries
- * none (its own live predicate completes it), and the renamed `credits` step
- * carries the boosted video followed by the credits video.
+ * So: `campaign` carries the SET-UP video and nothing else, and the renamed
+ * `credits` step carries the boosted video followed by the credits video.
+ * (`accounts` carried none under that ruling; superseded hours later — see the
+ * note inside the array.)
  */
 const MAPPING: { slug: string; stepId: string; title: string }[] = [
+  // ⚠️ 2026-09-05 13:50 — the owner handed over two MORE recordings after the
+  // block above was written, one per previously video-less step:
+  //   "use this video for the discord step on onboarding"
+  //   "use this video for the connecting social media accounts"
+  // The second SUPERSEDES the sentence above that `accounts` carries none. All
+  // eight steps now have a video. Both were uploaded by hand first, so these
+  // titles must match the lessons already in the module or the script mints
+  // duplicates instead of finding them (it looks up by `title`).
+  { slug: "discord", stepId: "discord", title: "Joining the Ripple Discord" },
   { slug: "campaign-boosted-vs-normal", stepId: "credits", title: "Boosted vs normal posting, and UGC deals" },
   { slug: "credits", stepId: "credits", title: "How credits work" },
   { slug: "accounts-connect-to-deals", stepId: "campaign", title: "Connecting your accounts to UGC deals" },
+  { slug: "accounts-social-media", stepId: "accounts", title: "Connecting your social media accounts" },
   { slug: "inspiration", stepId: "inspiration", title: "Finding ideas in the inspiration section" },
   { slug: "editing", stepId: "editing", title: "Sending a post to editing" },
   { slug: "finances", stepId: "finances", title: "Your finances page" },
@@ -99,14 +116,16 @@ const MAPPING: { slug: string; stepId: string; title: string }[] = [
 
 /**
  * STEPS THAT MUST END UP CARRYING NOTHING, and this list is the reason the
- * script CONVERGES rather than merely adds.
+ * script CONVERGES rather than merely adds: a step named here has its lesson
+ * fields CLEARED, so a stale attachment cannot survive a re-run.
  *
- * `accounts` held `accounts-connect-to-deals` until 2026-09-05. Re-running a
- * script that only ever writes the steps in `MAPPING` would leave that stale
- * attachment in place forever, so the target state has to name the steps whose
- * lesson fields are cleared as well as the ones that are set.
+ * ⛔ EMPTY SINCE 2026-09-05, AND DELIBERATELY KEPT. It held
+ * `["accounts", "discord"]` until the owner supplied a recording for each of
+ * those two steps; leaving them here would have DELETED the videos they had
+ * just asked for, because clearing is exactly what this list does. Every step
+ * now carries a video. The mechanism stays for the next time a step loses one.
  */
-const NO_LESSONS = ["accounts", "discord"] as const;
+const NO_LESSONS = [] as const satisfies readonly string[];
 
 const db = new PrismaClient();
 const url = process.env.DATABASE_URL ?? "";
@@ -248,9 +267,18 @@ for (const [index, entry] of MAPPING.entries()) {
 // it attached get `lessonIds`, the ones in NO_LESSONS get both lesson fields
 // removed. A step it has no opinion about (an admin's own attachment on a step
 // with no recording) is untouched.
+// ⚠️ BOTH KEYS, ALWAYS, AND THE SINGULAR IS THE HEAD OF THE LIST.
+// Writing `lessonIds` alone was measured to WIPE EVERY ONBOARDING VIDEO on
+// 2026-09-05: this script ran from `wip/roadmap-course-page` against the LOCAL
+// database that the owner's `v2/catchup` server also reads, and that branch's
+// `parseCreatorRoadmapOverrides` understands only `lessonId: string`. It
+// dropped the whole blob, `resolveCreatorStepMedia` returned an empty map, and
+// the owner reported every step video gone. One database, two branches, two
+// parsers — so the blob has to satisfy both until the branches merge.
+// The multi-lesson steps degrade honestly on the old reader: it plays the FIRST
+// lesson rather than nothing.
 for (const [stepId, ids] of targetLessonIds) {
-  const { lessonId: _legacy, ...rest } = steps[stepId] ?? {};
-  steps[stepId] = { ...rest, lessonIds: ids };
+  steps[stepId] = { ...(steps[stepId] ?? {}), lessonIds: ids, lessonId: ids[0] };
 }
 for (const stepId of NO_LESSONS) {
   const { lessonId: _legacy, lessonIds: _ids, ...rest } = steps[stepId] ?? {};
@@ -260,14 +288,21 @@ for (const stepId of NO_LESSONS) {
   else steps[stepId] = rest;
 }
 
-// Every attached video is REQUIRED (owner: "Make it mandatory for them to watch
-// it"), and required is the absence of an entry in `optionalVideoSteps`.
-const attachedIds = new Set(rows.map((r) => r[0]));
-const stillOptional = (overrides.optionalVideoSteps ?? []).filter((id) => !attachedIds.has(id));
-
+// ⛔ THIS SCRIPT NO LONGER TOUCHES `optionalVideoSteps`. IT USED TO STRIP IT.
+//
+// It used to filter the list down to steps it had NOT attached, on the 2026-09-04
+// ruling *"Make it mandatory for them to watch it"* — required being the absence
+// of an entry. The owner reversed that on 2026-09-05, pointing at "Watch to the
+// end of the video first.": *"dont maek them complete the video"*. All eight
+// steps are listed as optional now.
+//
+// Left as it was, this block would have silently re-imposed the gate on every
+// run, because attaching a video was the very thing that removed the step from
+// the list. Whether a video is mandatory is an OWNER SETTING with its own admin
+// UI (app/admin/components/AdminCreatorRoadmapTab.tsx); an upload script has no
+// business having an opinion about it. It is carried through untouched by the
+// spread below.
 const next: CreatorRoadmapOverrides = { ...overrides, steps };
-if (stillOptional.length === 0) delete next.optionalVideoSteps;
-else next.optionalVideoSteps = stillOptional;
 
 await db.siteSettings.update({
   where: { id: settings.id },
@@ -282,8 +317,7 @@ const line = (cells: string[]) => cells.map((c, i) => c.padEnd(widths[i])).join(
 console.log(line(header));
 console.log(line(widths.map((w) => "-".repeat(w))));
 for (const r of rows) console.log(line(r));
-console.log(`\n${rows.length}/${MAPPING.length} videos attached across ${targetLessonIds.size} steps. Every one is required.`);
+console.log(`\n${rows.length}/${MAPPING.length} videos attached across ${targetLessonIds.size} steps. Whether any is REQUIRED is the owner's optionalVideoSteps setting, untouched here.`);
 for (const [stepId, ids] of targetLessonIds) console.log(`  ${stepId}: ${ids.join(", ")}`);
-console.log(`  cleared: ${NO_LESSONS.join(", ")}`);
 
 await db.$disconnect();
