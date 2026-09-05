@@ -25,13 +25,13 @@
  * at roughly 0.45x, so ~270 CSS px wide: every source already has more pixels
  * than the box can use, and enlarging one buys bytes and no detail.
  *
- * ⚠️ `posting` GETS ITS OWN CRF, AND IT IS NOT A TASTE CALL. That GIF is close
- * to a cinemagraph: its whole animation is a faint glimmer, 6.5% of its pixels
- * at a low amplitude. Measured 2026-09-04, VP9 at CRF 32 read that as noise and
- * flattened it to 0.9%, and on the glass, where the 720x1566 texture is shown
- * at roughly 0.45x, a screenshot pair 1.5s apart came back BYTE IDENTICAL
- * while the element itself was playing. CRF 24 keeps the glimmer, for 22 KB.
- * `ideation` moves plainly and stays at 32, where it costs a third as much.
+ * ⚠️ THE TWO SOURCES SWAPPED, 2026-09-05. Owner, on a screenshot of the phone's
+ * "Ripple Auto Editing" screen showing the flame: *"replace this on editing
+ * with the old one and use this gif on the auto warmup and posting"*. So
+ * `editing.gif` is his earlier still again and `posting.gif` IS the flame; the
+ * old pirate "Fire Cooking" cinemagraph, and the CRF 24 it needed to keep its
+ * faint glimmer alive, are both gone. The flame moves plainly, so it sits at
+ * 32 beside `ideation`, where it costs a third as much.
  *
  * ⚠️ `editing.gif` IS A STILL. ffprobe reports one frame and a full decode
  * confirms it, so it gets the WebP and nothing else. A one-frame video would
@@ -56,7 +56,7 @@ const SRC_DIR = path.join(process.cwd(), "assets", "landing", "interludes");
 const SOURCES = [
   { name: "ideation", webm: 32, mp4: 24 },
   { name: "editing", webm: 32, mp4: 24 },
-  { name: "posting", webm: 24, mp4: 20 },
+  { name: "posting", webm: 32, mp4: 24 },
 ] as const;
 
 const kb = (n: number) => `${(n / 1024).toFixed(0)} KB`;

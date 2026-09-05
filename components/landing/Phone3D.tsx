@@ -689,17 +689,19 @@ const INTERLUDE_MEDIA_DIR = "/landing/interludes/";
  *
  * `focal` is the fraction of the SOURCE height that lands in the middle of the
  * 16:10 box, so a source taller than the box is cropped where its subject is
- * rather than at its centre. Both were moved after reading the captures: the
- * pirate is 292x480 and only 38% of his height fits, and at 0.5 that is his
- * nose and none of the map he is drawing; the baby's caption sat half under
- * the bottom edge until 0.6 brought it up whole.
+ * rather than at its centre. `editing`'s was moved after reading a capture:
+ * its caption sat half under the bottom edge until 0.6 brought it up whole.
  */
 const INTERLUDE_MEDIA = [
   { file: "ideation", animated: true, focal: 0.5 },
-  // Owner, 2026-09-04, on the still baby: "use this instead" (a flame in the
-  // dark, 30 frames). Animated now; the focal point is the flame, mid-frame.
-  { file: "editing", animated: true, focal: 0.5 },
-  { file: "posting", animated: true, focal: 0.58 },
+  // Owner, 2026-09-05, on a screenshot of this screen showing the flame:
+  // "replace this on editing with the old one and use this gif on the auto
+  // warmup and posting". So the two swapped back and across: `editing` is his
+  // earlier picture again, one frame, so the WebP and nothing else; the flame
+  // (30 frames) is now `posting`, cropped mid-frame on the flame itself. The
+  // pirate that was here is gone.
+  { file: "editing", animated: false, focal: 0.6 },
+  { file: "posting", animated: true, focal: 0.5 },
 ] as const;
 
 /** What the composite draws in the box: an element and where to crop it. */
