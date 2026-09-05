@@ -432,7 +432,19 @@ export function TimeSplit({
    * film leg is 3% of the bar — close enough for two labels on one line to
    * collide. On two lines they cannot.
    */
-  const markFor = (leg: VideoLeg) => marks.find((m) => m.leg === leg);
+  /*
+   * ⛔ AND A LEG PRICED AT ZERO HAS NO MARK, because it has no SEGMENT. The
+   * bar filters its parts at `minutes > 0`, so a zero-minute leg draws
+   * nothing: its start and its end are the same point, and that point belongs
+   * to whichever leg is drawn next to it. Gating each mark on its coverage
+   * alone hung "Find ideas 0 min" on the bar's left edge and the ask label on
+   * the film/post boundary — a leader pointing at another leg's edge and
+   * naming it something else. ⚠️ NOT A HAND-EDITED PAYLOAD: the minutes
+   * question's "Other" field accepts 0 and the flow advances, so a visitor
+   * reaches it by answering honestly. One guard here covers every mark below.
+   */
+  const markFor = (leg: VideoLeg) =>
+    marks.find((m) => m.leg === leg && m.minutes > 0);
   const ideateMark = markFor("ideate");
   const ideateCovered = Math.min(1, Math.max(0, coverage.ideate ?? 0));
   const editMark = markFor("edit");
