@@ -159,6 +159,29 @@ eight steps carry one (`accounts` carries none, by ruling).
 Still owed on the roadmap branch: the same mapping entry in `scripts/attach-onboarding-videos.mts`
 (add the `discord` slug, drop `"discord"` from `NO_LESSONS`) so a fresh database converges too.
 
+### Watching a step video is NO LONGER MANDATORY (ruling 11) — DONE, data only
+Owner, 2026-09-05, pointing at *"Watch to the end of the video first."*:
+> *"dont maek them complete the video"*
+
+⚠️ **This REVERSES the 2026-09-04 ruling** quoted in `scripts/attach-onboarding-videos.mts` and
+in the builder: *"Make it mandatory for them to watch it. Don't make it so it tracks how much of
+the video is watched. If it just reaches the end then you can just complete the video."*
+The newer instruction wins. The older one is still written into two docblocks; whoever next
+edits those files should update the sentence rather than leave it contradicting the behaviour.
+
+**No code change was needed.** `lib/creator/onboarding-roadmap-overrides.ts` already models
+this: `optionalVideoSteps: string[]`, and `onboarding-roadmap-shared.ts:1123` computes
+`required: !(overrides?.optionalVideoSteps ?? []).includes(id)` — *required is the ABSENCE of an
+entry*. All eight step ids are now listed, so every attached video is optional while staying
+attached and playable. Verified through the page's own loader: `video.required=false` on all
+eight, media still resolving.
+
+⚠️ It is stored non-default-only, so this list is the ONLY record that the videos are optional.
+Anything that rewrites `creatorRoadmapOverrides` wholesale — including the roadmap branch's
+attach script — must preserve `optionalVideoSteps` or the gate silently comes back.
+The admin UI for it already exists (`app/admin/components/AdminCreatorRoadmapTab.tsx:412-474`),
+so the owner can flip any single step back by hand.
+
 ### The owner's Max account
 `roadmapDismissedAt` (set 2026-08-30) was the single thing hiding the Onboarding nav item and
 redirecting `/roadmap`. Cleared, along with `roadmapCelebratedAt`. Step progress was already
@@ -186,6 +209,8 @@ empty. Verified through the same server loader the sidebar reads.
    onboarding"* (DONE — §1)
 10. `/Users/easonjiangabc/Desktop/Connecting Social Media accounts.mp4` -> *"use this video for
     the connecting social media accounts"* (DONE - §1; SUPERSEDES "accounts carries no video")
+11. *"dont maek them complete the video"* (DONE - §1; REVERSES the 2026-09-04 "make it
+    mandatory" ruling; every step is now in `optionalVideoSteps`)
 9. *"Standardize the language: it's boosted UGC deal and boosted posting. There's no premium
    posting, premium whatever, or usually premium campaign, boosted campaign."* (NOT started —
    §4; 2,195 hits across 100 files)
