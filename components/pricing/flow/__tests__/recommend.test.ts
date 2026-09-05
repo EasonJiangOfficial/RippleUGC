@@ -154,13 +154,21 @@ describe("the smallest tier that fits", () => {
     // the day never reaches the cap. The legs below are a creator whose
     // editing is quick and whose ideation and posting are not — the shape
     // where Pro's automation genuinely does run into its own ceiling.
+    /*
+     * ⛳ THIRTY A DAY, NOT TWENTY, SINCE 2026-09-05. The legs are unchanged and
+     * so is the shape being tested; what moved is that Pro now keeps HALF the
+     * find-ideas leg (`IDEATION_COVERED_SHARE`), which costs a Pro creator
+     * five of these ten minutes on every video. At twenty a day Pro's own
+     * automation lands at 47 and never reaches its ceiling, so the case had
+     * stopped being the case. A busier creator is the same test.
+     */
     const day: EarningsFlowInput = {
-      videosPerDay: 20,
+      videosPerDay: 30,
       basePayPerVideo: 25,
       minutesPerLeg: { ideate: 10, film: 3, edit: 3, post: 10 },
     };
     const out = recommendPlan(
-      needs({ posted: 20 * DAYS_PER_MONTH, edited: 0, boosted: 0, deals: 1 }),
+      needs({ posted: 30 * DAYS_PER_MONTH, edited: 0, boosted: 0, deals: 1 }),
       day,
     );
     expect(out.uncappedVideosPerDay.pro).toBe(
@@ -175,22 +183,46 @@ describe("the smallest tier that fits", () => {
   });
 
   it("stays on PRO when the day their answers imply is inside PRO's cap", () => {
-    // The owner's own default shape: five a day, 45 minutes a video. Pro takes
-    // ideation, editing and posting, so one video costs the ten minutes of
-    // filming and the day lands well under 60.
+    /*
+     * ⛳ MOVED TO THE 2026-09-05 RULING, NOT WEAKENED. It ran the owner's own
+     * default shape — five a day, 45 minutes a video — and concluded PRO,
+     * because both tiers removed the whole find-ideas leg and modelled the
+     * identical day. They do not any more: owner, *"instead of, let's say, 10
+     * minutes finding an idea, they could probably only spend 5 minutes. For
+     * max bring that number down to 2.5 minutes"*, so a ten-minute leg costs
+     * Pro five minutes a video and Max two and a half, and `MAX_UPLIFT_SHARE`
+     * fires on that gap alone.
+     *
+     * ⛔ THE CLAIM UNDER TEST IS THE **CAP**, and it is asserted harder than
+     * before: Pro's posting ceiling is nowhere near, `postsFit` says so, and
+     * whichever tier wins it is NOT because Pro could not publish the day.
+     * Then the same shape with a find-ideas leg small enough to leave the two
+     * tiers inside the uplift floor still lands on the cheaper plan, which is
+     * the half of the rule that a cap test can actually own.
+     */
     const day: EarningsFlowInput = {
       videosPerDay: 5,
       basePayPerVideo: 25,
       minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
     };
-    const out = recommendPlan(
-      needs({ posted: 5 * DAYS_PER_MONTH, edited: 10, boosted: 10, deals: 1 }),
-      day,
-    );
+    const ask = { posted: 5 * DAYS_PER_MONTH, edited: 10, boosted: 10, deals: 1 };
+    const out = recommendPlan(needs(ask), day);
     expect(out.uncappedVideosPerDay.pro).toBeLessThanOrEqual(
       PLAN_LIMITS.pro.postsPerDay,
     );
-    expect(out.recommended).toBe("pro");
+    expect(out.tiers.find((row) => row.tier === "pro")?.postsFit).toBe(true);
+    expect(out.maxReason).not.toBe("posts");
+
+    // The same creator, whose ideas come to them in a minute: the gap the
+    // ruling opens is 30 seconds a video, the uplift floor is not cleared, and
+    // the smallest fitting tier is still the answer.
+    const quickIdeas: EarningsFlowInput = {
+      ...day,
+      minutesPerLeg: { ...day.minutesPerLeg, ideate: 0 },
+    };
+    const cheap = recommendPlan(needs(ask), quickIdeas);
+    expect(cheap.uncappedVideosPerDay.pro).toBe(cheap.uncappedVideosPerDay.max);
+    expect(cheap.recommended).toBe("pro");
   });
 
   it("sizes each tier against ITS OWN automation, not one shared number", () => {
@@ -612,13 +644,21 @@ describe("the editing budget, and what it does to the pick", () => {
      * ⚠️ A ratio needs a real denominator. Below one there is no uplift to be
      * ahead by, and the smallest fitting tier is the honest answer.
      */
-    const noFilm = {
+    /*
+     * ⛳ ZERO FILMING **AND** ZERO IDEATION SINCE 2026-09-05, because that is
+     * now what "the model cannot answer" means. Ideation is a share, so a
+     * video with a find-ideas leg still costs a Pro creator half of it and the
+     * day is finite with the camera never switched on. The set that models to
+     * NOTHING is the one where nothing is left, and it is the set this guard
+     * was always about.
+     */
+    const noWork = {
       ...slowEdit,
-      minutesPerLeg: { ...slowEdit.minutesPerLeg, film: 0 },
+      minutesPerLeg: { ...slowEdit.minutesPerLeg, film: 0, ideate: 0 },
     };
     const out = recommendPlan(
       { posted: 60, edited: 60, boosted: 0, deals: 1 },
-      noFilm,
+      noWork,
     );
     expect(out.videosPerDay.pro).toBe(0);
     expect(out.videosPerDay.max).toBe(0);
@@ -893,27 +933,54 @@ describe("⛳ WHAT SEPARATES PRO FROM MAX, RULE BY RULE", () => {
     expect(out.maxReason).toBe("boosted");
   });
 
-  it("RULE 3 — the ideation share is a named constant per plan, read by the model", () => {
+  it("RULE 3 — the ideation share is the owner's own number, read by the model", () => {
     /*
      * The research agent is MAX-only (`RESEARCH_AGENT_PLANS`), and
-     * `PLAN_AUTOMATED_LEGS` cannot express a partial leg. ⚠️ THIS TEST PINS
-     * THE MECHANISM, NOT A SPLIT: the owner has not said how much of the
-     * find-ideas time Pro saves without the agent, so both sold tiers are set
-     * to the CURRENT behaviour and the constant is what makes the day split
-     * the moment he answers.
+     * `PLAN_AUTOMATED_LEGS` cannot express a partial leg.
+     *
+     * ⛳ HE ANSWERED, 2026-09-05: *"For the pro it probably saves this: instead
+     * of, let's say, 10 minutes finding an idea, they could probably only
+     * spend 5 minutes. For max bring that number down to 2.5 minutes."* This
+     * test used to pin the MECHANISM and the placeholder 1; it pins the RULING
+     * now, in the units he said it in — the minutes LEFT on a ten-minute leg.
      */
     expect(IDEATION_COVERED_SHARE.lite).toBe(0);
-    expect(IDEATION_COVERED_SHARE.pro).toBeGreaterThan(0);
-    expect(IDEATION_COVERED_SHARE.max).toBe(1);
-    expect(IDEATION_COVERED_SHARE.max).toBeGreaterThanOrEqual(
+    expect(IDEATION_COVERED_SHARE.pro).toBe(0.5);
+    expect(IDEATION_COVERED_SHARE.max).toBe(0.75);
+    expect(IDEATION_COVERED_SHARE.max).toBeGreaterThan(
       IDEATION_COVERED_SHARE.pro,
     );
+    expect(10 * (1 - IDEATION_COVERED_SHARE.pro)).toBe(5);
+    expect(10 * (1 - IDEATION_COVERED_SHARE.max)).toBe(2.5);
     // ⛔ THE BAR READS IT. `coverage.ideate` is the constant, not a boolean.
     for (const tier of ["pro", "max"] as const) {
       expect(
         computePlanVideoDay(FLOW_DEFAULTS, tier).coverage.ideate,
       ).toBe(IDEATION_COVERED_SHARE[tier]);
     }
+    /*
+     * ⛔ AND PRO AND MAX NOW DIFFER ON EVERY ANSWER SET WITH IDEATION MINUTES
+     * IN IT — nothing bought, no cap in reach. That is the whole point of the
+     * ruling, so it is asserted across a spread rather than on one set.
+     */
+    for (const ideate of [1, 5, 10, 20]) {
+      const answers = {
+        ...FLOW_DEFAULTS,
+        minutesPerLeg: { ...FLOW_DEFAULTS.minutesPerLeg, ideate },
+      };
+      expect(
+        computePlanVideoDay(answers, "max").videosPerDayExact,
+        `ideate ${ideate}`,
+      ).toBeGreaterThan(computePlanVideoDay(answers, "pro").videosPerDayExact);
+    }
+    // …and tie again the moment there are no find-ideas minutes to take.
+    const noIdeas = {
+      ...FLOW_DEFAULTS,
+      minutesPerLeg: { ...FLOW_DEFAULTS.minutesPerLeg, ideate: 0 },
+    };
+    expect(computePlanVideoDay(noIdeas, "max").videosPerDayExact).toBe(
+      computePlanVideoDay(noIdeas, "pro").videosPerDayExact,
+    );
   });
 
   /*

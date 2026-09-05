@@ -549,6 +549,7 @@ export const landing = {
   "flow.jump.editedOf": "{requested} में से {covered} आपके लिए एडिट.",
   "flow.jump.editedNone":
     "आपने एडिटिंग नहीं माँगी, इसलिए यह आपके पास रहती है. जब चाहें, {plan} आपके लिए एडिट करता है.",
+  "flow.jump.asked": "{count} माँगे",
   "flow.jump.moneyHeading":
     "इससे कितना बनता है",
   "flow.cards.lead":

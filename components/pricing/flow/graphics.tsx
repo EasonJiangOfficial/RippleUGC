@@ -96,6 +96,20 @@ function ink(percent: number): string {
   return `color-mix(in srgb, var(--loud-text) ${percent}%, transparent)`;
 }
 
+/**
+ * A minute figure to one decimal, trailing `.0` trimmed.
+ *
+ * ⛳ IT HAS TO KEEP THE HALF. The owner's ruling on the find-ideas leg is
+ * *"For max bring that number down to 2.5 minutes"* — a quarter of a
+ * ten-minute leg IS two and a half minutes, and rounding it to 2 or 3 would
+ * print a number he did not say next to a hollow width drawn from the exact
+ * one. Every other minute figure on this bar is a whole number the visitor
+ * typed, so nothing else changes shape.
+ */
+function tenth(minutes: number): number {
+  return Math.round(minutes * 10) / 10;
+}
+
 /* ══════════════════════════════════════════════════════════════════════════
    BEAT ONE (a) — WHERE A VIDEO'S TIME GOES
    ══════════════════════════════════════════════════════════════════════════ */
@@ -163,6 +177,7 @@ export function TimeSplit({
   planMinutes,
   editedLabel = null,
   editRequestedShare = 0,
+  askedLabel = null,
 }: {
   t: Translator<"landing">;
   /** In the order they happen: ideate, film, edit, post. */
@@ -215,6 +230,22 @@ export function TimeSplit({
    * and every minute lands where it did before.
    */
   editRequestedShare?: number;
+  /**
+   * ⛳ THE DASHED ASK BOUNDARY'S OWN LABEL. "135 asked", or their own count.
+   *
+   * The polish owed from the round that drew the boundary (2026-09-05).
+   * {@link TimeSplit.editRequestedShare} put a dashed hairline inside the edit
+   * segment at the point their ask runs out — and a reader who had not been
+   * told what it marks saw a stray rule in the middle of a leg. The sentence
+   * under the bar could not fix that either: it names two counts without
+   * saying which mark on the picture is the second one.
+   *
+   * So the boundary gets a label anchored to itself on a leader, exactly the
+   * way the four leg labels above the bar work. ⛔ NOT A SECOND SENTENCE:
+   * three words on a hairline, and the reader learns what the line means from
+   * where it points rather than from prose.
+   */
+  askedLabel?: string | null;
 }) {
   const LEG_LABEL: Record<VideoLeg, MessageKey<"landing">> = {
     ideate: "flow.jump.leg.ideate",
@@ -327,24 +358,35 @@ export function TimeSplit({
     label,
     minutes,
     hollow,
+    below = null,
   }: {
     label: string;
     minutes: number;
     hollow: boolean;
+    /** The mark labels, UNDER this row's bar. See {@link PlanMarks}. */
+    below?: React.ReactNode;
   }) => (
-    <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
+    /* ⚠️ `items-start` PLUS A TOP PAD ON THE TWO `p`s, and it is the mirror of
+       the today row's `items-end` + `pb-3.5`: the flex line is now the bar AND
+       the mark layer under it, so centring would float the row's name half a
+       label-layer below the bar it names. The pad is half the bar's height
+       less half a line. */
+    <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-4">
       <div className="flex items-baseline justify-between gap-3 sm:contents">
-        <p className="text-body-sm text-[var(--loud-muted)] sm:w-[7.5rem] sm:shrink-0">
+        <p className="text-body-sm text-[var(--loud-muted)] sm:w-[7.5rem] sm:shrink-0 sm:pt-3.5">
           {label}
         </p>
         <p
-          className="nums text-body-sm font-semibold text-[var(--loud-text)] sm:order-last sm:w-[4.5rem] sm:shrink-0 sm:text-end"
+          className="nums text-body-sm font-semibold text-[var(--loud-text)] sm:order-last sm:w-[4.5rem] sm:shrink-0 sm:pt-3.5 sm:text-end"
           dir="ltr"
         >
           {t("flow.jump.minutes", { minutes })}
         </p>
       </div>
-      <Bar hollow={hollow} />
+      <div className="min-w-0 flex-1">
+        <Bar hollow={hollow} />
+        {below}
+      </div>
     </div>
   );
 
@@ -367,6 +409,126 @@ export function TimeSplit({
       lower: i % 2 === 1,
     };
   });
+
+  /* ══ THE MARKS INSIDE THE PLAN ROW'S OWN SEGMENTS ══════════════════════
+   *
+   * Two boundaries exist on the "With {plan}" bar that the today row has no
+   * equivalent of, and until now neither was named:
+   *
+   *   FIND IDEAS — the plan takes a SHARE of that leg, not the whole one
+   *     (`IDEATION_COVERED_SHARE`; owner, 2026-09-05: *"instead of, let's say,
+   *     10 minutes finding an idea, they could probably only spend 5 minutes.
+   *     For max bring that number down to 2.5 minutes"*). The label prints the
+   *     minutes still THEIRS, which is the number he said out loud, so his
+   *     sentence and the hollow width are one figure.
+   *   THE ASK — the dashed hairline where the editing they requested runs out.
+   *
+   * ⛔ THEY ARE LABELS, NOT GEOMETRY. Every position here is read back out of
+   * `marks` and `coverage`, the same two things the bar flexes by, so a leader
+   * can only ever land on a boundary the bar actually drew.
+   *
+   * ⚠️ AND THEY STAGGER, for the reason the leg labels do. The find-ideas mark
+   * sits at most a filming leg to the left of the ask mark, and a two-minute
+   * film leg is 3% of the bar — close enough for two labels on one line to
+   * collide. On two lines they cannot.
+   */
+  const markFor = (leg: VideoLeg) => marks.find((m) => m.leg === leg);
+  const ideateMark = markFor("ideate");
+  const ideateCovered = Math.min(1, Math.max(0, coverage.ideate ?? 0));
+  const editMark = markFor("edit");
+  const editCovered = Math.min(1, Math.max(0, coverage.edit ?? 0));
+  const askShare = Math.min(1, Math.max(editCovered, editRequestedShare));
+  const planMarks: {
+    key: string;
+    /** Percent along the WHOLE bar, the same scale `marks` uses. */
+    at: number;
+    label: React.ReactNode;
+    lower: boolean;
+  }[] = [];
+  // ⛔ ONLY WHEN THE BAR REALLY SPLIT THE LEG. At 0 nothing is covered and at 1
+  // the whole leg is hollow with no boundary to point at, so a label at either
+  // end would be pointing at the leg's own edge and claiming it is something
+  // else.
+  if (ideateMark && ideateCovered > 0 && ideateCovered < 1) {
+    planMarks.push({
+      key: "ideate",
+      at:
+        ideateMark.start +
+        (ideateMark.end - ideateMark.start) * ideateCovered,
+      lower: false,
+      label: (
+        <>
+          <span className="text-[var(--loud-text)]">{t(LEG_LABEL.ideate)}</span>{" "}
+          <span className="text-[var(--loud-muted)]" dir="ltr">
+            {t("flow.jump.minutes", {
+              minutes: tenth(ideateMark.minutes * (1 - ideateCovered)),
+            })}
+          </span>
+        </>
+      ),
+    });
+  }
+  // ⛔ AND ONLY WHERE A DASHED RULE WAS ACTUALLY DRAWN: the `asked` part exists
+  // (`askShare > editCovered`) and is not the last one (`askShare < 1`), which
+  // are exactly the two conditions the border above is drawn under.
+  if (editMark && askedLabel && askShare > editCovered && askShare < 1) {
+    planMarks.push({
+      key: "ask",
+      at: editMark.start + (editMark.end - editMark.start) * askShare,
+      lower: true,
+      label: <span className="text-[var(--loud-muted)]">{askedLabel}</span>,
+    });
+  }
+
+  /**
+   * The mark labels, hung UNDER the plan bar on their own leaders.
+   *
+   * ⚠️ THE SAME FLIP RULE AS THE LEG LABELS ({@link LABEL_FLIP_SHARE}): past
+   * two thirds a label anchored to its start grows out of the graphic, so it
+   * is anchored to that point's right edge and grows back into it instead. A
+   * fully asked-for month puts the ask boundary at the far end of the edit
+   * leg, which is exactly where that matters.
+   */
+  const PlanMarks = () =>
+    planMarks.length === 0 ? null : (
+      <div data-flow-planmarks="" className="relative h-11 w-full">
+        {planMarks.map(({ key, at, label, lower }) => {
+          const flip = at >= LABEL_FLIP_SHARE;
+          const drop = lower ? "1.5rem" : "0.375rem";
+          return (
+            <div
+              key={key}
+              data-flow-planmark={key}
+              className="absolute bottom-0 top-0"
+              style={
+                flip
+                  ? { insetInlineEnd: `${100 - at}%` }
+                  : { insetInlineStart: `${at}%` }
+              }
+            >
+              {/* The leader, downwards this time: a hairline from the bottom
+                  edge of the bar to the top of the label it belongs to. */}
+              <span
+                aria-hidden="true"
+                className={`absolute top-0 ${flip ? "end-0" : "start-0"}`}
+                style={{
+                  height: drop,
+                  borderInlineStart: `1px solid var(--loud-hairline)`,
+                }}
+              />
+              <p
+                className={`nums whitespace-nowrap text-micro leading-tight tracking-normal sm:text-body-sm ${
+                  flip ? "text-end" : ""
+                }`}
+                style={{ paddingTop: drop }}
+              >
+                {label}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+    );
 
   return (
     <div data-flow-timesplit="">
@@ -456,6 +618,7 @@ export function TimeSplit({
           label={t("flow.jump.rowPlan", { plan: planName })}
           minutes={planMinutes}
           hollow
+          below={<PlanMarks />}
         />
       </div>
 

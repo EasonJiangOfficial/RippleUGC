@@ -840,20 +840,32 @@ export const MAX_UPLIFT_SHARE = 0.1;
  * ideation minutes and the two tiers modelled identically whenever the credits
  * happened to tie.
  *
- * ⛔ THIS FILE DOES NOT INVENT THE SPLIT. The owner has NOT yet said how much
- * of the find-ideas time Pro saves WITHOUT the agent, and a number typed here
- * would be exactly the "default wearing a calculation's clothes" that
- * `GROWTH_FLOOR` was deleted for. So both sold tiers are set to the CURRENT
- * behaviour — 1, the whole leg — and the constant exists so the day splits the
- * moment the owner gives the number, in ONE place, read by the model and by
- * the time bar's coverage.
+ * ⛳ THE OWNER GAVE THE NUMBERS, 2026-09-05, and these are his own words:
+ * *"For the pro it probably saves this: instead of, let's say, 10 minutes
+ * finding an idea, they could probably only spend 5 minutes. For max bring
+ * that number down to 2.5 minutes."*
  *
- * ⚠️ OWNER TO CONFIRM: on Pro the inspiration library without the research
- * agent. The owner was asked on 2026-09-05; until he answers, Pro stays 1.
+ * He stated the time they STILL SPEND; this constant is the time Ripple TAKES,
+ * so it is his figure read the other way round: half of 10 left on Pro is a
+ * covered share of **0.5**, and a quarter of 10 left on Max is **0.75**. Read
+ * it back and the arithmetic has to reproduce his sentence exactly — a
+ * 10-minute find-ideas leg leaves 5 on Pro and 2.5 on Max. ⛔ NEITHER FIGURE
+ * IS A DEFAULT. Both are the ruling, and the RATIO rather than the ten is what
+ * generalises: their own number halved on Pro and quartered on Max.
+ *
+ * ⛔ LITE STAYS 0. Lite has neither the library nor the agent, and
+ * `PLAN_AUTOMATED_LEGS.lite` is `["post"]`, so this entry is never even read
+ * for it. It is written down so the record covers all four tiers.
+ *
+ * ⚠️ ONE SOURCE, THREE READERS. `computePlanVideoDay` subtracts it from the
+ * cost of a video (so the hero and the videos-a-day columns are this constant
+ * compounded), and the same number comes back out as `coverage.ideate`, which
+ * is what the time bar draws the find-ideas segment's hollow half from. There
+ * is no second copy of it to disagree with.
  */
 export const IDEATION_COVERED_SHARE: Readonly<
   Record<"free" | SoldTier, number>
-> = Object.freeze({ free: 0, lite: 0, pro: 1, max: 1 });
+> = Object.freeze({ free: 0, lite: 0, pro: 0.5, max: 0.75 });
 
 /*
  * ⬅️ `minutesPerVideoOnPlan(input, plan)` DELETED 2026-09-04, with the credit
@@ -1017,8 +1029,10 @@ export function computePlanVideoDay(
     ? Math.max(0, Math.floor(editing.maxEditedPerMonth))
     : 0;
 
-  // ⚠️ FILMING IS THE DIVISOR. `handsCost` is filming alone on Pro and Max, so
-  // a hand-edited `film: 0` makes it zero and the division infinite. The
+  // ⚠️ FILMING IS THE DIVISOR. `handsCost` is filming PLUS the find-ideas
+  // minutes the plan does not take (see {@link IDEATION_COVERED_SHARE}: Pro
+  // leaves them half of it, Max a quarter), so a hand-edited `film: 0` now
+  // collapses the division only when the leftover ideation is zero too. The
   // question requires a minute; an answer that still arrives at zero yields no
   // videos and the beat asks them to check it. ⛔ Never silently defaulted.
   const filmMissing = handsCost <= 0;

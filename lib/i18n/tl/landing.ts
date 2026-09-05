@@ -546,6 +546,7 @@ export const landing = {
   "flow.jump.editedOf": "{covered} sa {requested} ang ie-edit para sa iyo.",
   "flow.jump.editedNone":
     "Hindi ka humingi ng pag-edit, kaya sa iyo pa rin ito. Ie-edit ito ng {plan} para sa iyo kahit kailan mo gusto.",
+  "flow.jump.asked": "{count} ang hiniling",
   "flow.jump.moneyHeading":
     "Magkano ang kita niyan",
   "flow.cards.lead":

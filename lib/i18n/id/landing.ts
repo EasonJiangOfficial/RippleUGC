@@ -531,6 +531,7 @@ export const landing = {
   "flow.jump.editedOf": "{covered} dari {requested} diedit untuk kamu.",
   "flow.jump.editedNone":
     "Kamu tidak minta editing, jadi itu tetap punyamu. {plan} mengedit untukmu kapan pun kamu mau.",
+  "flow.jump.asked": "{count} diminta",
   "flow.jump.moneyHeading":
     "Berapa hasilnya",
   "flow.cards.lead":

@@ -16,6 +16,7 @@ import {
   DAYS_PER_MONTH,
   DAYS_PER_WEEK,
   FLOW_DEFAULTS,
+  IDEATION_COVERED_SHARE,
   INPUT_LIMITS,
   MODELLED_BRANDS,
   PLAN_AUTOMATED_LEGS,
@@ -345,13 +346,69 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
       const day = computePlanVideoDay(even, tier);
       // No editing budget: Ripple edits nothing, so the edit leg stays theirs.
       const free = PLAN_AUTOMATED_LEGS[tier].filter((leg) => leg !== "edit");
-      const saved = free.reduce((n, leg) => n + even.minutesPerLeg[leg], 0);
+      /*
+       * ⛳ AND FIND-IDEAS IS A SHARE, NOT A LEG (2026-09-05). Owner: *"instead
+       * of, let's say, 10 minutes finding an idea, they could probably only
+       * spend 5 minutes. For max bring that number down to 2.5 minutes"* —
+       * `IDEATION_COVERED_SHARE`. ⛔ NOT WEAKENED: the rule asserted is still
+       * "every automated leg comes off, at the share this plan covers it", and
+       * it is read from the constant so a changed ruling moves the test with
+       * the model rather than round it.
+       */
+      const saved = free.reduce(
+        (n, leg) =>
+          n +
+          even.minutesPerLeg[leg] *
+            (leg === "ideate" ? IDEATION_COVERED_SHARE[tier] : 1),
+        0,
+      );
       expect(day.minutesSavedPerVideo).toBe(saved);
-      expect(day.minutesPerVideoOnPlan).toBe(day.minutesPerVideoToday - saved);
+      expect(day.minutesPerVideoOnPlan).toBe(
+        Math.round(day.minutesPerVideoToday - saved),
+      );
+      expect(day.coverage.ideate).toBe(
+        PLAN_AUTOMATED_LEGS[tier].includes("ideate")
+          ? IDEATION_COVERED_SHARE[tier]
+          : 0,
+      );
       expect(day.editCoverage).toBe(0);
       expect(day.coverage.edit).toBe(0);
       expect(day.coverage.film).toBe(0);
     }
+  });
+
+  it("⛳ SPLITS PRO AND MAX ON FIND-IDEAS ALONE, WITH NOTHING BOUGHT", () => {
+    /*
+     * The owner's ruling, read back as the sentence he said it in: a
+     * ten-minute find-ideas leg leaves FIVE minutes on Pro and TWO AND A HALF
+     * on Max. ⛔ Asserted through the constant AND against his own arithmetic,
+     * because a constant that agrees with itself proves nothing.
+     */
+    expect(IDEATION_COVERED_SHARE.pro).toBe(0.5);
+    expect(IDEATION_COVERED_SHARE.max).toBe(0.75);
+    const tenMinuteIdeas: EarningsFlowInput = {
+      ...even,
+      minutesPerLeg: { ideate: 10, film: 10, edit: 15, post: 10 },
+    };
+    const left = (tier: "pro" | "max") =>
+      tenMinuteIdeas.minutesPerLeg.ideate *
+      (1 - computePlanVideoDay(tenMinuteIdeas, tier).coverage.ideate);
+    expect(left("pro")).toBe(5);
+    expect(left("max")).toBe(2.5);
+    // …and that difference alone is a bigger day on MAX, with no editing
+    // budget on either side. This is the tie the ruling was given to break.
+    const pro = computePlanVideoDay(tenMinuteIdeas, "pro");
+    const max = computePlanVideoDay(tenMinuteIdeas, "max");
+    expect(max.videosPerDayExact).toBeGreaterThan(pro.videosPerDayExact);
+    // ⛔ AND IT IS THE IDEATION THAT DID IT: with a zero find-ideas leg and
+    // the same everything else, the two tiers are identical again.
+    const noIdeas = {
+      ...tenMinuteIdeas,
+      minutesPerLeg: { ...tenMinuteIdeas.minutesPerLeg, ideate: 0 },
+    };
+    expect(computePlanVideoDay(noIdeas, "max").videosPerDayExact).toBe(
+      computePlanVideoDay(noIdeas, "pro").videosPerDayExact,
+    );
   });
 
   it("takes the WHOLE edit leg only when the credits pay for every video", () => {
@@ -363,9 +420,26 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
     });
     expect(fullyEdited.editCoverage).toBe(1);
     expect(fullyEdited.coverage.edit).toBe(1);
-    expect(fullyEdited.minutesPerVideoOnPlan).toBe(even.minutesPerLeg.film);
+    /*
+     * ⛳ FILMING **PLUS THE FIND-IDEAS MINUTES PRO DOES NOT TAKE** (2026-09-05).
+     * It asserted filming alone, which was only true while Pro removed the
+     * whole ideation leg. Half of it is theirs now, so the cost of a video
+     * with every edit paid for is `film + ideate x (1 - share)` — and that is
+     * derived from the constant, not typed.
+     */
+    const proIdeasLeft =
+      even.minutesPerLeg.ideate * (1 - IDEATION_COVERED_SHARE.pro);
+    expect(fullyEdited.minutesPerVideoOnPlan).toBe(
+      Math.round(even.minutesPerLeg.film + proIdeasLeft),
+    );
     expect(fullyEdited.minutesSavedPerVideo).toBe(
-      PLAN_AUTOMATED_LEGS.pro.reduce((n, leg) => n + even.minutesPerLeg[leg], 0),
+      PLAN_AUTOMATED_LEGS.pro.reduce(
+        (n, leg) =>
+          n +
+          even.minutesPerLeg[leg] *
+            (leg === "ideate" ? IDEATION_COVERED_SHARE.pro : 1),
+        0,
+      ),
     );
     expect(fullyEdited.videosPerDay).toBeGreaterThan(
       computePlanVideoDay(even, "pro").videosPerDay,
@@ -444,8 +518,21 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
 
   it("is budget ÷ cost, floored — never a multiple of the stated day", () => {
     const pro = computePlanVideoDay(even, "pro");
+    /*
+     * ⛳ THE DIVISOR IS THE **EXACT** COST, NOT THE PRINTED ONE (2026-09-05).
+     * It divided by `minutesPerVideoOnPlan`, which is ROUNDED to a whole
+     * minute for the label — and that was only equal to the real divisor while
+     * every leg came off whole. Half a find-ideas leg is fractional by
+     * construction (12.5 minutes here, printed as 13), so dividing by the
+     * label now answers a different question than the model does. The cost is
+     * spelled out from the four answers and the constant instead.
+     */
+    const proCost =
+      even.minutesPerLeg.film +
+      even.minutesPerLeg.ideate * (1 - IDEATION_COVERED_SHARE.pro) +
+      even.minutesPerLeg.edit;
     expect(pro.uncappedVideosPerDay).toBe(
-      Math.floor(pro.minutesPerDayToday / pro.minutesPerVideoOnPlan),
+      Math.floor(pro.minutesPerDayToday / proCost),
     );
     // ⛔ THE DELETED BAND. `GROWTH_CEILING` was 4; the answer here is 20 out of
     // a 100-minute budget at 5 minutes a video, and it coincides only because
@@ -457,23 +544,32 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
     };
     const odd = computePlanVideoDay(lopsided, "pro");
     expect(odd.uncappedVideosPerDay).not.toBe(lopsided.videosPerDay * 4);
-    // ⛳ THE DIVISOR IS FILM **PLUS EDIT** with no editing bought (2026-09-04):
-    // 2 + 20 out of a 5 x 42 minute day. It was film alone, which assumed
-    // every video is edited for free — see the ruling above.
+    // ⛳ THE DIVISOR IS FILM **PLUS EDIT** with no editing bought (2026-09-04)
+    // **PLUS THE HALF OF THE FIND-IDEAS LEG PRO LEAVES THEM** (2026-09-05):
+    // 2 + 5 + 20 out of a 5 x 42 minute day.
+    const oddIdeasLeft =
+      lopsided.minutesPerLeg.ideate * (1 - IDEATION_COVERED_SHARE.pro);
     expect(odd.uncappedVideosPerDay).toBe(
       Math.floor(
         (lopsided.videosPerDay * 42) /
-          (lopsided.minutesPerLeg.film + lopsided.minutesPerLeg.edit),
+          (lopsided.minutesPerLeg.film +
+            oddIdeasLeft +
+            lopsided.minutesPerLeg.edit),
       ),
     );
-    // …and with the edits paid for, the divisor is filming alone again.
+    // …and with the edits paid for, what is left is filming and those same
+    // find-ideas minutes. ⛔ Filming ALONE is no longer the floor, and that is
+    // the ruling rather than a rounding: Pro does not take the whole leg.
     expect(
       computePlanVideoDay(lopsided, "pro", {
         editedShare: 1,
         maxEditedPerMonth: Number.MAX_SAFE_INTEGER,
       }).uncappedVideosPerDay,
     ).toBe(
-      Math.floor((lopsided.videosPerDay * 42) / lopsided.minutesPerLeg.film),
+      Math.floor(
+        (lopsided.videosPerDay * 42) /
+          (lopsided.minutesPerLeg.film + oddIdeasLeft),
+      ),
     );
   });
 
@@ -499,24 +595,61 @@ describe("computePlanVideoDay — the same hours, at a cheaper price per video",
     expect(computePlanVideoDay(heavy, "pro", paid).videosPerDay).toBe(
       PLAN_LIMITS.pro.postsPerDay,
     );
-    expect(computePlanVideoDay(heavy, "max", paid).videosPerDay).toBe(
+    expect(computePlanVideoDay(heavy, "pro", paid).cappedByPlan).toBe(true);
+    /*
+     * ⛳ MAX'S CAP NO LONGER BITES ON THIS SET, AND THAT IS THE 2026-09-05
+     * RULING RATHER THAN A REGRESSION. Max leaves them a QUARTER of the
+     * find-ideas leg, so a video costs 6.25 minutes here instead of 5 and the
+     * same budget reaches 96 a day, not 128. The cap is asserted where it
+     * still bites — a busier day — so this stays a test of the ceiling and not
+     * of one answer set.
+     */
+    const maxDay = computePlanVideoDay(heavy, "max", paid);
+    expect(maxDay.cappedByPlan).toBe(false);
+    expect(maxDay.videosPerDay).toBe(
+      Math.floor(
+        (heavy.videosPerDay * 20) /
+          (even.minutesPerLeg.film +
+            even.minutesPerLeg.ideate * (1 - IDEATION_COVERED_SHARE.max)),
+      ),
+    );
+    const busier: EarningsFlowInput = { ...even, videosPerDay: 40 };
+    expect(computePlanVideoDay(busier, "max", paid).videosPerDay).toBe(
       PLAN_LIMITS.max.postsPerDay,
     );
-    expect(computePlanVideoDay(heavy, "pro", paid).cappedByPlan).toBe(true);
+    expect(computePlanVideoDay(busier, "max", paid).cappedByPlan).toBe(true);
   });
 
-  it("refuses to divide by a zero film leg instead of printing Infinity", () => {
+  it("refuses to divide by a zero cost instead of printing Infinity", () => {
     // ⛔ NOT SILENTLY DEFAULTED. The question requires a minute; an answer that
     // still arrives at zero is a hand-edited payload, and the beat asks them to
     // check their minutes rather than promising an infinite day.
+    /*
+     * ⛳ RETARGETED, NOT WEAKENED (2026-09-05). The guard is `handsCost <= 0`
+     * and always was; what MOVED is what `handsCost` contains. Ideation is a
+     * share now, so on Pro a video with no filming in it still costs half the
+     * find-ideas leg and the division is finite — the honest answer, and the
+     * beat prints a number rather than "check your minutes". What the guard
+     * exists for is a video that costs them NOTHING, so that is the set it is
+     * asserted on, and the old set is asserted as the finite one it now is.
+     */
+    const noCost: EarningsFlowInput = {
+      ...even,
+      minutesPerLeg: { ideate: 0, film: 0, edit: 5, post: 5 },
+    };
+    const day = computePlanVideoDay(noCost, "pro");
+    expect(day.filmMissing).toBe(true);
+    expect(day.videosPerDay).toBe(0);
+    expect(Number.isFinite(day.uncappedVideosPerDay)).toBe(true);
+
     const noFilm: EarningsFlowInput = {
       ...even,
       minutesPerLeg: { ideate: 5, film: 0, edit: 5, post: 5 },
     };
-    const day = computePlanVideoDay(noFilm, "pro");
-    expect(day.filmMissing).toBe(true);
-    expect(day.videosPerDay).toBe(0);
-    expect(Number.isFinite(day.uncappedVideosPerDay)).toBe(true);
+    const stillFinite = computePlanVideoDay(noFilm, "pro");
+    expect(stillFinite.filmMissing).toBe(false);
+    expect(Number.isFinite(stillFinite.uncappedVideosPerDay)).toBe(true);
+    expect(stillFinite.videosPerDay).toBeGreaterThan(0);
     // LITE still films AND edits AND ideates, so zero filming is not fatal there.
     expect(computePlanVideoDay(noFilm, "lite").filmMissing).toBe(false);
   });

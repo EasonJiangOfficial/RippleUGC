@@ -1568,6 +1568,15 @@ function JumpBeat({
              The bar marks where the ask ends, so the hollow half reads as
              covered-of-requested rather than as a share of the whole leg. */
           editRequestedShare={day.editedShare}
+          /* ⛳ AND THE BOUNDARY'S OWN NAME (2026-09-05). The dashed rule landed
+             last round with nothing on the picture saying what it marked.
+             ⛔ Absent on a month that asked for no editing, for the same
+             reason `editedLabel` is: there is no ask to mark. */
+          askedLabel={
+            day.editsRequestedPerMonth > 0
+              ? t("flow.jump.asked", { count: day.editsRequestedPerMonth })
+              : null
+          }
           editedLabel={
             day.editsRequestedPerMonth > 0
               ? t("flow.jump.editedOf", {
@@ -1804,11 +1813,32 @@ function PlanBeat({
   /** Videos a month MAX edits for them that PRO's credits cannot reach. */
   const extraEdits = maxDay.editedPerMonth - proDay.editedPerMonth;
   /**
+   * ⛳ THE ONE THING BOTH TIE SENTENCES REST ON: the two tiers really do model
+   * to the same day, unrounded.
+   *
+   * ⚠️ ADDED 2026-09-05, AND IT IS WHAT THE IDEATION RULING COSTS. Owner:
+   * *"instead of, let's say, 10 minutes finding an idea, they could probably
+   * only spend 5 minutes. For max bring that number down to 2.5 minutes"*.
+   * `IDEATION_COVERED_SHARE` is 0.5 on Pro against 0.75 on Max, so a find-ideas
+   * leg with any minutes in it separates the two tiers on its own, with no
+   * editing bought on either. `noEditing` alone therefore stopped proving a
+   * tie: at the default answers the screen said *"you asked for no editing, so
+   * Pro and Max give you back the same time"* over a strip printing 7 a day on
+   * Pro and 8 on Max.
+   *
+   * ⛔ SO BOTH TIE LINES ARE GATED ON THE MODEL AGREEING, not on the ask.
+   * When ideation parts them the slot stays EMPTY and `flow.plan.whyMaxEdits`
+   * one line above has already named the difference in the two days — which is
+   * the fact, said once, where the reader is already looking.
+   */
+  const sameDay = proDay.videosPerDayExact === maxDay.videosPerDayExact;
+  /**
    * ⚠️ THE HONEST TIE, AND IT IS NOT AN EDGE CASE. Someone who asked for no
    * editing buys no edit minutes back on either tier, so the two plans give
-   * them the identical day and the screen says so rather than inventing a gap.
+   * them the identical day — as long as nothing ELSE parts them, which is
+   * `sameDay` above.
    */
-  const noEditing = rec.needs.edited === 0;
+  const noEditing = rec.needs.edited === 0 && sameDay;
   /**
    * ⛔ THE TIE IS AN EXACT TIE, AND `videosPerDay` ALONE DOES NOT PROVE ONE.
    *
@@ -1825,8 +1855,7 @@ function PlanBeat({
    * the same number. Under that, and only under that, the remaining difference
    * really is posting capacity and `savingsTie` is true.
    */
-  const tied =
-    extraEdits === 0 && proDay.videosPerDayExact === maxDay.videosPerDayExact;
+  const tied = extraEdits === 0 && sameDay;
 
   /**
    * WHAT A TOP-UP PACK WOULD ACTUALLY BUY, run through the same model rather
@@ -2086,11 +2115,13 @@ function PlanBeat({
             {t("flow.plan.credits.nothing")}
           </p>
         ) : null}
-        {/* ⛳ WHAT THE ALLOTMENT ACTUALLY EDITS, IN THEIR OWN MONTH. Owner
-            asked whether to assume top-ups; that answer is still pending, so
-            the INCLUDED credits stay the number and the pack is shown as the
-            path — in figures, not as a promise. ⛔ `day.editedPerMonth` is the
-            same figure beat one's bar is drawn from. */}
+        {/* ⛳ WHAT THE ALLOTMENT ACTUALLY EDITS, IN THEIR OWN MONTH.
+            ✅ SETTLED 2026-09-05 — owner: *"For the typeform credits just
+            assume included credits."* The INCLUDED credits are the number, and
+            `planEditingBudget` (which every figure on both beats is computed
+            through) has never read a pack. The pack stays a separate clause
+            beside it — in figures, not as a promise. ⛔ `day.editedPerMonth`
+            is the same figure beat one's bar is drawn from. */}
         {day.editsRequestedPerMonth > 0 ? (
           <p className="nums mt-4 max-w-[62ch] text-body text-[var(--loud-text)]">
             {rec.topUp

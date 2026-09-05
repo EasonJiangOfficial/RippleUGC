@@ -556,7 +556,11 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //        that `null` as the POSTING cap — so a month picked for MAX because
   //        PRO's INCLUDED CREDITS fell short, or because the uplift fired at
   //        all, was told it posts more than Pro allows when no cap was hit.
-  landing: 479,
+  //   +1, the time bar's ask boundary, named (2026-09-05):
+  //        `flow.jump.asked`. The round before it split the edit segment at
+  //        the videos they ASKED to have edited and left the reader a dashed
+  //        hairline with nothing saying what it marked.
+  landing: 480,
 };
 
 describe("the Indonesian catalogue", () => {

@@ -523,10 +523,13 @@ export const landingPricing = {
   // `computePlanVideoDay(...).editedPerMonth` — the same figure beat one's bar
   // is drawn from, so the two beats cannot quote different counts.
   //
-  // ⚠️ TWO KEYS, AND THE SECOND ONLY WHEN A PACK IS ACTUALLY SHORT. The owner
-  // was asked whether to assume top-ups and has not answered, so the INCLUDED
-  // credits stay the number and the pack is a path shown in figures rather
-  // than a promise folded into the allotment.
+  // ⚠️ TWO KEYS, AND THE SECOND ONLY WHEN A PACK IS ACTUALLY SHORT.
+  // ✅ SETTLED 2026-09-05 — the owner: *"For the typeform credits just assume
+  // included credits."* So the INCLUDED allotment is the number every figure
+  // in this flow is computed from, and a pack is never folded into it. The
+  // pack still appears, because a shortfall with no way to close it is worse
+  // than no figure at all — but it appears as its OWN pill and its own clause,
+  // beside the included number rather than inside it.
   "flow.plan.credits.edits":
     "On {plan} your credits edit {covered} of your videos a month.",
   "flow.plan.credits.editsPack":
@@ -747,6 +750,15 @@ export const landingPricing = {
   // sentence one beat later.
   "flow.jump.editedNone":
     "You asked for no editing, so it stays yours. {plan} edits for you whenever you want it.",
+  // ⛳ THE DASHED ASK BOUNDARY, NAMED (2026-09-05). The round before this one
+  // split the inked remainder of the edit leg at the ask, so the hollow half
+  // reads as covered-of-requested — and left the reader a hairline in the
+  // middle of a segment with nothing saying what it marks. This is that label,
+  // anchored to the boundary on a leader exactly like the four leg labels.
+  // `{count}` is `editsRequestedPerMonth`, the same denominator
+  // `flow.jump.editedOf` counts against, so the mark and the sentence are one
+  // figure. ⛔ Three words: the picture is doing the explaining.
+  "flow.jump.asked": "{count} asked",
 
   // ── BEAT ONE, THE MONEY ────────────────────────────────────────────────
   // ⬅️ `flow.jump.money` AND `.moneyCapped` DELETED 2026-09-04. They were a

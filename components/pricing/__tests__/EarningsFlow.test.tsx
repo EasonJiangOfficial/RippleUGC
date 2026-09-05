@@ -59,6 +59,14 @@ import { translatorFor } from "@/lib/i18n/catalogue";
 const translate = translatorFor("en", "landing");
 
 /**
+ * The tier name as the beat prints it. ⛔ DERIVED FROM THE PICK, never typed:
+ * `recommendPlan` chooses the tier, and two of these assertions used to spell
+ * "Pro" into the regex — so the 2026-09-05 ideation ruling, which moves the
+ * default answer set onto MAX, failed them for saying the right thing.
+ */
+const tierName = (tier: string) => tier.charAt(0).toUpperCase() + tier.slice(1);
+
+/**
  * ⚠️ COMMENTS STRIPPED, and it is load-bearing here. This file's docblocks
  * deliberately NAME the shapes these guards forbid ("`100vh` on iOS is the
  * large viewport", "not `type="number"`", "no `overflow: hidden`") because
@@ -481,7 +489,9 @@ describe("the reveal", () => {
     // The money with the plan, still qualified with the tier that earns it —
     // an unqualified figure promises every visitor a number only PRO delivers.
     expect(text).toContain(formatMoney(day.monthlyEarningsOnPlan));
-    expect(text).toMatch(/with Ripple, on Pro/i);
+    expect(text).toMatch(
+      new RegExp(`with Ripple, on ${tierName(rec.recommended)}`, "i"),
+    );
     expect(day.monthlyEarningsOnPlan).toBeGreaterThan(expected.monthlyBasePay);
 
     // The before-figure survives, still labelled as the before.
@@ -532,10 +542,18 @@ describe("the reveal", () => {
      * for none of it, so those answers no longer reach a ceiling — this is a
      * creator who films fast and posts a lot, which does.
      */
+    /*
+     * ⛳ A TWELVE-MINUTE EDIT LEG SINCE 2026-09-05, and the change is the
+     * ideation ruling rather than a tuned number. MAX leaves them a QUARTER of
+     * the find-ideas leg now, so this creator's video costs 2.5 minutes more
+     * than it did and the same budget stopped reaching MAX's ceiling — the cap
+     * this test is about was simply no longer in play. Quicker editing puts it
+     * back in play; every other figure is still read from the model.
+     */
     const bigAnswers = {
       ...FLOW_DEFAULTS,
       videosPerDay: 50,
-      minutesPerLeg: { ideate: 10, film: 2, edit: 15, post: 10 },
+      minutesPerLeg: { ideate: 10, film: 2, edit: 12, post: 10 },
     };
     const big = render(<EarningsFlow initialAnswers={bigAnswers} />);
     advanceToReveal();
@@ -608,7 +626,9 @@ describe("the reveal", () => {
     // Still qualified with the tier that earns it — an unqualified figure
     // promises every visitor a number only that tier delivers.
     expect(text).toContain(formatMoney(day.monthlyEarningsOnPlan));
-    expect(text).toMatch(/with Ripple, on Pro/i);
+    expect(text).toMatch(
+      new RegExp(`with Ripple, on ${tierName(rec.recommended)}`, "i"),
+    );
     expect(day.monthlyEarningsOnPlan).toBeGreaterThan(expected.monthlyBasePay);
     // ⛔ AND IT IS THE SAME DAY THE HERO PRINTS. One model, two sentences.
     expect(day.monthlyEarningsOnPlan).toBe(
@@ -737,9 +757,24 @@ describe("the reveal", () => {
      * nobody bought. Filming is what is left when the edits ARE paid for,
      * which is the second half below.
      */
+    /*
+     * ⛳ AND THE FIND-IDEAS MINUTES THE PLAN LEAVES THEM (2026-09-05). Owner:
+     * *"instead of, let's say, 10 minutes finding an idea, they could probably
+     * only spend 5 minutes. For max bring that number down to 2.5 minutes"*.
+     * So what a video still costs is filming, editing, and the share of the
+     * find-ideas leg this tier does not take — read from `coverage.ideate`,
+     * which is the same number the bar draws the hollow half from.
+     */
     expect(day.editCoverage).toBe(0);
+    const ideasLeft =
+      FLOW_DEFAULTS.minutesPerLeg.ideate * (1 - day.coverage.ideate);
+    expect(ideasLeft).toBeGreaterThan(0);
     expect(day.minutesPerVideoOnPlan).toBe(
-      FLOW_DEFAULTS.minutesPerLeg.film + FLOW_DEFAULTS.minutesPerLeg.edit,
+      Math.round(
+        FLOW_DEFAULTS.minutesPerLeg.film +
+          FLOW_DEFAULTS.minutesPerLeg.edit +
+          ideasLeft,
+      ),
     );
     expect(
       container.querySelector("[data-flow-timesplit]")?.textContent,
@@ -749,7 +784,9 @@ describe("the reveal", () => {
       editedShare: 1,
       maxEditedPerMonth: Number.MAX_SAFE_INTEGER,
     });
-    expect(paid.minutesPerVideoOnPlan).toBe(FLOW_DEFAULTS.minutesPerLeg.film);
+    expect(paid.minutesPerVideoOnPlan).toBe(
+      Math.round(FLOW_DEFAULTS.minutesPerLeg.film + ideasLeft),
+    );
     expect(paid.coverage.film).toBe(0);
     expect(container.textContent).not.toMatch(/warm-up saves you no time/i);
   });
@@ -812,9 +849,23 @@ describe("the reveal", () => {
      *   MAX's credits reach further → `flow.plan.maxEdits`
      *   neither → this one, the posting-capacity tie.
      */
+    /*
+     * ⛳ AND A FOURTH CONDITION ON BOTH TIE LINES (2026-09-05). Owner:
+     * *"instead of, let's say, 10 minutes finding an idea, they could probably
+     * only spend 5 minutes. For max bring that number down to 2.5 minutes"*.
+     * `IDEATION_COVERED_SHARE` is 0.5 against 0.75, so a find-ideas leg with
+     * any minutes in it parts the two tiers on its own — with NOTHING bought.
+     * Both sentences are gated on the two modelled days actually agreeing now,
+     * so a tie can only be claimed where there is one, and both halves of this
+     * test are asserted on a creator whose ideas cost them no time.
+     */
+    const noIdeas = {
+      ...FLOW_DEFAULTS,
+      minutesPerLeg: { ...FLOW_DEFAULTS.minutesPerLeg, ideate: 0 },
+    };
     // `NEED_DEFAULTS` asks for no editing at all, so nothing is bought on
     // either tier and the beat says exactly that.
-    const bare = render(<EarningsFlow />);
+    const bare = render(<EarningsFlow initialAnswers={noIdeas} />);
     advanceToPlanBeat();
     expect(NEED_DEFAULTS.edited).toBe(0);
     expect(bare.container.textContent).toContain(
@@ -822,13 +873,27 @@ describe("the reveal", () => {
     );
     bare.unmount();
 
+    /*
+     * ⛔ AND IT IS NOT SAID WHEN IT IS NOT TRUE. The SAME month with the
+     * owner's own ten-minute find-ideas leg models 7 a day on Pro against 8 on
+     * Max, so the sentence would be a claim the strip above it disproves.
+     */
+    const split = render(<EarningsFlow />);
+    advanceToPlanBeat();
+    expect(split.container.textContent).not.toContain(
+      "You asked for no editing, so Pro and Max give you back the same time.",
+    );
+    split.unmount();
+
     // A month with a LITTLE editing, well inside PRO's credits: the two tiers
     // buy the same day and the difference is posting capacity alone.
     const needs = { posted: 150, edited: 10, boosted: 0, deals: 1 };
-    const { container } = render(<EarningsFlow initialNeeds={needs} />);
+    const { container } = render(
+      <EarningsFlow initialAnswers={noIdeas} initialNeeds={needs} />,
+    );
     advanceToPlanBeat();
-    const pro = computePlanVideoDay(FLOW_DEFAULTS, "pro", planEditingBudget(needs, "pro"));
-    const max = computePlanVideoDay(FLOW_DEFAULTS, "max", planEditingBudget(needs, "max"));
+    const pro = computePlanVideoDay(noIdeas, "pro", planEditingBudget(needs, "pro"));
+    const max = computePlanVideoDay(noIdeas, "max", planEditingBudget(needs, "max"));
     expect(pro.cappedByCredits).toBe(false);
     /*
      * ⛔ THE TIE IS ASSERTED ON THE **EXACT** DAY, NOT THE ROUNDED ONE, and so
@@ -889,10 +954,18 @@ describe("the reveal", () => {
      * for the tier we did not choose, in the slot that justifies the one we
      * did. The FACT is unchanged; only the tier that may say it is.
      */
+    /*
+     * ⛳ A ZERO FIND-IDEAS LEG SINCE 2026-09-05. With six minutes of it, the
+     * ruling alone (Pro keeps half, Max a quarter) clears `MAX_UPLIFT_SHARE`
+     * and the pick is MAX — so the set stopped being a PRO pick and the test
+     * stopped testing what it is named for. The four legs are re-cut to keep
+     * the same 20-minute video with its ideation at zero; the credit ask is
+     * untouched, which is what makes PRO the smallest fitting tier here.
+     */
     const proNeeds = { posted: 150, edited: 75, boosted: 30, deals: 2 };
     const proAnswers = {
       ...FLOW_DEFAULTS,
-      minutesPerLeg: { ideate: 6, film: 4, edit: 4, post: 6 },
+      minutesPerLeg: { ideate: 0, film: 5, edit: 5, post: 10 },
     };
     const proRec = recommendPlan(proNeeds, proAnswers);
     expect(proRec.recommended).toBe("pro");
@@ -1951,5 +2024,117 @@ describe("⛳ THE EDIT LEG READS AGAINST WHAT THEY ASKED FOR", () => {
     const plan = Array.from(container.querySelectorAll<HTMLElement>("div[title]")).slice(1);
     expect(plan).toHaveLength(1);
     expect(Number(plan[0].style.flexGrow)).toBeCloseTo(20);
+  });
+});
+
+describe("⛳ THE FIND-IDEAS LEG IS A SHARE, AND THE BAR SAYS WHOSE HALF IS WHOSE", () => {
+  /*
+   * Owner, 2026-09-05: *"For the pro it probably saves this: instead of, let's
+   * say, 10 minutes finding an idea, they could probably only spend 5 minutes.
+   * For max bring that number down to 2.5 minutes."*
+   *
+   * `IDEATION_COVERED_SHARE` is the ruling; this is the picture of it. The
+   * segment gets the treatment the edit segment got the round before — the
+   * covered share hollow with the tick, the remainder still inked — and its
+   * label prints the minutes that are still THEIRS, which is the number he
+   * said out loud.
+   */
+  const bar = (ideateCoverage: number, askedLabel: string | null = null) =>
+    render(
+      <TimeSplit
+        t={translate}
+        legs={[
+          { leg: "ideate", minutes: 10 },
+          { leg: "film", minutes: 10 },
+          { leg: "edit", minutes: 20 },
+          { leg: "post", minutes: 10 },
+        ]}
+        coverage={{ ideate: ideateCoverage, film: 0, edit: 0.25, post: 1 }}
+        planName="Max"
+        todayMinutes={50}
+        planMinutes={35}
+        editRequestedShare={0.5}
+        editedLabel="10 of 20 edited for you."
+        askedLabel={askedLabel}
+      />,
+    ).container;
+
+  const ideateParts = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll<HTMLElement>("div[title]"))
+      .filter((el) => el.getAttribute("title")?.startsWith("Find ideas"))
+      .slice(1) // the today row's leg is one undivided part
+      .map((el) => Number(el.style.flexGrow));
+
+  it("draws the plan row's find-ideas leg in two, at the plan's own share", () => {
+    for (const [share, hollow] of [
+      [0.5, 5],
+      [0.75, 7.5],
+    ] as const) {
+      const parts = ideateParts(bar(share));
+      expect(parts, `share ${share}`).toHaveLength(2);
+      // ⛔ EVERY MINUTE STILL LANDS WHERE IT DID: the two parts sum to the leg
+      // and the hollow one is exactly the covered share of it.
+      expect(parts[0] + parts[1]).toBeCloseTo(10);
+      expect(parts[0]).toBeCloseTo(hollow);
+    }
+    // MAX's hollow half is strictly larger than PRO's on the same answers,
+    // which is the whole visible claim of the ruling.
+    expect(ideateParts(bar(0.75))[0]).toBeGreaterThan(
+      ideateParts(bar(0.5))[0],
+    );
+  });
+
+  it("labels the boundary with the minutes still theirs, halved or quartered", () => {
+    expect(
+      bar(0.5).querySelector('[data-flow-planmark="ideate"]')?.textContent,
+    ).toContain("Find ideas 5 min");
+    // ⛔ AND THE HALF SURVIVES. Rounding 2.5 to 2 or 3 would print a number the
+    // owner did not say beside a width drawn from the exact one.
+    expect(
+      bar(0.75).querySelector('[data-flow-planmark="ideate"]')?.textContent,
+    ).toContain("Find ideas 2.5 min");
+  });
+
+  it("marks nothing where the bar drew no boundary", () => {
+    // Nothing covered, and the whole leg covered: at either end there is no
+    // split inside the leg, so a label would be pointing at the leg's own edge.
+    for (const share of [0, 1]) {
+      expect(
+        bar(share).querySelector('[data-flow-planmark="ideate"]'),
+      ).toBeNull();
+    }
+  });
+
+  it("names the dashed ask boundary, on its own leader", () => {
+    // The polish owed from the round that drew the line: "135 asked", anchored
+    // to the boundary the way the four leg labels are anchored to theirs.
+    const withLabel = bar(0.75, "135 asked");
+    expect(
+      withLabel.querySelector('[data-flow-planmark="ask"]')?.textContent,
+    ).toBe("135 asked");
+    // ⛔ Absent when there is no ask to mark.
+    expect(bar(0.75).querySelector('[data-flow-planmark="ask"]')).toBeNull();
+  });
+
+  it("prints the visitor's OWN asked count on the live beat", () => {
+    const needs = { posted: 150, edited: 75, boosted: 0, deals: 1 };
+    const { container } = render(<EarningsFlow initialNeeds={needs} />);
+    advanceToReveal();
+    const rec = recommendPlan(needs, FLOW_DEFAULTS);
+    const day = computePlanVideoDay(
+      FLOW_DEFAULTS,
+      rec.recommended,
+      planEditingBudget(needs, rec.recommended),
+    );
+    expect(day.editsRequestedPerMonth).toBeGreaterThan(0);
+    expect(
+      container.querySelector('[data-flow-planmark="ask"]')?.textContent,
+    ).toBe(`${day.editsRequestedPerMonth} asked`);
+    // …and the find-ideas mark is their own leg, at the picked tier's share.
+    expect(
+      container.querySelector('[data-flow-planmark="ideate"]')?.textContent,
+    ).toContain(
+      `${FLOW_DEFAULTS.minutesPerLeg.ideate * (1 - day.coverage.ideate)} min`,
+    );
   });
 });
