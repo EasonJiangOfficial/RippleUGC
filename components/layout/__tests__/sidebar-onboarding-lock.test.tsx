@@ -368,16 +368,34 @@ describe("Sidebar · unlocked states render a normal link", () => {
   });
 });
 
-describe("Sidebar · proOnly plan gate is UNCHANGED (regression pin)", () => {
-  it("Inspiration is ABSENT (not locked-visible) for a FREE creator, regardless of roadmap state", async () => {
+describe("Sidebar · the proOnly plan gate GREYS the row now, it does not hide it", () => {
+  /**
+   * ⛳ THIS CASE WAS INVERTED ON 2026-09-04, AND THE OWNER INVERTED IT. It read
+   * *"Inspiration is ABSENT (not locked-visible) for a FREE creator"* and
+   * asserted `queryByRole(...)` was null. Owner: *"pages not accessible to lite
+   * plan should still showed up but greyed out in nav bar and when you click or
+   * hover it tells you to upgrade"*. A hidden row is a row with nowhere for
+   * that sell to live, so the plan gate now does what the onboarding gate has
+   * always done — keep the row, grey it, explain it.
+   *
+   * The property this file exists for is UNCHANGED and is asserted below: the
+   * plan gate and the onboarding gate STACK, and the plan wins the copy.
+   */
+  it("Inspiration is PRESENT but plan-locked for a FREE creator, regardless of roadmap state", async () => {
     stubPlan("FREE");
     stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
     render(<SidebarContent />);
 
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/user/plan"))).toBe(true),
+    /* The PLAN reason, not the onboarding one — plan-locked wins the wording on
+       a row that is both, because it is the one the creator can act on today.
+       Queried BY that name rather than asserted on a held reference: the row
+       wears the onboarding reason until `/api/user/plan` resolves, and becoming
+       plan-locked wraps it in a tooltip, which replaces the anchor node. */
+    const link = await waitFor(() =>
+      screen.getByRole("link", { name: "Inspiration: Upgrade to Pro or Max" }),
     );
-    expect(screen.queryByRole("link", { name: /inspiration/i })).toBeNull();
+    expect(link.getAttribute("href")).toBe("#");
+    expect(link.getAttribute("aria-disabled")).toBe("true");
   });
 
   // ⛳ MOVED from the "plan" step to "accounts" (owner 2026-08-27, *"open

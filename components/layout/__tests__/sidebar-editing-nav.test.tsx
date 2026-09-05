@@ -194,10 +194,24 @@ describe("Sidebar · the Editing destination exists (owner 2026-08-14)", () => {
     const onNavigate = vi.fn();
     render(<SidebarContent onNavigate={onNavigate} />);
 
-    const link = await screen.findByRole("link", { name: /Editing/ });
-    await waitFor(() => expect(link.getAttribute("href")).toBe("#"));
+    /* ⚠️ QUERY BY THE SETTLED ACCESSIBLE NAME, DO NOT HOLD A REFERENCE. The row
+       paints "Coming soon" for one tick while `/api/creator/editing-queue` is in
+       flight, and becoming plan-locked also wraps it in a tooltip, which
+       REPLACES the anchor node. An element captured before either settles is
+       detached and reports the pre-lock attributes forever. */
+    const link = await waitFor(() =>
+      screen.getByRole("link", { name: "Editing: Upgrade to Pro or Max" }),
+    );
+    expect(link.getAttribute("href")).toBe("#");
     expect(link.getAttribute("aria-disabled")).toBe("true");
-    expect(link.getAttribute("title")).toBe("Upgrade to Pro or Max");
+    /* ⛳ WAS `title === "Upgrade to Pro or Max"` UNTIL 2026-09-04. Owner:
+       *"when you click or hover it tells you to upgrade"*. A plan-locked row
+       is now wrapped in a real tooltip, which also opens on KEYBOARD FOCUS —
+       something a native `title` never does — so the row drops the `title` to
+       avoid painting the browser's slower duplicate on top of it. The sentence
+       itself did not change and is still in the accessible name. */
+    expect(link.getAttribute("title")).toBeNull();
+    expect(link.getAttribute("aria-label")).toBe("Editing: Upgrade to Pro or Max");
     expect(link.className).toMatch(/opacity-40/);
     expect(link.className).toMatch(/cursor-not-allowed/);
     expect(link.className).not.toMatch(/shadow-\[inset_2px_0_0_var\(--link\)\]/);
