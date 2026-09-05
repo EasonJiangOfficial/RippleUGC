@@ -131,11 +131,14 @@ import {
   SHEET_HANDOFF_CLAIM_DATA,
 } from "@/lib/scheduling/destination";
 import {
+  fetchHandoffSheetRows,
   writeScheduledPostToHandoffSheet,
   retractHandoffSheetRowsForPost,
   syncHandoffSheetRowContent,
   utcToEtCells,
 } from "@/lib/sheets/handoff-writer";
+import { getHandoffSheetConfig } from "@/lib/sheets/handoff-config";
+import { getHandoffAccessToken } from "@/lib/sheets/client";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
@@ -1235,6 +1238,103 @@ async function retractStaffSheetRow(
 }
 
 /**
+ * ═══ THE QUESTION THE CLOCK CANNOT ANSWER: DID STAFF ALREADY POST IT? ══════
+ *
+ * `boostedChangeFrozenFrom` answers "could a human plausibly be mid-post right
+ * now?" from `scheduledAt` alone. That is a PROXY, and outside its window the
+ * proxy is silent — which is exactly where boosted-rail-10 lives:
+ *
+ *   Staff answer a row EARLY (or very late). The creator cancels. The freeze
+ *   does not apply, so the cancel lands: the post is CANCELLED, the 0.5xN
+ *   credits are refunded, `retractLiveRows` SKIPS the answered row on purpose
+ *   ("their answer is the only record that the post went out") and reports
+ *   `ok: true, retracted: 0`, and nobody is told anything. The video is live on
+ *   the creator's real audience, Ripple believes it never went out, and the
+ *   money came back. One `writeback.mts` tick in the QA lane showed exactly
+ *   this: a CANCELLED row that staff had answered, silently skipped.
+ *
+ * Only ONE cell holds the truth — the staff-owned `post_link` — so this asks it.
+ * `handoff == null` short-circuits: an ordinary post has no Sheet row and must
+ * not pay a Google round-trip.
+ *
+ * ⚠️ IT FAILS **OPEN**, AND THAT IS A DECISION WITH A NAMED COST. An
+ * unconfigured service, a dead refresh token or an unreachable Google answers
+ * `known: false`, and the caller then behaves exactly as it did before this
+ * function existed. Failing CLOSED would make a Google outage mean no creator
+ * can cancel any boosted post at all — a strictly larger outage than the hole
+ * it closes — and the two guards downstream still stand in that state:
+ * `appendScheduledPostRow`'s own ALREADY_PUBLISHED check refuses the re-handoff,
+ * and a failed retraction 409s the delete and alerts CRITICAL. What is genuinely
+ * lost while Google is down is the refund half. Named, not hidden.
+ *
+ * ⚠️ AND IT IS A SNAPSHOT. Staff can paste a link in the seconds between this
+ * read and the write it guards; `appendScheduledPostRow` re-asks under the write
+ * for the reschedule path, and the cancel path's own retraction still refuses to
+ * overwrite an answered row. This narrows the window, it does not close it.
+ */
+type StaffSheetAnswer =
+  | { readonly answered: true; readonly postLink: string }
+  | { readonly answered: false; readonly known: boolean };
+
+async function staffSheetAnswerForPost(
+  postId: string,
+  handoff: string | null | undefined,
+): Promise<StaffSheetAnswer> {
+  if (handoff == null) return { answered: false, known: true };
+  try {
+    const config = getHandoffSheetConfig();
+    if (!config.configured) return { answered: false, known: false };
+    const token = await getHandoffAccessToken(config.value);
+    if (!token.ok) return { answered: false, known: false };
+    const rows = await fetchHandoffSheetRows(config.value, token.value);
+    if (!rows.ok) return { answered: false, known: false };
+    // ANY row for this post, at ANY slot — the same predicate
+    // `appendScheduledPostRow`'s ALREADY_PUBLISHED guard uses. A post that was
+    // rescheduled has rows at more than one key and staff may have answered the
+    // one it is leaving; keying on the CURRENT slot would miss precisely that.
+    const spoken = rows.value.find(
+      (row) => row.postId === postId && row.postLink.length > 0,
+    );
+    return spoken
+      ? { answered: true, postLink: spoken.postLink }
+      : { answered: false, known: true };
+  } catch (err) {
+    console.error(
+      `[posts] could not read the staff Sheet to see whether ${postId} was ` +
+        `already posted; treating it as unanswered:`,
+      err,
+    );
+    return { answered: false, known: false };
+  }
+}
+
+/**
+ * The 409 for a post the partner ALREADY posted (boosted-rail-10).
+ *
+ * ⛔ NO REFUND, AND THE COPY SAYS SO. Every caller returns this BEFORE its
+ * write, so `reconcilePremiumPostCharge` is never reached: the post went out, it
+ * stays paid for. Saying that out loud is the point — a silent 409 next to a
+ * charge the creator can see is what generates the support message.
+ */
+function staffAlreadyPostedResponse(args: {
+  postLink: string;
+  /** What the creator was trying to do, as a verb phrase. */
+  attempted: string;
+}): NextResponse {
+  return NextResponse.json(
+    {
+      error:
+        `Our partner has already posted this for you, so it can no longer be ` +
+        `${args.attempted}. It is live on your account: ${args.postLink}. The ` +
+        `credits it cost stay spent, because the post went out.`,
+      reason: "boosted-already-posted",
+      postLink: args.postLink,
+    },
+    { status: 409 },
+  );
+}
+
+/**
  * ═══ THE OTHER HALF OF THE KILL SWITCH: THE ROW THAT STAYS, BUT LIES ═══════
  *
  * `retractStaffSheetRow` above covers a post that LEAVES the schedule. This
@@ -1658,6 +1758,54 @@ async function patchHandler(
         ...freeze,
         reason: "boosted-freeze-unboost",
         attempted: "switched back to normal posting",
+      });
+    }
+  }
+
+  // ⛳ AND THE OTHER END OF THE SAME RULE: STAFF ALREADY POSTED IT (2026-09-05).
+  //
+  // boosted-rail-10 / -11. The freeze above is a CLOCK, and since it grew a
+  // floor (`BOOSTED_FREEZE_GRACE_MS` — the owner's "if the staff doesn't post,
+  // unfreeze the thing") it deliberately stops protecting a post whose slot is a
+  // day old. That is right for the post nobody posted and WRONG for the post
+  // somebody did: without this, a creator could cancel a live video, be refunded
+  // for it, and see the retraction skip the answered row in silence.
+  //
+  // ⛳ HERE, BESIDE THE FREEZE, FOR THE SAME REASON THE FREEZE IS HERE: ~1,100
+  // lines above the first write. That is what makes boosted-rail-11 true — a
+  // retarget refused here has not created a PostTarget and has not charged the
+  // 0.5 credits per added platform, whereas the writer's own ALREADY_PUBLISHED
+  // guard only fires ~3,500 lines later, after the retarget transaction has
+  // committed both.
+  //
+  // ⚠️ AFTER the freeze, never before: a frozen post is refused either way, and
+  // ordering the cheap in-memory predicate first keeps a Google round-trip off
+  // every cancel inside the window.
+  //
+  // ⚠️ `postToAccountIds` IS IN THE SET AND `description` IS NOT. This refuses
+  // the four actions that change WHERE, WHETHER or WHEN the post goes out. A
+  // caption or video edit is left to `syncHandoffSheetRowContent`, which already
+  // leaves an answered row alone by itself.
+  const attemptedOnHandedOffPost =
+    scheduledAt !== undefined
+      ? "moved to a different time"
+      : nextStatus === "CANCELLED"
+        ? "cancelled"
+        : requestedPremiumRail === false
+          ? "switched back to normal posting"
+          : postToAccountIds !== undefined
+            ? "sent to a different set of accounts"
+            : null;
+  if (
+    attemptedOnHandedOffPost &&
+    post.publishHandoff != null &&
+    !isExistingTutorialPost
+  ) {
+    const staff = await staffSheetAnswerForPost(id, post.publishHandoff);
+    if (staff.answered) {
+      return staffAlreadyPostedResponse({
+        postLink: staff.postLink,
+        attempted: attemptedOnHandedOffPost,
       });
     }
   }
@@ -5092,6 +5240,28 @@ async function patchHandler(
           : { publishJobId: newJobId }),
       };
     }
+    // ⛳ WHAT THE CREATOR ACTUALLY DID (boosted-rail-15, 2026-09-05).
+    //
+    // This arm is reached by a RESCHEDULE and by a RETARGET alike — the C2
+    // re-arm above sets `effectiveScheduledAt` from the row when the target set
+    // changed, so `postToAccountIds` lands here with the post's time untouched.
+    // Both refusals below were written for the reschedule only, so a retarget
+    // refused by a drifted Sheet header answered
+    // *"The new time was saved…"* — a sentence about a field the request never
+    // carried, on a request that changed no time at all. The refusal now names
+    // the field that was sent.
+    const reHandoffNoun =
+      scheduledAt !== undefined
+        ? "its time"
+        : postToAccountIds !== undefined
+          ? "the accounts it goes to"
+          : "it";
+    const reHandoffSaved =
+      scheduledAt !== undefined
+        ? "The new time was saved"
+        : postToAccountIds !== undefined
+          ? "The new accounts were saved"
+          : "Your change was saved";
     if (jobCas.count === 1 && rescheduleToSheet) {
       // Remove the pre-existing delayed job (if any) FIRST: the row is now
       // jobless, so a surviving Redis job would be neutralised by the worker's
@@ -5142,8 +5312,8 @@ async function patchHandler(
           return NextResponse.json(
             {
               error:
-                "This post has already been published, so its time cannot be " +
-                "changed. Refresh to see its published state.",
+                `This post has already been published, so ${reHandoffNoun} ` +
+                `cannot be changed. Refresh to see its published state.`,
               reason: "already-published",
               scheduledAt: post.scheduledAt.toISOString(),
             },
@@ -5162,9 +5332,9 @@ async function patchHandler(
         return NextResponse.json(
           {
             error:
-              "The new time was saved but our publishing partner could not be " +
-              "told about it yet, so this post is on hold until it is. Try again " +
-              "in a few minutes.",
+              `${reHandoffSaved} but our publishing partner could not be told ` +
+              `about it yet, so this post is on hold until it is. Try again in a ` +
+              `few minutes.`,
             reason: "handoff-write-failed",
             publishHandoff: "SHEET_PENDING",
           },
@@ -5684,6 +5854,23 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       reason: "boosted-freeze-delete",
       attempted: "deleted",
     });
+  }
+
+  // ⛳ AND THE DELETE HALF OF THE STAFF-ANSWER GATE (boosted-rail-10). Same
+  // argument as the PATCH half, and delete needs it MORE: it refunds, it destroys
+  // the storage object the Sheet row points at, and it removes the only row the
+  // write-back sweep could ever have used to notice that staff published it. On
+  // an answered post that is three irreversible losses for a video the creator's
+  // audience is already watching. Before the cancel-stamp, before the retraction,
+  // before the refund, before storage.
+  if (post.publishHandoff != null) {
+    const staff = await staffSheetAnswerForPost(id, post.publishHandoff);
+    if (staff.answered) {
+      return staffAlreadyPostedResponse({
+        postLink: staff.postLink,
+        attempted: "deleted",
+      });
+    }
   }
 
   // ⛔ A ROW AN EDITOR IS HOLDING IS NOT THE CREATOR'S TO THROW AWAY YET.

@@ -23,8 +23,10 @@
 import { describe, it, expect } from "vitest";
 import {
   BOOSTED_CHANGE_FREEZE_MS,
+  BOOSTED_FREEZE_GRACE_MS,
   boostedChangeFrozenFrom,
 } from "@/lib/scheduling/destination";
+import { UNBOOST_FROZEN_POST_GRACE_MS } from "@/lib/plan/boosted-campaign-billing";
 import { utcToEtCells } from "@/lib/sheets/handoff-writer";
 
 const MIN = 60 * 1000;
@@ -103,6 +105,52 @@ describe("the edges that must not crash or silently allow", () => {
     const frozenFrom = boostedChangeFrozenFrom(boosted(live), nowAt(live, -6 * 60 * MIN));
     expect(frozenFrom).not.toBeNull();
     expect(frozenFrom?.toISOString()).toBe("2026-08-02T15:00:00.000Z");
+  });
+
+  /**
+   * ⛔ boosted-rail-03 / boosted-writeback-06 — AND THE WINDOW HAS A FLOOR.
+   *
+   * Owner, 2026-09-05: *"If the staff doesn't post, then unfreeze the thing and
+   * allow them to reschedule. Obviously for 3 hours ahead of the relative time,
+   * at least. That's the minimum. Any time after that works."*
+   *
+   * Before this, "negative remaining time is inside the window" had no lower
+   * bound, so a SHEET_WRITTEN post staff never touched was frozen FOREVER: on
+   * the QA lane a post 30 days past its slot answered 409 to cancel, reschedule,
+   * un-boost and delete alike — copy naming a go-live time a month gone — while
+   * its 0.5xN credits stayed charged with no path back. The freeze protects a
+   * human mid-post; nobody is mid-post a day later.
+   */
+  it("a post a DAY past its slot is no longer frozen — the creator gets it back", () => {
+    expect(
+      boostedChangeFrozenFrom(boosted(live), nowAt(live, -25 * 60 * MIN)),
+    ).toBeNull();
+  });
+
+  it("a post 30 DAYS past its slot is not frozen either", () => {
+    expect(
+      boostedChangeFrozenFrom(boosted(live), nowAt(live, -30 * 24 * 60 * MIN)),
+    ).toBeNull();
+  });
+
+  it("the floor is exact: at the grace it is still frozen, one ms past it is not", () => {
+    // Strictly GREATER, so `now == scheduledAt + grace` is still frozen — which
+    // is what makes it agree with `findFrozenBoostedPost`'s prefilter, whose
+    // `scheduledAt >= now - grace` INCLUDES that same instant.
+    expect(
+      boostedChangeFrozenFrom(boosted(live), nowAt(live, -BOOSTED_FREEZE_GRACE_MS)),
+    ).not.toBeNull();
+    expect(
+      boostedChangeFrozenFrom(boosted(live), nowAt(live, -BOOSTED_FREEZE_GRACE_MS - 1)),
+    ).toBeNull();
+  });
+
+  it("and it is ONE constant, not two: the un-boost grace IS this floor", () => {
+    // The two rules answer the same question, and while they were two literals
+    // they gave two answers: an admin could un-boost a campaign 25h past a slot
+    // that its own creator still could not cancel, move or delete.
+    expect(UNBOOST_FROZEN_POST_GRACE_MS).toBe(BOOSTED_FREEZE_GRACE_MS);
+    expect(BOOSTED_FREEZE_GRACE_MS).toBe(24 * 60 * 60 * 1000);
   });
 
   it("a post with NO scheduled time is not frozen, and does not throw", () => {

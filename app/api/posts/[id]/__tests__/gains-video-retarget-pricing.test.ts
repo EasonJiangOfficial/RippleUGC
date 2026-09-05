@@ -420,3 +420,83 @@ describe("⛔ DEFECT A — a gains-video PATCH that also retargets bills the OLD
     expect(netCharged()).toBe(PER_PLATFORM * 2);
   });
 });
+
+/**
+ * ⛔ boosted-rail-15 — A RETARGET REFUSED BY THE SHEET WAS TOLD ABOUT A TIME.
+ *
+ * The C2 re-arm (route.ts ~3985) sets `effectiveScheduledAt` from the ROW when a
+ * PATCH changes the target set, so a retarget lands in the SAME re-handoff arm a
+ * reschedule does — with the post's time untouched. Both of that arm's refusals
+ * were written for the reschedule only, so on the QA lane a retarget under a
+ * drifted `post_link -> posted_link` header answered:
+ *
+ *   502 {"error":"The new time was saved but our publishing partner could not be
+ *        told about it yet…","reason":"handoff-write-failed"}
+ *
+ * No time was sent and no time changed. The refusal must describe what the
+ * creator actually did (METHOD §4), so the noun now comes from the request body.
+ */
+describe("boosted-rail-15 — the re-handoff refusal names the field the request carried", () => {
+  it("a RETARGET refused by a Sheet failure talks about accounts, never about a time", async () => {
+    currentRow = shellRow({ videoId: "vid-1", publishHandoff: "SHEET_WRITTEN" });
+    seedTargets(1);
+    sheetWriteMock.mockResolvedValue({
+      ok: false,
+      kind: "SCHEMA_MISMATCH",
+      error: 'column K reads "posted_link", expected "post_link"',
+    });
+
+    const res = await PATCH(
+      makeReq({ postToAccountIds: ["acct-1", "acct-2"] }),
+      { params },
+    );
+    const body = (await res.json()) as { error?: string; reason?: string };
+
+    expect(res.status).toBe(502);
+    expect(body.reason).toBe("handoff-write-failed");
+    expect(body.error).toContain("The new accounts were saved");
+    expect(
+      body.error,
+      "the creator sent no time and no time changed; saying one was saved is the defect",
+    ).not.toContain("new time");
+  });
+
+  it("a RETARGET refused because staff already published talks about accounts too", async () => {
+    currentRow = shellRow({ videoId: "vid-1", publishHandoff: "SHEET_WRITTEN" });
+    seedTargets(1);
+    sheetWriteMock.mockResolvedValue({
+      ok: false,
+      kind: "ALREADY_PUBLISHED",
+      error: 'row 7 carries "post_link"',
+    });
+
+    const res = await PATCH(makeReq({ postToAccountIds: ["acct-1"] }), { params });
+    const body = (await res.json()) as { error?: string; reason?: string };
+
+    expect(res.status).toBe(409);
+    expect(body.reason).toBe("already-published");
+    expect(body.error).toContain("the accounts it goes to cannot be changed");
+    expect(body.error).not.toContain("its time cannot be changed");
+  });
+
+  it("CONTROL — a real reschedule still says 'The new time was saved'", async () => {
+    currentRow = shellRow({ videoId: "vid-1", publishHandoff: "SHEET_WRITTEN" });
+    seedTargets(1);
+    sheetWriteMock.mockResolvedValue({
+      ok: false,
+      kind: "TRANSIENT",
+      error: "Google 503",
+    });
+
+    const res = await PATCH(
+      makeReq({
+        scheduledAt: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
+      }),
+      { params },
+    );
+    const body = (await res.json()) as { error?: string };
+
+    expect(res.status).toBe(502);
+    expect(body.error).toContain("The new time was saved");
+  });
+});

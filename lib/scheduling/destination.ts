@@ -444,5 +444,6 @@ export async function resolvePublishDestination(
  */
 export {
   BOOSTED_CHANGE_FREEZE_MS,
+  BOOSTED_FREEZE_GRACE_MS,
   boostedChangeFrozenFrom,
 } from "./lead-time";
