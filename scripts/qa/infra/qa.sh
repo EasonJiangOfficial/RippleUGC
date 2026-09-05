@@ -80,7 +80,18 @@ case "$kind" in
   # `NODE_OPTIONS=--max-old-space-size=9216 npx tsc` runs the type-check with no
   # rails at all. The heap is in QA_NODE_OPTIONS now (env.sh), so these two
   # inherit it: `qa.sh tsc --noEmit` is the sealed local gate.
-  tsc)        exec env NODE_OPTIONS="$QA_NODE_OPTIONS" npx tsc "$@" ;;
+  # ROUND 5. Restore `next-env.d.ts` FIRST. `next.config.ts` gives every lane its
+  # own `distDir` (QA_DIST_DIR), and `next dev` REWRITES the tracked
+  # `next-env.d.ts` to `import "./<that dir>/dev/types/routes.d.ts"`. A lane that
+  # is killed mid-run never puts it back, so the whole worktree's type-check then
+  # reads a dead lane's half-written generated file and reports dozens of
+  # TS1005/TS1002 syntax errors that name a path nobody edited. It is an `import`,
+  # not a glob, so NO `exclude` in tsconfig.json can filter it — measured: the
+  # lane's 572 files stay in the program under every pattern tried.
+  # `git checkout -- next-env.d.ts` is already allow-listed as a child command by
+  # the preflight guard, which is what makes this the sanctioned repair.
+  tsc)        git checkout -- next-env.d.ts 2>/dev/null || true
+              exec env NODE_OPTIONS="$QA_NODE_OPTIONS" npx tsc "$@" ;;
   node)       exec env NODE_OPTIONS="$QA_NODE_OPTIONS" node "$@" ;;
   *)
     echo "usage: $0 <next|worker|vitest|playwright|tsx|tsc|node> [args…]" >&2
