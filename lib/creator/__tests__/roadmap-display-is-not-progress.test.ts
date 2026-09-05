@@ -137,9 +137,12 @@ describe("the source-level separation", () => {
      * gone outright — which retires the ping-pong by deleting one of its two
      * halves rather than by tuning its condition.
      *
-     * ⚠️ THE STAMP IS UNTOUCHED, and this case says so: put-away still exists
-     * and still hides the dashboard CARD. What may never come back is a
-     * redirect that hides the DESTINATION.
+     * ⚠️ THE STAMP AND ITS PREDICATE ARE UNTOUCHED, and this case says so —
+     * but nothing a creator can see reads them any more. It never hid the
+     * dashboard CARD either (that self-hides at `done >= total` from the live
+     * predicates), so with the row and this redirect both gone the button that
+     * set it was retired on 2026-09-05. What may never come back is a redirect
+     * that hides the DESTINATION.
      */
     const PAGE_SRC = readFileSync(
       fileURLToPath(new URL("../../../app/roadmap/page.tsx", import.meta.url)),

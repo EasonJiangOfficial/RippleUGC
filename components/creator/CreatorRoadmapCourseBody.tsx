@@ -154,7 +154,15 @@ function StepGroup({
           data-testid={`course-step-empty-${step.id}`}
           className="border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2.5 text-sm text-themed-dim"
         >
-          {stepLocked
+          {/* ⛳ THE PROMISE IS KEYED ON WHETHER THERE IS ANYTHING TO PROMISE,
+              not on the padlock. Read from `stepLocked` alone this told the
+              creator to finish six steps to reach a step that by ruling 3 has
+              NO video and never will (`accounts` — its own live predicate
+              completes it). A locked step WITH lessons still comes back with
+              their titles (`resolveCreatorStepMedia` resolves, and only
+              declines to sign), so an empty `media` on a locked step means the
+              step is empty, not hidden. */}
+          {stepLocked && videos.length > 0
             ? "Finish the steps above to see what is here."
             : "No video on this step."}
         </p>

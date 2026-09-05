@@ -82,6 +82,17 @@ export const CREATOR_ROADMAP_HREF_MAX = 512;
 export const CREATOR_ROADMAP_LESSON_ID_MAX = 128;
 
 /**
+ * HOW MANY LESSONS ONE STEP MAY CARRY. The id LENGTH was capped and the LIST
+ * was not, so a blob with hundreds of ids became hundreds of `videos` entries
+ * and hundreds of signed-URL calls on the creator dashboard's hot path. Admin
+ * input, so this is a ceiling rather than a defence — but the ceiling is the
+ * cheap half. Eight is already four times the two the owner asked for
+ * (2026-09-05: *"have both the credits video and the boosted video under
+ * that"*).
+ */
+export const CREATOR_ROADMAP_LESSONS_PER_STEP_MAX = 8;
+
+/**
  * THE IMPLICIT CONTAINER for material uploaded straight onto a roadmap step.
  *
  * A `Lesson` needs a module, and a module needs a course, but an admin dropping
@@ -343,6 +354,7 @@ export function parseCreatorRoadmapOverrides(raw: unknown): CreatorRoadmapOverri
           if (!id || seen.has(id)) continue;
           seen.add(id);
           ids.push(id);
+          if (ids.length >= CREATOR_ROADMAP_LESSONS_PER_STEP_MAX) break;
         }
         if (ids.length > 0) step.lessonIds = ids;
       }

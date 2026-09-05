@@ -130,6 +130,16 @@ function sequenceRoadmap(opts: {
       state === "done" || (state === "current" && opts.watched)
         ? "2026-09-04T10:00:00.000Z"
         : null;
+    // ⛳ THE SECOND LESSON IS LOCKED UNTIL THE FIRST IS FINISHED, and this
+    // fixture reproduces that rather than restating it: only the FIRST
+    // unfinished lesson is open. So the credits row is where the rule can be
+    // LOOKED at — one open poster and one padlocked one on a single step.
+    const videos = (s.lessons ?? []).map((lessonId, li) => ({
+      lessonId,
+      required: true,
+      watchedAt: li === 0 ? watchedAt : null,
+      locked: li > 0 && watchedAt === null,
+    }));
     return {
       id: s.id,
       title: s.title,
@@ -138,21 +148,10 @@ function sequenceRoadmap(opts: {
       completed: state === "done",
       skipped: false,
       state,
-      // A LOCKED row carries no media — the server never signs one (see
-      // `getCreatorOnboardingRoadmap`), and the card renders no player for one.
-      //
-      // ⛳ THE SECOND LESSON IS LOCKED UNTIL THE FIRST IS FINISHED, and this
-      // fixture reproduces that rather than restating it: only the FIRST
-      // unfinished lesson is open. So the credits row is where the rule can be
-      // LOOKED at — one open poster and one padlocked one on a single step.
-      videos: (s.lessons ?? []).map((lessonId, li) => ({
-        lessonId,
-        required: true,
-        watchedAt: li === 0 ? watchedAt : null,
-        locked: li > 0 && watchedAt === null,
-      })),
-      // The row's POSTERS. A locked STEP carries none (the server signs
-      // nothing for it), so this mirrors the payload rather than the fixture.
+      videos,
+      // The row's POSTERS. Omitted on a locked STEP because a locked row cannot
+      // be opened in this card, so nothing here would ever draw them — the
+      // course page is where a locked step's (unsigned) lessons are listed.
       media:
         state === "locked"
           ? undefined
@@ -166,10 +165,16 @@ function sequenceRoadmap(opts: {
               links: [],
               resources: [],
             })),
+      // ⛳ EVERY REQUIRED LESSON, NOT `opts.watched`. This read
+      // `lessons.length === 0 || opts.watched`, which on the two-lesson credits
+      // row drew an ENABLED "Mark as done" beside a second lesson still saying
+      // "WATCH 3:37" — a state `buildCreatorOnboardingRoadmap` cannot produce,
+      // on the one harness that exists so this rule can be looked at. Same
+      // expression the builder uses.
       canCheckOff:
         opts.mode === "MANUAL" &&
         state === "current" &&
-        ((s.lessons ?? []).length === 0 || opts.watched),
+        videos.every((v) => !v.required || v.watchedAt !== null),
     };
   });
   const total = steps.length;

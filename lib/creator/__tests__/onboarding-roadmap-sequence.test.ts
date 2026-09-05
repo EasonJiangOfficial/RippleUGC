@@ -246,6 +246,237 @@ describe("the video gate: attached means mandatory", () => {
   });
 });
 
+/**
+ * THE ORDERED LIST OF LESSONS ON ONE STEP — the load-bearing half of ruling 3.
+ *
+ * Owner, 2026-09-05, on the "Set up your UGC deal" row: *"this is boosted vs
+ * normal posting video theres another video on how to set up ugc deals thats
+ * what I was thinking to have, but you can have both videos here"*, and later
+ * the same day, on "See how credits work": *"rename it to How boosted versus
+ * normal UGC deals and credits work: have both the credits video and the
+ * boosted video under that"*.
+ *
+ * ⚠️ WRITTEN BECAUSE NOTHING PINNED IT. `watchedLessonIds` appeared in exactly
+ * one test in the repo — a migration DIRECTORY NAME — while the behaviour it
+ * carries is now the second row every creator meets. Each case here was driven
+ * by hand against a real account first and then written down, so a regression
+ * in any of them stops being a green suite.
+ */
+describe("a step with TWO lessons: in order, and both required", () => {
+  const twoOnCredits = {
+    steps: { credits: { lessonIds: ["boosted", "credits-video"] } },
+  };
+  /** Everything above `credits` done, so the step itself is `current`. */
+  const atCredits = { discordJoined: true };
+
+  it("the SECOND lesson is locked until the first is finished", () => {
+    const r = build(atCredits, twoOnCredits);
+    expect(step(r, "credits").state).toBe("current");
+    expect(step(r, "credits").videos).toEqual([
+      { lessonId: "boosted", required: true, watchedAt: null, locked: false },
+      { lessonId: "credits-video", required: true, watchedAt: null, locked: true },
+    ]);
+  });
+
+  it("finishing the first UNLOCKS the second and finishes nothing else", () => {
+    const r = build(
+      {
+        ...atCredits,
+        stepProgress: {
+          credits: {
+            videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+            watchedLessonIds: ["boosted"],
+          },
+        },
+      },
+      twoOnCredits,
+    );
+    const videos = step(r, "credits").videos!;
+    expect(videos[0].watchedAt).toBe("2026-09-05T12:00:00.000Z");
+    expect(videos[1].watchedAt).toBeNull();
+    expect(videos[1].locked).toBe(false);
+    // ⛳ THE STEP STILL WAITS. *"you can have both videos here"* means the step
+    // is satisfied by EVERY required lesson, not by the first one.
+    expect(step(r, "credits").state).toBe("current");
+    expect(step(r, "campaign").state).toBe("locked");
+  });
+
+  it("only BOTH release the step", () => {
+    const r = build(
+      {
+        ...atCredits,
+        creditsVisited: true,
+        stepProgress: {
+          credits: {
+            videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+            watchedLessonIds: ["boosted", "credits-video"],
+          },
+        },
+      },
+      twoOnCredits,
+    );
+    expect(step(r, "credits").state).toBe("done");
+    expect(step(r, "campaign").state).toBe("current");
+  });
+
+  /**
+   * ⛳ THE COMPATIBILITY RULE, AND IT IS THE ONE THE SCHEMA, THE MIGRATION AND
+   * THE RUNBOOK ALL CALL OUT. A progress row written before a step could carry
+   * more than one lesson has `videoWatchedAt` set and `watchedLessonIds` EMPTY.
+   * Read literally that is "nothing watched", which would ask every creator who
+   * had already finished a step's video to sit through it again.
+   *
+   * ⚠️ AND ITS COST, STATED RATHER THAN HIDDEN: a creator who finished the OLD
+   * one-lesson credits video is credited with the NEW boosted lesson too. It is
+   * unreachable on production — `CreatorOnboardingStepProgress` does not exist
+   * on `main` at all, so the table and this column ship in the same deploy and
+   * no legacy row can exist — and the alternative re-asks everyone.
+   */
+  it("a legacy row (a stamp, an EMPTY list) reads as every lesson watched", () => {
+    const r = build(
+      {
+        ...atCredits,
+        creditsVisited: true,
+        stepProgress: {
+          credits: { videoWatchedAt: new Date("2026-09-01T12:00:00.000Z"), watchedLessonIds: [] },
+        },
+      },
+      twoOnCredits,
+    );
+    expect(step(r, "credits").videos!.every((v) => v.watchedAt !== null)).toBe(true);
+    expect(step(r, "credits").state).toBe("done");
+  });
+
+  it("the same holds when the column is ABSENT — an older client selects no array", () => {
+    const r = build(
+      {
+        ...atCredits,
+        creditsVisited: true,
+        stepProgress: { credits: { videoWatchedAt: new Date("2026-09-01T12:00:00.000Z") } },
+      },
+      twoOnCredits,
+    );
+    expect(step(r, "credits").state).toBe("done");
+  });
+
+  it("a STALE id in the list watches nothing — the step re-opens rather than passing", () => {
+    // The admin swapped the lesson. The row still names the one that left, and
+    // the honest reading is "this creator has not seen what is there now".
+    const r = build(
+      {
+        ...atCredits,
+        creditsVisited: true,
+        stepProgress: {
+          credits: {
+            videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+            watchedLessonIds: ["a-lesson-that-left"],
+          },
+        },
+      },
+      twoOnCredits,
+    );
+    expect(step(r, "credits").videos!.every((v) => v.watchedAt === null)).toBe(true);
+    expect(step(r, "credits").state).toBe("current");
+  });
+
+  it("`canCheckOff` waits for BOTH lessons, not the first — MANUAL mode", () => {
+    // `discord` is ticked by hand, so `credits` is the CURRENT row: in MANUAL
+    // mode a live predicate finishes nothing, so without the tick the walk
+    // stops one row early and this case would be about the wrong step.
+    const manualAtCredits = (watchedLessonIds: string[]) =>
+      build(
+        {
+          ...atCredits,
+          roadmapMode: "MANUAL" as const,
+          stepProgress: {
+            discord: { manualCompletedAt: new Date("2026-09-05T11:00:00.000Z") },
+            credits: {
+              videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+              watchedLessonIds,
+            },
+          },
+        },
+        twoOnCredits,
+      );
+
+    const half = manualAtCredits(["boosted"]);
+    expect(step(half, "credits").state).toBe("current");
+    expect(step(half, "credits").canCheckOff).toBe(false);
+
+    const both = manualAtCredits(["boosted", "credits-video"]);
+    expect(step(both, "credits").canCheckOff).toBe(true);
+  });
+
+  it("`lessonIds` WINS over the legacy `lessonId` on the same step", () => {
+    // `stepLessonIds` is the one reader of both, so the builder, the payload and
+    // the admin tab cannot disagree about what is attached or in what order.
+    const r = build(atCredits, {
+      steps: { credits: { lessonId: "the-old-one", lessonIds: ["boosted", "credits-video"] } },
+    });
+    expect(step(r, "credits").videos!.map((v) => v.lessonId)).toEqual([
+      "boosted",
+      "credits-video",
+    ]);
+  });
+
+  it("a bare legacy `lessonId` still reads as a one-element list", () => {
+    const r = build(atCredits, { steps: { credits: { lessonId: "the-old-one" } } });
+    expect(step(r, "credits").videos!.map((v) => v.lessonId)).toEqual(["the-old-one"]);
+  });
+});
+
+/**
+ * ⛳ THE `credits` STEP STOPPED BEING PLAN-SKIPPED ON 2026-09-05, AND THE REASON
+ * IS ITS NEW CONTENT.
+ *
+ * It used to carry `skipped: !isCreditMeteredPlan(plan)` — LITE is not
+ * credit-metered, so a LITE creator never saw the step. Then the owner moved
+ * the boosted-versus-normal lesson onto it (*"have both the credits video and
+ * the boosted video under that"*) and moved it above the deal step, so skipping
+ * it means a LITE creator is never shown the boosted video at all — the second
+ * thing anyone sees. The step is now plan-neutral; only its COMPLETION
+ * predicate is plan-keyed.
+ */
+describe("`credits` applies on every plan; only its predicate is metered", () => {
+  const withLessons = { steps: { credits: { lessonIds: ["boosted", "credits-video"] } } };
+  const bothWatched = {
+    discordJoined: true,
+    stepProgress: {
+      credits: {
+        videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+        watchedLessonIds: ["boosted", "credits-video"],
+      },
+    },
+  };
+
+  it("a LITE creator SEES the step and finishes it on the lessons alone", () => {
+    const lite = buildCreatorOnboardingRoadmap(
+      { ...BASE, ...bothWatched },
+      "LITE",
+      withLessons,
+    );
+    const s = lite.steps.find((x) => x.id === "credits")!;
+    expect(s.skipped).toBe(false);
+    expect(s.state).toBe("done");
+    expect(lite.nextStep?.id).toBe("campaign");
+  });
+
+  it("a MAX creator still has to visit /credits after watching both", () => {
+    const max = buildCreatorOnboardingRoadmap({ ...BASE, ...bothWatched }, "MAX", withLessons);
+    const s = max.steps.find((x) => x.id === "credits")!;
+    expect(s.skipped).toBe(false);
+    expect(s.completed).toBe(false);
+    expect(s.state).toBe("current");
+
+    const visited = buildCreatorOnboardingRoadmap(
+      { ...BASE, ...bothWatched, creditsVisited: true },
+      "MAX",
+      withLessons,
+    );
+    expect(visited.steps.find((x) => x.id === "credits")!.state).toBe("done");
+  });
+});
+
 describe("MANUAL mode: the creator ticks their own steps", () => {
   const manual = { roadmapMode: "MANUAL" as const };
 

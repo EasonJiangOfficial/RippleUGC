@@ -237,12 +237,40 @@ describe("the course lists every step, in roadmap order", () => {
     );
   });
 
-  it("a LOCKED step with no lesson says the sequence, not \"no video\"", () => {
-    // Two different facts, and only one of them is about the admin: an empty
-    // group on a locked step means "you cannot see this yet", not "nothing is
-    // attached". Saying the wrong one would tell a creator the course is empty.
+  /**
+   * ⛳ MOVED 2026-09-05, AND THE ASSERTION IT REPLACES IS THE RULING.
+   *
+   * This demanded that ANY locked empty group say "Finish the steps above to
+   * see what is here." Read on a real capture that is a promise of material
+   * that will never arrive: `accounts` is by ruling 3 a step with NO video,
+   * ever (its own live predicate completes it), so the course told a creator to
+   * finish six steps to reach nothing. The two sentences answer two different
+   * questions and the padlock alone cannot pick between them.
+   */
+  it("a LOCKED step with NO lesson says \"no video\" — it promises nothing", () => {
     render(<CreatorRoadmapCourseBody roadmap={fullCourse()} />);
     expect(screen.getByTestId("course-step-empty-accounts").textContent).toContain(
+      "No video on this step",
+    );
+  });
+
+  it("a LOCKED step WITH lessons still says the sequence", () => {
+    // An empty `media` beside a non-empty `videos` is a step whose lesson row
+    // has gone (a stale id, a failed resolve) — but the step HAS material
+    // configured, so "you cannot see this yet" is the honest half.
+    render(
+      <CreatorRoadmapCourseBody
+        roadmap={roadmap([
+          step({
+            id: "editing",
+            state: "locked",
+            videos: [video({ lessonId: "lesson-editing" })],
+            media: [],
+          }),
+        ])}
+      />,
+    );
+    expect(screen.getByTestId("course-step-empty-editing").textContent).toContain(
       "Finish the steps above",
     );
   });

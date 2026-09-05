@@ -1,38 +1,35 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useReducedMotion } from "framer-motion";
-import { Map as MapIcon, PartyPopper } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { GraduationCap, Map as MapIcon, PartyPopper } from "lucide-react";
 import { Confetti } from "@/components/ui/Confetti";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
-import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
-import { notifyOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
+import {
+  CREATOR_ROADMAP_COURSE_PATH,
+  type CreatorOnboardingRoadmap,
+} from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
- * Persist one of the two DISPLAY stamps. Best effort on purpose: this is
- * chrome, and a failed write costs a repeated burst or a dismissal that did not
- * stick, never a wrong answer about what the creator has actually set up.
+ * Stamp the completion burst as played. Best effort on purpose: this is chrome,
+ * and a failed write costs a repeated burst, never a wrong answer about what
+ * the creator has actually set up.
  *
- * Rides `PATCH /api/user/profile` because that route is already the one place
- * a per-user dismissal is persisted (`joinDiscordDismissed`,
- * `v1NoticeDismissed`, the two app-shell banners). One column per dismissible
- * surface, one session-scoped writer, no second way to dismiss a thing.
+ * Rides `PATCH /api/user/profile` because that route is already the one place a
+ * per-user display stamp is persisted (`joinDiscordDismissed`,
+ * `v1NoticeDismissed`, the two app-shell banners).
  */
-async function patchRoadmapDisplay(
-  body: { roadmapCelebrated: true } | { roadmapDismissed: boolean },
-): Promise<boolean> {
+async function patchRoadmapCelebrated(): Promise<void> {
   try {
-    const res = await fetch("/api/user/profile", {
+    await fetch("/api/user/profile", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ roadmapCelebrated: true }),
     });
-    return res.ok;
   } catch {
-    return false;
+    // Nothing to do. A missed stamp replays one burst.
   }
 }
 
@@ -40,37 +37,46 @@ async function patchRoadmapDisplay(
  * The creator onboarding page's body.
  *
  * Owner, 2026-08-26: *"When onboarding finishes, the page should Throw up
- * confetti or something when you go back to it and then there should be a
- * button to basically dismiss onboarding or something That gets rid of the
- * page"*.
+ * confetti or something when you go back to it"*.
  *
- * ═══ WHAT "GETS RID OF THE PAGE" COVERS, EXACTLY ════════════════════════════
- *  1. THIS PAGE stops being a checklist and becomes a one-line "put away" note
- *     with a way back. The URL keeps working, which is the whole reversibility
- *     story: a page that reports live setup state must never be a one-way door.
- *     ⛳ SINCE 2026-09-05 THIS IS THE ONLY THING THE STAMP DOES. Measured, not
- *     assumed: grep `creatorRoadmapPutAway` and the only consumer left that
- *     changes what a creator can reach is this component's own body state.
- *  2. ⛔ NOT THE SIDEBAR ENTRY, ANY MORE. It filtered the Onboarding row on
- *     `creatorRoadmapPutAway(roadmap)` until 2026-09-05, when the owner asked
- *     *"wheres onboarding in the nav bar"* against his own V2 ruling
- *     (*"everyone should get the onboarding roadmap page, people who are
- *     already onboarded too"*). The row is always there now, and so is the
- *     page — see the ⛔ notes in components/layout/Sidebar.tsx and
- *     app/roadmap/page.tsx.
- *  3. AND NOT THE DASHBOARD CARD EITHER, which never read this stamp. Every
- *     other onboarding nudge renders `CreatorOnboardingRoadmapCard` WITHOUT
- *     `alwaysShow`, and that card self-hides at `done >= total` from the live
- *     predicates alone. Dismissal is only offered once the roadmap is complete,
- *     so by the time this stamp can exist those surfaces have already gone.
+ * ═══ THE PAGE IS ALWAYS THE ROADMAP NOW (2026-09-05) ════════════════════════
+ * Owner's V2 ruling, 2026-09-04: *"everyone should get the onboarding roadmap
+ * page, people who are already onboarded too"*, said again the next day when he
+ * was shown the Max account's sidebar: *"wheres onboarding in the nav bar"*.
  *
- * ⛔ AND WHAT IT DOES NOT TOUCH. `roadmap.display` is attached AFTER
- * `buildCreatorOnboardingRoadmap` runs (see `getCreatorOnboardingRoadmap`), so
- * dismissal cannot move `pct`, `done`, `total`, `trail` or `nextStep`, and
- * cannot unlock a nav-gated route. `creatorOnboardingBounce` reads `nextStep`
- * and nothing else — so a dismissed creator who then disconnects every account
- * is bounced back here and finds the real, unfinished checklist waiting, which
- * is the correct behaviour and not a bug.
+ * ⛔ SO THERE IS NO `if (dismissed) return null` HERE ANY MORE, AND THAT LINE
+ * IS WHY THIS BLOCK IS LONG. It stood here while `app/roadmap/page.tsx`
+ * redirected a put-away creator to /dashboard, and the redirect was its whole
+ * stated precondition — the branch only ever fired for the one tick between the
+ * press and the router moving. The redirect was deleted the same day the
+ * Sidebar stopped filtering its own row, and this early return was not, so
+ * /roadmap served a put-away creator an EMPTY content area: 106 characters of
+ * `<main>`, no text, the nav still highlighting "Onboarding". Reproduced in a
+ * browser on a real MANUAL/MAX account at 100%, which is by construction the
+ * only creator the "Put onboarding away" button was ever offered to. The nav
+ * row the owner asked for pointed at nothing at all.
+ *
+ * ⛳ AND THE BUTTON WENT WITH IT, WHICH IS A DECISION AND NOT A TIDY-UP.
+ * `User.roadmapDismissedAt` drove exactly three things: this early return, the
+ * Sidebar row and the /roadmap redirect. The last two were deleted by the
+ * 2026-09-04 ruling; the dashboard card never read the stamp at all (it
+ * self-hides at `done >= total` from the live predicates —
+ * `CreatorOnboardingRoadmapCard`). So after that ruling the stamp changed
+ * nothing a creator could see, and a button whose only effect was the blank
+ * page above is the defect, not the feature. The stamp, the column and
+ * Settings -> Setup Guide -> "Bring back" are untouched: a creator who already
+ * pressed it now simply gets their roadmap back, which is what the ruling says
+ * they should have.
+ *
+ * ⛳ AND THE COURSE IS REACHABLE FROM HERE, not only from a lesson poster inside
+ * an open row. `creatorRoadmapCourseHref` had exactly one call site
+ * (`CreatorOnboardingRoadmapCard`), so a creator with every step done — no open
+ * row, no posters — had no route at all to the page ruling 4 exists to ship.
+ *
+ * ⛔ AND WHAT THIS PAGE STILL DOES NOT TOUCH. `roadmap.display` is attached
+ * AFTER `buildCreatorOnboardingRoadmap` runs (see `getCreatorOnboardingRoadmap`),
+ * so nothing here can move `pct`, `done`, `total`, `trail` or `nextStep`, and
+ * nothing here can unlock a nav-gated route.
  */
 export function CreatorRoadmapPageBody({
   roadmap,
@@ -79,83 +85,46 @@ export function CreatorRoadmapPageBody({
 }) {
   const complete = roadmap.done >= roadmap.total;
   const reduceMotion = useReducedMotion();
-  const router = useRouter();
 
-  // ⛳ SEEDED FROM `dismissed AND complete`, not from `dismissed` alone.
-  //
-  // `app/roadmap/page.tsx` only redirects a put-away creator away when their
-  // roadmap is FINISHED (see its docblock — redirecting on dismissal alone was
-  // a blank-page ping-pong with the AppLayout bounce). So an UNFINISHED
-  // dismissed creator now reaches this component on purpose, and seeding
-  // `true` here would hand them the very blank page that fix removed.
-  //
-  // The optimistic branch below is unaffected: "Put onboarding away" only
-  // renders when `complete`, so the same-tick dismissal it exists for is always
-  // a complete roadmap.
-  const [dismissed, setDismissed] = useState(
-    roadmap.display?.dismissed === true && complete,
-  );
-  const [busy, setBusy] = useState(false);
   // Seeded from the SERVER stamp, so the burst survives neither a refresh nor a
   // second device. Absent `display` (a fixture, a client rebuild) reads as
   // "already celebrated": a missing stamp must not manufacture a burst.
   const [celebrating, setCelebrating] = useState(false);
 
   useEffect(() => {
-    if (!complete || dismissed) return;
+    if (!complete) return;
     if (roadmap.display === undefined || roadmap.display.celebrated) return;
     // Stamped even under reduced motion. The celebration is the MOMENT, not the
     // animation: a creator who asked for less motion still gets the line, and
     // must not have a burst waiting for them the day they change that setting.
     if (!reduceMotion) setCelebrating(true);
-    void patchRoadmapDisplay({ roadmapCelebrated: true });
-  }, [complete, dismissed, roadmap.display, reduceMotion]);
-
-  const setDismissal = useCallback(async (next: boolean) => {
-    setBusy(true);
-    // Optimistic: the write is chrome, and leaving the button spinning behind a
-    // round-trip is a worse failure than a dismissal that has to be repeated.
-    setDismissed(next);
-    const ok = await patchRoadmapDisplay({ roadmapDismissed: next });
-    if (!ok) setDismissed(!next);
-    // The Sidebar fetched its own roadmap and would keep the Onboarding row
-    // until a hard reload. Announced ONLY on an accepted write, so a failed
-    // dismissal leaves that row in place — matching the revert above.
-    else {
-      notifyOnboardingDisplayChanged();
-      // AND LEAVE, exactly as the editor's `putAway` does. The early return
-      // below renders nothing, and `app/roadmap/page.tsx` only redirects a
-      // dismissed creator on a SERVER render — so without this the creator sat
-      // on a blank page until they clicked something else.
-      if (next) router.replace("/dashboard");
-    }
-    setBusy(false);
-  }, [router]);
-
-  // ⛔ NO "PUT AWAY" PAGE. Owner, 2026-08-28, shown exactly that: *"you
-  // misunderstand me, after onboaridng is put away the onboarding page sho8uld
-  // no longer show up"*. A placeholder that explains its own absence IS the
-  // page still showing up.
-  //
-  // `app/roadmap/page.tsx` redirects a dismissed creator to /dashboard before
-  // this component is reached, so this branch only fires in the same tick as
-  // the optimistic dismissal above — the press, before the router moves. It
-  // renders nothing rather than flashing a farewell card on the way out.
-  //
-  // Recovery is Settings -> Setup Guide -> the "Bring back" button. It cannot
-  // live here any more: this page is the thing being removed.
-  if (dismissed) return null;
-
+    void patchRoadmapCelebrated();
+  }, [complete, roadmap.display, reduceMotion]);
 
   return (
     <div className="mx-auto max-w-2xl px-6 py-8">
       <Confetti active={celebrating} onComplete={() => setCelebrating(false)} />
       <PageHeader
-        className="mb-8"
+        className="mb-6"
         icon={MapIcon}
         title="Onboarding"
         description="Everything to set up on Ripple, in order. This page stays here once you're done."
       />
+
+      {/* ⛳ THE SECOND DOOR TO THE COURSE, and the only one a finished creator
+          has. The lesson posters live inside an OPEN step row, so a roadmap at
+          100% has none of them. Mirrors the "Back to onboarding" link the
+          course page carries, so the two pages point at each other. */}
+      <p className="mb-8">
+        <Link
+          href={CREATOR_ROADMAP_COURSE_PATH}
+          data-testid="roadmap-course-link"
+          className="inline-flex items-center gap-1.5 text-control text-[var(--color-primary)] hover:opacity-80"
+        >
+          <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+          How to use Ripple
+        </Link>
+      </p>
 
       {/* The celebration is a card, not a poster: 48px display type is barred
           from in-app surfaces by __tests__/design/no-display-type-on-app-surfaces,
@@ -169,27 +138,10 @@ export function CreatorRoadmapPageBody({
             <PartyPopper className="h-4 w-4 shrink-0 text-[var(--color-success)]" />
             <h2 className="text-heading-3 text-themed">You are set up</h2>
           </div>
-          {/* ⚠️ NAME THE PLACE. This used to say "bring it back HERE", which is
-              the one place it cannot be brought back: `app/roadmap/page.tsx`
-              redirects a dismissed creator to /dashboard before this component
-              renders, so the promise sent them to a page they can no longer
-              open. The undo lives in Settings, exactly as the comment above the
-              `dismissed` early-return says. */}
           <p className="mt-2 text-sm text-themed-muted">
-            Every step is done. Put this page away when you are finished with it.
-            To bring it back, go to Settings &rarr; Setup Guide and press
-            &ldquo;Bring back&rdquo;.
+            Every step is done. This page stays here, so you can come back and
+            re-watch any video whenever you want.
           </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="mt-4"
-            data-testid="roadmap-dismiss"
-            isLoading={busy}
-            onClick={() => void setDismissal(true)}
-          >
-            Put onboarding away
-          </Button>
         </div>
       )}
 

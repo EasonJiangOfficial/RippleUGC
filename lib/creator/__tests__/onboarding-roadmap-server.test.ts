@@ -16,7 +16,14 @@ const mocks = vi.hoisted(() => ({
     // ticked in MANUAL mode). It rides the same Promise.all. Defaults to [] in
     // `seedGates` — no rows is the correct starting state for every creator.
     creatorOnboardingStepProgress: { findMany: vi.fn() },
+    // The roadmap payload resolves the admin's attached lessons on this same
+    // path. Mocked so the "which lessons get SIGNED" seam can be driven end to
+    // end here rather than only at `resolveCreatorStepMedia`'s own door.
+    lesson: { findMany: vi.fn() },
+    discordMemberProvision: { findFirst: vi.fn() },
   },
+  platformCourseOrgId: vi.fn(),
+  createSignedDownloadUrl: vi.fn(),
   getPlanStatus: vi.fn(),
   getPartnerCallBookingUrl: vi.fn(),
   // The CREATOR roadmap's admin CONTENT overrides live in one Json column on
@@ -55,6 +62,21 @@ vi.mock("@/lib/discord/creator-join-gate", () => ({
   // same definitive/indeterminate split production uses.
   discordJoinBlocks: (gate: { allowed: boolean; reason: string }) =>
     !gate.allowed && (gate.reason === "not_linked" || gate.reason === "not_in_guild"),
+}));
+
+// The three collaborators `resolveCreatorStepMedia` uses. Replaced wholesale
+// (rather than spread over the real modules) exactly as
+// `creator-step-media.test.ts` does: importing the real `@/lib/storage` drags
+// in an S3 client this suite has no business constructing.
+vi.mock("@/lib/editor/course-access", () => ({
+  platformCourseOrgId: () => mocks.platformCourseOrgId(),
+}));
+vi.mock("@/lib/storage", () => ({
+  createSignedDownloadUrl: (path: string) => mocks.createSignedDownloadUrl(path),
+}));
+vi.mock("@/lib/org/resources", () => ({
+  orgResourceLinksInclude: {},
+  projectAttachedOrgResources: async () => [],
 }));
 
 import {
@@ -206,6 +228,13 @@ function seedGates(over: {
     stepId: string;
     videoWatchedAt?: Date | null;
     manualCompletedAt?: Date | null;
+    /**
+     * WHICH lessons on the step are finished (2026-09-05, a step carries an
+     * ordered list now). DEFAULTS TO an empty array, which beside a set
+     * `videoWatchedAt` is the pre-2026-09-05 row shape and reads as "all of
+     * them" — see the column's own docblock.
+     */
+    watchedLessonIds?: string[];
   }>;
   bookingUrl?: string | null;
 } = {}) {
@@ -237,8 +266,16 @@ function seedGates(over: {
       stepId: row.stepId,
       videoWatchedAt: row.videoWatchedAt ?? null,
       manualCompletedAt: row.manualCompletedAt ?? null,
+      watchedLessonIds: row.watchedLessonIds ?? [],
     })),
   );
+  // No material attached and no platform course — the state of every unedited
+  // deployment, and what keeps every media-blind expectation in this file
+  // describing exactly the roadmap it was written against.
+  mocks.platformCourseOrgId.mockResolvedValue(null);
+  mocks.prisma.lesson.findMany.mockResolvedValue([]);
+  mocks.prisma.discordMemberProvision.findFirst.mockResolvedValue(null);
+  mocks.createSignedDownloadUrl.mockImplementation(async (path: string) => `signed:${path}`);
   mocks.getPartnerCallBookingUrl.mockResolvedValue(
     over.bookingUrl === undefined ? "https://calendar.app.google/seeded" : over.bookingUrl,
   );
@@ -1188,5 +1225,112 @@ describe("roadmapMode and per-step progress reach the builder", () => {
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
     expect(roadmap.mode).toBe("SYSTEM");
     expect(Object.keys(roadmap.navRules).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * WHICH LESSON URLS THE PAYLOAD ACTUALLY HANDS OUT — the seam between the
+ * sequence walk and the signer, driven through the real loader.
+ *
+ * ⛔ THIS WAS A LIVE HOLE UNTIL 2026-09-05, and the shape of the bug is the
+ * reason the case lives HERE rather than at `resolveCreatorStepMedia`'s own
+ * door. Both halves were individually correct: the builder marked lesson 2
+ * `locked: true`, and the resolver refused to sign what it was told not to
+ * sign. What was wrong was the sentence between them — the loader passed a set
+ * of STEP ids, so "this step may be signed" signed every lesson on it.
+ * Measured on a real account with `credits` current: lesson 2 arrived
+ * `locked: true` beside a URL that answered 206 with 1024 bytes of video from
+ * bare node, no cookie, no session.
+ *
+ * Owner, 2026-09-04: *"The video should be gated sequentially to make sure that
+ * they can't watch ahead."* Owner, 2026-09-05: *"the second unlocks when the
+ * first is finished"*. One ruling, two levels, one mechanism.
+ */
+describe("the payload signs the open lesson and nothing past it", () => {
+  const TWO_ON_CREDITS = {
+    creatorRoadmapOverrides: {
+      steps: { credits: { lessonIds: ["boosted", "credits-video"] } },
+    },
+  };
+
+  const lesson = (id: string) => ({
+    id,
+    title: id,
+    videoPath: `lessons/${id}.mov`,
+    videoRenditionPath: `lessons/${id}.mp4`,
+    pdfPath: null,
+    textContent: null,
+    durationSec: 200,
+    resources: [],
+    orgResources: [],
+  });
+
+  const urlsOn = (roadmap: Awaited<ReturnType<typeof getCreatorOnboardingRoadmap>>, id: string) =>
+    (roadmap.steps.find((s) => s.id === id)?.media ?? []).map(
+      (m) => `${m.lessonId}:${m.videoUrl ?? "null"}`,
+    );
+
+  /**
+   * The material seeds, re-applied after every `seedGates` call — `seedGates`
+   * resets them to "no platform course, no lessons", which is the default this
+   * suite's other 50 cases rely on.
+   */
+  const seedMaterial = () => {
+    mocks.getSiteSettings.mockResolvedValue(TWO_ON_CREDITS);
+    mocks.platformCourseOrgId.mockResolvedValue("org-ripple");
+    mocks.prisma.lesson.findMany.mockResolvedValue([lesson("boosted"), lesson("credits-video")]);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedPlan("MAX");
+    seedCounts({});
+    seedGates({ discordConfigured: true, discordJoined: true });
+    seedMaterial();
+  });
+
+  it("a LOCKED lesson on the CURRENT step is present, titled, and unsigned", async () => {
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    const credits = roadmap.steps.find((s) => s.id === "credits")!;
+    expect(credits.state).toBe("current");
+    expect(credits.videos!.map((v) => v.locked)).toEqual([false, true]);
+    expect(urlsOn(roadmap, "credits")).toEqual([
+      "boosted:signed:lessons/boosted.mp4",
+      "credits-video:null",
+    ]);
+    // The padlocked row still has what it needs to be DRAWN.
+    expect(credits.media![1].durationSec).toBe(200);
+    // …and nothing was even minted for it.
+    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalledWith("lessons/credits-video.mp4");
+  });
+
+  it("finishing the first lesson is what signs the second", async () => {
+    seedGates({
+      discordConfigured: true,
+      discordJoined: true,
+      stepProgress: [
+        {
+          stepId: "credits",
+          videoWatchedAt: new Date("2026-09-05T12:00:00.000Z"),
+          watchedLessonIds: ["boosted"],
+        },
+      ],
+    });
+    seedMaterial();
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(urlsOn(roadmap, "credits")).toEqual([
+      "boosted:signed:lessons/boosted.mp4",
+      "credits-video:signed:lessons/credits-video.mp4",
+    ]);
+  });
+
+  it("a LOCKED STEP still signs nothing at all — the outer half of the same rule", async () => {
+    // Nothing done, so `discord` is current and `credits` is locked behind it.
+    seedGates({ discordConfigured: true, discordJoined: false });
+    seedMaterial();
+    const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
+    expect(roadmap.steps.find((s) => s.id === "credits")!.state).toBe("locked");
+    expect(urlsOn(roadmap, "credits")).toEqual(["boosted:null", "credits-video:null"]);
+    expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
   });
 });

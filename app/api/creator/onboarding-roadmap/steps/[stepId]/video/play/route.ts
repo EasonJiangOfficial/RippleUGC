@@ -38,7 +38,9 @@ async function getHandler(
   const lessonId = new URL(req.url).searchParams.get("lessonId");
   const resolved = await resolveCreatorStepVideo(stepId, lessonId);
   if (!resolved.ok) return resolved.response;
-  const { lesson, progress, required, platformOrgId } = resolved.ctx;
+  const { lesson, progress, required, platformOrgId, step } = resolved.ctx;
+  // WHAT THIS STEP RECORDS, which is not always what the LESSON records.
+  const stepVideo = (step.videos ?? []).find((v) => v.lessonId === lesson.id);
 
   // Prefer the transcoded web rendition, fall back to the original — the
   // fallback is unconditional, exactly as in the community play route: a lesson
@@ -78,7 +80,31 @@ async function getHandler(
     // same instant the server would accept it.
     lastPositionSec: progress.lastPositionSec,
     maxPositionSec: progress.maxPositionSec,
-    finished: progress.finished,
+    // ⛳ THE STEP'S ANSWER, NOT THE LESSON'S (2026-09-05). This reported
+    // `progress.finished`, which is `LessonProgress.watchedAt` — org-wide, and
+    // deliberately not scoped to a step. The two disagree the moment an admin
+    // MOVES a lesson between steps, which is exactly what this branch did to
+    // `campaign-boosted-vs-normal` (campaign → credits), so it is the shipped
+    // configuration and not a hypothetical.
+    //
+    // ⛔ AND THE DISAGREEMENT WAS A DEAD END, DRIVEN NOT REASONED. `finished`
+    // is what `CreatorStepVideo` uses BOTH to draw the "Video watched" pill AND
+    // to skip sending `finish`. So a creator who had watched the lesson on its
+    // old step saw "Video watched" beside a NEXT lesson still padlocked with
+    // "Finish the video above this one first." — and could never clear it,
+    // because the one call that stamps the step is the one the pill suppressed.
+    // Measured on onboarding-manual@ripple.local: `LessonProgress.watchedAt`
+    // set, `CreatorOnboardingStepProgress.watchedLessonIds` empty, lesson 2
+    // locked forever.
+    //
+    // The finish route was ALWAYS written for this case — its already-finished
+    // branch stamps the step anyway, "because the lesson may have been finished
+    // through a different step". The server could heal it; the client was told
+    // not to ask. Reporting the step's own record is what lets it ask: the
+    // creator watches to the end once, `finish` takes its idempotent branch,
+    // and the step catches up. `lastPositionSec` still comes from the LESSON,
+    // so nobody loses their place.
+    finished: stepVideo?.watchedAt != null,
     required,
     lessonId: lesson.id,
   });

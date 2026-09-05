@@ -61,13 +61,19 @@ export const metadata: Metadata = {
  * a finished creator had no further use for. The V2 ruling changed what the
  * page IS, not what "put away" means.
  *
- * ⚠️ THE STAMP AND ITS CONTROLS ARE UNTOUCHED. `User.roadmapDismissedAt`,
- * `creatorRoadmapPutAway`, the "Put onboarding away" button on this page and
- * "Bring onboarding back" in Settings → Setup Guide all still work. What is
- * gone is anything that hides a DESTINATION on the strength of them — which is
- * also what retires the 2026-08-31 blank-page ping-pong (AppLayout bounced an
- * unfinished creator here; this line sent them straight back) by removing one
- * of its two halves outright.
+ * ⚠️ THE COLUMN IS UNTOUCHED; ITS LAST CONSUMER IS NOT. `User.roadmapDismissedAt`,
+ * `creatorRoadmapPutAway` and "Bring onboarding back" in Settings → Setup Guide
+ * all still exist. What is gone is anything that hides a DESTINATION on the
+ * strength of them — which retires the 2026-08-31 blank-page ping-pong
+ * (AppLayout bounced an unfinished creator here; this line sent them straight
+ * back) by removing one of its two halves outright.
+ *
+ * ⛔ AND DELETING THE REDIRECT ALONE LEFT A DIFFERENT BLANK PAGE STANDING FOR
+ * FOUR HOURS. `CreatorRoadmapPageBody` kept an `if (dismissed) return null`
+ * whose own comment named this redirect as the reason emptiness was safe, so a
+ * put-away creator clicked the nav row the ruling had just restored and was
+ * served an empty `<main>`. Both halves are gone now, and the "Put onboarding
+ * away" button with them — see that component's docblock.
  */
 export default async function CreatorRoadmapPage() {
   const session = await getServerSession(authOptions);

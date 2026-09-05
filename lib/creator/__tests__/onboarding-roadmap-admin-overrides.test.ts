@@ -29,6 +29,7 @@ import {
   CREATOR_ROADMAP_TITLE_MAX,
   CREATOR_ROADMAP_DESCRIPTION_MAX,
   CREATOR_ROADMAP_LESSON_ID_MAX,
+  CREATOR_ROADMAP_LESSONS_PER_STEP_MAX,
 } from "@/lib/creator/onboarding-roadmap-overrides";
 
 /** A creator with every gate configured and nothing done — every step present. */
@@ -533,6 +534,24 @@ describe("the parser is the trust boundary for a Json column", () => {
     expect(parsed.steps!.campaign.lessonId).toBeUndefined();
     expect(parsed.steps!.accounts.lessonId).toBeUndefined();
     expect(parsed.steps!.publish.lessonId!.length).toBe(CREATOR_ROADMAP_LESSON_ID_MAX);
+  });
+
+  it("the ORDERED list is de-duped, order-stable, and CAPPED", () => {
+    // The id LENGTH was capped and the LIST was not, so a blob with hundreds of
+    // ids became hundreds of `videos` rows and hundreds of signed-URL calls on
+    // the creator dashboard's hot path.
+    const parsed = parseCreatorRoadmapOverrides({
+      steps: {
+        credits: { lessonIds: ["boosted", "credits", "boosted", 42, "  ", null] },
+        publish: { lessonIds: Array.from({ length: 400 }, (_, i) => `lesson-${i}`) },
+      },
+    });
+    expect(parsed.steps!.credits.lessonIds).toEqual(["boosted", "credits"]);
+    expect(parsed.steps!.publish.lessonIds!.length).toBe(
+      CREATOR_ROADMAP_LESSONS_PER_STEP_MAX,
+    );
+    // Order-stable: it is the FIRST n that survive, not an arbitrary n.
+    expect(parsed.steps!.publish.lessonIds![0]).toBe("lesson-0");
   });
 
   it("attaching material to a NAV-GATED step is allowed — it unlocks nothing", () => {

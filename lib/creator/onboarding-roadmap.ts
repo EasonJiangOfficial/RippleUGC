@@ -447,24 +447,35 @@ export async function resolveCreatorStepMedia(
   overrides: CreatorRoadmapOverrides,
   opts?: {
     /**
-     * THE STEPS WHOSE ASSETS MAY BE SIGNED — everything the sequence walk
-     * marked `done` or `current`.
+     * THE LESSONS WHOSE ASSETS MAY BE SIGNED, KEYED BY STEP — for every step
+     * the sequence walk marked `done` or `current`, the lessons on it that are
+     * not themselves locked.
      *
      * ⛳ THIS IS THE "CAN'T WATCH AHEAD" RULE, ENFORCED WHERE THE URL IS MINTED.
      * Owner, 2026-09-04: *"The video should be gated sequentially to make sure
      * that they can't watch ahead."* A signed Supabase URL is a bearer token:
      * once it is in the payload the video is watchable, whatever the UI
-     * renders. So a LOCKED step's asset is never signed at all.
+     * renders. So a LOCKED asset is never signed at all.
      *
-     * ⚠️ IT IS "SIGN", NOT "RESOLVE", SINCE 2026-09-05, AND THE DIFFERENCE IS
-     * THE COURSE PAGE. Owner: the course page lists every step's lessons and
-     * *"locked steps' lessons show a padlock"* — which needs the lesson's TITLE
-     * and DURATION, neither of which is a secret and neither of which is a URL.
-     * So a step outside this set still comes back, with every signed field
-     * null. Absent means sign everything, which is what the admin-side and
-     * fixture callers want.
+     * ⚠️ PER LESSON SINCE 2026-09-05, AND THAT IS A FIX, NOT A REFINEMENT. It
+     * was a `ReadonlySet<string>` of STEP ids, and every lesson on a signable
+     * step was signed — including one the builder had marked `locked: true`
+     * because its predecessor was unfinished. Measured on the `credits` step:
+     * lesson 2 came back `locked: true` with a live 206-serving URL beside it,
+     * so *"the second unlocks when the first is finished"* (owner, 2026-09-05)
+     * was enforced only by the client not rendering a player. The step half of
+     * the rule and the lesson half are the same ruling and now share one
+     * mechanism: a step absent from the map signs nothing, and a lesson absent
+     * from its step's set signs nothing.
+     *
+     * ⚠️ IT IS "SIGN", NOT "RESOLVE". The course page lists every step's
+     * lessons and *"locked steps' lessons show a padlock"* — which needs the
+     * lesson's TITLE and DURATION, neither of which is a secret and neither of
+     * which is a URL. So an unsignable lesson still comes back, with every
+     * signed field null. Absent means sign everything, which is what the
+     * admin-side and fixture callers want.
      */
-    readonly sign?: ReadonlySet<string>;
+    readonly sign?: ReadonlyMap<string, ReadonlySet<string>>;
     /**
      * RESOLVE ONLY THESE STEPS. Absent means all of them. The creator loader
      * passes the non-SKIPPED steps: a step this creator's plan skips
@@ -508,13 +519,17 @@ export async function resolveCreatorStepMedia(
       },
     });
 
+    // THE ONE PLACE THE RULE IS ASKED — both halves of it. A step missing from
+    // the map is locked; a lesson missing from its step's set is locked behind
+    // the lesson before it. Absent map means sign everything.
+    const maySign = (stepId: string, lessonId: string): boolean =>
+      opts?.sign === undefined || opts.sign.get(stepId)?.has(lessonId) === true;
+
     // ONE signed projection per lesson, built only for the lessons at least one
-    // SIGNABLE step points at. A lesson nothing may play is never signed, so
-    // the signing cost tracks what the creator can actually open.
+    // step may play. A lesson nothing may play is never signed, so the signing
+    // cost tracks what the creator can actually open.
     const signable = new Set(
-      wanted
-        .filter(([stepId]) => opts?.sign === undefined || opts.sign.has(stepId))
-        .flatMap(([, ids]) => ids),
+      wanted.flatMap(([stepId, ids]) => ids.filter((id) => maySign(stepId, id))),
     );
 
     const signedByLesson = new Map<string, CreatorStepMedia>();
@@ -563,9 +578,8 @@ export async function resolveCreatorStepMedia(
     );
 
     for (const [stepId, lessonIds] of wanted) {
-      const maySign = opts?.sign === undefined || opts.sign.has(stepId);
       const media = lessonIds
-        .map((id) => (maySign ? signedByLesson.get(id) : lockedByLesson.get(id)))
+        .map((id) => (maySign(stepId, id) ? signedByLesson.get(id) : lockedByLesson.get(id)))
         .filter((m): m is CreatorStepMedia => m !== undefined);
       if (media.length > 0) byStep.set(stepId, media);
     }
@@ -634,17 +648,27 @@ export async function getCreatorOnboardingRoadmap(userId: string): Promise<Creat
   // watch. The creator video routes answer 404 `step_not_found` for it, and
   // this is the same rule on the other door, so the payload cannot hand out a
   // URL the routes would refuse.
-  const unlockedStepIds = new Set(
+  //
+  // ⛳ AND IT IS PER LESSON, NOT PER STEP (2026-09-05). A step carries an
+  // ORDERED list now, and *"the second unlocks when the first is finished"* is
+  // the same ruling as the step lock one level down — so it gets the same
+  // enforcement. `stepVideos` already decided which lesson is open; this reads
+  // its answer rather than deriving a second opinion, which is what kept the
+  // payload and the padlocks in agreement at the step level.
+  const signableLessonsByStep = new Map<string, ReadonlySet<string>>(
     roadmap.steps
       .filter((s) => (s.state ?? "current") !== "locked" && !s.skipped)
-      .map((s) => s.id),
+      .map((s) => [
+        s.id,
+        new Set((s.videos ?? []).filter((v) => !v.locked).map((v) => v.lessonId)),
+      ]),
   );
   // ⛳ RESOLVED FOR EVERY STEP THIS CREATOR HAS, SIGNED ONLY FOR THE UNLOCKED
   // ONES (2026-09-05). The course page lists a locked step's lessons behind a
   // padlock, which needs their titles; nothing about that hands out a URL.
   const ownStepIds = new Set(roadmap.steps.filter((s) => !s.skipped).map((s) => s.id));
   const [mediaByStep, channelUrl] = await Promise.all([
-    resolveCreatorStepMedia(overrides, { sign: unlockedStepIds, only: ownStepIds }),
+    resolveCreatorStepMedia(overrides, { sign: signableLessonsByStep, only: ownStepIds }),
     resolveCreatorDiscordChannelUrl(userId, roadmap.discord?.allowed === true),
   ]);
   return {

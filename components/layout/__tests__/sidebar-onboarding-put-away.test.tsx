@@ -12,8 +12,17 @@
  *
  * The 08-28 sentence was said about a CHECKLIST a finished creator had no
  * further use for. The roadmap is a video course now (/roadmap/course), so the
- * row stays for everybody; put-away keeps its other job, hiding the dashboard
- * card. What changed is the CONSEQUENCE of the stamp, not the stamp.
+ * row stays for everybody.
+ *
+ * ⚠️ AND PUT-AWAY HAS NO OTHER JOB. This header said it "keeps its other job,
+ * hiding the dashboard card", and that sentence was never true: the dashboard
+ * card has always self-hidden at `done >= total` from the live predicates
+ * (`CreatorOnboardingRoadmapCard`), and dismissal is only offered once the
+ * roadmap is complete, so by the time the stamp can exist that card has already
+ * gone. With the row and the /roadmap redirect both retired by the 2026-09-04
+ * ruling, the stamp changed nothing a creator could see — which is why the
+ * "Put onboarding away" button went with them on 2026-09-05. The COLUMN, and
+ * Settings -> Setup Guide -> "Bring back", are untouched.
  *
  * ⚠️ THE PROPERTY THAT MATTERS IS THE LAST TEST, AND IT DID NOT MOVE.
  * Dismissal is a DISPLAY preference read off `display.dismissed`, never
