@@ -35,10 +35,22 @@ function repoRootOf(from: string): string | null {
   return null;
 }
 
+/** The root of the sealed QA worktree this process is running in, or null.
+ *  ROUND 5: exported because `playwright.config.ts` needs an ABSOLUTE path to
+ *  the guard. It used to reach it with `createRequire(import.meta.url)`, and
+ *  playwright transpiles this repo's `.ts` config to CJS (package.json has no
+ *  `"type": "module"`), so `import.meta` was a PARSE error and the whole config
+ *  died — `qa.sh playwright --list` never listed a test. Fail-closed, but the
+ *  ONE documented Playwright door was dead, which is what pushes a hunter to
+ *  the bare CLI form that round 5 is closing. */
+export function qaWorktreeRoot(cwd: string = process.cwd()): string | null {
+  const root = repoRootOf(cwd);
+  return root !== null && fs.existsSync(path.join(root, ".env.qa")) ? root : null;
+}
+
 /** True when the checkout this process is running in is a sealed QA worktree. */
 export function isQaWorktree(cwd: string = process.cwd()): boolean {
-  const root = repoRootOf(cwd);
-  return root !== null && fs.existsSync(path.join(root, ".env.qa"));
+  return qaWorktreeRoot(cwd) !== null;
 }
 
 /**

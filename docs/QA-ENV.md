@@ -362,6 +362,11 @@ Anything you run by hand goes through **`qa.sh`**, never a bare `npx`:
 ```sh
 scripts/qa/infra/qa.sh vitest lib/__tests__/foo.test.ts
 scripts/qa/infra/qa.sh playwright e2e/some.spec.ts
+# ⚠️ ROUND 5. The owner's global CLAUDE.md says to capture the changed state
+#    after any UI change. That is `npx playwright screenshot …`, a DIFFERENT
+#    command from `playwright test`, and until round 5 this verb refused it and
+#    the bare form walked a real browser out to the internet. It has a door now:
+scripts/qa/infra/qa.sh playwright screenshot http://localhost:3100/dashboard shot.png
 scripts/qa/infra/qa.sh tsx scripts/qa/infra/isolation-proof.mts
 scripts/qa/infra/qa.sh next dev            # up.sh already does this for a lane
 scripts/qa/infra/qa.sh worker
@@ -765,8 +770,15 @@ port 3000 is refused whatever the knob says.
   page in a "sealed" lane loaded `https://example.com/` (200). Measured before
   round 3: the config's `use.proxy` is read only by the TEST RUNNER, so
   `chromium.launch()` from an ad-hoc script — the thing a hunter actually writes
-  — reached `https://example.com/` at 200 again. The guard hooks the
-  `playwright` and `playwright-core` module loads (the same
+  — reached `https://example.com/` at 200 again. ⚠️ **ROUND 5: and the hook was
+  on `index.js`, which the playwright CLI never loads** — `npx playwright
+  screenshot https://example.com out.png` captured 16577 bytes of the real page
+  from a fully sealed shell. `playwright-core/lib/coreBundle.js` is hooked too
+  now, because that bundle's internal
+  `playwright = createInProcessPlaywright()` is the object the CLI's
+  `lookupBrowserType()` reads, and the child allow-list vets the CLI's argv as a
+  second rail (§15). The guard hooks the `playwright`, `playwright-core` and
+  `playwright-core/lib/coreBundle.js` module loads (the same
   `Module.prototype.load` hook Prisma uses) and gives every `launch()` /
   `launchPersistentContext()` the dead loopback proxy, and every
   `newContext()` / `newPage()` a `route('**/*')` that **aborts** anything not on
@@ -1289,3 +1301,53 @@ round 4 stay as they were recorded there.
 | 3 | **A caller's `NODE_OPTIONS` prefix still removes the guard from `tsx` and a bare `node`.** Node honours that one variable, so a prefix REPLACES the `--require` and there is no rail below it for a non-tree-keyed launcher. Measured, still true after round 4: `. env.sh && NODE_OPTIONS="--max-old-space-size=9216" npx tsx -e '<net.connect 10.0.0.123:5599>'` → `guard installed = false` / `CONNECTED TO LAN SINK`. | **Deliberate-only now, because all three reasons to type it are gone.** (a) The heap flag is inside `QA_NODE_OPTIONS`, above the repo's build and local-gate numbers, so no lane needs a bigger one. (b) `qa.sh tsc`/`qa.sh node`/`qa.sh tsx` and `npm run qa:tsc`/`qa:node`/`qa:tsx` force the guard back on **even with a prefix already set** (measured). (c) The rule is the first heading in this document, in bold, with the one-line check beside it. The four tree-keyed launchers — `next`, `playwright`, `vitest` and the shared DB rails — refuse or re-arm regardless of what the shell did. What remains is a person typing a prefix in front of `npx tsx`, having been told three times not to, which is the same class as `unset NODE_OPTIONS`. |
 | 8 | **`docker exec` into a `ripple-qa-*` container is still arbitrary command execution**, in both spellings (`docker exec` and `docker container exec`). | Unchanged from round 3 row 5: those containers sit on `qa-internal` with IP masquerade off and have no route off this box. Round 4 only made the two spellings judge identically. |
 | 9 | **The git allow-list is a list of verb NAMES, not of what a verb can do.** `git commit`, `git apply` and `git checkout` write to this worktree. | That is the point — the lane has to be able to work. Nothing on the list opens a socket, and `GIT_SSH_COMMAND`/`GIT_PROXY_COMMAND` are pointed at `/usr/bin/false` in `env.sh` and in every child env the guard builds, so a transport that shells out dies before it opens one. |
+
+---
+
+## 15. Round 5 — the Playwright CLI, and the last two presence-vs-fact residues
+
+The same reviewer ran a fifth pass against the round-4 fix and confirmed all
+three round-4 closures. **One** residue was mistake-reachable — and it was the
+worst-shaped one yet, because the owner's own global `CLAUDE.md` *instructs* a
+hunter to type the command: *"when you change UI, capture the changed state
+(`npx playwright screenshot --viewport-size=1440,900 <url> shot.png`)"*. Two
+further residues the reviewer classified deliberate-only are closed here as well,
+since both are the last copies of mistakes earlier rounds already removed
+elsewhere. Every measurement below is from this box, against a LAN sink on
+`10.0.0.123` (HTTP `:5811`, TCP `:5812`) that logs what actually arrived, and a
+loopback page on `http://localhost:4199/`.
+
+| # | What escaped, and the command that proved it | What closed it, and the command that proves it |
+|---|---|---|
+| L1 | **THE PLAYWRIGHT CLI WAS NOT RAILED, AND IT IS THE ONE PLAYWRIGHT COMMAND THE OWNER'S BRIEF TELLS A HUNTER TO TYPE.** Measured from a fully sealed shell, with `[qa-preflight] sealed: … playwright railed …` printed twice in the very same process: `. scripts/qa/infra/env.sh && npx playwright screenshot --browser chromium https://example.com out.png` → `Navigating to https://example.com` / `Capturing screenshot` / `exit=0`, and `out.png` was **16577 bytes of the real example.com page**. Against the LAN sink: `npx playwright screenshot --browser chromium http://10.0.0.123:5811/pw-before` → the sink logged `02:39:27 HTTP GET /pw-before from 10.0.0.123` — real egress to a NON-LOOPBACK address out of a guarded process. **Root cause:** `PLAYWRIGHT_MODULE_FILE` matched only `…/playwright(-core)/index.js`, and the CLI never loads it. `node_modules/playwright/cli.js` → `playwright/lib/program.js` → `playwright-core/lib/coreBundle.js`, a single bundled file whose internal `playwright = createInProcessPlaywright()` is what `lookupBrowserType()` hands `screenshot`/`pdf`/`open`/`codegen`/`cr`/`ff`/`wk`. `playwright-core/index.js` is literally `require('./lib/coreBundle').inprocess.playwright` — the same object by a route the CLI does not take, so **neither** of round 3's two layers was applied: no dead loopback proxy in `launch()`, no `route('**/*')` abort. **Aggravating:** the hunter has positive evidence they are sealed, and `qa.sh`'s `playwright` verb was hardcoded to `npx playwright test`, so `qa.sh playwright screenshot …` died in `loadConfig` — the documented flow left the bare form as the only way to capture a page. | **Two rails, one per level.** (a) **In-process:** the module hook now also matches `playwright-core/lib/coreBundle.js` and rails `exports.inprocess.playwright`, so the CLI's own `launch()` gets the dead loopback proxy and its `newContext()` gets the aborting route. (b) **Child level:** `assertPlaywrightCliLocal()` vets the CLI's argv — `screenshot/pdf/open/codegen/cr/ff/wk/show-trace` with any argument that resolves to a non-loopback destination (or `:3000`) is refused **before a browser is launched**, in every spelling (`playwright …`, `npx playwright …`, `node …/playwright/cli.js …`), including a bare host the CLI would prepend `http://` to and a `--proxy-server=<url>` value. Measured after, same sealed shell: `npx playwright screenshot --browser chromium https://example.com out.png` → `⛔ qa-preflight refused "playwright screenshot https://example.com" — https://example.com is not a loopback QA destination.`, **no PNG**; the sink variant and `playwright codegen`/`open` at the sink → the same refusal and **the sink log is unchanged**. Layer (a) alone, proven where layer (b) cannot reach (`node node_modules/playwright/cli.js screenshot … https://example.com`, no child check in play) → `Error: net::ERR_BLOCKED_BY_CLIENT at https://example.com/`, no PNG, sink silent. **Controls:** `npx playwright screenshot --browser chromium http://localhost:4199/ after-loop.png` → `Capturing screenshot`, 13385 bytes, and the PNG renders the loopback page; the `127.0.0.1` spelling works identically. |
+| L2 | **`docker exec` could be pointed at the owner's `ripple-v2-db` by a FLAG VALUE beginning `ripple-qa-`.** `dockerContainerArg()` did `after.find(a => !a.startsWith("-"))` — the first non-dash WORD, not the container operand — so a value consumed by a preceding flag was read as the container. Measured through `assertChildAllowed`, **classification only, never executed**: `docker ["exec","--user","ripple-qa-decoy","ripple-v2-db","psql"]` → **PASSED**, while `docker ["exec","ripple-v2-db","psql"]` → refused. Deliberate-only (it takes a crafted argument, not a typo) and it lands no lower than ceiling 8 — but it is one line of parsing. | The container is the first **POSITIONAL** after the verb, with flag values skipped from a **per-verb** table (`-e --env --env-file -u --user -w --workdir --detach-keys` on `exec`; `-t --time -s --signal` on `stop`/`restart`; `-s --signal` on `kill`; `-n --tail --since --until` on `logs`; `--checkpoint --checkpoint-dir --detach-keys` on `start`). Per-verb because **`-t` is a boolean on `exec` (tty) and a value on `stop` (timeout)** — one flat set would have refused the ordinary `docker exec -it ripple-qa-minio sh`. All twelve crafted spellings now → `"docker exec ripple-v2-db" is refused — a docker container subcommand may only target a ripple-qa-* container`, and so does `docker cp ripple-v2-db:/etc/passwd`. **Controls, all still passing:** `docker exec ripple-qa-minio sh -c 'echo hi'`, `-it`, `-u root`, `-w /app`, `-e VAR=1`, `docker container exec ripple-qa-redis redis-cli ping`, `docker stop -t 5 ripple-qa-redis`, `docker cp ripple-qa-minio:/etc/hosts /tmp/h`, `docker ps`. The whole round-4 L3 list (19 refusals, 19 controls) was re-run and is unchanged. |
+| L3 | **`createdb-lane.sh` and `reset-lane-db.sh` re-sourced `env.sh` on `if [ -z "${QA_GUARD:-}" ]` — PRESENCE of `QA_GUARD`, the exact predicate round 4 replaced in `next.config.ts` with the installed FACT.** `env.sh` exports `QA_GUARD`, so in a sourced shell the re-source was skipped and the script handed its `npx tsx lane-db.mts` child whatever `NODE_OPTIONS` the caller had. Measured, sourced shell (`QA_GUARD present = true`): `NODE_OPTIONS="--max-old-space-size=9216" scripts/qa/infra/createdb-lane.sh round5probe` → **0** guard banners in the whole run; `… reset-lane-db.sh round5probe` → its drop step printed `ripplev2_qa_round5probe does not exist — nothing to drop` with **no banner**, i.e. it reached the lane Postgres unguarded. | Both scripts source `env.sh` **unconditionally** — and since `env.sh` sets `NODE_OPTIONS="$QA_NODE_OPTIONS"` on every source, sourcing every time *is* the fact-check. It re-derives `DATABASE_URL` to the same server and `lane-db.mts` rewrites the path to `ripplev2_qa` regardless, so nothing else changes. Same two commands → `guard lines: 3` and a banner ahead of every step. |
+
+### Found while closing L1: the one documented Playwright door was dead
+
+`qa.sh playwright --list` did not list a test. `playwright.config.ts` reached the
+guard with `createRequire(import.meta.url)`, and playwright transpiles this
+repo's `.ts` config and loads the result as **CommonJS** (`package.json` declares
+no `"type": "module"`), where `import.meta` is a **parse** error:
+
+```
+SyntaxError: Cannot use 'import.meta' outside a module
+  at .../playwright.config.ts:61
+```
+
+Fail-closed, so it was never a leak — but a dead door is exactly what leaves the
+bare CLI as the only way to capture a page, which is the escape above. The guard
+path is now built from `qaWorktreeRoot()` (new export in
+`scripts/qa/guard/qa-worktree.ts`), which is valid in both module systems.
+Measured after: `scripts/qa/infra/qa.sh playwright --list` → **`Total: 163 tests
+in 31 files`**, the same count round 3 recorded.
+
+### Ceilings after round 5
+
+Rows 1–2 and 4–9 stand unchanged. Row 3 stands as round 4 rewrote it. New rows:
+
+| # | Ceiling | The compensating rail, and why it is enough |
+|---|---|---|
+| 10 | **The Playwright rail is keyed to a FILE PATH inside `playwright-core`.** `playwright-core/lib/coreBundle.js` is a bundling detail of this version; a Playwright upgrade that moves or renames the seam removes the in-process rail silently, exactly as `index.js` did. | `scripts/qa/guard/__tests__/qa-preflight.test.ts` runs the **real CLI** against a loopback page that 302s to `https://example.com/` and fails if the browser is not blocked — so an upgrade that unrails the CLI turns the suite red rather than the environment porous. The child-argv rail (layer b) is version-independent and stays under it. |
+| 11 | **The CLI argv rail knows the launchers it knows.** `playwright`, `npx playwright`, `pnpm/yarn/bunx playwright` and `node …/playwright/cli.js` are recognised; a launcher spelled another way (a shell alias resolved elsewhere, a copied `cli.js`) reaches only layer (a). | Layer (a) is the one that does not care how the process was started: any process that loads playwright's own bundle gets the dead proxy and the aborting route. The argv rail exists to make the refusal *legible* and to stop the browser before it launches, not to be the only deny. |
+| 12 | **`docker exec` flag parsing is a table of the flags docker has today.** A new value-taking flag on a container subcommand would shift the operand by one word. | It fails **CLOSED**: the parse then lands on the flag's value, which is not a `ripple-qa-` name, so the call is refused with the wrong name in the message rather than allowed. The failure mode is a confusing refusal, never a pass. |

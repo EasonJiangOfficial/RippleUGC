@@ -5,7 +5,8 @@ import {
   CREATOR_STORAGE_STATE,
 } from './e2e/helpers';
 import { createRequire } from 'node:module';
-import { qaSealed } from './scripts/qa/guard/qa-worktree';
+import path from 'node:path';
+import { qaSealed, qaWorktreeRoot } from './scripts/qa/guard/qa-worktree';
 
 /** A sealed QA lane — keyed off the `.env.qa` at the repo root, not off
  *  QA_GUARD. A hunter who forgot `. scripts/qa/infra/env.sh` has no QA_GUARD,
@@ -56,7 +57,17 @@ const QA_ORIGIN = (process.env.QA_ORIGIN?.trim() || 'http://localhost:3100').rep
 if (QA_LANE && !(globalThis as { __qaPreflightInstalled?: boolean }).__qaPreflightInstalled) {
   const previous = process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS;
   process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS = '1';
-  const guard = createRequire(import.meta.url)('./scripts/qa/guard/qa-preflight.cjs');
+  // ⛔ ROUND 5: NOT `createRequire(import.meta.url)`. Playwright transpiles this
+  // file and loads the result as CommonJS (package.json declares no
+  // `"type": "module"`), where `import.meta` is a PARSE error — so this whole
+  // config threw `SyntaxError: Cannot use 'import.meta' outside a module` and
+  // `qa.sh playwright --list` listed nothing at all. An absolute path derived
+  // from the worktree root works in both module systems.
+  const guardPath = path.join(
+    qaWorktreeRoot() ?? process.cwd(),
+    'scripts/qa/guard/qa-preflight.cjs',
+  );
+  const guard = createRequire(guardPath)(guardPath);
   if (previous === undefined) delete process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS;
   else process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS = previous;
 

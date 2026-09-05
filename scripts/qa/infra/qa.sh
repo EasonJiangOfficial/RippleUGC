@@ -45,7 +45,21 @@ case "$kind" in
     # BASE_URL comes from env.sh (derived from QA_PORT). playwright.config.ts
     # throws when QA_GUARD is set and BASE_URL is not, so this is belt-and-
     # braces rather than the only rail.
-    exec env NODE_OPTIONS="$QA_NODE_OPTIONS" BASE_URL="$QA_ORIGIN" npx playwright test "$@" ;;
+    #
+    # ROUND 5. This verb used to be hardcoded to `npx playwright test`, so
+    # `qa.sh playwright screenshot <url> <file>` died in loadConfig — and the
+    # owner's own global CLAUDE.md tells a hunter to type
+    # `npx playwright screenshot …` after any UI change. With no guarded door
+    # for it, the bare form WAS the documented flow, and the bare form walked a
+    # real browser out to the internet (round 5, docs/QA-ENV.md §15). The CLI
+    # subcommands are passed through as themselves; anything else is still a
+    # spec-file argument to `playwright test`.
+    case "${1:-}" in
+      screenshot|pdf|open|codegen|cr|ff|wk|show-trace|show-report|merge-reports|clear-cache|install|install-deps|test)
+        exec env NODE_OPTIONS="$QA_NODE_OPTIONS" BASE_URL="$QA_ORIGIN" npx playwright "$@" ;;
+      *)
+        exec env NODE_OPTIONS="$QA_NODE_OPTIONS" BASE_URL="$QA_ORIGIN" npx playwright test "$@" ;;
+    esac ;;
   tsx)        exec env NODE_OPTIONS="$QA_NODE_OPTIONS" npx tsx "$@" ;;
   # ROUND 4. `tsc` and `node` exist so nobody has a REASON to type a
   # NODE_OPTIONS prefix — a prefix REPLACES the variable the guard lives in, so

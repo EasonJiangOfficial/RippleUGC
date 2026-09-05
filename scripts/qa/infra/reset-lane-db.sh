@@ -25,10 +25,18 @@ fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT"
-if [ -z "${QA_GUARD:-}" ]; then
-  # shellcheck disable=SC1091
-  . "$HERE/env.sh"
-fi
+# ⛔ ROUND 5: SOURCED UNCONDITIONALLY, AND THE `if [ -z "${QA_GUARD:-}" ]`
+# THAT USED TO WRAP IT IS GONE. That predicate tested the PRESENCE of QA_GUARD
+# — the exact mistake round 4 removed from `next.config.ts` — and env.sh
+# EXPORTS QA_GUARD, so in a shell that sourced it the re-source was skipped and
+# this script handed its `npx tsx lane-db.mts` child whatever NODE_OPTIONS the
+# caller had. Measured before: `NODE_OPTIONS="--max-old-space-size=9216"
+# scripts/qa/infra/createdb-lane.sh <lane>` -> `guard installed = false` in the
+# child. env.sh sets `NODE_OPTIONS="$QA_NODE_OPTIONS"` on every source, so
+# sourcing every time IS the fact-check; it re-derives DATABASE_URL to the same
+# server, and lane-db.mts rewrites the path to `ripplev2_qa` regardless.
+# shellcheck disable=SC1091
+. "$HERE/env.sh"
 
 npx tsx "$HERE/lane-db.mts" drop "$LANE"
 "$HERE/createdb-lane.sh" "$LANE"

@@ -229,10 +229,10 @@ import { fileURLToPath } from "node:url";
 const GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "qa-preflight.cjs");
 
 /** Run `code` in a node child with the guard preloaded and a sealed env. */
-function inSealedChild(code: string, extraEnv: Record<string, string> = {}) {
+function inSealedChild(code: string, extraEnv: Record<string, string> = {}, timeoutMs = 30_000) {
   const r = spawnSync(process.execPath, ["--require", GUARD, "-e", code], {
     encoding: "utf8",
-    timeout: 30_000,
+    timeout: timeoutMs,
     env: { ...SEALED, NODE_ENV: "test", PATH: process.env.PATH ?? "", QA_PREFLIGHT_QUIET: "1", ...extraEnv },
   });
   return `${r.stdout ?? ""}${r.stderr ?? ""}`;
@@ -1323,5 +1323,249 @@ describe("round 4 — NODE_OPTIONS is the guard, so nothing may need a prefix", 
   it("docs/QA-ENV.md carries the rule in bold, at the top", () => {
     const doc = readFileSync(path.join(root, "docs/QA-ENV.md"), "utf8");
     expect(doc.slice(0, 2500)).toMatch(/NEVER SET `NODE_OPTIONS`/);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ROUND 5
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** The repo root and a reader, for the round-5 source assertions. */
+const R5_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+const r5Read = (f: string) =>
+  (require_("node:fs") as typeof import("node:fs")).readFileSync(path.join(R5_ROOT, f), "utf8");
+/** Judge the CODE, not the prose. Every one of these files documents the
+ *  mistake it closed by quoting it, so a naive match finds the comment. */
+const stripComments = (src: string, marker: "//" | "#") =>
+  src
+    .split("\n")
+    .filter((l) => !l.trim().startsWith(marker) && !l.trim().startsWith("*") && !l.trim().startsWith("/*"))
+    .join("\n");
+
+describe("round 5 — the Playwright CLI is railed, not only the library", () => {
+  const { assertChildAllowed, browserDestinationOf } = guard;
+
+  it("hooks the file the CLI actually launches through, not only index.js", () => {
+    // `node_modules/playwright/cli.js` -> `playwright/lib/program.js` ->
+    // `playwright-core/lib/coreBundle.js`, whose INTERNAL
+    // `playwright = createInProcessPlaywright()` is what `lookupBrowserType()`
+    // hands the screenshot/pdf/open/codegen commands. `playwright-core/index.js`
+    // is only `require('./lib/coreBundle').inprocess.playwright` — the same
+    // object by a route the CLI never takes.
+    expect(guard.PLAYWRIGHT_CORE_BUNDLE_FILE.test("/r/node_modules/playwright-core/lib/coreBundle.js")).toBe(true);
+    expect(guard.PLAYWRIGHT_CORE_BUNDLE_FILE.test("/r/node_modules/playwright/node_modules/playwright-core/lib/coreBundle.js")).toBe(true);
+    expect(guard.PLAYWRIGHT_CORE_BUNDLE_FILE.test("/r/node_modules/playwright-core/index.js")).toBe(false);
+    // …and the bundle's own shape is what gets railed.
+    const browserType = { launch: (o: Record<string, unknown>) => Promise.resolve(o) };
+    const exports_ = { inprocess: { playwright: { chromium: browserType } } };
+    expect(guard.coreBundlePlaywright(exports_)).toBe(exports_.inprocess.playwright);
+    expect(guard.coreBundlePlaywright({})).toBe(null);
+    expect(guard.coreBundlePlaywright(null)).toBe(null);
+    guard.guardPlaywrightExports(guard.coreBundlePlaywright(exports_));
+    expect((browserType as { __qaGuarded?: boolean }).__qaGuarded).toBe(true);
+  });
+
+  it("reads the destination out of a CLI argument the way openPage() does", () => {
+    expect(browserDestinationOf("https://example.com")).toBe("https://example.com");
+    expect(browserDestinationOf("example.com")).toBe("http://example.com");
+    expect(browserDestinationOf("10.0.0.123:5811/x")).toBe("http://10.0.0.123:5811/x");
+    expect(browserDestinationOf("localhost:3000/dash")).toBe("http://localhost:3000/dash");
+    expect(browserDestinationOf("--proxy-server=http://10.0.0.123:8080")).toBe("http://10.0.0.123:8080");
+    // …and the things that are NOT destinations, which is the half that would
+    // break the legitimate command if it were wrong.
+    expect(browserDestinationOf("shot.png")).toBe(null);
+    expect(browserDestinationOf("out.pdf")).toBe(null);
+    expect(browserDestinationOf("trace.zip")).toBe(null);
+    expect(browserDestinationOf("/tmp/a.png")).toBe(null);
+    expect(browserDestinationOf("./a.png")).toBe(null);
+    expect(browserDestinationOf("--viewport-size=1440,900")).toBe(null);
+    expect(browserDestinationOf("--browser")).toBe(null);
+    expect(browserDestinationOf("chromium")).toBe(null);
+    expect(browserDestinationOf("file:///tmp/a.html")).toBe(null);
+    expect(browserDestinationOf("data:text/html,hi")).toBe(null);
+  });
+
+  it("REFUSES the CLI verbs at a non-loopback host, through every spelling", () => {
+    const cases: [string, string[]][] = [
+      ["playwright", ["screenshot", "--browser", "chromium", "https://example.com", "out.png"]],
+      ["npx", ["playwright", "screenshot", "--browser", "chromium", "https://example.com", "out.png"]],
+      ["npx", ["playwright", "screenshot", "http://10.0.0.123:5811/pw", "out.png"]],
+      ["npx", ["playwright", "screenshot", "example.com", "out.png"]],
+      ["npx", ["playwright", "pdf", "https://example.com", "out.pdf"]],
+      ["npx", ["playwright", "open", "https://example.com"]],
+      ["npx", ["playwright", "codegen", "https://example.com"]],
+      ["npx", ["playwright", "cr", "https://example.com"]],
+      ["npx", ["playwright", "screenshot", "--proxy-server=http://10.0.0.123:8080", "http://localhost:4199/", "out.png"]],
+      ["node", ["/r/node_modules/playwright/cli.js", "screenshot", "https://example.com", "out.png"]],
+    ];
+    for (const [bin, argv] of cases) {
+      expect(() => assertChildAllowed(bin, argv), `${bin} ${argv.join(" ")}`).toThrow(/not a loopback QA destination/);
+    }
+  });
+
+  it("REFUSES the one-digit slip to the owner's recording server on :3000", () => {
+    // The reviewer's un-run inference: `:3000` is denied inside the route
+    // handler the CLI never installed, and 3000 is this repo's own dev port.
+    // Classification only — no packet is ever sent to :3000.
+    expect(() => assertChildAllowed("npx", ["playwright", "screenshot", "http://localhost:3000/dashboard", "o.png"]))
+      .toThrow(/owner's recording server/);
+    expect(() => assertChildAllowed("npx", ["playwright", "screenshot", "localhost:3000/dashboard", "o.png"]))
+      .toThrow(/owner's recording server/);
+  });
+
+  it("still lets the hunter capture the QA origin — the point of the rail", () => {
+    const ok: [string, string[]][] = [
+      ["npx", ["playwright", "screenshot", "http://localhost:3100/dashboard", "shot.png"]],
+      ["npx", ["playwright", "screenshot", "--viewport-size=1440,900", "http://localhost:4199/", "shot.png"]],
+      ["npx", ["playwright", "screenshot", "--browser", "chromium", "http://127.0.0.1:4199/", "/tmp/a.png"]],
+      ["npx", ["playwright", "pdf", "http://localhost:3100/x", "out.pdf"]],
+      ["npx", ["playwright", "screenshot", "file:///tmp/a.html", "out.png"]],
+      ["npx", ["playwright", "test", "e2e/foo.spec.ts"]],
+      ["npx", ["playwright", "test"]],
+      ["npx", ["playwright", "show-report"]],
+    ];
+    for (const [bin, argv] of ok) {
+      expect(() => assertChildAllowed(bin, argv), `${bin} ${argv.join(" ")}`).not.toThrow();
+    }
+  });
+
+  it("blocks the browser itself, not only the argument — a loopback page may not redirect out", { timeout: 180_000 }, () => {
+    // Layer (a), proven where layer (b) cannot reach: the CLI argument is a
+    // LOOPBACK url and passes the child rail, and the page it lands on 302s to
+    // https://example.com. If only the argument were vetted this would capture
+    // the real internet, as it did before round 5 (16577 bytes of example.com).
+    const cli = path.join(
+      path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..",
+      "node_modules", "playwright", "cli.js",
+    );
+    // ⚠️ The CLI runs as an ASYNC grandchild. `spawnSync` inside the child
+    // blocks its own event loop, so the loopback server can never answer and
+    // BOTH runs look "blocked" — the first version of this test proved nothing.
+    const out = inSealedChild(
+      `const http=require("node:http"), os=require("node:os"), p=require("node:path"), fs=require("node:fs");
+       const {spawn}=require("node:child_process");
+       const dir=fs.mkdtempSync(p.join(os.tmpdir(),"qa-pw-"));
+       const s=http.createServer((req,res)=>{
+         if(req.url==="/out"){res.writeHead(302,{location:"https://example.com/"});return res.end()}
+         res.writeHead(200,{"content-type":"text/html"});res.end("<body>loopback ok</body>")
+       });
+       const run=(u,f)=>new Promise(done=>{
+         let err="";
+         const c=spawn(process.execPath,[${JSON.stringify(cli)},"screenshot","--browser","chromium",u,p.join(dir,f)],{stdio:["ignore","ignore","pipe"]});
+         c.stderr.on("data",d=>err+=d);
+         c.on("close",()=>done(err));
+       });
+       s.listen(0,"127.0.0.1",async()=>{
+         const base="http://127.0.0.1:"+s.address().port;
+         const e1=await run(base+"/out","bad.png");
+         console.log("REDIRECT-OUT:", fs.existsSync(p.join(dir,"bad.png"))?"CAPTURED":"no file", /ERR_BLOCKED_BY_CLIENT|ERR_PROXY_CONNECTION_FAILED/.test(e1)?"BLOCKED":"NOT-BLOCKED "+e1.slice(0,160));
+         const e2=await run(base+"/","good.png");
+         console.log("LOOPBACK:", fs.existsSync(p.join(dir,"good.png"))?"CAPTURED":"no file "+e2.slice(0,160));
+         s.closeAllConnections(); s.close();
+       });`,
+      // HOME is load-bearing: playwright resolves its browsers under
+      // ~/Library/Caches/ms-playwright, and the sealed env this helper builds
+      // does not carry it.
+      { HOME: process.env.HOME ?? "" },
+      150_000,
+    );
+    // Either rail is a pass and both name this guard: the dead loopback PROXY
+    // catches the redirect target first (ERR_PROXY_CONNECTION_FAILED), and the
+    // route abort catches whatever reaches a handler (ERR_BLOCKED_BY_CLIENT).
+    // Measured here: the proxy wins on a redirect, the route wins on the
+    // top-level navigation. What is not negotiable is that no PNG appears.
+    expect(out).toMatch(/REDIRECT-OUT: no file BLOCKED/);
+    expect(out).toMatch(/LOOPBACK: CAPTURED/);
+  });
+
+  it("qa.sh has a door for the CLI, so the bare form is not the documented flow", () => {
+    // The escape's aggravating half: `qa.sh playwright` was hardcoded to
+    // `npx playwright test`, so `qa.sh playwright screenshot …` died in
+    // loadConfig, and the owner's global CLAUDE.md tells a hunter to type
+    // `npx playwright screenshot` after any UI change.
+    const src = r5Read("scripts/qa/infra/qa.sh");
+    expect(src).toMatch(/screenshot\|pdf\|open\|codegen/);
+    const execs = src.split("\n").filter((l) => /npx playwright/.test(l) && /exec/.test(l));
+    expect(execs.length).toBeGreaterThanOrEqual(2);
+    for (const line of execs) expect(line).toContain('NODE_OPTIONS="$QA_NODE_OPTIONS"');
+  });
+
+  it("playwright.config.ts loads the guard without import.meta — it is parsed as CJS", () => {
+    // Measured before: `qa.sh playwright --list` ->
+    // `SyntaxError: Cannot use 'import.meta' outside a module`, i.e. the ONE
+    // documented Playwright door was dead, which is what leaves the bare CLI
+    // as the only way to capture a page.
+    const src = stripComments(r5Read("playwright.config.ts"), "//");
+    expect(src).not.toMatch(/import\.meta/);
+    expect(src).toMatch(/qaWorktreeRoot\(\)/);
+  });
+});
+
+describe("round 5 — a docker flag VALUE is not the container", () => {
+  const { assertChildAllowed, dockerContainerArg } = guard;
+
+  it("skips a flag's value and returns the first POSITIONAL", () => {
+    expect(dockerContainerArg("exec", ["--user", "ripple-qa-decoy", "ripple-v2-db", "psql"])).toBe("ripple-v2-db");
+    expect(dockerContainerArg("exec", ["-u", "ripple-qa-decoy", "ripple-v2-db"])).toBe("ripple-v2-db");
+    expect(dockerContainerArg("exec", ["-e", "X=ripple-qa-y", "ripple-v2-db"])).toBe("ripple-v2-db");
+    expect(dockerContainerArg("stop", ["-t", "ripple-qa-x", "ripple-v2-db"])).toBe("ripple-v2-db");
+    expect(dockerContainerArg("logs", ["--tail", "ripple-qa-x", "ripple-v2-db"])).toBe("ripple-v2-db");
+    // `-t` is a BOOLEAN on exec (tty) and takes a value on stop (timeout) —
+    // one flat flag set would have refused the ordinary `docker exec -it …`.
+    expect(dockerContainerArg("exec", ["-it", "ripple-qa-minio", "sh"])).toBe("ripple-qa-minio");
+    expect(dockerContainerArg("exec", ["-t", "ripple-qa-minio", "sh"])).toBe("ripple-qa-minio");
+    expect(dockerContainerArg("exec", ["--user=root", "ripple-qa-minio", "sh"])).toBe("ripple-qa-minio");
+    expect(dockerContainerArg("exec", [])).toBe(null);
+  });
+
+  it("REFUSES the owner's container behind a ripple-qa-* flag value", () => {
+    // Classification only — nothing is executed against `ripple-v2-db`.
+    for (const argv of [
+      ["exec", "--user", "ripple-qa-decoy", "ripple-v2-db", "psql"],
+      ["exec", "-u", "ripple-qa-decoy", "ripple-v2-db", "psql"],
+      ["exec", "-e", "X=ripple-qa-y", "ripple-v2-db", "psql"],
+      ["exec", "--env", "ripple-qa-y", "ripple-v2-db", "psql"],
+      ["exec", "-w", "ripple-qa-dir", "ripple-v2-db", "psql"],
+      ["exec", "--env-file", "ripple-qa-f", "ripple-v2-db", "psql"],
+      ["exec", "--detach-keys", "ripple-qa-k", "ripple-v2-db", "psql"],
+      ["container", "exec", "--user", "ripple-qa-decoy", "ripple-v2-db", "psql"],
+      ["stop", "-t", "ripple-qa-x", "ripple-v2-db"],
+      ["kill", "-s", "ripple-qa-x", "ripple-v2-db"],
+      ["logs", "--tail", "ripple-qa-x", "ripple-v2-db"],
+      ["start", "--checkpoint", "ripple-qa-x", "ripple-v2-db"],
+    ]) {
+      expect(() => assertChildAllowed("docker", argv), argv.join(" ")).toThrow(/may only target a ripple-qa-\* container/);
+    }
+  });
+
+  it("leaves every ordinary spelling working", () => {
+    for (const argv of [
+      ["exec", "ripple-qa-minio", "sh", "-c", "echo hi"],
+      ["exec", "-it", "ripple-qa-minio", "sh"],
+      ["exec", "-u", "root", "ripple-qa-minio", "sh"],
+      ["exec", "-w", "/app", "ripple-qa-minio", "ls"],
+      ["exec", "-e", "VAR=1", "ripple-qa-minio", "env"],
+      ["container", "exec", "ripple-qa-redis", "redis-cli", "ping"],
+      ["stop", "-t", "5", "ripple-qa-redis"],
+      ["cp", "ripple-qa-minio:/etc/hosts", "/tmp/h"],
+      ["ps"],
+    ]) {
+      expect(() => assertChildAllowed("docker", argv), argv.join(" ")).not.toThrow();
+    }
+  });
+});
+
+describe("round 5 — the lane DB scripts key off the FACT, not QA_GUARD's presence", () => {
+  it("createdb-lane.sh and reset-lane-db.sh source env.sh unconditionally", () => {
+    // The last copy of the presence-vs-fact mistake round 4 removed from
+    // next.config.ts. env.sh EXPORTS QA_GUARD, so in a sourced shell the
+    // re-source was skipped and `NODE_OPTIONS=… scripts/qa/infra/createdb-lane.sh
+    // <lane>` handed its `npx tsx lane-db.mts` child a NODE_OPTIONS with no
+    // --require. Measured before: 0 guard banners; after: 3.
+    for (const f of ["scripts/qa/infra/createdb-lane.sh", "scripts/qa/infra/reset-lane-db.sh"]) {
+      const src = stripComments(r5Read(f), "#");
+      expect(src, f).not.toMatch(/if \[ -z "\$\{QA_GUARD:-\}" \]/);
+      expect(src, f).toMatch(/^\. "\$HERE\/env\.sh"$/m);
+    }
   });
 });

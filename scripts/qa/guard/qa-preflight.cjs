@@ -909,6 +909,42 @@ const PRISMA_CLIENT_FILE = /[\\/](?:@prisma|\.prisma)[\\/]client[\\/]/;
 
 const PLAYWRIGHT_MODULE_FILE = /[\\/]node_modules[\\/]playwright(?:-core)?[\\/]index\.js$/;
 
+// ⛔ ROUND 5: THE `index.js` HOOK ABOVE NEVER SEES THE PLAYWRIGHT **CLI**, AND
+// THE CLI IS THE ONE PLAYWRIGHT COMMAND THE OWNER'S GLOBAL CLAUDE.md TELLS A
+// HUNTER TO TYPE ("when you change UI, capture the changed state:
+// `npx playwright screenshot …`"). Measured from a fully sealed shell, with the
+// `playwright railed` banner printed in the very same process:
+//   npx playwright screenshot --browser chromium https://example.com out.png
+//     -> exit=0, and out.png was 16577 bytes of the REAL example.com page
+//   npx playwright screenshot --browser chromium http://10.0.0.123:5811/pw-before
+//     -> the LAN sink logged `HTTP GET /pw-before from 10.0.0.123`
+// Root cause: `node_modules/playwright/cli.js` requires `./lib/program`, which
+// reaches the browser through `playwright-core/lib/coreBundle.js` — a single
+// bundled file whose INTERNAL `playwright = createInProcessPlaywright()` is what
+// `lookupBrowserType()` reads. `playwright-core/index.js` is merely
+// `require('./lib/coreBundle').inprocess.playwright`, so it is the SAME object —
+// the CLI just never loads the file the old regex matched.
+//
+// So hook the bundle too and rail `inprocess.playwright`. Both layers then
+// apply to the CLI exactly as they do to a hand-written script: the dead
+// loopback proxy is merged into the `launch()` the CLI performs, and
+// `railPlaywrightBrowser` puts the aborting route on the context the CLI opens
+// through `browser.newContext()`.
+const PLAYWRIGHT_CORE_BUNDLE_FILE =
+  /[\\/]node_modules[\\/]playwright-core[\\/]lib[\\/]coreBundle\.js$/;
+
+/** The in-process Playwright object a bundled `playwright-core` hands its own
+ *  CLI. Null on a version that moved the seam — which is why
+ *  `qa-preflight.test.ts` runs the real CLI against the LAN-shaped host and
+ *  fails if it is ever unrailed again. */
+function coreBundlePlaywright(exports) {
+  try {
+    return exports && exports.inprocess ? exports.inprocess.playwright : null;
+  } catch {
+    return null;
+  }
+}
+
 const PLAYWRIGHT_PROXY = Object.freeze({
   server: "http://127.0.0.1:1",
   bypass: "localhost,127.0.0.1,::1",
@@ -992,6 +1028,7 @@ function installPrismaGuard() {
     const name = String(filename);
     if (PRISMA_CLIENT_FILE.test(name)) guardPrismaExports(this.exports);
     if (PLAYWRIGHT_MODULE_FILE.test(name)) guardPlaywrightExports(this.exports);
+    if (PLAYWRIGHT_CORE_BUNDLE_FILE.test(name)) guardPlaywrightExports(coreBundlePlaywright(this.exports));
     return result;
   }
   qaGuardedModuleLoad.__qaGuarded = true;
@@ -1417,6 +1454,29 @@ const DOCKER_CONTAINER_SUBCOMMANDS = new Set([
 ]);
 const QA_CONTAINER_PREFIX = "ripple-qa-";
 
+/** ⚠️ ROUND 5. Flags whose VALUE is the next word, per container subcommand.
+ *  `after.find(a => !a.startsWith("-"))` is the first non-dash WORD, not the
+ *  container operand, so a value consumed by a preceding flag was read as the
+ *  container. Measured through `assertChildAllowed`, classification only:
+ *    docker ["exec","--user","ripple-qa-decoy","ripple-v2-db","psql"]  -> PASSED
+ *    docker ["exec","ripple-v2-db","psql"]                             -> refused
+ *  The table is PER VERB because `-t` is a boolean on `exec` (tty) and takes a
+ *  value on `stop`/`restart` (timeout) — one flat set would have refused the
+ *  ordinary `docker exec -it ripple-qa-minio sh`. An unknown flag that eats a
+ *  word still fails CLOSED: the parse then lands on that word, which is not a
+ *  `ripple-qa-` name. */
+const DOCKER_FLAGS_WITH_VALUE = {
+  exec: new Set(["-e", "--env", "--env-file", "-u", "--user", "-w", "--workdir", "--detach-keys"]),
+  attach: new Set(["--detach-keys"]),
+  start: new Set(["--checkpoint", "--checkpoint-dir", "--detach-keys"]),
+  stop: new Set(["-t", "--time", "-s", "--signal"]),
+  restart: new Set(["-t", "--time", "-s", "--signal"]),
+  kill: new Set(["-s", "--signal"]),
+  logs: new Set(["-n", "--tail", "--since", "--until"]),
+  rm: EMPTY_SET,
+  cp: EMPTY_SET,
+};
+
 /** The container name a docker container subcommand targets, or null when we
  *  could not tell (which is refused, like every other "I could not tell"). */
 function dockerContainerArg(verb, after) {
@@ -1424,7 +1484,104 @@ function dockerContainerArg(verb, after) {
     const remote = after.find((a) => /^[^-][^:]*:/.test(a));
     return remote ? remote.split(":")[0] : null;
   }
-  return after.find((a) => !a.startsWith("-")) ?? null;
+  const eatsNext = DOCKER_FLAGS_WITH_VALUE[verb] || EMPTY_SET;
+  for (let i = 0; i < after.length; i++) {
+    const a = String(after[i]);
+    if (a.startsWith("-")) {
+      if (!a.includes("=") && eatsNext.has(a)) i += 1; // it eats the next word
+      continue;
+    }
+    return a; // the first POSITIONAL — the container operand
+  }
+  return null;
+}
+
+// ─── The Playwright CLI, as a CHILD ────────────────────────────────────────
+//
+// The second half of the round-5 closure. The module hook above rails the
+// browser INSIDE the CLI process; this refuses the command before a browser is
+// launched at all, so a guarded process that spawns the CLI gets the same
+// verdict git and docker get — and the refusal names the destination instead of
+// surfacing as an opaque ERR_BLOCKED_BY_CLIENT.
+
+/** CLI verbs that take a destination. `test` is not one: its targets are spec
+ *  files and its origin is `playwright.config.ts`, which installs the guard. */
+const PLAYWRIGHT_URL_VERBS = new Set([
+  "screenshot", "pdf", "open", "codegen", "cr", "ff", "wk", "show-trace",
+]);
+
+const NPX_LAUNCHERS = new Set(["npx", "pnpm", "yarn", "bunx"]);
+const PLAYWRIGHT_CLI_FILE = /[\\/]playwright[\\/]cli\.js$/;
+/** File names the CLI writes, so they are not mistaken for bare hosts.
+ *  `shot.png` and `example.com` are the same SHAPE; only the last label tells
+ *  them apart. Getting this wrong the other way is safe — an unknown extension
+ *  is judged as a host and refused. */
+const OUTPUT_FILE_EXT =
+  /\.(png|jpe?g|webp|gif|pdf|har|zip|json|txt|md|html?|js|mjs|cjs|ts|py|java|cs|yaml|yml|trace|log)$/i;
+const SCHEME_PREFIX = /^([a-z][a-z0-9+.-]*):\/\//i;
+const BARE_HOST =
+  /^(?:localhost|\[[0-9a-f:]+\]|[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)(?::\d+)?(?:[/?#]\S*)?$/;
+
+/** The URL an argument aims a browser at, or null when it aims at nothing.
+ *  Mirrors the CLI's own `openPage()`, which prepends `http://` to a bare
+ *  host. `--proxy-server=<url>` is unwrapped too — that flag is a destination. */
+function browserDestinationOf(arg) {
+  const raw = String(arg).replace(/^--?[A-Za-z0-9][A-Za-z0-9-]*=/, "");
+  const scheme = SCHEME_PREFIX.exec(raw);
+  if (scheme) {
+    const s = scheme[1].toLowerCase();
+    if (s === "file" || s === "data" || s === "about" || s === "blob") return null;
+    return raw;
+  }
+  if (raw.startsWith("-") || raw.startsWith("/") || raw.startsWith(".")) return null;
+  if (!BARE_HOST.test(raw)) return null;
+  const host = raw.split(/[/?#]/)[0];
+  if (!host.includes(":") && OUTPUT_FILE_EXT.test(host)) return null;
+  return `http://${raw}`;
+}
+
+/** The playwright CLI argv inside this child's argv, or null when this child is
+ *  not the playwright CLI. */
+function playwrightCliArgs(name, argv) {
+  const args = (argv || []).map(String);
+  if (name === "playwright") return args;
+  if (NPX_LAUNCHERS.has(name)) {
+    const i = args.findIndex((a) => a === "playwright" && !a.startsWith("-"));
+    return i === -1 ? null : args.slice(i + 1);
+  }
+  if (isNodeChild(name)) {
+    const i = args.findIndex((a) => PLAYWRIGHT_CLI_FILE.test(a));
+    return i === -1 ? null : args.slice(i + 1);
+  }
+  return null;
+}
+
+function assertPlaywrightCliLocal(name, argv) {
+  const args = playwrightCliArgs(name, argv);
+  if (args === null) return;
+  const verb = args.find((a) => !a.startsWith("-"));
+  if (!verb || !PLAYWRIGHT_URL_VERBS.has(verb)) return;
+  for (const arg of args) {
+    const destination = browserDestinationOf(arg);
+    if (!destination || browserRequestAllowed(destination)) continue;
+    // ⚠️ WRITTEN TO stderr BEFORE IT IS THROWN. The refusal usually fires
+    // inside `npx`, and npm SWALLOWS a spawn error — round 4 lost a whole
+    // command that way (`qa.sh tsc` exited 0.15s in silence). A rail whose
+    // message never reaches the hunter reads as "playwright is broken", not as
+    // "you aimed the browser off the box".
+    try {
+      process.stderr.write(
+        `\n⛔ qa-preflight refused "playwright ${verb} ${arg}" — ${destination} is not a loopback QA destination.\n`,
+      );
+    } catch {
+      /* a closed stderr must not turn a refusal into a pass */
+    }
+    throw new Error(
+      `qa-preflight: "playwright ${verb} ${arg}" is refused — ${destination} is not a loopback QA destination${
+        isLoopbackHost(new URL(destination).hostname) ? " (:3000 is the owner's recording server)" : ""
+      }. The Playwright CLI (screenshot/pdf/open/codegen/cr/ff/wk/show-trace) is the one playwright command the owner's CLAUDE.md tells a hunter to type, and it launches a browser that is not the test runner's. Capture a page on ${qaOrigin()} instead, through \`scripts/qa/infra/qa.sh playwright screenshot <url> <file>\`.`,
+    );
+  }
 }
 
 const whyNotLocal = (name, verb) =>
@@ -1523,6 +1680,7 @@ function assertChildAllowed(file, argv) {
     }
   }
   assertArgsLocal(name, argv);
+  assertPlaywrightCliLocal(name, argv);
   return name;
 }
 
@@ -1734,6 +1892,12 @@ module.exports = {
   browserRequestAllowed,
   guardPlaywrightExports,
   PLAYWRIGHT_PROXY,
+  PLAYWRIGHT_CORE_BUNDLE_FILE,
+  coreBundlePlaywright,
+  browserDestinationOf,
+  playwrightCliArgs,
+  assertPlaywrightCliLocal,
+  dockerContainerArg,
   DOCKER_CONTAINER_SUBCOMMANDS,
   KNOWN_SERVICES,
   qaOrigin,

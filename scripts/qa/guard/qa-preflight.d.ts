@@ -56,3 +56,21 @@ export declare function parseVerb(
 export declare const GIT_LOCAL_VERBS: ReadonlySet<string>;
 export declare const DOCKER_LOCAL_VERBS: ReadonlySet<string>;
 export declare const DOCKER_CONTAINER_SUBCOMMANDS: ReadonlySet<string>;
+
+/** Round 5 — the Playwright CLI, and a docker flag value that is not a container. */
+/** Matches `playwright-core/lib/coreBundle.js`, the bundled file the CLI
+ *  launches through. `playwright-core/index.js` re-exports the SAME object, so
+ *  the old index-only hook covered the library and missed the CLI. */
+export declare const PLAYWRIGHT_CORE_BUNDLE_FILE: RegExp;
+export declare function coreBundlePlaywright(exports: unknown): unknown;
+/** The URL a Playwright CLI argument aims a browser at, or null. Mirrors the
+ *  CLI's own `openPage()`, which prepends `http://` to a bare host. */
+export declare function browserDestinationOf(arg: string): string | null;
+export declare function playwrightCliArgs(name: string, argv: readonly string[]): string[] | null;
+export declare function assertPlaywrightCliLocal(name: string, argv: readonly string[]): void;
+/** The container a docker container subcommand targets — the first POSITIONAL
+ *  after the verb, with flag VALUES skipped, or null when it cannot be read. */
+export declare function dockerContainerArg(verb: string, after: readonly string[]): string | null;
+export declare function browserRequestAllowed(rawUrl: string): boolean;
+export declare function guardPlaywrightExports(exports: unknown): void;
+export declare const PLAYWRIGHT_PROXY: { readonly server: string; readonly bypass: string };
