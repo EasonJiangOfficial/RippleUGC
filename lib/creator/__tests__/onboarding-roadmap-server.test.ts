@@ -1122,14 +1122,23 @@ describe("roadmapMode and per-step progress reach the builder", () => {
     );
   });
 
-  it("a FAILED progress read leaves everything UNWATCHED and UNTICKED, never done", async () => {
+  it("a FAILED progress read loses every TICK and every WATCH, and invents neither", async () => {
     // The fail direction is the whole point: every field this read feeds is a
     // completion, so losing it must under-report, never over-report.
+    //
+    // ⛳ UPDATED 2026-09-05. It used to assert `discord: "current"` and
+    // `done: 0` with `discordJoined: true` — which pinned the OLD MANUAL rule
+    // (only a hand tick completes a step), not this read's fail direction.
+    // A video-less step whose live predicate is definitively true is done in
+    // MANUAL mode now, and `discordJoined` does not come from this read at all.
+    // What the read feeds is every row BELOW it, and those are what must stay
+    // unfinished.
     mocks.prisma.creatorOnboardingStepProgress.findMany.mockRejectedValue(new Error("P2022"));
     seedGates({ discordConfigured: true, roadmapMode: "MANUAL", discordJoined: true });
     const roadmap = await getCreatorOnboardingRoadmap(USER_ID);
-    expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("current");
-    expect(roadmap.done).toBe(0);
+    expect(roadmap.steps.find((s) => s.id === "discord")?.state).toBe("done");
+    expect(roadmap.done).toBe(1);
+    expect(roadmap.nextStep?.id).toBe("campaign");
   });
 
   it("a FAILED User row read falls back to SYSTEM — the STRICTER mode", async () => {

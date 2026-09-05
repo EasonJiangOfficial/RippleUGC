@@ -150,6 +150,45 @@ const CASES: Record<string, CreatorOnboardingRoadmap> = {
   // The row AFTER a completion: the finished row closed under its check, the
   // next one open with its own video.
   "system-next": sequenceRoadmap({ mode: "SYSTEM", currentIndex: 2, watched: false }),
+
+  /* ═══ THE DISCORD ROW OWNS ITS OWN CONNECT BUTTON (2026-09-05) ════════════
+   * Owner, on a /roadmap screenshot: *"There should be a 'Connect to Discord'
+   * button on the Discord step. Why is it all the way at the bottom?"*
+   *
+   * These two cases carry a RESOLVED `discord` gate, which the other cases do
+   * not — an absent gate makes the panel render nothing, so without one there
+   * is no way to look at the row's real action. The joined case is here for a
+   * second reason: a truthful "member" answer needs a live call to Discord, and
+   * this lane may not make one, so a hand-built gate is the only honest way to
+   * SEE the connected row. What the builder does with it is pinned by
+   * `lib/creator/__tests__/onboarding-roadmap-sequence.test.ts` instead. */
+  "manual-discord-open": {
+    ...sequenceRoadmap({ mode: "MANUAL", currentIndex: 0, watched: false }),
+    discord: {
+      allowed: false,
+      reason: "not_linked",
+      message: "Connect your Discord account so we know who you are in the server.",
+      joinUrl: "https://discord.gg/ripple",
+      actionLabel: "Connect Discord",
+      userActionable: true,
+      channels: "unknown",
+      channelMessage: null,
+    },
+  },
+  "manual-discord-connected": {
+    ...sequenceRoadmap({ mode: "MANUAL", currentIndex: 1, watched: false }),
+    discord: {
+      allowed: true,
+      reason: "member",
+      message: "You're in the Ripple Discord.",
+      joinUrl: "https://discord.gg/ripple",
+      actionLabel: "Open Discord",
+      userActionable: false,
+      channels: "ready",
+      channelMessage:
+        "Your private support and editing channels are open in the server. Only you and the Ripple team can see them.",
+    },
+  },
   done,
 };
 

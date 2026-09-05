@@ -1091,6 +1091,21 @@ export function buildCreatorOnboardingRoadmap(
   //   now a video course rather than a wall (they are never nav-locked).
   // BOTH: the attached video, if there is one and it is required, must have
   //   been watched to the end. *"Make it mandatory for them to watch it."*
+  //
+  // ── THE ONE MANUAL EXCEPTION (owner, 2026-09-05) ────────────────────────
+  // Shown a MANUAL creator whose Discord channels were already open, still
+  // being asked to tick the join step: a step the SYSTEM can already see is
+  // finished must not be homework. So in MANUAL mode a step with NO video
+  // whose live predicate is DEFINITIVELY true counts as done as well.
+  //
+  // Two halves of that sentence carry the whole rule:
+  //  · NO VIDEO — a step with a lesson still needs the tick, because the tick
+  //    is what says the creator reached the end of a lesson we only know they
+  //    opened. *"Make it mandatory for them to watch it."*
+  //  · DEFINITIVELY — `completed` is a live predicate, and an INDETERMINATE
+  //    one (Discord unreachable) reports `false`, so it can never tick a step
+  //    off by accident. The check-off is exactly what survives for every step
+  //    the system cannot see for itself: no deal made yet, nothing published.
   const progressOf = (id: string): CreatorStepProgressSignal =>
     signals.stepProgress?.[id] ?? {};
   const stamp = (v: Date | string | null | undefined): string | null =>
@@ -1117,7 +1132,9 @@ export function buildCreatorOnboardingRoadmap(
     const progress = progressOf(draft.id);
     const finished =
       videoSatisfied &&
-      (mode === "MANUAL" ? progress.manualCompletedAt != null : draft.completed);
+      (mode === "MANUAL"
+        ? progress.manualCompletedAt != null || (video === null && draft.completed)
+        : draft.completed);
 
     // A SKIPPED step does not apply to this creator at all (no Discord on this
     // deployment, editing on LITE). It is not rendered, so it must not be able

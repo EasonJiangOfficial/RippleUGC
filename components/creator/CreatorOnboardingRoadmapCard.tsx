@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Map as MapIcon, ArrowRight, Check, ChevronDown, Lock } from "lucide-react";
+import { Map as MapIcon, Check, ChevronDown, Lock } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
 import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
@@ -214,11 +214,6 @@ export function CreatorOnboardingRoadmapCard({
   // in the first place and the clause guarded nothing.
   const complete = roadmap.done >= roadmap.total;
 
-  // The Discord row, when it applies to this creator at all. `skipped` means
-  // the membership check is unconfigured on this deployment, in which case
-  // there is nothing to join and the panel must not appear.
-  const discordStep = visible.find((s) => s.id === "discord") ?? null;
-
   // Self-hide ONLY when the checklist is actually finished. `compact` means
   // render denser, not disappear — see the 2026-08-01 regression in the tests
   // (a creator connected Drive and the whole card vanished with two steps left).
@@ -412,8 +407,28 @@ export function CreatorOnboardingRoadmapCard({
                           <RoadmapStepMedia url={step.mediaUrl} title={step.title} />
                         )}
 
+                        {/* ── THE JOIN STEP'S ARGUMENT, IN ITS OWN ROW ──────
+                            Owner, 2026-09-05, on a /roadmap screenshot: *"There
+                            should be a 'Connect to Discord' button on the
+                            Discord step. Why is it all the way at the bottom?"*
+
+                            It used to render under the whole list, so the row
+                            the creator was actually on offered a four-character
+                            "Start" link and the thing to press was eight rows
+                            away. The panel IS this step's action: it carries
+                            the Connect CTA when the creator is not in, and the
+                            channel status when they are.
+
+                            `roadmap.discord` is absent on a fixture or a stale
+                            client, and an absent gate must claim nothing — so
+                            the plain Start link stays as the fallback and the
+                            row is never left with no way forward. */}
+                        {step.id === "discord" && roadmap.discord && (
+                          <DiscordJoinValuePanel gate={roadmap.discord} onRetry={reload} />
+                        )}
+
                         <div className="flex flex-wrap items-center gap-3">
-                          {state !== "done" && (
+                          {state !== "done" && !(step.id === "discord" && roadmap.discord) && (
                             <StepActionLink
                               step={step}
                               roadmap={roadmap}
@@ -457,32 +472,12 @@ export function CreatorOnboardingRoadmapCard({
         </ul>
       )}
 
-      {/* ── THE JOIN STEP'S ARGUMENT, IN PLACE ──────────────────────────────
-          Rendered HERE rather than only behind the step's /settings link,
-          because the panel carries its own Connect / Join CTA, so the creator
-          never has to leave this surface to act on it.
-
-          Only when the panel can say something TRUE — `roadmap.discord` is
-          resolved server-side and is absent on a fixture or a stale client, and
-          an absent gate must render nothing rather than a guessed state.
-
-          Suppressed in `compact` mode: that placement is a dense sidebar
-          summary, where a four-row panel would dominate the row beside it. */}
-      {!compact && discordStep && stateOf(discordStep) !== "done" && (
-        <div className="mt-4">
-          <DiscordJoinValuePanel gate={roadmap.discord ?? null} />
-        </div>
-      )}
-
-      {!compact && roadmap.nextStep && !complete && (
-        <StepActionLink
-          step={roadmap.nextStep}
-          roadmap={roadmap}
-          className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-[var(--color-primary)] transition hover:opacity-80"
-        >
-          Continue: {roadmap.nextStep.title} <ArrowRight className="h-3.5 w-3.5" />
-        </StepActionLink>
-      )}
+      {/* ⛔ NOTHING DISCORD-RELATED, AND NO "Continue:" LINE, BELOW THE LIST.
+          Both used to sit here and both said what the open row already says.
+          The panel moved INTO the Discord row (above). The "Continue: {next
+          step}" link repeated the open row's own title one line under it, with
+          the same destination its own Start link already carries — a second
+          copy of the current step, not a way to reach it. */}
     </div>
   );
 }

@@ -278,7 +278,15 @@ describe("CreatorOnboardingRoadmapCard", () => {
     expect(container.textContent).not.toContain("Google Drive");
   });
 
-  it("'Set up your deal' (the nextStep) CTAs navigate PLAIN to /campaigns — the Campaigns TAB it used to spotlight is gone", () => {
+  /**
+   * ⛳ 2026-09-05: each of these cases used to assert the SAME href twice — on
+   * the row's own Start link, and on the "Continue: {title}" line under the
+   * list. That line is gone (it repeated the open row's title one line below
+   * it, pointing where the row's own link already pointed), so only the row's
+   * link is left to assert. The property each case exists for — which href a
+   * step's CTA carries — is untouched.
+   */
+  it("'Set up your deal' (the nextStep) CTA navigates PLAIN to /campaigns — the Campaigns TAB it used to spotlight is gone", () => {
     // The Auto Poster redesign cut the Campaigns tab (§4 — two tabs only) and
     // /campaigns went back to being its own route. There is no control on the
     // destination to flash, so this step joins "accounts" in navigating with
@@ -287,10 +295,6 @@ describe("CreatorOnboardingRoadmapCard", () => {
     mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
     expect(within(screen.getByTestId("onboarding-step-campaign")).getByRole("link", { name: "Start" })).toHaveAttribute(
-      "href",
-      "/campaigns",
-    );
-    expect(screen.getByRole("link", { name: /Continue: Set up your deal/ })).toHaveAttribute(
       "href",
       "/campaigns",
     );
@@ -316,9 +320,6 @@ describe("CreatorOnboardingRoadmapCard", () => {
       });
       const { unmount } = render(<CreatorOnboardingRoadmapCard />);
       expect(within(screen.getByTestId(`onboarding-step-${step.id}`)).getByRole("link", { name: "Start" })).toHaveAttribute("href", step.href);
-      expect(
-        screen.getByRole("link", { name: new RegExp(`Continue: ${step.title}`) }),
-      ).toHaveAttribute("href", step.href);
       expect(document.body.innerHTML).not.toContain("spotlight=");
       unmount();
     }
@@ -332,10 +333,6 @@ describe("CreatorOnboardingRoadmapCard", () => {
     mockHook.mockReturnValue({ roadmap: accountsNext, loading: false, reload: vi.fn() });
     render(<CreatorOnboardingRoadmapCard />);
     expect(within(screen.getByTestId("onboarding-step-accounts")).getByRole("link", { name: "Start" })).toHaveAttribute("href", ACCOUNTS_SURFACE_PATH);
-    expect(screen.getByRole("link", { name: /Continue: Connect your accounts/ })).toHaveAttribute(
-      "href",
-      ACCOUNTS_SURFACE_PATH,
-    );
   });
 
   /**
@@ -360,9 +357,6 @@ describe("CreatorOnboardingRoadmapCard", () => {
       "href",
       "/posts/create?tab=new",
     );
-    expect(
-      screen.getByRole("link", { name: /Continue: Publish your first video/ }),
-    ).toHaveAttribute("href", "/posts/create?tab=new");
   });
 
   it("Discord Start begins the join, not /settings", () => {
@@ -400,12 +394,71 @@ describe("CreatorOnboardingRoadmapCard", () => {
       reload: vi.fn(),
     });
     render(<CreatorOnboardingRoadmapCard />);
-    const starts = screen.getAllByTestId("roadmap-discord-start");
-    expect(starts.length).toBeGreaterThan(0);
-    for (const start of starts) {
-      expect(start).toHaveAttribute("href", "/api/oauth/discord/link");
-      expect(start.getAttribute("href")).not.toBe("/settings");
-    }
+    // ⛳ 2026-09-05 — SAME PROPERTY, NEW PLACE. The join CTA used to be a
+    // "Start" link in the row plus a duplicate under the list; owner, on a
+    // /roadmap screenshot: *"There should be a 'Connect to Discord' button on
+    // the Discord step. Why is it all the way at the bottom?"* So the panel is
+    // the row's action now, and what is asserted is unchanged: the way into the
+    // join is the link route, never /settings.
+    const row = screen.getByTestId("onboarding-step-discord");
+    const panel = within(row).getByTestId("discord-join-value-panel");
+    const connect = within(panel).getByRole("link", { name: /Connect Discord/ });
+    expect(connect).toHaveAttribute("href", "/api/oauth/discord/link");
+    // And no second copy of it anywhere on the card.
+    expect(screen.queryAllByTestId("discord-join-value-panel")).toHaveLength(1);
+    expect(screen.queryByTestId("roadmap-discord-start")).toBeNull();
+  });
+
+  it("NOTHING renders below the list any more — no Discord panel, no 'Continue:' line", () => {
+    // Owner: *"Why is it all the way at the bottom?"* Both blocks that used to
+    // sit under the eight rows are gone, so the card ENDS with the list. That
+    // is asserted structurally rather than by string, because a new bottom
+    // block would slip past any single string this case could name.
+    const discordStep = { id: "discord", title: "Join the Ripple Discord", description: "d", href: "/settings", completed: false, skipped: false };
+    mockHook.mockReturnValue({
+      roadmap: {
+        ...roadmap,
+        steps: [discordStep, ...roadmap.steps],
+        nextStep: discordStep,
+        discord: {
+          allowed: false,
+          reason: "not_linked",
+          actionLabel: "Connect Discord",
+          joinUrl: "https://discord.gg/ripple",
+          userActionable: true,
+        },
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    const { container } = render(<CreatorOnboardingRoadmapCard />);
+    const card = container.firstElementChild!;
+    expect(card.lastElementChild?.tagName).toBe("UL");
+    // And the one Discord panel there is sits INSIDE the list, in its row.
+    const panel = container.querySelector("#discord-join-value-panel")!;
+    expect(card.lastElementChild!.contains(panel)).toBe(true);
+    expect(container.textContent).not.toContain("Continue:");
+  });
+
+  it("the fixture case still works: with NO gate the row keeps a plain Start link", () => {
+    // `roadmap.discord` is absent on a harness fixture and on a stale client.
+    // An absent gate claims nothing, so the panel does not render — and the row
+    // must not be left with no way forward.
+    mockHook.mockReturnValue({
+      roadmap: {
+        ...roadmap,
+        steps: [
+          { id: "discord", title: "Join the Ripple Discord", description: "d", href: "/settings", completed: false, skipped: false },
+          ...roadmap.steps,
+        ],
+        nextStep: { id: "discord", title: "Join the Ripple Discord", description: "d", href: "/settings", completed: false, skipped: false },
+      },
+      loading: false,
+      reload: vi.fn(),
+    });
+    render(<CreatorOnboardingRoadmapCard />);
+    expect(screen.queryByTestId("discord-join-value-panel")).toBeNull();
+    expect(screen.getByTestId("roadmap-discord-start")).toBeInTheDocument();
   });
 
 });

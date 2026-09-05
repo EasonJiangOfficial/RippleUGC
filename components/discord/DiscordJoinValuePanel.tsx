@@ -184,7 +184,17 @@ export function DiscordJoinValuePanel({
           data-testid="discord-join-status-detail"
           className="border-t border-[var(--hairline)] p-3.5"
         >
-          <AutoEditGateNoticeBody gate={gate} onRetry={onRetry} />
+          {/* ⚠️ FRAMELESS HERE, AND THAT IS NOT A PREFERENCE. The body brings
+                 its own hairline box and its own 2px warning inset edge — the
+                 same two things this panel already draws around it. Nested, it
+                 read as a box inside an identical box, which got twice as loud
+                 on 2026-09-05 when the panel moved INSIDE the Discord step's
+                 accordion row. The panel is the frame; the body is its content. */}
+          <AutoEditGateNoticeBody
+            gate={gate}
+            onRetry={onRetry}
+            className="border-0 p-0 shadow-none"
+          />
         </div>
       )}
     </section>

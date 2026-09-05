@@ -228,11 +228,66 @@ describe("the video gate: attached means mandatory", () => {
 describe("MANUAL mode: the creator ticks their own steps", () => {
   const manual = { roadmapMode: "MANUAL" as const };
 
-  it("a live predicate no longer completes a step", () => {
+  /**
+   * ⛳ REWRITTEN 2026-09-05, and the old assertion is the point of the change.
+   *
+   * It read `state === "current"` and `canCheckOff === true` — a MANUAL creator
+   * whose Discord channels were ALREADY OPEN was still being asked to tick the
+   * join step by hand. Owner, on a /roadmap screenshot: a step the system can
+   * see is complete must not be homework. The check-off did not go anywhere; it
+   * is what still carries every step the system CANNOT see (below).
+   */
+  it("a live predicate DOES complete a video-less step — the system can see this one", () => {
     const r = build({ ...manual, discordJoined: true });
     expect(step(r, "discord").completed).toBe(true);
+    expect(step(r, "discord").state).toBe("done");
+    expect(step(r, "discord").canCheckOff).toBe(false);
+    // And the row after it opens, exactly as a hand tick would have opened it.
+    expect(step(r, "campaign").state).toBe("current");
+    expect(r.nextStep?.id).toBe("campaign");
+  });
+
+  it("a step the system CANNOT see still waits for the tick", () => {
+    // `campaign` has no deal behind it, so its live predicate is false. Nothing
+    // about the exception above ticks it; only the creator can.
+    const r = build({ ...manual, discordJoined: true });
+    expect(step(r, "campaign").completed).toBe(false);
+    expect(step(r, "campaign").state).toBe("current");
+    expect(step(r, "campaign").canCheckOff).toBe(true);
+  });
+
+  it("a step WITH a video still waits for the tick, however true its predicate is", () => {
+    // *"Make it mandatory for them to watch it."* The tick is what says the
+    // creator reached the end of a lesson we only know they opened, so a step
+    // carrying one is never auto-completed by its predicate.
+    const r = build(
+      { ...manual, discordJoined: true },
+      {
+        steps: { discord: { lessonId: "lesson-1" } },
+        // Watched to the end, and STILL not done: the video is a precondition
+        // of the tick, never a substitute for it.
+        optionalVideoSteps: [],
+      },
+    );
+    const watched = build(
+      {
+        ...manual,
+        discordJoined: true,
+        stepProgress: { discord: { videoWatchedAt: new Date("2026-09-05T10:00:00.000Z") } },
+      },
+      { steps: { discord: { lessonId: "lesson-1" } } },
+    );
     expect(step(r, "discord").state).toBe("current");
-    expect(step(r, "discord").canCheckOff).toBe(true);
+    expect(step(watched, "discord").state).toBe("current");
+    expect(step(watched, "discord").canCheckOff).toBe(true);
+  });
+
+  it("an INDETERMINATE predicate never completes anything — `completed` is false when we could not check", () => {
+    // The Discord outage valve: the membership call gave no answer, so
+    // `discordJoined` is not true and the exception above cannot fire.
+    const r = build({ ...manual, discordIndeterminate: true });
+    expect(step(r, "discord").completed).toBe(false);
+    expect(step(r, "discord").state).toBe("current");
   });
 
   it("their own tick does", () => {
