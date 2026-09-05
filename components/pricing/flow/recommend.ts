@@ -316,7 +316,36 @@ export interface TierFit {
   creditsIncluded: number;
   /** Credits this month costs ON THIS TIER (extra boosted deals differ). */
   creditsNeeded: number;
+  /**
+   * ⛳ THE SAME FIGURE, SPLIT — AND THE THREE PARTS SUM TO IT EXACTLY.
+   *
+   * The plan beat draws their month as a bar and the cards beat prints it as
+   * one figure. Before these existed the bar re-derived its own segments from
+   * `creditBreakdown` and never carried the extra-boosted-deal charge at all,
+   * so a month with a 4th boosted deal drew a bar that was quietly shorter
+   * than the number printed one beat later. One split, read by both.
+   */
+  creditsForEdits: number;
+  creditsForBoosted: number;
+  /** Boosted DEALS past this tier's included count, at the monthly rate. */
+  creditsForDeals: number;
+  /** What the tier includes, minus what the month spends. Never negative. */
+  creditsLeft: number;
   creditsFit: boolean;
+  /**
+   * ⛳ VIDEOS A MONTH THIS TIER REALLY EDITS FOR THEM — beat one's own number,
+   * carried onto the row that quotes the tier's credits.
+   *
+   * The cards beat printed "Credits a month 90 ✗" under a badge saying
+   * RECOMMENDED, which reads as "the plan we picked does not cover you". The
+   * true story is upstream and this is it: 90 credits edit 22 of the 75 they
+   * asked for, and a pack covers the rest. ⛔ NOT recomputed on the card —
+   * `computePlanVideoDay(...).editedPerMonth`, the figure the time bar's own
+   * coverage is drawn from, so the two beats cannot disagree.
+   */
+  editedPerMonth: number;
+  /** The pack that closes THIS tier's gap, or null when nothing is short. */
+  topUp: CreditPack | null;
   /** Everything except the credit budget. */
   capsFit: boolean;
   /** Everything, credits included. */
@@ -443,7 +472,7 @@ export function recommendPlan(
     platforms,
   }).totalCredits;
 
-  const tiers: TierFit[] = SOLD_TIERS.map((tier) => {
+  const tiers: TierFit[] = SOLD_TIERS.map((tier, i) => {
     const key = tierKey(tier);
     const limits = PLAN_LIMITS[tier];
     const boostedCeiling = BOOSTED_CAMPAIGN_CEILING[key];
@@ -461,8 +490,9 @@ export function recommendPlan(
       platforms,
     });
     const extraBoostedDeals = Math.max(0, boostedDeals - boostedIncluded);
-    const creditsNeeded =
-      usage.totalCredits + extraBoostedDeals * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
+    const creditsForDeals =
+      extraBoostedDeals * BOOSTED_CAMPAIGN_CREDITS_PER_MONTH;
+    const creditsNeeded = usage.totalCredits + creditsForDeals;
 
     const dealsFit = needs.deals <= limits.campaigns;
     // ⚠️ THE DERIVED DAY, NOT THE STATED ONE. This is what makes a big answer
@@ -472,6 +502,7 @@ export function recommendPlan(
     const boostedFit = needs.boosted === 0 || boostedDeals <= boostedCeiling;
     const creditsFit = creditsNeeded <= creditsIncluded;
     const capsFit = dealsFit && postsFit && boostedFit && editingFit;
+    const shortfall = Math.max(0, creditsNeeded - creditsIncluded);
 
     return {
       tier,
@@ -486,10 +517,18 @@ export function recommendPlan(
       editingIncluded,
       creditsIncluded,
       creditsNeeded,
+      creditsForEdits: usage.editCredits,
+      creditsForBoosted: usage.postCredits,
+      creditsForDeals,
+      creditsLeft: Math.max(0, creditsIncluded - creditsNeeded),
       creditsFit,
+      // `days[i]` is null when the earnings half was not supplied — there is
+      // no month to measure the editing against, so the honest answer is 0.
+      editedPerMonth: days[i]?.editedPerMonth ?? 0,
+      topUp: shortfall > 0 ? recommendPack(shortfall) : null,
       capsFit,
       fits: capsFit && creditsFit,
-      shortfall: Math.max(0, creditsNeeded - creditsIncluded),
+      shortfall,
     };
   });
 
@@ -537,7 +576,8 @@ export function recommendPlan(
     platforms,
     tiers,
     recommended: pick.tier,
-    topUp: pick.shortfall > 0 ? recommendPack(pick.shortfall) : null,
+    // The pick's own row already carries it — see `TierFit.topUp`.
+    topUp: pick.topUp,
     shortfall: pick.shortfall,
   };
 }

@@ -383,19 +383,19 @@ export const landing = {
     "Nagpo-post ang {plan} ng hanggang {posts} kada araw, sakto sa {videos} kada araw na dadalhin nito sa iyo.",
   "flow.plan.whyMax":
     "Hihigit ka sa {proPosts} kada araw na limitasyon ng Pro, kaya Max.",
-  "flow.plan.needPosts": "Nagpo-post ka ng {posts} video kada buwan, mga {perDay} kada araw",
-  "flow.plan.needEdits": "{edits} sa mga iyon ang ie-edit ng Ripple para sa iyo",
-  "flow.plan.needBoosted": "{boosted} sa mga iyon ang ipo-post sa boosted deal ({deals} deal)",
-  "flow.plan.needDeals": "Mga UGC deal (mga brand campaign na pino-post mo): {deals}",
-  "flow.plan.needCredits": "Mga {credits} credit kada buwan (ang credit ang bayad sa pag-edit at boosted deal)",
-  "flow.plan.needEditsNone": "Wala sa mga iyon ang ie-edit para sa iyo",
-  "flow.plan.needBoostedNone": "Hindi kailangan ng boosted deal",
-  "flow.plan.needCreditsNone": "Hindi kailangan ng credit",
+  "flow.plan.fig.posts": "video kada buwan",
+  "flow.plan.fig.edited": "ie-edit para sa iyo",
+  "flow.plan.fig.boosted": "boosted",
+  "flow.plan.fig.deals": "deal",
+  "flow.plan.fig.credits": "credit",
   "flow.plan.col.deals": "Max na UGC deal",
   "flow.plan.col.posts": "Post kada araw",
   "flow.plan.col.boosted": "Kasamang boosted deal",
   "flow.plan.col.editing": "Pag-edit na ginagawa para sa iyo",
   "flow.plan.col.credits": "Credit kada buwan",
+  "flow.plan.creditsEdits": "Mag-eedit ng {edits} sa {asked} mo",
+  "flow.plan.creditsEditsPack":
+    "Mag-eedit ng {edits} sa {asked} mo, +{credits} mula sa pack",
   "flow.plan.unlimited": "Walang limitasyon",
   "flow.plan.none": "Wala sa plan na ito",
   "flow.plan.yes": "Kasama",
@@ -420,11 +420,16 @@ export const landing = {
     "Ano ang boosted deal",
   "flow.plan.boosted.what":
     "Ang team namin ang nagwa-warm up ng totoong mga telepono at inilalabas ang video mo sa {platforms} platform nang sabay.",
+  "flow.plan.boosted.notYours":
+    "Ang mga telepono namin ang nagwa-warm up at naglalabas ng video mo sa {platforms} platform, {credits} credit kada video. Wala kang hiniling sa ngayon.",
+  "flow.plan.boosted.yours": "{boosted} boosted kada buwan, {credits} credit",
   "flow.plan.creditsHeading":
     "Para saan ang credits",
   "flow.plan.credits.packs":
     "Kulang pa? Mas malaki ang credit pack, mas mura kada credit.",
 
+  "flow.plan.credits.nothing":
+    "Walang credit na nagagamit ang buwan mo. Libre ang normal na pag-post.",
   "flow.reveal.withEyebrow": "Ang kikitain mo sa Ripple, sa {plan}",
   "flow.reveal.delta": "{amount} na dagdag bawat buwan",
   "flow.reveal.eyebrow": "Ang kinikita mo ngayon, bago ang Ripple",
@@ -436,11 +441,13 @@ export const landing = {
   "flow.plan.maxEdits":
     "Nag-eedit ang Max ng {edits} pang video kada buwan para sa iyo kaysa sa Pro.",
   "flow.plan.proEnough":
-    "Mag-eedit ang Max ng {edits} pang video kada buwan pero {videos} pa rin kada araw ang aabutin mo, kaya Pro ang tama.",
+    "Mag-eedit ang Max ng {edits} pa para sa iyo kada buwan, pero {videos} pa rin kada araw ang gagawin mo. Sapat na ang Pro.",
   "flow.plan.noEditingTie":
     "Hindi ka humingi ng editing, kaya pareho ang oras na ibinabalik ng Pro at Max.",
+  "flow.result.jump": "Ngayon, at kasama ang Ripple",
   "flow.result.plan":
     "Ang plan mo",
+  "flow.result.cards": "Magkano ito",
   "flow.result.next.plan":
     "Aling plan ang bagay",
   "flow.result.next.cards":
@@ -479,6 +486,7 @@ export const landing = {
     "{count} edit",
   "flow.plan.bar.boosted":
     "{count} boosted video",
+  "flow.plan.bar.deals": "{count} dagdag na boosted deal",
   "flow.plan.bar.left":
     "Natitira: {edits} pang edit o {boosted} pang boosted video",
   "flow.plan.bar.topUp":

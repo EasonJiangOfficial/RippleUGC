@@ -490,7 +490,39 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //   +1: `flow.plan.proEnough` — the fourth shape of that one line: names the
   //       gap and still lands on PRO, so it is not an advert for the tier we
   //       did not pick. Translated in all four locales in this commit.
-  landing: 462,
+  //
+  // 462 -> 467 (2026-09-04, the design director's pass over the same chapter).
+  // Owner, verbatim: *"for the typeform it should tell a story about the
+  // creator's workflow and the potential, everything should be understandable
+  // to the creator, the graphics and everything, dont overwhelm them, it
+  // should be easy to understand and intuitive"*. Net +5, all four locales
+  // translated in the same commit, nothing parked.
+  //   +13, the story's own keys:
+  //        `flow.plan.fig.{posts,edited,boosted,deals,credits}` — the five
+  //          answers as a figure strip, labels rather than sentences;
+  //        `flow.plan.creditsEdits` and `.creditsEditsPack` — what a tier's
+  //          credits DO to their month, on the row that used to cross itself
+  //          out under a badge saying RECOMMENDED;
+  //        `flow.plan.boosted.notYours` and `.yours` — the explainer sized to
+  //          their month: one line when they asked for none, their own figure
+  //          on the diagram when they did;
+  //        `flow.plan.bar.deals` — the third thing credits pay for, which the
+  //          spend bar never drew;
+  //        `flow.plan.credits.nothing` — the bar's one-line form for a month
+  //          that spends nothing;
+  //        `flow.result.jump` and `flow.result.cards` — the first and third
+  //          chapter marks. ⚠️ `flow.progressResult` and `pricing.costEyebrow`
+  //          are NOT deleted: they are still the progress rail's label and the
+  //          cards' own label on the landing page. Only what the beat PRINTS
+  //          moved, which is a different job from what a landmark announces.
+  //   -8:  the five answer sentences and their three zero variants,
+  //        `flow.plan.need{Posts,Edits,Boosted,Deals,Credits}` +
+  //        `.need{Edits,Boosted,Credits}None`. They rendered as five bordered
+  //        chips, each a whole sentence with its own parenthesis — a paragraph
+  //        cut into boxes, and five stacked paragraphs at 390. Deleted from
+  //        `en` FIRST and mirrored here, which is the one legal reason this
+  //        number falls.
+  landing: 467,
 };
 
 describe("the Indonesian catalogue", () => {

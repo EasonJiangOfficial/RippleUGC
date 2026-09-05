@@ -219,8 +219,15 @@ export const landingPricing = {
   // slot: never an advert for MAX under "Pro is the one".
   // `{edits}` is the same `editedPerMonth` difference; `{videos}` is MAX's own
   // day, so the sentence shows the gap rather than asserting there is none.
+  // ⛳ REWORDED 2026-09-04, SAME TWO NUMBERS. It read "Max would edit {edits}
+  // more a month and still only get you to {videos} a day, so Pro is the buy."
+  // Read once as the creator, "still only get you to" is a put-down of the
+  // tier we are also selling, in the one sentence whose job is to make the
+  // cheaper plan feel like enough rather than like a consolation. Owner:
+  // *"everything should be understandable to the creator"*. Plain words, the
+  // gap still named, and it still lands on PRO.
   "flow.plan.proEnough":
-    "Max would edit {edits} more a month and still only get you to {videos} a day, so Pro is the buy.",
+    "Max would edit {edits} more for you a month, but you would still make {videos} a day. Pro is enough.",
   // And the honest tie. ⛔ NOT AN EDGE CASE: somebody who asked for no editing
   // buys no edit minutes back on either tier, so the two plans give them the
   // identical day. Saying so is the alternative to inventing a gap.
@@ -228,34 +235,55 @@ export const landingPricing = {
     "You asked for no editing, so Pro and Max give you back the same time.",
   "flow.plan.whyMax":
     "You would be posting more than the {proPosts} a day Pro allows, so it is Max.",
-  "flow.plan.needPosts": "You post {posts} videos a month, about {perDay} a day",
-  "flow.plan.needEdits": "{edits} of them edited for you by Ripple",
-  // ⚠️ "on {deals} of your deals", NOT "across {deals} boosted deals". There
-  // is no plural engine in this catalogue by design, and the second phrasing
-  // shipped "across 1 boosted deals" in the first screenshot pass. A partitive
-  // is grammatical at every count, which is how a one-key string stays
-  // correct without one.
-  "flow.plan.needBoosted": "{boosted} of them warmed up and posted for you, on {deals} of your deals",
-  // ⚠️ COUNT-LAST, FOR THE SAME REASON `flow.plan.needBoosted` IS PARTITIVE.
-  // This shipped as "{deals} UGC deals (brand campaigns you post for)" and a
-  // visitor with one deal read "1 UGC deals". There is no plural engine in
-  // this catalogue by design, so the count goes where a bare number is
-  // grammatical at every value.
-  "flow.plan.needDeals": "UGC deals (brand campaigns you post for): {deals}",
-  "flow.plan.needCredits": "About {credits} credits a month (credits pay for editing and boosted deals)",
-  // The ZERO cases, as sentences. "0 of them edited for you" and "About 0
-  // credits a month" are arithmetic, not English (owner, 2026-09-04: *"Make
-  // this breakdown easier to understand for someone who doesn't even know what
-  // a boosted deal is"*). There is no plural engine in this catalogue by
-  // design, so zero gets its own key rather than a count-shaped template.
-  "flow.plan.needEditsNone": "None of them edited for you",
-  "flow.plan.needBoostedNone": "No boosted deals needed",
-  "flow.plan.needCreditsNone": "No credits needed",
+  // ⛳ THE FIVE ANSWER LABELS, AND THEY ARE LABELS NOW RATHER THAN SENTENCES.
+  //
+  // ⬅️ REPLACES `flow.plan.need{Posts,Edits,Boosted,Deals,Credits}` AND THEIR
+  // THREE ZERO VARIANTS, eight keys, deleted 2026-09-04. They rendered as five
+  // bordered chips reading "You post 150 videos a month, about 5 a day / 75 of
+  // them edited for you by Ripple / No boosted deals needed / UGC deals (brand
+  // campaigns you post for): 2 / About 300 credits a month (credits pay for
+  // editing and boosted deals)" — a paragraph cut into boxes, and at 390 a
+  // wall of five stacked sentences. Owner, 2026-09-04: *"everything should be
+  // understandable to the creator, the graphics and everything, dont overwhelm
+  // them"*.
+  //
+  // They are one figure strip now: the visitor's own number, large, with the
+  // label under it. ⛔ NO PARENTHESES AND NO EXPLANATION IN THE STRIP. What a
+  // boosted deal is, what a UGC deal is and what credits pay for are all
+  // explained on the beat immediately before this one, which the reader has
+  // just come through; saying it again here is the reiteration the owner keeps
+  // cutting. ⛔ AND NO ZERO VARIANTS: a figure strip prints "0" and the label
+  // beside it, which is a fact rather than the arithmetic-shaped English
+  // ("0 of them edited for you") those three keys existed to avoid.
+  "flow.plan.fig.posts": "videos a month",
+  "flow.plan.fig.edited": "edited for you",
+  "flow.plan.fig.boosted": "boosted",
+  "flow.plan.fig.deals": "deals",
+  "flow.plan.fig.credits": "credits",
   "flow.plan.col.deals": "Max UGC deals",
   "flow.plan.col.posts": "Posts a day",
   "flow.plan.col.boosted": "Included boosted deals",
   "flow.plan.col.editing": "Editing done for you",
   "flow.plan.col.credits": "Credits a month",
+  // ⛳ WHAT THE TIER'S CREDITS DO TO **THEIR** MONTH, ON THE ROW THAT QUOTES
+  // THEM. Owner, 2026-09-04: *"it should tell a story about the creator's
+  // workflow and the potential"*.
+  //
+  // ⬅️ THE ROW READ "Credits a month 90 ✗" UNDER A BADGE SAYING RECOMMENDED,
+  // one line under a figure strip saying their month wants 300 credits. A
+  // visitor reads that as: the plan you picked for me does not cover my month.
+  // The story one beat earlier is different and true — 90 credits edit 22 of
+  // the 75 videos they asked for, and the rest they edit themselves or top up
+  // — so the row says THAT and the cross is gone. `{edits}` is
+  // `computePlanVideoDay(...).editedPerMonth`, the same figure the time bar's
+  // coverage is drawn from, so the two beats cannot quote different counts.
+  "flow.plan.creditsEdits": "Edits {edits} of your {asked}",
+  // The same line when the tier's own credits do not reach the whole ask.
+  // ⛔ NOT A FAILURE, AND NOT A GLYPH. `{credits}` is `recommendPack`'s answer
+  // to the shortfall — the same pack the spend bar draws as a pill one beat
+  // earlier — so a gap is a number with a way to close it.
+  "flow.plan.creditsEditsPack":
+    "Edits {edits} of your {asked}, +{credits} from a pack",
   "flow.plan.unlimited": "Unlimited",
   "flow.plan.none": "Not on this plan",
   "flow.plan.yes": "Included",
@@ -347,6 +375,22 @@ export const landingPricing = {
   // that Ripple, not the creator, is doing it.
   "flow.plan.boosted.what":
     "Our team warms up real phones and posts your video on {platforms} platforms at once.",
+  // ⛳ THE SAME EXPLAINER FOR SOMEBODY WHO ASKED FOR NONE OF IT (2026-09-04).
+  //
+  // Owner: *"dont overwhelm them, it should be easy to understand and
+  // intuitive"*. A visitor who answered "no boosted deals" was still shown the
+  // full diagram — their video, Ripple's phones, four platform marks, four
+  // credit badges and a per-video total — a picture explaining, in detail, a
+  // thing that is not in their month. So when they asked for none, the whole
+  // block is this ONE line. The `i` stays on the heading and the tooltip still
+  // holds what a boosted deal is, for the reader who wants it.
+  "flow.plan.boosted.notYours":
+    "Our phones warm up and post your video on {platforms} platforms, {credits} credits a video. You asked for none for now.",
+  // And when they DID ask: their own number, under the diagram that just
+  // explained what one costs. Both figures are derived — `needs.boosted` is
+  // their answer, `{credits}` is `recommendPlan(...).boostedCredits`, priced
+  // through the same table the ledger charges.
+  "flow.plan.boosted.yours": "{boosted} boosted a month, {credits} credits",
   // ⬅️ `.cost`, `.budget`, `.yours`, `.yoursNone` AND `.free` DELETED
   // 2026-09-04, ONE PASS AFTER THEY LANDED. Owner, reading the six-line block
   // they made: *"all this is too wordy it needs to be expressed with graphics
@@ -390,6 +434,13 @@ export const landingPricing = {
   // carries the proportion, so the label must never repeat it.
   "flow.plan.bar.edits": "{count} edits",
   "flow.plan.bar.boosted": "{count} boosted videos",
+  // ⛳ THE THIRD THING CREDITS PAY FOR, AND THE BAR NEVER DREW IT. A boosted
+  // DEAL past the tier's included count is charged monthly
+  // (`BOOSTED_CAMPAIGN_CREDITS_PER_MONTH`), and it is inside the figure the
+  // cards beat prints — so a month with a 4th boosted deal on PRO drew a bar
+  // that was quietly shorter than the number one beat later. Absent at zero,
+  // like every other segment.
+  "flow.plan.bar.deals": "{count} extra boosted deals",
   "flow.plan.bar.left": "Left over: {edits} more edits or {boosted} more boosted videos",
   // ⬅️ REPLACES `flow.plan.topUp` ("Add the {pack} pack ({credits} credits) to
   // cover the {short} you are short"), which was a sentence under the block.
@@ -418,6 +469,14 @@ export const landingPricing = {
   // lib/pricing/credit-breakdown.ts, "WHAT IS DELIBERATELY ABSENT").
   "flow.plan.credits.packs":
     "Need more? Credit packs get cheaper per credit the bigger the pack.",
+  // ⛳ THE BAR, WHEN THERE IS NOTHING TO DRAW (2026-09-04). Somebody who asked
+  // for no editing and no boosting spends no credits, and the bar drew one
+  // full segment of leftovers with a label about edits they never asked for —
+  // a picture of a budget being used, for a month that uses none. Owner:
+  // *"dont overwhelm them"*. One line instead, and it says the thing that
+  // actually applies to their month: the rail they ARE on is free.
+  "flow.plan.credits.nothing":
+    "Your month uses no credits. Normal posting is free.",
   // ⛳ THE FREE RAIL, AS ONE LINE WITH A CHECK. Owner: *"how you can post
   // normally to all platforms without warmup and editing for free up to
   // posting limit"*, *"and it doesn't cost any credits"*. `{posts}` is
@@ -506,13 +565,21 @@ export const landingPricing = {
   // below are those Nexts.
   "flow.result.next.plan": "Which plan fits",
   "flow.result.next.cards": "See all plans",
-  // The three beats' eyebrows. ⚠️ ONLY ONE IS NEW: beat one reuses
-  // `flow.progressResult` ("Your result") — the same words its landmark is
-  // already announced with — and beat three reuses `pricing.costEyebrow`
-  // ("And what it costs"), which is the label the cards already carry on the
-  // landing page. A third and fourth spelling of the same two labels is how
-  // the section starts contradicting itself.
+  // ⛳ THE THREE CHAPTER MARKS. Owner, 2026-09-04: *"for the typeform it should
+  // tell a story about the creator's workflow and the potential"*. A story has
+  // chapters and they say where you are, so the eyebrows now name the beat
+  // rather than the screen: where you are today and where Ripple takes you,
+  // then the plan, then the bill.
+  //
+  // ⬅️ BEAT ONE WAS `flow.progressResult` ("Your result") and beat three was
+  // `pricing.costEyebrow` ("And what it costs"). Both of those keys STAY where
+  // they are — `flow.progressResult` is still the progress rail's label and
+  // still beat one's landmark name, and `pricing.costEyebrow` is still the
+  // cards' own label on the landing page. What changed is only what is PRINTED
+  // above each beat, which is a different job from what a landmark announces.
+  "flow.result.jump": "Today, and with Ripple",
   "flow.result.plan": "Your plan",
+  "flow.result.cards": "What it costs",
 
   // ── BEAT ONE: THE REALISATION ──────────────────────────────────────────
   // Owner, 2026-09-04: *"The goal of the typeform is to make the creator

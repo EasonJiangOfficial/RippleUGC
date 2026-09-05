@@ -368,19 +368,19 @@ export const landing = {
     "{plan} bisa posting sampai {posts} sehari, cukup untuk {videos} sehari yang dibawanya untuk kamu.",
   "flow.plan.whyMax":
     "Kamu akan posting lebih dari {proPosts} sehari, batas Pro, jadi Max.",
-  "flow.plan.needPosts": "Kamu posting {posts} video sebulan, sekitar {perDay} sehari",
-  "flow.plan.needEdits": "{edits} di antaranya diedit untuk kamu oleh Ripple",
-  "flow.plan.needBoosted": "{boosted} di antaranya diposting lewat deal boosted ({deals} deal)",
-  "flow.plan.needDeals": "Deal UGC (kampanye brand yang kamu posting): {deals}",
-  "flow.plan.needCredits": "Sekitar {credits} kredit sebulan (kredit membayar editing dan deal boosted)",
-  "flow.plan.needEditsNone": "Tidak ada yang diedit untuk kamu",
-  "flow.plan.needBoostedNone": "Tidak perlu deal boosted",
-  "flow.plan.needCreditsNone": "Tidak perlu kredit",
+  "flow.plan.fig.posts": "video sebulan",
+  "flow.plan.fig.edited": "diedit untukmu",
+  "flow.plan.fig.boosted": "boosted",
+  "flow.plan.fig.deals": "deal",
+  "flow.plan.fig.credits": "kredit",
   "flow.plan.col.deals": "Maks. deal UGC",
   "flow.plan.col.posts": "Posting sehari",
   "flow.plan.col.boosted": "Deal boosted yang termasuk",
   "flow.plan.col.editing": "Editing dikerjakan untuk kamu",
   "flow.plan.col.credits": "Kredit sebulan",
+  "flow.plan.creditsEdits": "Mengedit {edits} dari {asked} videomu",
+  "flow.plan.creditsEditsPack":
+    "Mengedit {edits} dari {asked} videomu, +{credits} dari paket",
   "flow.plan.unlimited": "Tanpa batas",
   "flow.plan.none": "Tidak ada di paket ini",
   "flow.plan.yes": "Termasuk",
@@ -405,11 +405,16 @@ export const landing = {
     "Apa itu boosted deal",
   "flow.plan.boosted.what":
     "Tim kami menghangatkan HP asli lalu menayangkan video kamu di {platforms} platform sekaligus.",
+  "flow.plan.boosted.notYours":
+    "HP kami menghangatkan lalu menayangkan videomu di {platforms} platform, {credits} kredit per video. Untuk sekarang kamu tidak memilihnya.",
+  "flow.plan.boosted.yours": "{boosted} boosted sebulan, {credits} kredit",
   "flow.plan.creditsHeading":
     "Kredit dipakai untuk apa",
   "flow.plan.credits.packs":
     "Butuh lagi? Paket kredit makin besar, makin murah per kreditnya.",
 
+  "flow.plan.credits.nothing":
+    "Bulanmu tidak memakai kredit. Posting biasa gratis.",
   "flow.reveal.withEyebrow": "Yang kamu hasilkan dengan Ripple, di {plan}",
   "flow.reveal.delta": "{amount} lebih setiap bulan",
   "flow.reveal.eyebrow": "Yang kamu hasilkan hari ini, sebelum Ripple",
@@ -421,11 +426,13 @@ export const landing = {
   "flow.plan.maxEdits":
     "Max mengedit {edits} video lebih banyak per bulan untukmu dibanding Pro.",
   "flow.plan.proEnough":
-    "Max akan mengedit {edits} video lagi per bulan dan tetap hanya membawamu ke {videos} per hari, jadi Pro yang paling pas.",
+    "Max akan mengedit {edits} video lagi untukmu per bulan, tapi kamu tetap membuat {videos} per hari. Pro sudah cukup.",
   "flow.plan.noEditingTie":
     "Kamu tidak minta editing, jadi Pro dan Max mengembalikan waktu yang sama.",
+  "flow.result.jump": "Hari ini, dan dengan Ripple",
   "flow.result.plan":
     "Paket kamu",
+  "flow.result.cards": "Berapa biayanya",
   "flow.result.next.plan":
     "Paket mana yang pas",
   "flow.result.next.cards":
@@ -464,6 +471,7 @@ export const landing = {
     "{count} editan",
   "flow.plan.bar.boosted":
     "{count} video boosted",
+  "flow.plan.bar.deals": "{count} deal boosted tambahan",
   "flow.plan.bar.left":
     "Sisa: {edits} editan lagi atau {boosted} video boosted lagi",
   "flow.plan.bar.topUp":

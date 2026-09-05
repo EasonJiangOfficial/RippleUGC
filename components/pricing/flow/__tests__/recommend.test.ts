@@ -38,6 +38,7 @@ import {
 } from "@/lib/credits/packs";
 import {
   DAYS_PER_MONTH,
+  FLOW_DEFAULTS,
   MAX_UPLIFT_SHARE,
   PLAN_AUTOMATED_LEGS,
   computePlanVideoDay,
@@ -643,6 +644,87 @@ describe("the editing budget, and what it does to the pick", () => {
       SOLD_TIERS.length,
     );
     expect(out.uncappedVideosPerDay.pro).toBe(out.uncappedVideosPerDay.max);
+  });
+
+  it("⛳ SPLITS THE MONTH'S CREDITS, AND THE PARTS SUM TO THE FIGURE PRINTED", () => {
+    /*
+     * ⛳ ADDED 2026-09-04. The plan beat drew their month as a bar and the
+     * cards beat printed it as one figure, from two different derivations —
+     * and the bar's version never carried the extra-boosted-DEAL charge at
+     * all, so a month with a 4th boosted deal on PRO drew a bar quietly
+     * cheaper than the number one beat later said. `TierFit` carries the split
+     * now; this is the invariant that makes the two beats one claim.
+     */
+    const needs: PlanNeeds = { posted: 300, edited: 200, boosted: 90, deals: 4 };
+    const out = recommendPlan(needs, FLOW_DEFAULTS);
+    for (const row of out.tiers) {
+      expect(
+        row.creditsForEdits + row.creditsForBoosted + row.creditsForDeals,
+        row.tier,
+      ).toBe(row.creditsNeeded);
+      // ⛔ EACH PART IS PRICED THROUGH THE SAME TABLE THE LEDGER CHARGES.
+      const usage = estimateCreditsFor({
+        premiumPosts: needs.boosted,
+        edits: needs.edited,
+        platforms: BOOSTED_PLATFORMS,
+      });
+      expect(row.creditsForEdits).toBe(usage.editCredits);
+      expect(row.creditsForBoosted).toBe(usage.postCredits);
+      expect(row.creditsForDeals).toBe(
+        Math.max(0, out.boostedDeals - row.boostedIncluded) *
+          BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+      );
+      // Never negative, and never more than the tier includes.
+      expect(row.creditsLeft).toBe(
+        Math.max(0, row.creditsIncluded - row.creditsNeeded),
+      );
+    }
+    // At least one tier really is charged for an extra deal here, or the
+    // assertion above would be vacuous.
+    expect(
+      out.tiers.some((row) => row.creditsForDeals > 0),
+      "no tier is charged for an extra boosted deal — pick a harder answer set",
+    ).toBe(true);
+  });
+
+  it("⛳ carries what each tier ACTUALLY edits, off the one model that decides it", () => {
+    /*
+     * The fit table's credits row says "90 included, edits 22 of your 75", and
+     * `{edits}` must be beat one's own figure rather than a second count.
+     * ⛔ `computePlanVideoDay(...).editedPerMonth` is the source — the same
+     * number the time bar's edit-leg coverage is drawn from.
+     */
+    const needs: PlanNeeds = { posted: 150, edited: 75, boosted: 0, deals: 2 };
+    const out = recommendPlan(needs, FLOW_DEFAULTS);
+    for (const row of out.tiers) {
+      expect(row.editedPerMonth, row.tier).toBe(
+        computePlanVideoDay(
+          FLOW_DEFAULTS,
+          row.tier,
+          planEditingBudget(needs, row.tier),
+        ).editedPerMonth,
+      );
+    }
+    // ⚠️ AND THE ANSWER IS ZERO WITHOUT THE EARNINGS HALF, not a guess. There
+    // is no month to measure the editing against, and inventing one is how the
+    // deleted growth band worked.
+    for (const row of recommendPlan(needs).tiers) {
+      expect(row.editedPerMonth, row.tier).toBe(0);
+    }
+  });
+
+  it("⛳ every tier carries the pack that closes ITS OWN gap", () => {
+    // The recommendation's `topUp` is the pick's row, not a fourth derivation.
+    const needs: PlanNeeds = { posted: 300, edited: 300, boosted: 120, deals: 3 };
+    const out = recommendPlan(needs, FLOW_DEFAULTS);
+    const pick = out.tiers.find((row) => row.tier === out.recommended)!;
+    expect(out.topUp).toBe(pick.topUp);
+    expect(out.shortfall).toBe(pick.shortfall);
+    for (const row of out.tiers) {
+      expect(row.topUp, row.tier).toEqual(
+        row.shortfall > 0 ? recommendPack(row.shortfall) : null,
+      );
+    }
   });
 
   it("prices the boosted half across every platform Ripple posts to", () => {

@@ -112,14 +112,48 @@ function ink(percent: number): string {
  * would draw a full-width bar for a ten-minute video and say the opposite of
  * what the graphic is for.
  *
- * ⚠️ THE MINUTE LABEL LIVES IN THE LEGEND, NOT IN THE SEGMENT. A five-minute
- * leg of a twenty-minute video is 25% of the bar, which at 390px is ~70px and
- * fine — but a one-minute leg is 14px and would clip its own number. The
- * legend carries name + minutes once, at a size that is always legible, and
- * the bar carries proportion. `title` puts the pair back on hover for a
- * pointer user, and `aria-hidden` keeps the bar out of the a11y tree because
- * the legend already said all of it.
+ * ⛳ THE LEGEND ROW IS DELETED, AND THE LABELS SIT ON THE SEGMENTS (2026-09-04).
+ *
+ * It carried a four-item key — "Find ideas 10 min / Film 10 min / Edit 15 min
+ * / Warm up and post 10 min" — over a bar whose segments were unlabelled, so
+ * reading the graphic meant matching four swatches to four slices and holding
+ * the pairs in your head. Owner: *"everything should be understandable to the
+ * creator, the graphics and everything ... it should be easy to understand and
+ * intuitive"*. A chart you have to decode with a key is the opposite of that.
+ *
+ * ⚠️ EVERY LABEL IS **ABOVE** THE BAR ON A LEADER, NOT INSIDE THE SEGMENT, and
+ * that is the whole reason this reads at 390 as well as at 1440. A label
+ * inside its slice is legible only while the slice is wide, and the widths are
+ * the visitor's own answers: a two-minute leg of a 62-minute video is 3% of
+ * the bar, which is 11px on a phone and 29px on a desktop. Neither fits "Film
+ * 2 min", and a rule that puts SOME labels inside and some outside has to
+ * decide the threshold at a width CSS does not know. Anchored above, on a
+ * hairline leader that lands exactly on the segment's own boundary, a label is
+ * never clipped at any width and the mapping is still unambiguous.
+ *
+ * ⚠️ THE LABELS ALTERNATE BETWEEN TWO ROWS, for the same reason. Four labels
+ * across one line collide the moment two adjacent legs are both short; on two
+ * staggered rows only every OTHER label competes for horizontal space, which
+ * four legs cannot exhaust.
+ *
+ * ⚠️ AND A LABEL PAST {@link LABEL_FLIP_SHARE} IS ANCHORED TO ITS SEGMENT'S
+ * **END** rather than its start, so the last leg's label cannot run off the
+ * right edge of the bar. That is the one asymmetry, and it is what "never
+ * clipped" costs.
+ *
+ * `aria-hidden` still keeps the bar itself out of the a11y tree: the labels
+ * are real text above it and `flow.jump.timeSummary` states the totals.
  */
+
+/**
+ * The share past which a label is anchored to its segment's END.
+ *
+ * ⛳ A LAYOUT BOUND, NOT A RATE. A label anchored to a start at 87% of the bar
+ * grows rightwards out of the graphic; anchored to that segment's end it grows
+ * leftwards into it. Two thirds is where the longest of the four labels stops
+ * fitting to the right of its own start on the narrowest supported width.
+ */
+const LABEL_FLIP_SHARE = 66;
 export function TimeSplit({
   t,
   legs,
@@ -246,38 +280,110 @@ export function TimeSplit({
     </div>
   );
 
+  /**
+   * Where each leg starts and ends along the bar, as a percentage of the whole
+   * video. ⛔ THE SAME PROPORTIONS THE BAR ITSELF FLEXES BY — one arithmetic
+   * for the ink and the labels, so a leader can never point between two legs.
+   */
+  const total = legs.reduce((sum, l) => sum + l.minutes, 0);
+  let run = 0;
+  const marks = legs.map(({ leg, minutes }, i) => {
+    const start = total > 0 ? (run / total) * 100 : 0;
+    run += minutes;
+    return {
+      leg,
+      minutes,
+      start,
+      end: total > 0 ? (run / total) * 100 : 0,
+      // Alternating rows: only every other label competes for width.
+      lower: i % 2 === 1,
+    };
+  });
+
   return (
     <div data-flow-timesplit="">
-      {/* The key. Name and minutes once, at a size that never clips. */}
-      <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
-        {legs.map(({ leg, minutes }) => (
-          <li
-            key={leg}
-            className="nums flex flex-wrap items-baseline gap-x-2 text-body-sm text-[var(--loud-muted)]"
-          >
-            <span
-              aria-hidden="true"
-              className="h-2.5 w-2.5 shrink-0 self-center"
-              style={{
-                background: leg === "film" ? ink(92) : ink(45),
-                outline:
-                  (coverage[leg] ?? 0) >= CLAIM_MIN_SHARE
-                    ? `1px solid var(--loud-link)`
-                    : undefined,
-              }}
-            />
-            <span className="text-[var(--loud-text)]">{t(LEG_LABEL[leg])}</span>
-            <span dir="ltr">{t("flow.jump.minutes", { minutes })}</span>
-          </li>
-        ))}
-      </ul>
-
       <div className="mt-5 flex flex-col gap-4">
-        <Row
-          label={t("flow.jump.rowToday")}
-          minutes={todayMinutes}
-          hollow={false}
-        />
+        {/* ═══ THE LABELS, ANCHORED TO THE TODAY ROW'S OWN SEGMENTS ═════════
+            One block with the label layer and the bar, so the leaders land on
+            the boundaries rather than near them. The label layer is `relative`
+            and each label is absolutely placed at its segment's edge. */}
+        {/* ⚠️ `items-end` PLUS A BOTTOM PAD ON THE LABEL PAIR, not
+            `items-center`: the flex line is the label layer AND the bar, so
+            centring would float the row's name half a label-layer above the
+            bar it names. The pad is half the bar's height less half a line. */}
+        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-end sm:gap-4">
+          {/* ⚠️ THE PAD IS ON THE TWO `p`s, NOT ON THIS WRAPPER: at `sm` the
+              wrapper is `display: contents` and has no box of its own to pad. */}
+          <div className="flex items-baseline justify-between gap-3 sm:contents">
+            <p className="text-body-sm text-[var(--loud-muted)] sm:w-[7.5rem] sm:shrink-0 sm:pb-3.5">
+              {t("flow.jump.rowToday")}
+            </p>
+            <p
+              className="nums text-body-sm font-semibold text-[var(--loud-text)] sm:order-last sm:w-[4.5rem] sm:shrink-0 sm:pb-3.5 sm:text-end"
+              dir="ltr"
+            >
+              {t("flow.jump.minutes", { minutes: todayMinutes })}
+            </p>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div
+              data-flow-timelabels=""
+              className="relative h-[3.25rem] w-full"
+            >
+              {marks.map(({ leg, minutes, start, end, lower }) => {
+                const flip = start >= LABEL_FLIP_SHARE;
+                return (
+                  <div
+                    key={leg}
+                    className="absolute bottom-0 top-0"
+                    style={
+                      flip
+                        ? { insetInlineEnd: `${100 - end}%` }
+                        : { insetInlineStart: `${start}%` }
+                    }
+                  >
+                    <p
+                      /* ⚠️ A SIZE DOWN BELOW `sm`, AND IT IS A MEASUREMENT.
+                         At 390 the bar is ~350px and "Warm up and post 20 min"
+                         is 178px at `body-sm`: on the answer set with a
+                         two-minute film leg its neighbour on the lower row
+                         overlapped it by 12px. At `micro` (with the token's
+                         caps tracking cancelled — these are sentence-case
+                         labels, not eyebrows) the same label is ~150px and the
+                         tightest pair on any of the three proof sets clears by
+                         26px. ⛔ Measured with Playwright at 390 and 1440, not
+                         estimated: `typeform-story/*-bar.json`. */
+                      className={`nums whitespace-nowrap text-micro leading-tight tracking-normal sm:text-body-sm ${
+                        flip ? "text-end" : ""
+                      }`}
+                      style={{ paddingTop: lower ? "1.5rem" : undefined }}
+                    >
+                      <span className="text-[var(--loud-text)]">
+                        {t(LEG_LABEL[leg])}
+                      </span>{" "}
+                      <span className="text-[var(--loud-muted)]" dir="ltr">
+                        {t("flow.jump.minutes", { minutes })}
+                      </span>
+                    </p>
+                    {/* The leader. A hairline from under the label to the top
+                        of the bar, on the segment's own edge. */}
+                    <span
+                      aria-hidden="true"
+                      className={`absolute bottom-0 ${
+                        flip ? "end-0" : "start-0"
+                      }`}
+                      style={{
+                        top: lower ? "2.75rem" : "1.25rem",
+                        borderInlineStart: `1px solid var(--loud-hairline)`,
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <Bar hollow={false} />
+          </div>
+        </div>
         <Row
           label={t("flow.jump.rowPlan", { plan: planName })}
           minutes={planMinutes}
@@ -425,6 +531,72 @@ export function VideosADay({
         );
       })}
     </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   BEAT THREE (a) — THE MONTH THEY DESCRIBED, AS FIGURES
+   ══════════════════════════════════════════════════════════════════════════ */
+
+export interface AnswerFigure {
+  key: string;
+  /** Their own number, already formatted. */
+  value: string;
+  /** One short noun phrase. ⛔ Never a sentence, never a parenthesis. */
+  label: string;
+}
+
+/**
+ * The five answers, as five figures.
+ *
+ * ⬅️ WAS FIVE BORDERED CHIPS, EACH A WHOLE SENTENCE (2026-09-04): "You post
+ * 150 videos a month, about 5 a day", "75 of them edited for you by Ripple",
+ * "No boosted deals needed", "UGC deals (brand campaigns you post for): 2",
+ * "About 300 credits a month (credits pay for editing and boosted deals)". At
+ * 1440 that is a paragraph cut into boxes; at 390 it is five stacked
+ * paragraphs, one of them three lines long, above the thing the reader came
+ * for. Owner, 2026-09-04: *"everything should be understandable to the
+ * creator, the graphics and everything, dont overwhelm them, it should be easy
+ * to understand and intuitive"*.
+ *
+ * ⚠️ THE DISPLAY FACE IS ALLOWED HERE, and it is the one place on this beat
+ * that gets it: these are the visitor's OWN numbers, echoed back, and the
+ * whole point of the strip is that they are recognisable at a glance rather
+ * than read. Same idiom as {@link VideosADay} one beat earlier, deliberately.
+ *
+ * ⛔ NO EXPLANATIONS IN THE STRIP. What a boosted deal is, what a UGC deal is
+ * and what credits pay for were all just explained on the beat before this
+ * one, as pictures. Repeating them in a parenthesis is the reiteration the
+ * owner keeps cutting.
+ *
+ * ⚠️ THREE ACROSS AT 390, FIVE AT `sm`. Five figures on a phone row is a 78px
+ * column, in which "videos a month" wraps to three lines; three across is
+ * 110px and two rows, which is what the strip was asked to do.
+ */
+export function AnswerFigures({
+  figures,
+}: {
+  figures: readonly AnswerFigure[];
+}) {
+  return (
+    <ul
+      data-flow-answers=""
+      className="mt-7 grid grid-cols-3 gap-x-4 gap-y-5 sm:grid-cols-5"
+    >
+      {figures.map((f) => (
+        <li key={f.key} data-answer-figure={f.key}>
+          <p
+            className="nums font-display font-[700] leading-[0.9] tracking-[-0.02em] text-[clamp(1.75rem,3.2vw,2.5rem)] text-[var(--loud-text)]"
+            dir="ltr"
+          >
+            {f.value}
+          </p>
+          <p className="mt-1 text-body-sm leading-tight text-[var(--loud-muted)]">
+            {f.label}
+          </p>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -633,9 +805,23 @@ export function BoostedDiagram({
    ══════════════════════════════════════════════════════════════════════════ */
 
 export interface CreditSegment {
-  key: "edits" | "boosted" | "left";
+  /**
+   * ⛳ `"deals"` ADDED 2026-09-04. A boosted DEAL past the tier's included
+   * count is charged monthly, and it is inside the one figure the cards beat
+   * prints as "what your month uses" — so a bar without it drew a month
+   * visibly cheaper than the number one beat later.
+   */
+  key: "edits" | "boosted" | "deals" | "left";
   credits: number;
   label: string;
+}
+
+/** The one place a segment's ink is decided. Used by the bar and its key. */
+function segmentInk(key: CreditSegment["key"]): string {
+  if (key === "left") return ink(24);
+  if (key === "edits") return "var(--loud-link)";
+  if (key === "boosted") return ink(56);
+  return ink(38);
 }
 
 /**
@@ -745,12 +931,7 @@ export function CreditSpend({
                     flexBasis: 0,
                     minWidth: "2px",
                     borderInlineEnd: `1px solid var(--loud)`,
-                    background:
-                      s.key === "left"
-                        ? ink(24)
-                        : s.key === "edits"
-                          ? "var(--loud-link)"
-                          : ink(56),
+                    background: segmentInk(s.key),
                   }}
                 />
               ))}
@@ -784,14 +965,7 @@ export function CreditSpend({
                 <span
                   aria-hidden="true"
                   className="mt-[0.45em] h-2.5 w-2.5 shrink-0"
-                  style={{
-                    background:
-                      s.key === "left"
-                        ? ink(24)
-                        : s.key === "edits"
-                          ? "var(--loud-link)"
-                          : ink(56),
-                  }}
+                  style={{ background: segmentInk(s.key) }}
                 />
                 {s.label}
               </li>

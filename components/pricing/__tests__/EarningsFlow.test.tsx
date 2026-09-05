@@ -641,6 +641,28 @@ describe("the reveal", () => {
     // And the legs Ripple takes are the plan's own, never a hard-coded set.
     expect(PLAN_AUTOMATED_LEGS[rec.recommended]).not.toContain("film");
     expect(text).toMatch(/Ripple does this/i);
+
+    /*
+     * ⛳ AND THE LEGEND ROW IS GONE (2026-09-04). The four legs used to be a
+     * KEY above an unlabelled bar, so reading the graphic meant matching four
+     * swatches to four slices. Owner: *"everything should be understandable to
+     * the creator, the graphics and everything ... it should be easy to
+     * understand and intuitive"*. Every label sits on its own segment now, on
+     * a leader, inside the label layer — which is what this asserts: the leg
+     * names are INSIDE `[data-flow-timelabels]`, not in a list beside it.
+     */
+    const labels = graphic.querySelector("[data-flow-timelabels]");
+    expect(labels).not.toBeNull();
+    for (const leg of VIDEO_LEGS) {
+      expect(labels!.textContent).toContain(
+        `${FLOW_DEFAULTS.minutesPerLeg[leg]} min`,
+      );
+    }
+    // ⛔ NO SECOND COPY OF THE LEGS ANYWHERE IN THE GRAPHIC. A key that
+    // survived beside the labels would be the wordiness this replaced.
+    expect(graphic.querySelector("ul")).toBeNull();
+    // One label per leg, and each one carries its own minutes.
+    expect(labels!.children).toHaveLength(VIDEO_LEGS.length);
   });
 
   it("⛳ DRAWS today against all three plans, which is what replaced the boxes", () => {
@@ -887,8 +909,16 @@ describe("the reveal", () => {
       "max",
       planEditingBudget(proNeeds, "max"),
     ).videosPerDay;
+    /*
+     * ⛳ REWORDED 2026-09-04, SAME TWO NUMBERS. It read "Max would edit N more
+     * a month and still only get you to M a day, so Pro is the buy." Read once
+     * as the creator, "still only get you to" is a put-down of a tier we also
+     * sell, in the one sentence whose job is to make the cheaper plan feel
+     * like enough. Owner: *"everything should be understandable to the
+     * creator"*. The gap is still named and it still lands on PRO.
+     */
     expect(onPro.container.textContent).toContain(
-      `Max would edit ${proExtra} more a month and still only get you to ${proMaxDay} a day, so Pro is the buy.`,
+      `Max would edit ${proExtra} more for you a month, but you would still make ${proMaxDay} a day. Pro is enough.`,
     );
     // ⛔ AND THE FALSE GENERAL CLAIM IS NOT ANYWHERE NEAR IT.
     expect(onPro.container.textContent).not.toContain("For the month you described");
@@ -904,8 +934,15 @@ describe("the reveal", () => {
      * the diagram, the credit tiles and the recommender all read; pinning a
      * literal here would be the second platform list the constant exists to
      * prevent.
+     *
+     * ⛳ THE ANSWER SET IS EXPLICIT NOW, AND THAT IS THE NEW RULING RATHER THAN
+     * a convenience: `NEED_DEFAULTS` asks for NO boosting, and the diagram is
+     * no longer drawn for a month that has none of it (owner, 2026-09-04:
+     * *"dont overwhelm them"*). Rendered at the defaults this asserted the
+     * marks of a graphic the visitor should never have been shown.
      */
-    const { container } = render(<EarningsFlow />);
+    const needs: PlanNeeds = { posted: 150, edited: 10, boosted: 15, deals: 2 };
+    const { container } = render(<EarningsFlow initialNeeds={needs} />);
     advanceToPlanBeat();
     const diagram = container.querySelector("[data-flow-boosted-diagram]")!;
     const text = diagram.textContent ?? "";
@@ -920,7 +957,7 @@ describe("the reveal", () => {
     );
     expect(text).toContain(`${formatCredits(credits.perBoostedVideo)} credits a video`);
     // …and the recommender prices the same month against the same count.
-    expect(recommendPlan(NEED_DEFAULTS, FLOW_DEFAULTS).platforms).toBe(
+    expect(recommendPlan(needs, FLOW_DEFAULTS).platforms).toBe(
       BOOSTED_PLATFORMS,
     );
   });
@@ -1165,11 +1202,46 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
         .querySelector(`[data-tier-fit="${rec.recommended}"]`)
         ?.getAttribute("data-recommended"),
     ).toBe("true");
-    // ⛔ FIVE CHIPS, NEVER SIX: they restate the five plan questions and
-    // nothing the visitor did not answer.
+    /*
+     * ⛳ FIVE FIGURES, NEVER SIX — AND THEY ARE FIGURES NOW, NOT SENTENCES.
+     *
+     * ⬅️ THEY WERE FIVE BORDERED CHIPS, each a whole sentence: "You post 150
+     * videos a month, about 5 a day", "No boosted deals needed", "UGC deals
+     * (brand campaigns you post for): 2", "About 300 credits a month (credits
+     * pay for editing and boosted deals)". Owner, 2026-09-04: *"everything
+     * should be understandable to the creator, the graphics and everything,
+     * dont overwhelm them, it should be easy to understand and intuitive"*.
+     *
+     * ⚠️ "about {perDay} a day" WENT WITH THEM, and that is deliberate rather
+     * than lost: beat one's hero is that same day, in the largest type on the
+     * chapter, two screens earlier.
+     */
+    const figures = container.querySelectorAll("[data-answer-figure]");
+    expect(figures).toHaveLength(5);
     expect(
-      container.querySelectorAll("[data-flow-result='cards'] ul li").length,
-    ).toBeGreaterThanOrEqual(5);
+      [...figures].map((f) => f.getAttribute("data-answer-figure")),
+    ).toEqual(["posts", "edited", "boosted", "deals", "credits"]);
+    // Every value is the visitor's own answer, echoed back as a bare number.
+    const figure = (key: string) =>
+      container.querySelector(`[data-answer-figure="${key}"]`)!.textContent!;
+    // ⚠️ GROUPED, all five of them. Read back at 390 the strip printed "1500"
+    // beside "3,120" — the credits went through `formatCredits` and the four
+    // answers through `String`. Five figures in one row are one number format.
+    expect(figure("posts")).toContain(rec.needs.posted.toLocaleString("en-US"));
+    expect(figure("edited")).toContain(rec.needs.edited.toLocaleString("en-US"));
+    expect(figure("boosted")).toContain(rec.needs.boosted.toLocaleString("en-US"));
+    expect(figure("deals")).toContain(rec.needs.deals.toLocaleString("en-US"));
+    expect(figure("credits")).toContain(formatCredits(pick.creditsNeeded));
+    /*
+     * ⛔ AND NO LABEL IS A SENTENCE. The failure this replaces is a paragraph
+     * cut into boxes, so the rule is on the SHAPE: a label is a short noun
+     * phrase, it carries no parenthesis and no full stop.
+     */
+    for (const f of figures) {
+      const label = f.querySelector("p:last-child")!.textContent!;
+      expect(label.length, label).toBeLessThanOrEqual(20);
+      expect(label, label).not.toMatch(/[().]/);
+    }
   });
   it("offers the top-up pack, as a pill on the end of the credit bar", () => {
     /*
@@ -1280,6 +1352,190 @@ describe("⛳ THE RECOMMENDATION ON THE REVEAL", () => {
     expect(container.textContent).toMatch(/Normal posting is free/i);
     expect(container.textContent).toContain(String(credits.freePostsPerDay));
   });
+  it("⛔ THE RECOMMENDED COLUMN NEVER CARRIES A CROSS", () => {
+    /*
+     * ⬅️ THE DEFECT, READ OFF THE BUILT SCREEN 2026-09-04. The PRO card,
+     * badged RECOMMENDED, printed "Credits a month 90 ✗" one line under a
+     * strip saying the visitor's month wants 300 credits. A visitor reads
+     * that as: the plan you picked for me does not cover my month. The screen
+     * was arguing against its own answer.
+     *
+     * Owner, on the chapter: *"for the typeform it should tell a story about
+     * the creator's workflow and the potential"*. A story does not contradict
+     * itself two paragraphs apart.
+     *
+     * ⛳ THE RULE THAT FIXES IT IS STRUCTURAL, NOT COSMETIC. The cross means
+     * exactly one thing now — "this tier does not offer it, and you asked for
+     * it" — and only LITE can print those words, because `RECOMMENDABLE_TIERS`
+     * is PRO and MAX and both route to the editors, hold credits and may
+     * boost. A row the tier DOES offer but that their month outgrows shows the
+     * number and no glyph: it is a size, not a failure.
+     */
+    const sets: PlanNeeds[] = [
+      { posted: 150, edited: 75, boosted: 0, deals: 2 },
+      { posted: 900, edited: 900, boosted: 0, deals: 2 },
+      { posted: 1500, edited: 750, boosted: 60, deals: 1 },
+      { posted: 150, edited: 0, boosted: 0, deals: 1 },
+      { posted: 300, edited: 300, boosted: 120, deals: 3 },
+    ];
+    for (const needs of sets) {
+      const { container, unmount } = runToCards(needs);
+      const rec = recommendPlan(needs, FLOW_DEFAULTS);
+      const column = container.querySelector(
+        `[data-tier-fit="${rec.recommended}"]`,
+      )!;
+      expect(column.getAttribute("data-recommended")).toBe("true");
+      const crosses = [...column.querySelectorAll("svg")].filter(
+        (g) => g.getAttribute("aria-label") === "Does not cover your month",
+      );
+      expect(
+        crosses.map((g) => g.parentElement?.textContent),
+        `${rec.recommended} on ${JSON.stringify(needs)}`,
+      ).toEqual([]);
+      // ⛔ AND THE GLYPH IS NOT MERELY HIDDEN ON THE PICK: wherever a cross
+      // does appear, the words beside it say the tier does not offer the thing.
+      for (const other of container.querySelectorAll("[data-tier-fit]")) {
+        for (const g of other.querySelectorAll("svg")) {
+          if (g.getAttribute("aria-label") !== "Does not cover your month") continue;
+          expect(g.parentElement?.textContent).toContain("Not on this plan");
+        }
+      }
+      unmount();
+    }
+  });
+
+  it("⛳ ONE NUMBER FOR WHAT THEIR MONTH USES, THE SAME ON BOTH BEATS", () => {
+    /*
+     * The plan beat draws their month as a credit bar; the cards beat prints
+     * it as a figure. They were two derivations — the bar re-computed its
+     * segments from `creditBreakdown` and never carried the extra-boosted-deal
+     * charge at all — so the picture and the number could disagree about the
+     * same month. `TierFit` carries the split now and both beats read it.
+     */
+    const needs: PlanNeeds = { posted: 300, edited: 200, boosted: 90, deals: 4 };
+    const rec = recommendPlan(needs, FLOW_DEFAULTS);
+    const pick = rec.tiers.find((row) => row.tier === rec.recommended)!;
+    const { container } = runWith(needs);
+    const onPlanBeat = container
+      .querySelector("[data-credits-used]")!
+      .getAttribute("data-credits-used");
+    fireEvent.click(screen.getByRole("button", { name: /See all plans/i }));
+    const onCardsBeat = container
+      .querySelector("[data-credits-used]")!
+      .getAttribute("data-credits-used");
+    expect(onPlanBeat).toBe(onCardsBeat);
+    expect(onCardsBeat).toBe(String(pick.creditsNeeded));
+    // …and the figure the reader actually sees is that number, formatted.
+    expect(
+      container.querySelector('[data-answer-figure="credits"]')?.textContent,
+    ).toContain(formatCredits(pick.creditsNeeded));
+    // ⛔ THE SPLIT SUMS TO IT. A bar drawn from parts that do not add up to
+    // the printed figure is the defect in a different costume.
+    expect(
+      pick.creditsForEdits + pick.creditsForBoosted + pick.creditsForDeals,
+    ).toBe(pick.creditsNeeded);
+  });
+
+  it("⛳ says what the tier's credits DO to their month, instead of crossing it out", () => {
+    /*
+     * The story upstream is true and the row now tells it: PRO's 90 credits
+     * edit 22 of the 75 videos they asked for, and a pack covers the rest.
+     * ⛔ `{edits}` is `computePlanVideoDay(...).editedPerMonth` — beat one's
+     * own coverage figure — so the two beats cannot quote different counts.
+     */
+    const needs: PlanNeeds = { posted: 150, edited: 75, boosted: 0, deals: 2 };
+    const { container } = runToCards(needs);
+    const rec = recommendPlan(needs, FLOW_DEFAULTS);
+    for (const tier of ["pro", "max"] as const) {
+      const row = rec.tiers.find((r) => r.tier === tier)!;
+      const edited = computePlanVideoDay(
+        FLOW_DEFAULTS,
+        tier,
+        planEditingBudget(needs, tier),
+      ).editedPerMonth;
+      expect(row.editedPerMonth).toBe(edited);
+      const note = container.querySelector(
+        `[data-tier-fit="${tier}"] [data-credits-note]`,
+      )!.textContent!;
+      expect(note).toContain(`Edits ${edited} of your ${needs.edited}`);
+      // A shortfall is a pack, never a failure glyph.
+      expect(row.shortfall).toBeGreaterThan(0);
+      expect(note).toContain(`+${row.topUp!.credits} from a pack`);
+      expect(note).not.toMatch(/\$/);
+    }
+    // ⛔ AND LITE, WHICH HAS NO CREDITS AT ALL, SAYS SO IN WORDS RATHER THAN
+    // PRINTING "0". A bare zero in a column of real numbers reads as an
+    // allowance that ran out, not as a tier that never had one.
+    const lite = container.querySelector('[data-tier-fit="lite"]')!.textContent!;
+    expect(lite).toContain("Not on this plan");
+    expect(
+      container.querySelector('[data-tier-fit="lite"] [data-credits-note]'),
+    ).toBeNull();
+  });
+
+  it("⛳ explains a boosted deal only when it is IN their month", () => {
+    /*
+     * Owner, 2026-09-04: *"dont overwhelm them, it should be easy to
+     * understand and intuitive"*. A visitor who answered "no boosted deals"
+     * was shown the whole diagram — six nodes, four brand marks, four credit
+     * badges and a total pill — explaining, in detail, a thing that is not in
+     * their month. It is one line with the `i` now, and the tooltip still
+     * holds the rest.
+     */
+    const none: PlanNeeds = { posted: 150, edited: 75, boosted: 0, deals: 2 };
+    const off = runWith(none);
+    expect(
+      off.container.querySelector("[data-flow-boosted-diagram]"),
+    ).toBeNull();
+    const line = off.container.querySelector("[data-flow-boosted]")!.textContent!;
+    // The one line still says what it is, what it costs, and that they said no.
+    expect(line).toContain(`${recommendPlan(none, FLOW_DEFAULTS).platforms} platforms`);
+    expect(line).toContain(
+      `${formatCredits(creditBreakdown("PRO").perBoostedVideo)} credits a video`,
+    );
+    expect(line).toMatch(/asked for none/i);
+    // ⛔ The `i` is NOT dropped with the diagram — it is what holds the rest.
+    expect(
+      off.container.querySelector(
+        '[data-flow-boosted] [data-testid="boosted-tip-trigger"]',
+      ),
+    ).not.toBeNull();
+    off.unmount();
+
+    // …and a month that DOES boost keeps the diagram, plus its own figure.
+    const some: PlanNeeds = { posted: 1500, edited: 750, boosted: 60, deals: 1 };
+    const on = runWith(some);
+    const rec = recommendPlan(some, FLOW_DEFAULTS);
+    expect(on.container.querySelector("[data-flow-boosted-diagram]")).not.toBeNull();
+    const yours = on.container.querySelector("[data-flow-boosted-yours]")!.textContent!;
+    expect(yours).toContain(String(some.boosted));
+    expect(yours).toContain(formatCredits(rec.boostedCredits));
+    expect(rec.boostedCredits).toBeGreaterThan(0);
+  });
+
+  it("⛳ a month that spends no credits gets ONE LINE, not a full bar", () => {
+    /*
+     * Somebody who asked for no editing and no boosting buys neither, so the
+     * spend bar drew a single full segment of LEFTOVERS labelled with edits
+     * they never asked for: a picture of a budget in use, for a month that
+     * uses none.
+     *
+     * ⚠️ THE TEST IS `creditsNeeded`, NOT two answer fields. A boosted DEAL
+     * past the tier's included count also spends, and a condition written on
+     * `edited === 0 && boosted === 0` would have missed it.
+     */
+    const needs: PlanNeeds = { posted: 150, edited: 0, boosted: 0, deals: 1 };
+    const rec = recommendPlan(needs, FLOW_DEFAULTS);
+    expect(rec.tiers.find((r) => r.tier === rec.recommended)!.creditsNeeded).toBe(0);
+    const { container } = runWith(needs);
+    const spend = container.querySelector("[data-flow-credit-spend]")!;
+    // The two unit-price tiles stay: they are what a credit IS.
+    expect(spend.querySelector('[data-credit-tile="edit"]')).not.toBeNull();
+    // The bar and every segment are gone.
+    expect(spend.querySelectorAll("[data-credit-segment]")).toHaveLength(0);
+    expect(container.textContent).toMatch(/Your month uses no credits/i);
+  });
+
   it("names the PRICE of the tier it recommends, and only that tier's", () => {
     const needs: PlanNeeds = { posted: 150, edited: 10, boosted: 15, deals: 2 };
     const { container } = runWith(needs);

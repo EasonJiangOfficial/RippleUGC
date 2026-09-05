@@ -351,19 +351,19 @@ export const landing = {
     "{plan} روزانہ {posts} تک پوسٹ کرتا ہے، جو آپ کے روزانہ {videos} کو پورا کر دیتا ہے۔",
   "flow.plan.whyMax":
     "آپ روزانہ {proPosts} سے زیادہ پوسٹ کریں گے، جو Pro کی حد ہے، اس لیے Max۔",
-  "flow.plan.needPosts": "آپ مہینے میں {posts} ویڈیوز پوسٹ کرتے ہیں، یعنی دن میں تقریباً {perDay}",
-  "flow.plan.needEdits": "ان میں سے {edits} Ripple آپ کے لیے ایڈٹ کرے گا",
-  "flow.plan.needBoosted": "ان میں سے {boosted} بوسٹڈ ڈیلز پر پوسٹ ہوں گی ({deals} ڈیلز)",
-  "flow.plan.needDeals": "UGC ڈیلز (برانڈ کیمپینز جن کے لیے آپ پوسٹ کرتے ہیں): {deals}",
-  "flow.plan.needCredits": "مہینے میں تقریباً {credits} کریڈٹس (کریڈٹس سے ایڈیٹنگ اور بوسٹڈ ڈیلز کی ادائیگی ہوتی ہے)",
-  "flow.plan.needEditsNone": "ان میں سے کوئی ایڈٹ نہیں ہوگی",
-  "flow.plan.needBoostedNone": "بوسٹڈ ڈیل کی ضرورت نہیں",
-  "flow.plan.needCreditsNone": "کریڈٹس کی ضرورت نہیں",
+  "flow.plan.fig.posts": "ویڈیوز ہر مہینے",
+  "flow.plan.fig.edited": "آپ کے لیے ایڈٹ",
+  "flow.plan.fig.boosted": "بوسٹڈ",
+  "flow.plan.fig.deals": "ڈیلز",
+  "flow.plan.fig.credits": "کریڈٹس",
   "flow.plan.col.deals": "زیادہ سے زیادہ UGC ڈیلز",
   "flow.plan.col.posts": "روزانہ پوسٹس",
   "flow.plan.col.boosted": "شامل بوسٹڈ ڈیلز",
   "flow.plan.col.editing": "آپ کے لیے ایڈیٹنگ",
   "flow.plan.col.credits": "مہینے کے کریڈٹس",
+  "flow.plan.creditsEdits": "آپ کی {asked} میں سے {edits} ایڈٹ کرتا ہے",
+  "flow.plan.creditsEditsPack":
+    "آپ کی {asked} میں سے {edits} ایڈٹ کرتا ہے، باقی کے لیے +{credits} پیک سے",
   "flow.plan.unlimited": "لامحدود",
   "flow.plan.none": "اس پلان میں نہیں",
   "flow.plan.yes": "شامل ہے",
@@ -388,11 +388,16 @@ export const landing = {
     "بوسٹڈ ڈیل کیا ہوتی ہے",
   "flow.plan.boosted.what":
     "ہماری ٹیم اصلی فون وارم اپ کرتی ہے اور آپ کی ویڈیو ایک ساتھ {platforms} پلیٹ فارمز پر ڈالتی ہے۔",
+  "flow.plan.boosted.notYours":
+    "ہمارے فون آپ کی ویڈیو وارم اپ کر کے {platforms} پلیٹ فارمز پر ڈالتے ہیں، {credits} کریڈٹس فی ویڈیو۔ آپ نے فی الحال کوئی نہیں چنی۔",
+  "flow.plan.boosted.yours": "مہینے میں {boosted} بوسٹڈ، {credits} کریڈٹس",
   "flow.plan.creditsHeading":
     "کریڈٹس کس کام آتے ہیں",
   "flow.plan.credits.packs":
     "اور چاہیے؟ کریڈٹ پیک جتنا بڑا ہوگا، فی کریڈٹ اتنا ہی سستا پڑے گا۔",
 
+  "flow.plan.credits.nothing":
+    "آپ کے مہینے میں کوئی کریڈٹ نہیں لگتا۔ عام پوسٹنگ مفت ہے۔",
   "flow.reveal.withEyebrow": "Ripple کے ساتھ آپ {plan} پر جو کمائیں گے",
   "flow.reveal.delta": "ہر مہینے {amount} زیادہ",
   "flow.reveal.eyebrow": "آج آپ جو کماتے ہیں، Ripple سے پہلے",
@@ -404,11 +409,13 @@ export const landing = {
   "flow.plan.maxEdits":
     "Max آپ کے لیے Pro کے مقابلے میں ہر مہینے {edits} مزید ویڈیوز ایڈٹ کرتا ہے۔",
   "flow.plan.proEnough":
-    "Max ہر مہینے {edits} مزید ویڈیوز ایڈٹ کرتا، پھر بھی آپ دن میں {videos} تک ہی پہنچتے، اس لیے Pro ہی بہتر سودا ہے۔",
+    "Max ہر مہینے آپ کے لیے {edits} مزید ویڈیوز ایڈٹ کرتا، مگر آپ پھر بھی دن میں {videos} ہی بناتے۔ Pro کافی ہے۔",
   "flow.plan.noEditingTie":
     "آپ نے ایڈیٹنگ نہیں مانگی، اس لیے Pro اور Max دونوں آپ کو ایک جتنا وقت واپس دیتے ہیں۔",
+  "flow.result.jump": "آج، اور Ripple کے ساتھ",
   "flow.result.plan":
     "آپ کا پلان",
+  "flow.result.cards": "اس کی قیمت",
   "flow.result.next.plan":
     "کون سا پلان ٹھیک ہے",
   "flow.result.next.cards":
@@ -447,6 +454,7 @@ export const landing = {
     "{count} ایڈٹس",
   "flow.plan.bar.boosted":
     "{count} بوسٹڈ ویڈیوز",
+  "flow.plan.bar.deals": "{count} اضافی بوسٹڈ ڈیلز",
   "flow.plan.bar.left":
     "بچے ہوئے: {edits} مزید ایڈٹس یا {boosted} مزید بوسٹڈ ویڈیوز",
   "flow.plan.bar.topUp":

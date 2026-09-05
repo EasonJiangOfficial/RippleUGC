@@ -104,7 +104,9 @@ describe("landing pricing section renders all three SOLD tiers", () => {
     // the mapped card key so a fourth tier cannot silently go bare.
     // The trial card ("Claim your 5 free videos") stays a bare /register —
     // that click is not a tier choice.
-    expect(pricingCode).toContain("href={`/register?plan=${card.key}`}");
+    expect(pricingCode).toContain(
+      "href={`/register?plan=${card.key}&interval=${yearly ? \"yearly\" : \"monthly\"}`}",
+    );
     // The label is keyed now, and the tier arrives as the `{plan}` token — so
     // the CTA still names the card it belongs to, in every language.
     expect(pricingCode).toContain('t("pricing.choose", { plan: card.name })');
@@ -349,7 +351,9 @@ describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () =
      * every registration — so the label is the literal truth about where the
      * click goes.
      */
-    expect(pricingCode).toContain("href={`/register?plan=${card.key}`}");
+    expect(pricingCode).toContain(
+      "href={`/register?plan=${card.key}&interval=${yearly ? \"yearly\" : \"monthly\"}`}",
+    );
     // Stripped: the comment beside the button explains that this is NOT a
     // checkout, and must stay free to say the word.
     expect(pricingCode).not.toContain("checkout");
