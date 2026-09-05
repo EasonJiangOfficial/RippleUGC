@@ -355,6 +355,13 @@ always be able to pay and to sign out.
    patch back.
 5. **I restarted the roadmap lane twice** on new rulings, losing a Build round each time. The
    right move once a lane is running is a follow-up commit, not a restart.
+6. **`rm -rf tmp/` deleted TRACKED files.** `tmp/` is in `.gitignore`, but files committed
+   BEFORE that rule are still tracked, so 16 screenshots from the previous session went with it.
+   `git status` caught it and `git checkout -- tmp/` restored them. Run `git ls-files <dir>`
+   before deleting any directory, however scratch it looks.
+7. **A slice edit (`s[:start] + new + s[end:]`) silently swallowed a neighbouring section** of
+   this file — the whole ruling-9 language block, because it sat between the anchor and the
+   `end` index. Prefer an exact-string replace over an index slice, and grep the result back.
 
 ---
 
