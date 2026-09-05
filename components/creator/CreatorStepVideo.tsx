@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import type { CreatorStepVideo as CreatorStepVideoInfo } from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
@@ -168,7 +168,7 @@ export function CreatorStepVideo({
         data-testid={`step-video-loading-${stepId}`}
         className="flex aspect-video w-full items-center justify-center border border-[var(--hairline)] bg-[var(--surface)]"
       >
-        <Spinner />
+        <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={32} />
       </div>
     );
   }
