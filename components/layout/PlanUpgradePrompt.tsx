@@ -116,7 +116,13 @@ export function PlanUpgradePrompt({
       onClose={onClose}
       title={
         pageName
-          ? `${pageName} is on ${offer?.tier === "MAX" ? "Max" : "Pro and Max"}`
+          ? // ⛳ The label comes from the OFFER, never from a plan literal here.
+            // `plan-pro-max-feature-parity` refuses a MAX literal in a
+            // component: one gated on MAX while its server allows PRO is how
+            // PRO loses a feature it pays for. This ternary only chose copy,
+            // but the guard cannot tell that from outside and should not have
+            // to. See `availableOnLabel` in lib/plan/upgrade-offer.ts.
+            `${pageName} is on ${offer?.availableOnLabel ?? "Pro and Max"}`
           : ""
       }
     >

@@ -109,6 +109,17 @@ const TIER_LABEL: Readonly<Record<UpgradeTier, string>> = Object.freeze({
   MAX: "Max",
 });
 
+/**
+ * Which tiers a gated page is on, phrased for a creator. Selling PRO means the
+ * page is on BOTH paid tiers above them; selling MAX means it is on MAX alone.
+ * Exhaustive over `UpgradeTier`, so a new tier is a compile error rather than a
+ * sentence that quietly omits it.
+ */
+const AVAILABLE_ON_LABEL: Readonly<Record<UpgradeTier, string>> = Object.freeze({
+  PRO: "Pro and Max",
+  MAX: "Max",
+});
+
 /** `Infinity` reads as a number in a template; "Unlimited" is what we sell. */
 function count(n: number): string {
   return Number.isFinite(n) ? String(n) : "Unlimited";
@@ -187,6 +198,21 @@ export interface PlanUpgradeOffer {
   readonly tier: UpgradeTier;
   /** "Pro" / "Max". */
   readonly tierLabel: string;
+  /**
+   * WHICH TIERS A GATED PAGE IS ON, as a creator reads it: "Pro and Max" when
+   * we are selling PRO, "Max" when we are selling MAX.
+   *
+   * ⛳ IT LIVES HERE, NOT IN THE COMPONENT (2026-09-06). It was an inline
+   * `offer?.tier === "MAX" ? "Max" : "Pro and Max"` in PlanUpgradePrompt, and
+   * `lib/__tests__/plan-pro-max-feature-parity.test.ts` caught it: that guard
+   * refuses a MAX plan-literal in a component, because a control gated on MAX
+   * while its server allows PRO is how PRO silently loses a feature it pays
+   * for. The ternary was only choosing COPY, not gating — but the guard cannot
+   * tell those apart from the outside, and it should not have to. Deriving the
+   * string from the tier we are already selling removes the literal instead of
+   * teaching the guard an exception.
+   */
+  readonly availableOnLabel: string;
   /** The imperative a button or a tooltip uses: "Upgrade to Pro". */
   readonly cta: string;
   /** Where it goes. Reuses the ONE upgrade destination the product exits to. */
@@ -216,6 +242,7 @@ export function planUpgradeOffer(plan: PlanTier): PlanUpgradeOffer | null {
   return {
     tier,
     tierLabel: TIER_LABEL[tier],
+    availableOnLabel: AVAILABLE_ON_LABEL[tier],
     cta: `Upgrade to ${TIER_LABEL[tier]}`,
     action: PLAN_UPGRADE_ACTION,
     reasons: REASONS[tier],
