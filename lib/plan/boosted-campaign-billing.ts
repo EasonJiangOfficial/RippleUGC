@@ -143,6 +143,8 @@ import {
   type BoostedCampaignQuote,
 } from "@/lib/plan/boosted-campaigns";
 import { isExternalHandoffPlan } from "@/lib/plan/publish-routing";
+import { planUpgradeOffer } from "@/lib/plan/upgrade-offer";
+import { planTierFromDb } from "@/lib/plan-tiers";
 import {
   CAMPAIGN_CONNECT_MODE_SELECT,
   isAdminControlledConnect,
@@ -390,9 +392,18 @@ export async function boostCampaign(input: {
     return {
       ok: false,
       reason: "PLAN_NOT_ELIGIBLE",
+      // ⛔ NAMES ONE TIER, AND IT IS THE ONE THIS CREATOR SHOULD BUY. Owner,
+      // 2026-09-06: *"make sure theres things telling people to upgrade from
+      // lite to pro or pro to max depending on what new plan theyre on"*. Only
+      // a non-handoff plan (LITE / FREE) reaches this branch, so the offer is
+      // always PRO — but it is READ from `planUpgradeOffer` rather than typed,
+      // because a hand-typed "Pro or Max" here is exactly how a dozen surfaces
+      // drifted into selling tiers the reader already holds. The `??` is dead
+      // today (MAX/ADMIN never fail `isExternalHandoffPlan`) and exists so a
+      // future tier cannot turn a missing offer into an empty sentence.
       message:
         "Boosting runs on the partner rail, which this plan does not include. " +
-        "Upgrade to Pro or Max to boost a campaign.",
+        `${planUpgradeOffer(planTierFromDb(input.plan))?.cta ?? "Upgrade"} to boost a campaign.`,
     };
   }
 

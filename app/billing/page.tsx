@@ -166,6 +166,7 @@ export default async function BillingPage() {
       planName={
         isSellable(plan) ? PLANS[plan].name : plan === "ADMIN" ? "Admin" : "Free"
       }
+      plan={plan}
       billed={billed}
       expiry={expiry}
       spendableCredits={spendableCredits}

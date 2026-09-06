@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Button } from "@/components/shadcn/button";
 import { Modal } from "@/components/ui/Modal";
 import { PLAN_UPGRADE_ACTION } from "@/lib/plan/refusal-action";
+import { planUpgradeOffer } from "@/lib/plan/upgrade-offer";
+import type { PlanTier } from "@/lib/plan-tiers";
 
 /**
  * The prompt a PLAN-LOCKED nav row opens on click.
@@ -42,6 +44,25 @@ export interface PlanUpgradePromptProps {
    * mis-sell.
    */
   readonly onboardingReason?: string;
+  /**
+   * The plan the creator is ON, when the caller knows it.
+   *
+   * ⛔ THIS IS WHAT DECIDES WHICH TIER IS SOLD. Owner, 2026-09-06: *"make sure
+   * theres things telling people to upgrade from lite to pro or pro to max
+   * depending on what new plan theyre on"*. LITE gets a PRO sell, PRO gets a
+   * MAX sell, and **MAX gets nothing rendered at all** — the component returns
+   * `null`, because showing a MAX creator an upgrade is the one outcome worth
+   * a dead render.
+   *
+   * OPTIONAL, AND THE UNSET CASE IS DELIBERATE. `components/layout/Sidebar.tsx`
+   * — the only production caller today — already holds the plan (its own
+   * `/api/user/plan` fetch, `planData.plan`) but does not yet pass it, and that
+   * file is owned by another lane. Omitting it keeps the pre-existing generic
+   * copy verbatim rather than guessing a tier, which is correct-but-vague
+   * instead of confidently wrong. Wire it up with one prop and the tier-correct
+   * copy appears; nothing else has to change.
+   */
+  readonly plan?: PlanTier;
   readonly onClose: () => void;
 }
 
@@ -49,8 +70,14 @@ export function PlanUpgradePrompt({
   pageName,
   blurb,
   onboardingReason,
+  plan,
   onClose,
 }: PlanUpgradePromptProps) {
+  /**
+   * `undefined` = the caller did not say (keep the generic copy). `null` = the
+   * caller DID say, and this creator has nothing above them to buy.
+   */
+  const offer = plan ? planUpgradeOffer(plan) : undefined;
   /**
    * The nested overlay eats its own Escape.
    *
@@ -77,14 +104,39 @@ export function PlanUpgradePrompt({
     return () => window.removeEventListener("keydown", consume, true);
   }, [pageName, onClose]);
 
+  // ⛔ AFTER every hook, never before — an early return above `useEffect` is a
+  // Rules-of-Hooks violation the moment `plan` changes between renders.
+  // A creator with nothing above them gets NOTHING: no modal, no disabled
+  // button, no "see the plans". That is the MAX case.
+  if (offer === null) return null;
+
   return (
     <Modal
       isOpen={pageName !== null}
       onClose={onClose}
-      title={pageName ? `${pageName} is on Pro and Max` : ""}
+      title={
+        pageName
+          ? `${pageName} is on ${offer?.tier === "MAX" ? "Max" : "Pro and Max"}`
+          : ""
+      }
     >
       <div className="space-y-4">
         <p className="text-control text-themed-muted">{blurb}</p>
+        {offer ? (
+          <ul
+            data-testid="plan-upgrade-prompt-reasons"
+            className="space-y-1.5 text-label text-themed-muted"
+          >
+            {offer.reasons.map((reason) => (
+              <li key={reason} className="flex gap-2">
+                <span aria-hidden className="text-themed-dim">
+                  &middot;
+                </span>
+                <span>{reason}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {onboardingReason ? (
           <p className="text-label text-themed-dim">
             Upgrading is not the only step here. {onboardingReason}.
@@ -92,11 +144,11 @@ export function PlanUpgradePrompt({
         ) : null}
         <Button asChild>
           <Link
-            href={PLAN_UPGRADE_ACTION.href}
+            href={offer?.action.href ?? PLAN_UPGRADE_ACTION.href}
             onClick={onClose}
             data-testid="plan-upgrade-prompt-cta"
           >
-            {PLAN_UPGRADE_ACTION.label}
+            {offer?.cta ?? PLAN_UPGRADE_ACTION.label}
           </Link>
         </Button>
       </div>
