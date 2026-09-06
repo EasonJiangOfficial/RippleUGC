@@ -149,6 +149,26 @@ export interface EditorOnboardingRoadmap {
    * to read it.
    */
   display?: EditorOnboardingDisplay;
+  /**
+   * THE BRIEF'S ACKNOWLEDGEMENT — the OTHER half of "onboarded", and the half
+   * `complete` above deliberately does not contain.
+   *
+   * `complete` is the three LIVE predicates (Discord / PayPal / tax) and is
+   * what `claimEditRequest` refuses on. `acknowledged` is
+   * `!editorOnboardingBlocks(profile)` (lib/editor/auth.ts) — the one fact
+   * `requireEditor` gates EVERY /api/editor route on, and the one write
+   * `completeEditorOnboarding` makes. They are two different questions on
+   * purpose (lib/editor/provisioning.ts, `setEditorOnboardingDismissed`'s
+   * docblock: *"`onboardingCompletedAt` stays the truth for the acknowledged
+   * brief, and the roadmap's Discord / PayPal / tax steps stay live
+   * predicates"*).
+   *
+   * ⚠️ OPTIONAL, AND ATTACHED AFTER THE BUILD, exactly like `display` —
+   * `buildEditorOnboardingRoadmap` is pure and cannot see a database. Exactly
+   * one place hangs it on: `GET /api/editor/onboarding`, which computes it
+   * with the gate's OWN predicate rather than a second copy of it.
+   */
+  acknowledged?: boolean;
 }
 
 /**
@@ -277,4 +297,40 @@ export function isEditorOnboardingComplete(
   roadmap: Pick<EditorOnboardingRoadmap, "complete">,
 ): boolean {
   return roadmap.complete;
+}
+
+/**
+ * MAY THIS EDITOR BE IN THE WORKSPACE? The single predicate the layout lock
+ * asks, and it is the CONJUNCTION of the two facts the server already gates
+ * on separately — `complete` (the live steps, what `claimEditRequest`
+ * refuses on) AND `acknowledged` (what `requireEditor` refuses on).
+ *
+ * ⛔ THE BUG THIS EXISTS TO CLOSE (QA editing-assignment-09). The lock used to
+ * read `isEditorOnboardingComplete` ALONE. An APPROVED editor who had done all
+ * three steps but never pressed confirm therefore satisfied the lock and was
+ * let all the way in — and then `requireEditor` 403'd EVERY editor API under
+ * them. They landed on "Dashboard failed (403)" beside a marketplace saying
+ * "Could not load the marketplace" and a FABRICATED "6 OF 6 ACTIVE JOBS —
+ * you're at the limit" strip (the board's at-capacity fetch-failure fallback),
+ * holding one job, with nothing anywhere telling them a confirm button on
+ * /editor/onboarding was all that stood in the way.
+ *
+ * ⚠️ THE FIX IS THIS DIRECTION, NOT THE OTHER ONE. Making `requireEditor` stop
+ * reading the acknowledgement would also have made the two agree — by deleting
+ * a gate. The acknowledgement is a read-and-confirm brief the editor owes
+ * before their first job (lib/editor/provisioning.ts:
+ * `completeEditorOnboarding` is *"the one write that clears the gate in
+ * requireEditor"*), and the layout bounces to the very page that button is on.
+ * Conjunction admits strictly fewer people and loses nothing.
+ *
+ * ⚠️ A MISSING `acknowledged` IS TREATED AS SATISFIED, mirroring
+ * `editorOnboardingBlocks`'s "no profile is always allowed": a payload that
+ * predates the field must not lock the roster out. In practice it cannot
+ * reach here — `useEditorOnboardingRoadmap`'s shape guard requires the field
+ * for `status: "ready"` — so this is the belt to that braces.
+ */
+export function editorWorkspaceOnboarded(
+  roadmap: Pick<EditorOnboardingRoadmap, "complete" | "acknowledged">,
+): boolean {
+  return isEditorOnboardingComplete(roadmap) && roadmap.acknowledged !== false;
 }

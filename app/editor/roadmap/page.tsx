@@ -24,10 +24,20 @@ import {
  * argument (the exported names say "course" — they are generic org-id/editor
  * checks reused as-is here rather than duplicated under a new name).
  *
- * `lessonHref` is passed because Roadmap and Course are SEPARATE routes here
+ * `lessonPath` is passed because Roadmap and Course are SEPARATE routes here
  * (unlike the community dashboard, where they are tabs on one page) — see the
  * prop's doc comment on `MemberRoadmapView` for why that had to be lifted out
  * instead of forking a second view component.
+ *
+ * ⛔ IT IS A STRING, AND IT HAS TO BE. This is a SERVER component and
+ * `MemberRoadmapView` is `"use client"`. Until this fix the prop was a
+ * function literal (an inline arrow built onto the old `lessonHref` prop) —
+ * which React cannot serialise across that boundary, so EVERY editor who
+ * opened this page got the global error boundary ("Something went wrong")
+ * instead of the roadmap, with "Functions cannot be passed directly to Client
+ * Components" in the log (QA editing-assignment-06). The page is unlinked
+ * since the 2026-08-27 nav cut but still served and reachable by URL, which is
+ * why it broke silently for so long.
  *
  * ACCESS. Three layers, and the innermost one is the real gate:
  *   1. `app/editor/layout.tsx` — the /editor route-group seat guard;
@@ -56,9 +66,6 @@ export default async function EditorRoadmapPage() {
   // uses usePathname/useRouter, not useSearchParams, and renders its own
   // RippleLoader while its client-side fetch is in flight.
   return (
-    <MemberRoadmapView
-      communityId={orgId}
-      lessonHref={(lessonId) => `/editor/course?lesson=${lessonId}`}
-    />
+    <MemberRoadmapView communityId={orgId} lessonPath="/editor/course" />
   );
 }

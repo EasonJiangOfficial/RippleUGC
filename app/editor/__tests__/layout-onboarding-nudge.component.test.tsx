@@ -52,11 +52,20 @@ import EditorLayout from "@/app/editor/layout";
  * fixture's default carries the roadmap's own markers (`pct`, `trail`,
  * `discord`). NOT A WEAKENING: every assertion below is unchanged, and the
  * malformed-payload path is still reachable by passing them explicitly.
+ *
+ * ⚠️ `acknowledged` JOINED THE MARKERS (QA editing-assignment-09). The lock is
+ * now `editorWorkspaceOnboarded` — the live steps AND the brief's
+ * acknowledgement — and `useEditorOnboardingRoadmap`'s shape guard requires
+ * the field for `status: "ready"`. `true` is the DEFAULT so every case below
+ * keeps testing exactly what it tested before (the steps half); the
+ * acknowledgement half gets its own case at the bottom of this file, which
+ * overrides it.
  */
 const ROADMAP_MARKERS = {
   steps: [],
   trail: [],
   pct: 0,
+  acknowledged: true,
   discord: {
     allowed: false,
     reason: "not_linked",
@@ -137,5 +146,53 @@ describe("onboarding nudge", () => {
 
     await waitFor(() => expect(screen.getByText("child")).toBeInTheDocument());
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  /**
+   * REGRESSION — QA editing-assignment-09.
+   *
+   * ⛔ EVERY STEP DONE IS NOT "ONBOARDED". `complete` is the three LIVE
+   * predicates (Discord / PayPal / tax) and is what `claimEditRequest`
+   * refuses on; the BRIEF'S ACKNOWLEDGEMENT is a separate fact, and it is the
+   * one `requireEditor` gates every single /api/editor route on
+   * (`editorOnboardingBlocks`, lib/editor/auth.ts).
+   *
+   * The lock used to read `complete` ALONE. An APPROVED editor who had
+   * finished all three steps but never pressed confirm therefore sailed past
+   * it and was then 403'd by every request the workspace made: "Dashboard
+   * failed (403)", "Could not load the marketplace", and a FABRICATED "6 OF 6
+   * ACTIVE JOBS — you're at the limit" strip (the marketplace board's
+   * at-capacity fetch-failure fallback) while holding one job. Nothing on
+   * screen named the confirm button that would have cleared it.
+   *
+   * The bounce is the fix AND the signpost: /editor/onboarding is the page
+   * that button is on.
+   */
+  it("sends an editor who did every step but never pressed confirm to /editor/onboarding", async () => {
+    mockOnboarding({ complete: true, acknowledged: false });
+
+    render(
+      <EditorLayout>
+        <div>child</div>
+      </EditorLayout>,
+    );
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/editor/onboarding"));
+  });
+
+  it("does NOT bounce that same editor away from /editor/onboarding itself", async () => {
+    // Otherwise the fix above is a redirect loop onto the one page that can
+    // clear it — the exemption list is what makes the bounce terminate.
+    pathname = "/editor/onboarding";
+    mockOnboarding({ complete: true, acknowledged: false });
+
+    render(
+      <EditorLayout>
+        <div>child</div>
+      </EditorLayout>,
+    );
+
+    await waitFor(() => expect(screen.getByText("child")).toBeInTheDocument());
+    expect(replace).not.toHaveBeenCalledWith("/editor/onboarding");
   });
 });
