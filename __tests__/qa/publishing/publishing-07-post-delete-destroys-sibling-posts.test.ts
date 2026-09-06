@@ -34,9 +34,22 @@ vi.mock("@/lib/prisma", () => ({
       delete: async () => { state.postDeleted = true; return {}; },
     },
     video: { delete: async () => { state.videoDeleted = true; return {}; } },
-    postTarget: { count: async () => 0 },
+    postTarget: { count: async () => 0, findMany: async () => [] },
     user: { findUnique: async () => ({ plan: "MAX" }) },
-    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+    // The parent-first LOCKED cancellation gate runs `tx.$queryRaw ... FOR
+    // UPDATE`, re-reads the row and neutralises it before any external side
+    // effect. A `{}` tx made the handler throw there and answer 500, which is
+    // not the defect this test is about — the tx now answers the four calls the
+    // gate makes so the delete tail (the part under test) is actually reached.
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({
+        $queryRaw: async () => [],
+        scheduledPost: {
+          findUnique: async () => ({ status: "SCHEDULED", publishJobId: "job-p1" }),
+          update: async () => ({}),
+        },
+        postTarget: { findMany: async () => [] },
+      }),
   },
 }));
 vi.mock("@/lib/queue", () => ({

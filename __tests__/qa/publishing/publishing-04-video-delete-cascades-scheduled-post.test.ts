@@ -23,8 +23,27 @@ vi.mock("@/lib/prisma", () => ({
       findFirst: async () => ({ id: "v1", storagePath: "videos/u1/v1.mp4", thumbnailPath: null, coverImagePath: null }),
       delete: async () => { deleted.video = true; return {}; },
     },
-    // One SCHEDULED post with a live publishJobId references the video.
-    scheduledPost: { count: async ({ where }: any) => (where?.status?.in?.includes("SCHEDULED") ? 1 : 0) },
+    // ONE SCHEDULED POST WITH A LIVE publishJobId REFERENCES THE VIDEO — and
+    // the count answers `in` AND `notIn`, the way the database does.
+    //
+    // This mock used to be `where?.status?.in?.includes("SCHEDULED") ? 1 : 0`,
+    // which can only ever answer an `in` list. The guard that actually holds
+    // this door asks the opposite question — `status: { notIn:
+    // DISMISSED_POST_STATUSES }`, i.e. "is any post the creator still HOLDS
+    // attached to this video", deliberately phrased as an exemption list so a
+    // status added to the enum later blocks by default. Against the old mock
+    // that call came back 0 and the test was red for a route that refuses
+    // correctly. Evaluating the real predicate over a fixture row keeps the
+    // assertions below unchanged and makes them mean what they say.
+    scheduledPost: {
+      count: async ({ where }: any) => {
+        const status = "SCHEDULED";
+        if (where?.videoId && where.videoId !== "v1") return 0;
+        if (where?.status?.in) return where.status.in.includes(status) ? 1 : 0;
+        if (where?.status?.notIn) return where.status.notIn.includes(status) ? 0 : 1;
+        return 1;
+      },
+    },
     postTarget: { count: async () => 0 },
   },
 }));
