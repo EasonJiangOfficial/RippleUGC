@@ -130,6 +130,24 @@ function stubGoogle(rows: string[][]): void {
       return { ok: true, status: 200, json: async () => ({ updatedRange: "Scheduled!P2" }) };
     }
     recorded.reads.push(u);
+    // ⛳ RANGE-AWARE SINCE 2026-09-06, AND IT HAS TO BE. The retract/supersede
+    // path now RE-READS THE SINGLE ROW it is about to write, and compares the
+    // key there, so a delete that shifted the sheet under it cannot make the
+    // write land on a stranger's row. A stub that answers every GET with the
+    // WHOLE sheet hands that guard the header row, the key does not match, and
+    // the writer correctly refuses — which read as a product failure and was
+    // the harness lying. Serve the range that was actually asked for.
+    const bounded = decodeURIComponent(u).match(/![A-Z]+(\d+):[A-Z]+(\d+)/);
+    if (bounded) {
+      const from = Number(bounded[1]);
+      const to = Number(bounded[2]);
+      // Sheet rows are 1-based and `rows[0]` IS row 1 (the header).
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ values: rows.slice(from - 1, to) }),
+      };
+    }
     return { ok: true, status: 200, json: async () => ({ values: rows }) };
   });
 }

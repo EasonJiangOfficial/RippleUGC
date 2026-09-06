@@ -379,7 +379,7 @@ export async function getHandoffSheetValues(
 const handoffTabIdCache = new Map<string, number>();
 
 function tabCacheKey(config: HandoffSheetConfig): string {
-  return `${config.spreadsheetId} ${config.tab}`;
+  return `${config.spreadsheetId}\u0000${config.tab}`;
 }
 
 /** Drop every cached gid. Exported for tests, which reuse one spreadsheet id. */
