@@ -38,13 +38,24 @@
  * absent on an unsettled snapshot of the same session. The PI goes in the memo,
  * where a mismatch costs nothing.
  *
- * ═══ THE CREDIT COUNT IS OURS, AND IT IS FIXED ════════════════════════════
+ * ═══ THE CREDIT COUNT IS OURS — BUT IT CAN STILL DISAGREE WITH THE MONEY ══
  * `session.metadata.credits` is stamped by our OWN route when it creates the
  * session (the same trusted-linkage rule the portfolio payment path uses for
  * `metadata.portfolioId`) — a browser can neither create the session nor edit
  * its metadata. The line item is quantity 1 of a fixed pack price with NO
- * `adjustable_quantity`, so what Stripe charged and what the metadata claims
- * cannot drift apart.
+ * `adjustable_quantity`.
+ *
+ * ⛔ THIS PARAGRAPH USED TO END "so what Stripe charged and what the metadata
+ * claims cannot drift apart", AND THAT WAS WRONG (corrected 2026-09-06). Both
+ * halves are stamped by the same route, but from TWO different sources: the
+ * credits come from the pack catalogue in code, and the PRICE comes from
+ * `STRIPE_CREDIT_PACK_*_PRICE_ID` — an env var, edited in a dashboard. One
+ * mis-set variable charges one pack's price and credits another pack's credits.
+ * Measured on the QA lane: `amount_total: 30000` ($300, CREATOR) with
+ * `metadata.credits: "750"` (STUDIO) credited 750, i.e. $750 of value for $300.
+ * "Cannot drift apart" was the reasoning that justified never reading
+ * `amount_total`, and it is why nothing caught it. The reconciliation now lives
+ * in `creditTopupFromCheckoutSession` — see `PRICE_MISMATCH`.
  *
  * ⚠️ HUMAN CONFIG, FAIL-CLOSED: `STRIPE_CREDIT_TOPUP_PRICE_ID` must point at a
  * ONE-TIME Stripe price that sells exactly {@link CREDIT_TOPUP_PACK_CREDITS}
@@ -56,6 +67,10 @@ import type Stripe from "stripe";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { getOrCreateCreditAccount, MAX_CREDIT_AMOUNT, postCreditEntry } from "@/lib/credits";
+import {
+  packPriceLosesMoney,
+  minimumSellablePackCents,
+} from "@/lib/credits/pack-floor";
 import { resolveCreditHoldability } from "@/lib/credits/adjust";
 import { createNotification } from "@/lib/notification-service";
 import { prisma } from "@/lib/prisma";
@@ -106,7 +121,13 @@ export interface CreditTopupResult {
     | "BAD_METADATA"
     /** The buyer's account cannot hold credits (LITE, FREE, trial-funded).
      *  Nothing was posted, and a CRITICAL alert was raised — see below. */
-    | "CANNOT_HOLD_CREDITS";
+    | "CANNOT_HOLD_CREDITS"
+    /**
+     * The money collected is BELOW what those credits can be redeemed for, so
+     * crediting them would be a guaranteed loss. Nothing was posted and a
+     * CRITICAL alert was raised. See `PRICE_MISMATCH` below.
+     */
+    | "PRICE_MISMATCH";
   credits: number;
   balanceCredits: number | null;
 }
@@ -187,6 +208,65 @@ export async function creditTopupFromCheckoutSession(
     });
     if (userId) notifyBuyerTopupUncredited(userId, session.id, null);
     return { credited: false, reason: "BAD_METADATA", credits: 0, balanceCredits: null };
+  }
+
+  /**
+   * ═══ DOES THE MONEY COVER THE CREDITS? ═══════════════════════════════════
+   *
+   * ⚠️ NOTHING ASKED THIS UNTIL 2026-09-06. Everything above range-checks
+   * `metadata.credits`; `session.amount_total`, `session.line_items` and the
+   * price id were never read. The pack -> price mapping is an ENV VAR resolved
+   * at request time (`STRIPE_CREDIT_PACK_*_PRICE_ID`), so ONE mis-set variable
+   * charged one pack's price and credited another pack's credits, silently.
+   *
+   * MEASURED on the QA lane: a signed `checkout.session.completed` with
+   * `amount_total: 30000` ($300, the CREATOR pack) and `metadata.credits:
+   * "750"` (the STUDIO pack) posted a TOPUP of 750 credits — $750 of value for
+   * $300 — and the ledger memo recorded "credit pack purchase (750 credits)".
+   * The credits, never the money.
+   *
+   * ⛳ THE FLOOR, NOT THE LIST PRICE, AND THE DIFFERENCE MATTERS. An exact
+   * price match would be brittle: a Stripe coupon, a promo, or a rounding
+   * change in the ladder would refuse a legitimate purchase AFTER the money was
+   * taken, which strands a paying customer — the very failure this file's
+   * `CANNOT_HOLD_CREDITS` check was written to stop. So the question asked is
+   * the owner's actual ruling (2026-09-06): *"there shuold never be a case
+   * where credits give me negative margin how is that possible"*. A discount
+   * that stays above the redemption floor still credits; only a genuinely
+   * loss-making amount is refused.
+   *
+   * `packPriceLosesMoney` derives that floor from the same constants the
+   * product uses (`EDITOR_PAY_RATE_CENTS_V3` / `priceCredits("EDIT")` plus
+   * Stripe's fee), so it cannot drift from the ladder. Every one of the five
+   * corrected packs clears it; $300 for 750 credits is below it by $398.
+   *
+   * ⚠️ A NULL `amount_total` IS NOT A FAILURE. Stripe leaves it null on some
+   * session shapes, and refusing on absence would strand real buyers to catch a
+   * case we have no evidence for. Absent means "not checkable here" and falls
+   * through — the range check above and the holdability check below still run.
+   */
+  const amountTotal = session.amount_total;
+  if (typeof amountTotal === "number" && packPriceLosesMoney(credits, amountTotal)) {
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.CREDIT_TOPUP_UNCREDITED,
+      message:
+        `Paid credit top-up ${session.id} collected ${amountTotal}c for ${credits} credits, ` +
+        `below the ${minimumSellablePackCents(credits)}c redemption floor — the customer was ` +
+        `charged and NOT credited. Check STRIPE_CREDIT_PACK_*_PRICE_ID, then post an ` +
+        `ADJUSTMENT by hand for whichever pack they meant to buy.`,
+      context: {
+        sessionId: session.id,
+        userId,
+        credits,
+        amountTotalCents: amountTotal,
+        floorCents: minimumSellablePackCents(credits),
+        paymentIntentId: paymentIntentId(session),
+      },
+    });
+    notifyBuyerTopupUncredited(userId, session.id, null);
+    return { credited: false, reason: "PRICE_MISMATCH", credits: 0, balanceCredits: null };
   }
 
   /**

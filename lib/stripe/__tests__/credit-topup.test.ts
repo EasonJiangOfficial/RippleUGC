@@ -14,6 +14,23 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import type Stripe from "stripe";
 
+import { minimumSellablePackCents } from "@/lib/credits/pack-floor";
+
+/**
+ * The prices the five packs actually sell at, as corrected on 2026-09-06 after
+ * three of them were found selling below the redemption floor. Pinned here
+ * rather than read from Stripe: this file is a unit test, and the point of the
+ * case is that the GUARD admits the real ladder.
+ */
+const CORRECTED_LADDER: Record<string, number> = {
+  refill: 2500,
+  starter: 9500,
+  creator: 28200,
+  studio: 69800,
+  agency: 165600,
+};
+
+
 import { stripComments } from "@/__tests__/design/strip-comments";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
 
@@ -407,5 +424,87 @@ describe("configuration", () => {
       if (prev === undefined) delete process.env.STRIPE_CREDIT_TOPUP_PRICE_ID;
       else process.env.STRIPE_CREDIT_TOPUP_PRICE_ID = prev;
     }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("the money is reconciled against the credits (2026-09-06)", () => {
+  /**
+   * ⛔ THE HOLE. Everything else here range-checks `metadata.credits`;
+   * `amount_total` was never read. Both halves are stamped by our own route,
+   * but from DIFFERENT sources — the credits from the pack catalogue in code,
+   * the price from `STRIPE_CREDIT_PACK_*_PRICE_ID`, an env var edited in a
+   * dashboard. Measured on the QA lane: `amount_total: 30000` ($300, the
+   * CREATOR pack) with `metadata.credits: "750"` (the STUDIO pack) credited
+   * 750 — $750 of value for $300, silently, with the ledger memo recording
+   * only the credits.
+   *
+   * ⛳ THE FLOOR, NOT THE LIST PRICE. An exact price match would refuse a
+   * legitimate purchase after a coupon or a ladder rounding change, stranding a
+   * paying customer — the failure `CANNOT_HOLD_CREDITS` exists to prevent. The
+   * question asked is the owner's ruling: *"there shuold never be a case where
+   * credits give me negative margin"*. A discount above the redemption floor
+   * still credits.
+   */
+  it("refuses, alerts and posts NOTHING when the money is below the floor", async () => {
+    const res = await creditTopupFromCheckoutSession(
+      session({ amount_total: 30_000, metadata: {
+        kind: CREDIT_TOPUP_KIND, userId: "u1", credits: "750",
+      } } as never),
+    );
+
+    expect(res).toMatchObject({ credited: false, reason: "PRICE_MISMATCH", credits: 0 });
+    expect(await balanceOf("u1")).toBe(0);
+    expect(fp.ledgerEntries.size, "nothing may be written on a refusal").toBe(0);
+  });
+
+  it("credits every pack in the live ladder at its own price", async () => {
+    // ⛳ THE HALF THAT PROVES THE GUARD IS NOT TOO TIGHT. A floor check that
+    // also refuses real purchases is a worse bug than the one it replaced, so
+    // every pack is driven through at the price it actually sells for.
+    for (const pack of CREDIT_PACKS) {
+      const cents = CORRECTED_LADDER[pack.id];
+      expect(cents, `${pack.id} missing from the corrected ladder`).toBeDefined();
+      const res = await creditTopupFromCheckoutSession(
+        session({
+          id: `cs_ladder_${pack.id}`,
+          amount_total: cents,
+          metadata: {
+            kind: CREDIT_TOPUP_KIND,
+            userId: "u1",
+            credits: String(pack.credits),
+          },
+        } as never),
+      );
+      expect(
+        res,
+        `${pack.id}: ${pack.credits} credits at ${cents}c must credit — the floor ` +
+          `is ${minimumSellablePackCents(pack.credits)}c`,
+      ).toMatchObject({ credited: true, reason: "CREDITED", credits: pack.credits });
+    }
+  });
+
+  it("does NOT refuse when Stripe sends no amount_total", async () => {
+    // Absent means "not checkable here", not "suspicious". Refusing on absence
+    // would strand real buyers to catch a case there is no evidence for — and
+    // every other test in this file relies on that, since the shared fixture
+    // carries no amount_total.
+    const res = await creditTopupFromCheckoutSession(session());
+    expect(res).toMatchObject({ credited: true, reason: "CREDITED" });
+  });
+
+  it("still credits a discount that stays ABOVE the floor", async () => {
+    // A coupon is a legitimate reason for amount_total to be below list price.
+    // One cent above the floor is the boundary, and it must credit.
+    const credits = 300;
+    const floor = minimumSellablePackCents(credits);
+    const res = await creditTopupFromCheckoutSession(
+      session({
+        id: "cs_coupon",
+        amount_total: floor,
+        metadata: { kind: CREDIT_TOPUP_KIND, userId: "u1", credits: String(credits) },
+      } as never),
+    );
+    expect(res).toMatchObject({ credited: true, reason: "CREDITED", credits });
   });
 });
