@@ -2922,7 +2922,28 @@ if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
 if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
   void safeWithCronLock("credit-cycle-rollover", 30 * 60 * 1000, async () => {
     console.log("[cron] Running Hyper Credits cycle roll-over...");
-    const s = await runCreditCycle();
+    const start = Date.now();
+    let s: Awaited<ReturnType<typeof runCreditCycle>>;
+    try {
+      s = await runCreditCycle();
+    } catch (err) {
+      // The driver fail-softs per user, so reaching here means the RUN itself
+      // died — the state that has to be distinguishable from a quiet night.
+      await heartbeat(
+        "credit-cycle-rollover",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      throw err;
+    }
+    await heartbeat(
+      "credit-cycle-rollover",
+      s.failed > 0 || s.truncated ? "error" : "ok",
+      `${s.scanned} scanned, ${s.granted} granted, ${s.failed} failed` +
+        `${s.truncated ? ", TRUNCATED" : ""}`,
+      Date.now() - start,
+    );
     // Digest line even when nothing changed (proof-of-run) — mirrors every
     // other daily money cron in this file.
     console.log(
@@ -2947,12 +2968,18 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
         context: { ...s },
       });
     }
-    // NOTE: no `heartbeat(...)` call. `ServiceName` (lib/worker-heartbeat.ts) is
-    // a closed union in a file this unit does not own, and several money crons
-    // here (the edit-request timeout sweep, the escrow deposit release) already
-    // run without one. The digest line + the ERROR alert above are the run's
-    // observability. Adding "credit-cycle-rollover" to that union is a
-    // one-line follow-up for whoever owns it.
+    // ⛳ THE HEARTBEAT IS WRITTEN ABOVE, BEFORE THE ALERT (2026-09-06). This
+    // note used to say there was none, because `ServiceName` is a closed union
+    // in a file that unit did not own. The consequence: a role that never
+    // BOOTED and a run that found nothing to do looked identical, and on ~29
+    // days out of 30 "nothing to do" is the correct, expected outcome here —
+    // the key is each creator's billing anniversary, not the clock. So the one
+    // state that must be loud was hidden behind the one state that is normal.
+    // The digest line is a log, not a signal; the ERROR alert only fires when
+    // the run HAPPENED and went wrong, which is precisely not this case.
+    //
+    // It is stamped BEFORE `recordAlert` on purpose: a failing alert write must
+    // not also cost the run its proof-of-life.
   });
 });
 
@@ -2997,15 +3024,53 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
 if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
   void safeWithCronLock("boosted-campaign-charges", 30 * 60 * 1000, async () => {
     console.log("[cron] Running boosted-campaign recurring charges...");
-    const s = await runBoostedCampaignCharges();
+    const start = Date.now();
+    let s: Awaited<ReturnType<typeof runBoostedCampaignCharges>>;
+    try {
+      s = await runBoostedCampaignCharges();
+    } catch (err) {
+      await heartbeat(
+        "boosted-campaign-charges",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      throw err;
+    }
 
     if (!s.available) {
       console.log(
         "[cron] boosted-campaign-charges: SKIPPED — Campaign.fulfilment / " +
           "Campaign.boostedAt are not deployed on this database yet.",
       );
+      // ⛳ THE SKIP STILL STAMPS, AND STAMPS "ok". Same rule the
+      // payday-view-refresh feature-flag skip follows: an unapplied migration
+      // is a deliberate, documented state (see the `available: false` note
+      // above — it is logged at INFO precisely so it does not page), and it is
+      // the cron REPORTING that state, which is proof it ran. Returning
+      // without a stamp would make the one database where the migration is
+      // pending indistinguishable from a dead housekeeping role.
+      await heartbeat(
+        "boosted-campaign-charges",
+        "ok",
+        "Skipped — Campaign.fulfilment / Campaign.boostedAt not deployed",
+        Date.now() - start,
+      );
       return;
     }
+
+    // Proof-of-run for the ordinary night, which is nearly every night: the
+    // charge key is the creator's billing anniversary, so on ~29 days in 30
+    // this run correctly writes NOTHING. Without a stamp that is exactly what
+    // a housekeeping role that never booted also looks like.
+    await heartbeat(
+      "boosted-campaign-charges",
+      s.failed > 0 || s.truncated ? "error" : "ok",
+      `${s.scanned} scanned, ${s.charged} charged, ${s.suspended} suspended, ` +
+        `${s.deferred} deferred, ${s.failed} failed` +
+        `${s.truncated ? ", TRUNCATED" : ""}`,
+      Date.now() - start,
+    );
 
     // Digest line even when nothing changed (proof-of-run) — mirrors every
     // other daily money cron in this file.
@@ -3032,10 +3097,13 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
     // invisible to ops. See audit "can follow" §3.
     // ⛳ `deferred` IS A TRIGGER TOO. The grant-first gate defers a creator
     // whose period grant has not landed, which is normal ONCE — and permanent
-    // when the 03:00 grant cron itself is not running (that cron writes no
-    // heartbeat, so its absence is silent). A campaign deferred every night
-    // keeps running on the partner rail at the owner's cost and is NEVER
-    // CHARGED, and the only trace was a console digest line.
+    // when the 03:00 grant cron itself is not running. A campaign deferred
+    // every night keeps running on the partner rail at the owner's cost and is
+    // NEVER CHARGED, and the only trace was a console digest line.
+    // (This used to add "that cron writes no heartbeat, so its absence is
+    // silent". As of 2026-09-06 it does write one — `credit-cycle-rollover` —
+    // so a stale heartbeat now names the cause directly and this alert is the
+    // second signal rather than the only one.)
     if (
       s.failed > 0 ||
       s.truncated ||
