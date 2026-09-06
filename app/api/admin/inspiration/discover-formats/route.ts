@@ -17,22 +17,14 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { formatDiscoveryQueue } from "@/lib/queue";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { adminFanOutRateLimit } from "@/lib/admin/fanout-rate-limit";
 
 export async function POST() {
   const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
-  const rl = await checkRateLimit(`admin-discover-formats:${userId}`, {
-    maxRequests: 1,
-    windowSec: 60,
-  });
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: "Too many requests. Wait a minute and try again." },
-      { status: 429 },
-    );
-  }
+  const limited = await adminFanOutRateLimit("discover-formats", userId);
+  if (limited) return limited;
 
   try {
     await formatDiscoveryQueue.add(

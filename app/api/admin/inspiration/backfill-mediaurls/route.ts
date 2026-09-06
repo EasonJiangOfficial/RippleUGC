@@ -28,7 +28,7 @@ import {
   mediaUrlBackfillQueue,
   type MediaUrlBackfillJobData,
 } from "@/lib/queue";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { adminFanOutRateLimit } from "@/lib/admin/fanout-rate-limit";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -37,16 +37,8 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
-  const rl = await checkRateLimit(
-    `admin-backfill-mediaurls:${userId}`,
-    { maxRequests: 1, windowSec: 60 },
-  );
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: "Too many requests. Wait a minute and try again." },
-      { status: 429 },
-    );
-  }
+  const limited = await adminFanOutRateLimit("backfill-mediaurls", userId);
+  if (limited) return limited;
 
   const params = req.nextUrl.searchParams;
 
