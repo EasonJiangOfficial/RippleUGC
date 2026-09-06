@@ -19,8 +19,11 @@ import {
 import {
   EDIT_REQUEST_CANCEL_REASON,
   EDIT_REQUEST_STATUS,
+  deliveredCutMimeType,
   isEditRequestEligiblePlan,
 } from "@/lib/editor/requests";
+import { headObject } from "@/lib/storage";
+import { zonedWallTimeToUtc } from "@/lib/drive/schedule-time";
 import { remainingTrialEdits } from "@/lib/editor/trial-subsidy";
 import { excludeCommunityCampaigns } from "@/lib/campaign-categories";
 import { isOrgRootBrandCampaign } from "@/lib/campaigns/creator-scope";
@@ -552,12 +555,72 @@ export function addToPlannerLockKey(editRequestId: string): string {
   return `edit-request-add-to-planner:${editRequestId}`;
 }
 
-/** Default planner slot for a newly added row: today at 09:00, matching
- *  `POST /api/posts/draft`'s `defaultScheduledAt`. */
-function defaultScheduledAt(now: Date = new Date()): Date {
-  const d = new Date(now);
-  d.setHours(9, 0, 0, 0);
-  return d;
+/**
+ * Fallback zone when this creator has never told us one. UTC, deliberately:
+ * it is the one zone that is the same wherever the process happens to run, so
+ * the slot is at least REPRODUCIBLE. The server's own zone is not a fact about
+ * the creator at all — see `defaultScheduledAt`.
+ */
+const PLANNER_FALLBACK_TIME_ZONE = "UTC";
+
+/** The planner's default slot hour, in the creator's own morning. */
+const PLANNER_DEFAULT_HOUR = 9;
+
+/**
+ * Default planner slot for a newly added row: 09:00 on the creator's own
+ * calendar day, in the creator's own zone.
+ *
+ * ⚠️ IT USED TO BE `d.setHours(9, 0, 0, 0)` — 09:00 IN THE SERVER'S ZONE.
+ * `setHours` is local-zone, and the "local" in a Vercel function or a Railway
+ * container is the platform's, not the creator's. A Manila creator whose
+ * delivery was added while the server clock read 09:00 PDT got a row scheduled
+ * for 00:00 the NEXT day, Manila time — midnight, not morning. The hour was
+ * the server's offset all along.
+ *
+ * The zone is materialized with `zonedWallTimeToUtc` (lib/drive/schedule-time),
+ * the same two-pass DST-correct converter the Drive auto-poster uses to put a
+ * creator's "9:00 AM" at their 9am. One converter, both surfaces.
+ */
+function defaultScheduledAt(now: Date, timeZone: string): Date {
+  const zone = timeZone || PLANNER_FALLBACK_TIME_ZONE;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (t: string): number =>
+    Number(parts.find((p) => p.type === t)?.value);
+  return zonedWallTimeToUtc(
+    { year: get("year"), month: get("month"), day: get("day") },
+    PLANNER_DEFAULT_HOUR,
+    0,
+    zone,
+  );
+}
+
+/**
+ * The creator's IANA zone, or null when we have never been told one.
+ *
+ * ⚠️ THERE IS NO `User.timezone` COLUMN. The ONLY place this app has ever
+ * asked a creator for their zone is the Drive auto-post folder setup
+ * (`DriveWatchFolder.timezone`, captured from their browser — see
+ * components/posts/DriveAutoPostSettings.tsx). So that row IS the creator's
+ * stated zone, and reusing it beats inventing a second source of truth or
+ * silently falling back to whatever zone the server boots in.
+ *
+ * ponytail: one indexed read on a rare click. A `User.timezone` column
+ * captured at signup is the real upgrade, and it needs a migration this unit
+ * does not own — when it lands, read it here first and keep this as the
+ * fallback for rows that predate it.
+ */
+async function creatorTimeZone(creatorUserId: string): Promise<string> {
+  const folder = await prisma.driveWatchFolder.findFirst({
+    where: { userId: creatorUserId, timezone: { not: null } },
+    select: { timezone: true },
+    orderBy: { updatedAt: "desc" },
+  });
+  return folder?.timezone || PLANNER_FALLBACK_TIME_ZONE;
 }
 
 /**
@@ -613,6 +676,9 @@ export async function addDeliveredEditToPlanner(args: {
   editRequestId: string;
   campaignId: string;
   now?: Date;
+  /** The creator's IANA zone, when the caller knows it (the browser does).
+   *  Omitted → resolved from `creatorTimeZone`, never from the server's. */
+  timeZone?: string;
 }): Promise<AddToPlannerResult> {
   // Q12.6: "The creator needs to choose a campaign that it's a part of." A
   // blank one is refused before anything is read.
@@ -682,7 +748,15 @@ export async function addDeliveredEditToPlanner(args: {
   }
 
   const assetPath = request.deliveredAssetPath;
-  const scheduledAt = defaultScheduledAt(args.now ?? new Date());
+  const scheduledAt = defaultScheduledAt(
+    args.now ?? new Date(),
+    args.timeZone?.trim() || (await creatorTimeZone(args.creatorUserId)),
+  );
+  // The delivered object's REAL type and size — the same read
+  // `deliverEditRequest` does, for the same reason: this mint used to hardcode
+  // `video/mp4` / 0 bytes, and `GET /api/videos/[id]/stream` serves
+  // `Video.mimeType` verbatim. Best-effort and OUTSIDE the transaction below.
+  const head = await headObject(assetPath).catch(() => null);
   // Q12.6: "the campaign, the reference video, the caption, and everything."
   const description = request.caption ?? request.title ?? "";
 
@@ -705,13 +779,12 @@ export async function addDeliveredEditToPlanner(args: {
             userId: args.creatorUserId,
             filename: assetPath.split("/").pop() ?? "edited-video",
             storagePath: assetPath,
-            // ⚠️ The editor's delivered file is NOT re-verified here. Sizing
-            // and MIME for a DELIVERY belong to the editor-side deliver route,
-            // which owns that upload; recording a placeholder rather than a
-            // client claim keeps this path from inventing a number it cannot
-            // support.
-            sizeBytes: BigInt(0),
-            mimeType: "video/mp4",
+            // ⛳ The object's own type and size, read above — not a
+            // placeholder. `deliveredCutMimeType` is the SAME resolver the
+            // editor-side deliver rail uses, so one delivered file gets one
+            // answer whichever rail mints its row first.
+            sizeBytes: BigInt(Math.max(0, Math.trunc(head?.contentLength ?? 0))),
+            mimeType: deliveredCutMimeType(assetPath, head?.contentType ?? null),
           },
           select: { id: true, userId: true },
         });
