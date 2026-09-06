@@ -214,8 +214,24 @@ describe("the source-level separation", () => {
     expect(SERVER_SRC).toContain(
       "const { effectivePlan, isTrialing: _t, display, ...signals } = loaded;",
     );
-    const call = SERVER_SRC.indexOf("buildCreatorOnboardingRoadmap(signals, effectivePlan, overrides)");
-    expect(call).toBeGreaterThan(-1);
+    // ⚠️ MATCHED ON THE FIRST TWO ARGUMENTS, NOT THE WHOLE CALL (2026-09-06).
+    // This used to pin the literal
+    // `buildCreatorOnboardingRoadmap(signals, effectivePlan, overrides)`, and
+    // the third argument is incidental to the rule this case protects — it is
+    // now `playable`, the overrides with unresolvable lesson ids pruned out, so
+    // a deleted lesson cannot gate a step forever (onboarding-01). Pinning the
+    // whole call made an unrelated, correct change look like a violation of the
+    // display rule.
+    //
+    // What must stay true is that the builder receives `signals` — the
+    // destructured rest WITHOUT `display` — and never `loaded`.
+    expect(SERVER_SRC).toMatch(
+      /buildCreatorOnboardingRoadmap\(\s*signals,\s*effectivePlan\s*,/,
+    );
+    expect(
+      SERVER_SRC,
+      "the builder must never be handed the raw `loaded` object — it carries `display`",
+    ).not.toMatch(/buildCreatorOnboardingRoadmap\(\s*loaded\b/);
   });
 });
 

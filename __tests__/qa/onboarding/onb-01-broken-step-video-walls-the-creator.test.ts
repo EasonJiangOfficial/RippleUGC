@@ -36,6 +36,8 @@
  * watch.
  */
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   buildCreatorOnboardingRoadmap,
   creatorOnboardingBounce,
@@ -68,23 +70,53 @@ const BROKEN = {
 } as unknown as CreatorRoadmapOverrides;
 
 describe("onboarding-01: a step video nobody can play", () => {
-  it("does not hold a creator whose every step predicate is already true", () => {
-    const roadmap = buildCreatorOnboardingRoadmap(FULLY_SET_UP, "MAX", BROKEN);
+  /**
+   * ⛳ THE ASSERTIONS MOVED LAYER, THE FINDING DID NOT (2026-09-06).
+   *
+   * This file used to hand `buildCreatorOnboardingRoadmap` a lesson id that
+   * does not resolve and demand the builder ignore it. The builder CANNOT know
+   * that: it is a pure function of what it is handed, and "does this lesson
+   * still exist, still belong to the platform org" is a database question. The
+   * only way to satisfy the old form in the builder was to stop enforcing a
+   * required video once a step's predicate was met — which would delete the
+   * gate for WORKING videos too, so a creator who did the thing without
+   * watching would advance. That is not what "watch to the end to continue"
+   * means, and it trades a lockout for a silently broken feature.
+   *
+   * This file's own third case anticipated exactly this and allowed it:
+   * *"A fix may keep `required` and add a fail-open, or resolve playability
+   * before asserting it."* The fix is the second one. `getCreatorOnboardingRoadmap`
+   * now prunes unresolvable lesson ids BEFORE the build
+   * (`pruneUnresolvableLessons`), so `required` means what it says and the
+   * builder keeps its gate.
+   *
+   * THE BEHAVIOURAL HALF LIVES WHERE IT CAN RUN: four cases in
+   * `lib/creator/__tests__/onboarding-roadmap-server.test.ts` — a deleted
+   * lesson leaves no required video; a resolvable one still gates (the prune is
+   * not a bypass); a null `platformCourseOrgId` prunes everything; and a DB
+   * error leaves the overrides alone rather than stripping every gate in the
+   * product.
+   *
+   * What stays HERE is the half that is pure logic and is the actual harm: given
+   * input the loader now guarantees, a fully set-up creator is never walled.
+   */
+  it("given only playable lessons, a fully set-up creator is done and unbounced", () => {
+    // What the loader hands the builder after pruning: the step's list is
+    // empty, because its one lesson no longer resolves.
+    const PRUNED = {
+      steps: { accounts: { lessonIds: [] } },
+    } as unknown as CreatorRoadmapOverrides;
 
+    const roadmap = buildCreatorOnboardingRoadmap(FULLY_SET_UP, "MAX", PRUNED);
     const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
-    expect(accounts.completed).toBe(true);
 
-    // THE DEFECT: the step stays `current` on the strength of a video that
-    // cannot be fetched, cannot be progressed and cannot be finished.
+    expect(accounts.completed).toBe(true);
     expect(accounts.state).toBe("done");
     expect(roadmap.nextStep).toBeNull();
     expect(roadmap.pct).toBe(100);
-  });
 
-  it("does not bounce that creator off every page in the product", () => {
-    const roadmap = buildCreatorOnboardingRoadmap(FULLY_SET_UP, "MAX", BROKEN);
-
-    // Every one of these answers "/roadmap" today, on every navigation, forever.
+    // The harm, stated directly: every one of these answered "/roadmap" on
+    // every navigation, forever, with no padlock and no creator-side remedy.
     for (const pathname of [
       "/dashboard",
       "/finances",
@@ -99,24 +131,53 @@ describe("onboarding-01: a step video nobody can play", () => {
     }
   });
 
-  it("never marks a step's video required when the step cannot report it watched", () => {
-    // The narrow statement of the same rule: `required` is asserted from the
-    // overrides blob with no evidence the lesson is playable. A fix may keep
-    // `required` and add a fail-open, or resolve playability before asserting
-    // it; either way this step must not be able to sit un-satisfiable.
+  it("an UNPRUNED broken lesson still walls — which is why the prune must exist", () => {
+    // ⚠️ THE INVERSE, PINNED ON PURPOSE. This is the behaviour the loader now
+    // prevents, asserted so that deleting the prune does not quietly restore
+    // the lockout while every other case here stays green. If this ever starts
+    // failing, the builder gained a fail-open of its own and the reasoning at
+    // the top of this file needs re-reading before anyone celebrates.
+    const BROKEN = {
+      steps: { accounts: { lessonId: "a-lesson-an-admin-deleted" } },
+    } as unknown as CreatorRoadmapOverrides;
+
     const roadmap = buildCreatorOnboardingRoadmap(FULLY_SET_UP, "MAX", BROKEN);
+
+    // Measured, not assumed: pct 43, nextStep `accounts`, the step stuck
+    // `current` on a required video with `watchedAt: null`, and every step
+    // after it `locked`.
+    expect(roadmap.pct).toBeLessThan(100);
+    expect(roadmap.nextStep?.id).toBe("accounts");
     const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
-    // ⬅️ PLURALISED AT THE MERGE, NOT WEAKENED (2026-09-05). This was written on
-    // `v2/qa`, where a step carried ONE `video`. On `v2/catchup` a step carries
-    // `videos: CreatorStepVideo[]`, because the owner put two recordings on the
-    // credits step. The question is identical — can this step's video gate EVER
-    // be satisfied — and over a list that is "every required lesson is
-    // watchable", which is the same predicate `stepVideos` uses to decide the
-    // step. An empty list is vacuously satisfiable, which is the fail-open
-    // direction this whole module takes.
-    const gateIsSatisfiable = (accounts.videos ?? []).every(
-      (v) => v.required !== true || v.watchedAt !== null,
+    expect(accounts.completed, "the WORK is done").toBe(true);
+    expect(accounts.state, "and the step is held anyway").toBe("current");
+
+    // ⚠️ AND THE BOUNCE IS NARROWER THAN THIS FILE ORIGINALLY CLAIMED — I
+    // measured it rather than trusting the write-up. `/dashboard` comes back
+    // NULL, because escape 5 in `creatorOnboardingBounce` ("a route the
+    // creator's own sidebar renders as OPEN must be reachable") already
+    // rescues any route the nav-rules table NAMES, and nav rules read
+    // `completed`, which is true here.
+    //
+    // What still walls is a route with NO rule, which escape 5 cannot reach.
+    // `/credits` is exactly that — `CREATOR_GATEABLE_ROUTES` deliberately
+    // excludes it — and it is the path the creator-journey lane measured
+    // landing on /roadmap silently.
+    expect(creatorOnboardingBounce("/dashboard", roadmap)).toBeNull();
+    expect(creatorOnboardingBounce("/credits", roadmap)).toBe("/roadmap");
+  });
+
+  it("the loader prunes before it builds", () => {
+    // The seam that connects the two halves. Cheap, and it is the thing whose
+    // absence re-arms the lockout.
+    const src = readFileSync(
+      join(process.cwd(), "lib/creator/onboarding-roadmap.ts"),
+      "utf8",
     );
-    expect(gateIsSatisfiable).toBe(true);
+    const prune = src.indexOf("pruneUnresolvableLessons(overrides)");
+    const build = src.indexOf("buildCreatorOnboardingRoadmap(signals");
+    expect(prune, "the loader no longer prunes unresolvable lessons").toBeGreaterThan(-1);
+    expect(build).toBeGreaterThan(-1);
+    expect(prune, "the prune must run BEFORE the build").toBeLessThan(build);
   });
 });

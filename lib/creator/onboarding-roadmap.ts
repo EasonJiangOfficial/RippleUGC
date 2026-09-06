@@ -10,7 +10,10 @@ import {
   type CreatorOnboardingRoadmap,
   type CreatorStepMedia,
 } from "@/lib/creator/onboarding-roadmap-shared";
-import type { CreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
+import type {
+  CreatorRoadmapOverrides,
+  CreatorRoadmapStepOverride,
+} from "@/lib/creator/onboarding-roadmap-overrides";
 import { resolveLessonVideoPlayback } from "@/lib/community/lesson-transcode";
 import { orgResourceLinksInclude, projectAttachedOrgResources } from "@/lib/org/resources";
 import {
@@ -624,6 +627,95 @@ export async function creatorDiscordSupportChannelUrl(
   }
 }
 
+/**
+ * DROP LESSON IDS THAT NO LONGER RESOLVE, BEFORE THEY CAN GATE ANYTHING.
+ *
+ * ⛔ THE LOCKOUT THIS CLOSES (onboarding-01, 2026-09-06). `stepVideos` in the
+ * builder decides a step's video is REQUIRED from the admin overrides blob
+ * alone — it never asks whether the lesson still exists, still belongs to the
+ * platform org, or still holds a playable object. When an admin deletes a
+ * lesson from the roadmap tab (or `adopt-course` re-points the container, or
+ * `platformCourseOrgId()` resolves to null) all four creator routes then
+ * refuse: play/progress/finish answer 404 `video_unavailable`, and complete
+ * answers 409 `video_not_finished`. So `videoWatchedAt` can NEVER be stamped,
+ * `videoSatisfied` is false forever, the step never leaves `current`,
+ * `creatorOnboardingUnfinished` stays true — and `creatorOnboardingBounce`
+ * throws the creator back to /roadmap on EVERY navigation, permanently, with no
+ * creator-side remedy. The sidebar shows no padlock either, because nav rules
+ * read `completed` (which is true), so every link looks live and every click
+ * bounces.
+ *
+ * ⛳ IT IS THE ONLY GATE IN THIS MODULE THAT FAILS CLOSED. Nav rules fail open
+ * on a missing rule or a missing step; the roadmap user row is
+ * `.catch(() => null)`; an `optional` step never blocks precisely so it cannot
+ * "wall every creator behind an unpublished first video, or behind a Discord
+ * outage" (the builder's own words). This restores that direction for the one
+ * gate that lost it.
+ *
+ * ⚠️ PRUNED HERE, NOT WEAKENED IN THE BUILDER. Making the builder ignore a
+ * required video whenever the step's predicate is met would delete the gate for
+ * WORKING videos too — a creator who did the thing without watching would
+ * advance, which is not what "watch to the end to continue" means. The honest
+ * fix is to stop asserting `required` for a lesson that does not exist, so
+ * `required` means what it says and the builder stays a pure function of what
+ * it is handed.
+ *
+ * ⚠️ WHAT THIS DOES NOT COVER, stated rather than implied: it checks the ROW,
+ * not the OBJECT. A lesson whose row survives but whose video file has left
+ * storage still gates. Closing that needs a storage probe per lesson on every
+ * roadmap read, which is not a trade worth making here — but it means this is a
+ * narrowing of the lockout, not proof it is gone.
+ *
+ * Fails OPEN on its own error: a DB blip returns the overrides untouched rather
+ * than silently stripping every video gate in the product.
+ */
+async function pruneUnresolvableLessons(
+  overrides: CreatorRoadmapOverrides,
+): Promise<CreatorRoadmapOverrides> {
+  const steps = overrides.steps;
+  if (!steps) return overrides;
+
+  const wanted = [
+    ...new Set(Object.values(steps).flatMap((o) => stepLessonIds(o))),
+  ];
+  if (wanted.length === 0) return overrides;
+
+  let live: Set<string>;
+  try {
+    const platformOrgId = await platformCourseOrgId();
+    if (!platformOrgId) {
+      // No platform course org at all — every lesson id is unresolvable, and
+      // that is exactly one of the measured causes. Prune them all.
+      live = new Set<string>();
+    } else {
+      const rows = await prisma.lesson.findMany({
+        where: {
+          id: { in: wanted },
+          // The SAME tenant boundary `resolveCreatorStepMedia` applies, so the
+          // gate and the payload agree about which lessons exist.
+          module: { course: { brandId: platformOrgId } },
+        },
+        select: { id: true },
+      });
+      live = new Set(rows.map((r) => r.id));
+    }
+  } catch {
+    return overrides;
+  }
+
+  if (wanted.every((id) => live.has(id))) return overrides;
+
+  const prunedSteps: Record<string, CreatorRoadmapStepOverride> = {};
+  for (const [stepId, o] of Object.entries(steps)) {
+    const kept = stepLessonIds(o).filter((id) => live.has(id));
+    // `lessonIds` is written even when empty: it is what `stepLessonIds` reads
+    // FIRST, so leaving a stale legacy `lessonId` behind would re-arm the gate
+    // this function just disarmed.
+    prunedSteps[stepId] = { ...o, lessonIds: kept, lessonId: undefined };
+  }
+  return { ...overrides, steps: prunedSteps };
+}
+
 export async function getCreatorOnboardingRoadmap(userId: string): Promise<CreatorOnboardingRoadmap> {
   const [loaded, overrides] = await Promise.all([
     loadCreatorOnboardingSignals(userId),
@@ -635,7 +727,11 @@ export async function getCreatorOnboardingRoadmap(userId: string): Promise<Creat
   // "I put the page away" become "the step is done". It is re-attached AFTER
   // the build, next to `media`, where it can only be read by a renderer.
   const { effectivePlan, isTrialing: _t, display, ...signals } = loaded;
-  const roadmap = buildCreatorOnboardingRoadmap(signals, effectivePlan, overrides);
+  // ⛳ BEFORE THE BUILD, so a deleted lesson cannot gate a step. See
+  // `pruneUnresolvableLessons` — a required video nobody can play used to wall
+  // a creator out of the whole product, permanently.
+  const playable = await pruneUnresolvableLessons(overrides);
+  const roadmap = buildCreatorOnboardingRoadmap(signals, effectivePlan, playable);
   // ⛔ LOCKED STEPS GET NOTHING SIGNED. The set is derived from the finished
   // roadmap, so the sequence decides it exactly once and the payload cannot
   // disagree with the padlocks. See `resolveCreatorStepMedia`'s second
@@ -671,7 +767,7 @@ export async function getCreatorOnboardingRoadmap(userId: string): Promise<Creat
   // padlock, which needs their titles; nothing about that hands out a URL.
   const ownStepIds = new Set(roadmap.steps.filter((s) => !s.skipped).map((s) => s.id));
   const [mediaByStep, channelUrl] = await Promise.all([
-    resolveCreatorStepMedia(overrides, { sign: signableLessonsByStep, only: ownStepIds }),
+    resolveCreatorStepMedia(playable, { sign: signableLessonsByStep, only: ownStepIds }),
     roadmap.discord?.allowed === true
       ? creatorDiscordSupportChannelUrl(userId)
       : Promise.resolve(null),

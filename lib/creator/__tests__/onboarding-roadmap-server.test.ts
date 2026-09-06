@@ -1334,3 +1334,103 @@ describe("the payload signs the open lesson and nothing past it", () => {
     expect(mocks.createSignedDownloadUrl).not.toHaveBeenCalled();
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe("a lesson that no longer resolves cannot gate a step (onboarding-01)", () => {
+  /**
+   * ⛔ THE LOCKOUT. `stepVideos` marks a step's video REQUIRED from the admin
+   * overrides blob alone — it never asks whether the lesson still exists. When
+   * an admin deletes it, all four creator routes refuse (play/progress/finish
+   * 404 `video_unavailable`, complete 409 `video_not_finished`), so
+   * `videoWatchedAt` can never be stamped, the step never leaves `current`, and
+   * `creatorOnboardingBounce` throws the creator back to /roadmap on EVERY
+   * navigation, permanently. No padlock either — nav rules read `completed`,
+   * which is true — so every link looks live and every click bounces.
+   *
+   * The loader now prunes lesson ids that do not resolve, BEFORE the build, so
+   * `required` means what it says.
+   */
+  const lessonRow = (id: string) => ({
+    id,
+    title: id,
+    videoPath: `lessons/${id}.mov`,
+    videoRenditionPath: `lessons/${id}.mp4`,
+    pdfPath: null,
+    textContent: null,
+    durationSec: 200,
+    resources: [],
+    orgResources: [],
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    seedPlan("MAX");
+    seedCounts({});
+    seedGates({ discordConfigured: true, discordJoined: true });
+  });
+
+  it("a deleted lesson leaves the step with NO required video", async () => {
+    mocks.getSiteSettings.mockResolvedValue({
+      creatorRoadmapOverrides: { steps: { accounts: { lessonId: "deleted-lesson" } } },
+    });
+    mocks.platformCourseOrgId.mockResolvedValue("org-ripple");
+    // The row is gone: findMany answers with nothing for that id.
+    mocks.prisma.lesson.findMany.mockResolvedValue([]);
+
+    const roadmap = await getCreatorOnboardingRoadmap("u1");
+    const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
+    expect(
+      (accounts.videos ?? []).some((v) => v.required === true && v.watchedAt === null),
+      "a lesson nobody can play must not sit as an unsatisfiable required gate",
+    ).toBe(false);
+  });
+
+  it("a lesson that DOES resolve still gates — the fix is a prune, not a bypass", async () => {
+    // ⛳ THE HALF THAT PROVES IT IS NOT A DELETION OF THE GATE. If pruning were
+    // too eager, every video gate in the product would quietly stop working and
+    // nothing else in this file would notice.
+    mocks.getSiteSettings.mockResolvedValue({
+      creatorRoadmapOverrides: { steps: { accounts: { lessonId: "live-lesson" } } },
+    });
+    mocks.platformCourseOrgId.mockResolvedValue("org-ripple");
+    mocks.prisma.lesson.findMany.mockResolvedValue([lessonRow("live-lesson")]);
+
+    const roadmap = await getCreatorOnboardingRoadmap("u1");
+    const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
+    expect(
+      (accounts.videos ?? []).some((v) => v.lessonId === "live-lesson" && v.required === true),
+      "a resolvable lesson must still be a required gate",
+    ).toBe(true);
+  });
+
+  it("no platform course org prunes everything rather than gating on nothing", async () => {
+    // One of the measured causes: `platformCourseOrgId()` resolving to null
+    // makes every lesson id unresolvable at once.
+    mocks.getSiteSettings.mockResolvedValue({
+      creatorRoadmapOverrides: { steps: { accounts: { lessonId: "live-lesson" } } },
+    });
+    mocks.platformCourseOrgId.mockResolvedValue(null);
+    mocks.prisma.lesson.findMany.mockResolvedValue([lessonRow("live-lesson")]);
+
+    const roadmap = await getCreatorOnboardingRoadmap("u1");
+    const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
+    expect((accounts.videos ?? []).some((v) => v.required === true)).toBe(false);
+  });
+
+  it("a DB error leaves the overrides alone rather than stripping every gate", async () => {
+    // Fails OPEN on its own error, in the OTHER direction from the lockout: a
+    // blip must not silently disable video gating across the product.
+    mocks.getSiteSettings.mockResolvedValue({
+      creatorRoadmapOverrides: { steps: { accounts: { lessonId: "live-lesson" } } },
+    });
+    mocks.platformCourseOrgId.mockResolvedValue("org-ripple");
+    mocks.prisma.lesson.findMany.mockRejectedValue(new Error("db blip"));
+
+    const roadmap = await getCreatorOnboardingRoadmap("u1");
+    const accounts = roadmap.steps.find((s) => s.id === "accounts")!;
+    expect(
+      (accounts.videos ?? []).some((v) => v.lessonId === "live-lesson"),
+      "a transient failure must not look like a deleted lesson",
+    ).toBe(true);
+  });
+});
