@@ -67,6 +67,8 @@
  *
  * PRISMA/FETCH-ONLY. Imported by `worker/index.ts`; never by `lib/scheduling`.
  */
+import type { PublishHandoff } from "@prisma/client";
+
 import { prisma } from "@/lib/prisma";
 import { recordAlert, resolveAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -78,6 +80,7 @@ import {
   confirmHandoffSheetRow,
   fetchHandoffSheetRowKeys,
   handoffSheetRowKey,
+  retractHandoffSheetRowsForPost,
 } from "./handoff-writer";
 
 /**
@@ -210,6 +213,14 @@ export async function recoverPendingSheetHandoffs(
     publishHandoff: "SHEET_PENDING" as const,
     status: PLACEABLE_POST_STATUS,
     updatedAt: { lte: cutoff },
+    // ⛔ NEVER PLACE A ROW FOR A TORN-DOWN DEAL (owner ruling 2026-09-06).
+    // Without this the two sweeps in this file fight each other: this one
+    // APPENDS an archived deal's stranded row into the Sheet and
+    // `retractArchivedCampaignHandoffs` deletes it again on the same tick, and
+    // in the window between them a partner posts for a deal that no longer
+    // exists. `campaignId: null` (an ordinary personal post) is unaffected —
+    // the OR is what keeps a nullable relation from excluding it.
+    OR: [{ campaignId: null }, { campaign: { archivedAt: null } }],
   };
 
   const pending = await prisma.scheduledPost.findMany({
@@ -492,4 +503,147 @@ async function alertStillPending(
       setFingerprint: decision.setFingerprint,
     },
   });
+}
+
+/**
+ * ═══ THE PARTNER'S HALF OF "TELL SOMEBODY THIS DEAL WAS ARCHIVED" ══════════
+ *
+ * Owner, 2026-09-06: *"I mean yeah it should notify the partner if the boosted
+ * campaign was archived"*.
+ *
+ * A `SystemAlert` reaches ADMINS. The PARTNER works from the staff handoff
+ * Sheet — that is where a boosted deal's queued rows live, and it is the same
+ * surface the owner complained about before (*"deleting a boosted post isnt
+ * getting rid of it from the google sheet for some reaosn"*). Archiving a deal
+ * touched none of it: `lib/campaign-archive.ts` writes `archivedAt`, blocks new
+ * posts and pauses Drive folders, and every row already handed off stayed LIVE
+ * in front of a human. The partner kept posting for a deal that had been torn
+ * down. THIS SWEEP IS THE NOTIFICATION, and it is a deletion rather than a
+ * message because a message a partner has to read is not what stops them.
+ *
+ * ═══ WHY A SWEEP AND NOT A CALL FROM `archiveCampaign` ═════════════════════
+ * A Google round-trip must not sit inside — or immediately after — the archive
+ * transaction: it would join a user request's latency and its failure surface,
+ * and a crash between the archive write and the retraction would leave the deal
+ * archived with live rows and NOTHING to re-drive them. This sweep re-derives
+ * its whole work list from `Campaign.archivedAt` every tick, so every crash
+ * window closes by construction:
+ *
+ *   · DEATH BETWEEN THE ARCHIVE WRITE AND THE RETRACTION — the next tick finds
+ *     the same rows from database state and retracts them. Nothing is lost;
+ *     what is spent is one tick of latency, which is named, not hidden.
+ *   · TWO ARCHIVES AT ONCE — irrelevant here. The sweep reads state, not events,
+ *     so N archives of the same deal produce ONE work item. It also runs inside
+ *     the `scheduled-overdue-recovery` cron lock with its siblings, so two
+ *     replicas never sweep concurrently.
+ *   · A RETRY AFTER A PARTIAL RETRACTION — `retractHandoffSheetRowsForPost` is
+ *     idempotent by design: the deleted rows are gone, so a re-run matches
+ *     nothing and answers `0`. A batch that got through three of five posts
+ *     finishes the other two next tick and re-does nothing.
+ *   · A PARTNER MID-WRITE ON ONE OF THOSE ROWS — two guards, both already in
+ *     `retractLiveRows` and deliberately reused rather than re-implemented:
+ *     a row whose `post_link` is filled is SKIPPED (their answer is the only
+ *     record the post went out — ⛔ never delete it), and every target row is
+ *     RE-READ immediately before it is touched, so a row that moved under us
+ *     fails the batch instead of deleting the wrong post's row. A failure is
+ *     alerted and retried next tick.
+ *
+ * ⛳ ITS SIBLING SWEEP IS THE OTHER HALF OF THE SAME RULE. `pendingWhere` in
+ * `recoverPendingSheetHandoffs` now excludes archived campaigns, or that sweep
+ * would APPEND a torn-down deal's stranded row while this one deletes it.
+ *
+ * ⚠️ IT IS NOT LIMITED TO BOOSTED DEALS, AND THAT IS DELIBERATE. `publishHandoff`
+ * is only ever set on the external-handoff rail, so "has a Sheet row" already
+ * means "a human is holding an instruction for this". Keying off that instead of
+ * `fulfilment` also keeps the sweep clear of the written-but-unapplied
+ * `fulfilment` column, which would throw P2022 in every environment today.
+ *
+ * Makes ZERO Google calls when no archived campaign has a handed-off post —
+ * which is every tick in every environment until one does.
+ */
+export interface ArchivedRetractionResult {
+  /** Handed-off posts on archived campaigns this tick examined. */
+  scanned: number;
+  /** Posts whose Sheet rows were confirmed gone (deleted, or already absent). */
+  retracted: number;
+  /** Posts whose retraction FAILED. Their rows may still be live. */
+  failed: number;
+}
+
+/**
+ * Posts that may still be sitting in front of a partner. Both markers count:
+ * `SHEET_WRITTEN` is a row that is definitely there, and `SHEET_PENDING` is one
+ * that MAY be (a lost append response is indistinguishable from a failed one) —
+ * and asking the Sheet is exactly what the retraction does, so including it
+ * costs nothing and closes the ambiguity in the safe direction.
+ *
+ * `status` is deliberately UNFILTERED. A CANCELLED or PENDING_APPROVAL post on
+ * an archived deal has the same problem — a live instruction for work nobody
+ * wants — and the four ordinary exits only retract when the creator drives them.
+ */
+const ARCHIVED_HANDOFF_WHERE = {
+  publishHandoff: { in: ["SHEET_PENDING", "SHEET_WRITTEN"] as PublishHandoff[] },
+  campaign: { archivedAt: { not: null } },
+} as const;
+
+/**
+ * Delete the staff-Sheet rows of every handed-off post whose campaign has been
+ * archived. Safe on every tick and at boot; see the docblock above for the race
+ * and crash properties.
+ */
+export async function retractArchivedCampaignHandoffs(): Promise<ArchivedRetractionResult> {
+  const result: ArchivedRetractionResult = { scanned: 0, retracted: 0, failed: 0 };
+
+  const posts = await prisma.scheduledPost.findMany({
+    where: ARCHIVED_HANDOFF_WHERE,
+    orderBy: { scheduledAt: "asc" },
+    take: SWEEP_BATCH,
+    select: { id: true, campaignId: true },
+  });
+  if (posts.length === 0) return result;
+  result.scanned = posts.length;
+
+  for (const post of posts) {
+    const retraction = await retractHandoffSheetRowsForPost(
+      post.id,
+      "its UGC deal was archived",
+    ).catch((err: unknown) => ({
+      // The writer promises never to throw. If that stops being true, an escaped
+      // exception must not kill the rest of the batch.
+      ok: false as const,
+      kind: "DB_UNAVAILABLE" as const,
+      error: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+    }));
+
+    if (retraction.ok) {
+      result.retracted += 1;
+      // The row is gone (or was never there). Close any incident this post
+      // opened on an earlier tick, so a later recurrence reopens fresh.
+      await resolveAlert({
+        source: ALERT_SOURCES.CRON_SHEET_ARCHIVED_RETRACTION,
+        code: ALERT_CODES.SHEET_ARCHIVED_RETRACTION_FAILED,
+        entityType: "ScheduledPost",
+        entityId: post.id,
+      });
+      continue;
+    }
+
+    result.failed += 1;
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.CRON_SHEET_ARCHIVED_RETRACTION,
+      code: ALERT_CODES.SHEET_ARCHIVED_RETRACTION_FAILED,
+      entityType: "ScheduledPost",
+      entityId: post.id,
+      message:
+        `UGC deal ${post.campaignId ?? "(none)"} is ARCHIVED but post ${post.id}'s ` +
+        `staff-Sheet row could NOT be deleted (${retraction.kind}). A partner is still ` +
+        `holding a live instruction for a deal that has been torn down and may publish ` +
+        `it to a real audience. This sweep RETRIES every tick and this alert resolves ` +
+        `itself when the delete lands — if it does not, delete the row by Post ID by hand.`,
+      context: { postId: post.id, campaignId: post.campaignId, kind: retraction.kind },
+    });
+  }
+
+  return result;
 }

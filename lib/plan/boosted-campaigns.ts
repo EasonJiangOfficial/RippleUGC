@@ -539,13 +539,23 @@ export function boostedCampaignCeilingEntitlement(
  *   · `fulfilment: BOOSTED`   — the whole point. A NORMAL campaign costs $0 and
  *                               must never be counted against a paid entitlement.
  *   · `archivedAt: null`      — archiving is a soft, reversible hide
- *                               (lib/campaign-archive.ts). ⚠️ An archived boosted
- *                               campaign is assumed to be TORN DOWN at the
- *                               partner and therefore no longer billed. If that
- *                               is not operationally true, the owner is paying
- *                               $25/month for campaigns this counter cannot see
- *                               — flagged, because it is an operational fact
- *                               this repo cannot verify.
+ *                               (lib/campaign-archive.ts). ✅ SETTLED BY THE
+ *                               OWNER, 2026-09-06, verbatim: *"For archived
+ *                               boosted campaigns they shouldn't be charged and
+ *                               it should not count against the included
+ *                               boosted campaigns."* An archived boosted UGC
+ *                               deal is TORN DOWN at the partner: not billed by
+ *                               the recurring charge, and not counted against
+ *                               `INCLUDED_BOOSTED_CAMPAIGNS`. This line is what
+ *                               makes both true, and it is now a RULING, not an
+ *                               assumption — do not re-open it. (It previously
+ *                               read as a flagged ASSUMPTION warning that the
+ *                               owner might be paying $25/month for campaigns
+ *                               this counter cannot see. They are not; the
+ *                               teardown is real.) Pinned by
+ *                               lib/plan/__tests__/boosted-campaign-billing.test.ts's
+ *                               "⛔ an ARCHIVED boosted campaign is neither
+ *                               counted nor charged".
  *
  * ═══ ⚠️ `masterCampaignId: null` WAS HERE AND IS DELIBERATELY GONE ═════════
  * It excluded JOINED brand/community program replicas, on the argument that a
@@ -566,6 +576,44 @@ export function boostedCampaignCeilingEntitlement(
 export const BOOSTED_CAMPAIGN_WHERE = Object.freeze({
   fulfilment: CAMPAIGN_FULFILMENT.BOOSTED,
   archivedAt: null,
+} as const);
+
+/**
+ * ⛳ THE ADMIN-VISIBILITY PREDICATE — "is this deal boosted AT ALL", archived or
+ * not. THE SECOND OF EXACTLY TWO BOOSTED PREDICATES. READ THIS BEFORE PICKING.
+ *
+ * ═══ WHICH ONE DO I WANT? ═══════════════════════════════════════════════════
+ *   · Money, entitlement, anything a creator is billed or credited for
+ *     ⇒ {@link BOOSTED_CAMPAIGN_WHERE}. It carries `archivedAt: null`, and per
+ *     the owner's 2026-09-06 ruling an archived boosted deal is torn down at the
+ *     partner: never charged, never counted. Its five consumers are entitlement
+ *     counting (app/api/campaigns/boosted-picker), the admin cost roll-up
+ *     (app/api/admin/usage), the recurring charge
+ *     (lib/plan/boosted-campaign-billing), the partner-call queue
+ *     (app/api/creator/partner-call + app/api/admin/partner-calls) and the
+ *     onboarding roadmap (lib/creator/onboarding-roadmap). ⛔ ALL FIVE KEEP IT.
+ *   · An admin STARING AT A LIST of deals whose partner handles staff still own
+ *     ⇒ THIS ONE. Archiving hides a deal from the creator; it does not hand the
+ *     partner-run accounts back. Filtering the admin list on the MONEY predicate
+ *     made an archived boosted deal vanish from `/api/admin/campaigns/boosted`
+ *     entirely, so staff lost sight of accounts they are still responsible for
+ *     detaching. Owner ruling 2026-09-06.
+ *
+ * ⛔ IT IS NOT A BILLING PREDICATE AND MUST NEVER BECOME ONE. Spreading it into
+ * a `count` that feeds an entitlement, a charge or a quote re-bills every deal
+ * the ruling above says is torn down. If you are reaching for it inside
+ * lib/plan/boosted-campaign-billing.ts, you have the wrong one.
+ *
+ * ⛔ AND IT MUST NEVER BE COUNTED TOGETHER WITH LIVE ONES. Any surface using it
+ * has to MARK the archived rows (the picker renders an "Archived" badge and
+ * sorts them last) — an archived deal silently mixed into a live count is the
+ * same lie in the other direction.
+ *
+ * ⚠️ Same undeployed-`fulfilment` caveat as its sibling: selecting on it throws
+ * P2022 until the migration is applied, so every caller must fail closed.
+ */
+export const BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE = Object.freeze({
+  fulfilment: CAMPAIGN_FULFILMENT.BOOSTED,
 } as const);
 
 /**
