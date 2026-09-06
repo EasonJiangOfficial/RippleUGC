@@ -38,6 +38,15 @@ const {
   retractRowsMock: vi.fn(),
   prismaMock: {
     scheduledPost: {
+      // How many OTHER scheduled posts point at this post's video. The DELETE
+      // handler counts it fresh before it may touch the Video row, because
+      // `ScheduledPost.video` is `onDelete: Cascade` and deleting that row
+      // takes every sibling post with it (publishing-07). These fixtures model
+      // one post owning one video, so nothing else references it: 0.
+      // A plain function, not `vi.fn()`, so `vi.clearAllMocks()` in beforeEach
+      // cannot turn the answer into `undefined` — which would read as "no
+      // sibling" and silently re-arm the cascade this guard exists to stop.
+      count: async () => 0,
       findFirst: vi.fn(),
       findUnique: vi.fn(),
       update: vi.fn(),

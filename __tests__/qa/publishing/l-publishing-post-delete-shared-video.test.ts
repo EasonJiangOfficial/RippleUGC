@@ -14,11 +14,16 @@
  * product instead.
  *
  * ⚠️ This is NOT a copy of
- * `publishing-07-post-delete-destroys-sibling-posts.test.ts`. That test's
- * `$transaction` mock hands `{}` to the callback, and the parent-lock cancel
- * gate calls `tx.$queryRaw` — so it answers 500 and never reaches the video
- * tail at all, before or after this fix. The transaction stub below is what
- * lets the assertions actually reach the code they name.
+ * `publishing-07-post-delete-destroys-sibling-posts.test.ts`. That one asserts
+ * a single direction (a sibling exists → the video survives). This file owns
+ * the OTHER direction, which is what stops the guard being "never delete a
+ * video": with no sibling the video, its object and its review link must still
+ * go. Both are needed; neither implies the other.
+ *
+ * (Until 2026-09-06 that other test also handed `{}` to the `$transaction`
+ * callback, so the parent-lock cancel gate threw on `tx.$queryRaw` and the
+ * request answered 500 without ever reaching the video tail it was written to
+ * exercise. Its stub is complete now.)
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -60,12 +65,7 @@ vi.mock("@/lib/prisma", () => ({
         creativePhase: "NOT_STARTED",
         description: "a real post",
         hashtags: null,
-        video: {
-          id: "v-shared",
-          storagePath: "videos/u1/shared.mp4",
-          // THIS post plus `state.siblings` others.
-          _count: { scheduledPosts: 1 + state.siblings },
-        },
+        video: { id: "v-shared", storagePath: "videos/u1/shared.mp4" },
         engagementSessions: [],
         plannedEditRequests: [],
         _count: { targets: 1, plannedEditRequests: 0, editAssets: 0 },
@@ -74,6 +74,11 @@ vi.mock("@/lib/prisma", () => ({
         state.postDeleted = true;
         return {};
       },
+      // How many OTHER posts point at the video, asked FRESH next to the
+      // decision instead of read from the top-of-handler `_count` (which used
+      // to sit on the fixture above and defaulted to "no siblings" whenever it
+      // was absent — the fail-open half of this same defect).
+      count: async () => state.siblings,
     },
     video: {
       delete: async () => {

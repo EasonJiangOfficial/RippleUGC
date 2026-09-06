@@ -5807,18 +5807,12 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
     include: {
-      // `_count.scheduledPosts` — HOW MANY POSTS THIS VIDEO BELONGS TO, this
-      // one included. `ScheduledPost.video` is `onDelete: Cascade`, so the
-      // delete tail cannot touch the Video row while that number is above 1;
-      // see the guard below. Read here rather than as a second query so every
-      // existing caller and fixture keeps the one round-trip it already had.
-      video: {
-        select: {
-          id: true,
-          storagePath: true,
-          _count: { select: { scheduledPosts: true } },
-        },
-      },
+      // ⛳ NO `_count.scheduledPosts` HERE ANY MORE (publishing-07). "How many
+      // posts own this video" decides whether the delete tail may touch the
+      // Video row — `ScheduledPost.video` is `onDelete: Cascade` — and it is
+      // now counted fresh, next to that decision, so it cannot be stale and
+      // cannot default to "no siblings" when it is missing. See the guard.
+      video: { select: { id: true, storagePath: true } },
       engagementSessions: { select: { id: true } },
       // `plannedEditRequests` — see `AutoShellFields.hasEditRequest`. A row the
       // creator already paid an editor for must never be mistaken for an empty
@@ -6235,8 +6229,38 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // during the handler is not seen. The window is the handler's own duration
   // and the loss would be one row rather than seventeen; closing it needs a
   // lock on Video that every ordinary delete would then pay for.
-  const videoStillUsedBySibling =
-    (post.video?._count?.scheduledPosts ?? 1) > 1;
+  // ⛳ RE-READ IT HERE, AND FAIL CLOSED (publishing-07, 2026-09-06).
+  //
+  // The `_count` above answered this correctly, but it was read at the TOP of
+  // the handler and it fails in the wrong direction. Two separate ways a
+  // sibling still lost its rows:
+  //
+  //  1. `?? 1` FAILS OPEN. "Count absent → assume this post is the only one →
+  //     delete the video" is the fail-open default on the one branch in this
+  //     handler that is unrecoverable. Anything that stops the relation count
+  //     arriving — a `select` narrowed by a later edit, a hand-built row on a
+  //     code path that reuses this handler — silently re-arms the 18-posts-to-1
+  //     cascade with no error anywhere. The default has to be "a sibling
+  //     exists": keeping a video one post owns costs bytes; deleting a video
+  //     seventeen posts own costs the posts.
+  //
+  //  2. IT IS STALE BY THE TIME IT IS USED. Between that read and this line the
+  //     handler makes an HTTP round-trip to the staff Sheet, a BullMQ call and
+  //     a storage call. A post that attached this video during that window was
+  //     not in the count, and the cascade took it. One indexed count here
+  //     shrinks the window from "the handler's whole duration" to the few
+  //     statements below.
+  //
+  // `id: { not: id }` because this post is about to be deleted itself — the
+  // question is whether anyone ELSE still points at the video. Counted across
+  // ALL statuses (a CANCELLED sibling is still a row the cascade would take).
+  // `.catch(() => 1)` keeps a database error on the fail-closed side too.
+  const siblingPostsUsingVideo = post.video
+    ? await prisma.scheduledPost
+        .count({ where: { videoId: post.video.id, id: { not: id } } })
+        .catch(() => 1)
+    : 0;
+  const videoStillUsedBySibling = siblingPostsUsingVideo > 0;
 
   if (post.video && !videoStillUsedBySibling) {
     await revokeReviewLinksForVideo(post.video.id);
@@ -6286,7 +6310,7 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   } else if (post.video) {
     console.warn(
       `[posts] kept video ${post.video.id} after deleting ${id}: ` +
-        `${(post.video._count?.scheduledPosts ?? 1) - 1} other scheduled post(s) reference it.`,
+        `${siblingPostsUsingVideo} other scheduled post(s) reference it.`,
     );
   }
 
