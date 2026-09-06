@@ -43,6 +43,7 @@ import {
 } from "./handoff-config";
 import {
   appendHandoffSheetRow,
+  deleteHandoffSheetRows,
   getHandoffAccessToken,
   getHandoffSheetValues,
   updateHandoffSheetRange,
@@ -95,7 +96,9 @@ import {
  *   N  hashtags        — Ripple writes, APPENDED, from `ScheduledPost.hashtags`.
  *   O  ripple_status   — Ripple writes, APPENDED. Blank = this row is LIVE.
  *                         The ONLY cell Ripple ever writes into a row that
- *                         already exists (retraction/supersede) — see
+ *                         already exists (supersede, and the content-sync
+ *                         conflict flag). A RETRACTION does not write it: since
+ *                         2026-09-06 it DELETES the row — see
  *                         `retractLiveRows`.
  *   P  handed_off      — Ripple writes, APPENDED, UTC ISO instant this row was
  *                         appended. Used to break ties between duplicate rows
@@ -576,11 +579,23 @@ export function handoffSheetIdentityRange(tab: string): string {
  * path's "look before you write" read use.
  */
 export function handoffSheetWritebackRange(tab: string): string {
-  // Two extra columns past the canonical header so a live sheet that still
-  // has `creator_email` — once, or duplicated — does not truncate `handed_off`.
-  return `${tab}!${columnLetter(0)}:${columnLetter(
+  return `${tab}!${columnLetter(0)}:${handoffLastColumnLetter()}`;
+}
+
+/**
+ * Last A1 column letter any full-row read covers. Two extra columns past the
+ * canonical header so a live sheet that still has `creator_email` — once, or
+ * duplicated — does not truncate `handed_off`.
+ */
+function handoffLastColumnLetter(): string {
+  return columnLetter(
     HANDOFF_SHEET_HEADER_ROW.length - 1 + DROPPED_HANDOFF_COLUMNS.length * 2,
-  )}`;
+  );
+}
+
+/** A1 range covering EVERY column of ONE row. See {@link refreshHandoffSheetRow}. */
+function handoffSheetSingleRowRange(tab: string, rowNumber: number): string {
+  return `${tab}!${columnLetter(0)}${rowNumber}:${handoffLastColumnLetter()}${rowNumber}`;
 }
 
 /**
@@ -760,22 +775,137 @@ export async function fetchHandoffSheetRows(
 
   const rows: HandoffSheetStaffRow[] = [];
   read.value.forEach((row, index) => {
-    const aligned = alignHandoffSheetRow(row, header.length > 0 ? header : row);
-    const identity = readHandoffRowIdentity(aligned);
-    if (!identity) return;
-    rows.push({
-      key: handoffSheetRowKey(identity.postId, identity.scheduledAt),
-      postId: identity.postId,
-      scheduledAt: identity.scheduledAt,
-      handedOffAt: (aligned[HANDED_OFF_COLUMN] ?? "").trim(),
-      postLink: (aligned[POST_LINK_COLUMN] ?? "").trim(),
-      rippleStatus: (aligned[RIPPLE_STATUS_COLUMN] ?? "").trim(),
-      // The read starts at row 1 of the tab (unbounded `A:R`), so the sheet's
-      // own row number is the index + 1 — including the header at row 1.
-      rowNumber: index + 1,
-    });
+    // The read starts at row 1 of the tab (unbounded `A:R`), so the sheet's
+    // own row number is the index + 1 — including the header at row 1.
+    const staffRow = toStaffRow(row, header, index + 1);
+    if (staffRow) rows.push(staffRow);
   });
   return { ok: true, value: rows };
+}
+
+/**
+ * ONE raw sheet row -> the shape every sweep reasons about, or null when the
+ * row cannot be one of ours (the header, a spacer, a corrupted identity).
+ *
+ * Written down ONCE and shared by the whole-sheet read above and the single-row
+ * re-read below, for the same reason {@link readHandoffRowIdentity} is shared:
+ * two decoders of the same bytes drifted once before and the drift was a
+ * duplicate post.
+ */
+function toStaffRow(
+  row: readonly string[],
+  header: readonly string[],
+  rowNumber: number,
+): HandoffSheetStaffRow | null {
+  const aligned = alignHandoffSheetRow(row, header.length > 0 ? header : row);
+  const identity = readHandoffRowIdentity(aligned);
+  if (!identity) return null;
+  return {
+    key: handoffSheetRowKey(identity.postId, identity.scheduledAt),
+    postId: identity.postId,
+    scheduledAt: identity.scheduledAt,
+    handedOffAt: (aligned[HANDED_OFF_COLUMN] ?? "").trim(),
+    postLink: (aligned[POST_LINK_COLUMN] ?? "").trim(),
+    rippleStatus: (aligned[RIPPLE_STATUS_COLUMN] ?? "").trim(),
+    rowNumber,
+  };
+}
+
+/**
+ * ═══ THE ROW-SHIFT GUARD — READ THIS BEFORE ADDING A POSITIONAL WRITE ══════
+ *
+ * Every writer in this module addresses a cell by SHEET POSITION
+ * (`${tab}!${column}${row.rowNumber}`) using a `rowNumber` it read earlier.
+ * That was safe for as long as nothing could REMOVE a row: an append only ever
+ * added rows BELOW, so a number read a second ago still pointed at the same
+ * row. `deleteHandoffSheetRows` (2026-09-06) ends that. A delete landing
+ * between another operation's read and its write shifts every row beneath it
+ * UP by one, and that operation's write then lands on the WRONG ROW — marking
+ * or settling a DIFFERENT creator's post, with no error anywhere.
+ *
+ * The fix is the identity the C1 fix already added: {@link handoffSheetRowKey}.
+ * Position is a hint; the key is the truth. So immediately before any
+ * positional write or delete, the row is re-read and the caller checks that it
+ * is still the row it decided about — same key, and the same values in the two
+ * cells every caller branches on (`post_link`, `ripple_status`). A mismatch is
+ * refused, never written through.
+ *
+ * ⚠️ THE HELPER LIVES HERE, NOT IN EACH WRITER, deliberately: both writers need
+ * IDENTICAL semantics, the decode they need (`alignHandoffSheetRow` ->
+ * `readHandoffRowIdentity` -> `handoffSheetRowKey`) already lives in this file,
+ * and a per-writer copy is exactly the drift that produced the earlier
+ * duplicate-post incident. One helper, one rule, one place to fix it.
+ *
+ * `null` means the row at that position is no longer one of ours AT ALL — it
+ * was deleted, or something else now sits there.
+ */
+async function refreshHandoffSheetRow(
+  config: HandoffSheetConfig,
+  accessToken: string,
+  rowNumber: number,
+): Promise<SheetsResult<HandoffSheetStaffRow | null>> {
+  const read = await getHandoffSheetValues(
+    config,
+    accessToken,
+    handoffSheetSingleRowRange(config.tab, rowNumber),
+  );
+  if (!read.ok) return read;
+  return {
+    ok: true,
+    value: toStaffRow(read.value[0] ?? [], lastLiveHandoffHeader, rowNumber),
+  };
+}
+
+/**
+ * True iff the row at `row.rowNumber` is STILL the row the caller decided
+ * about. See {@link refreshHandoffSheetRow} for why this exists at all.
+ *
+ * Compares `postLink` and `rippleStatus` as well as the key, because those are
+ * the two cells every caller branches on: a staff member pasting a `post_link`
+ * between our read and our write is a different row-state even though the key
+ * is unchanged, and acting on the stale reading would delete the only evidence
+ * their post went out.
+ *
+ * ponytail: the residual window is this read -> the following write, one HTTP
+ * call wide. Sheets has no conditional write and no transaction, so it cannot
+ * be closed, only narrowed; closing it would need an app-side lock over the
+ * whole sheet, which is not worth it while the only row-removing caller is a
+ * post delete.
+ */
+async function handoffRowUnchanged(
+  config: HandoffSheetConfig,
+  accessToken: string,
+  row: HandoffSheetStaffRow,
+): Promise<SheetsResult<boolean>> {
+  const fresh = await refreshHandoffSheetRow(config, accessToken, row.rowNumber);
+  if (!fresh.ok) return fresh;
+  const now = fresh.value;
+  return {
+    ok: true,
+    value:
+      now !== null &&
+      now.key === row.key &&
+      now.postLink === row.postLink &&
+      now.rippleStatus === row.rippleStatus,
+  };
+}
+
+/** The refusal every row-shift guard returns. Written once so it reads the same. */
+function rowMovedUnderUs(
+  postId: string,
+  rowNumber: number,
+  during: string,
+): { readonly ok: false; readonly kind: SheetsFailureKind; readonly error: string } {
+  return {
+    ok: false,
+    kind: "TRANSIENT",
+    error:
+      `Sheet row ${rowNumber} is no longer the row Ripple read while ${during} ` +
+      `for post ${postId} — it was deleted, moved, or a staff member answered ` +
+      `it in the last moment. NOTHING was written or deleted, on purpose: at a ` +
+      `shifted position the write would have hit a different creator's post. ` +
+      `Retry; the operation is idempotent.`,
+  };
 }
 
 /** The duplicate tie-break in {@link fetchHandoffSheetStaffRows}, written once. */
@@ -867,13 +997,20 @@ export const HANDOFF_ROW_SUPERSEDED = "SUPERSEDED";
 export const HANDOFF_ROW_CHANGED = "CHANGED";
 
 /**
- * The prefix for the OTHER reason a row stops being true: the post left the
- * schedule entirely — cancelled, deleted, sent back for approval, or stripped of
- * its video. `SUPERSEDED` says "publish the newer row instead"; this one says
- * "there is no newer row, do not publish this at all".
+ * ⚠️ HISTORICAL SINCE 2026-09-06 — NOTHING WRITES THIS ANY MORE.
  *
- * Both are non-blank, so column P's contract ("blank = live") is unchanged and a
- * staff member who only reads the first word still gets the right answer.
+ * It used to be the prefix for the OTHER reason a row stops being true: the post
+ * left the schedule entirely (cancelled, deleted, sent back for approval,
+ * stripped of its video). `SUPERSEDED` said "publish the newer row instead";
+ * this one said "there is no newer row, do not publish this at all" — and left
+ * the row in front of staff saying it. The owner overruled that (see
+ * {@link retractLiveRows}): such a row is now DELETED.
+ *
+ * The constant is KEPT, not deleted, because the live sheet still holds rows
+ * carrying this marker from before the change. They read as non-blank
+ * `ripple_status`, which is what makes {@link retractLiveRows} and
+ * {@link syncHandoffSheetRowContent} skip them, and a test pins that skip.
+ * Column P's contract ("blank = live") is unchanged.
  */
 export const HANDOFF_ROW_RETRACTED = "RETRACTED";
 
@@ -1191,6 +1328,9 @@ export async function appendScheduledPostRow(args: {
     postId: post.id,
     exceptKey: key,
     rows: existing.value,
+    // MARK, not delete: the replacement row is appended just below, and
+    // `SUPERSEDED` is what points a staff member at it. See `retractLiveRows`.
+    mode: "mark",
     note:
       `${HANDOFF_ROW_SUPERSEDED} ${now.toISOString()} — do NOT publish this ` +
       `row; this post moved to ${post.scheduledAt.toISOString()}.`,
@@ -1334,40 +1474,100 @@ function dbUnavailable(
 }
 
 /**
- * Mark every LIVE row this post has, so staff stop seeing an instruction that is
- * no longer true.
+ * Take every LIVE row this post has out of the staff's way, so they stop seeing
+ * an instruction that is no longer true.
  *
- * Writes `ripple_status` by the LIVE header letter (O on the 16-col
- * sheet, P when leftover `creator_email` is still present) and nothing
- * else — never `notes`, `status`, `post_link` or `sound_url`. Rows a staff
- * member has already answered (`post_link` non-blank), and rows already
- * retracted, are left untouched: their answer is the only record that the
- * post went out, and overwriting it would be a lie.
+ * ═══ 2026-09-06: A RETRACTION NOW DELETES THE ROW ══════════════════════════
+ * Owner: *"deleting a boosted post isnt getting rid of it from the google sheet
+ * for some reaosn"*. It was not a bug in the wiring — `DELETE /api/posts/[id]`
+ * has always called {@link retractHandoffSheetRowsForPost}. It was what
+ * retraction MEANT: this function wrote a "do NOT publish this row" note into
+ * `ripple_status` and left the row sitting there. That was a deliberate choice
+ * (the row was kept as an audit trail of what Ripple had once asked for), and
+ * the owner has overruled it: a deleted post's row is GONE.
  *
- * `exceptKey` is the row the caller is keeping — the slot it is about to append,
- * or absent when the post is leaving the schedule altogether.
+ * ⚠️ ONLY the RETRACTION path deletes. The SUPERSEDE path (a reschedule, which
+ * appends a replacement row) still MARKS, because `SUPERSEDED` is doing real
+ * work there: it tells a staff member holding the old row that the newer row
+ * beside it is the one to publish. `RETRACTED` said nothing a missing row does
+ * not say better.
+ *
+ * ⛔ WHAT IS STILL NEVER TOUCHED, in either mode:
+ *   · a row a staff member has ANSWERED (`post_link` non-blank). That cell is
+ *     the only record the post actually went out; deleting the row would erase
+ *     the evidence, and a hard delete is refused for such a post anyway.
+ *   · a row that already carries ANY `ripple_status` — retracted, superseded or
+ *     flagged. It has already been dealt with, and re-handling it is how a
+ *     sweep double-counts.
+ *   · every staff-owned column. The mark path writes `ripple_status` by the
+ *     LIVE header letter (O on the 16-col sheet, P when leftover
+ *     `creator_email` is still present) and nothing else.
+ *
+ * `exceptKey` is the row the caller is keeping — the slot it is about to
+ * append, or absent when the post is leaving the schedule altogether.
  */
-async function retractLiveRows(args: {
+type RetractLiveRowsArgs = {
   config: HandoffSheetConfig;
   accessToken: string;
   postId: string;
   rows: readonly HandoffSheetStaffRow[];
-  note: string;
   exceptKey?: string;
-}): Promise<SheetsResult<number>> {
-  const { config, accessToken, postId, rows, note, exceptKey } = args;
+} & ({ mode: "mark"; note: string } | { mode: "delete" });
+
+async function retractLiveRows(
+  args: RetractLiveRowsArgs,
+): Promise<SheetsResult<number>> {
+  const { config, accessToken, postId, rows, exceptKey } = args;
+
+  const targets = rows.filter(
+    (row) =>
+      row.postId === postId &&
+      row.key !== exceptKey &&
+      row.rippleStatus.length === 0 &&
+      row.postLink.length === 0,
+  );
+  // An honest zero, and no Google call at all — which is also what makes a
+  // RETRY of a delete idempotent: the rows are already gone, so there is
+  // nothing left to match and nothing is deleted twice.
+  if (targets.length === 0) return { ok: true, value: 0 };
+
+  // ⚠️ Re-read EVERY target immediately before touching it. See
+  // `refreshHandoffSheetRow`'s docblock: a concurrent delete shifts rows up,
+  // and a positional write at a stale row number hits the wrong post.
+  for (const row of targets) {
+    const unchanged = await handoffRowUnchanged(config, accessToken, row);
+    if (!unchanged.ok) return unchanged;
+    if (!unchanged.value) {
+      return rowMovedUnderUs(
+        postId,
+        row.rowNumber,
+        args.mode === "delete"
+          ? "deleting its sheet row"
+          : "retracting its sheet row",
+      );
+    }
+  }
+
+  if (args.mode === "delete") {
+    // ONE batchUpdate for the whole set. `deleteHandoffSheetRows` sorts
+    // descending itself — see its docblock for why that is not the caller's
+    // job — and Google applies the batch all-or-nothing, so there is no
+    // partial-delete state to reconcile.
+    return deleteHandoffSheetRows(
+      config,
+      accessToken,
+      targets.map((row) => row.rowNumber),
+    );
+  }
+
   const column = liveHandoffColumnLetter("ripple_status", lastLiveHandoffHeader);
   let marked = 0;
-
-  for (const row of rows) {
-    if (row.postId !== postId || row.key === exceptKey) continue;
-    if (row.rippleStatus.length > 0 || row.postLink.length > 0) continue;
-
+  for (const row of targets) {
     const written = await updateHandoffSheetRange(
       config,
       accessToken,
       `${config.tab}!${column}${row.rowNumber}`,
-      [[note]],
+      [[args.note]],
     );
     if (!written.ok) return written;
     marked += 1;
@@ -1379,7 +1579,7 @@ async function retractLiveRows(args: {
 export type HandoffRetractionResult =
   | {
       readonly ok: true;
-      /** How many LIVE rows were marked. `0` is a legitimate answer. */
+      /** How many LIVE rows were DELETED. `0` is a legitimate answer. */
       readonly retracted: number;
     }
   | {
@@ -1394,20 +1594,31 @@ export type HandoffRetractionResult =
  * ═══ THE KILL SWITCH FOR THE HUMAN RAIL ════════════════════════════════════
  *
  * Every exit path of a handed-off post (cancel, hard delete, re-hold for
- * approval, video detach) must mark its Sheet row dead, or a human publishes a
+ * approval, video detach) must take its Sheet row away, or a human publishes a
  * post the creator withdrew — to their real audience, irreversibly.
+ *
+ * ═══ 2026-09-06: THIS DELETES THE ROW, IT NO LONGER MARKS IT ═══════════════
+ * Owner: *"deleting a boosted post isnt getting rid of it from the google sheet
+ * for some reaosn"*. The wiring was always right; the MEANING of "retract" was
+ * a note in `ripple_status` and a row that stayed. It is now a `deleteDimension`
+ * — see {@link retractLiveRows} for what is still never touched, and
+ * `deleteHandoffSheetRows` in ./client.ts for why the batch is ordered
+ * descending.
  *
  * ⛔ NEVER REPORT SUCCESS FOR A RETRACTION THAT DID NOT HAPPEN. Every failure
  * comes back as a kind the caller must react to (alert, and refuse the
  * irreversible half of the exit); an `ok: true` here means Google acknowledged
- * every write. NOT_CONFIGURED is a FAILURE, not a shrug: a `SHEET_WRITTEN` row
+ * the delete. NOT_CONFIGURED is a FAILURE, not a shrug: a `SHEET_WRITTEN` row
  * only exists because the Sheet WAS configured when it was appended, so an
  * unconfigured service holding one means the row is stranded and live.
+ *
+ * IDEMPOTENT: a retry finds no matching live row and answers `0`, so the caller
+ * (which deletes the post AFTER this succeeds — see `app/api/posts/[id]/route.ts`)
+ * can safely be retried after dying between the two.
  */
 export async function retractHandoffSheetRowsForPost(
   postId: string,
   reason: string,
-  now: Date = new Date(),
 ): Promise<HandoffRetractionResult> {
   const config = getHandoffSheetConfig();
   if (!config.configured) {
@@ -1418,8 +1629,8 @@ export async function retractHandoffSheetRowsForPost(
       error:
         `The staff handoff Sheet is not configured on this service ` +
         `(${config.missing.join(", ")} missing or blank), so post ${postId}'s ` +
-        `row could NOT be retracted. If a row exists it is still LIVE and staff ` +
-        `may publish it. Set ${HANDOFF_SHEET_ENV_VARS.join(" / ")} and retry.`,
+        `row could NOT be deleted (${reason}). If a row exists it is still LIVE ` +
+        `and staff may publish it. Set ${HANDOFF_SHEET_ENV_VARS.join(" / ")} and retry.`,
     };
   }
 
@@ -1431,15 +1642,15 @@ export async function retractHandoffSheetRowsForPost(
   const rows = await fetchHandoffSheetRows(config.value, token.value);
   if (!rows.ok) return rows;
 
-  const marked = await retractLiveRows({
+  const deleted = await retractLiveRows({
     config: config.value,
     accessToken: token.value,
     postId,
     rows: rows.value,
-    note: `${HANDOFF_ROW_RETRACTED} ${now.toISOString()} — do NOT publish this row; ${reason}`,
+    mode: "delete",
   });
-  if (!marked.ok) return marked;
-  return { ok: true, retracted: marked.value };
+  if (!deleted.ok) return deleted;
+  return { ok: true, retracted: deleted.value };
 }
 
 /**
@@ -1452,8 +1663,9 @@ export async function retractHandoffSheetRowsForPost(
  *           marking the old one `SUPERSEDED` (see `appendScheduledPostRow`).
  *           A new slot is a new `handoffSheetRowKey`, so the two rows coexist
  *           and staff can see the move happened. NOT this function's job.
- *   WHETHER — `ripple_status`. Repaired by {@link retractHandoffSheetRowsForPost}.
- *           NOT this function's job either.
+ *   WHETHER — the row's existence. Repaired by
+ *           {@link retractHandoffSheetRowsForPost}, which DELETES the row
+ *           (2026-09-06). NOT this function's job either.
  *   WHAT  — these five. They change WITHOUT changing the slot, so the row keeps
  *           its key, `appendScheduledPostRow` correctly answers "already
  *           present" and appends nothing, and the row is left describing a
@@ -1658,6 +1870,16 @@ export async function syncHandoffSheetRowContent(
   for (const row of rows.value) {
     if (row.key !== key) continue;
     if (row.rippleStatus.length > 0) continue;
+
+    // ⚠️ Every write below addresses a cell BY POSITION. A concurrent delete
+    // (a retraction of some other post) shifts rows up, and a stale row number
+    // would rewrite a DIFFERENT creator's caption. See
+    // `refreshHandoffSheetRow`'s docblock.
+    const unchanged = await handoffRowUnchanged(config.value, token.value, row);
+    if (!unchanged.ok) return unchanged;
+    if (!unchanged.value) {
+      return rowMovedUnderUs(postId, row.rowNumber, "re-syncing its content");
+    }
 
     if (row.postLink.length > 0) {
       const flagged = await updateHandoffSheetRange(

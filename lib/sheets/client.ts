@@ -355,6 +355,213 @@ export async function getHandoffSheetValues(
   };
 }
 
+/**
+ * ═══ THE TAB'S NUMERIC gid ═════════════════════════════════════════════════
+ *
+ * `values:*` addresses a tab BY TITLE. `spreadsheets:batchUpdate` — the only
+ * endpoint that can REMOVE a row — addresses it by the numeric `sheetId` (the
+ * `gid` in the sheet's own URL), and there is no title form. So a delete needs
+ * a lookup the other three primitives never did.
+ *
+ * ⛔ NOT HARDCODED, even though the owner's tab gid is known to be 523328449
+ * (recorded in `handoff-config.ts`'s docblock). A literal gid is a literal
+ * spreadsheet id by another name, and Q9 is explicit that the sheet must be
+ * configuration. Worse, a wrong-but-plausible gid does not fail loudly: it
+ * deletes rows out of a DIFFERENT tab.
+ *
+ * Cached per (spreadsheet, tab) because a tab's gid is stable for the life of
+ * the tab, and a delete otherwise pays two round trips instead of one. The
+ * entry is EVICTED whenever a batchUpdate using it is rejected, so the one way
+ * the cache can go stale — the owner deletes the tab and recreates it under
+ * the same title, which mints a new gid — self-heals on the next attempt
+ * instead of failing forever.
+ */
+const handoffTabIdCache = new Map<string, number>();
+
+function tabCacheKey(config: HandoffSheetConfig): string {
+  return `${config.spreadsheetId} ${config.tab}`;
+}
+
+/** Drop every cached gid. Exported for tests, which reuse one spreadsheet id. */
+export function clearHandoffSheetTabIdCache(): void {
+  handoffTabIdCache.clear();
+}
+
+export async function getHandoffSheetTabId(
+  config: HandoffSheetConfig,
+  accessToken: string,
+): Promise<SheetsResult<number>> {
+  const cached = handoffTabIdCache.get(tabCacheKey(config));
+  if (cached !== undefined) return { ok: true, value: cached };
+
+  // `fields` is a projection, not an optimisation: without it Google returns
+  // EVERY cell of the spreadsheet, which for the staff queue is megabytes.
+  const url =
+    `${SHEETS_API_BASE}/${encodeURIComponent(config.spreadsheetId)}` +
+    `?fields=${encodeURIComponent("sheets.properties(sheetId,title)")}`;
+
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      kind: "TRANSIENT",
+      error: `Sheets metadata request failed: ${describe(err)}`,
+    };
+  }
+
+  const body = (await res.json().catch(() => null)) as {
+    sheets?: unknown;
+    error?: { message?: unknown };
+  } | null;
+
+  if (!res.ok) {
+    const message =
+      typeof body?.error?.message === "string"
+        ? body.error.message
+        : `HTTP ${res.status}`;
+    const kind: SheetsFailureKind =
+      res.status === 401 || res.status === 403
+        ? "AUTH"
+        : res.status === 404
+          ? "NOT_FOUND"
+          : "TRANSIENT";
+    return { ok: false, kind, error: `Sheets metadata rejected: ${message}` };
+  }
+
+  const sheets = Array.isArray(body?.sheets) ? (body.sheets as unknown[]) : [];
+  for (const sheet of sheets) {
+    const props = (sheet as { properties?: { sheetId?: unknown; title?: unknown } })
+      ?.properties;
+    if (typeof props?.title !== "string" || props.title !== config.tab) continue;
+    if (typeof props.sheetId !== "number") break;
+    handoffTabIdCache.set(tabCacheKey(config), props.sheetId);
+    return { ok: true, value: props.sheetId };
+  }
+
+  // NOT_FOUND, never a guess. Falling back to "the first tab" is how a delete
+  // lands in the wrong document — see `DEFAULT_HANDOFF_SHEET_TAB`'s docblock
+  // for the same reasoning applied to the tab title.
+  return {
+    ok: false,
+    kind: "NOT_FOUND",
+    error:
+      `The handoff spreadsheet has no tab titled "${config.tab}", so its ` +
+      `numeric sheetId could not be resolved and no row was deleted. ` +
+      `Set HANDOFF_SHEET_TAB to the tab's real title.`,
+  };
+}
+
+/**
+ * REMOVE whole rows from the configured tab via `spreadsheets:batchUpdate`.
+ *
+ * ═══ ⚠️ DESCENDING ORDER IS THE ENTIRE CONTRACT ════════════════════════════
+ * `deleteDimension` renumbers as it goes: delete row 5 and every row below it
+ * moves UP by one. A batch that says "delete 5, then 9" therefore removes row
+ * 5 and then what USED to be row 10 — a different creator's post, silently.
+ * Google applies the requests in the order given, so the sort below is the
+ * only thing standing between this function and that outcome.
+ *
+ * The sort lives HERE rather than in the caller on purpose: a caller that
+ * forgets it produces no error, no failed write and no alert — just a wrong
+ * row gone. Making it structurally impossible to call this wrongly is cheaper
+ * than a comment asking every future caller to remember. Duplicates are
+ * collapsed for the same reason: the same row number twice would delete two
+ * rows.
+ *
+ * Row numbers are 1-BASED (what `HandoffSheetStaffRow.rowNumber` carries) and
+ * `deleteDimension` is 0-based half-open, hence `startIndex = n - 1`.
+ *
+ * ⛔ ROW 1 IS REFUSED. It is the header, and every read in this module derives
+ * its column indices from it (`findHandoffSheetHeaderMismatch`). Deleting it
+ * would not fail — it would shift the whole sheet under a header that is now
+ * the first data row.
+ */
+export async function deleteHandoffSheetRows(
+  config: HandoffSheetConfig,
+  accessToken: string,
+  rowNumbers: readonly number[],
+): Promise<SheetsResult<number>> {
+  const rows = [...new Set(rowNumbers)].sort((a, b) => b - a);
+  if (rows.length === 0) return { ok: true, value: 0 };
+
+  const bad = rows.filter((n) => !Number.isInteger(n) || n < 2);
+  if (bad.length > 0) {
+    return {
+      ok: false,
+      kind: "NOT_FOUND",
+      error:
+        `Refusing to delete sheet row(s) ${bad.join(", ")}: row 1 is the header ` +
+        `every column index is derived from, and a non-integer row number is a ` +
+        `bug upstream. Nothing was deleted.`,
+    };
+  }
+
+  const tabId = await getHandoffSheetTabId(config, accessToken);
+  if (!tabId.ok) return tabId;
+
+  const url =
+    `${SHEETS_API_BASE}/${encodeURIComponent(config.spreadsheetId)}:batchUpdate`;
+
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        requests: rows.map((rowNumber) => ({
+          deleteDimension: {
+            range: {
+              sheetId: tabId.value,
+              dimension: "ROWS",
+              startIndex: rowNumber - 1,
+              endIndex: rowNumber,
+            },
+          },
+        })),
+      }),
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      kind: "TRANSIENT",
+      error: `Sheets delete request failed: ${describe(err)}`,
+    };
+  }
+
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as {
+      error?: { message?: unknown };
+    } | null;
+    const message =
+      typeof body?.error?.message === "string"
+        ? body.error.message
+        : `HTTP ${res.status}`;
+    // A stale cached gid (tab deleted and recreated under the same title) is
+    // one of the ways this 400s. Evicting makes the retry re-resolve.
+    handoffTabIdCache.delete(tabCacheKey(config));
+    const kind: SheetsFailureKind =
+      res.status === 401 || res.status === 403
+        ? "AUTH"
+        : res.status === 404
+          ? "NOT_FOUND"
+          : "TRANSIENT";
+    return { ok: false, kind, error: `Sheets delete rejected: ${message}` };
+  }
+
+  // A batchUpdate is ALL-OR-NOTHING (Google applies the whole request list or
+  // none of it), so an acknowledged 200 means every row in `rows` is gone —
+  // there is no partial-success state to reconcile.
+  return { ok: true, value: rows.length };
+}
+
 function describe(err: unknown): string {
   if (err instanceof Error) return `${err.name}: ${err.message}`;
   return String(err);
