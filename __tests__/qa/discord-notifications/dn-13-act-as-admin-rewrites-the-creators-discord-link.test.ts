@@ -35,22 +35,44 @@
  * "Connect Discord" (or to a connection they did not make) with no notification
  * and no audit line naming the admin. The admin sees an ordinary success.
  *
- * Black-box repro (lane discord_notifications, db
- * ripplev2_qa_discord_notifications, WORKER_ROLES=housekeeping, no stub knobs):
- *   1. Seed a creator with a `discordUserId` and an admin.
- *   2. POST /api/admin/impersonate {userId: <creator>} as the admin; keep the
- *      View-as cookie.
- *   3. In that session, DELETE http://localhost:3101/api/discord/link with
- *      {"confirm":"DISCONNECT"} → 200, and `User.discordUserId` for the CREATOR
- *      is now null.
- *   4. In the same session, GET /api/oauth/discord/link → a signed state in the
- *      creator's name; complete it against the lane's Discord stub and the
- *      admin's snowflake lands on the creator's row.
- *   Compare, in the same session: PUT /api/editor/payout-account → 403 "This
- *   action is disabled while logged in as another user (admin impersonation)."
+ * Black-box repro — EXECUTED on lane discord_notifications, db
+ * ripplev2_qa_discord_notifications, no stub knobs, no worker. Transcript below
+ * is the real output.
  *
- * This is the white-box witness for that repro. It is RED until the three
- * routes gate the way their 106 siblings do.
+ *   # 1. give a seeded creator a Discord link
+ *   qa.sh tsx …/setlink.ts qa-user-creator-journey 900000000000013001
+ *
+ *   # 2. sign in as the seeded admin. The lane has 2FA on
+ *   #    (TWO_FACTOR_ENABLED is unset ⇒ true) and the emailed code is hashed in
+ *   #    Redis, so trust a device first — the documented "known device (any IP)
+ *   #    → no code" path (app/api/auth/2fa/start/route.ts:134):
+ *   qa.sh tsx …/trustdevice.ts admin@qa.ripple.local   # prints rc_device=<jwt>
+ *   curl … POST /api/auth/callback/credentials
+ *          admin@qa.ripple.local / qa-ripple-123 -b "rc_device=<jwt>"
+ *     → 302 location: /dashboard          (session: id qa-user-admin, ADMIN)
+ *
+ *   # 3. View-as the creator
+ *   curl … POST /api/admin/impersonate {"userId":"qa-user-creator-journey"}
+ *     → 200 {"ok":true,"redirect":"/posts/create","target":{…journey…}}
+ *
+ *   # 4. read, then destroy, the CREATOR's Discord identity
+ *   curl … GET /api/discord/link
+ *     → 200 {"linked":true,"linkedAt":"2026-09-06T00:17:49.259Z", …}
+ *          ← the CREATOR's link state; the admin has none of their own
+ *   curl … DELETE /api/discord/link {"confirm":"DISCONNECT"}
+ *     → 200 {"linked":false,"linkedAt":null,"membershipReason":"not_linked", …}
+ *   qa.sh tsx …/setlink.ts qa-user-creator-journey READ
+ *     → {"discordUserId":null,"discordLinkedAt":null}
+ *
+ * The creator's Discord identity was cleared by somebody else's click, with no
+ * notification and no audit row naming the admin. Step 4 of the same shape —
+ * GET /api/oauth/discord/link under act-as, minting a state in the creator's
+ * name so the ADMIN's snowflake is claimed onto the creator's row — follows
+ * from the same missing guard and was not driven (it needs a Discord authorize
+ * round trip the lane's stub does not implement).
+ *
+ * This test is the white-box witness for that transcript. It is RED until the
+ * three routes gate the way their 106 siblings do.
  *
  * Invariant broken: an act-as session may read as the target and must never
  * write the target's identity (lib/admin/impersonation.ts).
