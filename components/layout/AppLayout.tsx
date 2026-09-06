@@ -428,7 +428,20 @@ export const AppLayout = ({
    * paused, degraded, reconnect) stay visible while acting as someone else: an
    * admin diagnosing a creator's account needs to see why their posts fail.
    */
-  const showAnnouncements = !impersonating && !adminActingAs;
+  /**
+   * ⛳ AND NOT ON THE COMMUNITY MEMBER VIEW. That route is shell-FULL, so it
+   * reaches this branch, but a member looking at a brand's community space is
+   * not using the creator product — and the banner's whole message is "message
+   * us in YOUR private Discord channel", which is a creator's channel.
+   *
+   * It is also the one surface where the cost was measurable rather than
+   * theoretical: `V2LaunchBanner` fetches `/api/user/profile` to resolve that
+   * channel, and `AppLayout.onboarding-gate.test.tsx` asserts community-view
+   * never calls that endpoint. That test caught this, which is exactly what it
+   * is for.
+   */
+  const showAnnouncements =
+    !impersonating && !adminActingAs && !isCommunityMemberView;
 
   // If on public/auth/onboarding page or unauthenticated, don't show sidebar
   if (isShellLessPage) {
@@ -483,12 +496,19 @@ export const AppLayout = ({
         {status === "authenticated" && !isPublicPage && (
           <TikTokBusinessReconnectBanner />
         )}
-        {/* "Ripple V2 is now live". In-app only, the same route gate as the
-            four notices above it, and suppressed while acting as someone
-            else. */}
-        {status === "authenticated" && !isPublicPage && showAnnouncements && (
-          <V2LaunchBanner />
-        )}
+        {/* ⛔ NO LAUNCH BANNER ON THIS BRANCH. This is the SHELL-LESS tree, and
+            `isShellLessRoute` covers /editor, /va, the marketplace, /onboarding
+            and every public page — staff surfaces and a creator who is still
+            mid-setup. "Ripple V2 is now live, message us in your private Discord
+            channel" is addressed to a SIGNED-IN CREATOR USING THE PRODUCT, so it
+            mounts in the app shell below and nowhere else.
+
+            It was mounted here too on the first cut, and the cost was not
+            cosmetic: the banner fetches `/api/user/profile` to resolve the
+            Discord channel, so an editor, a VA and a brand seat each spent a
+            profile request on a row that had nothing to say to them.
+            `AppLayout.onboarding-gate.test.tsx` already asserted those surfaces
+            never call that endpoint, and it caught this. */}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );

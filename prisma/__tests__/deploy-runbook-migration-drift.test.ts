@@ -393,7 +393,19 @@ const RUNBOOK_PATH = fileURLToPath(
 // as `videoWatchedAt` set beside an EMPTY array, and the builder reads that pair
 // as "every lesson on this step is watched", so nobody who already finished a
 // step's video is asked to watch it again. It cannot fail on apply.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 147;
+// 147 -> 148 on 2026-09-06: 20260906120000_user_v2_launch_banner_dismissed adds
+// ONE column, "User"."v2LaunchBannerDismissed" BOOLEAN NOT NULL DEFAULT false —
+// whether this creator has dismissed the "Ripple V2 is now live" banner. Owner
+// asked for the banner and for support to route into their private Discord
+// channel; the dismissal is server-side rather than localStorage so it holds on
+// a second device.
+// Defaulted, IF NOT EXISTS, and NO BACKFILL: every existing row keeps `false`, so
+// every existing creator is shown the announcement exactly once. It cannot fail
+// on apply and it replays safely in any order.
+// ⚠️ NOT YET APPLIED to production. The banner renders correctly without it (the
+// profile GET simply omits an unknown column and dismissal falls back to a
+// same-device echo); only cross-device dismissal waits on `migrate deploy`.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 148;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
