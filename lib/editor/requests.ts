@@ -62,6 +62,10 @@ import {
 // this module must decide "is it overdue" with the SAME function.
 import { isEditRequestLate } from "@/lib/editor/creator-request-state-meta";
 import { EDIT_REQUEST_OPEN_STATUSES } from "@/lib/posts/editor-hold";
+// ⚠️ A PURE LEAF (no Prisma, no next/*): the NAMED rail's deadline columns, so
+// a POOL delivery can stop the named rail's clocks with the same function the
+// named rail's own FINISH uses. See `attachDeliveredCutInTx`.
+import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 import {
   notifyCreatorRequestCancelled,
   notifyCreatorRequestClaimed,
@@ -1574,6 +1578,28 @@ async function attachDeliveredCutInTx(
       // Credit the POOL editor who delivered, never whoever the named rail
       // last stamped here. See the docblock.
       editedByUserId: args.editorUserId,
+      // ═══ AND THE CLOCKS STOP — editing-assignment-12 ═════════════════════
+      //
+      // ⚠️ THE TWO RAILS SHARE ONE POST, AND ONLY ONE OF THEM WAS STOPPING THE
+      // TIMER. `editClaimDueAt` / `editDeliveryDueAt` are NAMED-rail columns
+      // (lib/editor/deadlines.ts), armed by the composer's named HAND_OFF. A
+      // post can carry both: a pool request raised first (which leaves the row
+      // FILMING) and a named hand-off after it. When the POOL editor then
+      // delivered, this write moved the row to FEEDBACK/DONE with the cut
+      // attached and left `editClaimDueAt` running — so 24h later
+      // `runEditDeadlineSweep` wrote a CLAIM_TIMEOUT escalation against an
+      // editor and told the creator *"Your editor has not started X within 24
+      // hours"* about a video they were looking at, on a card that already read
+      // DELIVERED beside "23H 58M LEFT TO CLAIM".
+      //
+      // `finishDeadlinePatch()` is the SAME function the named rail's own
+      // FINISH applies, and it is the one function that clears both clocks on
+      // both paths (the other is the creator's pull-back,
+      // app/api/creator/editing-queue/[id]/withdraw/route.ts). The sweep's
+      // `overdueDeadlineWhere` reads only the clocks and the missed marker — no
+      // phase, no `editedVideoId` — so stopping the clock is the ONLY thing
+      // that can stop the escalation.
+      ...finishDeadlinePatch(),
     },
   });
 }
@@ -2009,9 +2035,19 @@ export async function releaseEditRequestByEditor(
     // detached request has no creator to tell, and that is a deliberate skip.
     // Same shape as the admin escalation path in lib/editor/admin-queue.ts.
     if (result.creatorUserId) {
+      // ⚠️ THE CAUSE AND THE EVENT, NOT JUST THE ID — editing-assignment-02/03.
+      // Without the cause the creator was told this editor "didn't deliver in
+      // time" about a job handed back twenty seconds after it was claimed;
+      // without the event the SECOND hand-back on one request derived the same
+      // dedupe key as the first and was dropped in silence.
       await notifyCreatorRequestReturnedToPool(
         editRequestId,
         result.creatorUserId,
+        {
+          cause: "EDITOR_RELEASE",
+          actorUserId: editorUserId,
+          eventStamp: now.getTime(),
+        },
       ).catch(() => {});
     }
     // ⛳ THE RELEASING EDITOR IS TOLD THEY LOST THE PAY (2026-08-15).
@@ -2224,6 +2260,17 @@ export async function repoolLateEditRequest(
       result.brandId ?? null,
       result.label ?? "Edit request re-opened",
     ).catch(() => {});
+    // ⚠️ DELIBERATELY THE PLAIN CALL — editing-assignment-02/03 do NOT reach
+    // this path, and it is the one path that was already correct on both
+    // counts. The COPY ("the editor didn't deliver in time") is TRUE here:
+    // `repoolLateEditRequest` refuses unless the delivery deadline has passed,
+    // so a missed deadline is exactly what happened. And the KEY already
+    // discriminates: this is the one caller that BUMPS `reclaimCount`, so a
+    // creator who re-pools the same job twice gets `…:1` then `…:2` and both
+    // messages land (pinned by marketplace-notifications.test.ts). The two
+    // callers that needed the new arguments are the ones that leave
+    // `reclaimCount` alone — the editor's voluntary release and the admin
+    // repool — and they pass them.
     await notifyCreatorRequestReturnedToPool(editRequestId, creatorUserId).catch(
       () => {},
     );
@@ -2534,6 +2581,27 @@ export async function escalateEditRequestByEditor(
  * voluntary withdrawal, so this exists only because a paid request with no exit
  * is worse. Refund uses the same idempotent path as the sweep.
  */
+/**
+ * Why this request cannot be withdrawn, in the words of the state it is
+ * actually in (editing-assignment-11).
+ *
+ * Pure and exported for the test beside it: the point of the fix is that each
+ * status gets its OWN sentence, and the cheapest way for that to regress is a
+ * new status quietly falling into someone else's.
+ */
+export function withdrawRefusalMessage(status: string): string {
+  switch (status) {
+    case EDIT_REQUEST_STATUS.CLAIMED:
+      return "This request has already been claimed by an editor and can no longer be withdrawn.";
+    case EDIT_REQUEST_STATUS.DELIVERED:
+      return "The editor has already delivered this cut, so it can no longer be withdrawn. Ask for changes on the delivered video instead.";
+    case EDIT_REQUEST_STATUS.CANCELLED:
+      return "This request has already been withdrawn and your credits are back.";
+    default:
+      return "This request can no longer be withdrawn.";
+  }
+}
+
 export async function cancelEditRequestByCreator(
   editRequestId: string,
   creatorUserId: string,
@@ -2584,11 +2652,20 @@ export async function cancelEditRequestByCreator(
       select: { status: true },
     });
     if (!row) return { ok: false, status: 404, message: "Request not found." };
+    // ═══ THE REFUSAL NAMES THE REAL STATE — editing-assignment-11 ══════════
+    //
+    // ONE sentence used to cover every non-AVAILABLE status, and it named the
+    // wrong one on two of the three. Pressing Withdraw a second time, a frame
+    // after a successful 200 + refund, told the creator an editor had the job.
+    // On a DELIVERED row it told them the same thing while the finished cut was
+    // sitting on the page in front of them, and it hid the action that actually
+    // exists there (ask for changes). "A refusal names the real state" is the
+    // rule; a refusal that names a state the row is demonstrably not in is a
+    // support ticket.
     return {
       ok: false,
       status: 409,
-      message:
-        "This request has already been claimed by an editor and can no longer be withdrawn.",
+      message: withdrawRefusalMessage(row.status),
     };
   }
 

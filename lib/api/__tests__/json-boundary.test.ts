@@ -37,6 +37,54 @@ describe("parseJsonBody", () => {
     await expect(parseJsonBody(req)).rejects.toBeInstanceOf(InvalidJsonBodyError);
   });
 
+  /**
+   * editing-assignment-01 - AN EMPTY BODY ON A DELETE IS NOT AN ERROR.
+   *
+   * `fetch(url, { method: "DELETE" })` sends no body. That is how both withdraw
+   * call sites are written (components/posts/use-awaiting-editor.ts,
+   * components/posts/PostEditRequestSection.tsx), and it made every withdrawal
+   * answer 400 {"error":"Invalid JSON body"} before `cancelEditRequestByCreator`
+   * was ever reached: the awaiting-editor card swallowed it and re-read, the
+   * post panel toasted the raw string, and the creator's 4 credits stayed spent
+   * until the 24h sweep. A DELETE names its target in the URL, so a body is
+   * optional there by construction.
+   */
+  it("editing-assignment-01: a DELETE with NO body parses to undefined, not a 400", async () => {
+    const req = new NextRequest("http://localhost/api/test/thing-1", {
+      method: "DELETE",
+    });
+    await expect(parseJsonBody(req)).resolves.toBeUndefined();
+  });
+
+  it("editing-assignment-01: a DELETE with a REAL body still parses it", async () => {
+    const req = new NextRequest("http://localhost/api/test/thing-1", {
+      method: "DELETE",
+      body: JSON.stringify({ reasonCode: "TOO_BUSY" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    await expect(parseJsonBody(req)).resolves.toEqual({ reasonCode: "TOO_BUSY" });
+  });
+
+  it("editing-assignment-01: MALFORMED JSON on a DELETE still throws", async () => {
+    // "you sent nothing" and "you sent rubbish" are different mistakes, and only
+    // the first one is legitimate. Widening past this is how a real client bug
+    // becomes a silent `undefined` inside a handler.
+    const req = new NextRequest("http://localhost/api/test/thing-1", {
+      method: "DELETE",
+      body: "{not valid json,,,",
+      headers: { "Content-Type": "application/json" },
+    });
+    await expect(parseJsonBody(req)).rejects.toBeInstanceOf(InvalidJsonBodyError);
+  });
+
+  it("an empty body on a POST is STILL an error - the fix is scoped to DELETE", async () => {
+    const req = new NextRequest("http://localhost/api/test/thing-1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
+    await expect(parseJsonBody(req)).rejects.toBeInstanceOf(InvalidJsonBodyError);
+  });
+
   it("preserves the underlying parse error as `cause` for server-side debugging", async () => {
     const req = makeReq("{broken");
     try {

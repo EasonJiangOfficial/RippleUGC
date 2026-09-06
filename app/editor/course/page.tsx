@@ -37,7 +37,24 @@ import {
 export default async function EditorCoursePage() {
   // `requireEditor` (not the raw session) so an admin "Log in as <editor>"
   // resolves the editor, exactly like every other /editor API.
-  const editor = await requireEditor();
+  //
+  // ⚠️ `allowIncompleteOnboarding` — editing-assignment-07, AND IT IS THE
+  // LAYOUT THAT DECIDES THIS, NOT THIS PAGE. `/editor/course` is in
+  // `ONBOARDING_LOCK_EXEMPT_PATHS` (app/editor/layout.tsx) precisely so a NEW
+  // editor can reach the training BEFORE they acknowledge onboarding — that is
+  // the whole point of a course for new editors. Without this option
+  // `requireEditor` applied the onboarding gate anyway, answered 403, and this
+  // handler turned it into `notFound()`: an approved editor who had done all
+  // three steps but not pressed confirm got Next's 404 on the one page the
+  // layout had gone out of its way to let them open.
+  //
+  // ⛔ IT WEAKENS NOTHING ELSE. The two gates below are untouched and are the
+  // real boundary: a PENDING applicant or a REVOKED editor has no
+  // `approvedEditorSince`, so they still get the 404. And the course APIs
+  // re-check membership on every read, play, ping and finish
+  // (`requireCommunityMember(..., allowPlatformEditor)`), so this page was
+  // never the authorization anyway — see the docblock above.
+  const editor = await requireEditor({ allowIncompleteOnboarding: true });
   if (editor.error || !editor.userId) notFound();
 
   const [orgId, approvedAt] = await Promise.all([
