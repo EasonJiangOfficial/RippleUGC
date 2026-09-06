@@ -123,10 +123,10 @@ Everything here is one constant: `COMMUNITY_FUNDING_ENDS_AT =
 
 ---
 
-## 5. What LITE would cost a Catalyst member (the open ruling)
+## 5. What LITE costs a Catalyst member (measured)
 
-Moving a Catalyst member's stored plan from PRO/MAX to LITE for the
-Sept 1–15 window is **not implemented**. Measured cost if it were:
+Dropping a Catalyst member to LITE entitlement for the Sept 1–15 window is
+**not implemented** — see §6. Measured cost when it is:
 
 | Lost | Authority |
 |---|---|
@@ -140,22 +140,129 @@ LITE **keeps** the inspiration library, the research agent, AI Video Feedback,
 Drive batch import, Discord/Slack auto-feedback and daily view refreshes —
 `SOFTWARE_FEATURE_PLANS` admits LITE (`lib/plan-entitlement.ts:266-271`).
 
-**And the write would not stick.** For the 24 members holding a live `sub_…` on
-a PRO/MAX price, `syncPlanFromStripe` runs on every `GET /api/user/plan`, reads
-`expectedPlan = user.plan` (`lib/plan.ts:714`), and compare-and-swaps
-`plan: planForPriceId(priceId)` (:774-795). A LITE row whose Stripe price is
-still PRO/MAX is rewritten back to PRO/MAX on the member's next page load.
-Making LITE durable means changing the Stripe price — which changes what the
-100% coupon is attached to, and is out of scope for any lane that has been told
-not to touch Stripe billing.
+A plan-column write also would not stick. For the 24 members holding a live
+`sub_…` on a PRO/MAX price, `syncPlanFromStripe` reads
+`expectedPlan = user.plan` (`lib/plan.ts:714`) and compare-and-swaps
+`plan: planForPriceId(priceId)` (:774-795) on every `GET /api/user/plan`.
 
-⚠️ This ruling has now been raised and superseded twice. 2026-08-11: *"everyone
-needs to be moved to LITE when V2 goes live"* (`lib/trial-gate.ts:542-545`) →
-superseded 2026-08-14 by *"transition all of them to the trial not lite then"*
-(`prisma/manual/20260814120000_v2_all_users_to_lite.sql:1-11`). 2026-08-31:
-*"If they're still subscribed, put them on lite"* → superseded the same day by
-*"they should get the decide screen and they shouldn't get charged"*
-(`scripts/v2-merge-day-lite-migration.mts:6-27`). Both reversals were made on
-the same objection: a plan the user did not pick, while Stripe bills something
-else. Confirm the ruling against that history before implementing it a third
-time.
+---
+
+## 6. The owner decision, and why it is still not shipped
+
+**Owner, on being shown the above: *"Force LITE anyway — I want the cost off my
+books"*.** Intent restated by the coordinator: stop giving Catalyst members the
+two things that cost Ripple real money — editing (4 credits) and boosted posting
+— for the remaining window, without a plan write, without touching Stripe, and
+without applying a migration.
+
+The prescribed mechanism was an **effective-plan override** in
+`lib/plan-entitlement.ts`. That mechanism is correct in principle and it does
+dissolve both blockers in §5. It is **not implementable from this lane**, for a
+reason that is about file ownership and mirror structure, not about the ruling.
+
+### `effectivePlan` has three mirrors, and the money paths use the other two
+
+| Resolver | File | Anti-drift sentinel |
+|---|---|---|
+| `effectivePlan` (canonical) | `lib/plan-entitlement.ts:140` | — |
+| `resolveEffectivePlan` | `lib/credits/effective-plan.ts` | `lib/credits/__tests__/effective-plan.test.ts` |
+| `effectivePlanForHandoff` | `lib/scheduling/destination.ts:206` | `lib/scheduling/__tests__/destination.test.ts:434` |
+
+The two money gates resolve the plan **themselves**, from the database, through
+the *credits* mirror — never from the canonical function:
+
+- **Credit charge:** `isCreditMeteredUser({ ...user, plan: resolveEffectivePlan(user) })`
+  — `lib/scheduling/hooks.ts:777`, and `isCreditMeteredPlan(plan)` at :828, :949, :1389.
+- **Boosted billing:** `resolveEffectivePlan(user, now)` — `lib/plan/boosted-campaign-billing.ts:1508`.
+
+That is deliberate. `lib/credits/effective-plan.ts:38-45` records the reason:
+resolving from the database is the **fail-closed** option, so that no caller can
+skip the credit gate by omitting a plan. The same property that makes it safe
+makes it unreachable from a caller-side override.
+
+**So an override confined to `lib/plan-entitlement.ts` + `lib/plan.ts` would
+change the UI — editing surface hidden, 40 posts/day — while the credit engine
+kept metering these 55 accounts at MAX and kept spending.** It would look like
+the ruling landed and leave the cost exactly where it is. That is the one
+outcome worse than not shipping.
+
+### And the select-parity sentinel fails immediately
+
+`effectivePlan` is pure and synchronous; its module forbids `prisma`
+(`lib/plan-entitlement.ts:26-30`). The only in-pattern way it can see a
+`BrandMembership` is as a field on `EFFECTIVE_PLAN_SELECT`, the way the trial
+budget rides along at :133-137. But
+`lib/credits/__tests__/effective-plan.test.ts:64-66` asserts
+
+```
+Object.keys(CREDIT_EFFECTIVE_PLAN_SELECT).sort() === Object.keys(EFFECTIVE_PLAN_SELECT).sort()
+```
+
+so adding the key turns that suite red, and its own header (:16-18) forbids
+resolving that by editing the mirror to match. `lib/credits/**` is out of scope
+for this lane, so the red cannot be cleared here.
+
+### The change that WOULD land it (3 files, all outside this lane)
+
+Keep the override out of `EFFECTIVE_PLAN_SELECT` — pass it as an argument, so
+both sentinels stay green (the 144-case matrix calls the arity-1 form and is
+unaffected):
+
+1. `lib/plan-entitlement.ts` — `effectivePlan(user, opts?: { communityWoundDown?: boolean })`;
+   when the flag is set and the resolved tier is PRO/MAX, return `"LITE"`.
+2. `lib/credits/effective-plan.ts` — same optional argument on `resolveEffectivePlan`,
+   plus the `BrandMembership` existence check in its own DB-resolving overload
+   (it already has a Prisma client and is already async).
+3. `lib/scheduling/destination.ts` — same on `effectivePlanForHandoff`.
+
+### The four checks, answered from the code
+
+1. **Decide-screen copy is safe.** `communityWindDownMember` keys on
+   `needsDecision` (`lib/plan.ts:1483-1485`), and `needsDecision` is
+   trial-OR-free-plan-OR-`planExpired` (:1378-1420). A LITE *effective* tier is
+   none of those, so the override never sets `needsDecision` and never flips the
+   cohort to `FREE_PLAN_RETIRED_HEADLINE`. During the window they are not walled
+   at all (correct — the wall is 15 Sept); after it, `planExpired` fires and
+   `communityFunded` selects `COMMUNITY_FUNDING_ENDED_*` exactly as today.
+2. **The wall is unchanged and the override self-lifts on purchase.** Key it on
+   the existing `communityWindDownPending` expression (`lib/plan.ts:1469-1477`),
+   not on a fresh date test. That expression requires `hasPendingPlanExpiry`,
+   which requires a non-null future `planExpiresAt`. When a member buys a V2
+   plan, `applyLivePlanChange` clears `cancel_at`, the webhook writes
+   `planExpiresAt: null`, `hasPendingPlanExpiry` goes false and the override
+   lifts on the same request. Reusing that constant gets requirement 2 for free.
+3. **Exclude the composer surface from the override.** `editingAvailable`
+   (`lib/plan.ts:1639`) must keep receiving the **stored** tier, not the
+   overridden one. Then the `assets` step stays present and
+   `isEditRequestEligiblePlan` (`lib/editor/requests.ts:180`) returns the
+   403 + upsell panel that already exists
+   (`lib/editor/__tests__/lite-editing-403-upsell.test.ts`). This is the exact
+   shape `lib/plan.ts:1626-1631` describes for a lapsed trial: keep the surface,
+   explain the refusal. Deleting the step for 55 people mid-window would make a
+   feature they used yesterday vanish with no sentence attached.
+4. **The posting cap degrades cleanly.** `canCreatePost` refuses at
+   `postsToday >= limit` (`lib/plan.ts:388`) with
+   `Daily post limit reached (50/40). Try again tomorrow.` Already-created and
+   already-scheduled posts are untouched — the check runs only at creation — and
+   `remaining` is clamped with `Math.max(0, …)` (:499), so a member mid-day at 50
+   is not put into a broken or negative state. The `50/40` string reads oddly but
+   is accurate.
+
+### History — this is the third time
+
+2026-08-11: *"everyone needs to be moved to LITE when V2 goes live"*
+(`lib/trial-gate.ts:542-545`) → superseded 2026-08-14 by *"transition all of
+them to the trial not lite then"*
+(`prisma/manual/20260814120000_v2_all_users_to_lite.sql:1-11`).
+2026-08-31: *"If they're still subscribed, put them on lite"* → superseded the
+same day by *"they should get the decide screen and they shouldn't get charged"*
+(`scripts/v2-merge-day-lite-migration.mts:6-27`).
+
+Both earlier reversals turned on the plan **column**. The 2026-09-06 ruling is
+different in kind — an entitlement override, coupon and Stripe untouched — and
+neither reversal argues against it. What blocks it is §6, and only §6.
+
+No scaffolding for it was committed. An arity change to `effectivePlan` that
+nothing passes would be inert code on a money path that reads like a shipped
+feature; the three edits above should land together, in one lane that owns all
+three files.
