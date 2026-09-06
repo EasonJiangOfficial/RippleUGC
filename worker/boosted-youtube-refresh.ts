@@ -235,11 +235,26 @@ async function collectBoostedYouTubeAccounts(): Promise<BoostedAccount[]> {
       platform: "YOUTUBE",
       provider: "PARTNER",
       disconnectedAt: null,
-      // The owner's trigger is "a boosted UGC deal that HAS a YouTube channel
+      // The owner's trigger is "a BOOSTED UGC deal that HAS a YouTube channel
       // connected" — not "…that already has a handed-off post". A channel is
       // scanned from the moment it is attached to a deal, which is what makes
       // "scrape all of the posts initially" true on day one.
-      campaign: { isNot: null },
+      //
+      // ⛳ AND IT IS `fulfilment: BOOSTED`, NOT MERELY "attached"
+      // (2026-09-05, boosted-writeback-09). Un-boosting, the nightly boost
+      // suspension and archiving ALL leave the partner handle attached:
+      // `detachPartnerAccountsFromCampaign` is a no-op on an admin-set row and
+      // `suspendBoost` never detaches. Selecting on the attachment alone
+      // therefore kept walking the channel every six hours on the owner's
+      // metered YouTube quota AND kept minting a PlatformPost — stamped with
+      // the deal's pay snapshot — for every new video. That is a boosted
+      // earnings row on a deal nobody is paying the partner for.
+      //
+      // The invariant, in one line: BOOSTED VIEWS AND BOOSTED EARNINGS EXIST
+      // ONLY FOR A DEAL THAT IS BOOSTED RIGHT NOW. Read at SCAN time, so
+      // un-boosting takes effect on the next tick with no detach step and no
+      // backfill.
+      campaign: { is: { fulfilment: "BOOSTED" } },
     },
     select: { id: true, username: true, boostedScanCompletedAt: true },
     orderBy: { id: "asc" },

@@ -74,6 +74,9 @@ import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   editorHoldReason,
   entersEditorHoldWithoutHandOff,
+  hasOpenPaidEditRequest,
+  EDIT_HOLD_REQUEST_SELECT,
+  EDIT_REQUEST_OPEN_STATUSES,
   EDITOR_PHASE_IS_NOT_SELF_SERVE,
 } from "@/lib/posts/editor-hold";
 import {
@@ -128,11 +131,14 @@ import {
   SHEET_HANDOFF_CLAIM_DATA,
 } from "@/lib/scheduling/destination";
 import {
+  fetchHandoffSheetRows,
   writeScheduledPostToHandoffSheet,
   retractHandoffSheetRowsForPost,
   syncHandoffSheetRowContent,
   utcToEtCells,
 } from "@/lib/sheets/handoff-writer";
+import { getHandoffSheetConfig } from "@/lib/sheets/handoff-config";
+import { getHandoffAccessToken } from "@/lib/sheets/client";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 import { stampPremiumRail } from "@/lib/plan/publish-routing";
 import { sameRailWhere } from "@/lib/connected-account/rails";
@@ -813,6 +819,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
       ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
       creativePhase: post.creativePhase,
       editedVideoId: post.editedVideoId,
+      plannedEditRequests: post.plannedEditRequests,
       reviewPublicId: post.reviewPublicId,
       reviewLinkExpiresAt: post.reviewLinkExpiresAt,
       reviewLinkRevokedAt: post.reviewLinkRevokedAt,
@@ -1231,6 +1238,103 @@ async function retractStaffSheetRow(
 }
 
 /**
+ * ═══ THE QUESTION THE CLOCK CANNOT ANSWER: DID STAFF ALREADY POST IT? ══════
+ *
+ * `boostedChangeFrozenFrom` answers "could a human plausibly be mid-post right
+ * now?" from `scheduledAt` alone. That is a PROXY, and outside its window the
+ * proxy is silent — which is exactly where boosted-rail-10 lives:
+ *
+ *   Staff answer a row EARLY (or very late). The creator cancels. The freeze
+ *   does not apply, so the cancel lands: the post is CANCELLED, the 0.5xN
+ *   credits are refunded, `retractLiveRows` SKIPS the answered row on purpose
+ *   ("their answer is the only record that the post went out") and reports
+ *   `ok: true, retracted: 0`, and nobody is told anything. The video is live on
+ *   the creator's real audience, Ripple believes it never went out, and the
+ *   money came back. One `writeback.mts` tick in the QA lane showed exactly
+ *   this: a CANCELLED row that staff had answered, silently skipped.
+ *
+ * Only ONE cell holds the truth — the staff-owned `post_link` — so this asks it.
+ * `handoff == null` short-circuits: an ordinary post has no Sheet row and must
+ * not pay a Google round-trip.
+ *
+ * ⚠️ IT FAILS **OPEN**, AND THAT IS A DECISION WITH A NAMED COST. An
+ * unconfigured service, a dead refresh token or an unreachable Google answers
+ * `known: false`, and the caller then behaves exactly as it did before this
+ * function existed. Failing CLOSED would make a Google outage mean no creator
+ * can cancel any boosted post at all — a strictly larger outage than the hole
+ * it closes — and the two guards downstream still stand in that state:
+ * `appendScheduledPostRow`'s own ALREADY_PUBLISHED check refuses the re-handoff,
+ * and a failed retraction 409s the delete and alerts CRITICAL. What is genuinely
+ * lost while Google is down is the refund half. Named, not hidden.
+ *
+ * ⚠️ AND IT IS A SNAPSHOT. Staff can paste a link in the seconds between this
+ * read and the write it guards; `appendScheduledPostRow` re-asks under the write
+ * for the reschedule path, and the cancel path's own retraction still refuses to
+ * overwrite an answered row. This narrows the window, it does not close it.
+ */
+type StaffSheetAnswer =
+  | { readonly answered: true; readonly postLink: string }
+  | { readonly answered: false; readonly known: boolean };
+
+async function staffSheetAnswerForPost(
+  postId: string,
+  handoff: string | null | undefined,
+): Promise<StaffSheetAnswer> {
+  if (handoff == null) return { answered: false, known: true };
+  try {
+    const config = getHandoffSheetConfig();
+    if (!config.configured) return { answered: false, known: false };
+    const token = await getHandoffAccessToken(config.value);
+    if (!token.ok) return { answered: false, known: false };
+    const rows = await fetchHandoffSheetRows(config.value, token.value);
+    if (!rows.ok) return { answered: false, known: false };
+    // ANY row for this post, at ANY slot — the same predicate
+    // `appendScheduledPostRow`'s ALREADY_PUBLISHED guard uses. A post that was
+    // rescheduled has rows at more than one key and staff may have answered the
+    // one it is leaving; keying on the CURRENT slot would miss precisely that.
+    const spoken = rows.value.find(
+      (row) => row.postId === postId && row.postLink.length > 0,
+    );
+    return spoken
+      ? { answered: true, postLink: spoken.postLink }
+      : { answered: false, known: true };
+  } catch (err) {
+    console.error(
+      `[posts] could not read the staff Sheet to see whether ${postId} was ` +
+        `already posted; treating it as unanswered:`,
+      err,
+    );
+    return { answered: false, known: false };
+  }
+}
+
+/**
+ * The 409 for a post the partner ALREADY posted (boosted-rail-10).
+ *
+ * ⛔ NO REFUND, AND THE COPY SAYS SO. Every caller returns this BEFORE its
+ * write, so `reconcilePremiumPostCharge` is never reached: the post went out, it
+ * stays paid for. Saying that out loud is the point — a silent 409 next to a
+ * charge the creator can see is what generates the support message.
+ */
+function staffAlreadyPostedResponse(args: {
+  postLink: string;
+  /** What the creator was trying to do, as a verb phrase. */
+  attempted: string;
+}): NextResponse {
+  return NextResponse.json(
+    {
+      error:
+        `Our partner has already posted this for you, so it can no longer be ` +
+        `${args.attempted}. It is live on your account: ${args.postLink}. The ` +
+        `credits it cost stay spent, because the post went out.`,
+      reason: "boosted-already-posted",
+      postLink: args.postLink,
+    },
+    { status: 409 },
+  );
+}
+
+/**
  * ═══ THE OTHER HALF OF THE KILL SWITCH: THE ROW THAT STAYS, BUT LIES ═══════
  *
  * `retractStaffSheetRow` above covers a post that LEAVES the schedule. This
@@ -1484,6 +1588,24 @@ async function patchHandler(
   const { id } = await params;
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
+    // ⛳ THE ONE RELATION THIS HANDLER'S PUBLISH DECISION NEEDS (reason 3 of the
+    // editor hold, editing-assignment-14). `canEnqueue` ~3,300 lines below has
+    // to know whether a paid Ripple-pool edit is still out, and the row it
+    // judges (`updated`) is a bare `ScheduledPost` with no relations — so the
+    // answer has to come from a read that carries one. It comes from HERE, the
+    // read the handler already makes on every PATCH, rather than from a fresh
+    // query at the decision point: an `include` is part of this same call, it
+    // is the indexed `EditRequest.scheduledPostId` lookup bounded to one row,
+    // and — the reason that matters — it CANNOT introduce a new way for
+    // `PATCH /api/posts/[id]` to fail. A query issued at the decision point
+    // can, and did.
+    include: {
+      plannedEditRequests: {
+        where: { status: { in: [...EDIT_REQUEST_OPEN_STATUSES] } },
+        select: EDIT_HOLD_REQUEST_SELECT,
+        take: 1,
+      },
+    },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
@@ -1636,6 +1758,54 @@ async function patchHandler(
         ...freeze,
         reason: "boosted-freeze-unboost",
         attempted: "switched back to normal posting",
+      });
+    }
+  }
+
+  // ⛳ AND THE OTHER END OF THE SAME RULE: STAFF ALREADY POSTED IT (2026-09-05).
+  //
+  // boosted-rail-10 / -11. The freeze above is a CLOCK, and since it grew a
+  // floor (`BOOSTED_FREEZE_GRACE_MS` — the owner's "if the staff doesn't post,
+  // unfreeze the thing") it deliberately stops protecting a post whose slot is a
+  // day old. That is right for the post nobody posted and WRONG for the post
+  // somebody did: without this, a creator could cancel a live video, be refunded
+  // for it, and see the retraction skip the answered row in silence.
+  //
+  // ⛳ HERE, BESIDE THE FREEZE, FOR THE SAME REASON THE FREEZE IS HERE: ~1,100
+  // lines above the first write. That is what makes boosted-rail-11 true — a
+  // retarget refused here has not created a PostTarget and has not charged the
+  // 0.5 credits per added platform, whereas the writer's own ALREADY_PUBLISHED
+  // guard only fires ~3,500 lines later, after the retarget transaction has
+  // committed both.
+  //
+  // ⚠️ AFTER the freeze, never before: a frozen post is refused either way, and
+  // ordering the cheap in-memory predicate first keeps a Google round-trip off
+  // every cancel inside the window.
+  //
+  // ⚠️ `postToAccountIds` IS IN THE SET AND `description` IS NOT. This refuses
+  // the four actions that change WHERE, WHETHER or WHEN the post goes out. A
+  // caption or video edit is left to `syncHandoffSheetRowContent`, which already
+  // leaves an answered row alone by itself.
+  const attemptedOnHandedOffPost =
+    scheduledAt !== undefined
+      ? "moved to a different time"
+      : nextStatus === "CANCELLED"
+        ? "cancelled"
+        : requestedPremiumRail === false
+          ? "switched back to normal posting"
+          : postToAccountIds !== undefined
+            ? "sent to a different set of accounts"
+            : null;
+  if (
+    attemptedOnHandedOffPost &&
+    post.publishHandoff != null &&
+    !isExistingTutorialPost
+  ) {
+    const staff = await staffSheetAnswerForPost(id, post.publishHandoff);
+    if (staff.answered) {
+      return staffAlreadyPostedResponse({
+        postLink: staff.postLink,
+        attempted: attemptedOnHandedOffPost,
       });
     }
   }
@@ -4789,14 +4959,62 @@ async function patchHandler(
     Boolean(effectiveScheduledAt) &&
     (updated.status === "SCHEDULED" || isReschedule) &&
     Boolean(updated.videoId) &&
-    // #1349 / #1351 regressions: while the row is out at an editor, OR the
-    // editor's delivered cut has not been chosen, `videoId` is the creator's
+    // #1349 / #1351 / editing-assignment-14: while the row is out at an editor,
+    // OR the editor's delivered cut has not been chosen, OR a paid Ripple-pool
+    // edit is still open, `videoId` is the creator's
     // RAW clips, so never queue a publish for it. The worker holds the same
     // rows too (worker/index.ts) — that is the real chokepoint; this keeps a
     // raw-clips job from ever reaching the queue in the first place. Nothing is
     // lost: the overdue-SCHEDULED recovery cron enqueues the row once the hold
     // clears, and accepting the cut is itself a PATCH that lands right here.
+    // Reasons 1 and 2 read columns this PATCH may have just WRITTEN
+    // (`creativePhase`, `videoId`, `editedVideoId`), so they are answered from
+    // `updated` — and `worker/__tests__/unaccepted-edit-hold.test.ts` pins this
+    // exact spelling as the wiring between the two chokepoints.
     !editorHoldReason(updated) &&
+    // ⛳ REASON 3 IS A SEPARATE CONJUNCT, FROM A DIFFERENT ROW, ON PURPOSE.
+    //
+    // `updated` is a bare `ScheduledPost` — a model row with NO relations — so
+    // reason 3 asked of it reads an ABSENT relation, which `editorHoldReason`
+    // treats as "there are none": inside that call it fails OPEN. Nothing raw
+    // publishes even then (the worker refuses, and its claim re-asserts the
+    // predicate in SQL), but every PATCH on a pool-held row still minted a
+    // `publishJobId` and a BullMQ job that fired, held, and wrote another WARN
+    // PostLog to the creator's Activity list. That leak is real and this closes
+    // it.
+    //
+    // ⛔ WHAT IT MUST NOT DO IS ASK POSTGRES *HERE*. The first repair did —
+    // `prisma.scheduledPost.count({ where: { id, ...OPEN_PAID_EDIT_REQUEST_WHERE } })`
+    // spliced into this `&&` chain. It was right about the fact and wrong about
+    // where to get it: it put a NEW database call on the hot path of every PATCH
+    // that was otherwise going to enqueue — i.e. on the publish path of posts
+    // with no editor at all — and a call that throws THERE does not hold a post,
+    // it 500s the endpoint. Five suites that drive this route (reschedule CAS,
+    // retarget CAS, draft finalize, the accounts gate, and the raw-clips hold's
+    // own INVERSE cases) went 200 → 500, including the two that assert a post
+    // with NO editor still enqueues. A hold that breaks PATCH for every post is
+    // worse than the leak it closes.
+    //
+    // So the fact comes from the relation this handler ALREADY READ at the top
+    // of the request (see the `include` on the `findFirst` ~1488). No new call
+    // at the decision point, and therefore no new way for this endpoint to fail.
+    //
+    // ⚠️ IT IS A SNAPSHOT, AND HERE IS THE WINDOW. `post` was read ~3,300 lines
+    // up; a concurrent `createEditRequest` landing between that read and this
+    // line makes us enqueue a job for a row that has just become held. The cost
+    // stays the cosmetic one above (a fired job, a hold, a WARN PostLog) because
+    // `worker/index.ts`'s claim `updateMany` carries
+    // `NO_OPEN_PAID_EDIT_REQUEST_WHERE` — Postgres re-asserts the predicate in
+    // the statement that claims the row, so the raw clips still cannot publish.
+    // The count query had the SAME gap, only narrower; neither is transactional
+    // with the enqueue.
+    //
+    // ⚠️ AND NOTHING ON THE WAY HERE CAN HAVE CHANGED THE RELATION. The only
+    // door in this handler that creates a pool request is the
+    // `RIPPLE_POOL_TARGET` arm (~1913), and that arm RETURNS — see its docblock.
+    // Nothing here cancels or delivers one either. So for a single-writer
+    // request the snapshot is still true at this line.
+    !hasOpenPaidEditRequest(post) &&
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   if (canEnqueue && effectiveScheduledAt) {
     // Use a versioned jobId so stale active jobs detect the mismatch and abort.
@@ -5022,6 +5240,28 @@ async function patchHandler(
           : { publishJobId: newJobId }),
       };
     }
+    // ⛳ WHAT THE CREATOR ACTUALLY DID (boosted-rail-15, 2026-09-05).
+    //
+    // This arm is reached by a RESCHEDULE and by a RETARGET alike — the C2
+    // re-arm above sets `effectiveScheduledAt` from the row when the target set
+    // changed, so `postToAccountIds` lands here with the post's time untouched.
+    // Both refusals below were written for the reschedule only, so a retarget
+    // refused by a drifted Sheet header answered
+    // *"The new time was saved…"* — a sentence about a field the request never
+    // carried, on a request that changed no time at all. The refusal now names
+    // the field that was sent.
+    const reHandoffNoun =
+      scheduledAt !== undefined
+        ? "its time"
+        : postToAccountIds !== undefined
+          ? "the accounts it goes to"
+          : "it";
+    const reHandoffSaved =
+      scheduledAt !== undefined
+        ? "The new time was saved"
+        : postToAccountIds !== undefined
+          ? "The new accounts were saved"
+          : "Your change was saved";
     if (jobCas.count === 1 && rescheduleToSheet) {
       // Remove the pre-existing delayed job (if any) FIRST: the row is now
       // jobless, so a surviving Redis job would be neutralised by the worker's
@@ -5072,8 +5312,8 @@ async function patchHandler(
           return NextResponse.json(
             {
               error:
-                "This post has already been published, so its time cannot be " +
-                "changed. Refresh to see its published state.",
+                `This post has already been published, so ${reHandoffNoun} ` +
+                `cannot be changed. Refresh to see its published state.`,
               reason: "already-published",
               scheduledAt: post.scheduledAt.toISOString(),
             },
@@ -5092,9 +5332,9 @@ async function patchHandler(
         return NextResponse.json(
           {
             error:
-              "The new time was saved but our publishing partner could not be " +
-              "told about it yet, so this post is on hold until it is. Try again " +
-              "in a few minutes.",
+              `${reHandoffSaved} but our publishing partner could not be told ` +
+              `about it yet, so this post is on hold until it is. Try again in a ` +
+              `few minutes.`,
             reason: "handoff-write-failed",
             publishHandoff: "SHEET_PENDING",
           },
@@ -5458,6 +5698,7 @@ async function patchHandler(
         videoId: true,
         creativePhase: true,
         editedVideoId: true,
+        plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
         autoFeedbackOverride: true,
         reviewPublicId: true,
         reviewLinkExpiresAt: true,
@@ -5478,6 +5719,7 @@ async function patchHandler(
             ownerLinksDisabled: linkRow.user?.reviewLinksDisabled ?? false,
             creativePhase: linkRow.creativePhase,
             editedVideoId: linkRow.editedVideoId,
+            plannedEditRequests: linkRow.plannedEditRequests,
             reviewPublicId: linkRow.reviewPublicId,
             reviewLinkExpiresAt: linkRow.reviewLinkExpiresAt,
             reviewLinkRevokedAt: linkRow.reviewLinkRevokedAt,
@@ -5540,7 +5782,18 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
     include: {
-      video: { select: { id: true, storagePath: true } },
+      // `_count.scheduledPosts` — HOW MANY POSTS THIS VIDEO BELONGS TO, this
+      // one included. `ScheduledPost.video` is `onDelete: Cascade`, so the
+      // delete tail cannot touch the Video row while that number is above 1;
+      // see the guard below. Read here rather than as a second query so every
+      // existing caller and fixture keeps the one round-trip it already had.
+      video: {
+        select: {
+          id: true,
+          storagePath: true,
+          _count: { select: { scheduledPosts: true } },
+        },
+      },
       engagementSessions: { select: { id: true } },
       // `plannedEditRequests` — see `AutoShellFields.hasEditRequest`. A row the
       // creator already paid an editor for must never be mistaken for an empty
@@ -5612,6 +5865,23 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
       reason: "boosted-freeze-delete",
       attempted: "deleted",
     });
+  }
+
+  // ⛳ AND THE DELETE HALF OF THE STAFF-ANSWER GATE (boosted-rail-10). Same
+  // argument as the PATCH half, and delete needs it MORE: it refunds, it destroys
+  // the storage object the Sheet row points at, and it removes the only row the
+  // write-back sweep could ever have used to notice that staff published it. On
+  // an answered post that is three irreversible losses for a video the creator's
+  // audience is already watching. Before the cancel-stamp, before the retraction,
+  // before the refund, before storage.
+  if (post.publishHandoff != null) {
+    const staff = await staffSheetAnswerForPost(id, post.publishHandoff);
+    if (staff.answered) {
+      return staffAlreadyPostedResponse({
+        postLink: staff.postLink,
+        attempted: "deleted",
+      });
+    }
   }
 
   // ⛔ A ROW AN EDITOR IS HOLDING IS NOT THE CREATOR'S TO THROW AWAY YET.
@@ -5915,11 +6185,39 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // the link still shows the page". Revoking first makes the failure mode a dead
   // link instead of a reachable one, and on the happy path the row (and its
   // token) is deleted a few lines later anyway, so this costs one write.
-  if (post.video) {
+  // ⛳ THE VIDEO MAY BELONG TO OTHER POSTS TOO, AND ITS CASCADE IS FATAL
+  // (publishing-07).
+  //
+  // `ScheduledPost.video` is `onDelete: Cascade`, so deleting the Video row
+  // deletes EVERY other ScheduledPost pointing at it — their targets, their
+  // PostLogs — while their delayed BullMQ jobs stay in Redis and later fire
+  // into "[worker] Post … not found (deleted?) — skipping". Nothing tells the
+  // creator. Measured: 18 SCHEDULED posts sharing one video, one DELETE,
+  // `{"success":true}`, 17 posts destroyed.
+  //
+  // The storage object and the review token are shared the same way, so all
+  // three steps hang off one answer: when a sibling still points at this
+  // video, this post is deleted and the video is left exactly as it was. The
+  // video is not orphaned by that — the siblings own it, and `DELETE
+  // /api/videos` remains the way to remove it.
+  //
+  // `?? 1` because a hand-built fixture row need not carry the relation count;
+  // the `include` above is what guarantees it in production and it is typed, so
+  // this cannot silently stop reading a real one. 1 means "only this post",
+  // i.e. today's behaviour.
+  //
+  // ponytail: read at the top of the handler, so a post created on this video
+  // during the handler is not seen. The window is the handler's own duration
+  // and the loss would be one row rather than seventeen; closing it needs a
+  // lock on Video that every ordinary delete would then pay for.
+  const videoStillUsedBySibling =
+    (post.video?._count?.scheduledPosts ?? 1) > 1;
+
+  if (post.video && !videoStillUsedBySibling) {
     await revokeReviewLinksForVideo(post.video.id);
   }
 
-  if (post.video) {
+  if (post.video && !videoStillUsedBySibling) {
     try {
       // See `DELETE /api/videos` — the Instagram-compat sibling has to go too.
       await deleteVideoObject(post.video.storagePath);
@@ -5956,10 +6254,15 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // Delete the post — cascades to targets, logs, approval records.
   await prisma.scheduledPost.delete({ where: { id } });
 
-  if (post.video) {
+  if (post.video && !videoStillUsedBySibling) {
     await prisma.video.delete({ where: { id: post.video.id } }).catch(() => {
       // Video may already be gone if cascade fired
     });
+  } else if (post.video) {
+    console.warn(
+      `[posts] kept video ${post.video.id} after deleting ${id}: ` +
+        `${(post.video._count?.scheduledPosts ?? 1) - 1} other scheduled post(s) reference it.`,
+    );
   }
 
   return NextResponse.json({ success: true });

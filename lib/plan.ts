@@ -288,7 +288,12 @@ async function countPostsCreatedToday(userId: string): Promise<number> {
 export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: EFFECTIVE_PLAN_SELECT,
+    // ⛳ TWO FIELDS BEYOND THE PLAN SELECT, and they are the whole reason the
+    // walls below can be evaluated here: `isCoachingAccount` is what exempts an
+    // org-side seat (never a creator subscription) and `planExpiresAt` is the
+    // recorded end of paid access. `EFFECTIVE_PLAN_SELECT` itself is shared by
+    // ~30 call sites and stays as it is.
+    select: { ...EFFECTIVE_PLAN_SELECT, isCoachingAccount: true, planExpiresAt: true },
   });
   if (!user) return { allowed: false, reason: "User not found" };
 
@@ -329,6 +334,53 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
     };
   }
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // THE OTHER TWO WALLS — ONE PREDICATE SET DECIDES ENTITLEMENT, NOT TWO.
+  //
+  // `getPlanStatus` ORs THREE predicates into the `needsDecision` the client
+  // reads: `needsTrialDecision` (above), `needsFreePlanUpgrade` and
+  // `needsExpiredPlanDecision`. This gate carried only the first, so the UI and
+  // the API disagreed about the same fact — and this gate is the one that
+  // decides whether a video actually goes out.
+  //
+  // MEASURED on a cancelled subscriber (`deactivatePro` writes `plan: "FREE"`,
+  // app/api/stripe/webhook/route.ts): `getPlanStatus` → `needsDecision: true`
+  // (walled at /pricing/decide), `canCreatePost` → `{allowed: true}` with
+  // `PLAN_LIMITS.free.postsPerDay = 3`. A non-paying account kept a working
+  // three-posts-a-day tier on the API rail. `needsFreePlanUpgrade`'s own
+  // docblock (lib/trial-gate.ts) already names this exact hole — "FREE, 3
+  // posts/day, forever" — for the two cohorts that NULL `trialEndsAt` and so
+  // short-circuit `needsTrialDecision`: a cancelled ex-customer and a caught
+  // trial-recycler.
+  //
+  // ⛳ THE TRIAL CARVE-OUT IS COPIED FROM `getPlanStatus`, NOT REINVENTED. A
+  // creator mid-trial STORES `FREE` and resolves to MAX, so the free-plan wall
+  // must not fire while Ripple is still paying for them. `isTrialFunded` is the
+  // same predicate that guards it there.
+  //
+  // ⚠️ NOT FOLDED INTO `needsTrialDecision`. Each predicate answers its own
+  // question and OR-ing them is what keeps all three contracts intact — the
+  // same reasoning written out at the `needsDecision` composition below.
+  // ══════════════════════════════════════════════════════════════════════════
+  if (
+    !isTrialFunded(user) &&
+    needsFreePlanUpgrade({
+      plan: user.plan,
+      isCoachingAccount: user.isCoachingAccount,
+    })
+  ) {
+    return { allowed: false, reason: planDecisionRequiredReason() };
+  }
+  if (
+    needsExpiredPlanDecision({
+      planExpiresAt: user.planExpiresAt,
+      plan: user.plan,
+      isCoachingAccount: user.isCoachingAccount,
+    })
+  ) {
+    return { allowed: false, reason: planDecisionRequiredReason() };
+  }
+
   const limit = PLAN_LIMITS[plan].postsPerDay;
   if (limit === Infinity) return { allowed: true };
 
@@ -366,6 +418,21 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
  */
 export function trialEndedReason(): string {
   return `Your ${TRIAL_TOTAL_DAYS} day free trial has ended. Choose a plan to keep posting.`;
+}
+
+/**
+ * The sentence `canCreatePost` returns for the OTHER two decision walls — a
+ * creator on the retired FREE plan, and one whose recorded paid access has run
+ * out.
+ *
+ * ⚠️ IT MUST NOT SAY "TRIAL". Both cohorts here may never have had one (a
+ * legacy FREE row, a cancelled subscriber), and a refusal that names the wrong
+ * reason sends the creator looking for something that does not apply to them.
+ * It names the same destination the client wall does, /pricing/decide, in
+ * words: choose a plan.
+ */
+export function planDecisionRequiredReason(): string {
+  return "Your plan has ended. Choose a plan to keep posting.";
 }
 
 

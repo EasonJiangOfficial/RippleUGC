@@ -99,6 +99,7 @@ import {
   useCreditBalance,
   type CreditBalanceView,
 } from "@/components/credits/use-credit-balance";
+import { useCountUp } from "@/components/credits/use-count-up";
 
 export interface SidebarCreditsProps {
   /** Pre-fetched balance (tests, harness). Omit and the block fetches itself. */
@@ -120,6 +121,29 @@ export function SidebarCredits({
 }: SidebarCreditsProps) {
   const { balance } = useCreditBalance(provided);
 
+  /**
+   * ═══ THE FIGURE COUNTS DOWN WHEN IT IS SPENT ══════════════════════════════
+   * Owner, 2026-09-06: *"there should be an animation of the number of credits
+   * going down"* — the same report that named the stale readout this rail was
+   * showing (see `components/credits/credits-changed.ts`). Now that a spend
+   * actually reaches the hook, the number MOVES, and a bare swap from 500 to
+   * 498 is the one thing a creator watching for a charge can miss.
+   *
+   * ⚠️ CALLED BEFORE EVERY EARLY RETURN, and fed `null` for each branch that
+   * shows no figure — loading, failed, ADMIN ("Unlimited" is a word), and the
+   * Q8 non-metered creator. React requires the unconditional call; passing
+   * `null` rather than a stand-in `0` is what keeps the fail-quiet rule intact
+   * through the display layer. `useCountUp` never invents a number, and a
+   * `null` origin snaps rather than counting up from nothing — so the first
+   * paint after a page load does not animate.
+   *
+   * BOTH RAILS ANIMATE. The collapsed icon rail shows the same figure in the
+   * same state, and skipping it there would make the two disagree for 600ms on
+   * a sidebar the creator can toggle mid-charge.
+   */
+  const animated = useCountUp(
+    balance && balance.metered ? balance.balanceCredits : null,
+  );
 
   // A LINK to /credits, not a checkout call. It used to open Stripe directly
   // for one fixed pack, which for a non-metered plan 403'd with "Your plan
@@ -186,6 +210,15 @@ export function SidebarCredits({
   // NO DENOMINATOR — see the header. Credits roll over and purchased credits
   // stack on top of the allotment, so the balance has no ceiling to be a
   // fraction of.
+  //
+  // ⚠️ TWO FIGURES, ON PURPOSE. `shown` is the tweening one and is rendered
+  // ONLY where a human is looking at it; `readout` and every `sr-only` /
+  // `title` string below stay on `balance.balanceCredits`, the real one. A
+  // screen reader and a hover tooltip must never be handed a mid-animation
+  // frame — an assistive reading of "499.5 credits" that was true for one
+  // frame is worse than no animation at all. `?? balance.balanceCredits` so a
+  // hook that has nothing to say still renders the truth.
+  const shown = animated ?? balance.balanceCredits;
   const readout = credits(balance.balanceCredits);
 
   /**
@@ -219,15 +252,36 @@ export function SidebarCredits({
    * attached to any composer), so it does what `PremiumPostCostNote` does for
    * a `null` platform count: state the RATE, which is true at every fan-out,
    * rather than a total it cannot compute. Never re-add a bare unit here.
+   *
+   * ⛳ IT IS THE **BOOSTED** RAIL'S PRICE, AND IT SAYS SO (fixed 2026-09-05,
+   * QA journey-03). The line read `Post 0.5 credits per platform` — the label
+   * of an action, against the price of a DIFFERENT one. `postCostCredits` is
+   * `priceCredits("PREMIUM_POST")`, the boosted rail's coupled warmup+post;
+   * ordinary API posting is free on every plan and bounded by
+   * `PLAN_LIMITS[plan].postsPerDay`, which is what /credits says two clicks
+   * away on the same account. This rail is on EVERY creator screen, so the
+   * mislabel quoted a price for the thing a creator does most, everywhere,
+   * and contradicted the credits page. The free line ships beside it because
+   * a price list that omits the free action is the same claim by silence.
+   *
+   * ⚠️ "PREMIUM" IS RETIRED VOCABULARY. Owner, 2026-09-05: only *"boosted UGC
+   * deal"* and *"boosted posting"* — no premium anything. The wire field name
+   * `postCostCredits` and the rate key `PREMIUM_POST` are unchanged on
+   * purpose (renaming a wire contract in a copy fix makes the two
+   * indistinguishable in a bug report — the balance route's docblock makes
+   * that argument in full); what a creator READS is what changed.
    */
   const costLines = [
-    `Post ${credits(balance.postCostCredits)} per platform`,
+    `Boosted post ${credits(balance.postCostCredits)} per platform`,
     `Edit ${credits(balance.editCostCredits)}`,
+    `Ordinary posting free`,
   ];
   const costs = `Costs:\n${costLines.join("\n")}`;
-  const costsSpoken = `A premium post costs ${credits(
+  const costsSpoken = `A boosted post costs ${credits(
     balance.postCostCredits,
-  )} per platform, an edit costs ${credits(balance.editCostCredits)}`;
+  )} per platform, an edit costs ${credits(
+    balance.editCostCredits,
+  )}, and ordinary posting is free`;
 
   if (collapsed) {
     // Sane degrade, not a clipped bar: the figure survives, the meter and the
@@ -247,7 +301,7 @@ export function SidebarCredits({
           className="font-mono text-micro leading-none nums text-themed-muted"
           data-testid="sidebar-credits-amount"
         >
-          {balance.balanceCredits}
+          {shown}
         </span>
         <span className="sr-only">
           {readout}. {costsSpoken}.
@@ -280,7 +334,7 @@ export function SidebarCredits({
           style={frozen || balance.lowBalance ? { color: tone } : undefined}
           data-testid="sidebar-credits-amount"
         >
-          {credits(balance.balanceCredits)}
+          {credits(shown)}
         </p>
       </div>
 

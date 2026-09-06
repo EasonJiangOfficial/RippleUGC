@@ -725,6 +725,24 @@ export interface CreatorPostHeldEmail {
 }
 
 /**
+ * A Title-Case label reused mid-sentence ("…because waiting on the editor").
+ *
+ * ⚠️ ONLY THE FIRST CHARACTER IS LOWERED, and that is the whole point.
+ * `.toLowerCase()` was safe for exactly as long as every hold label was made of
+ * common nouns ("Waiting on the editor", "Waiting on approval"). The 2026-09-05
+ * review MEASURED what happened when the Ripple-pool hold added the first label
+ * carrying a proper noun: the subject became "Post on hold: waiting on ripple
+ * editors" and the body "…because waiting on ripple editors" — Ripple's own
+ * transactional email lower-casing Ripple's name, on the primary creator-facing
+ * channel for a hold. `lib/posts/editor-hold.ts` had already written the rule
+ * ("A LITERAL, not `label.toLowerCase()` — that would print 'ripple'") for the
+ * in-app title; the email is where it was not applied.
+ */
+function midSentence(label: string): string {
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+/**
  * THE PUBLISH HOLD. A post that silently fails to publish is indistinguishable
  * from a post that vanished, and the creator's next move depends entirely on
  * WHICH gate is blocking — so the gate's own label and explanation are carried
@@ -736,7 +754,7 @@ export function buildCreatorPostHeldEmail(p: CreatorPostHeldEmail): MarketplaceE
     heading("Your post is on hold"),
     para(`Hi ${escapeHtml(firstName(p.creatorName))},`),
     para(
-      `It reached its scheduled time but didn't go out, because <strong style="color:${EMAIL_BRAND.ink};">${escapeHtml(p.gateLabel.toLowerCase())}</strong>.`,
+      `It reached its scheduled time but didn't go out, because <strong style="color:${EMAIL_BRAND.ink};">${escapeHtml(midSentence(p.gateLabel))}</strong>.`,
     ),
     para(escapeHtml(p.gateExplanation)),
     para(
@@ -746,7 +764,7 @@ export function buildCreatorPostHeldEmail(p: CreatorPostHeldEmail): MarketplaceE
     creatorFootnote(),
   ].join("");
   return {
-    subject: `Post on hold: ${p.gateLabel.toLowerCase()}`,
+    subject: `Post on hold: ${midSentence(p.gateLabel)}`,
     html: emailShell(inner),
   };
 }

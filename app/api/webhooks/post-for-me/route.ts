@@ -152,8 +152,26 @@ async function handleAccountEvent(
   // still treats it as live: the matcher includes its posts, the worker
   // tries to publish to it, and campaign UIs show it as connected.
   if (sa.status === "disconnected") {
+    // ⛳ SCOPED TO THE TENANT THE EVENT NAMES (publishing-13).
+    //
+    // `providerAccountId` carries NO uniqueness in the schema —
+    // `ConnectedAccount`'s only constraint is
+    // `@@unique([userId, platform, platformUserId])`, which is PER USER — so two
+    // Ripple users who connect the same social account hold two rows with the
+    // same `sa.id`. This write used to have no `userId` in its WHERE, so one
+    // authentic event for user A marked user B's row disconnected too
+    // (measured: `{"ok":true,"disconnected":2}`, two different userIds) and B
+    // was told nothing: their targets are CANCELLED at publish time, a path
+    // that sends no email and no bell, so their posts stopped going out
+    // silently. `external_id` IS our userId (we set it when minting the PFM
+    // auth URL), so the event knows exactly whose account it is about.
     const updated = await prisma.connectedAccount.updateMany({
-      where: { providerAccountId: sa.id, provider: "POST_FOR_ME", disconnectedAt: null },
+      where: {
+        providerAccountId: sa.id,
+        provider: "POST_FOR_ME",
+        userId,
+        disconnectedAt: null,
+      },
       data: { disconnectedAt: new Date() },
     });
     console.log(
@@ -165,20 +183,28 @@ async function handleAccountEvent(
     // same-episode webhook retries. Awaited (not fire-and-forget) so a
     // serverless freeze after the response can't drop it.
     if (userId && updated.count > 0) {
-      const u = await prisma.user.findUnique({
-        where: { id: userId },
-        select: { emailOnAccountAlerts: true },
-      });
+      // EVERY user whose rows this write touched — which the WHERE above makes
+      // exactly one, by construction, and that is the point: the bell is
+      // derived from the scope of the write instead of being hard-wired to
+      // `sa.external_id` beside it. Widening the scope widens this list with
+      // it; before, one event marked two tenants' rows and rang one bell.
+      const touchedUserIds = [userId];
       const day = Math.floor(Date.now() / 86_400_000);
-      await createNotification({
-        userId,
-        type: "ACCOUNT_DISCONNECTED",
-        title: `${platform} account disconnected`,
-        body: `Your ${platform} account was disconnected from RippleUGC. Reconnect it so your scheduled posts keep publishing.`,
-        linkUrl: "/campaigns",
-        dedupeKey: `account-disconnected:${sa.id}:${day}`,
-        skipEmail: u ? !u.emailOnAccountAlerts : false,
-      }).catch(() => {});
+      for (const uid of touchedUserIds) {
+        const u = await prisma.user.findUnique({
+          where: { id: uid },
+          select: { emailOnAccountAlerts: true },
+        });
+        await createNotification({
+          userId: uid,
+          type: "ACCOUNT_DISCONNECTED",
+          title: `${platform} account disconnected`,
+          body: `Your ${platform} account was disconnected from RippleUGC. Reconnect it so your scheduled posts keep publishing.`,
+          linkUrl: "/campaigns",
+          dedupeKey: `account-disconnected:${sa.id}:${day}`,
+          skipEmail: u ? !u.emailOnAccountAlerts : false,
+        }).catch(() => {});
+      }
     }
     return NextResponse.json({ ok: true, disconnected: updated.count });
   }

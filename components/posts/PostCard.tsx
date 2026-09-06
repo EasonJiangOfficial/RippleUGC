@@ -156,7 +156,17 @@ export function PostCard({
     script,
   };
   const incomplete = isTargetlessIncomplete(targetlessStatusArgs);
-  const handoffInProgress = isStaffHandoffInProgress(publishHandoff);
+  // ⛔ THE MARKER ALONE IS NOT "IN FLIGHT" — THE POST HAS TO STILL BE GOING OUT
+  // (2026-09-05, boosted-writeback-04.) Nothing in the repo ever writes
+  // `publishHandoff` back to null (lib/sheets/handoff-recovery.ts says so in as
+  // many words), so a post the creator CANCELLED keeps SHEET_WRITTEN forever
+  // and wore the same in-flight badge as a live handoff. SCHEDULED is the only
+  // status a handed-off post sits at while a human still owes it a publish:
+  // PENDING_APPROVAL is handled by the branch above, PUBLISHED /
+  // PARTIALLY_PUBLISHED are the settle's own crash window and must read as
+  // published, and CANCELLED / REJECTED / FAILED must read as themselves.
+  const handoffInProgress =
+    isStaffHandoffInProgress(publishHandoff) && status === "SCHEDULED";
 
   // Platform handles, collapsed into ONE muted line in the right-hand cell.
   // Previously four separate stacked blocks — each an icon + @handle + view

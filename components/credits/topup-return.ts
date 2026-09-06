@@ -71,19 +71,15 @@ export function takeTopup(): PendingTopup | null {
 }
 
 /**
- * Every mounted `useCreditBalance` re-reads when this fires.
+ * ⬅️ MOVED to `components/credits/credits-changed.ts` on 2026-09-06, and NOT
+ * re-exported from here.
  *
- * The sidebar readout, the balance card and /credits each own their own
- * instance of the hook, so a top-up detected in one place has to tell the
- * others or the nav keeps showing the old number after the celebration.
+ * `CREDITS_CHANGED_EVENT` and `announceCreditsChanged` lived in this file, and
+ * that address was the bug: a purchase-shaped module was the only home for
+ * "the balance moved", so the only thing that ever fired it was the return leg
+ * of BUYING credits. Nothing fired it when a post SPENT them and every readout
+ * held a stale number until a hard reload (owner, 2026-09-06). It is now
+ * `notifyCreditsChanged()`, named for the fact rather than for one of its
+ * causes, and every spender calls it. A re-export left here would have been a
+ * second name for one door, which is the drift the move exists to end.
  */
-export const CREDITS_CHANGED_EVENT = "ripple:credits-changed";
-
-export function announceCreditsChanged(): void {
-  try {
-    window.dispatchEvent(new Event(CREDITS_CHANGED_EVENT));
-  } catch {
-    // SSR / a runtime without Event. The surface that detected the rise has
-    // already updated itself; the others catch up on their next mount.
-  }
-}

@@ -11,12 +11,24 @@
  * publish worker.
  *
  * Atomic claim (hardening fix): before any provider call `drainOutbox`
- * flips a row PENDING → SENDING with an optimistic `updateMany` keyed on the
- * row id + status. Only the single drainer whose claim returns count===1
- * proceeds, so two overlapping or stalled-redelivered drains can never both
- * send the same row. A row stuck in SENDING (a drainer crashed mid-send) is
- * re-claimed once it is older than `SENDING_STALE_MS`. (`status` is free-text
- * in the schema, so SENDING needs no migration.)
+ * flips a row PENDING → `SENDING:<claimedAtMs>:<nonce>` with an optimistic
+ * `updateMany` keyed on the row id + THE EXACT STATUS IT READ. Only the single
+ * drainer whose claim returns count===1 proceeds, so two overlapping or
+ * stalled-redelivered drains can never both send the same row. A row stuck in
+ * SENDING (a drainer crashed mid-send) is re-claimed once ITS CLAIM is older
+ * than `SENDING_STALE_MS`. (`status` is free-text in the schema, so this needs
+ * no migration.)
+ *
+ * ⚠️ THE STALENESS TEST KEYS ON THE CLAIM, NEVER ON `createdAt`, AND THAT IS A
+ * MONEY BUG WHEN IT DOES NOT. `createdAt` is when the mail was ENQUEUED, so on
+ * any backlog older than ten minutes — a replica without RESEND_API_KEY skips
+ * the drain entirely and one forms in exactly that shape — the "this is a crash
+ * orphan" predicate is satisfied the instant a live drainer claims the row, and
+ * the claim does not move `createdAt`. Two drainers both got count===1 and both
+ * called the provider. Resend's Idempotency-Key hid it; the SES fallback has no
+ * idempotency at all, so the documented degraded mode (Resend systemically
+ * down) really did deliver a second "you were paid" e-mail. The claim now
+ * carries its own timestamp, which the claim itself moves.
  *
  * Fallback policy (THE post-mortem #12 codex revision):
  *   - Resend returns `sent` → mark SENT, store providerMessageId
@@ -183,12 +195,40 @@ const MAX_RETRYABLE_ATTEMPTS = 6;
 const STATUS_SENDING = "SENDING";
 
 /**
- * A row stuck in SENDING longer than this is a crash orphan (the drainer died
+ * One claim's transient status: `SENDING:<claimedAtMs>:<nonce>`.
+ *
+ * The nonce is what makes the CAS below exclusive — two drainers that read the
+ * SAME stale value both `updateMany` on it, but they write DIFFERENT values, so
+ * exactly one gets count===1. The timestamp is what makes the crash-orphan
+ * window honest: it moves with the claim, which `createdAt` never did.
+ */
+function newSendingClaim(now: number): string {
+  return `${STATUS_SENDING}:${now}:${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * When the drainer holding this row claimed it, or `null` for a status that
+ * carries no claim time — a legacy bare `SENDING` written before this format
+ * (treated as re-claimable; the `createdAt` pre-filter already proved it aged).
+ */
+function claimedAtOf(status: string): number | null {
+  if (!status.startsWith(`${STATUS_SENDING}:`)) return null;
+  const ms = Number.parseInt(status.split(":")[1] ?? "", 10);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * A row whose CLAIM is older than this is a crash orphan (the drainer died
  * mid-send) and is safe to re-claim. A healthy drain advances SENDING → a
  * terminal/PENDING state within milliseconds-to-seconds (the per-row loop is
  * fully awaited), so this window cannot collide with a live in-flight send in
- * another replica. We key it off `createdAt` because the EmailOutbox model has
- * no `updatedAt` column (and adding one would need a migration).
+ * another replica.
+ *
+ * ⛔ MEASURED FROM THE CLAIM (`claimedAtOf`), NOT FROM `createdAt` — see the
+ * file header. `createdAt` is the ENQUEUE time and never moves, so keying the
+ * re-claim on it made every aged row look orphaned the moment it was claimed.
+ * The EmailOutbox model has no `claimedAt` column, so the claim time rides in
+ * the free-text `status` and needs no migration.
  */
 const SENDING_STALE_MS = 10 * 60 * 1000;
 
@@ -240,12 +280,21 @@ export async function drainOutbox(
   // drainer claimed them then died before reaching a terminal/PENDING state).
   // The atomic per-row claim below makes selecting SENDING rows safe even if a
   // live drainer is still working one — only the claim winner proceeds.
-  const staleSendingBefore = new Date(Date.now() - SENDING_STALE_MS);
+  const claimCutoff = Date.now() - SENDING_STALE_MS;
+  const staleSendingBefore = new Date(claimCutoff);
   const rows = await prisma.emailOutbox.findMany({
     where: {
       OR: [
         { status: "PENDING" },
-        { status: STATUS_SENDING, createdAt: { lt: staleSendingBefore } },
+        // `startsWith` because the claim carries its time and nonce in the
+        // value. `createdAt` stays here as the CHEAP PRE-FILTER only (it is
+        // half of the `[status, createdAt]` index and it bounds how many
+        // in-flight rows can crowd a batch); the claim time below is what
+        // actually decides whether a row is a crash orphan.
+        {
+          status: { startsWith: STATUS_SENDING },
+          createdAt: { lt: staleSendingBefore },
+        },
       ],
     },
     orderBy: { createdAt: "asc" },
@@ -259,20 +308,30 @@ export async function drainOutbox(
   let skipped = 0;
 
   for (const row of rows) {
-    // Atomic claim: flip PENDING/stale-SENDING → SENDING for THIS row only.
-    // `updateMany` returns count===1 only for the single drainer that won the
-    // row; everyone else gets count===0 and must skip it — no provider call,
-    // no double-send. This is the migration-free equivalent of
+    // A LIVE claim, not a crash orphan: another drainer is inside the provider
+    // call for this row right now. The `createdAt` pre-filter above cannot tell
+    // those apart — on an aged backlog it matches every claimed row — so the
+    // claim's own timestamp is what refuses it here, BEFORE the CAS.
+    const claimedAt = claimedAtOf(row.status);
+    if (claimedAt !== null && claimedAt > claimCutoff) {
+      skipped++;
+      continue;
+    }
+
+    // Atomic claim: flip THIS row from THE EXACT STATUS WE READ to a fresh
+    // claim. `updateMany` returns count===1 only for the single drainer that
+    // won the row; everyone else gets count===0 and must skip it — no provider
+    // call, no double-send. This is the migration-free equivalent of
     // `SELECT … FOR UPDATE SKIP LOCKED`.
+    //
+    // ⚠️ THE PREDICATE MUST BE A VALUE THE CLAIM ITSELF MOVES. It used to
+    // re-state `{PENDING} OR {SENDING ∧ createdAt < stale}` — and a claim never
+    // moves `createdAt`, so on an aged row the losing drainer's predicate was
+    // still true after the winner wrote it and BOTH sent. Comparing against
+    // `row.status` and writing a nonce makes the CAS real for every row age.
     const claim = await prisma.emailOutbox.updateMany({
-      where: {
-        id: row.id,
-        OR: [
-          { status: "PENDING" },
-          { status: STATUS_SENDING, createdAt: { lt: staleSendingBefore } },
-        ],
-      },
-      data: { status: STATUS_SENDING },
+      where: { id: row.id, status: row.status },
+      data: { status: newSendingClaim(Date.now()) },
     });
     if (claim.count !== 1) {
       // Another drainer claimed this row first — leave it to them.

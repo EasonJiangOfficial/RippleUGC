@@ -3,6 +3,10 @@
  * GET  /api/posts  — list all scheduled posts for the user
  */
 import { NextRequest, NextResponse } from "next/server";
+import {
+  EDIT_HOLD_REQUEST_SELECT,
+  EDIT_REQUEST_OPEN_STATUSES,
+} from "@/lib/posts/editor-hold";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
@@ -1230,8 +1234,14 @@ export async function GET(req: NextRequest) {
      * editing domain module in for a `where`.
      */
     plannedEditRequests: {
-      where: { status: { in: ["AVAILABLE", "CLAIMED"] } },
-      select: { id: true },
+      // ⛳ WAS A FOURTH HAND-WRITTEN COPY OF THE OPEN PAIR. It is now the
+      // exported constant, because this list also feeds the review-link gate
+      // below (reason 3 of the editor hold) and a publish decision must not
+      // depend on a literal that can drift. `EDIT_HOLD_REQUEST_SELECT` carries
+      // `status`, which the old `select: { id: true }` did not — without it
+      // `hasOpenPaidEditRequest` reads `undefined` and fails open.
+      where: { status: { in: [...EDIT_REQUEST_OPEN_STATUSES] } },
+      select: EDIT_HOLD_REQUEST_SELECT,
       take: 1,
     },
   } satisfies Prisma.ScheduledPostInclude;
@@ -1427,6 +1437,7 @@ export async function GET(req: NextRequest) {
             ownerLinksDisabled,
             creativePhase: post.creativePhase,
             editedVideoId: post.editedVideoId,
+            plannedEditRequests: post.plannedEditRequests,
             reviewPublicId: post.reviewPublicId,
             reviewLinkExpiresAt: post.reviewLinkExpiresAt,
             reviewLinkRevokedAt: post.reviewLinkRevokedAt,

@@ -36,12 +36,15 @@ const mocks = vi.hoisted(() => ({
     },
   },
   notifyCreatorPostHeldByEditGate: vi.fn(),
+  notifyCreatorPostHeldByOpenEditRequest: vi.fn(),
   notifyCreatorPostNeedsReschedule: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/editor/notifications", () => ({
   notifyCreatorPostHeldByEditGate: mocks.notifyCreatorPostHeldByEditGate,
+  notifyCreatorPostHeldByOpenEditRequest:
+    mocks.notifyCreatorPostHeldByOpenEditRequest,
   notifyCreatorPostNeedsReschedule: mocks.notifyCreatorPostNeedsReschedule,
 }));
 
@@ -54,9 +57,14 @@ import {
 import {
   EDIT_GATE,
   EDIT_GATED_WHERE,
+  EDIT_GATE_REQUEST_SELECT,
   EDIT_GATE_STALE_GRACE_MS,
 } from "@/lib/posts/edit-gates";
 import { NOT_HANDED_OFF_WHERE } from "@/lib/scheduling/destination";
+import {
+  EDIT_HOLD_REQUEST_SELECT,
+  OPEN_PAID_EDIT_REQUEST_WHERE,
+} from "@/lib/posts/editor-hold";
 
 const NOW = new Date("2026-08-10T09:00:00.000Z").getTime();
 const VIDEO = "vid_cut";
@@ -69,7 +77,11 @@ function row(
     videoId: string | null;
     scheduledAt: Date;
     reviewDecidedVideoId: string | null;
-    plannedEditRequests: Array<{ autoEdit: boolean; status: string }>;
+    plannedEditRequests: Array<{
+      id?: string;
+      autoEdit?: boolean;
+      status: string;
+    }>;
   }> = {},
 ) {
   return {
@@ -88,6 +100,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
   mocks.notifyCreatorPostHeldByEditGate.mockResolvedValue(true);
+  mocks.notifyCreatorPostHeldByOpenEditRequest.mockResolvedValue(true);
   mocks.notifyCreatorPostNeedsReschedule.mockResolvedValue(true);
 });
 
@@ -96,14 +109,25 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("the sweep reads exactly the set the publish path excludes", () => {
-  it("carries the EDIT_GATED_WHERE relation filter verbatim", () => {
-    // Derived from the same frozen predicate the exclusion uses. If these ever
-    // diverge, a post can be held by one and unknown to the other — which is
-    // precisely a silent disappearance.
-    const where = buildEditGateSweepWhere(NOW) as Record<string, unknown>;
-    expect(where.plannedEditRequests).toEqual(
-      (EDIT_GATED_WHERE as Record<string, unknown>).plannedEditRequests,
-    );
+  it("carries BOTH hold fragments verbatim, under an OR", () => {
+    // MOVED (editing-assignment-14): the sweep now selects the UNION of
+    // auto-edit-gated rows and rows with an open paid Ripple-pool request, so
+    // its relation filter lives under `OR` instead of at the top level — both
+    // fragments key `plannedEditRequests` and a spread would silently drop one.
+    // Both arms are still compared to the EXPORTED frozen fragments and never
+    // retyped, so the "derived, never restated" property this test exists to
+    // protect is preserved. If either diverges, a post can be held by one
+    // module and unknown to this one — precisely a silent disappearance.
+    const where = buildEditGateSweepWhere(NOW) as {
+      OR: Array<Record<string, unknown>>;
+      plannedEditRequests?: unknown;
+    };
+    expect(where.OR).toHaveLength(2);
+    expect(where.OR[0]).toEqual(EDIT_GATED_WHERE);
+    expect(where.OR[1]).toEqual(OPEN_PAID_EDIT_REQUEST_WHERE);
+    // …and NOT also at the top level, where it would AND with the OR and
+    // narrow the pool arm back out of existence.
+    expect(where.plannedEditRequests).toBeUndefined();
   });
 
   it("covers BOTH holdable statuses — dropping PENDING_APPROVAL would lose the whole G3 audience", () => {
@@ -150,8 +174,17 @@ describe("the sweep reads exactly the set the publish path excludes", () => {
     ]) {
       expect(args.select[col]).toBe(true);
     }
+    // MOVED 2026-09-05: `id` joined the projection. The gate half needs
+    // `autoEdit`, reason 3 needs `status`, and the creator's per-JOB dedupe key
+    // needs `id` — a projection that drops it silences every hold after the
+    // first (see `openPaidEditRequestId`, lib/posts/editor-hold.ts).
+    expect(args.select.plannedEditRequests.select).toEqual({
+      ...EDIT_GATE_REQUEST_SELECT,
+      ...EDIT_HOLD_REQUEST_SELECT,
+    });
     expect(args.select.plannedEditRequests.select).toEqual({
       autoEdit: true,
+      id: true,
       status: true,
     });
   });
@@ -259,6 +292,98 @@ describe("a held creator is told WHICH step is blocking", () => {
     expect(res.notified).toBe(0);
   });
 
+  // ═════ THE RIPPLE-POOL ARM (editing-assignment-14) ═════════════════════
+  // These rows are NOT auto-edit rows: `evaluateEditGates` answers
+  // `applies: false` for every one of them, which is exactly why the old
+  // `continue` at the top of the loop left their creators told nothing.
+
+  it("tells a pool creator their post is waiting on Ripple editors", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ plannedEditRequests: [{ autoEdit: false, status: "CLAIMED" }] }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).toHaveBeenCalledTimes(1);
+    // MOVED 2026-09-05: a THIRD argument, the holding job's id, because the
+    // per-post dedupe key silenced every hold after the first. This fixture
+    // projects no `id`, so the call falls back to `null` — the pre-existing
+    // per-post key, which is still better than silence. The id-carrying case
+    // is the next test.
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+      null,
+    );
+    expect(mocks.notifyCreatorPostHeldByEditGate).not.toHaveBeenCalled();
+    expect(mocks.notifyCreatorPostNeedsReschedule).not.toHaveBeenCalled();
+    expect(res.heldByOpenEditRequest).toBe(1);
+    expect(res.notified).toBe(1);
+  });
+
+  it("an AVAILABLE pool request holds and announces exactly as a CLAIMED one does", async () => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ plannedEditRequests: [{ autoEdit: false, status: "AVAILABLE" }] }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).toHaveBeenCalledTimes(1);
+    expect(res.heldByOpenEditRequest).toBe(1);
+  });
+
+  it("says nothing about a pool row whose only request is DELIVERED or CANCELLED", async () => {
+    // DELIVERED hands over to reason 2 of lib/posts/editor-hold.ts on the row
+    // itself; CANCELLED refunded the credits. Neither arm of the `where`
+    // selects these, and neither branch of the loop speaks about them.
+    for (const status of ["DELIVERED", "CANCELLED"]) {
+      vi.clearAllMocks();
+      mocks.notifyCreatorPostHeldByOpenEditRequest.mockResolvedValue(true);
+      mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+        row({ plannedEditRequests: [{ autoEdit: false, status }] }),
+      ]);
+      const res = await sweepEditGateHeldPosts(NOW);
+      expect(mocks.notifyCreatorPostHeldByOpenEditRequest).not.toHaveBeenCalled();
+      expect(mocks.notifyCreatorPostHeldByEditGate).not.toHaveBeenCalled();
+      expect(mocks.notifyCreatorPostNeedsReschedule).not.toHaveBeenCalled();
+      expect(res.heldByOpenEditRequest).toBe(0);
+    }
+  });
+
+  it("a row carrying BOTH takes the gate branch WHILE A GATE BLOCKS", async () => {
+    // "Waiting on the editor" is true of both rails, and two messages about one
+    // post would read as two different problems.
+    //
+    // ⚠️ MOVED 2026-09-05 — the title used to say "a row carrying BOTH takes
+    // the gate branch", full stop, and the module comment said the same. That
+    // is only true while the auto-edit request is UNDELIVERED, which is what
+    // this fixture is. Once it DELIVERS and its cut is on the row every gate is
+    // clear, and the row belongs to reason 3 — see the next test.
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({
+        plannedEditRequests: [
+          { autoEdit: true, status: "CLAIMED" },
+          { autoEdit: false, status: "CLAIMED" },
+        ],
+      }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByEditGate).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+      EDIT_GATE.EDIT_DELIVERED,
+    );
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).not.toHaveBeenCalled();
+    expect(res.heldByGate.EDIT_DELIVERED).toBe(1);
+    expect(res.heldByOpenEditRequest).toBe(0);
+  });
+
+  it("a failed pool notification is counted as held but never as notified", async () => {
+    mocks.notifyCreatorPostHeldByOpenEditRequest.mockResolvedValue(false);
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({ plannedEditRequests: [{ autoEdit: false, status: "CLAIMED" }] }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(res.heldByOpenEditRequest).toBe(1);
+    expect(res.notified).toBe(0);
+  });
+
   it("an empty batch does no work at all", async () => {
     const res = await sweepEditGateHeldPosts(NOW);
     expect(res.scanned).toBe(0);
@@ -306,5 +431,79 @@ describe("the sweep is read-only about the posts it reports on", () => {
     expect(code).not.toMatch(/from\s+["']@\/lib\/queue["']/);
     expect(code).not.toMatch(/postQueue/);
     expect(code).not.toMatch(/bullmq/);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// REASON 3 OUTRANKS THE RESCHEDULE PROMPT (2026-09-05 review)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The finding: the sweep consulted `hasOpenPaidEditRequest` in ONE of its three
+ * branches (`!verdict.applies`). A row whose auto-edit gates are ALL CLEAR — a
+ * live request DELIVERED, the cut attached, the approval anchored — but which
+ * ALSO carries a SECOND live paid request has verdict
+ * `applies: true, blocking: null, needsReschedule: true`, so it fell into the
+ * RESCHEDULE branch and the creator was told, verbatim:
+ *
+ *   "The edit is done and approved, but the time you picked has passed. Choose
+ *    a new time and this post will publish then."
+ *
+ * It will not: `editorHoldReason` holds the same row at the new time, and the
+ * worker's publish claim re-asserts the predicate in SQL. The reschedule
+ * dedupe key is a permanent per-post key, so the creator is never corrected.
+ */
+describe("a gate-cleared row with a second live paid job is NOT told to reschedule", () => {
+  /** Every gate clear, plus the second job the creator just paid 4 credits for. */
+  const bothLive = row({
+    plannedEditRequests: [
+      { id: "req_auto", autoEdit: true, status: "DELIVERED" },
+      { id: "req_pool", autoEdit: false, status: "CLAIMED" },
+    ],
+  });
+
+  beforeEach(() => {
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([bothLive]);
+  });
+
+  it("gets reason 3's message, naming the job that is holding it", async () => {
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+      "req_pool",
+    );
+    expect(res.heldByOpenEditRequest).toBe(1);
+  });
+
+  it("is NEVER told 'choose a new time and this post will publish then'", async () => {
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostNeedsReschedule).not.toHaveBeenCalled();
+    expect(res.needingReschedule).toBe(0);
+  });
+
+  it("gets exactly ONE message, not two", async () => {
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostHeldByEditGate).not.toHaveBeenCalled();
+    expect(res.notified).toBe(1);
+  });
+
+  it("a gate-cleared row with NO open job still gets the reschedule prompt", async () => {
+    // The pre-emption must not swallow the ordinary case: this is the owner's
+    // "once both gates clear the user should be asked to reschedule post."
+    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
+      row({
+        plannedEditRequests: [
+          { id: "req_auto", autoEdit: true, status: "DELIVERED" },
+        ],
+      }),
+    ]);
+    const res = await sweepEditGateHeldPosts(NOW);
+    expect(mocks.notifyCreatorPostNeedsReschedule).toHaveBeenCalledWith(
+      "post_1",
+      "user_1",
+    );
+    expect(mocks.notifyCreatorPostHeldByOpenEditRequest).not.toHaveBeenCalled();
+    expect(res.needingReschedule).toBe(1);
   });
 });

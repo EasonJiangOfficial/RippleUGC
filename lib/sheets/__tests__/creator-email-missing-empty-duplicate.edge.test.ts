@@ -35,7 +35,9 @@ describe("sheet creator_email leftover — missing / empty / duplicate", () => {
     expect(HANDOFF_SHEET_HEADER_ROW.includes("creator_email" as never)).toBe(
       false,
     );
-    expect(HANDOFF_SHEET_HEADER_ROW).toHaveLength(29);
+    // MOVED 2026-09-05 (29 -> 30): `slot_utc` appended at AD — see
+    // lib/sheets/handoff-writer.ts's header docblock.
+    expect(HANDOFF_SHEET_HEADER_ROW).toHaveLength(30);
   });
 
   it("missing creator_email: align and pad are no-ops and letters stay A–AC", () => {
@@ -121,7 +123,7 @@ describe("sheet creator_email leftover — missing / empty / duplicate", () => {
     expect(padded[4]).toBe("TikTok");
     expect(liveHandoffColumnLetter("platform", live)).toBe("E");
     expect(liveHandoffColumnLetter("handed_off", live)).toBe("R");
-    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:AE");
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:AF");
   });
 
   it("leftover email at the start or end still pads a blank and keeps later cells honest", () => {

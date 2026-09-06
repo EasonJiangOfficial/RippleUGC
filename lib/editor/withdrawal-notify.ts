@@ -162,32 +162,33 @@ export function buildEditorChannelWithdrawalNudge(input: {
 export async function notifyOwnerOfWithdrawalRequest(
   input: NotifyOwnerOfWithdrawalInput,
 ): Promise<NotifyOwnerOfWithdrawalResult> {
-  let paypalEmail: string;
+  // ⛔ A DECRYPT FAILURE SILENCES ONLY THE CHANNELS THAT CARRY THE ADDRESS.
+  //
+  // `null` here means ENCRYPTION_KEY rotated (or the row is corrupt), which
+  // puts EVERY open request into this branch at once. It used to return
+  // immediately, so a committed money request reached NOBODY: no admin inbox
+  // row, no admin e-mail, no owner ping, no nudge in the editor's own room —
+  // one `console.error` was the whole trace.
+  //
+  // The two channels that carry the PayPal address (the admin e-mail and the
+  // owner Discord ping) still cannot be sent — there is nothing to pay TO — but
+  // the two that do NOT carry it are unaffected by the failure and are the
+  // reason the in-app row exists at all ("the fallback signal when no recipient
+  // address resolves", below). Both are raised.
+  //
+  // ⚠️ The failure is reported WITHOUT the ciphertext, the key, or anything
+  // derived from either. Both need a human, and neither is helped by putting
+  // fragments of a money destination in a log.
+  let paypalEmail: string | null = null;
   try {
     paypalEmail = revealPayPalEmailForOwnerNotification(
       input.paypalEmailCiphertext,
     );
   } catch {
-    // ⚠️ The failure is reported WITHOUT the ciphertext, the key, or anything
-    // derived from either. A decrypt failure means ENCRYPTION_KEY rotated or
-    // the row is corrupt; both need a human, and neither is helped by putting
-    // fragments of a money destination in a log.
     console.error(
       "[editor/withdrawal-notify] could not decrypt the payout destination for " +
         `request ${input.requestId} — the owner was NOT emailed. Check ENCRYPTION_KEY.`,
     );
-    return {
-      notified: false,
-      recipientCount: 0,
-      reason: "DESTINATION_UNREADABLE",
-      // No address means nothing useful to ping WITH — the owner cannot pay
-      // somebody without a destination, and a Discord message saying so would
-      // just be a second copy of a log line he cannot act on.
-      discordPinged: false,
-      discordReason: "DESTINATION_UNREADABLE",
-      editorChannelPinged: false,
-      editorChannelReason: "DESTINATION_UNREADABLE",
-    };
   }
 
   // Both notification channels start together. The Discord ping never throws
@@ -211,33 +212,39 @@ export async function notifyOwnerOfWithdrawalRequest(
     input.requestId,
   );
 
-  const [recipients, discord] = await Promise.all([
-    adminRecipients().catch(() => [] as string[]),
-    pingOwnerAboutWithdrawal({
-      requestId: input.requestId,
-      // The room where `/paid` works — a LINK, never this ping's destination.
-      editorChannelId: editorChannel.sent ? editorChannel.channelId : null,
-      // ⚠️ NO `editorUserId` — and that absence is the fix, not an omission.
-      // Under the 2026-08-26 ruling this ping resolved its destination FROM
-      // THE EDITOR and landed in the EDITOR'S room, so an editor read "you owe
-      // $10.00" about their own money request, next to their own PayPal
-      // address and instructions for settling it. Owner, 2026-08-28, on a
-      // screenshot of exactly that. The destination is now the OWNER'S room
-      // (or DISCORD_OWNER_ALERT_CHANNEL_ID) and is resolved inside
-      // `pingOwnerAboutWithdrawal`, so this caller cannot aim it at anybody
-      // else — see that file's header for the full supersession.
-      //
-      // The editor's half is `buildEditorChannelWithdrawalNudge` below, which
-      // carries NO PayPal address and no settle instructions.
-      editorName: input.editorName,
-      editorEmail: input.editorEmail,
-      paypalEmail,
-      // THE COMMITTED FIGURE off the request row — see the header. Not a
-      // balance, not a re-derivation.
-      amountCents: input.amountCents,
-      amountCredits: formatCredits(input.amountCents),
-    }),
-  ]);
+  // Both address-carrying paths are skipped together when there is no address:
+  // the owner cannot pay somebody without a destination, and a Discord message
+  // saying so would just be a second copy of a log line he cannot act on. The
+  // in-app row below is what tells him instead.
+  const [recipients, discord] = paypalEmail === null
+    ? ([[], { sent: false, reason: "DESTINATION_UNREADABLE" }] as const)
+    : await Promise.all([
+        adminRecipients().catch(() => [] as string[]),
+        pingOwnerAboutWithdrawal({
+          requestId: input.requestId,
+          // The room where `/paid` works — a LINK, never this ping's destination.
+          editorChannelId: editorChannel.sent ? editorChannel.channelId : null,
+          // ⚠️ NO `editorUserId` — and that absence is the fix, not an omission.
+          // Under the 2026-08-26 ruling this ping resolved its destination FROM
+          // THE EDITOR and landed in the EDITOR'S room, so an editor read "you owe
+          // $10.00" about their own money request, next to their own PayPal
+          // address and instructions for settling it. Owner, 2026-08-28, on a
+          // screenshot of exactly that. The destination is now the OWNER'S room
+          // (or DISCORD_OWNER_ALERT_CHANNEL_ID) and is resolved inside
+          // `pingOwnerAboutWithdrawal`, so this caller cannot aim it at anybody
+          // else — see that file's header for the full supersession.
+          //
+          // The editor's half is `buildEditorChannelWithdrawalNudge` below, which
+          // carries NO PayPal address and no settle instructions.
+          editorName: input.editorName,
+          editorEmail: input.editorEmail,
+          paypalEmail,
+          // THE COMMITTED FIGURE off the request row — see the header. Not a
+          // balance, not a re-derivation.
+          amountCents: input.amountCents,
+          amountCredits: formatCredits(input.amountCents),
+        }),
+      ]);
   const discordOutcome = {
     ...(discord.sent
       ? { discordPinged: true as const }
@@ -265,6 +272,18 @@ export async function notifyOwnerOfWithdrawalRequest(
     linkUrl: "/admin?tab=editors",
     dedupeKey: `editor-withdrawal-request:${input.requestId}`,
   });
+
+  if (paypalEmail === null) {
+    // The address-free channels above HAVE run — that is the whole point of
+    // the branch. Only the two that need a destination are missing, and the
+    // caller is told exactly that.
+    return {
+      notified: false,
+      recipientCount: 0,
+      reason: "DESTINATION_UNREADABLE",
+      ...discordOutcome,
+    };
+  }
 
   if (recipients.length === 0) {
     // `adminRecipients()` already logs the misconfiguration. Reported rather

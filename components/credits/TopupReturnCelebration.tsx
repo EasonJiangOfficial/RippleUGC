@@ -43,7 +43,8 @@ import { useEffect, useState } from "react";
 import { Confetti } from "@/components/ui/Confetti";
 import { useToast } from "@/lib/toast-context";
 import { credits, type CreditBalanceView } from "./use-credit-balance";
-import { announceCreditsChanged, takeTopup } from "./topup-return";
+import { notifyCreditsChanged } from "./credits-changed";
+import { takeTopup } from "./topup-return";
 
 /**
  * How long we watch for the webhook. 10 reads, 2s apart, so about 20 seconds
@@ -160,7 +161,7 @@ export function TopupReturnCelebration() {
             setConfetti(true);
             // Every other mounted balance readout re-reads, so the nav agrees
             // with the number this toast just claimed.
-            announceCreditsChanged();
+            notifyCreditsChanged();
             return;
           }
         }

@@ -70,10 +70,36 @@ import type { VideoLeg } from "@/lib/landing/earnings-flow";
    SHARED SCAFFOLDING
    ══════════════════════════════════════════════════════════════════════════ */
 
-/** One graphic's heading. Mono micro eyebrow, the same one the beats wear. */
+/**
+ * One graphic's heading.
+ *
+ * ⛳ IT WAS A MONO MICRO EYEBROW (`font-mono text-micro font-semibold uppercase
+ * tracking-[0.18em]`, 11px caps) UNTIL 2026-09-05. Owner, pointing at these:
+ * *"make the text bigger for these headings"*.
+ *
+ * ⚠️ AND THE SIZE WAS ONLY HALF OF IT. On the same pass the labels became
+ * SENTENCES — *"Amount of videos you make a day"*, *"UGC deals you can
+ * handle"* — and a sentence set in caps with +0.18em tracking is a LEGEND, not
+ * a heading: caps kill the word shapes a reader scans by, and the tracking
+ * that makes a two-word chip legible turns a six-word line into a rail. So the
+ * whole treatment moved, not just the px: sentence case, the interface face,
+ * and the heading colour rather than the muted one, because a heading that is
+ * quieter than the body under it is a caption.
+ *
+ * ⛔ `text-heading-3` IS A NAMED ROLE ON THE SCALE (tailwind.config.ts: 18px /
+ * 1.3 / -0.015em / 600), NOT A ONE-OFF. There is deliberately no arbitrary
+ * `text-[Npx]` here — the next reader who wants these bigger again moves them
+ * to `text-heading-2`, which is the whole point of having the roles.
+ */
 export function GraphicHeading({ children }: { children: React.ReactNode }) {
   return (
-    <p className="inline-flex items-center gap-1.5 font-mono text-micro font-semibold uppercase tracking-[0.18em] text-[var(--loud-muted)]">
+    /* ⛳ `[text-wrap:balance]` BECAUSE THESE ARE SENTENCES NOW. Measured at
+       390: "Amount of videos you make a day" broke as "…you make a / day" and
+       left "day" alone on the second line. Balanced it splits after "you",
+       which is where a reader would break it. ⚠️ It is on the `inline-flex`
+       box on purpose — the tips that some of these carry are siblings of the
+       text, so the wrap has to be decided on the flex line, not on a span. */
+    <p className="inline-flex items-center gap-2 text-heading-3 text-[var(--loud-text)] [text-wrap:balance]">
       {children}
     </p>
   );
@@ -957,57 +983,23 @@ export function AnswerFigures({
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
-   BEAT ONE (c) — THE MONEY, AS TWO FIGURES
-   ══════════════════════════════════════════════════════════════════════════ */
+   ⬅️ BEAT ONE (c) — `MoneyPair` DELETED 2026-09-05
 
-/**
- * Today and with the plan, side by side, and nothing else.
- *
- * ⛔ NOT `--color-success`. app/globals.css states the rule outright,
- * "--color-success must never be used to say money", and 2.92:1 on `--loud` in
- * Day would fail a contrast floor even if it did not.
- */
-export function MoneyPair({
-  todayLabel,
-  today,
-  planLabel,
-  withPlan,
-}: {
-  todayLabel: string;
-  /** A node, so the beat can hand the today figure its one count-up. */
-  today: React.ReactNode;
-  planLabel: string;
-  withPlan: React.ReactNode;
-}) {
-  return (
-    <dl
-      data-flow-money=""
-      className="mt-5 grid grid-cols-1 gap-6 sm:grid-cols-2"
-    >
-      {[
-        { key: "today", label: todayLabel, value: today, lead: false },
-        { key: "plan", label: planLabel, value: withPlan, lead: true },
-      ].map((f) => (
-        <div key={f.key} data-money-figure={f.key}>
-          <dt className="text-body-sm text-[var(--loud-muted)]">{f.label}</dt>
-          <dd
-            /* ⚠️ THE NAME IS KEPT ON THE **TODAY** FIGURE. It is the one that
-               counts up (see `CountUp` in EarningsFlow.tsx) and the one the
-               reduced-motion test reads; renaming it would silently retarget
-               that assertion at an element that never animated. */
-            {...(f.lead ? {} : { "data-reveal-hero": "" })}
-            className={`nums mt-2 font-display font-[700] leading-[0.9] tracking-[-0.02em] text-[clamp(2.25rem,5vw,3.75rem)] ${
-              f.lead ? "text-[var(--loud-link)]" : "text-[var(--loud-text)]"
-            }`}
-            dir="ltr"
-          >
-            {f.value}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+   It drew the two money figures — what they earn today and what they'd make
+   with the plan — as a dl under the heading "What that pays". Owner, on that
+   section: *"also remove this section beucase it'll be stated up top how much
+   potential money you could make with ripple"*, one ruling after *"this
+   should be talking about money not videos"*.
+
+   The two rulings are one change: the money moved to the TOP of the beat as
+   its hero, so this section was the same two numbers printed a second time,
+   smaller, on the same screen. Both figures, both labels
+   (`flow.reveal.eyebrow` / `.withEyebrow`) and the `data-reveal-hero` hook
+   the count-up test reads now live in EarningsFlow.tsx's `JumpBeat`.
+
+   ⛔ DO NOT RE-ADD IT AS A "SUMMARY". A figure restated further down the same
+   screen is the wordiness this whole chapter was rebuilt to remove.
+   ══════════════════════════════════════════════════════════════════════════ */
 
 /* ══════════════════════════════════════════════════════════════════════════
    BEAT TWO (a) — WHAT A BOOSTED DEAL IS

@@ -40,6 +40,7 @@ import {
   type StagedIngredient,
 } from "@/lib/editor/ingredient-upload-client";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import type {
   CreatorRequestDto,
   EditRequestGateDto,
@@ -219,6 +220,10 @@ export function PostEditRequestSection({
         setError(body?.error ?? "That request couldn't be sent.");
         return;
       }
+      // 4 `EDIT` credits, debited inside `createEditRequest`'s transaction.
+      // Fired here and not before the `!res.ok` return above, because a 402
+      // shortfall and a 403 plan refusal both spend nothing.
+      notifyCreditsChanged();
       setAssets([]);
       setNotes("");
       // Back to the entry-point default, not to false: this section stays
@@ -337,9 +342,18 @@ export function PostEditRequestSection({
   );
 
   const handleBuyCredits = useCallback(async () => {
-    // `/pricing` sells SUBSCRIPTIONS — it could never add credits to a creator
-    // who is already on PRO/MAX, which is the only creator who ever sees this
-    // button. Straight to the credit-pack Checkout, returning to the planner.
+    // `/pricing` sells SUBSCRIPTIONS — it could never add credits to a PRO/MAX
+    // subscriber, so this goes to /credits, which shows the balance, the
+    // prices and every pack this runtime can sell.
+    //
+    // ⛔ THE PREMISE THIS COMMENT USED TO CARRY WAS FALSE, and it is why QA
+    // journey-01 shipped: it said a PRO/MAX subscriber is "the only creator
+    // who ever sees this button". A funded TRIAL resolves to MAX, IS
+    // credit-metered, spends real credits and can be short of the 4 an edit
+    // costs — so it sees this button too, and cannot be sold a pack. Where
+    // that refusal goes is decided ONCE, inside `startCreditTopup`, which
+    // sends the trial to `/pricing/decide` instead of toasting "Your plan
+    // doesn't use credits." at somebody who was just told they are 3.5 short.
     const res = await startCreditTopup("create");
     if (!res.ok) toast.error(res.error);
   }, [toast]);

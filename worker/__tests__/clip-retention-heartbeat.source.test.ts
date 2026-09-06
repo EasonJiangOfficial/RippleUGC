@@ -24,7 +24,12 @@ const src = readFileSync(join(process.cwd(), "worker/index.ts"), "utf8");
 function sweepBlock(): string {
   const start = src.indexOf('safeWithCronLock("clip-retention-sweep"');
   expect(start).toBeGreaterThan(-1);
-  return src.slice(start, start + 3000);
+  // Widened 2026-09-06: the block grew a `recordAlert` on both the
+  // `failed > 0` arm and the catch arm (a FRESH heartbeat that says `error` is
+  // invisible to `checkHeartbeatStaleness`, which filters on `stale`), pushing
+  // the heartbeat calls past a 3000-char window. This is the reading window,
+  // not an assertion — every assertion below is unchanged.
+  return src.slice(start, start + 8000);
 }
 
 describe("clip-retention-sweep heartbeat", () => {

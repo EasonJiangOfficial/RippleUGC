@@ -194,7 +194,13 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
-import { editorHoldReason } from "@/lib/posts/editor-hold";
+import {
+  editorHoldReason,
+  hasOpenPaidEditRequest,
+  EDIT_HOLD_REQUEST_SELECT,
+  EDITOR_HOLD_OPEN_REQUEST_REASON,
+  NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+} from "@/lib/posts/editor-hold";
 import {
   isTransientPublishError,
   scheduleTransientRetryIfEligible,
@@ -836,13 +842,22 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     // check is defence in depth, not the fix.
     const editorHold = editorHoldReason(post);
     if (editorHold) {
-      await prisma.postLog.create({
-        data: {
-          scheduledPostId,
-          level: "WARN",
-          message: editorHold,
-        },
-      });
+      // Best-effort, matching the edit-gate hold twenty lines up: a PostLog
+      // write that throws must never turn a HOLD into a PUBLISH.
+      await prisma.postLog
+        .create({
+          data: {
+            scheduledPostId,
+            level: "WARN",
+            message: editorHold,
+          },
+        })
+        .catch((e) => {
+          console.error(
+            `[worker] failed to write editor-hold PostLog for ${scheduledPostId}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
       console.log(
         `[worker] Post ${scheduledPostId} is held by the editor round trip (creativePhase=${post.creativePhase}, editedVideoId=${post.editedVideoId ?? "null"}) — not publishing`,
       );
@@ -899,10 +914,38 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         id: scheduledPostId,
         publishJobId: post.publishJobId,
         status: { in: ["SCHEDULED", "PUBLISHING"] },
+        // ⛔ THE HOLD, RE-ASSERTED BY POSTGRES IN THE STATEMENT THAT CLAIMS THE
+        // ROW. `editorHoldReason` above read a snapshot taken ~one round trip
+        // earlier (there is an `await log(...)` between them). A creator who
+        // presses "Send to Ripple editors" inside that window has ALREADY been
+        // charged 4 credits; without this the raw clips go out anyway. Compiles
+        // to a NOT EXISTS over the indexed `EditRequest.scheduledPostId`.
+        ...NO_OPEN_PAID_EDIT_REQUEST_WHERE,
       },
       data: { status: "PUBLISHING" },
     });
     if (claim.count === 0) {
+      // ⛳ WHICH PREDICATE REFUSED? The message below is CREATOR-VISIBLE, and it
+      // became false the moment `NO_OPEN_PAID_EDIT_REQUEST_WHERE` joined this
+      // WHERE: on that cause nothing else "owns" the row — the creator's own
+      // 4-credit job does — and the tick wrote no hold PostLog at all, so the
+      // one path the CAS exists to cover was the one path that told the creator
+      // nothing true. Re-read the relation (only on this rare zero-claim path,
+      // and it is the indexed `EditRequest.scheduledPostId` lookup the claim
+      // already does) and write the SAME sentence every other hold surface
+      // uses. The sweep announces it on its own tick; this is the PostLog half.
+      const raced = await prisma.scheduledPost
+        .findUnique({
+          where: { id: scheduledPostId },
+          select: {
+            plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
+          },
+        })
+        .catch(() => null);
+      if (raced && hasOpenPaidEditRequest(raced)) {
+        await log("WARN", EDITOR_HOLD_OPEN_REQUEST_REASON);
+        return;
+      }
       await log(
         "WARN",
         "Could not claim post for publishing — another worker or a newer job already owns it. Aborting.",
@@ -1120,6 +1163,12 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
         },
         targets: post.targets.filter((t) => t.status !== "PUBLISHED"),
         videoUrl,
+        // The PlatformPost's `mediaUrl` — the SAME expression the per-target
+        // loop below hands `trackPublishedPost`, so a batched post and a
+        // single-target post store the same media reference.
+        thumbnailUrl: post.video?.thumbnailPath
+          ? getPublicUrl(post.video.thumbnailPath)
+          : null,
         cover,
         finalCaption,
         postDescription: post.description,
@@ -2602,30 +2651,73 @@ if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   });
 });
 
+/**
+ * One reminder sweep failed inside the shared 14:00 tick. Records it and
+ * RETURNS, so the sibling sweeps in that tick still run — see the tick below.
+ * Fire-and-forget on the alert: an alerting failure must not become the thing
+ * that aborts the sweep after it.
+ */
+function reportReminderSweepFailure(sweep: string, err: unknown): void {
+  console.error(`[cron] ${sweep} failed (siblings in this tick still run):`, err);
+  void recordAlert({
+    severity: "ERROR",
+    source: ALERT_SOURCES.WORKER_PROCESS,
+    code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    message:
+      `Daily reminder sweep "${sweep}" threw; its nudges were NOT sent today and its ` +
+      `per-day dedupe buckets have moved on, so the next tick will not resend them.`,
+    error: err,
+  }).catch(() => {});
+}
+
 // ─── Community roadmap reminders — daily at 14:00 UTC (~morning US) ───────────
 // Member due-day + overdue nudges (client) and manager overdue/inactive alerts
 // (time-based states). Idempotent twice over (per-progress / inactive bookkeeping
 // + outbox messageKey), so a retry or a tighter cadence never double-sends.
 // safeWithCronLock catches/logs errors.
 
+//
+// ⛳ FOUR SWEEPS, FOUR ERROR BOUNDARIES. They used to be four bare `await`s
+// under `safeWithCronLock`'s single TICK-level try/catch, so ONE of them
+// rejecting — a malformed roadmap row, a pool timeout, a transient Prisma
+// error — cost the other three a WHOLE DAY: the lock released, the tick logged
+// as failed, and the next attempt 24 hours later, by which time each sweep's
+// own dedupe bucket (`creatortodo-*:{todoId}:{dueDay}`,
+// `weeklygoal-due:{goalId}:{dueDay}`) had moved on, so the missed nudges were
+// not merely late, they were skipped. Nothing on the three innocent surfaces
+// said anything. This is the same isolation the daily digest was split into
+// its own lock for, and the same per-member isolation runDailyDiscordDigest
+// applies internally.
 if (roles.has("housekeeping")) cron.schedule("0 14 * * *", () => {
   void safeWithCronLock("roadmap-reminder-emails", 10 * 60 * 1000, async () => {
-    const summary = await runRoadmapReminderEmails();
+    const summary = await runRoadmapReminderEmails().catch((e) => {
+      reportReminderSweepFailure("roadmap-reminder-emails", e);
+      return null;
+    });
     console.log(
-      `[cron] roadmap reminders: ${summary.memberEmails} member email(s), ${summary.managerEmails} manager email(s)`,
+      `[cron] roadmap reminders: ${summary?.memberEmails ?? "—"} member email(s), ${summary?.managerEmails ?? "—"} manager email(s)`,
     );
     // Personal per-creator to-do reminders run in the same tick (same lock).
-    const todoSummary = await runCreatorTodoReminders();
+    const todoSummary = await runCreatorTodoReminders().catch((e) => {
+      reportReminderSweepFailure("creator-todo-reminders", e);
+      return null;
+    });
     console.log(
-      `[cron] creator-todo reminders: ${todoSummary.memberEmails} member email(s), ${todoSummary.managerEmails} manager email(s)`,
+      `[cron] creator-todo reminders: ${todoSummary?.memberEmails ?? "—"} member email(s), ${todoSummary?.managerEmails ?? "—"} manager email(s)`,
     );
-    const weeklyGoalSummary = await runWeeklyGoalReminders();
+    const weeklyGoalSummary = await runWeeklyGoalReminders().catch((e) => {
+      reportReminderSweepFailure("weekly-goal-reminders", e);
+      return null;
+    });
     console.log(
-      `[cron] weekly-goal reminders: ${weeklyGoalSummary.memberEmails} member email(s)`,
+      `[cron] weekly-goal reminders: ${weeklyGoalSummary?.memberEmails ?? "—"} member email(s)`,
     );
-    const creatorReminderSummary = await runCreatorReminderEmails();
+    const creatorReminderSummary = await runCreatorReminderEmails().catch((e) => {
+      reportReminderSweepFailure("creator-reminder-emails", e);
+      return null;
+    });
     console.log(
-      `[cron] creator-reminder team emails: ${creatorReminderSummary.teamEmails} email(s) across ${creatorReminderSummary.reminders} reminder(s)`,
+      `[cron] creator-reminder team emails: ${creatorReminderSummary?.teamEmails ?? "—"} email(s) across ${creatorReminderSummary?.reminders ?? "—"} reminder(s)`,
     );
   });
 });
@@ -2938,13 +3030,20 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
     // creator may never learn why their boost stopped — previously
     // console.error-only inside suspendBoost (lib/plan/boosted-campaign-billing.ts),
     // invisible to ops. See audit "can follow" §3.
+    // ⛳ `deferred` IS A TRIGGER TOO. The grant-first gate defers a creator
+    // whose period grant has not landed, which is normal ONCE — and permanent
+    // when the 03:00 grant cron itself is not running (that cron writes no
+    // heartbeat, so its absence is silent). A campaign deferred every night
+    // keeps running on the partner rail at the owner's cost and is NEVER
+    // CHARGED, and the only trace was a console digest line.
     if (
       s.failed > 0 ||
       s.truncated ||
       s.suspended > 0 ||
       s.suspendedIneligible > 0 ||
       s.blocked > 0 ||
-      s.notifyFailed > 0
+      s.notifyFailed > 0 ||
+      s.deferred > 0
     ) {
       await recordAlert({
         severity: "ERROR",
@@ -2960,7 +3059,12 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
               `the boost stopped SILENTLY for them and needs a manual follow-up. `
             : `Every suspended creator was notified. `) +
           `A FAILED creator may be running a boosted campaign UNBILLED until the next daily ` +
-          `tick retries them.`,
+          `tick retries them.` +
+          (s.deferred > 0
+            ? ` ${s.deferred} creator(s) were DEFERRED because this period's credit grant has not ` +
+              `landed — their boosted campaigns are running UNBILLED. One night is normal; the same ` +
+              `deferral every night means the 03:00 credit-cycle-rollover is not running.`
+            : ""),
         context: { ...s },
       });
     }
@@ -3102,15 +3206,27 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
     try {
       const { runEscrowDisburseTick } = await import("@/worker/escrow-disburse");
       const r = await runEscrowDisburseTick();
+      // ⛳ AN ENGAGED EMERGENCY STOP MUST LOOK LIKE ONE. This block read
+      // `haltedByCoherenceCheck` only, so the escrow payout KILL SWITCH — which
+      // returns `scanned: 0, processed: 0` — wrote heartbeat `ok` /
+      // "Scanned 0, processed 0": byte-identical to a quiet night with nothing
+      // to pay. The coherence halt was already visible; the kill switch, the
+      // deliberate operator action that stops ALL creator payouts, was not.
+      const halted = r.haltedByCoherenceCheck || r.haltedByKillSwitch;
+      const haltReason = r.haltedByCoherenceCheck
+        ? "Halted — platform credential mode mismatch"
+        : "HALTED — the escrow payout kill switch is ENGAGED; no cycle was scanned";
       console.log(
         `[cron] escrow disburse: ${r.scanned} scanned, ${r.processed} processed` +
-          `${r.haltedByCoherenceCheck ? " (HALTED — platform credential mode mismatch, see alert)" : ""}`,
+          `${r.deferred ? `, ${r.deferred} deferred to a later tick (fair-share window)` : ""}` +
+          `${r.haltedByCoherenceCheck ? " (HALTED — platform credential mode mismatch, see alert)" : ""}` +
+          `${r.haltedByKillSwitch ? " (HALTED — payout kill switch ENGAGED)" : ""}`,
       );
       await heartbeat(
         "escrow-disburse",
-        r.haltedByCoherenceCheck ? "error" : "ok",
-        r.haltedByCoherenceCheck
-          ? "Halted — platform credential mode mismatch"
+        halted ? "error" : "ok",
+        halted
+          ? haltReason
           : `Scanned ${r.scanned}, processed ${r.processed}`,
         Date.now() - start,
       );
@@ -3609,6 +3725,27 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
       const deleted = r.deleted + a.deleted;
       const freed = r.bytes + a.bytes;
       const failed = r.failed + a.failed;
+      // ⛳ AN ALERT, NOT ONLY A STATUS FIELD. `checkHeartbeatStaleness` filters
+      // on `s.stale` — a heartbeat that is FRESH but says `error` is invisible
+      // to it and to the admin panel, which shows a recent run. So a sweep
+      // failing on every tick (a revoked S3 credential is the ordinary case)
+      // silently stopped freeing bytes while looking healthy, and the storage
+      // bill kept growing. escrow-disburse, escrow-reconcile and stripe-connect
+      // all pair the error heartbeat with a recordAlert; this did not.
+      if (failed > 0) {
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.WORKER_PROCESS,
+          code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+          message:
+            `Clip retention sweep could not delete ${failed} object(s) this tick ` +
+            `(${r.failed} clip(s), ${a.failed} edit asset(s)). S3 retention is not ` +
+            `keeping up and storage cost keeps growing until it is fixed.`,
+          entityType: "ServiceHeartbeat",
+          entityId: "clip-retention-sweep",
+          context: { clips: { ...r, bytes: String(r.bytes) }, assets: { ...a, bytes: String(a.bytes) } },
+        });
+      }
       await heartbeat(
         "clip-retention-sweep",
         failed > 0 ? "error" : "ok",
@@ -3628,6 +3765,19 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
         err instanceof Error ? err.message : "Unknown error",
         Date.now() - sweepStart,
       );
+      // Same reasoning as the `failed > 0` alert above: a FRESH `error`
+      // heartbeat pages nobody, so the throw needs a row of its own.
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message:
+          `Clip retention sweep THREW — S3 retention has stopped entirely and ` +
+          `storage cost keeps growing: ${err instanceof Error ? err.message : String(err)}`,
+        error: err,
+        entityType: "ServiceHeartbeat",
+        entityId: "clip-retention-sweep",
+      });
     }
   });
 });
@@ -6160,6 +6310,27 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
           `${summary.returnedToPool} returned-to-pool, ${summary.cancelledAbandoned} abandoned-cancelled, ` +
           `${summary.refundedCredits} credits refunded, ${summary.failed} failed`,
       );
+    }
+
+    // ⛳ A CRON THAT GIVES MONEY BACK MUST SAY SO WHEN IT GIVES NONE BACK.
+    // `sweepEditRequestTimeouts` fail-softs every row into `summary.failed` BY
+    // DESIGN (lib/editor/request-sweep.ts) — so that counter is the only signal
+    // a refund did not happen, and it reached a `console.log` and nothing else.
+    // A tick where EVERY refund throws produced no alert row, no heartbeat and
+    // nothing admin-visible: the creator is simply 4 credits short for an edit
+    // nobody claimed, and is told nothing. escrow-disburse has followed this
+    // rule since it shipped.
+    if (summary.failed > 0) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.WORKER_PROCESS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message:
+          `Edit-request timeout sweep failed on ${summary.failed} request(s): those creators have ` +
+          `NOT had their edit credits refunded, and nothing tells them. The next 5-minute tick ` +
+          `retries them; a figure that does not fall needs a human.`,
+        context: { ...summary },
+      });
     }
 
     // ── ABANDONED INGREDIENT UPLOADS ────────────────────────────────────────

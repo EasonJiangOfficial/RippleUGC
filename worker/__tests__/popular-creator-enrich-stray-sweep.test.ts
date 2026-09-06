@@ -70,6 +70,17 @@ const { queueAddMock } = vi.hoisted(() => ({
     ) => Promise<{ id: string }>
   >(async () => ({ id: "tick" })),
 }));
+// The boot registration now runs under a Redis cron lock so two replicas
+// cannot remove-then-add concurrently (a replica dying mid-swap used to leave
+// the queue with ZERO repeatables). No Redis here — run the body inline.
+vi.mock("@/lib/cron-lock", () => ({
+  withCronLock: async (
+    _name: string,
+    _ttlMs: number,
+    fn: () => Promise<unknown>,
+  ) => ({ ran: true, result: await fn() }),
+}));
+
 vi.mock("@/lib/queue", () => ({
   formatDiscoveryQueue: { add: vi.fn() },
   popularCreatorEnrichQueue: {

@@ -61,6 +61,7 @@ import {
 // PURE leaf (a type import only) — see `isLateClaim`. The creator's page and
 // this module must decide "is it overdue" with the SAME function.
 import { isEditRequestLate } from "@/lib/editor/creator-request-state-meta";
+import { EDIT_REQUEST_OPEN_STATUSES } from "@/lib/posts/editor-hold";
 import {
   notifyCreatorRequestCancelled,
   notifyCreatorRequestClaimed,
@@ -622,10 +623,13 @@ export type CreateEditRequestResult =
  * LIVE: the server's idea of "your job is in flight" and the card the creator
  * is looking at must not be able to disagree.
  */
-const LIVE_EDIT_REQUEST_STATUSES: ReadonlySet<string> = new Set([
-  EDIT_REQUEST_STATUS.AVAILABLE,
-  EDIT_REQUEST_STATUS.CLAIMED,
-]);
+const LIVE_EDIT_REQUEST_STATUSES: ReadonlySet<string> = new Set(
+  // ⛳ THE SHARED CONSTANT — see the same note in use-awaiting-editor.ts. This
+  // pair is now what `editorHoldReason` holds a post on, so a local copy here
+  // could drift into "the server thinks the job is finished while the publish
+  // path thinks it is live".
+  EDIT_REQUEST_OPEN_STATUSES,
+);
 
 /**
  * ═══ A `clientKey` COLLISION IS ONLY A DUPLICATE WHILE THE REQUEST IS LIVE ══

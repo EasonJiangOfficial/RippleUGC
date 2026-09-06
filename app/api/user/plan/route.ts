@@ -22,7 +22,25 @@ import {
   getPlanStatus,
   impersonationViewPlanStatus,
   syncPlanFromStripe,
+  type SyncPlanResult,
 } from "@/lib/plan";
+
+/**
+ * ═══ THE CLOCK ON THE STRIPE SYNC ═════════════════════════════════════════
+ *
+ * This endpoint is what the creator UI reads to decide what is unlocked, and it
+ * awaits a THIRD-PARTY network call before it can answer. `lib/stripe.ts` now
+ * bounds that call at ~40 s worst case (20 s × 1 retry), which is right for a
+ * webhook or a checkout — and far too long for a read a page is blocked on.
+ *
+ * So the sync gets its own, much shorter budget. Losing the race is NOT an
+ * error: `syncPlanFromStripe` exists to heal a missed webhook, the DB already
+ * holds the best-known plan, and the failure path below (alert
+ * PLAN_SYNC_FAILED, return the DB plan) is exactly what should happen. The
+ * timed-out sync is left running — if it finishes it still writes its heal, and
+ * the NEXT read sees it.
+ */
+const PLAN_SYNC_BUDGET_MS = 6_000;
 
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -42,7 +60,29 @@ export async function GET(req: NextRequest) {
   // Stripe API outage) must NOT hard-fail the request — we still return the
   // best-known DB plan below — but we DO record an alert so the desync is
   // visible to operators instead of being silently swallowed.
-  const sync = await syncPlanFromStripe(userId!);
+  //
+  // ⛳ TIMEBOXED. `Promise.race` against {@link PLAN_SYNC_BUDGET_MS}, and the
+  // sync's own rejection is caught on the promise ITSELF (not on the race) so a
+  // sync that loses the race and fails afterwards can never surface as an
+  // unhandled rejection — the teardown-error class that exits a green suite 1.
+  let syncBudgetTimer: ReturnType<typeof setTimeout> | undefined;
+  const sync = await Promise.race<SyncPlanResult>([
+    syncPlanFromStripe(userId!).catch((err: unknown) => ({
+      success: false as const,
+      error: err instanceof Error ? err.message : String(err),
+    })),
+    new Promise<SyncPlanResult>((resolve) => {
+      syncBudgetTimer = setTimeout(
+        () =>
+          resolve({
+            success: false,
+            error: `syncPlanFromStripe exceeded its ${PLAN_SYNC_BUDGET_MS}ms budget`,
+          }),
+        PLAN_SYNC_BUDGET_MS,
+      );
+    }),
+  ]);
+  clearTimeout(syncBudgetTimer);
   if (!sync.success) {
     await recordAlert({
       severity: "ERROR",

@@ -27,6 +27,7 @@ import {
   useCreditBalance,
 } from "@/components/credits/use-credit-balance";
 import { EditCostNote } from "@/components/credits/ActionCostNote";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 export function SendClipsToEditorButton({
   postId,
   videoIdToAttach,
@@ -258,6 +259,12 @@ export function SendClipsToEditorButton({
         );
         return;
       }
+      // ⛳ ONLY THE POOL RAIL COSTS, AND ONLY A REAL SEND. A NAMED editor is a
+      // notification and charges nothing; `duplicate` means the server matched
+      // an EXISTING live request and charged nothing either (the deterministic
+      // clientKey collapsing a genuine double press). Firing on those two would
+      // repaint a figure that did not move.
+      if (toPool && !data.duplicate) notifyCreditsChanged();
       // A POOL send does NOT move the row: its state is reported by the
       // request, not by `creativePhase` (see the route's HAND_OFF branch), so
       // pushing "EDITING" into the caller here would be a lie the planner then

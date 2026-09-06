@@ -144,22 +144,28 @@ export interface EnqueueScheduledPublishArgs {
    * Side effects that must run AFTER the publish job is enqueued but which
    * cannot live inside this module.
    *
-   * ⚠️ This callback exists for a hard architectural reason, not for
-   * convenience. The remaining shared step —
-   * `scheduleVaWarmupRemindersForUltraPost` (`lib/va/warmup-reminder.ts`) —
-   * transitively imports `@/lib/plan`, which imports BOTH `next/server` and
-   * `next-auth`. Importing it here would drag Next.js into a module that
-   * `worker/index.ts` depends on, extending exactly the boundary violation
-   * this layer is supposed to contain. So the Next-coupled tail stays with
-   * the caller and is injected.
+   * ⚠️ TOMBSTONE (2026-08-08): **NO PRODUCTION CALLER PASSES THIS TODAY.**
+   * Every body it ever carried was the in-app VA-warmup tail — VA reminders
+   * plus `mintWarmupTasks` — and that product, including
+   * `lib/va/warmup-reminder.ts`, was deleted with it. This docblock used to
+   * describe those three call sites in the present tense; it was the only
+   * live description of a product that no longer exists, which is exactly the
+   * comment/code disagreement the no-warmup rule exists to catch. Grep is the
+   * proof: `afterEnqueue` appears in this file, in `hooks.ts` comments, in a
+   * `worker/index.ts` tombstone and in tests, and nowhere else.
    *
-   * It is ALSO where the three sites genuinely differ, so injecting it
-   * preserves those differences instead of silently normalising them:
-   *   • `CREATOR_API` / `DRIVE_BATCH_IMPORT` pass the SESSION user id and,
-   *     for a VA-grid-managed row, additionally mint `VaWarmupTask` rows via
-   *     `mintWarmupTasks`.
-   *   • `DRIVE_WATCH_WORKER` passes the POST's own `userId` (there is no
-   *     session) and mints NO warmup tasks.
+   * ⛳ THE SEAM STAYS, AND ITS REASON IS ARCHITECTURAL, NOT HISTORICAL. This
+   * layer must stay worker-safe: `worker/index.ts` depends on it, so anything
+   * it imports that reaches `next/server` or `next-auth` drags Next.js into
+   * the worker bundle. The original offender was `lib/va/warmup-reminder.ts`,
+   * which reached `@/lib/plan` in one hop. The NEXT Next-coupled tail somebody
+   * needs after an enqueue must come through this parameter for the same
+   * reason; removing it turns that into a production bundle failure instead of
+   * a red test. Guarded by `lib/scheduling/__tests__/import-boundary.test.ts`,
+   * whose docblock carries the full argument.
+   *
+   * Injection also preserves per-caller differences instead of normalising
+   * them, which is why it is a callback rather than a flag.
    *
    * A rejection propagates, matching the pre-refactor code where these calls
    * were awaited inline.
@@ -287,11 +293,10 @@ export async function enqueueScheduledPublish(
  *    therefore hold: the sweeps skip the row, and even a hand-crafted stale job
  *    fails the worker's `job.id === post.publishJobId` claim against NULL.
  *
- * `afterEnqueue` still runs on success. Its production body is the VA-warmup
- * tail, which is about reminding a creator to warm up their account before a
- * post goes live — that is just as true when a human presses publish, and
- * skipping it would silently change behaviour for the tier the spec cares most
- * about.
+ * `afterEnqueue` still runs on success — the seam behaves the same on this rail
+ * as on the queue rail, so a tail injected here is not silently skipped when a
+ * human presses publish instead of the worker. It carries no production body
+ * today; see its docblock on {@link EnqueueScheduledPublishArgs}.
  *
  * `enqueuePostReminder` is deliberately NOT called here. That reminder exists
  * to fire ~5 minutes before a QUEUED publish job; with no job there is nothing

@@ -64,6 +64,7 @@ import { Looter2BudgetExhaustedError } from "@/lib/scrape/looter2-budget";
 import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { utcDateKey } from "@/lib/date-utc";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
+import { withCronLock } from "@/lib/cron-lock";
 
 /**
  * How often the repeatable sync job ticks. Default every 24h (owner decision,
@@ -465,39 +466,58 @@ popularCreatorDailySyncWorker.on("failed", (job, err) => {
 
 // Register the repeatable daily tick — clear stale schedulers first so a
 // changed interval (env var bump) takes effect on next deploy.
-(async () => {
+// ⛔ SINGLE-FLIGHT, AND REMOVE ONLY WHAT IS STALE.
+//
+// This was remove-ALL-then-add, unlocked, at module load. Two replicas booting
+// 200 ms apart both ran it; if the second died between the remove and the add
+// (a rolling deploy, an OOM, a SIGKILL) the queue was left with ZERO
+// repeatables, enrichment silently stopped until the next boot, and NOTHING
+// alerted — the heartbeats for these lanes are written by the enrich crons
+// themselves, so the gap erases its own signal.
+//
+// The rule worker/index.ts's `drive-watch-register` already states and follows:
+// registration is single-flight across replicas (a cron lock), it removes only
+// repeatables of THIS job name whose interval no longer matches, and it does
+// not re-add when a correct one already exists.
+void withCronLock("popular-creator-daily-sync-repeatable-register", 5 * 60 * 1000, async () => {
   if (!ENABLED) {
     console.log(
       "[popular-creator-daily-sync] Disabled — skipping repeatable job registration",
     );
     return;
   }
-  try {
-    const repeatables =
-      await popularCreatorDailySyncQueue.getRepeatableJobs();
-    for (const r of repeatables) {
+  const repeatables = await popularCreatorDailySyncQueue.getRepeatableJobs();
+  const mine = repeatables.filter((r) => r.name === "daily-tick");
+  for (const r of mine) {
+    if (Number(r.every) !== SYNC_INTERVAL_MS) {
       await popularCreatorDailySyncQueue.removeRepeatableByKey(r.key);
     }
-    await popularCreatorDailySyncQueue.add(
-      "daily-tick",
-      {},
-      {
-        repeat: { every: SYNC_INTERVAL_MS },
-        jobId: "popular-creator-daily-sync-tick",
-      },
-    );
-    console.log(
-      `[popular-creator-daily-sync] Repeatable daily sync registered (every ${Math.round(
-        SYNC_INTERVAL_MS / 60_000,
-      )} min)`,
-    );
-  } catch (err) {
-    console.error(
-      "[popular-creator-daily-sync] Failed to register repeatable job:",
-      err,
-    );
   }
-})();
+  if (mine.some((r) => Number(r.every) === SYNC_INTERVAL_MS)) {
+    console.log(
+      "[popular-creator-daily-sync] Repeatable daily sync already registered — leaving in place",
+    );
+    return;
+  }
+  await popularCreatorDailySyncQueue.add(
+    "daily-tick",
+    {},
+    {
+      repeat: { every: SYNC_INTERVAL_MS },
+      jobId: "popular-creator-daily-sync-tick",
+    },
+  );
+  console.log(
+    `[popular-creator-daily-sync] Repeatable daily sync registered (every ${Math.round(
+      SYNC_INTERVAL_MS / 60_000,
+    )} min)`,
+  );
+}).catch((err) => {
+  console.error(
+    "[popular-creator-daily-sync] Failed to register repeatable job:",
+    err,
+  );
+});
 
 console.log(
   "[popular-creator-daily-sync] Ready — listening for popular-creator-daily-sync jobs",

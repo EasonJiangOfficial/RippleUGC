@@ -14,12 +14,32 @@
 --                                            watched to the end, and/or the
 --                                            creator ticked the step by hand.
 --
--- ═══ THE BACKFILL, AND WHY IT IS A TIMESTAMP AND NOT A BLANKET UPDATE ══════
+-- ═══ THE BACKFILL, AND WHY THE BOUND IS THE COLUMN AND NOT A TIMESTAMP ═════
 -- Every User row that exists when this runs predates the feature, so all of
--- them are MANUAL. The `createdAt` bound is written out rather than left
--- implicit so the statement describes a CLOSED SET: re-running it (a replay, a
--- `migrate resolve`, a restore) matches exactly the same rows and can never
--- catch an account created after the cutover and demote it to MANUAL.
+-- them are MANUAL. The statement must describe a CLOSED SET: re-running it (a
+-- replay, a `migrate resolve`, a restore) must match exactly the same rows and
+-- can never catch an account created after the cutover and demote it to MANUAL.
+--
+-- ⚠️ THIS WAS A HAND-WRITTEN INSTANT — a createdAt bound naming 14:00 on the
+-- day this was written — AND THAT BROKE THE PREMISE ABOVE. It was typed on the
+-- day the migration was WRITTEN; the migration reaches production on the day it
+-- is DEPLOYED, and production is dozens of migrations behind
+-- (docs/V2-DEPLOY-RUNBOOK.md). Every account created in the window between the
+-- two is an existing, already-onboarded, paying creator that the backfill walks
+-- straight past, leaving them in SYSTEM mode — nav-locked and bounced to
+-- /roadmap on every navigation until they re-do steps they finished months ago.
+-- The window opened the moment the literal was typed and widened by a day for
+-- every day launch slipped.
+--
+-- ⛳ THE BOUND IS NOW "DID THIS COLUMN EXIST BEFORE THIS STATEMENT RAN", WHICH
+-- IS THE INSTANT THE MIGRATION FIRST RAN, RECORDED RATHER THAN GUESSED. Both
+-- properties the header asked for, and no third one to keep in sync:
+--   · FIRST RUN — the column did not exist a moment ago, so every row in the
+--     table predates the feature by construction, whatever the clock says.
+--   · EVERY REPLAY — the column exists, so the UPDATE does not run at all and
+--     cannot demote a post-cutover account. `roadmapMode` is left exactly as
+--     the product set it.
+-- An empty-database replay is the same: no rows, nothing to update.
 --
 -- ⚠️ MANUAL IS THE LOOSER STATE, WHICH IS WHY IT IS SAFE TO GET WRONG IN THIS
 -- DIRECTION AND ONLY THIS ONE. A MANUAL creator is never nav-locked and never
@@ -44,15 +64,35 @@ EXCEPTION
 END
 $$;
 
--- AlterTable
-ALTER TABLE "User"
-  ADD COLUMN IF NOT EXISTS "roadmapMode" "RoadmapMode" NOT NULL DEFAULT 'SYSTEM';
+-- AlterTable + Backfill, in ONE block because the backfill's bound IS "was the
+-- column there a statement ago". Splitting them would lose the only evidence of
+-- which run this is. See the header.
+DO $$
+DECLARE
+  column_existed boolean;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1
+      FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'User'
+       AND column_name = 'roadmapMode'
+  ) INTO column_existed;
 
--- Backfill: every account that already existed is MANUAL. See the header.
-UPDATE "User"
-   SET "roadmapMode" = 'MANUAL'
- WHERE "createdAt" < TIMESTAMP '2026-09-04 14:00:00'
-   AND "roadmapMode" = 'SYSTEM';
+  ALTER TABLE "User"
+    ADD COLUMN IF NOT EXISTS "roadmapMode" "RoadmapMode" NOT NULL DEFAULT 'SYSTEM';
+
+  IF NOT column_existed THEN
+    -- FIRST RUN ONLY: every account that already existed is MANUAL.
+    -- The `roadmapMode` = 'SYSTEM' predicate is belt-and-braces — on a first
+    -- run the column default has just made it true for every row — and it is
+    -- kept so the statement still reads as the narrowing it is.
+    UPDATE "User"
+       SET "roadmapMode" = 'MANUAL'
+     WHERE "roadmapMode" = 'SYSTEM';
+  END IF;
+END
+$$;
 
 -- CreateTable
 CREATE TABLE IF NOT EXISTS "CreatorOnboardingStepProgress" (

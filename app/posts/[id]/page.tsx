@@ -310,6 +310,39 @@ function fmtBytes(bytes: number): string {
   return `${(bytes / 1_000).toFixed(1)} KB`;
 }
 
+/**
+ * The creator-facing name for a `PostStatus`.
+ *
+ * ⛳ THE BADGES USED TO PRINT THE PRISMA ENUM. This page is where the failure
+ * e-mail sends a creator ("Post partially published … Open it to retry"), so
+ * `PARTIALLY_PUBLISHED` in SCREAMING_SNAKE_CASE was the first thing they read
+ * after being told something went wrong — while the bell, the e-mail and the
+ * planner all spell the same state in words.
+ *
+ * `PUBLISHING` reads as "Finalizing" for the same reason it does in the
+ * planner (components/posts/PlannerSlideout.tsx): a platform processes the
+ * upload server-side, TikTok for several minutes, so the target is not stuck.
+ * An unknown value falls back to the humanised enum rather than to nothing —
+ * a new status must never render an empty badge.
+ */
+const POST_STATUS_LABELS: Readonly<Record<string, string>> = {
+  PENDING_APPROVAL: "Awaiting approval",
+  SCHEDULED: "Scheduled",
+  PUBLISHING: "Finalizing",
+  PUBLISHED: "Published",
+  PARTIALLY_PUBLISHED: "Partly published",
+  FAILED: "Failed",
+  CANCELLED: "Cancelled",
+  REJECTED: "Rejected",
+};
+
+function postStatusLabel(status: string): string {
+  return (
+    POST_STATUS_LABELS[status] ??
+    status.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase())
+  );
+}
+
 function getStatusBadgeVariant(status: string) {
   switch (status) {
     case "PUBLISHED": return "success" as const;
@@ -935,7 +968,7 @@ export default function PostDetailPage() {
             </span>
           ) : (
             <Badge variant={getStatusBadgeVariant(post.status)}>
-              {post.status}
+              {postStatusLabel(post.status)}
             </Badge>
           )}
           {/* ⛳ The boosted change freeze — the partner already has this post,
@@ -1597,7 +1630,7 @@ export default function PostDetailPage() {
 
                 {/* Per-target status badge */}
                 <Badge variant={getStatusBadgeVariant(target.status)} className="shrink-0">
-                  {target.status}
+                  {postStatusLabel(target.status)}
                 </Badge>
 
                 {/* EVERY FAILED target gets a reachable manual Retry.

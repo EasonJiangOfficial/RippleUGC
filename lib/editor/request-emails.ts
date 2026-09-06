@@ -181,7 +181,9 @@ const REQUEST_SELECT = {
   creator: { select: { name: true } },
   editor: { select: { name: true } },
   scheduledPost: { select: { scheduledAt: true } },
-  _count: { select: { assets: true } },
+  /// ⚠️ `revisions` IS PART OF A DEDUPE KEY — see
+  /// `sendCreatorRequestDeliveredEmail`. Removing it silences every re-delivery.
+  _count: { select: { assets: true, revisions: true } },
 } as const;
 
 interface RequestRow {
@@ -201,7 +203,7 @@ interface RequestRow {
   creator?: { name: string | null } | null;
   editor?: { name: string | null } | null;
   scheduledPost?: { scheduledAt: Date | null } | null;
-  _count?: { assets: number } | null;
+  _count?: { assets: number; revisions: number } | null;
 }
 
 async function readRequest(editRequestId: string): Promise<RequestRow | null> {
@@ -515,9 +517,17 @@ export async function sendCreatorRequestDeliveredEmail(params: {
       linkPath: params.linkPath,
       now: params.now ?? new Date(),
     });
-    // Delivery is terminal, so the request id alone is a complete key.
+    // ⚠️ PER (REQUEST, REVISION ROUND) — AND "DELIVERY IS TERMINAL" IS WHAT
+    // THIS KEY USED TO SAY, WRONGLY. Revisions on this rail are unlimited and
+    // free (owner, 2026-08-14), so the same request is delivered again after
+    // every change the creator asks for, and `enqueueEmail` is idempotent on
+    // `messageKey` — a request-scoped key turned every re-delivery into a
+    // silent no-op. The revision COUNT is the round number, allocated by the
+    // same transaction that flips the request back to CLAIMED. The in-app
+    // `dedupeKey` in ./notifications.ts moves with this one, or the inbox and
+    // the feed disagree about how many times this happened.
     return await enqueue(
-      `creator-request-delivered:${row.id}`,
+      `creator-request-delivered:${row.id}:${row._count?.revisions ?? 0}`,
       user.email,
       mail,
       row.editorUserId ?? row.creatorUserId,

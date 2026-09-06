@@ -495,15 +495,65 @@ export async function notifyTodoReminder(params: {
 
 export async function notifyWeeklyGoalReminder(params: {
   userId: string; goalId: string; dueDay: number; title: string; overdue: boolean;
+  /**
+   * The goal's ASSIGNING community/brand id — scopes the Discord auto-ping,
+   * exactly as `notifyTodoReminder` above does.
+   *
+   * ⛳ WITHOUT IT THE TOGGLE COULD NEVER FIRE. `autoPingCreatorAlert` returns 0
+   * on its very first line when `orgId` is missing ("FAIL SAFE: without a
+   * source org we don't know which org's Discord this alert belongs to"), so a
+   * community leader who switched "ping weekly goals" on watched every sibling
+   * alert type work and this one silently do nothing. `WeeklyGoal.brandId`
+   * already exists and the sweep already filters on it — it just was not
+   * threaded through. Undefined for a creator's OWN personal goal (brandId
+   * null), which belongs to no org and correctly pings nowhere.
+   */
+  orgId?: string;
 }): Promise<NotificationResult> {
-  const { userId, goalId, dueDay, title, overdue } = params;
+  const { userId, goalId, dueDay, title, overdue, orgId } = params;
   const type = overdue ? "WEEKLY_GOAL_OVERDUE" : "WEEKLY_GOAL_DUE";
   const notifTitle = overdue ? "Weekly goal overdue" : "Weekly goal due today";
   const body = overdue ? `Your weekly goal "${title}" is past due. Open your dashboard to complete it.` : `Your weekly goal "${title}" is due today. Open your dashboard to complete it.`;
   const linkUrl = "/dashboard";
   const inbox = await createInAppNotification({ userId, type, title: notifTitle, body, linkUrl, dedupeKey: `weeklygoal-${overdue ? "overdue" : "due"}:${goalId}:${dueDay}` });
-  if (inbox.ok && !inbox.deduped) await maybePingCreatorAlert({ userId, type, title: notifTitle, body, linkUrl });
+  if (inbox.ok && !inbox.deduped) await maybePingCreatorAlert({ userId, type, orgId, title: notifTitle, body, linkUrl });
   return inbox;
+}
+
+/**
+ * A finished, ready post that missed its slot by more than
+ * `MAX_OVERDUE_MS` (7 days) and will therefore NEVER auto-publish.
+ *
+ * ⛳ THE OTHER HALF OF `SCHEDULED_POSTS_STRANDED`. `recoverOverdueScheduledPosts`
+ * deliberately refuses to publish content that stale — "each needs a human
+ * decision (publish late or cancel)" — and it asked that decision of an
+ * OPERATOR, through a SystemAlert, while the person whose video it is was told
+ * nothing on any surface: the post detail still read SCHEDULED with a date
+ * eight days in the past, and the planner still filed it under "UP NEXT".
+ *
+ * Dedupe is per POST, not per day: the row is ancient forever once it crosses
+ * the floor, so a per-day key would mail the creator every morning until they
+ * acted. `createNotification`'s permanent P2002 dedupe makes this exactly one
+ * message per stranded post, however many sweep ticks see it.
+ *
+ * The way forward is real and already on the page — "Change Time" re-slots it
+ * and the sweep picks it up again — so the copy names it.
+ */
+export async function notifyCreatorPostStranded(params: {
+  userId: string;
+  scheduledPostId: string;
+}): Promise<NotificationResult> {
+  const { userId, scheduledPostId } = params;
+  return createNotification({
+    userId,
+    type: "POST_NEEDS_RESCHEDULE",
+    title: "A scheduled post missed its time",
+    body:
+      "This post's video is ready, but its scheduled time passed more than a week ago, so Ripple did not " +
+      "publish it late on its own. Open the post and pick a new time to publish it, or cancel it.",
+    linkUrl: `/posts/${scheduledPostId}`,
+    dedupeKey: `post-stranded:${scheduledPostId}`,
+  });
 }
 
 // ─── Campaign-change alerts (a brand/admin edited a campaign the creator is in) ─

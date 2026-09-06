@@ -142,6 +142,7 @@ import {
   readPlannerDraftSync,
 } from "@/lib/hooks/usePlannerDraft";
 import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import {
   approveSpendsCreditsCopy,
   premiumApproveCredits,
@@ -1622,6 +1623,11 @@ export function PlannerSlideout({
         throw new Error(err.error ?? "Failed to update accounts");
       }
       const body = await res.json().catch(() => ({} as { creditsAdjustment?: { charged?: number; refunded?: number } }));
+      // ⛳ A RETARGET MOVES MONEY — that is what `creditsAdjustment` on the very
+      // next line IS. Adding or dropping a platform target reprices the
+      // `PREMIUM_POST` charge (0.5/platform, rate table v3), so every credit
+      // readout on the page has to re-read. See credits-changed.ts.
+      notifyCreditsChanged();
       toast.success(accountsUpdatedToast(body.creditsAdjustment));
       setIsEditingAccounts(false);
       const updated = await refetchExistingPost(existingPost.id);
@@ -2634,6 +2640,11 @@ export function PlannerSlideout({
 
       setUploadProgress(100);
       submittedRef.current = true;
+      // ⛳ THE OWNER'S PATH. Scheduling onto a boosted deal posts a
+      // `PREMIUM_POST` debit inside the same transaction as the row, so by the
+      // time this line runs the balance has already moved. AFTER the `!postRes.ok`
+      // throw above — a 402 refusal spent nothing.
+      notifyCreditsChanged();
       clearDraft();
       // TikTok content sharing guidelines (Point 5): notify users that the
       // content may take a few minutes to process and become visible. For

@@ -37,7 +37,11 @@
  * next/*, no next-auth, no lib/alerts. Enforced by __tests__/boundary.test.ts.
  */
 import { prisma } from "@/lib/prisma";
-import { InvalidCreditEntryError, RefundExceedsChargeError } from "./errors";
+import {
+  IdempotencyPayloadMismatchError,
+  InvalidCreditEntryError,
+  RefundExceedsChargeError,
+} from "./errors";
 import { postCreditEntryInTx } from "./ledger";
 import { isHalfCreditMultiple } from "./rates";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
@@ -163,6 +167,48 @@ export async function refundCreditsInTx(
     where: { idempotencyKey: input.idempotencyKey },
   });
   if (existing && existing.creditAccountId === account.id) {
+    // ⚠️ THE PAYLOAD MUST MATCH BEFORE THIS ACKS — the same rule
+    // `assertIdempotencyPayloadMatches` (lib/credits/ledger.ts) states and
+    // `debitCreditsInTx` (lib/credits/debit.ts) enforces on its own early ack.
+    // Refund was the ONE money path that acked without looking: this branch
+    // used to return `{ok:true, duplicate:true, refundedCredits: <whatever
+    // that entry holds>}` for ANY entry carrying the key on this account.
+    //
+    // MEASURED, two ways: refunding 0.5 then replaying the key asking for 2
+    // returned `refundedCredits: 0.5`; and an admin ADJUSTMENT of +3 posted
+    // under a key was acked as `refundedCredits: 3` by a `refundCredits` call
+    // for an unrelated reference. The LEDGER was unharmed both times (guard 2,
+    // the per-reference bound, still holds) — but that number is what
+    // `lib/review-link/cancel.ts` and `lib/editor/requests.ts` tell the creator
+    // came back, so a wrong number here is a wrong number on their screen.
+    //
+    // A DIFFERENT payload is not a retry, so it fails CLOSED with the same
+    // error the debit path raises. `memo` and `cycleKey` are deliberately NOT
+    // compared: neither moves money and both legitimately differ between the
+    // call that posted and a later retry.
+    //
+    // ⛳ `credits` IS ONLY COMPARED WHEN THE CALLER NAMED ONE. Omitting it
+    // means "refund the whole still-refundable remainder", and on a replay that
+    // remainder is 0 precisely BECAUSE the first call succeeded — so there is
+    // no honest number to compare against, and the type/reference triple is
+    // what identifies the retry.
+    const replayed: [string, unknown, unknown][] = [
+      ["type", existing.type, "REFUND"],
+      ["refType", existing.refType ?? null, input.refType],
+      ["refId", existing.refId ?? null, input.refId],
+      ...(input.credits != null
+        ? ([
+            // `.toNumber()`: `existing.amountCredits` is a `Prisma.Decimal`
+            // (2026-08-12) and would never be `===` a plain number.
+            ["amountCredits", existing.amountCredits.toNumber(), input.credits],
+          ] as [string, unknown, unknown][])
+        : []),
+    ];
+    for (const [field, was, now] of replayed) {
+      if (was !== now) {
+        throw new IdempotencyPayloadMismatchError(input.idempotencyKey, field, was, now);
+      }
+    }
     return {
       ok: true,
       duplicate: true,

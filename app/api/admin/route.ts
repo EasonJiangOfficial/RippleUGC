@@ -486,7 +486,20 @@ export async function GET(_req: NextRequest) {
       published: publishedPosts,
       failed: failedPosts,
       avgPerUser: avgPostsPerUser,
-      topUsers: topUsers.map((u) => mapUserRow(u, affiliationsByUser)),
+      /**
+       * SAME GATE AS `allUsers`, BECAUSE IT IS THE SAME PROJECTION.
+       * `topUsers` is `mapUserRow` too — id, email, name, plan, `adminRole`,
+       * trial state and every brand/community/staff affiliation. Gating only
+       * `allUsers` left the identical rows readable beside it, so the docblock
+       * above ("hiding the Manage tab hid a button, while the Stats tab handed
+       * over the same rows as JSON … the enumeration step for picking a full
+       * admin to delete") was still true through this key. The Stats tab's
+       * "Top 10 Most Active Users" card is `length > 0`-guarded, so a
+       * stats-only admin simply does not get that card.
+       */
+      topUsers: canSeeAllUsers
+        ? topUsers.map((u) => mapUserRow(u, affiliationsByUser))
+        : [],
       allUsers: canSeeAllUsers
         ? allUsers.map((u) => mapUserRow(u, affiliationsByUser))
         : [],
@@ -520,20 +533,28 @@ export async function GET(_req: NextRequest) {
     },
     brands: {
       total: totalBrands,
-      brandList: brandUsers.map((b) => ({
-        id: b.id,
-        email: b.email,
-        brandName: b.brandName,
-        orgType: b.orgType,
-        createdAt: b.createdAt,
-        onboardingCompleted: b.onboardingCompleted,
-        campaignCount: b._count.brandCampaigns,
-        campaigns: b.brandCampaigns.map((c) => ({
-          id: c.id,
-          name: c.name,
-          postCount: c._count.scheduledPosts,
-        })),
-      })),
+      /**
+       * Same gate again, for the same reason: this roster carries every org's
+       * e-mail and is the Manage tab's OTHER dataset (AdminManageTab.tsx:146).
+       * Both tabs render it `length > 0`-guarded, so an empty array hides the
+       * card rather than breaking either one.
+       */
+      brandList: !canSeeAllUsers
+        ? []
+        : brandUsers.map((b) => ({
+            id: b.id,
+            email: b.email,
+            brandName: b.brandName,
+            orgType: b.orgType,
+            createdAt: b.createdAt,
+            onboardingCompleted: b.onboardingCompleted,
+            campaignCount: b._count.brandCampaigns,
+            campaigns: b.brandCampaigns.map((c) => ({
+              id: c.id,
+              name: c.name,
+              postCount: c._count.scheduledPosts,
+            })),
+          })),
       payments: {
         total: totalPayments,
         sent: sentPayments,

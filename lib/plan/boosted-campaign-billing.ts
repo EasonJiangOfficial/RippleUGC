@@ -151,6 +151,7 @@ import {
 import { hasApiRail } from "@/lib/connected-account/rails";
 import {
   BOOSTED_CHANGE_FREEZE_MS,
+  BOOSTED_FREEZE_GRACE_MS,
   boostedChangeFrozenFrom,
 } from "@/lib/scheduling/destination";
 // ⚠️ WORKER-SAFE. lib/site-settings imports `@/lib/prisma` and `@prisma/client`
@@ -801,8 +802,16 @@ const LIVE_BOOSTED_POST_STATUSES = [
  * How long after `scheduledAt` a stale un-handed-off row can still block
  * un-boost. Without this, any past-dated SCHEDULED boosted post locks the
  * campaign forever.
+ *
+ * ⚠️ NO LONGER ITS OWN NUMBER (boosted-rail-03, 2026-09-05). This floor and the
+ * creator-facing change freeze answer one question — "can a human still
+ * plausibly be mid-post on this row?" — and while they were two literals they
+ * gave two answers: an admin could un-boost a campaign 25 h past a slot that its
+ * creator still could not cancel, move or delete. `boostedChangeFrozenFrom` now
+ * applies the SAME floor, so the alias is the whole point: one number, two
+ * names, and the old name keeps working for every existing importer.
  */
-export const UNBOOST_FROZEN_POST_GRACE_MS = 24 * 60 * 60 * 1000;
+export const UNBOOST_FROZEN_POST_GRACE_MS = BOOSTED_FREEZE_GRACE_MS;
 
 type AccountDetachClient = Pick<PrismaTx, "campaign" | "connectedAccount">;
 

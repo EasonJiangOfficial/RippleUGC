@@ -54,9 +54,40 @@ import { sellablePacks, toPublicPack, type PublicCreditPack } from "@/lib/credit
 import { packPriceCents } from "@/lib/stripe/pack-prices";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 
+/**
+ * WHY THE REFUSAL IS NOW NAMED, NOT JUST FLAGGED.
+ *
+ * `purchasable: false` used to be the whole answer, and it FLATTENS two
+ * completely different refusals into one boolean:
+ *
+ *   · LITE/FREE  — outside the credit system. "Your plan doesn't use credits"
+ *     is true, and there is nothing to be short of.
+ *   · a funded TRIAL — credit-metered, holding a real balance, spending real
+ *     credits, and genuinely able to run short. Owner, 2026-08-31: *"don't
+ *     allow them to buy credits on trial. If they try to, tell them to upgrade
+ *     to one of the plans"*. Not "you don't use credits" — "not on the trial".
+ *
+ * Every client of this route re-derived the SAME wrong sentence from that one
+ * boolean: `startCreditTopup` toasted "Your plan doesn't use credits." at a
+ * trialing creator who had just been told they were 3.5 credits short, and
+ * /credits printed "Credit packs are for plans that use credits" on a screen
+ * showing that creator's balance two inches above. Naming the reason here is
+ * the only place the two can be told apart once, rather than wrongly twice.
+ *
+ * ⚠️ Q8 IS UNTOUCHED. A reason is a closed TOKEN, not a figure — no balance,
+ * no allotment, no price. A non-metered creator still receives no number.
+ */
+export type CreditPacksRefusal =
+  /** Credit-metered, but on the free trial. `/pricing/decide` is the way out. */
+  | "TRIAL"
+  /** LITE/FREE — outside the credit system entirely. */
+  | "PLAN_NOT_METERED";
+
 export interface CreditPacksResponse {
   /** Can THIS creator's plan spend credits at all? (Owner spec Q8.) */
   purchasable: boolean;
+  /** Why not. Present only when `purchasable` is false. */
+  reason?: CreditPacksRefusal;
   /**
    * Packs with a configured Stripe price, smallest first. EMPTY is a legitimate
    * answer — an unconfigured runtime sells nothing, and the page says so
@@ -89,7 +120,16 @@ export async function GET(): Promise<NextResponse> {
   // list, so no future render path can surface it. Q8 also means the Stripe
   // lookup below never runs for them — a price IS a number, and they get none.
   if (!purchasable) {
-    return NextResponse.json({ purchasable, packs: [] } satisfies CreditPacksResponse);
+    // ⚠️ `trialFunded` FIRST, matching the order the flag is tested in above
+    // and in `POST /api/credits/topup`. A funded trial is not credit-metered
+    // today, so testing `creditMetered` first would label the trial
+    // PLAN_NOT_METERED and re-create the exact sentence this token exists to
+    // stop.
+    return NextResponse.json({
+      purchasable,
+      reason: trialFunded ? "TRIAL" : "PLAN_NOT_METERED",
+      packs: [],
+    } satisfies CreditPacksResponse);
   }
 
   // ═══ THE PRICE RIDES ALONG SO THE DISCOUNT CAN BE DERIVED ════════════════

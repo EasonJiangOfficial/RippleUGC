@@ -294,7 +294,8 @@ async function patchHandler(req: NextRequest) {
    * hydrated form; rejecting the body would make the tab unusable for every
    * scoped admin. The dropped names come back so the UI can say so out loud.
    */
-  const droppedKeys = stripUnpermittedSettings(rawBody, await callerAdminGrants());
+  const callerGrants = await callerAdminGrants();
+  const droppedKeys = stripUnpermittedSettings(rawBody, callerGrants);
 
   if (Object.prototype.hasOwnProperty.call(rawBody, "creatorRoadmapOverrides")) {
     if (!Object.prototype.hasOwnProperty.call(rawBody, "creatorRoadmapOverridesBaseline")) {
@@ -440,10 +441,26 @@ async function patchHandler(req: NextRequest) {
 
   invalidateSettingsCache();
 
-  // brandSeatPriceUsd is a Decimal money column — serialize (audit P1-8).
+  /**
+   * brandSeatPriceUsd is a Decimal money column — serialize (audit P1-8).
+   *
+   * ⚠️ FILTERED BY THE SAME READ-SIDE TWIN AS THE GET. Per-field permissions
+   * that only bind on WRITE are not per-field permissions
+   * (lib/admin/settings-permissions.ts:96-108). The strip above is correct — a
+   * `settings.ops` holder cannot WRITE the Wise kill switches, the ops alert
+   * recipients or the partner-call booking URL — but this response handed all
+   * of them back on the way out, so one Save read every field the GET
+   * deliberately withholds. A full admin is untouched: `callerGrants` is null
+   * for them and nothing is removed.
+   *
+   * `droppedKeys` is attached AFTER the filter — it is a request outcome, not
+   * a settings column, and the panel needs it to say what was refused.
+   */
   return NextResponse.json({
-    ...updated,
-    brandSeatPriceUsd: toNum(updated.brandSeatPriceUsd),
+    ...filterUnreadableSettings(
+      { ...updated, brandSeatPriceUsd: toNum(updated.brandSeatPriceUsd) },
+      callerGrants,
+    ),
     // Names of the fields this caller was not allowed to write. Empty for a
     // full admin. A silent partial save is how an operator ends up believing a
     // payout rail is off when it is not.

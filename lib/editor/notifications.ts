@@ -118,6 +118,11 @@ import {
   EDIT_GATE_RESCHEDULE_EXPLANATION,
   type EditGateId,
 } from "@/lib/posts/edit-gates";
+import {
+  EDITOR_HOLD_OPEN_REQUEST_EXPLANATION,
+  EDITOR_HOLD_OPEN_REQUEST_LABEL,
+  EDITOR_HOLD_OPEN_REQUEST_TITLE,
+} from "@/lib/posts/editor-hold";
 import { EDITOR_MAX_ACTIVE_CLAIMS } from "@/lib/editor/capacity";
 import { editorPayCreditsLabel } from "@/lib/editor/earnings";
 import type { CreatorRequestCancelledCause } from "@/lib/email/editor-marketplace";
@@ -708,6 +713,8 @@ export async function notifyCreatorRequestDelivered(
         // The planner row this request was raised from — what turns this
         // notification into a link that opens the thing it is about.
         scheduledPostId: true,
+        // ⚠️ WHICH ROUND THIS IS — see the dedupe key below.
+        _count: { select: { revisions: true } },
       },
     });
     // Detached request — the creator is gone, so there is nobody to notify.
@@ -721,7 +728,21 @@ export async function notifyCreatorRequestDelivered(
         140,
       ),
       linkUrl: creatorEditRequestLink(row.scheduledPostId),
-      dedupeKey: `edit-request-delivered:${editRequestId}`,
+      // ⚠️ PER (REQUEST, REVISION ROUND), NOT PER REQUEST. Delivery is NOT
+      // terminal on this rail: revisions are unlimited and free (owner,
+      // 2026-08-14 — quoted at prisma/schema.prisma) and the flow is deliver →
+      // the creator asks for a change → the SAME editor delivers again, with
+      // `deliverEditRequest` calling this on every delivery.
+      // `Notification.dedupeKey` is globally `@unique`, so a request-scoped key
+      // swallowed the second and every later delivery — silence on the one
+      // transition the creator is actively waiting for. The revision COUNT is
+      // the round number: it is incremented by the same transaction that flips
+      // the request back to CLAIMED, so it has already moved by the time the
+      // re-delivery reaches here. The sibling named rail keys its delivery the
+      // same way (`editor-delivery:<post>:<revisionCount>`), and the e-mail key
+      // in ./request-emails.ts moves with this one — the two must agree about
+      // how many times this happened.
+      dedupeKey: `edit-request-delivered:${editRequestId}:${row._count?.revisions ?? 0}`,
       skipEmail: true,
     });
     // The email the owner named explicitly: "is there notifications for editing
@@ -926,6 +947,84 @@ export async function notifyCreatorPostHeldByEditGate(
       gate,
       gateLabel: EDIT_GATE_LABEL[gate],
       gateExplanation: EDIT_GATE_EXPLANATION[gate],
+      linkPath: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
+    }).catch(() => undefined);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ═══ THE RIPPLE-POOL PUBLISH HOLD — the same promise, on the other rail ════
+ *
+ * editing-assignment-14. A planner row sent to the Ripple pool is held from
+ * publishing while the paid job is AVAILABLE or CLAIMED (reason 3 in
+ * lib/posts/editor-hold.ts). The owner's rule for a hold does not care which
+ * rail produced it: a hold nobody is told about is indistinguishable from the
+ * post disappearing, so this is the pool rail's half of that instruction.
+ *
+ * ⚠️ THE TYPE IS REUSED, DELIBERATELY. `POST_HELD_EDIT_GATE` appears in exactly
+ * one place in production code (the sibling above) — `Notification.type` is a
+ * free-form String column with no enum and no UI switch, and no registry maps
+ * it — so reusing it needs no migration and renders identically in the inbox.
+ *
+ * ⚠️ THE DEDUPE KEY IS PER-JOB, NOT PER-STATUS AND NOT PER-POST.
+ *
+ * NOT per-status, and that half is the opposite of the gate sibling on purpose:
+ * the gate key carries the gate because the three gates have three DIFFERENT
+ * sentences, so a change of gate is genuinely new information. AVAILABLE and
+ * CLAIMED share ONE sentence — the creator's next move is the same in both — so
+ * a second message on the status change would say nothing new.
+ *
+ * NOT per-post either, and the first draft's per-post key was a real defect
+ * (2026-09-05 review). `createNotification` dedupes PERMANENTLY (a P2002 on the
+ * unique `dedupeKey`, lib/notification-service.ts) and the outbox collapses on
+ * `messageKey`, while `app/api/posts/[id]/route.ts` carries `spentAttempts`
+ * precisely so a creator whose pool job was cancelled or timed out can send the
+ * SAME row again. On that second send the post was held again and the creator
+ * got NOTHING — no inbox message, no email, only a WARN PostLog. The owner's
+ * rule ("a hold nobody is told about is indistinguishable from the post
+ * disappearing") was broken for every hold after the first.
+ * `edit-request-returned-to-pool:${id}:${reclaimCount}` above already carries
+ * an id for the identical reason.
+ *
+ * `editRequestId` is nullable only because {@link openPaidEditRequestId} is
+ * total; a null falls back to the per-post key, which is the pre-existing
+ * behaviour and still better than silence.
+ *
+ * The title is a LITERAL constant, not `label.toLowerCase()`: lower-casing this
+ * label would print "waiting on ripple editors" and lower-case the brand name.
+ * The EMAIL had exactly that bug — `buildCreatorPostHeldEmail` lower-cased the
+ * whole label — fixed at the template (lib/email/editor-marketplace.ts).
+ *
+ * Best-effort and non-throwing, like every function in this module.
+ */
+export async function notifyCreatorPostHeldByOpenEditRequest(
+  scheduledPostId: string,
+  creatorUserId: string,
+  editRequestId: string | null = null,
+): Promise<boolean> {
+  // ONE suffix, both channels: the inbox dedupe key and the outbox message key
+  // must partition the same way or the creator gets the email and not the
+  // in-app message (or the reverse) on their second hold.
+  const jobSuffix = editRequestId ? `:${editRequestId}` : "";
+  try {
+    const res = await createNotification({
+      userId: creatorUserId,
+      type: "POST_HELD_EDIT_GATE",
+      title: EDITOR_HOLD_OPEN_REQUEST_TITLE,
+      body: truncate(EDITOR_HOLD_OPEN_REQUEST_EXPLANATION, 200),
+      linkUrl: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
+      dedupeKey: `post-held-open-edit-request:${scheduledPostId}${jobSuffix}`,
+      skipEmail: true,
+    });
+    await sendCreatorPostHeldEmail({
+      scheduledPostId,
+      creatorUserId,
+      gate: `OPEN_EDIT_REQUEST${jobSuffix}`,
+      gateLabel: EDITOR_HOLD_OPEN_REQUEST_LABEL,
+      gateExplanation: EDITOR_HOLD_OPEN_REQUEST_EXPLANATION,
       linkPath: `${CREATOR_POST_PATH_PREFIX}${scheduledPostId}`,
     }).catch(() => undefined);
     return res.ok;

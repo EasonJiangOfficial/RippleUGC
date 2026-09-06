@@ -219,3 +219,7 @@ MY-FILES.txt
 # reproducible); the 1.2MB of fetched markdown is not, exactly as a lockfile
 # is committed and node_modules is not.
 /.agents/
+
+# Per-lane Next build directories for the sealed QA environment (see
+# scripts/qa/infra/env.sh). One `.next` cannot hold two `next dev` servers.
+.next-qa-*

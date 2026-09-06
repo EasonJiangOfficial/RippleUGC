@@ -40,6 +40,13 @@ export async function runWeeklyGoalReminders(
     select: {
       id: true,
       creatorId: true,
+      // The ASSIGNING org — threaded to `notifyWeeklyGoalReminder` as `orgId`
+      // so the Discord auto-ping can resolve which org's connection to use.
+      // Without it `autoPingCreatorAlert` fail-safes to 0 on its first line and
+      // the leader's "ping weekly goals" toggle can never fire, while every
+      // sibling alert type (to-do, roadmap, campaign changes) works. `null` for
+      // a creator's OWN personal goal, which belongs to no org.
+      brandId: true,
       title: true,
       dueDate: true,
       dueReminderSentAt: true,
@@ -63,7 +70,7 @@ export async function runWeeklyGoalReminders(
       });
       await enqueueEmail({ messageKey: `weeklygoal-due:${goal.id}:${dueDay}`, to: email, subject, html });
       await prisma.weeklyGoal.update({ where: { id: goal.id }, data: { dueReminderSentAt: now } });
-      await notifyWeeklyGoalReminder({ userId: goal.creatorId, goalId: goal.id, dueDay, title: goal.title, overdue: false });
+      await notifyWeeklyGoalReminder({ userId: goal.creatorId, goalId: goal.id, dueDay, title: goal.title, overdue: false, orgId: goal.brandId ?? undefined });
       memberEmails++;
     } else if (dueDay < todayDay && !goal.overdueSentAt) {
       const { subject, html } = buildWeeklyGoalOverdue({
@@ -76,7 +83,7 @@ export async function runWeeklyGoalReminders(
         where: { id: goal.id },
         data: { overdueSentAt: now, dueReminderSentAt: goal.dueReminderSentAt ?? now },
       });
-      await notifyWeeklyGoalReminder({ userId: goal.creatorId, goalId: goal.id, dueDay, title: goal.title, overdue: true });
+      await notifyWeeklyGoalReminder({ userId: goal.creatorId, goalId: goal.id, dueDay, title: goal.title, overdue: true, orgId: goal.brandId ?? undefined });
       memberEmails++;
     }
   }

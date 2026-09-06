@@ -190,6 +190,34 @@ export function failureKindOf(lastError: string | null | undefined): string | nu
 }
 
 /**
+ * ⛳ IS THIS ROW PARKED? THE ONE READING, FOR THE SWEEP **AND** FOR THE
+ * CREATOR-FACING GATE.
+ *
+ * ⚠️ DERIVED, NEVER RESTATED — the same rule {@link channelPlanFor} states for
+ * the DONE-condition, applied to the PARKED condition. `failedAttempts >=
+ * MAX_PROVISION_ATTEMPTS` **on its own is not it**: a row parked on a
+ * guild-wide kind is un-parked on sight and retried every ten minutes (see
+ * {@link isGuildWideFailureKind}), and `failedAttempts` is only ever reset
+ * inside the SUCCESS path — so a guild-wide outage leaves rows sitting at
+ * exactly 5 for the whole of it, and for the window between the permission
+ * being restored and the next SUCCESSFUL tick.
+ *
+ * `lib/discord/creator-join-gate.ts` restated the ceiling without the exemption
+ * and therefore told creators their channels had FAILED — a terminal sentence —
+ * while the sweep was actively self-healing the very same row. Both callers now
+ * ask this function, so the copy and the sweep cannot disagree again.
+ */
+export function isProvisionParked(row: {
+  readonly failedAttempts: number;
+  readonly lastError: string | null;
+}): boolean {
+  return (
+    row.failedAttempts >= MAX_PROVISION_ATTEMPTS &&
+    !isGuildWideFailureKind(failureKindOf(row.lastError))
+  );
+}
+
+/**
  * Cap on how many members one tick will provision. A first run against an
  * existing server would otherwise try to create 2 channels for every member at
  * once. Discord's channel-create bucket is small and guild-wide, so a slow
@@ -802,10 +830,7 @@ export async function provisionMemberChannels(
   // See `isGuildWideFailureKind`: a row parked on a 401/403 is un-parked the
   // moment we look at it, so fixing the bot's guild permissions is all the
   // operator has to do.
-  if (
-    row.failedAttempts >= MAX_PROVISION_ATTEMPTS &&
-    !isGuildWideFailureKind(failureKindOf(row.lastError))
-  ) {
+  if (isProvisionParked(row)) {
     return {
       status: "skipped",
       reason: `parked after ${row.failedAttempts} failed attempts`,
@@ -941,7 +966,22 @@ export async function provisionMemberChannels(
 
     if (!created.ok) {
       await recordFailure(row.id, created.failure);
-      return { status: "failed", failure: created.failure, editorRoleGranted };
+      // ⚠️ `roleWrites` IS REPORTED HERE TOO, AND IT IS NOT BOOKKEEPING. The
+      // caller spends ONE tick-wide MAX_ROLE_WRITES_PER_TICK budget across the
+      // whole listing (`roleWrites += result.roleWrites ?? 0`), so an exit that
+      // omits it books this member's role writes as ZERO. On a guild where
+      // every create fails `unavailable` — a category at the 50-channel
+      // ceiling, a 5xx, a network throw, all folded into that one kind — the
+      // tick does NOT break (only rate_limited/unauthorized/forbidden do) and
+      // walks every member with a budget that never moves. That is the exact
+      // hammering `reconcileMemberRole`'s "steady state is zero writes" and
+      // lib/discord/membership.ts's shared bucket exist to prevent.
+      return {
+        status: "failed",
+        failure: created.failure,
+        editorRoleGranted,
+        roleWrites: roleResult.writes,
+      };
     }
 
     // Book the slot BEFORE the next iteration reads it, so a tick that creates

@@ -417,10 +417,20 @@ describe("recovery sweep vs. the auto-edit publish gates", () => {
     expect(result.recoveredIds).toEqual(["cancelled"]);
   });
 
-  it("a NON-auto-edit request does not gate — a human edit is not an auto edit", async () => {
-    // The creator who sent material to the marketplace WITHOUT ticking the
-    // toggle asked for none of this, and their post must publish exactly as it
-    // does today.
+  it("a NON-auto-edit request does not hit the AUTO-EDIT fragment", async () => {
+    // ⚠️ MOVED 2026-09-05 (editing-assignment-14). This used to assert that an
+    // `autoEdit: false` row is RE-ENQUEUED — "a human edit is not an auto edit,
+    // so their post must publish exactly as it does today". That row IS the
+    // reported BLOCKER: it is a Ripple-pool job the creator paid 4 credits for,
+    // and re-enqueueing it is how the worker came to publish their raw clips.
+    //
+    // The ruling did not change for THIS fragment — `NOT_EDIT_GATED_WHERE` is
+    // still `autoEdit: true` only, and widening it was explicitly REJECTED
+    // (DELIVERED is forever, so widening strands every pool post permanently).
+    // A SECOND fragment, `NO_OPEN_PAID_EDIT_REQUEST_WHERE`, keeps the pool row
+    // off the queue while its job is OPEN and releases on both exits. So the
+    // assertion splits: the auto-edit fragment ignores the row, and the
+    // open-paid fragment is what excludes it.
     seed([
       row({
         id: "human-edit",
@@ -430,7 +440,21 @@ describe("recovery sweep vs. the auto-edit publish gates", () => {
 
     const result = await recoverOverdueScheduledPosts(NOW);
 
-    expect(result.reEnqueued).toBe(1);
+    // Held, because a PAID job is out — not because it is an auto-edit row.
+    expect(result.reEnqueued).toBe(0);
+    expect(queue.add).not.toHaveBeenCalled();
+    // The auto-edit fragment genuinely does not see it: flip the status to a
+    // closed one and the SAME row publishes, which it could not do if
+    // `NOT_EDIT_GATED_WHERE` had been widened to cover `autoEdit: false`.
+    vi.clearAllMocks();
+    seed([
+      row({
+        id: "human-edit-done",
+        plannedEditRequests: [{ autoEdit: false, status: "DELIVERED" }],
+      }),
+    ]);
+    const after = await recoverOverdueScheduledPosts(NOW);
+    expect(after.reEnqueued).toBe(1);
     expect(queue.add).toHaveBeenCalledTimes(1);
   });
 

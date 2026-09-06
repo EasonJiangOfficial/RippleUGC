@@ -506,6 +506,18 @@ describe("the reveal", () => {
   });
   it("⛳ THE JUMP IS THE HEADLINE, and it is ONE number out of their answers", () => {
     /*
+     * ⬅️ THE HEADLINE IS MONEY NOW (2026-09-05). Owner, on a hero reading
+     * "With Max you could make 9 a day": *"this should be talking about money
+     * not videos"*. So `[data-flow-jump]` prints
+     * `PlanVideoDay.monthlyEarningsOnPlan` and the VIDEO figure it is derived
+     * from moved to the graphic below it (`flow.jump.videosHeading`) and to
+     * the cap note, which is where a videos-a-day number belongs.
+     *
+     * ⛔ EVERY PROPERTY BELOW IS THE ONE IT ALWAYS WAS, re-read through the
+     * money: the headline is a CALCULATION out of their four answers, it is
+     * NOT the stated day times four, and when the plan's posting limit binds
+     * the beat says whose limit it is instead of quietly printing less.
+     *
      * Owner, 2026-09-04: *"The goal of the typeform is to make the creator
      * realize how many more videos they could be pumping out"*.
      *
@@ -523,7 +535,12 @@ describe("the reveal", () => {
     const hero = container.querySelector("[data-flow-jump]")!.textContent!;
     expect(day.cappedByPlan).toBe(false);
     expect(day.filmMissing).toBe(false);
-    expect(hero).toContain(String(day.videosPerDay));
+    expect(hero).toBe(formatMoney(day.monthlyEarningsOnPlan));
+    // ⛔ AND IT IS THE SAME DAY, PRICED. One model behind both, so the hero and
+    // the videos-a-day graphic under it can never quote two different months.
+    expect(day.monthlyEarningsOnPlan).toBe(
+      day.videosPerDay * DAYS_PER_MONTH * FLOW_DEFAULTS.basePayPerVideo,
+    );
     // ⛔ NOT the old band: the stated day doubled and re-doubled must NOT be
     // what is printed, which is the whole of the owner's correction.
     expect(day.videosPerDay).not.toBe(FLOW_DEFAULTS.videosPerDay * 4);
@@ -567,8 +584,11 @@ describe("the reveal", () => {
     expect(bigDay.videosPerDay).toBe(PLAN_LIMITS[bigRec.recommended].postsPerDay);
     expect(
       big.container.querySelector("[data-flow-jump]")!.textContent,
-    ).toContain(String(bigDay.videosPerDay));
+    ).toBe(formatMoney(bigDay.monthlyEarningsOnPlan));
     // …and the screen says WHY it stops there rather than just stopping.
+    // ⛳ THE CAP NOTE IS WHERE THE VIDEO NUMBER SURVIVES ON THIS BEAT, and it
+    // has to: a money hero held down by a POSTING limit is unexplained unless
+    // the limit is stated in the unit it is expressed in.
     expect(big.container.textContent).toMatch(
       new RegExp(`${bigDay.videosPerDay} a day is`, "i"),
     );
@@ -580,20 +600,49 @@ describe("the reveal", () => {
      * wordy it needs to be expressed with graphics and ui better"*. Two big
      * figures ARE the comparison; the sentence restating them was the third
      * copy of it.
+     *
+     * ⬅️ AND RETARGETED OFF `[data-flow-money]` (2026-09-05), WHICH IS GONE
+     * WITH THE SECTION IT MARKED. Owner: *"also remove this section beucase
+     * it'll be stated up top how much potential money you could make with
+     * ripple"*. The two figures did not go — they became the beat's HERO — so
+     * what this test pins is unchanged and now reads them where they live:
+     * the with-plan figure IS `[data-flow-jump]`, the before-figure IS the
+     * counted `[data-reveal-hero]` above it, and both still carry their label.
+     *
+     * ⛔ AND STILL EXACTLY TWO. A third money figure on this beat is the
+     * "What that pays" section growing back under another name.
      */
     const { container } = render(<EarningsFlow />);
     advanceToReveal();
     const rec = recommendPlan(NEED_DEFAULTS, FLOW_DEFAULTS);
     const day = computePlanVideoDay(FLOW_DEFAULTS, rec.recommended);
-    const money = container.querySelector("[data-flow-money]")!;
-    expect(money.querySelectorAll("[data-money-figure]")).toHaveLength(2);
-    expect(
-      money.querySelector('[data-money-figure="today"]')?.textContent,
-    ).toContain(formatMoney(expected.monthlyBasePay));
-    expect(
-      money.querySelector('[data-money-figure="plan"]')?.textContent,
-    ).toContain(formatMoney(day.monthlyEarningsOnPlan));
+    expect(container.querySelector("[data-flow-jump]")?.textContent).toBe(
+      formatMoney(day.monthlyEarningsOnPlan),
+    );
+    expect(container.querySelector("[data-reveal-hero]")?.textContent).toBe(
+      formatMoney(expected.monthlyBasePay),
+    );
+    // Both labelled, and the with-plan one still names the tier that earns it.
+    // ⛳ THE TIER IS DERIVED, NOT TYPED (2026-09-05). This read `/with Ripple, on
+    // Pro/i`, and it broke on the merge that brought the find-ideas split —
+    // which changes what `recommendPlan` returns for these defaults. A literal
+    // tier here is the same class of bug as a literal rate: it keeps passing
+    // until the recommender moves, then fails for a reason that has nothing to
+    // do with what this case is about. Its two siblings (:493, :670) already
+    // derive it the same way.
     expect(container.textContent).toMatch(/before Ripple/i);
+    expect(container.textContent).toMatch(
+      new RegExp(`with Ripple, on ${tierName(rec.recommended)}`, "i"),
+    );
+    // ⛔ THE DELETED SECTION IS GONE, NOT RENAMED.
+    expect(container.querySelector("[data-flow-money]")).toBeNull();
+    expect(container.textContent).not.toMatch(/What that pays/i);
+    /*
+     * ⛔ NOT "count every `$` in the container" — that was tried and it reads
+     * 6, because the ten QUESTION screens are still mounted (hidden + inert)
+     * and one of them is the base-pay control the visitor set. A count over
+     * the whole tree is a test about the DOM's shape, not about this beat.
+     */
   });
   it("⬅️ THE HERO IS THE VIDEO JUMP NOW, and the money still names its plan", () => {
     /*
@@ -1797,9 +1846,23 @@ describe("the store carries BOTH halves, and the parent is handed both", () => {
     expect(recommendPlan(saved.needs, saved.answers).needs.posted).toBe(
       10 * DAYS_PER_MONTH,
     );
-    // And the beat that prints "Today" prints the same number.
+    // And the beat prints the same volume back at them.
+    /*
+     * ⬅️ RETARGETED 2026-09-05, AND THE CLAIM IS UNCHANGED. It read
+     * `/You make 10 videos a day today/`; the beat's before-figure is MONEY
+     * now (owner: *"this should be talking about money not videos"*), so the
+     * same "one volume, theirs" property is asserted through the figure that
+     * volume produces. ⛔ Ten a day at their own base pay, never a literal:
+     * a hard-coded "$7,500" here would pass a beat that quoted five a day at
+     * double the base pay.
+     */
     expect(
-      screen.getByText(/You make 10 videos a day today/i),
+      screen.getByText(
+        formatMoney(
+          computeEarningsFlow({ ...FLOW_DEFAULTS, videosPerDay: 10 })
+            .monthlyBasePay,
+        ),
+      ),
     ).toBeInTheDocument();
   });
 });

@@ -16,7 +16,7 @@
  * may invent a number.
  */
 import { useCallback, useEffect, useState } from "react";
-import { CREDITS_CHANGED_EVENT } from "./topup-return";
+import { CREDITS_CHANGED_EVENT } from "./credits-changed";
 
 /** Mirrors `CreditBalanceResponse` in app/api/credits/balance/route.ts. */
 export type CreditBalanceView =
@@ -90,12 +90,17 @@ export function useCreditBalance(
   }, [provided]);
 
   /**
-   * Catch up when something else in the app moves the balance — today the
-   * Stripe top-up return (`TopupReturnCelebration`), which polls until the
-   * webhook lands and then announces it. Every self-fetching surface listens,
-   * so the sidebar readout cannot sit on a stale number while the celebration
-   * on the same page names a new one. A `provided` balance is owned by its
-   * caller and is left alone.
+   * Catch up when something else in the app moves the balance. Every
+   * self-fetching surface listens, so the sidebar readout cannot sit on a
+   * stale number while another surface on the same page names a new one. A
+   * `provided` balance is owned by its caller and is left alone.
+   *
+   * ⚠️ SPENDS FIRE THIS TOO, SINCE 2026-09-06. This used to be a
+   * top-up-only channel — `TopupReturnCelebration` polling until the Stripe
+   * webhook landed was the ONE dispatcher — so a DEBIT never reached any
+   * readout at all. The owner scheduled a boosted post, was charged 2 credits,
+   * and the sidebar kept reading 500 until a hard reload. See
+   * `components/credits/credits-changed.ts` for the door and its callers.
    */
   useEffect(() => {
     if (provided !== undefined) return;

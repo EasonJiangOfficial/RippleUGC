@@ -104,6 +104,29 @@ import {
 /** Rows one tick may settle. The token and the sheet read are minted ONCE. */
 const WRITEBACK_BATCH = 50;
 
+/**
+ * Ceiling on the ANSWERED-row id list built from the sheet (see the second
+ * pass in {@link syncStaffPublishedHandoffs}). Ten batches: high enough that a
+ * real backlog is drained in a handful of ticks, low enough that a sheet with
+ * thousands of stale answered rows cannot build a pathological `IN (…)`.
+ */
+const ANSWERED_LOOKUP_LIMIT = WRITEBACK_BATCH * 10;
+
+/** The columns the settle needs, written once and used by both scan passes. */
+const WRITEBACK_POST_SELECT = {
+  id: true,
+  status: true,
+  scheduledAt: true,
+  targets: {
+    select: {
+      id: true,
+      status: true,
+      connectedAccountId: true,
+      connectedAccount: { select: { platform: true, username: true } },
+    },
+  },
+} as const;
+
 /** Bounded id sample folded into an alert. The `count` carries the true total. */
 const ALERT_SAMPLE_IDS = 20;
 
@@ -137,11 +160,13 @@ export const WRITEBACK_OVERDUE_MS = 6 * 60 * 60 * 1000;
  * PENDING_APPROVAL means it was never released. FAILED/PUBLISHING mean Ripple's
  * own rail touched it and a human must untangle the two.
  */
-const SETTLEABLE_POST_STATUSES = new Set<string>([
+export const SETTLEABLE_POST_STATUS_LIST = [
   "SCHEDULED",
   "PUBLISHED",
   "PARTIALLY_PUBLISHED",
-]);
+] as const;
+
+const SETTLEABLE_POST_STATUSES = new Set<string>(SETTLEABLE_POST_STATUS_LIST);
 
 /**
  * Platforms the writeback may mint a `PlatformPost` for.
@@ -428,28 +453,34 @@ export async function syncStaffPublishedHandoffs(
 
   const writtenWhere = { publishHandoff: "SHEET_WRITTEN" as const };
 
+  // ═══ A POST THE CREATOR CALLED OFF IS NOT WAITING ON STAFF ═══════════════
+  // (2026-09-05, boosted-writeback-04.) Nothing in the repo ever writes
+  // `publishHandoff` back — lib/sheets/handoff-recovery.ts says so in as many
+  // words — so a CANCELLED / DELETED / re-held post keeps SHEET_WRITTEN
+  // forever. Unfiltered, each one permanently occupied one of the fifty slots
+  // in the scan below AND was counted under SHEET_WRITEBACK_OVERDUE ("the
+  // post_link column is still empty"), which is a WARN about a post nobody is
+  // waiting for. Its sheet row was already marked RETRACTED by the exit path.
+  //
+  // ⛔ THIS IS NOT A WAY TO STOP HEARING ABOUT ONE. The answered-row pass
+  // further down carries NO status filter, so the moment a staff member
+  // actually fills post_link on a retracted row it is still scanned, still
+  // refused, and still alerted.
+  const settleableWhere = {
+    ...writtenWhere,
+    status: { in: [...SETTLEABLE_POST_STATUS_LIST] },
+  };
+
   // Oldest slot first: the rows most likely to have been published, and the
   // ones whose silence matters most. Bounded, so a permanently-stuck row
   // (staff will never publish a cancelled post) cannot consume the whole tick —
   // it does keep its slot in the window, which is why it is ALERTED rather than
   // merely counted.
   const written = await prisma.scheduledPost.findMany({
-    where: writtenWhere,
+    where: settleableWhere,
     orderBy: { scheduledAt: "asc" },
     take: WRITEBACK_BATCH,
-    select: {
-      id: true,
-      status: true,
-      scheduledAt: true,
-      targets: {
-        select: {
-          id: true,
-          status: true,
-          connectedAccountId: true,
-          connectedAccount: { select: { platform: true, username: true } },
-        },
-      },
-    },
+    select: WRITEBACK_POST_SELECT,
   });
 
   if (written.length === 0) {
@@ -511,7 +542,55 @@ export async function syncStaffPublishedHandoffs(
     return result;
   }
 
-  for (const post of written) {
+  // ═══ THE SECOND PASS: EVERY ROW STAFF HAVE ACTUALLY ANSWERED ═════════════
+  // (2026-09-05, boosted-writeback-05.) The scan above is 50 rows ordered by
+  // slot, and NOTHING removes a row it can never settle. Fifty rows that are
+  // permanently unsettleable — never appended, cancelled, or (before the
+  // identity fix) key-mismatched — therefore occupied all fifty slots and
+  // starved every newer staff-published post FOREVER: measured at 5 ticks,
+  // scanned=50 settled=0 each time, and the fresh answered row settled on the
+  // very next tick once the fifty were deleted.
+  //
+  // The sheet read above already holds every row, so the answered set is free.
+  // Anything a human has actually filled in is fetched by ID and settled this
+  // tick regardless of how much older rubbish sits in front of it.
+  //
+  // ⛔ NO STATUS FILTER HERE, ON PURPOSE. A row a staff member answered for a
+  // CANCELLED post is a real incident, and this is the pass that still finds
+  // it and refuses it loudly (SHEET_WRITEBACK_ROW_REJECTED).
+  const scannedIds = new Set(written.map((p) => p.id));
+  const answeredIds = [
+    ...new Set(
+      [...staffRows.value.values()]
+        .filter((row) => row.postLink.length > 0)
+        .map((row) => row.postId),
+    ),
+  ]
+    .filter((id) => !scannedIds.has(id))
+    // ponytail: bounded so a sheet with thousands of stale answered rows
+    // cannot build an unbounded `IN` list. Progress is still guaranteed —
+    // every row this pass settles leaves SHEET_WRITTEN permanently.
+    .slice(0, ANSWERED_LOOKUP_LIMIT);
+
+  const answered =
+    answeredIds.length === 0
+      ? []
+      : await prisma.scheduledPost.findMany({
+          where: { ...writtenWhere, id: { in: answeredIds } },
+          orderBy: { scheduledAt: "asc" },
+          take: WRITEBACK_BATCH,
+          select: WRITEBACK_POST_SELECT,
+        });
+
+  // De-duplicated: a mocked or racing `findMany` must never hand the same post
+  // to the settle twice in one tick.
+  const seen = new Set<string>();
+  const scanSet = [...written, ...answered].filter((post) =>
+    seen.has(post.id) ? false : (seen.add(post.id), true),
+  );
+  result.scanned = scanSet.length;
+
+  for (const post of scanSet) {
     const row = staffRows.value.get(handoffSheetRowKey(post.id, post.scheduledAt));
     if (!row) {
       // Keyed on (post id, scheduled-for), exactly like the recovery sweep: a
@@ -568,7 +647,10 @@ export async function syncStaffPublishedHandoffs(
   // to it mid-tick. Windowed on the slot so a post whose time has not come yet
   // is never called overdue.
   result.overdue = await prisma.scheduledPost.count({
-    where: { ...writtenWhere, scheduledAt: { lte: new Date(now - WRITEBACK_OVERDUE_MS) } },
+    where: {
+      ...settleableWhere,
+      scheduledAt: { lte: new Date(now - WRITEBACK_OVERDUE_MS) },
+    },
   });
 
   await alertWritebackRejections(result, now);
@@ -681,35 +763,69 @@ async function settleOneStaffPublishedPost(
   }
 
   // ── 2. Tracking. Mint on every MINTABLE platform, including Instagram. ──
-  // Every claimed target lands in exactly one bucket: minted, not mintable
-  // (unknown platform), or untracked ON A PLATFORM THAT SHOULD HAVE BEEN
-  // TRACKED — the real gap audit 2.5 flags.
+  //
+  // ═══ THE MINT SET IS RE-DERIVED FROM THE DATABASE, NOT FROM `claimed` ════
+  // (2026-09-05, boosted-writeback-08.) It used to be exactly `claimed` — the
+  // targets THIS pass won the CAS on. That made the settle re-entrant only up
+  // to the marker: a process that died AFTER the per-target CAS (target
+  // PUBLISHED, platformPostId written) and BEFORE this loop left a post whose
+  // next tick claimed ZERO targets, minted nothing, recomputed the parent and
+  // flipped the marker to SHEET_PUBLISHED — out of the scan set forever. The
+  // post was live in Ripple with no PlatformPost: no views, no earnings, and
+  // only a PUBLISHED_UNTRACKED alert to say so. The module docblock promised
+  // that re-entry was a harmless no-op; it was not.
+  //
+  // Asking the DATABASE "which target is PUBLISHED, carries a platform post
+  // id, and still has no PlatformPost?" answers for BOTH cases in one query
+  // and needs no extra bookkeeping: this pass's own claims wrote that id a few
+  // lines above, and a crashed pass's claims wrote it on an earlier tick.
+  // `platformPost: { is: null }` is the same predicate
+  // `checkUntrackedPublishedPosts` alerts on, so what the alert would report is
+  // exactly what this now repairs.
   let minted = 0;
   const excludedPlatforms = new Set<string>();
   const untracked: { platform: string; reason: string }[] = [];
-  for (const { target, url } of claimed) {
+  for (const { target } of claimed) {
     if (!MINTABLE_PLATFORMS.has(target.platform)) {
       excludedPlatforms.add(target.platform);
-      continue;
     }
-    if (!url?.platformPostId) {
-      untracked.push({
-        platform: target.platform,
-        reason: "no post_link could be matched to this account",
-      });
-      continue;
-    }
+  }
+
+  const toMint = await prisma.postTarget.findMany({
+    where: {
+      scheduledPostId: post.id,
+      status: "PUBLISHED",
+      platformPostId: { not: null },
+      platformPost: { is: null },
+      connectedAccount: {
+        platform: { in: [...MINTABLE_PLATFORMS] as Platform[] },
+      },
+    },
+    select: {
+      id: true,
+      connectedAccountId: true,
+      platformPostId: true,
+      connectedAccount: { select: { platform: true } },
+    },
+  });
+
+  for (const target of toMint) {
+    const platform = target.connectedAccount.platform;
     try {
       await trackPublishedPost({
         postTargetId: target.id,
         connectedAccountId: target.connectedAccountId,
-        platform: target.platform as Platform,
-        platformPostId: url.platformPostId,
+        platform: platform as Platform,
+        platformPostId: target.platformPostId as string,
         // Caption is owned by the feed sync on an existing row; on a fresh mint
         // we have nothing better than "unknown" and a wrong caption is worse.
         caption: null,
         mediaUrl: null,
-        permalinkUrl: url.url,
+        // The permalink is only in hand when THIS pass matched the URL to the
+        // target. On a crash re-entry the cell is still in `assigned` (it is
+        // built from every target, not only the claimable ones); if it somehow
+        // is not, a null permalink is honest — the id is what earnings join on.
+        permalinkUrl: assigned.get(target.id)?.url ?? null,
         postedAt: publishedAt,
       });
       minted += 1;
@@ -723,12 +839,26 @@ async function settleOneStaffPublishedPost(
           `PlatformPost mint failed —`,
         message,
       );
-      untracked.push({ platform: target.platform, reason: `mint failed: ${message}` });
+      untracked.push({ platform, reason: `mint failed: ${message}` });
     }
   }
 
-  // ── 3. The paper trail — only when THIS pass did the publishing. ──────────
-  if (claimed.length > 0) {
+  // A target this pass PUBLISHED on a mintable platform that no post_link
+  // could be matched to never reaches the query above (it has no id), so it is
+  // reported here — the real gap audit 2.5 flags.
+  for (const { target, url } of claimed) {
+    if (!MINTABLE_PLATFORMS.has(target.platform)) continue;
+    if (url?.platformPostId) continue;
+    untracked.push({
+      platform: target.platform,
+      reason: "no post_link could be matched to this account",
+    });
+  }
+
+  // ── 3. The paper trail — when THIS pass published, or repaired tracking. ──
+  // `minted > 0` with `claimed.length === 0` is the crash re-entry above: the
+  // publish happened on an earlier tick and this tick fixed what it left.
+  if (claimed.length > 0 || minted > 0) {
     await prisma.postLog
       .create({
         data: {
@@ -987,8 +1117,11 @@ async function alertWritebackOverdue(
   }
   const sampleIds = sampleIdsOf(
     await prisma.scheduledPost.findMany({
+      // Same predicate as the count above, or the sample names posts the
+      // count did not include.
       where: {
         publishHandoff: "SHEET_WRITTEN",
+        status: { in: [...SETTLEABLE_POST_STATUS_LIST] },
         scheduledAt: { lte: new Date(now - WRITEBACK_OVERDUE_MS) },
       },
       orderBy: { scheduledAt: "asc" },

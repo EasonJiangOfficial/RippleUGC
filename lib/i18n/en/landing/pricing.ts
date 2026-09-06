@@ -656,26 +656,27 @@ export const landingPricing = {
   // the JUMP IN VIDEOS, in their own numbers, and the money follows it instead
   // of leading it.
   //
-  // ⚠️ `{low}`/`{high}` ARE ALREADY CAPPED BY WHAT MAX MAY POST. See
-  // `growthBand` in components/pricing/flow/recommend.ts: a day that scales
-  // past `PLAN_LIMITS.max.postsPerDay` gets `flow.jump.heroCapped` and the
-  // reason, rather than a promise no plan can publish.
-  "flow.jump.today": "You make {videos} videos a day today.",
-  // ⛳ ONE NUMBER, AND IT IS A CALCULATION (2026-09-04, second ruling).
-  // It read "With Ripple you could make {low} to {high}", where low and high
-  // were the stated day times 2 and times 4. Owner: *"is the 10-20 number the
-  // calculation or is the amount you set as default? You shouldnt use default
-  // numbers, use calculations from the quesitons"*, then: *"for the typeform
-  // are you calculating how many more posts they could make with pro and max
-  // by using their recording time, and then subtracting their editing time,
-  // warmup time, inspo time since ripple covers it?"*
-  // `{videos}` is now `computePlanVideoDay(answers, plan).videosPerDay`: their
-  // own daily time budget, spent on a video that costs them only what this
-  // plan does not automate, capped at what the plan may publish. `{plan}` is
-  // the recommended tier and is NEVER Lite.
-  // ⬅️ `flow.jump.heroCapped` DELETED with the band it belonged to. When the
-  // cap binds, `{videos}` IS the cap and `flow.jump.cap` says whose it is.
-  "flow.jump.hero": "With {plan} you could make {videos} a day.",
+  // ⬅️ `flow.jump.today` AND `flow.jump.hero` DELETED 2026-09-05, AND THE BEAT
+  // DID NOT LOSE THEM — IT STOPPED SELLING THE WRONG UNIT.
+  //
+  // They read "You make {videos} videos a day today." and "With {plan} you
+  // could make {videos} a day." Owner, 2026-09-05, on that hero: *"this should
+  // be talking about money not videos"*. A UGC creator does not buy a video
+  // count, they buy what the count PAYS, and the model already held both
+  // figures (`monthlyBasePay` and `PlanVideoDay.monthlyEarningsOnPlan`).
+  //
+  // So the hero is the MONEY now, labelled by the two keys that already named
+  // exactly these two figures one section lower — `flow.reveal.eyebrow` for
+  // the before and `flow.reveal.withEyebrow` for the with-Ripple hero. ⛔ No
+  // new key was minted for a sentence that already existed on the page: the
+  // "What that pays" section that used to carry them is deleted (owner: *"also
+  // remove this section beucase it'll be stated up top how much potential
+  // money you could make with ripple"*), so the labels MOVED UP rather than
+  // being duplicated, and the four locales keep their existing translations.
+  //
+  // The VIDEO story is not lost: `flow.jump.videosHeading`'s graphic still
+  // draws the day against all three plans, and `flow.jump.cap` still names the
+  // posting limit in videos when it is what held the money down.
   "flow.jump.cap":
     "{cap} a day is {plan}'s posting limit, and we will not promise a number no plan can publish.",
   // Shown INSTEAD of the hero when filming came back as zero minutes. Filming
@@ -707,7 +708,14 @@ export const landingPricing = {
     "One video takes you {today} minutes today. On {plan} it takes {planMinutes}.",
 
   // ── BEAT ONE, GRAPHIC (b): videos a day ────────────────────────────────
-  "flow.jump.videosHeading": "Videos a day",
+  // ⛳ REWORDED 2026-09-05 TO THE OWNER'S OWN WORDS: *"Amount of videos you
+  // make a day"*. It was "Videos a day", which named the AXIS rather than the
+  // question the graphic answers, and read as a column header on a chart that
+  // has no columns of that name. ⚠️ The heading is no longer an ALL-CAPS mono
+  // eyebrow either — see `GraphicHeading` in components/pricing/flow/
+  // graphics.tsx: a sentence-shaped label set in micro caps reads as a legend,
+  // which is the form the owner asked us to leave behind.
+  "flow.jump.videosHeading": "Amount of videos you make a day",
   // On a column whose figure was held down by that plan's own posting limit.
   "flow.jump.capMark": "Capped at {cap}",
   "flow.jump.hoursBack": "{hours} hours back a month.",
@@ -720,7 +728,11 @@ export const landingPricing = {
   // `{count}` is their own per-deal rate applied to the day the plan gets them
   // to, capped at that tier's campaign limit. ⛔ The owner's "3 vids a day" is
   // an illustration of the SHAPE; the rate is theirs, never a constant.
-  "flow.jump.dealsHeading": "UGC deals you could run",
+  // ⛳ REWORDED 2026-09-05 TO THE OWNER'S OWN WORDS: *"UGC deals you can
+  // handle"*. "could run" is the conditional the rest of this beat spent two
+  // rounds removing; the graphic under it is a capacity, and capacity is
+  // something you HANDLE.
+  "flow.jump.dealsHeading": "UGC deals you can handle",
   // ⚠️ "Room for {n} more", NOT "{n} more deals". English needs a plural for
   // the noun and this catalogue has no plural machinery, so a count of one
   // printed "1 more deals with Pro" in the first capture. The noun moves to
@@ -765,7 +777,13 @@ export const landingPricing = {
   // sentence restating two figures the reader could already see ("That is
   // {today} a month today. At {low} a day it is {lowMoney}..."). Two big
   // figures side by side ARE the comparison; the sentence was the third copy.
-  "flow.jump.moneyHeading": "What that pays",
+  // ⬅️ AND `flow.jump.moneyHeading` ("What that pays") DELETED 2026-09-05 WITH
+  // THE WHOLE SECTION UNDER IT. Owner: *"also remove this section beucase
+  // it'll be stated up top how much potential money you could make with
+  // ripple"*. The two figures it headed are the beat's HERO now, so the
+  // section was a second, smaller print of the number at the top of the same
+  // screen. ⛔ Do not re-add it: `flow.reveal.eyebrow` and
+  // `flow.reveal.withEyebrow` are the labels, and they live on the hero.
 
   // ── BEAT THREE: the billing interval, back on the cards ────────────────
   // Owner, 2026-09-04: *"Also I don't see the yearly toggle to get to the

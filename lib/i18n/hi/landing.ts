@@ -466,10 +466,6 @@ export const landing = {
     "कौन सा प्लान फिट है",
   "flow.result.next.cards":
     "सभी प्लान देखें",
-  "flow.jump.today":
-    "आज आप दिन में {videos} वीडियो बनाते हैं.",
-  "flow.jump.hero":
-    "{plan} के साथ आप रोज़ {videos} बना सकते हैं.",
   "flow.jump.cap":
     "रोज़ {cap} {plan} की पोस्टिंग सीमा है, और हम ऐसा कोई नंबर नहीं बताएँगे जो कोई प्लान पोस्ट न कर सके.",
   "flow.plan.diagram.video":
@@ -550,8 +546,6 @@ export const landing = {
   "flow.jump.editedNone":
     "आपने एडिटिंग नहीं माँगी, इसलिए यह आपके पास रहती है. जब चाहें, {plan} आपके लिए एडिट करता है.",
   "flow.jump.asked": "{count} माँगे",
-  "flow.jump.moneyHeading":
-    "इससे कितना बनता है",
   "flow.cards.lead":
     "आपके महीने के लिए हमने {plan} चुना है. यहाँ तीनों हैं.",
   "flow.cards.billedYearly":

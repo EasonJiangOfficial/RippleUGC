@@ -55,6 +55,18 @@ export default defineConfig({
       // existing MOCK-based unit test that shares the `.integration.test.ts`
       // suffix and must stay in the unit suite. See docs/integration-tests.md.
       'integration/**',
+      // THE HUNT SUITE. `__tests__/qa/**` is where each hunter writes the test
+      // that NAMES its finding, and a finding's test is RED until the fix
+      // lands — by design. Collected here, the branch would be permanently red
+      // and the local gate would stop meaning anything: every agent that
+      // touched it would first have to disprove that the red was theirs.
+      //
+      // They run under `vitest.qa.config.ts`, which includes ONLY this
+      // directory and is otherwise byte-for-byte the same config (same setup
+      // file, same pool, same alias), so a hunt test cannot pass there and fail
+      // here for a reason that is about tooling. Guarded by
+      // `__tests__/qa-hunt-suite-split.test.ts`.
+      '__tests__/qa/**',
     ],
     setupFiles: ['./vitest.setup.ts'],
   },

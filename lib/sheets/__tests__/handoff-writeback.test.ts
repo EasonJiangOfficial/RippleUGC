@@ -133,9 +133,12 @@ function sheetRow(
     scheduledAt?: Date;
     handedOffAt?: string;
     postLink?: string;
+    /** Omit `slot_utc` — a row appended before 2026-09-05. */
+    legacy?: boolean;
   } = {},
 ): string[] {
-  const { postDate, postTimeEt } = utcToEtCells(over.scheduledAt ?? SLOT);
+  const at = over.scheduledAt ?? SLOT;
+  const { postDate, postTimeEt } = utcToEtCells(at);
   const values: Record<string, string> = {
     submitted_at: "",
     creator_name: "Ozzy",
@@ -154,6 +157,10 @@ function sheetRow(
     hashtags: "",
     ripple_status: "",
     handed_off: over.handedOffAt ?? "2026-08-01T10:00:00.000Z",
+    // The row's exact identity cell (AD). `legacy: true` omits it, which is
+    // every row already in the owner's sheet — those still match through the
+    // minute-truncated ET pair. See handoff-writer.ts's `readHandoffRowIdentity`.
+    slot_utc: over.legacy ? "" : at.toISOString(),
   };
   return HANDOFF_SHEET_HEADER_ROW.map((name) => values[name] ?? "");
 }
@@ -162,6 +169,31 @@ const HEADER_ROW = [...HANDOFF_SHEET_HEADER_ROW];
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const ORIGINAL_ENV = { ...process.env };
+
+/** Rows `checkUntrackedPublishedPosts` finds. See the beforeEach for why. */
+let untrackedQueryRows: unknown[] = [];
+/** Rows the settle's MINT SET query finds. See the beforeEach for why. */
+let mintSetRows: unknown[] = [];
+
+function stubUntrackedQuery(rows: unknown[]): void {
+  untrackedQueryRows = rows;
+}
+
+/**
+ * What the database holds AFTER the per-target CAS: PUBLISHED, carrying a
+ * platform post id, with no PlatformPost yet. Exactly the rows the settle's
+ * mint set selects.
+ */
+function stubMintSet(
+  rows: { id: string; connectedAccountId: string; platformPostId: string; platform: string }[],
+): void {
+  mintSetRows = rows.map((r) => ({
+    id: r.id,
+    connectedAccountId: r.connectedAccountId,
+    platformPostId: r.platformPostId,
+    connectedAccount: { platform: r.platform },
+  }));
+}
 
 function configure(env: Record<string, string | undefined>): void {
   for (const [k, v] of Object.entries(env)) {
@@ -212,9 +244,22 @@ beforeEach(() => {
   db.scheduledPost.updateMany.mockResolvedValue({ count: 1 });
   db.postTarget.updateMany.mockResolvedValue({ count: 1 });
   db.postTarget.count.mockResolvedValue(1);
-  // The durable untracked-check finds nothing by default in every test that
-  // doesn't specifically opt in — see the dedicated describe block below.
-  db.postTarget.findMany.mockResolvedValue([]);
+  // ═══ `postTarget.findMany` ANSWERS TWO DIFFERENT QUESTIONS ══════════════
+  // and the mock has to keep them apart, because a test that stubs one would
+  // otherwise silently answer the other:
+  //   · NO `scheduledPostId` in the where -> `checkUntrackedPublishedPosts`,
+  //     the DURABLE cumulative alert query (its own describe block below);
+  //   · `scheduledPostId` in the where    -> the settle's MINT SET, re-derived
+  //     from the database rather than from `claimed`, so a crash between the
+  //     per-target CAS and the mint is repaired on re-entry
+  //     (boosted-writeback-08).
+  // Both find nothing by default; a test opts in with the helpers above.
+  untrackedQueryRows = [];
+  mintSetRows = [];
+  db.postTarget.findMany.mockImplementation(
+    async (args: { where?: { scheduledPostId?: string } } = {}) =>
+      args?.where?.scheduledPostId ? mintSetRows : untrackedQueryRows,
+  );
   db.postLog.create.mockResolvedValue({ id: "log-1" });
   shared.recompute.mockResolvedValue(null);
   shared.track.mockResolvedValue({ platformPostRowId: "pp-1" });
@@ -229,8 +274,11 @@ afterEach(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("the sheet's column contract — the header the owner already typed", () => {
-  it("matches the live 29-column header exactly, appended columns last", () => {
-    expect(HEADER_ROW).toHaveLength(29);
+  it("matches the live 30-column header exactly, appended columns last", () => {
+    // MOVED 2026-09-05 (29 -> 30): `slot_utc` at AD is the row's exact
+    // identity cell — see handoff-writer.ts's header docblock and the
+    // boosted-writeback-02 fall-back-hour case it closes.
+    expect(HEADER_ROW).toHaveLength(30);
     expect((HEADER_ROW as readonly string[]).includes("creator_email")).toBe(false);
     expect(HEADER_ROW.slice(0, 12)).toEqual([
       "submitted_at",
@@ -260,10 +308,10 @@ describe("the sheet's column contract — the header the owner already typed", (
     ]);
   });
 
-  it("widens the read to A:AE so a duplicate leftover creator_email cannot hide handed_off", () => {
-    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:AE");
-    expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:M");
-    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:AE");
+  it("widens the read to A:AF so a duplicate leftover creator_email cannot hide handed_off", () => {
+    expect(handoffSheetWritebackRange("Scheduled")).toBe("Scheduled!A:AF");
+    expect(handoffSheetIdentityRange("Scheduled")).toBe("Scheduled!H:AD");
+    expect(handoffSheetWritebackRange("Fulfilment")).toBe("Fulfilment!A:AF");
   });
 });
 
@@ -292,7 +340,14 @@ describe("syncStaffPublishedHandoffs — the empty world (every environment toda
   it("scans ONLY SHEET_WRITTEN — the terminal state leaves the set forever", async () => {
     await syncStaffPublishedHandoffs(NOW);
     const args = db.scheduledPost.findMany.mock.calls[0][0];
-    expect(args.where).toEqual({ publishHandoff: "SHEET_WRITTEN" });
+    // MOVED 2026-09-05 (boosted-writeback-04): the batch also refuses a status
+    // this sweep could never settle. Nothing ever writes `publishHandoff` back,
+    // so a CANCELLED / re-held post keeps SHEET_WRITTEN forever and used to
+    // hold one of the fifty slots — and be counted under OVERDUE — permanently.
+    expect(args.where).toEqual({
+      publishHandoff: "SHEET_WRITTEN",
+      status: { in: ["SCHEDULED", "PUBLISHED", "PARTIALLY_PUBLISHED"] },
+    });
     expect(args.orderBy).toEqual({ scheduledAt: "asc" });
     expect(args.take).toBeGreaterThan(0);
   });
@@ -327,6 +382,16 @@ describe("syncStaffPublishedHandoffs — the happy path closes the loop", () => 
 
   it("mints the PlatformPost so views and earnings start tracking", async () => {
     stubToken();
+    // What the CAS a few lines earlier leaves behind, and what the mint set
+    // therefore selects.
+    stubMintSet([
+      {
+        id: "target-1",
+        connectedAccountId: "acct-1",
+        platformPostId: "7412345678901234567",
+        platform: "TIKTOK",
+      },
+    ]);
     stubRead([
       HEADER_ROW,
       sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/7412345678901234567" }),
@@ -726,6 +791,254 @@ describe("syncStaffPublishedHandoffs — silence is also a failure", () => {
 
 // ─── The pure decoders, exercised directly ──────────────────────────────────
 
+// ─── THE SCAN SET, AND WHAT IT MUST NEVER LET HAPPEN ───────────────────────
+
+/**
+ * ⛳ boosted-writeback-05 — FIFTY PERMANENTLY-UNSETTLEABLE ROWS STARVED EVERY
+ * NEWER STAFF-PUBLISHED POST, FOREVER.
+ *
+ * The scan is `WRITEBACK_BATCH` rows ordered by slot, and nothing removed a
+ * row it could never settle. Measured on the lane: 50 SHEET_WRITTEN rows 40
+ * days old that were never appended to the sheet, plus ONE fresh row a staff
+ * member had answered — five ticks, `scanned=50 settled=0` each time, and the
+ * fresh row settled on the very next tick once the fifty were deleted. The
+ * creator saw "In progress" forever with no signal at all.
+ *
+ * The fix costs nothing extra: the sheet read this sweep ALREADY makes holds
+ * every answered row, so a second, id-targeted query settles them regardless
+ * of how much older rubbish sits in front.
+ */
+describe("the scan set — an unsettleable row can never starve an answered one", () => {
+  beforeEach(() => configure(FULL_ENV));
+
+  /** Fifty SHEET_WRITTEN rows whose slot is ancient and whose row never existed. */
+  function starvingBatch() {
+    return Array.from({ length: 50 }, (_, i) =>
+      writtenPost({
+        id: `stuck-${i}`,
+        scheduledAt: new Date(SLOT.getTime() - (50 - i) * 86_400_000),
+        targets: [
+          {
+            id: `stuck-t-${i}`,
+            status: "SCHEDULED",
+            connectedAccountId: `stuck-a-${i}`,
+            connectedAccount: { platform: "TIKTOK", username: `stuck_${i}` },
+          },
+        ],
+      }),
+    );
+  }
+
+  it("settles the answered row on the SAME tick fifty older rows fill the batch", async () => {
+    db.scheduledPost.findMany
+      .mockResolvedValueOnce(starvingBatch()) // the time-ordered batch: all 50 missing
+      .mockResolvedValueOnce([writtenPost()]); // the answered set, found by id
+    stubToken();
+    stubRead([
+      HEADER_ROW,
+      sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/7412345678901234567" }),
+    ]);
+
+    const result = await syncStaffPublishedHandoffs(NOW);
+
+    expect(result.missingFromSheet).toBe(50);
+    expect(result.settledIds).toEqual(["post-1"]);
+  });
+
+  it("asks for the answered rows BY ID, with NO status filter and nothing already scanned", async () => {
+    db.scheduledPost.findMany
+      .mockResolvedValueOnce(starvingBatch())
+      .mockResolvedValueOnce([writtenPost()]);
+    stubToken();
+    stubRead([
+      HEADER_ROW,
+      sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/7412345678901234567" }),
+      // Already in the batch above — must NOT be asked for a second time.
+      sheetRow({ postId: "stuck-3", postLink: "https://www.tiktok.com/@x/video/1" }),
+      // Answered but blank on another row — not an answer, not looked up.
+      sheetRow({ postId: "quiet-1", postLink: "" }),
+    ]);
+
+    await syncStaffPublishedHandoffs(NOW);
+
+    const second = db.scheduledPost.findMany.mock.calls[1][0];
+    expect(second.where).toEqual({
+      publishHandoff: "SHEET_WRITTEN",
+      id: { in: ["post-1"] },
+    });
+    // ⛔ NO status filter on THIS query on purpose: a staff member answering a
+    // row for a post the creator CANCELLED is a real incident, and this is the
+    // pass that still finds it, refuses it and alerts.
+    expect(second.where).not.toHaveProperty("status");
+  });
+
+  it("makes NO second query at all when nothing in the sheet is answered", async () => {
+    db.scheduledPost.findMany.mockResolvedValueOnce([writtenPost()]);
+    stubToken();
+    stubRead([HEADER_ROW, sheetRow({ postLink: "" })]);
+
+    await syncStaffPublishedHandoffs(NOW);
+
+    expect(db.scheduledPost.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("settles a post exactly once when both passes return it", async () => {
+    // The realistic overlap: the answered row is ALSO young enough to be in
+    // the time-ordered batch. A second settle would email the creator twice.
+    db.scheduledPost.findMany.mockResolvedValue([writtenPost()]);
+    stubToken();
+    stubRead([
+      HEADER_ROW,
+      sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/7412345678901234567" }),
+    ]);
+
+    const result = await syncStaffPublishedHandoffs(NOW);
+
+    expect(result.settledIds).toEqual(["post-1"]);
+    expect(result.scanned).toBe(1);
+    expect(shared.recompute).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * ⛳ boosted-writeback-04 — a post the creator called off is not waiting on
+   * staff. Nothing writes `publishHandoff` back, so it keeps SHEET_WRITTEN for
+   * good and was counted under SHEET_WRITEBACK_OVERDUE ("the post_link column
+   * is still empty") on every tick, forever.
+   */
+  it("counts OVERDUE over settleable statuses only", async () => {
+    db.scheduledPost.findMany.mockResolvedValueOnce([writtenPost()]);
+    db.scheduledPost.count.mockResolvedValue(0);
+    stubToken();
+    stubRead([HEADER_ROW, sheetRow({ postLink: "" })]);
+
+    await syncStaffPublishedHandoffs(NOW);
+
+    expect(db.scheduledPost.count).toHaveBeenCalledWith({
+      where: {
+        publishHandoff: "SHEET_WRITTEN",
+        status: { in: ["SCHEDULED", "PUBLISHED", "PARTIALLY_PUBLISHED"] },
+        scheduledAt: { lte: new Date(NOW - WRITEBACK_OVERDUE_MS) },
+      },
+    });
+  });
+});
+
+/**
+ * ⛳ boosted-writeback-08 — RE-ENTRY AFTER A CRASH BETWEEN THE TARGET CLAIM
+ * AND THE MINT NEVER MINTED.
+ *
+ * The settle writes targets first and flips the marker last, and the module
+ * docblock promised that made re-entry a harmless no-op. It did not: a process
+ * that died after the per-target CAS left a post whose next tick claimed ZERO
+ * targets, so the mint loop — which iterated `claimed` — had nothing to do. It
+ * recomputed the parent and flipped the marker to SHEET_PUBLISHED anyway, out
+ * of the scan set FOREVER. The post was live in Ripple with no PlatformPost:
+ * no views, no earnings, and only an alert for a human to backfill by hand.
+ */
+describe("the settle is re-entrant END TO END, not only up to the marker", () => {
+  beforeEach(() => configure(FULL_ENV));
+
+  it("mints for a target a CRASHED pass already published", async () => {
+    db.scheduledPost.findMany.mockResolvedValue([
+      writtenPost({
+        // The crashed pass got this far: PUBLISHED, id written.
+        targets: [
+          {
+            id: "target-1",
+            status: "PUBLISHED",
+            connectedAccountId: "acct-1",
+            connectedAccount: { platform: "TIKTOK", username: "tt_handle" },
+          },
+        ],
+      }),
+    ]);
+    // Nothing left to claim — the CAS narrows to SCHEDULED.
+    db.postTarget.updateMany.mockResolvedValue({ count: 0 });
+    db.postTarget.count.mockResolvedValue(1);
+    stubMintSet([
+      {
+        id: "target-1",
+        connectedAccountId: "acct-1",
+        platformPostId: "7412345678901234567",
+        platform: "TIKTOK",
+      },
+    ]);
+    stubToken();
+    stubRead([
+      HEADER_ROW,
+      sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/7412345678901234567" }),
+    ]);
+
+    const result = await syncStaffPublishedHandoffs(NOW);
+
+    expect(result.settled).toBe(1);
+    // THE INVARIANT: a PUBLISHED target carrying a platform post id is TRACKED.
+    expect(shared.track).toHaveBeenCalledWith(
+      expect.objectContaining({
+        postTargetId: "target-1",
+        platformPostId: "7412345678901234567",
+        // The permalink survives the crash because `assigned` is rebuilt from
+        // EVERY target on the row, not only the claimable ones.
+        permalinkUrl:
+          "https://www.tiktok.com/@tt_handle/video/7412345678901234567",
+      }),
+    );
+    // …and the repair is on the record, even though THIS pass published nothing.
+    expect(db.postLog.create).toHaveBeenCalled();
+  });
+
+  it("asks the DATABASE which targets need minting, not the in-memory claim list", async () => {
+    db.scheduledPost.findMany.mockResolvedValue([writtenPost()]);
+    stubToken();
+    stubRead([
+      HEADER_ROW,
+      sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/7412345678901234567" }),
+    ]);
+
+    await syncStaffPublishedHandoffs(NOW);
+
+    const mintQuery = db.postTarget.findMany.mock.calls
+      .map((c) => c[0])
+      .find((a) => a?.where?.scheduledPostId);
+    expect(mintQuery.where).toEqual({
+      scheduledPostId: "post-1",
+      status: "PUBLISHED",
+      platformPostId: { not: null },
+      // The same predicate the durable untracked ALERT fires on, so what it
+      // would report is exactly what this repairs.
+      platformPost: { is: null },
+      connectedAccount: {
+        platform: { in: ["TIKTOK", "YOUTUBE", "FACEBOOK", "INSTAGRAM"] },
+      },
+    });
+  });
+
+  it("a LEGACY sheet row (no slot_utc) still settles — the ET pair is the fallback", async () => {
+    db.scheduledPost.findMany.mockResolvedValue([writtenPost()]);
+    stubMintSet([
+      {
+        id: "target-1",
+        connectedAccountId: "acct-1",
+        platformPostId: "7412345678901234567",
+        platform: "TIKTOK",
+      },
+    ]);
+    stubToken();
+    stubRead([
+      HEADER_ROW,
+      sheetRow({
+        legacy: true,
+        postLink: "https://www.tiktok.com/@tt_handle/video/7412345678901234567",
+      }),
+    ]);
+
+    const result = await syncStaffPublishedHandoffs(NOW);
+
+    expect(result.settledIds).toEqual(["post-1"]);
+    expect(result.missingFromSheet).toBe(0);
+  });
+});
+
 describe("parseStaffPostUrls", () => {
   it("extracts the platform post id from each supported permalink shape", () => {
     const parsed = parseStaffPostUrls(
@@ -820,6 +1133,14 @@ describe("INSTAGRAM is published AND minted — staff-published IG is tracked", 
       }),
     ]);
     stubToken();
+    stubMintSet([
+      {
+        id: "target-ig",
+        connectedAccountId: "acct-ig",
+        platformPostId: "DAbC-1xyz",
+        platform: "INSTAGRAM",
+      },
+    ]);
     stubRead([
       HEADER_ROW,
       sheetRow({ postLink: "https://www.instagram.com/reel/DAbC-1xyz/" }),
@@ -864,6 +1185,14 @@ describe("INSTAGRAM is published AND minted — staff-published IG is tracked", 
     ]);
     shared.track.mockRejectedValue(new Error("upstream mint failed"));
     stubToken();
+    stubMintSet([
+      {
+        id: "target-ig",
+        connectedAccountId: "acct-ig",
+        platformPostId: "DAbC-1xyz",
+        platform: "INSTAGRAM",
+      },
+    ]);
     stubRead([
       HEADER_ROW,
       sheetRow({ postLink: "https://www.instagram.com/reel/DAbC-1xyz/" }),
@@ -923,6 +1252,14 @@ describe("audit 2.5 — a staff publish with NO mintable tracking renders its ho
     db.scheduledPost.findMany.mockResolvedValue([writtenPost()]); // TikTok target
     shared.track.mockRejectedValue(new Error("upstream mint failed"));
     stubToken();
+    stubMintSet([
+      {
+        id: "target-1",
+        connectedAccountId: "acct-1",
+        platformPostId: "777",
+        platform: "TIKTOK",
+      },
+    ]);
     stubRead([
       HEADER_ROW,
       sheetRow({ postLink: "https://www.tiktok.com/@tt_handle/video/777" }),
@@ -970,7 +1307,7 @@ describe("SHEET_WRITEBACK_PUBLISHED_UNTRACKED — the DURABLE alert lifecycle (C
   });
 
   it("a tick that finds an untracked publish (durably, via the query) raises the alert", async () => {
-    db.postTarget.findMany.mockResolvedValue([
+    stubUntrackedQuery([
       { scheduledPostId: "post-9", connectedAccount: { platform: "TIKTOK" } },
     ]);
 
@@ -990,7 +1327,7 @@ describe("SHEET_WRITEBACK_PUBLISHED_UNTRACKED — the DURABLE alert lifecycle (C
     // resolve this code — while the durable query proves the post from an
     // earlier tick is STILL untracked.
     db.scheduledPost.findMany.mockResolvedValue([]);
-    db.postTarget.findMany.mockResolvedValue([
+    stubUntrackedQuery([
       { scheduledPostId: "post-9", connectedAccount: { platform: "TIKTOK" } },
     ]);
 
@@ -1008,7 +1345,7 @@ describe("SHEET_WRITEBACK_PUBLISHED_UNTRACKED — the DURABLE alert lifecycle (C
 
   it("clears itself once the post is genuinely tracked — the durable query finds nothing", async () => {
     db.scheduledPost.findMany.mockResolvedValue([]);
-    db.postTarget.findMany.mockResolvedValue([]); // backfilled / never untracked
+    stubUntrackedQuery([]); // backfilled / never untracked
 
     await syncStaffPublishedHandoffs(NOW);
 
@@ -1025,7 +1362,7 @@ describe("SHEET_WRITEBACK_PUBLISHED_UNTRACKED — the DURABLE alert lifecycle (C
     // `getHandoffSheetConfig()` would refuse before any Google call. The
     // durable check is DB-only and must not depend on the Sheet being
     // reachable at all.
-    db.postTarget.findMany.mockResolvedValue([
+    stubUntrackedQuery([
       { scheduledPostId: "post-9", connectedAccount: { platform: "YOUTUBE" } },
     ]);
 

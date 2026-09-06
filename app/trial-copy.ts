@@ -180,6 +180,57 @@ export function trialProgressFraction(daysLeft: number): number {
 }
 
 /**
+ * ═══ THE SAME TRIAL, BEFORE THE CLOCK RUNS OUT ════════════════════════════
+ *
+ * {@link TRIAL_ENDED_HEADLINE} is only ever true AFTER the trial is over, and
+ * /pricing/decide rendered it for the WHOLE trial cohort — including a creator
+ * with seven days still to run, who is linked here from the sidebar and can
+ * simply type the URL. They were told their trial had ended and invited to
+ * pay, which is the sentence most likely to make somebody stop using access
+ * they still hold.
+ *
+ * The community cohort already had this fixed, and only the community cohort:
+ * `communityFundingEndsAt` switches that half of the page to the future tense
+ * and names the date (see {@link communityFundingEndingHeadline}). These are
+ * its trial twins, so one page has one rule.
+ *
+ * ⚠️ THE DATE IS A PARAMETER, like every other date in this file. It is the
+ * account's own `trial.trialEndsAt` off GET /api/user/plan, not a constant —
+ * every trial ends on a different day.
+ *
+ * ⛔ THE TENSE IS THE SERVER'S CALL, NOT A CLIENT CLOCK COMPARISON. The caller
+ * picks between these and the `_ENDED_` pair on `trial.trialExpired`, which is
+ * `isTrialOver` (lib/trial-gate.ts) — the same single authority the wall
+ * itself uses, so the headline and the gate can never disagree.
+ */
+export function trialEndsOnLabel(endsAt: Date): string {
+  // The account's own instant, so it is rendered in the reader's zone —
+  // unlike COMMUNITY_FUNDING_ENDS_AT, which is a fixed 00:00Z cutoff shared by
+  // every member of that cohort and therefore pinned to UTC.
+  return endsAt.toLocaleDateString(undefined, {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+/** The live-trial headline. Names the date, so it cannot read as "someday". */
+export function trialEndingHeadline(endsAt: Date): string {
+  return `Your ${TRIAL_TOTAL_DAYS} day free trial ends on ${trialEndsOnLabel(endsAt)}`;
+}
+
+/**
+ * The live-trial body. Same three facts the ended copy carries (where they
+ * are, what the choice is, that nothing is charged yet) with the one addition
+ * that only makes sense before the fact: choosing now costs no interruption.
+ */
+export function trialEndingBody(endsAt: Date): string {
+  return `You are on Max for the rest of your trial, until ${trialEndsOnLabel(
+    endsAt,
+  )}. Pick a plan before then and you keep posting without a break — keep Max, step down to Pro, or step down to Lite.`;
+}
+
+/**
  * ═══ THE THIRD REASON A CREATOR LANDS ON /pricing/decide ═══════════════════
  *
  * Creator Catalyst, a community that was PAYING for its members' Ripple

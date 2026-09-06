@@ -10,6 +10,8 @@ import {
   V2_LOYALTY_EYEBROW,
   communityFundingEndingBody,
   communityFundingEndingHeadline,
+  trialEndingBody,
+  trialEndingHeadline,
   v2LoyaltyBody,
   v2LoyaltyFirstMonthNote,
 } from "@/app/trial-copy";
@@ -176,6 +178,29 @@ export default function PricingDecidePage() {
   const [endsAt, setEndsAt] = useState<string | null>(null);
 
   /**
+   * THE SAME TENSE SWITCH, FOR THE TRIAL COHORT — the ISO `trial.trialEndsAt`
+   * off GET /api/user/plan, and ONLY when the server says the trial is still
+   * running. Null for an expired trial and for every other cohort.
+   *
+   * ⚠️ IT PICKS THE TENSE, and it exists because the fix above was made for
+   * the community cohort ALONE. `TRIAL_ENDED_HEADLINE` says "has ended", which
+   * is false to a creator with seven days left — and they reach this page
+   * without being dragged: the sidebar's trial branch links here and the URL
+   * is typeable. Being told the trial is over and invited to pay is the one
+   * sentence that makes somebody stop using access they still hold.
+   *
+   * ⛔ THE PREDICATE IS `trial.trialExpired`, NOT A CLIENT CLOCK COMPARISON.
+   * That field is `isTrialOver` (lib/trial-gate.ts), the SAME authority
+   * `needsTrialDecision` uses for the wall itself, so the headline and the
+   * gate cannot disagree — and a skewed browser clock cannot flip the copy.
+   * The date is used for DISPLAY only, and only after that flag has spoken.
+   *
+   * ⛔ IT IS NOT A WALL either. `needsExpiredPlanDecision` is untouched;
+   * nothing about this brings anybody here early.
+   */
+  const [trialEndsAt, setTrialEndsAt] = useState<string | null>(null);
+
+  /**
    * Is this visit FORCED? False for the pre-cutoff cohort member who followed
    * the warning banner here of their own accord — and without an exit that
    * visitor is trapped on a page whose only other controls are three
@@ -313,6 +338,17 @@ export default function PricingDecidePage() {
         if (data.communityFunded) return setCohort("community");
         // `trial.trialEndsAt` is the MARKER that this account has a trial. It is
         // never compared to `now` (lib/plan.ts) — presence is the whole test.
+        //
+        // Which TENSE that cohort is addressed in is a separate question, and
+        // `trial.trialExpired` (server-side `isTrialOver`) is its answer. A
+        // still-running trial keeps its end date for the future-tense copy; an
+        // expired one carries none, so the copy falls back to the ended pair.
+        if (
+          data?.trial?.trialExpired === false &&
+          typeof data?.trial?.trialEndsAt === "string"
+        ) {
+          setTrialEndsAt(data.trial.trialEndsAt);
+        }
         setCohort(data?.trial?.trialEndsAt != null ? "trial" : "free");
       })
       .catch(() => {
@@ -443,7 +479,9 @@ export default function PricingDecidePage() {
               ? communityFundingEndingHeadline(new Date(endsAt))
               : COMMUNITY_FUNDING_ENDED_HEADLINE
             : hadTrial
-              ? TRIAL_ENDED_HEADLINE
+              ? trialEndsAt
+                ? trialEndingHeadline(new Date(trialEndsAt))
+                : TRIAL_ENDED_HEADLINE
               : FREE_PLAN_RETIRED_HEADLINE}
         </p>
         <h1 className="mt-3 text-[32px] font-normal leading-[1.13] tracking-[-0.022em] text-[var(--text-primary)]">
@@ -455,7 +493,9 @@ export default function PricingDecidePage() {
               ? communityFundingEndingBody(new Date(endsAt))
               : COMMUNITY_FUNDING_ENDED_BODY
             : hadTrial
-              ? "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
+              ? trialEndsAt
+                ? trialEndingBody(new Date(trialEndsAt))
+                : "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
               : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
           <span className="text-[var(--text-body)]">
             No charge until you pick a paid plan.

@@ -463,10 +463,6 @@ export const landing = {
     "Aling plan ang bagay",
   "flow.result.next.cards":
     "Tingnan lahat ng plan",
-  "flow.jump.today":
-    "{videos} video ka kada araw ngayon.",
-  "flow.jump.hero":
-    "Sa {plan}, kaya mong gumawa ng {videos} kada araw.",
   "flow.jump.cap":
     "{cap} kada araw ang posting limit ng {plan}, at hindi kami mangangako ng bilang na walang plan na kayang ilabas.",
   "flow.plan.diagram.video":
@@ -547,8 +543,6 @@ export const landing = {
   "flow.jump.editedNone":
     "Hindi ka humingi ng pag-edit, kaya sa iyo pa rin ito. Ie-edit ito ng {plan} para sa iyo kahit kailan mo gusto.",
   "flow.jump.asked": "{count} ang hiniling",
-  "flow.jump.moneyHeading":
-    "Magkano ang kita niyan",
   "flow.cards.lead":
     "{plan} ang pinili namin para sa buwan mo. Narito ang tatlo.",
   "flow.cards.billedYearly":

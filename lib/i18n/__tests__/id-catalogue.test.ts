@@ -560,7 +560,27 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //        `flow.jump.asked`. The round before it split the edit segment at
   //        the videos they ASKED to have edited and left the reader a dashed
   //        hairline with nothing saying what it marked.
-  landing: 480,
+  //
+  // ⬅️ 479 -> 476 (2026-09-05): A LEGAL FALL, and the same one legal reason as
+  //   every fall above it — THE ENGLISH SOURCE DELETED THE KEYS FIRST, in this
+  //   commit, and Indonesian (with hi, tl and ur) tracked it down. Nothing is
+  //   parked in `PENDING_TRANSLATION.landing`, which is still `[]`.
+  //   -3, all deleted from `en` first, by owner instruction on 2026-09-05:
+  //        `flow.jump.today`, `flow.jump.hero` — the realisation hero sold a
+  //          VIDEO COUNT (*"You make 5 videos a day today"* / *"With Max you
+  //          could make 9 a day"*). Owner: *"this should be talking about
+  //          money not videos"*. The hero is the money now, and its two labels
+  //          are `flow.reveal.eyebrow` and `flow.reveal.withEyebrow`, which
+  //          already existed and are already translated — so this is a NET
+  //          DELETION rather than a swap;
+  //        `flow.jump.moneyHeading` — the "What that pays" section it headed
+  //          is deleted with it (*"also remove this section beucase it'll be
+  //          stated up top how much potential money you could make with
+  //          ripple"*). Its two figures ARE the hero above, so the section was
+  //          the same number printed twice on one screen.
+  // ⬅️ MERGED 2026-09-05: v2/qa's -3 (the money hero) and v2/catchup's
+  //   +1 (`flow.jump.asked`) landed on the same base of 479.
+  landing: 477,
 };
 
 describe("the Indonesian catalogue", () => {

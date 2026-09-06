@@ -129,8 +129,42 @@ export function leadTimeRefusal(
 export const BOOSTED_CHANGE_FREEZE_MS = BOOSTED_MIN_LEAD_MS;
 
 /**
+ * ═══ AND THE WINDOW HAS A FLOOR, NOT ONLY A CEILING (boosted-rail-03 /
+ *     boosted-writeback-06, owner ruling 2026-09-05) ═════════════════════════
+ *
+ * Owner, verbatim: *"If the staff doesn't post, then unfreeze the thing and
+ * allow them to reschedule. Obviously for 3 hours ahead of the relative time,
+ * at least. That's the minimum. Any time after that works."*
+ *
+ * The freeze used to be open-ended below: `scheduledAt - now` is negative once
+ * the slot passes, negative is "inside the window", so a boosted post staff
+ * never posted was frozen FOREVER. On the lane a SHEET_WRITTEN post **30 days**
+ * past its slot answered 409 to cancel, reschedule, un-boost and delete alike,
+ * with copy naming a go-live time a month in the past, while its 0.5xN credits
+ * stayed charged and no path gave them back. That is the BLOCKER rubric line
+ * exactly: a user stuck with no way forward and nothing true telling them.
+ *
+ * ⚠️ ONE CONSTANT, NOT TWO. The un-boost path already had this floor and called
+ * it `UNBOOST_FROZEN_POST_GRACE_MS` — which is why an admin could un-boost a
+ * campaign 25 h past a slot while its creator still could not cancel the very
+ * post that was blocking it. The two rules answer the SAME question ("is a human
+ * still plausibly holding this?") so they are now the same number, defined here
+ * (the pure module both sides can import) and re-exported from
+ * `lib/plan/boosted-campaign-billing.ts` under its old name.
+ *
+ * ⛔ THE CLOCK IS NOT THE WHOLE ANSWER, AND MUST NOT BE READ AS ONE. This says
+ * "nobody is plausibly mid-post any more", never "nobody posted it". Whether
+ * staff ANSWERED is a fact only the sheet's `post_link` column holds, and this
+ * module is pure by contract (a `"use client"` planner imports it), so it cannot
+ * ask. `app/api/posts/[id]/route.ts` asks — see `staffSheetAnswerForPost` — and
+ * refuses cancel/delete/reschedule on an answered row whatever this returns.
+ */
+export const BOOSTED_FREEZE_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/**
  * The instant a boosted post stopped being changeable, or `null` if it is still
- * open (or was never on the partner rail).
+ * open (or was never on the partner rail, or its slot passed long enough ago
+ * that nobody can still be mid-post).
  *
  * ⚠️ THIS IS INSTANT ARITHMETIC, AND THAT IS DELIBERATE — IT IS *WHY* IT IS
  * DST-CORRECT, NOT A GAP IN IT. "Three hours before an instant" is a DURATION
@@ -148,10 +182,11 @@ export const BOOSTED_CHANGE_FREEZE_MS = BOOSTED_MIN_LEAD_MS;
  * (`utcToEtCells` is still the right tool for TELLING the creator when the
  * freeze began — that is a wall-clock label, which is exactly what it makes.)
  *
- * A post whose time has already PASSED but has not published reads as frozen:
+ * A post whose time has JUST passed but has not published still reads as frozen:
  * `scheduledAt - now` is negative, which is inside the window. That is the
  * protective answer — staff are overdue on that row and may be posting it right
- * now — and it needs no special case.
+ * now — and it needs no special case. It stops being the right answer once the
+ * slot is {@link BOOSTED_FREEZE_GRACE_MS} old; see that constant.
  */
 export function boostedChangeFrozenFrom(
   post: { premiumRail: boolean; scheduledAt: Date | null },
@@ -161,6 +196,12 @@ export function boostedChangeFrozenFrom(
   // Strictly LESS than the window: at exactly T-3h the creator may still change
   // it, matching "they should be able to change the posting time 3 hours before".
   if (post.scheduledAt.getTime() - now.getTime() >= BOOSTED_CHANGE_FREEZE_MS) {
+    return null;
+  }
+  // ⛳ THE FLOOR. Strictly GREATER, so `now == scheduledAt + grace` is still
+  // frozen and the un-boost sweep's `scheduledAt >= now - grace` prefilter —
+  // which INCLUDES that instant — cannot disagree with this at the boundary.
+  if (now.getTime() - post.scheduledAt.getTime() > BOOSTED_FREEZE_GRACE_MS) {
     return null;
   }
   return new Date(post.scheduledAt.getTime() - BOOSTED_CHANGE_FREEZE_MS);

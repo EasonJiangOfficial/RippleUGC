@@ -50,7 +50,7 @@ import { isCreditMeteredPlan } from "./plans";
 // and `cycle-driver.ts` take — the module is pure (zero imports), so it carries
 // nothing across the Railway worker boundary. See __tests__/boundary.test.ts.
 import { creditSpendRefusal } from "./kill-switch";
-import { IdempotencyPayloadMismatchError } from "./errors";
+import { IdempotencyPayloadMismatchError, InsufficientCreditsError } from "./errors";
 import { postCreditEntryInTx } from "./ledger";
 import { priceCredits, type CurrentBillableAction } from "./rates";
 import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
@@ -343,18 +343,69 @@ export async function debitCreditsInTx(
     };
   }
 
-  const posted = await postCreditEntryInTx(tx, {
-    creditAccountId: account.id,
-    type: "DEBIT",
-    amountCredits: -requiredCredits,
-    action: input.action,
-    unitCount: input.unitCount ?? 1,
-    cycleKey: input.cycleKey ?? account.currentCycleKey,
-    refType: input.refType,
-    refId: input.refId,
-    idempotencyKey: input.idempotencyKey,
-    memo: input.memo ?? null,
-  });
+  // ══════════════════════════════════════════════════════════════════════════
+  // ⚠️ CHECK (4) ABOVE RAN ON AN *UNLOCKED* READ, AND THIS IS WHERE THAT IS PAID
+  // FOR.
+  //
+  // `account` was read as the FIRST statement of this transaction, BEFORE
+  // `postCreditEntryInTx` takes `pg_advisory_xact_lock` (lib/credits/tx.ts).
+  // Two paid actions racing on one account therefore both read the same
+  // pre-lock balance, both pass check (4), and the loser is refused by the
+  // ledger's authoritative under-lock check — which THROWS
+  // `InsufficientCreditsError` (lib/credits/ledger.ts) rather than returning.
+  //
+  // MEASURED: 20 parallel `debitCredits` of PREMIUM_POST against a balance of
+  // exactly 5 → ok=10, refused=0, THREW=10. The money was always correct (final
+  // balance 0, Σ ledger == cached balance); what was wrong is the SHAPE of the
+  // refusal. This function's contract (lib/credits/tx.ts:32-34) is that a
+  // refusal is a typed result and an exception means "nothing was written,
+  // retry the WHOLE operation" — so one reason arriving as either shape,
+  // depending only on timing, breaks every caller that branches on
+  // `reason === "INSUFFICIENT_CREDITS"` and leaves the ones with a redundant
+  // pre-read as the only protected callers.
+  //
+  // ⛔ ONLY `InsufficientCreditsError` IS CONVERTED, AND ONLY HERE. It is the
+  // one ledger error that means "the balance moved under us" — a legitimate,
+  // expected refusal at this layer, not a programming error (the ledger raises
+  // it for its OWN callers, who hand-post a DEBIT with no balance check; see
+  // errors.ts). It is raised BEFORE the CAS, so nothing was written and
+  // returning is safe. `StaleCreditVersionError`, `CreditAccountFrozenError`
+  // and `IdempotencyPayloadMismatchError` keep throwing: they mean retry-the-
+  // whole-thing, a state change, and a caller bug respectively.
+  // ══════════════════════════════════════════════════════════════════════════
+  let posted;
+  try {
+    posted = await postCreditEntryInTx(tx, {
+      creditAccountId: account.id,
+      type: "DEBIT",
+      amountCredits: -requiredCredits,
+      action: input.action,
+      unitCount: input.unitCount ?? 1,
+      cycleKey: input.cycleKey ?? account.currentCycleKey,
+      refType: input.refType,
+      refId: input.refId,
+      idempotencyKey: input.idempotencyKey,
+      memo: input.memo ?? null,
+    });
+  } catch (err) {
+    if (err instanceof InsufficientCreditsError) {
+      // The balance the LOCK saw, not the stale one this function read.
+      const lockedBalance = err.balanceCredits;
+      const shortfallCredits = Math.max(0, requiredCredits - lockedBalance);
+      return {
+        ok: false,
+        metered: true,
+        reason: "INSUFFICIENT_CREDITS",
+        requiredCredits,
+        balanceCredits: lockedBalance,
+        shortfallCredits,
+        message:
+          `insufficient credits: ${requiredCredits} required, ${lockedBalance} available ` +
+          `(buy ${shortfallCredits} more to continue)`,
+      };
+    }
+    throw err;
+  }
 
   return {
     ok: true,
