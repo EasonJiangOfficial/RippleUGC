@@ -30,7 +30,14 @@ describe("plan quota billing-critical behavior", () => {
   });
 
   it("counts only non-draft ScheduledPost rows against the daily post quota", async () => {
-    mockUserFindUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
+    mockUserFindUnique.mockResolvedValue({
+      // ⛳ A COACHING SEAT: the one FREE cohort `canCreatePost`'s V2 free-plan wall
+      // still exempts, so this case keeps reaching the daily quota it is about.
+      // See lib/__tests__/plan-gate.test.ts for the full note.
+      plan: "FREE",
+      trialEndsAt: null,
+      isCoachingAccount: true,
+    });
     mockScheduledPostCount.mockResolvedValue(2);
 
     const result = await canCreatePost("u1");
@@ -45,7 +52,14 @@ describe("plan quota billing-critical behavior", () => {
   });
 
   it("blocks post creation when non-draft posts reach the plan limit", async () => {
-    mockUserFindUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
+    mockUserFindUnique.mockResolvedValue({
+      // ⛳ A COACHING SEAT: the one FREE cohort `canCreatePost`'s V2 free-plan wall
+      // still exempts, so this case keeps reaching the daily quota it is about.
+      // See lib/__tests__/plan-gate.test.ts for the full note.
+      plan: "FREE",
+      trialEndsAt: null,
+      isCoachingAccount: true,
+    });
     mockScheduledPostCount.mockResolvedValue(3);
 
     const result = await canCreatePost("u1");

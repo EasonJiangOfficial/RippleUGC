@@ -33,10 +33,20 @@ describe("canCreatePost daily plan gate", () => {
     vi.useRealTimers();
   });
 
-  it("allows a free user's first 3 posts today and blocks the 4th", async () => {
+  /**
+   * ⛳ FIXTURE MOVED TO A COACHING SEAT (2026-09-05, lane L-credits-plans-billing).
+   * `canCreatePost` now carries the same `needsFreePlanUpgrade` wall the UI does,
+   * so a plain FREE creator is refused before any daily meter is read — V2 retired
+   * the free plan. `isCoachingAccount` is the one FREE cohort that is still exempt
+   * (an org-side seat, never a creator subscription), so it is the fixture that
+   * still reaches the daily quota this case is actually about. The NUMBERS under
+   * test (PLAN_LIMITS.free.postsPerDay = 3) are unchanged.
+   */
+  it("allows a coaching seat's first 3 posts today and blocks the 4th", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "FREE",
       trialEndsAt: null,
+      isCoachingAccount: true,
     });
     prismaMock.scheduledPost.count
       .mockResolvedValueOnce(0)
@@ -91,6 +101,7 @@ describe("canCreatePost daily plan gate", () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "FREE",
       trialEndsAt: null,
+      isCoachingAccount: true,
     });
     prismaMock.scheduledPost.count.mockResolvedValue(2);
 
@@ -112,6 +123,7 @@ describe("canCreatePost daily plan gate", () => {
     prismaMock.user.findUnique.mockResolvedValue({
       plan: "FREE",
       trialEndsAt: null,
+      isCoachingAccount: true,
     });
     prismaMock.scheduledPost.count.mockResolvedValue(3);
 

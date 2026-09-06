@@ -9,6 +9,31 @@ export function getStripe(): Stripe {
     }
     _stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
       apiVersion: "2026-02-25.clover",
+      // ══════════════════════════════════════════════════════════════════════
+      // A BOUNDED WORST CASE, BECAUSE STRIPE IS AWAITED INSIDE REQUESTS THE UI
+      // GATES ON.
+      //
+      // stripe-node's defaults are `timeout: 80_000` and `maxNetworkRetries: 2`
+      // — measured on this client, not assumed. That is up to ~240 s of
+      // blocking on ONE call, and `GET /api/user/plan` awaits
+      // `syncPlanFromStripe` inline before it can answer what is unlocked
+      // (observed once: `GET /api/user/plan 200 in 3.8min`). A third-party
+      // outage must degrade to the best-known DB plan PROMPTLY; the route
+      // already knows how to do that (it catches, alerts PLAN_SYNC_FAILED and
+      // returns the DB plan) — it just had no clock on getting there.
+      //
+      // 20 s × (1 + 1 retry) = ~40 s worst case per call, still generous for a
+      // Stripe API call that normally answers in well under a second.
+      //
+      // ⛳ SET ON THE CLIENT, NOT PER CALL SITE. Every Stripe read in the app
+      // routes through this one constructor (`getStripe`, and the `stripe`
+      // Proxy that defers to it), so one bound here covers checkout, the
+      // webhook's live-subscription reads and the plan sync alike, and a call
+      // site added later cannot forget it. The UI-critical read ALSO carries
+      // its own, much shorter budget — see app/api/user/plan/route.ts.
+      // ══════════════════════════════════════════════════════════════════════
+      timeout: 20_000,
+      maxNetworkRetries: 1,
     });
   }
   return _stripe;
