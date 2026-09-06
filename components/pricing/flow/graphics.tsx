@@ -494,10 +494,32 @@ export function TimeSplit({
       ),
     });
   }
-  // ⛔ AND ONLY WHERE A DASHED RULE WAS ACTUALLY DRAWN: the `asked` part exists
-  // (`askShare > editCovered`) and is not the last one (`askShare < 1`), which
-  // are exactly the two conditions the border above is drawn under.
-  if (editMark && askedLabel && askShare > editCovered && askShare < 1) {
+  /*
+   * ⛳ THE ASK MARK IS DRAWN AT **ZERO** TOO, AND THAT IS THE OWNER'S RULING
+   * (2026-09-06, verbatim: *"tick means time taken iff"*).
+   *
+   * It used to require `askShare > editCovered`, i.e. a dashed rule strictly
+   * inside the leg — so on the answer set the owner was actually looking at,
+   * where `NEED_DEFAULTS.edited` is 0, the edit leg drew as one solid block
+   * with no tick and no mark: PIXEL FOR PIXEL THE FILM LEG, the one leg Ripple
+   * never takes. He read that as "Ripple does not edit" and asked *"for the
+   * editing block on that section why isnt it checked off, all the eidting is
+   * done for you with your videos on max and pro"*.
+   *
+   * Two different facts were drawing the same picture:
+   *   • "you asked for none" — nothing to cover, and Ripple would do it;
+   *   • "your credits cover N of M" — partly covered, capped by the allotment.
+   * The tick still only means minutes that really came off, which is the
+   * ruling. What changes is that the leg now says WHY it has none: the ask
+   * boundary is at 0% of the leg, so the mark lands on the leg's own start and
+   * reads "0 asked" — the same three words, the same leader, the same
+   * arithmetic as "105 asked". ⛔ NO NEW GEOMETRY AND NO NEW TICK: `askShare`
+   * is unchanged, the parts are unchanged, and `CLAIM_MIN_SHARE` is untouched.
+   *
+   * `askShare < 1` still excludes the far end, where the boundary IS the leg's
+   * own edge and a label there would name the leg rather than the ask.
+   */
+  if (editMark && askedLabel && askShare < 1) {
     planMarks.push({
       key: "ask",
       at: editMark.start + (editMark.end - editMark.start) * askShare,
@@ -644,7 +666,36 @@ export function TimeSplit({
           label={t("flow.jump.rowPlan", { plan: planName })}
           minutes={planMinutes}
           hollow
-          below={<PlanMarks />}
+          below={
+            <>
+              <PlanMarks />
+              {/* ⛳ THE EDIT LEG'S SENTENCE LIVES **IN THE BAR'S OWN COLUMN**
+                  NOW (2026-09-06). It was a full-width `<p>` two elements
+                  further down, AFTER the "Ripple does this" legend — so the
+                  one line that says whether the leg is uncovered because they
+                  asked for none or because the credits ran out sat below a
+                  legend about a different mark, indented by nothing, reading
+                  as a footnote. Inside `below` it is in the same column as the
+                  bar and directly under the leg's own mark, which is what
+                  "attached to the leg" has to mean on a graphic whose whole
+                  rule is that the picture explains itself.
+                  ⛔ NOT A SECOND COPY: the element moved, `data-flow-edited-
+                  label` moved with it, and nothing else about it changed. */}
+              {editedLabel ? (
+                <p
+                  data-flow-edited-label=""
+                  /* ⚠️ A MEASURE, AND IT IS NEW HERE. As a full-width `<p>`
+                     under the legend this line ran the whole plate — 95
+                     characters at 1440, measured. In the bar's column it is
+                     the only prose on the graphic, so it gets a reading
+                     width. */
+                  className="nums mt-1 max-w-[58ch] text-body-sm text-[var(--loud-muted)] [text-wrap:pretty]"
+                >
+                  {editedLabel}
+                </p>
+              ) : null}
+            </>
+          }
         />
       </div>
 
@@ -655,14 +706,6 @@ export function TimeSplit({
         />
         {t("flow.jump.rippleDoes")}
       </p>
-      {editedLabel ? (
-        <p
-          data-flow-edited-label=""
-          className="nums mt-1 text-body-sm text-[var(--loud-muted)]"
-        >
-          {editedLabel}
-        </p>
-      ) : null}
       {/* The scale is stated for a screen reader, which cannot see a width. */}
       <p className="sr-only">
         {t("flow.jump.timeSummary", {

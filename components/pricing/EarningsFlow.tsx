@@ -1604,10 +1604,19 @@ function JumpBeat({
           editRequestedShare={day.editedShare}
           /* ⛳ AND THE BOUNDARY'S OWN NAME (2026-09-05). The dashed rule landed
              last round with nothing on the picture saying what it marked.
-             ⛔ Absent on a month that asked for no editing, for the same
-             reason `editedLabel` is: there is no ask to mark. */
+             ⛳ AND IT IS DRAWN AT ZERO TOO NOW (2026-09-06). It used to be
+             withheld on a month that asked for no editing — which is the
+             month the owner was looking at when he asked *"for the editing
+             block on that section why isnt it checked off, all the eidting is
+             done for you with your videos on max and pro"*. With no tick, no
+             dashed rule and no mark, the edit leg drew exactly like the FILM
+             leg, the one Ripple never takes, and the only thing separating the
+             two facts was a sentence under the legend. "0 asked" on the leg's
+             own start is the ask boundary at its true position, so the leg
+             says which of the two it is. ⛔ Still absent on a tier that cannot
+             edit at all: LITE has no ask to mark. */
           askedLabel={
-            day.editsRequestedPerMonth > 0
+            PLAN_AUTOMATED_LEGS[rec.recommended].includes("edit")
               ? t("flow.jump.asked", { count: day.editsRequestedPerMonth })
               : null
           }
