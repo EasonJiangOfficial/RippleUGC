@@ -56,7 +56,12 @@ import {
   EFFECTIVE_PLAN_SELECT,
   type EffectivePlanUser,
 } from "@/lib/plan";
-import { needsTrialDecision } from "@/lib/trial-gate";
+import {
+  needsTrialDecision,
+  unpaidTrialOverAt,
+  boostedBeyondTrialReason,
+  BOOSTED_BEYOND_TRIAL_CODE,
+} from "@/lib/trial-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import {
   isPostingPaused,
@@ -2501,6 +2506,51 @@ async function patchHandler(
       },
       { status: 400 }
     );
+  }
+
+  // ═══ ⛳ BOOSTED MAY NOT BE MOVED PAST THE TRIAL (owner, 2026-09-06) ═══════
+  //
+  // Verbatim: *"for boosted posting it should know if a person is scheudlign a
+  // post outside of their trial period and prevent them from doing that"*. The
+  // sibling half of the same gate in `POST /api/posts`; both spell the rule
+  // through `unpaidTrialOverAt` (lib/trial-gate.ts) so there is one authority.
+  //
+  // ⛳ IT REUSES `judgedDate`, WHICH IS WHY THE FLIP CASE IS COVERED FOR FREE.
+  // That variable exists ten lines up for exactly this hazard on the lead-time
+  // rule: a creator can PATCH `premiumRail: true` and send NO `scheduledAt`,
+  // moving an already-booked time onto the boosted rail. `judgedDate` is
+  // "the time this request puts on the boosted rail" — the new date if there is
+  // one, else the ROW's existing date when this request is what flips the rail
+  // — so both the reschedule and the bare flip are judged, and a caption
+  // autosave (no date, no flip) is not.
+  //
+  // ⛔ SCOPED TO BOOSTED, LIKE THE RULING. An ordinary post moved past the
+  // trial is not refused here; the worker pauses it at publish time instead
+  // (lib/posts/trial-hold.ts). Refusing every trial creator's planner move
+  // would be a much larger behaviour change than the owner asked for.
+  //
+  // ⛳ ABOVE EVERY WRITE AND EVERY CHARGE. The parent write, the rail stamp and
+  // the `PREMIUM_POST` promotion debit are all ~500+ lines below, so a refused
+  // creator is never billed first — the same ordering the promotion trial gate
+  // and the rail-mismatch refusal were placed for.
+  //
+  // The `await` is inside the `effectivePremiumRail && judgedDate` guard, so an
+  // ordinary PATCH adds no `User` read at all; on the boosted path
+  // `requestOwner()` is the memo the promotion gate already fills.
+  if (effectivePremiumRail && judgedDate) {
+    const scheduleOwner = await requestOwner();
+    if (scheduleOwner && unpaidTrialOverAt(scheduleOwner, judgedDate)) {
+      return NextResponse.json(
+        {
+          error: boostedBeyondTrialReason(),
+          code: BOOSTED_BEYOND_TRIAL_CODE,
+          upgradeRequired: true,
+          // The instant, so the browser can say the date in the creator's zone.
+          trialEndsAt: scheduleOwner.trialEndsAt?.toISOString(),
+        },
+        { status: 403 },
+      );
+    }
   }
 
   // Rescheduling a failed post requires a new date

@@ -197,6 +197,7 @@ import {
   EARLY_REENQUEUE_BUFFER_MS,
 } from "@/lib/posts/recover-scheduled";
 import { scheduleCapRetryIfEligible } from "@/lib/posts/cap-retry";
+import { trialLapsedHoldReason } from "@/lib/posts/trial-hold";
 import {
   editorHoldReason,
   hasOpenPaidEditRequest,
@@ -832,6 +833,45 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       return;
     }
 
+
+    // ⛳ THE TRIAL BOUNDARY — PAUSE, DO NOT PUBLISH (owner, 2026-09-06):
+    // *"for the trial ending the posts that are leftover when the trial ends
+    // shuoldnt go up and should be paused"*. See lib/posts/trial-hold.ts.
+    //
+    // ⛔ IT SITS ABOVE THE EDITOR HOLD, AND THE ORDER IS LOAD-BEARING. Both can
+    // be true of one row, and the editor sentences promise "it will publish
+    // once the edited video is back" — which is FALSE for a creator whose trial
+    // ran out. The more fundamental refusal has to be the one the creator is
+    // told about, or the product sends them to chase the wrong thing.
+    //
+    // Costs NOTHING: `post.user` is already loaded by the `include` above for
+    // the post-publish email, and it already carries the exact four columns
+    // `unpaidTrialOverAt` reads. No extra query, no extra round trip.
+    //
+    // Like every hold on this path we RETURN before the atomic
+    // SCHEDULED → PUBLISHING claim, so the row is not touched: still SCHEDULED,
+    // still holding its scheduledAt, its targets and its publishJobId. It
+    // publishes by itself the moment the creator subscribes — see that module's
+    // "HOW IT RESUMES" section.
+    const trialHold = trialLapsedHoldReason(post, new Date());
+    if (trialHold) {
+      // Best-effort, matching the two holds below: a PostLog write that throws
+      // must never turn a HOLD into a PUBLISH.
+      await prisma.postLog
+        .create({
+          data: { scheduledPostId, level: "WARN", message: trialHold },
+        })
+        .catch((e) => {
+          console.error(
+            `[worker] failed to write trial-hold PostLog for ${scheduledPostId}:`,
+            e instanceof Error ? e.message : e,
+          );
+        });
+      console.log(
+        `[worker] Post ${scheduledPostId} paused: the owner's free trial ended and no plan was chosen — not publishing. Row left SCHEDULED and resumable.`,
+      );
+      return;
+    }
 
     // EDITOR HOLD (regressions from #1349 and #1351 — see lib/posts/editor-hold.ts).
     // TWO reasons, one predicate: the row is still out at the editor, OR the

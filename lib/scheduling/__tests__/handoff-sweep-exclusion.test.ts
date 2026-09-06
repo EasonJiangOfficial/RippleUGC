@@ -60,6 +60,24 @@ interface FakeRow {
    * re-enqueued a post no editor had delivered and no human had approved.
    */
   plannedEditRequests: Array<{ autoEdit: boolean; status: string }>;
+  /**
+   * The row OWNER's plan columns — the trial-boundary exclusion
+   * (`notTrialLapsedWhere`, lib/posts/trial-hold.ts, 2026-09-06). Owner: *"the
+   * posts that are leftover when the trial ends shuoldnt go up and should be
+   * paused"*, so the sweep must stop re-enqueueing a paused post.
+   *
+   * Modelled for the same reason `plannedEditRequests` is: it is a RELATION
+   * filter, and a relation filter the fake ignored would make the sweep look
+   * correct while it re-enqueued a post the worker pauses on every tick.
+   *
+   * The default is an ordinary PAYING account, so every pre-existing fixture in
+   * this file keeps the verdict it had before the exclusion existed.
+   */
+  user: {
+    stripeSubscriptionId: string | null;
+    plan: string;
+    trialEndsAt: Date | null;
+  };
 }
 
 const store = vi.hoisted(() => ({ rows: [] as unknown[] }));
@@ -143,6 +161,16 @@ const evaluate = vi.hoisted(() => {
         );
         return mode === "none" ? !hit : hit;
       }
+      if (key === "user") {
+        // A to-ONE relation: recurse the same matcher into the owner object, so
+        // the trial exclusion's four OR arms are evaluated for real (a
+        // subscriber, an ADMIN, no trial marker, a trial still running) rather
+        // than waved through.
+        return matches(
+          cond as Record<string, unknown>,
+          row.user as unknown as FakeRow,
+        );
+      }
       if (!(key in row)) {
         throw new Error(
           `fake prisma: the sweep filtered on "${key}", which this fake row does ` +
@@ -202,6 +230,9 @@ function row(over: Partial<FakeRow> & { id: string }): FakeRow {
     referenceVideoId: null,
     creativePhase: "NOT_STARTED",
     plannedEditRequests: [],
+    // A paying subscriber by default — the trial exclusion is inert for them,
+    // so every fixture written before it existed behaves exactly as it did.
+    user: { stripeSubscriptionId: "sub_live", plan: "MAX", trialEndsAt: null },
     ...over,
   };
 }
@@ -517,5 +548,83 @@ describe("recovery sweep vs. the auto-edit publish gates", () => {
       },
     });
     expect(Object.isFrozen(NOT_EDIT_GATED_WHERE)).toBe(true);
+  });
+});
+
+describe("recovery sweep vs. the trial boundary (owner, 2026-09-06)", () => {
+  // *"for the trial ending the posts that are leftover when the trial ends
+  // shuoldnt go up and should be paused"*. The publish worker pauses such a
+  // row; without the matching exclusion here the sweep re-enqueues it on every
+  // ~2-minute tick forever and writes a WARN PostLog into the creator's own
+  // Activity list each round trip — the pathology lib/posts/editor-hold.ts
+  // documents for its own reason 1.
+  const lapsed = {
+    stripeSubscriptionId: null,
+    plan: "MAX",
+    trialEndsAt: new Date(NOW - 24 * 60 * 60 * 1000),
+  };
+
+  it("re-enqueues an ordinary overdue post but NOT an identical paused one", async () => {
+    // Identical in EVERY field the sweep reads except the owner's trial state.
+    seed([row({ id: "paid-post" }), row({ id: "trial-paused", user: lapsed })]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.recoveredIds).toEqual(["paid-post"]);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    const [, payload] = queue.add.mock.calls[0] as [string, { scheduledPostId: string }];
+    expect(payload.scheduledPostId).toBe("paid-post");
+
+    // ⛳ AND THE PAUSED ROW IS UNTOUCHED — not cancelled, not failed, not
+    // re-dated, not stripped of its video. Its publishJobId was never swapped,
+    // so nothing claimed it. "Paused" has to be recoverable, and this is what
+    // recoverable looks like at rest.
+    const paused = (store.rows as FakeRow[]).find((r) => r.id === "trial-paused")!;
+    expect(paused.publishJobId).toBe("job-trial-paused");
+    expect(paused.status).toBe("SCHEDULED");
+    expect(paused.scheduledAt).toEqual(OVERDUE_AT);
+    expect(paused.videoId).toBe("vid-trial-paused");
+  });
+
+  it("RESUMES the row the moment the creator subscribes — the anti-stranding exit", async () => {
+    // The single write a Stripe checkout makes. No backfill, and nothing had to
+    // remember which posts were paused.
+    seed([
+      row({
+        id: "trial-paused",
+        user: { ...lapsed, stripeSubscriptionId: "sub_new" },
+      }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.recoveredIds).toEqual(["trial-paused"]);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("a LIVE trial is not paused — the trial is exactly what publishes freely", async () => {
+    seed([
+      row({
+        id: "trialing",
+        user: { ...lapsed, trialEndsAt: new Date(NOW + 3 * 24 * 60 * 60 * 1000) },
+      }),
+    ]);
+
+    const result = await recoverOverdueScheduledPosts(NOW);
+
+    expect(result.recoveredIds).toEqual(["trialing"]);
+  });
+
+  it("an ADMIN row carrying a stale trial date is never paused", async () => {
+    seed([row({ id: "admin", user: { ...lapsed, plan: "ADMIN" } })]);
+    const result = await recoverOverdueScheduledPosts(NOW);
+    expect(result.recoveredIds).toEqual(["admin"]);
+  });
+
+  it("changes NOTHING for a world with no lapsed-trial rows (the state today)", async () => {
+    seed([row({ id: "a" }), row({ id: "b" }), row({ id: "c" })]);
+    const result = await recoverOverdueScheduledPosts(NOW);
+    expect(result.reEnqueued).toBe(3);
+    expect(result.recoveredIds.sort()).toEqual(["a", "b", "c"]);
   });
 });

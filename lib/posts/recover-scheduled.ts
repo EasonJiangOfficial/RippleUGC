@@ -45,6 +45,7 @@ import {
   resolvePublishDestination,
 } from "@/lib/scheduling/destination";
 import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
+import { notTrialLapsedWhere } from "@/lib/posts/trial-hold";
 import {
   NO_OPEN_PAID_EDIT_REQUEST_WHERE,
   NOT_OUT_AT_EDITOR_WHERE,
@@ -449,10 +450,24 @@ export async function recoverOverdueScheduledPosts(
     // list grew ~2,880 WARN lines a day — one of them ("Publishing now.") false.
     // Same non-stranding argument as the pool arm: EDITING is left by the
     // editor's FINISH, so the row re-enters this sweep on the next tick.
+    //
+    // AND THE FOURTH, 2026-09-06 (owner: *"the posts that are leftover when the
+    // trial ends shuoldnt go up and should be paused"*): the row's OWNER is a
+    // creator whose unpaid trial has run out, so the publish worker's trial
+    // hold (lib/posts/trial-hold.ts) refuses it. Same pathology as the two
+    // above and the same non-stranding argument: without this the sweep
+    // re-enqueues a paused post every tick forever and writes a WARN PostLog
+    // into the creator's Activity list each time; with it, the row rejoins the
+    // sweep on the very next tick after the creator subscribes.
+    //
+    // ⚠️ IT TAKES `now` — the SAME clock this sweep already computed its
+    // `cutoff` and `floor` from — so the SQL boundary and the worker's
+    // in-process `unpaidTrialOverAt` cannot disagree about the instant.
     AND: [
       NOT_EDIT_GATED_WHERE,
       NO_OPEN_PAID_EDIT_REQUEST_WHERE,
       NOT_OUT_AT_EDITOR_WHERE,
+      notTrialLapsedWhere(new Date(now)),
     ],
   };
   const overdue = await prisma.scheduledPost.findMany({

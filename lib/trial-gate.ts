@@ -446,6 +446,110 @@ export function isTrialFunded(
 }
 
 /**
+ * ═══ THE TRIAL BOUNDARY, ASKED AT AN ARBITRARY INSTANT ═════════════════════
+ *
+ * "Is this account's trial over AS OF `at`, with nobody paying for it?"
+ *
+ * TRUE iff the account is on Ripple's money (no subscription, not ADMIN, has a
+ * trial marker) AND {@link isTrialOver} holds at `at`. It is {@link isTrialFunded}
+ * with the last clause inverted and the instant made an argument, so the three
+ * short-circuits are deliberately spelled in the identical order: a paying
+ * subscriber and an operator-granted ADMIN row both routinely carry a stale
+ * `trialEndsAt`, and neither may ever answer TRUE here.
+ *
+ * ═══ ⛳ ONE FUNCTION, TWO OWNER RULINGS (2026-09-06) ════════════════════════
+ * The owner ruled twice about the edge of the trial on the same day, and the
+ * two rulings are THE SAME QUESTION ASKED AT TWO DIFFERENT INSTANTS. That is
+ * why this takes `at` rather than defaulting to `now`, and why there is one
+ * function here rather than two:
+ *
+ *   · *"for the trial ending the posts that are leftover when the trial ends
+ *     shuoldnt go up and should be paused"*
+ *     → PUBLISH TIME. `unpaidTrialOverAt(owner, new Date())` — the worker
+ *       HOLDS the row instead of publishing it (lib/posts/trial-hold.ts).
+ *
+ *   · *"for boosted posting it should know if a person is scheudlign a post
+ *     outside of their trial period and prevent them from doing that"*
+ *     → SCHEDULE TIME. `unpaidTrialOverAt(owner, scheduledAt)` — the route
+ *       REFUSES the slot before the row is written (app/api/posts/**).
+ *
+ * ⛳ THAT SHARED SPELLING IS THE BOUNDARY GUARANTEE, not a tidiness argument.
+ * A time the schedule gate ACCEPTS is a time the publish gate cannot pause
+ * (absent a later change to `trialEndsAt`), because both evaluate the byte-
+ * identical `trialEndsAt <= at`. Two separately-written comparisons — one `<`,
+ * one `<=` — would leave a one-instant slot that could be booked and then
+ * refused, which is the worst outcome available here.
+ *
+ * ═══ ⚠️ NO TIMEZONE IS INVOLVED, AND THAT IS THE POINT ═════════════════════
+ * `trialEndsAt` and `scheduledAt` are both INSTANTS (Prisma `DateTime`, i.e. a
+ * Postgres `timestamp` read back as an absolute epoch millisecond), and this
+ * compares them AS instants. Nothing here converts either one to a calendar
+ * day, so there is no zone to be wrong about and no DST transition to land on:
+ * the comparison gives the same answer in every zone on earth.
+ *
+ * ⛔ DO NOT "FIX" THIS BY ROUNDING TO THE CREATOR'S LOCAL MIDNIGHT. That is the
+ * shape of the `setHours(9)`-in-the-SERVER's-zone defect this repo already
+ * shipped once. The only zone this app ever asks a creator for is
+ * `DriveWatchFolder.timezone`, and that is a WATCH-FOLDER setting: it is absent
+ * for every creator who has never connected a Drive folder, so a day-boundary
+ * rule built on it would silently fall back to the server's zone for most
+ * accounts — the same defect, reintroduced. An instant comparison needs no
+ * fallback because it needs no zone.
+ *
+ * ⚠️ ALREADY-PAST IS NOT A SPECIAL CASE. `at` in the past answers exactly what
+ * it should: a trial that ended yesterday is over, and a slot in the past is
+ * outside a trial that has already run out. Callers that care about "the past"
+ * (the minimum-lead-time refusals) handle it before reaching here.
+ *
+ * @param at the instant to judge — `new Date()` at publish time, the proposed
+ *   `scheduledAt` at schedule time.
+ */
+export function unpaidTrialOverAt(user: TrialFundedUser, at: Date): boolean {
+  if (user.stripeSubscriptionId) return false;
+  if (user.plan === "ADMIN") return false;
+  if (!user.trialEndsAt) return false;
+  // THE SAME PREDICATE THE TRIAL ENDS ON, ASKED AT `at` INSTEAD OF NOW.
+  return isTrialOver(user, at);
+}
+
+/**
+ * The machine-readable code the boosted schedule-time refusal answers with,
+ * alongside `BOOSTED_MIN_LEAD_TIME` on the same route.
+ */
+export const BOOSTED_BEYOND_TRIAL_CODE = "BOOSTED_BEYOND_TRIAL";
+
+/**
+ * ═══ THE SENTENCE A CREATOR SEES WHEN THEY BOOK BOOSTED PAST THEIR TRIAL ═══
+ *
+ * Owner, 2026-09-06: *"for boosted posting it should know if a person is
+ * scheudlign a post outside of their trial period and prevent them from doing
+ * that"*.
+ *
+ * ⛳ IT TELLS THEM WHAT TO DO, TWICE, BECAUSE THERE ARE GENUINELY TWO EXITS —
+ * move the post inside the trial, or buy a plan. A refusal that named only the
+ * upsell would be a paywall on a creator who merely picked the wrong Tuesday.
+ *
+ * ⚠️ IT DELIBERATELY NAMES NO DATE. Rendering "your trial ends on the 14th"
+ * server-side requires a timezone, and this app does not know the creator's
+ * (see {@link unpaidTrialOverAt}). The route returns `trialEndsAt` as an ISO
+ * instant beside this sentence so the BROWSER renders the date in the viewer's
+ * own zone — the same split the neighbouring lead-time refusal already uses for
+ * `earliestAt`.
+ *
+ * ⛔ NOT `trialEndedReason()` (lib/plan.ts). That sentence says the trial HAS
+ * ended, and here it typically has NOT — a creator on day two booking a slot
+ * for next month gets this. Telling them their live trial is over would be a
+ * false statement at the exact moment they are deciding whether to pay.
+ */
+export function boostedBeyondTrialReason(): string {
+  return (
+    "Boosted posting is covered by your free trial, and this time falls after " +
+    "your trial ends. Pick a time inside your trial, or choose a plan to book " +
+    "boosted posts beyond it."
+  );
+}
+
+/**
  * ═══ IS THIS ACCOUNT RUNNING ON FREE-TRIAL MONEY RIGHT NOW? ════════════════
  *
  * The predicate behind everything the owner subsidises. It answers exactly one

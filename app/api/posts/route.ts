@@ -28,6 +28,11 @@ import {
   postingPausedResponseBody,
 } from "@/lib/posting/maintenance";
 import { canCreatePost, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import {
+  unpaidTrialOverAt,
+  boostedBeyondTrialReason,
+  BOOSTED_BEYOND_TRIAL_CODE,
+} from "@/lib/trial-gate";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
@@ -614,6 +619,48 @@ export async function POST(req: NextRequest) {
         earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
       },
       { status: 400 }
+    );
+  }
+
+  // ═══ ⛳ BOOSTED MAY NOT BE BOOKED PAST THE TRIAL (owner, 2026-09-06) ══════
+  //
+  // Verbatim: *"for boosted posting it should know if a person is scheudlign a
+  // post outside of their trial period and prevent them from doing that"*.
+  //
+  // ⛔ THE RULING IS SCOPED TO BOOSTED AND SO IS THIS GATE. A trialing creator
+  // may still PLAN ordinary API posts as far ahead as they like — refusing
+  // those would break the planner for every trial account, and the owner did
+  // not ask for it. An ordinary post booked past the trial is handled at the
+  // OTHER end by the same rule: the worker pauses it instead of publishing
+  // (lib/posts/trial-hold.ts). Boosted is refused at the door instead because
+  // it is the rail that spends the partner's money and the creator's credits.
+  //
+  // ⛳ IT SITS DIRECTLY AFTER THE LEAD-TIME REFUSAL AND BEFORE EVERY WRITE.
+  // `scheduledDate` is FINAL here — the Post Now override ~15 lines up has
+  // already run — so this judges the instant that would actually be stored, not
+  // the one the client sent. Nothing below has been created or charged yet.
+  //
+  // ⛳ AND IT COSTS NO QUERY: `planUser` is the EFFECTIVE_PLAN_SELECT row read
+  // once at the top of this handler, which already carries all four columns
+  // `unpaidTrialOverAt` reads.
+  //
+  // A creator with NO trial (a subscriber, an ADMIN, a team seat) short-
+  // circuits FALSE on the predicate's own first lines and never reaches this.
+  if (
+    stampedPremiumRail &&
+    planUser &&
+    unpaidTrialOverAt(planUser, scheduledDate)
+  ) {
+    return NextResponse.json(
+      {
+        error: boostedBeyondTrialReason(),
+        code: BOOSTED_BEYOND_TRIAL_CODE,
+        upgradeRequired: true,
+        // The instant, so the browser can say the date in the creator's own
+        // zone — see `boostedBeyondTrialReason`'s note on why we name none.
+        trialEndsAt: planUser.trialEndsAt?.toISOString(),
+      },
+      { status: 403 },
     );
   }
 
