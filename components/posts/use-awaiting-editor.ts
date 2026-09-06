@@ -50,6 +50,7 @@ import {
 } from "@/lib/posts/editor-hold";
 import { shortDate } from "@/lib/editor/creator-request-state-meta";
 import { RIPPLE_POOL_LABEL } from "@/lib/editor/send-clips-copy";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 
 /** The row columns this hook reads. Same shape `RawClipsArea` already parses. */
 export interface AwaitingPostRow {
@@ -233,7 +234,15 @@ export function useAwaitingEditor(
     cancelInFlight.current = true;
     setCancelling(true);
     try {
-      await fetch(`/api/editing/requests/${request.id}`, { method: "DELETE" });
+      const res = await fetch(`/api/editing/requests/${request.id}`, {
+        method: "DELETE",
+      });
+      // ⛳ ONLY ON SUCCESS (2026-09-06). Withdrawing refunds the EDIT credits, so
+      // the readouts must catch up — but the server REFUSES this when an editor
+      // claimed the request a moment before the press, and announcing then would
+      // make every rail re-fetch for a balance that never moved. The re-read
+      // below still reports the truth either way; this only adds the money half.
+      if (res.ok) notifyCreditsChanged();
     } catch {
       /* the re-read below reports the truth either way */
     } finally {

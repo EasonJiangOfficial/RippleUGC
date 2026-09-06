@@ -69,6 +69,7 @@ import { EditingJobsList } from "@/components/editing/EditingJobsList";
 import type { EditingJobRow } from "@/lib/editing/jobs-list";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 import { RESOURCE_ERROR, useResource } from "@/lib/hooks/useResource";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 
 interface QueuePayload {
   readonly visible: boolean;
@@ -115,6 +116,7 @@ function WithdrawButton({
         toast.error(body.error ?? "Couldn't pull this back.");
         return;
       }
+      notifyCreditsChanged(); // pulling back refunds the edit (2026-09-06)
       toast.success(WITHDRAW_DONE);
       onDone();
     } catch {

@@ -4039,6 +4039,8 @@ export function PlannerSlideout({
               try {
                 const res = await fetch(`/api/posts/${existingPost.id}`, { method: "DELETE" });
                 if (res.ok) {
+                  // A delete refunds a boosted post; announce it (2026-09-06).
+                  notifyCreditsChanged();
                   toast.success("Post deleted");
                   onPostCreated(); // triggers planner refresh
                 } else {

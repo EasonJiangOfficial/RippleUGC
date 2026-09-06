@@ -268,6 +268,7 @@ export function PostEditRequestSection({
         toast.error(body?.error ?? "Couldn't withdraw that request.");
         return;
       }
+      notifyCreditsChanged(); // the body literally names the refunded credits
       toast.success(
         body?.refundedCredits
           ? `Request withdrawn. ${body.refundedCredits} credits went back to your balance.`
