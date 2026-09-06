@@ -32,6 +32,42 @@
  *   2. `done`/`pct` must not go backwards when the creator gains a feature.
  *
  * Videos are deliberately absent here so the effect is the plan alone.
+ *
+ * ═══ STILL RED, AND IT NEEDS AN OWNER RULING — NOT MORE CODE ═══════════════
+ * (2026-09-06.) Two fixes were tried and both were reverted. Recorded so the
+ * next person does not spend the same hour.
+ *
+ * 1. REVERSE THE STATE ORDERING — `finished ? "done" : blocked ? "locked" : …`
+ *    instead of `blocked` first. It fixes all four cases here. It also DELETES
+ *    a rule three other tests pin on purpose:
+ *    `onboarding-roadmap-sequence.test.ts` — *"out-of-order progress does NOT
+ *    unlock: a later predicate met early stays locked"* — where a creator who
+ *    connected an account before joining Discord is deliberately shown
+ *    `accounts: locked` with `completed: true`. To a PURE function those two
+ *    situations are the same shape: a completed step sitting below an
+ *    unfinished one. The builder has no history, so it cannot tell "finished
+ *    before the plan changed" from "finished out of order".
+ *
+ * 2. COUNT `finished` INSTEAD OF `state === "done"` for `done`/`pct`, leaving
+ *    the padlock alone. Narrower, and it looked right — but it moves the LITE
+ *    side too (`lite.done` 5 -> 6), which breaks this file's own control case.
+ *    A count that changes on the control is not a fix.
+ *
+ * ⛳ SO THE CONFLICT IS REAL AND IT IS A PRODUCT CALL, one of:
+ *    (a) an already-finished step is never re-locked — accept that out-of-order
+ *        completion also stops locking, and retire that rule; or
+ *    (b) newly-applicable plan-keyed steps (`editing`, `credits`) are APPENDED
+ *        rather than inserted mid-sequence, so an upgrade never puts a new
+ *        blocker above finished work. No rule yields, but the owner's `order`
+ *        blob is what decides placement today; or
+ *    (c) the builder is given history (a stored "was done at" per step), which
+ *        is the only way a pure function can tell the two cases apart — and is
+ *        the biggest change of the three.
+ *
+ * The harm is unchanged and is worth the decision: a creator who PAYS to
+ * upgrade sees a padlock and "Finish the steps above first" on work they
+ * already did, watches their percentage go backwards, and is thrown out of the
+ * product into /roadmap on the next navigation.
  */
 import { describe, expect, it } from "vitest";
 import {
