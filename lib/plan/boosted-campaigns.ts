@@ -539,13 +539,23 @@ export function boostedCampaignCeilingEntitlement(
  *   · `fulfilment: BOOSTED`   — the whole point. A NORMAL campaign costs $0 and
  *                               must never be counted against a paid entitlement.
  *   · `archivedAt: null`      — archiving is a soft, reversible hide
- *                               (lib/campaign-archive.ts). ⚠️ An archived boosted
- *                               campaign is assumed to be TORN DOWN at the
- *                               partner and therefore no longer billed. If that
- *                               is not operationally true, the owner is paying
- *                               $25/month for campaigns this counter cannot see
- *                               — flagged, because it is an operational fact
- *                               this repo cannot verify.
+ *                               (lib/campaign-archive.ts). ✅ SETTLED BY THE
+ *                               OWNER, 2026-09-06, verbatim: *"For archived
+ *                               boosted campaigns they shouldn't be charged and
+ *                               it should not count against the included
+ *                               boosted campaigns."* An archived boosted UGC
+ *                               deal is TORN DOWN at the partner: not billed by
+ *                               the recurring charge, and not counted against
+ *                               `INCLUDED_BOOSTED_CAMPAIGNS`. This line is what
+ *                               makes both true, and it is now a RULING, not an
+ *                               assumption — do not re-open it. (It previously
+ *                               read as a flagged ASSUMPTION warning that the
+ *                               owner might be paying $25/month for campaigns
+ *                               this counter cannot see. They are not; the
+ *                               teardown is real.) Pinned by
+ *                               lib/plan/__tests__/boosted-campaign-billing.test.ts's
+ *                               "⛔ an ARCHIVED boosted campaign is neither
+ *                               counted nor charged".
  *
  * ═══ ⚠️ `masterCampaignId: null` WAS HERE AND IS DELIBERATELY GONE ═════════
  * It excluded JOINED brand/community program replicas, on the argument that a
