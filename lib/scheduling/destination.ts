@@ -38,6 +38,15 @@ import type { Plan, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
 import {
+  applyCommunityWindDown,
+  type EffectivePlanOptions,
+} from "@/lib/plan-entitlement";
+import {
+  communityWindDownPending,
+  hasCatalystMembership,
+  isCommunityWoundDown,
+} from "@/lib/credits/effective-plan";
+import {
   needsTrialDecision,
   TRIAL_POSTS_SELECT,
   type TrialCountedPost,
@@ -203,7 +212,14 @@ export interface HandoffPlanUser {
  * (owner, 2026-08-26). `planTierFromDb` is still the boundary, it just has no
  * tombstone left to translate.
  */
-export function effectivePlanForHandoff(user: HandoffPlanUser): PlanTier {
+export function effectivePlanForHandoff(
+  user: HandoffPlanUser,
+  opts?: EffectivePlanOptions,
+): PlanTier {
+  return applyCommunityWindDown(storedEffectivePlanForHandoff(user), opts);
+}
+
+function storedEffectivePlanForHandoff(user: HandoffPlanUser): PlanTier {
   const plan = planTierFromDb(user.plan);
   // ADMIN is an operator-granted tier, never trial-downgraded.
   if (plan === "ADMIN") return plan;
@@ -282,7 +298,7 @@ export async function loadCampaignBoosted(
  */
 export async function resolvePublishDestination(
   intent: PublishDestinationIntent,
-  client: Pick<typeof prisma, "user" | "campaign"> = prisma,
+  client: Pick<typeof prisma, "user" | "campaign" | "brandMembership"> = prisma,
 ): Promise<PublishDestination> {
   if (!intent.willPublish || !intent.hasVideo) return "PUBLISH_QUEUE";
 
@@ -317,6 +333,18 @@ export async function resolvePublishDestination(
   // `lib/plan.ts`) it falls back to reading the row, which is the fail-CLOSED
   // option documented in lib/credits/effective-plan.ts.
   let plan: PlanTier;
+  /**
+   * The row the reload branch already read, kept so the Creator Catalyst
+   * wind-down gate at the bottom does not have to read it a SECOND time. The
+   * two extra columns are spread at this call site; `HANDOFF_PLAN_SELECT` is
+   * mirrored key-for-key against `EFFECTIVE_PLAN_SELECT` under a drift sentinel
+   * and stays exactly as it is.
+   */
+  let windDownRow: {
+    plan: string;
+    planExpiresAt: Date | null;
+    isCoachingAccount: boolean;
+  } | null = null;
   if (intent.plan != null) {
     // ⚠️ NARROWED, NOT TRUSTED AS-IS. `ScheduleIntent.plan` is the PRISMA enum,
     // which still carries the ULTRA tombstone spec Q17 left in Postgres;
@@ -329,10 +357,15 @@ export async function resolvePublishDestination(
   } else {
     const user = await client.user.findUnique({
       where: { id: intent.userId },
-      select: HANDOFF_PLAN_SELECT,
+      select: {
+        ...HANDOFF_PLAN_SELECT,
+        planExpiresAt: true,
+        isCoachingAccount: true,
+      },
     });
     if (!user) return "PUBLISH_QUEUE";
     plan = effectivePlanForHandoff(user);
+    windDownRow = user;
   }
 
   // ⚠️ ROLLOUT GATE — READ THIS BEFORE DELETING IT ═══════════════════════════
@@ -408,6 +441,41 @@ export async function resolvePublishDestination(
     }
     return "PUBLISH_QUEUE";
   }
+
+  // ⛳⛳ THE CREATOR CATALYST WIND-DOWN, APPLIED AT THE LAST GATE BEFORE THE
+  // PARTNER RAIL (owner, 2026-09-06: *"Force LITE anyway — I want the cost off
+  // my books"*). LITE is not an `isExternalHandoffPlan` tier, so a wound-down
+  // member's opted-in post falls back to the free API rail.
+  //
+  // ⚠️ IT IS CHECKED HERE, AFTER `resolvePublishRouting`, AND NOT WHERE `plan`
+  // IS RESOLVED, FOR TWO REASONS.
+  //   · CORRECTNESS. `intent.plan` is threaded by both Vercel post routes and
+  //     is TRUSTED above — they call the arity-1 `effectivePlan`, so a threaded
+  //     plan says MAX for this cohort and the override would be skipped
+  //     entirely on the primary creation path. Applying it to the routing
+  //     RESULT closes the threaded branch and the reload branch at once, which
+  //     is the only version of this that actually takes the cost off the books.
+  //   · COST. This is the one branch where the answer changes anything —
+  //     ~$0.53/post of real partner spend. Every other row has already
+  //     returned, so no ordinary post pays for the read, and
+  //     `isCommunityWoundDown` is a clock comparison after the cutoff.
+  //
+  // ⛳ THE CHARGE FOLLOWS, IT DOES NOT DIVERGE. `lib/scheduling/hooks.ts` opens
+  // every charge site with `if (destination !== "EXTERNAL_SHEET") return` and is
+  // handed THIS value, so a post diverted here is not billed for a rail it did
+  // not reach — the three-way split this function's docblock enumerates cannot
+  // reopen through the override.
+  //
+  // ⛳ AND IT COSTS THE RELOAD BRANCH NOTHING EXTRA. That branch already holds
+  // the row, so the pure half is answered from memory and the indexed
+  // membership count is reached only by an account that actually carries a
+  // scheduled expiry. Only the THREADED branch pays a read, only until the
+  // cutoff, and only on a post that was about to reach the partner.
+  const woundDown = windDownRow
+    ? communityWindDownPending(windDownRow) &&
+      (await hasCatalystMembership(intent.userId, client))
+    : await isCommunityWoundDown(intent.userId, client);
+  if (woundDown) return "PUBLISH_QUEUE";
 
   return "EXTERNAL_SHEET";
 }
