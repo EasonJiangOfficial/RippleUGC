@@ -47,7 +47,15 @@ function reqFor(path: string, cookie?: string): NextRequest {
 describe("middleware — editor/VA admin act-as exemptions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // `id` matches the claim's `adminId` (security, 2026-09-06): middleware now
+    // binds a verified act-as cookie to the LIVE session that minted it — the
+    // signed-in user IS the claim's admin, and is STILL adminRole ADMIN. The
+    // ruling here is unchanged (a real act-as session exempts these gates); the
+    // fixture was simply under-specified for it. The unbound cases it used to
+    // also admit are pinned as refusals in
+    // __tests__/middleware-admin-impersonation-forgery.test.ts.
     mockGetToken.mockResolvedValue({
+      id: "admin-1",
       role: "CREATOR",
       adminRole: "ADMIN",
       teamMemberships: [],
