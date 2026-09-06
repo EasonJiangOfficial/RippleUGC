@@ -144,7 +144,6 @@ import {
   AnswerFigures,
   DealsPossible,
   GraphicHeading,
-  MoneyPair,
   TimeSplit,
   VideosADay,
   type CreditSegment,
@@ -1515,31 +1514,66 @@ function JumpBeat({
         {t("flow.result.jump")}
       </p>
 
-      {/* Their own number, small, so the hero has something to jump FROM. */}
-      <p className="nums mt-6 text-body-lg text-[var(--loud-muted)]" dir="ltr">
-        {t("flow.jump.today", { videos: result.input.videosPerDay })}
+      {/* ⛳ THE JUMP FROM, AND IT IS MONEY NOW (2026-09-05).
+          Owner, on a hero that read "You make 5 videos a day today. / With Max
+          you could make 9 a day.": *"this should be talking about money not
+          videos"*. A UGC creator does not buy a video count, they buy what the
+          count PAYS — so the small figure is the month they already earn and
+          the display figure below it is the month this plan gets them to.
+          ⛔ NEITHER NUMBER IS NEW OR RE-DERIVED. `monthlyBasePay` and
+          `PlanVideoDay.monthlyEarningsOnPlan` are the SAME two figures the
+          deleted "What that pays" section printed; they moved up, and its two
+          labels came with them rather than being retyped. */}
+      <p className="mt-6 text-body-sm text-[var(--loud-muted)]">
+        {t("flow.reveal.eyebrow")}
+      </p>
+      <p className="nums mt-1 text-body-lg text-[var(--loud-text)]" dir="ltr">
+        {/* ⚠️ `data-reveal-hero` STAYS ON THE COUNTED FIGURE. It is the one
+            number that animates, and the reduced-motion test reads it by that
+            name; moving it to the display figure below would silently retarget
+            that assertion at an element that never counts. */}
+        <span data-reveal-hero="">
+          <CountUp value={result.monthlyBasePay} />
+        </span>
       </p>
 
       {/*
-        THE HERO. The one display role on this screen — 48px at 375, 173px at
+        THE HERO. The one display role on this screen — 48px at 375, 176px at
         1440. WEIGHT STAYS 700: tailwind.config.ts clamps weight utilities at
         590 and permits 700 only at display sizes.
         `[text-wrap:balance]` and a `max-w` keep it to two lines at 390.
 
+        ⚠️ THE LABEL IS ABOVE THE FIGURE AND IT IS NOT OPTIONAL. The number is
+        PRO's or MAX's, not every visitor's, and an unqualified money figure
+        beside a before-figure promises everybody a number only one tier
+        delivers — the exact reason `flow.reveal.withEyebrow` carries `{plan}`.
+
         ⚠️ `filmMissing` IS A REAL BRANCH, NOT A GUARD CLAUSE. Filming is the
         divisor, and a hand-edited `film: 0` makes the day infinite. The
         question requires a minute; if an answer still arrives at zero the beat
-        asks them to check it rather than printing a number it cannot stand
-        behind.
+        asks them to check it rather than printing a $0 it cannot stand behind.
       */}
+      <p className="mt-6 text-body-sm text-[var(--loud-muted)]">
+        {t("flow.reveal.withEyebrow", { plan })}
+      </p>
       <p
         data-flow-jump=""
-        className="nums mt-3 max-w-[16ch] font-display font-[700] leading-[0.85] tracking-[-0.03em] text-[clamp(3rem,10vw,11rem)] text-[var(--loud-text)] [text-wrap:balance]"
+        /* ⚠️ `pt-[0.18em]` IS NOT SPACING, IT IS THE OVERFLOW OF `leading-
+           [0.85]`, AND IT MUST STAY EM-RELATIVE. A line-height under 1 makes
+           the content box SHORTER than the font's own line box, so the glyphs
+           spill out of it — measured at 1440, where the display face's
+           ascenders struck straight through the label above and the "$" of
+           $6,750 sat on top of the word "make". A fixed px margin cannot fix
+           it: the spill is (naturalLineBox − 0.85) / 2 ≈ 0.18em, so it is 32px
+           at the 11rem end of the clamp and 7px at the 3rem end. This cancels
+           it at every width, and it is padding rather than margin so the two
+           figures keep the rhythm the labels set. */
+        className="nums mt-2 max-w-[16ch] pt-[0.18em] font-display font-[700] leading-[0.85] tracking-[-0.03em] text-[clamp(3rem,10vw,11rem)] text-[var(--loud-text)] [text-wrap:balance]"
         dir="ltr"
       >
         {day.filmMissing
           ? t("flow.jump.checkMinutes")
-          : t("flow.jump.hero", { plan, videos: day.videosPerDay })}
+          : formatMoney(day.monthlyEarningsOnPlan)}
       </p>
       {day.cappedByPlan ? (
         <p className="nums mt-4 max-w-[46ch] text-body-sm text-[var(--loud-muted)]">
@@ -1646,26 +1680,20 @@ function JumpBeat({
         )}
       </div>
 
-      {/* ═══ THE MONEY, AND NOTHING ELSE ════════════════════════════════════
-          Two figures. Owner, 2026-09-01: *"the big number should be what they
-          make with ripple then theres a comparison number next to it for
-          wihtout ripple"* — the labels are the eyebrow that already named
-          each one. ⛔ No third figure, no delta sentence: the two numbers ARE
-          the delta, and a sentence restating them is the wordiness this beat
-          was rebuilt to remove. */}
-      <div className="mt-10 border-t border-[var(--loud-hairline)] pt-6">
-        <GraphicHeading>{t("flow.jump.moneyHeading")}</GraphicHeading>
-        <MoneyPair
-          todayLabel={t("flow.reveal.eyebrow")}
-          /* ⛳ THE ONE COUNT-UP LEFT ON THE CHAPTER, and it is on the figure
-             the visitor already owns. The payoff figure beside it is static:
-             two numbers racing each other is two statement moments, and this
-             beat's statement is the hero above. */
-          today={<CountUp value={result.monthlyBasePay} />}
-          planLabel={t("flow.reveal.withEyebrow", { plan })}
-          withPlan={formatMoney(day.monthlyEarningsOnPlan)}
-        />
-      </div>
+      {/* ⬅️ THE "WHAT THAT PAYS" SECTION STOOD HERE AND IS DELETED (2026-09-05).
+          Owner: *"also remove this section beucase it'll be stated up top how
+          much potential money you could make with ripple"*.
+
+          It was `MoneyPair` under `flow.jump.moneyHeading` — the same two
+          figures, with the same two labels, that are now the HERO at the top
+          of this beat. Once the hero stopped selling a video count (*"this
+          should be talking about money not videos"*) this became the second,
+          smaller printing of one number on one screen, which is exactly the
+          reiteration the whole chapter keeps being rebuilt to remove.
+
+          ⛔ THE ORDER MATTERS IF THIS IS EVER REVISITED: the hero must carry
+          the money BEFORE this goes, or the beat loses the figure entirely.
+          The count-up moved with it and is on the before-figure, as it was. */}
     </>
   );
 }

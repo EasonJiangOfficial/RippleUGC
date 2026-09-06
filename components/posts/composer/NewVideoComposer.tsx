@@ -253,6 +253,7 @@ import {
 } from "@/components/posts/composer/DealOptionRow";
 import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
 import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import type {
   EditRequestGateDto,
   StagedIngredient,
@@ -2702,6 +2703,9 @@ export function NewVideoComposer({
           }),
         });
         if (res.ok) {
+          // One real post per item, so one real `PREMIUM_POST` debit per item
+          // on a boosted deal — a batch charges what N single posts charge.
+          notifyCreditsChanged();
           const created = await safeJson<{ id?: string }>(res);
           const postId = created?.id ?? "";
           // The reference was picked before any row existed, so it attaches
@@ -2862,6 +2866,9 @@ export function NewVideoComposer({
         // route answers one outcome per submitted item in the submitted order,
         // and this request submits exactly one — but reading it by ref is the
         // shape that stays correct if it ever submits more.
+        // `POST /api/posts/batch-plan` can raise a real `EditRequest` per item
+        // (its route.ts ~:254), which debits 4 `EDIT` credits.
+        notifyCreditsChanged();
         const planned = await safeJson<{
           outcomes?: { ref: string; postId?: string }[];
         }>(res);
@@ -3357,6 +3364,8 @@ export function NewVideoComposer({
         // the owner's vocabulary, described the SAME thing in opposite words.
         // Reaching this line at all means the toggle was on.
         editSubmitKeyRef.current = null;
+        // 4 `EDIT` credits, charged inside `createEditRequest`'s transaction.
+        notifyCreditsChanged();
         return " Your material is with the editors.";
       } catch {
         return " Your post is planned, but the files couldn't be sent to an editor.";
@@ -3466,6 +3475,10 @@ export function NewVideoComposer({
         return;
       }
       setPlanRefusal(null);
+      // ⛳ SCHEDULED — AND CHARGED, if this is a boosted deal. The
+      // `PREMIUM_POST` debit lands in the same transaction as the targets, so
+      // every credit readout is stale from this instant until it is told.
+      notifyCreditsChanged();
       // ── THE EDITOR HANDOFF, AFTER the post exists. ────────────────────
       // Ordered deliberately: the planner row is what the request POINTS AT
       // (`EditRequest.scheduledPostId`), so it must be committed first. And if

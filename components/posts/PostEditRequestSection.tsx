@@ -40,6 +40,7 @@ import {
   type StagedIngredient,
 } from "@/lib/editor/ingredient-upload-client";
 import { MAX_INGREDIENTS_PER_REQUEST } from "@/lib/editor/ingredients";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import type {
   CreatorRequestDto,
   EditRequestGateDto,
@@ -219,6 +220,10 @@ export function PostEditRequestSection({
         setError(body?.error ?? "That request couldn't be sent.");
         return;
       }
+      // 4 `EDIT` credits, debited inside `createEditRequest`'s transaction.
+      // Fired here and not before the `!res.ok` return above, because a 402
+      // shortfall and a 403 plan refusal both spend nothing.
+      notifyCreditsChanged();
       setAssets([]);
       setNotes("");
       // Back to the entry-point default, not to false: this section stays

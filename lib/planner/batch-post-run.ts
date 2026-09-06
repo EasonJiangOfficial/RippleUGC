@@ -46,6 +46,7 @@ import {
   type BatchRunProgress,
 } from "@/lib/planner/batch-plan-run";
 import { classifyPostRefusal, isCreditRefusal } from "@/lib/planner/batch-post";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SHAPES
@@ -365,6 +366,25 @@ export async function runBatchPost(
           "Lost the connection before this one was confirmed. Retry is safe: it won't schedule or charge a second copy.",
       });
     }
+  }
+
+  // ── The credit readouts, ONCE for the whole run ────────────────────────
+  // Each planned item posted its own `PREMIUM_POST` debit on a boosted deal, so
+  // the balance moved N times — but a readout only needs telling that it moved.
+  // Firing per item would spend N `GET /api/credits/balance` round trips to
+  // paint N intermediate figures nobody asked for, on the exact rail whose
+  // request budget this module already paces.
+  //
+  // `UNKNOWN_COMMIT` counts. It means the request went out and we never heard
+  // back — the post was very probably created AND CHARGED (see the two emit
+  // sites above), which is precisely the case where a rail left holding its old
+  // number is telling the creator nothing was spent.
+  if (
+    outcomes.some(
+      (o) => o.status === "planned" || (o.status === "failed" && o.code === "UNKNOWN_COMMIT"),
+    )
+  ) {
+    notifyCreditsChanged();
   }
 
   for (const item of items) onProgress?.({ ref: item.ref, phase: "done" });

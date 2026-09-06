@@ -94,6 +94,7 @@ import {
   type BatchSendDeps,
   type BatchSendProgress,
 } from "@/lib/planner/batch-send-run";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 
 /**
  * ═══ THE POOL RAIL, AS A SWAP OF ONE STEP ═════════════════════════════════
@@ -217,7 +218,12 @@ export function poolBatchSendDeps(
             handOffEditorUserId: RIPPLE_POOL_TARGET,
           }),
         });
-        if (res.ok) return null;
+        if (res.ok) {
+          // "THE ONE REQUEST THAT SPENDS MONEY" (see the comment above) — 4
+          // `EDIT` credits per card, charged in `createEditRequest`.
+          notifyCreditsChanged();
+          return null;
+        }
         const body = (await res.json().catch(() => null)) as {
           error?: unknown;
         } | null;

@@ -448,10 +448,6 @@ export const landing = {
     "Paket mana yang pas",
   "flow.result.next.cards":
     "Lihat semua paket",
-  "flow.jump.today":
-    "Sekarang kamu bikin {videos} video sehari.",
-  "flow.jump.hero":
-    "Dengan {plan} kamu bisa bikin {videos} sehari.",
   "flow.jump.cap":
     "{cap} sehari adalah batas posting {plan}, dan kami tidak akan menjanjikan angka yang tidak bisa diposting paket mana pun.",
   "flow.plan.diagram.video":
@@ -531,8 +527,6 @@ export const landing = {
   "flow.jump.editedOf": "{covered} dari {requested} diedit untuk kamu.",
   "flow.jump.editedNone":
     "Kamu tidak minta editing, jadi itu tetap punyamu. {plan} mengedit untukmu kapan pun kamu mau.",
-  "flow.jump.moneyHeading":
-    "Berapa hasilnya",
   "flow.cards.lead":
     "{plan} yang kami pilih untuk sebulan kamu. Ini ketiganya.",
   "flow.cards.billedYearly":

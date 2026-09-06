@@ -13,6 +13,7 @@
  * requirement.
  */
 import { credits } from "@/components/credits/use-credit-balance";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
 import { SidebarCredits } from "@/components/credits/SidebarCredits";
@@ -342,5 +343,168 @@ describe("the fetch path", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<SidebarCredits balance={METERED} />);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * ⬅️ ADDED 2026-09-06 — THE STALE READOUT, AND THE ANIMATION THE OWNER ASKED
+ * FOR IN THE SAME SENTENCE.
+ *
+ * Owner: *"when I scheduled a boosted post why didnt it charge me the credits,
+ * it didnt take it away, also there should be an animation of the number of
+ * credits going down"*. It HAD charged them — `CreditLedgerEntry` DEBIT
+ * `PREMIUM_POST` −2.00, `balanceAfter` 498.00 — and this rail still read 500.
+ * The money was right and the DISPLAY was stale, because
+ * `CREDITS_CHANGED_EVENT` was fired from exactly one place: the return leg of
+ * BUYING credits. Nothing fired it when a post SPENT them.
+ *
+ * These pin the two halves of the fix from the READER's side. The WRITER's side
+ * — that a real spend actually fires the event — is pinned where the spend
+ * happens: `lib/planner/__tests__/batch-post-run-credits.test.ts`.
+ */
+describe("a spend reaches the rail", () => {
+  const balanceResponse = (balanceCredits: number) =>
+    new Response(JSON.stringify({ ...METERED, balanceCredits }), { status: 200 });
+
+  /** jsdom's `matchMedia` stub (vitest.setup.ts) always answers `matches: false`. */
+  function stubReducedMotion(reduce: boolean) {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: reduce && query.includes("prefers-reduced-motion"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+  }
+
+  it("re-reads the balance when a spend announces a change", async () => {
+    // The regression, from the reader's end: the rail must not sit on its first
+    // render after the number underneath it has moved.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(balanceResponse(500))
+      .mockResolvedValue(balanceResponse(498));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<SidebarCredits />);
+    await waitFor(() =>
+      expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("500 credits"),
+    );
+
+    // Exactly what a successful `POST /api/posts` on a boosted deal now does.
+    notifyCreditsChanged();
+
+    await waitFor(() =>
+      // LANDS EXACTLY on the server's figure — not near it, not rounded to it.
+      expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("498 credits"),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("prefers-reduced-motion SNAPS — no tween, no intermediate figure", async () => {
+    stubReducedMotion(true);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(balanceResponse(500))
+      .mockResolvedValue(balanceResponse(498));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const seen: string[] = [];
+    const { container } = render(<SidebarCredits />);
+    const record = () => {
+      const node = container.querySelector('[data-testid="sidebar-credits-amount"]');
+      const text = node?.textContent ?? "";
+      if (text && seen[seen.length - 1] !== text) seen.push(text);
+    };
+    await waitFor(() => {
+      record();
+      expect(seen).toContain("500 credits");
+    });
+
+    notifyCreditsChanged();
+    await waitFor(() => {
+      record();
+      expect(seen).toContain("498 credits");
+    });
+
+    // The whole assertion: TWO figures were ever rendered, the two the server
+    // sent. A tween would have painted 499.5 between them.
+    expect(seen).toEqual(["500 credits", "498 credits"]);
+  });
+
+  it("does NOT animate the first paint — 0 → 500 on every page load is noise", async () => {
+    // A count-up from nothing is the single most obvious way to get this wrong,
+    // and it would put a "0 credits" frame on a rail whose whole fail-quiet
+    // rule exists to forbid one.
+    const fetchMock = vi.fn().mockResolvedValue(balanceResponse(500));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const seen: string[] = [];
+    const { container } = render(<SidebarCredits />);
+    const record = () => {
+      const text =
+        container.querySelector('[data-testid="sidebar-credits-amount"]')?.textContent ?? "";
+      if (text && seen[seen.length - 1] !== text) seen.push(text);
+    };
+    await waitFor(() => {
+      record();
+      expect(seen.length).toBeGreaterThan(0);
+    });
+    record();
+    expect(seen).toEqual(["500 credits"]);
+  });
+
+  it("the collapsed icon rail animates too, and speaks the REAL figure throughout", async () => {
+    // Two rails showing the same number must not disagree, and the `sr-only`
+    // sentence must never carry a mid-animation frame: an assistive reading of
+    // "499.5 credits" that was true for 16ms is worse than no animation at all.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(balanceResponse(500))
+      .mockResolvedValue(balanceResponse(498));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<SidebarCredits collapsed />);
+    await waitFor(() =>
+      expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("500"),
+    );
+    notifyCreditsChanged();
+    await waitFor(() =>
+      expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("498"),
+    );
+    expect(screen.getByText(/498 credits/)).toBeTruthy();
+  });
+
+  it("a FAILED re-read keeps the LAST REAL figure — it never invents one", async () => {
+    // The fail-quiet contract, carried through the animation layer. The three
+    // states stay distinct and none of them is 0.
+    //
+    // ⚠️ NOT the same ruling as a failed FIRST fetch (which renders nothing —
+    // see "FAILS QUIET, NOT FAILS ZERO" above). There `balance` is null and
+    // there is no figure to keep. Here the server has already vouched for 500,
+    // so the honest render is the last number it sent: blanking the rail or
+    // tweening toward a 0 nobody sent would both be louder AND less true.
+    // `useCreditBalance` deliberately leaves `balance` alone on a failed
+    // reload; this pins that the display layer does not undo it.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(balanceResponse(500))
+      .mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(<SidebarCredits />);
+    await waitFor(() =>
+      expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("500 credits"),
+    );
+    notifyCreditsChanged();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("sidebar-credits-amount").textContent).toBe("500 credits");
+    expect(container.textContent ?? "").not.toMatch(/\b0 credits\b/);
   });
 });

@@ -556,7 +556,25 @@ const EXPECTED_KEYS: Record<NamespaceName, number> = {
   //        that `null` as the POSTING cap — so a month picked for MAX because
   //        PRO's INCLUDED CREDITS fell short, or because the uplift fired at
   //        all, was told it posts more than Pro allows when no cap was hit.
-  landing: 479,
+  //
+  // ⬅️ 479 -> 476 (2026-09-05): A LEGAL FALL, and the same one legal reason as
+  //   every fall above it — THE ENGLISH SOURCE DELETED THE KEYS FIRST, in this
+  //   commit, and Indonesian (with hi, tl and ur) tracked it down. Nothing is
+  //   parked in `PENDING_TRANSLATION.landing`, which is still `[]`.
+  //   -3, all deleted from `en` first, by owner instruction on 2026-09-05:
+  //        `flow.jump.today`, `flow.jump.hero` — the realisation hero sold a
+  //          VIDEO COUNT (*"You make 5 videos a day today"* / *"With Max you
+  //          could make 9 a day"*). Owner: *"this should be talking about
+  //          money not videos"*. The hero is the money now, and its two labels
+  //          are `flow.reveal.eyebrow` and `flow.reveal.withEyebrow`, which
+  //          already existed and are already translated — so this is a NET
+  //          DELETION rather than a swap;
+  //        `flow.jump.moneyHeading` — the "What that pays" section it headed
+  //          is deleted with it (*"also remove this section beucase it'll be
+  //          stated up top how much potential money you could make with
+  //          ripple"*). Its two figures ARE the hero above, so the section was
+  //          the same number printed twice on one screen.
+  landing: 476,
 };
 
 describe("the Indonesian catalogue", () => {

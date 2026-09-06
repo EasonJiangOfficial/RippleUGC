@@ -196,7 +196,30 @@ QA_GUARD="$QA_REPO_ROOT/scripts/qa/guard/qa-preflight.cjs"
 #
 # 9216 MB: the repo's own `npm run build` pins 6144 and CLAUDE.md's local gate
 # uses 5120 for `tsc --noEmit`; this is above both, so no lane needs more.
-QA_NODE_OPTIONS="--require \"$QA_GUARD\" --max-old-space-size=9216"
+#
+# ⛳ `--no-experimental-webstorage` IS THE THIRD FLAG, AND IT IS A RAIL FOR THE
+# TESTS RATHER THAN AGAINST THE NETWORK (added 2026-09-05).
+#
+# This box runs node 26.5.0, which ships a GLOBAL `localStorage`. It shadows
+# the one jsdom installs, so inside a jsdom suite `window.localStorage` reads
+# back `undefined` and every `.clear()` in a `beforeEach` throws — measured
+# here as `Tests 117 failed` across FOUR component suites that have nothing to
+# do with each other (`components/pricing/__tests__/EarningsFlow.test.tsx`,
+# `lib/i18n/__tests__/editor-locale-provider.component.test.tsx`, and the flow
+# storage and rtl suites), all with the identical
+# `TypeError: Cannot read properties of undefined (reading 'clear')`.
+#
+# ⚠️ IT LOOKS LIKE A CODE REGRESSION AND IT IS NOT ONE — the failures land on
+# whatever suite you happen to be running, so the first read is always "my
+# change broke the store". CLAUDE.md's own local gate has carried this flag
+# since the node 26 upgrade (`NODE_OPTIONS="--no-experimental-webstorage …"`);
+# the sealed door did not, so `qa.sh vitest` could not reproduce a green run
+# that the documented command produced. This closes that gap.
+#
+# ⛔ IT REMOVES NO RAIL. It turns OFF an experimental node built-in; the guard
+# `--require` and the heap ceiling are untouched, and it must stay in THIS
+# variable rather than being typed as a prefix, for the reason stated above.
+QA_NODE_OPTIONS="--require \"$QA_GUARD\" --max-old-space-size=9216 --no-experimental-webstorage"
 
 # NODE_OPTIONS itself, not just QA_NODE_OPTIONS. Exporting only the latter left
 # a hole the reviewer walked through: a plain `npx tsx …` in a shell that HAD
