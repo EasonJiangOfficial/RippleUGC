@@ -55,3 +55,25 @@ export const LIVE_POST_TARGET_STATUSES: readonly PostStatus[] = [
   "PUBLISHING",
   "PUBLISHED",
 ];
+
+/**
+ * `ScheduledPost.status` values that mean "the creator has already dismissed
+ * this row". Everything NOT in here is a post the creator still holds — a
+ * draft awaiting approval, a SCHEDULED post with a delayed BullMQ job, a
+ * FAILED post that is still retryable.
+ *
+ * ⚠️ USED WITH `notIn`, ON PURPOSE — this list is the EXEMPTION, not the rule.
+ * The question a `Video` delete has to ask is "would this destroy something the
+ * creator still has?", and `ScheduledPost.video` is `onDelete: Cascade`, so the
+ * answer decides whether rows disappear. Phrasing it as `notIn` makes a status
+ * added to the enum LATER block the delete by default: fail-closed. An
+ * allow-list of "live" statuses would have silently admitted it.
+ *
+ * `LIVE_PARENT_POST_STATUSES` is a strict subset of the complement of this set;
+ * a door that only needs "is it out or going out" keeps using that narrower
+ * one, and gets the better refusal message for it.
+ */
+export const DISMISSED_POST_STATUSES: readonly PostStatus[] = [
+  "CANCELLED",
+  "REJECTED",
+];

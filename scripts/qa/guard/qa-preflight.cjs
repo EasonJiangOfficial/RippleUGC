@@ -339,6 +339,35 @@ function databaseUrlViolations(rawDb, label = "DATABASE_URL", env = process.env)
   return bad;
 }
 
+/**
+ * Does this `WORKER_ROLES` value resolve to EVERY role?
+ *
+ * The parser's rule, verbatim (`parseWorkerRoles`, lib/worker/roles.ts):
+ * undefined or whitespace-only is ALL, and otherwise the value is split on
+ * commas, each token trimmed, and the EMPTY ones dropped — if nothing survives
+ * that, it is ALL as well. `",,,"`, `" , "` and `",  ,"` are therefore all ALL,
+ * which is the half a `.trim() === ""` check could not see.
+ *
+ * Case and unknown tokens are deliberately not considered here: a token the
+ * parser does not recognise makes it THROW at boot (its documented fail-loud
+ * invariant), which is already loud. This function answers exactly one
+ * question — "is this lane silently running the whole fleet?".
+ *
+ * ⚠️ Bound to the real parser by scripts/qa/guard/__tests__/qa-preflight.test.ts,
+ * which runs both over one table. Change one, run that test.
+ */
+function resolvesToAllRoles(raw) {
+  if (raw === undefined || raw === null) return true;
+  if (typeof raw !== "string") return true;
+  if (raw.trim().length === 0) return true;
+  return (
+    raw
+      .split(",")
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0).length === 0
+  );
+}
+
 function environmentViolations(env) {
   const bad = [];
   const say = (m) => bad.push(`qa-preflight: ${m}`);
@@ -453,8 +482,31 @@ function environmentViolations(env) {
 
   // 9. Roles: unset means ALL roles, including escrow-disburse every 5 minutes
   //    and metered RapidAPI ingest. A finding without roles is not reproducible.
-  if (!env.WORKER_ROLES || env.WORKER_ROLES.trim() === "") {
-    say("WORKER_ROLES is unset — that means ALL roles (escrow disburse, metered scrape, real email crons). Set it explicitly, per lane");
+  //
+  //    ⛳ ASK THE PARSER'S QUESTION, NOT A SIMPLER ONE (2026-09-06). This read
+  //    `!env.WORKER_ROLES || env.WORKER_ROLES.trim() === ""`, which is a
+  //    STRICTLY WEAKER test than the thing it is guarding. `parseWorkerRoles`
+  //    (lib/worker/roles.ts) splits on commas, trims each token and DROPS the
+  //    empty ones — and when nothing survives that, it returns ALL_ROLES. So
+  //    `WORKER_ROLES=",,,"` and `WORKER_ROLES=" , "` are non-empty strings that
+  //    sailed past this guard and booted the entire fleet: escrow disburse
+  //    every five minutes, metered RapidAPI ingest, the real email crons. The
+  //    lane looked explicitly scoped and was not, which is worse than unset,
+  //    because the banner below would have printed `roles=,,,` and read as
+  //    deliberate.
+  //
+  //    `resolvesToAllRoles` below IS the parser's rule, not a second opinion
+  //    about it. It cannot literally import `parseWorkerRoles`: this file is a
+  //    `--require` preload that runs BEFORE any TypeScript loader, and pulling
+  //    a transpiler in ahead of the egress guard would execute repo code
+  //    through esbuild before a single rail is installed — a hole in the one
+  //    thing this file exists to be. So the two are bound by a TEST instead:
+  //    scripts/qa/guard/__tests__/qa-preflight.test.ts drives BOTH this
+  //    function and the real `parseWorkerRoles` over the same table and fails
+  //    the moment they disagree, which is a stronger guarantee than an import
+  //    (an import still drifts if the parser's contract changes shape).
+  if (resolvesToAllRoles(env.WORKER_ROLES)) {
+    say(`WORKER_ROLES is ${env.WORKER_ROLES === undefined ? "unset" : `"${env.WORKER_ROLES}"`} — parseWorkerRoles resolves that to ALL roles (escrow disburse, metered scrape, real email crons). Set it explicitly, per lane`);
   }
 
   // 10. ROUND 3 — no variable may CARRY the owner's recording origin.
@@ -1964,6 +2016,7 @@ function guardInstalled() {
 }
 
 module.exports = {
+  resolvesToAllRoles,
   guardInstalled,
   parseVerb,
   GIT_LOCAL_VERBS,

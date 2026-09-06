@@ -580,10 +580,62 @@ export async function middleware(req: NextRequest) {
   // the DB admin re-check and the live audit row are still validated on every
   // request in lib/admin/impersonation.ts. Middleware only proves the cookie is
   // OURS.
-  const adminActingAs =
-    (await verifyAdminImpersonationToken(
-      req.cookies.get(ADMIN_IMPERSONATION_COOKIE)?.value,
-    )) !== null;
+  //
+  // ⛳ AND WHO IS HOLDING IT (security, 2026-09-06). "Ours" was not enough.
+  // A signature proves the cookie was minted by us; it says nothing about the
+  // browser presenting it, and this token stays valid for its full
+  // ADMIN_IMPERSONATION_MAX_AGE_SEC (2h) no matter what happens in between.
+  // Two ways that turned into an escalation, both with a genuinely signed,
+  // genuinely in-date cookie:
+  //
+  //  - REVOKED. `endAdminImpersonation` closes the audit row (`endedAt`) and
+  //    returns a cookie-clearing directive. The row close is the real
+  //    revocation and every server-side consumer honours it — but the EDGE
+  //    cannot read that row, and clearing depends on the response reaching
+  //    the browser that holds the cookie. Any surviving copy kept exempting.
+  //  - DEMOTED. An admin dropped to EDITOR / VA / BRAND keeps the cookie for
+  //    the rest of its 2h. Their account is now confined; the cookie lifted
+  //    the confinement, and `sessionIsEditor` below is computed from THEIR
+  //    token, so they walked straight into the creator product.
+  //
+  // The fix is the pattern this codebase already uses for edge authorization,
+  // not a database call the edge cannot make: `token.adminRole` is carried in
+  // the NextAuth JWT precisely so middleware can decide admin things without
+  // Prisma (lib/auth.ts — "carried so middleware.ts (edge, no Prisma) can let
+  // a partner account reach /admin at all"), and it is re-read from the row on
+  // the ~5-minute role-refresh cadence, so a demotion propagates on its own.
+  //
+  // So bind the claim to the live session, which the edge already holds:
+  //   1. the claim's `adminId` IS the signed-in user — a cookie copied to, or
+  //      left behind on, any other account exempts nothing; and
+  //   2. that user is STILL a full admin — the same `adminRole === "ADMIN"`
+  //      every server-side consumer of this cookie re-checks against the
+  //      database, and the same bar `POST /api/admin/impersonate` requires to
+  //      mint one (bare `requireAdmin()`, full admin only).
+  //
+  // What that leaves is a still-live full admin holding a revoked cookie. They
+  // keep the edge exemption until it expires — and it buys them nothing: the
+  // exemptions below only lift editor/VA/BRAND confinement, which an admin
+  // account is not subject to anyway, and the act-as swap itself is still
+  // refused server-side by the closed audit row.
+  //
+  // Cost: one extra `getToken` on requests that present a VERIFIED admin act-as
+  // cookie, and none at all on any other request — the JWT decrypt is skipped
+  // entirely when there is no claim to bind.
+  const adminImpersonationClaim = await verifyAdminImpersonationToken(
+    req.cookies.get(ADMIN_IMPERSONATION_COOKIE)?.value,
+  );
+  let adminActingAs = false;
+  if (adminImpersonationClaim) {
+    const actorToken = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+    });
+    adminActingAs =
+      (actorToken?.id as string | undefined) ===
+        adminImpersonationClaim.adminId &&
+      (actorToken?.adminRole as string | undefined) === "ADMIN";
+  }
 
   // ── "Preview as a team-member role": the previewed SEAT'S SURFACE ──────────
   // An org owner previewing an EDITOR/HEAD_EDITOR/VA seat has to be able to

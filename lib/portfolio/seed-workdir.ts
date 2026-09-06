@@ -39,9 +39,12 @@ import { GenerationError } from "./generation-error";
  *      - `bolder`               (amplify safe / boring designs)
  *      - `overdrive`            (push past the safe-template frame — vibe-conditional)
  *
- * These are vendored into the repo at `.claude/skills/<name>/` and shipped
- * via the worker Dockerfile's `COPY . .`. Listed here so the seed step
- * fails loudly with a phase-tagged error if any one of them is missing.
+ * These are vendored into the repo at `.claude/skills/<name>/` and ship with
+ * the worker image because the Railway build copies the whole tree (there is
+ * no Dockerfile any more — Dockerfile.worker was deleted on 2026-09-06, since
+ * nothing built it and its CMD bypassed worker/start.ts's role dispatch).
+ * Listed here so the seed step fails loudly with a phase-tagged error if any
+ * one of them is missing.
  *
  * See `.gitignore` — `.claude/*` is excluded with explicit re-include
  * exceptions for these six directories so they're tracked in git.

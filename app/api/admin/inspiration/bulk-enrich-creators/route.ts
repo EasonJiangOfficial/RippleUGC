@@ -21,34 +21,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { popularCreatorEnrichQueue } from "@/lib/queue";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { adminFanOutRateLimit } from "@/lib/admin/fanout-rate-limit";
 
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
-  const rl = await checkRateLimit(`admin-bulk-enrich-creators:${userId}`, {
-    maxRequests: 1,
-    windowSec: 60,
-    // ⛳ failClosed, BECAUSE THIS CALL SPENDS MONEY WE DO NOT CONTROL.
-    // `checkRateLimit` fails OPEN by default, so a Redis blip did not degrade
-    // this ceiling — it REMOVED it: every call admitted, an admin holding the
-    // refresh button (or a client retrying) driving unbounded RapidAPI /
-    // scraper / enrichment work that is metered and billed externally, with
-    // nothing telling anyone the ceiling was gone.
-    //
-    // This is lib/portfolio/rate-limit.ts:9-11's own stated project rule —
-    // endpoints that spend real money or infrastructure per call use
-    // failClosed — applied to a route that spends more per call than the auth
-    // routes that already had it.
-    failClosed: true,
-  });
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: "Too many requests. Wait a minute and try again." },
-      { status: 429 },
-    );
-  }
+  const limited = await adminFanOutRateLimit("bulk-enrich-creators", userId);
+  if (limited) return limited;
 
   const nicheId = req.nextUrl.searchParams.get("nicheId")?.trim() || undefined;
 

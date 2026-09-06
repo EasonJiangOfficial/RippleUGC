@@ -20,7 +20,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { trendEnrichQueue } from "@/lib/queue";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { adminFanOutRateLimit } from "@/lib/admin/fanout-rate-limit";
 import {
   mirrorThumbnails,
   thumbnailMirrorFields,
@@ -30,16 +30,8 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
-  const rl = await checkRateLimit(`admin-seed-trend-from-creators:${userId}`, {
-    maxRequests: 1,
-    windowSec: 60,
-  });
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: "Too many requests. Wait a minute and try again." },
-      { status: 429 },
-    );
-  }
+  const limited = await adminFanOutRateLimit("seed-trend-from-creators", userId);
+  if (limited) return limited;
 
   const nicheId = req.nextUrl.searchParams.get("nicheId")?.trim();
   if (!nicheId) {

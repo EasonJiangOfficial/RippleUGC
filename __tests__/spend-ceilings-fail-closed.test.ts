@@ -36,15 +36,64 @@ describe("checkRateLimit still fails OPEN by default — which is why callers mu
   });
 });
 
+/**
+ * ⛳ WIDENED TO THE WHOLE FAMILY (tenancy-and-security-09, 2026-09-06).
+ *
+ * This block used to check ONE route — `bulk-enrich-creators` — for a literal
+ * `failClosed: true` at its call site. That route was the only one of SIX that
+ * had it. Its five siblings (`sync-popular-creators`, `backfill-mediaurls`,
+ * `discover-formats`, `seed-trend-from-creators`, `sync-group-inspiration`)
+ * were byte-for-byte the same eight lines minus the flag, so a Redis blip
+ * removed their ceiling entirely — and a per-route source guard on the one
+ * that was already right could never have said so.
+ *
+ * The flag no longer lives at any call site: `lib/admin/fanout-rate-limit.ts`
+ * owns it, and there is no parameter for failing open. So the guard is now
+ * "every fan-out route routes through the helper, and the helper is
+ * fail-closed" — which a NEW sibling cannot quietly escape either.
+ */
 describe("an admin fan-out that spends metered vendor budget is fail-closed", () => {
-  it("bulk-enrich-creators passes failClosed to its limiter", () => {
-    const src = read("app/api/admin/inspiration/bulk-enrich-creators/route.ts");
-    const call = src.slice(
-      src.indexOf("checkRateLimit("),
-      src.indexOf("if (!rl.allowed)"),
-    );
-    expect(call).toMatch(/failClosed:\s*true/);
+  /** Every /api/admin/inspiration route that a person can press to start work. */
+  const FAN_OUT_ROUTES = [
+    "bulk-enrich-creators",
+    "sync-popular-creators",
+    "backfill-mediaurls",
+    "discover-formats",
+    "seed-trend-from-creators",
+    "sync-group-inspiration",
+  ];
+
+  it("the shared helper passes failClosed, and offers no way not to", () => {
+    const src = read("lib/admin/fanout-rate-limit.ts");
+    expect(src).toMatch(/failClosed:\s*true/);
+    // No caller-supplied override — the flag is not a parameter.
+    expect(src).not.toMatch(/failClosed\s*[,?:]\s*(boolean|failClosed)/);
   });
+
+  for (const route of FAN_OUT_ROUTES) {
+    it(`${route} takes its ceiling from the shared helper`, () => {
+      const src = read(`app/api/admin/inspiration/${route}/route.ts`);
+      expect(src).toMatch(/adminFanOutRateLimit\(/);
+      // A direct `checkRateLimit` call is how the flag got forgotten five
+      // times over; the ceiling for these routes has exactly one definition.
+      expect(
+        src,
+        "call the shared helper, not checkRateLimit directly — the fail-open " +
+          "default is what removed five ceilings",
+      ).not.toMatch(/checkRateLimit\(/);
+    });
+
+    it(`${route} refuses BEFORE it fans anything out`, () => {
+      const src = read(`app/api/admin/inspiration/${route}/route.ts`);
+      const limiterAt = src.indexOf("adminFanOutRateLimit(");
+      const returnAt = src.indexOf("if (limited) return limited;");
+      expect(limiterAt).toBeGreaterThan(-1);
+      expect(returnAt).toBeGreaterThan(limiterAt);
+      // Nothing that queues or calls out may precede the refusal.
+      const before = src.slice(0, limiterAt);
+      expect(before).not.toMatch(/Queue\.add\(|\bawait fetch\(/);
+    });
+  }
 });
 
 describe("the manual digest trigger is bounded by something other than the leader", () => {

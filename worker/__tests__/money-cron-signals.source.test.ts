@@ -114,3 +114,81 @@ describe("one reminder sweep failing does not silence the other three", () => {
     }
   });
 });
+
+/**
+ * workers-crons-G8 — a money cron that writes NO heartbeat cannot be missed.
+ *
+ * `credit-cycle-rollover` and `boosted-campaign-charges` each had a digest
+ * console line and an ERROR alert, and nothing else. The alert only fires when
+ * the run HAPPENED and went wrong; the log is not a signal. So "the
+ * housekeeping role never booted" and "it ran and found nothing to do" were
+ * indistinguishable — and the second of those is the NORMAL outcome on ~29
+ * nights in 30, because the key is each creator's billing anniversary, not the
+ * clock. The one state that must be loud was hidden behind the one that is
+ * routine, and the failure it hides is a month of unpaid partner cost and a
+ * cohort of creators who never got their allotment.
+ *
+ * The QA-suite version of this (which also drives the live staleness report)
+ * is __tests__/qa/workers-crons/g8-money-crons-have-no-signal.db.test.ts — it
+ * needs Redis and a database, and `__tests__/qa/**` is excluded from the
+ * default vitest config, so it cannot be the gate. This is.
+ */
+describe("G8 the daily money crons write a heartbeat", () => {
+  const MONEY_CRONS = ["credit-cycle-rollover", "boosted-campaign-charges"] as const;
+
+  /** Index of the first `heartbeat(<name>)` call — the call spans lines. */
+  const stampIndex = (body: string, name: string) =>
+    body.search(new RegExp(`await heartbeat\\(\\s*"${name}"`));
+
+  for (const name of MONEY_CRONS) {
+    it(`${name} stamps a heartbeat, so a tick that never ran is detectable`, () => {
+      const body = cronBody(name);
+      expect(body).toMatch(new RegExp(`await heartbeat\\(\\s*"${name}"`));
+    });
+
+    it(`${name} stamps on the QUIET path, not only on failure`, () => {
+      // The whole point: a nothing-to-do night must still leave proof of life.
+      // So the stamp cannot sit inside an `if (failed)` branch.
+      const body = cronBody(name);
+      const at = stampIndex(body, name);
+      const alertAt = body.indexOf("recordAlert(");
+      expect(at).toBeGreaterThan(-1);
+      expect(
+        alertAt === -1 || at < alertAt,
+        "stamp before the alert — a failing alert write must not also cost " +
+          "the run its proof-of-life",
+      ).toBe(true);
+    });
+
+    it(`${name} reports a failed/truncated run as heartbeat status "error"`, () => {
+      const body = cronBody(name);
+      expect(body).toMatch(/s\.failed > 0 \|\| s\.truncated \? "error" : "ok"/);
+    });
+
+    it(`${name} is registered in the heartbeat registry`, () => {
+      // A name the union does not carry cannot be written, and one
+      // STALE_THRESHOLDS / HEARTBEAT_OWNER omit is never checked for staleness
+      // and breaks the role-coverage invariant.
+      const hb = readFileSync(
+        join(process.cwd(), "lib/worker-heartbeat.ts"),
+        "utf8",
+      );
+      const roles = readFileSync(join(process.cwd(), "lib/worker/roles.ts"), "utf8");
+      expect(hb).toMatch(new RegExp(`\\|\\s*"${name}"`));
+      expect(hb).toMatch(new RegExp(`"${name}":\\s*\\d`));
+      expect(roles).toMatch(new RegExp(`"${name}":\\s*"housekeeping"`));
+    });
+  }
+
+  it("the boosted charge stamps even when the migration is not deployed", () => {
+    // `available: false` is a documented, non-paging state — but it is the CRON
+    // reporting it, which is proof it ran. Returning unstamped would make that
+    // database look exactly like a dead housekeeping role.
+    const body = cronBody("boosted-campaign-charges");
+    const skip = body.slice(body.indexOf("if (!s.available)"));
+    const stampAt = stampIndex(skip, "boosted-campaign-charges");
+    const returnAt = skip.indexOf("return;");
+    expect(stampAt).toBeGreaterThan(-1);
+    expect(stampAt).toBeLessThan(returnAt);
+  });
+});

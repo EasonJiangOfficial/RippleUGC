@@ -43,7 +43,14 @@ export type ServiceName =
   | "escrow-deposit-release"
   | "escrow-disburse"
   | "escrow-wise-reconcile"
-  | "clip-retention-sweep";
+  | "clip-retention-sweep"
+  // The two daily MONEY crons. They ran with a console digest line and an
+  // ERROR alert and nothing else, so "the role never booted" and "it ran and
+  // found nothing to do" were indistinguishable — and on ~29 days of every 30
+  // both of them legitimately write nothing, which is exactly the state a
+  // silent outage imitates. See worker/index.ts.
+  | "credit-cycle-rollover"
+  | "boosted-campaign-charges";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -168,6 +175,13 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // This one is DESTRUCTIVE, so a stale heartbeat is the only signal that
   // bytes have stopped being reclaimed — do not widen it further.
   "clip-retention-sweep": 3 * 60 * 60 * 1000,
+  // The daily money crons — 03:00 and 03:20 UTC, both once/24h behind
+  // `safeWithCronLock` across replicas. That is the same shape as
+  // campaign-pace-alerts, so they take the same widened 3h margin from day one
+  // rather than the 25h that left ~1h of slack and tripped the false CRITICALs
+  // health-sweep finding 4 fixed. Do not narrow these to 25h.
+  "credit-cycle-rollover": 27 * 60 * 60 * 1000,
+  "boosted-campaign-charges": 27 * 60 * 60 * 1000,
 };
 
 /**

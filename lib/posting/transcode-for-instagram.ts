@@ -38,9 +38,14 @@ const execFileAsync = promisify(execFile);
  * load.
  *
  * WHY the installer packages: the publish worker's Railway service is built
- * with Railpack, which ignores nixpacks.toml's `aptPkgs = ["ffmpeg", …]`
- * (only the warmup service uses Dockerfile.worker, which apt-installs
- * ffmpeg). Spawning a bare "ffprobe" there ENOENTs — the production
+ * with Railpack, which ignores nixpacks.toml's `aptPkgs = ["ffmpeg", …]`.
+ * (This used to add "only the warmup service uses Dockerfile.worker, which
+ * apt-installs ffmpeg" — both halves were stale: that service was removed on
+ * 2026-07-12 with worker/warmup.ts and Dockerfile.warmup, and Dockerfile.worker
+ * itself was deleted on 2026-09-06 because nothing built it. NO image in this
+ * repo apt-installs ffmpeg for the worker any more, which makes the installer
+ * packages below the ONLY source of the binaries, not a fallback.)
+ * Spawning a bare "ffprobe" there ENOENTs — the production
  * "Transcoding failed: spawn ffprobe ENOENT — proceeding with original"
  * incident — which silently skips BOTH the IG-compat transcode and the
  * corrupt-source decode gate. The @ffmpeg-installer/@ffprobe-installer
