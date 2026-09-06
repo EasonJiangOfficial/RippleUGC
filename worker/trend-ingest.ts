@@ -392,29 +392,61 @@ trendIngestWorker.on("failed", (job, err) => {
 // repeatables of THIS job name whose interval no longer matches, and it does
 // not re-add when a correct one already exists — so a healthy schedule is never
 // flapped and a lock we lose costs nothing.
-void withCronLock("trend-ingest-repeatable-register", 5 * 60 * 1000, async () => {
-  const repeatables = await trendIngestQueue.getRepeatableJobs();
-  const mine = repeatables.filter((r) => r.name === "fanout");
-  for (const r of mine) {
-    if (Number(r.every) !== INGEST_INTERVAL_MS) {
-      await trendIngestQueue.removeRepeatableByKey(r.key);
+// ⛳ EXPORTED, NOT `void`ed (2026-09-06) — and the reason is a flaky push gate,
+// not style. This promise settles AFTER a test that imports this module has
+// finished, and its console.log then fires into a closing worker:
+//
+//   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+//   "onUserConsoleLog" was pending
+//
+// — the "#745 class" CLAUDE.md describes: ZERO failed tests and exit 1. The
+// post-merge canary classifies that as `teardown` and does not page, but
+// `~/.claude/bin/test-gate` decides on the child's real exit code (by design,
+// and correctly — its whole premise is that proof cannot come from parsed
+// text), so a push gets REFUSED for a run in which nothing failed. Measured:
+// `Tests 42848 passed | 0 failed` -> `test-gate: RED (exit 1)`.
+//
+// Exporting the handle changes NOTHING about production: the registration
+// still starts at module load, on the same tick, with the same lock and the
+// same catch. It only gives a test something to await, which is the difference
+// between a log landing before teardown and during it.
+//
+// ⚠️ NOT A FIX FOR THE STANDING GAP. This registration still runs ONCE at
+// module load and nothing retries it, and `withCronLock` fails CLOSED on a
+// Redis error (lib/cron-lock.ts:329-339 warns and returns `{ ran: false }`
+// without throwing), so a blip during boot leaves these repeatables
+// unregistered until the next deploy. Four sibling modules have the same
+// shape. That is a separate, real defect — see the launch audit's background
+// lane — and this export is not it.
+export const trendIngestRepeatableRegistration = withCronLock(
+  "trend-ingest-repeatable-register",
+  5 * 60 * 1000,
+  async () => {
+    const repeatables = await trendIngestQueue.getRepeatableJobs();
+    const mine = repeatables.filter((r) => r.name === "fanout");
+    for (const r of mine) {
+      if (Number(r.every) !== INGEST_INTERVAL_MS) {
+        await trendIngestQueue.removeRepeatableByKey(r.key);
+      }
     }
-  }
-  if (mine.some((r) => Number(r.every) === INGEST_INTERVAL_MS)) {
-    console.log("[trend-ingest] Repeatable fan-out already registered — leaving in place");
-    return;
-  }
-  await trendIngestQueue.add(
-    "fanout",
-    { fanout: true },
-    { repeat: { every: INGEST_INTERVAL_MS }, jobId: "trend-ingest-fanout" },
-  );
-  console.log(
-    `[trend-ingest] Repeatable fan-out registered (every ${Math.round(
-      INGEST_INTERVAL_MS / 60_000,
-    )} min)`,
-  );
-}).catch((err) => {
+    if (mine.some((r) => Number(r.every) === INGEST_INTERVAL_MS)) {
+      console.log(
+        "[trend-ingest] Repeatable fan-out already registered — leaving in place",
+      );
+      return;
+    }
+    await trendIngestQueue.add(
+      "fanout",
+      { fanout: true },
+      { repeat: { every: INGEST_INTERVAL_MS }, jobId: "trend-ingest-fanout" },
+    );
+    console.log(
+      `[trend-ingest] Repeatable fan-out registered (every ${Math.round(
+        INGEST_INTERVAL_MS / 60_000,
+      )} min)`,
+    );
+  },
+).catch((err) => {
   console.error("[trend-ingest] Failed to register repeatable job:", err);
 });
 
