@@ -344,13 +344,31 @@ describe("canFinishLesson (D2) — if the lesson has a video AT ALL, the video g
     ).toBe(false);
   });
 
-  it("with NO stored duration, falls back to requiring at least some playback", () => {
+  // ⛔ MOVED TO THE NEW RULING (onboarding-07, 2026-09-06). This case used to be
+  // titled "with NO stored duration, falls back to requiring at least some
+  // playback" and pinned `maxPositionSec: 1 -> true`. That fallback WAS the
+  // defect: one request at playhead 1 finished a mandatory video of any length,
+  // while the step still reported `required: true`. A lesson with no denominator
+  // cannot answer "did it reach the end", so the answer is no — and the roadmap
+  // prunes such a lesson before it can gate anything, so nobody is walled.
+  it("with NO stored duration, is not finishable at all — the end cannot be proven", () => {
     const noDuration = { videoPath: "v.mp4", pdfPath: null, textContent: null, durationSec: null };
     expect(
       canFinishLesson(noDuration, { finished: false, lastPositionSec: 0, maxPositionSec: 0 }),
     ).toBe(false);
     expect(
       canFinishLesson(noDuration, { finished: false, lastPositionSec: 1, maxPositionSec: 1 }),
+    ).toBe(false);
+    // A duration of 0 is the same claim as null, and was the same hole.
+    expect(
+      canFinishLesson(
+        { videoPath: "v.mp4", pdfPath: null, textContent: null, durationSec: 0 },
+        { finished: false, lastPositionSec: 99, maxPositionSec: 99 },
+      ),
+    ).toBe(false);
+    // D3 still holds above everything: an existing completion is never retracted.
+    expect(
+      canFinishLesson(noDuration, { finished: true, lastPositionSec: 0, maxPositionSec: 0 }),
     ).toBe(true);
   });
 
