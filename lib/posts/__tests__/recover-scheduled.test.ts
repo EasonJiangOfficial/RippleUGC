@@ -282,6 +282,7 @@ import {
   NO_OPEN_PAID_EDIT_REQUEST_WHERE,
   NOT_OUT_AT_EDITOR_WHERE,
 } from "@/lib/posts/editor-hold";
+import { notTrialLapsedWhere } from "@/lib/posts/trial-hold";
 
 const NOW = new Date("2026-06-13T12:00:00.000Z").getTime();
 
@@ -1742,10 +1743,23 @@ describe("auto-edit gated posts are never dragged onto the publish queue", () =>
     // turnaround. It is NOT keyed on `plannedEditRequests`, so it could have
     // been spread — it is in `AND` with its siblings so the three read as one
     // list of "holds the worker will refuse".
+    // ⚠️ AND A FOURTH, 2026-09-06 — the TRIAL BOUNDARY (`notTrialLapsedWhere`,
+    // lib/posts/trial-hold.ts). Owner: *"the posts that are leftover when the
+    // trial ends shuoldnt go up and should be paused"*. The publish worker
+    // pauses those rows, so this sweep must stop dragging them back onto the
+    // queue — the same re-enqueue loop the third fragment was added for.
+    //
+    // It is the only one of the four that is CLOCK-DEPENDENT, which is why it
+    // is a function of `now` rather than a frozen constant: it is compared
+    // against the sweep's OWN clock here so the SQL boundary and the worker's
+    // in-process predicate cannot judge different instants. Behaviourally
+    // evaluated (rows in, verdict out) in
+    // lib/scheduling/__tests__/handoff-sweep-exclusion.test.ts.
     expect(recoverableCall![0].where.AND).toEqual([
       NOT_EDIT_GATED_WHERE,
       NO_OPEN_PAID_EDIT_REQUEST_WHERE,
       NOT_OUT_AT_EDITOR_WHERE,
+      notTrialLapsedWhere(new Date(NOW)),
     ]);
   });
 
