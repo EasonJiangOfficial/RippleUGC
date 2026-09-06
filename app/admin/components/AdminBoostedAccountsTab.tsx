@@ -447,7 +447,7 @@ export default function AdminBoostedAccountsTab() {
                 {c.archived && (
                   <span
                     data-testid="boosted-campaign-archived"
-                    title="Archived — no longer charged, but its partner-run accounts are still attached"
+                    title="Archived. No longer charged, but its partner-run accounts are still attached."
                     className="shrink-0 rounded border border-themed px-1.5 py-0.5 text-micro uppercase tracking-wide text-themed-dim"
                   >
                     Archived
