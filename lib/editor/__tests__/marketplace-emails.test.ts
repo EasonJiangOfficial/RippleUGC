@@ -162,7 +162,16 @@ describe("idempotency — a retried job must not send twice", () => {
     // and it is invisible to a call-count assertion.
     expect(second).toEqual({ sent: true, deduped: true });
     expect(rows()).toHaveLength(1);
-    expect([...fake.outbox.keys()]).toEqual([`creator-request-delivered:${REQ}`]);
+    // ⚠️ THE KEY CARRIES THE REVISION ROUND — it used to be request-scoped on
+    // the reasoning "delivery is terminal", which it is not: revisions are
+    // unlimited and free, so the SAME request is delivered again after every
+    // change the creator asks for and a request-scoped key swallowed every
+    // re-delivery. This suite's fake reports no revisions, so the round is 0;
+    // the two-round behaviour is driven end-to-end against a real database by
+    // __tests__/qa/discord-notifications/dn-06-second-delivery-is-deduped-into-silence.test.ts.
+    // The property THIS test owns — a RETRY of one delivery is absorbed — is
+    // unchanged.
+    expect([...fake.outbox.keys()]).toEqual([`creator-request-delivered:${REQ}:0`]);
   });
 
   it("the post-hold key carries the GATE, so a DIFFERENT gate is a new message", async () => {

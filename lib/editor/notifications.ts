@@ -713,6 +713,8 @@ export async function notifyCreatorRequestDelivered(
         // The planner row this request was raised from — what turns this
         // notification into a link that opens the thing it is about.
         scheduledPostId: true,
+        // ⚠️ WHICH ROUND THIS IS — see the dedupe key below.
+        _count: { select: { revisions: true } },
       },
     });
     // Detached request — the creator is gone, so there is nobody to notify.
@@ -726,7 +728,21 @@ export async function notifyCreatorRequestDelivered(
         140,
       ),
       linkUrl: creatorEditRequestLink(row.scheduledPostId),
-      dedupeKey: `edit-request-delivered:${editRequestId}`,
+      // ⚠️ PER (REQUEST, REVISION ROUND), NOT PER REQUEST. Delivery is NOT
+      // terminal on this rail: revisions are unlimited and free (owner,
+      // 2026-08-14 — quoted at prisma/schema.prisma) and the flow is deliver →
+      // the creator asks for a change → the SAME editor delivers again, with
+      // `deliverEditRequest` calling this on every delivery.
+      // `Notification.dedupeKey` is globally `@unique`, so a request-scoped key
+      // swallowed the second and every later delivery — silence on the one
+      // transition the creator is actively waiting for. The revision COUNT is
+      // the round number: it is incremented by the same transaction that flips
+      // the request back to CLAIMED, so it has already moved by the time the
+      // re-delivery reaches here. The sibling named rail keys its delivery the
+      // same way (`editor-delivery:<post>:<revisionCount>`), and the e-mail key
+      // in ./request-emails.ts moves with this one — the two must agree about
+      // how many times this happened.
+      dedupeKey: `edit-request-delivered:${editRequestId}:${row._count?.revisions ?? 0}`,
       skipEmail: true,
     });
     // The email the owner named explicitly: "is there notifications for editing

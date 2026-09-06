@@ -49,7 +49,7 @@ import {
   type MembershipCheck,
   type MembershipReason,
 } from "./membership";
-import { MAX_PROVISION_ATTEMPTS } from "./provisioning";
+import { isProvisionParked } from "./provisioning";
 
 /**
  * The state of THIS creator's private channel pair.
@@ -248,6 +248,10 @@ interface ProvisionSnapshot {
   editingChannelId: string | null;
   provisionedAt: Date | null;
   failedAttempts: number;
+  /** ⚠️ READ WITH `failedAttempts`, NEVER WITHOUT IT — see `isProvisionParked`.
+   *  The kind recorded here is what decides whether the ceiling is a park or a
+   *  retry, so selecting the counter alone can only produce the wrong copy. */
+  lastError: string | null;
 }
 
 /**
@@ -314,6 +318,7 @@ export async function resolveCreatorChannelState(
         editingChannelId: true,
         provisionedAt: true,
         failedAttempts: true,
+        lastError: true,
       },
     })) as ProvisionSnapshot | null;
   } catch {
@@ -332,9 +337,18 @@ export async function resolveCreatorChannelState(
   // either, since it is stamped by the same update that could race a partial.
   if (row.supportChannelId && row.editingChannelId) return "ready";
 
-  // Parked. `provisionMemberChannels` skips a row past this ceiling, so it will
+  // Parked. `provisionMemberChannels` skips a row it calls parked, so it will
   // NOT self-heal on the next tick and telling the creator to wait would be a lie.
-  if (row.failedAttempts >= MAX_PROVISION_ATTEMPTS) return "failed";
+  //
+  // ⚠️ ASKED, NEVER RESTATED. The ceiling ALONE is not the parked condition: a
+  // row sitting at 5 attempts on a GUILD-WIDE failure (the bot lost
+  // MANAGE_CHANNELS) is un-parked by the sweep on sight and retried every ten
+  // minutes, and `failedAttempts` is only reset in the SUCCESS path — so it
+  // stays at 5 for the whole outage. Restating the ceiling here told every
+  // creator in the guild their channels had FAILED, terminally, while the sweep
+  // was actively self-healing their row (owner-observed, 2026-08-23). One
+  // predicate, `isProvisionParked`, now answers for both.
+  if (isProvisionParked(row)) return "failed";
 
   // A HALF-PROVISIONED row, or one claimed but never finished. Same question
   // as above: is anything still working on it, or did the sweep stop?
