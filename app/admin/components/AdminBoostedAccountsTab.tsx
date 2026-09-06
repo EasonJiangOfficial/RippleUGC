@@ -62,6 +62,10 @@ interface BoostedCampaignListItem {
   /** true = needs an account attached; false = has one; null = can't tell
    *  (AdminAccountConnection unreadable — see the API route's doc comment). */
   needsAttach: boolean | null;
+  /** true = archived (owner ruling 2026-09-06). Still listed, because its
+   *  partner-run accounts are still attached until staff detach them — but
+   *  badged and sorted last so it is never mistaken for a live deal. */
+  archived: boolean;
 }
 
 interface AdminConnectionRow {
@@ -417,7 +421,7 @@ export default function AdminBoostedAccountsTab() {
         ) : campaigns.length === 0 ? (
           !campaignsUnavailable && (
             <p className="text-sm text-themed-dim">
-              No live boosted UGC Deals. A UGC Deal becomes boosted from the creator&apos;s
+              No boosted UGC Deals, live or archived. A UGC Deal becomes boosted from the creator&apos;s
               own boost flow, or from Costs → boosted UGC Deal usage.
             </p>
           )
@@ -435,6 +439,20 @@ export default function AdminBoostedAccountsTab() {
                 }`}
               >
                 <span className="truncate max-w-[160px]">{c.name}</span>
+                {/* ⛳ ARCHIVED, SAID OUT LOUD (owner ruling 2026-09-06). An
+                    archived boosted UGC deal is no longer charged and no longer
+                    eats a plan-included slot, but its partner-run accounts are
+                    still attached until staff detach them — so it stays on this
+                    list, badged, sorted last, and never counted as live. */}
+                {c.archived && (
+                  <span
+                    data-testid="boosted-campaign-archived"
+                    title="Archived — no longer charged, but its partner-run accounts are still attached"
+                    className="shrink-0 rounded border border-themed px-1.5 py-0.5 text-micro uppercase tracking-wide text-themed-dim"
+                  >
+                    Archived
+                  </span>
+                )}
                 {/* WHO OWNS IT. The name alone is not enough to act on — two
                     creators can share a display name and neither is reachable
                     from one — so the email always rides with it. */}
@@ -449,7 +467,11 @@ export default function AdminBoostedAccountsTab() {
                     </span>
                   )}
                 </span>
-                {c.needsAttach === true && (
+                {/* ⛔ NOT ON AN ARCHIVED ROW. "Needs an account attached" is an
+                    instruction to go and attach one; on a torn-down deal that is
+                    the opposite of what staff should do. Absence of accounts on
+                    an archived deal is the finished state, not a backlog item. */}
+                {c.needsAttach === true && !c.archived && (
                   <span
                     title="Boosted with no account attached yet"
                     className="w-1.5 h-1.5 rounded-full bg-[var(--color-warning)] shrink-0"

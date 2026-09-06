@@ -71,6 +71,9 @@ describe("the happy path", () => {
         ownerLabel: "Jamie",
         ownerEmail: "jamie@x.com",
         needsAttach: true,
+        // `archived` added 2026-09-06 (owner ruling): the list now includes
+        // archived boosted deals, so every row has to say which it is.
+        archived: false,
       },
       {
         id: "c2",
@@ -78,6 +81,7 @@ describe("the happy path", () => {
         ownerLabel: "anon@x.com",
         ownerEmail: "anon@x.com",
         needsAttach: true,
+        archived: false,
       },
     ]);
   });
@@ -150,5 +154,79 @@ describe("needsAttach (audit 2.4/§5) — boosted ∧ zero live AdminAccountConn
     // The literal danger this field exists to prevent: collapsing "cannot
     // tell" into "nothing needs attention".
     expect(body.campaigns[0].needsAttach).not.toBe(false);
+  });
+});
+
+/**
+ * ⛳ RULING 2, owner 2026-09-06: the admin list must still SHOW archived boosted
+ * UGC deals. Archiving hides a deal from its creator; it does not hand back the
+ * partner-run handles staff still own, so a deal that vanishes from this screen
+ * is an account nobody remembers to detach.
+ *
+ * ⛔ AND THE MONEY HALF MUST NOT MOVE WITH IT. `BOOSTED_CAMPAIGN_WHERE` still
+ * carries `archivedAt: null` for billing and entitlement (ruling 1); this list
+ * reads the SEPARATE `BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE`. Both are asserted here
+ * so a future edit cannot collapse them back into one.
+ */
+describe("archived boosted deals stay visible (owner ruling 2026-09-06)", () => {
+  it("the list query does NOT filter on archivedAt — an archived deal is returned", async () => {
+    campaignFindMany.mockResolvedValue([
+      {
+        id: "c_live",
+        name: "Live push",
+        archivedAt: null,
+        user: { name: "Jamie", email: "jamie@x.com" },
+      },
+      {
+        id: "c_arch",
+        name: "Archived push",
+        archivedAt: new Date("2026-09-01T00:00:00Z"),
+        user: { name: "Robin", email: "robin@x.com" },
+      },
+    ]);
+    const body = await (await GET()).json();
+
+    // The predicate the route handed Prisma must not exclude archived rows.
+    const where = campaignFindMany.mock.calls[0][0].where;
+    expect(where).not.toHaveProperty("archivedAt");
+    expect(where).toMatchObject({ fulfilment: "BOOSTED" });
+
+    expect(body.campaigns.map((c: { id: string }) => c.id)).toEqual(["c_live", "c_arch"]);
+    expect(body.campaigns[0].archived).toBe(false);
+    expect(body.campaigns[1].archived).toBe(true);
+  });
+
+  it("archived rows sort LAST so they are never mistaken for the live set", async () => {
+    // Name order (the database `orderBy`) would put "Archived push" first.
+    campaignFindMany.mockResolvedValue([
+      {
+        id: "c_arch",
+        name: "Archived push",
+        archivedAt: new Date("2026-09-01T00:00:00Z"),
+        user: { name: "Robin", email: "robin@x.com" },
+      },
+      {
+        id: "c_live",
+        name: "Live push",
+        archivedAt: null,
+        user: { name: "Jamie", email: "jamie@x.com" },
+      },
+    ]);
+    const body = await (await GET()).json();
+    expect(body.campaigns.map((c: { id: string }) => c.id)).toEqual(["c_live", "c_arch"]);
+  });
+
+  it("⛔ the MONEY predicate is untouched: it still excludes archived deals", async () => {
+    const { BOOSTED_CAMPAIGN_WHERE, BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE } = await import(
+      "@/lib/plan/boosted-campaigns"
+    );
+    // Billing/entitlement: archived is OUT (owner: "they shouldn't be charged
+    // and it should not count against the included boosted campaigns").
+    expect(BOOSTED_CAMPAIGN_WHERE).toEqual({ fulfilment: "BOOSTED", archivedAt: null });
+    // Admin visibility: archived is IN. Two predicates, and they must differ on
+    // exactly this key — identical fragments would mean one of them is wrong.
+    expect(BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE).toEqual({ fulfilment: "BOOSTED" });
+    expect(BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE).not.toHaveProperty("archivedAt");
+    expect(Object.isFrozen(BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE)).toBe(true);
   });
 });

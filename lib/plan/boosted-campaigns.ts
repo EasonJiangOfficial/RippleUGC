@@ -579,6 +579,44 @@ export const BOOSTED_CAMPAIGN_WHERE = Object.freeze({
 } as const);
 
 /**
+ * ⛳ THE ADMIN-VISIBILITY PREDICATE — "is this deal boosted AT ALL", archived or
+ * not. THE SECOND OF EXACTLY TWO BOOSTED PREDICATES. READ THIS BEFORE PICKING.
+ *
+ * ═══ WHICH ONE DO I WANT? ═══════════════════════════════════════════════════
+ *   · Money, entitlement, anything a creator is billed or credited for
+ *     ⇒ {@link BOOSTED_CAMPAIGN_WHERE}. It carries `archivedAt: null`, and per
+ *     the owner's 2026-09-06 ruling an archived boosted deal is torn down at the
+ *     partner: never charged, never counted. Its five consumers are entitlement
+ *     counting (app/api/campaigns/boosted-picker), the admin cost roll-up
+ *     (app/api/admin/usage), the recurring charge
+ *     (lib/plan/boosted-campaign-billing), the partner-call queue
+ *     (app/api/creator/partner-call + app/api/admin/partner-calls) and the
+ *     onboarding roadmap (lib/creator/onboarding-roadmap). ⛔ ALL FIVE KEEP IT.
+ *   · An admin STARING AT A LIST of deals whose partner handles staff still own
+ *     ⇒ THIS ONE. Archiving hides a deal from the creator; it does not hand the
+ *     partner-run accounts back. Filtering the admin list on the MONEY predicate
+ *     made an archived boosted deal vanish from `/api/admin/campaigns/boosted`
+ *     entirely, so staff lost sight of accounts they are still responsible for
+ *     detaching. Owner ruling 2026-09-06.
+ *
+ * ⛔ IT IS NOT A BILLING PREDICATE AND MUST NEVER BECOME ONE. Spreading it into
+ * a `count` that feeds an entitlement, a charge or a quote re-bills every deal
+ * the ruling above says is torn down. If you are reaching for it inside
+ * lib/plan/boosted-campaign-billing.ts, you have the wrong one.
+ *
+ * ⛔ AND IT MUST NEVER BE COUNTED TOGETHER WITH LIVE ONES. Any surface using it
+ * has to MARK the archived rows (the picker renders an "Archived" badge and
+ * sorts them last) — an archived deal silently mixed into a live count is the
+ * same lie in the other direction.
+ *
+ * ⚠️ Same undeployed-`fulfilment` caveat as its sibling: selecting on it throws
+ * P2022 until the migration is applied, so every caller must fail closed.
+ */
+export const BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE = Object.freeze({
+  fulfilment: CAMPAIGN_FULFILMENT.BOOSTED,
+} as const);
+
+/**
  * ⛔ THE PENDING-BOOST DATABASE FRAGMENT — LEGACY ROWS ONLY, AS OF 2026-08-31.
  *
  * Owner, verbatim: *"what is pending boost"*, *"that shoudlnt be a thing"*.
