@@ -117,6 +117,16 @@ function makeClient(releases: Array<() => void> | null) {
         return null;
       },
     },
+    // The creator's IANA zone, when we have ever been told one. There is no
+    // `User.timezone` column, so the Drive folder row is the only place the
+    // app has asked — `creatorTimeZone` reads it so the planner's default 9:00
+    // slot lands in the CREATOR's morning rather than the server's. No folder
+    // here ⇒ null ⇒ the UTC fallback, which is what these cases assert against.
+    driveWatchFolder: {
+      async findFirst() {
+        return null;
+      },
+    },
     campaign: {
       async findMany({ where }: { where: Row }) {
         return [...campaignRows.values()]
@@ -234,6 +244,10 @@ vi.mock("@/lib/prisma", () => ({
 }));
 // `@/lib/plan` (canCreatePost) reaches for Stripe at module load.
 vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
+// The mint now records the delivered object's REAL type and size instead of a
+// `video/mp4` / 0-byte placeholder, so it HEADs the object. No bucket here —
+// the null stands for "storage could not be read", the degraded path.
+vi.mock("@/lib/storage", () => ({ headObject: async () => null }));
 
 import { addDeliveredEditToPlanner } from "@/lib/editor/creator-requests";
 import { TRIAL_FREE_POSTS } from "@/lib/trial-gate";

@@ -47,6 +47,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type Plan } from "@prisma/client";
 import { createId } from "@paralleldrive/cuid2";
 import { prisma } from "@/lib/prisma";
+import { headObject } from "@/lib/storage";
 import { debitCreditsInTx, refundCredits, CREDIT_TX_OPTIONS } from "@/lib/credits";
 import {
   editRequestScopeWhere,
@@ -408,6 +409,49 @@ export const DELIVERY_CONTENT_TYPES: ReadonlySet<string> = new Set([
 
 /** 4 GB. Generous for a finished vertical cut, finite for the bucket. */
 export const MAX_DELIVERY_BYTES = 4 * 1024 * 1024 * 1024;
+
+/**
+ * The delivered object's REAL type and size, read from storage.
+ *
+ * ⚠️ THE MINT USED TO INVENT BOTH. `attachDeliveredCutInTx` hardcoded
+ * `video/mp4` / 0 bytes, so a `.mov` or `.webm` cut became an mp4-labelled row
+ * of size zero and `GET /api/videos/[id]/stream` — which sets `Content-Type`
+ * straight from `Video.mimeType` — then served a non-mp4 file labelled mp4.
+ * The truth was never unavailable: `headObject` is the same call the deliver
+ * route already makes to validate the upload. This asks for it once more, in
+ * the one place the row is written, so EVERY caller of `deliverEditRequest`
+ * gets the real values rather than whichever caller remembered to pass them.
+ *
+ * ⚠️ AND IT IS NOT A CONTENT-TYPE REWRITE. Recording what the object actually
+ * is fixes the ROW; it does not re-encode anything. A black player is an H.265
+ * payload, which no header can fix — see the HEVC note in CLAUDE.md's history.
+ */
+const DELIVERY_MIME_BY_EXT: Record<string, string> = {
+  mp4: "video/mp4",
+  m4v: "video/x-m4v",
+  mov: "video/quicktime",
+  webm: "video/webm",
+};
+
+/**
+ * `Video.mimeType` is NOT NULL, so there has to be a last resort. It is only
+ * ever reached when storage reports no usable type AND the key carries no
+ * known extension — which the presigned PUT (which binds the content type) and
+ * the deliver route's `DELIVERY_CONTENT_TYPES` check together make rare.
+ */
+const DELIVERY_MIME_LAST_RESORT = "video/mp4";
+
+/** The delivered file's MIME: what storage reports, else what the extension
+ *  says, else the last resort. Never a hardcode that ignores both. */
+export function deliveredCutMimeType(
+  assetPath: string,
+  storedContentType: string | null | undefined,
+): string {
+  const stored = (storedContentType ?? "").toLowerCase().split(";")[0].trim();
+  if (stored && DELIVERY_CONTENT_TYPES.has(stored)) return stored;
+  const ext = (assetPath.split(".").pop() ?? "").toLowerCase();
+  return DELIVERY_MIME_BY_EXT[ext] ?? DELIVERY_MIME_LAST_RESORT;
+}
 
 export function editDeliveryPrefix(editRequestId: string): string {
   return `${EDIT_DELIVERY_PREFIX}/${editRequestId}/`;
@@ -1590,6 +1634,10 @@ async function attachDeliveredCutInTx(
     now: Date;
     /** Who cut it — stamped on the post as `editedByUserId`. */
     editorUserId: string;
+    /** The delivered object's REAL type/size, read from storage by the caller
+     *  (`deliverEditRequest`). Null only when the HEAD could not be read. */
+    contentType: string | null;
+    contentLength: number | null;
   },
 ): Promise<void> {
   const request = await tx.editRequest.findUnique({
@@ -1613,11 +1661,14 @@ async function attachDeliveredCutInTx(
         userId: request.creatorUserId,
         filename: args.assetPath.split("/").pop() || "edited-video",
         storagePath: args.assetPath,
-        // ⚠️ Placeholder size/MIME, matching `addDeliveredEditToPlanner`: the
-        // bytes are not re-verified here, and recording a client claim would be
-        // inventing a number this path cannot support.
-        sizeBytes: BigInt(0),
-        mimeType: "video/mp4",
+        // ⛳ THE REAL TYPE AND SIZE, FROM STORAGE — not a placeholder. These
+        // come from `headObject` on the delivered key (see
+        // `deliveredCutMimeType`), which is the object itself talking, not a
+        // client claim. A `.mov`/`.webm` cut used to be minted as a
+        // "video/mp4" row of size 0, and the stream route reads `mimeType`
+        // verbatim for its `Content-Type`.
+        sizeBytes: BigInt(Math.max(0, Math.trunc(args.contentLength ?? 0))),
+        mimeType: deliveredCutMimeType(args.assetPath, args.contentType),
       },
     ],
     skipDuplicates: true,
@@ -1707,6 +1758,16 @@ export async function deliverEditRequest(
     };
   }
 
+  // ── What was actually delivered, before the transaction opens. ───────────
+  // Read HERE rather than taken from the caller so every entry point into this
+  // function mints a truthful `Video` row, and best-effort so a transient S3
+  // blip degrades the row's metadata instead of refusing a finished cut. The
+  // path has already passed `isOwnedEditDeliveryPath`, so this cannot be aimed
+  // at an object outside the request's own prefix. Deliberately OUTSIDE the
+  // transaction: a network round-trip inside one holds row locks for its
+  // duration.
+  const head = await headObject(assetPath).catch(() => null);
+
   const now = new Date();
   const result = await prisma.$transaction<DeliverEditRequestResult>(
     async (tx) => {
@@ -1755,6 +1816,8 @@ export async function deliverEditRequest(
         assetPath,
         now,
         editorUserId,
+        contentType: head?.contentType ?? null,
+        contentLength: head?.contentLength ?? null,
       });
 
       // ⚠️ NOT THE PAY POINT ANY MORE — A BACKSTOP, AND DELIBERATELY KEPT.
