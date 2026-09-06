@@ -123,16 +123,27 @@ describe("EditorDashboardView — no orphaned or over-loud cards", () => {
     );
 
     // All three cells present ⇒ "By client" is never alone in a 3-column row.
+    //
+    // ⚠️ ALL FOUR ASSERTIONS ARE INSIDE ONE `waitFor` (2026-09-06). The
+    // `/Revisions per edit/` line was a BARE `getByText` after an awaited
+    // sibling, and the three cards do not mount in one tick — so under load the
+    // assertion fired before the last card existed. It failed twice in the full
+    // suite at load 18-20 and passed alone every time, which reads as a flake
+    // and is not one: it is an un-awaited assertion against an async render,
+    // and the machine being busy is what exposed it. The two `waitFor`s above
+    // it were already the right shape; this just finishes the job.
+    //
+    // Nothing is weakened — every assertion is the same one, and `waitFor`
+    // still fails on timeout if a card genuinely never renders.
     await waitFor(() => {
       expect(screen.getByText(/Edit time spread/)).toBeInTheDocument();
+      expect(screen.getByText(/Revisions per edit/)).toBeInTheDocument();
+      // And each says why it is blank rather than just being blank.
+      expect(
+        screen.getAllByText("No data for this period").length,
+      ).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText("No client activity yet")).toBeInTheDocument();
     });
-    expect(screen.getByText(/Revisions per edit/)).toBeInTheDocument();
-
-    // And each says why it is blank rather than just being blank.
-    expect(
-      screen.getAllByText("No data for this period").length,
-    ).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("No client activity yet")).toBeInTheDocument();
   });
 
   it("does NOT mount the near-black display surface for an empty assigned-clients list", async () => {
