@@ -597,17 +597,20 @@ export async function resolveCreatorStepMedia(
  *
  * ⚠️ ONLY FOR A CONFIRMED MEMBER, and only ever null otherwise. Offering the
  * room to somebody who is not in the server is a link that 404s inside Discord.
+ * THE MEMBERSHIP GATE IS THE CALLER'S, not this function's: the roadmap keys it
+ * on its own Discord step (`roadmap.discord?.allowed`), and the V2 launch banner
+ * (components/V2LaunchBanner.tsx, via GET /api/user/profile) keys it on the
+ * provision row alone, which only the sweep writes and only for a member it
+ * actually found in the guild. Two callers, two honest predicates, ONE query.
  *
  * ⚠️ ITS OWN GUARDED QUERY, for the reason `app/support/page.tsx` states at
  * length: `DiscordMemberProvision` is in the schema but does not exist in every
  * live database, and this loader backs `redirectIfCreatorNavLocked`. A missing
  * table must cost one button, never a page.
  */
-async function resolveCreatorDiscordChannelUrl(
+export async function creatorDiscordSupportChannelUrl(
   userId: string,
-  joined: boolean,
 ): Promise<string | null> {
-  if (!joined) return null;
   try {
     const provision = await prisma.discordMemberProvision.findFirst({
       where: { userId, supportChannelId: { not: null } },
@@ -669,7 +672,9 @@ export async function getCreatorOnboardingRoadmap(userId: string): Promise<Creat
   const ownStepIds = new Set(roadmap.steps.filter((s) => !s.skipped).map((s) => s.id));
   const [mediaByStep, channelUrl] = await Promise.all([
     resolveCreatorStepMedia(overrides, { sign: signableLessonsByStep, only: ownStepIds }),
-    resolveCreatorDiscordChannelUrl(userId, roadmap.discord?.allowed === true),
+    roadmap.discord?.allowed === true
+      ? creatorDiscordSupportChannelUrl(userId)
+      : Promise.resolve(null),
   ]);
   return {
     ...attachMediaToRoadmap(roadmap, mediaByStep),

@@ -565,6 +565,14 @@ model User {
   /// see this one, and this notice is the whole point of the migration.
   /// Same presentation-only contract as the three above.
   tiktokBusinessBannerDismissed   Boolean @default(false)
+  /// One-off announcement: Ripple V2 is live, and support happens in the
+  /// creator's own private Discord channel (components/V2LaunchBanner.tsx).
+  /// Its OWN column for the same reason `tiktokBusinessBannerDismissed` is:
+  /// dismissal is permanent, so folding an announcement into another banner's
+  /// flag means the creators who dismissed that one never see this one.
+  /// Same presentation-only contract as the four above. Default OFF, so no
+  /// backfill and no existing row changes behaviour.
+  v2LaunchBannerDismissed         Boolean @default(false)
 
   /// The Discord SNOWFLAKE of the Discord account this user has linked, or null
   /// when they have never linked one (the default for every existing row — the
