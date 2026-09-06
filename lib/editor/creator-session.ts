@@ -19,6 +19,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { EFFECTIVE_PLAN_SELECT, effectivePlan } from "@/lib/plan";
 import { isCreditMeteredUser } from "@/lib/credits/plans";
+import { isCommunityWoundDown } from "@/lib/credits/effective-plan";
 import { isTrialFunded } from "@/lib/trial-gate";
 import type { Plan } from "@prisma/client";
 
@@ -92,7 +93,38 @@ export async function requireCreatorWithPlan(): Promise<CreatorPlanSession> {
     };
   }
 
-  const plan = effectivePlan(user);
+  /**
+   * ⛳ THE CATALYST WIND-DOWN REACHES EDITING TOO (2026-09-06).
+   *
+   * This is the SINGLE chokepoint every editing entrypoint resolves through —
+   * `POST /api/editing/requests`, `.../upload-url`, `.../posts/[id]/edit-request`
+   * all arrive here via `requireCreatorWithPlan`. It called the arity-1
+   * `effectivePlan`, so a wound-down Creator Catalyst member still resolved as
+   * MAX and `isEditRequestEligiblePlan` still granted them editing.
+   *
+   * ⛔ AND EDITING IS THE EXPENSIVE ONE. Owner, on being shown that LITE strips
+   * editing, boosted and VA seats: *"Force LITE anyway — I want the cost off my
+   * books"*. An edit is 4 credits against `EDITOR_PAY_RATE_CENTS_V3` (350c) —
+   * the single largest per-use cost Ripple carries. The rest of the wind-down
+   * (boosted posting, the partner rail, the 100/60 -> 40 posting cap) landed in
+   * `lib/plan-entitlement.ts` / `lib/credits/effective-plan.ts` /
+   * `lib/scheduling/destination.ts`; without this line the headline cost stayed
+   * exactly where it was while everything else moved, which reads as shipped
+   * and is not.
+   *
+   * The refusal is the EXISTING lapsed-trial one — `isEditRequestEligiblePlan`
+   * (lib/editor/requests.ts:180) returns the 403 + upsell already covered by
+   * `lib/editor/__tests__/lite-editing-403-upsell.test.ts`. No new copy, and
+   * the composer's `assets` step deliberately still renders (`editingAvailable`
+   * stays on the STORED tier) so the creator sees why rather than finding a
+   * surface silently missing.
+   *
+   * One extra query, on the editing path only, and only for a user whose plan
+   * is PRO/MAX with a pending expiry — `isCommunityWoundDown` short-circuits on
+   * the clock before it touches the database once the cutoff passes.
+   */
+  const woundDown = await isCommunityWoundDown(userId!);
+  const plan = effectivePlan(user, { communityWoundDown: woundDown });
   return {
     userId: userId!,
     plan,
