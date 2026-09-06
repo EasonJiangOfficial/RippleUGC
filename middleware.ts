@@ -1002,6 +1002,38 @@ export async function middleware(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    // ── THE ONE WAY OUT, WHICH THIS WALL USED TO BLOCK (2026-09-06) ────────
+    //
+    // ⛔ A DEMOTED ADMIN WAS TRAPPED IMPERSONATING SOMEBODY, PERMANENTLY.
+    // `app/api/admin/impersonate/exit/route.ts` says in its own docblock that
+    // it is *"Deliberately NOT requireAdmin: an admin demoted mid-session must
+    // still be able to clear the cookie"* — and this coarse wall 403'd it
+    // before the handler was ever reached, so that intent was dead text.
+    // Measured on the QA lane with a refreshed JWT carrying adminRole USER and
+    // zero grants:
+    //
+    //   POST /api/admin/impersonate/exit   -> 403 {"error":"Forbidden"}
+    //   POST /api/auth/clear-impersonation -> 200, but it deletes only
+    //                                         `rc_impersonate`, never
+    //                                         `admin_impersonation`
+    //   AdminImpersonationSession.endedAt   -> NULL, and nothing can close it
+    //
+    // So the browser keeps a cookie the person cannot clear and the audit row
+    // stays LIVE forever — the record says they are still acting as someone
+    // else, which is worse than useless in an audit table.
+    //
+    // Safe to admit, checked against the handler rather than assumed: it
+    // requires a logged-in session (401 otherwise), resolves `userId` from that
+    // session, and passes ONLY that id to `endAdminImpersonation`. It reads no
+    // id from the request, grants nothing, and can end nobody else's session.
+    // The claim it clears had already stopped validating at demotion, so this
+    // is cookie hygiene and audit hygiene, not an authority.
+    //
+    // ⚠️ WHOLE PATH, POST ONLY. The sibling `/api/admin/impersonate` (the START)
+    // must stay walled — that one IS an authority — and nothing deeper inherits.
+    const isImpersonationExit =
+      req.method === "POST" && pathname === "/api/admin/impersonate/exit";
+
     // Logged in but not an admin — redirect to dashboard (page) or 403 (API).
     //
     // A SCOPED admin (a partner: adminRole is still USER, but the row carries
@@ -1011,6 +1043,7 @@ export async function middleware(req: NextRequest) {
     // `requireAdmin()` (full admin) or `requireAdmin(CAPABILITY)` against the
     // database, so a route that did not opt in still 403s for them.
     if (
+      !isImpersonationExit &&
       (token.adminRole as string | undefined) !== "ADMIN" &&
       !hasAnyAdminGrant(token.adminCapabilities)
     ) {

@@ -33,8 +33,14 @@ const trendVideoFindUniqueMock = vi.fn();
 // owner narrowed inspiration to PRO (*"limit the inspiration page to pro and
 // max plan no lite"*, *"also adjust the gating"*). Same call shape, same
 // `{ userId, error }` return, so every case below is unchanged.
-vi.mock("@/lib/plan", () => ({
-  requireInspirationUser: () => requireGateMock(),
+// ⛳ THE GUARD MOVED (2026-09-06), so the mock moved with it — same seam, same
+// assertions. `.../play` used to call `requireInspirationUser` from @/lib/plan;
+// a plan-only gate 403'd the confined EDITOR seat the middleware exempts
+// precisely so the marketplace can play a reference video. It now calls
+// `requireReferenceVideoViewer`, the Pro/Max-OR-staff union shared with the
+// sibling insights route. See lib/inspiration/reference-video-access.ts.
+vi.mock("@/lib/inspiration/reference-video-access", () => ({
+  requireReferenceVideoViewer: () => requireGateMock(),
 }));
 
 vi.mock("@/lib/rate-limit", () => ({

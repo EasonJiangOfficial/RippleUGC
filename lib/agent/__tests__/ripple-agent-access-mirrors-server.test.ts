@@ -123,7 +123,10 @@ describe("the ask route's ADMISSION gate is the RESEARCH-AGENT set", () => {
     // for the next route, and it is only ever as true as the listing gate.
     for (const rel of [
       // was requireSession()
-      "app/api/inspiration/video/[id]/play/route.ts",
+      // ⬅️ `.../play/route.ts` LEFT THIS LIST 2026-09-06 — see the block below.
+      // It moved to the SAME union as its sibling `.../insights`, for the same
+      // measured reason, so holding it to the plan-only guard here would now
+      // fail on the fix rather than on a regression.
       "app/api/transcribe/route.ts",
       // was requireProUser() — same three plans, wrong question
       "app/api/inspiration/transcribe-url/route.ts",
@@ -142,32 +145,47 @@ describe("the ask route's ADMISSION gate is the RESEARCH-AGENT set", () => {
     // guard. `requireInspirationUser` is PRO/MAX/ADMIN/trial only, and the edge
     // exempts `.../insights` precisely so a CONFINED EDITOR can open the panel
     // the marketplace shows — but every editor seat is LITE, so the plan-only
-    // gate 403'd exactly the caller the exemption exists for. The route now
-    // uses `requireInsightsAudience`: PRO/MAX **or** an editor seat.
+    // gate 403'd exactly the caller the exemption exists for.
+    //
+    // ⛳ AND ON 2026-09-06 THE SIBLING `.../play` JOINED IT. The insights route
+    // had solved this locally as `requireInsightsAudience` and its own docblock
+    // said the play route "still refuses them … Fixing it needs the same union
+    // there". It measured 403 on the QA lane as a confined EDITOR seat:
+    // `{"error":"This is a Pro feature. Upgrade to access it."}` — a creator
+    // upsell shown to staff who cannot buy a plan, on the reference video a
+    // claim decision rests on, while /api/thumbnail still rendered so the card
+    // LOOKED playable. Two copies of one rule is how they drift, so the union
+    // is now `requireReferenceVideoViewer` in
+    // lib/inspiration/reference-video-access.ts and BOTH routes call it.
     //
     // THE RULE THIS CASE PROTECTS IS UNCHANGED — a library route must sit on a
     // NAMED, plan-aware guard and must never fall back to session-only. That is
-    // still asserted, against the stricter guard's own name. What is NOT
-    // allowed is this route quietly returning to `requireSession()`.
-    // ⚠️ The string check the sibling routes use does NOT transfer here.
-    // `requireInsightsAudience` calls `await requireSession()` INSIDE itself
-    // (route.ts:71) and only then reads the plan, which is correct — so
-    // asserting the ABSENCE of that string would fail on a route that is
-    // properly gated. What must be true is that the HANDLER goes through the
-    // named guard and that the guard is plan-aware, so assert those directly.
-    {
-      const rel = "app/api/inspiration/video/[id]/insights/route.ts";
+    // still asserted, against the stricter guard's own name.
+    // ⚠️ The string check the sibling routes use does NOT transfer here. The
+    // guard calls `await requireSession()` INSIDE itself and only then reads the
+    // plan, which is correct — so asserting the ABSENCE of that string would
+    // fail on a route that is properly gated. What must be true is that the
+    // HANDLER goes through the named guard and that the guard is plan-aware, so
+    // assert those directly.
+    for (const rel of [
+      "app/api/inspiration/video/[id]/insights/route.ts",
+      "app/api/inspiration/video/[id]/play/route.ts",
+    ]) {
       const src = read(rel);
       expect(src, `${rel} handler must go through the named guard`).toContain(
-        "await requireInsightsAudience()",
-      );
-      expect(src, `${rel} guard must be plan-aware, not session-only`).toContain(
-        "isInspirationEligible",
+        "await requireReferenceVideoViewer()",
       );
       expect(src, `${rel} must not borrow the agent's guard`).not.toContain(
         "requireResearchAgentUser",
       );
     }
+
+    // And the shared guard is plan-aware — asserted ONCE, where it now lives,
+    // rather than per route against a string the routes no longer contain.
+    expect(
+      read("lib/inspiration/reference-video-access.ts"),
+      "the reference-video guard must be plan-aware, not session-only",
+    ).toContain("isInspirationEligible");
   });
 
   it("CAMPAIGN inspiration did NOT move — a UGC Deal's own sources stay on LITE", () => {

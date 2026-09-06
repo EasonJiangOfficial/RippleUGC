@@ -26,71 +26,22 @@
  * always null for one or both sources, never a fabricated placeholder.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { requireSession } from "@/lib/session";
-import {
-  EFFECTIVE_PLAN_SELECT,
-  isInspirationEligible,
-  type EffectivePlanUser,
-} from "@/lib/plan-entitlement";
-import { userHoldsEditorSeat } from "@/lib/editor/auth";
+import { requireReferenceVideoViewer } from "@/lib/inspiration/reference-video-access";
 import {
   getVideoInsights,
   type VideoInsightsSource,
 } from "@/lib/inspiration/video-insights";
 
 /**
- * ═══ PRO/MAX **OR** AN EDITOR SEAT ══════════════════════════════════════════
- * The plan gate landed on 2026-09-03 to close a real hole (a LITE creator
- * holding a corpus row id could read its insights). It also broke a flow that
- * the EDGE still believes is open: middleware.ts:325-339 exempts exactly this
- * GET from the editor/VA confinement, in its own words because "without this
- * the editor marketplace cannot show the one thing a claim decision rests on".
- * An editor is org STAFF — their own account is LITE and they cannot buy a
- * plan — so a plan-only gate answered the exemption with "This is a Pro
- * feature. Upgrade to access it.", an upsell aimed at a creator, shown to
- * staff, on the reference video a claim decision rests on.
+ * ⛳ THE AUDIENCE PREDICATE MOVED OUT (2026-09-06), unchanged in behaviour.
  *
- * So the audience is the union, not the plan alone. Nothing paid leaks by
- * widening it: an editor-seat holder was ALREADY handed this exact video as
- * the brief for a job, and the response is read-only public platform metadata.
- *
- * ⚠️ A seat is a seat, wherever it is. `userHoldsEditorSeat` is true for any
- * account holding an EDITOR/HEAD_EDITOR `BrandTeamMember` row, including a LITE
- * creator who also staffs an org — that account regains insights. That is the
- * intended reading: the org granted them staff standing.
- *
- * ⚠️ THE SIBLING `.../play` ROUTE STILL REFUSES THEM. It carries the same plan
- * gate and is exempted by the same middleware block, so the editor can now read
- * the details panel but still cannot press play. Fixing it needs the same union
- * there — out of this lane's file ownership.
+ * It lived here as `requireInsightsAudience`, and its own closing note said the
+ * sibling `.../play` route still refused the same editors and needed "the same
+ * union there". Two copies of one rule is how they drift, so it is now
+ * `requireReferenceVideoViewer` in `lib/inspiration/reference-video-access.ts`
+ * and BOTH routes call it. That module carries the full reasoning and the
+ * measured 403.
  */
-async function requireInsightsAudience(): Promise<{
-  error: NextResponse | null;
-}> {
-  const { userId, error } = await requireSession();
-  if (error) return { error };
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId! },
-    select: EFFECTIVE_PLAN_SELECT,
-  });
-  if (!user) {
-    return { error: NextResponse.json({ error: "User not found" }, { status: 404 }) };
-  }
-  if (isInspirationEligible(user as EffectivePlanUser)) return { error: null };
-
-  // Fails closed to `false` on a DB blip — see lib/editor/auth.ts.
-  if (await userHoldsEditorSeat(userId!)) return { error: null };
-
-  return {
-    error: NextResponse.json(
-      { error: "This is a Pro feature. Upgrade to access it." },
-      { status: 403 },
-    ),
-  };
-}
-
 function parseSource(raw: string | null): VideoInsightsSource | null {
   if (raw === "PUBLIC_CREATOR_VIDEO") return "PUBLIC_CREATOR_VIDEO";
   if (raw === "TRENDING_FORMAT_EXAMPLE") return "TRENDING_FORMAT_EXAMPLE";
@@ -106,7 +57,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   // the two audiences that legitimately read this — see
   // `requireInsightsAudience` above for why a plan-only gate broke the editor
   // marketplace's reference video.
-  const { error } = await requireInsightsAudience();
+  const { error } = await requireReferenceVideoViewer();
   if (error) return error;
 
   const { id } = await params;

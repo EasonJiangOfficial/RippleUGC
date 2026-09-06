@@ -97,7 +97,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireInspirationUser } from "@/lib/plan";
+import { requireReferenceVideoViewer } from "@/lib/inspiration/reference-video-access";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
   resolvePlayableVideoUrl,
@@ -247,7 +247,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   // the library moved to PRO would have let a LITE account spend provider
   // budget on a library it can no longer open. `userId` still comes back from
   // the guard, so both rate-limit buckets below are unchanged.
-  const { userId, error } = await requireInspirationUser();
+  const { userId, error } = await requireReferenceVideoViewer();
   if (error) return error;
 
   const probe = req.nextUrl.searchParams.get("probe") === "1";

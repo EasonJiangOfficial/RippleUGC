@@ -28,7 +28,30 @@
  * Expected for launch: 404 (matching its siblings) or an admin gate.
  * RED at v2/qa HEAD.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * ⛳ THE STRANGER IS MODELLED, NOT SIMULATED BY OMISSION (fixed 2026-09-06).
+ *
+ * This file used to call `route.GET()` bare. That was right while the route
+ * took no session at all — but once it was gated, `requireAdmin()` reaches
+ * `getServerSession`, which throws `headers was called outside a request scope`
+ * before returning anything. The test then failed on a route that had just been
+ * FIXED, and the failure looked identical to the disclosure it was written to
+ * catch.
+ *
+ * A signed-out visitor is a real state, so it is stated: `getServerSession`
+ * resolves to `null`. That is what a stranger's request actually produces
+ * inside a request scope, and it exercises the refusal instead of the harness.
+ */
+vi.mock("next-auth", () => ({
+  getServerSession: vi.fn(async () => null),
+}));
+vi.mock("next-auth/next", () => ({
+  getServerSession: vi.fn(async () => null),
+}));
 
 const route = await import("@/app/api/oauth/instagram/debug/route");
 
@@ -44,5 +67,29 @@ describe("tenancy-and-security-04: the Instagram OAuth debug route must not answ
     const body = await res.text();
     expect(body).not.toContain("www.rippleugc.com");
     expect(body).not.toContain("instagram.com/oauth/authorize");
+  });
+
+  it("refuses BEFORE it reads any environment, not after", () => {
+    /**
+     * The two assertions above would also pass if the route built the whole
+     * payload and then threw it away — and a route that reads config before
+     * deciding is one refactor away from leaking it again (an error page that
+     * echoes locals, a log line, a partial response). Pinned against the source
+     * because "before" is an ordering fact, and ordering is not observable from
+     * a refusal.
+     */
+    const src = readFileSync(
+      join(process.cwd(), "app/api/oauth/instagram/debug/route.ts"),
+      "utf8",
+    );
+    const body = src.slice(src.indexOf("export async function GET"));
+    const guardAt = body.indexOf("requireAdmin(");
+    const firstEnvAt = body.indexOf("process.env");
+    expect(guardAt, "the route no longer calls requireAdmin at all").toBeGreaterThan(-1);
+    expect(firstEnvAt).toBeGreaterThan(-1);
+    expect(
+      guardAt,
+      "requireAdmin() must run before the first process.env read in GET",
+    ).toBeLessThan(firstEnvAt);
   });
 });

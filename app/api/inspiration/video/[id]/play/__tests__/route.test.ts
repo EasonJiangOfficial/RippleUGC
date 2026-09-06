@@ -36,7 +36,15 @@ const {
   trendingFormatExampleVideoUpdateMock: vi.fn(),
 }));
 
-vi.mock("@/lib/plan", () => ({ requireInspirationUser: requireGateMock }));
+// ⛳ THE GUARD MOVED (2026-09-06), so the mock moved with it — same seam, same
+// assertions. The route used to call `requireInspirationUser` from @/lib/plan;
+// a plan-only gate 403'd the confined EDITOR seat the middleware exempts
+// precisely so the marketplace can play a reference video. It now calls
+// `requireReferenceVideoViewer`, the Pro/Max-OR-staff union extracted from the
+// sibling insights route. See lib/inspiration/reference-video-access.ts.
+vi.mock("@/lib/inspiration/reference-video-access", () => ({
+  requireReferenceVideoViewer: requireGateMock,
+}));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
 // Same isolation this file already applies to session / rate-limit / prisma:
 // importing the real module would construct live BullMQ Queues (and therefore
