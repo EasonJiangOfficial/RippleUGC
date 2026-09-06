@@ -79,7 +79,7 @@ import { EditorLanguageSelect } from "@/components/editor/EditorLanguageSelect";
 import { useEditorOnboardingRoadmap } from "@/components/editor/useEditorOnboardingRoadmap";
 import {
   editorOnboardingPutAway,
-  isEditorOnboardingComplete,
+  editorWorkspaceOnboarded,
 } from "@/lib/editor/onboarding-roadmap-shared";
 
 /**
@@ -254,10 +254,11 @@ function EditorWorkspace({
 
          ⛔ `editorOnboardingPutAway` IS A DISPLAY PREFERENCE, NOT PROGRESS.
          It reads `display.dismissed`, a stamp the editor set. The onboarding
-         LOCK below is computed separately from `isEditorOnboardingComplete`
-         over the live predicates, so an editor who dismisses this row and then
-         unlinks their Discord is still locked out of the workspace and still
-         sent here — they simply were not being shown a nav row. */
+         LOCK below is computed separately from `editorWorkspaceOnboarded`
+         over the live predicates AND the brief's acknowledgement, so an editor
+         who dismisses this row and then unlinks their Discord is still locked
+         out of the workspace and still sent here — they simply were not being
+         shown a nav row. */
       ...(showOnboarding
         ? [
             {
@@ -366,10 +367,22 @@ export default function EditorLayout({
     onboardingStatus === "ready" &&
     onboardingRoadmap !== null &&
     !editorOnboardingPutAway(onboardingRoadmap);
+  // ⚠️ BOTH FACTS, NOT JUST THE STEPS (QA editing-assignment-09). This used to
+  // ask `isEditorOnboardingComplete` alone — the three LIVE predicates — while
+  // `requireEditor` gates every /api/editor route on the BRIEF'S
+  // ACKNOWLEDGEMENT instead. An APPROVED editor who had done Discord, PayPal
+  // and tax but never pressed confirm therefore satisfied the lock, was let
+  // all the way in, and was then 403'd by every request the workspace made:
+  // "Dashboard failed (403)", "Could not load the marketplace", and a
+  // FABRICATED "6 OF 6 ACTIVE JOBS" strip from the board's fetch-failure
+  // fallback — with nothing on screen naming the confirm button that would
+  // have fixed it. `editorWorkspaceOnboarded` is the conjunction, so the lock
+  // and the API can no longer disagree, and the bounce below lands on the very
+  // page that button is on.
   const onboardingConfirmedIncomplete =
     onboardingStatus === "ready" &&
     onboardingRoadmap !== null &&
-    !isEditorOnboardingComplete(onboardingRoadmap);
+    !editorWorkspaceOnboarded(onboardingRoadmap);
   // An org owner previewing one of their EDITOR/HEAD_EDITOR seats carries no
   // editor JWT claim and is not an admin acting-as, so without this they were
   // bounced to /dashboard the instant middleware let them in. Same three-valued

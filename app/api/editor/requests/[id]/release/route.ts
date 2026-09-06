@@ -29,6 +29,7 @@ import { z } from "zod";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { requireEditor } from "@/lib/editor/auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { releaseEditRequestByEditor } from "@/lib/editor/requests";
 import { EDIT_REQUEST_ISSUE_NOTE_MAX } from "@/lib/editor/issue-reasons";
 
@@ -42,6 +43,27 @@ const releaseSchema = z.object({
 async function postHandler(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { userId, brandId, error } = await requireEditor();
   if (error) return error;
+
+  // ⛔ NOT WHILE LOGGED IN AS SOMEBODY ELSE (admin "Log in as").
+  //
+  // `releaseEditRequestByEditor` writes the editor's NAME onto three things
+  // that judge them: `EditRequestIssue.actorUserId`, the FORFEIT
+  // (`EditorEarning.forfeitedByUserId`, real pay), and the notification the
+  // editor then reads — "You handed this job back… You forfeit $3.50". It also
+  // feeds the "editors that are cancelling a lot" stat. Under act-as every one
+  // of those blames the editor for something an admin did, and only the
+  // `AdminImpersonationSession` row knows otherwise.
+  //
+  // REFUSED rather than re-attributed, deliberately: there is no actor column
+  // on the earning or the issue to hold the real admin, and inventing one on a
+  // money model to legitimise a write nobody asked for is the wrong trade. The
+  // recovery is the editor pressing their own button, as it is for the
+  // batch-plan confirm door (app/api/posts/batch-plan/route.ts) — or the
+  // CREATOR re-pooling a late job (`repoolLateEditRequest`, PATCH
+  // /api/editing/requests/[id]), which is a different actor writing a
+  // different reason and is unaffected by this guard.
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
 
   const { id } = await ctx.params;
 

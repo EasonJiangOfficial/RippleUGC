@@ -116,6 +116,11 @@ function roadmap(): EditorOnboardingRoadmap & { display: { dismissed: boolean } 
     pct: 100,
     nextStep: null,
     complete: true,
+    // The brief's acknowledgement — the second half of the workspace lock
+    // since QA editing-assignment-09 (`editorWorkspaceOnboarded`), and a field
+    // `useEditorOnboardingRoadmap`'s shape guard now requires. This file is
+    // about the NAV ROW's liveness, so the editor here is fully onboarded.
+    acknowledged: true,
     discord: {
       allowed: true,
       reason: "ok",

@@ -186,20 +186,29 @@ const LESSONS_GATE_REASON = "Finish every linked lesson before you can check thi
 export interface MemberRoadmapViewProps {
   communityId: string;
   /**
-   * Build the URL a lesson deep-link navigates to. Defaults to the
-   * COMMUNITY/BRAND context — same page, `?tab=course&lesson=<id>`
-   * (`CommunityMemberTabs` syncs its tab from `?tab`; `MemberCourseView`
-   * selects the lesson from `?lesson`).
+   * The PATH that renders lessons, when it is not this same page. A lesson
+   * deep-link then navigates to `<lessonPath>?lesson=<id>`.
    *
-   * Lifted out (rather than forked into a second component) for the EDITOR
-   * context (`app/editor/roadmap/page.tsx`), where Roadmap and Course are
-   * separate routes, not tabs on one page — that context passes
-   * `(lessonId) => \`/editor/course?lesson=${lessonId}\`` instead.
+   * Defaults (omitted) to the COMMUNITY/BRAND context — same page,
+   * `?tab=course&lesson=<id>` (`CommunityMemberTabs` syncs its tab from
+   * `?tab`; `MemberCourseView` selects the lesson from `?lesson`). The EDITOR
+   * context (`app/editor/roadmap/page.tsx`) passes `"/editor/course"`, because
+   * there Roadmap and Course are separate routes rather than tabs on one page.
+   *
+   * ⛔ A STRING, NOT A FUNCTION, AND THAT IS THE WHOLE POINT (QA
+   * editing-assignment-06). This is a "use client" component and
+   * `app/editor/roadmap/page.tsx` is a SERVER component: it used to pass
+   * `lessonHref={(lessonId) => …}`, and React refuses to serialise a function
+   * across that boundary — every editor who opened /editor/roadmap got the
+   * global error boundary ("Something went wrong") with
+   * "Functions cannot be passed directly to Client Components …
+   * lessonHref={function lessonHref}" in the log. A prop crossing a
+   * server→client boundary has to be data. Keep it one.
    */
-  lessonHref?: (lessonId: string) => string;
+  lessonPath?: string;
 }
 
-export function MemberRoadmapView({ communityId, lessonHref }: MemberRoadmapViewProps) {
+export function MemberRoadmapView({ communityId, lessonPath }: MemberRoadmapViewProps) {
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [title, setTitle] = useState("Roadmap");
   const [loading, setLoading] = useState(true);
@@ -213,9 +222,14 @@ export function MemberRoadmapView({ communityId, lessonHref }: MemberRoadmapView
   const [submittingStep, setSubmittingStep] = useState<string | null>(null);
 
   // Deep-link a lesson into the Course surface with that lesson pre-selected.
-  // See `lessonHref` on the props above for why this is overridable.
+  // See `lessonPath` on the props above for why this is overridable, and why
+  // it is a string.
   function openLesson(lessonId: string) {
-    router.push(lessonHref ? lessonHref(lessonId) : `${pathname}?tab=course&lesson=${lessonId}`);
+    router.push(
+      lessonPath
+        ? `${lessonPath}?lesson=${encodeURIComponent(lessonId)}`
+        : `${pathname}?tab=course&lesson=${encodeURIComponent(lessonId)}`,
+    );
   }
 
   async function reload() {

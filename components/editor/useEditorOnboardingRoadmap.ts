@@ -41,6 +41,15 @@ export const EDITOR_ONBOARDING_ENDPOINT = "/api/editor/onboarding";
  * emits, so the NEXT shape drift fails loudly (status "error" → the layout
  * fails open) rather than passing as a different object. Do not relax this back
  * to a two-field check.
+ *
+ * ⚠️ `acknowledged` IS PINNED HERE TOO, and it is the one field the BUILDER
+ * does not emit — `GET /api/editor/onboarding` hangs it on afterwards. It is
+ * the second half of the workspace lock (`editorWorkspaceOnboarded`), so a
+ * route that quietly stopped sending it would put the lock straight back to
+ * reading only "did the steps get done" — which is QA editing-assignment-09,
+ * the bug of letting an unacknowledged editor into a workspace that 403s them
+ * everywhere. Requiring it here makes that regression an "error" (fail open,
+ * loudly) instead of a silent half-lock.
  */
 function isRoadmapPayload(value: unknown): value is EditorOnboardingRoadmap {
   const v = value as Partial<EditorOnboardingRoadmap> | null;
@@ -52,7 +61,8 @@ function isRoadmapPayload(value: unknown): value is EditorOnboardingRoadmap {
     typeof v.pct === "number" &&
     Array.isArray(v.trail) &&
     typeof v.discord === "object" &&
-    v.discord !== null
+    v.discord !== null &&
+    typeof v.acknowledged === "boolean"
   );
 }
 

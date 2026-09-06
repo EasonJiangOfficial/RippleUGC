@@ -44,6 +44,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireEditor } from "@/lib/editor/auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
@@ -142,6 +143,22 @@ async function getHandler() {
 async function postHandler(req: Request) {
   const { userId, error } = await requireEditor();
   if (error) return error;
+
+  // ⛔ NOT WHILE LOGGED IN AS SOMEBODY ELSE (admin "Log in as").
+  //
+  // The LESSER write on this same rail is already walled: `PUT
+  // /api/editor/payout-account` calls this guard (that file, ~:80). Raising a
+  // withdrawal is strictly larger — it mints an `EditorWithdrawalRequest` in
+  // the editor's name and e-mails + Discord-pings the owner a genuine-looking
+  // "<Editor> asked to withdraw $X — pay by hand", with the editor's real
+  // PayPal address, for a request the editor never made. Walling the address
+  // change and not the ask is an inconsistency, not an exemption.
+  //
+  // The recovery costs a support admin nothing they should have: the editor
+  // presses their own button. Same reasoning as the batch-plan confirm door
+  // (app/api/posts/batch-plan/route.ts) — the button IS the person's assent.
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
 
   const limit = await checkRateLimit(`editor-withdrawal:${userId}`, {
     ...WITHDRAWAL_RATE_LIMIT,
