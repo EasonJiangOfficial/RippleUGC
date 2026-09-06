@@ -47,10 +47,9 @@ import {
 } from "@/lib/plan-entitlement";
 import { PLAN_TIER_LABELS } from "@/lib/plan-tiers";
 import {
-  COMMUNITY_FUNDED_BRAND_ID,
   COMMUNITY_FUNDING_ENDS_AT,
-  hasPendingPlanExpiry,
   needsExpiredPlanDecision,
+  type PlanExpiryUser,
 } from "@/lib/plan-expiry";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
@@ -72,6 +71,14 @@ import type { PrismaTx } from "@/lib/credits/tx";
 // no trial, and the plan is a hardcoded MAX — so the tier-level question is the
 // right one there. Every REAL user goes through `isCreditMeteredUser`.
 import { isCreditMeteredPlan, isCreditMeteredUser } from "@/lib/credits/plans";
+// The Creator Catalyst wind-down gate. It lives in `lib/credits/effective-plan.ts`
+// rather than here because the CREDIT ENGINE and the WORKER need the same
+// answer and cannot import this file (next/server + next-auth). One definition,
+// four consumers — see the docblocks there.
+import {
+  communityWindDownPending,
+  hasCatalystMembership,
+} from "@/lib/credits/effective-plan";
 import { offerBoostedSlotPickerIfNewlyEntitled } from "@/lib/plan/boosted-slot-picker";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
 import { isEditingSurfaceHiddenForPlan } from "@/lib/editor/editing-surface";
@@ -285,6 +292,38 @@ async function countPostsCreatedToday(userId: string): Promise<number> {
  * counters nothing rendered.
  */
 
+/**
+ * `EFFECTIVE_PLAN_SELECT` plus the two columns the Creator Catalyst wind-down
+ * gate reads. Spread at the CALL SITE, never folded into the shared constant —
+ * that select is mirrored key-for-key by `lib/credits/effective-plan.ts` and
+ * `lib/scheduling/destination.ts` under two drift sentinels, and it is loaded
+ * by ~30 reads that have no use for these fields.
+ */
+const WIND_DOWN_PLAN_SELECT = {
+  ...EFFECTIVE_PLAN_SELECT,
+  planExpiresAt: true,
+  isCoachingAccount: true,
+} as const;
+
+/**
+ * ⛳ IS THIS ROW A CREATOR CATALYST MEMBER STILL INSIDE THE WIND-DOWN WINDOW?
+ *
+ * The `opts.communityWoundDown` argument for every `effectivePlan` call in this
+ * file, resolved once, here, so no route re-derives the date rule.
+ *
+ * ⚠️ THE MEMBERSHIP READ IS GATED BEHIND THE PURE HALF, WHICH IS FREE. A row
+ * with no scheduled `planExpiresAt` — everybody healthy, and everybody at all
+ * after 2026-09-15 — never reaches the query. That is what keeps the override
+ * off the cost of `GET /api/user/plan`, one of the hottest endpoints here.
+ */
+async function communityWoundDownFor(
+  userId: string,
+  user: PlanExpiryUser,
+): Promise<boolean> {
+  if (!communityWindDownPending(user)) return false;
+  return hasCatalystMembership(userId);
+}
+
 export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -293,11 +332,19 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
     // org-side seat (never a creator subscription) and `planExpiresAt` is the
     // recorded end of paid access. `EFFECTIVE_PLAN_SELECT` itself is shared by
     // ~30 call sites and stays as it is.
-    select: { ...EFFECTIVE_PLAN_SELECT, isCoachingAccount: true, planExpiresAt: true },
+    select: WIND_DOWN_PLAN_SELECT,
   });
   if (!user) return { allowed: false, reason: "User not found" };
 
-  const plan = effectivePlan(user as EffectivePlanUser);
+  // ⛳ THE CREATOR CATALYST WIND-DOWN. A member inside the window resolves to
+  // LITE, so `PLAN_LIMITS[plan].postsPerDay` below is 40 rather than MAX's 100
+  // or PRO's 60 (owner, 2026-09-06: *"Force LITE anyway — I want the cost off my
+  // books"*). It degrades cleanly: the refusal is `postsToday >= limit`, a
+  // CREATION-time meter only, so nothing already scheduled is touched and a
+  // member who is at 50 today simply cannot create a 51st.
+  const plan = effectivePlan(user as EffectivePlanUser, {
+    communityWoundDown: await communityWoundDownFor(userId, user),
+  });
 
   // ══════════════════════════════════════════════════════════════════════════
   // THE LAPSED TRIAL — the SERVER-SIDE backstop for the decision wall.
@@ -485,11 +532,17 @@ export async function remainingPostsToday(
 ): Promise<DailyPostAllowance> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: EFFECTIVE_PLAN_SELECT,
+    select: WIND_DOWN_PLAN_SELECT,
   });
   if (!user) return { limit: 0, usedToday: 0, remaining: 0 };
 
-  const plan = effectivePlan(user as EffectivePlanUser);
+  // The wind-down override, for the SAME reason `canCreatePost` applies it: this
+  // is the QUANTITY behind that yes/no, and a quota display that disagreed with
+  // the gate would tell a wound-down member they have 100 posts and then refuse
+  // the 41st. `remaining` is already clamped at 0 below.
+  const plan = effectivePlan(user as EffectivePlanUser, {
+    communityWoundDown: await communityWoundDownFor(userId, user),
+  });
   const limit = PLAN_LIMITS[plan].postsPerDay;
   if (limit === Infinity) {
     return { limit: Infinity, usedToday: 0, remaining: Infinity };
@@ -1001,7 +1054,7 @@ async function requirePlanAccess(
 
   const user = await prisma.user.findUnique({
     where: { id: userId! },
-    select: EFFECTIVE_PLAN_SELECT,
+    select: WIND_DOWN_PLAN_SELECT,
   });
   if (!user) {
     return {
@@ -1010,7 +1063,16 @@ async function requirePlanAccess(
     };
   }
 
-  const plan = effectivePlan(user as EffectivePlanUser);
+  // ⛳ THE CREATOR CATALYST WIND-DOWN. This is the shared route guard behind
+  // `requireProUser` (the VA / managed-creator seats) and `requireInspiration…`,
+  // so applying it HERE is what strips a wound-down member's PRO+ feature set
+  // in one place rather than per route. LITE is still in
+  // `SOFTWARE_FEATURE_PLANS`, so the five software features that survive on
+  // LITE survive here too — the override moves the tier, it does not invent a
+  // new refusal set.
+  const plan = effectivePlan(user as EffectivePlanUser, {
+    communityWoundDown: await communityWoundDownFor(userId!, user),
+  });
   // ⚠️ THE TRIAL-FUNDED DENIAL THAT USED TO SIT HERE IS GONE (owner,
   // 2026-08-31: *"Trial gets max feature set"*). It read "the trial is 5 videos
   // with auto-posting, auto-warmup and auto-editing, not the PRO/MAX feature
@@ -1171,13 +1233,18 @@ async function redirectIfMissingAccess(allowedPlans: readonly Plan[]): Promise<v
   }
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: EFFECTIVE_PLAN_SELECT,
+    select: WIND_DOWN_PLAN_SELECT,
   });
   if (!user) {
     redirect("/login");
     return;
   }
-  const plan = effectivePlan(user as EffectivePlanUser);
+  // The PAGE-level twin of the same wind-down override `requirePlanAccess`
+  // applies at the route level. Both or neither: a page that renders while its
+  // own API refuses is the drift this pair exists to prevent.
+  const plan = effectivePlan(user as EffectivePlanUser, {
+    communityWoundDown: await communityWoundDownFor(userId, user),
+  });
   // See the matching note in requirePlanAccess above: the trial-funded denial
   // was removed here too on 2026-08-31, so a trialling creator reaches a
   // Pro-tier-gated PAGE exactly as a MAX creator does.
@@ -1274,7 +1341,19 @@ export async function getPlanStatus(userId: string) {
   // yes for exactly that cohort.
   const isTrialing = isTrialFunded({ ...user, trialPostsPublished });
 
-  const plan = effectivePlan({
+  // ═══ THE CREATOR CATALYST WIND-DOWN, RESOLVED ONCE, BEFORE THE TIER ════════
+  // `communityWindDownPending` is PURE and reads columns already in hand, so the
+  // membership query below is reached only by a row that already carries a
+  // scheduled expiry at-or-before the cutoff. That is the same gating this
+  // function has always applied to this read — it just now happens earlier,
+  // because the TIER depends on it.
+  const windDownPending = communityWindDownPending(user);
+  const catalystMember = windDownPending
+    ? await hasCatalystMembership(userId)
+    : false;
+  const communityWoundDown = windDownPending && catalystMember;
+
+  const planUser = {
     plan: user.plan,
     trialEndsAt: user.trialEndsAt,
     stripeSubscriptionId: user.stripeSubscriptionId,
@@ -1283,7 +1362,26 @@ export async function getPlanStatus(userId: string) {
     // `effectivePlan` reads 0 spent and a creator who has posted all five keeps
     // MAX on this payload — the free-MAX leak, one layer up.
     trialPostsPublished,
-  });
+  };
+  /**
+   * The tier BEFORE the wind-down override — i.e. what this account would
+   * resolve to on any other day.
+   *
+   * ⚠️ TWO FIELDS DELIBERATELY STAY ON IT, and both are named in the ruling:
+   *   · `editingAvailable` — the composer's `assets` step. Deleting the surface
+   *     would make a feature this cohort was using yesterday VANISH with no
+   *     explanation; the lapsed-trial shape the code already prescribes is to
+   *     RENDER the step and let `isEditRequestEligiblePlan` return its 403 +
+   *     upsell (lib/editor/editing-surface.ts explains the presence/eligibility
+   *     split at length).
+   *   · `needsReconcile` — LITE's campaign cap is 3, so keying the reconcile
+   *     wall off the override would BLOCK the app and demand a member archive
+   *     campaigns. The owner asked for cost off the books, not for a forced
+   *     archive; the posting cap degrades cleanly (creation-time only) and the
+   *     campaign cap does not, so only the first moves.
+   */
+  const storedTierPlan = effectivePlan(planUser);
+  const plan = effectivePlan(planUser, { communityWoundDown });
   const isAdmin = plan === "ADMIN";
   /**
    * Is this creator on the VA staff-fulfilment roster? Replaces the old
@@ -1313,7 +1411,16 @@ export async function getPlanStatus(userId: string) {
         .then(async (m) => (await m.getCreditBalance(userId)).balanceCredits)
         .catch(() => null)
     : null;
-  const limits = PLAN_LIMITS[plan];
+  // ⛳ THE WIND-DOWN SPLITS THIS OBJECT, AND THE SPLIT IS THE ENFORCEMENT.
+  // `postsPerDay` follows the OVERRIDE because `canCreatePost` does (40 for a
+  // wound-down member). `campaigns` follows the STORED tier because
+  // `canCreateCampaign` / `getCampaignLimit` deliberately do NOT apply the
+  // override — see `storedTierPlan`. A payload that disagreed with either gate
+  // would render a cap the API does not enforce.
+  const limits = {
+    ...PLAN_LIMITS[plan],
+    campaigns: PLAN_LIMITS[storedTierPlan].campaigns,
+  };
   const postsToday = await countPostsCreatedToday(userId);
   // Self-heal joined programs the old downgrade bug wrongly archived, BEFORE we
   // compute needsReconcile — otherwise they'd stay archived with no reactivate
@@ -1361,6 +1468,11 @@ export async function getPlanStatus(userId: string) {
   //     be exactly the "unlimited" convention `/api/campaigns/limit` already
   //     uses and the campaigns UI already renders. No client ever receives the
   //     string "Infinity".
+  // ⛔ THE PRE-OVERRIDE TIER, ON PURPOSE — see `storedTierPlan` above. LITE's
+  // cap is 3 and MAX's is Infinity, so reading `limits.campaigns` here would
+  // drag all 55 wound-down members straight into /reconcile and make them
+  // archive campaigns to use the app. Nothing about that takes cost off the
+  // books, and it is not reversible by the member buying a plan mid-flow.
   const campaignLimit = limits.campaigns;
   const needsReconcile =
     campaignLimit !== Infinity && campaignCount > campaignLimit;
@@ -1466,29 +1578,24 @@ export async function getPlanStatus(userId: string) {
   // It also inherits the ADMIN and coaching-account carve-outs from the wall,
   // so the two accounts that are never asked to buy a plan are never warned
   // about losing one either.
-  const communityWindDownPending =
-    Date.now() < COMMUNITY_FUNDING_ENDS_AT.getTime() &&
-    hasPendingPlanExpiry({
-      planExpiresAt: user.planExpiresAt,
-      plan: user.plan,
-      isCoachingAccount: user.isCoachingAccount,
-    }) &&
-    // Non-null by the guard above; `?? 0` only keeps the compiler happy.
-    (user.planExpiresAt?.getTime() ?? 0) <= COMMUNITY_FUNDING_ENDS_AT.getTime();
+  // ⬅️ HOISTED (2026-09-06). This block used to compute the pending half and the
+  // membership read HERE; the wind-down OVERRIDE needs the same two answers
+  // before the tier is resolved, so both moved to the top of this function
+  // (`windDownPending` / `catalystMember`) and the rule itself moved to
+  // `communityWindDownPending` in lib/credits/effective-plan.ts, where the
+  // worker can load it. The gating is unchanged: the pure date+expiry half is
+  // free, and the membership query is still reached only by an account that
+  // either carries a scheduled end or is already at the paywall.
+  //
+  // ⛳ ONE membership read serves both states. The post-cutoff branch asks for
+  // it only when the pre-cutoff branch did not already answer.
+  const communityWindDownMember = windDownPending
+    ? catalystMember
+    : needsDecision &&
+      Date.now() >= COMMUNITY_FUNDING_ENDS_AT.getTime() &&
+      (await hasCatalystMembership(userId));
 
-  // ⛳ ONE membership read serves both states, and it is still gated: it costs
-  // an indexed existence check only for an account that is either already at
-  // the paywall or already carries a scheduled end. Everybody else pays
-  // nothing on this very hot endpoint, exactly as before.
-  const communityWindDownMember =
-    (communityWindDownPending ||
-      (needsDecision && Date.now() >= COMMUNITY_FUNDING_ENDS_AT.getTime())) &&
-    (await prisma.brandMembership.count({
-      where: { creatorId: userId, brandId: COMMUNITY_FUNDED_BRAND_ID },
-      take: 1,
-    })) > 0;
-
-  const communityFunded = communityWindDownMember && !communityWindDownPending;
+  const communityFunded = communityWindDownMember && !windDownPending;
 
   /**
    * The cutoff, as an ISO string, for a cohort member who has NOT reached it
@@ -1501,7 +1608,7 @@ export async function getPlanStatus(userId: string) {
    * /pricing/decide early is voluntary, being sent there is what happens at the
    * cutoff.
    */
-  const communityFundingEndsAt = communityWindDownPending && communityWindDownMember
+  const communityFundingEndsAt = windDownPending && communityWindDownMember
     ? COMMUNITY_FUNDING_ENDS_AT.toISOString()
     : null;
 
@@ -1636,7 +1743,15 @@ export async function getPlanStatus(userId: string) {
      * ⚠️ PRESENTATION, NEVER ENFORCEMENT. `POST /api/editing/requests` re-checks
      * the effective plan on every submit; `true` here never grants anything.
      */
-    editingAvailable: !isEditingSurfaceHiddenForPlan(plan),
+    // ⛳ `storedTierPlan`, NOT `plan` — THE ONE SURFACE THE CREATOR CATALYST
+    // WIND-DOWN DELIBERATELY DOES NOT TOUCH. Hiding the composer's `assets`
+    // step would make a feature this cohort used yesterday disappear with no
+    // explanation. The shape the code already prescribes for exactly this
+    // situation is the LAPSED-TRIAL one: keep the surface PRESENT, and let
+    // `isEditRequestEligiblePlan` (lib/editor/requests.ts) answer the submit
+    // with its 403 + upsell. See the presence-vs-eligibility split above and
+    // lib/editor/editing-surface.ts.
+    editingAvailable: !isEditingSurfaceHiddenForPlan(storedTierPlan),
     trialUser,
     trialDecisionMade: user.trialDecisionMade,
     needsDecision,

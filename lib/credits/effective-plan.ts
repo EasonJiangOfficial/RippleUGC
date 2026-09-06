@@ -44,11 +44,24 @@
  * from the database is the fail-CLOSED option; "no plan supplied ⇒ don't
  * charge" is the fail-open one.
  *
- * WORKER BOUNDARY: Prisma + `@/lib/trial-gate` only. Nothing else, ever.
+ * WORKER BOUNDARY: Prisma + PURE leaf modules only (`@/lib/trial-gate`,
+ * `@/lib/plan-tiers`, `@/lib/plan-expiry`, `@/lib/plan-entitlement`). Nothing
+ * that reaches `next/*`, `next-auth` or `lib/plan.ts` — see
+ * `__tests__/boundary.test.ts`, which walks the whole closure.
  */
 import type { Plan as DbPlan } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { planTierFromDb, type PlanTier as Plan } from "@/lib/plan-tiers";
+import {
+  applyCommunityWindDown,
+  type EffectivePlanOptions,
+} from "@/lib/plan-entitlement";
+import {
+  COMMUNITY_FUNDED_BRAND_ID,
+  COMMUNITY_FUNDING_ENDS_AT,
+  hasPendingPlanExpiry,
+  type PlanExpiryUser,
+} from "@/lib/plan-expiry";
 import {
   needsTrialDecision,
   TRIAL_POSTS_SELECT,
@@ -102,6 +115,14 @@ export interface CreditEffectivePlanUser {
 export function resolveEffectivePlan(
   user: CreditEffectivePlanUser,
   now: Date = new Date(),
+  opts?: EffectivePlanOptions,
+): Plan {
+  return applyCommunityWindDown(resolveStoredEffectivePlan(user, now), opts);
+}
+
+function resolveStoredEffectivePlan(
+  user: CreditEffectivePlanUser,
+  now: Date = new Date(),
 ): Plan {
   // Mirrors `effectivePlan` (lib/plan.ts): narrow the raw column FIRST, so the
   // ULTRA tombstone spec Q17 left in the Postgres enum resolves to MAX and is
@@ -119,6 +140,90 @@ export function resolveEffectivePlan(
     !user.trialDecisionMade &&
     !user.stripeSubscriptionId;
   return trialActive ? "MAX" : plan;
+}
+
+/**
+ * ═══ THE CREATOR CATALYST WIND-DOWN GATE — THE PURE HALF ═══════════════════
+ *
+ * ⛳ IT IS THE EXISTING `communityWindDownPending` (lib/plan.ts), LIFTED HERE
+ * RATHER THAN RESTATED. `getPlanStatus` computed this inline to decide which
+ * headline /pricing/decide shows; the override needs the identical question, in
+ * a module the WORKER can load. Restating it would have been a fourth copy of a
+ * date rule in a money path, so `getPlanStatus` now calls this one.
+ *
+ * Three conditions, and each is load-bearing:
+ *   · the cutoff has NOT arrived — after it the row's access has genuinely
+ *     ended and `needsExpiredPlanDecision` walls them, so an override on top
+ *     would be both redundant and a second, unaudited reason for a refusal;
+ *   · `hasPendingPlanExpiry` — an end is SCHEDULED. Every writer of
+ *     `planExpiresAt` sources it from `subscription.cancel_at`, so THE MOMENT A
+ *     MEMBER BUYS A V2 PLAN, `applyLivePlanChange` clears `cancel_at`, the
+ *     webhook nulls the column, and this goes false ON THE SAME REQUEST. That
+ *     is how "a paying member immediately gets what they paid for" is free
+ *     rather than a second code path. It also carries the ADMIN and
+ *     coaching-account carve-outs;
+ *   · the date is at-or-before the cutoff — which separates "wound down with
+ *     the cohort" (their date is written AT the constant) from "an ordinary
+ *     subscriber who happens to have cancelled with a period end months out".
+ *
+ * PURE: `now` is injected, nothing is read from the environment or the database.
+ */
+export function communityWindDownPending(
+  user: PlanExpiryUser,
+  now: Date = new Date(),
+): boolean {
+  if (now.getTime() >= COMMUNITY_FUNDING_ENDS_AT.getTime()) return false;
+  if (!hasPendingPlanExpiry(user, now)) return false;
+  // Non-null by the guard above; `?? 0` only keeps the compiler happy.
+  return (
+    (user.planExpiresAt?.getTime() ?? 0) <= COMMUNITY_FUNDING_ENDS_AT.getTime()
+  );
+}
+
+/**
+ * Is this creator a member of the Creator Catalyst brand? An indexed existence
+ * check, `take: 1` — the same read `getPlanStatus` has always done, extracted so
+ * the override and the /pricing/decide copy can never disagree about who the
+ * cohort is.
+ */
+export async function hasCatalystMembership(
+  userId: string,
+  client: Pick<PrismaTx, "brandMembership"> = prisma,
+): Promise<boolean> {
+  const count = await client.brandMembership.count({
+    where: { creatorId: userId, brandId: COMMUNITY_FUNDED_BRAND_ID },
+    take: 1,
+  });
+  return count > 0;
+}
+
+/** The Prisma surface {@link isCommunityWoundDown} needs. */
+export type CommunityWindDownClient = Pick<PrismaTx, "user" | "brandMembership">;
+
+/**
+ * ⛳ THE FULL GATE, FROM A `userId` ALONE — for the call sites that hold no user
+ * row (the destination resolver, the worker's fallback plan read).
+ *
+ * ⚠️ THE DATE IS CHECKED FIRST, BEFORE ANY QUERY. After
+ * {@link COMMUNITY_FUNDING_ENDS_AT} this function is a clock comparison and
+ * costs nothing at all, which is what makes it safe to call on the publish
+ * path. Before it, a row with no scheduled expiry is answered by the FIRST
+ * query and the membership check is never reached, so the second read is paid
+ * for by essentially this cohort alone.
+ */
+export async function isCommunityWoundDown(
+  userId: string,
+  client: CommunityWindDownClient = prisma,
+  now: Date = new Date(),
+): Promise<boolean> {
+  if (now.getTime() >= COMMUNITY_FUNDING_ENDS_AT.getTime()) return false;
+  const user = await client.user.findUnique({
+    where: { id: userId },
+    select: { plan: true, planExpiresAt: true, isCoachingAccount: true },
+  });
+  if (!user) return false;
+  if (!communityWindDownPending(user, now)) return false;
+  return hasCatalystMembership(userId, client);
 }
 
 /** A REAL Stripe subscription id. `admin-override` and `dual-account-max` are
@@ -192,8 +297,30 @@ export async function loadEffectivePlan(
 ): Promise<Plan | null> {
   const user = await client.user.findUnique({
     where: { id: userId },
-    select: CREDIT_EFFECTIVE_PLAN_SELECT,
+    // ⛳ TWO FIELDS BEYOND THE MIRRORED SELECT, spread at the CALL SITE exactly
+    // as `canCreatePost` (lib/plan.ts) does it. `CREDIT_EFFECTIVE_PLAN_SELECT`
+    // itself is unchanged, because the drift sentinel compares its keys to
+    // `EFFECTIVE_PLAN_SELECT`'s and both are shared by ~30 other reads.
+    select: {
+      ...CREDIT_EFFECTIVE_PLAN_SELECT,
+      planExpiresAt: true,
+      isCoachingAccount: true,
+    },
   });
   if (!user) return null;
-  return resolveEffectivePlan(user, now);
+  const plan = resolveEffectivePlan(user, now);
+  // ⛳⛳ THE CREDIT ENGINE IS WHERE THE WIND-DOWN HAS TO LAND, NOT THE UI.
+  // `lib/scheduling/hooks.ts` (the three `intent.plan ?? loadEffectivePlan(…)`
+  // sites) and `worker/index.ts` resolve the plan FROM THE DATABASE themselves,
+  // deliberately fail-closed. If the override lived only in the presentation
+  // layer, the editing UI would hide while the engine went on metering this
+  // cohort at MAX — the cost unchanged and the work LOOKING shipped.
+  //
+  // Gated on PRO/MAX so the extra reads are never paid by the FREE/LITE/ADMIN
+  // population, and `isCommunityWoundDown` is a clock comparison after the
+  // cutoff, so this whole block costs nothing once the window closes.
+  if (plan !== "PRO" && plan !== "MAX") return plan;
+  if (!communityWindDownPending(user, now)) return plan;
+  if (!(await hasCatalystMembership(userId, client))) return plan;
+  return resolveEffectivePlan(user, now, { communityWoundDown: true });
 }

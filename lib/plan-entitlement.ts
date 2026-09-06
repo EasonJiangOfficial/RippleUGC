@@ -137,7 +137,66 @@ export const EFFECTIVE_PLAN_SELECT = {
   scheduledPosts: TRIAL_POSTS_SELECT,
 } as const;
 
-export function effectivePlan(user: EffectivePlanUser): Plan {
+/**
+ * ═══ THE CREATOR CATALYST WIND-DOWN OVERRIDE (owner, 2026-09-06) ═══════════
+ *
+ * Owner, verbatim, after being shown the objection that this strips editing,
+ * boosted posting and the VA seats and cuts posting 100/60 → 40:
+ * *"Force LITE anyway — I want the cost off my books"*.
+ *
+ * ⛔ IT IS AN OVERRIDE, NOT A WRITE, AND THAT IS THE WHOLE DESIGN. `LITE` is
+ * not in production's `Plan` enum (the `ALTER TYPE` lives in the UNAPPLIED
+ * `20260730000000_hyper_credits` migration), and `syncPlanFromStripe`
+ * (lib/plan.ts) rewrites `User.plan` from the Stripe price on every
+ * `GET /api/user/plan`. Writing `plan = 'LITE'` would fail on the first and be
+ * erased by the second. Resolving it here dodges both, and it un-applies with
+ * one boolean when the cohort is gone.
+ *
+ * ⛔ AND IT IS AN OPTIONAL ARGUMENT, NOT A COLUMN IN
+ * {@link EFFECTIVE_PLAN_SELECT}. The gate needs a `BrandMembership` existence
+ * check, which no synchronous resolver can perform; and the select is shared by
+ * ~30 call sites on the hottest endpoints in the app, two of which
+ * (`lib/credits/effective-plan.ts`, `lib/scheduling/destination.ts`) mirror it
+ * key-for-key under a drift sentinel. An argument costs those call sites
+ * nothing and leaves both sentinels green, because they call the arity-1 form.
+ *
+ * ⛳ PRO AND MAX ONLY. FREE is the terminal lapsed state and must keep losing
+ * everything; ADMIN and a live trial are not the cohort. Anything already at or
+ * below LITE is returned untouched, so this can only ever move a tier DOWN.
+ */
+export interface EffectivePlanOptions {
+  /**
+   * True when this row is a Creator Catalyst member whose comped access is
+   * scheduled to end at or before {@link COMMUNITY_FUNDING_ENDS_AT} and has not
+   * ended yet — i.e. `communityWindDownPending && a Catalyst BrandMembership`.
+   * Resolve it with `isCommunityWoundDown` (lib/credits/effective-plan.ts);
+   * never re-derive the date comparison at a call site.
+   */
+  communityWoundDown?: boolean;
+}
+
+/**
+ * The ONE expression of the override, shared verbatim by all three mirrors
+ * (`effectivePlan` here, `resolveEffectivePlan` in lib/credits/effective-plan.ts,
+ * `effectivePlanForHandoff` in lib/scheduling/destination.ts) so the rule cannot
+ * drift between them the way the trial rule has had to be guarded against.
+ */
+export function applyCommunityWindDown(
+  plan: Plan,
+  opts?: EffectivePlanOptions,
+): Plan {
+  if (!opts?.communityWoundDown) return plan;
+  return plan === "PRO" || plan === "MAX" ? "LITE" : plan;
+}
+
+export function effectivePlan(
+  user: EffectivePlanUser,
+  opts?: EffectivePlanOptions,
+): Plan {
+  return applyCommunityWindDown(resolveStoredEffectivePlan(user), opts);
+}
+
+function resolveStoredEffectivePlan(user: EffectivePlanUser): Plan {
   // THE NARROWING BOUNDARY (spec Q17). `user.plan` is the raw column and may
   // still hold the ULTRA tombstone; `plan` is the app-level tier and cannot.
   // Everything below — and every caller — sees only the narrowed value, which

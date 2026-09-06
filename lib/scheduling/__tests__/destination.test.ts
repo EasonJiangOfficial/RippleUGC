@@ -42,6 +42,7 @@ import { effectivePlan, EFFECTIVE_PLAN_SELECT } from "@/lib/plan";
 import { PLAN_TIERS, planTierFromDb, type PlanTier } from "@/lib/plan-tiers";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
 import { resolvePublishRouting } from "@/lib/plan/publish-routing";
+import { COMMUNITY_FUNDING_ENDS_AT } from "@/lib/plan-expiry";
 
 /**
  * The V2 handoff ACTIVATES WITH ITS CONFIGURATION (see the rollout-gate comment
@@ -248,12 +249,25 @@ describe("resolvePublishDestination — the tier split is ELIGIBILITY, and the r
     ).resolves.toBe("EXTERNAL_SHEET");
   });
 
-  it("selects exactly the four EFFECTIVE_PLAN_SELECT columns", async () => {
+  it("selects every EFFECTIVE_PLAN_SELECT column, plus the wind-down pair", async () => {
     const { client, findUnique } = clientReturning(settledUser("PRO"));
     await resolvePublishDestination(intent({ userId: "u-42" }), client);
+    // ⬅️ WIDENED, NOT WEAKENED (2026-09-06). The property under test is that no
+    // plan column is silently DROPPED — an omitted `stripeSubscriptionId` reads
+    // as "no subscription" and downgrades a paying user — and
+    // `HANDOFF_PLAN_SELECT` is still spread in whole, so that still fails if a
+    // column goes missing. The two extra columns are the Creator Catalyst
+    // wind-down gate's, spread at the CALL SITE so the shared constant (which a
+    // drift sentinel compares key-for-key with `EFFECTIVE_PLAN_SELECT`) is
+    // untouched; taking them in the same read is what keeps this branch at ONE
+    // query.
     expect(findUnique).toHaveBeenCalledWith({
       where: { id: "u-42" },
-      select: HANDOFF_PLAN_SELECT,
+      select: {
+        ...HANDOFF_PLAN_SELECT,
+        planExpiresAt: true,
+        isCoachingAccount: true,
+      },
     });
   });
 });
@@ -516,14 +530,53 @@ describe("effectivePlanForHandoff mirrors the real effectivePlan", () => {
 // The fix is to carry ONE immutable decision through debit, destination and
 // compensation. `plan` on the intent is that decision.
 describe("⛳ the routing decision is resolved ONCE, not re-read per layer", () => {
-  it("a plan on the intent DECIDES, and the database is never consulted", async () => {
+  it("a plan on the intent DECIDES, and the PLAN is never re-read", async () => {
     const { client, findUnique } = clientReturning(settledUser("FREE"));
     await expect(
       resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
     ).resolves.toBe("EXTERNAL_SHEET");
-    // Not "it agreed with the row" — it never asked. An unasked question
-    // cannot be answered differently the second time.
-    expect(findUnique).not.toHaveBeenCalled();
+    // ⬅️ MOVED TO THE NEW RULING (2026-09-06), NOT WEAKENED. This asserted
+    // `expect(findUnique).not.toHaveBeenCalled()` — "it never asked". The
+    // Creator Catalyst wind-down override (owner: *"Force LITE anyway — I want
+    // the cost off my books"*) has to be able to REFUSE the partner rail to a
+    // THREADED PRO/MAX plan, because both Vercel post routes thread
+    // `effectivePlan(planUser)` from the arity-1 form and would otherwise go on
+    // saying MAX for that cohort. Answering that needs one row.
+    //
+    // ⚠️ THE INVARIANT THE OLD ASSERTION PROTECTED IS PINNED HERE INSTEAD, AND
+    // IT IS THE ONE THAT MATTERS: the PLAN decision is still not re-read. The
+    // only read taken is the wind-down gate's own three columns — no trial
+    // columns, no `HANDOFF_PLAN_SELECT` — so a plan or trial transition landing
+    // mid-request still cannot split the charge from the destination, which is
+    // the three-way money failure this describe block exists for. A FREE row
+    // with a threaded MAX still routes to EXTERNAL_SHEET, exactly as before.
+    //
+    // ⛳ AND IT SELF-DISARMS: `isCommunityWoundDown` opens with a clock
+    // comparison against COMMUNITY_FUNDING_ENDS_AT, so after the cutoff the
+    // read is not taken at all — the case immediately below.
+    expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(findUnique.mock.calls[0][0].select).toEqual({
+      plan: true,
+      planExpiresAt: true,
+      isCoachingAccount: true,
+    });
+  });
+
+  it("⛳ after the cutoff a threaded plan consults NOTHING at all", async () => {
+    // The wind-down is a nine-day window, not a permanent cost on the publish
+    // path. Past COMMUNITY_FUNDING_ENDS_AT the gate is a clock comparison and
+    // the original "never consulted" property is restored with no code change.
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(COMMUNITY_FUNDING_ENDS_AT.getTime() + 1));
+      const { client, findUnique } = clientReturning(settledUser("FREE"));
+      await expect(
+        resolvePublishDestination(premiumIntent({ plan: "MAX" }), client),
+      ).resolves.toBe("EXTERNAL_SHEET");
+      expect(findUnique).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("⛳ a downgrade landing AFTER the charge cannot split the decision", async () => {
@@ -614,9 +667,17 @@ describe("⛳ a THREADED plan and a RELOADED one resolve identically", () => {
         threaded.client,
       ),
     ).resolves.toBe("EXTERNAL_SHEET");
-    // …and it got there WITHOUT a read, which is why `clientReturning(null)`
-    // (a row that does not exist) is safe to hand it here.
-    expect(threaded.findUnique).not.toHaveBeenCalled();
+    // ⬅️ MOVED TO THE NEW RULING (2026-09-06) — see the long note on "a plan on
+    // the intent DECIDES" above. The threaded branch now takes exactly ONE
+    // read, and it is the Creator Catalyst wind-down gate's three columns, not
+    // the plan. `clientReturning(null)` is still safe to hand it: a row that
+    // does not exist is not a wound-down member, so the rail is unchanged.
+    expect(threaded.findUnique).toHaveBeenCalledTimes(1);
+    expect(threaded.findUnique.mock.calls[0][0].select).toEqual({
+      plan: true,
+      planExpiresAt: true,
+      isCoachingAccount: true,
+    });
   });
 
   it.each(PLAN_TIERS)(

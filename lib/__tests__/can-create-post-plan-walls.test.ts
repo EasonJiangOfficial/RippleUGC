@@ -23,6 +23,14 @@ const { prismaMock } = vi.hoisted(() => ({
     user: { findUnique: vi.fn(), updateMany: vi.fn() },
     scheduledPost: { count: vi.fn() },
     campaign: { count: vi.fn() },
+    // ⬅️ ADDED 2026-09-06. `canCreatePost` now asks the Creator Catalyst
+    // wind-down gate whether this row is a wound-down member, and a row with a
+    // FUTURE `planExpiresAt` (the case below) reaches that indexed existence
+    // check. Defaulted to 0 in `beforeEach` — NOT a member — so every case in
+    // this file keeps asserting exactly what it asserted before; the
+    // wound-down cohort has its own suite in
+    // `lib/__tests__/community-wind-down-override.test.ts`.
+    brandMembership: { count: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -48,6 +56,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "warn").mockImplementation(() => {});
   prismaMock.scheduledPost.count.mockResolvedValue(0);
+  prismaMock.brandMembership.count.mockResolvedValue(0);
 });
 
 /** The row shape `canCreatePost` selects, with every wall input defaulted off. */
