@@ -43,6 +43,8 @@ import {
   padHandoffAppendForLiveHeader,
 } from "@/lib/sheets/handoff-writer";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
+import { clearHandoffSheetTabIdCache } from "@/lib/sheets/client";
+import { createFakeSheet, type FakeSheet } from "./fake-sheet";
 
 const FULL_ENV = {
   GOOGLE_CLIENT_ID: "client-id",
@@ -132,52 +134,34 @@ interface Recorded {
   append: unknown[][];
   update: { range: string; values: unknown[][] }[];
   reads: string[];
+  /** 1-based row numbers of each `deleteDimension` batch, in the order sent. */
+  deleteBatches: number[][];
 }
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let recorded: Recorded;
+/** The live in-memory sheet. `sheet.rows[0]` is the header (sheet row 1). */
+let sheet: FakeSheet;
 
-/** Routes by URL/method, never by call order. */
-function stubGoogle(rows: string[][], opts: { failPut?: boolean } = {}): void {
+/**
+ * Routes by URL/method, never by call order, over a sheet that REALLY SHIFTS
+ * when a row is deleted — see `./fake-sheet.ts`. Range-aware reads matter here
+ * as well as on the delete path: since 2026-09-06 every positional write is
+ * preceded by a single-row re-read (the row-shift guard), and a stub that
+ * ignored the range would hand that guard the header row.
+ */
+function stubGoogle(
+  rows: string[][],
+  opts: { failPut?: boolean; beforeRead?: (rows: string[][]) => void } = {},
+): void {
+  sheet = createFakeSheet(rows, opts);
   fetchMock.mockImplementation(async (url: unknown, init?: RequestInit) => {
-    const u = String(url);
-    if (u.startsWith("https://oauth2.googleapis.com/token")) {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ access_token: "ya29.token" }),
-      };
-    }
-    if (u.includes(":append")) {
-      const body = JSON.parse(String(init?.body)) as { values: unknown[][] };
-      recorded.append.push(...body.values);
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ updates: { updatedRange: "Scheduled!A9:Q9" } }),
-      };
-    }
-    if ((init?.method ?? "GET") === "PUT") {
-      if (opts.failPut) {
-        return {
-          ok: false,
-          status: 500,
-          text: async () => "backend error",
-          json: async () => ({ error: { message: "backend error" } }),
-        };
-      }
-      const body = JSON.parse(String(init?.body)) as { values: unknown[][] };
-      // The A1 range is percent-encoded into the URL by the client.
-      const range = decodeURIComponent(u.split("/values/")[1]?.split("?")[0] ?? "");
-      recorded.update.push({ range, values: body.values });
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ updatedRange: range }),
-      };
-    }
-    recorded.reads.push(u);
-    return { ok: true, status: 200, json: async () => ({ values: rows }) };
+    const answer = await sheet.fetch(url, init);
+    recorded.append = sheet.calls.append;
+    recorded.reads = sheet.calls.reads;
+    recorded.update = sheet.calls.update;
+    recorded.deleteBatches = sheet.calls.deleteBatches;
+    return answer;
   });
 }
 
@@ -189,7 +173,8 @@ beforeEach(() => {
   delete process.env.HANDOFF_SHEET_TAB;
   for (const [k, v] of Object.entries(FULL_ENV)) process.env[k] = v;
   process.env.NEXTAUTH_SECRET = "test-secret";
-  recorded = { append: [], update: [], reads: [] };
+  recorded = { append: [], update: [], reads: [], deleteBatches: [] };
+  clearHandoffSheetTabIdCache();
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   db.scheduledPost.findUnique.mockResolvedValue(postRow());
@@ -397,11 +382,13 @@ describe("IDEMPOTENCE — running twice does not double-write or corrupt", () =>
 
       const first = await syncHandoffSheetRowContent("post-1", NOW);
       const afterFirst = structuredClone(recorded.update);
-      recorded.update = [];
       const second = await syncHandoffSheetRowContent("post-1", NOW);
+      // `recorded.update` is the fake sheet's own cumulative log, so the second
+      // run's writes are the TAIL, not a fresh array.
+      const afterSecond = recorded.update.slice(afterFirst.length);
 
       expect(first).toEqual(second);
-      expect(recorded.update).toEqual(afterFirst);
+      expect(afterSecond).toEqual(afterFirst);
       expect(recorded.append).toEqual([]);
       // One row, still.
       expect(new Set(writtenCells().map((c) => c.row))).toEqual(new Set([2]));
@@ -620,8 +607,17 @@ describe("a 17-col live sheet (leftover creator_email) keeps letters honest", ()
   });
 });
 
-describe("a CANCEL marks the row without touching a staff column", () => {
-  it("writes ripple_status only", async () => {
+/**
+ * MOVED TO THE NEW RULING, 2026-09-06. Owner: *"deleting a boosted post isnt
+ * getting rid of it from the google sheet for some reaosn"*. This used to
+ * assert that a cancel WROTE `RETRACTED` into `ripple_status` and touched no
+ * other column. The property it was really protecting — a retraction never
+ * disturbs a staff-owned cell — is stronger now that the whole row goes: the
+ * assertion is that NOTHING is written at all, and the staff cells that were on
+ * that row leave with it.
+ */
+describe("a CANCEL removes the row without writing into any staff column", () => {
+  it("deletes the row and writes nothing", async () => {
     stubGoogle([
       [...HANDOFF_SHEET_HEADER_ROW],
       sheetRow({
@@ -635,15 +631,11 @@ describe("a CANCEL marks the row without touching a staff column", () => {
     const result = await retractHandoffSheetRowsForPost(
       "post-1",
       "the creator cancelled this post.",
-      NOW,
     );
 
     expect(result).toEqual({ ok: true, retracted: 1 });
-    expect(String(wrote("ripple_status"))).toContain(HANDOFF_ROW_RETRACTED);
-    const touched = new Set(writtenCells().map((c) => c.column));
-    expect([...touched]).toEqual([LETTER("ripple_status")]);
-    for (const name of RIPPLE_NEVER_WRITE_COLUMNS) {
-      expect(touched.has(LETTER(name))).toBe(false);
-    }
+    expect(recorded.deleteBatches).toEqual([[2]]);
+    expect(writtenCells()).toEqual([]);
+    expect(sheet.rows).toHaveLength(1);
   });
 });

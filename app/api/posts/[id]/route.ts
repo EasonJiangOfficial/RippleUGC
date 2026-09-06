@@ -1175,6 +1175,11 @@ class ConcurrentPublishConflictError extends Error {
  * hard delete, re-hold for approval, and video detach — and until now not one of
  * them touched the Sheet. The row stayed LIVE with a blank `rippleStatus`, so a
  * human published a post the creator had withdrawn, to their real audience.
+ *
+ * ⚠️ 2026-09-06: retracting now DELETES the row rather than annotating it —
+ * owner: *"deleting a boosted post isnt getting rid of it from the google sheet
+ * for some reaosn"*. Nothing on this side changed; see `retractLiveRows` in
+ * `lib/sheets/handoff-writer.ts` for the new meaning and what it still spares.
  * (Hard delete was the worst: it also deletes the storage object the row points
  * at, so staff are left holding an instruction for a video that no longer
  * exists.)
@@ -1226,10 +1231,10 @@ async function retractStaffSheetRow(
     entityId: postId,
     message:
       `Post ${postId} left the schedule (${reason}) but its staff-Sheet row could ` +
-      `NOT be marked "do not publish" (${result.kind}). The row is STILL LIVE in ` +
+      `NOT be DELETED (${result.kind}). The row is STILL LIVE in ` +
       `front of staff with a blank Ripple-status cell — a human may publish a post ` +
       `the creator withdrew, to their real audience. Nothing sweeps this: find the ` +
-      `row by Post ID and fill its "Ripple status" column by hand.`,
+      `row by Post ID and delete it by hand.`,
     context: { postId, handoff, reason, kind: result.kind },
   }).catch((err) =>
     console.error(`[posts] the retraction alert itself failed for ${postId}:`, err),

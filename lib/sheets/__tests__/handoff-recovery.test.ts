@@ -319,6 +319,12 @@ describe("recoverPendingSheetHandoffs — IDEMPOTENCY (the reason this is a swee
     // The writer's own read sees the OLD row too — and retracts it, so staff
     // stop seeing an instruction for a slot this post no longer has.
     stubRead([[...HANDOFF_SHEET_HEADER_ROW], fullRow("post-1", oldSlot)]);
+    // THE ROW-SHIFT GUARD (2026-09-06): since a retraction can now DELETE a
+    // row, every positional write re-reads its ONE row first and refuses if it
+    // is no longer the row it decided about. The sweep therefore reads row 2
+    // again, on its own, before marking it SUPERSEDED. See
+    // `refreshHandoffSheetRow` in ../handoff-writer.ts.
+    stubRead([fullRow("post-1", oldSlot)]);
     stubUpdateOk();
     stubAppendOk();
 

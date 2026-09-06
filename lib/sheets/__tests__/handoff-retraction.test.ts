@@ -18,6 +18,11 @@
  *        cell, so a human published a post the creator had withdrawn. The
  *        mechanism existed; nothing could call it.
  *
+ * 2026-09-06: D2's REMEDY changed. Owner: *"deleting a boosted post isnt getting
+ * rid of it from the google sheet for some reaosn"*. A retraction no longer
+ * annotates the row, it DELETES it. The D2 block below was moved to that ruling
+ * rather than dropped — see its docblock for what each old assertion became.
+ *
  * 2026-08-14: remapped onto the owner's 17-column staff sheet — `ripple_status`
  * is now column P (index 15), and the identity's "scheduled for" is
  * reconstructed from `post_date` + `post_time_et` (ET) rather than read from a
@@ -40,13 +45,18 @@ import {
   retractHandoffSheetRowsForPost,
   handoffSheetRowKey,
   HANDOFF_SHEET_HEADER_ROW,
-  HANDOFF_ROW_RETRACTED,
   HANDOFF_ROW_SUPERSEDED,
   utcToEtCells,
   etCellsToUtc,
   padHandoffAppendForLiveHeader,
 } from "@/lib/sheets/handoff-writer";
 import { HANDOFF_SHEET_ENV_VARS } from "@/lib/sheets/handoff-config";
+import { clearHandoffSheetTabIdCache } from "@/lib/sheets/client";
+import {
+  createFakeSheet,
+  type FakeSheet,
+  type FakeSheetOptions,
+} from "./fake-sheet";
 
 const FULL_ENV = {
   GOOGLE_CLIENT_ID: "client-id",
@@ -116,47 +126,45 @@ interface Recorded {
   append: unknown[][];
   update: { url: string; values: unknown[][] }[];
   reads: string[];
+  /** 1-based row numbers of each `deleteDimension` batch, in the order sent. */
+  deleteBatches: number[][];
 }
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let recorded: Recorded;
+/** The live in-memory sheet. `sheet.rows[0]` is the header (sheet row 1). */
+let sheet: FakeSheet;
 
 /**
- * Routes by URL/method, never by call order. `failPut` makes the ONE write this
- * seam performs fail, which is the only way to prove a failure is never reported
- * as a success.
+ * Routes by URL/method, never by call order, over a sheet that REALLY SHIFTS
+ * when a row is deleted — see `./fake-sheet.ts` for why a canned response
+ * cannot test the delete path. `failPut` / `failDelete` make the write fail,
+ * which is the only way to prove a failure is never reported as a success.
  */
-function stubGoogle(rows: string[][], opts: { failPut?: boolean } = {}): void {
+function stubGoogle(
+  rows: string[][],
+  opts: FakeSheetOptions = {},
+): void {
+  sheet = createFakeSheet(rows, opts);
   fetchMock.mockImplementation(async (url: unknown, init?: RequestInit) => {
-    const u = String(url);
-    if (u.startsWith("https://oauth2.googleapis.com/token")) {
-      return { ok: true, status: 200, json: async () => ({ access_token: "ya29.token" }) };
-    }
-    if (u.includes(":append")) {
-      const body = JSON.parse(String(init?.body)) as { values: unknown[][] };
-      recorded.append.push(...body.values);
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ updates: { updatedRange: "Scheduled!A9:Q9" } }),
-      };
-    }
-    if ((init?.method ?? "GET") === "PUT") {
-      if (opts.failPut) {
-        return {
-          ok: false,
-          status: 500,
-          text: async () => "backend error",
-          json: async () => ({ error: { message: "backend error" } }),
-        };
-      }
-      const body = JSON.parse(String(init?.body)) as { values: unknown[][] };
-      recorded.update.push({ url: u, values: body.values });
-      return { ok: true, status: 200, json: async () => ({ updatedRange: "Scheduled!P2" }) };
-    }
-    recorded.reads.push(u);
-    return { ok: true, status: 200, json: async () => ({ values: rows }) };
+    const answer = await sheet.fetch(url, init);
+    recorded.append = sheet.calls.append;
+    recorded.reads = sheet.calls.reads;
+    recorded.deleteBatches = sheet.calls.deleteBatches;
+    recorded.update = sheet.calls.update.map((u) => ({
+      // The existing assertions read `.url` and split on "!", so the decoded
+      // A1 range stands in for it — same information, no encoding to undo.
+      url: u.range,
+      values: u.values,
+    }));
+    return answer;
   });
+}
+
+/** Every `post_id` still in the sheet, top to bottom. The survivor assertion. */
+function survivingPostIds(): string[] {
+  const col = HANDOFF_SHEET_HEADER_ROW.indexOf("post_id");
+  return sheet.rows.slice(1).map((row) => String(row[col] ?? ""));
 }
 
 const ORIGINAL_ENV = { ...process.env };
@@ -167,7 +175,8 @@ beforeEach(() => {
   delete process.env.HANDOFF_SHEET_TAB;
   for (const [k, v] of Object.entries(FULL_ENV)) process.env[k] = v;
   process.env.NEXTAUTH_SECRET = "test-secret";
-  recorded = { append: [], update: [], reads: [] };
+  recorded = { append: [], update: [], reads: [], deleteBatches: [] };
+  clearHandoffSheetTabIdCache();
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   db.scheduledPost.findUnique.mockResolvedValue(postRow(NEW_SLOT));
@@ -303,8 +312,24 @@ describe("D1 — a post STAFF ALREADY PUBLISHED is never re-appended at a new sl
   });
 });
 
-describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit needs", () => {
-  it("marks every LIVE row of the post 'do not publish', with the reason", async () => {
+
+/**
+ * ═══ D2, RE-RULED 2026-09-06: A RETRACTION DELETES THE ROW ═════════════════
+ *
+ * Owner: *"deleting a boosted post isnt getting rid of it from the google sheet
+ * for some reaosn"*.
+ *
+ * These tests used to pin the OPPOSITE behaviour — that a retraction wrote
+ * `RETRACTED …` into `ripple_status` and LEFT the row in the sheet. That was a
+ * deliberate design (keep the row as an audit trail), and it is what the owner
+ * is overruling. The tests are MOVED to the new ruling rather than deleted:
+ * every property they protected is still asserted here — no staff column is
+ * ever touched, an answered row is never disturbed, another post's rows are
+ * never in scope, and a failure is never reported as a success — only the
+ * verb changed from "mark" to "delete".
+ */
+describe("D2 — retractHandoffSheetRowsForPost: the row is GONE, not annotated", () => {
+  it("DELETES every LIVE row of the post and writes nothing at all", async () => {
     stubGoogle([
       [...HANDOFF_SHEET_HEADER_ROW],
       sheetRow(),
@@ -314,29 +339,70 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
     const result = await retractHandoffSheetRowsForPost(
       "post-1",
       "the creator cancelled this post.",
-      NOW,
     );
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
     expect(result.retracted).toBe(2);
 
-    // Column P (ripple_status) and ONLY column P — H/K/L/M are staff-owned,
-    // and overwriting one would either forge a publication or erase one.
-    expect(recorded.update).toHaveLength(2);
-    for (const write of recorded.update) {
-      expect(write.url).toContain("!O");
-      expect(String(write.values[0]?.[0])).toContain(HANDOFF_ROW_RETRACTED);
-      expect(String(write.values[0]?.[0])).toContain("the creator cancelled this post.");
-      expect(String(write.values[0]?.[0])).toContain(NOW.toISOString());
-    }
-    expect(recorded.update.map((w) => w.url.split("!")[1]?.split("?")[0])).toEqual([
-      "O2",
-      "O3",
+    // THE OWNER'S ASSERTION: the rows are not in the sheet any more.
+    expect(survivingPostIds()).toEqual([]);
+    expect(sheet.rows).toHaveLength(1); // the header, and only the header
+
+    // And no cell was written on the way out — a "do NOT publish" note in
+    // `ripple_status` is exactly the behaviour being replaced.
+    expect(recorded.update).toEqual([]);
+  });
+
+  it("⚠️ DELETES IN DESCENDING ROW ORDER — the mistake this change exists to avoid", async () => {
+    // Rows 2 and 5 belong to post-1; 3, 4 and 6 belong to other creators.
+    // `deleteDimension` renumbers as it goes, so a batch ordered ASCENDING
+    // removes row 2 and then what is NOW row 5 — which is the creator who was
+    // at row 6. The survivors are the only assertion that can tell the two
+    // orderings apart.
+    stubGoogle([
+      [...HANDOFF_SHEET_HEADER_ROW],
+      sheetRow(),
+      sheetRow({ postId: "post-2" }),
+      sheetRow({ postId: "post-3" }),
+      sheetRow({ scheduledAt: NEW_SLOT }),
+      sheetRow({ postId: "post-4" }),
     ]);
+
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.retracted).toBe(2);
+
+    expect(
+      recorded.deleteBatches,
+      "the batch must name its rows DESCENDING; ascending deletes the wrong " +
+        "second row and no error is raised anywhere",
+    ).toEqual([[5, 2]]);
+    expect(
+      survivingPostIds(),
+      "a row belonging to another creator was deleted by the row-shift",
+    ).toEqual(["post-2", "post-3", "post-4"]);
+  });
+
+  it("sends ONE batchUpdate for the whole set, not one call per row", async () => {
+    stubGoogle([
+      [...HANDOFF_SHEET_HEADER_ROW],
+      sheetRow(),
+      sheetRow({ scheduledAt: NEW_SLOT }),
+      sheetRow({ scheduledAt: new Date("2026-08-04T09:00:00.000Z") }),
+    ]);
+
+    await retractHandoffSheetRowsForPost("post-1", "deleted.");
+
+    expect(recorded.deleteBatches).toEqual([[4, 3, 2]]);
   });
 
   it("leaves an ANSWERED row and an ALREADY-RETRACTED row exactly as they are", async () => {
+    // Unchanged ruling, new verb. The answered row's `post_link` is the only
+    // record the post went out — deleting it would erase the evidence. A row
+    // already carrying any `ripple_status` has been dealt with already.
     stubGoogle([
       [...HANDOFF_SHEET_HEADER_ROW],
       sheetRow({ postLink: "https://tiktok.com/x/1" }),
@@ -344,13 +410,15 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
       sheetRow({ scheduledAt: new Date("2026-08-04T09:00:00.000Z") }),
     ]);
 
-    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.", NOW);
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
     expect(result.retracted).toBe(1);
-    expect(recorded.update).toHaveLength(1);
-    expect(recorded.update[0]?.url).toContain("!O4");
+    expect(recorded.deleteBatches).toEqual([[4]]);
+    expect(sheet.rows).toHaveLength(3);
+    expect(String(sheet.rows[1]?.[HANDOFF_SHEET_HEADER_ROW.indexOf("post_link")]))
+      .toBe("https://tiktok.com/x/1");
   });
 
   it("touches no other post's rows", async () => {
@@ -360,24 +428,25 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
       sheetRow(),
     ]);
 
-    await retractHandoffSheetRowsForPost("post-1", "deleted.", NOW);
+    await retractHandoffSheetRowsForPost("post-1", "deleted.");
 
-    expect(recorded.update).toHaveLength(1);
-    expect(recorded.update[0]?.url).toContain("!O3");
+    expect(recorded.deleteBatches).toEqual([[3]]);
+    expect(survivingPostIds()).toEqual(["post-2"]);
   });
 
-  it("⛔ NEVER reports success for a retraction that did not happen — write failure", async () => {
+  it("⛔ NEVER reports success for a retraction that did not happen — delete refused", async () => {
     // The exact mistake this seam shipped once already: a no-op answered as a
-    // success. If Google refuses the write, the row is STILL LIVE.
-    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow()], { failPut: true });
+    // success. If Google refuses the delete, the row is STILL LIVE.
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow()], { failDelete: true });
 
-    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.", NOW);
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
 
     expect(
       result.ok,
-      "a failed Sheet write was reported as a completed retraction — the row is " +
-        "still live in front of staff and nothing will say so",
+      "a failed Sheet delete was reported as a completed retraction — the row " +
+        "is still live in front of staff and nothing will say so",
     ).toBe(false);
+    expect(sheet.rows).toHaveLength(2);
   });
 
   it("⛔ NEVER reports success — an unreadable Sheet is 'we do not know'", async () => {
@@ -394,10 +463,10 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
       };
     });
 
-    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.", NOW);
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
 
     expect(result.ok).toBe(false);
-    expect(recorded.update).toHaveLength(0);
+    expect(recorded.deleteBatches).toEqual([]);
   });
 
   it("⛔ NEVER reports success — an unconfigured service is a FAILURE, not a shrug", async () => {
@@ -405,7 +474,7 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
     // was appended, so "no config" means a stranded, live row.
     for (const name of HANDOFF_SHEET_ENV_VARS) delete process.env[name];
 
-    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.", NOW);
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
 
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
@@ -413,7 +482,10 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("on a 17-col live sheet, retracts P (ripple_status) and does not write hashtags at O", async () => {
+  it("on a 17-col live sheet the delete still finds the row by post_id, not by letter", async () => {
+    // The 17-col case was a MARK test about writing P and not O. There is no
+    // column in a delete, so what it now proves is that a leftover
+    // `creator_email` column does not stop the row being identified.
     const liveHeader = [
       "submitted_at",
       "creator_name",
@@ -429,31 +501,170 @@ describe("D2 — retractHandoffSheetRowsForPost: the kill switch every exit need
     const result = await retractHandoffSheetRowsForPost(
       "post-1",
       "the creator cancelled this post.",
-      NOW,
     );
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
     expect(result.retracted).toBe(1);
-    expect(recorded.update).toHaveLength(1);
-    const a1 = decodeURIComponent(
-      recorded.update[0]?.url.split("/values/")[1]?.split("?")[0] ?? "",
-    );
-    expect(a1).toMatch(/!P2$/);
-    expect(a1).not.toContain("!O");
-    expect(String(recorded.update[0]?.values[0]?.[0])).toContain(
-      HANDOFF_ROW_RETRACTED,
-    );
+    expect(recorded.deleteBatches).toEqual([[2]]);
+    expect(recorded.update).toEqual([]);
+    expect(sheet.rows).toHaveLength(1);
   });
 
   it("a post with no rows at all is an honest zero, not an error", async () => {
     stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow({ postId: "post-9" })]);
 
-    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.", NOW);
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("unreachable");
     expect(result.retracted).toBe(0);
-    expect(recorded.update).toHaveLength(0);
+    // Not even a gid lookup: a set with no targets makes no Google call.
+    expect(recorded.deleteBatches).toEqual([]);
+    expect(sheet.calls.gidLookups).toBe(0);
+  });
+
+  it("⛔ NEVER deletes the HEADER, whatever a caller asks for", async () => {
+    // Row 1 is where every column index comes from. `readHandoffRowIdentity`
+    // already refuses it (no `post_id`), and `deleteHandoffSheetRows` refuses
+    // it a second time — this asserts the first line of that defence.
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW]]);
+
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
+
+    expect(result.ok).toBe(true);
+    expect(recorded.deleteBatches).toEqual([]);
+    expect(sheet.rows).toHaveLength(1);
+  });
+});
+
+/**
+ * ═══ THE RACES `docs/METHOD.md` DEMANDS OF A NEW WRITE PATH ════════════════
+ *
+ * A delete is the first operation in this module that REMOVES a row, and every
+ * other writer holds a `rowNumber` it read earlier. These are the six
+ * questions, each answered by a guard the test drives rather than by a
+ * paragraph.
+ */
+describe("the delete path under concurrency", () => {
+  it("RETRY AFTER A COMPLETED DELETE is idempotent — nothing is deleted twice", async () => {
+    stubGoogle([
+      [...HANDOFF_SHEET_HEADER_ROW],
+      sheetRow(),
+      sheetRow({ postId: "post-2" }),
+    ]);
+
+    const first = await retractHandoffSheetRowsForPost("post-1", "deleted.");
+    const second = await retractHandoffSheetRowsForPost("post-1", "deleted.");
+
+    expect(first.ok && first.retracted).toBe(1);
+    // The retry matches by IDENTITY, not by position, so the row that moved up
+    // into slot 2 is NOT mistaken for the one that was there before.
+    expect(second.ok && second.retracted).toBe(0);
+    expect(recorded.deleteBatches).toEqual([[2]]);
+    expect(survivingPostIds()).toEqual(["post-2"]);
+  });
+
+  it("A CONCURRENT DELETE that shifts the row REFUSES rather than deleting a stranger", async () => {
+    // The whole hazard, driven: between our full-sheet read and our delete,
+    // another retraction removes the row ABOVE ours. Our `rowNumber` 3 now
+    // points at post-3. Without the re-read guard we would delete post-3.
+    let shifted = false;
+    stubGoogle(
+      [
+        [...HANDOFF_SHEET_HEADER_ROW],
+        sheetRow({ postId: "post-2" }),
+        sheetRow(),
+        sheetRow({ postId: "post-3" }),
+      ],
+      {
+        beforeRead(rows, range) {
+          // Fire once, on the single-row GUARD read (`Tab!A3:R3`) — i.e. after
+          // the sweep's unbounded `Tab!A:R` read has already handed us
+          // rowNumber 3. Firing on the full read would move the sheet before
+          // the code decided anything and prove nothing.
+          if (shifted || !/\d/.test(range)) return;
+          shifted = true;
+          rows.splice(1, 1); // someone else deleted post-2's row
+        },
+      },
+    );
+
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.kind).toBe("TRANSIENT");
+    expect(result.error).toContain("no longer the row Ripple read");
+    expect(
+      recorded.deleteBatches,
+      "a shifted row number was sent to deleteDimension — another creator's " +
+        "post was removed from the staff queue",
+    ).toEqual([]);
+    expect(survivingPostIds()).toEqual(["post-1", "post-3"]);
+  });
+
+  it("THE ROW CHANGED UNDER US — staff answer it between our read and our delete", async () => {
+    // A staff member pastes `post_link` in the last moment. Their answer is
+    // the only record the post went out; the guard sees the cell is no longer
+    // blank and refuses, so it survives.
+    const linkColumn = HANDOFF_SHEET_HEADER_ROW.indexOf("post_link");
+    let answered = false;
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow()], {
+      beforeRead(rows, range) {
+        // Only on the single-row guard read — see the test above.
+        if (answered || !/\d/.test(range)) return;
+        answered = true;
+        const row = rows[1];
+        if (!row) return;
+        while (row.length <= linkColumn) row.push("");
+        row[linkColumn] = "https://tiktok.com/x/9";
+      },
+    });
+
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
+
+    expect(result.ok).toBe(false);
+    expect(recorded.deleteBatches).toEqual([]);
+    expect(sheet.rows).toHaveLength(2);
+  });
+
+  it("DEATH BETWEEN THE DELETE AND THE DATABASE WRITE leaves a retryable state", async () => {
+    // `retractHandoffSheetRowsForPost` writes NOTHING to the database — the
+    // route deletes the post only AFTER this returns ok (app/api/posts/[id]).
+    // So a crash in between leaves the row gone and the post present, and the
+    // retry is the idempotent zero above. Asserted here as the property the
+    // ordering depends on: no Prisma write happens on this path at all.
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow()]);
+
+    await retractHandoffSheetRowsForPost("post-1", "deleted.");
+
+    expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(db.scheduledPost.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("resolves the tab's gid from the API and never hardcodes one", async () => {
+    stubGoogle([[...HANDOFF_SHEET_HEADER_ROW], sheetRow()], { gid: 4242 });
+
+    const result = await retractHandoffSheetRowsForPost("post-1", "deleted.");
+
+    // The fake throws if a delete is aimed at any other gid, so `ok` IS the
+    // assertion that the number came from `sheets.properties`.
+    expect(result.ok).toBe(true);
+    expect(sheet.calls.gidLookups).toBe(1);
+  });
+
+  it("caches the gid, so a second retraction pays one round trip, not two", async () => {
+    stubGoogle([
+      [...HANDOFF_SHEET_HEADER_ROW],
+      sheetRow(),
+      sheetRow({ postId: "post-2" }),
+    ]);
+
+    await retractHandoffSheetRowsForPost("post-1", "deleted.");
+    await retractHandoffSheetRowsForPost("post-2", "deleted.");
+
+    expect(sheet.calls.gidLookups).toBe(1);
+    expect(survivingPostIds()).toEqual([]);
   });
 });
