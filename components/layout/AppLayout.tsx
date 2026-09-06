@@ -46,6 +46,7 @@ import {
 import {
   creatorOnboardingBounce,
   creatorOnboardingUnfinished,
+  CREATOR_ROADMAP_PATH,
   type CreatorOnboardingRoadmap,
 } from "@/lib/creator/onboarding-roadmap-shared";
 import { V1MigrationNotice } from "@/components/plan/V1MigrationNotice";
@@ -341,9 +342,33 @@ export const AppLayout = ({
                 return;
               }
               const dest = creatorOnboardingBounce(pathname, roadmap);
+              // ⛳ SAY WHY (2026-09-06). The bounce itself is correct and stays
+              // — the argument is in `CREATOR_ONBOARDING_BOUNCE_EXEMPT`'s
+              // docblock: /roadmap always works, so this is a redirect and not
+              // a lockout. What was wrong is that it was SILENT. Measured on
+              // the QA lanes: `goto /credits` landed on /roadmap with no
+              // message, no toast and no explanation, and the same for
+              // /posts/create — two sidebar rows that carry no "Locked:"
+              // caption either, because `/posts/create` is in
+              // CREATOR_UNGATEABLE_PATHS and so can never be padlocked. A
+              // creator clicks a live-looking link and the app silently puts
+              // them back where they were.
+              //
+              // The origin rides along so /roadmap can name the page they
+              // wanted. Done HERE, at the one production caller, rather than
+              // inside `creatorOnboardingBounce`: that function is pure and
+              // returns a pathname that several tests compare by equality, and
+              // the query is presentation.
+              //
               // `replace`, not `push`: an un-onboarded creator must not be able
               // to hit Back into the surface they were just bounced off.
-              if (dest !== null) router.replace(dest);
+              if (dest !== null) {
+                router.replace(
+                  dest === CREATOR_ROADMAP_PATH
+                    ? `${dest}?from=${encodeURIComponent(pathname)}`
+                    : dest,
+                );
+              }
             })
             .catch(() => {});
         })

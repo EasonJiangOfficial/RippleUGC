@@ -107,15 +107,34 @@ async function statusBody(editorUserId: string): Promise<EditorTaxFormStatusDto>
   };
 }
 
+/**
+ * ⛔ ALL THREE HANDLERS PASS `allowIncompleteOnboarding` (2026-09-06).
+ *
+ * The tax certificate IS an onboarding step: `EditorOnboardingView` fetches
+ * this route to draw its card, and `EditorTaxFormCard` PUTs the residency
+ * answer and POSTs the filed upload. Without the flag `requireEditor()` 403s
+ * an APPROVED-but-un-onboarded editor here, so /editor/onboarding rendered
+ * "Could not load your tax form status. Refresh to try again." — advice that
+ * could never work, because the refresh 403s identically. A gate that blocks
+ * the step that clears it is a closed loop, not a gate.
+ *
+ * Safe: every handler below reads `userId` FROM THE SESSION and scopes on it.
+ * The money door is NOT opened — `POST /api/editor/withdrawals` keeps the full
+ * gate, so an un-onboarded editor still cannot take money out.
+ */
 async function getHandler() {
-  const { userId, error } = await requireEditor();
+  const { userId, error } = await requireEditor({
+    allowIncompleteOnboarding: true,
+  });
   if (error) return error;
   return NextResponse.json(await statusBody(userId!));
 }
 
 /** THE ONE QUESTION. `usPerson` must be a real boolean — no coercion. */
 async function putHandler(req: Request) {
-  const { userId, error } = await requireEditor();
+  const { userId, error } = await requireEditor({
+    allowIncompleteOnboarding: true,
+  });
   if (error) return error;
 
   const body = (await req.json().catch(() => null)) as
@@ -148,7 +167,9 @@ async function putHandler(req: Request) {
  * another editor's object.
  */
 async function postHandler(req: Request) {
-  const { userId, error } = await requireEditor();
+  const { userId, error } = await requireEditor({
+    allowIncompleteOnboarding: true,
+  });
   if (error) return error;
 
   const body = (await req.json().catch(() => null)) as

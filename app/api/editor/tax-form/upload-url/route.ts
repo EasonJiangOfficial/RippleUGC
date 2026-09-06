@@ -67,7 +67,13 @@ const bodySchema = z.object({
 });
 
 async function postHandler(req: NextRequest) {
-  const { userId, error } = await requireEditor();
+  // Same onboarding step as ../route.ts — the presign for the certificate the
+  // onboarding card uploads. Without the flag the card's Upload button 403s for
+  // exactly the editor who has to use it. Still per-editor rate-limited below,
+  // and `userId` comes from the session.
+  const { userId, error } = await requireEditor({
+    allowIncompleteOnboarding: true,
+  });
   if (error) return error;
 
   // Modest per-editor cap. Every call mints a fresh key and a PENDING row, and

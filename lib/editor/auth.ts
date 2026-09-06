@@ -151,9 +151,31 @@ export function editorOnboardingBlocks(
 
 export interface RequireEditorOptions {
   /**
-   * Skip the onboarding gate. Set ONLY by the onboarding surface itself
-   * (`/api/editor/onboarding`) — without it the gate would 403 the very route
-   * an editor has to call to clear the gate.
+   * Skip the onboarding gate.
+   *
+   * ⚠️ THIS DOC SAID "ONLY `/api/editor/onboarding`" AND THAT WAS THE BUG
+   * (corrected 2026-09-06). `/editor/onboarding` is a PAGE, not one endpoint:
+   * it renders cards that read and write through several routes, and none of
+   * them passed this flag. An APPROVED editor loading their own onboarding
+   * checklist therefore got, measured live:
+   *
+   *   403 /api/editor/videos      403 /api/editor/withdrawals
+   *   403 /api/editor/tax-form    403 /api/editor/locale
+   *   403 PUT /api/editor/payout-account  ("Finish your editor onboarding first")
+   *
+   * — and the tax card rendered "Could not load your tax form status. Refresh
+   * to try again.", advice that could never work because the refresh 403s
+   * identically. The gate was blocking the steps that clear the gate.
+   *
+   * ⛳ THE RULE, so the next route gets it right: pass this when the caller is
+   * something an editor must reach IN ORDER TO FINISH onboarding, or a
+   * read-only card on the onboarding page. Do NOT pass it on anything that
+   * spends, claims, or takes money out. The live split is the two verbs of
+   * `/api/editor/withdrawals`: GET passes it (read your balance while
+   * onboarding), POST does not (withdrawing needs a filed certificate and a
+   * confirmed destination, which is what onboarding produces).
+   *
+   * Pinned by `__tests__/editor-onboarding-surface-not-self-403.test.ts`.
    */
   allowIncompleteOnboarding?: boolean;
 }

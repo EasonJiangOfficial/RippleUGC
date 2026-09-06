@@ -132,8 +132,22 @@ function summaryBody(
   };
 }
 
+/**
+ * ⛳ THE VERBS SPLIT HERE, AND THAT IS THE WHOLE POINT (2026-09-06).
+ *
+ * GET passes `allowIncompleteOnboarding` because `EditorOnboardingView` fetches
+ * it to draw the earnings card on /editor/onboarding; without it that card 403s
+ * for every editor still in onboarding, which is all of them on that page.
+ *
+ * POST does NOT, and must never. It is the route that takes money OUT. An
+ * editor who has not finished onboarding has no filed tax certificate and no
+ * confirmed payout destination, so the full gate is exactly right there. Read
+ * your balance while onboarding; withdraw it after.
+ */
 async function getHandler() {
-  const { userId, error } = await requireEditor();
+  const { userId, error } = await requireEditor({
+    allowIncompleteOnboarding: true,
+  });
   if (error) return error;
 
   const summary = await getEditorWithdrawalSummary(userId);
@@ -141,6 +155,8 @@ async function getHandler() {
 }
 
 async function postHandler(req: Request) {
+  // ⛔ NO `allowIncompleteOnboarding` — see the note above getHandler. This is
+  // the money-out door and it keeps the full onboarding gate.
   const { userId, error } = await requireEditor();
   if (error) return error;
 

@@ -55,6 +55,40 @@ const push = vi.hoisted(() => vi.fn());
 const replace = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
 const currentPathname = vi.hoisted(() => ({ value: "/dashboard" }));
+
+/**
+ * Did AppLayout bounce the creator to the roadmap?
+ *
+ * ⛳ MATCHED ON THE PATHNAME, NOT THE WHOLE STRING (2026-09-06). The bounce now
+ * carries the origin — `router.replace("/roadmap?from=%2Fdashboard")` — so the
+ * roadmap page can say WHICH surface is not open yet. The old assertions were
+ * `toHaveBeenCalledWith("/roadmap")` exactly, and the query broke the two
+ * positive ones LOUDLY. The dozen NEGATIVE ones were the real hazard: they were
+ * still green while silently no longer able to catch a bounce at all, because
+ * `not.toHaveBeenCalledWith("/roadmap")` is satisfied by a call carrying a
+ * query. A "must not bounce" test that cannot see a bounce is worse than no
+ * test, so every one of them routes through this instead.
+ *
+ * The destination is what matters and it has NOT changed; the query is
+ * presentation. Both are asserted: the path must be exactly /roadmap.
+ */
+function bouncedToRoadmap(): boolean {
+  return replace.mock.calls.some(
+    (call: unknown[]) =>
+      typeof call[0] === "string" && (call[0] as string).split("?")[0] === "/roadmap",
+  );
+}
+
+/** The `?from=` a bounce carried, or null if it did not bounce. */
+function bounceOrigin(): string | null {
+  const call = replace.mock.calls.find(
+    (c: unknown[]) =>
+      typeof c[0] === "string" && (c[0] as string).split("?")[0] === "/roadmap",
+  );
+  if (!call) return null;
+  const q = (call[0] as string).split("?")[1] ?? "";
+  return new URLSearchParams(q).get("from");
+}
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace, refresh }),
   usePathname: () => currentPathname.value,
@@ -284,7 +318,10 @@ describe("AppLayout — onboarding-completion bounce", () => {
 
     render(<AppLayout>content</AppLayout>);
 
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/roadmap"));
+    await waitFor(() => expect(bouncedToRoadmap()).toBe(true));
+    // And it says where they came from, so /roadmap can explain itself rather
+    // than appearing for no stated reason (`creatorBounceNotice`).
+    expect(bounceOrigin()).toBe("/dashboard");
     expect(push).not.toHaveBeenCalledWith("/onboarding");
     expect(global.fetch).toHaveBeenCalledWith(
       "/api/user/onboarding-complete",
@@ -319,7 +356,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
       ),
     );
     await new Promise((r) => setTimeout(r, 20));
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   it("does not bounce a creator who is ALREADY on the roadmap page", async () => {
@@ -330,7 +367,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
     render(<AppLayout>content</AppLayout>);
 
     await new Promise((r) => setTimeout(r, 30));
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   it("does NOT bounce a creator whose roadmap is FINISHED — the page goes away", async () => {
@@ -350,7 +387,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
       ),
     );
     await new Promise((r) => setTimeout(r, 20));
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   it("a SKIPPED Discord step does not trap anyone", async () => {
@@ -391,7 +428,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
       ),
     );
     await new Promise((r) => setTimeout(r, 20));
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   it("a BRAND is never pulled into the creator roadmap", async () => {
@@ -410,7 +447,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
     expect(global.fetch).not.toHaveBeenCalledWith(
       "/api/creator/onboarding-roadmap",
     );
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   it("an ADMIN is never pulled into the creator roadmap", async () => {
@@ -426,7 +463,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
     expect(global.fetch).not.toHaveBeenCalledWith(
       "/api/creator/onboarding-roadmap",
     );
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   /**
@@ -459,7 +496,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
     expect(global.fetch).not.toHaveBeenCalledWith(
       "/api/creator/onboarding-roadmap",
     );
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   /** An UNRECOGNISED grant string is not a scoped admin — same sanitiser the
@@ -484,7 +521,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
 
     render(<AppLayout>content</AppLayout>);
 
-    await waitFor(() => expect(replace).toHaveBeenCalledWith("/roadmap"));
+    await waitFor(() => expect(bouncedToRoadmap()).toBe(true));
   });
 
   it("an EDITOR seat on /editor is untouched — a shell-less staff surface", async () => {
@@ -496,7 +533,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
 
     await new Promise((r) => setTimeout(r, 30));
     expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   it("a VA seat on /va is untouched", async () => {
@@ -508,7 +545,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
 
     await new Promise((r) => setTimeout(r, 30));
     expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   it("FAILS OPEN — a roadmap fetch that errors never bounces anyone", async () => {
@@ -527,7 +564,7 @@ describe("AppLayout — onboarding-completion bounce", () => {
     render(<AppLayout>content</AppLayout>);
 
     await new Promise((r) => setTimeout(r, 30));
-    expect(replace).not.toHaveBeenCalledWith("/roadmap");
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   it("does NOT redirect a BRAND-role seat on /editor when onboardingCompleted=false", async () => {

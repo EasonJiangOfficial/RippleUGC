@@ -13,6 +13,8 @@
  * actually prevents a lockout rather than a list of special cases.
  */
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ACCOUNTS_SURFACE_PATH, ACCOUNTS_SURFACE_PATHNAME } from "@/lib/accounts-surface";
 import {
   buildCreatorOnboardingRoadmap,
@@ -265,6 +267,44 @@ describe("escape hatches can never be gated", () => {
     expect(CREATOR_UNGATEABLE_PATHS).toContain("/settings");
     const settingsSteps = steps().filter((s) => s.href === "/settings");
     expect(settingsSteps.length).toBeGreaterThan(0);
+  });
+
+  it("/support stays reachable — it is the only way to ask for help", () => {
+    /**
+     * ⛳ ADDED 2026-09-06, AFTER IT WAS MEASURED SHUT. `goto /support` during
+     * onboarding landed on /roadmap, silently — no message, no toast. The
+     * module docblock had reasoned support away as "a widget mounted on every
+     * page, not a destination"; `app/support/page.tsx` is a real route.
+     *
+     * It is shut during exactly the window when a new creator is most likely
+     * to be stuck, and /support is the only page that opens their private
+     * Discord channel.
+     */
+    expect(CREATOR_UNGATEABLE_PATHS).toContain("/support");
+  });
+
+  it("the V2 launch banner's CTA points at an UNGATEABLE path", () => {
+    /**
+     * The banner's whole message is "contact support in your private Discord
+     * channel". Read the destination out of the component rather than typing
+     * it here: if the CTA is ever repointed at a gateable page, that is the
+     * same dead end again and this must fail rather than keep passing on a
+     * stale literal.
+     */
+    const banner = readFileSync(
+      join(process.cwd(), "components/V2LaunchBanner.tsx"),
+      "utf8",
+    );
+    const hrefs = [...banner.matchAll(/href="(\/[^"]*)"/g)].map((m) => m[1]);
+    expect(hrefs.length, "V2LaunchBanner has no internal link at all").toBeGreaterThan(0);
+    for (const href of hrefs) {
+      expect(
+        CREATOR_UNGATEABLE_PATHS,
+        `V2LaunchBanner links to ${href}, which onboarding can bounce. The ` +
+          `launch announcement must not point a new creator at a dead end — ` +
+          `add ${href} to CREATOR_UNGATEABLE_PATHS or change the link.`,
+      ).toContain(href);
+    }
   });
 });
 

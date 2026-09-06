@@ -30,8 +30,17 @@ import { requireEditor } from "@/lib/editor/auth";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { isCountryCode, isLocale } from "@/lib/i18n/locales";
 
+/**
+ * ⛔ BOTH HANDLERS PASS `allowIncompleteOnboarding` (2026-09-06). An editor's
+ * language and country are asked FOR onboarding, so gating them on finished
+ * onboarding 403'd the very cards that collect them (measured: `403
+ * /api/editor/locale` on a live /editor/onboarding load). Self-scoped both
+ * ways — `userId` is the session's, and the write below is `where: { id: userId }`.
+ */
 async function getHandler() {
-  const { userId, error } = await requireEditor();
+  const { userId, error } = await requireEditor({
+    allowIncompleteOnboarding: true,
+  });
   if (error) return error;
 
   const user = await prisma.user.findUnique({
@@ -49,7 +58,9 @@ async function getHandler() {
 }
 
 async function patchHandler(req: Request) {
-  const { userId, error } = await requireEditor();
+  const { userId, error } = await requireEditor({
+    allowIncompleteOnboarding: true,
+  });
   if (error) return error;
 
   const body = (await req.json().catch(() => null)) as {

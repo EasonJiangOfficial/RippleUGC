@@ -52,8 +52,25 @@ import {
   setEditorTaxResidency,
 } from "@/lib/editor/payout-account";
 
+/**
+ * ⛔ BOTH HANDLERS PASS `allowIncompleteOnboarding` (2026-09-06).
+ *
+ * Naming a payout destination IS an onboarding step — `EditorPayoutDestinationCard`
+ * is mounted on /editor/onboarding — so gating it on completed onboarding made
+ * the Save button 403 with "Finish your editor onboarding first" for the editor
+ * who was trying to finish exactly that. Measured on a live approved editor.
+ *
+ * This does NOT open the money door: `POST /api/editor/withdrawals`, the only
+ * route that moves money out, deliberately keeps the full gate. Setting where
+ * money would go is onboarding; asking for it is not.
+ *
+ * The act-as wall is unaffected — `guardAdminImpersonation()` still sits in
+ * front of both writes in `putHandler` below.
+ */
 async function getHandler() {
-  const { userId, error } = await requireEditor();
+  const { userId, error } = await requireEditor({
+    allowIncompleteOnboarding: true,
+  });
   if (error) return error;
 
   const view = await getEditorPayoutAccountView(userId);
@@ -71,7 +88,9 @@ async function getHandler() {
 }
 
 async function putHandler(req: Request) {
-  const { userId, error } = await requireEditor();
+  const { userId, error } = await requireEditor({
+    allowIncompleteOnboarding: true,
+  });
   if (error) return error;
 
   // ⛔ Act-as must not change payout routing. Guards BOTH writes below (the

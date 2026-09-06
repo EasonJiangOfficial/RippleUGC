@@ -9,10 +9,14 @@ import {
   requiresDriveForPlan,
   CREATOR_UNGATEABLE_PATHS,
   CREATOR_GATEABLE_ROUTES,
+  creatorBounceNotice,
   type CreatorOnboardingStep,
   type CreatorStepMedia,
 } from "@/lib/creator/onboarding-roadmap-shared";
-import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
+import {
+  ACCOUNTS_SURFACE_PATH,
+  ACCOUNTS_SURFACE_PATHNAME,
+} from "@/lib/accounts-surface";
 // ⛳ ADDED 2026-09-01. The partner-call STEP was removed (owner: *"dont make
 // this a step for onboarding"*), so the "the booking surface is an in-app page"
 // property is asserted against the constant the surface is defined by rather
@@ -1531,5 +1535,76 @@ describe("the editing onboarding step", () => {
     // And the step's own destination is ungated.
     expect(isNavUnlocked("/editing", unvisited.steps, unvisited.navRules)).toBe(true);
     expect(navLockStep("/editing", unvisited.steps, unvisited.navRules)).toBeNull();
+  });
+});
+
+describe("creatorBounceNotice — the bounce says why (2026-09-06)", () => {
+  /**
+   * The bounce itself was never the bug; the SILENCE was. Measured on the QA
+   * lanes: `goto /credits` landed on /roadmap and `goto /posts/create?tab=campaigns`
+   * landed on /roadmap, both with no message, no toast and no explanation —
+   * and neither sidebar row carries a "Locked:" caption, because
+   * `/posts/create` is in CREATOR_UNGATEABLE_PATHS and no nav rule can name it.
+   */
+  it("names the page when the gating catalogue knows it", () => {
+    for (const known of CREATOR_GATEABLE_ROUTES) {
+      const notice = creatorBounceNotice(known.href);
+      expect(notice, known.href).toContain(known.label);
+      expect(notice, known.href).toContain("finish setting up");
+    }
+  });
+
+  it("does NOT label the ungateable page with the gateable MODAL's name", () => {
+    // The trap: CREATOR_GATEABLE_ROUTES holds "/posts/create?accounts=1" (the
+    // accounts modal, gateable) while "/posts/create" (the page under it) is
+    // ungateable. Stripping the query off the catalogue side matches the page
+    // against the modal and calls it "Connect accounts panel" — the exact
+    // confusion this sentence exists to avoid, and the asymmetry
+    // CREATOR_UNGATEABLE_PATHS' docblock calls load-bearing.
+    expect(creatorBounceNotice(ACCOUNTS_SURFACE_PATH)).toContain(
+      "Connect accounts panel",
+    );
+    expect(creatorBounceNotice(ACCOUNTS_SURFACE_PATHNAME)).not.toContain(
+      "Connect accounts panel",
+    );
+  });
+
+  it("still explains an UNGATEABLE page, which can never be in the catalogue", () => {
+    // `/posts/create` is the case that made this necessary: ungateable, so it
+    // is absent from CREATOR_GATEABLE_ROUTES by construction and can never
+    // carry a padlock. A creator still deserves a sentence.
+    const notice = creatorBounceNotice("/posts/create?tab=campaigns");
+    expect(notice).toBe(
+      "That page unlocks when you finish setting up. Here is what is left.",
+    );
+  });
+
+  it("matches on the PATHNAME, so a query does not defeat the label", () => {
+    const known = CREATOR_GATEABLE_ROUTES.find((r) => !r.href.includes("?"));
+    expect(known).toBeDefined();
+    expect(creatorBounceNotice(`${known!.href}?tab=x#y`)).toContain(known!.label);
+  });
+
+  it("renders NOTHING for input that is not a plain in-app path", () => {
+    // This string arrives from the URL bar. It is only ever read, never
+    // followed — but a value that is not a path must produce no sentence
+    // rather than an odd one.
+    for (const bad of [
+      null,
+      undefined,
+      "",
+      "   ",
+      "dashboard",
+      "//evil.example/x",
+      "https://evil.example",
+      "javascript:alert(1)",
+    ]) {
+      expect(creatorBounceNotice(bad as string | null | undefined), String(bad)).toBeNull();
+    }
+  });
+
+  it("is null-safe for a non-string, so a malformed query cannot throw the page", () => {
+    expect(creatorBounceNotice(123 as unknown as string)).toBeNull();
+    expect(creatorBounceNotice({} as unknown as string)).toBeNull();
   });
 });

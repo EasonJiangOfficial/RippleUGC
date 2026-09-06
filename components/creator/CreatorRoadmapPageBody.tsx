@@ -85,8 +85,21 @@ async function patchRoadmapDisplay(
  */
 export function CreatorRoadmapPageBody({
   roadmap,
+  bounceNotice,
 }: {
   roadmap: CreatorOnboardingRoadmap;
+  /**
+   * One sentence naming the page a creator was just bounced off, resolved
+   * server-side by `creatorBounceNotice(?from=)`. Undefined on a normal visit.
+   *
+   * ⛳ THE BOUNCE WAS SILENT AND THAT WAS THE BUG (2026-09-06). It is a
+   * redirect, not a lockout — /roadmap always works — but a creator who
+   * clicked "Auto Poster" or "Get more credits" was returned here with no
+   * message at all, and those two sidebar rows carry no "Locked:" caption
+   * either (`/posts/create` is ungateable, so it can never have one). This is
+   * the explanation that was missing.
+   */
+  bounceNotice?: string | null;
 }) {
   const complete = roadmap.done >= roadmap.total;
   const reduceMotion = useReducedMotion();
@@ -138,6 +151,19 @@ export function CreatorRoadmapPageBody({
         title="Onboarding"
         description="Everything to set up on Ripple, in order."
       />
+
+      {/* Why you are here, when you did not choose to be. Sits above the
+          checklist because it is the answer to the question the creator just
+          asked by clicking. Informational, not an error: nothing went wrong,
+          the page is simply not open yet. */}
+      {bounceNotice ? (
+        <p
+          role="status"
+          className="mb-6 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground"
+        >
+          {bounceNotice}
+        </p>
+      ) : null}
 
       {/* The celebration is a card, not a poster: 48px display type is barred
           from in-app surfaces by __tests__/design/no-display-type-on-app-surfaces,

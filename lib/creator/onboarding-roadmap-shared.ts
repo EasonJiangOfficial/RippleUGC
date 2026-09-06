@@ -1644,11 +1644,36 @@ export function defaultCreatorNavRules(): CreatorNavRules {
  *     behind a roadmap step tells a creator to finish a checklist they are
  *     not allowed to open.
  *
+ *   · "/support" is how a creator asks for help. See the correction below —
+ *     this one was missing, and it was the worst of the set.
+ *
  * Not listed because they are not routes and so cannot be gated at all: Log
- * Out (`fullLogout`), Manage Subscription (a POST to the Stripe portal), and
- * help/support (a widget mounted on every page, not a destination).
+ * Out (`fullLogout`) and Manage Subscription (a POST to the Stripe portal).
+ *
+ * ⛳ CORRECTION 2026-09-06 — "/support" WAS MISSING, ON A PREMISE THAT IS FALSE.
+ * This docblock used to end "...and help/support (a widget mounted on every
+ * page, not a destination)". `app/support/page.tsx` is a real route: the
+ * sidebar (`components/layout/Sidebar.tsx:1981`), billing
+ * (`app/billing/BillingView.tsx:151`), settings
+ * (`components/settings/CreatorSettingsSections.tsx:1061`) and — decisively —
+ * `components/V2LaunchBanner.tsx:164` all link to it.
+ *
+ * That last one is why this mattered on launch day. The V2 launch banner's
+ * whole call to action is "contact support in your private Discord channel",
+ * and /support is the only page that opens that channel. Measured: `goto
+ * /support` during onboarding landed on /roadmap, silently — no message, no
+ * toast. So the banner announcing the launch pointed every creator who had not
+ * yet finished onboarding at a dead end, during exactly the window when a new
+ * creator is most likely to need help.
+ *
+ * Same class as the two corrections below it (the Auto Poster, the `campaign`
+ * step): a checklist that tells you to get help and then refuses to open the
+ * page that gives it.
  */
 export const CREATOR_UNGATEABLE_PATHS: readonly string[] = [
+  // The ONLY page that opens a creator's private Discord support channel, and
+  // the destination of the V2 launch banner's CTA. See the correction above.
+  "/support",
   ACCOUNTS_SURFACE_PATHNAME,
   DISCORD_SETTINGS_PATH,
   PARTNER_CALL_SURFACE_PATH,
@@ -2098,6 +2123,60 @@ export function isStepComplete(steps: CreatorOnboardingStep[], id: CreatorOnboar
  */
 export const CREATOR_ONBOARDING_BOUNCE_EXEMPT: readonly string[] =
   CREATOR_UNGATEABLE_PATHS.filter((p) => p !== ACCOUNTS_SURFACE_PATHNAME);
+
+/**
+ * One sentence explaining a bounce, for the `?from=` the roadmap page receives.
+ *
+ * ⛳ WHY THIS EXISTS (2026-09-06). The bounce is correct and stays — /roadmap
+ * always works, so it is a redirect and not a lockout. It was SILENT, and that
+ * is the defect. Measured on the QA lanes: `goto /credits` landed on /roadmap,
+ * `goto /posts/create?tab=campaigns` landed on /roadmap, both with no message,
+ * no toast and no explanation. Worse, neither sidebar row carries a "Locked:"
+ * caption the way Inspiration/Editing/Analytics/Portfolio/Finances do — and
+ * `/posts/create` can never carry one, because it is in
+ * `CREATOR_UNGATEABLE_PATHS` and so no nav rule can name it. So a creator
+ * clicks a link that looks live, and the app quietly puts them back.
+ *
+ * A name when we have one, an honest generic line when we do not. The label
+ * comes from `CREATOR_GATEABLE_ROUTES`, the same catalogue the admin gating
+ * screen shows, so the wording a creator reads matches the wording an admin
+ * chose. That catalogue deliberately excludes ungateable paths, which is why
+ * the fallback is not a bug: `/posts/create` will never be in it.
+ *
+ * Returns null for an absent, empty or non-path `from`, so a hand-typed or
+ * stale query renders nothing rather than an odd sentence. Only the PATHNAME
+ * is considered — a `from` carrying a query is matched on its path.
+ */
+export function creatorBounceNotice(from: string | null | undefined): string | null {
+  if (typeof from !== "string") return null;
+  const raw = from.trim();
+  const pathname = raw.split(/[?#]/)[0] ?? "";
+  // Must look like an in-app path. Rejects "", "javascript:…", "//evil.example"
+  // and anything not starting with a single slash — this string reaches the
+  // page from the URL bar, so it is untrusted input even though it is only read.
+  if (!pathname.startsWith("/") || pathname.startsWith("//")) return null;
+
+  // ⚠️ THE QUERY IS PART OF THE KEY, AND COLLAPSING IT IS A REAL BUG.
+  // `CREATOR_GATEABLE_ROUTES` holds `ACCOUNTS_SURFACE_PATH`
+  // ("/posts/create?accounts=1", the accounts MODAL, which is gateable) while
+  // `ACCOUNTS_SURFACE_PATHNAME` ("/posts/create", the page under it) is
+  // UNGATEABLE — the asymmetry `CREATOR_UNGATEABLE_PATHS`' docblock calls
+  // load-bearing. Stripping the query off the CATALOGUE side would label a
+  // bounce off the page with the modal's name, which is the one confusion this
+  // sentence exists to avoid.
+  //
+  // So: an exact match first (the modal), then a pathname match against only
+  // those entries that carry no query of their own (every other row).
+  const label =
+    CREATOR_GATEABLE_ROUTES.find((r) => r.href === raw)?.label ??
+    CREATOR_GATEABLE_ROUTES.find(
+      (r) => !/[?#]/.test(r.href) && r.href === pathname,
+    )?.label;
+
+  return label
+    ? `${label} unlocks when you finish setting up. Here is what is left.`
+    : "That page unlocks when you finish setting up. Here is what is left.";
+}
 
 /**
  * Is this creator's onboarding still outstanding?

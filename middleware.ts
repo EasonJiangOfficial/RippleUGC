@@ -298,6 +298,39 @@ export async function middleware(req: NextRequest) {
     ((req.method === "GET" || req.method === "DELETE") &&
       pathname === "/api/discord/link");
 
+  // ── THE EDITOR'S OWN NOTIFICATION INBOX (2026-09-06) ──────────────────────
+  //
+  // ⛔ THE BELL WAS RENDERED AND EVERY ONE OF ITS CALLS 403'd. `AppLayout`
+  // mounts `<GlobalNotificationBell />` on EVERY shell including the editor's,
+  // and `lib/notifications/surface.ts` carries a first-class `"editor"` surface
+  // authored on the owner's 2026-08-28 ruling that creators must not see editor
+  // rows. So the feature exists, is deliberate, and was reachable by nothing:
+  // this confinement block has no notifications clause, so an editor session
+  // got 403 on GET /api/notifications, GET /api/notifications/count and POST
+  // /api/notifications/read while a creator session on the same box got 200.
+  // A bell that renders and can never open is a dead control on every editor
+  // page, which is the same class of dead end as the Discord link above.
+  //
+  // Safe for the SAME reason `isDiscordLinkSurface` is, and the argument has to
+  // hold per-route rather than by family: all three handlers key on
+  // `requireSession().userId` and every Prisma call is fenced by
+  // `where: { userId }` — the collection GET and count filter
+  // `{ userId, ...notificationSurfaceWhere(surface) }`, and `read`'s two
+  // `updateMany`s are `{ id, userId }` and `{ userId, … }`. No org, no brand,
+  // no other user's row, and the `?surface=` param is narrowed by
+  // `parseNotificationSurface`, which falls back to "creator" on anything
+  // unrecognised rather than widening.
+  //
+  // ⚠️ WHOLE-PATH, and the fence does not move: these three exact paths and no
+  // prefix. `read` is a non-GET on purpose (marking your own row read is the
+  // inbox working at all) and it does NOT bypass the impersonation wall — that
+  // is `lib/community/mutation-guard.ts`, a different gate, still in force.
+  const isOwnNotificationsSurface =
+    (req.method === "GET" &&
+      (pathname === "/api/notifications" ||
+        pathname === "/api/notifications/count")) ||
+    (req.method === "POST" && pathname === "/api/notifications/read");
+
   // ── The REFERENCE VIDEO an editor is being asked to edit (2026-08-27) ──────
   //
   // ⛔ THIS WAS A DEAD END, NOT A DEGRADED EXPERIENCE — same class as the
@@ -736,6 +769,9 @@ export async function middleware(req: NextRequest) {
         // editor, flagged or not. Dropping this clause 403s the editor payout
         // gate and the onboarding Discord step into a permanent dead end.
         !isDiscordLinkSurface &&
+        // The editor's own inbox (see isOwnNotificationsSurface above): the
+        // bell is mounted on their shell and every call it makes 403'd here.
+        !isOwnNotificationsSurface &&
         // The reference video + its details (see isInspirationReadSurface
         // above). Without this the editor marketplace cannot show the one
         // thing a claim decision rests on.

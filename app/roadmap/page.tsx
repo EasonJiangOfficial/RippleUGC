@@ -5,6 +5,7 @@ import { CreatorRoadmapPageBody } from "@/components/creator/CreatorRoadmapPageB
 import { authOptions } from "@/lib/auth";
 import { resolveActingUserId } from "@/lib/community/acting-user";
 import { getCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap";
+import { creatorBounceNotice } from "@/lib/creator/onboarding-roadmap-shared";
 
 
 export const metadata: Metadata = {
@@ -69,7 +70,19 @@ export const metadata: Metadata = {
  * stamp is presentation attached AFTER the build, so it can never tick a step,
  * move a percentage or unlock a gated route.
  */
-export default async function CreatorRoadmapPage() {
+export default async function CreatorRoadmapPage({
+  searchParams,
+}: {
+  /**
+   * `?from=<pathname>` is set by `AppLayout` when it bounces an unfinished
+   * creator here, so the page can say WHICH surface is not open yet. Optional
+   * and untrusted — `creatorBounceNotice` returns null for anything that is not
+   * a plain in-app path, so a hand-typed value renders nothing.
+   */
+  searchParams?: Promise<{ from?: string | string[] }>;
+}) {
+  const params = (await searchParams) ?? {};
+  const from = Array.isArray(params.from) ? params.from[0] : params.from;
   const session = await getServerSession(authOptions);
   const sessionUserId = (session?.user as { id?: string } | undefined)?.id;
   if (!sessionUserId) redirect("/login");
@@ -79,5 +92,10 @@ export default async function CreatorRoadmapPage() {
 
   const roadmap = await getCreatorOnboardingRoadmap(acting.actingUserId);
   // ⛔ NO PUT-AWAY REDIRECT. See the ruling in the docblock above.
-  return <CreatorRoadmapPageBody roadmap={roadmap} />;
+  return (
+    <CreatorRoadmapPageBody
+      roadmap={roadmap}
+      bounceNotice={creatorBounceNotice(from)}
+    />
+  );
 }
