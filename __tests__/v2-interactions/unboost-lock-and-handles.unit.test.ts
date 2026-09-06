@@ -2,9 +2,16 @@
  * Un-boost lock, second request no-op, admin partner handles stay.
  *
  * A frozen boosted post blocks DELETE. A second un-boost after NORMAL is
- * alreadyNormal. detachPartnerAccountsFromCampaign with the locked BOOSTED
- * snapshot must not strip token-less admin handles — that is the race the
- * row lock exists to close.
+ * alreadyNormal and writes nothing. `detachPartnerAccountsFromCampaign` still
+ * refuses to strip token-less admin handles from a campaign that is NOT
+ * leaving BOOSTED — that is the race the row lock exists to close.
+ *
+ * ⚠️ RE-AIMED 2026-09-06 (boosted-rail-02). The un-boost that DOES flip the
+ * deal detaches the partner handle, as the route docblock has said since
+ * 2026-08-15; until now that detach ran before the flip against the locked
+ * BOOSTED snapshot and returned 0 every time, and these cases pinned the
+ * no-op. The helper-level guard below is unchanged and still meaningful for a
+ * caller that is not the flipper.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -131,8 +138,20 @@ describe("frozen boosted post locks un-boost and leaves handles", () => {
 });
 
 describe("second un-boost is a no-op; locked BOOSTED snapshot cannot strip handles", () => {
-  it("first DELETE flips to NORMAL; second is alreadyNormal and the handle stays", async () => {
+  // MOVED TO THE NEW RULING 2026-09-06 (boosted-rail-02). This case expected
+  // the partner handle to still carry `campaignId` after the FIRST un-boost —
+  // which was the no-op detach, not the rule. The first un-boost really does
+  // take the deal off the rail, so the token-less handle comes off with it
+  // (route docblock, owner 2026-08-15). The part of this case that was always
+  // the point is unchanged and is what the second half asserts: a SECOND
+  // un-boost is `alreadyNormal` and touches nothing at all.
+  it("first DELETE flips to NORMAL and detaches; second is alreadyNormal and writes nothing", async () => {
     seedBoostedWithHandle();
+    fp.connectedAccounts.push({
+      id: "own-yt",
+      campaignId: "camp-1",
+      accessToken: "enc:token",
+    });
 
     const first = await unboostCampaign({
       userId: "u1",
@@ -141,8 +160,13 @@ describe("second un-boost is a no-op; locked BOOSTED snapshot cannot strip handl
     });
     expect(first).toMatchObject({ ok: true, alreadyNormal: false });
     expect(fp.campaigns.get("camp-1")!.fulfilment).toBe("NORMAL");
-    expect(fp.connectedAccounts[0]!.campaignId).toBe("camp-1");
+    expect(fp.connectedAccounts[0]!.campaignId).toBeNull();
+    // The creator's own account is the OTHER set and is never moved.
+    expect(fp.connectedAccounts.find((a) => a.id === "own-yt")!.campaignId).toBe("camp-1");
 
+    // Re-attach it by hand, then prove the second call leaves it alone: an
+    // `alreadyNormal` un-boost must not reach the detach at all.
+    fp.connectedAccounts[0]!.campaignId = "camp-1";
     const second = await unboostCampaign({
       userId: "u1",
       campaignId: "camp-1",

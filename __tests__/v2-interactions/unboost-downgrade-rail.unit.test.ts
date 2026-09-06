@@ -1,6 +1,6 @@
 /**
  * Un-boost from the creator's buttons: second request, no refund, rail
- * drops, admin handles stay.
+ * drops, partner handles detach exactly once (boosted-rail-02, 2026-09-06).
  *
  * DELETE /api/campaigns/[id]/boost is what they press. A second press after
  * the campaign is already NORMAL is a no-op. The leftover premium stamp on a
@@ -112,7 +112,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("DELETE /boost — second request, no refund, handles stay, rail drops", () => {
+describe("DELETE /boost — second request, no refund, partner handles detach, rail drops", () => {
   it("first DELETE flips the paid extra; second is alreadyNormal; ledger has no REFUND", async () => {
     await fund("u1");
     fp.seedCampaign({ id: "included", userId: "u1" });
@@ -136,7 +136,12 @@ describe("DELETE /boost — second request, no refund, handles stay, rail drops"
     const firstBody = (await first.json()) as { alreadyNormal?: boolean; ok?: boolean };
     expect(firstBody).toMatchObject({ ok: true, alreadyNormal: false });
     expect(fp.campaigns.get("paid")!.fulfilment).toBe("NORMAL");
-    expect(fp.connectedAccounts[0]!.campaignId).toBe("paid");
+    // MOVED TO THE NEW RULING 2026-09-06 (boosted-rail-02): this expected the
+    // token-less handle to keep `campaignId`, which was the no-op detach, not
+    // the rule. The route docblock (owner 2026-08-15) says BOOSTED → NORMAL
+    // detaches token-less partner rows, and now it does. NOTHING ELSE in this
+    // case moves — the ledger still has no REFUND, which is what it is for.
+    expect(fp.connectedAccounts[0]!.campaignId).toBeNull();
     expect(
       (await fp.client.creditAccount.findUnique({ where: { userId: "u1" } }))!
         .balanceCredits.toNumber(),
@@ -154,6 +159,10 @@ describe("DELETE /boost — second request, no refund, handles stay, rail drops"
     expect(second.status).toBe(200);
     const secondBody = (await second.json()) as { alreadyNormal?: boolean };
     expect(secondBody.alreadyNormal).toBe(true);
+    // Re-attached by hand first: an `alreadyNormal` press must not reach the
+    // detach at all, so a handle put back between the two presses survives.
+    fp.connectedAccounts[0]!.campaignId = "paid";
+    expect((await DELETE(new Request("http://localhost/x"), params("paid"))).status).toBe(200);
     expect(fp.connectedAccounts[0]!.campaignId).toBe("paid");
     expect(boostLedger().some((e) => e.type === "REFUND")).toBe(false);
     expect(hasApiRail({ accessToken: "", provider: "PARTNER", platform: "INSTAGRAM" })).toBe(

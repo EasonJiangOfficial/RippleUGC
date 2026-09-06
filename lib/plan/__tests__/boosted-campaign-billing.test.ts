@@ -85,7 +85,9 @@ import {
   isBoostedBillingUnavailable,
   previewCampaignBoost,
   runBoostedCampaignCharges,
+  stickyPaidCampaignIds,
   unboostCampaign,
+  UNBOOST_FROZEN_POST_GRACE_MS,
 } from "@/lib/plan/boosted-campaign-billing";
 import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
@@ -784,6 +786,66 @@ describe("⛳ A SHORT BALANCE AT RENEWAL — suspend, and SAY SO", () => {
     expect(await balanceOf("u1")).toBe(10);
   });
 
+  // ⛳ boosted-rail-04 (2026-09-06). The manual un-boost has refused
+  // FROZEN_POSTS since 2026-08-15; the nightly sweep had no such check, so a
+  // short balance at 03:00 took a deal off the rail while a human at the
+  // partner was holding a stamped row two hours out. Nothing retracted that
+  // row, the partner posted it by hand, and the creator was told the deal had
+  // "been moved back to normal API posting" while a boosted post was live.
+  it("⛔ DEFERS the suspension while a partner holds a post inside the freeze", async () => {
+    await fundCreator("u1", "PRO", MID_CYCLE, 10);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+    fp.scheduledPosts.push({
+      campaignId: "c2",
+      premiumRail: true,
+      scheduledAt: new Date(MID_CYCLE.getTime() + 2 * 60 * 60 * 1000),
+      status: "SCHEDULED",
+    });
+
+    const s = await runBoostedCampaignCharges({ now: MID_CYCLE });
+
+    expect(s).toMatchObject({ suspended: 0, deferredFrozen: 1, charged: 0 });
+    expect(fulfilmentOf("c2")).toBe("BOOSTED");
+    expect(fp.campaigns.get("c2")!.boostedAt).not.toBeNull();
+    // Nothing happened, so the creator is told nothing — the notification is
+    // reserved for a boost that actually stopped.
+    expect(notified.calls).toHaveLength(0);
+    // And nothing was charged: the debit failed before the suspension was
+    // reached, exactly as it does on the suspending path.
+    expect(await balanceOf("u1")).toBe(10);
+  });
+
+  it("...and suspends on the NEXT tick, once the post is out of the freeze", async () => {
+    // Deferring is not dropping. The sweep runs daily; the campaign is still
+    // BOOSTED, so the next tick re-tries it.
+    await fundCreator("u1", "PRO", MID_CYCLE, 10);
+    fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
+    fp.seedCampaign({ id: "c2", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-02") });
+    fp.scheduledPosts.push({
+      campaignId: "c2",
+      premiumRail: true,
+      scheduledAt: new Date(MID_CYCLE.getTime() + 2 * 60 * 60 * 1000),
+      status: "SCHEDULED",
+    });
+
+    expect(await runBoostedCampaignCharges({ now: MID_CYCLE })).toMatchObject({
+      deferredFrozen: 1,
+      suspended: 0,
+    });
+
+    // Same clock arithmetic the freeze itself uses: past the slot AND past the
+    // grace, so `findFrozenBoostedPost` no longer sees it.
+    const clear = new Date(
+      MID_CYCLE.getTime() + 2 * 60 * 60 * 1000 + UNBOOST_FROZEN_POST_GRACE_MS + 60_000,
+    );
+    const s = await runBoostedCampaignCharges({ now: clear });
+
+    expect(s).toMatchObject({ deferredFrozen: 0, suspended: 1 });
+    expect(fulfilmentOf("c2")).toBe("NORMAL");
+    expect(notified.calls).toHaveLength(1);
+  });
+
   it("the suspension notice is DEDUPED per (campaign, period) — a daily re-run cannot spam", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE, 10);
     fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "BOOSTED", boostedAt: new Date("2026-06-01") });
@@ -1307,8 +1369,17 @@ describe("the sweep is BOUNDED and ISOLATES failures", () => {
   });
 });
 
-describe("boostCampaign — OAuth detach inside the charge transaction", () => {
-  it("detaches token-bearing accounts before the campaign becomes BOOSTED", async () => {
+// MOVED TO THE NEW RULING 2026-09-06 (boosted-rail-05). This block was
+// "boostCampaign — OAuth detach inside the charge transaction" and asserted
+// that `oauth-ig` came out with `campaignId: null`. That detach was written
+// 2026-08-15, when a boosted deal had ONE account set. The owner replaced that
+// model on 2026-08-29 — *"there would be 2 sets of accounts for a ugc deal"* —
+// and `refuseAdminControlledCampaignWrite` was rewritten to let a has-token
+// account sit on a boosted campaign. Boosting silently stripping them was the
+// leftover, and it broke live normal-rail posts whose PostTarget still pointed
+// at the account. Both sets coexist; the transition touches neither.
+describe("boostCampaign — a fulfilment flip does NOT move accounts (owner 2026-08-29)", () => {
+  it("leaves BOTH account sets on the campaign when NORMAL → BOOSTED", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE);
     fp.seedCampaign({ id: "c1", userId: "u1", fulfilment: "NORMAL" });
     fp.connectedAccounts.push(
@@ -1323,7 +1394,7 @@ describe("boostCampaign — OAuth detach inside the charge transaction", () => {
       now: MID_CYCLE,
     });
     expect(res.ok).toBe(true);
-    expect(fp.connectedAccounts.find((a) => a.id === "oauth-ig")?.campaignId).toBeNull();
+    expect(fp.connectedAccounts.find((a) => a.id === "oauth-ig")?.campaignId).toBe("c1");
     expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBe("c1");
   });
 });
@@ -1369,7 +1440,16 @@ describe("unboostCampaign — freeze + token-less detach (owner 2026-08-15)", ()
     expect(fulfilmentOf("c1")).toBe("NORMAL");
   });
 
-  it("does not strip admin-attached partner handles on un-boost", async () => {
+  // MOVED TO THE NEW RULING 2026-09-06 (boosted-rail-02). This was "does not
+  // strip admin-attached partner handles on un-boost" and expected `partner-tt`
+  // to keep `campaignId`. That pinned the BUG, not the rule: the route docblock
+  // (owner 2026-08-15) says "BOOSTED → NORMAL detaches token-less partner rows
+  // only", and the detach was a no-op because it ran BEFORE the flip and was
+  // handed the locked BOOSTED snapshot. The consequence of leaving the row
+  // attached is the one the docblock names — it looks linked and silently
+  // produces nothing — plus the creator can then re-point or delete a handle
+  // the partner sources. The creator's OWN account still stays put.
+  it("detaches the token-less partner handle on un-boost, and only that", async () => {
     await fundCreator("u1", "PRO", MID_CYCLE);
     fp.seedCampaign({
       id: "c1",
@@ -1385,13 +1465,18 @@ describe("unboostCampaign — freeze + token-less detach (owner 2026-08-15)", ()
     const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
     expect(res.ok).toBe(true);
     expect(fp.connectedAccounts.find((a) => a.id === "oauth-ig")?.campaignId).toBe("c1");
-    expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBe("c1");
+    expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBeNull();
   });
 
-  it("two concurrent un-boosts cannot strip partner handles", async () => {
-    // Sol 5b736686: both requests read BOOSTED; the first flips to NORMAL;
-    // the second's detach guard then sees NORMAL and strips token-less
-    // admin handles. Reproduce that interleaving: after the first BOOSTED
+  it("two concurrent un-boosts leave the creator's own account alone", async () => {
+    // Sol 5b736686, RE-AIMED 2026-09-06 (boosted-rail-02). The original claim
+    // was that neither un-boost may touch the partner handle at all; that was
+    // the no-op detach being mistaken for the rule. The partner handle SHOULD
+    // come off — the deal really did leave BOOSTED — and what must survive an
+    // interleaving is (a) the creator's own has-token account, and (b) the
+    // absence of a SECOND detach on a campaign nobody flipped, which is now
+    // fenced by the `alreadyNormal` early return one case above rather than by
+    // the helper's guard. Reproduce the interleaving: after the first BOOSTED
     // read, run the second un-boost to completion before this one continues.
     await fundCreator("u1", "PRO", MID_CYCLE);
     fp.seedCampaign({
@@ -1427,7 +1512,7 @@ describe("unboostCampaign — freeze + token-less detach (owner 2026-08-15)", ()
     expect(raced).toBe(true);
     expect(first.ok).toBe(true);
     expect(fulfilmentOf("c1")).toBe("NORMAL");
-    expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBe("c1");
+    expect(fp.connectedAccounts.find((a) => a.id === "partner-tt")?.campaignId).toBeNull();
     expect(fp.connectedAccounts.find((a) => a.id === "oauth-ig")?.campaignId).toBe("c1");
   });
 
@@ -1449,5 +1534,83 @@ describe("unboostCampaign — freeze + token-less detach (owner 2026-08-15)", ()
     const res = await unboostCampaign({ userId: "u1", campaignId: "c1", now: MID_CYCLE });
     expect(res).toMatchObject({ ok: true, alreadyNormal: false });
     expect(fulfilmentOf("c1")).toBe("NORMAL");
+  });
+});
+
+/**
+ * ⛳ boosted-rail-06 (2026-09-06) — WHAT MAKES A CAMPAIGN "ALREADY PAID FOR".
+ *
+ * `stickyPaidCampaignIds` used to ask only whether a ledger row EXISTED at
+ * (BOOSTED_CAMPAIGN, campaignId) inside the current streak. A REFUND is a row.
+ * So an operator who refunded a disputed 30-credit boost pinned that campaign
+ * as paid FOREVER: it stopped competing for a plan-included slot, and the next
+ * cycle's sweep debited it 30 again — on MAX, with three included deals and
+ * three live, the creator was still billed 60/month for two of them.
+ *
+ * Paid-ness is now the NET debit for the streak.
+ */
+describe("stickyPaidCampaignIds — paid means NET debits, not 'a row exists'", () => {
+  const boostedAt = new Date("2026-09-01T00:00:00Z");
+  const campaign = {
+    id: "c2",
+    name: "c2",
+    userId: "u1",
+    fulfilment: "BOOSTED",
+    boostedAt,
+    archivedAt: null,
+    masterCampaignId: null,
+    partnerCallBookedAt: null,
+  } as unknown as Parameters<typeof stickyPaidCampaignIds>[2][number];
+
+  const txWith = (entries: Array<{ createdAt: Date; amountCredits: number }>) =>
+    ({
+      creditLedgerEntry: { findMany: async () => entries },
+    }) as unknown as Parameters<typeof stickyPaidCampaignIds>[0];
+
+  it("⛔ a DEBIT refunded IN FULL leaves the campaign competing for the inclusion", async () => {
+    const sticky = await stickyPaidCampaignIds(
+      txWith([
+        { createdAt: new Date("2026-09-01T10:00:00Z"), amountCredits: -30 },
+        { createdAt: new Date("2026-09-02T10:00:00Z"), amountCredits: 30 },
+      ]),
+      "u1",
+      [campaign],
+    );
+    expect(sticky.has("c2")).toBe(false);
+  });
+
+  it("an UNREFUNDED debit is still sticky — the fix is not a blanket off-switch", async () => {
+    const sticky = await stickyPaidCampaignIds(
+      txWith([{ createdAt: new Date("2026-09-01T10:00:00Z"), amountCredits: -30 }]),
+      "u1",
+      [campaign],
+    );
+    expect(sticky.has("c2")).toBe(true);
+  });
+
+  it("a PARTIAL refund is still sticky — they are out of pocket for the streak", async () => {
+    const sticky = await stickyPaidCampaignIds(
+      txWith([
+        { createdAt: new Date("2026-09-01T10:00:00Z"), amountCredits: -30 },
+        { createdAt: new Date("2026-09-02T10:00:00Z"), amountCredits: 15 },
+      ]),
+      "u1",
+      [campaign],
+    );
+    expect(sticky.has("c2")).toBe(true);
+  });
+
+  it("a refund from a PRIOR streak cannot cancel this streak's charge", async () => {
+    // Both bounds still apply: entries before `boostedAt` are ignored
+    // entirely, so an old refund cannot net away a fresh debit.
+    const sticky = await stickyPaidCampaignIds(
+      txWith([
+        { createdAt: new Date("2026-08-01T10:00:00Z"), amountCredits: 30 },
+        { createdAt: new Date("2026-09-01T10:00:00Z"), amountCredits: -30 },
+      ]),
+      "u1",
+      [campaign],
+    );
+    expect(sticky.has("c2")).toBe(true);
   });
 });

@@ -606,11 +606,19 @@ export async function boostCampaign(input: {
         balanceCredits = debit.metered ? debit.balanceCredits : null;
       }
 
-      // NORMAL → BOOSTED: detach OAuth while the campaign is still NORMAL so
-      // the bind guard allows the write. Same transaction as the charge — a
-      // detach failure rolls the debit back instead of 500-after-charge.
-      await detachOauthAccountsFromCampaign(campaign.id, tx);
-
+      // ⛔ `detachOauthAccountsFromCampaign(campaign.id, tx)` WAS HERE AND IS
+      // GONE (boosted-rail-05, 2026-09-06). It was written 2026-08-15, when a
+      // boosted deal had exactly ONE account set and the creator's own OAuth
+      // rows had no business on it. The owner replaced that model on
+      // 2026-08-29 — *"for normal api posting they have to connect their
+      // accounts again through api, there would be 2 sets of accounts for a
+      // ugc deal"* — and `refuseAdminControlledCampaignWrite`
+      // (lib/connected-account/campaign-bind-guard.ts) was rewritten to ALLOW
+      // a has-token account on a boosted campaign. The detach was never
+      // revisited, so boosting silently orphaned every account the creator had
+      // connected: no notification, nothing in the response, and a normal-rail
+      // SCHEDULED post kept a PostTarget pointing at an account no longer on
+      // the deal. Both sets coexist now; boosting changes neither.
       await tx.campaign.update({
         where: { id: campaign.id },
         // `boostedAt` is written in the SAME statement as `fulfilment`, so a
@@ -744,9 +752,12 @@ async function liveBoostedCampaigns(
  * NO SCHEMA CHANGE: `CreditLedgerEntry` already records, per campaign per
  * period, "this campaign was charged" — {@link boostedCampaignChargeKey} is
  * `boosted-campaign:<campaignId>:<cycleKey>` on `refType`/`refId`
- * (BOOSTED_CAMPAIGN_REF_TYPE / campaign.id). A campaign is STICKY iff a
- * matching entry's `createdAt` falls ON OR AFTER its CURRENT `boostedAt`:
- * bounding by the current streak (rather than "ever, in any past streak") is
+ * (BOOSTED_CAMPAIGN_REF_TYPE / campaign.id). A campaign is STICKY iff the NET
+ * debit of the matching entries whose `createdAt` falls ON OR AFTER its
+ * CURRENT `boostedAt` is greater than zero — i.e. the creator is genuinely out
+ * of pocket for this streak, not merely the subject of a ledger row (a REFUND
+ * is a row too: boosted-rail-06). Bounding by the current streak (rather than
+ * "ever, in any past streak") is
  * what makes un-boosting a campaign and later re-boosting IT reset to the
  * back of the queue exactly as {@link BOOSTED_CAMPAIGN_ORDER_BY} already
  * documents — a stale charge from a PRIOR streak must not pin a campaign that
@@ -774,9 +785,22 @@ export async function stickyPaidCampaignIds(
       const since = c.boostedAt ?? new Date(0);
       const entries = await tx.creditLedgerEntry.findMany({
         where: { userId, refType: BOOSTED_CAMPAIGN_REF_TYPE, refId: c.id },
-        select: { createdAt: true },
+        select: { createdAt: true, amountCredits: true },
       });
-      if (entries.some((e) => e.createdAt >= since)) sticky.add(c.id);
+      // ⛳ NET, NOT "ANY ROW" (boosted-rail-06, 2026-09-06). This used to ask
+      // only whether a row EXISTED in the streak, and a REFUND is a row: an
+      // operator who refunded a disputed 30-credit boost left the campaign
+      // pinned as "paid" forever, so it never competed for a plan-included
+      // slot again and was re-debited 30 every cycle — on MAX with three
+      // included deals and three live, the sweep still charged 60/month.
+      // Sticky iff the creator is, on balance, OUT OF POCKET for this streak:
+      // DEBIT rows are negative and REFUND rows positive, so the net debit is
+      // the negated sum. `Number()` rather than `.toNumber()` — the column is
+      // `Decimal`, and this must also read a plain number from a fake.
+      const netDebit = -entries
+        .filter((e) => e.createdAt >= since)
+        .reduce((sum, e) => sum + Number(e.amountCredits), 0);
+      if (netDebit > 0) sticky.add(c.id);
     }),
   );
   return sticky;
@@ -859,24 +883,11 @@ export async function findFrozenBoostedPost(
   return null;
 }
 
-/** NORMAL → BOOSTED: detach OAuth (has-token) accounts. They stay on the user. */
-export async function detachOauthAccountsFromCampaign(
-  campaignId: string,
-  client: AccountDetachClient = prisma,
-): Promise<number> {
-  if (await campaignIsAdminControlled(campaignId, client)) return 0;
-  const accounts = await client.connectedAccount.findMany({
-    where: { campaignId },
-    select: { id: true, accessToken: true },
-  });
-  const ids = accounts.filter((a) => hasApiRail(a)).map((a) => a.id);
-  if (ids.length === 0) return 0;
-  const res = await client.connectedAccount.updateMany({
-    where: { id: { in: ids } },
-    data: { campaignId: null },
-  });
-  return res.count;
-}
+// ⛔ `detachOauthAccountsFromCampaign` WAS HERE AND IS DELETED
+// (boosted-rail-05, 2026-09-06). It had exactly one caller — `boostCampaign` —
+// and that call contradicted the owner's 2026-08-29 "two sets of accounts"
+// ruling. See the note at that call site. Nothing detaches a creator's own
+// OAuth accounts on a fulfilment transition any more, in either direction.
 
 /** BOOSTED → NORMAL: detach token-less partner rows only. */
 export async function detachPartnerAccountsFromCampaign(
@@ -1016,13 +1027,29 @@ export async function unboostCampaign(input: {
         };
       }
 
-      // Locked BOOSTED snapshot — do not re-read after a concurrent flip.
-      await detachPartnerAccountsFromCampaign(campaign.id, tx, campaign);
-
       await tx.campaign.update({
         where: { id: campaign.id },
         data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
       });
+
+      // ⛳ THE DETACH RUNS AGAINST THE STATE **AFTER** THE FLIP
+      // (boosted-rail-02, 2026-09-06). It used to run first and was handed
+      // `campaign` — the locked snapshot, whose `fulfilment` was asserted
+      // BOOSTED four lines above — so `isAdminControlledConnect` was true on
+      // every call and the helper returned 0 EVERY TIME. The route docblock
+      // (owner 2026-08-15) says "BOOSTED → NORMAL detaches token-less partner
+      // rows only"; for three weeks it detached none, and a creator could then
+      // move, re-point or hard-delete a handle the partner sources and works.
+      //
+      // No `lockedCampaign` argument any more: the helper's own re-read runs
+      // inside THIS transaction, after THIS transaction's write, on a row THIS
+      // transaction holds `FOR UPDATE` — so it reads NORMAL, and it reads it
+      // from the only writer who could have changed it. The third argument
+      // stays on the helper for a caller that is NOT the flipper; here it was
+      // the bug. A concurrent un-boost cannot widen this: it blocks on
+      // `lockCampaignRowForUpdate`, then reads NORMAL and returns
+      // `alreadyNormal` above without ever reaching the detach.
+      await detachPartnerAccountsFromCampaign(campaign.id, tx);
 
       return { ok: true, campaignId: campaign.id, alreadyNormal: false, paidThroughCycleKey };
     }, CREDIT_TX_OPTIONS);
@@ -1337,6 +1364,15 @@ export interface BoostedChargeRunSummary {
   blocked: number;
   /** Creators skipped because their period's GRANT has not landed yet. */
   deferred: number;
+  /**
+   * Campaigns that SHOULD have been un-boosted (short balance or a lapsed
+   * plan) but were left on the rail because a partner is holding a stamped
+   * boosted post inside the 3-hour freeze (boosted-rail-04). Not a failure and
+   * not an incident: the sweep runs daily and re-tries the moment the post is
+   * clear. A number that stays non-zero across many runs IS worth a look — it
+   * means a stamped row never resolved.
+   */
+  deferredFrozen: number;
   /** Creators whose sweep threw. The run CONTINUED past each one. */
   failed: number;
   /**
@@ -1368,6 +1404,7 @@ const emptySummary = (): BoostedChargeRunSummary => ({
   suspendedIneligible: 0,
   blocked: 0,
   deferred: 0,
+  deferredFrozen: 0,
   failed: 0,
   notifyFailed: 0,
   truncated: false,
@@ -1488,7 +1525,7 @@ async function sweepOneUser(
   // ══════════════════════════════════════════════════════════════════════════
   if (!isExternalHandoffPlan(plan)) {
     for (const campaign of live) {
-      await suspendBoost(
+      const suspended = await suspendBoost(
         campaign,
         cycleKey,
         {
@@ -1499,8 +1536,12 @@ async function sweepOneUser(
             `turn boosting back on.`,
         },
         summary,
+        now,
       );
-      summary.suspendedIneligible += 1;
+      // Counted only when it actually happened — a deal deferred by the freeze
+      // is still boosted, and reporting it as suspended would tell the digest
+      // a campaign left the rail that did not.
+      if (suspended) summary.suspendedIneligible += 1;
     }
     return;
   }
@@ -1605,7 +1646,7 @@ async function sweepOneUser(
     }
 
     const dealName = campaign.name;
-    await suspendBoost(
+    const suspended = await suspendBoost(
       campaign,
       cycleKey,
       {
@@ -1622,8 +1663,9 @@ async function sweepOneUser(
           `boosting back on whenever you like. Nothing was charged.`,
       },
       summary,
+      now,
     );
-    summary.suspended += 1;
+    if (suspended) summary.suspended += 1;
   }
 }
 
@@ -1650,7 +1692,37 @@ async function suspendBoost(
   cycleKey: string,
   copy: { title: string; body: string },
   summary: BoostedChargeRunSummary,
-): Promise<void> {
+  now: Date,
+): Promise<boolean> {
+  // ⛳⛳ THE FREEZE BINDS THE SWEEP TOO (boosted-rail-04, 2026-09-06).
+  //
+  // `unboostCampaign` has refused FROZEN_POSTS since 2026-08-15: a deal with a
+  // stamped boosted post inside the 3-hour window cannot leave the rail,
+  // because a human at the partner is about to post that row by hand. This
+  // path — the nightly sweep — wrote `fulfilment: NORMAL` with no such check,
+  // so a short balance at 03:00 took a deal off the rail while the partner was
+  // still holding a SHEET_WRITTEN row two hours out. Nothing retracted the
+  // row, the partner posted it anyway, and the creator was told the deal had
+  // "been moved back to normal API posting" while a boosted post was live.
+  //
+  // ⚠️ THE GUARD LIVES HERE, NOT AT THE CALL SITES. Both reasons to suspend —
+  // a lapsed plan and a short balance — route through this function, and a
+  // check duplicated at two call sites is a check that will be added to one of
+  // them next time. Deferring is not dropping: the campaign is still BOOSTED,
+  // nothing was charged, and the sweep runs DAILY, so the next tick re-tries
+  // it and suspends the moment the partner is clear.
+  //
+  // ponytail: the read is outside the update's transaction (the manual path
+  // takes a row lock; this one does not). The window is sub-second and the
+  // freeze is CLOCK-driven, not write-driven, so losing that race costs one
+  // day of an un-charged boost, never a lost suspension. Wrap both in
+  // `lockCampaignRowForUpdate` if the sweep ever moves off a daily cadence.
+  const frozen = await findFrozenBoostedPost(campaign.id, now);
+  if (frozen) {
+    summary.deferredFrozen += 1;
+    return false;
+  }
+
   await prisma.campaign.update({
     where: { id: campaign.id },
     data: { fulfilment: CAMPAIGN_FULFILMENT.NORMAL, boostedAt: null },
@@ -1672,6 +1744,7 @@ async function suspendBoost(
       err,
     );
   }
+  return true;
 }
 
 /** Run `fn` over `items` with at most `limit` in flight. Mirrors the grant

@@ -102,6 +102,7 @@ import {
   ADMIN_CONTROLLED_CONNECT_CONDITIONS,
   type ConnectModeCampaign,
 } from "@/lib/connected-account/admin-connect-policy";
+import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 import {
   resolveCampaignConnectMode,
   adminAttachPartnerHandle,
@@ -173,12 +174,59 @@ describe("§1 the predicate is an ALLOW-test — only BOOSTED is admin-controlle
     );
   });
 
-  it("an ARCHIVED boosted campaign falls back to the creator", () => {
-    // Not billed as a boost (BOOSTED_CAMPAIGN_WHERE.archivedAt = null), so not
-    // admin-controlled either. Falls to the untouched path, never the new one.
+  // MOVED TO THE NEW RULING 2026-09-06 (boosted-rail-07). This case used to
+  // expect CREATOR_CONNECTED, on the argument "not billed as a boost, so not
+  // admin-controlled either". That made archiving — a CREATOR action — a
+  // one-click way to take the partner's handles: a DELETE that was 403
+  // ADMIN_CONTROLLED before POST /archive returned 200 after it, and the row
+  // could then be re-pointed onto another deal or hard-disconnected. The
+  // billing predicate is unchanged (an archived boosted deal is still NOT
+  // billed); only who CONTROLS the handles changed, and it changed in the
+  // direction that cannot be abused. See §5 for what the two predicates now
+  // promise each other.
+  it("an ARCHIVED boosted campaign is STILL admin-controlled", () => {
     expect(
       campaignConnectMode({ ...BOOSTED_CAMPAIGN, archivedAt: new Date() }),
-    ).toBe(CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED);
+    ).toBe(CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED);
+  });
+
+  // The consequence of the case above, at the door a creator actually knocks
+  // on. Without it the finding reads as a policy detail; this is the 403 that
+  // turned into a 200 the second the creator pressed Archive.
+  it("⛔ archiving does NOT hand the partner's handle to the creator", async () => {
+    const archivedBoosted = {
+      ...BOOSTED_CAMPAIGN,
+      archivedAt: new Date("2026-09-05T00:00:00Z"),
+    };
+    const stub = {
+      campaign: { findMany: async () => [archivedBoosted] },
+      // A token-less PARTNER handle — the set that is never the creator's.
+      connectedAccount: { findUnique: async () => ({ accessToken: "" }) },
+    } as unknown as Parameters<typeof refuseAdminControlledCampaignWrite>[2];
+
+    const refusal = await refuseAdminControlledCampaignWrite(
+      [archivedBoosted.id],
+      "partner_handle_1",
+      stub,
+    );
+    expect(refusal).toMatchObject({ campaignId: archivedBoosted.id });
+  });
+
+  it("…and the creator's OWN account on that same archived deal still moves", async () => {
+    // The "two sets of accounts" ruling is untouched: only the token-less set
+    // is admin property.
+    const archivedBoosted = {
+      ...BOOSTED_CAMPAIGN,
+      archivedAt: new Date("2026-09-05T00:00:00Z"),
+    };
+    const stub = {
+      campaign: { findMany: async () => [archivedBoosted] },
+      connectedAccount: { findUnique: async () => ({ accessToken: "enc:token" }) },
+    } as unknown as Parameters<typeof refuseAdminControlledCampaignWrite>[2];
+
+    expect(
+      await refuseAdminControlledCampaignWrite([archivedBoosted.id], "own_ig", stub),
+    ).toBeNull();
   });
 
   // INVERTED 2026-08-26 (owner: a joined UGC Deal is boostable and counts).
@@ -414,14 +462,31 @@ describe("§4 the CREATOR's OAuth binding is unchanged on a NORMAL campaign", ()
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("§5 ONE definition of boosted — connect policy vs the money", () => {
-  it("agrees key-for-key with BOOSTED_CAMPAIGN_WHERE", () => {
-    // The campaigns the admin CONTROLS are exactly the campaigns the owner is
-    // BILLED for. A condition added to one and not the other is a silent
-    // divergence between the two; this is the tripwire.
-    expect(ADMIN_CONTROLLED_CONNECT_CONDITIONS).toEqual(["archivedAt", "fulfilment"]);
-    expect(Object.keys(BOOSTED_CAMPAIGN_WHERE).sort()).toEqual(
-      ADMIN_CONTROLLED_CONNECT_CONDITIONS,
+describe("§5 the connect policy vs the money — every BILLED deal is CONTROLLED", () => {
+  // MOVED TO THE NEW RULING 2026-09-06 (boosted-rail-07). This used to assert
+  // the two predicates agreed KEY-FOR-KEY, and `ADMIN_CONTROLLED_CONNECT_
+  // CONDITIONS` was literally `Object.keys(BOOSTED_CAMPAIGN_WHERE)` — so the
+  // equality held by construction and proved nothing about the policy. The
+  // claim that actually protects anyone is the ONE-WAY one, and it is the one
+  // kept: a campaign the owner is BILLED for is always a campaign the admin
+  // CONTROLS. The money predicate is now the STRICTER of the two (it also
+  // requires `archivedAt: null`), which means control OUTLIVES billing — an
+  // archived boosted deal costs the owner nothing and its partner handles are
+  // still not the creator's to take.
+  it("every condition the policy tests is also a condition the money tests", () => {
+    expect(ADMIN_CONTROLLED_CONNECT_CONDITIONS).toEqual(["fulfilment"]);
+    const money = Object.keys(BOOSTED_CAMPAIGN_WHERE);
+    for (const condition of ADMIN_CONTROLLED_CONNECT_CONDITIONS) {
+      expect(money).toContain(condition);
+    }
+  });
+
+  it("⛔ a BILLED campaign is never creator-connected — the direction that matters", () => {
+    // Anything BOOSTED_CAMPAIGN_WHERE would select must be ADMIN_CONTROLLED.
+    // Written as a row built FROM the money predicate so a fourth condition
+    // added there is exercised here rather than silently ignored.
+    expect(campaignConnectMode({ ...BOOSTED_CAMPAIGN_WHERE })).toBe(
+      CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED,
     );
   });
 

@@ -35,21 +35,22 @@
  * creator-connected — an admin-connected account would silently become the
  * creator's to move. `fulfilment` is the state; that is what this reads.
  *
- * ═══ ONE DEFINITION OF "BOOSTED", SHARED WITH THE MONEY ════════════════════
- * The predicate is `BOOSTED_CAMPAIGN_WHERE` (lib/plan/boosted-campaigns.ts) —
- * the same three conditions the recurring charge counts over. A campaign the
- * owner is BILLED $25/month for is exactly a campaign whose accounts the admin
- * controls, and a second, slightly-different notion of "boosted" living in the
- * connect path is how the two drift. `admin-connect-scope.test.ts` asserts the
- * two agree key-for-key.
+ * ═══ "BOOSTED" HERE IS A SUPERSET OF "BOOSTED" IN THE MONEY ════════════════
+ * This policy tests `fulfilment === BOOSTED` and nothing else.
+ * `BOOSTED_CAMPAIGN_WHERE` (lib/plan/boosted-campaigns.ts) — what the owner is
+ * BILLED $25/month over — tests that PLUS `archivedAt: null`. They were
+ * identical until 2026-09-06 and `admin-connect-scope.test.ts` asserted so
+ * key-for-key; boosted-rail-07 is why they no longer are. Every campaign the
+ * owner PAYS for is still one the admin CONTROLS — that direction is the
+ * invariant and the scope test still enforces it. The reverse is deliberately
+ * loose: an ARCHIVED boosted deal is not billed and its partner handles stay
+ * the admin's, so archiving cannot be used to take them. See
+ * {@link campaignConnectMode}.
  *
  * PURE: no I/O, no Prisma runtime, no `next/*`. The database read lives in
  * `lib/connected-account/admin-connect.ts`.
  */
-import {
-  BOOSTED_CAMPAIGN_WHERE,
-  CAMPAIGN_FULFILMENT,
-} from "@/lib/plan/boosted-campaigns";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
 
 /**
  * Who binds a social account to this campaign.
@@ -113,16 +114,30 @@ export function campaignConnectMode(
   if (campaign.fulfilment !== CAMPAIGN_FULFILMENT.BOOSTED) {
     return CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED;
   }
-  // An archived campaign publishes nothing and is assumed torn down at the
-  // partner, so it falls back to the creator.
+  // ⛔ `if (campaign.archivedAt != null) return CREATOR_CONNECTED` WAS HERE AND
+  // IS GONE (boosted-rail-07, 2026-09-06). The argument for it was "an
+  // archived campaign publishes nothing and is assumed torn down at the
+  // partner". Archiving is a CREATOR action (POST /api/campaigns/<id>/archive)
+  // and it left `fulfilment` BOOSTED, so it was a one-click way to convert
+  // property: a partner handle the creator was refused 403 ADMIN_CONTROLLED on
+  // one second earlier became theirs to detach, re-point onto another deal, or
+  // hard-disconnect the second after. The partner is never told, and restoring
+  // the campaign brings it back live with the original `boostedAt`. A guess
+  // about what happened at the partner's end is not a reason to hand over rows
+  // the partner sources and works.
   //
-  // ⚠️ THE JOINED-REPLICA ESCAPE WAS HERE AND IS GONE (owner 2026-08-26). A
-  // joined UGC Deal can be boosted now and is BILLED as a boost
-  // (BOOSTED_CAMPAIGN_WHERE no longer excludes it), so it must also be
-  // admin-controlled: the two predicates state "what the owner pays for" and
-  // "what the admin controls" and they are asserted key-for-key against each
-  // other by the scope test.
-  if (campaign.archivedAt != null) return CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED;
+  // ⚠️ SO THIS PREDICATE AND `BOOSTED_CAMPAIGN_WHERE` NOW DIFFER ON
+  // `archivedAt`, DELIBERATELY, and {@link ADMIN_CONTROLLED_CONNECT_CONDITIONS}
+  // says so. The invariant they used to share ("what the admin controls ==
+  // what the owner pays for") is kept in the SAFE direction only: control
+  // outlives billing. An archived boosted deal is NOT billed (the money
+  // predicate is untouched) and IS still admin-controlled. The reverse — a
+  // deal the owner pays for that the admin cannot control — is the divergence
+  // the scope test still forbids.
+  //
+  // ⚠️ THE JOINED-REPLICA ESCAPE WAS ALSO HERE AND IS GONE (owner 2026-08-26).
+  // A joined UGC Deal can be boosted now and is BILLED as a boost, so it must
+  // also be admin-controlled.
   return CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED;
 }
 
@@ -138,14 +153,21 @@ export function isAdminControlledConnect(
 
 /**
  * The exact conditions {@link campaignConnectMode} tests, named so the scope
- * test can assert this policy and `BOOSTED_CAMPAIGN_WHERE` agree key-for-key.
- * A condition added to the money predicate and not to this one (or vice versa)
- * is a divergence between "campaigns the owner PAYS for" and "campaigns the
- * admin CONTROLS", and it fails that test loudly rather than in production.
+ * test can assert this policy against `BOOSTED_CAMPAIGN_WHERE`.
+ *
+ * ⚠️ IT IS NOW A SUBSET OF THE MONEY PREDICATE'S KEYS, NOT A COPY OF THEM
+ * (boosted-rail-07, 2026-09-06). It was literally `Object.keys(
+ * BOOSTED_CAMPAIGN_WHERE)`, which made the two identical by construction and
+ * therefore proved nothing about this file — it only proved they were the same
+ * object's keys. Written out here, it states what this policy actually tests,
+ * and the scope test asserts the one direction that still matters: EVERY
+ * condition here is also a condition of the money predicate, so a campaign the
+ * owner is BILLED for is always one the admin CONTROLS. The money predicate is
+ * allowed to be the STRICTER of the two (it also requires `archivedAt: null`);
+ * an archived boosted deal is not billed and is still admin-controlled.
  */
-export const ADMIN_CONTROLLED_CONNECT_CONDITIONS = Object.freeze(
-  Object.keys(BOOSTED_CAMPAIGN_WHERE).sort(),
-);
+export const ADMIN_CONTROLLED_CONNECT_CONDITIONS: readonly string[] =
+  Object.freeze(["fulfilment"]);
 
 /**
  * The refusal a creator surface returns when the campaign is admin-controlled.

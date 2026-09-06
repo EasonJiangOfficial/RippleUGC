@@ -62,10 +62,19 @@ describe("policy polarity", () => {
     );
   });
 
-  it("the connect policy and the billing WHERE agree key-for-key", () => {
-    expect([...ADMIN_CONTROLLED_CONNECT_CONDITIONS].sort()).toEqual(
-      Object.keys(BOOSTED_CAMPAIGN_WHERE).sort(),
-    );
+  // MOVED TO THE NEW RULING 2026-09-06 (boosted-rail-07). The two predicates
+  // no longer agree key-for-key: the money one also requires `archivedAt:
+  // null`, so an archived boosted deal is NOT billed while its partner handles
+  // ARE still the admin's. That asymmetry is the fix — otherwise pressing
+  // Archive was a one-click way for a creator to take them. The direction that
+  // still has to hold is asserted here: everything the owner PAYS for is
+  // something the admin CONTROLS.
+  it("every condition the connect policy tests is also one the billing WHERE tests", () => {
+    const money = Object.keys(BOOSTED_CAMPAIGN_WHERE);
+    for (const condition of ADMIN_CONTROLLED_CONNECT_CONDITIONS) {
+      expect(money).toContain(condition);
+    }
+    expect(isAdminControlledConnect({ ...BOOSTED_CAMPAIGN_WHERE })).toBe(true);
   });
 
   it("creator copy and admin copy are different sentences", () => {
@@ -222,10 +231,24 @@ describe("the handle an admin binds has no API rail", () => {
     ).toBe(false);
   });
 
-  it("archived boosted campaigns are not admin-controlled — bind power dies with the boost", () => {
+  // MOVED TO THE NEW RULING 2026-09-06 (boosted-rail-07). This expected
+  // `false` — "bind power dies with the boost". Archiving is a CREATOR action
+  // that leaves `fulfilment` BOOSTED, so that made a 403 ADMIN_CONTROLLED
+  // become a 200 on the very next request and let the creator re-point or
+  // hard-delete a handle the partner sources and works. Control now outlives
+  // the billing: the deal stops COSTING the owner when it is archived, and
+  // stops being ADMIN-CONTROLLED only when it stops being BOOSTED.
+  it("archived boosted campaigns are STILL admin-controlled — archiving is not a handover", () => {
     expect(
       isAdminControlledConnect({
         fulfilment: "BOOSTED",
+        archivedAt: new Date("2026-08-01"),
+      }),
+    ).toBe(true);
+    // …and the moment it is genuinely off the rail, it is the creator's again.
+    expect(
+      isAdminControlledConnect({
+        fulfilment: "NORMAL",
         archivedAt: new Date("2026-08-01"),
       }),
     ).toBe(false);
