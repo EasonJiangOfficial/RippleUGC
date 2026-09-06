@@ -13,7 +13,11 @@ import {
 } from "@/lib/storage";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { revokeReviewLinksForVideo } from "@/lib/review-link/token";
-import { TRIAL_COUNTED_POST_STATUSES } from "@/lib/trial-posts";
+import {
+  DISMISSED_POST_STATUSES,
+  LIVE_PARENT_POST_STATUSES,
+  LIVE_POST_TARGET_STATUSES,
+} from "@/lib/posts/live-publication";
 
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -93,21 +97,58 @@ async function deleteHandler(req: NextRequest) {
   // charge a trial slot AND a pay-cycle entry for a publish that FAILS seconds
   // later — the exact defect lib/trial-posts.ts was rewritten to prevent, and
   // its header forbids it in as many words. This route is asking a DIFFERENT
-  // question ("is any of this already public?"), so it owns the broader check
-  // locally — the same reason lib/plan.ts keeps its own
-  // TRIAL_IN_FLIGHT_POST_STATUSES instead of merging it.
-  const [settledPosts, livePostTargets] = await Promise.all([
+  // question ("is any of this already public?").
+  //
+  // ⛳ MOVED TO THE SHARED PREDICATE (publishing-08). That different question
+  // now has a name — `LIVE_PARENT_POST_STATUSES` / `LIVE_POST_TARGET_STATUSES`
+  // in lib/posts/live-publication.ts, whose whole reason for existing is that
+  // the other doors to this destructive write stopped re-deriving it slightly
+  // differently. This route was one of the divergent ones twice over: it read
+  // the trial set for the parent (missing `PUBLISHING`, which the paragraph
+  // above had already identified as the hole) and only `PUBLISHED` for the
+  // target (missing `PUBLISHING`, so a target being handed to a platform RIGHT
+  // NOW did not block). Both are the shared sets now, and the trial-meter
+  // reasoning above is preserved only to record WHY this door must not reuse
+  // `TRIAL_COUNTED_POST_STATUSES`.
+  //
+  // ⛳ AND THE BIGGER HOLE THE SETTLED CHECK NEVER COVERED (publishing-08):
+  // A `SCHEDULED` post is not live, not settled, and not in any of those sets —
+  // so before this, deleting its video answered `{"success":true}` and the
+  // cascade took the post, its targets and its PostLogs with it, while the
+  // delayed BullMQ job stayed in Redis to fire later into "[worker] Post … not
+  // found (deleted?) — skipping". Nothing told the creator. That is the exact
+  // defect `DELETE /api/posts/[id]` already refuses to commit from the other
+  // direction (`videoStillUsedBySibling` — it deletes the post and LEAVES the
+  // video when a sibling still points at it); this is the same cascade reached
+  // through the video instead of the post, and the two now agree: neither door
+  // destroys a post the creator still holds.
+  //
+  // The predicate is `notIn DISMISSED_POST_STATUSES`, not a list of live ones,
+  // so a status added to the enum later blocks by default. CANCELLED/REJECTED
+  // are exempt because the creator already dismissed those rows — and deleting
+  // such a post through `DELETE /api/posts/[id]` still removes the video, so
+  // there is always a way out.
+  const [livePosts, livePostTargets, attachedPosts] = await Promise.all([
     prisma.scheduledPost.count({
       where: {
         videoId: video.id,
-        status: { in: [...TRIAL_COUNTED_POST_STATUSES] },
+        status: { in: [...LIVE_PARENT_POST_STATUSES] },
       },
     }),
     prisma.postTarget.count({
-      where: { scheduledPost: { videoId: video.id }, status: "PUBLISHED" },
+      where: {
+        scheduledPost: { videoId: video.id },
+        status: { in: [...LIVE_POST_TARGET_STATUSES] },
+      },
+    }),
+    prisma.scheduledPost.count({
+      where: {
+        videoId: video.id,
+        status: { notIn: [...DISMISSED_POST_STATUSES] },
+      },
     }),
   ]);
-  if (settledPosts > 0 || livePostTargets > 0) {
+  if (livePosts > 0 || livePostTargets > 0) {
     return NextResponse.json(
       {
         error:
@@ -116,6 +157,25 @@ async function deleteHandler(req: NextRequest) {
       { status: 409 },
     );
   }
+  if (attachedPosts > 0) {
+    return NextResponse.json(
+      {
+        error:
+          attachedPosts === 1
+            ? "A post is using this video. Delete that post instead — it removes the video with it."
+            : `${attachedPosts} posts are using this video. Delete those posts instead — the last one removes the video with it.`,
+        reason: "video-attached-to-posts",
+        attachedPosts,
+      },
+      { status: 409 },
+    );
+  }
+  // ponytail: the three counts are read outside a transaction, so a post that
+  // attaches this video DURING the handler is not seen and its row still goes
+  // with the cascade. Same window, same size and same reasoning as the sibling
+  // note in `DELETE /api/posts/[id]` — closing it needs a `FOR UPDATE` on the
+  // Video row that every ordinary delete would then pay for, and the loss is
+  // one just-created row rather than the eighteen this guard exists to stop.
 
   // ── REVOKE THE PUBLIC REVIEW LINKS FIRST ────────────────────────────────
   // Owner-reported: deleting a video left its public review link live, still

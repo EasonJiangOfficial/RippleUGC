@@ -119,7 +119,12 @@ describe("deleting a video never gives a trial post back", () => {
     expect(mockRevokeReviewLinks).not.toHaveBeenCalled();
   });
 
-  it("counts PUBLISHED targets under this video, not merely settled parents", async () => {
+  it("counts LIVE targets under this video, not merely settled parents", async () => {
+    // ⛳ WIDENED, NOT WEAKENED (publishing-08). This used to pin the literal
+    // `status: "PUBLISHED"`, which missed a target being handed to a platform
+    // RIGHT NOW. The route reads the shared `LIVE_POST_TARGET_STATUSES`
+    // (lib/posts/live-publication.ts) — PUBLISHING and PUBLISHED — so PUBLISHED
+    // is still counted and the window either side of it is too.
     mockPostTargetCount.mockResolvedValue(1);
     await del();
 
@@ -127,7 +132,7 @@ describe("deleting a video never gives a trial post back", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           scheduledPost: expect.objectContaining({ videoId: "vid_1" }),
-          status: "PUBLISHED",
+          status: { in: expect.arrayContaining(["PUBLISHING", "PUBLISHED"]) },
         }),
       }),
     );

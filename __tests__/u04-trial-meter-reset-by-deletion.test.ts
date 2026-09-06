@@ -310,19 +310,32 @@ describe("defect 1 — DELETE /api/videos cannot cascade away a settled post", (
     expect(revokeReviewLinksForVideo).not.toHaveBeenCalled();
   });
 
-  it("still deletes mid-flight when NOTHING reached a platform", async () => {
-    // The control. A refusal that fired on any PUBLISHING parent would strand
-    // every failed publish as undeletable, which is a worse product than the
-    // bug — so the check is keyed on a LIVE TARGET, not on the parent.
+  it("refuses mid-flight even when nothing has reached a platform yet", async () => {
+    // ⛳ MOVED TO THE NEW RULING (publishing-08), NOT WEAKENED. This was the
+    // control for "the check is keyed on a LIVE TARGET, not on the parent",
+    // and it asserted a 200 that cascaded the PUBLISHING post away. The
+    // reasoning behind it — "a refusal on any PUBLISHING parent would strand
+    // every failed publish as undeletable" — does not hold: a failed publish
+    // is FAILED, not PUBLISHING, and it is deletable through
+    // `DELETE /api/posts/[id]`, which removes the video with it.
+    //
+    // The video door now refuses for ANY post the creator still holds, so the
+    // cascade cannot destroy a row here whatever the parent's summary says —
+    // and both halves of the refusal are live: PUBLISHING is in
+    // `LIVE_PARENT_POST_STATUSES` and in `LIVE_POST_TARGET_STATUSES`, and the
+    // post is attached besides.
     h.store.videos = [video("v1")];
     h.store.posts = [post("p1", "PUBLISHING", "v1")];
     h.store.targets = [target("t1", "p1", "PUBLISHING")];
 
     const res = await videosDelete(delReq("v1"));
 
-    expect(res.status).toBe(200);
-    expect(h.store.videos).toHaveLength(0);
-    expect(h.store.targets).toHaveLength(0); // cascade, as designed
+    expect(res.status).toBe(409);
+    expect(h.store.videos).toHaveLength(1);
+    expect(h.store.posts).toHaveLength(1);
+    expect(h.store.targets).toHaveLength(1);
+    expect(deleteStorageObject).not.toHaveBeenCalled();
+    expect(revokeReviewLinksForVideo).not.toHaveBeenCalled();
   });
 
   it("refuses PARTIALLY_PUBLISHED too — it counts against the trial as well", async () => {
@@ -345,7 +358,14 @@ describe("defect 1 — DELETE /api/videos cannot cascade away a settled post", (
     expect(revokeReviewLinksForVideo).not.toHaveBeenCalled();
   });
 
-  it("still deletes a video whose posts never went out", async () => {
+  it("refuses a video whose posts never went out — they are still the creator's", async () => {
+    // ⛳ MOVED TO THE NEW RULING (publishing-08), NOT WEAKENED. This asserted
+    // a 200 and `posts` emptied "cascade, as designed" — which is the launch
+    // blocker itself, seen from the side that only cared about the trial
+    // meter. A SCHEDULED post has a delayed BullMQ publish job in Redis; a
+    // FAILED one is retryable. Destroying either silently, on a request that
+    // named neither, is the defect. The meter question this file exists for is
+    // unchanged and still pinned by every other case here.
     h.store.videos = [video("v1")];
     h.store.posts = [
       post("p1", "SCHEDULED", "v1"),
@@ -354,9 +374,27 @@ describe("defect 1 — DELETE /api/videos cannot cascade away a settled post", (
 
     const res = await videosDelete(delReq("v1"));
 
+    expect(res.status).toBe(409);
+    expect((await res.json()).attachedPosts).toBe(2);
+    expect(h.store.videos).toHaveLength(1);
+    expect(h.store.posts).toHaveLength(2);
+    expect(deleteStorageObject).not.toHaveBeenCalled();
+  });
+
+  it("still deletes a video no post holds — and one only DISMISSED posts hold", async () => {
+    // The control the ruling actually needs: the guard must not make every
+    // video permanently undeletable. CANCELLED / REJECTED rows the creator
+    // already dismissed do not hold the video.
+    h.store.videos = [video("v1")];
+    h.store.posts = [
+      post("p1", "CANCELLED", "v1"),
+      post("p2", "REJECTED", "v1"),
+    ];
+
+    const res = await videosDelete(delReq("v1"));
+
     expect(res.status).toBe(200);
     expect(h.store.videos).toHaveLength(0);
-    expect(h.store.posts).toHaveLength(0); // cascade, as designed
     expect(deleteStorageObject).toHaveBeenCalledWith("videos/v1.mp4");
   });
 });
