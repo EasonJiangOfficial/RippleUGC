@@ -100,6 +100,10 @@ const ROUTE_GRANTS: Record<string, string[]> = {
   "app/api/admin/discord-trending-feed/route.ts": ["settings.security"],
   "app/api/admin/discord-trending-feed/retry/route.ts": ["settings.security"],
   "app/api/admin/discord-health/route.ts": ["page:settings"],
+  // The outbox reconciliation queue: GET lists UNKNOWN rows, POST records the
+  // human's answer. Ops, not money — it reconciles DELIVERY of an e-mail and
+  // never moves an amount, so it sits with the other system-health surfaces.
+  "app/api/admin/email-outbox/route.ts": ["page:system-health"],
 
   // ── referrals ────────────────────────────────────────────────────────────
   "app/api/admin/referrals/route.ts": ["page:referrals"],

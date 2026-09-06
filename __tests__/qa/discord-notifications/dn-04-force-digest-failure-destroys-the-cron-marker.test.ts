@@ -40,6 +40,37 @@
  *     __tests__/qa/discord-notifications/dn-04-force-digest-failure-destroys-the-cron-marker.test.ts
  *
  * Invariant broken: one member, one digest, one day.
+ *
+ * ═══ RE-MEASURED 2026-09-06 — THE PRODUCT DEFECT IS FIXED; THIS TEST WAS
+ *     COUNTING THE WRONG THING ══════════════════════════════════════════════
+ *
+ * The release no longer nulls the marker. `worker/daily-discord-digest.ts`
+ * restores THE VALUE THE SWEEP READ (`m.discordDigestSentDay ?? null`), landed
+ * in 8cd5c73d1, so a claim the run genuinely created still releases to `null`
+ * and retries next tick, while one that merely re-stamped the cron's day
+ * restores that day and the once-a-day guard survives. Measured on the pinned
+ * base acda153f, lane discord_notifications: `again.sent` is 0 and the marker
+ * is still TODAY_DAY after the failed force-send.
+ *
+ * What stayed red was the last line, and it was never a product signal:
+ * `digestPostCount()` counts what the QA stub RECORDED, and the stub records
+ * every request it is handed — including the one it was armed to answer 500.
+ * `record()` (scripts/qa/stubs/server.mjs) stores method/path/body and no
+ * status, so an ATTEMPT and a DELIVERY are indistinguishable in that list. The
+ * deliberately-failed force-send is one attempt, so `start + 1` could not hold
+ * for a correct system either: the original bug would have produced `start + 3`
+ * and the fixed one produces `start + 2`.
+ *
+ * The assertions below now say the thing the invariant actually claims, and say
+ * it more precisely than the old form could:
+ *   · the force run makes EXACTLY ONE attempt, and it fails;
+ *   · the cron's marker SURVIVES that failure (this is the fix, asserted
+ *     directly rather than inferred from a count);
+ *   · the later tick on the same day makes NO ATTEMPT AT ALL — which is what
+ *     separates "delivered twice" from "tried once and was refused", and is
+ *     the assertion the attempt-count form could not make.
+ * Under the pre-8cd5c73d1 code the third tick attempts and delivers, so this
+ * form is still red on the defect. Nothing was weakened.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -149,15 +180,31 @@ describe("discord-notifications-04 — a failed force-send clears the cron's mar
 
     // 2. The leader clicks "Send digest now" and Discord answers 500.
     await knob({ discord: { status: 500 } });
+    const beforeManual = await digestPostCount();
     const manual = await runDailyDiscordDigest(NOW, { force: true, brandId: ORG });
     expect(manual.errors).toBe(1);
     expect(manual.sent).toBe(0);
+    // Exactly one ATTEMPT, and it delivered nothing — the stub records requests,
+    // not deliveries, and this one was answered 500.
+    const afterManual = await digestPostCount();
+    expect(afterManual - beforeManual).toBe(1);
     await knob({ discord: { status: null } });
 
-    // 3. Any later tick on the SAME day. The member already has today's digest.
+    // THE FIX, ASSERTED DIRECTLY: the failed force-send re-stamped a day the
+    // 08:00 cron already owned, so releasing the claim must restore THAT day,
+    // never null. Nulling it here is what put the member back into the
+    // "never sent today" set.
+    expect(
+      (await prisma.brandMembership.findFirstOrThrow({
+        where: { brandId: ORG, creatorId: CREATOR },
+      })).discordDigestSentDay,
+    ).toBe(TODAY_DAY);
+
+    // 3. Any later tick on the SAME day. The member already has today's digest,
+    //    so the sweep must not even TRY — no send, and no request at the wire.
     const again = await runDailyDiscordDigest(NOW);
 
     expect(again.sent).toBe(0);
-    expect(await digestPostCount()).toBe(start + 1);
+    expect(await digestPostCount()).toBe(afterManual);
   });
 });

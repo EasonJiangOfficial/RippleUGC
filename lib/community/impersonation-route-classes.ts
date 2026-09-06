@@ -143,6 +143,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/admin/trending-formats/[id]/videos/[videoId]/refetch/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/trending-formats/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/usage/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/admin/email-outbox/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> lists EmailOutbox rows by status for an admin; cannot widen to the impersonated creator
   "app/api/admin/users/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/worker-status/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/agent/route-intent/route.ts": "mutation-only (middleware-blocked)", // no GET handler; POST-only classifier, middleware 403s all non-GET /api/* under a view-as cookie
