@@ -42,6 +42,7 @@ import {
   useCreditBalance,
   type CreditBalanceView,
 } from "@/components/credits/use-credit-balance";
+import { useCountUp } from "@/components/credits/use-count-up";
 
 // The view type, the pluraliser and the fetch now live in
 // `use-credit-balance.ts` — the sidebar's compact block reads the same
@@ -74,6 +75,39 @@ export function CreditBalanceCard({
   // on a failed fetch would tell a creator with a full balance that they cannot
   // post — a worse lie than saying nothing. The server is the authority anyway.
   const { balance, loading, failed, reload: load } = useCreditBalance(provided);
+
+  /**
+   * ═══ THE BIG FIGURE MOVES, IT DOES NOT SWAP ═══════════════════════════════
+   * Owner, 2026-09-06: *"it needs to be live with an animatino"*, about all
+   * three things that move the balance — a spend, a refund, and a Stripe
+   * top-up. `SidebarCredits` has tweened since that ruling; this card did not,
+   * and this is the card that matters MOST for the purchase leg:
+   * `RETURN_PATHS` in app/api/credits/topup/route.ts sends every Stripe return
+   * to `/posts/create`, which is the one page that renders this component
+   * (app/posts/create/page.tsx:96). So a creator who had just paid watched the
+   * 28px figure they were staring at snap from 42 to 542 while the 12px rail
+   * beside it counted up — the two readouts disagreeing about whether anything
+   * had happened, on the surface bought specifically to watch it happen.
+   *
+   * ⚠️ CALLED BEFORE THE `loading` / `failed` / Q8 EARLY RETURNS, and fed
+   * `null` for every branch with no figure in it. React requires the
+   * unconditional call; `null` rather than a stand-in `0` is the fail-quiet
+   * rule carried through the display layer. A `null` origin SNAPS, so the
+   * first paint after a page load never counts up from nothing.
+   *
+   * ⚠️ ONLY THE PRINTED FIGURE TWEENS. Every branch below — "out of credits",
+   * "running low", the top-up button, `posts left` arithmetic — stays on
+   * `balance.balanceCredits`, the server's number. A mid-tween value deciding
+   * whether to sell somebody credits would flip the copy for 600ms.
+   *
+   * No `aria-live` and no `sr-only` twin: there is no live region here, so
+   * nothing is re-announced during the tween and the settled figure is what a
+   * reader reaches. A duplicate node would also make
+   * `credit-balance-amount`'s exact `textContent` contract ambiguous.
+   */
+  const animated = useCountUp(
+    balance && balance.metered ? balance.balanceCredits : null,
+  );
 
   if (loading) {
     return (
@@ -192,7 +226,9 @@ export function CreditBalanceCard({
             className="mt-1.5 font-mono text-[28px] leading-none nums text-themed"
             data-testid="credit-balance-amount"
           >
-            {credits(balance.balanceCredits)}
+            {/* `?? balance.balanceCredits` so a hook with nothing to say still
+                renders the truth — see the `useCountUp` call above. */}
+            {credits(animated ?? balance.balanceCredits)}
           </p>
           <p className="mt-2 text-body-sm text-themed-muted">
             {frozen ? (

@@ -432,3 +432,83 @@ describe("the delivered cut, and the withdrawal", () => {
     expect(screen.getByTestId("post-edit-request-add-readonly")).toBeTruthy();
   });
 });
+
+/**
+ * THE LATE CHOICE'S REFUND REACHES THE BALANCE READOUTS.
+ *
+ * Owner, 2026-09-06: *"and that credits refresh when theyre spent refunded"*.
+ *
+ * Past the delivery deadline the creator picks re-pool or refund
+ * (`components/editing/LateChoiceCard.tsx` → `POST /api/editing/requests/[id]`
+ * → `repoolLateEditRequest` / `refundLateEditRequest`). The refund branch
+ * TOASTS the number — *"N credits went back to your balance"* — and this
+ * section's only success callback was `load`, which re-reads the REQUEST and
+ * nothing else. So the toast named a figure that no readout on screen moved to,
+ * until a hard reload: the same defect the withdraw path above and the
+ * planner's deferred delete were each fixed for, on the last creator-driven
+ * refund that still had it.
+ *
+ * This asserts the EVENT, not a rendered number, because the event is the whole
+ * contract between a spender and every readout — `useCreditBalance` subscribes
+ * to it, and what the figure then does is pinned in
+ * `components/credits/__tests__/credits-live-animation.test.tsx`. Asserting a
+ * balance here would need this test to also own a `/api/credits/balance` stub
+ * and a sidebar, and would then pass or fail for reasons that have nothing to
+ * do with the button being wired.
+ */
+describe("the late choice announces the refund", () => {
+  const LATE_REQUEST = {
+    ...DELIVERED_REQUEST,
+    state: "CLAIMED" as const,
+    hasDelivery: false,
+    deliveredAt: null,
+    // `isEditRequestLate` needs CLAIMED plus a deadline in the past.
+    claimedAt: "2026-08-08T09:00:00.000Z",
+    deliveryDeadlineAt: "2000-01-01T00:00:00.000Z",
+  };
+
+  it("fires CREDITS_CHANGED_EVENT when the creator takes the refund", async () => {
+    readBody = { gate: GATE, request: LATE_REQUEST };
+    const heard = vi.fn();
+    window.addEventListener("ripple:credits-changed", heard);
+    try {
+      renderSection();
+
+      fireEvent.click(await screen.findByTestId("late-choice-refund"));
+
+      await waitFor(() => {
+        const post = calls.find((c) => c.url === "/api/editing/requests/er_1");
+        expect(post?.init?.method).toBe("POST");
+      });
+      await waitFor(() => expect(heard).toHaveBeenCalled());
+    } finally {
+      window.removeEventListener("ripple:credits-changed", heard);
+    }
+  });
+
+  /**
+   * ⛔ AND NOT BEFORE THE SERVER AGREES. `LateChoiceCard` returns early on a
+   * non-ok response, so `onDone` never runs — a refusal must not make every
+   * rail in the app re-fetch a balance that did not move.
+   */
+  it("stays silent when the server refuses the choice", async () => {
+    readBody = { gate: GATE, request: LATE_REQUEST };
+    const heard = vi.fn();
+    window.addEventListener("ripple:credits-changed", heard);
+    fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) === "/api/editing/requests/er_1") {
+        calls.push({ url: String(url), init });
+        return respond({ error: "Too late for that." }, false);
+      }
+      return handleFetch(url, init);
+    });
+    try {
+      renderSection();
+      fireEvent.click(await screen.findByTestId("late-choice-refund"));
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      expect(heard).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("ripple:credits-changed", heard);
+    }
+  });
+});

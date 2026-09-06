@@ -283,6 +283,32 @@ export function PostEditRequestSection({
   }, [busy, load, request, toast]);
 
   /**
+   * ═══ THE LATE CHOICE REFUNDS, AND NOTHING TOLD THE READOUTS ═══════════════
+   * ⬅️ FIXED 2026-09-06. Past the delivery deadline the creator picks re-pool
+   * or refund (`components/editing/LateChoiceCard.tsx` → `POST
+   * /api/editing/requests/[id]` → `repoolLateEditRequest` /
+   * `refundLateEditRequest`). The refund branch toasts *"N credits went back to
+   * your balance"* — and the card's only success callback was `load`, which
+   * re-reads the REQUEST and nothing else. So the toast named a number that no
+   * balance on screen moved to, until a hard reload. That is the same defect
+   * class as the withdraw path above and the planner's deferred delete, both of
+   * which announce; this was the last creator-driven refund that did not.
+   *
+   * ⚠️ IT FIRES ON RE-POOL TOO, AND THAT IS DELIBERATE. `onDone` does not say
+   * which button was pressed, and a re-pool keeps the credits ON the job — so
+   * this costs one `/api/credits/balance` GET that reports the same figure. A
+   * re-read that confirms the server's number is the honest side of the trade;
+   * the alternative is inferring the outcome from a callback that does not
+   * carry it, and `useCountUp` snaps rather than animating when the value did
+   * not move, so nothing flickers. Widening `LateChoiceCard`'s `onDone` to
+   * carry the action would remove even that GET — see the report.
+   */
+  const handleLateChoiceDone = useCallback(() => {
+    notifyCreditsChanged();
+    void load();
+  }, [load]);
+
+  /**
    * Q12.6's return path, aimed at the row it came from.
    *
    * The campaign is this post's own — there is nothing for the creator to
@@ -402,7 +428,7 @@ export function PostEditRequestSection({
       canMutate={!impersonating}
       onWithdraw={handleWithdraw}
       onAddDelivery={handleAddDelivery}
-      onLateChoiceDone={load}
+      onLateChoiceDone={handleLateChoiceDone}
       onRequestRevision={handleRequestRevision}
       onBuyCredits={handleBuyCredits}
     />
