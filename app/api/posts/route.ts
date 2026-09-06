@@ -52,6 +52,7 @@ import {
 } from "@/lib/review-link/surface";
 import { formatHandle } from "@/lib/platform-display";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { effectivePlan } from "@/lib/plan";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
@@ -268,6 +269,31 @@ export async function POST(req: NextRequest) {
   try {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // ⛔ NOT WHILE LOGGED IN AS SOMEBODY ELSE (admin "Log in as").
+  //
+  // THIS DOOR SPENDS. `origin: "CREATOR_API"` is in
+  // `CHARGEABLE_SCHEDULE_ORIGINS` (lib/scheduling/hooks.ts), so the row this
+  // handler inserts carries a real `PREMIUM_POST` debit against the CREATOR's
+  // balance, posted through `debitCreditsInTx` inside the same transaction.
+  // Under act-as that money moved with nothing on the post, the ledger row or
+  // any notification naming the admin — `CreditLedgerEntry` has no actor
+  // column — so the creator's only record of it is a balance that went down.
+  //
+  // ⚠️ THE LINE IS "DOES IT COST", NOT "IS IT A WRITE". `POST
+  // /api/posts/batch-plan` (plain, non-confirm) stays deliberately UNGUARDED
+  // and must: its rows land targetless and unenqueued and `BATCH_PLAN` is
+  // absent from `CHARGEABLE_SCHEDULE_ORIGINS`, so a support admin staging
+  // files spends nothing. Same for `POST /api/posts/draft`. That route's own
+  // docblock states the rule this follows: staging is a visible thing the
+  // admin just typed; spending is the creator's assent, and an admin cannot
+  // manufacture it.
+  //
+  // PATCH /api/posts/[id] carries the same guard for the same reason — it is
+  // where a free BATCH_PLAN/draft row's DEFERRED charge falls due, so guarding
+  // only this door would leave "create free, then promote" as the bypass.
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
 
   const rl = await checkRateLimit(`posts:${userId}`, { maxRequests: 30, windowSec: 60 });
   if (!rl.allowed) {

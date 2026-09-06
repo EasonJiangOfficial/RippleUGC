@@ -49,6 +49,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 
+import { CHARGEABLE_SCHEDULE_ORIGINS } from "@/lib/scheduling/hooks";
+
 /** Field names that mean "this write moves money or changes plan/pay state". */
 const MONEY_FIELDS = [
   "paymentPerVideo",
@@ -243,6 +245,34 @@ function extractVerbBodies(src: string): Record<string, string> {
     if (body) bodies[verb] = (bodies[verb] ?? "") + body;
   }
 
+  // ⛳ ONE LEVEL OF DELEGATION, because the largest route in the tree uses it.
+  // `app/api/posts/[id]/route.ts` exports
+  // `PATCH = routeHandler("...", async (req, ctx) => { ... patchHandler(req,
+  // ctx, receipt) ... })` — an INLINE wrapper that only calls the real handler
+  // (it wraps it to settle a promotion-charge receipt on every exit). Shape 2
+  // above resolves a BARE identifier but not a wrapper, so that verb's body
+  // read as four lines of receipt plumbing and neither the money call nor the
+  // guard was ever in view: the biggest spending door in the repo was invisible
+  // to this scanner, which is precisely the vacuous-pass this file exists to
+  // prevent.
+  //
+  // Scoped to identifiers ending in `Handler` — this repo's convention for the
+  // function `routeHandler` wraps — so the inlining stays predictable rather
+  // than dragging in every local helper a verb happens to call. `routeHandler`
+  // itself is excluded; it is the wrapper, not a handler.
+  for (const [verb, body] of Object.entries(bodies)) {
+    const delegated = new Set<string>();
+    const callRe = /\b([a-zA-Z_$][\w$]*Handler)\s*\(/g;
+    let d: RegExpExecArray | null;
+    while ((d = callRe.exec(body))) {
+      if (d[1] !== "routeHandler") delegated.add(d[1]);
+    }
+    for (const ident of delegated) {
+      const inner = resolveNamedHandlerBody(src, ident);
+      if (inner && !body.includes(inner)) bodies[verb] += inner;
+    }
+  }
+
   return bodies;
 }
 
@@ -324,6 +354,161 @@ describe("every money-writing route calls guardAdminImpersonation()", () => {
         }
       }
     }
+    expect(offenders).toEqual([]);
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * PART TWO — THE DOORS THAT SPEND THROUGH A HELPER (QA cluster C4).
+ *
+ * Part one above asks "does this verb body write a money FIELD with Prisma".
+ * That question is blind to the four doors the V2 hunt actually found
+ * unguarded, because none of them touches a money column directly — each one
+ * calls a domain helper that does:
+ *
+ *   boosted-rail-01                   POST /api/campaigns/boosted-picker
+ *                                     → boostCampaign() (flips `fulfilment`,
+ *                                       charges, one-way for the creator)
+ *   boosted-rail-12                   POST /api/posts, PATCH /api/posts/[id]
+ *                                     → the PREMIUM_POST debit, via the
+ *                                       scheduling seam
+ *   editing-assignment-10             POST /api/editor/requests/[id]/release
+ *                                     → releaseEditRequestByEditor() (forfeits
+ *                                       real pay and names the EDITOR as the
+ *                                       actor on the issue, the earning and
+ *                                       the notification)
+ *   editing-delivery-and-money-out-01 POST /api/editor/withdrawals
+ *                                     → requestEditorWithdrawal() (mints a
+ *                                       payout request in the editor's name
+ *                                       and pages the owner to pay it by hand)
+ *
+ * So this half asks the complementary question: does this verb body CALL a
+ * spend / boost / release / withdraw helper. Same verb-body isolation, same
+ * comment stripping, same balanced-brace extraction — only the predicate
+ * differs.
+ *
+ * ⚠️ THE LINE IS "DOES IT COST", NOT "IS IT A WRITE", and
+ * `createScheduledPostRow` is why the distinction had to be encoded rather
+ * than asserted. Several of its origins are FREE by shape: `POST
+ * /api/posts/batch-plan` (plain) and `POST /api/posts/draft` mint targetless,
+ * unenqueued rows whose origins are absent from
+ * `CHARGEABLE_SCHEDULE_ORIGINS`, and they stay deliberately unguarded — a
+ * support admin staging files spends nothing, which is the rule
+ * app/api/posts/batch-plan/route.ts's own confirm-door docblock states. So
+ * this scanner reads the `origin:` out of each call and only demands the guard
+ * for a CHARGEABLE one. A flat name match would have failed those two files
+ * and been "fixed" by walling a free door.
+ *
+ * Adding a sixth spending door without the guard fails this test.
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+
+/**
+ * Helpers whose CALL is itself the money/authority move. Named individually,
+ * with the reason, in the spirit of `EXEMPTIONS` above.
+ */
+const SPEND_HELPERS: Record<string, string> = {
+  boostCampaign:
+    "flips Campaign.fulfilment to BOOSTED and charges; the creator cannot undo it (admin-only un-boost, owner 2026-08-26)",
+  requestEditorWithdrawal:
+    "mints an EditorWithdrawalRequest in the editor's name and pages the owner to pay it by hand",
+  releaseEditRequestByEditor:
+    "forfeits EditorEarning pay and writes the EDITOR as actor on the issue, the earning and the notification",
+  recordScheduledPostPublishable:
+    "the PROMOTION SEAM — a deferred PREMIUM_POST debit falls due here",
+};
+
+/** `createScheduledPostRow`/`Rows` only spends for a chargeable origin. */
+const SCHEDULED_ROW_CREATORS = [
+  "createScheduledPostRow",
+  "createScheduledPostRows",
+] as const;
+
+/**
+ * The origins whose rows carry a charge. Imported, never re-listed — a new
+ * chargeable origin arms this scanner automatically, which is the same
+ * discipline `lib/scheduling/__tests__/charge-call-sites.test.ts` follows.
+ */
+const CHARGEABLE = new Set<string>([...CHARGEABLE_SCHEDULE_ORIGINS]);
+
+/** Every spending helper this verb body calls, with the reason it counts. */
+function spendCallsIn(body: string): string[] {
+  const hits: string[] = [];
+
+  for (const name of Object.keys(SPEND_HELPERS)) {
+    if (new RegExp(`\\b${name}\\s*\\(`).test(body)) hits.push(name);
+  }
+
+  for (const name of SCHEDULED_ROW_CREATORS) {
+    const callRe = new RegExp(`\\b${name}\\s*\\(`, "g");
+    let m: RegExpExecArray | null;
+    while ((m = callRe.exec(body))) {
+      const openParen = m.index + m[0].length - 1;
+      const call = extractBalancedParens(body, openParen);
+      if (!call) continue;
+      const origin = /\borigin\s*:\s*["']([A-Z_]+)["']/.exec(call.text)?.[1];
+      // An origin this scanner cannot read is treated as CHARGEABLE — fail
+      // closed, exactly like the intent extractor in charge-call-sites.
+      if (origin === undefined || CHARGEABLE.has(origin)) {
+        hits.push(`${name}(origin:${origin ?? "unreadable"})`);
+      }
+    }
+  }
+
+  return hits;
+}
+
+describe("every spend/boost/release/withdraw door calls guardAdminImpersonation()", () => {
+  const doors: Array<{
+    route: string;
+    verb: string;
+    via: string[];
+    guarded: boolean;
+  }> = [];
+  for (const file of ROUTE_FILES) {
+    const src = stripComments(readFileSync(file, "utf8"));
+    for (const [verb, body] of Object.entries(extractVerbBodies(src))) {
+      const via = spendCallsIn(body);
+      if (via.length === 0) continue;
+      doors.push({
+        route: rel(file),
+        verb,
+        via,
+        guarded: body.includes("guardAdminImpersonation()"),
+      });
+    }
+  }
+
+  it("found the known spending doors (guards the guard)", () => {
+    // Non-vacuity: if the extractor or the helper names drift, this scanner
+    // would silently find nothing and pass. Pin the doors the C4 fix walled,
+    // by route+verb.
+    const seen = doors.map((d) => `${d.route} ${d.verb}`).sort();
+    for (const expected of [
+      "app/api/campaigns/[id]/boost/route.ts POST",
+      "app/api/campaigns/boosted-picker/route.ts POST",
+      "app/api/editor/requests/[id]/release/route.ts POST",
+      "app/api/editor/withdrawals/route.ts POST",
+      "app/api/posts/route.ts POST",
+      "app/api/posts/[id]/route.ts PATCH",
+    ]) {
+      expect(seen).toContain(expected);
+    }
+  });
+
+  it("the FREE staging doors are correctly not counted (guards the guard)", () => {
+    // The other half of non-vacuity: a scanner that flagged these would be
+    // "fixed" by walling a door that costs nothing, which is the opposite of
+    // the ruling in app/api/posts/batch-plan/route.ts's confirm-door docblock.
+    const seen = doors.map((d) => `${d.route} ${d.verb}`);
+    expect(seen).not.toContain("app/api/posts/draft/route.ts POST");
+    expect(seen).not.toContain("app/api/posts/batch-plan/route.ts POST");
+  });
+
+  it("no spending door is reachable in an admin act-as session", () => {
+    const offenders = doors
+      .filter((d) => !d.guarded)
+      .map((d) => `${d.route} ${d.verb} — spends via ${d.via.join(", ")}`);
     expect(offenders).toEqual([]);
   });
 });

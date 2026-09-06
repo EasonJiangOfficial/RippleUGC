@@ -61,6 +61,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import {
   boostCampaign,
@@ -168,6 +169,23 @@ const bodySchema = z.object({
 export async function POST(req: NextRequest) {
   const { userId, plan, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
+
+  // ⛔ NOT WHILE LOGGED IN AS SOMEBODY ELSE (admin "Log in as").
+  //
+  // The SIBLING door already refuses this: `POST /api/campaigns/[id]/boost`
+  // calls the same guard (that file, ~:161). This route reaches the SAME
+  // `boostCampaign` — it is the same one-way flip of `fulfilment`, it consumes
+  // the same included slot the owner then pays the partner for, and the
+  // creator cannot undo it (un-boost is admin-only, owner 2026-08-26). Two
+  // doors onto one charging path must answer the act-as question the same way,
+  // or the wall is decoration: an admin refused at the deal page just opens
+  // the picker.
+  //
+  // Placed AFTER `requireCreatorWithPlan` so an anonymous or non-creator caller
+  // still gets its 401/403 — the act-as answer is only interesting once we know
+  // there is a creator being acted upon.
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
 
   // ⚠️ `!trialFunded`, NOT `creditMetered`, SINCE 2026-08-31. Everything the
   // boosted path does with this flag is the TRIAL CAP — the one included

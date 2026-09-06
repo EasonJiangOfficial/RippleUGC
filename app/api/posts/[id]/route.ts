@@ -115,6 +115,7 @@ import { formatHandle } from "@/lib/platform-display";
 import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
 import type { PlanTier } from "@/lib/plan-tiers";
 import type { ScheduleIntent } from "@/lib/scheduling/types";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import {
   isScheduleCreditsRefusedError,
   premiumPostChargeState,
@@ -1584,6 +1585,25 @@ async function patchHandler(
 ) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // ⛔ NOT WHILE LOGGED IN AS SOMEBODY ELSE (admin "Log in as").
+  //
+  // THIS DOOR SPENDS. It is the PROMOTION SEAM: a free `BATCH_PLAN` or
+  // `CREATOR_DRAFT` row's deferred `PREMIUM_POST` debit falls due HERE, via
+  // `recordScheduledPostPublishable`, the first time the creator actually
+  // schedules it. Guarding `POST /api/posts` alone would leave the whole
+  // charge reachable under act-as by the two-step "stage it free, then promote
+  // it" — the free staging doors stay open on purpose (see the note on POST in
+  // app/api/posts/route.ts), so this is the door that has to hold the line.
+  //
+  // ⚠️ THE WHOLE VERB, not the promoting branch only. A per-branch guard would
+  // have to enumerate every field combination that can reach the seam through
+  // ~4,000 lines of handler, and the next field added would silently bypass
+  // it. A caption fix under act-as is a real cost of the coarse wall and it is
+  // accepted: the recovery is the creator pressing their own button, exactly
+  // as it is for the batch-plan confirm door.
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
 
   const { id } = await params;
   const post = await prisma.scheduledPost.findFirst({
