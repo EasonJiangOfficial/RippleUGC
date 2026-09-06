@@ -1,32 +1,27 @@
 // @vitest-environment jsdom
 /**
- * PUTTING ONBOARDING AWAY HIDES NOTHING IN THE NAV — AND UNLOCKS NOTHING.
+ * PUTTING ONBOARDING AWAY HIDES THE NAV ROW — AND UNLOCKS NOTHING.
  *
- * ⛳ MOVED 2026-09-05, and the assertion it replaces is the ruling. This file
- * used to demand that dismissal REMOVED the Onboarding row (owner, 2026-08-28:
- * *"there should be a button to basically dismiss onboarding or something That
- * gets rid of the page"*). Owner, shown the Max account's sidebar with no such
- * row: *"wheres onboarding in the nav bar"*, against his own V2 ruling of
- * 2026-09-04: *"everyone should get the onboarding roadmap page, people who are
- * already onboarded too"*.
+ * ⛳ MOVED 2026-09-06, and the assertion it replaces is the ruling. This file
+ * demanded that dismissal KEPT the Onboarding row (owner, 2026-09-05: *"wheres
+ * onboarding in the nav bar"*). Owner, 2026-09-06, shown a 100%-complete
+ * Onboarding page: *"You should be able to dismiss it. This page should not
+ * stay there. Videos will always be in settings."*
  *
- * The 08-28 sentence was said about a CHECKLIST a finished creator had no
- * further use for. The roadmap carries the lesson videos in its own step rows
- * now (owner, 2026-09-05: *"cancel this course thing, revert it to the video in
- * the onbaridng"* — the /roadmap/course page this line once named is deleted),
- * so the row stays for everybody.
+ * ⚠️ THE 09-05 SENTENCE IS NOT DISCARDED, IT IS NARROWED — and the narrowing is
+ * the second case below. `creatorRoadmapHidden` ANDs the stamp with a FINISHED
+ * roadmap, so the row is hidden only from a creator who has nothing outstanding.
+ * A dismissed creator whose roadmap re-opened (dismiss at 100%, then disconnect
+ * every account) gets the row back from live data, because
+ * `creatorOnboardingBounce` is sending them to /roadmap on every navigation and
+ * a bounce destination with no entry point in the nav is the 2026-08-31
+ * blank-page ping-pong wearing a different hat.
  *
- * ⚠️ AND PUT-AWAY HAS NO OTHER JOB. This header said it "keeps its other job,
- * hiding the dashboard card", and that sentence was never true: the dashboard
- * card has always self-hidden at `done >= total` from the live predicates
- * (`CreatorOnboardingRoadmapCard`), and dismissal is only offered once the
- * roadmap is complete, so by the time the stamp can exist that card has already
- * gone. With the row and the /roadmap redirect both retired by the 2026-09-04
- * ruling, the stamp changed nothing a creator could see — which is why the
- * "Put onboarding away" button went with them on 2026-09-05. The COLUMN, and
- * Settings -> Setup Guide -> "Bring back", are untouched.
+ * ⛳ AND THE PAGE ITSELF IS NEVER HIDDEN. Only the ROW. `/roadmap` still renders
+ * for a dismissed creator, which is what makes Settings -> Setup Guide ->
+ * "Watch videos" — the owner's third sentence — a door and not a blank page.
  *
- * ⚠️ THE PROPERTY THAT MATTERS IS THE LAST TEST, AND IT DID NOT MOVE.
+ * ⚠️ THE PROPERTY THAT MATTERS IS THE LAST TEST, AND IT HAS NEVER MOVED.
  * Dismissal is a DISPLAY preference read off `display.dismissed`, never
  * progress. The roadmap's locks come from live predicates — accounts actually
  * connected, a deal actually existing — and a creator who puts the checklist
@@ -89,19 +84,25 @@ vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
 }));
 
 /**
- * A FINISHED roadmap whose "publish" step is still undone, so there is a real
- * live lock in play. `dismissed` only changes the display stamp.
+ * A roadmap whose "publish" step is still undone, so there is a real live lock
+ * in play. `dismissed` only changes the display stamp; `finished` decides
+ * `nextStep`, the other half of `creatorRoadmapHidden`.
+ *
+ * ⚠️ `nextStep: null` with an incomplete step is not a contradiction here — the
+ * builder excludes an OPTIONAL step from `nextStep` — and it is the shape that
+ * keeps the lock and the hide independent, which is what the last case needs.
  */
-function roadmapWith(dismissed: boolean) {
+function roadmapWith(dismissed: boolean, finished = true) {
+  const publish = { id: "publish", completed: false };
   return {
     roadmap: {
       done: 3,
       total: 4,
       pct: 75,
-      steps: [{ id: "publish", completed: false }],
+      steps: [publish],
       navRules: { "/analytics": "publish" },
       trail: [],
-      nextStep: null,
+      nextStep: finished ? null : publish,
       display: { dismissed },
     },
     loading: false,
@@ -130,10 +131,26 @@ describe("onboarding put away", () => {
     expect(screen.getByRole("link", { name: /onboarding/i })).toBeTruthy();
   });
 
-  it("KEEPS the Onboarding entry once the creator puts it away", () => {
-    // *"wheres onboarding in the nav bar"* — the row a finished creator needs
-    // to re-open the course is exactly the row put-away used to delete.
+  it("REMOVES the Onboarding entry once a finished creator puts it away", () => {
+    // *"You should be able to dismiss it. This page should not stay there."*
     mockRoadmap.mockReturnValue(roadmapWith(true));
+    render(<SidebarContent />);
+    expect(screen.queryByRole("link", { name: /onboarding/i })).toBeNull();
+  });
+
+  it("KEEPS the entry for a dismissed creator whose roadmap RE-OPENED", () => {
+    // The stamp survives; `nextStep` came back. `creatorOnboardingBounce` will
+    // send this creator to /roadmap on every navigation, so the row has to be
+    // there — hiding on the bare stamp is the bug this AND closes.
+    mockRoadmap.mockReturnValue(roadmapWith(true, false));
+    render(<SidebarContent />);
+    expect(screen.getByRole("link", { name: /onboarding/i })).toBeTruthy();
+  });
+
+  it("KEEPS the entry while the roadmap has not loaded (fails OPEN)", () => {
+    // A null roadmap is an unresolved read, not a dismissal. Hiding a
+    // destination on one would flash the row away on every cold navigation.
+    mockRoadmap.mockReturnValue({ roadmap: null, loading: true, reload: vi.fn() });
     render(<SidebarContent />);
     expect(screen.getByRole("link", { name: /onboarding/i })).toBeTruthy();
   });

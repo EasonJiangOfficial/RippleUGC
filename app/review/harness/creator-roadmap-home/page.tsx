@@ -261,6 +261,21 @@ const CASES: Record<string, CreatorOnboardingRoadmap> = {
     },
   },
   done,
+  /**
+   * ⛳ THE SAME FINISHED PAGE, ALREADY PUT AWAY (owner, 2026-09-06: *"You
+   * should be able to dismiss it. This page should not stay there. Videos will
+   * always be in settings."*).
+   *
+   * This is the state a creator reaches through Settings -> Setup Guide ->
+   * "Watch videos" after dismissing, and it is worth a capture of its own for
+   * one reason: it is where a hidden PAGE would show as an empty `<main>` (it
+   * did, for four hours on 2026-09-05). The checklist must still be here, and
+   * the spent button must not.
+   */
+  dismissed: {
+    ...done,
+    display: { celebrated: true, dismissed: true },
+  },
 };
 
 /**

@@ -21,6 +21,7 @@ import {
   buildCreatorOnboardingRoadmap,
   creatorOnboardingBounce,
   creatorOnboardingUnfinished,
+  creatorRoadmapHidden,
   creatorRoadmapPutAway,
   CREATOR_ROADMAP_PATH,
   type CreatorOnboardingSignals,
@@ -64,6 +65,55 @@ describe("creatorRoadmapPutAway", () => {
     expect(creatorRoadmapPutAway({ display: undefined })).toBe(false);
     expect(creatorRoadmapPutAway(null)).toBe(false);
     expect(creatorRoadmapPutAway(undefined)).toBe(false);
+  });
+});
+
+/**
+ * THE PREDICATE THE NAV ROW ACTUALLY ASKS (owner, 2026-09-06: *"You should be
+ * able to dismiss it. This page should not stay there. Videos will always be in
+ * settings."*).
+ *
+ * It is `creatorRoadmapPutAway` AND a finished roadmap, and the second half is
+ * the whole reason it is a separate function rather than a second call site of
+ * the first one. `creatorOnboardingBounce` sends an UNFINISHED creator to
+ * /roadmap on every navigation; hiding the row on the bare stamp would leave
+ * that creator bounced to a destination with no entry point in their own nav.
+ */
+describe("creatorRoadmapHidden", () => {
+  const finished = { nextStep: null };
+  const reopened = {
+    nextStep: {
+      id: "accounts" as const,
+      title: "Connect your accounts",
+      description: "",
+      href: "/posts/create?accounts=1",
+      completed: false,
+      skipped: false,
+    },
+  };
+  const away = { celebrated: true, dismissed: true } as const;
+  const here = { celebrated: true, dismissed: false } as const;
+
+  it("hides the row only for a FINISHED creator who put it away", () => {
+    expect(creatorRoadmapHidden({ ...finished, display: away })).toBe(true);
+    expect(creatorRoadmapHidden({ ...finished, display: here })).toBe(false);
+  });
+
+  it("SHOWS the row again the moment the roadmap re-opens", () => {
+    // Dismiss at 100%, then disconnect every account. The stamp survives; the
+    // live predicate does not. This is the exact pair `creatorOnboardingBounce`
+    // is acting on, so the two must agree.
+    expect(creatorRoadmapHidden({ ...reopened, display: away })).toBe(false);
+    expect(creatorOnboardingBounce("/dashboard", reopened)).toBe(CREATOR_ROADMAP_PATH);
+  });
+
+  it("fails OPEN on an unresolved roadmap", () => {
+    // A null roadmap is the Sidebar's hook before it has answered. Hiding a
+    // destination on an unresolved read would flash the row away on every cold
+    // navigation — and could hide it permanently on a failed fetch.
+    expect(creatorRoadmapHidden(null)).toBe(false);
+    expect(creatorRoadmapHidden(undefined)).toBe(false);
+    expect(creatorRoadmapHidden({ ...finished, display: undefined })).toBe(false);
   });
 });
 
@@ -137,12 +187,13 @@ describe("the source-level separation", () => {
      * gone outright — which retires the ping-pong by deleting one of its two
      * halves rather than by tuning its condition.
      *
-     * ⚠️ THE STAMP AND ITS PREDICATE ARE UNTOUCHED, and this case says so —
-     * but nothing a creator can see reads them any more. It never hid the
-     * dashboard CARD either (that self-hides at `done >= total` from the live
-     * predicates), so with the row and this redirect both gone the button that
-     * set it was retired on 2026-09-05. What may never come back is a redirect
-     * that hides the DESTINATION.
+     * ⛳ AND THE 2026-09-06 RULING PUT THE ROW AND THE BUTTON BACK WITHOUT
+     * PUTTING THIS BACK, which is the point of keeping this case. *"You should
+     * be able to dismiss it. This page should not stay there. Videos will
+     * always be in settings."* — the third sentence needs a route Settings can
+     * open, so dismissal hides the NAV ROW (`creatorRoadmapHidden`) and this
+     * page keeps rendering. What may never come back is a redirect that hides
+     * the DESTINATION: the page is where the lesson players live.
      */
     const PAGE_SRC = readFileSync(
       fileURLToPath(new URL("../../../app/roadmap/page.tsx", import.meta.url)),
@@ -150,6 +201,7 @@ describe("the source-level separation", () => {
     );
     const code = PAGE_SRC.slice(PAGE_SRC.indexOf("export default async function"));
     expect(code).not.toMatch(/creatorRoadmapPutAway/);
+    expect(code).not.toMatch(/creatorRoadmapHidden/);
     expect(code).not.toMatch(/redirect\(\s*["'`]\/dashboard/);
     // The stamp itself is still a real thing elsewhere — this is not a claim
     // that put-away was deleted.

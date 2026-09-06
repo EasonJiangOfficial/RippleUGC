@@ -41,40 +41,33 @@ export const metadata: Metadata = {
  * away. The inline card used to hide itself at 100%, so a finished creator had
  * no way to look at their own roadmap; that is why the page exists at all.
  *
- * ═══ PUT AWAY NO LONGER HIDES THIS PAGE (2026-09-05) ════════════════════════
- * Owner, shown the Max account's sidebar with no Onboarding row: *"wheres
- * onboarding in the nav bar"*, against his own V2 ruling of 2026-09-04:
- * *"everyone should get the onboarding roadmap page, people who are already
- * onboarded too"*.
+ * ═══ PUT AWAY HIDES THE NAV ROW, NEVER THIS PAGE (2026-09-06) ══════════════
+ * Owner, shown a 100%-complete Onboarding page: *"You should be able to dismiss
+ * it. This page should not stay there. Videos will always be in settings."*
  *
- * A `creatorRoadmapPutAway(roadmap) && !creatorOnboardingUnfinished(roadmap)`
- * redirect to /dashboard stood here, and the Sidebar filtered its own row on
- * the same stamp. Together they removed the roadmap from exactly the creators
- * the new ruling is about — the finished ones, who are the only ones ever
- * offered the "Put onboarding away" button in the first place. The step rows
- * carry the lesson players themselves (owner, 2026-09-05: *"cancel this course
- * thing, revert it to the video in the onbaridng"*), and lessons you cannot
- * navigate to are lessons nobody re-opens.
+ * Those three sentences pull in two directions, and the split is the design:
+ * the ROW goes (`creatorRoadmapHidden` in the Sidebar — the stamp AND a
+ * finished roadmap), the ROUTE stays. The third sentence is why the route has
+ * to stay: the step rows carry the lesson players, so Settings -> Setup Guide ->
+ * "Watch videos" is the promised home of the videos and it points here.
  *
- * ⛳ THIS SUPERSEDES 2026-08-28, and the sentence it superseded is worth
- * keeping legible: *"you misunderstand me, after onboaridng is put away the
- * onboarding page sho8uld no longer show up"*. That was said about a checklist
- * a finished creator had no further use for. The V2 ruling changed what the
- * page IS, not what "put away" means.
+ * ⛔ SO THERE IS STILL NO REDIRECT HERE, AND THAT IS LOAD-BEARING TWICE OVER.
+ *  1. A `creatorRoadmapPutAway(roadmap) && !creatorOnboardingUnfinished(roadmap)`
+ *     redirect to /dashboard stood here until 2026-09-05. Paired with
+ *     `CreatorRoadmapPageBody`'s `if (dismissed) return null` — which named this
+ *     redirect as the reason emptiness was safe — deleting one and not the other
+ *     served a real MANUAL/MAX account 106 characters of empty `<main>` for four
+ *     hours. Both halves are gone; neither comes back.
+ *  2. It is one leg of the 2026-08-31 blank-page ping-pong: `AppLayout` bounces
+ *     an unfinished creator HERE (`creatorOnboardingBounce`), and a page that
+ *     bounced a dismissed creator away completed the loop. `creatorRoadmapHidden`
+ *     cannot re-open that loop even in principle, because it hides no
+ *     destination — and it requires a FINISHED roadmap, which is exactly the
+ *     state in which `creatorOnboardingBounce` returns null.
  *
- * ⚠️ THE COLUMN IS UNTOUCHED; ITS LAST CONSUMER IS NOT. `User.roadmapDismissedAt`,
- * `creatorRoadmapPutAway` and "Bring onboarding back" in Settings → Setup Guide
- * all still exist. What is gone is anything that hides a DESTINATION on the
- * strength of them — which retires the 2026-08-31 blank-page ping-pong
- * (AppLayout bounced an unfinished creator here; this line sent them straight
- * back) by removing one of its two halves outright.
- *
- * ⛔ AND DELETING THE REDIRECT ALONE LEFT A DIFFERENT BLANK PAGE STANDING FOR
- * FOUR HOURS. `CreatorRoadmapPageBody` kept an `if (dismissed) return null`
- * whose own comment named this redirect as the reason emptiness was safe, so a
- * put-away creator clicked the nav row the ruling had just restored and was
- * served an empty `<main>`. Both halves are gone now, and the "Put onboarding
- * away" button with them — see that component's docblock.
+ * ⚠️ THE DISMISS CONTROL IS OFFERED ONLY AT 100% — see that component. The
+ * stamp is presentation attached AFTER the build, so it can never tick a step,
+ * move a percentage or unlock a gated route.
  */
 export default async function CreatorRoadmapPage() {
   const session = await getServerSession(authOptions);
