@@ -17,6 +17,7 @@ import { authOptions } from "@/lib/auth";
 import { markEditingVisited } from "@/lib/creator/editing-visit";
 import { requireEditingAccess } from "@/app/editing/require-editing-access";
 import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
+import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 
 export const metadata: Metadata = {
@@ -36,18 +37,29 @@ export default async function EditingPage() {
   //      different, more useful answer than being bounced to the planner.
   //   2. RELATIONSHIP — `requireEditingAccess`: an assigned editor, or a job
   //      already in flight, and the creator's own auto-editing switch.
+  //   3. ONBOARDING — `redirectIfCreatorNavLocked("/editing")`. ADDED after the
+  //      QA sweep: NAV_RULES has gated "/editing" on the `campaign` step since
+  //      the sidebar padlock was added, and this page had no server guard for
+  //      it — so a PRO creator with zero UGC deals saw the padlock, typed the
+  //      URL, got the page, and the stamp below ticked "Check out the editing
+  //      page" for them. Since the 2026-09-04 rebuild that step is a rung of a
+  //      sequence they may not skip, so the route was completing itself.
+  //      It runs LAST of the three because plan and relationship are the more
+  //      specific answers; all three are above the stamp.
   await redirectIfLiteEditingLocked();
   await requireEditingAccess();
+  await redirectIfCreatorNavLocked("/editing");
 
   // ⛳ THE "CHECK OUT THE EDITING PAGE" ONBOARDING STEP'S ONLY SIGNAL (owner,
   // 2026-09-04: *"I need to add, chekc out editing page to it for pro and max
   // plan"*). See `markEditingVisited` for why it is first-wins and never throws.
   //
-  // ⚠️ AFTER BOTH GUARDS, and that ordering is the whole honesty of the step.
-  // Either guard can `redirect()`, and a redirect throws — so stamping above
-  // them would credit a creator who was bounced straight back off the page with
-  // having looked at it. /inspiration stamps first because it has no guard to
-  // wait for.
+  // ⚠️ AFTER ALL THREE GUARDS, and that ordering is the whole honesty of the
+  // step. Any of them can `redirect()`, and a redirect throws — so stamping
+  // above them would credit a creator who was bounced straight back off the
+  // page with having looked at it. /inspiration and /finances state the same
+  // rule; both keep their guard and their stamp in ONE module, in this order,
+  // because a guard in a sibling layout runs in PARALLEL and orders nothing.
   //
   // ⚠️ THE SESSION USER, NOT THE ACTING ONE. Under admin "view as" the acting
   // id is the CREATOR being inspected, and an admin opening this page is not

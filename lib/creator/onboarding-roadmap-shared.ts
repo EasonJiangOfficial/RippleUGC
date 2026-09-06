@@ -1963,7 +1963,14 @@ export function creatorOnboardingUnfinished(
  */
 export function creatorOnboardingBounce(
   pathname: string,
-  roadmap: Pick<CreatorOnboardingRoadmap, "nextStep" | "mode">,
+  /**
+   * `steps` + `navRules` are OPTIONAL, and absent means "bounce as before".
+   * They are what escape 4 below needs; a caller that hands over only
+   * `nextStep` (a re-hydrated payload, a fixture) keeps today's behaviour
+   * rather than silently gaining an escape it never asked for.
+   */
+  roadmap: Pick<CreatorOnboardingRoadmap, "nextStep" | "mode"> &
+    Partial<Pick<CreatorOnboardingRoadmap, "steps" | "navRules">>,
 ): string | null {
   // ═══ A MANUAL CREATOR IS NEVER BOUNCED INTO ONBOARDING (2026-09-04) ═══════
   //
@@ -1985,7 +1992,63 @@ export function creatorOnboardingBounce(
   if (pathname === nextStepPathname) return null;
   if (CREATOR_ONBOARDING_BOUNCE_EXEMPT.includes(pathname)) return null;
   if (isUgcDealDetailPathname(pathname)) return null;
+  // ═══ 4. A STAFF WORKSPACE IS NOT CREATOR HOMEWORK ═════════════════════════
+  //
+  // `/editor/**` and `/va/**` are shell-less staff seats. A person who edits
+  // for other creators has no UGC deal to make, no social account to connect
+  // and no first video to publish, so a creator roadmap they can never satisfy
+  // must not be allowed to name their own workspace as somewhere else to be.
+  //
+  // ⛳ BELT AND BRACES, DELIBERATELY. `AppLayout` — the only production caller
+  // — already skips this whole block for those routes (`!isEditor &&
+  // !isVaWorkspace`, classified in lib/route-classification.ts). This puts the
+  // rule in the shared decision function too, so the exemption survives a
+  // second caller: it is a TOTAL lockout when it is missing, and one prefix
+  // test is cheaper than that failure.
+  if (isStaffWorkspacePathname(pathname)) return null;
+  // ═══ 5. THE PADLOCK AND THE BOUNCE DECIDE TOGETHER ════════════════════════
+  //
+  // A route the creator's own sidebar renders as OPEN must be reachable. This
+  // function is CHROME (its own docblock says so); the boundary is
+  // `redirectIfCreatorNavLocked`, which redirects on exactly `isNavUnlocked`
+  // being false. Bouncing off MORE than the boundary refuses is the defect —
+  // measured on the QA lanes as five sidebar rows with no padlock, no
+  // "Locked:" caption and `aria-disabled=null` that returned the creator to
+  // /roadmap on every click, and as a LITE→PRO upgrade throwing a
+  // freshly-paying creator out of pages their `accounts` step had already
+  // unlocked.
+  //
+  // ⚠️ ONLY A ROUTE THE TABLE ACTUALLY NAMES. `navLockStep` fails OPEN on a
+  // route with no rule, so reading it bare here would exempt every ungated
+  // pathname in the product and turn the landing rule off. An explicit rule is
+  // the product SAYING "this page needs step X"; when X is satisfied the page
+  // is earned, and taking it back is the dead end. A route with no rule keeps
+  // bouncing exactly as before.
+  const navRules = roadmap.navRules;
+  if (
+    roadmap.steps !== undefined &&
+    navRules !== undefined &&
+    Object.prototype.hasOwnProperty.call(navRules, pathname) &&
+    isNavUnlocked(pathname, roadmap.steps, navRules)
+  ) {
+    return null;
+  }
   return CREATOR_ROADMAP_PATH;
+}
+
+/**
+ * A shell-less STAFF workspace pathname — the editor seat or the VA seat.
+ *
+ * Mirrors `classifyRoute`'s `isEditor` / `isVaWorkspace` rule (exact match or
+ * a trailing slash, so `/editors` — the public pitch — and `/validate` are NOT
+ * caught). Kept local rather than imported because this module is the pure,
+ * client-safe half of the roadmap and imports nothing from the route layer.
+ */
+function isStaffWorkspacePathname(pathname: string): boolean {
+  for (const root of ["/editor", "/va"]) {
+    if (pathname === root || pathname.startsWith(`${root}/`)) return true;
+  }
+  return false;
 }
 
 /**

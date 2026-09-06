@@ -46,7 +46,12 @@ const read = (p: string) => readFileSync(path.join(root, p), "utf8");
 
 /** route -> [the file that stamps the step, the marker it calls] */
 const STAMPED_ROUTES = [
-  { route: "/inspiration", stamper: "app/inspiration/page.tsx", marker: "markInspirationVisited" },
+  // ⛳ THE STAMPER MOVED, WHICH IS THE FIX — page.tsx → layout.tsx, below the
+  // guard, exactly the shape /finances already had. The assertion below is
+  // unchanged and is what still has to hold: guard and stamp in ONE module, in
+  // that order. Pointing this row at page.tsx after the move would assert the
+  // stamp is in a file that no longer stamps, which proves nothing.
+  { route: "/inspiration", stamper: "app/inspiration/layout.tsx", marker: "markInspirationVisited" },
   { route: "/finances", stamper: "app/finances/layout.tsx", marker: "markFinancesVisited" },
 ] as const;
 

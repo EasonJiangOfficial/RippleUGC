@@ -1,7 +1,4 @@
 import type { Metadata } from "next";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-import { markInspirationVisited } from "@/lib/creator/inspiration-visit";
 import { InspirationCreatorsPage } from "@/components/inspiration/InspirationCreatorsPage";
 
 export const metadata: Metadata = {
@@ -44,18 +41,15 @@ export const metadata: Metadata = {
  * ⛳ SO THERE ARE NOW THREE RUNGS, AND PRO SITS BETWEEN THEM: LITE has neither
  * the page nor the agent, PRO has the page and not the agent, MAX has both.
  */
+/**
+ * ⛔ THE ONBOARDING STEP'S STAMP IS NOT HERE, AND THAT IS THE POINT.
+ *
+ * `markInspirationVisited` used to run in this function. The route's nav guard
+ * lives in the sibling `app/inspiration/layout.tsx`, and the App Router renders
+ * a layout and its page IN PARALLEL — so the guard's `redirect()` did not stop
+ * this body, and a creator who was bounced straight back off the page was
+ * credited with the step anyway. Both now live in the layout, guard first.
+ */
 export default async function Page() {
-  // ⛳ THE ONBOARDING STEP'S ONLY SIGNAL (owner, 2026-08-27: *"use inspiration
-  // library should be a step just checking out the inspriatoin library"*).
-  // Stamped here because OPENING the page is the predicate; see
-  // `markInspirationVisited` for why it is first-wins and never throws.
-  //
-  // Awaited rather than fired and forgotten: an un-awaited promise in a server
-  // component is not guaranteed to run to completion, and this is one indexed
-  // no-op update on every visit after the first.
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (userId) await markInspirationVisited(userId);
-
   return <InspirationCreatorsPage />;
 }
