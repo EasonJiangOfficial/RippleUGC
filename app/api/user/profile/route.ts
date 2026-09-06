@@ -19,6 +19,7 @@ import {
 } from "@/lib/plan-entitlement";
 import { V1_MIGRATION_NOTICE_SELECT } from "@/lib/plan/v1-migration-notice";
 import { discordCommunityInviteUrl } from "@/lib/discord/community-config";
+import { creatorDiscordSupportChannelUrl } from "@/lib/creator/onboarding-roadmap";
 import { z } from "zod";
 
 /**
@@ -105,6 +106,7 @@ const updateSchema = z
     roadmapDismissed: z.boolean().optional(),
     platformDegradedBannerDismissed: z.boolean().optional(),
     tiktokBusinessBannerDismissed: z.boolean().optional(),
+    v2LaunchBannerDismissed: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -127,7 +129,8 @@ const updateSchema = z
       v.roadmapCelebrated !== undefined ||
       v.roadmapDismissed !== undefined ||
       v.platformDegradedBannerDismissed !== undefined ||
-      v.tiktokBusinessBannerDismissed !== undefined,
+      v.tiktokBusinessBannerDismissed !== undefined ||
+      v.v2LaunchBannerDismissed !== undefined,
     { message: "No fields to update" },
   );
 
@@ -174,6 +177,7 @@ export async function PATCH(req: NextRequest) {
     roadmapDismissedAt?: Date | null;
     platformDegradedBannerDismissed?: boolean;
     tiktokBusinessBannerDismissed?: boolean;
+    v2LaunchBannerDismissed?: boolean;
   } = {};
   if (parsed.data.name !== undefined) data.name = parsed.data.name;
   // Persist the creator About with real blank→null normalization (never "").
@@ -222,6 +226,8 @@ export async function PATCH(req: NextRequest) {
   if (parsed.data.tiktokBusinessBannerDismissed !== undefined)
     data.tiktokBusinessBannerDismissed =
       parsed.data.tiktokBusinessBannerDismissed;
+  if (parsed.data.v2LaunchBannerDismissed !== undefined)
+    data.v2LaunchBannerDismissed = parsed.data.v2LaunchBannerDismissed;
 
   const user = await prisma.user.update({
     where: { id: userId! },
@@ -252,6 +258,7 @@ export async function PATCH(req: NextRequest) {
       roadmapDismissedAt: true,
       platformDegradedBannerDismissed: true,
       tiktokBusinessBannerDismissed: true,
+      v2LaunchBannerDismissed: true,
     },
   });
 
@@ -337,6 +344,7 @@ export async function GET() {
       ...V1_MIGRATION_NOTICE_SELECT,
       platformDegradedBannerDismissed: true,
       tiktokBusinessBannerDismissed: true,
+      v2LaunchBannerDismissed: true,
       _count: {
         select: {
           connectedAccounts: true,
@@ -357,6 +365,30 @@ export async function GET() {
   // the acting user reading their OWN marketplace about — never anyone else's.
   const marketplaceAbout =
     (await getMarketplaceAbout([userId!])).get(userId!) ?? null;
+
+  /**
+   * THE CALLER'S OWN PRIVATE DISCORD SUPPORT CHANNEL, or null.
+   *
+   * Serves components/V2LaunchBanner.tsx, which has to tell a creator to
+   * "contact support in your private Discord channel" and must never say that
+   * to somebody who has no such channel. NULL IS THE COMMON CASE: the room only
+   * exists once the creator has linked Discord, joined the guild, AND the
+   * 10-minute provisioning sweep (worker/discord-member-provision.ts) has
+   * reached them.
+   *
+   * ONE resolver, shared with the creator roadmap's "Open your Discord channel"
+   * row (lib/creator/onboarding-roadmap.ts) rather than a second provision
+   * query with its own idea of which row wins. It is internally guarded and
+   * returns null on any failure: `DiscordMemberProvision` is in the schema but
+   * not in every live database, and a missing table must cost one link, never
+   * the whole profile.
+   *
+   * SELF-ONLY. It is resolved from the session's own `userId`, so an act-as
+   * session gets the acted-as creator's room and never the admin's.
+   */
+  const discordSupportChannelUrl = await creatorDiscordSupportChannelUrl(
+    userId!,
+  );
 
   // Strip the three entitlement INPUTS before the spread below, and replace
   // them with the server's ANSWERS. See the select for why they never ship.
@@ -439,6 +471,8 @@ export async function GET() {
      * onboarding gate use. Never a second literal.
      */
     discordCommunityInviteUrl: discordCommunityInviteUrl(),
+    /** See the resolver above. Null whenever the room does not exist yet. */
+    discordSupportChannelUrl,
   };
 
   return NextResponse.json(result);

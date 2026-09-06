@@ -32,6 +32,7 @@ import { TikTokBusinessReconnectBanner } from "@/components/TikTokBusinessReconn
 import { PostingPausedBanner } from "@/components/PostingPausedBanner";
 import { CommunityFundingBanner } from "@/components/CommunityFundingBanner";
 import { PlatformDegradedBanner } from "@/components/PlatformDegradedBanner";
+import { V2LaunchBanner } from "@/components/V2LaunchBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 import { safeInternalPath } from "@/lib/safe-redirect";
 import { useSidebarCollapse } from "@/components/layout/useSidebarCollapse";
@@ -405,6 +406,30 @@ export const AppLayout = ({
     !adminActAsLoading &&
     !adminActingAs;
 
+  /**
+   * PRODUCT ANNOUNCEMENTS ARE ADDRESSED TO THE PERSON WHOSE ACCOUNT THIS IS,
+   * so they are suppressed while somebody is acting as somebody else.
+   *
+   * The reason is the DISMISSAL, not the news. Dismissal is permanent and
+   * server-side (lib/hooks/useBannerDismissal.ts), and under admin act-as the
+   * PATCH lands on the ACTED-AS creator's row: an admin tidying the row out of
+   * their way would silently spend that creator's one and only viewing of the
+   * announcement. The V2 launch row also tells the reader to message us in
+   * "your private Discord channel", which is a sentence that is simply not
+   * addressed to an admin looking through somebody else's account.
+   *
+   * The other two read-only modes (org preview-role, student view) need no flag
+   * here: middleware.ts 403s every non-GET /api/ request while either cookie is
+   * set, so the dismissal PATCH cannot reach anyone's row from inside them.
+   * These two booleans are already resolved for the invite resolver above, so
+   * this gate costs no extra request.
+   *
+   * SCOPED TO THIS ROW ON PURPOSE. The service and account notices (posting
+   * paused, degraded, reconnect) stay visible while acting as someone else: an
+   * admin diagnosing a creator's account needs to see why their posts fail.
+   */
+  const showAnnouncements = !impersonating && !adminActingAs;
+
   // If on public/auth/onboarding page or unauthenticated, don't show sidebar
   if (isShellLessPage) {
     return (
@@ -458,6 +483,12 @@ export const AppLayout = ({
         {status === "authenticated" && !isPublicPage && (
           <TikTokBusinessReconnectBanner />
         )}
+        {/* "Ripple V2 is now live". In-app only, the same route gate as the
+            four notices above it, and suppressed while acting as someone
+            else. */}
+        {status === "authenticated" && !isPublicPage && showAnnouncements && (
+          <V2LaunchBanner />
+        )}
         <main className="min-h-screen w-full relative z-10">{children}</main>
       </ToastProvider>
     );
@@ -485,7 +516,7 @@ export const AppLayout = ({
             the nav, and `h-screen` on this column means the page still never
             grows a second scrollbar.
 
-            HOW MANY CAN SHOW AT ONCE: four.
+            HOW MANY CAN SHOW AT ONCE: five.
               1. ONE identity row. The four identity modes (admin act-as,
                  community view-as, org preview-role, student view) are started
                  by a POST, and middleware.ts 403s every non-GET /api/ request
@@ -497,8 +528,12 @@ export const AppLayout = ({
                  turned on together — one says posting is OFF, the other says
                  posting is on but two platforms are unreliable).
               4. Reconnect accounts.
-            Nothing beyond four is reachable, so nothing is truncated or
-            queued: at 1440px four rows cost about 130px of an 900px viewport.
+              5. The V2 launch announcement. Gated on `showAnnouncements`, so
+                 it never appears beside an admin act-as identity row, which
+                 removes the tallest five-row combination.
+            Nothing beyond five is reachable, so nothing is truncated or
+            queued: at 1440px five rows cost about 165px of an 900px viewport,
+            and the fifth is the one a creator can dismiss for good.
             Below `sm` the two long system notices clamp to two lines with a
             Show more toggle (the full text stays in the DOM), which is what
             keeps three rows off a 390px screen's knees.
@@ -530,6 +565,12 @@ export const AppLayout = ({
             Renders nothing unless this creator actually has a TikTok account
             still on the old connection. */}
         <TikTokBusinessReconnectBanner />
+        {/* THE LAUNCH ANNOUNCEMENT, LAST. Below every service and account
+            notice on purpose: a creator whose posting is paused or whose TikTok
+            is dead needs that row first, and this one still. Dismissible, and
+            permanently so, which is why it is the only row in this stack gated
+            on `showAnnouncements` (see the comment on that predicate). */}
+        {showAnnouncements && <V2LaunchBanner />}
         {/* Global notification bell — see GlobalNotificationBell.tsx for the
             visibility gate (org showNotificationBell preference). */}
         <GlobalNotificationBell />
