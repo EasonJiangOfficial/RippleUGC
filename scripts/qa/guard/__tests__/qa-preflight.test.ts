@@ -12,6 +12,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { createRequire } from "node:module";
+import { parseWorkerRoles, ALL_ROLES } from "@/lib/worker/roles";
 
 process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS = "1";
 const require_ = createRequire(import.meta.url);
@@ -206,7 +207,85 @@ describe("the sealed-environment assertions", () => {
   it("requires ALLOW_REAL_PUBLISH=true and an explicit WORKER_ROLES", () => {
     expect(withEnv({ ALLOW_REAL_PUBLISH: undefined }).join("\n")).toMatch(/ALLOW_REAL_PUBLISH/);
     expect(withEnv({ WORKER_ROLES: undefined }).join("\n")).toMatch(/WORKER_ROLES is unset/);
-    expect(withEnv({ WORKER_ROLES: "  " }).join("\n")).toMatch(/WORKER_ROLES is unset/);
+    expect(withEnv({ WORKER_ROLES: "  " }).join("\n")).toMatch(/WORKER_ROLES/);
+  });
+
+  // ⛳ WIDENED (2026-09-06). Rule 9 asked `.trim() === ""`, which is strictly
+  // weaker than what it guards: `parseWorkerRoles` drops empty tokens, so
+  // `",,,"` and `" , "` are non-empty strings that resolve to ALL roles. They
+  // sailed past the guard and booted the whole fleet — escrow disburse every
+  // five minutes, metered RapidAPI ingest, the real email crons — while the
+  // banner printed `roles=,,,` and read as deliberate.
+  it("refuses every value the parser resolves to ALL roles, not just blank ones", () => {
+    for (const raw of [",,,", " , ", ",  ,", ",", " ,, "]) {
+      expect(
+        withEnv({ WORKER_ROLES: raw }).join("\n"),
+        `WORKER_ROLES=${JSON.stringify(raw)} resolves to ALL roles and must be refused`,
+      ).toMatch(/WORKER_ROLES/);
+    }
+  });
+
+  it("still admits a real, explicitly scoped lane", () => {
+    for (const raw of ["publish", "publish,housekeeping", " Publish ,HOUSEKEEPING ", "publish,,warmup"]) {
+      expect(
+        withEnv({ WORKER_ROLES: raw }).join("\n"),
+        `WORKER_ROLES=${JSON.stringify(raw)} names real roles and must be admitted`,
+      ).not.toMatch(/WORKER_ROLES/);
+    }
+  });
+});
+
+/**
+ * The guard's role check and the real parser must answer identically.
+ *
+ * `resolvesToAllRoles` cannot import `parseWorkerRoles`: this guard is a
+ * `--require` preload that runs before any TypeScript loader, and pulling a
+ * transpiler in ahead of the egress rails would execute repo code through
+ * esbuild before a single rail is installed. So the binding is this test —
+ * both implementations, one table. It is the stronger guarantee anyway: an
+ * import still drifts if the parser's contract changes shape, and this does
+ * not.
+ */
+describe("rule 9 agrees with parseWorkerRoles, value for value", () => {
+  const CASES: (string | undefined)[] = [
+    undefined,
+    "",
+    "   ",
+    ",,,",
+    " , ",
+    ",",
+    ",  ,",
+    " ,, ",
+    "publish",
+    "publish,housekeeping",
+    " Publish ,HOUSEKEEPING ",
+    "publish,,warmup",
+    "publish,publish",
+    "housekeeping",
+    "scrape,enrich",
+  ];
+
+  it("says ALL exactly when the parser returns every role", () => {
+    const disagreements: string[] = [];
+    for (const raw of CASES) {
+      const parsed = parseWorkerRoles(raw);
+      const parserSaysAll = parsed.size === ALL_ROLES.size;
+      const guardSaysAll = guard.resolvesToAllRoles(raw);
+      if (parserSaysAll !== guardSaysAll) {
+        disagreements.push(
+          `${JSON.stringify(raw)}: parser=${parserSaysAll} guard=${guardSaysAll}`,
+        );
+      }
+    }
+    expect(disagreements).toEqual([]);
+  });
+
+  it("the parser really does resolve the comma-only forms to ALL — the premise", () => {
+    // If this ever stops being true the finding is moot, and the guard above
+    // would be refusing lanes for no reason. Pin the premise, not just the fix.
+    for (const raw of [",,,", " , ", ","]) {
+      expect(parseWorkerRoles(raw).size).toBe(ALL_ROLES.size);
+    }
   });
 });
 

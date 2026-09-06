@@ -81,3 +81,7 @@ export declare function dockerContainerArg(verb: string, after: readonly string[
 export declare function browserRequestAllowed(rawUrl: string): boolean;
 export declare function guardPlaywrightExports(exports: unknown): void;
 export declare const PLAYWRIGHT_PROXY: { readonly server: string; readonly bypass: string };
+
+/** Does this `WORKER_ROLES` value resolve to EVERY role? Mirrors
+ *  `parseWorkerRoles` (lib/worker/roles.ts); bound to it by the guard's suite. */
+export declare function resolvesToAllRoles(raw: unknown): boolean;
