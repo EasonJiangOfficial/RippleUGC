@@ -18,11 +18,25 @@ import Link from "next/link";
 import { CreditCard } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
+import type { PlanTier } from "@/lib/plan-tiers";
+import { planUpgradeOffer } from "@/lib/plan/upgrade-offer";
 import { BillingActions, type BillingActionsProps } from "./BillingActions";
 
 export interface BillingViewProps {
   /** Display name of the effective plan — "Pro", "Max", "Lite", "Free". */
   readonly planName: string;
+  /**
+   * The effective plan itself, which decides WHICH TIER IS SOLD below the
+   * buttons. `planName` is a label and cannot be branched on safely.
+   *
+   * Owner, 2026-09-06: *"make sure theres things telling people to upgrade from
+   * lite to pro or pro to max depending on what new plan theyre on"*. The
+   * buttons alone already listed the tiers above this one, but they said
+   * nothing about WHY, and a MAX creator got a bare page with no answer to
+   * "what now" — see `lib/plan/upgrade-offer.ts`, which is the ONE place that
+   * decision lives.
+   */
+  readonly plan: PlanTier;
   /** "$99.00 a month", or null when Stripe never told us an amount. */
   readonly billed: string | null;
   /** Formatted cancellation date, or null when the plan is not ending. */
@@ -49,6 +63,7 @@ function Fact({ label, value }: { label: string; value: React.ReactNode }) {
 
 export function BillingView({
   planName,
+  plan,
   billed,
   expiry,
   spendableCredits,
@@ -58,6 +73,8 @@ export function BillingView({
   upgradeInterval = "monthly",
   hasSubscription,
 }: BillingViewProps) {
+  // `null` on MAX and ADMIN — there is nothing above them, so nothing renders.
+  const offer = planUpgradeOffer(plan);
   return (
     <div className="mx-auto max-w-2xl px-4 py-10">
       <PageHeader
@@ -155,6 +172,32 @@ export function BillingView({
           </Link>{" "}
           if you would rather settle them.
         </p>
+      )}
+
+      {/* ── What the next tier up actually gets you ──────────────────────────
+          ABOVE the buttons for the same reason the downgrade warning is: a
+          reason read after the click is not a reason. `offer` is null on MAX
+          and ADMIN, so they see this section not at all — never an "upgrade"
+          affordance pointing at the tier they are already on. */}
+      {offer && (
+        <section
+          data-testid="billing-upgrade-offer"
+          className="mt-6 border border-themed p-5"
+        >
+          <h2 className="text-body-sm font-medium text-themed">
+            What you get on {offer.tierLabel}
+          </h2>
+          <ul className="mt-3 space-y-1.5 text-body-sm text-themed-muted">
+            {offer.reasons.map((reason) => (
+              <li key={reason} className="flex gap-2">
+                <span aria-hidden className="text-themed-dim">
+                  &middot;
+                </span>
+                <span>{reason}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <div className="mt-6">
