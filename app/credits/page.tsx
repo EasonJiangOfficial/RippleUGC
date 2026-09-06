@@ -589,7 +589,7 @@ function CreditsPageInner() {
                 </p>
                 <p className="mt-2 text-label text-themed-muted">
                   Granted once, at the start of your trial. Nothing expires, and
-                  nothing is added next month — a plan is what starts the monthly
+                  nothing is added next month. A plan is what starts the monthly
                   credits.
                 </p>
               </Stat>

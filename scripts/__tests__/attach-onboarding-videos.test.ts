@@ -26,7 +26,15 @@ const SRC = fs.readFileSync(
 );
 
 /** slug → the step it belongs to. The owner's own filenames. */
+// ⬅️ SEVEN BECAME EIGHT, 2026-09-05, AND THAT IS THE FIX (onboarding stream).
+// The owner handed over a Discord recording — *"/Users/easonjiangabc/Desktop/
+// Discord.mp4 use this video for the discord step on onboarding"* — and the
+// mapping table had no entry for it, so the file sat in the directory attached
+// to no step and the Discord step kept its placeholder. The script now refuses
+// outright when a recording maps to nothing, which is why a missing row here is
+// fatal rather than silent.
 const EXPECTED: Record<string, string> = {
+  discord: "discord",
   "campaign-boosted-vs-normal": "campaign",
   "accounts-connect-to-deals": "accounts",
   inspiration: "inspiration",
@@ -42,7 +50,7 @@ describe("scripts/attach-onboarding-videos.mts", () => {
     expect(SRC).toContain("process.exit(1)");
   });
 
-  it("maps each of the seven recordings to the step the owner named", () => {
+  it("maps each of the eight recordings to the step the owner named", () => {
     const found = Object.fromEntries(
       [...SRC.matchAll(/slug:\s*"([^"]+)",\s*stepId:\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]),
     );

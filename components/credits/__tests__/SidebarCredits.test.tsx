@@ -160,10 +160,19 @@ describe("metered (PRO/MAX)", () => {
     // per LINE rather than on one concatenated string — which is also what
     // proves they are separate lines and not one wrapped run.
     const lines = Array.from(costs.querySelectorAll("p")).map((n) => n.textContent);
+    // ⬅️ MOVED TO THE NEW RULING 2026-09-05, NOT WEAKENED (journey stream).
+    // The old two lines said "Post <n> per platform", which priced ORDINARY
+    // posting at the boosted rate. Ordinary posting costs nothing; only boosted
+    // posting is metered. Owner's vocabulary ruling, 2026-09-05: the two terms
+    // are "boosted UGC deal" and "boosted posting" — never "premium" anything.
+    // So the rail now names WHICH post costs, and says the free rail is free.
+    // The per-LINE shape is still the assertion, because that is what proves
+    // they are separate elements and not one wrapped run.
     expect(lines).toEqual([
       "Costs:",
-      `Post ${credits(METERED.postCostCredits)} per platform`,
+      `Boosted post ${credits(METERED.postCostCredits)} per platform`,
       `Edit ${credits(METERED.editCostCredits)}`,
+      "Ordinary posting free",
     ]);
     expect(costs.textContent).toMatch(/credits?/);
     // ⛳ IT HAS TO SAY IT IS A COST. Owner, 2026-08-26: "mention cost". Two
@@ -183,8 +192,9 @@ describe("metered (PRO/MAX)", () => {
     ).map((n) => n.textContent);
     expect(lines).toEqual([
       "Costs:",
-      "Post 7 credits per platform",
+      "Boosted post 7 credits per platform",
       "Edit 9 credits",
+      "Ordinary posting free",
     ]);
   });
 
@@ -271,10 +281,25 @@ describe("the collapsed icon rail", () => {
     // Derived from the fixture, never literals: the rate table is versioned and
     // a hard-coded 4 would keep passing after a rate change while the component
     // rendered the new number.
+    //
+    // ⬅️ MOVED TO THE NEW RULING 2026-09-05, NOT WEAKENED. This used to read
+    // "premium post costs N credit…", which is the exact word the owner struck:
+    // *"There's no premium posting, premium whatever"* — the two terms are
+    // "boosted UGC deal" and "boosted posting". It also priced the FREE rail as
+    // if it were metered, so the sentence now ends by saying so.
+    //
+    // ⚠️ This matches the SPOKEN sentence (`costsSpoken`, the `sr-only` span at
+    // SidebarCredits.tsx:273), NOT the visual cost lines — the two are worded
+    // differently on purpose and only the spoken one is a sentence. That is
+    // what the original assertion targeted too, and it is the string a screen
+    // reader actually reads out.
     expect(
       screen.getByText(
         new RegExp(
-          `premium post costs ${METERED.postCostCredits} credit.*edit costs ${METERED.editCostCredits} credits`,
+          `boosted post costs ${METERED.postCostCredits} credit.*` +
+            `an edit costs ${METERED.editCostCredits} credits.*` +
+            `ordinary posting is free`,
+          "s",
         ),
       ),
     ).toBeTruthy();

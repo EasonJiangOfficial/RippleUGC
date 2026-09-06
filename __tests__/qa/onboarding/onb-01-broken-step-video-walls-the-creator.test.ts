@@ -40,8 +40,10 @@ import {
   buildCreatorOnboardingRoadmap,
   creatorOnboardingBounce,
   type CreatorOnboardingSignals,
-  type CreatorRoadmapOverrides,
 } from "@/lib/creator/onboarding-roadmap-shared";
+// `CreatorRoadmapOverrides` is declared in its own module and only IMPORTED by
+// onboarding-roadmap-shared (:32), never re-exported from it.
+import type { CreatorRoadmapOverrides } from "@/lib/creator/onboarding-roadmap-overrides";
 
 /** A creator who has done literally everything the product can measure. */
 const FULLY_SET_UP = {

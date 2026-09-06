@@ -123,7 +123,6 @@ describe("the ask route's ADMISSION gate is the RESEARCH-AGENT set", () => {
     // for the next route, and it is only ever as true as the listing gate.
     for (const rel of [
       // was requireSession()
-      "app/api/inspiration/video/[id]/insights/route.ts",
       "app/api/inspiration/video/[id]/play/route.ts",
       "app/api/transcribe/route.ts",
       // was requireProUser() — same three plans, wrong question
@@ -135,6 +134,38 @@ describe("the ask route's ADMISSION gate is the RESEARCH-AGENT set", () => {
       expect(src, rel).toContain("await requireInspirationUser()");
       expect(src, `${rel} must not fall back to a session-only gate`).not.toContain(
         "await requireSession()",
+      );
+    }
+
+    // ⬅️ MOVED TO THE NEW RULING, NOT WEAKENED (tenancy-and-security-08).
+    // The insights route used to sit in the list above on the plain library
+    // guard. `requireInspirationUser` is PRO/MAX/ADMIN/trial only, and the edge
+    // exempts `.../insights` precisely so a CONFINED EDITOR can open the panel
+    // the marketplace shows — but every editor seat is LITE, so the plan-only
+    // gate 403'd exactly the caller the exemption exists for. The route now
+    // uses `requireInsightsAudience`: PRO/MAX **or** an editor seat.
+    //
+    // THE RULE THIS CASE PROTECTS IS UNCHANGED — a library route must sit on a
+    // NAMED, plan-aware guard and must never fall back to session-only. That is
+    // still asserted, against the stricter guard's own name. What is NOT
+    // allowed is this route quietly returning to `requireSession()`.
+    // ⚠️ The string check the sibling routes use does NOT transfer here.
+    // `requireInsightsAudience` calls `await requireSession()` INSIDE itself
+    // (route.ts:71) and only then reads the plan, which is correct — so
+    // asserting the ABSENCE of that string would fail on a route that is
+    // properly gated. What must be true is that the HANDLER goes through the
+    // named guard and that the guard is plan-aware, so assert those directly.
+    {
+      const rel = "app/api/inspiration/video/[id]/insights/route.ts";
+      const src = read(rel);
+      expect(src, `${rel} handler must go through the named guard`).toContain(
+        "await requireInsightsAudience()",
+      );
+      expect(src, `${rel} guard must be plan-aware, not session-only`).toContain(
+        "isInspirationEligible",
+      );
+      expect(src, `${rel} must not borrow the agent's guard`).not.toContain(
+        "requireResearchAgentUser",
       );
     }
   });
