@@ -15,7 +15,7 @@
  * mints TrendVideo rows with no metric sample — cannot make a dead cron look
  * alive. That choice is asserted below too.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 
 const mockAggregate = vi.hoisted(() => vi.fn());
 const mockRecordAlert = vi.hoisted(() => vi.fn());
@@ -58,7 +58,10 @@ vi.mock("@/lib/redis-connection", () => ({
 }));
 vi.mock("@/lib/inspiration/ingest", () => ({ ingestNiche: vi.fn() }));
 
-import { checkIngestFreshness } from "@/worker/trend-ingest";
+import {
+  checkIngestFreshness,
+  trendIngestRepeatableRegistration,
+} from "@/worker/trend-ingest";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
 const HOUR = 60 * 60 * 1000;
@@ -140,4 +143,26 @@ describe("checkIngestFreshness", () => {
     await expect(checkIngestFreshness(15)).resolves.toBeUndefined();
     expect(mockRecordAlert).not.toHaveBeenCalled();
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing `@/worker/trend-ingest` starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it; that is why
+ * every importer gets this, not just the one that happened to fail. These two
+ * files were MISSED by the first pass because they import via the `@/worker/…`
+ * alias rather than a relative path, and the fix scanned only relative imports.
+ *
+ * Not a sleep: the promise IS the work, so awaiting it is deterministic.
+ */
+beforeAll(async () => {
+  await trendIngestRepeatableRegistration;
 });
