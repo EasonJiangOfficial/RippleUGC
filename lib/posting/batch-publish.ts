@@ -50,6 +50,18 @@ export interface PublishBatchForPostParams {
   post: BatchPostInput;
   targets: TargetWithAccount[];
   videoUrl: string;
+  /**
+   * The post's THUMBNAIL url (`null` when the Video row has none) — what the
+   * PlatformPost row stores as `mediaUrl`.
+   *
+   * ⛳ SEPARATE FROM `videoUrl` ON PURPOSE. This path used to hand
+   * `trackPublishedPost` the `videoUrl` (the .mp4 itself) while the per-target
+   * worker loop, the retry engine and the Sheet writeback all handed it the
+   * thumbnail. Every surface that renders `PlatformPost.mediaUrl` as an <img>
+   * (ManualMatchPanel's PostThumbnail) therefore fell to its grey placeholder
+   * for every batched post — i.e. for the ordinary Instagram + TikTok creator.
+   */
+  thumbnailUrl: string | null;
   /** Creator-chosen cover; undefined = let the platform pick its own frame. */
   cover?: MediaCover;
   finalCaption: string;
@@ -80,6 +92,7 @@ export async function publishBatchForPost(
     post,
     targets,
     videoUrl,
+    thumbnailUrl,
     cover,
     finalCaption,
     postDescription,
@@ -210,7 +223,7 @@ export async function publishBatchForPost(
         result,
         providerPostId: batchResult.providerPostId,
         finalCaption,
-        videoUrl,
+        thumbnailUrl,
         log,
       });
       if (wasPublished) publishedCount++;
@@ -500,10 +513,10 @@ async function applyBatchResult(args: {
   result: DemuxedBatchResult;
   providerPostId: string;
   finalCaption: string;
-  videoUrl: string;
+  thumbnailUrl: string | null;
   log: LogFn;
 }): Promise<boolean> {
-  const { claimed, result, providerPostId, finalCaption, videoUrl, log } = args;
+  const { claimed, result, providerPostId, finalCaption, thumbnailUrl, log } = args;
   const { target, account, label, position, total } = claimed;
 
   if (result.success === true) {
@@ -535,7 +548,9 @@ async function applyBatchResult(args: {
         platform: account.platform,
         platformPostId: result.platformPostId,
         caption: finalCaption,
-        mediaUrl: videoUrl,
+        // The THUMBNAIL, matching every other PUBLISHED writer — never the
+        // video object. See PublishBatchForPostParams.thumbnailUrl.
+        mediaUrl: thumbnailUrl,
         postedAt: publishedAt,
       });
     } catch (trackErr) {

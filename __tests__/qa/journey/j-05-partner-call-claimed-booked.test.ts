@@ -52,27 +52,44 @@ const route = fs.readFileSync(
   "utf8",
 );
 
+/**
+ * ⛳ MOVED TO THE RULING, 2026-09-06.
+ *
+ * The first case asserted the DEFECTIVE line verbatim and the second demanded
+ * that `PARTNER_CALL_REQUIRED` be put BACK into `REFUSAL_STATUS` — i.e. that
+ * the refusal the owner deleted on 2026-08-31 (*"that shoudlnt be a thing"*)
+ * be re-introduced. That is the wrong end of the disagreement: boosting is not
+ * refused for a missing partner call, and the route already carries the fact on
+ * `partnerCallRequired`. So the fix is in the component, and these assert it.
+ */
 describe("journey-05 — 'Your partner call is marked as booked'", () => {
-  it("the wizard step still branches on blockedReason === PARTNER_CALL_REQUIRED", () => {
-    expect(step).toMatch(
-      /callRequired\s*=\s*preview\?\.blockedReason\s*===\s*"PARTNER_CALL_REQUIRED"/,
-    );
+  it("the wizard step reads partnerCallRequired, never the deleted refusal reason", () => {
+    expect(step).toMatch(/callRequired\s*=\s*preview\?\.partnerCallRequired\s*===\s*true/);
+    // The honest copy and the booking link live in the OTHER arm of the same
+    // ternary, so the branch has to be reachable for either to render.
     expect(step).toContain("Your partner call is marked as booked");
   });
 
-  it("FAILS: the boost route can never answer with that reason", () => {
+  it("the boost route really cannot answer with that reason — so nothing may branch on it", () => {
     // REFUSAL_STATUS is the exhaustive Record over BoostRefusalReason — a
     // reason that is not a key there is a reason the route cannot return.
     const table = route.slice(
       route.indexOf("const REFUSAL_STATUS"),
       route.indexOf("const REFUSAL_IS_UPGRADEABLE"),
     );
-    const emitted = /^\s*PARTNER_CALL_REQUIRED:/m.test(table);
-    expect(
-      emitted,
-      "StepPartnerCall's `attested` branch is unreachable-by-inversion: with " +
-        "no PARTNER_CALL_REQUIRED refusal, every creator is told the call is " +
-        "booked and the booking link never renders",
-    ).toBe(true);
+    expect(/^\s*PARTNER_CALL_REQUIRED:/m.test(table)).toBe(false);
+    // And no live CODE path may read it either. Comments naming the tombstoned
+    // reason are fine (the component carries one saying why it must not be
+    // read), so strip them before matching — a branch on it is the defect.
+    const codeOnly = step
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    expect(codeOnly).not.toMatch(/blockedReason\s*===\s*"PARTNER_CALL_REQUIRED"/);
+  });
+
+  it("the route the step calls does answer with partnerCallRequired", () => {
+    // The GET hands `previewCampaignBoost`'s payload straight through, and that
+    // payload carries the field — so the component is reading something real.
+    expect(route).toMatch(/previewCampaignBoost\(/);
   });
 });

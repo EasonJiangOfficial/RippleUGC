@@ -21,6 +21,7 @@ import { transcribeFromUrlWithOutcome } from "@/lib/inspiration/transcribe";
 import { openAsrMeter } from "@/lib/inspiration/asr-budget";
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
+import { withCronLock } from "@/lib/cron-lock";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -201,27 +202,46 @@ trendEnrichWorker.on("failed", (job, err) => {
   console.error(`[trend-enrich] Job ${job?.id} failed:`, err.message);
 });
 
-// Register the repeatable enrichment tick — clear stale schedulers first.
-(async () => {
-  try {
-    const repeatables = await trendEnrichQueue.getRepeatableJobs();
-    for (const r of repeatables) {
+// Register the repeatable enrichment tick.
+// ⛔ SINGLE-FLIGHT, AND REMOVE ONLY WHAT IS STALE.
+//
+// This was remove-ALL-then-add, unlocked, at module load. Two replicas booting
+// 200 ms apart both ran it; if the second died between the remove and the add
+// (a rolling deploy, an OOM, a SIGKILL) the queue was left with ZERO
+// repeatables, enrichment silently stopped until the next boot, and NOTHING
+// alerted — the heartbeats for these lanes are written by the enrich crons
+// themselves, so the gap erases its own signal.
+//
+// The rule worker/index.ts's `drive-watch-register` already states and follows:
+// registration is single-flight across replicas (a cron lock), it removes only
+// repeatables of THIS job name whose interval no longer matches, and it does
+// not re-add when a correct one already exists — so a healthy schedule is never
+// flapped and a lock we lose costs nothing.
+void withCronLock("trend-enrich-repeatable-register", 5 * 60 * 1000, async () => {
+  const repeatables = await trendEnrichQueue.getRepeatableJobs();
+  const mine = repeatables.filter((r) => r.name === "enrich-batch");
+  for (const r of mine) {
+    if (Number(r.every) !== ENRICH_INTERVAL_MS) {
       await trendEnrichQueue.removeRepeatableByKey(r.key);
     }
-    await trendEnrichQueue.add(
-      "enrich-batch",
-      {},
-      { repeat: { every: ENRICH_INTERVAL_MS }, jobId: "trend-enrich-batch" },
-    );
-    console.log(
-      `[trend-enrich] Repeatable enrichment registered (every ${Math.round(
-        ENRICH_INTERVAL_MS / 60_000,
-      )} min)`,
-    );
-  } catch (err) {
-    console.error("[trend-enrich] Failed to register repeatable job:", err);
   }
-})();
+  if (mine.some((r) => Number(r.every) === ENRICH_INTERVAL_MS)) {
+    console.log("[trend-enrich] Repeatable enrichment already registered — leaving in place");
+    return;
+  }
+  await trendEnrichQueue.add(
+    "enrich-batch",
+    {},
+    { repeat: { every: ENRICH_INTERVAL_MS }, jobId: "trend-enrich-batch" },
+  );
+  console.log(
+    `[trend-enrich] Repeatable enrichment registered (every ${Math.round(
+      ENRICH_INTERVAL_MS / 60_000,
+    )} min)`,
+  );
+}).catch((err) => {
+  console.error("[trend-enrich] Failed to register repeatable job:", err);
+});
 
 console.log("[trend-enrich] Ready — listening for trend-enrich jobs");
 

@@ -1,0 +1,116 @@
+/**
+ * Source guards for four V2 QA findings about crons that spend, refund or
+ * refuse MONEY while producing no signal an operator can see.
+ *
+ * Source-level for the reason worker/index.ts:301-308 already documents and
+ * every sibling `*.source.test.ts` in this directory repeats: that file cannot
+ * be imported in a test — it registers 52 crons, several BullMQ Workers and
+ * Redis clients at import time. The thing under test is the REGISTRATION, which
+ * is what decides the behaviour, so the registration is what is read.
+ *
+ *   workers-crons-07  edit-request-timeout-sweep REFUNDS CREDITS and fail-softs
+ *                     every row into `summary.failed` by design — so that
+ *                     counter is the only signal a refund did not happen, and
+ *                     it reached a `console.log` and nothing else. A tick where
+ *                     EVERY refund throws was completely silent, and the
+ *                     creator is simply 4 credits short with nothing said.
+ *   workers-crons-12  boosted-campaign-charges' `deferred` was printed in the
+ *                     digest line and omitted from the alert predicate. One
+ *                     deferral is normal; the SAME deferral every night is a
+ *                     boosted campaign running UNBILLED at the owner's cost —
+ *                     the state you get when the 03:00 grant cron is not
+ *                     running at all.
+ *   workers-crons-14  clip-retention-sweep wrote an `error` heartbeat and filed
+ *                     no alert. `checkHeartbeatStaleness` filters on `stale`,
+ *                     so a FRESH heartbeat that says `error` is invisible to it
+ *                     AND to the admin panel: retention stops, the panel shows
+ *                     a recent run, the storage bill keeps growing.
+ *   workers-crons-15  the escrow payout KILL SWITCH returns scanned 0 /
+ *                     processed 0, and the cron read only
+ *                     `haltedByCoherenceCheck` — so an engaged emergency stop
+ *                     wrote heartbeat `ok` / "Scanned 0, processed 0",
+ *                     indistinguishable from a quiet night.
+ *
+ * escrow-disburse is the green control throughout: it has always paired its
+ * heartbeat with a recordAlert.
+ */
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const src = readFileSync(join(process.cwd(), "worker/index.ts"), "utf8");
+
+/** The `safeWithCronLock("<name>", …)` callback body, to the next registration. */
+function cronBody(name: string): string {
+  const start = src.indexOf(`safeWithCronLock("${name}"`);
+  expect(start, `cron ${name} not found in worker/index.ts`).toBeGreaterThan(-1);
+  const next = src.indexOf("cron.schedule(", start + 1);
+  return src.slice(start, next === -1 ? undefined : next);
+}
+
+describe("the money crons raise something an operator sees", () => {
+  it("escrow-disburse is the control: heartbeat AND alert", () => {
+    const body = cronBody("escrow-disburse");
+    expect(body).toMatch(/await heartbeat\(/);
+    expect(body).toMatch(/recordAlert\(/);
+  });
+
+  it("edit-request-timeout-sweep alerts when a refund fails", () => {
+    const body = cronBody("edit-request-timeout-sweep");
+    // The counter really is the only signal the sweep produces…
+    expect(body).toMatch(/summary\.failed/);
+    // …so something has to consume it.
+    expect(body).toMatch(/summary\.failed > 0/);
+    expect(body).toMatch(/recordAlert\(/);
+  });
+
+  it("boosted-campaign-charges treats `deferred` as an alert trigger, not just a log line", () => {
+    const body = cronBody("boosted-campaign-charges");
+    const predicate = body.slice(body.indexOf("if ("), body.indexOf("await recordAlert("));
+    expect(predicate).toMatch(/s\.deferred > 0/);
+  });
+});
+
+describe("a cron that reports `error` every tick must produce an alert row", () => {
+  it("clip-retention-sweep alerts on both the failed-objects arm and the throw", () => {
+    const body = cronBody("clip-retention-sweep");
+    // Both arms write an `error` heartbeat; a fresh error heartbeat pages
+    // nobody, so each needs a row of its own.
+    expect(body).toMatch(/failed > 0[\s\S]{0,200}recordAlert\(/);
+    const catchArm = body.slice(body.indexOf("catch (err)"));
+    expect(catchArm).toMatch(/recordAlert\(/);
+  });
+});
+
+describe("an engaged emergency stop is visible in the signal the operator watches", () => {
+  it("escrow-disburse's heartbeat reads haltedByKillSwitch, not only the coherence halt", () => {
+    const body = cronBody("escrow-disburse");
+    expect(body).toMatch(/haltedByCoherenceCheck/);
+    expect(body).toMatch(/haltedByKillSwitch/);
+    // And the halt must reach the heartbeat STATUS, not only a console line.
+    const heartbeatCall = body.slice(body.indexOf("await heartbeat("));
+    expect(heartbeatCall).toMatch(/halted \? "error" : "ok"/);
+  });
+});
+
+describe("one reminder sweep failing does not silence the other three", () => {
+  const SWEEPS = [
+    "runRoadmapReminderEmails",
+    "runCreatorTodoReminders",
+    "runWeeklyGoalReminders",
+    "runCreatorReminderEmails",
+  ] as const;
+
+  it("all four still run in the one 14:00 tick (the precondition)", () => {
+    const body = cronBody("roadmap-reminder-emails");
+    for (const sweep of SWEEPS) expect(body).toContain(sweep);
+  });
+
+  it("each has its own error boundary", () => {
+    const body = cronBody("roadmap-reminder-emails");
+    for (const sweep of SWEEPS) {
+      const after = body.slice(body.indexOf(sweep), body.indexOf(sweep) + 200);
+      expect(after, `${sweep} is unisolated`).toMatch(/\.catch\s*\(/);
+    }
+  });
+});

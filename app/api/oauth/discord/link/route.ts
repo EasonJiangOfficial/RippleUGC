@@ -38,6 +38,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { createDiscordLinkState } from "@/lib/discord/link-state";
 import { discordLinkClientId } from "@/lib/discord/community-config";
 import { appUrl } from "@/lib/email/app-url";
@@ -81,6 +82,18 @@ function discordLinkRedirectUri(): string {
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // ⛔ AN ACT-AS ADMIN MAY READ AS THE TARGET AND MUST NEVER WRITE THE TARGET'S
+  // IDENTITY. `requireSession()` serves the IMPERSONATED user's id
+  // (lib/session.ts), so without this the admin's click landed on the
+  // CREATOR's row. `discordUserId` gates the creator's auto-editing, their
+  // /paid channel resolution and their claim/withdrawal eligibility, so
+  // clearing it silently revokes all three — and the OAuth start route under
+  // the same session mints a link state in the creator's name, letting the
+  // ADMIN's own Discord snowflake be claimed onto the creator's row. 106 route
+  // files under app/api already carry this guard.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   // Shared with the settings card's "is this even switched on?" check
   // (lib/discord/community-config.ts) so the card can never offer a Connect

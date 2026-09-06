@@ -106,6 +106,16 @@ describe("C1 rung 12: the overdue sweep re-enqueues a post the worker will alway
     }
     // The invariant: a post the worker is guaranteed to refuse must not be
     // re-enqueued once a minute for the length of an editor's turnaround.
-    expect(claimed).toEqual([true, false, false]);
+    //
+    // ⛳ MOVED TO THE RULING, 2026-09-06. This read `[true, false, false]` —
+    // "recovered once, then never again" — but the fix is a DB-level exclusion
+    // (`NOT_OUT_AT_EDITOR_WHERE` in `publishableWhere`), so the row is not
+    // returned by the window read on ANY tick, including the first. That is
+    // strictly stronger than the old expectation: the first re-enqueue was
+    // itself one of the two WARN Activity rows this finding is about ("Re-
+    // enqueued publish job … Publishing now.", which is false), and there is no
+    // reason to write it once either. Nothing strands: EDITING is left by the
+    // editor's FINISH, and the row re-enters the sweep on the next tick.
+    expect(claimed).toEqual([false, false, false]);
   }, 60_000);
 });

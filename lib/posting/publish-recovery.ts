@@ -49,12 +49,90 @@
  * resolved via `providerAccountId` for batched posts) genuinely belongs to
  * `t.connectedAccountId`.
  */
+import type { Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getPublicUrl } from "@/lib/storage";
 import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
+import { buildFinalCaption } from "@/lib/posts/final-caption";
+import { trackPublishedPost } from "@/lib/sync/track-published-post";
 import {
   stampNeedsReauthIfHardFailure,
   clearNeedsReauth,
 } from "@/lib/posts/needs-reauth";
+
+/**
+ * Mint the PlatformPost for a target this module has just settled PUBLISHED.
+ *
+ * ⛳ WHY THIS EXISTS. FIVE code paths write `PostTarget.status = "PUBLISHED"`
+ * and four of them (worker/index.ts, lib/posts/retry-publish.ts,
+ * lib/posting/batch-publish.ts, lib/sheets/handoff-writeback.ts) call
+ * `trackPublishedPost` in the same breath. This one did not, so a post whose
+ * PFM result poll timed out — the ordinary "PFM accepted it, the answer was
+ * slow" case — went PUBLISHED with NO PlatformPost behind it: no views, no
+ * earnings row, no place in matching until the next feed sync discovered it.
+ *
+ * And the rate that sync then locked was the campaign's rate AT SYNC TIME:
+ * `trackPublishedPost` writes the campaign pay-rate snapshot on CREATE only
+ * ("the rate is locked to the campaign's value at publish time"), so a
+ * `paymentPerVideo` edited between the publish and the sync was silently
+ * applied to a post that was already live.
+ *
+ * Best-effort, exactly like the four siblings: the target is ALREADY settled
+ * PUBLISHED when this runs, and a mint failure must never un-settle it. The
+ * feed sync remains the backstop (the upsert is keyed on
+ * (connectedAccountId, platformPostId), so it updates this row rather than
+ * double-counting).
+ */
+async function mintRecoveredPlatformPost(t: {
+  id: string;
+  connectedAccountId: string;
+  scheduledPostId: string;
+  platform: string;
+  username: string;
+  platformPostId: string;
+  publishedAt: Date;
+}): Promise<void> {
+  try {
+    const post = await prisma.scheduledPost.findUnique({
+      where: { id: t.scheduledPostId },
+      select: {
+        description: true,
+        hashtags: true,
+        campaign: { select: { defaultHashtags: true } },
+        video: { select: { thumbnailPath: true } },
+      },
+    });
+    await trackPublishedPost({
+      postTargetId: t.id,
+      connectedAccountId: t.connectedAccountId,
+      // The sweep's caller selects this column as a plain string (it is a
+      // Prisma enum on the row); every other trackPublishedPost caller hands it
+      // straight off `ConnectedAccount.platform`.
+      platform: t.platform as Platform,
+      platformPostId: t.platformPostId,
+      // Same derivation the worker and the retry engine use, so a recovered
+      // row's caption matches what those paths would have stored.
+      caption: post
+        ? buildFinalCaption(
+            post.description,
+            post.hashtags,
+            post.campaign?.defaultHashtags,
+          )
+        : null,
+      // The THUMBNAIL, never the .mp4 — every other writer stores the image the
+      // post-thumbnail surfaces render, and `null` when there is none.
+      mediaUrl: post?.video?.thumbnailPath
+        ? getPublicUrl(post.video.thumbnailPath)
+        : null,
+      postedAt: t.publishedAt,
+    });
+  } catch (err) {
+    console.error(
+      `[publish-recovery] recovered ${t.platform} @${t.username} but failed to register its PlatformPost:`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
 
 /**
  * How long a PUBLISHING target may keep getting a non-answer out of PFM
@@ -247,12 +325,13 @@ export async function recoverStuckPublishingTarget(
     if (result.status === "published") {
       // Atomic claim — only flip from PUBLISHING so concurrent recovery
       // ticks can't both write the same row.
+      const publishedAt = new Date();
       const claim = await prisma.postTarget.updateMany({
         where: { id: t.id, status: "PUBLISHING" },
         data: {
           status: "PUBLISHED",
           platformPostId: result.platformPostId,
-          publishedAt: new Date(),
+          publishedAt,
         },
       });
       if (claim.count === 0) return "error";
@@ -265,6 +344,19 @@ export async function recoverStuckPublishingTarget(
           level: "INFO",
           message: `Recovered stuck ${t.platform} @${t.username} — post is live on platform (${result.platformPostId})`,
         },
+      });
+
+      // THE FIFTH PUBLISHED WRITER MINTS ITS PlatformPost TOO — see
+      // {@link mintRecoveredPlatformPost} for why the pay-rate snapshot makes
+      // this load-bearing rather than cosmetic.
+      await mintRecoveredPlatformPost({
+        id: t.id,
+        connectedAccountId: t.connectedAccountId,
+        scheduledPostId: t.scheduledPostId,
+        platform: t.platform,
+        username: t.username,
+        platformPostId: result.platformPostId,
+        publishedAt,
       });
 
       // A confirmed-published recovery is live proof the credential is

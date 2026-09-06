@@ -471,7 +471,10 @@ export async function buildCreatorDigest({
 
 /**
  * Whether the org has a usable DISCORD connection and whether THIS creator has a
- * deliverable channel (a per-creator mapping, or the org's fallback channel).
+ * deliverable channel — a per-creator `CreatorApprovalChannel` mapping, and
+ * nothing else. There is no shared/org fallback (`resolveDigestChannelId`
+ * removed it deliberately: a personal digest must never land in a channel other
+ * members can read), so do not describe one here again.
  * Lightweight (booleans only — never decrypts the token); the leader UI uses it
  * to warn "connect Discord" / "map a channel" instead of silently no-op'ing.
  */

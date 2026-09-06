@@ -45,7 +45,11 @@ import {
   resolvePublishDestination,
 } from "@/lib/scheduling/destination";
 import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
-import { NO_OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
+import {
+  NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+  NOT_OUT_AT_EDITOR_WHERE,
+  isOutAtEditor,
+} from "@/lib/posts/editor-hold";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
@@ -58,6 +62,7 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { shouldSuppressUnchangedSetAlert } from "@/lib/alerts/unchanged-set-suppression";
 import { hasActiveProductionMarker } from "@/lib/posts/active-production-marker";
 import { isPostingPaused } from "@/lib/posting/maintenance";
+import { notifyCreatorPostStranded } from "@/lib/notification-service";
 
 // Re-exported for existing importers (lib/drive/recover-targetless-shells.ts,
 // scripts/cleanup-abandoned-shells.ts) — the implementation itself now lives
@@ -433,7 +438,22 @@ export async function recoverOverdueScheduledPosts(
     // `LIVE_AUTO_EDIT_REQUEST` unacceptable: DELIVERED is forever, but OPEN is
     // not. Both exits (a delivery, or a timeout's cancel+refund) leave
     // AVAILABLE/CLAIMED, so the row re-enters this sweep on the next tick.
-    AND: [NOT_EDIT_GATED_WHERE, NO_OPEN_PAID_EDIT_REQUEST_WHERE],
+    //
+    // AND THE THIRD ONE, 2026-09-06 (publishing-06 / workers-crons-C1): editor-hold
+    // REASON 1, `creativePhase = EDITING` — the ordinary state of the
+    // ASSIGNED-editor rail. It is not matched by either fragment above
+    // (`NOT_EDIT_GATED_WHERE` only ever matches `autoEdit: true`; the pool arm
+    // creates neither an autoEdit request nor this phase), so this sweep
+    // re-enqueued a post sitting with an editor once a MINUTE for the whole
+    // turnaround, the worker refused it every time, and the creator's Activity
+    // list grew ~2,880 WARN lines a day — one of them ("Publishing now.") false.
+    // Same non-stranding argument as the pool arm: EDITING is left by the
+    // editor's FINISH, so the row re-enters this sweep on the next tick.
+    AND: [
+      NOT_EDIT_GATED_WHERE,
+      NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+      NOT_OUT_AT_EDITOR_WHERE,
+    ],
   };
   const overdue = await prisma.scheduledPost.findMany({
     where: publishableWhere,
@@ -448,6 +468,10 @@ export async function recoverOverdueScheduledPosts(
       videoId: true,
       premiumRail: true,
       campaignId: true,
+      // Only for the in-loop re-check below — the WHERE above already excludes
+      // this phase; the column is read again because the window read and the
+      // CAS are not one transaction.
+      creativePhase: true,
     },
   });
 
@@ -495,6 +519,13 @@ export async function recoverOverdueScheduledPosts(
         continue;
       }
     }
+
+    // ⛳ THE SAME QUESTION, ASKED AGAIN AT CLAIM TIME. `publishableWhere`
+    // excludes an editor-held row, but that read and the CAS below are not one
+    // transaction: a post handed to an editor in between would still be
+    // re-enqueued, and the worker would refuse it. Defence in depth, one row's
+    // worth of already-selected data, no extra query.
+    if (isOutAtEditor(post)) continue;
 
     const won = await reEnqueueScheduledPublish({
       postId: post.id,
@@ -588,6 +619,35 @@ export async function recoverOverdueScheduledPosts(
   });
   const overdueDays = Math.round(MAX_OVERDUE_MS / (24 * 60 * 60 * 1000));
   if (skippedAncientPublishable > 0) {
+    // ⛳ TELL THE PERSON WHOSE VIDEO IT IS, not only the operator (publishing-12).
+    // This branch has always raised SCHEDULED_POSTS_STRANDED for an admin while
+    // the creator's post detail still read SCHEDULED with a date a week in the
+    // past and the planner still filed the row under "UP NEXT" — a finished
+    // video that will never publish, presented as still coming.
+    //
+    // BOUNDED THREE WAYS so a backlog can never become a mail-out: a
+    // `SWEEP_BATCH`-capped read, `notifyCreatorPostStranded`'s permanent
+    // per-post dedupe key (one message per post, ever, not per tick), and a
+    // fail-soft per row so one bad address cannot stop the alert below from
+    // being raised. Oldest-first: the newest rows arrive here on a later tick
+    // and are still ahead of the dedupe key, so nothing is skipped.
+    const strandedRows = await prisma.scheduledPost.findMany({
+      where: ancientPublishableWhere,
+      orderBy: { scheduledAt: "asc" },
+      take: SWEEP_BATCH,
+      select: { id: true, userId: true },
+    });
+    for (const row of strandedRows) {
+      await notifyCreatorPostStranded({
+        userId: row.userId,
+        scheduledPostId: row.id,
+      }).catch((e) =>
+        console.error(
+          `[scheduled-recovery] could not tell ${row.userId} that post ${row.id} is stranded:`,
+          e instanceof Error ? e.message : e,
+        ),
+      );
+    }
     // Both-ends sample: the ancient-publishable set is ancient-only and
     // monotonically growing, so a post that becomes stranded TODAY is its NEWEST
     // member — an oldest-first `take` would bury it forever (see sampleBothEnds).

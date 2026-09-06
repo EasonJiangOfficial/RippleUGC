@@ -55,7 +55,30 @@ function TrialGateContent({
   const pathname = usePathname();
   const planStatus = usePlanStatus();
 
-  const gated = status === "authenticated" && role !== "BRAND";
+  /**
+   * ⛔ THE EDITOR WORKSPACE IS NEVER TRIAL-GATED.
+   *
+   * `POST /api/auth/register` mints the 7-day MAX creator trial for EVERY new
+   * account, with no branch on the arrival path — including one created from
+   * /editors → /become-editor. Seven days later `needsDecision` flips and this
+   * gate redirected every /editor/** route to /pricing/decide, on every
+   * navigation: an approved editor holding claimed jobs could not deliver them
+   * (so they forfeited), could not open /editor/earnings, and could not request
+   * a withdrawal, until they bought a CREATOR subscription they never asked for.
+   *
+   * Money owed to somebody is not a paywall lever, and delivering work already
+   * claimed is not a creator feature. So the wall is scoped by PATH rather than
+   * by lifting `needsTrialDecision` itself: an editor who ALSO uses the creator
+   * product still meets the decision on the creator surfaces, which is the
+   * behaviour the pricing wall exists for. Whether an editor account should
+   * carry a creator trial at all is the register route's question, not this
+   * component's.
+   */
+  const inEditorWorkspace =
+    pathname === "/editor" || (pathname?.startsWith("/editor/") ?? false);
+
+  const gated =
+    status === "authenticated" && role !== "BRAND" && !inEditorWorkspace;
   const needsDecision =
     planStatus.phase === "resolved" && planStatus.data?.needsDecision === true;
 

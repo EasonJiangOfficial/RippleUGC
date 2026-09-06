@@ -92,6 +92,39 @@ export function isOutAtEditor(row: { creativePhase?: string | null }): boolean {
 }
 
 /**
+ * The Prisma mirror of the INVERSE of {@link isOutAtEditor} — "this row is NOT
+ * out at the assigned editor". Spread into any statement that must not act on
+ * a row the publish worker is guaranteed to refuse for reason 1.
+ *
+ * ⛳ WHY IT EXISTS (publishing-06 / workers-crons-C1). `recoverOverdueScheduledPosts`
+ * excluded exactly two edit-hold classes — `NOT_EDIT_GATED_WHERE` (which only
+ * ever matches `autoEdit: true`) and `NO_OPEN_PAID_EDIT_REQUEST_WHERE` (reason
+ * 3, the Ripple pool). Reason 1 — the ORDINARY state of the assigned-editor
+ * rail — had no predicate there, so an overdue post sitting with an editor was
+ * CAS-swapped and re-enqueued on EVERY 60-second tick, the worker refused it
+ * every time, and each round trip wrote TWO creator-visible WARN PostLog rows:
+ * ~2,880 lines a day, for the whole length of the editor's turnaround, one of
+ * them ("Re-enqueued publish job … Publishing now.") false. The pool arm got
+ * this fix on 2026-09-05; the assigned-editor arm did not. Both rails ship at
+ * launch (owner, 2026-09-04).
+ *
+ * IT CANNOT STRAND, for the same reason the pool exclusion cannot: EDITING is
+ * not terminal. The editor's FINISH is the single writer of FEEDBACK
+ * (lib/editor/workflow.ts) and it leaves this phase, so the row re-enters the
+ * sweep on the very next tick. `creativePhase` is non-nullable in the schema
+ * (`CreativePhase @default(NOT_STARTED)`), so a plain `not` needs no null arm.
+ *
+ * ⚠️ REASON 2 IS DELIBERATELY NOT HERE, and cannot be. `hasUnacceptedEdit`
+ * compares TWO COLUMNS (`videoId !== editedVideoId`), which no Prisma
+ * `where` can express — it stays a code-side predicate only.
+ */
+export const NOT_OUT_AT_EDITOR_WHERE = Object.freeze({
+  // `as const` keeps the literal type: an object-literal property would widen
+  // "EDITING" to `string`, which Prisma's CreativePhase enum filter rejects.
+  creativePhase: { not: EDITOR_HOLD_PHASE } as const,
+}) satisfies Prisma.ScheduledPostWhereInput;
+
+/**
  * Reason 2 — the editor delivered a cut and it is NOT what this post would
  * publish. Null `editedVideoId` (no editor, or the delivery was dismissed)
  * is never held.

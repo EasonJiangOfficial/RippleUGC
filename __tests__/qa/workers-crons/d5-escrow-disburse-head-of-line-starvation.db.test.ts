@@ -106,7 +106,15 @@ describe("D5 escrow-disburse: 50 permanently-OPEN reservations pin the window", 
     for (let tick = 0; tick < 3; tick++) {
       const r = await runEscrowDisburseTick();
       seen.push(r.results.map((x) => x.payCycleId));
-      expect(r.scanned).toBe(STUCK); // the tick reports full coverage every time
+      // ⛳ MOVED TO THE RULING, 2026-09-06. This asserted `scanned === STUCK` on
+      // EVERY tick — the docblock above names that exact figure as the second
+      // half of the defect ("the tick still reports scanned: 50, processed: 50
+      // — a heartbeat that reads like full coverage"), so pinning it would have
+      // required keeping it. The fix rotates the window across passes, so a
+      // tick's `scanned` is now how many rows it genuinely looked at (50, then
+      // the 1 nobody had reached, then 50 again as the pass resets) and
+      // `deferred` says how many it deliberately stepped over.
+      expect(r.scanned + r.deferred).toBeGreaterThanOrEqual(STUCK);
     }
     const stillOpen = await prisma.escrowReservation.count({
       where: { brandId, status: "OPEN" },

@@ -54,7 +54,20 @@ export interface StepPartnerCallProps {
 }
 
 interface BoostPreviewSlice {
-  blockedReason: string | null;
+  /**
+   * ⛳ THE FIELD THAT CARRIES THE FACT. Read `partnerCallRequired`, NEVER
+   * `blockedReason === "PARTNER_CALL_REQUIRED"`.
+   *
+   * That refusal was REMOVED from `BoostRefusalReason` on 2026-08-31 with the
+   * gate itself (owner: *"that shoudlnt be a thing"* — see the tombstone in
+   * app/api/campaigns/[id]/boost/route.ts's REFUSAL_STATUS). No code path can
+   * emit it any more, so a step branching on it read `callRequired` as
+   * PERMANENTLY FALSE and told every brand-new creator their partner call was
+   * "marked as booked" — while the honest copy AND the "Open the booking
+   * calendar" link lived in the other arm of the same ternary, so the creator
+   * was never given a way to book the call that attaches their accounts.
+   */
+  partnerCallRequired: boolean;
   partnerCallBookingUrl?: string | null;
 }
 
@@ -83,8 +96,10 @@ export function StepPartnerCall({
           return;
         }
         const body = (await res.json()) as { bookingUrl?: string | null };
+        // The JOIN wizard commits nothing until Finish, so there is no deal to
+        // ask about: the call is by definition still ahead of this creator.
         setPreview({
-          blockedReason: "PARTNER_CALL_REQUIRED",
+          partnerCallRequired: true,
           partnerCallBookingUrl: body.bookingUrl ?? null,
         });
         return;
@@ -97,9 +112,9 @@ export function StepPartnerCall({
         setPreview(null);
         return;
       }
-      const body = (await res.json()) as BoostPreviewSlice;
+      const body = (await res.json()) as Partial<BoostPreviewSlice>;
       setPreview({
-        blockedReason: body.blockedReason ?? null,
+        partnerCallRequired: body.partnerCallRequired === true,
         partnerCallBookingUrl: body.partnerCallBookingUrl ?? null,
       });
     } catch {
@@ -114,7 +129,7 @@ export function StepPartnerCall({
     void load();
   }, [load]);
 
-  const callRequired = preview?.blockedReason === "PARTNER_CALL_REQUIRED";
+  const callRequired = preview?.partnerCallRequired === true;
   const attested = preview !== null && !callRequired;
 
 

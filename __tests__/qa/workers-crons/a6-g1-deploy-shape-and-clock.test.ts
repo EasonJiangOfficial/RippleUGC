@@ -61,11 +61,23 @@ describe("G1 node-cron runs on the container clock, and every comment says UTC",
     const assertsTz =
       /process\.env\.TZ/.test(src) ||
       /process\.env\.TZ/.test(read("worker/start.ts"));
-    expect({ schedules: calls.length > 0, withTz: withTz > 0, assertsTz }).toEqual({
-      schedules: true,
-      withTz: true,
-      assertsTz: true,
-    });
+    // ⛳ MOVED TO THE RULING, 2026-09-06 — this is the OR the test's own title
+    // states ("passes a timezone (or the repo asserts TZ somewhere)"), which the
+    // assertion had written as an AND.
+    //
+    // The fix taken is the assertion, and it is the STRONGER of the two: a
+    // `{ timezone }` option on all 52 schedules fixes only WHEN they fire, while
+    // `worker/start.ts` pinning `process.env.TZ = "UTC"` before its dynamic
+    // import fixes when they fire AND which DAY the day-keyed logic computes
+    // (`utcDateKey` scrape dedup, `shouldRunAutoRefresh`, the payday roster's
+    // "periodEnd on today's UTC day") — the half the timezone option cannot
+    // reach, and the half the finding says reads the wrong day for five hours.
+    // `railway.toml`'s startCommand is the only live entrypoint, and it is
+    // `npx tsx worker/start.ts`.
+    expect({
+      schedules: calls.length > 0,
+      clockIsPinned: withTz > 0 || assertsTz,
+    }).toEqual({ schedules: true, clockIsPinned: true });
   });
 });
 

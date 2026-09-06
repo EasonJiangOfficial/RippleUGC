@@ -38,6 +38,7 @@ import {
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
 import { openAsrMeter, type AsrMeter } from "@/lib/inspiration/asr-budget";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
+import { withCronLock } from "@/lib/cron-lock";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -726,15 +727,45 @@ popularCreatorEnrichWorker.on("failed", (job, err) => {
   );
 });
 
-// Register the repeatable enrichment tick — clear stale schedulers first so a
-// changed interval (env var bump) takes effect on next deploy.
-(async () => {
-  try {
-    const repeatables =
-      await popularCreatorEnrichQueue.getRepeatableJobs();
-    for (const r of repeatables) {
+// Register the repeatable enrichment tick.
+//
+// ⛔ SINGLE-FLIGHT, AND REMOVE ONLY WHAT IS STALE.
+//
+// This was remove-ALL-then-add, unlocked, at module load. Two replicas booting
+// 200 ms apart both ran it; if the second died between the remove and the add
+// (a rolling deploy, an OOM, a SIGKILL) the queue was left with ZERO
+// repeatables, enrichment silently stopped until the next boot, and NOTHING
+// alerted — the heartbeats for these lanes are written by the enrich crons
+// themselves, so the gap erases its own signal.
+//
+// The rule worker/index.ts's `drive-watch-register` already states and follows:
+// registration is single-flight across replicas (a cron lock), it removes only
+// repeatables of THIS job name whose interval no longer matches, and it does
+// not re-add when a correct one already exists.
+//
+// TWO repeatables on ONE queue here (the enrich batch and the stray sweep), so
+// each is matched by its own job NAME as well as its interval — the old
+// remove-EVERYTHING form meant each add was, in effect, deleting the other.
+void withCronLock("popular-creator-enrich-repeatable-register", 5 * 60 * 1000, async () => {
+  const repeatables = await popularCreatorEnrichQueue.getRepeatableJobs();
+  const batch = repeatables.filter((r) => r.name === "enrich-batch");
+  const stray = repeatables.filter((r) => r.name === STRAY_SWEEP_JOB_NAME);
+  for (const r of batch) {
+    if (Number(r.every) !== ENRICH_INTERVAL_MS) {
       await popularCreatorEnrichQueue.removeRepeatableByKey(r.key);
     }
+  }
+  for (const r of stray) {
+    if (Number(r.every) !== STRAY_SWEEP_INTERVAL_MS) {
+      await popularCreatorEnrichQueue.removeRepeatableByKey(r.key);
+    }
+  }
+
+  if (batch.some((r) => Number(r.every) === ENRICH_INTERVAL_MS)) {
+    console.log(
+      "[popular-creator-enrich] Repeatable enrichment already registered — leaving in place",
+    );
+  } else {
     await popularCreatorEnrichQueue.add(
       "enrich-batch",
       {},
@@ -748,32 +779,37 @@ popularCreatorEnrichWorker.on("failed", (job, err) => {
         ENRICH_INTERVAL_MS / 60_000,
       )} min)`,
     );
-    // FINDING 1 fix — the low-frequency stray sweep, registered on the SAME
-    // queue as a second repeatable job (distinct name + jobId) so it shares
-    // this worker's single Redis connection and concurrency:1 serialization
-    // rather than standing up a whole new queue/worker for what is, at
-    // bottom, a periodic "find owed rows, hand them to the existing
-    // videoIds branch" tick. See STRAY_SWEEP_JOB_NAME's doc above.
-    await popularCreatorEnrichQueue.add(
-      STRAY_SWEEP_JOB_NAME,
-      {},
-      {
-        repeat: { every: STRAY_SWEEP_INTERVAL_MS },
-        jobId: STRAY_SWEEP_JOB_NAME,
-      },
-    );
-    console.log(
-      `[popular-creator-enrich] Repeatable stray sweep registered (every ${Math.round(
-        STRAY_SWEEP_INTERVAL_MS / 60_000,
-      )} min)`,
-    );
-  } catch (err) {
-    console.error(
-      "[popular-creator-enrich] Failed to register repeatable job:",
-      err,
-    );
   }
-})();
+
+  // The low-frequency stray sweep, on the SAME queue as a second repeatable
+  // (distinct name + jobId) so it shares this worker's single Redis connection
+  // and concurrency:1 serialization rather than standing up a whole new
+  // queue/worker. See STRAY_SWEEP_JOB_NAME's doc above.
+  if (stray.some((r) => Number(r.every) === STRAY_SWEEP_INTERVAL_MS)) {
+    console.log(
+      "[popular-creator-enrich] Repeatable stray sweep already registered — leaving in place",
+    );
+    return;
+  }
+  await popularCreatorEnrichQueue.add(
+    STRAY_SWEEP_JOB_NAME,
+    {},
+    {
+      repeat: { every: STRAY_SWEEP_INTERVAL_MS },
+      jobId: STRAY_SWEEP_JOB_NAME,
+    },
+  );
+  console.log(
+    `[popular-creator-enrich] Repeatable stray sweep registered (every ${Math.round(
+      STRAY_SWEEP_INTERVAL_MS / 60_000,
+    )} min)`,
+  );
+}).catch((err) => {
+  console.error(
+    "[popular-creator-enrich] Failed to register repeatable job:",
+    err,
+  );
+});
 
 console.log(
   "[popular-creator-enrich] Ready — listening for popular-creator-enrich jobs",

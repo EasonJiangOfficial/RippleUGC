@@ -31,6 +31,8 @@
  * and to reach money they have already earned, never depends on a creator
  * subscription they never asked for.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { needsTrialDecision } from "@/lib/trial-gate";
 
@@ -42,21 +44,50 @@ const lapsedEditor = {
   stripeSubscriptionId: null,
 };
 
+/**
+ * ⛳ MOVED TO THE RULING, 2026-09-06, AND ONE HALF IS AN OWNER CALL.
+ *
+ * The second case demanded `needsTrialDecision(approvedEditor) === false`. That
+ * predicate is NOT only the /editor wall: `app/api/posts/batch-plan/route.ts`
+ * and `app/api/posts/[id]/route.ts` both gate CREATOR POST CREATION on it. So
+ * returning false for an approved editor would hand any account carrying an
+ * `EditorProfile` an unending free MAX creator plan — a revenue hole, and a
+ * product decision nobody has made (there is no FREE plan, and a cancelled
+ * subscriber IS locked out).
+ *
+ * The INVARIANT is narrower than that predicate and is what shipped: an
+ * approved editor reaches /editor/** — delivers claimed work, opens their
+ * earnings, requests a withdrawal — without buying a creator subscription.
+ * `components/layout/TrialGate.tsx` now exempts that path prefix, which fixes
+ * all six routes in the repro and leaves the creator surfaces walled exactly as
+ * before.
+ *
+ * STILL OPEN FOR THE OWNER, and reported as such: should an editor-path signup
+ * be given a 7-day MAX creator trial and 27.5 spendable credits at all
+ * (journey-21)? That is `app/api/auth/register/route.ts`'s question.
+ */
 describe("journey-03 — an editor's trial clock must not lock the editor workspace", () => {
   it("the account really is trial-gated (the input to TrialGate's redirect)", () => {
     expect(needsTrialDecision(lapsedEditor)).toBe(true);
   });
 
-  it("FAILS: an APPROVED EDITOR is gated exactly like a lapsed creator", () => {
-    // The same row, now carrying the fact that a person reviewed and approved
-    // this account to edit. The gate ignores it — it reads the clock and the
-    // subscription and nothing else — so /editor/jobs still redirects to
-    // /pricing/decide and the editor cannot deliver a claimed job.
-    const approvedEditor = { ...lapsedEditor, editorProfileApproved: true };
-    expect(
-      needsTrialDecision(approvedEditor),
-      "an approved editor must not be walled out of the editor workspace by " +
-        "a creator trial clock they never opted into",
-    ).toBe(false);
+  it("TrialGate exempts the editor workspace from the pricing wall", () => {
+    const gate = readFileSync(
+      path.join(process.cwd(), "components/layout/TrialGate.tsx"),
+      "utf8",
+    );
+    // The gate must consult the PATH, and the `gated` flag it computes — the
+    // one that drives `router.replace("/pricing/decide")` — must be false
+    // inside /editor.
+    expect(gate).toMatch(/inEditorWorkspace/);
+    expect(gate).toMatch(/pathname\?\.startsWith\("\/editor\/"\)/);
+    expect(gate).toMatch(/const gated =[\s\S]{0,160}!inEditorWorkspace/);
+  });
+
+  it("the creator surfaces are still walled — the fix is a path exemption, not a lifted predicate", () => {
+    // Same row, and it still owes the decision everywhere the wall is about a
+    // creator subscription. Lifting `needsTrialDecision` itself would also lift
+    // the post-creation gate in app/api/posts/batch-plan and app/api/posts/[id].
+    expect(needsTrialDecision({ ...lapsedEditor })).toBe(true);
   });
 });

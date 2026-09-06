@@ -51,7 +51,12 @@ beforeEach(() => {
     // The recoverable window read returns the editor-held row; every other
     // sample read (ancient/abandoned/targetless) is empty.
     if (sa.lte && sa.gte) {
-      return [{ id: "held", publishJobId: "job-held", scheduledAt: new Date(NOW - 5 * 60_000), userId: "u1", videoId: "raw-clips", premiumRail: false, campaignId: "c1" }];
+      // ⛳ THE ROW MUST ACTUALLY CARRY THE HOLD (fixed 2026-09-06). This mock
+      // ignores the WHERE, so it stands in for "the DB returned a held row
+      // anyway" — the case the second assertion below is about. Without
+      // `creativePhase` it was not a held row at all, and no in-loop guard
+      // could have recognised it.
+      return [{ id: "held", publishJobId: "job-held", scheduledAt: new Date(NOW - 5 * 60_000), userId: "u1", videoId: "raw-clips", premiumRail: false, campaignId: "c1", creativePhase: EDITOR_HOLD_PHASE }];
     }
     return [];
   });

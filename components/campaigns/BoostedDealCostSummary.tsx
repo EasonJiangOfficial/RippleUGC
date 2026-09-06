@@ -85,21 +85,33 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
    */
   const eligible =
     planKnown && isExternalHandoffPlan(plan) && balance?.metered === true;
-  const included = planKnown ? includedBoostedCampaigns(plan) : 0;
 
-  // How many included slots are already spent. `null` until it lands; the badge
-  // falls back to the plain entitlement rather than showing a wrong figure. A
-  // failure is silent on purpose: this is a label, not a gate.
+  // How many included slots are already spent, AND how many there are.
+  // `null` until they land. A failure is silent on purpose: this is a label,
+  // not a gate.
   const [usedIncluded, setUsedIncluded] = useState<number | null>(null);
+  const [entitledCount, setEntitledCount] = useState<number | null | undefined>(
+    undefined,
+  );
   useEffect(() => {
     let live = true;
     void (async () => {
       try {
         const res = await fetch("/api/campaigns/boosted-picker", { cache: "no-store" });
         if (!res.ok) return;
-        const body = (await res.json()) as { usedIncluded?: unknown };
-        if (live && typeof body.usedIncluded === "number") {
+        const body = (await res.json()) as {
+          usedIncluded?: unknown;
+          entitledCount?: unknown;
+        };
+        if (!live) return;
+        if (typeof body.usedIncluded === "number") {
           setUsedIncluded(body.usedIncluded);
+        }
+        // `null` on the wire is UNLIMITED, never "unknown" — see
+        // `includedCountForWire`. `undefined` (this state's initial value) is
+        // the only "not answered yet".
+        if (typeof body.entitledCount === "number" || body.entitledCount === null) {
+          setEntitledCount(body.entitledCount);
         }
       } catch {
         /* label only */
@@ -109,6 +121,31 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
       live = false;
     };
   }, []);
+
+  /**
+   * ⛳ THE NUMBER A PURCHASE SURFACE SHOWS IS THE NUMBER THE CHARGE PATH
+   * ENFORCES — so read the SERVER's entitlement, not the plan table.
+   *
+   * This used to be `includedBoostedCampaigns(plan)`: the plan TABLE, with the
+   * trial's EFFECTIVE plan (MAX). A trialing creator was therefore told
+   * "3 left of 3 included" on step 1 of the boosted wizard and again on the
+   * step 7 review, walked all seven steps for a second deal, and was refused at
+   * the end with `TRIAL_BOOST_CAP` — because the enforced allowance is
+   * `boostedCampaignEntitlement(plan, 0, !trialFunded)`, clamped to
+   * `TRIAL_BOOSTED_CAMPAIGN_CAP` (1). The client cannot compute that: `trialFunded`
+   * is a server fact. `/api/campaigns/boosted-picker` already answers with the
+   * clamped figure as `entitledCount`, and this component was already calling
+   * it — so this is the SAME request, reading the field it should have read.
+   *
+   * Before it lands, fall back to the plan table (`undefined`), which is the
+   * previous behaviour and never blanks the chip mid-load.
+   */
+  const included =
+    entitledCount === undefined
+      ? planKnown
+        ? includedBoostedCampaigns(plan)
+        : 0
+      : (entitledCount ?? Infinity);
 
   if (!planKnown || !eligible) return null;
 

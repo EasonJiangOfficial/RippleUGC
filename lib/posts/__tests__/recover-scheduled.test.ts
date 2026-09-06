@@ -278,7 +278,10 @@ import {
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { hashIdSet } from "@/lib/alerts/unchanged-set-suppression";
 import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
-import { NO_OPEN_PAID_EDIT_REQUEST_WHERE } from "@/lib/posts/editor-hold";
+import {
+  NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+  NOT_OUT_AT_EDITOR_WHERE,
+} from "@/lib/posts/editor-hold";
 
 const NOW = new Date("2026-06-13T12:00:00.000Z").getTime();
 
@@ -949,10 +952,18 @@ describe("recoverOverdueScheduledPosts", () => {
     // The alert's id SAMPLE is now TWO findMany reads (oldest-first + newest-first),
     // BOTH publishability-filtered, with `take`s that sum to ALERT_SAMPLE_IDS and
     // `select: { id, scheduledAt }` (scheduledAt feeds the age-spread context).
+    // ⚠️ THREE `scheduledAt.lt` reads now, not two (2026-09-06). The stranded
+    // branch also reads the rows themselves so it can TELL THE CREATOR whose
+    // finished video will never publish — previously it raised
+    // SCHEDULED_POSTS_STRANDED for an operator and wrote nothing to the person
+    // whose post it is. That read is identified by its own `select`
+    // ({ id, userId }); the two ALERT SAMPLE reads are the ones selecting
+    // `scheduledAt`, and only those are asserted below.
     const sampleCalls = mocks.prisma.scheduledPost.findMany.mock.calls.filter(
       (c) =>
         c[0].where.scheduledAt?.lt !== undefined &&
-        c[0].where.scheduledAt?.gte === undefined,
+        c[0].where.scheduledAt?.gte === undefined &&
+        c[0].select?.scheduledAt === true,
     );
     expect(sampleCalls).toHaveLength(2);
     for (const [c] of sampleCalls) {
@@ -1722,9 +1733,19 @@ describe("auto-edit gated posts are never dragged onto the publish queue", () =>
     // of the shared constants is that the exclusion here and the predicates the
     // worker evaluates describe one set.
     expect(recoverableCall![0].where.plannedEditRequests).toBeUndefined();
+    // ⚠️ MOVED AGAIN 2026-09-06: a THIRD fragment joined them,
+    // `NOT_OUT_AT_EDITOR_WHERE` (editor-hold reason 1, `creativePhase =
+    // EDITING` — the ordinary state of the ASSIGNED-editor rail). Neither of
+    // the first two matched it, so this sweep re-enqueued a post sitting with
+    // an editor every 60 s, the worker refused it every time, and the
+    // creator's Activity list grew two WARN rows a minute for the whole
+    // turnaround. It is NOT keyed on `plannedEditRequests`, so it could have
+    // been spread — it is in `AND` with its siblings so the three read as one
+    // list of "holds the worker will refuse".
     expect(recoverableCall![0].where.AND).toEqual([
       NOT_EDIT_GATED_WHERE,
       NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+      NOT_OUT_AT_EDITOR_WHERE,
     ]);
   });
 
