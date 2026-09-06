@@ -56,6 +56,7 @@ import {
   Camera,
   X,
   Map as MapIcon,
+  PlayCircle,
   RotateCcw,
   Pencil,
 } from "lucide-react";
@@ -68,6 +69,7 @@ import {
 } from "@/components/settings/SettingsLayout";
 import { SettingsCardHeader } from "@/components/settings/SettingsCardHeader";
 import { PLAN_BILLING_HREF } from "@/lib/plan/refusal-action";
+import { CREATOR_ROADMAP_PATH } from "@/lib/creator/onboarding-roadmap-shared";
 
 interface UserProfile {
   id: string;
@@ -762,13 +764,54 @@ export function CreatorSettingsSections() {
           </Button>
         </div>
 
+        {/* ── Onboarding videos ─────────────────────────────────────────
+            Owner, 2026-09-06: *"You should be able to dismiss it. This page
+            should not stay there. Videos will always be in settings."*
+
+            ⚠️ ALWAYS RENDERED, dismissed or not — "always in settings" is the
+            sentence, and a door that only appears after you have used the
+            dismiss button is not always. It is also the sentence the
+            completion card on /roadmap now points at by name, so it must be
+            here for every creator who reads that card BEFORE pressing.
+
+            ⛳ THE VIDEOS THEMSELVES LIVE ON THE STEP ROWS (`CreatorStepVideo` /
+            `CreatorStepMediaBlock`), and their play URLs are minted per request
+            by `GET /api/creator/onboarding-roadmap/steps/[stepId]/video/play`,
+            which REFUSES a locked step. Re-hosting the players here would need
+            a second consumer of that route and a second copy of the lock rule;
+            this is one link to the surface that already has both. `/roadmap`
+            renders for a dismissed creator on purpose — see
+            `creatorRoadmapHidden`, which hides the NAV ROW and never the page.
+
+            ⛔ IT DOES NOT CLEAR THE STAMP. Watching a video is not the same
+            request as putting the page back in the nav; that is the row below,
+            and conflating them would re-add a row the creator removed every
+            time they wanted to re-watch something. */}
+        <div className="mt-4 flex items-center justify-between gap-3 border-t border-themed pt-4">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-themed">Onboarding videos</p>
+            <p className="mt-0.5 text-xs text-themed-muted">
+              Every onboarding video stays here. Re-watch any of them any time.
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="shrink-0"
+            data-testid="settings-onboarding-videos"
+            onClick={() => router.push(CREATOR_ROADMAP_PATH)}
+          >
+            <PlayCircle className="mr-2 h-4 w-4 shrink-0" />
+            Watch videos
+          </Button>
+        </div>
+
         {/* ── Bring onboarding back ─────────────────────────────────────
             Owner, 2026-08-28: *"after onboaridng is put away the onboarding
-            page sho8uld no longer show up"*. /roadmap now redirects a
-            dismissed creator to /dashboard, so the undo cannot live on that
-            page any more — the page IS the thing removed. It lives here,
-            beside "Replay Setup Guide", because this card is already where a
-            creator comes to re-open setup.
+            page sho8uld no longer show up"*, restated 2026-09-06. Putting it
+            away removes the Onboarding NAV ROW, so the undo cannot live behind
+            that row — it lives here, beside "Replay Setup Guide", because this
+            card is already where a creator comes to re-open setup.
 
             Only rendered once it has actually been put away: a "bring it
             back" button for something that never went away is noise.
@@ -798,7 +841,7 @@ export function CreatorSettingsSections() {
                 // Brings the Sidebar row back without a reload — only on an
                 // accepted write. See lib/onboarding/display-sync.ts.
                 if (res?.ok) notifyOnboardingDisplayChanged();
-                router.push("/roadmap");
+                router.push(CREATOR_ROADMAP_PATH);
               }}
             >
               <MapIcon className="mr-2 h-4 w-4 shrink-0" />

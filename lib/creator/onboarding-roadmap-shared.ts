@@ -663,6 +663,38 @@ export function creatorRoadmapPutAway(
 }
 
 /**
+ * Is the Onboarding NAV ROW hidden for this creator? The stamp AND a finished
+ * roadmap, never the stamp alone.
+ *
+ * ═══ WHY THE SECOND HALF IS NOT OPTIONAL ════════════════════════════════════
+ * Owner, 2026-09-06, against a 100% page: *"You should be able to dismiss it.
+ * This page should not stay there. Videos will always be in settings."*
+ *
+ * `creatorOnboardingBounce` sends an UNFINISHED creator to `/roadmap` on every
+ * navigation. The stamp is presentation and can outlive completion — dismiss at
+ * 100%, then disconnect every account, and `nextStep` is non-null again. Hiding
+ * the row on the stamp alone would put that creator on a destination with no
+ * entry point in their own nav, which is the 2026-08-31 ping-pong wearing a
+ * different hat. Requiring `!creatorOnboardingUnfinished` means the row comes
+ * BACK the moment the roadmap re-opens, from live data, with nothing to unset.
+ *
+ * ⛔ IT IS NOT A ROUTE GUARD, and `app/roadmap/page.tsx` deliberately does not
+ * read it. The page itself always renders — that is what makes Settings ->
+ * Setup Guide -> "Watch videos" a working door for a creator who put the row
+ * away, and what stops a dismissal from ever serving an empty `<main>` again.
+ */
+export function creatorRoadmapHidden(
+  roadmap:
+    | (Pick<CreatorOnboardingRoadmap, "display"> &
+        Pick<CreatorOnboardingRoadmap, "nextStep">)
+    | null
+    | undefined,
+): boolean {
+  if (!roadmap) return false;
+  return creatorRoadmapPutAway(roadmap) && !creatorOnboardingUnfinished(roadmap);
+}
+
+/**
  * Hang resolved material on a finished roadmap. Pure, and AFTER the build on
  * purpose: done/total/pct/trail/nextStep and the nav-rule cycle check must be
  * computed from steps whose meaning is settled. Material is presentation; it

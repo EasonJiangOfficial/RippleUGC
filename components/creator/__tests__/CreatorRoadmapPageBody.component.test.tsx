@@ -3,14 +3,17 @@
  * The onboarding page's behaviour: confetti ONCE when a finished creator comes
  * back (owner, 2026-08-26), and a page that is ALWAYS the roadmap.
  *
- * ⛳ THE "PUT AWAY" CASES MOVED TO THE 2026-09-04 RULING, not deleted. Owner:
- * *"everyone should get the onboarding roadmap page, people who are already
- * onboarded too"*, and the next day *"wheres onboarding in the nav bar"*. What
- * they used to assert — an empty container once put away — became a live blank
- * page the moment `app/roadmap/page.tsx` lost its redirect, because that
- * redirect was the early return's whole stated precondition. They now assert
- * the opposite, and the button they pressed is gone with the stamp's last job.
- * See `CreatorRoadmapPageBody`'s own docblock.
+ * ⛳ THE "PUT AWAY" CASES MOVED AGAIN, 2026-09-06, and neither move deleted the
+ * lesson before it. Owner, shown a 100%-complete page: *"You should be able to
+ * dismiss it. This page should not stay there. Videos will always be in
+ * settings."*
+ *
+ * So the button is back — but the 2026-09-05 assertion it once fought with
+ * STAYS, because that one was written from a browser drive: a dismissed creator
+ * must still be served the FULL roadmap, never the 106 characters of empty
+ * `<main>` that `if (dismissed) return null` produced. The two are compatible
+ * exactly one way, and that way is the design: dismissal hides the NAV ROW
+ * (`creatorRoadmapHidden`), never this page. See the component's own docblock.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -23,8 +26,9 @@ import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-
 vi.mock("../CreatorOnboardingRoadmapCard", () => ({
   CreatorOnboardingRoadmapCard: () => <div data-testid="roadmap-card" />,
 }));
-// Kept only so `next/navigation` resolves for anything this tree imports. The
-// page no longer navigates: there is nothing left to leave for.
+// The page LEAVES on an accepted dismissal, exactly as the editor's `putAway`
+// does — it still renders for a dismissed creator, so without the navigation
+// the press would look like it did nothing at all.
 const routerReplace = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: routerReplace, push: vi.fn(), refresh: vi.fn() }),
@@ -145,7 +149,7 @@ describe("CreatorRoadmapPageBody — put away hides NOTHING", () => {
    * the early return was not, so a green test went on green-lighting a page
    * that had stopped working.
    */
-  it("renders the FULL roadmap to a creator who put it away", () => {
+  it("renders the FULL roadmap to a creator who put it away, and offers no second press", () => {
     render(
       <CreatorRoadmapPageBody
         roadmap={roadmapFixture({ display: { celebrated: true, dismissed: true } })}
@@ -161,25 +165,53 @@ describe("CreatorRoadmapPageBody — put away hides NOTHING", () => {
     // the page a put-away creator was just given back is the defect this whole
     // case is about.
     expect(screen.queryByTestId("roadmap-course-link")).toBeNull();
+    // Already away: the button is spent, and a second press would re-stamp a
+    // column that is already set.
+    expect(screen.queryByTestId("roadmap-dismiss")).toBeNull();
   });
 
-  it("offers no put-away button at all — the stamp drives nothing a creator sees", () => {
-    // `roadmapDismissedAt` drove three things: this component's early return,
-    // the Sidebar row and the /roadmap redirect. The 2026-09-04 ruling deleted
-    // the last two, and the dashboard card never read it (it self-hides at
-    // `done >= total`). A button whose only effect was the blank page above is
-    // the defect, not the feature.
+  it("offers the put-away button at 100%, writes the stamp, and leaves", async () => {
+    // ⛳ MOVED FROM "offers no put-away button at all" (2026-09-05). Owner,
+    // 2026-09-06: *"You should be able to dismiss it."*
     render(
       <CreatorRoadmapPageBody
         roadmap={roadmapFixture({ display: { celebrated: true, dismissed: false } })}
       />,
     );
-    expect(screen.queryByTestId("roadmap-dismiss")).toBeNull();
-    expect(screen.queryByRole("button", { name: /put onboarding away/i })).toBeNull();
-    // Nothing is written either: the only PATCH this page still makes is the
-    // celebration stamp, and this fixture has already celebrated.
-    expect(fetchMock).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTestId("roadmap-dismiss"));
+
+    // ONE write, the display stamp, and it goes to the SERVER — the owner opens
+    // this on more than one device, so localStorage would not carry it.
+    await waitFor(() =>
+      expect(patchBodies()).toEqual([{ roadmapDismissed: true }]),
+    );
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/user/profile");
+    await waitFor(() => expect(routerReplace).toHaveBeenCalledWith("/dashboard"));
+  });
+
+  it("does NOT leave, and keeps the button, when the write is refused", async () => {
+    // Best effort means a failed PATCH costs a repeated press — never a
+    // dismissal the creator believes landed beside a nav row that never moved.
+    fetchMock.mockResolvedValue({ ok: false });
+    render(
+      <CreatorRoadmapPageBody
+        roadmap={roadmapFixture({ display: { celebrated: true, dismissed: false } })}
+      />,
+    );
+    await userEvent.click(screen.getByTestId("roadmap-dismiss"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(routerReplace).not.toHaveBeenCalled();
+    expect(screen.getByTestId("roadmap-dismiss")).toBeTruthy();
+  });
+
+  it("names SETTINGS as the videos' home, and never promises the page stays", () => {
+    // The retracted sentence, asserted gone by its own words: the copy that
+    // made the owner file this ruling said "This page stays here".
+    render(<CreatorRoadmapPageBody roadmap={roadmapFixture()} />);
+    const card = screen.getByTestId("roadmap-celebration").textContent ?? "";
+    expect(card).not.toMatch(/page stays here/i);
+    expect(card).toMatch(/settings/i);
+    expect(document.body.textContent ?? "").not.toMatch(/page stays here/i);
   });
 
   it("still shows the list to a DISMISSED creator whose roadmap re-opened", () => {

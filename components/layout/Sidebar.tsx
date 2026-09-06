@@ -78,6 +78,7 @@ import { PlanUpgradePrompt } from "@/components/layout/PlanUpgradePrompt";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import {
   CREATOR_ROADMAP_PATH,
+  creatorRoadmapHidden,
   navLockReason,
   type CreatorNavRules,
   type CreatorOnboardingStep,
@@ -905,29 +906,35 @@ export const SidebarContent = ({ onNavigate, onToggleCollapse, collapsed = false
        (owner 2026-09-03, *"limit the inspiration page to pro and max plan no
        lite"*) - only the CONSEQUENCE changed, from hide to grey. Nothing else
        in the repo reads the flag (grep: this file only). */
-    /* ⛔ THE ONBOARDING ROW IS NO LONGER FILTERED BY PUT-AWAY (2026-09-05).
-       Owner, shown the Max account's sidebar: *"wheres onboarding in the nav
-       bar"*, against his own V2 ruling of 2026-09-04: *"everyone should get the
-       onboarding roadmap page, people who are already onboarded too"*.
+    /* ⛳ THE ONBOARDING ROW GOES WHEN A FINISHED CREATOR PUTS IT AWAY
+       (2026-09-06). Owner, shown a 100%-complete page: *"You should be able to
+       dismiss it. This page should not stay there. Videos will always be in
+       settings."*
 
-       A `.filter` on `creatorRoadmapPutAway(creatorRoadmap)` stood here and
-       removed the row for any creator who had ever pressed "Put onboarding
-       away" — which by construction is every creator who FINISHED, i.e.
-       precisely the people the new ruling is about. The roadmap is a video
-       course now, not a wall, and a course you cannot navigate to is a course
-       nobody re-opens.
+       ⚠️ `creatorRoadmapHidden`, NOT `creatorRoadmapPutAway`. The bare stamp
+       stood here until 2026-09-05 and was deleted for a real reason — it hid
+       the row for a creator whose roadmap had RE-OPENED (dismiss at 100%, then
+       disconnect every account), i.e. one `creatorOnboardingBounce` is sending
+       back here on every navigation, with no row in their own nav to explain
+       it. The shared predicate ANDs the stamp with a finished roadmap, so that
+       creator gets the row back from live data with nothing to unset. That is
+       the whole difference between this filter and the one that was removed.
 
-       ⛳ THE STAMP ITSELF IS UNTOUCHED AND IS STILL NOT PROGRESS.
-       `User.roadmapDismissedAt`, `creatorRoadmapPutAway` and the "Bring
-       onboarding back" control in Settings all still exist; what changed is
-       that nothing hides a DESTINATION on the strength of them. The dashboard
-       card is unaffected either way — it self-hides at `done >= total` from the
-       live predicates alone (`CreatorOnboardingRoadmapCard`), which is a
-       different mechanism and always was.
+       ⛳ AND IT HIDES A ROW, NEVER THE DESTINATION. `/roadmap` still renders —
+       Settings -> Setup Guide -> "Watch videos" is the door the owner's third
+       sentence requires, and it must not lead to the empty `<main>` that a
+       hide-the-page rule produced on 2026-09-05.
+
+       Fails OPEN while `creatorRoadmap` is null (the hook has not answered
+       yet): never hide a destination on an unresolved read.
 
        ⚠️ It can never carry a padlock: `CREATOR_ROADMAP_PATH` is in
        `CREATOR_UNGATEABLE_PATHS`, so `applyOnboardingLock` below finds no rule
        naming it. */
+    .filter(
+      (item) =>
+        item.href !== CREATOR_ROADMAP_PATH || !creatorRoadmapHidden(creatorRoadmap),
+    )
     .map((item) => applyOnboardingLock(item, creatorRoadmap?.steps, creatorRoadmap?.navRules))
     /* THE PLAN LOCK - greyed, badged, and it OVERWRITES an onboarding reason.
        A row can be both (a LITE creator who has not connected an account), and
