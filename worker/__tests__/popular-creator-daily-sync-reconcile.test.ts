@@ -10,7 +10,7 @@
  * file only tests the WIRING: is it called, when, and does its result
  * surface on runDailySync's return value.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 
 const {
   prismaMock,
@@ -87,7 +87,9 @@ vi.mock("@/lib/inspiration/connected-account-popular-sync", () => ({
     reconcileMock(...args),
 }));
 
-import { runDailySync } from "../popular-creator-daily-sync";
+import { runDailySync,
+  popularCreatorDailySyncRepeatableRegistration,
+} from "../popular-creator-daily-sync";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -158,4 +160,25 @@ describe("runDailySync — connected-account reconcile wiring", () => {
     // The tick still completed normally (no throw escaping runDailySync).
     expect(result.errors).toBe(0);
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing this worker module starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it on a busy box;
+ * that is why every importer gets this, not just the one that happened to fail.
+ *
+ * Not a sleep and not a retry: the promise IS the work, so awaiting it is
+ * deterministic.
+ */
+beforeAll(async () => {
+  await popularCreatorDailySyncRepeatableRegistration;
 });

@@ -217,7 +217,31 @@ trendEnrichWorker.on("failed", (job, err) => {
 // repeatables of THIS job name whose interval no longer matches, and it does
 // not re-add when a correct one already exists — so a healthy schedule is never
 // flapped and a lock we lose costs nothing.
-void withCronLock("trend-enrich-repeatable-register", 5 * 60 * 1000, async () => {
+// ⛳ EXPORTED, NOT `void`ed (2026-09-06) — the same change made to
+// worker/trend-ingest.ts, for the same measured reason. This promise settles
+// AFTER a test that imports this module has finished, and its console.log then
+// fires into a closing worker:
+//
+//   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+//   "onUserConsoleLog" was pending
+//
+// — ZERO failed tests and exit 1. The post-merge canary calls that `teardown`
+// and does not page, but the push gate decides on the child's real exit code
+// (correctly — its whole premise is that proof cannot come from parsed text),
+// so a push is REFUSED for a run in which nothing failed. Measured here as
+// `Tests 42858 passed | 0 failed` -> `test-gate: RED`.
+//
+// Production is unchanged: same tick, same lock, same catch. The export only
+// gives a test something to await.
+//
+// ⚠️ NOT A FIX FOR THE STANDING GAP — this still runs ONCE at module load with
+// nothing to retry it, and `withCronLock` fails CLOSED on a Redis error, so a
+// blip during boot leaves these repeatables unregistered until the next deploy.
+// See the launch audit's background lane.
+export const trendEnrichRepeatableRegistration = withCronLock(
+  "trend-enrich-repeatable-register",
+  5 * 60 * 1000,
+  async () => {
   const repeatables = await trendEnrichQueue.getRepeatableJobs();
   const mine = repeatables.filter((r) => r.name === "enrich-batch");
   for (const r of mine) {

@@ -12,7 +12,7 @@
  * meter.settle(); }` in enrichClaimedVideo and this test flips RED — the
  * reservation is then leaked (no `zrem`), so the refund assertion fails.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
 
 const redisMock = vi.hoisted(() => ({
   zadd: vi.fn(),
@@ -78,7 +78,9 @@ vi.mock("@/lib/inspiration/enrich-error-classifier", () => ({
   classifyEnrichError: vi.fn(() => ({ terminal: false, reason: "" })),
 }));
 
-import { enrichClaimedVideo, type ClaimedRow } from "../popular-creator-enrich";
+import { enrichClaimedVideo, type ClaimedRow,
+  popularCreatorEnrichRepeatableRegistration,
+} from "../popular-creator-enrich";
 import { enrichVideo } from "@/lib/inspiration/enrich";
 import { markVideoTerminal } from "@/lib/inspiration/enrichment-batch-run";
 import { asrBudgetKey } from "@/lib/inspiration/asr-budget";
@@ -147,4 +149,25 @@ describe("popular-creator-enrich — per-row finally settles the ASR reservation
     // can finalise.
     expect(markVideoTerminal).toHaveBeenCalledWith("pcv-1");
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing this worker module starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it on a busy box;
+ * that is why every importer gets this, not just the one that happened to fail.
+ *
+ * Not a sleep and not a retry: the promise IS the work, so awaiting it is
+ * deterministic.
+ */
+beforeAll(async () => {
+  await popularCreatorEnrichRepeatableRegistration;
 });
