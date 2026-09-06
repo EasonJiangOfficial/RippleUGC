@@ -167,6 +167,8 @@ export async function getEditorTaxFormStatus(
   const usPerson = account.usPerson;
   const allowed = usPerson === null ? [] : allowedTaxFormTypes(usPerson);
   const filed = filedRow ? toView(filedRow) : null;
+  const filedFormMismatch =
+    filed !== null && allowed.length > 0 && !allowed.includes(filed.formType);
 
   return {
     usPerson,
@@ -177,9 +179,29 @@ export async function getEditorTaxFormStatus(
     // BOTH halves are required. A form with no residency answer is a document
     // nobody decided was the right one; a residency answer with no form is a
     // claim with no certificate behind it.
-    satisfied: usPerson !== null && filed !== null,
-    filedFormMismatch:
-      filed !== null && allowed.length > 0 && !allowed.includes(filed.formType),
+    //
+    // ═══ AND THE FORM HAS TO BE THE RIGHT ONE — editing-assignment-08 ═════
+    //
+    // ⚠️ THIS OBJECT USED TO REPORT `satisfied: true` AND `filedFormMismatch:
+    // true` FOR THE SAME ROW, and the gate read only the first. An editor who
+    // filed a W9 and later answered "I am not a US person" passed the tax step
+    // and was admitted to claim: `getEditorTaxFormStatus` said satisfied, and
+    // `lib/editor/withdrawal.ts` reads the SAME field before authorising money
+    // out. The state is reachable from the product, not theoretical —
+    // `setEditorTaxResidency` (lib/editor/payout-account.ts) updates
+    // `usPerson` and deliberately does NOT supersede the certificate, so the
+    // answer can be changed after the form is filed.
+    //
+    // Payouts are off today (`EDITOR_PAYOUTS_ENABLED = false`), so no money has
+    // moved on a W9 held against a non-US person. That is the reason this is a
+    // MINOR and not the reason to leave it: the gate it feeds is the one that
+    // decides whether Ripple has the certificate it is legally holding.
+    //
+    // The owner's rule, 2026-08-14, is "a signed tax form OF THE REQUIRED TYPE
+    // before an editor may accept jobs or be paid" — one predicate, so the
+    // mismatch cannot be true while satisfied is.
+    satisfied: usPerson !== null && filed !== null && !filedFormMismatch,
+    filedFormMismatch,
   };
 }
 

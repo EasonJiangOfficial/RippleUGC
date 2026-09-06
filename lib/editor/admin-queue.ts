@@ -529,9 +529,18 @@ export async function repoolAdminEditEscalation(
       result.label ?? "Edit request re-opened",
     ).catch(() => undefined);
     if (result.creatorUserId) {
+      // editing-assignment-02/03 — an admin repool is not a missed deadline,
+      // and it is one of the two events that leave `reclaimCount` alone, so it
+      // needs its own discriminator or the NEXT return on this request is
+      // deduped into silence.
       await notifyCreatorRequestReturnedToPool(
         result.editRequestId,
         result.creatorUserId,
+        {
+          cause: "ADMIN_REPOOL",
+          actorUserId: adminUserId,
+          eventStamp: now.getTime(),
+        },
       ).catch(() => undefined);
     }
     if (result.loserUserId) {

@@ -95,8 +95,19 @@ export const marketplace = {
   // ── /editor/queue's marketplace section ──────────────────────────────────
   "claimed.heading": "Marketplace jobs",
   "claimed.loading": "Loading your marketplace jobs",
+  // ⚠️ THIS SENTENCE PROMISED THE OPPOSITE OF BOTH HALVES OF THE REAL RULE —
+  // editing-assignment-17. It read "Miss a deadline and the job goes back to
+  // the pool, refunded." Measured: missing the delivery deadline does NOTHING
+  // by itself — the CREATOR then chooses re-pool or refund
+  // (`repoolLateEditRequest` / `refundLateEditRequest`, lib/editor/requests.ts)
+  // — a re-pool keeps their credits SPENT, and if they choose nothing the 48h
+  // backstop CANCELS and refunds and never re-pools
+  // (`sweepAbandonedClaims`, whose `returnedToPool` is a hard 0). So the old
+  // copy told an editor the job would come back to the pool (it does not,
+  // automatically) and that the creator would be refunded (not if they
+  // re-pool). Editor-facing copy has to match the money rule.
   "claimed.deadlineNote":
-    "Miss a deadline and the job goes back to the pool, refunded.",
+    "Miss a deadline and the creator decides: reopen the job for another editor, or cancel it and take their credits back. Either way you lose the pay on it.",
   "claimed.empty": "You have not claimed any marketplace jobs.",
   "claimed.emptyLink": "Browse the open pool",
   "claimed.handBack": "Hand back",

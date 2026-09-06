@@ -548,8 +548,17 @@ function editorClaimReturnedCopy(
         title: opts.cancelled
           ? "Your claim expired: the job was cancelled"
           : "Your claim expired: the job went back to the pool",
+        // ⚠️ "It had already been re-offered once" USED TO BE HERE, AND IT WAS
+        // NEVER TRUE — editing-assignment-05. This sentence is only ever
+        // reached from `sweepAbandonedClaims`, and that sweep does not re-offer
+        // anything: `returnedToPool` is a hard-coded 0 and has been since
+        // 2026-08-15, when re-pooling a late job became the CREATOR's choice
+        // (`repoolLateEditRequest`). So the editor was told a re-offer had
+        // happened on a request whose `reclaimCount` was 0 and which nobody had
+        // ever seen but them. What actually happened is the grace period after
+        // the deadline ran out with no delivery and no creator decision.
         body: opts.cancelled
-          ? `The delivery window on ${label} ran out. It had already been re-offered once, so it was cancelled and the creator refunded.${opts.forfeit} This frees one of your active job slots.`
+          ? `The delivery window on ${label} ran out, and the creator did not ask for it to be re-opened, so it was cancelled and they were refunded.${opts.forfeit} This frees one of your active job slots.`
           : `The delivery window on ${label} ran out, so it is back in the pool for another editor.${opts.forfeit} You can claim it again, but so can anyone else. This frees one of your active job slots.`,
       };
     default: {
@@ -767,9 +776,75 @@ export async function notifyCreatorRequestDelivered(
  * credits move here (nothing was cancelled — Q14's OTHER creator message,
  * `notifyCreatorRequestCancelled`, owns that); this is purely informational.
  */
+/**
+ * WHY the job went back to the pool, from the CREATOR's seat.
+ *
+ * ⚠️ FOUR EVENTS, NOT ONE — editing-assignment-02. Until this existed there was
+ * ONE body for every caller and it said *"The editor who claimed X didn't
+ * deliver in time, so it's been reopened"*. That sentence is FALSE on three of
+ * the four paths: an editor who hands a job back twenty seconds after claiming
+ * it has missed nothing, an admin re-pooling an escalation is not a missed
+ * deadline either, and a creator who re-opened the job themselves is being told
+ * about their own decision as though it were news about the editor. A message
+ * that misdescribes why something happened is worse than no message.
+ */
+export type CreatorReturnedToPoolCause =
+  /** The editor handed it back with a reason (`releaseEditRequestByEditor`). */
+  | "EDITOR_RELEASE"
+  /** An admin re-pooled an escalation (`repoolAdminEditEscalation`). */
+  | "ADMIN_REPOOL"
+  /** The creator chose re-pool over a refund (`repoolLateEditRequest`). */
+  | "CREATOR_REPOOL"
+  /** A missed delivery deadline put it back. The historical default. */
+  | "DEADLINE";
+
+function creatorReturnedToPoolBody(
+  label: string,
+  cause: CreatorReturnedToPoolCause,
+): string {
+  switch (cause) {
+    case "EDITOR_RELEASE":
+      return `The editor who had ${label} handed it back, so it's been reopened for another editor to pick up. No credits were charged again.`;
+    case "ADMIN_REPOOL":
+      return `Ripple reopened ${label} for another editor to pick up. No credits were charged again.`;
+    case "CREATOR_REPOOL":
+      return `You reopened ${label} for another editor to pick up. No credits were charged again.`;
+    case "DEADLINE":
+      return `The editor who claimed ${label} didn't deliver in time, so it's been reopened for another editor to pick up. No credits were charged again.`;
+    default: {
+      const _exhaustive: never = cause;
+      return _exhaustive;
+    }
+  }
+}
+
 export async function notifyCreatorRequestReturnedToPool(
   editRequestId: string,
   creatorUserId: string,
+  opts: {
+    cause?: CreatorReturnedToPoolCause;
+    /**
+     * What makes this RETURN distinct from the last one — editing-assignment-03.
+     *
+     * ⚠️ `reclaimCount` ALONE IS NOT ENOUGH, and the module used to think it
+     * was. That column only moves when the ABANDON SWEEP re-offers a job, and
+     * the sweep stopped re-offering in 2026-08-15; a voluntary release and an
+     * admin repool deliberately leave it where it is
+     * (`releaseEditRequestByEditor`'s own docblock says so and gives the
+     * reason). So every return on one request derived the SAME key
+     * `…:<id>:0`, `Notification.dedupeKey` is globally `@unique`, and the
+     * SECOND return — after an admin repool, say, when the next editor also
+     * hands it back — wrote no notification and no outbox row at all. This
+     * function's docblock already named that exact failure as the bug it had
+     * fixed; it had fixed only the sweep's half of it.
+     *
+     * The caller passes what distinguishes ITS event, the same way
+     * `notifyEditorClaimReturned` takes `reclaimStamp`: the actor plus the
+     * moment. Omitted keeps the historical key byte-for-byte.
+     */
+    actorUserId?: string | null;
+    eventStamp?: number;
+  } = {},
 ): Promise<boolean> {
   try {
     const row = await prisma.editRequest.findUnique({
@@ -789,7 +864,7 @@ export async function notifyCreatorRequestReturnedToPool(
       type: "EDIT_REQUEST_RETURNED_TO_POOL",
       title: "Your edit request is back in the pool",
       body: truncate(
-        `The editor who claimed ${label} didn't deliver in time, so it's been reopened for another editor to pick up. No credits were charged again.`,
+        creatorReturnedToPoolBody(label, opts.cause ?? "DEADLINE"),
         200,
       ),
       linkUrl: creatorEditRequestLink(row.scheduledPostId),
@@ -806,7 +881,15 @@ export async function notifyCreatorRequestReturnedToPool(
       // back in the pool" would have been deduped into silence, and the creator
       // would be told nothing about a decision they had just made. The old
       // comment named this exact fix as the alternative; it is now the design.
-      dedupeKey: `edit-request-returned-to-pool:${editRequestId}:${row.reclaimCount}`,
+      // ⚠️ AND THE EVENT DISCRIMINATOR — editing-assignment-03. See `opts`.
+      dedupeKey: [
+        "edit-request-returned-to-pool",
+        editRequestId,
+        row.reclaimCount,
+        ...(opts.eventStamp !== undefined || opts.actorUserId
+          ? [opts.cause ?? "DEADLINE", opts.actorUserId ?? "-", opts.eventStamp ?? 0]
+          : []),
+      ].join(":"),
       skipEmail: true,
     });
     await sendCreatorRequestReturnedEmail({

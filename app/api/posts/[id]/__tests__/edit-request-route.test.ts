@@ -79,6 +79,7 @@ vi.mock("@/lib/editor/creator-session", () => ({
 }));
 
 import { GET } from "../edit-request/route";
+import { TRIAL_DURATION_MS } from "@/lib/trial-duration";
 
 const CREATOR = "u_creator";
 
@@ -256,15 +257,24 @@ describe("the free trial's subsidised-edit budget", () => {
     // A cancelled request refunded the credits and accrued NOTHING, so it did
     // not spend any of the subsidy. Asserted on the WHERE actually sent, not on
     // a returned number, because that clause is the entire rule.
-    db.creatorUser = {
-      stripeSubscriptionId: null,
-      trialEndsAt: new Date(Date.now() + 3 * 86_400_000),
-    };
+    //
+    // ⚠️ TWO MORE TERMS SINCE editing-intake-03, and this case grew to pin all
+    // three because they are ONE rule: what counts against the five is a
+    // request Ripple actually SUBSIDISED (`trialSubsidised`), raised during
+    // THIS trial (`createdAt >= trialEndsAt - 7d`), that was not cancelled.
+    // Without them, six edits a creator PAID FOR on PRO before a restored
+    // trial refused their first trial edit with "you have used all 5".
+    const trialEndsAt = new Date(Date.now() + 3 * 86_400_000);
+    db.creatorUser = { stripeSubscriptionId: null, trialEndsAt };
     await GET(req(), ctx);
 
     expect(db.countWhere).toEqual({
       creatorUserId: CREATOR,
       status: { not: "CANCELLED" },
+      trialSubsidised: true,
+      createdAt: {
+        gte: new Date(trialEndsAt.getTime() - TRIAL_DURATION_MS),
+      },
     });
   });
 });

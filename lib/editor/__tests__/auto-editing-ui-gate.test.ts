@@ -41,6 +41,14 @@ import type { Plan } from "@/lib/plan";
 // never cross onto main (see CLAUDE.md / the V2 epic).
 const PLANS: ReadonlyArray<Plan> = ["FREE", "PRO", "MAX", "ADMIN"];
 
+/**
+ * The plans the /editing surface is INCLUDED on (owner, 2026-09-04: *"Editing
+ * is only included in the Pro and Max plans."*; ADMIN runs the marketplace).
+ * `PLANS` above stays the full population for the cases that assert what is
+ * REFUSED; this is the population for the cases that assert what is ADMITTED.
+ */
+const EDITING_PLANS: ReadonlyArray<Plan> = ["PRO", "MAX", "ADMIN"];
+
 describe("canSeeAutoEditingUi — the eligibility answer plus one preference", () => {
   // RE-EXPRESSED from "is true exactly when an editor is assigned, and never
   // reads a plan". Reading a plan is no longer forbidden — it is REQUIRED, on
@@ -86,8 +94,15 @@ describe("the UI rule is STRICTLY NARROWER than the server rule", () => {
     }
   });
 
+  // ⚠️ NARROWED FROM `PLANS` TO THE EDITING PLANS (owner, 2026-09-04:
+  // *"Editing is only included in the Pro and Max plans."*). The property is
+  // unchanged and is the point of the case — server and client differ on ONE
+  // thing, the switch. What changed is the population it can be asserted over:
+  // `canUseEditing("FREE", true)` is now false (editing-intake-01), so a loop
+  // that includes FREE would be asserting the plan floor, not the divergence.
+  // FREE's own refusal is asserted two cases below.
   it("the two rules differ ONLY on the creator's own auto-editing switch", () => {
-    for (const plan of PLANS) {
+    for (const plan of EDITING_PLANS) {
       const allowed = canUseEditing(plan, true);
       expect(allowed).toBe(true);
       expect(canSeeAutoEditingUi(allowed, true)).toBe(true);
@@ -104,11 +119,23 @@ describe("the UI rule is STRICTLY NARROWER than the server rule", () => {
     expect(canSeeAutoEditingUi(allowed)).toBe(false);
   });
 
-  it("an assigned editor unlocks both, regardless of plan", () => {
-    for (const plan of PLANS) {
+  // ⚠️ WAS "an assigned editor unlocks both, REGARDLESS OF PLAN". That
+  // sentence is dead: owner, 2026-09-04, *"Editing is only included in the Pro
+  // and Max plans"* put a plan FLOOR under both arms, which is what
+  // editing-intake-01 measured (a LITE creator locked out of /editing and
+  // admitted by the HAND_OFF API). MOVED, not deleted — the assignment arm is
+  // still asserted to unlock BOTH rules, and the plans it does not unlock are
+  // now asserted beside it rather than left unstated.
+  it("an assigned editor unlocks both — on a plan that includes editing", () => {
+    for (const plan of EDITING_PLANS) {
       const allowed = canUseEditing(plan, true);
       expect(allowed).toBe(true);
       expect(canSeeAutoEditingUi(allowed)).toBe(true);
+    }
+    for (const plan of ["FREE", "LITE"] as const) {
+      const allowed = canUseEditing(plan, true);
+      expect(allowed).toBe(false);
+      expect(canSeeAutoEditingUi(allowed)).toBe(false);
     }
   });
 });

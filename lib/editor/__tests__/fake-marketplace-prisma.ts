@@ -1249,6 +1249,28 @@ export function createFakeMarketplacePrisma() {
         }
         return out;
       },
+      /**
+       * ADDED for editing-intake-05: `createEditRequest` attaches the
+       * ingredients a DUPLICATE submit carried to the request they belong to,
+       * instead of leaving them orphaned in the bucket until the 24h TTL sweep
+       * after telling the creator "sent".
+       *
+       * `skipDuplicates` is accepted and ignored, exactly as Postgres would
+       * treat it here: there is no unique index on (editRequestId,
+       * storagePath) — see the `ponytail:` note on `attachIngredientsOnDuplicate`.
+       */
+      async createMany({
+        data,
+      }: {
+        data: ReadonlyArray<Record<string, unknown>>;
+        skipDuplicates?: boolean;
+      }) {
+        for (const row of data) {
+          const id = nextId("era");
+          editRequestAssets.set(id, { id, ...row });
+        }
+        return { count: data.length };
+      },
     },
     // The credit delegates — the REAL engine runs against the REAL credit fake.
     creditAccount: creditDelegates.creditAccount,

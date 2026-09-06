@@ -136,15 +136,34 @@ describe("the editor's own status", () => {
     });
   });
 
-  it("flags a MISMATCH after the residency answer changes, without unfiling", async () => {
-    // The filed form still records what was true when it was filed — that is
-    // the point. It is a prompt to file the new one, not a block.
+  /**
+   * ⚠️ THE SECOND HALF OF THIS CASE REVERSED — editing-assignment-08.
+   *
+   * It used to assert `satisfied: true` alongside the mismatch, on the
+   * reasoning that *"the filed form still records what was true when it was
+   * filed … It is a prompt to file the new one, not a block."* The FILING half
+   * of that is right and is unchanged below: the certificate is NOT unfiled and
+   * the mismatch is still surfaced. The GATE half was wrong. `satisfied` is not
+   * a description of the row, it is the predicate the claim gate and
+   * `lib/editor/withdrawal.ts` both read, and the owner's rule (2026-08-14) is
+   * a signed tax form OF THE REQUIRED TYPE before an editor may accept jobs or
+   * be paid. An editor who declared "not a US person" with a W9 on file was
+   * claiming jobs on a certificate for the wrong regime, and the same field
+   * would have authorised the payment.
+   *
+   * The state is reachable from the product: `setEditorTaxResidency` updates
+   * `usPerson` and deliberately never supersedes the form.
+   */
+  it("a MISMATCH after the residency answer changes does NOT satisfy the gate, and does not unfile", async () => {
     db.editorTaxForm.findFirst.mockResolvedValue(FILED); // a W-8BEN
     account(true); // …but they now say they are a US person
     const status = await getEditorTaxFormStatus("ed_1");
     expect(status.filedFormMismatch).toBe(true);
-    expect(status.satisfied).toBe(true);
+    expect(status.satisfied).toBe(false);
     expect(status.requiredFormType).toBe("W9");
+    // NOT unfiled — the certificate and its date survive, so the editor is
+    // prompted to file the right one rather than losing the record of the old.
+    expect(status.filed).not.toBeNull();
   });
 
   it("does not flag a mismatch for the W-8BEN-E alternative", async () => {

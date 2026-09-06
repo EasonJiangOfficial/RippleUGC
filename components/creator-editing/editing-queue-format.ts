@@ -111,6 +111,26 @@ export interface EditingStateRow {
   readonly editRevisionCount?: number | null;
   /** `ScheduledPost.status`. Decides whether an ask is still open. */
   readonly status?: string | null;
+  /**
+   * ⚠️ THE ONE EDITING FACT THAT DOES NOT LIVE ON `ScheduledPost` —
+   * editing-intake-09.
+   *
+   * TRUE when this post has an `EditRequest` still out with the editors
+   * (AVAILABLE or CLAIMED). The pool HAND_OFF arm of `PATCH /api/posts/[id]`
+   * returns EARLY and deliberately leaves the row at `creativePhase: FILMING`
+   * with no marker, because the pool's rail is `EditRequest` and not the
+   * post's columns. Reading the row alone therefore made the board say
+   * "Not sent yet — Send clips to Ripple editors · 4 credits", with a live
+   * send button, over a job the creator had already paid for and a pool editor
+   * had already claimed.
+   *
+   * Rather than teach the pool arm to write planner columns it does not own,
+   * the READ joins the request: `app/api/creator/editing-queue/route.ts`
+   * selects the open requests and passes this flag in. Omitted/undefined keeps
+   * every existing caller (the planner slideout, the tests) on exactly the
+   * behaviour they had.
+   */
+  readonly hasLivePoolRequest?: boolean | null;
 }
 
 /**
@@ -192,6 +212,22 @@ export function resolveEditingState(
   // Clips are staged on the post but it has not gone anywhere. Without this
   // the material a creator dropped in would be invisible until they pressed
   // send, and a withdrawal would make a post vanish off the page entirely.
+  // ⛳ A LIVE POOL REQUEST OUTRANKS "Not sent yet" — editing-intake-09.
+  //
+  // BEFORE the staged branch, and that ORDER is the fix: the pool arm leaves
+  // the row FILMING with its clips still in the tray, so both conditions hold
+  // at once and whichever is read first decides what the creator is told. The
+  // paid, claimed job is the true one. AWAITING_EDITOR is the honest name for
+  // it (nobody has started; the card renders "with the editors") and it is a
+  // state the IN_PROGRESS tab already knows, so no new vocabulary is minted.
+  //
+  // ⚠️ ALSO the branch that puts BATCH rows on the board at all. A row planned
+  // by `POST /api/posts/batch-plan` is `NOT_STARTED` with its material on
+  // `EditRequestAsset`, so `editAssetCount` is 0 and every branch above and
+  // below dropped it — five paid jobs, 20 credits, and nothing on the page
+  // that names them.
+  if (open && row.hasLivePoolRequest === true) return "AWAITING_EDITOR";
+
   const staged =
     row.creativePhase === "NOT_STARTED" || row.creativePhase === "FILMING";
   if (open && staged && (row.editAssetCount ?? 0) > 0) return "READY_TO_SEND";

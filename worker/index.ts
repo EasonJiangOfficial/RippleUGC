@@ -6367,15 +6367,29 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
 if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   void safeWithCronLock("edit-request-timeout-sweep", 5 * 60 * 1000, async () => {
     const summary = await sweepEditRequestTimeouts();
+    // ⛳ EVERY CREDIT THIS TICK GAVE BACK IS ACCOUNTED FOR — editing-assignment-16.
+    //
+    // `reclaimedRefunds` is the stranded-refund pass: rows whose CANCEL
+    // committed while their REFUND did not, given back on a later tick
+    // (lib/editor/request-sweep.ts). It was in the summary and in NEITHER the
+    // log gate nor the line, with two consequences an operator has to unpick by
+    // hand:
+    //   · a tick that ONLY reclaimed logged nothing at all, so the one event
+    //     that means "a cancel/refund split actually broke" was invisible;
+    //   · a tick that also cancelled printed `refundedCredits` INFLATED by the
+    //     reclaim, with no term to explain it — "1 unclaimed-cancelled, 8
+    //     credits refunded" for a 4-credit job reads as a double refund.
     if (
       summary.cancelledUnclaimed > 0 ||
       summary.returnedToPool > 0 ||
       summary.cancelledAbandoned > 0 ||
+      summary.reclaimedRefunds > 0 ||
       summary.failed > 0
     ) {
       console.log(
         `[cron] edit-request-timeout-sweep: ${summary.cancelledUnclaimed} unclaimed-cancelled, ` +
           `${summary.returnedToPool} returned-to-pool, ${summary.cancelledAbandoned} abandoned-cancelled, ` +
+          `${summary.reclaimedRefunds} stranded-refunds-reclaimed, ` +
           `${summary.refundedCredits} credits refunded, ${summary.failed} failed`,
       );
     }

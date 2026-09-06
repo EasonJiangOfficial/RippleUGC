@@ -462,3 +462,78 @@ describe("the creator's seven badges are seven different badges", () => {
     );
   });
 });
+
+
+/**
+ * editing-intake-09 - A PAID POOL JOB IS NOT "Not sent yet".
+ *
+ * The pool rail writes NOTHING to `ScheduledPost`: the `ripple:pool` HAND_OFF
+ * arm of `PATCH /api/posts/[id]` returns early and deliberately leaves the row
+ * at `creativePhase: FILMING` with its clips still in the tray, because the
+ * pool's rail is `EditRequest`. Reading the row alone therefore satisfied the
+ * READY_TO_SEND branch, and the board offered to send - for 4 credits - a job
+ * the creator had already paid 4 credits for and a pool editor had claimed.
+ *
+ * A batch-planned row is the same defect from the other side: NOT_STARTED,
+ * material on `EditRequestAsset` rather than `PostEditAsset`, so
+ * `editAssetCount` is 0 and every branch dropped it - five paid jobs and
+ * nothing on the page that named them.
+ */
+describe("editing-intake-09 - a live pool request outranks 'Not sent yet'", () => {
+  const filmingWithClips = {
+    creativePhase: "FILMING",
+    status: "SCHEDULED",
+    editAssetCount: 1,
+    editorState: "NOT_STARTED",
+    videoId: "raw",
+    editedVideoId: null,
+    editRevisionCount: 0,
+  };
+
+  it("control - the SAME row with no live request is still READY_TO_SEND", () => {
+    expect(resolveEditingState(filmingWithClips)).toBe("READY_TO_SEND");
+  });
+
+  it("a FILMING row with a live pool request is AWAITING_EDITOR, never READY_TO_SEND", () => {
+    const state = resolveEditingState({ ...filmingWithClips, hasLivePoolRequest: true });
+    expect(state).not.toBe("READY_TO_SEND");
+    expect(state).toBe("AWAITING_EDITOR");
+  });
+
+  it("a batch-planned row - NOT_STARTED, no tray clips - is on the board at all", () => {
+    // Before: `null`, i.e. "not an editing job", i.e. dropped by the caller.
+    expect(
+      resolveEditingState({
+        creativePhase: "NOT_STARTED",
+        status: "SCHEDULED",
+        editAssetCount: 0,
+        editorState: "NOT_STARTED",
+        videoId: null,
+        editedVideoId: null,
+        editRevisionCount: 0,
+        hasLivePoolRequest: true,
+      }),
+    ).toBe("AWAITING_EDITOR");
+  });
+
+  it("a DELIVERED cut still wins - the flag never hides work the creator must act on", () => {
+    expect(
+      resolveEditingState({
+        ...filmingWithClips,
+        editedVideoId: "cut",
+        hasLivePoolRequest: true,
+      }),
+    ).toBe("DELIVERED");
+  });
+
+  it("a SETTLED post is not resurrected by a stale live request", () => {
+    expect(
+      resolveEditingState({
+        ...filmingWithClips,
+        status: "PUBLISHED",
+        editAssetCount: 0,
+        hasLivePoolRequest: true,
+      }),
+    ).toBeNull();
+  });
+});

@@ -85,7 +85,17 @@ describe("editing-intake-08 — revocation must cut ingredient access on held cl
 
   it("editing-intake-08 — the same holder, profile REVOKED and inactive, is refused", async () => {
     seedHeldRequest();
-    const profile = fake.editorProfiles.get(EDITOR) as { status?: string; active?: boolean } | undefined;
+    // ⚠️ `fake.editorProfiles` is keyed by PROFILE ID (`ep1`, `ep2`, …), not by
+    // user id — `profilesByUser` is the index in between. `get(EDITOR)`
+    // therefore answered `undefined` and the `if (profile)` guard below made
+    // the whole revocation a NO-OP, so this case was asserting against an
+    // ACTIVE holder and could not be turned green by any product change.
+    // Corrected to look the row up the way the fake stores it. The assertion
+    // is untouched.
+    const profile = [...fake.editorProfiles.values()].find(
+      (p) => (p as { userId?: string }).userId === EDITOR,
+    ) as { status?: string; active?: boolean } | undefined;
+    expect(profile).toBeDefined();
     if (profile) {
       profile.status = "REVOKED";
       profile.active = false;

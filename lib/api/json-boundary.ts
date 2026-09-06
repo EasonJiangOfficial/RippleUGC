@@ -53,8 +53,45 @@ export class InvalidJsonBodyError extends Error {
  * still declares the plain web-standard `Request` type.
  */
 export async function parseJsonBody<T = unknown>(req: Request): Promise<T> {
+  let raw: string;
   try {
-    return (await req.json()) as T;
+    raw = await req.text();
+  } catch (err) {
+    throw new InvalidJsonBodyError(err);
+  }
+
+  // ═══ AN EMPTY BODY ON A DELETE IS NOT AN ERROR — editing-assignment-01 ═══
+  //
+  // `fetch(url, { method: "DELETE" })` sends no body, which is the ordinary way
+  // to write a delete and is what BOTH withdraw call sites send
+  // (components/posts/use-awaiting-editor.ts,
+  // components/posts/PostEditRequestSection.tsx). `req.json()` throws on that,
+  // `routeHandler` turned it into 400 {"error":"Invalid JSON body"}, and the
+  // creator could not withdraw an edit request from EITHER UI: the card
+  // swallowed the error and re-read, the post panel toasted the raw string, and
+  // the 4 credits stayed spent until the 24h claim-timeout sweep. The route's
+  // own docblock had promised the opposite in as many words — "An absent or
+  // unparseable body is treated as 'no reason given', never as an error".
+  //
+  // ⚠️ SCOPED TO DELETE, AND ONLY DELETE. On a POST or a PATCH an empty body is
+  // very often a real client bug, and the 400 is the right answer; widening
+  // this would silently turn those into whatever the handler's zod schema makes
+  // of `undefined`. A DELETE names its target in the URL, so a body is by
+  // construction optional there.
+  //
+  // ⚠️ ONLY the EMPTY case. Malformed JSON on a DELETE still throws — "you sent
+  // nothing" and "you sent rubbish" are different mistakes and only the first
+  // is legitimate. Handlers already spell the optional read as
+  // `schema.safeParse((await parseJsonBody(req)) ?? {})`.
+  if (!raw.trim()) {
+    if ((req.method ?? "").toUpperCase() === "DELETE") {
+      return undefined as T;
+    }
+    throw new InvalidJsonBodyError();
+  }
+
+  try {
+    return JSON.parse(raw) as T;
   } catch (err) {
     throw new InvalidJsonBodyError(err);
   }

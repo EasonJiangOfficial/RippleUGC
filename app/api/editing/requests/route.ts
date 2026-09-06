@@ -237,6 +237,30 @@ async function postHandler(req: NextRequest) {
 
   if (!readiness.canSubmit) {
     const blocker = readiness.blockers[0]!;
+    // ═══ THE SAME CLEANUP ON BOTH REFUSAL PATHS — editing-intake-06 ═══════
+    //
+    // The refusal raised INSIDE `createEditRequest` (the balance moved between
+    // this pre-check and the transaction) discards the staged objects at the
+    // bottom of this handler. This one — the SAME refusal, caught a few
+    // milliseconds earlier — used to return without touching them, so whether
+    // a creator's clips survived a "not enough credits" depended on which side
+    // of a race they landed. That is the one thing a cleanup rule must not do:
+    // differ by timing.
+    //
+    // Deleting is the direction the other path already takes and the direction
+    // the contract states (refused ⇒ nothing written ⇒ staged bytes gone).
+    // Ownership is proven the same way it is below: every path here is inside
+    // this creator's own prefix or `discardIngredientObjects` drops it.
+    //
+    // ⚠️ Deliberately BEFORE the response is built, and awaited: a fire-and-
+    // forget delete in a serverless handler is a delete that may never run.
+    if (storagePaths.length > 0) {
+      await discardIngredientObjects(
+        storagePaths,
+        `submit refused at readiness (${blocker})`,
+        userId!,
+      );
+    }
     const status =
       // TRIAL_EDIT_LIMIT is an ENTITLEMENT refusal, not a payment one, so it
       // shares PLAN_NOT_ELIGIBLE's 403 and NOT the 402 that drives the

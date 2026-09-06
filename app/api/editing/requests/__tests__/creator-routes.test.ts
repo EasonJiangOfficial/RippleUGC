@@ -441,6 +441,47 @@ describe("POST /api/editing/requests", () => {
     expect(s3.headObject).not.toHaveBeenCalled();
   });
 
+  /**
+   * editing-intake-06 — THE SAME CLEANUP ON BOTH REFUSAL PATHS.
+   *
+   * There are two places an INSUFFICIENT_CREDITS can be raised: the readiness
+   * pre-check above, and `createEditRequest`'s debit when the balance moves
+   * between the two. The second discarded the staged objects; the first
+   * returned without touching them. So whether a creator's clips survived a
+   * "not enough credits" depended on which side of a race they landed — the
+   * one thing a cleanup rule must never do.
+   */
+  it("editing-intake-06 — a READINESS refusal discards the staged clips, like the in-transaction one", async () => {
+    await seedCreator("MAX", 2);
+
+    const res = await SUBMIT(
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
+    );
+
+    expect(res.status).toBe(402);
+    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN]);
+  });
+
+  it("editing-intake-06 — a PLAN refusal at readiness discards them too", async () => {
+    asCreator("LITE");
+    fake.seedUser({ id: CREATOR, plan: "LITE", brandId: null });
+
+    const res = await SUBMIT(
+      jsonReq({ autoEdit: true, referenceVideoId: "ref_1", storagePaths: [OWN] }),
+    );
+
+    expect(res.status).toBe(403);
+    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN]);
+  });
+
+  it("a refusal with NO staged clips deletes nothing (the guard is not indiscriminate)", async () => {
+    await seedCreator("MAX", 2);
+
+    await SUBMIT(jsonReq({ autoEdit: false, referenceVideoId: "ref_1", storagePaths: [] }));
+
+    expect(s3.deleteStorageObjects).not.toHaveBeenCalled();
+  });
+
   // ── Q8 — the load-bearing one ────────────────────────────────────────────
   it("a LITE creator NEVER reaches a credit check", async () => {
     asCreator("LITE");

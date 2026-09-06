@@ -62,6 +62,10 @@ import {
 // this module must decide "is it overdue" with the SAME function.
 import { isEditRequestLate } from "@/lib/editor/creator-request-state-meta";
 import { EDIT_REQUEST_OPEN_STATUSES } from "@/lib/posts/editor-hold";
+// ⚠️ A PURE LEAF (no Prisma, no next/*): the NAMED rail's deadline columns, so
+// a POOL delivery can stop the named rail's clocks with the same function the
+// named rail's own FINISH uses. See `attachDeliveredCutInTx`.
+import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 import {
   notifyCreatorRequestCancelled,
   notifyCreatorRequestClaimed,
@@ -585,6 +589,19 @@ export type CreateEditRequestResult =
          */
         | "REQUEST_ALREADY_FINISHED"
         | "PLAN_NOT_ELIGIBLE"
+        /**
+         * `User.autoEditingEnabled` is FALSE — the creator's own switch
+         * (owner, 2026-08-18: *"have auto editing as a toggle thats on by
+         * defualt, if they turn it off uploading clips disapears"*).
+         *
+         * editing-intake-02: /editing redirected them to /posts/create and
+         * `GET /api/creator/editing-queue` answered `visible: false`, while
+         * every SUBMIT door still created the request, debited 4 credits and
+         * fanned it out to seven editors — a paid job with no page to follow
+         * it on. NOT `PLAN_NOT_ELIGIBLE`: no upgrade fixes it, the creator
+         * turns the switch back on in Settings.
+         */
+        | "EDITING_DISABLED"
         | "TRIAL_EDIT_LIMIT"
         | "INSUFFICIENT_CREDITS"
         | "CREDITS_HALTED"
@@ -701,6 +718,59 @@ function resolveClientKeyCollision(
   };
 }
 
+/**
+ * ═══ A DUPLICATE SUBMIT CARRIES CLIPS TOO — editing-intake-05 ══════════════
+ *
+ * `resolveClientKeyCollision`'s LIVE arm answers `ok:true, duplicate:true`
+ * with the ORIGINAL request id and never looks at the ingredients the retry
+ * brought with it. The composer keeps `editSubmitKeyRef` until a SUCCESS
+ * (NewVideoComposer.tsx), so "press send, lose the response, add one more
+ * clip, press again" is a real sequence — and the new object then sat in the
+ * bucket with no `EditRequestAsset` row until the 24h TTL sweep binned it,
+ * after a response that said "Your material is with the editors."
+ *
+ * THE INVARIANT: after a response that says SENT, every clip the creator
+ * handed over is on the job. So the late ones are ATTACHED rather than
+ * discarded — discarding is the other lawful answer, and it is the wrong one
+ * here, because the paths the retry carries include the ones already on the
+ * request (the tray re-sends the whole bundle) and deleting those would gut
+ * the live job an editor may already be holding.
+ *
+ * Idempotent by storagePath, so a third press attaches nothing.
+ *
+ * ⚠️ Ownership was proven by step (2b) above, which runs BEFORE either
+ * collision arm — this never signs or stores a path that was not already
+ * verified as this creator's.
+ *
+ * ponytail: read-then-insert, no unique index on (editRequestId, storagePath),
+ * so two duplicate submits landing in the same millisecond with the SAME new
+ * clip can write two rows for one object (the editor sees it listed twice;
+ * nothing is charged and nothing is lost). Add `@@unique([editRequestId,
+ * storagePath])` if that is ever observed.
+ */
+async function attachIngredientsOnDuplicate(
+  result: CreateEditRequestResult,
+  input: CreateEditRequestInput,
+): Promise<CreateEditRequestResult> {
+  if (!result.ok || !result.duplicate) return result;
+  const carried = input.assets ?? [];
+  if (carried.length === 0) return result;
+
+  const existing = await prisma.editRequestAsset.findMany({
+    where: { editRequestId: result.editRequestId },
+    select: { storagePath: true },
+  });
+  const already = new Set(existing.map((a) => a.storagePath));
+  const missing = carried.filter((a) => !already.has(a.storagePath));
+  if (missing.length === 0) return result;
+
+  await prisma.editRequestAsset.createMany({
+    data: missing.map((a) => ({ ...a, editRequestId: result.editRequestId })),
+    skipDuplicates: true,
+  });
+  return result;
+}
+
 export async function createEditRequest(
   input: CreateEditRequestInput,
 ): Promise<CreateEditRequestResult> {
@@ -800,7 +870,7 @@ export async function createEditRequest(
       },
     });
     const collision = resolveClientKeyCollision(existing, input.creatorUserId);
-    if (collision) return collision;
+    if (collision) return attachIngredientsOnDuplicate(collision, input);
   }
 
   const outcome = await prisma.$transaction<CreateEditRequestResult>(
@@ -858,8 +928,55 @@ export async function createEditRequest(
       }
       const creator = await tx.user.findUnique({
         where: { id: input.creatorUserId },
-        select: { stripeSubscriptionId: true, trialEndsAt: true },
+        // ⚠️ `plan` AND `autoEditingEnabled` ARE LOAD-BEARING IN THIS SELECT,
+        // and each one closes a finding of its own. A `select` is not a
+        // detail here; it is the gate.
+        //
+        //  · `plan` — editing-intake-04. `isTrialFunded` (lib/trial-gate.ts)
+        //    exempts `user.plan === "ADMIN"` on an OPTIONAL field, so omitting
+        //    it made every ADMIN row carrying a `trialEndsAt` a TRIAL inside
+        //    this transaction: the gate on screen said unlimited
+        //    (`remainingTrialEdits` DOES select `plan`), the sixth submit was
+        //    refused with the trial sentence, and five rows were stamped
+        //    `trialSubsidised` on an account funding nothing. The display and
+        //    the in-transaction cap must come from one predicate; that means
+        //    one SELECT.
+        //  · `autoEditingEnabled` — editing-intake-02, checked below.
+        select: {
+          stripeSubscriptionId: true,
+          trialEndsAt: true,
+          plan: true,
+          autoEditingEnabled: true,
+        },
       });
+
+      // ── (3a) THE CREATOR'S OWN AUTO-EDITING SWITCH. ────────────────────
+      //
+      // editing-intake-02. `/editing` (app/editing/require-editing-access.ts)
+      // and `GET /api/creator/editing-queue` both honour this flag; no submit
+      // door did. HERE, at the ONE choke point every charged door routes
+      // through — the standalone POST, the composer's `ripple:pool` HAND_OFF
+      // and `lib/editor/batch-edit-assign.ts` all reach this function — so a
+      // guard per caller is not needed and a future fourth door inherits it.
+      //
+      // ⚠️ BEFORE THE DEBIT, for the same reason the trial cap is: this
+      // function RETURNS refusals rather than throwing, and a return COMMITS.
+      // Refusing after the charge would take the 4 credits and create nothing.
+      //
+      // A missing row, or a `null` column on an unmigrated account, reads as
+      // ON — the same fail-safe direction `require-editing-access.ts` takes
+      // (`!== false`), so nobody is locked out by an absent value.
+      if (creator?.autoEditingEnabled === false) {
+        return {
+          ok: false as const,
+          status: 403 as const,
+          reason: "EDITING_DISABLED" as const,
+          message:
+            "Auto editing is switched off for your account. " +
+            "Turn it back on in Settings to send videos to the editors.",
+        };
+      }
+
       const budget = await assertTrialEditBudget(
         tx,
         input.creatorUserId,
@@ -1006,7 +1123,9 @@ export async function createEditRequest(
     ).catch(() => undefined);
   }
 
-  return outcome;
+  // editing-intake-05 — the OTHER duplicate arm (the in-transaction collision
+  // and the P2002 race), so both doors leave the same guarantee behind.
+  return attachIngredientsOnDuplicate(outcome, input);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1459,6 +1578,28 @@ async function attachDeliveredCutInTx(
       // Credit the POOL editor who delivered, never whoever the named rail
       // last stamped here. See the docblock.
       editedByUserId: args.editorUserId,
+      // ═══ AND THE CLOCKS STOP — editing-assignment-12 ═════════════════════
+      //
+      // ⚠️ THE TWO RAILS SHARE ONE POST, AND ONLY ONE OF THEM WAS STOPPING THE
+      // TIMER. `editClaimDueAt` / `editDeliveryDueAt` are NAMED-rail columns
+      // (lib/editor/deadlines.ts), armed by the composer's named HAND_OFF. A
+      // post can carry both: a pool request raised first (which leaves the row
+      // FILMING) and a named hand-off after it. When the POOL editor then
+      // delivered, this write moved the row to FEEDBACK/DONE with the cut
+      // attached and left `editClaimDueAt` running — so 24h later
+      // `runEditDeadlineSweep` wrote a CLAIM_TIMEOUT escalation against an
+      // editor and told the creator *"Your editor has not started X within 24
+      // hours"* about a video they were looking at, on a card that already read
+      // DELIVERED beside "23H 58M LEFT TO CLAIM".
+      //
+      // `finishDeadlinePatch()` is the SAME function the named rail's own
+      // FINISH applies, and it is the one function that clears both clocks on
+      // both paths (the other is the creator's pull-back,
+      // app/api/creator/editing-queue/[id]/withdraw/route.ts). The sweep's
+      // `overdueDeadlineWhere` reads only the clocks and the missed marker — no
+      // phase, no `editedVideoId` — so stopping the clock is the ONLY thing
+      // that can stop the escalation.
+      ...finishDeadlinePatch(),
     },
   });
 }
@@ -1894,9 +2035,19 @@ export async function releaseEditRequestByEditor(
     // detached request has no creator to tell, and that is a deliberate skip.
     // Same shape as the admin escalation path in lib/editor/admin-queue.ts.
     if (result.creatorUserId) {
+      // ⚠️ THE CAUSE AND THE EVENT, NOT JUST THE ID — editing-assignment-02/03.
+      // Without the cause the creator was told this editor "didn't deliver in
+      // time" about a job handed back twenty seconds after it was claimed;
+      // without the event the SECOND hand-back on one request derived the same
+      // dedupe key as the first and was dropped in silence.
       await notifyCreatorRequestReturnedToPool(
         editRequestId,
         result.creatorUserId,
+        {
+          cause: "EDITOR_RELEASE",
+          actorUserId: editorUserId,
+          eventStamp: now.getTime(),
+        },
       ).catch(() => {});
     }
     // ⛳ THE RELEASING EDITOR IS TOLD THEY LOST THE PAY (2026-08-15).
@@ -2109,6 +2260,17 @@ export async function repoolLateEditRequest(
       result.brandId ?? null,
       result.label ?? "Edit request re-opened",
     ).catch(() => {});
+    // ⚠️ DELIBERATELY THE PLAIN CALL — editing-assignment-02/03 do NOT reach
+    // this path, and it is the one path that was already correct on both
+    // counts. The COPY ("the editor didn't deliver in time") is TRUE here:
+    // `repoolLateEditRequest` refuses unless the delivery deadline has passed,
+    // so a missed deadline is exactly what happened. And the KEY already
+    // discriminates: this is the one caller that BUMPS `reclaimCount`, so a
+    // creator who re-pools the same job twice gets `…:1` then `…:2` and both
+    // messages land (pinned by marketplace-notifications.test.ts). The two
+    // callers that needed the new arguments are the ones that leave
+    // `reclaimCount` alone — the editor's voluntary release and the admin
+    // repool — and they pass them.
     await notifyCreatorRequestReturnedToPool(editRequestId, creatorUserId).catch(
       () => {},
     );
@@ -2419,6 +2581,27 @@ export async function escalateEditRequestByEditor(
  * voluntary withdrawal, so this exists only because a paid request with no exit
  * is worse. Refund uses the same idempotent path as the sweep.
  */
+/**
+ * Why this request cannot be withdrawn, in the words of the state it is
+ * actually in (editing-assignment-11).
+ *
+ * Pure and exported for the test beside it: the point of the fix is that each
+ * status gets its OWN sentence, and the cheapest way for that to regress is a
+ * new status quietly falling into someone else's.
+ */
+export function withdrawRefusalMessage(status: string): string {
+  switch (status) {
+    case EDIT_REQUEST_STATUS.CLAIMED:
+      return "This request has already been claimed by an editor and can no longer be withdrawn.";
+    case EDIT_REQUEST_STATUS.DELIVERED:
+      return "The editor has already delivered this cut, so it can no longer be withdrawn. Ask for changes on the delivered video instead.";
+    case EDIT_REQUEST_STATUS.CANCELLED:
+      return "This request has already been withdrawn and your credits are back.";
+    default:
+      return "This request can no longer be withdrawn.";
+  }
+}
+
 export async function cancelEditRequestByCreator(
   editRequestId: string,
   creatorUserId: string,
@@ -2469,11 +2652,20 @@ export async function cancelEditRequestByCreator(
       select: { status: true },
     });
     if (!row) return { ok: false, status: 404, message: "Request not found." };
+    // ═══ THE REFUSAL NAMES THE REAL STATE — editing-assignment-11 ══════════
+    //
+    // ONE sentence used to cover every non-AVAILABLE status, and it named the
+    // wrong one on two of the three. Pressing Withdraw a second time, a frame
+    // after a successful 200 + refund, told the creator an editor had the job.
+    // On a DELIVERED row it told them the same thing while the finished cut was
+    // sitting on the page in front of them, and it hid the action that actually
+    // exists there (ask for changes). "A refusal names the real state" is the
+    // rule; a refusal that names a state the row is demonstrably not in is a
+    // support ticket.
     return {
       ok: false,
       status: 409,
-      message:
-        "This request has already been claimed by an editor and can no longer be withdrawn.",
+      message: withdrawRefusalMessage(row.status),
     };
   }
 

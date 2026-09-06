@@ -35,6 +35,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { routeHandler } from "@/lib/api/json-boundary";
 import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
 import { withdrawRefusal } from "@/lib/editing/withdraw-refusal";
+import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -83,6 +84,21 @@ export const POST = routeHandler<Params>(
         editedByUserId: null,
         editStartedAt: null,
         editDoneAt: null,
+        // ═══ AND THE EDITOR'S CLOCKS STOP — editing-assignment-13 ═════════
+        //
+        // The hand-off ARMED `editClaimDueAt` (`handOffDeadlinePatch`); this
+        // reverses the hand-off, so it has to disarm it. It did not, and
+        // `runEditDeadlineSweep`'s `overdueDeadlineWhere` reads ONLY the clocks
+        // and the missed marker — not the phase — so 24h after a pull-back the
+        // sweep opened a CLAIM_TIMEOUT escalation against the editor (admin
+        // queue noise, blaming them for a post nobody held) and told the
+        // creator *"Your editor has not started X within 24 hours"* about a
+        // post they had taken back themselves.
+        //
+        // `finishDeadlinePatch()` is the ONE function that clears both clocks,
+        // shared with the pool delivery's attach (`attachDeliveredCutInTx`,
+        // lib/editor/requests.ts) — the sibling half of the same defect.
+        ...finishDeadlinePatch(),
       },
     });
     if (count === 0) {
