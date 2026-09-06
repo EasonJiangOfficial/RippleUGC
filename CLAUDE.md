@@ -72,13 +72,15 @@
   non-zero exit — the #745 unhandled-rejection class; never pages anyone), `flaky` (failed in
   the full run, but every named file passes when re-run ALONE, i.e. CPU starvation), `fail` /
   `crash` / `typecheck`.
-- ⚠️ **The Stop hook takes the same mutex now.** Before 2026-08-24 it ran the full suite with
-  no regard for load and MANUFACTURED false reds: at 01:03 it reported `Tests 1 failed |
-  28097 passed` for a file that passed 3 of 3 in 1.05s run alone, same tree, same commit, at
-  load 47.41. It now queues rather than competes, waits up to `FULLSUITE_LOCK_WAIT` (1500s,
-  under the hook's 1800s registered timeout), and re-runs any failing file alone before
-  calling it red. Shared logic lives in `scripts/fullsuite.sh`; guarded by
-  `__tests__/fullsuite-canary-guard.test.ts`.
+- ⚠️ **Tests run at PUSH time, not per turn (2026-09-05).** The per-turn Stop hook
+  (`enforce-tests.sh`) is no longer registered — owner: "just run the tests in the pre-push
+  test gate." `.git/hooks/pre-push` → `~/.claude/bin/pre-push-test-gate` runs `tsc --noEmit`
+  then `test-gate run` and REFUSES a red push (`SKIP_TEST_GATE=1 git push` to override). It
+  skips the run when test-gate already holds a green receipt for the exact tree, and it takes
+  the same `/private/tmp/ripple-fullsuite.lock` mutex (via `scripts/fullsuite.sh`) so it
+  queues behind a running suite instead of manufacturing a false red under load — the
+  2026-08-24 lesson (`Tests 1 failed | 28097 passed` at load 47 for a file that passed alone).
+  The hook lives in the common git dir, so every worktree is covered.
 - ⚠️ **A LaunchAgent cannot read `~/Documents`.** macOS TCC lets it `stat` a path in there
   but refuses to ENUMERATE the directory, so every git call against the developer checkout
   dies with `fatal: Unable to read current working directory: Operation not permitted` — an
