@@ -102,7 +102,10 @@ import {
   type DriveTargetSeed,
 } from "@/lib/drive/target-seeds";
 import { recoverDriveTargetlessShells } from "@/lib/drive/recover-targetless-shells";
-import { recoverPendingSheetHandoffs } from "@/lib/sheets/handoff-recovery";
+import {
+  recoverPendingSheetHandoffs,
+  retractArchivedCampaignHandoffs,
+} from "@/lib/sheets/handoff-recovery";
 import { syncStaffPublishedHandoffs } from "@/lib/sheets/handoff-writeback";
 import { shouldSkipPollForNoPublishableTargets } from "@/lib/drive/publishability-gate";
 import { isVideoFile } from "@/lib/drive/video-file";
@@ -1972,6 +1975,32 @@ if (publishActive) {
       await recoverPendingSheetHandoffs().catch((e) =>
         console.error(
           "[sheet-handoff-recovery] sweep failed:",
+          e instanceof Error ? e.message : e,
+        ),
+      );
+      // ⛳ THE EXIT THE ARCHIVE PATH COULD NOT TAKE ITSELF (owner 2026-09-06:
+      // "it should notify the partner if the boosted campaign was archived").
+      // Archiving a UGC deal writes `archivedAt` and stops new posts, but every
+      // row already handed off stayed LIVE in front of a partner who then kept
+      // posting for a torn-down deal. `lib/campaign-archive.ts` deliberately
+      // does NOT call Google — a round-trip inside a user's archive request
+      // would leave the deal archived with live rows and nothing to re-drive
+      // them if it died between the two. This sweep re-derives its work from
+      // `Campaign.archivedAt` every tick instead, so that crash window closes by
+      // construction and a retry is a no-op (the retraction is idempotent).
+      //
+      // Runs INSIDE the same `scheduled-overdue-recovery` lock as its two
+      // siblings, and it must: it deletes rows the sweep above may be appending
+      // and the write-back below may be reading. Ordered AFTER the placement
+      // sweep so a row placed this tick for an archived deal is taken straight
+      // back out (that sweep also now excludes archived campaigns, which is the
+      // real fix — this ordering is the belt to its braces).
+      //
+      // Makes ZERO Google calls when no archived deal has a handed-off post.
+      // Isolated so a Sheets outage cannot stop the write-back or Drive sweeps.
+      await retractArchivedCampaignHandoffs().catch((e) =>
+        console.error(
+          "[sheet-archived-retraction] sweep failed:",
           e instanceof Error ? e.message : e,
         ),
       );

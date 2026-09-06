@@ -219,6 +219,15 @@ export const ALERT_SOURCES = {
   // way to learn a creator boosted (or re-boosted, or self-attested the
   // partner call) other than stumbling on it in the admin list.
   API_CAMPAIGN_BOOST: "api/campaigns/[id]/boost",
+  // A campaign is ARCHIVED (lib/campaign-archive.ts). NOT a route source on
+  // purpose: the same write has two entry points — the creator's own
+  // `POST /api/campaigns/[id]/archive` and the downgrade reconcile — and an
+  // alert whose source depended on which one fired would split one failure mode
+  // across two rows in the feed.
+  INTERNAL_CAMPAIGN_ARCHIVE: "internal/campaign-archive",
+  // The sweep that takes an ARCHIVED deal's rows back out of the staff Sheet
+  // (lib/sheets/handoff-recovery.ts, retractArchivedCampaignHandoffs).
+  CRON_SHEET_ARCHIVED_RETRACTION: "cron/sheet-archived-retraction",
   // Escrow epic U2 (deposit lifecycle). Not in the spec's U1-U8 unit table as
   // an explicit "owner" of lib/alerts/registry.ts (that's U6's path per the
   // unit table), but U2's own acceptance criteria ("R01 ... alerts") need a
@@ -936,6 +945,25 @@ export const ALERT_CODES = {
   // only). Entity-scoped per campaign so each boost gets its own row rather
   // than collapsing into one.
   CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH: "CAMPAIGN_BOOSTED_NEEDS_ACCOUNT_ATTACH",
+  // A BOOSTED UGC deal was ARCHIVED (owner ruling 2026-09-06: *"yeah raise
+  // alert for partner"*). It stops being charged and stops eating a
+  // plan-included slot the moment `archivedAt` is set — but the partner-run
+  // handles are still attached and the deal's queued rows are still in the
+  // staff Sheet until something takes them out. This is the ADMIN half of the
+  // signal; the PARTNER half is the Sheet retraction
+  // (retractArchivedCampaignHandoffs, lib/sheets/handoff-recovery.ts), because
+  // the Sheet — not this feed — is the surface a partner actually works from.
+  // ERROR for the same reason as its sibling above: the health digest only
+  // mails CRITICAL + ERROR, and a WARN row never leaves the inbox. Entity-scoped
+  // per campaign, so a repeat archive of the same deal folds into ONE row
+  // instead of a new one per attempt.
+  CAMPAIGN_BOOSTED_ARCHIVED: "CAMPAIGN_BOOSTED_ARCHIVED",
+  // The archived-deal Sheet retraction could NOT delete a row. The deal is
+  // archived in the database, and a live instruction for it is still sitting in
+  // front of a partner. CRITICAL, entity-scoped per post. ⛳ Unlike
+  // SHEET_HANDOFF_RETRACTION_FAILED, this one IS swept: the next tick retries
+  // it, so the alert auto-resolves when the retraction finally lands.
+  SHEET_ARCHIVED_RETRACTION_FAILED: "SHEET_ARCHIVED_RETRACTION_FAILED",
   // Client-side (browser) errors — ingested via /api/client-errors. The alert
   // `code` is one of these STABLE failure-mode literals; the route path + error
   // name are folded into the alert's entityType/entityId so the same failure on

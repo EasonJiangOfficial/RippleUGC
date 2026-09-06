@@ -44,6 +44,12 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { prisma as defaultPrisma } from "@/lib/prisma";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import {
+  BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE,
+  CAMPAIGN_FULFILMENT,
+} from "@/lib/plan/boosted-campaigns";
 import {
   effectivePlan,
   EFFECTIVE_PLAN_SELECT,
@@ -147,6 +153,96 @@ async function pauseDriveWatchFolders(
     where: { userId, campaignId: { in: campaignIds }, isActive: true },
     data: { isActive: false },
   });
+}
+
+/**
+ * ═══ TELL SOMEBODY A BOOSTED UGC DEAL WAS ARCHIVED ═════════════════════════
+ * Owner, 2026-09-06: *"yeah raise alert for partner"*, and then the correction
+ * that matters: *"I mean yeah it should notify the partner if the boosted
+ * campaign was archived"*.
+ *
+ * ⛔ THIS FUNCTION IS ONLY HALF OF THAT, AND THE SMALLER HALF. A `SystemAlert`
+ * reaches ADMINS. The partner works from the staff handoff Sheet — that is where
+ * the deal's queued rows sit, and until they are gone the partner keeps posting
+ * for a deal that has been torn down. Taking those rows out is
+ * `retractArchivedCampaignHandoffs` (lib/sheets/handoff-recovery.ts), a SWEEP
+ * driven off `Campaign.archivedAt`, deliberately NOT a call from here:
+ *
+ *   · a Google round-trip has no business inside (or immediately after) this
+ *     module's archive transaction — it would join the request's latency and
+ *     its failure surface, and a crash between the two writes would leave the
+ *     deal archived with live rows and nothing to re-drive them;
+ *   · the sweep re-derives its work from database state every tick, so a crash
+ *     ANYWHERE (before the alert, after the archive, mid-retraction) is
+ *     recovered by the next tick rather than lost.
+ *
+ * ⛳ WHY THIS IS STILL SAFE TO CALL AFTER THE COMMIT, NOT INSIDE IT.
+ * `recordAlert` writes its own row through the module-level Prisma client and
+ * takes no transaction handle, so it CANNOT join the archive transaction. It is
+ * also contractually non-throwing and self-timeboxed, so it cannot fail the
+ * archive either. The consequences are named rather than hidden:
+ *
+ *   · TWO ARCHIVES AT ONCE — the archive write is
+ *     `updateMany({ …, archivedAt: null })`, so exactly one caller flips the row
+ *     and only that caller reaches this function with a non-empty id list. Even
+ *     if both did, the alert fingerprint is entity-scoped per campaign
+ *     (`computeFingerprint(source, code, "Campaign", id)`), so the second call
+ *     folds into the SAME SystemAlert row rather than making a second one.
+ *   · DEATH BETWEEN THE ARCHIVE WRITE AND THIS CALL — the admin alert is lost.
+ *     Two things still hold: the Sheet retraction is a sweep and is unaffected
+ *     (it is what actually protects the partner), and the deal is no longer
+ *     invisible to staff — `/api/admin/campaigns/boosted` lists archived boosted
+ *     deals as of the same ruling. Losing this row costs a notification, never a
+ *     torn-down deal nobody can find.
+ *   · A RETRY — re-archiving an already-archived campaign updates 0 rows, so no
+ *     id reaches here and nothing is re-alerted.
+ *
+ * ⚠️ IT MUST NEVER THROW OR BLOCK THE ARCHIVE. The `fulfilment` read below can
+ * fail outright (P2022 — the column is a written-but-unapplied migration in
+ * every environment today), so the whole body is wrapped: no alert is strictly
+ * better than a failed archive.
+ */
+async function alertArchivedBoostedDeals(
+  campaignIds: readonly string[],
+  db: ArchiveDb,
+): Promise<void> {
+  if (campaignIds.length === 0) return;
+  try {
+    const boosted = await db.campaign.findMany({
+      // `BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE`, NOT the money predicate: these rows
+      // were JUST archived, so the money one (`archivedAt: null`) would select
+      // none of them. This asks the only question that matters here — is this
+      // deal on the partner rail at all?
+      where: { id: { in: [...campaignIds] }, ...BOOSTED_CAMPAIGN_ADMIN_LIST_WHERE },
+      select: { id: true, name: true, userId: true, fulfilment: true },
+    });
+    // ⛳ THE PREDICATE IS RE-ASKED IN JS ON PURPOSE, AND IT IS NOT BELT-AND-BRACES
+    // FOR ITS OWN SAKE. `db` here is an INJECTED client — several of this
+    // module's callers hand it a mock or a fake that ignores `where` entirely —
+    // and an alert that fires for a NORMAL deal tells staff to tear down a
+    // partner engagement that never existed. The row must SAY it is boosted.
+    for (const campaign of boosted.filter(
+      (c) => c.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED,
+    )) {
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.INTERNAL_CAMPAIGN_ARCHIVE,
+        code: ALERT_CODES.CAMPAIGN_BOOSTED_ARCHIVED,
+        message:
+          `Boosted UGC deal "${campaign.name}" was archived. It is no longer charged ` +
+          `and no longer counts toward the plan's included boosted UGC deals. Tear the ` +
+          `deal down at the partner and detach its partner-run accounts from /admin ` +
+          `(Boosted campaigns) — the deal is still listed there, marked Archived. Its ` +
+          `queued staff-Sheet rows are deleted by the archived-retraction sweep.`,
+        entityType: "Campaign",
+        entityId: campaign.id,
+        context: { campaignId: campaign.id, userId: campaign.userId },
+      });
+    }
+  } catch (err) {
+    // Never fatal to an archive that already committed.
+    console.error("[campaign-archive] boosted-archive alert failed (non-fatal):", err);
+  }
 }
 
 /**
@@ -382,6 +478,8 @@ export async function reconcileDowngrade(
     } else {
       await writeArchive(db);
     }
+    // AFTER the commit, never inside it — see alertArchivedBoostedDeals.
+    await alertArchivedBoostedDeals(toArchive, db);
   }
 
   return { ok: true, archivedCount: toArchive.length, keptCount: uniqueKeep.length };
@@ -421,6 +519,11 @@ export async function archiveCampaign(
   } else {
     count = await runArchive(db);
   }
+  // ⛳ GATED ON `count > 0`, WHICH IS THE TWO-ARCHIVES-AT-ONCE GUARD. The write
+  // above is `updateMany({ …, archivedAt: null })`, so of two concurrent callers
+  // exactly one gets a non-zero count and exactly one alert is filed. A repeat
+  // archive of an already-archived deal counts 0 and alerts nothing.
+  if (count > 0) await alertArchivedBoostedDeals([campaignId], db);
   return { ok: count > 0 };
 }
 
