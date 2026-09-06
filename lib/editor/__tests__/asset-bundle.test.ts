@@ -11,6 +11,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const findUnique = vi.fn();
 const postAssetFindMany = vi.fn();
+/**
+ * ⚠️ `editorProfile.findUnique` IS PART OF THE SURFACE NOW (editing-intake-08).
+ * The bundle re-checks that a CLAIM HOLDER is still an editor the platform
+ * recognises — a REVOKED holder kept re-minting 300-second links to the
+ * creator's raw footage until an admin re-pooled the claim. Defaulted to an
+ * ACTIVE, APPROVED profile in `beforeEach` so every pre-existing case here
+ * keeps testing what it was written to test; the revocation cases live in
+ * `asset-bundle-revoked-holder.test.ts`.
+ */
+const editorProfileFindUnique = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     editRequest: {
@@ -18,6 +28,9 @@ vi.mock("@/lib/prisma", () => ({
     },
     postEditAsset: {
       findMany: (...a: unknown[]) => postAssetFindMany(...a),
+    },
+    editorProfile: {
+      findUnique: (...a: unknown[]) => editorProfileFindUnique(...a),
     },
   },
 }));
@@ -77,6 +90,8 @@ beforeEach(() => {
   createSignedDownloadUrl.mockImplementation(async (p: string) => `https://signed/${p}`);
   // A /editing request has no planner row, so the union reads nothing.
   postAssetFindMany.mockResolvedValue([]);
+  // An editor in good standing — see the mock's docblock.
+  editorProfileFindUnique.mockResolvedValue({ active: true, status: "APPROVED" });
 });
 
 describe("the happy path", () => {

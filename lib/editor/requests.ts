@@ -585,6 +585,19 @@ export type CreateEditRequestResult =
          */
         | "REQUEST_ALREADY_FINISHED"
         | "PLAN_NOT_ELIGIBLE"
+        /**
+         * `User.autoEditingEnabled` is FALSE — the creator's own switch
+         * (owner, 2026-08-18: *"have auto editing as a toggle thats on by
+         * defualt, if they turn it off uploading clips disapears"*).
+         *
+         * editing-intake-02: /editing redirected them to /posts/create and
+         * `GET /api/creator/editing-queue` answered `visible: false`, while
+         * every SUBMIT door still created the request, debited 4 credits and
+         * fanned it out to seven editors — a paid job with no page to follow
+         * it on. NOT `PLAN_NOT_ELIGIBLE`: no upgrade fixes it, the creator
+         * turns the switch back on in Settings.
+         */
+        | "EDITING_DISABLED"
         | "TRIAL_EDIT_LIMIT"
         | "INSUFFICIENT_CREDITS"
         | "CREDITS_HALTED"
@@ -701,6 +714,59 @@ function resolveClientKeyCollision(
   };
 }
 
+/**
+ * ═══ A DUPLICATE SUBMIT CARRIES CLIPS TOO — editing-intake-05 ══════════════
+ *
+ * `resolveClientKeyCollision`'s LIVE arm answers `ok:true, duplicate:true`
+ * with the ORIGINAL request id and never looks at the ingredients the retry
+ * brought with it. The composer keeps `editSubmitKeyRef` until a SUCCESS
+ * (NewVideoComposer.tsx), so "press send, lose the response, add one more
+ * clip, press again" is a real sequence — and the new object then sat in the
+ * bucket with no `EditRequestAsset` row until the 24h TTL sweep binned it,
+ * after a response that said "Your material is with the editors."
+ *
+ * THE INVARIANT: after a response that says SENT, every clip the creator
+ * handed over is on the job. So the late ones are ATTACHED rather than
+ * discarded — discarding is the other lawful answer, and it is the wrong one
+ * here, because the paths the retry carries include the ones already on the
+ * request (the tray re-sends the whole bundle) and deleting those would gut
+ * the live job an editor may already be holding.
+ *
+ * Idempotent by storagePath, so a third press attaches nothing.
+ *
+ * ⚠️ Ownership was proven by step (2b) above, which runs BEFORE either
+ * collision arm — this never signs or stores a path that was not already
+ * verified as this creator's.
+ *
+ * ponytail: read-then-insert, no unique index on (editRequestId, storagePath),
+ * so two duplicate submits landing in the same millisecond with the SAME new
+ * clip can write two rows for one object (the editor sees it listed twice;
+ * nothing is charged and nothing is lost). Add `@@unique([editRequestId,
+ * storagePath])` if that is ever observed.
+ */
+async function attachIngredientsOnDuplicate(
+  result: CreateEditRequestResult,
+  input: CreateEditRequestInput,
+): Promise<CreateEditRequestResult> {
+  if (!result.ok || !result.duplicate) return result;
+  const carried = input.assets ?? [];
+  if (carried.length === 0) return result;
+
+  const existing = await prisma.editRequestAsset.findMany({
+    where: { editRequestId: result.editRequestId },
+    select: { storagePath: true },
+  });
+  const already = new Set(existing.map((a) => a.storagePath));
+  const missing = carried.filter((a) => !already.has(a.storagePath));
+  if (missing.length === 0) return result;
+
+  await prisma.editRequestAsset.createMany({
+    data: missing.map((a) => ({ ...a, editRequestId: result.editRequestId })),
+    skipDuplicates: true,
+  });
+  return result;
+}
+
 export async function createEditRequest(
   input: CreateEditRequestInput,
 ): Promise<CreateEditRequestResult> {
@@ -800,7 +866,7 @@ export async function createEditRequest(
       },
     });
     const collision = resolveClientKeyCollision(existing, input.creatorUserId);
-    if (collision) return collision;
+    if (collision) return attachIngredientsOnDuplicate(collision, input);
   }
 
   const outcome = await prisma.$transaction<CreateEditRequestResult>(
@@ -858,8 +924,55 @@ export async function createEditRequest(
       }
       const creator = await tx.user.findUnique({
         where: { id: input.creatorUserId },
-        select: { stripeSubscriptionId: true, trialEndsAt: true },
+        // ⚠️ `plan` AND `autoEditingEnabled` ARE LOAD-BEARING IN THIS SELECT,
+        // and each one closes a finding of its own. A `select` is not a
+        // detail here; it is the gate.
+        //
+        //  · `plan` — editing-intake-04. `isTrialFunded` (lib/trial-gate.ts)
+        //    exempts `user.plan === "ADMIN"` on an OPTIONAL field, so omitting
+        //    it made every ADMIN row carrying a `trialEndsAt` a TRIAL inside
+        //    this transaction: the gate on screen said unlimited
+        //    (`remainingTrialEdits` DOES select `plan`), the sixth submit was
+        //    refused with the trial sentence, and five rows were stamped
+        //    `trialSubsidised` on an account funding nothing. The display and
+        //    the in-transaction cap must come from one predicate; that means
+        //    one SELECT.
+        //  · `autoEditingEnabled` — editing-intake-02, checked below.
+        select: {
+          stripeSubscriptionId: true,
+          trialEndsAt: true,
+          plan: true,
+          autoEditingEnabled: true,
+        },
       });
+
+      // ── (3a) THE CREATOR'S OWN AUTO-EDITING SWITCH. ────────────────────
+      //
+      // editing-intake-02. `/editing` (app/editing/require-editing-access.ts)
+      // and `GET /api/creator/editing-queue` both honour this flag; no submit
+      // door did. HERE, at the ONE choke point every charged door routes
+      // through — the standalone POST, the composer's `ripple:pool` HAND_OFF
+      // and `lib/editor/batch-edit-assign.ts` all reach this function — so a
+      // guard per caller is not needed and a future fourth door inherits it.
+      //
+      // ⚠️ BEFORE THE DEBIT, for the same reason the trial cap is: this
+      // function RETURNS refusals rather than throwing, and a return COMMITS.
+      // Refusing after the charge would take the 4 credits and create nothing.
+      //
+      // A missing row, or a `null` column on an unmigrated account, reads as
+      // ON — the same fail-safe direction `require-editing-access.ts` takes
+      // (`!== false`), so nobody is locked out by an absent value.
+      if (creator?.autoEditingEnabled === false) {
+        return {
+          ok: false as const,
+          status: 403 as const,
+          reason: "EDITING_DISABLED" as const,
+          message:
+            "Auto editing is switched off for your account. " +
+            "Turn it back on in Settings to send videos to the editors.",
+        };
+      }
+
       const budget = await assertTrialEditBudget(
         tx,
         input.creatorUserId,
@@ -1006,7 +1119,9 @@ export async function createEditRequest(
     ).catch(() => undefined);
   }
 
-  return outcome;
+  // editing-intake-05 — the OTHER duplicate arm (the in-transaction collision
+  // and the P2002 race), so both doors leave the same guarantee behind.
+  return attachIngredientsOnDuplicate(outcome, input);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

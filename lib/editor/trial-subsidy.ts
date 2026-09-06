@@ -112,7 +112,12 @@
  */
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { TRIAL_FREE_EDITS, isTrialFunded, type TrialFundedUser } from "@/lib/trial-gate";
+import {
+  TRIAL_DURATION_MS,
+  TRIAL_FREE_EDITS,
+  isTrialFunded,
+  type TrialFundedUser,
+} from "@/lib/trial-gate";
 import {
   EDITOR_PAY_RATE_VERSION,
   LIVE_EARNING_WHERE,
@@ -258,10 +263,47 @@ export async function assertTrialEditBudget(
     return { subsidised: false, allowed: true };
   }
 
+  // ═══ WHAT COUNTS AGAINST THE FIVE — editing-intake-03 ═══════════════════
+  //
+  // ⚠️ THIS USED TO COUNT EVERY NON-CANCELLED REQUEST THE ACCOUNT HAD EVER
+  // MADE, and that is wrong in the one direction that costs a customer their
+  // feature: a creator who bought six edits on PRO at 4 credits each, lapsed,
+  // and was restored to a trial got `trialEditsRemaining: 0` and was refused
+  // with *"you have used all 5"* on their FIRST trial edit. Nothing about
+  // those six was ever subsidised — the creator paid for all of them.
+  //
+  // TWO TERMS, and each is load-bearing on its own:
+  //
+  //   · `trialSubsidised: true` — THE MONEY TERM. The cap bounds RIPPLE'S
+  //     spend, and the only requests that spend Ripple's money are the ones
+  //     stamped by this very verdict at submit (`createEditRequest` writes
+  //     `trialSubsidised: budget.subsidised`). A fully-charged request never
+  //     touched the subsidy and cannot consume it. Indexed:
+  //     `@@index([trialSubsidised, createdAt])`.
+  //   · `createdAt >= thisTrialStartedAt` — THE WINDOW TERM. `trialSubsidised`
+  //     alone would still let a PREVIOUS trial's five spent edits refuse the
+  //     first edit of a NEW one (trial-restore.ts and
+  //     creator-trial-grant.ts both re-stamp `trialEndsAt`, which is what
+  //     makes a second trial reachable). Five edits per trial, per the ruling
+  //     — not five per account, forever.
+  //
+  // The window start is DERIVED from the fields already in this snapshot
+  // (`trialEndsAt` minus the fixed 7-day term) rather than read from a column,
+  // because there is no per-trial start column: `creatorTrialGrantedAt` marks
+  // only the CREATOR grant and is null on registration trials.
+  //
+  // ⚠️ `status: { not: CANCELLED }` STAYS. A withdrawn or timed-out request is
+  // refunded and never accrued to an editor, so it costs Ripple nothing and
+  // must not eat one of the five.
+  const thisTrialStartedAt = user.trialEndsAt
+    ? new Date(user.trialEndsAt.getTime() - TRIAL_DURATION_MS)
+    : null;
   const used = await client.editRequest.count({
     where: {
       creatorUserId,
       status: { not: TRIAL_SUBSIDY_EXEMPT_STATUS },
+      trialSubsidised: true,
+      ...(thisTrialStartedAt ? { createdAt: { gte: thisTrialStartedAt } } : {}),
     },
   });
 

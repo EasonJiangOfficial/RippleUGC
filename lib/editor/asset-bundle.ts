@@ -49,6 +49,24 @@ import {
   isOwnedEditRequestAssetPath,
   isOwnedPostEditAssetPath,
 } from "@/lib/editor/requests";
+/**
+ * The two `EditorProfile.status` values that mean "this account is not an
+ * editor any more" (`REJECTED` never was one). `active: false` carries the same
+ * fact on the older `(approvedAt, active)` pair, and BOTH are checked below —
+ * an admin revoke writes one, a soft off-switch writes the other, and only one
+ * of them being read is how a revoked editor kept their downloads.
+ *
+ * ⚠️ SPELLED OUT RATHER THAN IMPORTED FROM `lib/editor/provisioning.ts`, WHICH
+ * OWNS `EDITOR_PROFILE_STATUS`. That module pulls in bcryptjs, the platform-org
+ * resolver and the e-mail outbox; this one is on the path of every ingredient
+ * download and must stay a thin read. Pinned against the real constant by
+ * `lib/editor/__tests__/asset-bundle-revoked-holder.test.ts`, so the copy
+ * cannot drift silently.
+ */
+const REVOKED_PROFILE_STATUSES: ReadonlySet<string> = new Set([
+  "REVOKED",
+  "REJECTED",
+]);
 
 /**
  * One downloadable ingredient.
@@ -137,6 +155,48 @@ export async function getEditRequestAssetBundle(args: {
       : null,
     isStaff: args.isStaff,
   });
+
+  // ═══ REVOCATION CUTS THE BUNDLE — editing-intake-08 ═══════════════════════
+  //
+  // `decideEditRequestAssetAccess` is PURE and knows only creator / staff /
+  // claim-holder + request status. It cannot know that the platform has since
+  // REVOKED the holder, and it should not: that is a database fact, and this is
+  // the module that holds the database.
+  //
+  // Reproduced on the lane: the holder of a CLAIMED request was set
+  // `status: REVOKED, active: false`; `/api/editor/requests` correctly answered
+  // `scope.active: false` with empty queues, and this bundle kept answering 200
+  // with freshly signed 300-second URLs on every call — a revoked editor
+  // re-minting bearer tokens for a creator's raw footage until an admin got
+  // round to re-pooling the claim.
+  //
+  // ⚠️ HERE, NOT IN THE ROUTE, AND NOT AS `requireEditor()`. Three principals
+  // read this bundle and two of them are not editors, so the route's session
+  // gate is right (its own docblock argues it); and the `?download=<assetId>`
+  // arm re-enters THIS function, so a check placed in the route would guard
+  // the listing and leave the download open. One place, both doors.
+  //
+  // ⚠️ ONLY THE CLAIM-HOLDER ARM. The creator owns the footage and staff
+  // already reach everything; neither has an EditorProfile to consult.
+  //
+  // FAILS CLOSED: no profile row at all is a refusal. `editorUserId` can only
+  // ever name someone who held an EditorProfile at claim time
+  // (`claimEditRequest` reads it), so a missing row means the profile was
+  // deleted — which is revocation by another name.
+  if (verdict.allowed && verdict.as === "CLAIM_HOLDER") {
+    const profile = await prisma.editorProfile.findUnique({
+      where: { userId: args.viewerUserId },
+      select: { active: true, status: true },
+    });
+    if (!profile || profile.active !== true || REVOKED_PROFILE_STATUSES.has(profile.status)) {
+      return {
+        ok: false,
+        status: 404,
+        reason: "EDITOR_NOT_ACTIVE",
+        message: "That request isn't available to you.",
+      };
+    }
+  }
 
   if (!verdict.allowed) {
     return {

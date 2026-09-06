@@ -267,9 +267,22 @@ export async function verifyIngredientObjects(
       };
     }
 
+    // ═══ ⚠️ ONE BAD INGREDIENT, ONE DELETED OBJECT — editing-intake-07 ════
+    //
+    // These three refusals used to pass `paths` — EVERY key in the bundle — to
+    // `discardIngredientObjects`, so a creator who added one `.zip` to nine
+    // good clips lost all ten. The composer's tray still listed the nine, so
+    // the obvious retry ("remove the zip, press send") came back
+    // `UPLOAD_NOT_FOUND` and the whole upload had to be done again.
+    //
+    // A refusal names ONE file, so it deletes ONE file: the offending
+    // `storagePath` only, and the ones that passed stay exactly where the tray
+    // says they are. That includes `REQUEST_TOO_LARGE`, where the offender is
+    // the object that tipped the running total over — removing it is precisely
+    // what brings the bundle back under the ceiling.
     const kind = ingredientKindFromMime(head.contentType);
     if (!kind) {
-      await discardIngredientObjects(paths, "rejected upload (mime not allowlisted)");
+      await discardIngredientObjects([storagePath], "rejected upload (mime not allowlisted)");
       return {
         ok: false,
         status: 415,
@@ -281,7 +294,7 @@ export async function verifyIngredientObjects(
 
     const sizeBytes = head.contentLength ?? 0;
     if (sizeBytes > maxIngredientBytesForKind(kind)) {
-      await discardIngredientObjects(paths, "rejected upload (too large)");
+      await discardIngredientObjects([storagePath], "rejected upload (too large)");
       return {
         ok: false,
         status: 413,
@@ -294,7 +307,7 @@ export async function verifyIngredientObjects(
 
     totalBytes += sizeBytes;
     if (totalBytes > MAX_INGREDIENT_TOTAL_BYTES) {
-      await discardIngredientObjects(paths, "rejected upload (request too large)");
+      await discardIngredientObjects([storagePath], "rejected upload (request too large)");
       return {
         ok: false,
         status: 413,
