@@ -11,33 +11,107 @@
  *   2. `PostEditRequestPanel` renders "Buy top-up credits" on exactly that reason
  *      (components/editing/PostEditRequestPanel.tsx:373-381) and calls `startCreditTopup`.
  *   3. GET /api/credits/packs (trial) → {"purchasable":false,"packs":[]}
- *      so `startCreditTopup` (components/credits/start-topup.ts:73-75) returns
+ *      so `startCreditTopup` (components/credits/start-topup.ts) returned
  *      "Your plan doesn't use credits." — toasted as an error next to a card that just
- *      said the creator is 3.5 credits short.
+ *      said the creator is 3.5 credits short, with no other exit (the 402 carries no
+ *      `upgradeRequired` and no `nextHref`, so `planRefusalAction` grows no link).
  *   4. POST /api/credits/topup → 403 "Credit top-ups aren't part of the free trial…"
  *
- * The comment at components/posts/PostEditRequestSection.tsx:341-342 states the assumption
- * that fails here: a PRO/MAX subscriber is NOT "the only creator who ever sees this button" —
+ * The comment at components/posts/PostEditRequestSection.tsx stated the assumption that
+ * fails here: a PRO/MAX subscriber is NOT "the only creator who ever sees this button" —
  * a trial resolves to MAX, is credit-metered, and can be short.
+ *
+ * ═══ THE RULING THIS TEST NOW PINS (fixed 2026-09-05) ═════════════════════════════
+ * `purchasable: false` is TWO refusals wearing one boolean, and every client re-derived
+ * the same wrong sentence from it. `GET /api/credits/packs` NAMES the refusal now, and
+ * `startCreditTopup` sends the one refusal that has an answer — the trial — to
+ * `TRIAL_UPGRADE_HREF` (`/pricing/decide`), the same place `POST /api/credits/topup`
+ * already points its own 403's `upgradeHref`. LITE/FREE keep the sentence, because for
+ * them it is true.
+ *
+ * ⚠️ Both halves are asserted here on purpose. Pinning only the client would let the
+ * route drop `reason` and silently restore the dead end; pinning only the route would
+ * let the client keep ignoring it.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { Plan } from "@prisma/client";
+import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 
+// ── The route half ────────────────────────────────────────────────────────────
+const session = vi.hoisted(() => ({
+  plan: "MAX" as Plan,
+  creditMetered: false,
+  trialFunded: true,
+}));
+vi.mock("@/lib/editor/creator-session", () => ({
+  requireCreatorWithPlan: vi.fn(async () => ({
+    userId: "u1",
+    plan: session.plan,
+    creditMetered: session.creditMetered,
+    trialFunded: session.trialFunded,
+    error: null,
+  })),
+}));
+
+// ── The client half ───────────────────────────────────────────────────────────
 const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
+/** A plain stand-in, so the navigation is OBSERVABLE rather than jsdom-swallowed. */
+const location = { href: "" };
+vi.stubGlobal("window", { location });
+
+const { GET } = await import("@/app/api/credits/packs/route");
 const { startCreditTopup } = await import("@/components/credits/start-topup");
 
-beforeEach(() => fetchMock.mockReset());
+beforeEach(() => {
+  fetchMock.mockReset();
+  location.href = "";
+  session.plan = "MAX";
+  session.creditMetered = false;
+  session.trialFunded = true;
+});
 
 describe("credits-plans-billing-03: the credits upsell must not tell a metered trial it has no credits", () => {
+  it("GET /api/credits/packs names the TRIAL refusal, and still sends no figures (Q8)", async () => {
+    const body = await (await GET()).json();
+    expect(body.purchasable).toBe(false);
+    expect(body.reason).toBe("TRIAL");
+    expect(body.packs).toEqual([]);
+  });
+
+  it("a NON-metered plan is still named PLAN_NOT_METERED — the fix must not blur the two", async () => {
+    session.plan = "LITE";
+    session.trialFunded = false;
+    const body = await (await GET()).json();
+    expect(body.purchasable).toBe(false);
+    expect(body.reason).toBe("PLAN_NOT_METERED");
+  });
+
   it("does not answer a drained trial's Buy-top-up-credits with 'Your plan doesn't use credits.'", async () => {
-    // Exactly what GET /api/credits/packs returned for the live trial account.
+    // Exactly what GET /api/credits/packs answers for the live trial account.
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({ purchasable: false, packs: [] }),
+      json: async () => ({ purchasable: false, reason: "TRIAL", packs: [] }),
     });
 
     const res = await startCreditTopup("create");
 
     expect(res).not.toEqual({ ok: false, error: "Your plan doesn't use credits." });
+    // A refusal either resolves or names the one thing that resolves it.
+    expect(res).toEqual({ ok: true });
+    expect(location.href).toBe(TRIAL_UPGRADE_HREF);
+  });
+
+  it("LITE still gets the sentence, and still goes nowhere", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ purchasable: false, reason: "PLAN_NOT_METERED", packs: [] }),
+    });
+
+    expect(await startCreditTopup("create")).toEqual({
+      ok: false,
+      error: "Your plan doesn't use credits.",
+    });
+    expect(location.href).toBe("");
   });
 });

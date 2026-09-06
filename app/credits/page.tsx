@@ -97,6 +97,8 @@ import { useCreditBalance, credits } from "@/components/credits/use-credit-balan
 import { premiumPostTotalCredits } from "@/components/credits/ActionCostNote";
 import { CreditStatement } from "@/components/credits/CreditStatement";
 import { rememberTopup } from "@/components/credits/topup-return";
+import type { CreditPacksRefusal } from "@/app/api/credits/packs/route";
+import { TRIAL_UPGRADE_HREF } from "@/app/trial-copy";
 
 const SLIDER = "w-full accent-[var(--link)] cursor-pointer";
 
@@ -316,6 +318,15 @@ function CreditsPageInner() {
    */
   const [packs, setPacks] = useState<PublicCreditPack[] | null>(null);
   const [purchasable, setPurchasable] = useState<boolean | null>(null);
+  /**
+   * WHY the packs route said no, when it did. `"TRIAL"` is the cohort this
+   * page was lying to: credit-metered, holding a real balance shown on this
+   * very screen, and refused because of the trial — not because "your plan
+   * doesn't use credits". It is also the only trial signal this page has:
+   * `useCreditBalance`'s view carries no trial flag, and `trialFunded` is
+   * exactly the condition the route answers `"TRIAL"` on.
+   */
+  const [refusal, setRefusal] = useState<CreditPacksRefusal | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -325,11 +336,13 @@ function CreditsPageInner() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = (await res.json()) as {
           purchasable: boolean;
+          reason?: CreditPacksRefusal;
           packs: PublicCreditPack[];
         };
         if (!live) return;
         setPacks(body.packs ?? []);
         setPurchasable(Boolean(body.purchasable));
+        setRefusal(body.reason ?? null);
       } catch {
         // FAIL QUIET, not fail-invent: an empty list is the honest reading of
         // "we could not find out", and it renders the same panel as a runtime
@@ -338,6 +351,7 @@ function CreditsPageInner() {
         if (live) {
           setPacks([]);
           setPurchasable(null);
+          setRefusal(null);
         }
       }
     })();
@@ -555,14 +569,40 @@ function CreditsPageInner() {
                 </>
               )}
             </Stat>
-            <Stat label="Every month">
-              <p className="font-mono text-[22px] leading-none nums text-themed">
-                + {balance.monthlyAllotmentCredits}
-              </p>
-              <p className="mt-2 text-label text-themed-muted">
-                Added on top of whatever is left. Nothing expires.
-              </p>
-            </Stat>
+            {/* ⛳ A TRIAL IS FUNDED ONCE, SO IT IS NEVER LABELLED "Every month"
+                (fixed 2026-09-05, QA journey-02). `monthlyAllotmentCredits`
+                carries TRIAL_CREDIT_GRANT for a trialing creator — the balance
+                route sets it deliberately, because MAX's real 190 would be a
+                promise nothing keeps (`rollUserCycle` grants a trial-funded
+                account NOTHING). This label then re-implied the very refill
+                that route was avoiding, and "Added on top of whatever is left"
+                said it a second time, so a creator budgeted a month on a
+                27.5-credit top-up that never arrives.
+
+                The trial signal is the packs route's `reason` — `"TRIAL"` is
+                exactly `trialFunded`, and it is the only trial fact this page
+                is sent (`useCreditBalance`'s view carries none). */}
+            {refusal === "TRIAL" ? (
+              <Stat label="Trial credits">
+                <p className="font-mono text-[22px] leading-none nums text-themed">
+                  {balance.monthlyAllotmentCredits}
+                </p>
+                <p className="mt-2 text-label text-themed-muted">
+                  Granted once, at the start of your trial. Nothing expires, and
+                  nothing is added next month — a plan is what starts the monthly
+                  credits.
+                </p>
+              </Stat>
+            ) : (
+              <Stat label="Every month">
+                <p className="font-mono text-[22px] leading-none nums text-themed">
+                  + {balance.monthlyAllotmentCredits}
+                </p>
+                <p className="mt-2 text-label text-themed-muted">
+                  Added on top of whatever is left. Nothing expires.
+                </p>
+              </Stat>
+            )}
           </div>
         </section>
       )}
@@ -629,11 +669,33 @@ function CreditsPageInner() {
             className="mt-4 surface-card p-5"
             data-testid="credit-packs-unavailable"
           >
+            {/* ⛳ THE REFUSAL NAMES ITS REAL REASON, AND THE TRIAL GETS A WAY
+                OUT (fixed 2026-09-05, QA journey-02). `purchasable === false`
+                is TWO refusals, and this sentence only described one of them:
+                a trialing creator IS credit-metered, is looking at their own
+                balance and per-action prices on this same screen, and was told
+                their plan does not use credits. The packs route names which
+                refusal it is now; this reads it rather than guessing. Owner,
+                2026-08-31: *"don't allow them to buy credits on trial. If they
+                try to, tell them to upgrade to one of the plans"* — so the
+                trial branch carries the link that resolves it, the same
+                `/pricing/decide` POST /api/credits/topup's own 403 points at. */}
             <p className="text-body-sm text-themed">
               {purchasable === false
-                ? "Credit packs are for plans that use credits, so there is nothing here to buy on yours."
+                ? refusal === "TRIAL"
+                  ? "Credit top-ups aren't part of the free trial. Your trial credits are yours to spend; pick a plan and top-ups unlock right away."
+                  : "Credit packs are for plans that use credits, so there is nothing here to buy on yours."
                 : "Credit packs aren't available right now. Please contact support."}
             </p>
+            {purchasable === false && refusal === "TRIAL" && (
+              <Link
+                href={TRIAL_UPGRADE_HREF}
+                className="mt-2 inline-block text-control font-medium text-[var(--link)] hover:underline"
+                data-testid="credit-packs-trial-upgrade"
+              >
+                Pick a plan
+              </Link>
+            )}
           </div>
         ) : (
           <>

@@ -219,15 +219,36 @@ export function SidebarCredits({
    * attached to any composer), so it does what `PremiumPostCostNote` does for
    * a `null` platform count: state the RATE, which is true at every fan-out,
    * rather than a total it cannot compute. Never re-add a bare unit here.
+   *
+   * ⛳ IT IS THE **BOOSTED** RAIL'S PRICE, AND IT SAYS SO (fixed 2026-09-05,
+   * QA journey-03). The line read `Post 0.5 credits per platform` — the label
+   * of an action, against the price of a DIFFERENT one. `postCostCredits` is
+   * `priceCredits("PREMIUM_POST")`, the boosted rail's coupled warmup+post;
+   * ordinary API posting is free on every plan and bounded by
+   * `PLAN_LIMITS[plan].postsPerDay`, which is what /credits says two clicks
+   * away on the same account. This rail is on EVERY creator screen, so the
+   * mislabel quoted a price for the thing a creator does most, everywhere,
+   * and contradicted the credits page. The free line ships beside it because
+   * a price list that omits the free action is the same claim by silence.
+   *
+   * ⚠️ "PREMIUM" IS RETIRED VOCABULARY. Owner, 2026-09-05: only *"boosted UGC
+   * deal"* and *"boosted posting"* — no premium anything. The wire field name
+   * `postCostCredits` and the rate key `PREMIUM_POST` are unchanged on
+   * purpose (renaming a wire contract in a copy fix makes the two
+   * indistinguishable in a bug report — the balance route's docblock makes
+   * that argument in full); what a creator READS is what changed.
    */
   const costLines = [
-    `Post ${credits(balance.postCostCredits)} per platform`,
+    `Boosted post ${credits(balance.postCostCredits)} per platform`,
     `Edit ${credits(balance.editCostCredits)}`,
+    `Ordinary posting free`,
   ];
   const costs = `Costs:\n${costLines.join("\n")}`;
-  const costsSpoken = `A premium post costs ${credits(
+  const costsSpoken = `A boosted post costs ${credits(
     balance.postCostCredits,
-  )} per platform, an edit costs ${credits(balance.editCostCredits)}`;
+  )} per platform, an edit costs ${credits(
+    balance.editCostCredits,
+  )}, and ordinary posting is free`;
 
   if (collapsed) {
     // Sane degrade, not a clipped bar: the figure survives, the meter and the
