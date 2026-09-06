@@ -608,7 +608,26 @@ export function useJobBoard({
   const [rowState, setRowState] = useState<
     Record<
       string,
-      { busy?: boolean; error?: string; lost?: boolean; done?: boolean; capped?: boolean }
+      {
+        busy?: boolean;
+        error?: string;
+        lost?: boolean;
+        /**
+         * The server's own sentence for WHY this row is gone, when it knows
+         * something more specific than "someone got there first".
+         *
+         * ⛳ ADDED 2026-09-06 WITH THE SERVER SPLIT. `claimEditRequest` used to
+         * answer every in-scope non-AVAILABLE row with ALREADY_CLAIMED, so this
+         * board mapping EVERY 409 to `lost` was faithful to it. The server now
+         * distinguishes WITHDRAWN / ALREADY_DELIVERED / ALREADY_YOURS, and a
+         * board that kept rendering "someone got there first" for a job the
+         * CREATOR withdrew would have moved the false statement one layer up
+         * rather than fixing it.
+         */
+        lostMessage?: string;
+        done?: boolean;
+        capped?: boolean;
+      }
     >
   >({});
 
@@ -619,6 +638,7 @@ export function useJobBoard({
         busy: boolean;
         error: string;
         lost: boolean;
+        lostMessage: string;
         done: boolean;
         capped: boolean;
       }>,
@@ -629,7 +649,13 @@ export function useJobBoard({
   const claim = useCallback(
     async (id: string) => {
       if (!onClaim) return;
-      setRow(id, { busy: true, error: undefined, lost: false, capped: false });
+      setRow(id, {
+        busy: true,
+        error: undefined,
+        lost: false,
+        lostMessage: undefined,
+        capped: false,
+      });
       try {
         const res = await onClaim(id);
         if (res.ok) {
@@ -651,8 +677,27 @@ export function useJobBoard({
           // was evidently stale, which is how we got here.
           onRefresh?.();
         } else if (res.status === 409) {
-          // The RACE, not a fault.
-          setRow(id, { lost: true });
+          // Not a fault — the row is simply no longer claimable. Muted, and the
+          // Accept control disables either way.
+          //
+          // ⛳ BUT SAY WHICH (2026-09-06). A 409 used to mean exactly one thing
+          // (a lost race), so `t("claim.lost")` was true for all of them. The
+          // server now separates WITHDRAWN, ALREADY_DELIVERED and ALREADY_YOURS
+          // from a genuine lost race, and each carries its own sentence.
+          // Rendering "someone got there first" over a job the CREATOR withdrew
+          // would keep telling the editor about a colleague who does not exist.
+          //
+          // Falls back to `claim.lost` when the reason IS a lost race, or when
+          // an older server sends no message — so nothing regresses if the two
+          // deploy out of step.
+          const specific =
+            res.reason === "WITHDRAWN" ||
+            res.reason === "ALREADY_DELIVERED" ||
+            res.reason === "ALREADY_YOURS";
+          setRow(id, {
+            lost: true,
+            lostMessage: specific ? (res.error ?? undefined) : undefined,
+          });
         } else {
           setRow(id, { error: res.error ?? t("claim.failed") });
         }
@@ -2200,7 +2245,13 @@ function PoolRow({
 }: {
   request: EditorRequestDto;
   now: Date;
-  state: { busy?: boolean; error?: string; lost?: boolean; capped?: boolean };
+  state: {
+    busy?: boolean;
+    error?: string;
+    lost?: boolean;
+    lostMessage?: string;
+    capped?: boolean;
+  };
   onClaim: () => void;
   onOpen: () => void;
   claimable: boolean;
@@ -2350,7 +2401,7 @@ function ClaimOutcomes({
   atCapacity,
   capacity,
 }: {
-  state: { error?: string; lost?: boolean; capped?: boolean };
+  state: { error?: string; lost?: boolean; lostMessage?: string; capped?: boolean };
   atCapacity: boolean;
   capacity: EditorCapacityDto;
 }) {
@@ -2380,14 +2431,16 @@ function ClaimOutcomes({
         </p>
       )}
 
-      {/* The RACE, rendered as a normal outcome — muted, not danger. */}
+      {/* No longer claimable, rendered as a normal outcome — muted, not danger.
+          `lostMessage` is the server's specific sentence (withdrawn / already
+          delivered / already yours); absent, this is a genuine lost race. */}
       {state.lost && (
         <p
           data-testid="editor-claim-lost"
           className="inline-flex items-center gap-1.5 text-body-sm text-themed-muted"
         >
           <Inbox className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{" "}
-          {t("claim.lost")}
+          {state.lostMessage ?? t("claim.lost")}
         </p>
       )}
       {state.error && <RowError message={state.error} />}
@@ -2951,6 +3004,7 @@ function EditorJobSlideout({
     busy?: boolean;
     error?: string;
     lost?: boolean;
+    lostMessage?: string;
     done?: boolean;
     capped?: boolean;
   };

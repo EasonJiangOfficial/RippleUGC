@@ -1146,8 +1146,33 @@ export const CLAIM_REFUSAL = {
   NOT_ELIGIBLE: "NOT_ELIGIBLE",
   /** No such request, or out of this editor's scope (deliberately the same). */
   NOT_FOUND: "NOT_FOUND",
-  /** Another editor won the compare-and-set. A NORMAL outcome in a pool. */
+  /**
+   * Another editor won the compare-and-set. A NORMAL outcome in a pool.
+   *
+   * ⚠️ MEANS WHAT IT SAYS, SINCE 2026-09-06. This used to be the answer for
+   * EVERY in-scope row that was not AVAILABLE, so an editor clicking Accept on
+   * a job the CREATOR had withdrawn was told "Another editor already claimed
+   * this request." That is not a vague message, it is a false statement about a
+   * third party, and it sends the editor looking for a colleague who does not
+   * exist. The three reasons below split it up; this one now fires only when
+   * the row really is CLAIMED by somebody else.
+   */
   ALREADY_CLAIMED: "ALREADY_CLAIMED",
+  /**
+   * The creator withdrew it, or the 24h no-claim sweep cancelled it. Nobody
+   * claimed anything — the job is simply gone, and the board should drop the
+   * row rather than offer a retry.
+   */
+  WITHDRAWN: "WITHDRAWN",
+  /** A cut is already in. The row is finished from the pool's point of view. */
+  ALREADY_DELIVERED: "ALREADY_DELIVERED",
+  /**
+   * This editor already holds it — a double-click, or a stale board. Distinct
+   * from ALREADY_CLAIMED because the action is "open it", not "find another
+   * job", and telling someone another editor took the job they are holding is
+   * the most confusing sentence of the set.
+   */
+  ALREADY_YOURS: "ALREADY_YOURS",
   /** The editor is already holding EDITOR_MAX_ACTIVE_CLAIMS jobs. */
   AT_CAPACITY: "AT_CAPACITY",
   /**
@@ -1371,23 +1396,61 @@ export async function claimEditRequest(
       // Distinguish "already taken" from "not yours / gone" WITHOUT leaking
       // out-of-scope existence: the probe is scope-bounded, so an out-of-scope
       // id is indistinguishable from a missing one.
-      const exists = await tx.editRequest.findFirst({
+      //
+      // ⛳ AND SAY WHICH (2026-09-06). The probe used to select `{ id: true }`
+      // only, so every in-scope row that was not AVAILABLE came back as
+      // "Another editor already claimed this request." Measured on the lane: a
+      // creator withdrew qa-ea-m-1 (DELETE, refunded 4 credits) and the next
+      // editor to click Accept was told a colleague had taken it. Nobody had.
+      // A refusal that names a third party who does not exist is worse than a
+      // vague one — the editor goes looking for them.
+      //
+      // The status is already in the row we are fetching; reading it costs
+      // nothing and turns one wrong sentence into four true ones.
+      const existing = await tx.editRequest.findFirst({
         where: { id: editRequestId, ...scopeWhere },
-        select: { id: true },
+        select: { id: true, status: true, editorUserId: true },
       });
-      return exists
-        ? {
-            ok: false,
-            status: 409,
-            reason: CLAIM_REFUSAL.ALREADY_CLAIMED,
-            message: "Another editor already claimed this request.",
-          }
-        : {
-            ok: false,
-            status: 404,
-            reason: CLAIM_REFUSAL.NOT_FOUND,
-            message: "Request not found.",
-          };
+      if (!existing) {
+        return {
+          ok: false,
+          status: 404,
+          reason: CLAIM_REFUSAL.NOT_FOUND,
+          message: "Request not found.",
+        };
+      }
+      if (existing.status === EDIT_REQUEST_STATUS.CANCELLED) {
+        return {
+          ok: false,
+          status: 409,
+          reason: CLAIM_REFUSAL.WITHDRAWN,
+          message: "This job was withdrawn and is no longer available.",
+        };
+      }
+      if (existing.status === EDIT_REQUEST_STATUS.DELIVERED) {
+        return {
+          ok: false,
+          status: 409,
+          reason: CLAIM_REFUSAL.ALREADY_DELIVERED,
+          message: "This job has already been delivered.",
+        };
+      }
+      if (existing.editorUserId === editorUserId) {
+        // A double-click, or a board that has not refreshed. They already have
+        // it; the useful instruction is to open it, not to look elsewhere.
+        return {
+          ok: false,
+          status: 409,
+          reason: CLAIM_REFUSAL.ALREADY_YOURS,
+          message: "You are already working on this job.",
+        };
+      }
+      return {
+        ok: false,
+        status: 409,
+        reason: CLAIM_REFUSAL.ALREADY_CLAIMED,
+        message: "Another editor already claimed this request.",
+      };
     }
 
     // ── 4. THE PAY. Owner, 2026-08-15: "paid on request not on delivery". ──
@@ -2835,6 +2898,42 @@ export async function requestEditRevision(
           message:
             "There is no delivered cut on this job to ask for changes on.",
         };
+      }
+
+      // ── (a2) SERIALISE WITH THIS EDITOR'S CLAIM GATE ─────────────────────
+      //
+      // ⛳ THE CAP'S OWN MODULE PRE-REGISTERED THIS EXACT FUNCTION. Read
+      // `lib/editor/capacity.ts`'s DELIVERED paragraph: *"⚠️ If a
+      // creator-rejection or redo path is ever added, THIS paragraph is what
+      // has to be revisited — a DELIVERED job that can bounce back to the same
+      // editor is occupied capacity and would have to count."* This is that
+      // path, and it was taking no lock at all.
+      //
+      // ⚠️ WHAT THIS DOES *NOT* DO: refuse the revision. A creator asking for
+      // changes must never be blocked by their editor's workload, and the
+      // docblock above already rules out the two alternatives — the job goes
+      // back to the SAME editor, never to the pool, because round two must not
+      // land on someone who never saw round one and was never paid for it. So
+      // the count going ABOVE the cap is the accepted outcome, and
+      // `toCapacity`'s `>=` (not `===`) already treats over-cap as a legitimate
+      // state for exactly this kind of reason.
+      //
+      // ⛔ THE DEFECT IS THE RACE, AND IT IS REAL. `claimEditRequest` counts
+      // active claims INSIDE its transaction under
+      // `pg_advisory_xact_lock(editor)`. This function did neither, so a claim
+      // and a revision for the same editor could interleave: both read 5, both
+      // commit, and the editor lands on 7 having passed a gate that was
+      // supposed to stop at 6. Taking the SAME lock puts the revision in the
+      // same queue as the claim, so the claim gate always counts a state that
+      // includes any revision that has already committed. It is the advisory
+      // lock, so it costs one round trip and releases with the transaction.
+      //
+      // Taken AFTER the row read on purpose: `row.editorUserId` is the key, and
+      // the row itself is protected by the compare-and-set in (d) rather than
+      // by this lock. A revision on an unclaimed row (`editorUserId` null) has
+      // no editor to serialise against and skips it.
+      if (row.editorUserId) {
+        await acquireEditorClaimLock(tx, row.editorUserId);
       }
 
       // (b) The round number. Counted inside the transaction; the unique index

@@ -133,6 +133,64 @@ describe("Q12.2 — claiming, and losing the race", () => {
     expect(screen.queryByTestId("editor-row-error")).toBeNull();
   });
 
+  it("a WITHDRAWN job does not blame an editor who does not exist", async () => {
+    /**
+     * ⛔ THE LIE THIS CLOSES. `claimEditRequest` used to answer every in-scope
+     * non-AVAILABLE row with ALREADY_CLAIMED, and this board mapped every 409
+     * to "another editor claimed this one first". Measured on the lane: a
+     * creator withdrew qa-ea-m-1 (DELETE, 4 credits refunded) and the next
+     * editor to click Accept was told a colleague had taken it. Nobody had —
+     * so the editor goes looking for a person who was never involved.
+     *
+     * The server now sends WITHDRAWN with its own sentence. Fixing only the
+     * server would have moved the false statement one layer up, which is why
+     * the consumer gets its own test.
+     */
+    const onClaim = vi.fn(async () => ({
+      ok: false,
+      status: 409,
+      reason: "WITHDRAWN",
+      error: "This job was withdrawn and is no longer available.",
+    }));
+    renderBoard({ onClaim });
+
+    fireEvent.click(screen.getAllByTestId("editor-claim-button")[0]);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("editor-claim-lost")).toBeTruthy(),
+    );
+    const text = screen.getByTestId("editor-claim-lost").textContent ?? "";
+    expect(text).toMatch(/withdrawn/i);
+    expect(
+      text,
+      "the board must not claim another editor took a job the CREATOR withdrew",
+    ).not.toMatch(/another editor/i);
+    // Still the MUTED channel, not the error one: nothing went wrong.
+    expect(screen.queryByTestId("editor-row-error")).toBeNull();
+  });
+
+  it("a genuine lost race still reads as the lost race", async () => {
+    // The fallback has to keep working, including for an older server that
+    // sends no `reason` at all — otherwise this fix trades one wrong sentence
+    // for a blank one during a staggered deploy.
+    const onClaim = vi.fn(async () => ({
+      ok: false,
+      status: 409,
+      reason: "ALREADY_CLAIMED",
+      error: "Another editor already claimed this request.",
+    }));
+    renderBoard({ onClaim });
+
+    fireEvent.click(screen.getAllByTestId("editor-claim-button")[0]);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("editor-claim-lost")).toBeTruthy(),
+    );
+    expect(screen.getByTestId("editor-claim-lost").textContent).toMatch(
+      /another editor claimed this one first/i,
+    );
+  });
+
   it("a real failure DOES surface in the error channel", async () => {
     const onClaim = vi.fn(async () => ({
       ok: false,
