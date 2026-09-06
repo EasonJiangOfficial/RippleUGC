@@ -2718,7 +2718,7 @@ export function NewVideoComposer({
             ...(referenceFailure ? { handoffFailure: referenceFailure } : {}),
           };
         }
-        const body = await safeJson<{ error?: unknown }>(res);
+        const body = await safeJson<{ error?: unknown; code?: unknown }>(res);
         // A 400 answers with `fieldErrors`, an OBJECT — never render it as a
         // sentence.
         const message =
@@ -2727,9 +2727,32 @@ export function NewVideoComposer({
             : "Ripple could not create this post.";
         if (res.status === 429) return fail("RATE_LIMITED", message);
         if (res.status === 403) return fail("DAY_CAP_REACHED", message);
-        // POSTING_PAUSED answers 410 AFTER the row is written, so the row
-        // EXISTS and we cannot see its id. `UNKNOWN_COMMIT` is exactly that
-        // state, and it is deliberately not retryable.
+        // ⛳ POSTING_PAUSED ANSWERS **503**, AND IT ANSWERS IT AFTER THE ROW,
+        // ITS TARGETS AND ITS BATCH CLAIM HAVE ALL COMMITTED
+        // (app/api/posts/route.ts ~:955 — deliberate, so the creator keeps
+        // their work; lib/posting/maintenance.ts POSTING_PAUSED_STATUS = 503).
+        //
+        // This branch used to read `res.status === 410`. Nothing in the app
+        // answers 410, so it was dead and every paused create fell through to
+        // the `>= 500` line below and was reported as `ROW_FAILED` — whose
+        // contract is the OPPOSITE of the truth ("no row exists"). Ten paused
+        // creates read "None were created: all 10 failed" while ten SCHEDULED
+        // rows sat in the planner waiting for the switch to clear, and
+        // `ROW_FAILED` is in `RETRYABLE_HANDOFF_FAILURE_CODES`, so the retry
+        // button offered to mint them again.
+        //
+        // Matched on the STATUS **and** the code, so an infrastructure 503
+        // (an edge/gateway refusal that never reached the route, and so
+        // committed nothing) still classifies as `ROW_FAILED`.
+        if (
+          res.status === 503 &&
+          typeof body?.code === "string" &&
+          body.code === "POSTING_PAUSED"
+        ) {
+          return fail("UNKNOWN_COMMIT", message);
+        }
+        // Kept as belt-and-braces for any future refusal that answers 410 Gone
+        // after committing: same state, same code.
         if (res.status === 410) return fail("UNKNOWN_COMMIT", message);
         if (res.status >= 500) return fail("ROW_FAILED", message);
         return fail("REFUSED", message);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Task #129 — post detail page: a SCHEDULED post with zero targets must not
- * read "SCHEDULED" (a promise the publish path will never keep — the
+ * read as scheduled (a promise the publish path will never keep — the
  * worker's `targets.length > 0` precondition skips it outright). It must
  * read as an actionable "Incomplete" pill, unless it's genuinely
  * mid-pipeline (videoless + an active-production marker) per
@@ -109,6 +109,9 @@ describe("post detail page — targetless-incomplete display", () => {
     );
     render(<PostDetailPage />);
     await screen.findByText(TARGETLESS_INCOMPLETE_LABEL);
+    expect(screen.queryByText("Scheduled")).toBeNull();
+    // The raw enum is gone from this page entirely (publishing-14), so assert
+    // its absence too rather than leaving this case quietly vacuous.
     expect(screen.queryByText("SCHEDULED")).toBeNull();
   });
 
@@ -139,7 +142,7 @@ describe("post detail page — targetless-incomplete display", () => {
       }),
     );
     render(<PostDetailPage />);
-    await screen.findByText("SCHEDULED");
+    await screen.findByText("Scheduled");
     expect(screen.queryByText(TARGETLESS_INCOMPLETE_LABEL)).toBeNull();
   });
 
@@ -167,9 +170,15 @@ describe("post detail page — targetless-incomplete display", () => {
       }),
     );
     render(<PostDetailPage />);
-    // Two legitimate "SCHEDULED" texts once a target exists: the header
+    // Two legitimate "Scheduled" texts once a target exists: the header
     // post-status badge AND the per-target status badge.
-    await screen.findAllByText("SCHEDULED");
+    //
+    // ⚠️ WAS "SCHEDULED". publishing-14: this page printed the Prisma enum at
+    // creators — on the very page the "post partially published" e-mail links
+    // them to — so both badges now render a label. The ruling moved; the
+    // assertion moved with it. The behaviour under test (the badge comes back
+    // once a target exists) is unchanged.
+    await screen.findAllByText("Scheduled");
     expect(screen.queryByText(TARGETLESS_INCOMPLETE_LABEL)).toBeNull();
   });
 });

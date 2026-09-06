@@ -1,0 +1,149 @@
+/**
+ * publishing-07 — deleting ONE post must never delete another post.
+ *
+ * `ScheduledPost.video` is `onDelete: Cascade`, and the DELETE handler used to
+ * end with `deleteVideoObject → scheduledPost.delete → prisma.video.delete`
+ * with no check that a sibling ScheduledPost pointed at the same video. Black
+ * box (lane `publishing`, B9): 18 SCHEDULED posts sharing one video, one
+ * DELETE, `{"success":true}`, and `scheduledPost.count({ videoId })` was 0 —
+ * 17 posts, their targets and their PostLogs gone, their delayed BullMQ jobs
+ * still in Redis firing into "[worker] Post … not found (deleted?) — skipping".
+ *
+ * BOTH directions are asserted here, because a guard that simply never deleted
+ * the video would fix the cascade and orphan every storage object in the
+ * product instead.
+ *
+ * ⚠️ This is NOT a copy of
+ * `publishing-07-post-delete-destroys-sibling-posts.test.ts`. That test's
+ * `$transaction` mock hands `{}` to the callback, and the parent-lock cancel
+ * gate calls `tx.$queryRaw` — so it answers 500 and never reaches the video
+ * tail at all, before or after this fix. The transaction stub below is what
+ * lets the assertions actually reach the code they name.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const state = vi.hoisted(() => ({
+  /** How many OTHER scheduled posts point at this video. */
+  siblings: 0,
+  videoDeleted: false,
+  objectDeleted: false,
+  postDeleted: false,
+  revoked: false,
+}));
+
+vi.mock("@/lib/session", () => ({
+  requireSession: async () => ({ userId: "u1", error: null }),
+}));
+
+const tx = {
+  $queryRaw: async () => [{ id: "p1" }],
+  scheduledPost: {
+    findUnique: async () => ({ status: "SCHEDULED", publishJobId: "job-p1" }),
+    update: async () => ({}),
+  },
+  postTarget: { findMany: async () => [] },
+};
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    scheduledPost: {
+      findFirst: async () => ({
+        id: "p1",
+        userId: "u1",
+        status: "SCHEDULED",
+        videoId: "v-shared",
+        publishJobId: "job-p1",
+        premiumRail: false,
+        publishHandoff: null,
+        scheduledAt: new Date(Date.now() + 3_600_000),
+        creativePhase: "NOT_STARTED",
+        description: "a real post",
+        hashtags: null,
+        video: {
+          id: "v-shared",
+          storagePath: "videos/u1/shared.mp4",
+          // THIS post plus `state.siblings` others.
+          _count: { scheduledPosts: 1 + state.siblings },
+        },
+        engagementSessions: [],
+        plannedEditRequests: [],
+        _count: { targets: 1, plannedEditRequests: 0, editAssets: 0 },
+      }),
+      delete: async () => {
+        state.postDeleted = true;
+        return {};
+      },
+    },
+    video: {
+      delete: async () => {
+        state.videoDeleted = true;
+        return {};
+      },
+    },
+    postTarget: { count: async () => 0 },
+    user: { findUnique: async () => ({ plan: "MAX" }) },
+    $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
+  },
+}));
+
+vi.mock("@/lib/queue", () => ({
+  postQueue: { getJob: async () => null },
+  cancelPostReminderJob: async () => {},
+}));
+vi.mock("@/lib/storage", () => ({
+  deleteVideoObject: async () => {
+    state.objectDeleted = true;
+  },
+  deleteStorageObject: async () => {},
+  createSignedDownloadUrl: async () => "",
+  getPublicUrl: (p: string) => p,
+}));
+vi.mock("@/lib/review-link/token", () => ({
+  revokeReviewLinksForVideo: async () => {
+    state.revoked = true;
+  },
+}));
+vi.mock("@/lib/redis-pubsub", () => ({ publishPostEvent: vi.fn() }));
+
+const route = await import("@/app/api/posts/[id]/route");
+
+async function deletePost() {
+  return route.DELETE(
+    new NextRequest("http://localhost/api/posts/p1", { method: "DELETE" }),
+    { params: Promise.resolve({ id: "p1" }) } as never,
+  );
+}
+
+describe("publishing-07 — the shared-video cascade", () => {
+  beforeEach(() => {
+    state.videoDeleted = false;
+    state.objectDeleted = false;
+    state.postDeleted = false;
+    state.revoked = false;
+  });
+
+  it("leaves the video, its object and its review link alone while a sibling post uses it", async () => {
+    state.siblings = 1;
+    const res = await deletePost();
+    expect(res.status).toBe(200);
+    expect(state.postDeleted).toBe(true);
+    expect(
+      state.videoDeleted,
+      "Video is onDelete: Cascade — deleting the row deletes every sibling " +
+        "ScheduledPost, their targets and their PostLogs",
+    ).toBe(false);
+    expect(state.objectDeleted).toBe(false);
+    expect(state.revoked).toBe(false);
+  });
+
+  it("still deletes the video, its object and its review link when nothing else uses it", async () => {
+    state.siblings = 0;
+    const res = await deletePost();
+    expect(res.status).toBe(200);
+    expect(state.postDeleted).toBe(true);
+    expect(state.videoDeleted).toBe(true);
+    expect(state.objectDeleted).toBe(true);
+    expect(state.revoked).toBe(true);
+  });
+});

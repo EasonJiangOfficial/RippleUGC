@@ -5782,7 +5782,18 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },
     include: {
-      video: { select: { id: true, storagePath: true } },
+      // `_count.scheduledPosts` — HOW MANY POSTS THIS VIDEO BELONGS TO, this
+      // one included. `ScheduledPost.video` is `onDelete: Cascade`, so the
+      // delete tail cannot touch the Video row while that number is above 1;
+      // see the guard below. Read here rather than as a second query so every
+      // existing caller and fixture keeps the one round-trip it already had.
+      video: {
+        select: {
+          id: true,
+          storagePath: true,
+          _count: { select: { scheduledPosts: true } },
+        },
+      },
       engagementSessions: { select: { id: true } },
       // `plannedEditRequests` — see `AutoShellFields.hasEditRequest`. A row the
       // creator already paid an editor for must never be mistaken for an empty
@@ -6174,11 +6185,39 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // the link still shows the page". Revoking first makes the failure mode a dead
   // link instead of a reachable one, and on the happy path the row (and its
   // token) is deleted a few lines later anyway, so this costs one write.
-  if (post.video) {
+  // ⛳ THE VIDEO MAY BELONG TO OTHER POSTS TOO, AND ITS CASCADE IS FATAL
+  // (publishing-07).
+  //
+  // `ScheduledPost.video` is `onDelete: Cascade`, so deleting the Video row
+  // deletes EVERY other ScheduledPost pointing at it — their targets, their
+  // PostLogs — while their delayed BullMQ jobs stay in Redis and later fire
+  // into "[worker] Post … not found (deleted?) — skipping". Nothing tells the
+  // creator. Measured: 18 SCHEDULED posts sharing one video, one DELETE,
+  // `{"success":true}`, 17 posts destroyed.
+  //
+  // The storage object and the review token are shared the same way, so all
+  // three steps hang off one answer: when a sibling still points at this
+  // video, this post is deleted and the video is left exactly as it was. The
+  // video is not orphaned by that — the siblings own it, and `DELETE
+  // /api/videos` remains the way to remove it.
+  //
+  // `?? 1` because a hand-built fixture row need not carry the relation count;
+  // the `include` above is what guarantees it in production and it is typed, so
+  // this cannot silently stop reading a real one. 1 means "only this post",
+  // i.e. today's behaviour.
+  //
+  // ponytail: read at the top of the handler, so a post created on this video
+  // during the handler is not seen. The window is the handler's own duration
+  // and the loss would be one row rather than seventeen; closing it needs a
+  // lock on Video that every ordinary delete would then pay for.
+  const videoStillUsedBySibling =
+    (post.video?._count?.scheduledPosts ?? 1) > 1;
+
+  if (post.video && !videoStillUsedBySibling) {
     await revokeReviewLinksForVideo(post.video.id);
   }
 
-  if (post.video) {
+  if (post.video && !videoStillUsedBySibling) {
     try {
       // See `DELETE /api/videos` — the Instagram-compat sibling has to go too.
       await deleteVideoObject(post.video.storagePath);
@@ -6215,10 +6254,15 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   // Delete the post — cascades to targets, logs, approval records.
   await prisma.scheduledPost.delete({ where: { id } });
 
-  if (post.video) {
+  if (post.video && !videoStillUsedBySibling) {
     await prisma.video.delete({ where: { id: post.video.id } }).catch(() => {
       // Video may already be gone if cascade fired
     });
+  } else if (post.video) {
+    console.warn(
+      `[posts] kept video ${post.video.id} after deleting ${id}: ` +
+        `${(post.video._count?.scheduledPosts ?? 1) - 1} other scheduled post(s) reference it.`,
+    );
   }
 
   return NextResponse.json({ success: true });
