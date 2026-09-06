@@ -195,6 +195,17 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
  *
  * - `generate-portfolio` — worker/portfolio.ts. Booted only when
  *   `WORKER_ROLE=portfolio` (worker/start.ts dispatch); never by index.ts.
+ *   ⚠️ **NO SERVICE SETS THAT TODAY (2026-09-06).** Portfolio-builder was the
+ *   only one, and the owner deleted it — the in-app creator portfolio at
+ *   `/dashboard/portfolio` replaced that product and shares none of its code.
+ *   So this queue has no consumer: anything enqueued to it waits forever.
+ *   Measured the same day against production Redis (`bull` prefix): waiting 0,
+ *   active 0, consumers 0, last completed job 2026-06-21. Dormant, not
+ *   stranded. The remaining producer that a stranger can reach is the public
+ *   `/portfolio-maker` form (`app/api/portfolio/submit/route.ts`); close it
+ *   with the admin `generationEnabled` switch that route already checks.
+ *   This entry stays listed so the coverage test keeps accounting for the
+ *   queue — it is unhosted ON PURPOSE, which is not the same as forgotten.
  *
  * NOTE (2026-07-12): `warmup-session` (worker/warmup.ts, the automated warmup
  * bot) was removed here — owner decision that VAs, not a bot, do warmups.

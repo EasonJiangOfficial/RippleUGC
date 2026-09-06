@@ -59,9 +59,16 @@ You can do every job here. What good work looks like is a method, and this is th
   `gh pr checks <n> --watch --fail-fast`, `git worktree remove <path>` if checked out,
   `gh pr merge <n> --squash --delete-branch`.
 - The gate is local and mandatory before any merge: forward-merge `origin/main` into the branch
-  first, then `NODE_OPTIONS=--max-old-space-size=5120 npx tsc --noEmit` and
+  first, then `NODE_OPTIONS=--max-old-space-size=10240 npx tsc --noEmit` and
   `NODE_OPTIONS="--no-experimental-webstorage --max-old-space-size=5120" npx vitest run` (full
   suite, foreground, bare; read the `Errors` line, a teardown error exits 1 with zero failures).
+- ⚠️ **tsc needs 10240, not 5120 (measured 2026-09-06).** At 5120 it dies with `Ineffective
+  mark-compacts near heap limit` and **exit 134** after ~47s — an OOM that looks nothing like a
+  type error. At 10240 it exits 0 in ~90s. The two numbers differ ON PURPOSE: tsc is ONE process,
+  vitest forks a worker pool and a 10GB ceiling *per worker* would exhaust the box. The same day,
+  `~/.claude/bin/pre-push-test-gate` was found running `if ! tsc … | tail -25` — the pipeline's
+  status is **tail's**, always 0 — so the OOM had been reported as a clean typecheck on every
+  push. Both fixed there; the gate now reads tsc's own status and names exit 134 as the OOM.
 - One full suite at a time on this box: take `/private/tmp/ripple-fullsuite.lock`. The Stop hook
   and the post-merge canary (`scripts/main-canary.sh status`) share it and re-run a failing file
   alone before calling it red. Differing test counts between trees are two trees, not a regression.

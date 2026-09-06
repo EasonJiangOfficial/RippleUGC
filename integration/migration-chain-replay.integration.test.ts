@@ -266,11 +266,53 @@ function migrateDiff(url: string): string {
  * ⚠️ Matched as a WHOLE STRING on purpose. A substring or regex allowlist would
  * also swallow a real drop/add of this constraint, which is the class this test
  * exists to catch.
+ *
+ * ═══ THE SECOND BLOCK IS TEMPORARY AND MUST BE DELETED ═════════════════════
+ * (2026-09-06) The warmup teardown is DEFERRED out of the V2 launch deploy —
+ * `20260808170000_delete_in_app_warmup_product` and
+ * `20260826120000_drop_in_app_warmup_product` are both `SELECT 1;` no-ops, and
+ * their headers say why: `migrate deploy` runs before the new code is live on
+ * BOTH Vercel and Railway, and `origin/main`'s client still SELECTs the three
+ * columns on every `ScheduledPost`/`ConnectedAccount` read, publish worker
+ * included. Dropping them on the launch push stops publishing for the length of
+ * the build.
+ *
+ * So the chain now leaves four tables, one enum and three columns in the
+ * database that `schema.prisma` does not declare, and `migrate diff` renders
+ * each as a DROP. Every line below is in that ONE direction — extra in the
+ * database, absent from the datamodel — which Prisma tolerates at runtime. The
+ * direction this test actually guards (client references a column Postgres does
+ * not have → P2022) is untouched: not one line here is an ADD.
+ *
+ * ⛳ These come out in the same PR that lands the real drop, at which point the
+ * test goes back to demanding zero drift. `docs/deferred/README.md` is the
+ * procedure. If you are reading this after V2 has been live for a while, that
+ * follow-up was never landed — land it.
  */
 const KNOWN_BENIGN_DIFF_LINES: readonly string[] = [
   'ALTER TABLE "EscrowMaturityReservationReleaseEvent" RENAME CONSTRAINT ' +
     '"EscrowMaturityReservationReleaseEvent_maturityReservationId_fke" TO ' +
     '"EscrowMaturityReservationReleaseEvent_maturityReservationI_fkey";',
+
+  // ── deferred warmup teardown (delete this block with the follow-up PR) ────
+  'ALTER TABLE "VaTrendAlert" DROP CONSTRAINT "VaTrendAlert_brandId_fkey";',
+  'ALTER TABLE "VaTrendAlert" DROP CONSTRAINT "VaTrendAlert_vaId_fkey";',
+  'ALTER TABLE "VaWarmupTask" DROP CONSTRAINT "VaWarmupTask_scheduledPostId_fkey";',
+  'ALTER TABLE "VaWarmupTask" DROP CONSTRAINT "VaWarmupTask_vaUserId_fkey";',
+  'ALTER TABLE "WarmupEntitlement" DROP CONSTRAINT "WarmupEntitlement_brandId_fkey";',
+  'ALTER TABLE "WarmupTask" DROP CONSTRAINT "WarmupTask_connectedAccountId_fkey";',
+  'ALTER TABLE "WarmupTask" DROP CONSTRAINT "WarmupTask_creatorUserId_fkey";',
+  'ALTER TABLE "WarmupTask" DROP CONSTRAINT "WarmupTask_vaUserId_fkey";',
+  'ALTER TABLE "ConnectedAccount" DROP COLUMN "autoWarmup";',
+  // `migrate diff` emits these two as one multi-line ALTER; the splitter sees
+  // them as separate lines, so both halves are listed.
+  'ALTER TABLE "ScheduledPost" DROP COLUMN "recordWarmup",',
+  'DROP COLUMN "warmupScheduled";',
+  'DROP TABLE "VaTrendAlert";',
+  'DROP TABLE "VaWarmupTask";',
+  'DROP TABLE "WarmupEntitlement";',
+  'DROP TABLE "WarmupTask";',
+  'DROP TYPE "WarmupTaskStatus";',
 ];
 
 /** Strip comments, blank lines and the allowlist; what remains is real drift. */

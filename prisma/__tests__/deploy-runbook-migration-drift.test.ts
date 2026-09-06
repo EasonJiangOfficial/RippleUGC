@@ -568,6 +568,30 @@ describe("docs/V2-DEPLOY-RUNBOOK.md migration list", () => {
  */
 const HELD_BACK_MARKER = "HELD-BACK MIGRATIONS";
 
+/**
+ * A migration that unambiguously drops a table, used to prove the derivation
+ * below still works when no PENDING migration drops one. Already applied on
+ * `origin/main`, so it is stable — it will never be edited or re-timed.
+ */
+const KNOWN_TABLE_DROPPER = "20260820030443_remove_ultra_plan_and_editor_pool";
+
+/**
+ * The warmup teardown, deferred out of the launch deploy on 2026-09-06.
+ *
+ * Both are `SELECT 1;` no-ops in the tree. `origin/main`'s Prisma client still
+ * SELECTs the three columns they drop on every `ScheduledPost` /
+ * `ConnectedAccount` read — the publish worker included — and `migrate deploy`
+ * runs BEFORE the new code is live on both Vercel and Railway, so running them
+ * on the launch push stops publishing for the length of the build.
+ *
+ * Pinned here so un-neutering one without also holding it back turns this file
+ * red. `docs/deferred/README.md` carries the follow-up procedure.
+ */
+const DEFERRED_TEARDOWN = [
+  "20260808170000_delete_in_app_warmup_product",
+  "20260826120000_drop_in_app_warmup_product",
+] as const;
+
 /** Strip `--` line comments so a DROP TABLE inside prose does not count. */
 function executableSql(name: string): string {
   return readFileSync(join(MIGRATIONS_DIR, name, "migration.sql"), "utf8")
@@ -610,14 +634,23 @@ describe("docs/V2-DEPLOY-RUNBOOK.md §5 — the section an operator executes", (
     const block = heldBackBlock(runbook);
     const droppers = pendingTableDroppers();
 
-    // Sanity: if this ever empties, the derivation broke rather than the risk
-    // going away. Two warmup-drop migrations are pending as of 2026-09-03.
+    // Sanity, moved to the 2026-09-06 ruling. This used to assert
+    // `droppers.length > 0`, because two warmup-drop migrations were pending and
+    // an empty set could only mean a broken parse. Both are now deliberate
+    // `SELECT 1;` no-ops — the teardown is DEFERRED past the launch deploy
+    // (docs/deferred/README.md), so zero pending droppers is the correct answer
+    // and the old assertion would fail on a safer tree.
+    //
+    // The check it replaces still has to happen: prove the derivation can SEE a
+    // DROP TABLE at all, against a migration that really carries one. Without
+    // this, a broken `executableSql()` or regex would render the assertion below
+    // vacuous and nothing would notice.
     expect(
-      droppers.length,
-      "No pending migration was detected as dropping a table. That is almost " +
-        "certainly a broken derivation, not a safe deploy — check EXPECTED_PENDING " +
-        "and executableSql() before believing it.",
-    ).toBeGreaterThan(0);
+      /\bDROP\s+TABLE\b/i.test(executableSql(KNOWN_TABLE_DROPPER)),
+      `The DROP TABLE derivation no longer sees ${KNOWN_TABLE_DROPPER}, which ` +
+        `certainly drops one. executableSql() or the regex is broken, and the ` +
+        `hold-back assertion below is passing vacuously.`,
+    ).toBe(true);
 
     const unheld = droppers.filter((name) => !block.includes(name));
     expect(
@@ -629,6 +662,25 @@ describe("docs/V2-DEPLOY-RUNBOOK.md §5 — the section an operator executes", (
         `still querying them. Add each one to §5's hold-back block (and to §0.8's ` +
         `checklist and §2's table) rather than to this test.`,
     ).toEqual([]);
+  });
+
+  it("the deferred warmup teardown is still a no-op in the chain", () => {
+    // The safety above is only real while these two carry no DDL. If someone
+    // restores the drops without also adding them to §5's hold-back block, the
+    // previous test catches it — but only if it is looking at the right names,
+    // which is what this pins.
+    for (const name of DEFERRED_TEARDOWN) {
+      const sql = executableSql(name);
+      expect(
+        /\bDROP\s+(TABLE|TYPE)\b|\bDROP\s+COLUMN\b/i.test(sql),
+        `${name} carries DDL again. It was neutered on 2026-09-06 because ` +
+          `origin/main's client still SELECTs the columns it drops, and ` +
+          `migrate deploy runs before the new code is live. If V2 is now live ` +
+          `and this is the intended follow-up, land it as its OWN migration and ` +
+          `remove this name from DEFERRED_TEARDOWN — do not re-arm these two ` +
+          `(see docs/deferred/README.md).`,
+      ).toBe(false);
+    }
   });
 
   it("§0's figures are not the stale ones the guard used to miss", () => {
