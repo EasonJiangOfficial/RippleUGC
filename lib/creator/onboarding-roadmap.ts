@@ -630,6 +630,20 @@ export async function creatorDiscordSupportChannelUrl(
 /**
  * DROP LESSON IDS THAT NO LONGER RESOLVE, BEFORE THEY CAN GATE ANYTHING.
  *
+ * ⛳ "RESOLVE" NOW INCLUDES "CAN BE GATED HONESTLY" (onboarding-07, 2026-09-06).
+ * A lesson row with no positive `durationSec` is pruned exactly like a deleted
+ * one, because `canFinishLesson` (lib/community/courses.ts) has no denominator
+ * for it and — since the same finding — refuses the finish outright. Left in,
+ * `stepVideos` would still mark the step `required: true`, the finish route
+ * would always answer 409, and this is the onboarding-01 lockout again with a
+ * different cause. Pruned, the step keeps its own predicate and nobody is
+ * walled. The producer of unmeasured durations in bulk
+ * (`scripts/attach-onboarding-videos.mts`) already refuses to write one, so this
+ * covers the remaining path: an admin attaching a recording the BROWSER could
+ * not measure (`AdminCreatorRoadmapTab` reads the duration with
+ * `readDuration(file).catch(() => null)` — HEVC returns null), and the remedy is
+ * to re-attach or set the duration in the admin tab.
+ *
  * ⛔ THE LOCKOUT THIS CLOSES (onboarding-01, 2026-09-06). `stepVideos` in the
  * builder decides a step's video is REQUIRED from the admin overrides blob
  * alone — it never asks whether the lesson still exists, still belongs to the
@@ -694,6 +708,9 @@ async function pruneUnresolvableLessons(
           // The SAME tenant boundary `resolveCreatorStepMedia` applies, so the
           // gate and the payload agree about which lessons exist.
           module: { course: { brandId: platformOrgId } },
+          // A video the server cannot measure cannot be gated on reaching its
+          // end, so it must not be asserted required. See the docblock.
+          durationSec: { gt: 0 },
         },
         select: { id: true },
       });

@@ -242,19 +242,36 @@ export function allowedMaxPosition(
  * wait that long can still finish without watching. Treat the guarantee as
  * "cannot be skipped instantly", NOT "cannot be faked".
  *
- * Accepted gap: when a video lesson has NO stored `durationSec` (it is only ever
- * set opportunistically, by the browser, at upload time) the server has no
- * denominator and CANNOT verify the end was reached. It falls back to requiring
- * at least one non-zero playhead ping — weak, but strictly better than allowing
- * a finish with no evidence of playback at all.
+ * ⛔ NO DURATION ⇒ NOT FINISHABLE (onboarding-07, 2026-09-06). This branch used
+ * to fall back to `maxPositionSec > 0` — "at least one non-zero playhead ping",
+ * argued as weak-but-better-than-nothing. It is not better than nothing: it is a
+ * gate that reports itself as ON and asks for ONE request. Measured on lane
+ * `ripplev2_qa_onboarding` with the step lesson's `durationSec` set to NULL, a
+ * single POST `{"positionSec":1}` followed by POST finish returned
+ * `{"finished":true}` on a mandatory step video of any length. The owner's rule
+ * of 2026-09-04 is *"Make it mandatory for them to watch it … If it just reaches
+ * the end then you can just complete the video"*, and a lesson with no
+ * denominator cannot answer "did it reach the end". The honest answer to a
+ * question the server cannot ask is no.
  *
- * That fallback is currently DEAD CODE in production and the earlier claim here
- * that it spared "the 34 existing video lessons whose duration may be null" was
- * simply wrong. Measured 2026-07-26: of 36 lessons, 11 carry a video and ZERO of
- * them have a null `durationSec` (the 11 durations are 38, 89, 92, 131, 230, 279,
- * 280, 359, 382, 392 and 609 seconds). The branch is kept anyway — the column is
- * nullable and an upload whose browser never reported a duration would otherwise
- * be permanently unfinishable — but nothing in production depends on it today.
+ * The old docblock's own defence of the fallback — an upload whose browser never
+ * reported a duration "would otherwise be permanently unfinishable" — is the
+ * real cost, and it is paid in two places, both with a remedy that is NOT a
+ * creator waiting forever:
+ *   · community courses — the leader owns the lesson and can set the duration
+ *     (`PATCH /api/community/courses/lessons/[id]`, `durationSec` is in its
+ *     schema). A lesson whose duration the browser could not read is usually one
+ *     the browser cannot play either (HEVC), so "unfinishable" and "unplayable"
+ *     are the same row, and the fix is the same fix;
+ *   · the creator roadmap — a wall there locks the whole product, so it is
+ *     closed one level up instead: `pruneUnresolvableLessons`
+ *     (lib/creator/onboarding-roadmap.ts) drops an unmeasurable lesson BEFORE
+ *     the build, exactly as it drops a deleted one, so the step never asserts
+ *     `required: true` for a video this function can only refuse.
+ *
+ * The producer that made this reachable in bulk — `scripts/attach-onboarding-videos.mts`
+ * writing `probeDurationSec()`'s null unconditionally, including over a good
+ * value on a re-run — already refuses instead.
  */
 export function canFinishLesson(
   lesson: LessonContentColumns & { durationSec: number | null },
@@ -266,10 +283,9 @@ export function canFinishLesson(
   const { hasVideo } = lessonContentFlags(lesson);
   if (!hasVideo) return true; // PDF, text and/or an attached resource only → finishable immediately
 
-  if (lesson.durationSec && lesson.durationSec > 0) {
-    return progress.maxPositionSec >= lesson.durationSec - VIDEO_END_TOLERANCE_SEC;
-  }
-  return progress.maxPositionSec > 0;
+  // No denominator ⇒ the end cannot be proven ⇒ no finish. See the docblock.
+  if (!lesson.durationSec || lesson.durationSec <= 0) return false;
+  return progress.maxPositionSec >= lesson.durationSec - VIDEO_END_TOLERANCE_SEC;
 }
 
 /**
