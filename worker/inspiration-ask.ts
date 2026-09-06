@@ -1714,9 +1714,9 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     //    retrieval to scope.
     /**
      * ⛳ THE CREATOR'S OWN REMOVABLE PLANNER ROWS, fetched only when this ask is
-     * allowed to act. `canPropose` is set by `POST /api/inspiration/ask` behind
-     * `requireMaxUser()` (see the note below), so a question that may not act
-     * never runs this query at all.
+     * allowed to act. `canPropose` is set by `POST /api/inspiration/ask` from
+     * `isProTierFeatureEligible` (see the note below), so a question that may
+     * not act never runs this query at all.
      *
      * Threaded through `contextNote` rather than a new `buildAskUserPrompt`
      * parameter: the note slot already exists, already renders as its own
@@ -1782,14 +1782,21 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     /**
      * ⛳ MAY THIS ASK OFFER THE PROPOSE TOOL?
      *
-     * `canPropose` is set by `POST /api/inspiration/ask`, which is behind
-     * `requireMaxUser()`. So the gate here is the SERVER'S OWN research gate,
-     * re-used rather than re-decided: a non-MAX creator's question never
-     * reaches this queue at all, and a job enqueued by an older deploy carries
-     * no flag, reads falsy, and gets no tool. That is the same `isMax`
-     * predicate `rippleAgentAccess` mirrors on the client — deliberately NOT
-     * widened here (there is no PRO/LITE tiering on main, and
-     * `lib/plan-entitlement.ts` does not exist).
+     * `canPropose` is set by `POST /api/inspiration/ask` from
+     * `isProTierFeatureEligible` — the SAME boolean that drops pasted links
+     * for a LITE ask. So the gate here is the SERVER'S OWN entitlement
+     * decision, RE-USED rather than re-decided, and a job enqueued by an older
+     * deploy carries no flag, reads falsy, and gets no tool.
+     *
+     * ⚠️ THAT RE-USE IS THE RULING, not an oversight. The payload is written
+     * by our own route, never by the caller, so there is nothing here for a
+     * creator to forge; the only gap it leaves is a plan that CHANGES between
+     * the accepted request and the worker running it (attempts 2, 15 s
+     * backoff, plus queue depth). An ask admitted while entitled is finished
+     * with the capability it was admitted with — the same way every other
+     * accepted-then-queued job in this worker behaves. Re-deriving the plan
+     * here would silently downgrade an in-flight answer instead, which is a
+     * product call and not this file's to make.
      *
      * Unplan is always offered on a canPropose ask. Add still needs a video
      * to attach (citations or pasted links). That split is applied inside

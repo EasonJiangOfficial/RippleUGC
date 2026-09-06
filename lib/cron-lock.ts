@@ -21,6 +21,10 @@
  * **Fail-CLOSED on Redis error**: if Redis throws during acquisition (not just
  * "lock already held"), this tick is skipped with a WARN log. Missing one tick
  * is far cheaper than running an expensive cron on every replica simultaneously.
+ * That promise only holds if the acquire TERMINATES, so the lock client also
+ * carries a `commandTimeout` — see LOCK_COMMAND_TIMEOUT_MS for the outage
+ * shape (a Redis that accepts the connection and never answers) where nothing
+ * else makes the command settle at all.
  *
  * **Lock renewal (heartbeat)**: while `fn` runs, a background interval extends
  * the lock TTL every `renewIntervalMs` (default: ttlMs / 3). The renewal checks
@@ -96,6 +100,32 @@ function parseRedisOpts(): {
 }
 
 /**
+ * Hard ceiling on a single lock command (`SET NX`, `GET`, the release/renew
+ * `EVAL`).
+ *
+ * ⚠️ `maxRetriesPerRequest` DOES NOT COVER THE BLACKHOLE. It bounds retries
+ * across reconnects — it only counts once ioredis has NOTICED the connection
+ * is gone. A Redis that accepts the TCP connection and then never answers
+ * (`docker pause`, a half-open socket the kernel never resets, a stalled
+ * proxy) is never noticed: the socket stays writable, no `error`/`close`
+ * fires, nothing is retried, and the command's promise never settles. The
+ * fail-CLOSED branch in `withCronLock` only runs on a REJECTION, so a hung
+ * acquire means the tick neither runs nor skips, logs nothing, and every
+ * later node-cron tick stacks another hung promise behind it. Measured
+ * against a blackholed Redis: HUNG at 12 s and still climbing.
+ *
+ * `commandTimeout` is what terminates it. ioredis arms the timer in
+ * `sendCommand` BEFORE the writable check, so it covers a command sitting in
+ * the offline queue on a connection that never reaches `ready` — which is
+ * exactly the blackhole case. The rejection then lands in the existing
+ * fail-closed `catch` (skip the tick, WARN) and in `getRetryDeadline`'s
+ * fail-OPEN `catch` (return 0), both of which already say that is what they
+ * do. Generous by design: a healthy Redis answers these in single-digit ms,
+ * so 5 s only ever fires on a connection that is genuinely dead.
+ */
+const LOCK_COMMAND_TIMEOUT_MS = 5000;
+
+/**
  * Lazily-created dedicated ioredis client for cron locks. Kept separate from
  * the BullMQ connections (those use `maxRetriesPerRequest: null`, which is a
  * Worker requirement, not wanted here) and from the pub/sub client (a
@@ -108,6 +138,9 @@ function getLockClient(): IORedis {
       // Bound retries so a `SET`/`EVAL` rejects fast on an outage instead of
       // hanging the cron tick indefinitely.
       maxRetriesPerRequest: 2,
+      // …and bound the command itself, for the outage `maxRetriesPerRequest`
+      // cannot see. See LOCK_COMMAND_TIMEOUT_MS.
+      commandTimeout: LOCK_COMMAND_TIMEOUT_MS,
       lazyConnect: true,
       // Namespaced per environment (lib/redis-namespace.ts): a laptop must
       // never read or write PRODUCTION's keys. Production keeps `""` — the key
