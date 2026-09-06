@@ -11,8 +11,10 @@
  * already onboarded too"*.
  *
  * The 08-28 sentence was said about a CHECKLIST a finished creator had no
- * further use for. The roadmap is a video course now (/roadmap/course), so the
- * row stays for everybody.
+ * further use for. The roadmap carries the lesson videos in its own step rows
+ * now (owner, 2026-09-05: *"cancel this course thing, revert it to the video in
+ * the onbaridng"* — the /roadmap/course page this line once named is deleted),
+ * so the row stays for everybody.
  *
  * ⚠️ AND PUT-AWAY HAS NO OTHER JOB. This header said it "keeps its other job,
  * hiding the dashboard card", and that sentence was never true: the dashboard

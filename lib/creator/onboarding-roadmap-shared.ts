@@ -61,30 +61,18 @@ export const DISCORD_SETTINGS_PATH = "/settings";
 export const CREATOR_ROADMAP_PATH = "/roadmap";
 
 /**
- * "How to use Ripple" — the creator-facing course page every roadmap lesson is
- * played on (app/roadmap/course/page.tsx).
+ * m:ss, or h:mm:ss past an hour.
  *
- * Owner, 2026-09-05: *"I was thinking htey click on the video and it takes them
- * to a page with course videos for how to use ripple."* So the roadmap row
- * carries the POSTER and this page carries the PLAYER. It is reachable for
- * every creator and is never locked — it is in `CREATOR_UNGATEABLE_PATHS` for
- * the same reason `/roadmap` is: a padlock on the page the checklist sends you
- * to is a dead end.
- */
-export const CREATOR_ROADMAP_COURSE_PATH = "/roadmap/course";
-
-/** The course page's per-step anchor, so one row links to its own group. */
-export function creatorRoadmapCourseHref(stepId: string): string {
-  return `${CREATOR_ROADMAP_COURSE_PATH}#${stepId}`;
-}
-
-/**
- * m:ss, or h:mm:ss past an hour. Mirrors the course pane's readout.
+ * ⛳ THERE IS NO COURSE PAGE. `CREATOR_ROADMAP_COURSE_PATH` and
+ * `creatorRoadmapCourseHref` stood here until 2026-09-05. Owner: *"cancel this
+ * course thing, revert it to the video in the onbaridng"*, then *"revert the
+ * row"*. The lessons play in the roadmap step row again, so a second
+ * destination — and the two entries it needed in `CREATOR_UNGATEABLE_PATHS`
+ * and `CREATOR_ONBOARDING_BOUNCE_EXEMPT` — buys nothing.
  *
- * Lives here rather than in a component because THREE surfaces print a lesson
- * length now — the roadmap row's poster, the course page's lesson header, and
- * `CreatorStepMediaBlock` — and three copies is how they come to disagree about
- * what 61 seconds looks like.
+ * This lives here rather than in a component because two surfaces print a
+ * lesson length — `CreatorStepVideo`'s row and `CreatorStepMediaBlock` — and
+ * two copies is how they come to disagree about what 61 seconds looks like.
  */
 export function formatLessonDuration(totalSec: number): string {
   const s = Math.max(0, Math.floor(totalSec));
@@ -1633,7 +1621,6 @@ export const CREATOR_UNGATEABLE_PATHS: readonly string[] = [
   DISCORD_SETTINGS_PATH,
   PARTNER_CALL_SURFACE_PATH,
   CREATOR_ROADMAP_PATH,
-  CREATOR_ROADMAP_COURSE_PATH,
   "/pricing",
   "/pricing/decide",
   // ⛳ THE THREE WAYS TO COMPLETE THE `campaign` STEP (owner, 2026-08-27:

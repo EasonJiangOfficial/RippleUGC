@@ -153,10 +153,14 @@ describe("CreatorRoadmapPageBody — put away hides NOTHING", () => {
     );
     expect(screen.getByTestId("roadmap-card")).toBeTruthy();
     expect(screen.getByTestId("roadmap-celebration")).toBeTruthy();
-    // …and the way to the course from a page with no open step row.
-    expect(screen.getByTestId("roadmap-course-link").getAttribute("href")).toBe(
-      "/roadmap/course",
-    );
+    // ⛳ AND NO "How to use Ripple" LINK (2026-09-05). One stood here for the
+    // four hours /roadmap/course existed. Owner: *"cancel this course thing,
+    // revert it to the video in the onbaridng"*, then *"revert the row"* — the
+    // lessons play in the step row, so a link to a second page would point at a
+    // route that no longer exists. Asserted, not merely dropped: a dead link on
+    // the page a put-away creator was just given back is the defect this whole
+    // case is about.
+    expect(screen.queryByTestId("roadmap-course-link")).toBeNull();
   });
 
   it("offers no put-away button at all — the stamp drives nothing a creator sees", () => {

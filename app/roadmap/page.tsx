@@ -51,9 +51,10 @@ export const metadata: Metadata = {
  * redirect to /dashboard stood here, and the Sidebar filtered its own row on
  * the same stamp. Together they removed the roadmap from exactly the creators
  * the new ruling is about — the finished ones, who are the only ones ever
- * offered the "Put onboarding away" button in the first place. The roadmap is a
- * video course now (see /roadmap/course), and a course you cannot navigate to
- * is a course nobody re-opens.
+ * offered the "Put onboarding away" button in the first place. The step rows
+ * carry the lesson players themselves (owner, 2026-09-05: *"cancel this course
+ * thing, revert it to the video in the onbaridng"*), and lessons you cannot
+ * navigate to are lessons nobody re-opens.
  *
  * ⛳ THIS SUPERSEDES 2026-08-28, and the sentence it superseded is worth
  * keeping legible: *"you misunderstand me, after onboaridng is put away the

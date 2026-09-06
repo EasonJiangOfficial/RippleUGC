@@ -24,7 +24,6 @@ import {
   CREATOR_GATEABLE_ROUTES,
   CREATOR_UNGATEABLE_PATHS,
   CREATOR_ROADMAP_PATH,
-  CREATOR_ROADMAP_COURSE_PATH,
   CREATOR_ONBOARDING_BOUNCE_EXEMPT,
   creatorOnboardingBounce,
   type CreatorOnboardingSignals,
@@ -217,26 +216,29 @@ describe("escape hatches can never be gated", () => {
     expect(rules[CREATOR_ROADMAP_PATH]).toBeUndefined();
   });
 
-  it("the COURSE page can never be gated either, and it is never bounced off", () => {
-    // Owner, 2026-09-05: *"I was thinking htey click on the video and it takes
-    // them to a page with course videos for how to use ripple."* Every roadmap
-    // row links here, so a padlock on it would be a dead end at the end of the
-    // one CTA a creator is given — the same failure `/roadmap` is exempt for.
-    expect(CREATOR_UNGATEABLE_PATHS).toContain(CREATOR_ROADMAP_COURSE_PATH);
-    const { rules, violations } = resolveCreatorNavRules(
-      { [CREATOR_ROADMAP_COURSE_PATH]: ["accounts"] },
-      steps(),
-    );
-    expect(violations.map((v) => v.reason)).toContain("ungateable");
-    expect(rules[CREATOR_ROADMAP_COURSE_PATH]).toBeUndefined();
+  it("there is no course page to exempt, and /roadmap is not bounced off", () => {
+    /**
+     * ⛳ MOVED 2026-09-05. This case used to exempt "/roadmap/course" from both
+     * gating and the onboarding bounce, under *"I was thinking htey click on
+     * the video and it takes them to a page with course videos for how to use
+     * ripple."* The owner reversed it the same day — *"cancel this course
+     * thing, revert it to the video in the onbaridng"*, then *"revert the
+     * row"* — so the page, its path constant and both list entries are gone.
+     *
+     * The assertion did not go with them: it moved onto /roadmap, which is the
+     * surface that now carries the lessons and so is the one an un-onboarded
+     * creator must not be thrown off mid-video. The literal is checked so a
+     * dead route cannot creep back into the escape hatches by hand.
+     */
+    expect(CREATOR_UNGATEABLE_PATHS).not.toContain("/roadmap/course");
+    expect(CREATOR_ONBOARDING_BOUNCE_EXEMPT).not.toContain("/roadmap/course");
 
-    // …and an un-onboarded creator is not thrown off it mid-course. Derived
-    // from the ungateable list, but asserted here because "can't be locked" and
-    // "isn't bounced" are two different mechanisms and only one is implied.
-    expect(CREATOR_ONBOARDING_BOUNCE_EXEMPT).toContain(CREATOR_ROADMAP_COURSE_PATH);
+    // "can't be locked" and "isn't bounced" are two different mechanisms and
+    // only one is implied by the other, so the second is asserted outright.
+    expect(CREATOR_ONBOARDING_BOUNCE_EXEMPT).toContain(CREATOR_ROADMAP_PATH);
     const unfinished = buildCreatorOnboardingRoadmap(newCreator, "PRO");
     expect(unfinished.nextStep).not.toBeNull();
-    expect(creatorOnboardingBounce(CREATOR_ROADMAP_COURSE_PATH, unfinished)).toBeNull();
+    expect(creatorOnboardingBounce(CREATOR_ROADMAP_PATH, unfinished)).toBeNull();
   });
 
   it("moving the credits step gates NOTHING, and adds no cycle", () => {

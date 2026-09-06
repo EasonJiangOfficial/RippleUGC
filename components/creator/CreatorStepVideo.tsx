@@ -14,10 +14,16 @@ import type { CreatorStepVideo as CreatorStepVideoInfo } from "@/lib/creator/onb
  * sequentially to make sure that they can't watch ahead."*
  *
  * ═══ WHERE IT IS MOUNTED (owner, 2026-09-05) ════════════════════════════════
- * ON /roadmap/course ONLY. Verbatim: *"I was thinking htey click on the video
- * and it takes them to a page with course videos for how to use ripple."* The
- * roadmap row carries the POSTER and links here; nothing plays in a checklist
- * row any more.
+ * IN THE ROADMAP STEP ROW, which is where the creator already is. Verbatim:
+ * *"cancel this course thing, revert it to the video in the onbaridng"*, then,
+ * against a screenshot of the poster row: *"revert the row"*.
+ *
+ * ⛳ THAT SUPERSEDES THE SAME DAY'S EARLIER RULING (*"I was thinking htey click
+ * on the video and it takes them to a page with course videos for how to use
+ * ripple"*), which shipped /roadmap/course and turned the row into a list of
+ * poster LINKS. That page is deleted. There is exactly ONE player per lesson
+ * and it is `CreatorOnboardingRoadmapCard`'s `StepLessons`, mounted only for a
+ * row the sequence has opened.
  *
  * ═══ WHY THE URL IS FETCHED HERE AND NOT READ OFF THE ROADMAP ═══════════════
  * `CreatorOnboardingStep.videos` deliberately carries NO url (see its
@@ -27,9 +33,9 @@ import type { CreatorStepVideo as CreatorStepVideoInfo } from "@/lib/creator/onb
  * is unfinished — with a 403. That refusal IS the "can't watch ahead" rule, and
  * it only works because the payload never carries a link.
  *
- * This component is therefore mounted ONLY for a lesson the course page has
- * already decided is playable. A locked one renders a padlock, so the play URL
- * is never even requested for it.
+ * This component is therefore mounted ONLY for a lesson the ROW has already
+ * decided is playable. A locked one renders a padlock line instead, so the play
+ * URL is never even requested for it.
  *
  * ═══ THE THREE CALLS, AND WHY THERE ARE THREE ═══════════════════════════════
  *  1. `play`     — the signed url plus the resume point and the high-water mark.

@@ -23,17 +23,21 @@ import {
  * Every URL here can be `null` (no asset OR signing failed). Each section
  * simply does not render. If NOTHING resolved, the whole block returns null.
  *
- * ⛳ `showVideo` IS OFF ON /roadmap/course, WHICH IS NOW ITS ONLY CALLER
- * (2026-09-05). The player there is `CreatorStepVideo`, which plays the SAME
- * lesson through the creator video routes so the watch can be banked and the
- * step can finish. Rendering this block's own `<video>` beside it would put two
- * players of one lesson on one page, and only one of them would count. So the
- * course page passes `showVideo={false}` and this block is what it was always
- * for underneath: the PDF, the notes, the links and the library files.
+ * ⛳ THE ROADMAP STEP ROW IS ITS CALLER, AND IT PASSES `showVideo={false}`
+ * (2026-09-05). Owner: *"cancel this course thing, revert it to the video in
+ * the onbaridng"*, then *"revert the row"* — so the row carries the player
+ * again, and the player is `CreatorStepVideo`, which plays the SAME lesson
+ * through the creator video routes so the watch is banked and a step that
+ * requires it can finish.
  *
- * ⛔ IT IS NO LONGER MOUNTED BY THE ROADMAP ROW AT ALL. Owner, 2026-09-05:
- * *"they click on the video and it takes them to a page with course videos"* —
- * the row carries posters, and nothing that plays.
+ * That is the whole reason `showVideo` exists. Rendering this block's own
+ * `<video>` beside `CreatorStepVideo` would put two players of one lesson in
+ * one row, and only one of them would count — a watch to the end that finishes
+ * nothing. With the flag off, this block is what it was always for underneath:
+ * the PDF, the notes, the links and the library files.
+ *
+ * (`/roadmap/course` was its only caller for four hours on 2026-09-05, under
+ * the ruling the two sentences above superseded. That page is deleted.)
  */
 export function CreatorStepMediaBlock({
   media,

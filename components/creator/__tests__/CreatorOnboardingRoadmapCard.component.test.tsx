@@ -194,18 +194,26 @@ describe("CreatorOnboardingRoadmapCard", () => {
     ),
   };
 
-  it("renders a step's lessons as POSTERS pointing at the course page", () => {
+  it("renders a step's lesson material back inside the open row", () => {
     /**
-     * ⛳ MOVED 2026-09-05. It used to assert the video, the PDF link, the notes,
-     * the outbound links and the library files all rendered INSIDE the open
-     * row. Owner: *"I was thinking htey click on the video and it takes them to
-     * a page with course videos for how to use ripple."*
+     * ⛳ MOVED 2026-09-05, BACK TO WHERE IT STARTED. For four hours this case
+     * demanded a POSTER LINK to /roadmap/course and asserted the PDF, the notes
+     * and the links were ABSENT from the row ("I was thinking htey click on the
+     * video and it takes them to a page with course videos for how to use
+     * ripple"). The owner reversed it the same day: *"cancel this course thing,
+     * revert it to the video in the onbaridng"*, then, against a screenshot of
+     * the poster row, *"revert the row"*. The course page is deleted, so the
+     * material is on screen where the creator already is.
      *
-     * ⚠️ WHAT IS OWED, AND WHERE. The MATERIAL half — the player, "Open the
-     * PDF", the notes, the links and the library files — belongs to
-     * `CreatorRoadmapCourseBody` and is owed a test file of its own on
-     * /roadmap/course. Asserting it against the card would pin the wrong
-     * surface; what the card owes is a titled tile that goes there.
+     * ⚠️ ONE `<video>` PER LESSON, AND IT IS NOT THIS BLOCK'S. The row mounts
+     * `CreatorStepVideo`, which mints the play URL per request and banks the
+     * finish; `CreatorStepMediaBlock` sits beside it with `showVideo={false}`
+     * so a second raw player cannot take a watch that counts for nothing. This
+     * fixture carries `media` but no `videos`, so what is asserted here is the
+     * MATERIAL half and the absence of any raw `<video>`. The PLAYER half — the
+     * play request, the gate line, and the locked row that asks for no URL at
+     * all — is pinned in CreatorRoadmapSequence.component.test.tsx, which mocks
+     * fetch for it.
      */
     mockHook.mockReturnValue({
       roadmap: { ...withMedia, nextStep: withMedia.steps[1] },
@@ -214,14 +222,14 @@ describe("CreatorOnboardingRoadmapCard", () => {
     });
     const { container } = render(<CreatorOnboardingRoadmapCard />);
 
-    const poster = screen.getByTestId("step-lesson-poster-lesson-1");
-    expect(poster).toHaveAttribute("href", "/roadmap/course#accounts");
-    expect(poster).toHaveTextContent("How to connect Instagram");
-    // ⛔ NO PLAYER ON THE CARD. A second place to watch a lesson is a second
-    // signed-URL request per open row, and a finish that only counts in one.
+    expect(screen.getByTestId("step-media-lesson-1")).toBeInTheDocument();
+    expect(screen.getByText("Open the PDF")).toBeInTheDocument();
+    expect(screen.getByText("Follow along.")).toBeInTheDocument();
+    expect(screen.getByText("Meta docs")).toBeInTheDocument();
+    expect(screen.getByText("Brand kit")).toBeInTheDocument();
+    // ⛔ NOT `media.videoUrl` IN A RAW <video>. `showVideo={false}` is passed
+    // beside the player on purpose — see the docblock above.
     expect(container.querySelectorAll("video")).toHaveLength(0);
-    expect(screen.queryByText("Open the PDF")).toBeNull();
-    expect(screen.queryByText("Follow along.")).toBeNull();
   });
 
   it("keeps material off the dense inline card", () => {
@@ -231,7 +239,8 @@ describe("CreatorOnboardingRoadmapCard", () => {
       reload: vi.fn(),
     });
     render(<CreatorOnboardingRoadmapCard compact />);
-    expect(screen.queryByTestId("step-lesson-poster-lesson-1")).toBeNull();
+    expect(screen.queryByTestId("step-lessons-accounts")).toBeNull();
+    expect(screen.queryByTestId("step-media-lesson-1")).toBeNull();
   });
 
   it("a step whose material failed to resolve renders exactly as it does today", () => {

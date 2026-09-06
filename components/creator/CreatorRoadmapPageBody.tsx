@@ -1,16 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useReducedMotion } from "framer-motion";
-import { GraduationCap, Map as MapIcon, PartyPopper } from "lucide-react";
+import { Map as MapIcon, PartyPopper } from "lucide-react";
 import { Confetti } from "@/components/ui/Confetti";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CreatorOnboardingRoadmapCard } from "@/components/creator/CreatorOnboardingRoadmapCard";
-import {
-  CREATOR_ROADMAP_COURSE_PATH,
-  type CreatorOnboardingRoadmap,
-} from "@/lib/creator/onboarding-roadmap-shared";
+import type { CreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
 
 /**
  * Stamp the completion burst as played. Best effort on purpose: this is chrome,
@@ -68,10 +64,11 @@ async function patchRoadmapCelebrated(): Promise<void> {
  * pressed it now simply gets their roadmap back, which is what the ruling says
  * they should have.
  *
- * ⛳ AND THE COURSE IS REACHABLE FROM HERE, not only from a lesson poster inside
- * an open row. `creatorRoadmapCourseHref` had exactly one call site
- * (`CreatorOnboardingRoadmapCard`), so a creator with every step done — no open
- * row, no posters — had no route at all to the page ruling 4 exists to ship.
+ * ⛳ AND THERE IS NO "How to use Ripple" LINK HERE ANY MORE (2026-09-05). One
+ * stood here for the four hours /roadmap/course existed. Owner: *"cancel this
+ * course thing, revert it to the video in the onbaridng"*, then *"revert the
+ * row"*. The lessons play inside the step row again, so a link to a second
+ * page would point at a route that no longer exists.
  *
  * ⛔ AND WHAT THIS PAGE STILL DOES NOT TOUCH. `roadmap.display` is attached
  * AFTER `buildCreatorOnboardingRoadmap` runs (see `getCreatorOnboardingRoadmap`),
@@ -110,21 +107,6 @@ export function CreatorRoadmapPageBody({
         title="Onboarding"
         description="Everything to set up on Ripple, in order. This page stays here once you're done."
       />
-
-      {/* ⛳ THE SECOND DOOR TO THE COURSE, and the only one a finished creator
-          has. The lesson posters live inside an OPEN step row, so a roadmap at
-          100% has none of them. Mirrors the "Back to onboarding" link the
-          course page carries, so the two pages point at each other. */}
-      <p className="mb-8">
-        <Link
-          href={CREATOR_ROADMAP_COURSE_PATH}
-          data-testid="roadmap-course-link"
-          className="inline-flex items-center gap-1.5 text-control text-[var(--color-primary)] hover:opacity-80"
-        >
-          <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-          How to use Ripple
-        </Link>
-      </p>
 
       {/* The celebration is a card, not a poster: 48px display type is barred
           from in-app surfaces by __tests__/design/no-display-type-on-app-surfaces,

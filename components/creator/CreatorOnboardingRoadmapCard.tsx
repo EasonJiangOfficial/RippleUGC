@@ -3,17 +3,15 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Map as MapIcon, Check, ChevronDown, Lock, PlayCircle } from "lucide-react";
+import { Map as MapIcon, Check, ChevronDown, Lock } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RoadmapJourneyTrack } from "@/components/community/RoadmapJourneyTrack";
 import { DiscordJoinValuePanel } from "@/components/discord/DiscordJoinValuePanel";
 import { gateActionHref } from "@/components/discord/AutoEditGateNotice";
 import { useCreatorOnboardingRoadmap } from "./useCreatorOnboardingRoadmap";
 import { withSpotlight } from "@/lib/spotlight";
-import {
-  creatorRoadmapCourseHref,
-  formatLessonDuration,
-} from "@/lib/creator/onboarding-roadmap-shared";
+import { CreatorStepVideo } from "./CreatorStepVideo";
+import { CreatorStepMediaBlock } from "./CreatorStepMediaBlock";
 import type {
   CreatorOnboardingRoadmap,
   CreatorOnboardingStep,
@@ -388,20 +386,22 @@ export function CreatorOnboardingRoadmapCard({
                       <div className="space-y-3 pb-4 pl-7">
                         <p className="text-sm text-themed-muted">{step.description}</p>
 
-                        {/* ⛔ NO PLAYER IN A ROADMAP ROW, IN ANY STATE. Owner,
-                            2026-09-05: *"I was thinking htey click on the video
-                            and it takes them to a page with course videos for
-                            how to use ripple."* So the row carries the POSTERS
-                            and /roadmap/course carries the player. That also
-                            retires the two-players-of-one-lesson problem the
-                            old `showVideo` prop existed to dodge: there is
-                            exactly one player for a lesson now, and it is on
-                            the course page.
+                        {/* ⛳ THE PLAYER IS BACK IN THE ROW. Owner, 2026-09-05:
+                            *"cancel this course thing, revert it to the video
+                            in the onbaridng"*, then *"revert the row"* against
+                            a screenshot of the poster link. This SUPERSEDES the
+                            2026-09-05 course-page ruling ("they click on the
+                            video and it takes them to a page with course
+                            videos"): the course page is gone and the video
+                            plays where the creator sees it.
 
-                            The legacy raw-URL `mediaUrl` moved with it — it
-                            rendered a `<video>` of its own, which is the very
-                            thing this row must not contain. */}
-                        <StepLessonPosters step={step} />
+                            Still `CreatorStepVideo`, not a raw <video>. It
+                            mints the play URL per request, which IS the
+                            can't-watch-ahead gate (the payload deliberately
+                            carries no url), and it banks `videoWatchedAt` so a
+                            step that requires the watch can still finish. A
+                            plain <video> would play and count for nothing. */}
+                        <StepLessons step={step} onFinished={reload} />
 
                         {/* ── THE JOIN STEP'S ARGUMENT, IN ITS OWN ROW ──────
                             Owner, 2026-09-05, on a /roadmap screenshot: *"There
@@ -498,64 +498,54 @@ export function CreatorOnboardingRoadmapCard({
  * `videos` without `media` is a step whose lesson row has gone. Both render
  * nothing, exactly as the row did before any material existed.
  */
-function StepLessonPosters({ step }: { step: CreatorOnboardingStep }) {
+function StepLessons({
+  step,
+  onFinished,
+}: {
+  step: CreatorOnboardingStep;
+  onFinished: () => void;
+}) {
   const media = step.media ?? [];
   if (media.length === 0) return null;
   const videos = step.videos ?? [];
   return (
-    <ul data-testid={`step-lesson-posters-${step.id}`} className="space-y-2">
+    <ul data-testid={`step-lessons-${step.id}`} className="space-y-3">
       {media.map((lesson) => {
         // A lesson with no entry in `videos` cannot be locked by an entry that
         // is not there — absent reads as open, the fail-open direction this
         // whole module uses.
         const video = videos.find((v) => v.lessonId === lesson.lessonId) ?? null;
         const locked = stateOf(step) === "locked" || video?.locked === true;
-        const watched = video?.watchedAt != null;
         return (
-          <li key={lesson.lessonId}>
-            <Link
-              href={creatorRoadmapCourseHref(step.id)}
-              data-testid={`step-lesson-poster-${lesson.lessonId}`}
-              data-locked={locked ? "true" : undefined}
-              data-watched={watched ? "true" : undefined}
-              className="flex items-center gap-3 border border-[var(--hairline)] bg-[var(--surface)] p-3 transition-colors duration-state ease-state hover:border-[var(--border-strong)]"
-            >
-              {/* ⛳ A GLYPH BADGE, NOT A 64x40 FRAME (2026-09-05). The wide
-                  empty rectangle read as a thumbnail that had failed to load —
-                  which is exactly what it was not: there is no poster IMAGE to
-                  show, only the lesson's state. A square badge says "status",
-                  and a landscape frame says "picture missing". */}
-              <span
-                aria-hidden="true"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--hairline)] bg-[var(--surface-secondary)]"
+          <li key={lesson.lessonId} data-testid={`step-lesson-${lesson.lessonId}`}>
+            {locked ? (
+              // A locked lesson never mounts the player, so its play URL is
+              // never even requested. That is what keeps "can't watch ahead"
+              // a SERVER rule rather than a UI one.
+              <p
+                data-testid={`step-lesson-locked-${lesson.lessonId}`}
+                className="flex items-center gap-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5 text-sm text-themed-dim"
               >
-                {locked ? (
-                  <Lock className="h-4 w-4 text-themed-dim" />
-                ) : watched ? (
-                  <Check className="h-4 w-4 text-[var(--color-success)]" />
-                ) : (
-                  <PlayCircle className="h-4 w-4 text-[var(--color-primary)]" />
-                )}
-              </span>
-              <span className="min-w-0 flex-1">
-                {/* WRAPS. "Boosted vs normal …" was the 390px reading. */}
-                <span className="block text-sm text-themed">{lesson.title}</span>
-                {/* ⛳ "Watch", NOT "Watch on How to use Ripple" (2026-09-05).
-                    At 390px the long label wrapped and orphaned the duration on
-                    a line of its own, under a title that already runs to two —
-                    a four-line tile for one lesson. The destination is not lost:
-                    the whole tile is a link, and the page it opens says "How to
-                    use Ripple" in its own header. */}
-                <span className="mt-0.5 block font-mono text-micro uppercase text-themed-dim">
-                  {locked ? "Locked" : watched ? "Watched" : "Watch"}
-                  {lesson.durationSec !== null && (
-                    <span className="ml-2 tabular-nums">
-                      {formatLessonDuration(lesson.durationSec)}
-                    </span>
-                  )}
-                </span>
-              </span>
-            </Link>
+                <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {video?.locked === true && stateOf(step) !== "locked"
+                  ? "Finish the video above this one first."
+                  : "Finish the steps above this one first."}
+              </p>
+            ) : (
+              video && (
+                <CreatorStepVideo
+                  stepId={step.id}
+                  video={video}
+                  onFinished={onFinished}
+                />
+              )
+            )}
+
+            {/* The lesson's OTHER material — PDF, notes, links, library files.
+                `showVideo={false}` always: the player above is the one whose
+                finish is banked, and a second <video> of the same lesson beside
+                it would be a watch that counts for nothing. */}
+            {!locked && <CreatorStepMediaBlock media={lesson} showVideo={false} />}
           </li>
         );
       })}

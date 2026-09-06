@@ -142,15 +142,16 @@ describe("bad type", () => {
   });
 
   it("STILL renders nothing in the row — the legacy URL is stored, never played there", () => {
-    // ⛔ INVERTED 2026-09-05, AND THE INVERSION IS THE RULING. This case used to
-    // assert the row rendered `<video data-testid="roadmap-step-media">` for an
-    // .mp4 and an `<a>` for anything else. Owner, verbatim: *"I was thinking
-    // htey click on the video and it takes them to a page with course videos
-    // for how to use ripple."*
+    // ⛔ INVERTED 2026-09-05, AND THE INVERSION SURVIVED THE REVERT. This case
+    // used to assert the row rendered `<video data-testid="roadmap-step-media">`
+    // for an .mp4 and an `<a>` for anything else.
     //
-    // So a roadmap ROW carries posters and nothing that plays; the player lives
-    // on /roadmap/course. The legacy `mediaUrl` rendered its own `<video>`,
-    // which is exactly the thing a row must not contain, so it went with it.
+    // The row DOES carry a player again (owner: *"cancel this course thing,
+    // revert it to the video in the onbaridng"*, then *"revert the row"*), and
+    // that player is `CreatorStepVideo` — it mints a signed URL per request and
+    // banks the finish. The legacy `mediaUrl` rendered a RAW `<video>` off a
+    // stored link, which plays and counts for nothing, so it is still not what
+    // a row renders. The two are not the same thing wearing a different name.
     //
     // ⚠️ THE FIELD IS NOT DELETED, and the case above this one still proves it:
     // a saved URL is still parsed and still kept, so nothing an admin stored
