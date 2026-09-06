@@ -2175,7 +2175,9 @@ describe("⛳ THE FIND-IDEAS LEG IS A SHARE, AND THE BAR SAYS WHOSE HALF IS WHOS
     expect(
       withLabel.querySelector('[data-flow-planmark="ask"]')?.textContent,
     ).toBe("135 asked");
-    // ⛔ Absent when there is no ask to mark.
+    // ⛔ Absent when the caller hands it no label at all — which is the tier
+    // that cannot edit (LITE). ⚠️ IT IS NO LONGER "absent when the ask is
+    // zero": see the 2026-09-06 ruling block below.
     expect(bar(0.75).querySelector('[data-flow-planmark="ask"]')).toBeNull();
   });
 
@@ -2199,5 +2201,143 @@ describe("⛳ THE FIND-IDEAS LEG IS A SHARE, AND THE BAR SAYS WHOSE HALF IS WHOS
     ).toContain(
       `${FLOW_DEFAULTS.minutesPerLeg.ideate * (1 - day.coverage.ideate)} min`,
     );
+  });
+});
+
+describe("⛳ A TICK MEANS TIME TAKEN IFF — AND THE LEG SAYS WHY IT HAS NONE", () => {
+  /*
+   * Owner, 2026-09-06, verbatim: *"tick means time taken iff"*, ruling on his
+   * own earlier question: *"for the editing block on that section why isnt it
+   * checked off, all the eidting is done for you with your videos on max and
+   * pro"*.
+   *
+   * The tick keeps meaning MINUTES THAT REALLY CAME OFF. It is not moved onto
+   * "this tier can do this leg", because at the defaults PRO's 90 included
+   * credits buy 22 edits and MAX's 190 buy 47 (EDIT = 4 credits) against a 210
+   * and 270-video month — 10.5% and 17.4% of the edit leg. Ticking the leg
+   * would overstate the saving roughly twelvefold on PRO.
+   *
+   * ⚠️ WHAT WAS ACTUALLY BROKEN WAS THAT TWO DIFFERENT FACTS DREW THE SAME
+   * PICTURE. `NEED_DEFAULTS.edited` is 0, so on the answer set the owner was
+   * looking at the edit leg was one solid block with no tick, no dashed rule
+   * and no mark — pixel for pixel the FILM leg, the one leg Ripple never
+   * takes. "You asked for none" and "your credits cover N of M" were
+   * indistinguishable. The ask boundary is now marked at ZERO too, so the leg
+   * carries "0 asked" on its own start and the two states are told apart on
+   * the picture.
+   */
+  const zeroAsk = () =>
+    render(
+      <TimeSplit
+        t={translate}
+        legs={[
+          { leg: "ideate", minutes: 10 },
+          { leg: "film", minutes: 10 },
+          { leg: "edit", minutes: 15 },
+          { leg: "post", minutes: 10 },
+        ]}
+        coverage={{ ideate: 0.75, film: 0, edit: 0, post: 1 }}
+        planName="Max"
+        todayMinutes={45}
+        planMinutes={28}
+        editRequestedShare={0}
+        askedLabel="0 asked"
+        editedLabel="You asked for no editing, so it stays yours."
+      />,
+    ).container;
+
+  const editParts = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll<HTMLElement>("div[title]"))
+      .filter((el) => el.getAttribute("title")?.startsWith("Edit"))
+      .slice(1); // the today row's leg is one undivided part
+
+  it("draws NO tick on an edit leg whose minutes did not come off", () => {
+    // ⛔ THE RULING ITSELF. Nothing covered means nothing claimed: one part,
+    // still inked, and no check anywhere in the leg.
+    const parts = editParts(zeroAsk());
+    expect(parts).toHaveLength(1);
+    expect(parts[0].querySelector("svg")).toBeNull();
+  });
+
+  it("marks the ask at the leg's own start when they asked for none", () => {
+    // The boundary is at 0% of the edit leg, which is where the mark lands —
+    // the same arithmetic that puts "105 asked" partway along it. The edit leg
+    // starts after ideate (10) and film (10) of a 45-minute video.
+    const mark = zeroAsk().querySelector<HTMLElement>(
+      '[data-flow-planmark="ask"]',
+    );
+    expect(mark?.textContent).toBe("0 asked");
+    expect(mark?.style.insetInlineStart).toBe(`${(20 / 45) * 100}%`);
+  });
+
+  it("keeps the edit leg's sentence in the bar's own column, above the legend", () => {
+    /*
+     * ⛳ IT MOVED (2026-09-06). It used to be a full-width `<p>` AFTER the
+     * "Ripple does this" legend, so the one line that says WHICH of the two
+     * reasons applies sat under a legend about a different mark and read as a
+     * footnote. Attached means: inside the plan row's bar column, next to the
+     * mark layer, and BEFORE the legend in reading order.
+     */
+    const container = zeroAsk();
+    const label = container.querySelector("[data-flow-edited-label]")!;
+    const legend = Array.from(container.querySelectorAll("p")).find((p) =>
+      p.textContent?.includes("Ripple does this"),
+    )!;
+    expect(label.parentElement?.querySelector("[data-flow-planmarks]")).not
+      .toBeNull();
+    expect(
+      label.compareDocumentPosition(legend) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("tells the two reasons apart on the LIVE beat, at the real defaults", () => {
+    /*
+     * The end-to-end claim, in the visitor's own numbers rather than fixtures:
+     * asking for none and asking for half must not render the same edit leg.
+     */
+    const none = render(
+      <EarningsFlow
+        initialNeeds={{ posted: 150, edited: 0, boosted: 0, deals: 2 }}
+      />,
+    );
+    advanceToReveal();
+    expect(
+      none.container.querySelector('[data-flow-planmark="ask"]')?.textContent,
+    ).toBe("0 asked");
+    expect(
+      none.container.querySelector("[data-flow-edited-label]")?.textContent,
+    ).toContain("You asked for no editing");
+    // ⛔ AND STILL NO TICK: nothing came off, so nothing is claimed.
+    expect(editParts(none.container as HTMLElement)).toHaveLength(1);
+    none.unmount();
+
+    const some = render(
+      <EarningsFlow
+        initialNeeds={{ posted: 150, edited: 75, boosted: 0, deals: 2 }}
+      />,
+    );
+    advanceToReveal();
+    const rec = recommendPlan(
+      { posted: 150, edited: 75, boosted: 0, deals: 2 },
+      FLOW_DEFAULTS,
+    );
+    const day = computePlanVideoDay(
+      FLOW_DEFAULTS,
+      rec.recommended,
+      planEditingBudget(
+        { posted: 150, edited: 75, boosted: 0, deals: 2 },
+        rec.recommended,
+      ),
+    );
+    // A real partial share, drawn as a real part with the tick on it.
+    expect(day.editCoverage).toBeGreaterThan(0);
+    expect(day.editCoverage).toBeLessThan(1);
+    const parts = editParts(some.container as HTMLElement);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts[0].querySelector("svg")).not.toBeNull();
+    expect(
+      some.container.querySelector('[data-flow-planmark="ask"]')?.textContent,
+    ).toBe(`${day.editsRequestedPerMonth} asked`);
   });
 });
