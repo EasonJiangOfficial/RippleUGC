@@ -57,13 +57,18 @@ describe("full-suite mutex", () => {
     expect(invocations).toEqual([]);
   });
 
-  it("the Stop hook's registered timeout outlasts the lock wait it may sit through", () => {
+  it("no per-turn Stop hook runs the suite — tests moved to the git pre-push gate (2026-09-05)", () => {
+    // Owner: "just run the tests in the pre-push test gate." The per-turn hook ran the
+    // full suite after every turn (p50 64 s, 486 kB of tsc output injected into context
+    // in one week) and slowed sessions down. `.git/hooks/pre-push` →
+    // ~/.claude/bin/pre-push-test-gate now runs tsc + test-gate and refuses a red push,
+    // and it takes the same mutex via scripts/fullsuite.sh. enforce-tests.sh stays on
+    // disk for reference; it must not be registered.
     const settings = JSON.parse(read(".claude/settings.json"));
-    const stop = settings.hooks.Stop[0].hooks[0];
-    expect(stop.command).toContain("enforce-tests.sh");
-    const waitMatch = hook.match(/fullsuite_lock_acquire "\$\{FULLSUITE_LOCK_WAIT:-(\d+)\}"/);
-    expect(waitMatch).not.toBeNull();
-    expect(stop.timeout).toBeGreaterThan(Number(waitMatch![1]));
+    const stopHooks = ((settings.hooks?.Stop ?? []) as { hooks: { command: string }[] }[]).flatMap(
+      (g) => g.hooks,
+    );
+    expect(stopHooks.filter((h) => h.command.includes("enforce-tests.sh"))).toEqual([]);
   });
 
   it("the canary takes the lock NON-BLOCKING, so it never makes an agent wait", () => {
