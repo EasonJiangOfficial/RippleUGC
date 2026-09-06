@@ -912,6 +912,24 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
     // PUBLISHING only from a not-yet-finished state, gated on publishJobId.
     // If `count === 0` another worker/retry already claimed (or finished)
     // this post — bail rather than racing a second set of provider calls.
+    //
+    // ⚠️ THIS IS NOT THE FLEET-WIDE SINGLE-PUBLISH GUARANTEE, AND THE MAP THAT
+    // SAID SO WAS WRONG (corrected 2026-09-06 by
+    // __tests__/qa/workers-crons/c3-double-delivery-claims.db.test.ts, which
+    // drives both statements concurrently against a real database).
+    //
+    // `PUBLISHING` is INSIDE this WHERE deliberately, so a stalled-checker
+    // re-delivery can re-enter and finish a half-done post (C5). The cost of
+    // that — and it is the right trade — is that two deliveries of the SAME
+    // job id carry the same `publishJobId`, so BOTH `updateMany`s match and
+    // BOTH return `count: 1`. Measured, not reasoned: `1 + 1`.
+    //
+    // What actually stops the second set of provider calls is the PER-TARGET
+    // claim further down (`status: { in: ["SCHEDULED", "FAILED"] }`), which
+    // EXCLUDES a target another processor already moved to PUBLISHING or
+    // PUBLISHED. That statement is the guarantee; this one is a cheap early
+    // bail for the ordinary "someone else finished it" case. Do not widen the
+    // per-target set to include PUBLISHING without replacing the guarantee.
     const claim = await prisma.scheduledPost.updateMany({
       where: {
         id: scheduledPostId,
@@ -4241,6 +4259,33 @@ if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
           `[cron] Heartbeat-staleness: auto-resolved ${report.recoveredServices.length} recovered alert(s) (${report.recoveredServices.join(", ")})`,
         );
       }
+      // ⛳ ABSENCE IS THE ONE STATE THE STALENESS FILTER CANNOT SEE (QA E2/G8/J5).
+      // `checkHeartbeatStaleness` can only flag a service PRESENT in the
+      // heartbeat hash. A cron that has NEVER written one — a role that never
+      // booted, a service whose 48h Redis TTL lapsed while it was down — is
+      // not stale, it is missing, and missing was silent. That covered
+      // `edit-request-timeout-sweep`, which refunds creators' credits.
+      //
+      // ONE AGGREGATE ROW, not one per service: on a fresh environment every
+      // expected service is absent at once, and N CRITICALs for one fact is
+      // the false-positive storm this file's `disabledServiceNames` exists to
+      // avoid. The names are in the message and the context.
+      if (report.absentServices.length > 0) {
+        console.warn(
+          `[cron] Heartbeat-staleness: ${report.absentServices.length} expected service(s) have NEVER written a heartbeat (${report.absentServices.join(", ")})`,
+        );
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.INTERNAL_ALERTS,
+          code: ALERT_CODES.WORKER_STALLED,
+          message:
+            `${report.absentServices.length} expected service(s) have never written a heartbeat — ` +
+            `a worker role may never have booted: ${report.absentServices.join(", ")}`,
+          context: { absentServices: report.absentServices },
+          entityType: "ServiceHeartbeat",
+          entityId: "__absent__",
+        });
+      }
     } catch (err) {
       console.error("[cron] Heartbeat-staleness check error:", err);
       // Do NOT recordAlert here — if the alerts pipeline is the thing
@@ -6395,7 +6440,24 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
 // granularity is irrelevant and a cheap indexed scan is all this costs.
 if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
   void safeWithCronLock("edit-request-timeout-sweep", 5 * 60 * 1000, async () => {
+    const sweepStart = Date.now();
     const summary = await sweepEditRequestTimeouts();
+    // ⛳ A HEARTBEAT, BECAUSE SILENCE IS THIS CRON'S NORMAL OUTPUT (QA G8).
+    // On a healthy platform almost every tick refunds nothing and logs
+    // nothing, which is exactly what a housekeeping replica that never booted
+    // also looks like. `safeWithCronLock` alerts a REJECTED tick — a tick that
+    // ran and lost the lock — and so says nothing at all about a role that
+    // never started. This stamp is the only thing that distinguishes the two,
+    // and it is written BEFORE the alert below so a failing alert write cannot
+    // also cost the run its proof-of-life.
+    await heartbeat(
+      "edit-request-timeout-sweep",
+      summary.failed > 0 ? "error" : "ok",
+      `${summary.cancelledUnclaimed} unclaimed-cancelled, ${summary.returnedToPool} returned-to-pool, ` +
+        `${summary.cancelledAbandoned} abandoned-cancelled, ${summary.reclaimedRefunds} stranded-refunds-reclaimed, ` +
+        `${summary.refundedCredits} credits refunded, ${summary.failed} failed`,
+      Date.now() - sweepStart,
+    );
     // ⛳ EVERY CREDIT THIS TICK GAVE BACK IS ACCOUNTED FOR — editing-assignment-16.
     //
     // `reclaimedRefunds` is the stranded-refund pass: rows whose CANCEL

@@ -29,6 +29,7 @@ import { trendIngestQueue, type TrendIngestJobData } from "@/lib/queue";
 import { ingestNiche } from "@/lib/inspiration/ingest";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import { withCronLock } from "@/lib/cron-lock";
+import { keepRegistered } from "./repeatable-registration";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -411,14 +412,16 @@ trendIngestWorker.on("failed", (job, err) => {
 // same catch. It only gives a test something to await, which is the difference
 // between a log landing before teardown and during it.
 //
-// ⚠️ NOT A FIX FOR THE STANDING GAP. This registration still runs ONCE at
-// module load and nothing retries it, and `withCronLock` fails CLOSED on a
-// Redis error (lib/cron-lock.ts:329-339 warns and returns `{ ran: false }`
-// without throwing), so a blip during boot leaves these repeatables
-// unregistered until the next deploy. Four sibling modules have the same
-// shape. That is a separate, real defect — see the launch audit's background
-// lane — and this export is not it.
-export const trendIngestRepeatableRegistration = withCronLock(
+// ⛳ THE STANDING GAP IS CLOSED (2026-09-06, QA A8): `keepRegistered` re-runs
+// this registration every 15 minutes for the life of the process. It used to
+// run ONCE at module load with nothing to retry it, and `withCronLock` fails
+// CLOSED on a Redis error (lib/cron-lock.ts:329-339 warns and returns
+// `{ ran: false }` WITHOUT throwing, so the old `.catch` never fired either) —
+// so a Redis blip during boot left this queue with zero repeatables until the
+// next deploy, silently. The body below is single-flight, remove-only-stale
+// and a no-op when a correct repeatable exists, so re-running it is free.
+// Four sibling modules take the same helper.
+export const trendIngestRepeatableRegistration = keepRegistered("trend-ingest", () => withCronLock(
   "trend-ingest-repeatable-register",
   5 * 60 * 1000,
   async () => {
@@ -446,9 +449,7 @@ export const trendIngestRepeatableRegistration = withCronLock(
       )} min)`,
     );
   },
-).catch((err) => {
-  console.error("[trend-ingest] Failed to register repeatable job:", err);
-});
+));
 
 console.log("[trend-ingest] Ready — listening for trend-ingest jobs");
 

@@ -6,6 +6,40 @@
  * ended" / "ends in 1 day". Signup (lib/auth.ts) still stamps trialEndsAt =
  * +7 days, so on day 6/7 every trial creator with posts left is told their
  * trial is over. Lane DB. Expected: RED (SERIOUS: wrong status told).
+ *
+ * ═══ LEFT RED ON PURPOSE — THIS NEEDS AN OWNER RULING (2026-09-06) ═════════
+ * The defect is confirmed. The fix is not, and the test as written cannot be
+ * made green by any change to the files this unit owns (worker/**, lib/queue,
+ * lib/cron-lock, lib/alerts/**, lib/worker*):
+ *
+ *   · its first three assertions REQUIRE the current shape to still be there
+ *     — `trialEndsAt: { not: null }` and `if (left > 1) continue;` inside the
+ *     `trial-end-alerts` block, and `trialEndsAt = +7 days` in lib/auth.ts —
+ *     so deleting or re-keying the cron makes the test fail earlier, not pass;
+ *   · its final assertion calls `sendTrialEndingEmail` DIRECTLY and requires
+ *     it to write no `EmailOutbox` row. That is lib/notifications.ts, and
+ *     lib/auth.ts is the other half. Neither is this unit's to edit.
+ *
+ * THE THREE OPTIONS, for the owner to pick:
+ *
+ *   1. DELETE the cron and the email. The trial is five posts with no clock
+ *      (lib/trial-gate.ts TRIAL_FREE_POSTS), so a day-6/7 "your trial ended"
+ *      mail is false for every creator with posts left. Smallest, and matches
+ *      the shipped product. Cost: no trial-end nudge exists at all.
+ *   2. RE-KEY it to the posts counter. Mail when the creator has ONE free post
+ *      left, and again at zero; drop `trialEndsAt` from the WHERE entirely and
+ *      stop stamping it at signup. Keeps the nudge, tells the truth, and is
+ *      the largest change (auth, notifications, copy, and this test).
+ *   3. KEEP the 7-day clock as a real deadline — i.e. rule that the trial is
+ *      five posts OR seven days, whichever ends first. Then the cron is
+ *      correct as it stands and the FINDING is wrong. This contradicts
+ *      docs/V2-DEPLOY-RUNBOOK.md ~:1377 ("There is no day-6-7 trial-end
+ *      burst") and memory's "Trial is 5 posts - SHIPPED", so it needs the
+ *      owner to say it out loud.
+ *
+ * Whichever is picked, this file's assertions have to be rewritten with it —
+ * they currently pin the defective shape in place. Nothing was weakened,
+ * skipped or deleted here; the red is the finding, still standing.
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";

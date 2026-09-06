@@ -24,8 +24,21 @@
  * between an invariant that is true and one that is merely written down, on the
  * path where being wrong means a post published twice.
  *
- * Lane DB. Expected: the post-level assertion RED (two winners), the
- * per-target assertion GREEN (one winner).
+ * ═══ THE RULING (2026-09-06) ═══════════════════════════════════════════════
+ * Measured on the lane database: `Promise.all([postClaim(), postClaim()])`
+ * returns `count: 1` from BOTH statements. The map was wrong, and the code was
+ * right — `PUBLISHING` is inside that WHERE deliberately so a stalled
+ * re-delivery can finish a half-done post (C5), and there is no way to make
+ * the post-level claim single-winner without giving that up.
+ *
+ * So the ASSERTION moved to the truth rather than the code moving to the
+ * assertion. The first test below now pins the intentional re-entrancy (if a
+ * later change makes the post-level claim exclusive, C5 has silently broken
+ * and this test says so), and the per-target claim is pinned as the real
+ * guarantee. The comment at worker/index.ts's post-level claim was corrected
+ * in the same commit to say which statement is which.
+ *
+ * Lane DB.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -95,9 +108,13 @@ const targetClaim = () =>
   });
 
 describe("C3 two deliveries of the SAME job id (the stalled-checker shape)", () => {
-  it("the POST-level claim admits exactly one — the documented invariant", async () => {
+  it("the POST-level claim admits BOTH — it is a bail-early check, not the guarantee", async () => {
     const [a, b] = await Promise.all([postClaim(), postClaim()]);
-    expect(a.count + b.count).toBe(1);
+    // NOT a defect being frozen: `PUBLISHING` is in the WHERE on purpose so a
+    // stalled re-delivery can re-enter (C5). If this ever drops to 1, that
+    // re-entry has been removed and a half-published post can no longer be
+    // finished by its redelivery — which is the failure this pins against.
+    expect(a.count + b.count).toBe(2);
   });
 
   it("the PER-TARGET claim admits exactly one — the real guarantee", async () => {

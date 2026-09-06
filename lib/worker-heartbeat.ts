@@ -50,7 +50,13 @@ export type ServiceName =
   // both of them legitimately write nothing, which is exactly the state a
   // silent outage imitates. See worker/index.ts.
   | "credit-cycle-rollover"
-  | "boosted-campaign-charges";
+  | "boosted-campaign-charges"
+  // The THIRD money cron, and the one nobody decided (QA G8).
+  // `sweepEditRequestTimeouts` REFUNDS CREDITS to creators whose edit nobody
+  // claimed. It had no heartbeat and no ServiceName, so a housekeeping replica
+  // that never booted was indistinguishable from a quiet five minutes — and
+  // the creator is simply 4 credits short with nothing told to anyone.
+  | "edit-request-timeout-sweep";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -141,10 +147,13 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // TOMBSTONE (2026-08-14): "editor-job-digest" was here (4h digest cron).
   // Replaced by worker/editor-job-notify.ts, a 5-minute cron that — like its
   // sibling 5-minute housekeeping sweeps (editor-pool-mint,
-  // edit-request-timeout-sweep, both above with no entry here either) —
-  // does not call `heartbeat()` at all; `safeWithCronLock` already
-  // logs + alerts a rejected tick, so a dedicated staleness threshold would
-  // be redundant.
+  // edit-request-timeout-sweep) — did not call `heartbeat()` at all, on the
+  // reasoning that `safeWithCronLock` already logs + alerts a rejected tick.
+  // ⚠️ THAT REASONING WAS OVERTURNED (2026-09-06, QA G8) for
+  // `edit-request-timeout-sweep`, which now has its own entry at the bottom of
+  // this map: a rejected tick is a tick that RAN and lost the lock. A role
+  // that never booted rejects nothing, logs nothing and alerts nothing, and
+  // that sweep is the one that gives creators their credits back.
   // Auto pay-cycle creation — runs daily at 05:15 UTC.
   "auto-pay-cycles":       25 * 60 * 60 * 1000,
   // Cycle payout maturity window settlement sweep (pay stack 3) — runs daily
@@ -182,6 +191,15 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   // health-sweep finding 4 fixed. Do not narrow these to 25h.
   "credit-cycle-rollover": 27 * 60 * 60 * 1000,
   "boosted-campaign-charges": 27 * 60 * 60 * 1000,
+  // The edit-request refund sweep — every 5 min behind
+  // `safeWithCronLock("edit-request-timeout-sweep")`. 30 min = the 5-minute
+  // cadence plus five missed ticks, which covers a Railway redeploy and lock
+  // contention across replicas without letting a dead refund sweep sit unseen
+  // for hours. See the TOMBSTONE note below: the old ruling was that a
+  // 5-minute housekeeping sweep needs no entry because `safeWithCronLock`
+  // alerts a rejected tick — that reasoning only covers a tick that RAN and
+  // lost the lock, never a role that never booted at all.
+  "edit-request-timeout-sweep": 30 * 60 * 1000,
 };
 
 /**

@@ -322,10 +322,19 @@ export async function enqueueTranscription(
   videoId: string,
   referenceType?: ReferenceVideoType,
 ): Promise<void> {
-  await transcribeQueue.add(
+  // ⛳ NOT a bare `add()` — see `addWithoutCorpse`. `attempts: 2` +
+  // `removeOnFail: { count: 200 }` means a job that exhausts its retries (a
+  // Groq 500, a yt-dlp resolve failure) is RETAINED under this static id, and
+  // every later POST /api/transcribe then returned success while enqueuing
+  // nothing at all — until 200 newer failures happened to evict it. Only
+  // `failed` counts as a corpse here: a just-completed job is retained on
+  // purpose so the client's next poll can read the cached transcript.
+  await addWithoutCorpse(
+    transcribeQueue,
     "transcribe-video",
     { videoId, referenceType } satisfies TranscribeJobData,
     { jobId: transcribeJobId(videoId, referenceType) },
+    ["failed"],
   );
 }
 
@@ -969,19 +978,38 @@ async function confirmEnqueue(
  * `videoMirrorAttemptedAt` cooldown (see `videoMirrorQueue`'s `attempts`
  * comment), which is unaffected by this and still stops a doomed post from
  * being re-downloaded on every play.
+ *
+ * ⛳ GENERIC, AND USED BY THREE QUEUES (2026-09-06). The corpse class is not a
+ * property of the video-mirror queues — it is a property of ANY static jobId
+ * whose queue retains terminal jobs. `filmstrip-<videoId>` (removeOnFail 500)
+ * and `transcribe-<videoId>` (attempts 2, removeOnFail 200) had exactly the
+ * same shape: once the job failed, every later `enqueueFilmstrip` /
+ * `enqueueTranscription` for that video resolved successfully and enqueued
+ * NOTHING, so POST /api/transcribe answered 200 forever while no worker ever
+ * ran, and the cover picker was dead for that video until 200/500 newer
+ * failures evicted the corpse.
  */
-async function addWithoutCorpse(
-  queue: Queue<VideoMirrorJobData>,
-  name: string,
-  data: VideoMirrorJobData,
+async function addWithoutCorpse<T, R, N extends string>(
+  queue: Queue<T, R, N>,
+  // bullmq narrows `add`'s first argument through `ExtractNameType`, so take
+  // the queue's OWN name type rather than a bare string.
+  name: Parameters<Queue<T, R, N>["add"]>[0],
+  data: Parameters<Queue<T, R, N>["add"]>[1],
   opts: { jobId: string; priority?: number },
+  // Which retained terminal states count as a corpse. The video-mirror queues
+  // replace BOTH, because a completed mirror job that never stamped the row is
+  // as dead as a failed one. The filmstrip/transcribe callers pass
+  // `["failed"]` ONLY: their queues retain a completed job so a poll arriving
+  // just after the run can read its verdict / cached transcript, and replacing
+  // that would re-run a metered Whisper transcription on every later poll.
+  corpseStates: readonly string[] = ["completed", "failed"],
 ): Promise<boolean> {
   const job = await queue.add(name, data, opts);
   // Defensive: a job handle without `getState` (an older bullmq, a test
   // double) simply keeps the pre-existing behaviour.
   if (typeof job?.getState !== "function") return true;
   const state = await job.getState();
-  if (state !== "completed" && state !== "failed") return true;
+  if (!corpseStates.includes(state)) return true;
   await job.remove();
   await queue.add(name, data, opts);
   return true;
@@ -1579,10 +1607,24 @@ export function filmstripJobId(videoId: string): string {
 /** Enqueue the filmstrip render. Idempotent: BullMQ ignores a duplicate jobId
  *  while the previous one is still waiting, active, completed or failed. */
 export async function enqueueFilmstrip(videoId: string): Promise<void> {
-  await filmstripQueue.add(
+  // ⛳ NOT a bare `add()` — see `addWithoutCorpse`. `removeOnFail: { count:
+  // 500 }` retains a failed render under this static id, so a later enqueue
+  // resolved successfully and produced NO runnable work; the picker answered
+  // `{status:"failed", reason:"render-failed"}` for that video for as long as
+  // the corpse survived. Only `failed` is a corpse: a completed job is
+  // retained on purpose so a late poll can still read its verdict.
+  //
+  // ⚠️ THIS ALONE DOES NOT GIVE THE CREATOR A RETRY. `app/api/videos/[id]/
+  // filmstrip/route.ts` calls this only when `getJob()` returns null, and
+  // returns terminal `failed` when a failed job exists — so nothing on the
+  // read path ever reaches here to replace the corpse. That route is a
+  // separate owner's file; this makes the retry POSSIBLE, it does not wire it.
+  await addWithoutCorpse(
+    filmstripQueue,
     "video-filmstrip",
     { videoId } satisfies FilmstripJobData,
     { jobId: filmstripJobId(videoId) },
+    ["failed"],
   );
 }
 

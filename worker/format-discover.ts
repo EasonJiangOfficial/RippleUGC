@@ -28,6 +28,7 @@ import {
 } from "@/lib/inspiration/format-discovery";
 import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import { withCronLock } from "@/lib/cron-lock";
+import { keepRegistered } from "./repeatable-registration";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
@@ -282,11 +283,15 @@ formatDiscoveryWorker.on("failed", (job, err) => {
 // Production is unchanged: same tick, same lock, same catch. The export only
 // gives a test something to await.
 //
-// ⚠️ NOT A FIX FOR THE STANDING GAP — this still runs ONCE at module load with
-// nothing to retry it, and `withCronLock` fails CLOSED on a Redis error, so a
-// blip during boot leaves these repeatables unregistered until the next deploy.
-// See the launch audit's background lane.
-export const formatDiscoverRepeatableRegistration = withCronLock(
+// ⛳ THE STANDING GAP IS CLOSED (2026-09-06, QA A8): `keepRegistered` re-runs
+// this registration every 15 minutes for the life of the process. It used to
+// run ONCE at module load with nothing to retry it, and `withCronLock` fails
+// CLOSED on a Redis error (it warns and returns `{ ran: false }` WITHOUT
+// throwing, so the old `.catch` never fired either) — so a Redis blip during
+// boot left this queue with zero repeatables until the next deploy, silently.
+// The body below is single-flight, remove-only-stale and a no-op when a
+// correct repeatable exists, so re-running it is free.
+export const formatDiscoverRepeatableRegistration = keepRegistered("format-discover", () => withCronLock(
   "format-discover-repeatable-register",
   5 * 60 * 1000,
   async () => {
@@ -322,9 +327,7 @@ export const formatDiscoverRepeatableRegistration = withCronLock(
       DISCOVERY_INTERVAL_MS / 3_600_000,
     )} h)`,
   );
-}).catch((err) => {
-  console.error("[format-discover] Failed to register repeatable job:", err);
-});
+}));
 
 console.log(
   "[format-discover] Ready — listening for format-discover jobs",

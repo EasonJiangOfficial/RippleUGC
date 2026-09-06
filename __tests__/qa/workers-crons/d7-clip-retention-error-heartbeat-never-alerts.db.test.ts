@@ -19,7 +19,16 @@ import { checkHeartbeatStaleness } from "@/lib/alerts/heartbeat-staleness";
 const u = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
 let raw: IORedis;
 beforeAll(async () => { raw = new IORedis({ host: u.hostname, port: Number(u.port) }); });
-afterAll(async () => { await raw.hdel(`${getKeyPrefix()}worker:heartbeats`, "clip-retention-sweep"); await raw.quit(); await prisma.$disconnect(); });
+afterAll(async () => {
+  await raw.hdel(`${getKeyPrefix()}worker:heartbeats`, "clip-retention-sweep");
+  // `recordAlert` is fingerprint-deduped on (source, code, entityType,
+  // entityId), so the row this test drives is the SAME row on every later run
+  // — a second run would see `newAlertRows: 0` and fail for the wrong reason.
+  // The assertion counts rows, so the test has to own its rows.
+  await prisma.systemAlert.deleteMany({ where: { entityId: "clip-retention-sweep" } });
+  await raw.quit();
+  await prisma.$disconnect();
+});
 
 describe("D7 an error heartbeat that stays fresh is invisible to the alert feed", () => {
   it("source: the clip-retention-sweep cron block has no recordAlert (escrow-disburse does)", () => {
