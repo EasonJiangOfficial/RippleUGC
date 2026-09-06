@@ -92,17 +92,49 @@ describe("the walk: one current step, everything after it locked", () => {
     });
   });
 
-  it("out-of-order progress does NOT unlock: a later predicate met early stays locked", () => {
+  // ⛳ MOVED TO THE NEW RULING 2026-09-06, NOT DELETED. This case used to be
+  // called *"out-of-order progress does NOT unlock: a later predicate met early
+  // stays locked"* and asserted `accounts: "locked"` / `publish: "locked"` on
+  // exactly the signals below. The scenario is unchanged; only the expectation
+  // flipped, and it flipped because the owner retired the rule it pinned.
+  //
+  // Owner, 2026-09-06, choosing between this rule and never re-locking finished
+  // work, with this exact cost shown to them: *"A step stays done once done.
+  // Cost: retires 'out-of-order progress does NOT unlock' — someone who connects
+  // an account before joining Discord would see it as done rather than
+  // padlocked. Three tests pin that rule deliberately; they'd move to the new
+  // ruling."* They took it, and this is one of the three.
+  //
+  // ⚠️ WHY THE TWO COULD NOT BOTH BE KEPT. `buildCreatorOnboardingRoadmap` is
+  // pure and has no history, so "finished before the plan changed" and
+  // "finished out of order" are the SAME SHAPE: a `completed` step sitting
+  // below an unfinished one. Any rule that stops re-locking the first
+  // necessarily stops locking the second. The case that forced the choice is in
+  // `__tests__/qa/onboarding/onb-03-upgrade-retracts-finished-steps.test.ts`: a
+  // LITE creator at 100% who PAID to upgrade to PRO was measured at pct=14 with
+  // four genuinely-finished steps padlocked. Telling a paying creator to
+  // "Finish the steps above first" on work they had already done outranked
+  // showing a padlock to someone who did step four before step one.
+  it("a later predicate met early now reads DONE — a step stays done once done", () => {
     // The creator has connected an account and published — but has not joined
-    // Discord or made a deal. Before the sequence, `accounts` and `publish`
-    // would simply read as complete and the rest would be open.
+    // Discord or made a deal.
     const r = build({ accountCount: 3, publishedPostCount: 9 });
+    // The step they are actually ON is unchanged, and so is the ORDER: `discord`
+    // is still current and still what `nextStep` names, so the roadmap still
+    // tells them to join Discord first.
     expect(step(r, "discord").state).toBe("current");
-    // ⚠️ `completed` is STILL TRUE. The live predicate is untouched — the
-    // sequence is a second, ordered layer on top of it, not a replacement.
+    expect(r.nextStep?.id).toBe("discord");
+    // ⚠️ `completed` is STILL TRUE, and was true under the old rule too. The
+    // live predicate was never what changed — only whether the walk was allowed
+    // to overrule it.
     expect(step(r, "accounts").completed).toBe(true);
-    expect(step(r, "accounts").state).toBe("locked");
-    expect(step(r, "publish").state).toBe("locked");
+    // WAS "locked". Work the creator has genuinely done reads as done.
+    expect(step(r, "accounts").state).toBe("done");
+    expect(step(r, "publish").state).toBe("done");
+    // ⛔ AND THE STEP THEY HAVE NOT DONE IS STILL LOCKED — the sequence is not
+    // gone, it just no longer overrules a finished step. `campaign` sits below
+    // the unfinished `discord` and has no live progress, so it stays shut.
+    expect(step(r, "campaign").state).toBe("locked");
   });
 
   it("a SKIPPED step never holds anyone up", () => {
@@ -236,13 +268,22 @@ describe("the video gate: attached means mandatory", () => {
       { discordJoined: true, creditsVisited: true, campaignCount: 1, accountCount: 1 },
       { steps: { campaign: { lessonId: "lesson-2" } } },
     );
+    // ⛳ THE HEADLINE ASSERTION IS UNCHANGED, and it is the one the case is
+    // named for: the step carrying the unwatched required video is NOT done,
+    // however true its live predicate is. The video gate is untouched by the
+    // 2026-09-06 ruling below.
     expect(step(r, "campaign").completed).toBe(true);
     expect(step(r, "campaign").state).toBe("current");
-    // done counts `state === "done"`, so the met-but-unwatched step is
-    // excluded — and so is `accounts` below it, which is locked behind it.
-    // TWO done now, not one: `discord` and `credits`.
-    expect(r.done).toBe(2);
     expect(r.nextStep?.id).toBe("campaign");
+    // ⛳ COUNT MOVED 2 -> 3 ON 2026-09-06, and it is collateral from the "a step
+    // stays done once done" ruling, not a change to the video gate. See the
+    // out-of-order case at the top of this file for the owner's words. `accounts`
+    // (accountCount: 1, no video attached) sits BELOW the video-gated `campaign`;
+    // it used to be locked behind it and now reads done on its own live state.
+    // What this case pins is unaffected: `campaign` itself is still excluded.
+    expect(step(r, "accounts").state).toBe("done");
+    // `discord`, `credits`, and now `accounts`.
+    expect(r.done).toBe(3);
   });
 });
 

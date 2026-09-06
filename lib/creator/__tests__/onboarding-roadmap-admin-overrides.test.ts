@@ -285,10 +285,22 @@ describe("the satisfied-predicates still evaluate from live state", () => {
       // this case counts are "accounts" and "campaign".
       { steps: { campaign: { title: "Renamed" } }, order: ["accounts", "campaign"] },
     );
-    // ⛳ SIGNALS RE-EXPRESSED with the step. Two countable steps are satisfied
-    // by LIVE state (a campaign and a connected account) while the admin has
-    // only renamed copy — which is the whole property: renaming moves nothing.
-    expect(r.done).toBe(2);
+    // ⛳ SIGNALS RE-EXPRESSED with the step. Countable steps are satisfied by
+    // LIVE state (a campaign and a connected account) while the admin has only
+    // renamed copy — which is the whole property: renaming moves nothing.
+    //
+    // ⛳ COUNT MOVED 2 -> 3 ON 2026-09-06, and NOT because an override started
+    // moving progress — the property this case exists for is untouched. Owner
+    // ruling that day: *"A step stays done once done"*, which reversed the walk
+    // to `finished ? "done" : blocked ? "locked" : …` (see the ordering's own
+    // comment in onboarding-roadmap-shared.ts, and the moved cases in
+    // onboarding-roadmap-sequence.test.ts). The third step is `credits`: this
+    // fixture is FREE, which is not credit-metered, so `credits` is completed by
+    // its own predicate. It used to be LOCKED behind the unfinished `discord`
+    // that the partial `order` blob leaves above it; it now reads done. Still
+    // live state, still nothing the rename touched.
+    expect(r.done).toBe(3);
+    expect(r.steps.find((s) => s.id === "credits")!.state).toBe("done");
     // ⛳ focusMode now follows the "accounts" step, which the deleted "plan"
     // step's nav rules moved to. Same assertion, same reason.
     expect(r.focusMode).toBe(false);
