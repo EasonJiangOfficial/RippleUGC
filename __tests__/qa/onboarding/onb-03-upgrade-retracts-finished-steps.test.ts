@@ -2,21 +2,37 @@
  * onboarding-03 — UPGRADING FROM LITE RETRACTS FINISHED STEPS, DRIVES THE
  * PERCENTAGE BACKWARDS, AND RE-ARMS THE ONBOARDING BOUNCE ON A PAYING CREATOR.
  *
- * Two steps are plan-keyed and sit in the MIDDLE of the sequence:
- *   editing  — `skipped: isLiteEditingLocked(plan) || editingAutoEnabled === false`
- *   credits  — `skipped: !isCreditMeteredPlan(plan)`
- * On LITE both are `skipped`, so the walk goes
- * discord → campaign → accounts → inspiration → finances → publish and a LITE
- * creator who has done all of it reaches `pct: 100`, `nextStep: null`.
+ * Two steps are plan-keyed, and they are plan-keyed in DIFFERENT WAYS — which
+ * is the whole reason the obvious fixes keep missing:
  *
- * The instant they upgrade to PRO the two steps APPEAR — above `finances`. The
- * walk's `blocked` latch outranks `finished`, so `finances`, a step this
- * creator genuinely completed (`financesVisited: true`, `completed: true`),
- * reports `state: "locked"` and renders with a padlock and "Finish the steps
- * above first". Measured on the same signals, only the plan changed:
+ *   editing — plan-keyed PRESENCE.
+ *     `skipped: isLiteEditingLocked(plan) || editingAutoEnabled === false`
+ *     Absent on LITE, present on PRO, and it appears at position 6, above
+ *     `finances`.
  *
- *   LITE  pct=100  5/5  next=null    finances=done
- *   PRO   pct=57   4/7  next=editing finances=LOCKED
+ *   credits — plan-keyed COMPLETION, NOT presence (owner, 2026-09-05).
+ *     `skipped: false` on EVERY plan;
+ *     `completed: !isCreditMeteredPlan(plan) || creditsVisited === true`.
+ *     It is position TWO on every plan, directly under `discord`, and it does
+ *     not move on upgrade. On LITE it is `done` for free (unmetered ⇒ nothing
+ *     on /credits to see). On PRO the same row, in the same place, silently
+ *     goes back to incomplete.
+ *
+ * `credits` is the dominant blocker and `editing` is the footnote. The walk's
+ * `blocked` latch outranks `finished`, so a re-opened `credits` at position two
+ * locks EVERYTHING under it — campaign, accounts, inspiration, editing and
+ * `finances`, a step this creator genuinely completed (`financesVisited: true`,
+ * `completed: true`), which renders with a padlock and "Finish the steps above
+ * first".
+ *
+ * ⚠️ MEASURED 2026-09-06 ON THIS FIXTURE (`ef3af9c97`). The numbers this
+ * docblock used to carry — `LITE 5/5`, `PRO pct=57 4/7 next=editing` — were
+ * stale, written while `credits` was still `skipped` on LITE, and they are what
+ * made option (b) below look plausible. The truth is worse and has a different
+ * shape:
+ *
+ *   LITE  pct=100  done=6 total=6  next=null     finances=done
+ *   PRO   pct=14   done=1 total=7  next=CREDITS  finances=LOCKED
  *
  * Because `nextStep` goes from null back to a step, `creatorOnboardingUnfinished`
  * flips back to true and `creatorOnboardingBounce` throws the creator back to
@@ -53,16 +69,49 @@
  *    side too (`lite.done` 5 -> 6), which breaks this file's own control case.
  *    A count that changes on the control is not a fix.
  *
+ * 3. APPEND THE PLAN-KEYED STEPS — option (b) below. Attempted 2026-09-06
+ *    against the owner ruling *"for onboarding yeah they shuold only have to
+ *    complete the new steps"*. IT IS REFUTED, on two independent counts, and
+ *    both were measured rather than argued:
+ *
+ *    · MOVING `credits` CONTRADICTS A VERBATIM OWNER RULING. Measured with the
+ *      order [discord campaign accounts inspiration finances credits editing
+ *      publish] on the sequence file's own fixture (PRO, `discordJoined`):
+ *          got  discord=done campaign=CURRENT … credits=locked, next=campaign
+ *      `onboarding-roadmap-sequence.test.ts` pins `credits: "current"` and
+ *      `campaign: "locked"` in TWO cases ("finishing a step moves `current`
+ *      down exactly one row", "an OPTIONAL step is current without blocking"),
+ *      under the owner's *"Move this step above the campaign creation thing."*
+ *      (2026-09-05). So the append breaks a file that must stay unchanged.
+ *
+ *    · APPENDING ONLY `editing` — the half that IS legal — CHANGES NOTHING.
+ *      Measured on this fixture: `PRO done=1 total=7 pct=14 next=credits
+ *      finances=locked`, byte-identical to today. `credits` is the blocker and
+ *      `credits` cannot move.
+ *
+ *    And even if `credits` COULD move, the append still would not go green.
+ *    Measured with both appended: `PRO done=5 total=7 pct=71 finances=done` —
+ *    cases 1, 2 and 4 pass, but case 3 (`pro.done >= lite.done`) does not,
+ *    because `lite.done` is 6. That gap is ARITHMETIC, not ordering: on PRO the
+ *    countable set gains `editing` AND loses the free tick `credits` had on
+ *    LITE, so `done` can never exceed 5 of 7 while `lite.done` is 6 of 6. No
+ *    reordering can close it.
+ *
  * ⛳ SO THE CONFLICT IS REAL AND IT IS A PRODUCT CALL, one of:
  *    (a) an already-finished step is never re-locked — accept that out-of-order
  *        completion also stops locking, and retire that rule; or
- *    (b) newly-applicable plan-keyed steps (`editing`, `credits`) are APPENDED
- *        rather than inserted mid-sequence, so an upgrade never puts a new
- *        blocker above finished work. No rule yields, but the owner's `order`
- *        blob is what decides placement today; or
+ *    (b) ⛔ APPEND THE PLAN-KEYED STEPS — REFUTED, see 3 above. Do not retry it.
  *    (c) the builder is given history (a stored "was done at" per step), which
  *        is the only way a pure function can tell the two cases apart — and is
- *        the biggest change of the three.
+ *        the biggest change of the three. It is also the ONLY one of the three
+ *        that can satisfy case 3, for the arithmetic reason above.
+ *
+ * ⛳ AND CASE 3 NEEDS ITS OWN RULING, SEPARATELY FROM THE PADLOCK. "They should
+ * only have to complete the new steps" CONCEDES there are new steps to
+ * complete — so a creator who gains two of them honestly stands at 5/7, and
+ * `pct` going 100 → 71 is the truth rather than a defect. Case 3 asserts `pct`
+ * and `done` may never fall. Those two cannot both hold without (c). Whoever
+ * takes this next needs the owner to say which one they meant.
  *
  * The harm is unchanged and is worth the decision: a creator who PAYS to
  * upgrade sees a padlock and "Finish the steps above first" on work they
