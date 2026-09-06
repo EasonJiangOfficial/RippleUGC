@@ -8,12 +8,29 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const { requireGateMock, getVideoInsightsMock } = vi.hoisted(() => ({
-  requireGateMock: vi.fn(),
-  getVideoInsightsMock: vi.fn(),
-}));
+/**
+ * ⬅️ THE GATE IS NO LONGER `requireInspirationUser` (QA ts-08). The audience is
+ * PRO/MAX **OR** an EDITOR seat, because the edge exempts this GET from the
+ * editor confinement and a plan-only gate then 403'd the very seat it exempted.
+ * So the mocks below are the two halves the route now composes — the session
+ * and the plan row — rather than one plan guard. The seat half is driven in
+ * __tests__/qa/tenancy-and-security/ts-08b-insights-admits-editor-seat.test.ts.
+ */
+const { requireGateMock, findUserMock, holdsSeatMock, getVideoInsightsMock } =
+  vi.hoisted(() => ({
+    requireGateMock: vi.fn(),
+    findUserMock: vi.fn(),
+    holdsSeatMock: vi.fn(),
+    getVideoInsightsMock: vi.fn(),
+  }));
 
-vi.mock("@/lib/plan", () => ({ requireInspirationUser: requireGateMock }));
+vi.mock("@/lib/session", () => ({ requireSession: requireGateMock }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { user: { findUnique: (...a: unknown[]) => findUserMock(...a) } },
+}));
+vi.mock("@/lib/editor/auth", () => ({
+  userHoldsEditorSeat: (...a: unknown[]) => holdsSeatMock(...a),
+}));
 vi.mock("@/lib/inspiration/video-insights", () => ({
   getVideoInsights: getVideoInsightsMock,
 }));
@@ -32,6 +49,16 @@ function ctx(id: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   requireGateMock.mockResolvedValue({ userId: "u1", error: null });
+  // An entitled (PRO) account, so these tests keep testing input/dispatch.
+  findUserMock.mockResolvedValue({
+    plan: "PRO",
+    trialEndsAt: null,
+    stripeSubscriptionId: null,
+    trialDecisionMade: false,
+    creatorTrialGrantedAt: null,
+    scheduledPosts: [],
+  });
+  holdsSeatMock.mockResolvedValue(false);
 });
 
 describe("GET /api/inspiration/video/[id]/insights — auth + input gating", () => {
