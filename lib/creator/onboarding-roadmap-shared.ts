@@ -1315,13 +1315,46 @@ export function buildCreatorOnboardingRoadmap(
       return { ...draft, state: "done" as const, videos, canCheckOff: false };
     }
 
-    // ⚠️ `blocked` OUTRANKS `finished`, AND THAT ORDERING IS THE RULING.
-    // A creator who connected an account before making a deal HAS met the
-    // `accounts` predicate — but the step above it is unfinished, so the row
-    // stays LOCKED and reads as done the instant the blocker clears. Reporting
-    // it `done` instead would be the "watch ahead" hole in another costume: a
-    // done step's video is signed into the payload and playable.
-    const state: CreatorStepState = blocked ? "locked" : finished ? "done" : "current";
+    // ═══ `finished` OUTRANKS `blocked`: A STEP STAYS DONE ONCE DONE ══════════
+    //
+    // ⛳ OWNER RULING, 2026-09-06. Verbatim, choosing between this and keeping
+    // the out-of-order rule, with the cost shown to them: *"A step stays done
+    // once done. Cost: retires 'out-of-order progress does NOT unlock' —
+    // someone who connects an account before joining Discord would see it as
+    // done rather than padlocked."* They took it. That is what this ordering
+    // is, and reversing it back is a product change, not a cleanup.
+    //
+    // ⚠️ IT USED TO BE THE OTHER WAY ROUND, AND THE REASON IT CHANGED MATTERS.
+    // `blocked ? "locked" : finished ? "done" : "current"` re-locked work a
+    // creator had genuinely completed whenever a step ABOVE them re-opened. The
+    // case that forced the decision is a LITE creator who finished everything
+    // and then PAID to upgrade to PRO: `credits` is plan-keyed in its PREDICATE
+    // (`completed: !isCreditMeteredPlan(plan) || creditsVisited`), so it sits at
+    // position two on both plans and silently goes back to incomplete on the
+    // upgrade. Measured on `ef3af9c97`, same signals, only the plan changed:
+    //     LITE  pct=100  done=6/6  next=null     finances=done
+    //     PRO   pct=14   done=1/7  next=credits  finances=LOCKED
+    // Four genuinely-finished steps padlocked with "Finish the steps above
+    // first", the percentage running backwards, and `creatorOnboardingBounce`
+    // throwing the creator back to /roadmap — immediately after they paid.
+    // Pinned by `__tests__/qa/onboarding/onb-03-upgrade-retracts-finished-steps.test.ts`.
+    //
+    // ⛔ WHAT WAS TRADED, WRITTEN DOWN SO NOBODY "RESTORES" IT BY ACCIDENT. A
+    // pure function cannot tell "finished before the plan changed" from
+    // "finished out of order" — both are a `completed` step below an unfinished
+    // one, and the builder has no history. So retiring the re-lock necessarily
+    // retires the out-of-order lock too: a creator who connects an account
+    // before joining Discord now reads `accounts: "done"` rather than padlocked.
+    // The three cases in `onboarding-roadmap-sequence.test.ts` that pinned the
+    // old rule were MOVED to this one, not deleted; they still run, with the
+    // opposite expectation and this date on them.
+    //
+    // Two things this does NOT loosen, both deliberately left alone:
+    //   · the LESSON walk inside a step (`stepVideos` above) is untouched, so
+    //     lesson two still waits for lesson one;
+    //   · `canCheckOff` still requires `videoSatisfied` — the MANUAL check-off
+    //     button is a different gate and keeps its own.
+    const state: CreatorStepState = finished ? "done" : blocked ? "locked" : "current";
     // ⚠️ AN OPTIONAL STEP NEVER BLOCKS, AND THAT IS THE EXISTING RULE, NOT A NEW
     // ONE. `optional` already meant "shown, encouraged, enforced nowhere" (the
     // Discord outage valve, and `publish`), and `stepSatisfied` has always
