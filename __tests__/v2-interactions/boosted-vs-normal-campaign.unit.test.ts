@@ -60,16 +60,19 @@ describe("fulfilment is a closed two-value set", () => {
     );
   });
 
-  // RE-EXPRESSED 2026-08-26. The joined-replica half of this is INVERTED, not
-  // dropped: a joined UGC Deal can be boosted now and is billed as a boost, so
-  // it must also be admin-controlled. Archived is unchanged.
-  it("an ARCHIVED boosted row falls back to creator-connected", () => {
+  // RE-EXPRESSED 2026-08-26 (the joined-replica half was INVERTED: a joined
+  // UGC Deal is billed as a boost, so it is admin-controlled), and the ARCHIVED
+  // half MOVED TO THE NEW RULING 2026-09-06 (boosted-rail-07). It used to
+  // expect CREATOR_CONNECTED; archiving is a CREATOR action that leaves
+  // `fulfilment` BOOSTED, so it was a one-click handover of the partner's
+  // handles. `fulfilment` is the only thing this predicate reads now.
+  it("an ARCHIVED boosted row is STILL admin-controlled", () => {
     expect(
       campaignConnectMode({
         fulfilment: "BOOSTED",
         archivedAt: new Date("2026-08-01"),
       }),
-    ).toBe(CAMPAIGN_CONNECT_MODE.CREATOR_CONNECTED);
+    ).toBe(CAMPAIGN_CONNECT_MODE.ADMIN_CONTROLLED);
   });
 
   it("a JOINED boosted row IS admin-controlled, because it is billed as one", () => {
