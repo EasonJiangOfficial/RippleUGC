@@ -1,20 +1,7 @@
 /**
- * WHERE A CREATOR'S EDIT-REQUEST NOTIFICATION LANDS (owner, 2026-08-08).
- *
- * ═══ THE DEFECT THIS EXISTS TO PREVENT ═════════════════════════════════════
- * Three creator notifications — EDIT_REQUEST_DELIVERED,
- * EDIT_REQUEST_RETURNED_TO_POOL, EDIT_REQUEST_CANCELLED — pointed at `/editing`,
- * the standalone board. The owner then retired that page: *"editing shouldnt be
- * it's own page. this should be built into the plan post flow and also the auto
- * poster slideout when I click on a row."* A notification that survives its
- * destination is worse than no notification, so each one now deep-links to THE
- * PLANNER ROW the request belongs to.
- *
- * ⚠️ THE FALLBACK IS NOT AN AFTERTHOUGHT. Requests raised from the old board
- * have `scheduledPostId = NULL` (Q12.6 minted the planner row LATER, from the
- * delivered video). Those notifications must still land somewhere real, so they
- * go to the planner itself — never to a URL with `post=undefined` in it, which
- * is exactly what a naive template produces.
+ * Creator notifications open their linked planner row or an existing unlinked
+ * request's owner-scoped detail. Deleted requests retain the generic fallback.
+ * No notification may name a missing planner row or synthesize one.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "fs";
@@ -70,13 +57,17 @@ describe("creatorEditRequestLink", () => {
     },
   );
 
+  it("opens an existing unlinked request directly, with an encoded ID", () => {
+    expect(creatorEditRequestLink(null, "request a/b")).toBe("/editing/requests/request%20a%2Fb");
+  });
+
   it("percent-encodes the id rather than splicing it in raw", () => {
     expect(creatorEditRequestLink("a b&c=d")).toBe(
       "/posts/create?tab=planner&post=a%20b%26c%3Dd",
     );
   });
 
-  it("never points at the retired standalone page", () => {
+  it("keeps linked requests on the planner", () => {
     expect(creatorEditRequestLink("post_1")).not.toContain("/editing");
     expect(CREATOR_PLANNER_PATH).not.toContain("/editing");
   });
@@ -98,7 +89,7 @@ describe("the three creator notifications carry that link", () => {
     expect(sent[0]!.linkUrl).toBe("/posts/create?tab=planner&post=post_9");
   });
 
-  it("DELIVERED for a legacy board request lands on the planner, not a broken row link", async () => {
+  it("DELIVERED for an unlinked request lands on its own detail", async () => {
     rows.set("er_2", {
       creatorUserId: "u1",
       title: "Old board request",
@@ -108,7 +99,7 @@ describe("the three creator notifications carry that link", () => {
 
     await notifyCreatorRequestDelivered("er_2");
 
-    expect(sent[0]!.linkUrl).toBe(CREATOR_PLANNER_PATH);
+    expect(sent[0]!.linkUrl).toBe("/editing/requests/er_2");
   });
 
   it("RETURNED_TO_POOL opens the row", async () => {
@@ -170,7 +161,7 @@ describe("the destination is a page, and it honours the link", () => {
     expect(source).toMatch(/setSlideoutOpen\(true\)/);
   });
 
-  it("no creator notification anywhere still points at /editing", () => {
+  it("does not use the post-only Editing queue as an unlinked-request destination", () => {
     const source = read("lib/editor/notifications.ts")
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/(^|[^:])\/\/.*$/gm, "$1");

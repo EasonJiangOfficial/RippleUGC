@@ -86,7 +86,7 @@ export const marketplace = {
   // ── The queue's marketplace section ──────────────────────────────────────
   "claimed.heading": "Mga marketplace job",
   "claimed.deadlineNote":
-    "Kapag na-miss mo ang deadline, babalik ang job sa pool at ire-refund ito.",
+    "Kapag lumampas ka sa deadline, ang creator ang magpapasya: buksan muli ang job para sa ibang editor, o kanselahin ito at bawiin ang mga credit. Hindi ka mababayaran para sa job na iyon sa alinmang piliin niya.",
   "claimed.empty": "Wala ka pang na-claim na marketplace job.",
   "claimed.emptyLink": "Tingnan ang bukas na pool",
   "claimed.handBack": "Isauli",

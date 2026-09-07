@@ -241,7 +241,7 @@ export function PostEditRequestPanel({
       </label>
 
       {request ? (
-        <RequestState
+        <CreatorRequestStatePanel
           request={request}
           postId={postId}
           campaignId={campaignId}
@@ -490,7 +490,8 @@ function PlannerRemakeForm({
   );
 }
 
-function RequestState({
+export function CreatorRequestStatePanel({
+  standalone = false,
   request,
   postId,
   campaignId,
@@ -502,6 +503,7 @@ function RequestState({
   onLateChoiceDone,
   onRequestRevision,
 }: {
+  standalone?: boolean;
   request: CreatorRequestDto;
   postId: string;
   campaignId: string | null;
@@ -639,12 +641,11 @@ function RequestState({
               disabled={busy || !campaignId}
               data-testid="post-edit-request-add"
             >
-              Put the finished cut on this post
+              {standalone ? "Add finished cut to planner" : "Put the finished cut on this post"}
             </Button>
             {!campaignId && (
               <p className="mt-2 text-caption text-themed-dim">
-                Pick a UGC Deal for this post first: it decides where the video
-                publishes.
+                {standalone ? "Choose a UGC Deal first." : "Pick a UGC Deal for this post first: it decides where the video publishes."}
               </p>
             )}
           </div>

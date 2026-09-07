@@ -91,7 +91,7 @@ export const marketplace = {
   // ── /editor/queue's marketplace section ──────────────────────────────────
   "claimed.heading": "Pekerjaan marketplace",
   "claimed.deadlineNote":
-    "Jika tenggat terlewat, pekerjaan kembali ke pool dan dana kreator dikembalikan.",
+    "Jika Anda melewati tenggat, kreator memilih: membuka kembali pekerjaan untuk editor lain, atau membatalkan dan menerima kembali kreditnya. Apa pun pilihannya, Anda tidak mendapat bayaran untuk pekerjaan itu.",
   "claimed.empty": "Anda belum mengambil pekerjaan marketplace mana pun.",
   "claimed.emptyLink": "Lihat pool terbuka",
   "claimed.handBack": "Kembalikan",
