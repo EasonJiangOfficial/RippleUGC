@@ -47,6 +47,7 @@ import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
 import { CreateWizardShell } from "@/components/campaigns/wizard/CreateWizardChrome";
 import { StepFulfilment } from "@/components/campaigns/wizard/StepFulfilment";
+import { StepError } from "@/components/onboarding/WizardChrome";
 import { StepBasics } from "@/components/campaigns/wizard/StepBasics";
 import { StepReview } from "@/components/campaigns/wizard/StepReview";
 import { StepHashtags } from "@/components/onboarding/StepHashtags";
@@ -60,6 +61,7 @@ import {
   type WizardCampaign,
 } from "@/components/onboarding/wizard-core";
 import {
+  BASICS_STEP,
   CONNECT_ACCOUNTS_STEP,
   LAST_CLIENT_ONLY_STEP,
   TOTAL_CREATE_STEPS,
@@ -97,6 +99,7 @@ export default function CreateCampaignWizardPage() {
   const [phase, setPhase] = useState<Phase>("loading");
   const [campaign, setCampaign] = useState<WizardCampaign | null>(null);
   const [step, setStep] = useState(1);
+  const [nameRefusal, setNameRefusal] = useState<string | null>(null);
   const [finishing, setFinishing] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [discarding, setDiscarding] = useState(false);
@@ -366,7 +369,17 @@ export default function CreateCampaignWizardPage() {
           body: JSON.stringify(create),
         });
         const body: unknown = await res.json().catch(() => null);
-        if (!res.ok) return apiErrorMessage(body, "Failed to create UGC deal");
+        if (!res.ok) {
+          const message = apiErrorMessage(body, "Failed to create UGC deal");
+          // The sole name-conflict response belongs beside the name field,
+          // although creation is deferred until the pay step. Keep its answers.
+          if (res.status === 409 && message === "A UGC deal with that name already exists") {
+            commitPending(buffered);
+            setNameRefusal(message);
+            goToStep(BASICS_STEP);
+          }
+          return message;
+        }
         const created = parseWizardCampaign(body);
         if (!created) return "Unexpected response. Please try again";
         row = created;
@@ -390,7 +403,7 @@ export default function CreateCampaignWizardPage() {
       storeCreateDraft(patched.campaign.id, step, fulfilment, { basicsDraft });
       return null;
     },
-    [basicsDraft, step, fulfilment, patchCampaign, commitCampaign, commitPending],
+    [basicsDraft, step, fulfilment, patchCampaign, commitCampaign, commitPending, goToStep],
   );
 
   /**
@@ -589,11 +602,14 @@ export default function CreateCampaignWizardPage() {
   const stepCampaign = campaign ?? draftWizardCampaign(basicsDraft, pending);
 
   const basicsStep = (
+    <>
+    <StepError message={nameRefusal} />
     <StepBasics
       campaign={campaign}
       draftName={basicsDraft.name}
       draftColor={basicsDraft.color}
       onDraftChange={(name, color) => {
+        if (name !== basicsDraft.name) setNameRefusal(null);
         const next = { name, color };
         setBasicsDraft(next);
         storeCreateDraft(campaign?.id ?? null, step, fulfilment, {
@@ -605,6 +621,7 @@ export default function CreateCampaignWizardPage() {
       onNext={() => goToStep(3)}
       onBack={() => goToStep(1)}
     />
+    </>
   );
 
   return (
