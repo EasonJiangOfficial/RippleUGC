@@ -42,6 +42,7 @@ import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
 const fp = createFakePrisma();
 holder.current = fp.client;
 
+import { refundCredits } from "@/lib/credits/refund";
 import { grantCycleCredits } from "@/lib/credits/cycle";
 import { createScheduledPostRow, createScheduledPostRows } from "../create";
 import {
@@ -701,5 +702,57 @@ describe("⛳ THE CAMPAIGN GATE (owner, 2026-08-12): premium posting requires a 
     await expect(
       createScheduledPostRow(intent({ campaignBoosted: false, tx: null }), insert()),
     ).resolves.toMatchObject({ id: "post_1" });
+  });
+});
+
+
+describe("refunded create-time posting attempts", () => {
+  it("charges once before refund and once after refund, with duplicate deliveries free", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    const postId = "post_refund_retry";
+    const createIntent = intent({ targetCount: 4 });
+    await recordScheduledPostsCreated(createIntent, [postId]);
+    await recordScheduledPostsCreated(createIntent, [postId]);
+    expect([...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT")).toHaveLength(1);
+    const refund = await refundCredits({ userId: USER, refType: SCHEDULED_POST_REF_TYPE, refId: postId, idempotencyKey: "refund-create-retry" });
+    expect(refund.ok).toBe(true);
+    await recordScheduledPostsCreated(createIntent, [postId]);
+    await recordScheduledPostsCreated(createIntent, [postId]);
+    const debits = [...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT");
+    expect(debits).toHaveLength(2);
+    expect(debits.map(e => e.idempotencyKey)).toEqual([scheduledPostChargeKey(postId), scheduledPostChargeKey(postId) + "@r" + PREMIUM * 4]);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM * 4);
+  });
+});
+
+
+describe("partial refund is not a new create-time attempt", () => {
+  it("does not bill again for a replay while part of the original charge remains paid", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    const postId = "post_partial_refund";
+    await recordScheduledPostsCreated(intent({ targetCount: 4 }), [postId]);
+    await refundCredits({ userId: USER, refType: SCHEDULED_POST_REF_TYPE, refId: postId, idempotencyKey: "partial-refund", credits: PREMIUM });
+    await recordScheduledPostsCreated(intent({ targetCount: 4 }), [postId]);
+    expect([...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT")).toHaveLength(1);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM * 3);
+  });
+});
+
+
+describe("create retry payload stays bound to its existing charge", () => {
+  it("does not silently accept different platform counts under one paid attempt", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    await recordScheduledPostsCreated(intent({ targetCount: 4 }), ["payload-retry"]);
+    await expect(recordScheduledPostsCreated(intent({ targetCount: 3 }), ["payload-retry"])).rejects.toThrow();
+    expect([...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT")).toHaveLength(1);
+  });
+  it("after full refund a new count binds the new attempt, including its replay", async () => {
+    await grantCycleCredits({ userId: USER, plan: "PRO", cycleKey: "2026-07" });
+    const id = "new-attempt-count";
+    await recordScheduledPostsCreated(intent({ targetCount: 4 }), [id]);
+    await refundCredits({ userId: USER, refType: SCHEDULED_POST_REF_TYPE, refId: id, idempotencyKey: "changed-count-refund" });
+    await recordScheduledPostsCreated(intent({ targetCount: 3 }), [id]);
+    await recordScheduledPostsCreated(intent({ targetCount: 3 }), [id]);
+    expect([...fp.accounts.values()][0].balanceCredits).toBe(PRO_CREDITS - PREMIUM * 3);
   });
 });

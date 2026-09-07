@@ -93,6 +93,7 @@ import {
   BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
   boostedCampaignChargeKey,
 } from "@/lib/plan/boosted-campaigns";
+import { grantCreditsOnPlanActivation } from "@/lib/credits/activation";
 import { grantCycleCredits } from "@/lib/credits/cycle";
 import { billingCycleKey } from "@/lib/credits/billing-cycle";
 import { MONTHLY_CREDIT_ALLOTMENT } from "@/lib/credits/plans";
@@ -1643,4 +1644,38 @@ it("rechecks the active trial cap at the injected purchase time", async () => {
   fp.seedCampaign({ id: "trial-extra", userId: "trial-fresh" });
   expect(await boostCampaign({ userId: "trial-fresh", plan: "MAX", campaignId: "trial-extra", now: MID_CYCLE, creditMetered: true, maxChargeCredits: 30 })).toMatchObject({ ok: false, reason: "TRIAL_BOOST_CAP" });
   expect(boostChargeEntries()).toHaveLength(0);
+});
+
+
+describe("first paid period's upfront activation grant", () => {
+  it("bills the containing period once even though activation used the next key", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(MID_CYCLE);
+    try {
+      fp.seedUser({ id: "activation-user", plan: "PRO", createdAt: ANCHOR_15 });
+      fp.seedCampaign({ id: "activation-included", userId: "activation-user", fulfilment: "BOOSTED", boostedAt: new Date("2026-07-19") });
+      fp.seedCampaign({ id: "activation-paid", userId: "activation-user", fulfilment: "BOOSTED", boostedAt: new Date("2026-07-20") });
+      const activation = await grantCreditsOnPlanActivation("activation-user", MID_CYCLE);
+      expect(activation).toMatchObject({ cycleKey: "2026-08-15", creditedNow: MONTHLY_CREDIT_ALLOTMENT.PRO });
+      expect(await runBoostedCampaignCharges({ now: MID_CYCLE })).toMatchObject({ charged: 1, deferred: 0 });
+      expect(await runBoostedCampaignCharges({ now: SAME_PERIOD_NEXT_MONTH })).toMatchObject({ charged: 0, deferred: 0 });
+      expect(boostChargeEntries()).toHaveLength(1);
+      expect(boostChargeEntries()[0].cycleKey).toBe("2026-07-15");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    ["2026-09-15", "2026-07-20T00:00:00Z"],
+    ["2026-08-15", "2026-07-14T23:59:59Z"],
+    ["2026-08-15", "2026-07-21T00:00:00Z"],
+  ])("does not treat unrelated grant %s created %s as this period's funding", async (cycleKey, createdAt) => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date(createdAt));
+    try {
+      fp.seedUser({ id: "unrelated-user", plan: "PRO", createdAt: ANCHOR_15 });
+      fp.seedCampaign({ id: "unrelated-included", userId: "unrelated-user", fulfilment: "BOOSTED", boostedAt: new Date("2026-07-19") });
+      fp.seedCampaign({ id: "unrelated-paid", userId: "unrelated-user", fulfilment: "BOOSTED", boostedAt: new Date("2026-07-20") });
+      await grantCycleCredits({ userId: "unrelated-user", plan: "PRO", cycleKey });
+      expect(await runBoostedCampaignCharges({ now: MID_CYCLE })).toMatchObject({ charged: 0, deferred: 1, suspended: 0 });
+      expect(boostChargeEntries()).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
 });
