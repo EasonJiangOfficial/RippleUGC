@@ -29,6 +29,8 @@
  * The only new one is the READ (`GET /api/posts/[id]/edit-request`), because
  * "does this row have a request?" had no endpoint before.
  */
+import { editorSubmitRefusal, type EditorSubmitRefusal } from "@/lib/editor/submit-refusal";
+import { EditorSubmitRefusalNotice } from "@/components/posts/EditorSubmitRefusalNotice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PostEditRequestPanel } from "@/components/editing/PostEditRequestPanel";
 import { startCreditTopup } from "@/components/credits/start-topup";
@@ -75,7 +77,11 @@ interface EditRequestResponse {
   request?: CreatorRequestDto | null;
 }
 
-export function PostEditRequestSection({
+export function PostEditRequestSection(props: PostEditRequestSectionProps) {
+  return <PostEditRequestSectionBody key={props.postId} {...props} />;
+}
+
+function PostEditRequestSectionBody({
   postId,
   campaignId,
   referenceVideoId,
@@ -121,12 +127,18 @@ export function PostEditRequestSection({
   const [submitting, setSubmitting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [submitRefusal, setSubmitRefusal] = useState<EditorSubmitRefusal | null>(null);
+  const submitLock = useRef(false);
+  const submitBodyRef = useRef<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(`/api/posts/${postId}/edit-request`);
+      const res = await fetch(`/api/posts/${postId}/edit-request`, { cache: "no-store" });
       if (!res.ok) return;
       const body = await safeJson<EditRequestResponse>(res);
+      if (!mounted.current) return;
       if (body?.gate) setGate(body.gate);
       setRequest(body?.request ?? null);
     } catch {
@@ -190,17 +202,15 @@ export function PostEditRequestSection({
    * it does not hold — a stale id must never fail a paid action.
    */
   const handleSubmit = useCallback(async () => {
-    if (submitting) return;
+    if (submitLock.current) return;
+    submitLock.current = true;
     setSubmitting(true);
     setError(null);
     try {
       if (!editSubmitKeyRef.current) {
         editSubmitKeyRef.current = crypto.randomUUID();
       }
-      const res = await fetch("/api/editing/requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      if (!submitBodyRef.current) submitBodyRef.current = JSON.stringify({
           referenceVideoId: referenceVideoId?.trim(),
           referenceVideoType: referenceVideoType ?? null,
           referenceVideoSnapshot: referenceVideoSnapshot ?? null,
@@ -213,17 +223,33 @@ export function PostEditRequestSection({
           scheduledPostId: postId,
           autoEdit,
           clientKey: editSubmitKeyRef.current,
-        }),
+        });
+      const res = await fetch("/api/editing/requests", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: submitBodyRef.current,
       });
+      if (!mounted.current) { if (res.ok) notifyCreditsChanged(); return; }
       if (!res.ok) {
-        const body = await safeJson<{ error?: string }>(res);
-        setError(body?.error ?? "That request couldn't be sent.");
+        const refusal = editorSubmitRefusal(await safeJson(res));
+        if (!mounted.current) return;
+        setSubmitRefusal(refusal);
+        if (refusal.buyCredits) {
+          notifyCreditsChanged();
+          void load();
+        }
+        if (refusal.discarded || refusal.invalidFiles) {
+          const discarded = new Set<string>(JSON.parse(submitBodyRef.current!).storagePaths);
+          setAssets((current) => current.filter((asset) => !discarded.has(asset.storagePath)));
+          editSubmitKeyRef.current = null;
+          submitBodyRef.current = null;
+        }
         return;
       }
       // 4 `EDIT` credits, debited inside `createEditRequest`'s transaction.
       // Fired here and not before the `!res.ok` return above, because a 402
       // shortfall and a 403 plan refusal both spend nothing.
       notifyCreditsChanged();
+      setSubmitRefusal(null);
+      submitBodyRef.current = null;
       setAssets([]);
       setNotes("");
       // Back to the entry-point default, not to false: this section stays
@@ -237,8 +263,9 @@ export function PostEditRequestSection({
       editSubmitKeyRef.current = null;
       await load();
     } catch {
-      setError("Couldn't reach the editing marketplace. Try again.");
+      if (mounted.current) setSubmitRefusal(editorSubmitRefusal(null));
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   }, [
@@ -405,6 +432,8 @@ export function PostEditRequestSection({
   // saves exactly as it does for a creator who never opens this section.
 
   return (
+    <>
+    {submitRefusal && <EditorSubmitRefusalNotice refusal={submitRefusal} onBuyCredits={handleBuyCredits} />}
     <PostEditRequestPanel
       gate={gate}
       request={request}
@@ -432,5 +461,6 @@ export function PostEditRequestSection({
       onRequestRevision={handleRequestRevision}
       onBuyCredits={handleBuyCredits}
     />
+    </>
   );
 }

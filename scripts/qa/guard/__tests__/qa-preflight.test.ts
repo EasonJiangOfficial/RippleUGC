@@ -1296,6 +1296,72 @@ describe("the node_modules allowance is a package list, not a directory", () => 
   const { assertChildAllowed } = guard;
   const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 
+  it("allows only the pinned ffprobe executable and keeps its inputs local", () => {
+    const probe = require_("@ffprobe-installer/ffprobe").path;
+    expect(guard.toolchainAllowance(probe)).toEqual({ ok: true });
+    expect(guard.toolchainAllowance(probe + "-other")).toMatchObject({ ok: false });
+    expect(guard.toolchainAllowance(probe.replace("/node_modules/", "/other-node_modules/"))).not.toEqual({ ok: true });
+    const out = inSealedChild(`
+      const cp=require('node:child_process'),p=require('@ffprobe-installer/ffprobe').path;
+      const args=['-v','error','-print_format','json','-show_format','-show_streams'];
+      const media=${JSON.stringify(root)}+'/scripts/qa/seed/fixtures/onboarding-step-stub.mp4';
+      const result=JSON.parse(cp.execFileSync(p,[...args,media],{encoding:'utf8'}));
+      console.log('VIDEO',result.streams.some(s=>s.codec_type==='video'));
+      try { cp.execFileSync(p,[...args,'https://example.com/video.mp4']); console.log('REMOTE ESCAPED') }
+      catch(e) { console.log('REMOTE BLOCKED',e.message.includes('qa-preflight')) }
+    `);
+    expect(out).toContain("VIDEO true");
+    expect(out).toContain("REMOTE BLOCKED true");
+    expect(out).not.toContain("REMOTE ESCAPED");
+  });
+
+  it("the pinned ffprobe cannot follow network URLs hidden in a local playlist", () => {
+    const out = inSealedChild(`
+      const cp=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+      const p=require('@ffprobe-installer/ffprobe').path;
+      const dir=fs.mkdtempSync(path.join(os.tmpdir(),'qa-probe-local-'));
+      const input=path.join(dir,'media.m3u8');
+      fs.writeFileSync(input,'#EXTM3U\\n#EXT-X-TARGETDURATION:10\\n#EXTINF:10,\\nhttp://127.0.0.1:41999/segment.ts\\n#EXT-X-ENDLIST\\n');
+      try {
+        cp.execFileSync(p,['-v','error','-print_format','json','-show_format','-show_streams',input],{encoding:'utf8',stdio:'pipe'});
+        console.log('UNEXPECTED SUCCESS');
+      } catch(e) { console.log(String(e.stderr)); }
+      finally {fs.rmSync(dir,{recursive:true});}
+    `);
+    expect(out).toMatch(/Protocol 'http' not on whitelist 'file,pipe'/);
+    expect(out).not.toContain('UNEXPECTED SUCCESS');
+  });
+
+  it("the pinned ffprobe async worker invocation preserves the same local probe", () => {
+    const out = inSealedChild(`
+      const cp=require('node:child_process'),promisify=require('node:util').promisify;
+      const p=require('@ffprobe-installer/ffprobe').path;
+      const media=${JSON.stringify(root)}+'/scripts/qa/seed/fixtures/onboarding-step-stub.mp4';
+      promisify(cp.execFile)(p,['-v','error','-print_format','json','-show_format','-show_streams',media])
+        .then(r=>console.log('ASYNC VIDEO',JSON.parse(r.stdout).streams.some(s=>s.codec_type==='video')))
+        .catch(e=>{console.error(e.message);process.exitCode=1;});
+    `);
+    expect(out).toContain('ASYNC VIDEO true');
+  });
+
+  it("the pinned ffprobe cannot bypass input rules through an env or shell wrapper", () => {
+    const out = inSealedChild(`
+      const cp=require('node:child_process'),p=require('@ffprobe-installer/ffprobe').path;
+      for(const [file,args] of [['/usr/bin/env',['QA_PROBE=1',p,'-version']],['/bin/sh',['-c',p+' -version']]]) {
+        try {cp.execFileSync(file,args,{stdio:'pipe'});console.log('WRAPPER ESCAPED')}
+        catch(e){console.log('WRAPPER BLOCKED',e.message.includes('qa-preflight'))}
+      }
+      const remote=['-v','error','-print_format','json','-show_format','-show_streams','https://example.com/video.mp4'];
+      for(const [file,args] of [['/usr/bin/env',['QA_PROBE=1',p,...remote]],['/bin/sh',['-c',[p,...remote].join(' ')]]]) {
+        try {cp.execFileSync(file,args,{stdio:'pipe',timeout:1000});console.log('REMOTE WRAPPER ESCAPED')}
+        catch(e){console.log('REMOTE WRAPPER BLOCKED',e.message.includes('qa-preflight'))}
+      }
+    `);
+    expect(out.match(/WRAPPER BLOCKED true/g)).toHaveLength(4);
+    expect(out.match(/REMOTE WRAPPER BLOCKED true/g)).toHaveLength(2);
+    expect(out).not.toContain('WRAPPER ESCAPED');
+  });
+
   it("allows .bin and the lockfile-pinned toolchain packages", () => {
     for (const p of [
       `${root}/node_modules/.bin/tsx`,

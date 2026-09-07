@@ -16,18 +16,30 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const heads = new Map<string, { contentLength: number; contentType: string }>();
 const deleted: string[] = [];
+const referenced = new Set<string>();
 
 vi.mock("@/lib/storage", () => ({
   headObject: vi.fn(async (p: string) => heads.get(p) ?? null),
   deleteStorageObjects: vi.fn(async (paths: string[]) => {
     deleted.push(...paths);
     for (const p of paths) heads.delete(p);
-    return { deleted: paths.length };
+    return { deleted: paths.length, errors: [] };
   }),
   createSignedUploadUrl: vi.fn(),
   listStorageObjects: vi.fn(async () => []),
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    // This unit fake models the reference read; real lock ordering is covered
+    // by the disposable PostgreSQL submission-replay tests.
+    $transaction: async (run: (tx: unknown) => Promise<unknown>) => run({
+      editRequestAsset: {
+        findMany: async ({ where }: { where: { storagePath: { in: string[] } } }) =>
+          where.storagePath.in.filter(path => referenced.has(path)).map(storagePath => ({ storagePath })),
+      },
+    }),
+  },
+}));
 
 import { verifyIngredientObjects } from "@/lib/editor/ingredient-storage";
 import { editRequestAssetPrefix } from "@/lib/editor/requests";
@@ -41,6 +53,7 @@ const HUGE = key("huge.mp4");
 beforeEach(() => {
   vi.clearAllMocks();
   heads.clear();
+  referenced.clear();
   deleted.length = 0;
   for (const k of GOOD) heads.set(k, { contentLength: 2048, contentType: "video/mp4" });
 });
@@ -75,6 +88,17 @@ describe("editing-intake-07 — one bad ingredient must not take its neighbours"
     expect(!res.ok && res.reason).toBe("FILE_TOO_LARGE");
     expect(deleted).toEqual([HUGE]);
     for (const k of GOOD) expect(heads.has(k)).toBe(true);
+  });
+
+  it("a refused object already referenced by a committed request is kept", async () => {
+    heads.set(ZIP, { contentLength: 2048, contentType: "application/zip" });
+    referenced.add(ZIP);
+    const res = await verifyIngredientObjects(CREATOR, [...GOOD, ZIP]);
+    expect(res.ok).toBe(false);
+    expect(!res.ok && res.reason).toBe("UNSUPPORTED_TYPE");
+    expect(deleted).toEqual([]);
+    expect(heads.has(ZIP)).toBe(true);
+    for (const path of GOOD) expect(heads.has(path)).toBe(true);
   });
 
   it("⚠️ an OWNERSHIP failure still deletes nothing at all", async () => {

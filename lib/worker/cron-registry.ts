@@ -231,7 +231,10 @@ export const CRON_REGISTRY = {
   "auto-refresh-views": {
     "schedule": "0 * * * *",
     "role": "enrich",
-    "maxGapMs": 10800000
+    // Observation tolerance, not a hard execution timeout: 4h nominal loop
+    // budget +15m lease slack +1h recovery tick +45m margin. The legacy
+    // last-completed heartbeat still alerts independently after 30h.
+    "maxGapMs": 21600000
   },
   "partner-analytics-refresh": {
     "schedule": "0 */6 * * *",

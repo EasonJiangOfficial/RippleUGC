@@ -17,7 +17,7 @@
  * INVARIANT: a page reachable before an event does not describe the event in
  * the past tense.
  *
- * ⛔ THE TENSE IS THE SERVER'S CALL. The page picks on `trial.trialExpired`
+ * ⛔ THE TENSE IS THE SERVER'S CALL. The page picks on `trial.isTrialing`
  * (server-side `isTrialOver`, lib/trial-gate.ts) — the SAME authority
  * `needsTrialDecision` uses for the wall — not on a browser clock comparison,
  * so a skewed client cannot flip the copy and the headline cannot disagree
@@ -60,8 +60,8 @@ describe("journey — /pricing/decide and a trial that is still running", () => 
     expect(page).toContain("TRIAL_ENDED_HEADLINE");
   });
 
-  it("the page switches tense on the SERVER's trialExpired, not on a client clock", () => {
-    expect(page).toContain("data?.trial?.trialExpired === false");
+  it("the page switches tense on the SERVER's active trial, not a stale paid-account deadline", () => {
+    expect(page).toContain("data?.trial?.isTrialing === true");
     expect(page).toContain("trialEndingHeadline(new Date(trialEndsAt))");
     expect(page).toContain("trialEndingBody(new Date(trialEndsAt))");
     // No Date.now()/new Date() comparison decides the trial cohort's tense.

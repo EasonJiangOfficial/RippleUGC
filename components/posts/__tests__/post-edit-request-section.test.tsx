@@ -512,3 +512,128 @@ describe("the late choice announces the refund", () => {
     }
   });
 });
+
+describe("late submission refusal recovery", () => {
+  it.each(["INSUFFICIENT_CREDITS", "PLAN_NOT_ELIGIBLE", "TRIAL_EDIT_LIMIT"])("preserves notes and replaces discarded rows with the fresh %s recovery action", async (reason) => {
+    fetchMock.mockImplementation(async (url, init) => String(url) === "/api/editing/requests"
+      ? respond({ error: "Late refusal", reason }, false) : handleFetch(url, init));
+    renderSection();
+    fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+    await stageOneFile();
+    fireEvent.change(screen.getByLabelText(/Notes for the editor/i), { target: { value: "  Keep my notes  " } });
+    fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+    await screen.findByTestId("editor-submit-refusal");
+    expect(screen.getByLabelText(/Notes for the editor/i)).toHaveValue("  Keep my notes  ");
+    expect(screen.queryByText("clip.mp4")).toBeNull();
+    expect(screen.getByText(/add your files again/)).toBeTruthy();
+    expect(toast.success).not.toHaveBeenCalled();
+    if (reason === "INSUFFICIENT_CREDITS") expect(screen.getByRole("button", { name: "Buy credits" })).toBeTruthy();
+    else {
+      expect(screen.getByRole("link", { name: "Choose a plan" }).getAttribute("href")).toBe("/pricing");
+      expect(screen.queryByRole("button", { name: "Buy credits" })).toBeNull();
+    }
+  });
+  it("keeps files and client key for an unconfirmed response and prevents double click", async () => {
+    const bodies: any[] = [];
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === "/api/editing/requests") {
+        bodies.push(JSON.parse(String(init?.body)));
+        throw new Error("Response lost");
+      }
+      return handleFetch(url, init);
+    });
+    renderSection();
+    fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+    await stageOneFile();
+    const send = screen.getByTestId("post-edit-request-submit");
+    fireEvent.click(send); fireEvent.click(send);
+    await screen.findByTestId("editor-submit-refusal");
+    expect(bodies).toHaveLength(1);
+    expect(screen.getByText("clip.mp4")).toBeTruthy();
+    fireEvent.click(send);
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1].clientKey).toBe(bodies[0].clientKey);
+  });
+});
+it("reconciles a changed wallet and gate after a late credit refusal without pretending it spent credits", async () => {
+  const heard = vi.fn();
+  window.addEventListener("ripple:credits-changed", heard);
+  try {
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url) === "/api/editing/requests") {
+        readBody = { gate: { ...GATE, balanceCredits: 0 }, request: null };
+        return respond({ error: "Balance changed", reason: "INSUFFICIENT_CREDITS", balanceCredits: 0 }, false);
+      }
+      return handleFetch(url, init);
+    });
+    renderSection();
+    fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+    await stageOneFile();
+    fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+    await screen.findByTestId("editor-submit-refusal");
+    await waitFor(() => expect(calls.filter((call) => call.url.endsWith("/edit-request"))).toHaveLength(2));
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("46 credits left")).toBeNull();
+    expect(toast.success).not.toHaveBeenCalled();
+  } finally { window.removeEventListener("ripple:credits-changed", heard); }
+});
+it("keeps a newly uploaded file when only the frozen attempt's original file was discarded", async () => {
+  let attempts = 0; let uploads = 0;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (String(url).includes("/upload-url")) {
+      uploads += 1;
+      return respond({ uploadUrl: "https://s3.example/signed", storagePath: `edit-requests/u1/${uploads}/clip.mp4`, filename: uploads === 1 ? "clip.mp4" : "later.mp4", kind: "VIDEO", contentType: "video/mp4" });
+    }
+    if (String(url) === "/api/editing/requests") {
+      attempts += 1;
+      if (attempts === 1) throw new Error("Lost response");
+      return respond({ error: "Insufficient credits", reason: "INSUFFICIENT_CREDITS" }, false);
+    }
+    return handleFetch(url, init);
+  });
+  renderSection();
+  fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+  await stageOneFile();
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await screen.findByTestId("editor-submit-refusal");
+  fireEvent.change(screen.getByLabelText(/Add images, clips or sound effects/i), { target: { files: [new File(["later"], "later.mp4", { type: "video/mp4" })] } });
+  await screen.findByText("later.mp4");
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await screen.findByText(/add your files again/);
+  expect(screen.getByText("later.mp4")).toBeTruthy();
+  expect(screen.queryByText("clip.mp4")).toBeNull();
+});
+it.each(["INVALID_ASSET_PATH", "UPLOAD_NOT_FOUND"])("replaces an invalid frozen %s attempt without deleting later uploads or notes", async (reason) => {
+  let attempt = 0; let uploads = 0; const submitted: any[] = [];
+  fetchMock.mockImplementation(async (url, init) => {
+    if (String(url).includes("/upload-url")) {
+      uploads += 1;
+      return respond({ uploadUrl: "https://s3.example/signed", storagePath: `edit-requests/u1/${uploads}/clip.mp4`, filename: uploads === 1 ? "clip.mp4" : "later.mp4", kind: "VIDEO", contentType: "video/mp4" });
+    }
+    if (String(url) === "/api/editing/requests") {
+      attempt += 1; submitted.push(JSON.parse(String(init?.body)));
+      if (attempt === 1) throw new Error("Lost reply");
+      if (attempt === 2) return respond({ error: "Re-add the file", reason }, false);
+      return respond({ ok: true });
+    }
+    return handleFetch(url, init);
+  });
+  renderSection();
+  fireEvent.click(await screen.findByTestId("post-edit-request-open"));
+  await stageOneFile();
+  fireEvent.change(screen.getByLabelText(/Notes for the editor/i), { target: { value: "Keep these notes" } });
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await screen.findByTestId("editor-submit-refusal");
+  fireEvent.change(screen.getByLabelText(/Add images, clips or sound effects/i), { target: { files: [new File(["later"], "later.mp4", { type: "video/mp4" })] } });
+  await screen.findByText("later.mp4");
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await screen.findByText(/Some files could not be verified/);
+  expect(screen.queryByText("clip.mp4")).toBeNull();
+  expect(screen.getByText("later.mp4")).toBeTruthy();
+  expect(screen.getByLabelText(/Notes for the editor/i)).toHaveValue("Keep these notes");
+  expect(screen.queryByText(/was discarded/)).toBeNull();
+  fireEvent.click(screen.getByTestId("post-edit-request-submit"));
+  await waitFor(() => expect(submitted).toHaveLength(3));
+  expect(submitted[2].clientKey).not.toBe(submitted[0].clientKey);
+  expect(submitted[2].storagePaths).toEqual(["edit-requests/u1/2/clip.mp4"]);
+});

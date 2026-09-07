@@ -132,6 +132,8 @@ function freshKnobs() {
       tokenError: "invalid_grant",
     },
     pfm: {
+      /** Opt-in real local callback flow; exact QA_ORIGIN and path only. */
+      oauthCallbackUrl: null,
       /** Status for POST /v1/social-posts (429 and 500 are the interesting two). */
       publishStatus: null,
       /** Seconds for the `Retry-After` header on a 429. null = send none. */
@@ -199,6 +201,7 @@ function freshState() {
       byExternalId: new Map(),
       /** provider account id -> account row. */
       accounts: new Map(),
+      oauthTickets: new Map(),
     },
     seq: 0,
   };
@@ -475,7 +478,46 @@ async function handlePfm(req, res, url, body, rest) {
   const k = state.knobs.pfm;
   const q = url.searchParams;
 
+  if (req.method === "GET" && rest === "/oauth/authorize") {
+    const ticket = state.pfm.oauthTickets.get(q.get("ticket"));
+    if (!ticket || !k.oauthCallbackUrl || ticket.callback !== k.oauthCallbackUrl) {
+      return send(res, 403, { error: "No scoped synthetic authorization ticket" });
+    }
+    if (!ticket.accountId) {
+      const account = {
+        id: nextId("sa_qa"), platform: ticket.platform,
+        username: `qa_${ticket.platform}`, user_id: nextId("pu_qa"),
+        profile_photo_url: null, external_id: ticket.externalId,
+        status: "connected", access_token_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+      };
+      state.pfm.accounts.set(account.id, account);
+      ticket.accountId = account.id;
+    }
+    const target = new URL(ticket.callback);
+    target.searchParams.set("accountIds", ticket.accountId);
+    target.searchParams.set("isSuccess", "true");
+    res.writeHead(302, { Location: target.toString(), "Cache-Control": "no-store" });
+    return res.end();
+  }
+
   if (req.method === "POST" && rest === "/v1/social-accounts/auth-url") {
+    if (k.oauthCallbackUrl) {
+      let valid = false;
+      try {
+        const origin = new URL(process.env.QA_ORIGIN ?? "");
+        const target = new URL(k.oauthCallbackUrl);
+        valid = origin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(origin.hostname)
+          && origin.port !== "3000" && origin.port !== "" && origin.origin === process.env.QA_ORIGIN
+          && target.href === `${origin.origin}/api/oauth/post-for-me/callback`
+          && (!body?.redirect_url_override || body.redirect_url_override === target.href)
+          && typeof body?.external_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(body.external_id)
+          && ["tiktok", "tiktok_business", "instagram", "youtube", "facebook"].includes(body?.platform);
+      } catch { /* Invalid or missing scoped origin fails closed. */ }
+      if (!valid) return send(res, 400, { error: "Synthetic OAuth requires the exact approved local callback" });
+      const ticket = nextId("oauth_qa");
+      state.pfm.oauthTickets.set(ticket, { externalId: body.external_id, platform: body.platform, callback: k.oauthCallbackUrl, accountId: null });
+      return send(res, 200, { url: `${selfOrigin(req)}/pfm/oauth/authorize?ticket=${encodeURIComponent(ticket)}`, platform: body.platform });
+    }
     return send(res, 200, {
       url: `${selfOrigin(req)}/pfm/oauth/authorize?state=${encodeURIComponent(
         String(body?.external_id ?? ""),
@@ -561,7 +603,7 @@ async function handlePfm(req, res, url, body, rest) {
         (!externalId || a.external_id === externalId) &&
         (!platform || a.platform === platform),
     );
-    if (data.length === 0 && externalId) {
+    if (data.length === 0 && externalId && !k.oauthCallbackUrl) {
       // A connect flow that reaches here has just "authorised": mint the row it
       // is looking for so the callback can bind instead of dead-ending.
       const acct = {

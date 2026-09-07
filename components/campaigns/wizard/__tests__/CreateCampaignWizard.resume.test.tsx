@@ -47,6 +47,7 @@ vi.mock("framer-motion", () => {
   };
 });
 
+const paySubmission = vi.hoisted(() => ({ fields: {} as Record<string, unknown> }));
 const pushSpy = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushSpy, replace: vi.fn() }),
@@ -73,7 +74,7 @@ vi.mock("@/components/onboarding/StepPay", () => ({
         {
           key: "n",
           onClick: async () => {
-            const msg = await onSave({});
+            const msg = await onSave(paySubmission.fields);
             if (msg) {
               setErr(msg);
               return;
@@ -225,6 +226,7 @@ function rawDraft(): unknown {
 
 describe("CreateCampaignWizard · abandonment cluster", () => {
   beforeEach(() => {
+  paySubmission.fields = {};
     vi.restoreAllMocks();
     pushSpy.mockReset();
     window.localStorage.clear();
@@ -658,4 +660,39 @@ describe("CreateCampaignWizard · resume on refresh (owner, 2026-08-14)", () => 
     // the charge.
     expect(rawDraft()).toBeNull();
   });
+});
+
+it("returns a duplicate-name refusal to the name field while retaining all buffered answers", async () => {
+  paySubmission.fields = { paymentPerVideo: 3 };
+  seedDraft(null, 5, "NORMAL", { basicsDraft: { name: "Existing deal", color: "#10b981" }, pending: { defaultHashtags: "#keep", dailyVideos: 6 } });
+  installFetch();
+  const normalFetch = globalThis.fetch;
+  const posted: any[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/campaigns" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)); posted.push(body);
+      if (body.name === "Existing deal") return { ok: false, status: 409, json: async () => ({ error: "A UGC deal with that name already exists" }) } as Response;
+    }
+    return normalFetch(url, init);
+  }));
+  render(<CreateCampaignWizardPage />);
+  await userEvent.click(await screen.findByText("pay-continue"));
+  await screen.findByRole("heading", { name: /create your UGC deal/i });
+  expect(screen.getByRole("alert")).toHaveTextContent("A UGC deal with that name already exists");
+  expect(screen.getByLabelText(/UGC Deal name/i)).toHaveValue("Existing deal");
+  const stored = JSON.parse(localStorage.getItem("ripple-create-campaign-progress")!);
+  expect(stored.step).toBe(2);
+  expect(stored.pending).toMatchObject({ defaultHashtags: "#keep", dailyVideos: 6, paymentPerVideo: 3 });
+  await userEvent.clear(screen.getByLabelText(/UGC Deal name/i));
+  await userEvent.type(screen.getByLabelText(/UGC Deal name/i), "Unique deal");
+  expect(screen.queryByRole("alert")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByRole("heading", { name: /default hashtags/i });
+  await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+  await screen.findByRole("heading", { name: /daily video limit/i });
+  await userEvent.click(screen.getByRole("button", { name: /continue/i }));
+  await userEvent.click(await screen.findByText("pay-continue"));
+  await screen.findByText("accounts-continue");
+  expect(posted).toHaveLength(2);
+  expect(posted[1].name).toBe("Unique deal");
 });

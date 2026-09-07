@@ -16,6 +16,8 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
+  sendCreditPrice: "ایڈیٹرز کو بھیجنے پر {credits} کریڈٹس خرچ ہوتے ہیں۔ صرف منصوبہ بنانا مفت ہے۔",
+  sendCreditPriceOne: "ایڈیٹرز کو بھیجنے پر {credits} کریڈٹس خرچ ہوتے ہیں۔ صرف منصوبہ بنانا مفت ہے۔",
   "creatorRequest.back": "ایڈیٹنگ پر واپس جائیں",
   "creatorRequest.title": "ایڈیٹر کی درخواست",
   "creatorRequest.loading": "آپ کی درخواست لوڈ ہو رہی ہے…",

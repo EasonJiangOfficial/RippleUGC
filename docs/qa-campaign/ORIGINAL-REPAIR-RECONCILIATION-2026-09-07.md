@@ -6,6 +6,35 @@ September 7 07:19 PDT handoff update. This audit made no production reads or
 writes and ran no full suite. “Completed” below means current source plus the
 saved delivery evidence; it does not manufacture fresh production proof.
 
+## Current verification map
+
+The source audit and raw appendix below preserve the earlier snapshot. Current
+per-record decisions are in these later reports; raw finding counts are not a
+count of outstanding defects.
+
+- Wave 1, all 49 records: [verification](WAVE1-VERIFICATION-20260907.md).
+- Wave 2 publishing, 15: [verification](PUBLISHING-VERIFICATION-20260907.md).
+- Wave 2 billing, 9: [verification](BILLING-VERIFICATION-20260907.md).
+- Wave 2 workers, 18: [verification](WORKER-VERIFICATION-20260907.md).
+- Wave 2 tenancy/security, 12: [verification](TENANCY-SECURITY-RECONCILIATION-2026-09-07.md).
+- Wave 2 Discord/onboarding/journey, 34: [verification](DISCORD-ONBOARDING-JOURNEY-RECONCILIATION-2026-09-07.md).
+
+These cover 137 historical records, including duplicates, refuted findings and
+superseded product rules. Each report distinguishes behavioral tests from source
+inspection and provider fixtures. Signup acceptance and unlinked editor request
+recovery shipped in PR #1631. This follow-up adds approval navigation and duplicate
+name recovery; its production status requires its own deployment receipt.
+
+The later-discovered editor replay/cleanup issue is repaired in this release.
+Ten real-database cases and five independent database/storage cases passed;
+three independent cases use actual local object storage. The release gate and
+production deployment still require their own receipts. See the
+[replay proof and limits](EDITING-SUBMISSION-REPLAY-2026-09-07.md).
+[Browser evidence](../QA-CREATOR-JOURNEY-20260907.md), the
+[view-refresh incident](../incidents/AUTO-REFRESH-2026-09-07.md), and the
+[Swello cutover blockers](../integrations/SWELLO-REMAINING-CUTOVER.md) retain the
+remaining runtime and external verification limits.
+
 ## Repair-plan rows
 
 | Original finding | Disposition | Evidence / remaining action |

@@ -1802,3 +1802,13 @@ describe("a Post batch saves the reference it was told to", () => {
     expect(referencePatches()).toHaveLength(0);
   });
 });
+
+ it("journey11: abandoning Post → Many at once before attaching footage creates no planner rows", async () => {
+  const user = userEvent.setup();
+  await enter(user, "Post", "Many at once");
+  await user.click(advance());
+  expect(fetchMock.mock.calls.filter((call) =>
+    /^\/api\/posts(?:\/|$)/.test(String(call[0])) &&
+    ["POST", "PATCH", "PUT"].includes((call[1] as RequestInit | undefined)?.method ?? "GET")
+  )).toHaveLength(0);
+ });

@@ -25,3 +25,11 @@ it("an explicit disabled writer is distinct from outage, and re-enable starts fr
 it("does not hide a failure that shares a millisecond with another replica's completion", () => {
   expect(evaluateCronObservation(name, snapshot({ registered: now - gap, attempt: now, returned: now, threw: now }), now)).toBe("threw");
 });
+
+ it("does not call a valid four-hour refresh stale, but still flags a missing completion after bounded grace", () => {
+  const job = "auto-refresh-views";
+  const started = now - 4 * 60 * 60 * 1000;
+  const value = { firstObserved: started, jobs: { [job]: { registered: started, attempt: started, started } } };
+  expect(evaluateCronObservation(job, value, now)).toBe("running");
+  expect(evaluateCronObservation(job, value, started + CRON_REGISTRY[job].maxGapMs + 1)).toBe("stale-completion");
+ });
