@@ -8,7 +8,7 @@
  *
  * Covered:
  *  1. YOUTUBE publish dispatch — happy path (correct args, platformPostId persisted)
- *  2. Title derivation — multi-line caption → first line ≤100 chars as title
+ *  2. Title derivation — multi-line caption → whole caption, flattened, ≤100 chars
  *  3. Token refresh on 401 → retry via refreshAccountToken
  *  4. Auto-refresh views — syncYouTubePosts called and counts accumulated
  *  5. Warmup filter — YOUTUBE accounts excluded from warmup queue
@@ -69,6 +69,7 @@ import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
 import { decrypt } from "@/lib/encrypt";
 import { refreshAccountToken } from "@/lib/token-refresh";
 import { prisma } from "@/lib/prisma";
+import { buildYouTubePublishTitle } from "@/lib/posts/final-caption";
 
 // ─── Types (mirrors worker internals) ────────────────────────────────────────
 
@@ -80,7 +81,6 @@ interface MockConnectedAccount {
   accessToken: string;
   tokenExpiresAt: Date | null;
   disconnectedAt: Date | null;
-  autoWarmup: boolean;
   browserCookies: string | null;
 }
 
@@ -93,10 +93,12 @@ interface MockTarget {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /**
- * Mirrors worker logic: derive YouTube title from caption first line (≤100 chars).
+ * The worker calls the real thing (worker/index.ts → buildYouTubePublishTitle),
+ * so this seam calls it too rather than re-deriving a title that can drift.
+ * Title = the WHOLE caption, flattened to one line and capped at 100.
  */
 function deriveYouTubeTitle(caption: string): string {
-  return caption.split("\n")[0]?.trim() || "Untitled";
+  return buildYouTubePublishTitle(null, caption, null, null);
 }
 
 /**
@@ -187,19 +189,6 @@ async function syncYouTubeAccountViews(
   return vi.mocked(syncYouTubePosts)(accountId, channelId, token, viewFreezeDays);
 }
 
-/**
- * Mirrors warmup filter from worker/index.ts line ~148.
- * YouTube accounts are explicitly excluded — only INSTAGRAM and TIKTOK warm up.
- */
-function filterWarmupAccounts(accounts: MockConnectedAccount[]): MockConnectedAccount[] {
-  return accounts.filter(
-    (a) =>
-      a.autoWarmup &&
-      a.browserCookies !== null &&
-      (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
-  );
-}
-
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
 function makeYouTubeAccount(overrides: Partial<MockConnectedAccount> = {}): MockConnectedAccount {
@@ -211,7 +200,6 @@ function makeYouTubeAccount(overrides: Partial<MockConnectedAccount> = {}): Mock
     accessToken: "raw-encrypted-token",
     tokenExpiresAt: null,
     disconnectedAt: null,
-    autoWarmup: true,
     browserCookies: '{"session":"abc"}',
     ...overrides,
   };
@@ -246,7 +234,7 @@ describe("Worker dispatch — YouTube publish", () => {
     expect(vi.mocked(publishToYouTube)).toHaveBeenCalledWith(
       "decrypted:raw-encrypted-token",
       videoUrl,
-      "My first Short",
+      "My first Short This is a great video #youtube",
       caption,
     );
   });
@@ -271,32 +259,32 @@ describe("Worker dispatch — YouTube publish", () => {
 });
 
 describe("Worker dispatch — title derivation", () => {
-  it("uses the first line of a multi-line caption as the title", () => {
+  it("uses the WHOLE multi-line caption as the title, flattened to one line", () => {
     const caption = "First line is my title\nSecond line\nThird line";
-    expect(deriveYouTubeTitle(caption)).toBe("First line is my title");
+    expect(deriveYouTubeTitle(caption)).toBe(
+      "First line is my title Second line Third line",
+    );
   });
 
-  it("trims leading/trailing whitespace from the first line", () => {
-    expect(deriveYouTubeTitle("  Trimmed Title  \nLine 2")).toBe("Trimmed Title");
+  it("trims and collapses the caption's whitespace", () => {
+    expect(deriveYouTubeTitle("  Trimmed Title  \nLine 2")).toBe(
+      "Trimmed Title Line 2",
+    );
   });
 
   it("falls back to Untitled when caption is empty", () => {
     expect(deriveYouTubeTitle("")).toBe("Untitled");
   });
 
-  it("falls back to Untitled when first line is only whitespace", () => {
-    expect(deriveYouTubeTitle("   \nSome content")).toBe("Untitled");
+  it("uses the later lines when the first line is only whitespace", () => {
+    expect(deriveYouTubeTitle("   \nSome content")).toBe("Some content");
   });
 
   it("title is at most 100 chars", () => {
-    const longLine = "A".repeat(120);
-    const caption = `${longLine}\nSecond line`;
-    // deriveYouTubeTitle itself doesn't slice (the slice happens in publishToYouTube's safeTitle).
-    // The worker passes the raw first line; publishing lib handles the slice.
-    // We verify the title is derived from the first line (length check on lib behavior separately).
-    const title = deriveYouTubeTitle(caption);
-    // At the worker seam the first line is passed as-is; we assert it equals the first line.
-    expect(title).toBe(longLine);
+    const caption = `${"A".repeat(120)}\nSecond line`;
+    // The cap is enforced here now (buildYouTubePublishTitle), not only in
+    // publishToYouTube's safeTitle — the Data API refuses a >100 title.
+    expect(deriveYouTubeTitle(caption)).toBe("A".repeat(100));
   });
 
   it("single-line caption uses the entire caption as title", () => {
@@ -428,40 +416,12 @@ describe("Worker auto-refresh — syncYouTubePosts called with correct args", ()
   });
 });
 
-describe("Worker warmup filter — YOUTUBE excluded", () => {
-  it("filters out YOUTUBE accounts from warmup even when autoWarmup=true and cookies present", () => {
-    const accounts: MockConnectedAccount[] = [
-      makeYouTubeAccount({ platform: "YOUTUBE", autoWarmup: true, browserCookies: '{"s":"x"}' }),
-      { ...makeYouTubeAccount(), id: "ig-1", platform: "INSTAGRAM", autoWarmup: true, browserCookies: '{"s":"y"}' },
-      { ...makeYouTubeAccount(), id: "tt-1", platform: "TIKTOK", autoWarmup: true, browserCookies: '{"s":"z"}' },
-    ];
-
-    const warmup = filterWarmupAccounts(accounts);
-
-    expect(warmup).toHaveLength(2);
-    expect(warmup.every((a) => a.platform !== "YOUTUBE")).toBe(true);
-    expect(warmup.map((a) => a.platform).sort()).toEqual(["INSTAGRAM", "TIKTOK"]);
-  });
-
-  it("also excludes YOUTUBE accounts when autoWarmup=false", () => {
-    const accounts: MockConnectedAccount[] = [
-      makeYouTubeAccount({ platform: "YOUTUBE", autoWarmup: false, browserCookies: '{"s":"x"}' }),
-    ];
-    expect(filterWarmupAccounts(accounts)).toHaveLength(0);
-  });
-
-  it("excludes accounts with no browserCookies regardless of platform", () => {
-    const accounts: MockConnectedAccount[] = [
-      { ...makeYouTubeAccount(), id: "ig-no-cookie", platform: "INSTAGRAM", autoWarmup: true, browserCookies: null },
-    ];
-    expect(filterWarmupAccounts(accounts)).toHaveLength(0);
-  });
-
-  it("returns empty array when all accounts are YOUTUBE", () => {
-    const accounts: MockConnectedAccount[] = [
-      makeYouTubeAccount({ id: "yt-1" }),
-      makeYouTubeAccount({ id: "yt-2" }),
-    ];
-    expect(filterWarmupAccounts(accounts)).toHaveLength(0);
-  });
-});
+/*
+ * TOMBSTONE (2026-08-08): `describe("Worker warmup filter — YOUTUBE excluded")`
+ * lived here, alongside the `filterWarmupAccounts` mirror of the worker's
+ * eligibility filter (`autoWarmup && browserCookies !== null && platform ∈
+ * {INSTAGRAM, TIKTOK}`). Its point was that YouTube is API-only and never warms
+ * up. The whole in-app warmup product — the filter, the `autoWarmup` column and
+ * the publish-time warmup enqueue — was deleted, so the filter it mirrored no
+ * longer exists to drift from. See the tombstone in lib/posts/warmup-gate.ts.
+ */

@@ -4,8 +4,15 @@
  * WizardChrome — full-screen shell + shared motion primitives for the guided
  * first-campaign onboarding wizard.
  *
- * Owns the visual frame only (progress rail, step transitions, skip pill);
+ * Owns the visual frame only (progress rail, step transitions, skip control);
  * all data flow lives in app/onboarding/page.tsx and the Step* components.
+ *
+ * V2.1 (Signal · Grid · Klein): the rail is square ticks in the one pigment,
+ * the shell sits on the cool neutral ground with no blur, the step kicker is
+ * the micro mono caps label and the step title is `heading-1`. The old
+ * translucent skip pill became a hard-edged secondary control — on a page
+ * whose background it floats over, a `bg-black/40` + `text-white/80` pill had
+ * no contrast guarantee at all.
  */
 
 import React from "react";
@@ -44,17 +51,17 @@ function ProgressRail({ current }: { readonly current: number }) {
             <motion.div
               layout
               className={cn(
-                "h-2.5 rounded-full transition-colors duration-300",
-                done && "w-2.5 bg-blue-500",
-                active && "w-7 bg-blue-500",
-                !done && !active && "w-2.5 bg-black/15 dark:bg-white/20",
+                "h-2.5 transition-colors duration-state ease-state",
+                done && "w-2.5 bg-[var(--color-primary)]",
+                active && "w-7 bg-[var(--color-primary)]",
+                !done && !active && "w-2.5 bg-[var(--border-strong)]",
               )}
             />
             {i < TOTAL_WIZARD_STEPS - 1 && (
               <div
                 className={cn(
-                  "h-0.5 w-3 sm:w-5 rounded-full transition-colors duration-300",
-                  done ? "bg-blue-500/60" : "bg-black/10 dark:bg-white/10",
+                  "h-px w-3 sm:w-5 transition-colors duration-state ease-state",
+                  done ? "bg-[var(--color-primary)]" : "bg-[var(--hairline)]",
                 )}
               />
             )}
@@ -77,7 +84,7 @@ export interface WizardShellProps {
 export function WizardShell({ step, children, onSkip, skipping }: WizardShellProps) {
   const label = WIZARD_STEPS[step - 1]?.label ?? "";
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex flex-col">
+    <div className="min-h-screen bg-[var(--background)] flex flex-col">
       {/* Top bar */}
       <div className="sticky top-0 z-40 border-b border-themed bg-[var(--surface)]">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
@@ -85,8 +92,13 @@ export function WizardShell({ step, children, onSkip, skipping }: WizardShellPro
             Set up your first UGC deal
           </span>
           <ProgressRail current={step} />
-          <span className="text-xs text-themed-dim whitespace-nowrap">
-            {step}/{TOTAL_WIZARD_STEPS} · {label}
+          {/* The step label is micro CAPS with +8% tracking, which is wider than
+              the sentence-case original — at 390px the rail plus a full
+              "6/6 · TOUR THE ESSENTIALS" pushed the page to 425px. The counter
+              always shows; the name joins it once there is room. */}
+          <span className="font-mono text-micro uppercase text-themed-muted whitespace-nowrap">
+            {step}/{TOTAL_WIZARD_STEPS}
+            <span className="hidden sm:inline"> · {label}</span>
           </span>
         </div>
       </div>
@@ -114,9 +126,9 @@ export function WizardShell({ step, children, onSkip, skipping }: WizardShellPro
         onClick={onSkip}
         disabled={skipping}
         className={cn(
-          "fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-medium transition-all",
-          "bg-black/40 dark:bg-white/10 backdrop-blur-md text-white/80 hover:text-white hover:bg-black/60 dark:hover:bg-white/20",
-          "border border-white/10 shadow-lg",
+          "fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 text-body-sm font-medium",
+          "border border-[var(--border-strong)] bg-[var(--surface)] text-themed",
+          "transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px",
           skipping && "opacity-50 cursor-not-allowed",
         )}
       >
@@ -138,12 +150,19 @@ export interface StepHeadingProps {
 export function StepHeading({ icon: Icon, kicker, title, sub }: StepHeadingProps) {
   return (
     <motion.div variants={stepItemVariants} className="mb-8">
-      <div className="flex items-center gap-2 text-blue-500 dark:text-blue-400">
+      <div className="flex items-center gap-2 text-[var(--color-primary)]">
         <Icon className="h-4 w-4" />
-        <span className="text-xs font-semibold uppercase tracking-wider">{kicker}</span>
+        <span className="font-mono text-micro uppercase">{kicker}</span>
       </div>
-      <h1 className="mt-2 text-2xl sm:text-3xl font-bold text-themed">{title}</h1>
-      <p className="mt-2 text-themed-muted max-w-xl">{sub}</p>
+      {/* ⚠️ `text-heading-2` (32px / 400), not a DISPLAY size.
+            Owner, 2026-08-28: *"if theres any surfaces with that big ass ugly
+            bolded font fix it"*. `.text-heading-1` is 48px at weight 700 and
+            app/globals.css's own type scale classes it as a DISPLAY role — one
+            of three allowed past the 590 weight ceiling BECAUSE they are 40px
+            and up. This is a working screen, not a poster. Same change as
+            components/ui/PageHeader.tsx. */}
+      <h1 className="mt-2 text-heading-2 text-themed">{title}</h1>
+      <p className="mt-2 text-body text-themed-muted max-w-xl">{sub}</p>
     </motion.div>
   );
 }
@@ -200,7 +219,7 @@ export function StepActions({
 export function StepError({ message }: { readonly message: string | null }) {
   if (!message) return null;
   return (
-    <p className="mt-4 text-sm text-red-500 dark:text-red-400" role="alert">
+    <p className="mt-4 text-body-sm text-[var(--color-danger)]" role="alert">
       {message}
     </p>
   );

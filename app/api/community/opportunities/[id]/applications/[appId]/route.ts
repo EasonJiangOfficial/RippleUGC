@@ -18,7 +18,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCommunityLeader } from "@/lib/community/auth";
 import {
-  withJsonErrorBoundary,
+  routeHandler,
   parseJsonBody,
 } from "@/lib/api/json-boundary";
 import {
@@ -284,7 +284,7 @@ async function handlePatch(req: Request, ctx: Ctx): Promise<NextResponse> {
   }
 }
 
-export const PATCH = withJsonErrorBoundary(
+export const PATCH = routeHandler(
   "community/opportunities/[id]/applications/[appId] PATCH",
   handlePatch,
 );

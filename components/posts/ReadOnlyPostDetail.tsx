@@ -32,6 +32,8 @@ import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 import type { ViewerEditorState } from "@/lib/planner/viewer-post";
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
 import { EditorClipAssets } from "@/components/editor/EditorClipAssets";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey } from "@/lib/i18n/catalogue";
 
 export interface ReadOnlyPostDetailProps {
   readonly post: ViewerPlannerPost | null;
@@ -47,22 +49,76 @@ export interface ReadOnlyPostDetailProps {
    * with an assignment; the endpoint re-checks that anyway and is the authority.
    */
   readonly assetsEndpoint?: (postId: string) => string;
+  /**
+   * ⛳ THE ONE WRITE PATH THIS OTHERWISE READ-ONLY DRAWER CARRIES, AND IT IS
+   * THE CALLER'S, NOT THIS COMPONENT'S.
+   *
+   * Owner, 2026-08-27: *"also put cancel job options in slidout, editing page
+   * job slideout and component, and the planning flow"*. The drawer had none:
+   * a creator could open a job, read every fact about it and have no way to
+   * take it back without closing the drawer and finding the row again.
+   *
+   * It is a SLOT rather than a `onCancel` prop on purpose. `/editing` already
+   * renders exactly this set of per-job controls beside the row
+   * (`EditingQueueView`'s `RowActions` — accept, ask for changes, pull it
+   * back, send), each with its own gating, its own copy and its own server
+   * route. Threading a second cancel through here would be a second way to
+   * cancel one job, which is how a refund path and a charge path drift apart.
+   * The caller hands the SAME node down, so the drawer and the row can never
+   * offer different actions for one job.
+   *
+   * Absent, the drawer is exactly as read-only as it was.
+   */
+  readonly actions?: React.ReactNode;
 }
 
-const STATE_LABEL: Record<ViewerEditorState, { label: string; className: string }> = {
+/**
+ * ⚠️ `label` IS THE ENGLISH FALLBACK, NOT THE RENDERED STRING. `EditorStateTag`
+ * reads `labelKey` through `useEditorT`, which resolves to exactly this word
+ * outside `EditorLocaleProvider` (every creator and org-leader mount), so those
+ * surfaces are byte-identical and only the editor shell changes language.
+ */
+const STATE_LABEL: Record<
+  ViewerEditorState,
+  { label: string; labelKey: MessageKey<"workspace">; className: string }
+> = {
   NOT_STARTED: {
     label: "Not started editing",
+    labelKey: "planner.state.notStarted",
     className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
   },
   IN_PROGRESS: {
     label: "Editing",
+    labelKey: "planner.state.inProgress",
     className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
   },
   DONE: {
     label: "Done",
+    labelKey: "planner.state.done",
     className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
   },
 };
+
+/** Media letterbox — the frame both the video and the reference share. */
+const LETTERBOX = "aspect-video w-full overflow-hidden rounded-xl bg-[var(--loud)]";
+
+export function EditorStateTag({
+  state,
+  className,
+}: {
+  readonly state: ViewerEditorState;
+  readonly className?: string;
+}) {
+  const t = useEditorT("workspace");
+  const tone = STATE_LABEL[state] ?? STATE_LABEL.NOT_STARTED;
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${tone.className} ${className ?? ""}`}
+    >
+      {t(tone.labelKey)}
+    </span>
+  );
+}
 
 function formatScheduled(iso: string): string {
   try {
@@ -74,7 +130,7 @@ function formatScheduled(iso: string): string {
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
+    <p className="mb-1.5 font-mono text-micro uppercase text-themed-muted">
       {children}
     </p>
   );
@@ -85,12 +141,14 @@ export function ReadOnlyPostDetail({
   open,
   onClose,
   assetsEndpoint,
+  actions,
 }: ReadOnlyPostDetailProps) {
   // Keep the last post so SlideoutPanel can finish its slide-out exit after
   // the caller clears `post` (same retain pattern as AddToPlannerSlideout).
   const [rendered, setRendered] = useState<ViewerPlannerPost | null>(post);
   if (post !== null && post !== rendered) setRendered(post);
 
+  const t = useEditorT("workspace");
   const visible = open && post !== null;
   useEffect(() => {
     if (open && post === null) onClose();
@@ -115,7 +173,7 @@ export function ReadOnlyPostDetail({
     ? (STATE_LABEL[rendered.editorState] ?? STATE_LABEL.NOT_STARTED)
     : STATE_LABEL.NOT_STARTED;
   const timing = rendered ? readTiming(rendered) : null;
-  const editTime = timing ? formatEditTimeLabel(timing) : null;
+  const editTime = timing ? formatEditTimeLabel(timing, t) : null;
   const videoSrc = rendered
     ? rendered.video?.url ??
       (rendered.video?.id ? `/api/videos/${rendered.video.id}/stream` : null)
@@ -133,10 +191,16 @@ export function ReadOnlyPostDetail({
     >
       {rendered ? (
       <div className="space-y-5">
+        {/* WHAT THE VIEWER CAN DO, ABOVE THE FACTS. The decision this drawer
+            was opened to take should not be below a video, a caption, a script
+            and two file trays. */}
+        {actions ? (
+          <div data-testid="read-only-post-detail-actions">{actions}</div>
+        ) : null}
         {/* Uploaded video — playable, read-only. */}
         <div>
           <SectionLabel>Video</SectionLabel>
-          <div className="aspect-video w-full overflow-hidden rounded-xl bg-black/80">
+          <div className={LETTERBOX}>
             {videoSrc ? (
               // eslint-disable-next-line jsx-a11y/media-has-caption
               <video
@@ -147,9 +211,11 @@ export function ReadOnlyPostDetail({
                 className="h-full w-full object-contain"
               />
             ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white/50">
+              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[var(--loud-muted)]">
                 <Film className="h-9 w-9" />
-                <span className="text-xs">No video uploaded yet</span>
+                <span className="font-mono text-micro uppercase">
+                  No video uploaded yet
+                </span>
               </div>
             )}
           </div>
@@ -188,8 +254,8 @@ export function ReadOnlyPostDetail({
             {formatScheduled(rendered.scheduledAt)}
           </span>
           {editTime && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-themed-muted">
-              <Clock className="h-3 w-3" />
+            <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               {editTime}
             </span>
           )}
@@ -221,7 +287,7 @@ export function ReadOnlyPostDetail({
           <SectionLabel>Reference</SectionLabel>
           {referenceLinked && snapshot && embed ? (
             <div className="space-y-2">
-              <div className="aspect-video w-full overflow-hidden rounded-xl bg-black/80">
+              <div className={LETTERBOX}>
                 <EmbedFrame
                   embed={embed}
                   snapshot={snapshot}
@@ -229,7 +295,9 @@ export function ReadOnlyPostDetail({
                 />
               </div>
               {snapshot.title?.trim() && (
-                <p className="truncate text-xs text-themed-muted">{snapshot.title}</p>
+                <p className="truncate text-body-sm text-themed-muted">
+                  {snapshot.title}
+                </p>
               )}
             </div>
           ) : (

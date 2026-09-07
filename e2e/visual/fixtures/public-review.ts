@@ -78,6 +78,10 @@ const REFERENCE = {
   commentCount: 7,
 } as const;
 
+// The harness renders the free-rail case by default; the boosted variant sets
+// this true through `over`. See PublicReviewView#approveSpendsCredits.
+const APPROVE_SPENDS_CREDITS = false;
+
 function view(
   status: PublicReviewView["status"],
   over: Partial<PublicReviewView> = {},
@@ -88,6 +92,7 @@ function view(
     // Derived by the REAL server helper, so the harness cannot show buttons the
     // server would not offer (or hide ones it would).
     availableActions: availableActionsFor(status),
+    approveSpendsCredits: APPROVE_SPENDS_CREDITS,
     ...over,
   };
 }

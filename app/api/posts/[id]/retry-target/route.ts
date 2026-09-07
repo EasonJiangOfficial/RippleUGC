@@ -27,6 +27,7 @@ import {
   postingPausedResponseBody,
 } from "@/lib/posting/maintenance";
 import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -96,4 +97,4 @@ async function postHandler(
   return NextResponse.json({ ok: true, status: "queued" }, { status: 202 });
 }
 
-export const POST = withJsonErrorBoundary("posts/[id]/retry-target POST", postHandler);
+export const POST = routeHandler("posts/[id]/retry-target POST", postHandler);

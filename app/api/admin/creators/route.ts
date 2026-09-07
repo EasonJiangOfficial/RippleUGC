@@ -11,7 +11,7 @@
  * cards unchanged.
  *
  * ── Authorization ──
- * Both handlers are `requireAdmin()`. The hub renders on /inspiration, which
+ * Both handlers are `requireAdmin("page:inspiration-content")`. The hub renders on /inspiration, which
  * is a Pro-gated page, so these tools now live on a surface non-admin Pro
  * users can reach. The permission did NOT move with the UI: a non-admin gets
  * 403 here and the section renders nothing at all. Moving an admin capability
@@ -37,7 +37,7 @@ const MAX_CREATORS = 1000;
 // ─── GET — the full corpus ──────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const [total, creators] = await Promise.all([
@@ -116,7 +116,7 @@ export async function GET(_req: NextRequest) {
 // than the existing "Refresh All Creators" button already could.
 
 export async function POST(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   let body: unknown;

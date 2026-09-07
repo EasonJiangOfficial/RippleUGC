@@ -22,15 +22,18 @@
  * to another user, so a row's existence is never leaked.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireMaxUser } from "@/lib/plan";
+// MAX / ADMIN / trial (2026-08-31) — mirrors app/api/inspiration/ask/route.ts.
+// See that file's import note; the two gates must always agree, or a creator
+// could create an Ask row it can never poll.
+import { requireResearchAgentUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { sanitizeAskCitations } from "@/lib/inspiration/ask-citations";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireMaxUser();
+  const { userId, error } = await requireResearchAgentUser();
   if (error) return error;
 
   const { id } = await params;
@@ -66,7 +69,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
 }
 
 async function deleteHandler(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireMaxUser();
+  const { userId, error } = await requireResearchAgentUser();
   if (error) return error;
 
   const { id } = await params;
@@ -86,4 +89,4 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("inspiration/ask/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("inspiration/ask/[id] DELETE", deleteHandler);

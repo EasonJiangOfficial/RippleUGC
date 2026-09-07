@@ -471,7 +471,10 @@ export async function buildCreatorDigest({
 
 /**
  * Whether the org has a usable DISCORD connection and whether THIS creator has a
- * deliverable channel (a per-creator mapping, or the org's fallback channel).
+ * deliverable channel — a per-creator `CreatorApprovalChannel` mapping, and
+ * nothing else. There is no shared/org fallback (`resolveDigestChannelId`
+ * removed it deliberately: a personal digest must never land in a channel other
+ * members can read), so do not describe one here again.
  * Lightweight (booleans only — never decrypts the token); the leader UI uses it
  * to warn "connect Discord" / "map a channel" instead of silently no-op'ing.
  */
@@ -573,6 +576,13 @@ export interface OrgDiscordConn {
   /** True for a COMMUNITY org → unscoped global views + day-over-day delta.
    *  False for a BRAND org → brand-scoped views, no delta. */
   isCommunity: boolean;
+  /** The Discord guild (server) this connection is for. Added for the
+   *  Discord trending-drops feature (tmp/PLAN-discord-trending-drops.md §9.1,
+   *  §9.3): channel validation needs the guild to scope `fetchChannels` and
+   *  to defend against cross-guild IDOR. Strictly additive — was already
+   *  selected below and simply discarded before this change; every existing
+   *  caller ignores an unused object field. */
+  guildId: string;
 }
 
 /** Resolve + decrypt an org's DISCORD connection (its master campaign's
@@ -614,6 +624,7 @@ export async function resolveOrgDiscordConnection(
     botToken,
     orgName: org?.brandName ?? org?.name ?? "Your community",
     isCommunity: org?.orgType === COMMUNITY_ORG_TYPE,
+    guildId: integration.guildId,
   };
 }
 

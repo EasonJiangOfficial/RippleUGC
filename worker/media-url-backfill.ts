@@ -23,7 +23,7 @@ import {
   type MediaUrlBackfillJobData,
 } from "@/lib/queue";
 import { runBackfill } from "@/lib/inspiration/backfill-mediaurls";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -73,6 +73,7 @@ const mediaUrlBackfillWorker = new Worker<MediaUrlBackfillJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     // Serial — the 2-second per-row pacing in runBackfill already gates
     // scrape API pressure; concurrent backfill jobs would compound it.
     concurrency: 1,

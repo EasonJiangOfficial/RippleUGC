@@ -34,7 +34,7 @@ function asset(overrides: Partial<{
 }> = {}) {
   return {
     storagePath:
-      overrides.storagePath ?? "portfolio-assets/pfabcviral10000000000000.jpg",
+      overrides.storagePath ?? "portfolio-assets/pfabcviral1zzzzzzzzzzzzz.jpg",
     mimeType: "image/jpeg",
     sizeBytes: 100_000,
     caption: overrides.caption,
@@ -183,7 +183,7 @@ describe("PortfolioFormSchema", () => {
         viralScreenshots: [
           asset({ brand: "TurboAI", viewCount: "880k+" }),
           asset({
-            storagePath: "portfolio-assets/pfabcviral20000000000000.jpg",
+            storagePath: "portfolio-assets/pfabcviral2zzzzzzzzzzzzz.jpg",
             viewCount: "1.2M+",
           }),
         ],
@@ -199,7 +199,7 @@ describe("PortfolioFormSchema", () => {
 
   it("caps viralScreenshots at PORTFOLIO_LIMITS.maxViralScreenshots", () => {
     const over = Array.from({ length: PORTFOLIO_LIMITS.maxViralScreenshots + 1 }, (_, i) =>
-      asset({ storagePath: `portfolio-assets/pf-abc/viral-${i}.jpg` }),
+      asset({ storagePath: `portfolio-assets/pfabcviralzzzzzzzzzzzz${i}.jpg` }),
     );
     const parsed = PortfolioFormSchema.safeParse(
       formInput({ viralScreenshots: over }),
@@ -213,7 +213,7 @@ describe("PortfolioFormSchema", () => {
         viralScreenshots: [asset({ category: "ENGAGEMENT" })],
         exampleVideos: [
           {
-            storagePath: "portfolio-assets/pfabcclip10000000000000.mp4",
+            storagePath: "portfolio-assets/pfabcclip1zzzzzzzzzzzzzz.mp4",
             mimeType: "video/mp4",
             sizeBytes: 1_000_000,
             category: "EXAMPLE",
@@ -301,7 +301,7 @@ describe("collectAssetRefs", () => {
         viralScreenshots: [asset({ category: "ENGAGEMENT" })],
         exampleVideos: [
           {
-            storagePath: "portfolio-assets/pfabcclip10000000000000.mp4",
+            storagePath: "portfolio-assets/pfabcclip1zzzzzzzzzzzzzz.mp4",
             mimeType: "video/mp4",
             sizeBytes: 1_000_000,
             category: "EXAMPLE",

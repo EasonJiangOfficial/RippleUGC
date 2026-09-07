@@ -53,6 +53,13 @@ vi.mock("@/lib/stripe", () => ({
   TRIAL_DURATION_MS: 7 * 24 * 60 * 60 * 1000,
 }));
 
+// The trial credit grant (funds the 5 free videos) needs the credit tables; the
+// Prisma mock above models only `user`. Its own behaviour is covered by
+// app/api/auth/register/__tests__/trial-credit-grant.test.ts.
+vi.mock("@/lib/credits/trial-grant", () => ({
+  grantTrialCredits: vi.fn().mockResolvedValue({ skipped: false, duplicate: false }),
+}));
+
 // bcrypt.hash is async + CPU heavy; stub it to a deterministic value so the
 // test is fast and we can assert the stored hash without a real KDF run.
 vi.mock("bcryptjs", () => ({

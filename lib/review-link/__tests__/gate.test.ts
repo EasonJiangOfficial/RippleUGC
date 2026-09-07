@@ -42,6 +42,11 @@ const base = {
   // `videoId` IS the finished video, which is what makes `base` eligible.
   creativePhase: "NOT_STARTED",
   editedVideoId: null,
+  // MOVED, 2026-09-05: `plannedEditRequests` became a REQUIRED gate input when
+  // reason 3 of the editor hold (a paid Ripple-pool edit still AVAILABLE or
+  // CLAIMED) was found to be fail-open here. Empty is "no editing job", which
+  // is what makes `base` an ordinary eligible post.
+  plannedEditRequests: [],
 } as const;
 
 describe("publicReviewLinkAllowed — a video is the only requirement", () => {
@@ -155,6 +160,7 @@ describe("publicReviewLinkAllowed — the two kill switches", () => {
         ownerLinksDisabled: true,
         creativePhase: "NOT_STARTED",
         editedVideoId: null,
+        plannedEditRequests: [],
       }),
     ).toBe(false);
   });

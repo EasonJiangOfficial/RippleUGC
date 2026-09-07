@@ -26,7 +26,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
-import { createSubscriber, transcriptEventsChannel } from "@/lib/redis-pubsub";
+import { createSubscriber } from "@/lib/redis-pubsub";
+import { transcriptEventsChannel } from "@/lib/redis-namespace";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs"; // SSE needs the Node.js runtime, not Edge

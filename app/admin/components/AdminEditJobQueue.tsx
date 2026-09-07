@@ -184,7 +184,7 @@ export default function AdminEditJobQueue() {
         <div data-testid="admin-edit-jobs-table" className="overflow-x-auto">
           <table className="w-full min-w-[860px] text-sm">
             <thead>
-              <tr className="whitespace-nowrap border-b border-themed text-left text-xs font-medium uppercase tracking-wide text-themed-dim">
+              <tr className="whitespace-nowrap border-b border-themed text-left text-micro font-medium uppercase text-themed-dim">
                 <th className="py-2 pr-4">Post</th>
                 <th className="w-px py-2 pr-4">State</th>
                 <th className="py-2 pr-4">Creator</th>

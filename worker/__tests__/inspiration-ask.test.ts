@@ -82,6 +82,7 @@ const withCronLockMock = vi.hoisted(() =>
 vi.mock("@/lib/cron-lock", () => ({ withCronLock: withCronLockMock }));
 
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
   getRedisConnection: () => ({}),
 }));
@@ -484,6 +485,9 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
     // effort is as much the instruction as the model id, and without a pin a
     // future edit could drop the reasoning block entirely and silently fall
     // back to the API default. Only the pinned VALUE changed.
+    // 2026-08-10 `cfbb0a65` pinned `low`. Raised back to `high` 2026-08-17
+    // to match the owner instruction above. The pin stays so a dropped
+    // reasoning block cannot silently fall back to the API default.
     it("sends reasoning: { effort: 'high' } on every tier", async () => {
       for (const tier of ["generative", "creative", "lookup"] as const) {
         vi.clearAllMocks();
@@ -950,13 +954,23 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       // module, not hand-copied, so this can never assert against a stale
       // number.
       expect(lockDuration).toBe(
-        mod.LINK_RESOLUTION_BUDGET_MS + mod.LLM_TIMEOUT_WEB_MS + mod.LOCK_SLACK_MS,
+        mod.LINK_RESOLUTION_BUDGET_MS +
+          mod.ASK_MAX_LLM_ROUNDS * mod.LLM_TIMEOUT_WEB_MS +
+          mod.LOCK_SLACK_MS,
       );
       expect(lockDuration).toBe(mod.INSPIRATION_ASK_LOCK_DURATION_MS);
       // 2026-07-31 resize: 4 (link budget) + 12 (LLM, gpt-5.6-luna max) + 2
       // (slack) min = 18 min. Pinned as an absolute number too, so a change
       // to the derivation's inputs is a visible, deliberate test edit.
-      expect(lockDuration).toBe(18 * 60 * 1000);
+      //
+      // 2026-08-16, and this IS that deliberate edit: the
+      // `propose_planner_rows` tool loop makes one ask cost up to
+      // ASK_MAX_LLM_ROUNDS (2) metered calls, each carrying its own
+      // AbortSignal.timeout. A lock derived from ONE re-arms the exact F6 bug
+      // this test guards — the job outlives its lock, BullMQ marks it stalled
+      // and redelivers it, and the whole conversation is paid for twice.
+      // 4 + 2x12 + 2 = 30 min.
+      expect(lockDuration).toBe(30 * 60 * 1000);
     });
   });
 
@@ -1446,7 +1460,13 @@ describe("worker/inspiration-ask — OpenAI Responses path", () => {
       );
       // 2 x 18 min + 5 min = 41 min. Pinned absolutely too, so a change to the
       // derivation's inputs is a visible, deliberate test edit.
-      expect(mod.ASK_ORPHAN_AFTER_MS).toBe(41 * 60 * 1000);
+      //
+      // 2026-08-16: 2 x 30 + 5 = 65 min, following the tool-loop lock resize
+      // above. This window WIDENING is the safe direction and the reason it is
+      // derived: the sweep must never terminate a row a live job can still
+      // write, and a two-round job legitimately runs longer. The cost is that a
+      // genuinely stranded row shows `pending` for up to 65 min rather than 41.
+      expect(mod.ASK_ORPHAN_AFTER_MS).toBe(65 * 60 * 1000);
       // It must strictly exceed a single job's worst-case wall clock.
       expect(mod.ASK_ORPHAN_AFTER_MS).toBeGreaterThan(
         mod.INSPIRATION_ASK_LOCK_DURATION_MS,

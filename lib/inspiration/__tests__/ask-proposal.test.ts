@@ -173,7 +173,40 @@ describe("an expired proposal refuses, and refuses the same way every time", () 
     redisGetMock.mockResolvedValue(
       JSON.stringify({ id: "p1", userId: "u1", items: [], createdAt: "x" }),
     );
-    expect(await readAskProposal("p1", "u1")).toEqual({ status: "expired" });
+    /**
+     * ⛳ IT CAN BE CONFIRMED SAFELY, SO IT IS NOT EXPIRED.
+     *
+     * WAS: `{ status: "expired" }`. That told a creator whose proposal was
+     * sitting right there in Redis that it was GONE — and "expired" already
+     * means something precise here (the key is missing, or the owner does not
+     * match), so overloading it for "minted one deploy ago" was a lie the
+     * creator could not act on.
+     *
+     * The safety this case was protecting is real and is UNCHANGED: a proposal
+     * must not be confirmable twice into two sets of rows. But the confirm door
+     * never reads this field — it identifies every row from `proposal.id`
+     * (`expandProposalItems` sends `batchRunId: proposal.id`, and refs are
+     * `${proposalId}:${i}`, minted by the store). So the identity is fully
+     * determined by `id`, and the read fills `batchRunId` FROM `id` rather than
+     * minting a fresh one — a new value per read would give each retry a
+     * different identity, which is the duplication the unique index exists to
+     * stop. That is the property asserted here now.
+     */
+    expect(await readAskProposal("p1", "u1")).toEqual({
+      status: "pending",
+      proposal: {
+        id: "p1",
+        userId: "u1",
+        items: [],
+        createdAt: "x",
+        kind: "add",
+        batchRunId: "p1",
+      },
+    });
+    // Stable across reads — the same legacy blob can never mint two identities.
+    expect(await readAskProposal("p1", "u1")).toEqual(
+      await readAskProposal("p1", "u1"),
+    );
   });
 
   it("the stale sentence says nothing was added AND offers the re-ask", () => {

@@ -1,0 +1,24 @@
+-- ═══════════════════════════════════════════════════════════════════════════
+-- THE V2 LAUNCH ANNOUNCEMENT'S DISMISSAL FLAG.
+--
+-- `components/V2LaunchBanner.tsx` is the in-app "Ripple V2 is now live" row.
+-- Dismissal is PERMANENT and PER USER (owner, 2026-08-23: "if I exit from an
+-- announcment it should not come back"), and permanent means SERVER-SIDE: the
+-- owner opens the app on more than one device, and a localStorage-only
+-- dismissal comes back on every other machine.
+--
+-- ITS OWN COLUMN, not a reuse of `tiktokBusinessBannerDismissed` or
+-- `postingPausedBannerDismissed`. Because dismissal never expires, reusing an
+-- existing flag would hide this announcement from exactly the creators who are
+-- most engaged: the ones who already dismissed an earlier notice.
+--
+-- PRESENTATION ONLY. It hides a row. It touches no entitlement, no plan, no
+-- account health and no posting predicate.
+--
+-- Additive, defaulted, NO BACKFILL: every existing row keeps `false`, so every
+-- existing creator sees the announcement once. Cannot fail on apply, and
+-- `IF NOT EXISTS` so an empty-database replay in any order succeeds.
+-- ═══════════════════════════════════════════════════════════════════════════
+
+-- AlterTable
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "v2LaunchBannerDismissed" BOOLEAN NOT NULL DEFAULT false;

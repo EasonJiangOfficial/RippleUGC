@@ -1,10 +1,33 @@
 "use client";
 
+import { DEFAULT_DISCORD_COMMUNITY_INVITE_URL } from "@/lib/discord/community-config";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { DiscordIcon } from "@/components/ui/PlatformIcon";
 
-export const DISCORD_INVITE_URL = "https://discord.gg/KCC4QztBh";
+// ⚠️ IMPORTED, NOT RE-TYPED (2026-08-14). This was a second hardcoded copy
+// of the same invite string. The values happened to agree, and nothing
+// asserted that they did, so an operator rotating the invite through
+// DISCORD_COMMUNITY_INVITE_URL would have silently desynced this card from
+// every gate in the app. lib/discord/community-config.ts is the one source
+// of truth.
+//
+// DEFAULT is the first-paint FALLBACK only. The live value is
+// `discordCommunityInviteUrl()` on the server. This card cannot call that
+// (client, no process.env). GET /api/user/profile already runs before the
+// card is shown (dismiss reconciliation), and now carries the accessor's
+// answer, so a rotation reaches the sidebar without a redeploy. A missing
+// or malformed field keeps the fallback; it never invents a third literal.
+//
+// Exported because components/settings/DiscordConnectionCard renders the same
+// invite.
+export const DISCORD_INVITE_URL = DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
+
+function inviteFromProfile(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  if (!value.startsWith("https://discord.gg/")) return null;
+  return value;
+}
 
 // `ripple:` prefix matches the repo's other localStorage keys (e.g.
 // `ripple:sidebar-collapsed`, `ripple:roadmapCardDismissed:${id}`). This is
@@ -49,6 +72,7 @@ const DISMISS_KEY = "ripple:joinDiscordDismissed";
  */
 export function JoinDiscordCard() {
   const [dismissed, setDismissed] = useState<boolean | null>(null);
+  const [inviteUrl, setInviteUrl] = useState(DISCORD_INVITE_URL);
 
   useEffect(() => {
     let cachedDismissed = false;
@@ -69,8 +93,10 @@ export function JoinDiscordCard() {
     let cancelled = false;
     fetch("/api/user/profile")
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { joinDiscordDismissed?: boolean } | null) => {
+      .then((data: { joinDiscordDismissed?: boolean; discordCommunityInviteUrl?: unknown } | null) => {
         if (cancelled) return;
+        const liveInvite = inviteFromProfile(data?.discordCommunityInviteUrl);
+        if (liveInvite !== null) setInviteUrl(liveInvite);
         if (data?.joinDiscordDismissed) {
           setDismissed(true);
           try {
@@ -145,7 +171,7 @@ export function JoinDiscordCard() {
           from a full-bleed fill to the accent edge and the mark, so the brand
           survives at a weight appropriate to a footer CTA. */}
       <a
-        href={DISCORD_INVITE_URL}
+        href={inviteUrl}
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Join our Discord community"

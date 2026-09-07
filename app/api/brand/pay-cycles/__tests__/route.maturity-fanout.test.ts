@@ -43,10 +43,8 @@ vi.mock("@/lib/pay-cycle-service", async (importOriginal) => ({
   computeMaturitySettlementDelta: mocks.computeMaturitySettlementDelta,
 }));
 
-import {
-  GET,
-  MATURITY_ACCRUAL_FANOUT_CONCURRENCY,
-} from "@/app/api/brand/pay-cycles/route";
+import { GET } from "@/app/api/brand/pay-cycles/route";
+import { MATURITY_ACCRUAL_FANOUT_CONCURRENCY } from "@/lib/pay-cycle-maturity";
 import { NextRequest } from "next/server";
 
 function req(): NextRequest {

@@ -47,7 +47,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { handleApprovalDecision } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler(
   _req: NextRequest,
@@ -112,7 +112,7 @@ async function postHandler(
     return NextResponse.json(
       {
         error:
-          "This post is awaiting brand approval — only the brand can release it.",
+          "This post is awaiting brand approval: only the brand can release it.",
       },
       { status: 403 },
     );
@@ -153,7 +153,7 @@ async function postHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "posts/[id]/self-approve POST",
   postHandler,
 );

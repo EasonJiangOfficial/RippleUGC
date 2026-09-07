@@ -5,7 +5,8 @@
  * can only redirect (it is a browser navigation, not a fetch). This route is
  * the other two thirds a UI needs:
  *
- *   GET    — "am I connected, and can I even connect on this deployment?"
+ *   GET    — "am I connected, am I in the server, and can I even connect on
+ *              this deployment?" Both halves, because the payout gate needs both.
  *   DELETE — "I connected the WRONG Discord account; undo it."
  *
  * ═══ WHY UNLINK HAD TO EXIST ═══════════════════════════════════════════════
@@ -45,9 +46,16 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { httpRequest } from "@/lib/messaging/http";
 import { DISCORD_LINK_START_PATH } from "@/lib/discord/link-status";
+import {
+  checkDiscordMembershipForDiscordUser,
+  type MembershipReason,
+} from "@/lib/discord/membership";
+import { toEditorPayoutGate } from "@/lib/discord/payout-gate";
+import { getDiscordMembershipConfig } from "@/lib/discord/community-config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -83,6 +91,53 @@ export interface DiscordLinkStatusPayload {
   readonly missingConfig: readonly string[];
   /** Where a Connect button must navigate. Server-owned so it cannot drift. */
   readonly startPath: string;
+  /**
+   * ─── THE OTHER HALF ────────────────────────────────────────────────────────
+   * Being paid needs a LINK **and** a GUILD MEMBERSHIP, and the payout gate
+   * refuses on either (lib/discord/payout-gate.ts). A card that only knew
+   * `linked` could not tell somebody WHICH half they were missing, so an editor
+   * who connected and never joined was told nothing and stayed unpayable.
+   *
+   * ⚠️ NOT A SECOND SOURCE OF TRUTH. `inGuild` / `membershipReason` come
+   * verbatim from THE membership check (`lib/discord/membership.ts`) and
+   * `membershipUserActionable` from the payout gate's own fault attribution;
+   * nothing here re-derives either. The check is memoised in-process (5 min on
+   * a member, 45 s on a non-member), so a card that mounts on every settings
+   * visit does not become a Discord request per page view.
+   */
+  /** True ONLY when Discord affirmatively confirmed the guild membership. */
+  readonly inGuild: boolean;
+  /** Verbatim from the membership check. `not_linked` when nothing is linked. */
+  readonly membershipReason: MembershipReason;
+  /**
+   * TRUE  = the person is blocked by something they can fix (link, or join).
+   * FALSE = WE could not check (our bot, a rate limit, an outage). The card
+   *         must never phrase that half as the person's fault.
+   */
+  readonly membershipUserActionable: boolean;
+  /**
+   * ─── IN THE SERVER IS NOT THE SAME AS SET UP ───────────────────────────────
+   * The OAuth callback's `guilds.join` puts the person in the guild with NO
+   * ROLE and NO CHANNELS: `addGuildMember` (lib/discord/rest.ts) sends only an
+   * access token. The Editor/Creator role and the two private channels are
+   * granted by the Railway sweep (`worker/discord-member-provision.ts`), which
+   * ticks every ten minutes. So there is a real window in which the membership
+   * check says "member" and the person can see nothing new in Discord — the
+   * owner hit exactly that and reported *"I dont see the new channel for me
+   * created"*.
+   *
+   * `DiscordMemberProvision.provisionedAt` is that sweep's own ledger, stamped
+   * only AFTER `reconcileMemberRole` and both channel creations have run for
+   * this member (lib/discord/provisioning.ts). Reading it is a PRISMA read on a
+   * unique index — deliberately NOT another Discord API call on a page render.
+   *
+   * true  = role and channels are done.
+   * false = in the guild, still waiting on a sweep tick.
+   * null  = we cannot tell (not linked, not in the guild, no guild configured,
+   *         or the read failed). The card then says nothing about set-up
+   *         rather than guessing, same rule as the membership fields.
+   */
+  readonly provisioned: boolean | null;
 }
 
 /**
@@ -123,19 +178,98 @@ async function resolveDiscordUsername(
   }
 }
 
+/**
+ * The guild half of the answer. An UNLINKED account short-circuits to
+ * `not_linked` without touching Discord, exactly as the membership module does
+ * — there is no membership question to ask about an account with no id, and
+ * asking would be a wasted request on every settings page load.
+ *
+ * Never throws: this is a status read, and a Discord blip must degrade the card
+ * to "we could not check" rather than failing the whole payload.
+ */
+async function membership(discordUserId: string | null): Promise<{
+  inGuild: boolean;
+  membershipReason: MembershipReason;
+  membershipUserActionable: boolean;
+}> {
+  const check = discordUserId
+    ? await checkDiscordMembershipForDiscordUser(discordUserId).catch(
+        () => ({ member: false, reason: "unreachable" }) as const,
+      )
+    : ({ member: false, reason: "not_linked" } as const);
+  // The payout gate owns "whose fault is this?" for every reason. Its payout
+  // COPY is not used here (a settings card must not talk about withdrawals),
+  // only its attribution, so the two surfaces cannot disagree about blame.
+  const gate = toEditorPayoutGate(check);
+  return {
+    inGuild: gate.allowed,
+    membershipReason: check.reason,
+    membershipUserActionable: gate.userActionable,
+  };
+}
+
+/**
+ * Has the provisioning sweep finished this member? One indexed prisma read on
+ * `@@unique([guildId, discordUserId])`, and NO Discord call.
+ *
+ * Null on every "we cannot tell" branch, including a thrown read: a card that
+ * claims "you are all set up" because a query failed is the exact overclaim
+ * this field exists to remove.
+ */
+async function provisionedState(
+  discordUserId: string | null,
+  inGuild: boolean,
+): Promise<boolean | null> {
+  if (!discordUserId || !inGuild) return null;
+  const config = getDiscordMembershipConfig();
+  if (!config.configured) return null;
+  try {
+    const row = await prisma.discordMemberProvision.findUnique({
+      where: {
+        guildId_discordUserId: {
+          guildId: config.value.guildId,
+          discordUserId,
+        },
+      },
+      select: { provisionedAt: true },
+    });
+    // NO ROW = the sweep has never seen them, which is the commonest shape of
+    // "just connected". That is `false` (still coming), not `null` (unknown).
+    return row?.provisionedAt != null;
+  } catch (err) {
+    console.error(
+      "[discord/link] failed to read the provisioning state:",
+      err instanceof Error ? err.message : "unknown error",
+    );
+    return null;
+  }
+}
+
 async function payload(
   row: { discordUserId: string | null; discordLinkedAt: Date | null } | null,
 ): Promise<DiscordLinkStatusPayload> {
   const missingConfig = missingLinkConfig();
+  // ⚠️ ORDER IS DELIBERATE: the username lookup runs BEFORE the membership
+  // check, because both go out through the same `httpRequest` and reading them
+  // in the other order silently swaps which Discord response answers which
+  // question. (It also swaps them for the route's tests, which sequence the
+  // two calls — that is a symptom of the real coupling, not the reason.)
+  const discordUsername = row?.discordUserId
+    ? await resolveDiscordUsername(row.discordUserId)
+    : null;
+  const seen = await membership(row?.discordUserId ?? null);
   return {
     linked: !!row?.discordUserId,
     linkedAt: row?.discordLinkedAt ? row.discordLinkedAt.toISOString() : null,
-    discordUsername: row?.discordUserId
-      ? await resolveDiscordUsername(row.discordUserId)
-      : null,
+    discordUsername,
     configured: missingConfig.length === 0,
     missingConfig,
     startPath: DISCORD_LINK_START_PATH,
+    ...seen,
+    provisioned: await provisionedState(
+      row?.discordUserId ?? null,
+      seen.inGuild,
+    ),
   };
 }
 
@@ -176,6 +310,18 @@ export async function GET(): Promise<NextResponse> {
 export async function DELETE(req: NextRequest): Promise<NextResponse> {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // ⛔ AN ACT-AS ADMIN MAY READ AS THE TARGET AND MUST NEVER WRITE THE TARGET'S
+  // IDENTITY. `requireSession()` serves the IMPERSONATED user's id
+  // (lib/session.ts), so without this the admin's click landed on the
+  // CREATOR's row. `discordUserId` gates the creator's auto-editing, their
+  // /paid channel resolution and their claim/withdrawal eligibility, so
+  // clearing it silently revokes all three — and the OAuth start route under
+  // the same session mints a link state in the creator's name, letting the
+  // ADMIN's own Discord snowflake be claimed onto the creator's row. 106 route
+  // files under app/api already carry this guard.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   let body: unknown;
   try {

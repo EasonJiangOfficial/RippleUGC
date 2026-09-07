@@ -1,0 +1,255 @@
+/**
+ * lib/scheduling/lead-time.ts — HOW FAR AHEAD A POST MUST BE SCHEDULED.
+ *
+ * ═══ THE BOOSTED RULE (owner ruling, 2026-08-31) ═══════════════════════════
+ * *"for boosted posting the scheduled posting time has to be 3 hours ahead of
+ * current time"* … *"minimum"*.
+ *
+ * The reason is physical, not policy. A boosted post is not published by
+ * Ripple: it is handed to a partner through the Google Sheet
+ * (`lib/sheets/handoff-writer.ts`) and a HUMAN posts it. A boosted post
+ * scheduled for ten minutes from now cannot be serviced — it does not fail
+ * loudly, it simply arrives too late for anyone to act on. Three hours is the
+ * lead time that makes the handoff real.
+ *
+ * ⚠️ THE NUMBER LIVES HERE AND NOWHERE ELSE. Both API doors that accept a
+ * schedule time (`POST /api/posts`, `PATCH /api/posts/[id]`), the batch door
+ * (`POST /api/posts/batch-plan`), and both compose surfaces
+ * (`NewVideoComposer`, `PlannerSlideout`) read it from this module. Before
+ * this file the buffer ladder was written out twice inline in the two routes
+ * and mirrored a THIRD time in `lib/__tests__/scheduling-buffer.test.ts` — a
+ * mirror cannot catch drift in the thing it mirrors, so that test now imports
+ * {@link scheduleLeadTime} instead of re-implementing it.
+ *
+ * ⚠️ THIS MODULE IS PURE. No prisma, no next/server, no date library. That is
+ * load-bearing: the compose surfaces are `"use client"` and must be able to
+ * import the same constant the server enforces, so the earliest time the
+ * picker offers and the earliest time the API accepts can never disagree.
+ *
+ * ⚠️ INSTANTS, NEVER WALL-CLOCK STRINGS. Everything here is epoch
+ * milliseconds. "Three hours from now" is the same three hours for a creator
+ * in Auckland, a creator in Los Angeles, and across a DST boundary; comparing
+ * `"2026-08-31T14:00"` strings would be wrong for all three.
+ */
+
+/**
+ * The boosted rail's minimum lead time: 3 hours, as milliseconds.
+ * Owner ruling 2026-08-31 — see the module docblock for why it is 3 and not a
+ * number someone can tune down without reading this.
+ */
+export const BOOSTED_MIN_LEAD_MS = 3 * 60 * 60 * 1000;
+
+/** The same value in minutes, for `DateTimePicker`'s `minLeadMinutes` prop. */
+export const BOOSTED_MIN_LEAD_MINUTES = BOOSTED_MIN_LEAD_MS / 60_000;
+
+/** What decides the buffer. Every field is optional except the rail. */
+export interface LeadTimeInput {
+  /** True when this post goes out on the BOOSTED (partner) rail. */
+  readonly boosted: boolean;
+  /** A held post publishes through a 5-minute release buffer once approved. */
+  readonly needsApproval?: boolean;
+  /** "Publish as soon as the queue can pick it up." Never honoured on boosted. */
+  readonly postNow?: boolean;
+}
+
+export interface LeadTime {
+  /** Minimum milliseconds between now and the scheduled instant. */
+  readonly ms: number;
+  /** Human phrase for the refusal, e.g. "3 hours". */
+  readonly label: string;
+}
+
+/**
+ * The buffer a schedule request must clear.
+ *
+ * BOOSTED WINS OVER EVERYTHING, `postNow` INCLUDED. "Post now" on the boosted
+ * rail is not a fast path, it is a request nobody can fulfil — there is no
+ * queue to pick it up, only a person who has not been told yet. So the boosted
+ * branch is first and there is no way past it.
+ */
+export function scheduleLeadTime(input: LeadTimeInput): LeadTime {
+  if (input.boosted) {
+    return { ms: BOOSTED_MIN_LEAD_MS, label: "3 hours" };
+  }
+  // Approval reserves real lead time up front and ignores postNow.
+  if (input.needsApproval) return { ms: 5 * 60 * 1000, label: "5 minutes" };
+  // Otherwise just enough for BullMQ to pick the publish job up.
+  if (input.postNow) return { ms: 10 * 1000, label: "10 seconds" };
+  return { ms: 30 * 1000, label: "30 seconds" };
+}
+
+/** The earliest instant this lead time allows, as epoch milliseconds. */
+export function earliestScheduleMs(lead: LeadTime, nowMs: number): number {
+  return nowMs + lead.ms;
+}
+
+/**
+ * The refusal, which must TELL THE CREATOR WHAT TO DO rather than just say no.
+ *
+ * `formatInstant` is how the caller renders the earliest valid time. A browser
+ * passes a local-timezone formatter, because it knows the creator's zone. The
+ * server does not, so it omits the argument and the message falls back to the
+ * ISO instant — unambiguous, if less friendly. Either way the number the
+ * creator needs is IN the sentence.
+ */
+export function leadTimeRefusal(
+  lead: LeadTime,
+  nowMs: number,
+  formatInstant?: (ms: number) => string,
+): string {
+  const earliest = earliestScheduleMs(lead, nowMs);
+  const when = formatInstant
+    ? formatInstant(earliest)
+    : new Date(earliest).toISOString();
+  return lead.ms >= BOOSTED_MIN_LEAD_MS
+    ? `Boosted posts are delivered by a partner, so they need ${lead.label} of ` +
+        `lead time. Pick ${when} or later.`
+    : `Posts must be scheduled at least ${lead.label} in the future. ` +
+        `Pick ${when} or later.`;
+}
+
+/**
+ * ═══ THE SAME WINDOW, SEEN FROM THE OTHER END: THE CHANGE FREEZE ═══════════
+ *
+ * `BOOSTED_MIN_LEAD_MS` above refuses to SCHEDULE a boosted post less than three
+ * hours out, because there is no time to hand it to a person. This is that one
+ * fact read backwards: once a scheduled boosted post is inside those same three
+ * hours the person ALREADY HAS IT, so it can no longer be cancelled, deleted,
+ * moved, or pulled off the partner rail.
+ *
+ * ⚠️ DERIVED, NEVER RETYPED. This used to be its own `3 * 60 * 60 * 1000`
+ * literal in `lib/scheduling/destination.ts` — a second copy of the number that
+ * could drift from the first. `destination.ts` now re-exports these two, so the
+ * whole product still imports the freeze from wherever it always did.
+ *
+ * ⚠️ AND IT LIVES HERE BECAUSE THIS MODULE IS PURE. `destination.ts` imports
+ * prisma, so no `"use client"` surface can read it — which is exactly why the
+ * planner could offer a Delete button the server was always going to refuse.
+ */
+export const BOOSTED_CHANGE_FREEZE_MS = BOOSTED_MIN_LEAD_MS;
+
+/**
+ * ═══ AND THE WINDOW HAS A FLOOR, NOT ONLY A CEILING (boosted-rail-03 /
+ *     boosted-writeback-06, owner ruling 2026-09-05) ═════════════════════════
+ *
+ * Owner, verbatim: *"If the staff doesn't post, then unfreeze the thing and
+ * allow them to reschedule. Obviously for 3 hours ahead of the relative time,
+ * at least. That's the minimum. Any time after that works."*
+ *
+ * The freeze used to be open-ended below: `scheduledAt - now` is negative once
+ * the slot passes, negative is "inside the window", so a boosted post staff
+ * never posted was frozen FOREVER. On the lane a SHEET_WRITTEN post **30 days**
+ * past its slot answered 409 to cancel, reschedule, un-boost and delete alike,
+ * with copy naming a go-live time a month in the past, while its 0.5xN credits
+ * stayed charged and no path gave them back. That is the BLOCKER rubric line
+ * exactly: a user stuck with no way forward and nothing true telling them.
+ *
+ * ⚠️ ONE CONSTANT, NOT TWO. The un-boost path already had this floor and called
+ * it `UNBOOST_FROZEN_POST_GRACE_MS` — which is why an admin could un-boost a
+ * campaign 25 h past a slot while its creator still could not cancel the very
+ * post that was blocking it. The two rules answer the SAME question ("is a human
+ * still plausibly holding this?") so they are now the same number, defined here
+ * (the pure module both sides can import) and re-exported from
+ * `lib/plan/boosted-campaign-billing.ts` under its old name.
+ *
+ * ⛔ THE CLOCK IS NOT THE WHOLE ANSWER, AND MUST NOT BE READ AS ONE. This says
+ * "nobody is plausibly mid-post any more", never "nobody posted it". Whether
+ * staff ANSWERED is a fact only the sheet's `post_link` column holds, and this
+ * module is pure by contract (a `"use client"` planner imports it), so it cannot
+ * ask. `app/api/posts/[id]/route.ts` asks — see `staffSheetAnswerForPost` — and
+ * refuses cancel/delete/reschedule on an answered row whatever this returns.
+ */
+export const BOOSTED_FREEZE_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The instant a boosted post stopped being changeable, or `null` if it is still
+ * open (or was never on the partner rail, or its slot passed long enough ago
+ * that nobody can still be mid-post).
+ *
+ * ⚠️ THIS IS INSTANT ARITHMETIC, AND THAT IS DELIBERATE — IT IS *WHY* IT IS
+ * DST-CORRECT, NOT A GAP IN IT. "Three hours before an instant" is a DURATION
+ * between two instants, and `Date.getTime()` is UTC milliseconds, so no timezone
+ * participates and none can distort it. DST changes the WALL-CLOCK LABEL of an
+ * instant, never the distance between two of them.
+ *
+ * Converting to `America/New_York` wall time and subtracting there is what WOULD
+ * break: across the spring-forward transition the wall clock jumps an hour, so a
+ * post at 03:30 EDT would read 3.0 wall-hours from 23:30 EST the night before
+ * while being only 2.0 real hours away — unfreezing a post a human is already
+ * holding. `handoff-content-sync.test.ts` and the unit's own DST cases pin the
+ * real-duration behaviour on both transitions.
+ *
+ * (`utcToEtCells` is still the right tool for TELLING the creator when the
+ * freeze began — that is a wall-clock label, which is exactly what it makes.)
+ *
+ * A post whose time has JUST passed but has not published still reads as frozen:
+ * `scheduledAt - now` is negative, which is inside the window. That is the
+ * protective answer — staff are overdue on that row and may be posting it right
+ * now — and it needs no special case. It stops being the right answer once the
+ * slot is {@link BOOSTED_FREEZE_GRACE_MS} old; see that constant.
+ */
+export function boostedChangeFrozenFrom(
+  post: { premiumRail: boolean; scheduledAt: Date | null },
+  now: Date = new Date(),
+): Date | null {
+  if (!post.premiumRail || !post.scheduledAt) return null;
+  // Strictly LESS than the window: at exactly T-3h the creator may still change
+  // it, matching "they should be able to change the posting time 3 hours before".
+  if (post.scheduledAt.getTime() - now.getTime() >= BOOSTED_CHANGE_FREEZE_MS) {
+    return null;
+  }
+  // ⛳ THE FLOOR. Strictly GREATER, so `now == scheduledAt + grace` is still
+  // frozen and the un-boost sweep's `scheduledAt >= now - grace` prefilter —
+  // which INCLUDES that instant — cannot disagree with this at the boundary.
+  if (now.getTime() - post.scheduledAt.getTime() > BOOSTED_FREEZE_GRACE_MS) {
+    return null;
+  }
+  return new Date(post.scheduledAt.getTime() - BOOSTED_CHANGE_FREEZE_MS);
+}
+
+/**
+ * ═══ THE UI HALF: WHY A DELETE BUTTON IS DEAD BEFORE IT IS PRESSED ═════════
+ *
+ * The refusal itself is server-side and stays that way (`boostedFreezeResponse`
+ * in `app/api/posts/[id]/route.ts` answers 409 to PATCH-cancel, PATCH-reschedule,
+ * PATCH-unboost and DELETE alike). This exists ONLY so the planner can grey the
+ * control out first — the planner deletes OPTIMISTICALLY, so without it the row
+ * vanished, the DELETE came back 409, and the row snapped back with a toast.
+ *
+ * Returns the sentence to show, or `null` when the control is free to act.
+ * Deliberately reads the SAME two fields the server reads and nothing else, so
+ * the button and the route cannot disagree about which posts are locked.
+ *
+ * Takes the wire shape (`scheduledAt` as an ISO string) because that is what a
+ * planner row holds; a `Date` is accepted too so a server caller can share it.
+ */
+export function boostedFreezeLockReason(
+  post: {
+    premiumRail?: boolean | null;
+    scheduledAt?: string | Date | null;
+  },
+  now: Date = new Date(),
+): string | null {
+  const at =
+    post.scheduledAt == null
+      ? null
+      : post.scheduledAt instanceof Date
+        ? post.scheduledAt
+        : new Date(post.scheduledAt);
+  if (at && Number.isNaN(at.getTime())) return null;
+  const frozenFrom = boostedChangeFrozenFrom(
+    { premiumRail: post.premiumRail === true, scheduledAt: at },
+    now,
+  );
+  return frozenFrom ? BOOSTED_FREEZE_LOCK_COPY : null;
+}
+
+/**
+ * One sentence, in the words the planner already uses ("boosted", "partner"),
+ * saying the true thing: the post is out of Ripple's hands, not merely refused.
+ *
+ * ⛔ NO EM DASH. `__tests__/design/interaction-contract.test.ts` forbids them in
+ * user-visible copy; a colon does the same job.
+ */
+export const BOOSTED_FREEZE_LOCK_COPY =
+  "This boosted post goes live in under 3 hours, so our partner already has it: it can no longer be cancelled or deleted.";

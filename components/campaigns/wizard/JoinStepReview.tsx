@@ -1,11 +1,13 @@
 "use client";
 
 /**
- * Join wizard — Review & finish (step 6).
+ * Join wizard — Review & finish (step 7).
  *
  * A sibling of the create wizard's StepReview: it summarises the campaign the
  * joiner is about to commit to (name/color, default hashtags, daily limit, pay)
- * and adds an editable PERSONAL NOTES field.
+ * and adds an editable PERSONAL NOTES field. The normal-vs-boosted CHOICE was
+ * already made at Step 1 (StepFulfilment); `fulfilment` arrives here already
+ * non-null in the normal flow — `primaryDisabled` stays a defensive belt.
  *
  * Notes are the creator's OWN free-form field (Campaign.notes) — never
  * propagated from the brand and never stripped — so they are editable for BOTH
@@ -28,7 +30,13 @@ import {
   DollarSign,
   Share2,
   NotebookPen,
+  Rocket,
 } from "lucide-react";
+import { BoostedMark } from "@/components/posts/BoostedMark";
+import {
+  BOOSTED_EMPTY_ACCOUNTS_COPY,
+  PENDING_BOOST_NOTE,
+} from "@/lib/creator/partner-call";
 import { GlassCard } from "@/components/ui/GlassCard";
 import {
   stepListVariants,
@@ -43,6 +51,7 @@ import {
   summarizePay,
   dailyVideosLabel,
 } from "@/components/campaigns/wizard/create-wizard-core";
+import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 
 /** Campaign.notes is capped at 10k chars server-side (patchSchema). */
 const MAX_NOTES = 10_000;
@@ -68,6 +77,20 @@ export interface JoinStepReviewProps {
    * regardless.
    */
   readonly brandControlled: boolean;
+  /** The normal-vs-boosted choice made at Step 1. Defensive gate only. */
+  readonly fulfilment: FulfilmentValue | null;
+  /** A finish-time boost-charge failure (insufficient credits, network) on the
+   *  campaign the join just created. Distinct from `finishError`, which blocks
+   *  the join itself — this fires AFTER the replica already exists. */
+  readonly boostError?: string | null;
+  /** Only rendered while `boostError` is set: finish anyway, leaving the
+   *  campaign NORMAL (boosting stays reachable later from the campaign page). */
+  readonly onSkipBoost?: () => void;
+  /** Reports every keystroke so a refresh doesn't lose notes typed but not
+   *  yet Finished past (notes are never PATCHed mid-wizard — only the
+   *  finish-commit's edit accumulator, which `onSaveNotes` writes at Finish,
+   *  makes them durable server-side). */
+  readonly onNotesChange?: (value: string) => void;
 }
 
 interface ReviewRowProps {
@@ -97,6 +120,10 @@ export function JoinStepReview({
   finishing,
   finishError,
   brandControlled,
+  fulfilment,
+  boostError,
+  onSkipBoost,
+  onNotesChange,
 }: JoinStepReviewProps) {
   const hashtags = summarizeHashtags(campaign);
   const [notes, setNotes] = useState(initialNotes ?? "");
@@ -104,14 +131,15 @@ export function JoinStepReview({
   const [savingNotes, setSavingNotes] = useState(false);
 
   const handleFinish = async () => {
-    if (finishing || savingNotes) return;
+    if (finishing || savingNotes || !fulfilment) return;
     const trimmed = notes.trim();
-    const original = (initialNotes ?? "").trim();
-    // Notes unchanged → skip the PATCH and just finish.
-    if (trimmed === original) {
-      onFinish();
-      return;
-    }
+    // Always merge on Finish — never skip as "unchanged". `initialNotes` now
+    // comes from the page's live-typing safety net (restored on a refresh
+    // resume), which is DISPLAYED but was never actually merged into the
+    // finish-commit's edit accumulator; comparing against it as a baseline
+    // would wrongly treat a restored-but-unconfirmed note as already saved
+    // and drop it from the commit. onSaveNotes is a cheap local merge that
+    // never fails, so there is no cost to always calling it.
     setSavingNotes(true);
     setError(null);
     const msg = await onSaveNotes(trimmed === "" ? null : trimmed);
@@ -127,7 +155,7 @@ export function JoinStepReview({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={CheckCircle2}
-        kicker="Step 6"
+        kicker="Step 7"
         title="Review &amp; finish"
         sub={
           brandControlled
@@ -179,10 +207,35 @@ export function JoinStepReview({
             {summarizePay(campaign)}
           </ReviewRow>
 
+          {/* ⛳ THE DEAL SAYS "BOOSTED", AND SAYS IT WITHOUT APOLOGISING
+              (owner 2026-08-27: *"it should continue as boosted"*). The boost
+              charge is almost always refused at this exact moment —
+              PARTNER_CALL_REQUIRED, because only a partner can mark the call —
+              and that refusal no longer reaches this screen at all: the server
+              records the intent on `Campaign.boostRequestedAt` and the page
+              carries on. So this row is the truthful summary of what the
+              creator just set up, in the product's ONE boosted mark, with the
+              ONE shared sentence about what happens next. */}
+          {fulfilment === "BOOSTED" && (
+            <ReviewRow
+              icon={<Rocket className="h-4 w-4" />}
+              label="Fulfilment"
+            >
+              <span className="flex flex-col gap-1.5">
+                <BoostedMark className="self-start" />
+                <span className="text-themed-muted">{PENDING_BOOST_NOTE}</span>
+              </span>
+            </ReviewRow>
+          )}
+
           <ReviewRow icon={<Share2 className="h-4 w-4" />} label="Accounts">
             <span className="text-themed-muted">
-              Accounts you connected are linked to this UGC deal. Add more anytime
-              from the UGC deal page.
+              {/* A boosted creator never connected anything here — the partner
+                  attaches the handles on the call — so the self-serve sentence
+                  would be false for them. ONE shared string either way. */}
+              {fulfilment === "BOOSTED"
+                ? BOOSTED_EMPTY_ACCOUNTS_COPY
+                : "Accounts you connected are linked to this UGC deal. Add more anytime from the UGC deal page."}
             </span>
           </ReviewRow>
 
@@ -191,7 +244,10 @@ export function JoinStepReview({
               aria-label="Personal notes"
               value={notes}
               maxLength={MAX_NOTES}
-              onChange={(e) => setNotes(e.target.value)}
+              onChange={(e) => {
+                setNotes(e.target.value);
+                onNotesChange?.(e.target.value);
+              }}
               rows={3}
               placeholder="Private notes for yourself: reminders, ideas, anything. Only you can see these."
               className="w-full bg-[var(--surface-hover)] border border-themed focus:border-[var(--color-primary)] rounded-xl px-3 py-2 text-themed text-sm focus:outline-none transition-all resize-y"
@@ -200,13 +256,16 @@ export function JoinStepReview({
         </GlassCard>
       </motion.div>
 
-      <StepError message={error ?? finishError ?? null} />
+      <StepError message={error ?? finishError ?? boostError ?? null} />
 
       <StepActions
         primaryLabel="Go to UGC deal"
         onPrimary={() => void handleFinish()}
+        primaryDisabled={fulfilment === null}
         loading={finishing || savingNotes}
         onBack={onBack}
+        secondaryLabel={boostError && onSkipBoost ? "Finish without boosting" : undefined}
+        onSecondary={boostError ? onSkipBoost : undefined}
       />
     </motion.div>
   );

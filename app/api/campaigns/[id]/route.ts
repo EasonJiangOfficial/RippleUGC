@@ -4,11 +4,15 @@
  * DELETE /api/campaigns/[id] — delete a campaign (accounts become unassigned)
  */
 import { NextRequest, NextResponse } from "next/server";
+import {
+  EDIT_HOLD_REQUEST_SELECT,
+} from "@/lib/posts/editor-hold";
 import { z } from "zod";
 import { differenceInDays, isBefore } from "date-fns";
 import { isAccountTokenExpired } from "@/lib/accounts/token-expired";
 import { needsTikTokBusinessReconnect } from "@/lib/providers/pfm-tiktok-business";
 import { requireSession } from "@/lib/session";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { resolveActingUserId } from "@/lib/community";
 import {
   sessionControlsCampaign,
@@ -222,7 +226,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
           needsReauthAt: true,
           cookieLinkedAt: true,
           cookieExpiresAt: true,
-          autoWarmup: true,
+          // TOMBSTONE (2026-08-08): `autoWarmup` — dropped with the in-app
+          // warmup product.
           createdAt: true,
         },
       },
@@ -307,6 +312,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // posts are not guaranteed to share one owner, and the gate must
     // read the actual post owner's setting, never the viewer's.
     user: { select: { reviewLinksDisabled: true } },
+    // Reason 3 of the editor hold — a paid Ripple-pool edit still AVAILABLE or
+    // CLAIMED. Required by `buildReviewLinkSurface`'s gate: that rail moves
+    // neither `creativePhase` nor `editedVideoId`, so without this the share
+    // box advertised a URL `resolveReviewLink` refuses as NOT_READY.
+    plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
     video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
     targets: {
       // Reassignment escape (codex F3-r4): admit only targets whose
@@ -375,6 +385,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         ownerLinksDisabled: post.user?.reviewLinksDisabled ?? false,
         creativePhase: post.creativePhase,
         editedVideoId: post.editedVideoId,
+        plannedEditRequests: post.plannedEditRequests,
         reviewPublicId: post.reviewPublicId,
         reviewLinkExpiresAt: post.reviewLinkExpiresAt,
         reviewLinkRevokedAt: post.reviewLinkRevokedAt,
@@ -388,6 +399,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
       video: post.video
         ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
         : post.video,
+      // Named so the campaign list pill can read it. `...post` already
+      // carries the scalar today; this line is the contract the page
+      // and the source-pin test both depend on.
+      publishHandoff: post.publishHandoff,
     };
   });
 
@@ -486,8 +501,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
       // same class as the PATCH leak, and the shared forbidden-field sentinel now
       // classifies both as never-serialize). Mirrors app/api/accounts/route.ts.
       const { needsReauthAt, cookieLinkedAt, cookieExpiresAt, ...rest } = a;
+      // Display marker for a boosted handle. Safety stays on the token
+      // (hasApiRail / FORBIDDEN_SELECT). accessToken is never selected here.
+      const partnerManaged = a.provider === "PARTNER";
       return {
         ...rest,
+        partnerManaged,
         // TikTok access tokens expire every 24h. Normally the worker refreshes
         // them via the refresh token; if it can't (refresh token revoked, app
         // un-authorized, etc.) the access token stays expired and posting will
@@ -506,7 +525,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         // credential is fine. See lib/providers/pfm-tiktok-business.ts.
         needsTikTokBusinessReconnect: needsTikTokBusinessReconnect(a),
         tokenExpiresInDays:
-          a.provider === "POST_FOR_ME"
+          partnerManaged || a.provider === "POST_FOR_ME"
             ? null
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())
@@ -528,6 +547,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
 export async function PATCH(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // This writes campaign pay config (paymentPerVideo/cpmRate/budgetCap/etc)
+  // — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const { id } = await params;
 
@@ -697,7 +721,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             platformUserId: true,
             provider: true,
             tokenExpiresAt: true,
-            autoWarmup: true,
             createdAt: true,
           },
         },

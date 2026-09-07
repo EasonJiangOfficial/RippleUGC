@@ -133,11 +133,20 @@ describe("syncPlanFromStripe — optimistic lock (no-clobber)", () => {
     const result = await syncPlanFromStripe("u1");
 
     expect(result).toEqual({ success: true });
-    // The autoWarmup-disable side effect must NOT run when the downgrade lost.
+    // No connectedAccount write runs when the downgrade lost the CAS.
     expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("runs the autoWarmup cascade only when the downgrade actually applied", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): "runs the autoWarmup cascade only when
+  // the downgrade actually applied" asserted the WINNING branch wrote
+  // `connectedAccount.updateMany({ where: { userId }, data: { autoWarmup:
+  // false } })` — a downgrade to FREE had to disable auto-warmup on every
+  // account, and the guarded `count === 1` was what stopped it from firing on a
+  // lost race. `ConnectedAccount.autoWarmup` was dropped with the in-app warmup
+  // product. Inverted: the winning branch must now write NOTHING to
+  // connectedAccount, which is the only way this file can still fail if the
+  // cascade is reintroduced.
+  it("runs NO connectedAccount cascade even when the downgrade applies (the autoWarmup cascade is gone)", async () => {
     mockUserFindUnique.mockResolvedValue({
       plan: "MAX",
       stripeCustomerId: "cus_1",
@@ -149,15 +158,14 @@ describe("syncPlanFromStripe — optimistic lock (no-clobber)", () => {
       .mockResolvedValueOnce(EMPTY)
       .mockResolvedValueOnce(EMPTY);
     mockUserUpdateMany.mockResolvedValue({ count: 1 });
-    mockConnectedAccountUpdateMany.mockResolvedValue({ count: 2 });
 
     const result = await syncPlanFromStripe("u1");
 
     expect(result).toEqual({ success: true });
-    expect(mockConnectedAccountUpdateMany).toHaveBeenCalledWith({
-      where: { userId: "u1" },
-      data: { autoWarmup: false },
-    });
+    // The downgrade itself still lands…
+    expect(mockUserUpdateMany).toHaveBeenCalled();
+    // …with no connectedAccount side effect.
+    expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 });
 

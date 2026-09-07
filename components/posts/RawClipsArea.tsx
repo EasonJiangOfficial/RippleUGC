@@ -11,9 +11,17 @@
  *
  * ⚠️ It hides on THREE inputs:
  *
- * 1. NO ASSIGNED EDITOR. Owner, 2026-08-21: *"make sure if theres no editors
+ * 1. NO DESTINATION. Owner, 2026-08-21: *"make sure if theres no editors
  *    assigned to creators htey dont see a place to submit clips for videos to
  *    be edited across all surfaces"*.
+ *
+ *    ⚠️ THE INPUT WAS NARROWED ON 2026-08-27, THE RULE WAS NOT. Owner: *"it
+ *    doesnt matter if you have an assigned editor vs not, you as the creator
+ *    should be able to submit videos to either your assigned editor or to
+ *    Ripple editors"*. So the guard reads the SERVER's `access.allowed`
+ *    (`canUseEditing` — an assignment OR a pool-eligible plan), not
+ *    `access.hasAssignedEditor`. A pool-eligible creator with no assignment
+ *    has somewhere to send clips and therefore gets the card.
  *
  *    ⚠️ THIS REVERSES WHAT THIS DOCBLOCK USED TO SAY. It read: *"It must NOT
  *    hide on a missing assigned editor … the control inside still renders,
@@ -46,16 +54,20 @@
  * yet", which the creator can fix from where they are standing. It no longer
  * holds for "you have no editor", which they cannot.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Scissors } from "lucide-react";
 import { ClipsHandoffPanel } from "@/components/posts/ClipsHandoffPanel";
+import { AwaitingFinalVideoCard } from "@/components/posts/AwaitingFinalVideoCard";
 import {
   RAW_CLIPS_AREA_TITLE,
   canSeeAutoEditingUi,
-  rawClipsAreaHint,
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
 import { isOutAtEditor, hasUnacceptedEdit } from "@/lib/posts/editor-hold";
+import {
+  AwaitingEditorRefreshProvider,
+  useAwaitingEditor,
+} from "@/components/posts/use-awaiting-editor";
 
 /** The three ScheduledPost columns that decide whether editing is finished. */
 export interface FinalVideoRow {
@@ -115,73 +127,93 @@ export function RawClipsArea({
   const access = useSendClipsAccess();
 
   /**
-   * null = not known yet. Rendering the block and then pulling it away is the
-   * flash the owner complained about, so an unknown answer renders nothing.
+   * ⚠️ ONE READ OF THE ROW, NOT TWO. This used to hold its own
+   * `/api/posts/[id]` fetch for `hasFinalVideo`; `useAwaitingEditor` reads the
+   * same row for the same reason (the named-editor rail lives in
+   * `creativePhase`), so the row comes back from the hook and the second
+   * request is gone.
    *
-   * ponytail: this reads the post itself rather than taking the state as a
-   * prop. `PlannerSlideout` already holds `creativePhase`, `videoId` and
-   * `editedVideoId` on its `ExistingPost` and could pass them for free — but it
-   * is a large shared file under concurrent edit. Thread the props and delete
-   * this fetch when that file is quiet.
+   * `null` = not known yet, and the card renders NOTHING then. Showing the
+   * block and pulling it away is the flash the owner complained about, and it
+   * is the same rule that keeps a half-loaded answer from flashing an uploader
+   * over a job that has already gone to an editor.
    */
-  const [finalVideo, setFinalVideo] = useState<boolean | null>(
-    postId ? null : false,
-  );
-
-  useEffect(() => {
-    // No post row yet (a fresh draft) — nothing can be final, so never fetch.
-    if (!postId) {
-      setFinalVideo(false);
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch(`/api/posts/${postId}`);
-        if (!res.ok) {
-          // FAIL OPEN. This block is the only route to send clips to an editor;
-          // a flaky read must not remove it. The worst case is the block
-          // showing on a finished post, which is what it did before this fix.
-          if (!cancelled) setFinalVideo(false);
-          return;
-        }
-        const post = (await res.json()) as FinalVideoRow;
-        if (!cancelled) setFinalVideo(hasFinalVideo(post));
-      } catch {
-        if (!cancelled) setFinalVideo(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [postId]);
+  const editing = useAwaitingEditor(postId, access.editorName ?? null);
+  const finalVideo = editing.loading
+    ? null
+    : editing.post
+      ? hasFinalVideo(editing.post)
+      : false;
 
   if (access.status !== "ready") return null;
   // No assigned editor, or the creator switched auto editing off. Either way
   // the whole card goes, not just the control inside it — see the docblock.
-  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+  if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
   // The post is finished with editing, or we do not know yet.
   if (postId !== undefined && finalVideo !== false) return null;
 
+  // ── THE CUT IS BACK AND UNDECIDED ─────────────────────────────────────────
+  //
+  // Owner, 2026-08-27: they pressed send on a post whose pool request was
+  // already DELIVERED and were told "Clips sent to Ripple editors" every time,
+  // while the database gained no request and no charge. Their post reached
+  // here because `hasFinalVideo` deliberately KEEPS this block on an
+  // unaccepted cut (reason 3 in the docblock above) — a rule written for the
+  // NAMED rail, where there is no `EditRequest` at all.
+  //
+  // It does not survive contact with the pool rail: a DELIVERED request means
+  // the job ran, 4 credits were spent, and the only thing left to do with this
+  // post is accept or reject the cut — which is the FINAL VIDEO section, right
+  // below this one. An uploader and a send button here are an offer to start
+  // work that has already been done and that the server now refuses
+  // (`REQUEST_ALREADY_FINISHED`).
+  //
+  // This NARROWS the 2026-08-20 rule on a fact that rule never had, rather
+  // than reversing it: the named rail has no request, so `finished` is false
+  // there and its block still stays exactly as ruled.
+  if (editing.finished) return null;
+
+  // THE WHOLE SECTION, REPLACED. Not the heading plus a notice under a live
+  // drop zone: the heading names an upload that is no longer the thing to do.
+  //
+  // Owner, 2026-08-27: *"when I say sent to editors the whole section should
+  // transform to 'awaiting final video' … right now im able to hit send clips
+  // to editor multiple times"*. Both halves are one edit: the uploader, the
+  // file list and the send control are `children` and the panel below, and
+  // this branch renders NEITHER. There is no button left to press twice and no
+  // drop zone still feeding a job that has already gone.
+  if (editing.awaiting) {
+    return (
+      <AwaitingFinalVideoCard
+        claimed={editing.claimed}
+        destinationName={editing.destinationName}
+        creditsCharged={editing.creditsCharged}
+        deadlineLabel={editing.deadlineLabel}
+        onCancel={editing.cancel}
+        cancelling={editing.cancelling}
+      />
+    );
+  }
+
+  // THE SEND CONTROL IS `children`, SO IT NEEDS A WAY BACK IN. Wrapping the
+  // section hands `refresh` to whatever the caller put inside it, and this
+  // component's next render then takes the `editing.awaiting` branch above
+  // instead of drawing another uploader over a job that has left. Without it
+  // nothing re-reads until a manual reload — see use-awaiting-editor.ts.
   return (
+    <AwaitingEditorRefreshProvider value={editing.refresh}>
     <section
       data-testid="raw-clips-area"
       className="mt-3 rounded-md border border-themed p-3"
     >
-      <h3 className="flex items-center gap-2 text-[13px] font-medium text-themed">
+      <h3 className="mb-2 flex items-center gap-2 text-[13px] font-medium text-themed">
         <Scissors className="h-3.5 w-3.5 text-themed-muted" />
         {RAW_CLIPS_AREA_TITLE}
       </h3>
-      <p className="mt-0.5 mb-2 text-[12px] text-themed-dim">
-        {/* With SEVERAL editors assigned there is no single name to put here:
-            the choice is the picker below, and naming one editor in the
-            heading while the picker names another is the contradiction this
-            avoids. One editor still gets named. */}
-        {rawClipsAreaHint(
-          access.editors.length > 1 ? null : access.editorName,
-        )}
-      </p>
+      {/* ⛔ No hint sentence under the heading. Owner, 2026-08-31:
+          *"remove the subtext"*. The destination is named by the picker
+          below, which is the control that actually decides it. */}
       {postId === undefined ? (
         children
       ) : (
@@ -190,5 +222,6 @@ export function RawClipsArea({
         </ClipsHandoffPanel>
       )}
     </section>
+    </AwaitingEditorRefreshProvider>
   );
 }

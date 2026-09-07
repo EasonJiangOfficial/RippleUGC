@@ -10,13 +10,23 @@
  * commit in ONE transaction: a crash between the two can never orphan the
  * editRevisionCount bump without its event, or vice versa.
  */
-import { SEND_CLIPS_NO_EDITOR_REASON } from "@/lib/editor/send-clips-copy";
+import {
+  RIPPLE_POOL_TARGET,
+  SEND_CLIPS_NO_DESTINATION_REASON,
+} from "@/lib/editor/send-clips-copy";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const { requireSessionMock, prismaMock, publishPostEventMock, notifyEditorsMock } =
+const {
+  requireSessionMock,
+  prismaMock,
+  publishPostEventMock,
+  notifyEditorsMock,
+  createEditRequestMock,
+} =
   vi.hoisted(() => ({
     requireSessionMock: vi.fn(),
+    createEditRequestMock: vi.fn(),
     prismaMock: {
       scheduledPost: {
         findFirst: vi.fn(),
@@ -26,8 +36,22 @@ const { requireSessionMock, prismaMock, publishPostEventMock, notifyEditorsMock 
       campaign: {
         findUnique: vi.fn(),
       },
+      // `requestEffectivePlan` reads the row owner's plan. Only the POOL
+      // hand-off branch reaches it.
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ plan: "PRO" }),
+      },
       postRevisionEvent: {
         create: vi.fn(),
+      },
+      // ⚠️ ADDED 2026-08-27 WITH THE CANCEL, NOT TO MAKE A TEST PASS.
+      // The pool branch now counts this post's ALREADY-CANCELLED requests so
+      // the deterministic `clientKey` can advance after a cancel (a permanent
+      // key made a cancelled row un-re-sendable, which stranded the creator's
+      // refunded credits). Zero here is the ordinary first send: same key, same
+      // one-debit collapse this file's neighbouring case already covers.
+      editRequest: {
+        count: vi.fn().mockResolvedValue(0),
       },
       postTarget: {
         findMany: vi.fn(),
@@ -62,7 +86,30 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: vi.fn(),
   getPublicUrl: vi.fn(),
 }));
-vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn() }));
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: vi.fn(),
+  EFFECTIVE_PLAN_SELECT: { plan: true },
+  effectivePlan: vi.fn(() => "PRO"),
+}));
+// The POOL rail (owner, 2026-08-27). Mocked at the boundary: this file is
+// about the PATCH route's routing and its ledger, and `createEditRequest`'s
+// own money, plan-gate and idempotency behaviour is proven in
+// lib/editor/__tests__/marketplace-requests.ts.
+vi.mock("@/lib/editor/requests", () => ({
+  createEditRequest: createEditRequestMock,
+  // The four-value lifecycle. The route reads `CANCELLED` for the attempt
+  // count above; omitting it here made the module's export undefined and the
+  // route 500'd on a property of undefined, which is a mock gap, not a bug.
+  EDIT_REQUEST_STATUS: {
+    AVAILABLE: "AVAILABLE",
+    CLAIMED: "CLAIMED",
+    DELIVERED: "DELIVERED",
+    CANCELLED: "CANCELLED",
+  },
+  // `lib/editor/pool-eligibility.ts` re-exports this list and `isPoolEligiblePlan`
+  // reads it. Leave it out and the plan gate throws instead of refusing.
+  EDIT_REQUEST_ELIGIBLE_PLANS: ["PRO", "MAX", "ADMIN"],
+}));
 vi.mock("@/lib/editor/editing-access", () => ({
   resolveSendClipsAccess: vi.fn().mockResolvedValue({
     allowed: true,
@@ -71,6 +118,7 @@ vi.mock("@/lib/editor/editing-access", () => ({
     label: "Send clips to Sam",
     editors: [],
     defaultEditorUserId: null,
+    poolEligible: true,
   }),
   isEditorAssignedToCreator: vi.fn().mockResolvedValue(true),
 }));
@@ -341,10 +389,25 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
   });
 
-  // The 403 body changed on 2026-08-21 with the rule: `canUseEditing` no longer
-  // admits a plan tier, so "Upgrade to Pro or Max" would send the creator to
-  // buy something that does not open this. It quotes the real blocker instead.
-  it("403 HAND_OFF when there is no assigned editor, whatever the plan", async () => {
+  // ═══ RE-EXPRESSED, NOT DELETED (2026-08-27) ══════════════════════════════
+  //
+  // This case used to read "403 HAND_OFF when there is no assigned editor,
+  // WHATEVER THE PLAN", and it was the guard on the owner's 2026-08-21 rule:
+  // *"make sure if theres no editors assigned to creators htey dont see a
+  // place to submit clips"*, under which `canUseEditing` admitted no plan tier
+  // at all and the 403 body was `SEND_CLIPS_NO_EDITOR_REASON`.
+  //
+  // Owner, 2026-08-27, SUPERSEDES that: *"it doesnt matter if you have an
+  // assigned editor vs not, you as the creator should be able to submit videos
+  // to either your assigned editor or to Ripple editors"*. "Whatever the plan"
+  // is therefore no longer true, and asserting it would pin the OLD contract.
+  //
+  // The PROPERTY that survives is the one worth keeping: a creator with NO
+  // destination is still refused server-side, and the sentence still names the
+  // real blocker rather than selling them something that would not help. Only
+  // the definition of "no destination" moved — from "no assignment" to "no
+  // assignment AND not pool-eligible".
+  it("403 HAND_OFF when there is no destination at all (no editor, plan not pool-eligible)", async () => {
     vi.mocked(resolveSendClipsAccess).mockResolvedValueOnce({
       allowed: false,
       hasAssignedEditor: false,
@@ -352,6 +415,7 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
       label: "Upload clips to your editor",
       editors: [],
       defaultEditorUserId: null,
+      poolEligible: false,
     });
     prismaMock.scheduledPost.findFirst.mockResolvedValue(
       feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
@@ -360,7 +424,92 @@ describe("PATCH /api/posts/[id] — CREATOR self-revision PostRevisionEvent", ()
     const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
 
     expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: SEND_CLIPS_NO_EDITOR_REASON });
+    expect(await res.json()).toEqual({
+      error: SEND_CLIPS_NO_DESTINATION_REASON,
+      // 2026-09-04, owner: "Editing is only included in the Pro and Max
+      // plans" — a plan refusal is actionable, so the 403 now carries the
+      // upsell the editing-request route already sends.
+      reason: "PLAN_NOT_ELIGIBLE",
+      upgradeRequired: true,
+    });
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  // ═══ THE COUNTERPART THE OLD CASE COULD NOT EXPRESS ══════════════════════
+  // The other half of the 2026-08-27 rule: no assigned editor, but a
+  // pool-eligible plan, IS a destination — and it takes the EditRequest rail,
+  // which is where the 4 credits are charged. It must NOT flip the row through
+  // the free HAND_OFF workflow.
+  it("a pool hand-off with no assigned editor is accepted and raises a CHARGED EditRequest", async () => {
+    vi.mocked(resolveSendClipsAccess).mockResolvedValueOnce({
+      allowed: true,
+      hasAssignedEditor: false,
+      editorName: null,
+      label: "Upload clips to your editor",
+      editors: [],
+      defaultEditorUserId: null,
+      poolEligible: true,
+    });
+    createEditRequestMock.mockResolvedValueOnce({
+      ok: true,
+      editRequestId: "req_1",
+      creditsCharged: 4,
+      duplicate: false,
+    });
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+    );
+
+    const res = await PATCH(
+      makeReq({
+        footageAction: "HAND_OFF",
+        handOffEditorUserId: RIPPLE_POOL_TARGET,
+      }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      poolRequest: true,
+      editRequestId: "req_1",
+      creditsCharged: 4,
+    });
+    // ⛔ THE MONEY INVARIANT. The pool rail charges; the row must not ALSO be
+    // walked through the free assigned-editor hand-off.
+    expect(createEditRequestMock).toHaveBeenCalledTimes(1);
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.postRevisionEvent.create).not.toHaveBeenCalled();
+  });
+
+  // FAILS CLOSED. `allowed` can be true on the ASSIGNMENT arm alone, so the
+  // pool branch re-asks the plan question on its own rather than trusting the
+  // OR — otherwise an assigned FREE creator could pick "Ripple editors".
+  it("refuses a pool hand-off when the plan is not pool-eligible, even with allowed: true", async () => {
+    const { effectivePlan } = await import("@/lib/plan");
+    vi.mocked(effectivePlan).mockReturnValueOnce("FREE" as never);
+    vi.mocked(resolveSendClipsAccess).mockResolvedValueOnce({
+      allowed: true,
+      hasAssignedEditor: true,
+      editorName: "Sam",
+      label: "Send clips to Sam",
+      editors: [],
+      defaultEditorUserId: null,
+      poolEligible: false,
+    });
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      feedbackPost({ creativePhase: "FILMING", editorState: "NOT_STARTED" }),
+    );
+
+    const res = await PATCH(
+      makeReq({
+        footageAction: "HAND_OFF",
+        handOffEditorUserId: RIPPLE_POOL_TARGET,
+      }),
+      { params },
+    );
+
+    expect(res.status).toBe(403);
+    expect(createEditRequestMock).not.toHaveBeenCalled();
     expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 

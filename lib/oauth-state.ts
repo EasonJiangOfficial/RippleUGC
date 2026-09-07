@@ -15,6 +15,7 @@
  * check and that connection was rejected.
  */
 import IORedis from "ioredis";
+import { getKeyPrefix } from "@/lib/redis-namespace";
 
 const NONCE_TTL_SEC = 600; // 10 minutes
 
@@ -23,7 +24,11 @@ let redis: IORedis | null = null;
 function getRedis(): IORedis {
   if (!redis) {
     const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-    redis = new IORedis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
+    redis = new IORedis(url, {
+      maxRetriesPerRequest: 1,
+      lazyConnect: true,
+      keyPrefix: getKeyPrefix(),
+    });
     redis.on("error", (err: Error) => {
       console.error("[oauth-state] Redis connection error:", err.message);
     });

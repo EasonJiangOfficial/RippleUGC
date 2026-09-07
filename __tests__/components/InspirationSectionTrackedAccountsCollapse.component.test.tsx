@@ -96,7 +96,16 @@ describe("InspirationSection — Tracked Accounts collapse", () => {
 
     // Wait for the tracked-accounts list to render.
     await waitFor(() => {
-      expect(screen.getByText("Tracked Creators")).toBeTruthy();
+      // ⚠️ PROBE CHANGED 2026-08-31. This waited on the "Tracked Creators"
+      // heading, which is NOT what this file tests. That heading belongs to
+      // the MANUAL sources block; this fixture seeds deal-mate sources, which
+      // render under "Same-UGC Deal Creators". The heading only appeared at
+      // all because it used to render unconditionally, above an empty-state
+      // line - the exact redundancy the owner removed ("remove this subtext
+      // on the inspiration card"). Waiting on a real pill tests what the name
+      // of this file says it tests, and no longer breaks when an unrelated
+      // heading moves.
+      expect(pillUsernames().length).toBeGreaterThan(0);
     });
 
     // Exactly the first 5 pills are shown.
@@ -115,7 +124,16 @@ describe("InspirationSection — Tracked Accounts collapse", () => {
   it("reveals every account on Show more and re-collapses on Show less", async () => {
     render(<InspirationSection campaignId="camp_1" />);
     await waitFor(() => {
-      expect(screen.getByText("Tracked Creators")).toBeTruthy();
+      // ⚠️ PROBE CHANGED 2026-08-31. This waited on the "Tracked Creators"
+      // heading, which is NOT what this file tests. That heading belongs to
+      // the MANUAL sources block; this fixture seeds deal-mate sources, which
+      // render under "Same-UGC Deal Creators". The heading only appeared at
+      // all because it used to render unconditionally, above an empty-state
+      // line - the exact redundancy the owner removed ("remove this subtext
+      // on the inspiration card"). Waiting on a real pill tests what the name
+      // of this file says it tests, and no longer breaks when an unrelated
+      // heading moves.
+      expect(pillUsernames().length).toBeGreaterThan(0);
     });
 
     fireEvent.click(screen.getByRole("button", { name: /show 3 more/i }));
@@ -156,7 +174,16 @@ describe("InspirationSection — Tracked Accounts collapse", () => {
     });
     render(<InspirationSection campaignId="camp_1" />);
     await waitFor(() => {
-      expect(screen.getByText("Tracked Creators")).toBeTruthy();
+      // ⚠️ PROBE CHANGED 2026-08-31. This waited on the "Tracked Creators"
+      // heading, which is NOT what this file tests. That heading belongs to
+      // the MANUAL sources block; this fixture seeds deal-mate sources, which
+      // render under "Same-UGC Deal Creators". The heading only appeared at
+      // all because it used to render unconditionally, above an empty-state
+      // line - the exact redundancy the owner removed ("remove this subtext
+      // on the inspiration card"). Waiting on a real pill tests what the name
+      // of this file says it tests, and no longer breaks when an unrelated
+      // heading moves.
+      expect(pillUsernames().length).toBeGreaterThan(0);
     });
     expect(pillUsernames()).toHaveLength(4);
     expect(screen.queryByRole("button", { name: /show more|show \d+ more|show less/i })).toBeNull();

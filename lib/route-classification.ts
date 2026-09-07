@@ -25,9 +25,11 @@ export interface RouteClassification {
   isOnboarding: boolean;
   isPortfolioMaker: boolean;
   /**
-   * `/portfolio` and `/portfolio/[id]/keep` — the public payment relay
+   * `/portfolio` and `/portfolio/[id]/keep` — the public keep-it-live relay
    * reached from a deployed static portfolio's "Keep this site live"
-   * button. Visitors are almost always not logged into Ripple.
+   * button. Visitors are almost always not logged into Ripple. (It was a
+   * PAYMENT relay until 2026-08-08; the portfolio is free now and the relay
+   * only confirms ownership.)
    */
   isPortfolioRelay: boolean;
   /**
@@ -120,7 +122,7 @@ export function classifyRoute(pathname: string): RouteClassification {
   // public, no-login tool, but a logged-in creator should see it inside
   // the normal app shell.
   const isPortfolioMaker = pathname.startsWith("/portfolio-maker");
-  // The /portfolio/ namespace currently only contains the public payment
+  // The /portfolio/ namespace currently only contains the public keep-it-live
   // relay `/portfolio/[id]/keep`. The trailing "/" disambiguates from
   // /portfolio-maker so the prefix match can never collide. Any future
   // /portfolio/* route that needs auth must opt in explicitly (server-side
@@ -162,6 +164,14 @@ export function classifyRoute(pathname: string): RouteClassification {
   // callbackUrl back here, so skipping AppLayout's bare-/login push loses
   // nothing.
   const isBecomeEditor = pathname === "/become-editor";
+  // The public EDITOR PITCH page — the marketing front door that
+  // /become-editor's application step is not. Public + shell-less: its whole
+  // audience is logged-out video editors. It deliberately lives at the PLURAL
+  // /editors (outward-facing, like /creators/*) because middleware.ts confines
+  // the singular /editor surface to accounts that already hold an editor seat;
+  // its gate matches only "/editor" exactly or "/editor/", so this path is
+  // untouched by it.
+  const isEditorsPitch = pathname === "/editors";
   // The /fable design showcase (parallel landing rebuild by Claude Fable 5)
   // and its /fable/guide making-of page: public marketing surfaces, always
   // shell-less (they carry their own nav + footer).
@@ -203,7 +213,8 @@ export function classifyRoute(pathname: string): RouteClassification {
     isFableShowcase ||
     isPublicReview ||
     isEnableCreatorBridge ||
-    isBecomeEditor;
+    isBecomeEditor ||
+    isEditorsPitch;
 
   return {
     isPublicPage,

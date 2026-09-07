@@ -36,6 +36,7 @@ import {
   notifyPayoutSent,
   notifyPayoutConfirmed,
   notifyPayoutFailed,
+  notifyPayoutInfoReminder,
 } from "@/lib/notification-service";
 
 function createdData(): {
@@ -103,12 +104,12 @@ describe("formatAmount — currency + rounding", () => {
 // ─── notifyPayoutSent ───────────────────────────────────────────────────────
 
 describe("notifyPayoutSent", () => {
-  it("uses PAYOUT_SENT type + the creator earnings link by default", async () => {
+  it("uses PAYOUT_SENT type + the finances link by default", async () => {
     await notifyPayoutSent({ userId: "u1", amount: 25, brandName: "Acme" });
     const d = createdData();
     expect(d.type).toBe("PAYOUT_SENT");
     expect(d.title).toBe("Payout on the way");
-    expect(d.linkUrl).toBe("/creator/earnings");
+    expect(d.linkUrl).toBe("/finances");
     expect(d.body).toContain("Acme");
   });
 
@@ -132,7 +133,7 @@ describe("notifyPayoutConfirmed", () => {
     expect(d.type).toBe("PAYOUT_CONFIRMED");
     expect(d.title).toBe("Payout delivered");
     expect(d.body).toContain("has been delivered");
-    expect(d.linkUrl).toBe("/creator/earnings");
+    expect(d.linkUrl).toBe("/finances");
   });
 });
 
@@ -172,5 +173,31 @@ describe("notifyPayoutFailed", () => {
     const result = await notifyPayoutFailed({ userId: "u1", amount: 25 });
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/deadlock/);
+  });
+});
+
+describe("notifyPayoutInfoReminder", () => {
+  it("writes PAYOUT_INFO_REMINDER with the brand + amount and the given dedupeKey", async () => {
+    await notifyPayoutInfoReminder({
+      userId: "cr-1",
+      brandName: "Acme",
+      amount: 40,
+      currency: "USD",
+      linkUrl: "/campaigns/c1",
+      dedupeKey: "payout-info-remind:PAYMENT:pay-1",
+    });
+    const data = createdData() as {
+      type: string;
+      title: string;
+      body: string;
+      linkUrl?: string;
+      dedupeKey?: string;
+    };
+    expect(data.type).toBe("PAYOUT_INFO_REMINDER");
+    expect(data.title).toBe("Add your payout details");
+    expect(data.body).toContain("Acme");
+    expect(data.body).toContain("$40.00");
+    expect(data.linkUrl).toBe("/campaigns/c1");
+    expect(data.dedupeKey).toBe("payout-info-remind:PAYMENT:pay-1");
   });
 });

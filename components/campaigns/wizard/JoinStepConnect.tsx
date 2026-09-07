@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Step 5 — Connect accounts (JOIN wizard, INLINE connect).
+ * Step 6 — Connect accounts (JOIN wizard, INLINE connect).
  *
  * The join wizard commits NOTHING until Finish (no campaign row exists during
  * the wizard), so this step connects accounts at the ACCOUNT LEVEL — the exact
@@ -17,6 +17,34 @@
  * `returnUrl` so the callback lands the creator back on /campaigns/join?master=
  * — the parent restores step 5 + edits + connected-platform state from
  * sessionStorage.
+ *
+ * WHAT THIS STEP SHOWS, AND WHY (owner report 2026-08: "I tried to add a new
+ * campaign and when I got to the connect account section, it loaded accounts
+ * from other campaigns for some reason" — four Instagram handles listed under a
+ * green "Connected" chip on a campaign that did not exist yet).
+ *
+ * The list IS the creator's whole /api/accounts list, and that is correct: a
+ * creator genuinely needs to choose which of their existing accounts a new
+ * campaign posts from, and scoping the list to "already attached to THIS
+ * campaign" would render it empty and useless on the only path that matters (a
+ * brand-new replica has no accounts). What was wrong was the LABELLING and the
+ * silence: the card implied attachment that had not happened and offered no way
+ * to choose, while the finish-commit quietly attached whatever orphan its
+ * platform heuristic happened to land on.
+ *
+ * So the list is now an explicit PICK, with three visually distinct states:
+ *   - picked          → "Attaches on finish"; its id rides in the finish body
+ *                       as `connectedAccountIds` and the server attaches THAT
+ *                       account (re-fetched under a `userId` fence).
+ *   - free, unpicked  → "Use here". Owned by the creator, posting for
+ *                       nothing, one click from being picked.
+ *   - bound elsewhere → "On <campaign>". NOT selectable, because
+ *                       attachWizardConnectedAccounts refuses to steal an
+ *                       account off another campaign — so offering it would be
+ *                       a promise the commit cannot keep.
+ * A brand-new campaign therefore starts with NOTHING ticked, which is the
+ * truth, and one account per platform can be ticked, matching the server's
+ * one-active-account-per-platform-per-campaign rule.
  *
  * Connecting stays OPTIONAL: "Continue" advances with or without any account
  * (identical to the old placeholder step's behaviour). A secondary line makes
@@ -53,6 +81,16 @@ interface AccountRow {
   readonly id: string;
   readonly platform: string;
   readonly username: string;
+  /**
+   * The campaign this account ALREADY posts for, or null when it is free.
+   * Load-bearing: the finish-commit will NEVER move an account off another
+   * campaign (attachWizardConnectedAccounts' never-steal invariant), so a bound
+   * account has to render as unavailable rather than as one of "your accounts
+   * for this campaign".
+   */
+  readonly campaignId: string | null;
+  /** That campaign's name, when the payload carried it (else null). */
+  readonly campaignName: string | null;
 }
 
 const POLL_INTERVAL_MS = 1_500;
@@ -67,17 +105,46 @@ const PLATFORMS: readonly WizardPlatform[] = [
   "facebook",
 ];
 
-/** Narrow the /api/accounts payload down to the fields this step renders. */
+/**
+ * Narrow the /api/accounts payload down to the fields this step renders,
+ * INCLUDING the campaign each account is already bound to. That last field is
+ * the whole point: /api/accounts returns the creator's ENTIRE account list, and
+ * without `campaignId` this step cannot tell "free, and this campaign can adopt
+ * it" apart from "already posting for another campaign" — which is exactly the
+ * conflation the owner hit ("it loaded accounts from other campaigns").
+ */
 function parseAccounts(raw: unknown): readonly AccountRow[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (a): a is AccountRow =>
-      typeof a === "object" &&
-      a !== null &&
-      typeof (a as AccountRow).id === "string" &&
-      typeof (a as AccountRow).platform === "string" &&
-      typeof (a as AccountRow).username === "string",
-  );
+  const rows: AccountRow[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const a = entry as Record<string, unknown>;
+    if (
+      typeof a.id !== "string" ||
+      typeof a.platform !== "string" ||
+      typeof a.username !== "string"
+    ) {
+      continue;
+    }
+    const campaignId =
+      typeof a.campaignId === "string" && a.campaignId !== "" ? a.campaignId : null;
+    const campaign = a.campaign as { name?: unknown } | null | undefined;
+    const campaignName =
+      campaign !== null &&
+      typeof campaign === "object" &&
+      typeof campaign.name === "string" &&
+      campaign.name !== ""
+        ? campaign.name
+        : null;
+    rows.push({
+      id: a.id,
+      platform: a.platform,
+      username: a.username,
+      campaignId,
+      campaignName,
+    });
+  }
+  return rows;
 }
 
 /** Map an OAuth `?error=<code>` return into a creator-facing connect message. */
@@ -218,6 +285,20 @@ export interface JoinStepConnectProps {
   readonly onPersistBeforeRedirect: () => void;
   /** Report a platform the creator has connected (drives finish-time attach). */
   readonly onPlatformConnected: (platform: WizardPlatform) => void;
+  /**
+   * Accounts the joiner had ticked before an OAuth round-trip unloaded the
+   * page, restored from the wizard's sessionStorage snapshot. Empty/absent on a
+   * fresh entry.
+   */
+  readonly initialSelectedAccountIds?: readonly string[];
+  /**
+   * Report the accounts the joiner has ticked — "post this campaign from
+   * these". Sent verbatim as `connectedAccountIds` in the finish-commit body,
+   * where the server re-fetches each id under a `userId` fence before attaching
+   * (it can never adopt someone else's account, and never steals one that is
+   * live on another campaign).
+   */
+  readonly onSelectedAccountIdsChange: (ids: readonly string[]) => void;
   readonly onNext: () => void;
   readonly onBack: () => void;
 }
@@ -231,10 +312,19 @@ export function JoinStepConnect({
   initialNotice,
   onPersistBeforeRedirect,
   onPlatformConnected,
+  initialSelectedAccountIds,
+  onSelectedAccountIdsChange,
   onNext,
   onBack,
 }: JoinStepConnectProps) {
   const [accounts, setAccounts] = useState<readonly AccountRow[]>([]);
+  // The accounts the joiner has TICKED for this campaign. Empty is the honest
+  // default: nothing is attached to a campaign that does not exist yet, so an
+  // account only becomes "attaches on finish" once the creator says so (or once
+  // they connect a brand-new one right here, which auto-ticks below).
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
+    () => new Set(initialSelectedAccountIds ?? []),
+  );
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(() =>
     connectErrorMessage(initialError, initialErrorPlatform, initialErrorDetail),
@@ -283,6 +373,18 @@ export function JoinStepConnect({
   // calls the current parent handler without re-subscribing on every render.
   const onPlatformConnectedRef = useRef(onPlatformConnected);
   onPlatformConnectedRef.current = onPlatformConnected;
+  const onSelectedAccountIdsChangeRef = useRef(onSelectedAccountIdsChange);
+  onSelectedAccountIdsChangeRef.current = onSelectedAccountIdsChange;
+  // Mirror of `selectedIds` read synchronously by the poll + toggle handler,
+  // which must never see a stale render's set.
+  const selectedIdsRef = useRef<ReadonlySet<string>>(selectedIds);
+
+  /** Set the ticked accounts, mirror them into the ref, and report upward. */
+  const commitSelection = useCallback((next: ReadonlySet<string>) => {
+    selectedIdsRef.current = next;
+    if (isMountedRef.current) setSelectedIds(next);
+    onSelectedAccountIdsChangeRef.current(Array.from(next));
+  }, []);
 
   const refreshAccounts = useCallback(async (): Promise<
     readonly AccountRow[]
@@ -293,11 +395,88 @@ export function JoinStepConnect({
       const next = parseAccounts(await res.json());
       accountsRef.current = next;
       if (isMountedRef.current) setAccounts(next);
+      // PRUNE: a ticked account that has since been disconnected, or picked up
+      // by another campaign, can no longer attach here — the server would
+      // refuse it and report bound_elsewhere. Drop it rather than keep showing
+      // a promise the commit will not honour. Only ever removes ids (every id
+      // in the set originally came from this list), so a restored selection
+      // survives as long as its accounts are still free.
+      const claimable = new Set(
+        next.filter((a) => a.campaignId === null).map((a) => a.id),
+      );
+      const pruned = new Set(
+        Array.from(selectedIdsRef.current).filter((id) => claimable.has(id)),
+      );
+      if (pruned.size !== selectedIdsRef.current.size) commitSelection(pruned);
       return next;
     } catch {
       return [];
     }
-  }, []);
+  }, [commitSelection]);
+
+  /**
+   * Tick the account this platform just gained. `snapshotIds` is the
+   * pre-connect id baseline: an id that is NOT in it is the account the creator
+   * just linked, so it is ticked outright. When there is no baseline (a
+   * same-tab redirect unloaded the page, so nothing survived to diff against —
+   * pass null) or the diff finds nothing new (a re-auth reused an existing
+   * row), fall back to the newest FREE account on that platform, but ONLY when
+   * the creator has not already chosen one there — never silently override an
+   * explicit tick.
+   */
+  const autoSelectForPlatform = useCallback(
+    (
+      list: readonly AccountRow[],
+      platform: WizardPlatform,
+      /** null = no baseline survived (same-tab redirect) — fill an EMPTY slot only. */
+      snapshotIds: ReadonlySet<string> | null,
+    ) => {
+      const free = list.filter(
+        (a) =>
+          a.platform.toUpperCase() === platform.toUpperCase() &&
+          a.campaignId === null,
+      );
+      if (free.length === 0) return;
+      // /api/accounts is ordered createdAt desc, so index 0 is the newest.
+      const fresh = snapshotIds
+        ? free.find((a) => !snapshotIds.has(a.id))
+        : undefined;
+      const alreadyChosen = free.some((a) => selectedIdsRef.current.has(a.id));
+      const pick = fresh ?? (alreadyChosen ? null : free[0]);
+      if (!pick || selectedIdsRef.current.has(pick.id)) return;
+      // ONE ACCOUNT PER PLATFORM PER CAMPAIGN — mirror the server's occupied
+      // slot rule by replacing any prior pick on this platform.
+      const next = new Set(selectedIdsRef.current);
+      for (const other of free) next.delete(other.id);
+      next.add(pick.id);
+      commitSelection(next);
+    },
+    [commitSelection],
+  );
+
+  /**
+   * Toggle one account. A bound-elsewhere account is NOT selectable — the
+   * commit would refuse to move it — and picking a second account on a platform
+   * replaces the first, because a campaign posts from one account per platform.
+   */
+  const toggleAccount = useCallback(
+    (account: AccountRow) => {
+      if (account.campaignId !== null) return;
+      const next = new Set(selectedIdsRef.current);
+      if (next.has(account.id)) {
+        next.delete(account.id);
+      } else {
+        for (const other of accountsRef.current) {
+          if (other.platform.toUpperCase() === account.platform.toUpperCase()) {
+            next.delete(other.id);
+          }
+        }
+        next.add(account.id);
+      }
+      commitSelection(next);
+    },
+    [commitSelection],
+  );
 
   // True IFF the in-flight attempt's OAuth popup is still open. A null handle
   // means same-tab / no-popup mode (treated as "not open"); an unreadable handle
@@ -346,6 +525,16 @@ export function JoinStepConnect({
       const preBaseline = baselineIdsRef.current;
       const refreshed = await refreshAccounts();
       const snapshotIds = preBaseline ?? new Set(refreshed.map((a) => a.id));
+      // SAME-TAB RESTORE: the OAuth redirect unloaded the page, so there is no
+      // pre-connect baseline and the account was already upserted before we got
+      // back — the id-diff below can never name it, and this poll will grind
+      // its full budget without ever firing `done`. Fill the slot NOW from the
+      // newest FREE account on the platform the creator just connected (and
+      // only when they have not already picked one there), so the account they
+      // just linked is the one the finish attaches.
+      if (platform && preBaseline === null) {
+        autoSelectForPlatform(refreshed, platform, null);
+      }
       for (let i = 0; i < POLL_MAX_ATTEMPTS; i++) {
         await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(
           () => {},
@@ -359,7 +548,14 @@ export function JoinStepConnect({
             )
           : next.length > snapshotIds.size;
         if (done) {
-          if (platform) onPlatformConnectedRef.current(platform);
+          if (platform) {
+            onPlatformConnectedRef.current(platform);
+            // Tick the account this connect produced. Connecting an account
+            // right here IS the creator saying "use this one", so it should not
+            // also need a click — but everything ELSE in the list stays
+            // untouched, which is the whole distinction the old card blurred.
+            autoSelectForPlatform(next, platform, snapshotIds);
+          }
           break;
         }
         await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
@@ -383,7 +579,7 @@ export function JoinStepConnect({
         closeWatchRef.current = null;
       }
     }
-  }, [refreshAccounts, isPopupOpen]);
+  }, [refreshAccounts, isPopupOpen, autoSelectForPlatform]);
 
   // Mount: reconcile PFM (covers hosted-success connects + a same-tab redirect
   // that resumed back into the wizard), then show what's connected.
@@ -694,6 +890,15 @@ export function JoinStepConnect({
     const { title, icon, buttonClass } = CARD_META[platform];
     const linked = byPlatform(platform);
     const busy = connecting === platform;
+    // THE DISTINCTION THIS CARD EXISTS TO MAKE (owner report 2026-08). Three
+    // states, never conflated again:
+    //   picked   — ticked here → the finish-commit attaches it to THIS campaign
+    //   free     — the creator owns it, nothing is posting from it, one click
+    //              away from being picked
+    //   inUse    — already posting for ANOTHER campaign; the commit refuses to
+    //              move it (never-steal), so it is shown and NOT selectable
+    const picked = linked.filter((a) => selectedIds.has(a.id));
+    const inUse = linked.filter((a) => a.campaignId !== null);
     return (
       <motion.div key={platform} variants={stepItemVariants}>
         <Card className="p-5 h-full flex flex-col">
@@ -704,25 +909,80 @@ export function JoinStepConnect({
               </div>
               <h3 className="font-semibold text-themed">{title}</h3>
             </div>
-            {linked.length > 0 && (
+            {/* Only ever claims what the commit will actually do. The old chip
+                said "Connected" whenever the creator owned ANY account on this
+                platform — including ones posting for other deals — which
+                read as "attached to this deal" and was never true. */}
+            {picked.length > 0 && (
               <span className="flex items-center gap-1 text-xs text-[var(--color-success)] font-medium">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Connected
+                <CheckCircle2 className="h-3.5 w-3.5" /> Attaches on finish
               </span>
             )}
           </div>
           <div className="flex-1 space-y-2">
-            {linked.map((a) => (
-              <div
-                key={a.id}
-                className="p-3 rounded-xl surface-secondary border border-themed flex items-center gap-2"
-              >
-                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-success)]" />
-                <span className="text-sm text-themed-muted">{formatHandle(a.username)}</span>
-              </div>
-            ))}
+            {linked.map((a) => {
+              const boundElsewhere = a.campaignId !== null;
+              const isPicked = selectedIds.has(a.id);
+              if (boundElsewhere) {
+                return (
+                  <div
+                    key={a.id}
+                    data-testid={`account-in-use-${a.id}`}
+                    className="p-3 rounded-xl surface-secondary border border-themed flex flex-wrap items-center gap-x-2 gap-y-1 opacity-70"
+                  >
+                    <div className="w-1.5 h-1.5 rounded-full bg-[var(--glass-text-dim)]" />
+                    <span className="text-sm text-themed-muted">
+                      {formatHandle(a.username)}
+                    </span>
+                    <span className="ml-auto text-xs text-themed-dim">
+                      On {a.campaignName ?? "another deal"}
+                    </span>
+                  </div>
+                );
+              }
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isPicked}
+                  onClick={() => toggleAccount(a)}
+                  className={`w-full p-3 rounded-xl surface-secondary border text-left flex flex-wrap items-center gap-x-2 gap-y-1 transition-colors ${
+                    isPicked
+                      ? "border-[var(--color-success)]"
+                      : "border-themed hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <div
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isPicked
+                        ? "bg-[var(--color-success)]"
+                        : "bg-[var(--glass-text-dim)]"
+                    }`}
+                  />
+                  <span className="text-sm text-themed-muted">
+                    {formatHandle(a.username)}
+                  </span>
+                  {/* Deliberately NOT the same string as the card chip above:
+                      the chip is the platform's verdict, this is one row's
+                      state, and two identical labels made "which of these four
+                      is actually going to attach?" unanswerable at a glance —
+                      the original complaint. */}
+                  <span className="ml-auto text-xs text-themed-dim">
+                    {isPicked ? "Will attach" : "Use here"}
+                  </span>
+                </button>
+              );
+            })}
             {linked.length === 0 && !busy && (
               <p className="text-sm text-themed-dim">
                 Connect the {title} account this UGC deal posts from.
+              </p>
+            )}
+            {linked.length > 0 && inUse.length === linked.length && !busy && (
+              <p className="text-sm text-themed-dim">
+                Every {title} account you have is already posting for another
+                deal. Connect another one to use it here.
               </p>
             )}
             {busy && (
@@ -753,9 +1013,9 @@ export function JoinStepConnect({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Share2}
-        kicker="Step 5"
+        kicker="Step 6"
         title="Connect accounts"
-        sub="Link the accounts this UGC deal posts from. Connect now and they attach to your UGC deal the moment you finish, or skip and connect later."
+        sub="Pick which of your accounts this deal posts from, or connect a new one. Only the accounts you pick here attach when you finish. Anything already posting for another deal stays where it is."
       />
 
       {errorMsg && (
@@ -800,8 +1060,9 @@ export function JoinStepConnect({
       </div>
 
       <p className="mt-4 text-xs text-themed-dim">
-        Connecting is optional. You can add or remove accounts anytime later
-        from the UGC deal page.
+        Picking is optional: you can add or remove accounts anytime later from
+        the UGC deal page. Nothing here is attached until you finish, and an
+        account posting for another deal is never moved.
       </p>
 
       {/* While a desktop-popup connect is in flight the opener stays

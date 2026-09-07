@@ -3,7 +3,14 @@
  * Component tests for the unified creator leaderboard
  * (`components/leaderboard/CreatorLeaderboard.tsx` — formerly
  * TopFiveLeaderboard) and its shared all-creators rows
- * (`components/leaderboard/RankedCreatorRows.tsx`). Covers:
+ * (`components/leaderboard/RankedCreatorRows.tsx`).
+ *
+ * IDENTITY CONTRACT (owner, 2026-08, correcting #1265): a leaderboard entry is
+ * AVATAR + NAME and nothing else. The @handle assertions in this file were
+ * INVERTED, not deleted, when the handle list came out; the avatar itself is
+ * pinned by `./identity-visuals.test.tsx` (the renamed, inverted #1265 guard).
+ *
+ * Covers:
  *
  * CARD view (the original coverage, preserved):
  *   - top-5 cap: a 10-row payload renders exactly FIVE cards, views-ranked.
@@ -11,8 +18,7 @@
  *     chip; data-rank attributes drive the assertions.
  *   - "Most Videos" toggle re-sorts CLIENT-side (no refetch): a row outside
  *     the views top-5 surfaces when it leads on videos.
- *   - per-platform @handles render NOWHERE (INVERTED 2026-08-08 — see below);
- *     a payload carrying accounts must surface no chip at all.
+ *   - NO per-platform @handles render, even when the payload carries them.
  *   - empty roster → empty state; short roster (3) → 3 cards.
  *   - money-free: no "$" anywhere in the rendered card DOM.
  *   - `onSelect` fires with the card's creatorId.
@@ -31,19 +37,6 @@
  *   - present → one control per CARD and per ROW, labeled per creator, firing
  *     `onViewAs` WITHOUT the primary `onSelect`, and never nested inside the
  *     card/row button.
- *
- * INVERSION NOTE (2026-08-08). PR #1265 read the owner's "on leaderboard can
- * you remove the visuals for the user names, looks hella ugly" as "remove the
- * avatars" and shipped that to production. The owner corrected it: "for the
- * profile picture on the leaderboard why did you remove the profile picture, I
- * only wanted the usernames removed." So the contract flipped: the AVATAR is
- * back on every surface, and the per-platform @handle LIST is what must never
- * render. The three @handle assertions in this file were INVERTED rather than
- * deleted, and the FACEBOOK-tint fall-through guard was RE-HOMED to
- * `__tests__/components/BrandTopCreators.component.test.tsx` (the surface that
- * still renders a tinted platform chip) so the bug it caught stays caught. The
- * positive avatar contract lives in
- * `components/leaderboard/__tests__/avatar-not-handles.test.tsx`.
  *
  * framer-motion (via GlassCard) is mocked; the real component logic runs.
  */
@@ -202,13 +195,17 @@ describe("CreatorLeaderboard · Most Views / Most Videos toggle", () => {
   });
 });
 
-describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
-  // INVERTED (was: "renders per-platform @handles on cards that carry
-  // accounts"). PR #1265 removed the AVATAR when the owner had asked for the
-  // USERNAMES to go — "I only wanted the usernames removed". The @handle list
-  // is now the thing that must NOT render; the avatar is back. See
-  // components/leaderboard/__tests__/avatar-not-handles.test.tsx.
-  it("renders NO @handle chips on cards, even when the payload carries accounts", () => {
+describe("CreatorLeaderboard · identity + money-freedom + selection", () => {
+  /**
+   * INVERTED 2026-08. This used to assert the opposite ("renders per-platform
+   * @handles on cards that carry accounts"). The owner, correcting the first
+   * pass verbatim: "for the profile picture on the leaderboard why did you
+   * remove the profile picture, I only wanted the usernames removed." A
+   * creator with seven connected accounts stacked seven @handle lines per
+   * card; identity is now the avatar + the name, full stop. The payload still
+   * carries `accounts` (type assignability) — the cards simply ignore it.
+   */
+  it("renders NO @handles on cards, even when the payload carries accounts", () => {
     const rowsWithHandles = [
       entry(1, {
         accounts: [
@@ -218,15 +215,15 @@ describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
       }),
       entry(2),
     ];
-    const { container } = render(<CreatorLeaderboard entries={rowsWithHandles} />);
+    const { container } = render(
+      <CreatorLeaderboard entries={rowsWithHandles} />,
+    );
     expect(screen.queryByText("@alice.ig")).toBeNull();
     expect(screen.queryByText("@alice.tt")).toBeNull();
     expect(screen.queryAllByText(/^@/)).toHaveLength(0);
-    // …and the usernames don't survive under any other guise (href, label).
-    expect(container.innerHTML).not.toContain("alice.ig");
-    expect(container.innerHTML).not.toContain("alice.tt");
-    // Identity is still there: name (+ the restored avatar fallback initial).
-    expect(screen.getByText("Creator 1")).toBeTruthy();
+    // The NAME survives as the identity, and no dangling link is left behind.
+    expect(within(cards()[0]).getByText("Creator 1")).toBeTruthy();
+    expect(container.querySelectorAll("a")).toHaveLength(0);
   });
 
   it("tolerates rows without an accounts key (optional field)", () => {
@@ -235,26 +232,16 @@ describe("CreatorLeaderboard · handles + money-freedom + selection", () => {
     expect(cards()).toHaveLength(1);
   });
 
-  // INVERTED + RE-HOMED (was: "renders a FACEBOOK handle chip in FB blue (no
-  // YouTube fall-through)"). The leaderboard renders no handle chip at all
-  // now, so the FB-tint fall-through bug can no longer FAIL here — a guard
-  // that cannot fail is worse than no guard. The tint assertion moved to the
-  // surface that still renders a tinted platform chip: see
-  // `__tests__/components/BrandTopCreators.component.test.tsx`
-  // ("handle chip tints — re-homed from the leaderboard"), which pins
-  // BrandTopCreatorsSection's `accountChipParts` FACEBOOK branch. What stays
-  // HERE is the inverse: a FACEBOOK account must not surface any chip.
-  it("renders NO chip for a FACEBOOK account (tint guard re-homed to BrandTopCreators)", () => {
-    const rows = [
-      entry(1, {
-        accounts: [{ platform: "FACEBOOK", username: "alice.fb" }],
-      }),
-    ];
-    const { container } = render(<CreatorLeaderboard entries={rows} />);
-    expect(screen.queryByText("@alice.fb")).toBeNull();
-    expect(container.innerHTML).not.toContain("alice.fb");
-    expect(container.innerHTML).not.toContain("chart-facebook");
-  });
+  /**
+   * The FACEBOOK-tint guard that used to live here ("renders a FACEBOOK handle
+   * chip in FB blue (no YouTube fall-through)") was RE-HOMED, not deleted:
+   * the leaderboard no longer renders handle chips at all, so the guard would
+   * have become unfailable here. It now watches the surviving platform-tinted
+   * handle chip on the brand dashboard's Top Creators list — see
+   * `__tests__/components/BrandTopCreators.component.test.tsx`
+   * ("FACEBOOK chip is FB blue, never the YouTube tint"). The fall-through bug
+   * it caught stays caught.
+   */
 
   it("renders NO money anywhere on the cards", () => {
     const { container } = render(<CreatorLeaderboard entries={TEN} />);
@@ -317,7 +304,27 @@ describe("CreatorLeaderboard · Top 5 / All creators view toggle", () => {
 });
 
 describe("CreatorLeaderboard · all-creators medal rows", () => {
-  it("keeps the podium data-medal semantics; only #1 gets the amber 'top' hue", () => {
+  /**
+   * INVERTED (2026-08, the student/team leaderboard parity lane), NOT deleted.
+   *
+   * This asserted `badges[0].className).toContain("amber")` — the row chip's
+   * `border-amber-400 bg-amber-400 text-white`, which is exactly why
+   * RankedCreatorRows.tsx sat on the hardcoded-palette allowlist. The chip is
+   * now the SHARED `RankBadge` in components/leaderboard/shared.tsx (one
+   * implementation for the team rows AND the creator-facing member view, which
+   * used to fork it into emoji medals), and its "top" accent is the
+   * `--color-warning` TOKEN, so it re-themes for Day/Night.
+   *
+   * Everything else this test guarded is UNCHANGED and still asserted: the
+   * podium data-medal semantics, #2/#3 staying neutral, plain chips past the
+   * podium. Only the pigment claim flipped — and it flipped to its opposite
+   * (raw amber is now FORBIDDEN here), so the guard still has teeth.
+   *
+   * NOTE the CARD view above (`top5-rank-chip`) still legitimately asserts
+   * amber: `CreatorLeaderboard.tsx` was NOT converted by that lane and remains
+   * on the allowlist. Converting it is a separate piece of work.
+   */
+  it("keeps the podium data-medal semantics; only #1 gets the TOKEN 'top' hue", () => {
     render(<CreatorLeaderboard entries={TEN} showAllCreatorsView />);
     switchToAllCreators();
 
@@ -327,25 +334,28 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
     expect(badges[0].getAttribute("data-medal")).toBe("gold");
     expect(badges[1].getAttribute("data-medal")).toBe("silver");
     expect(badges[2].getAttribute("data-medal")).toBe("bronze");
-    // …but only #1 keeps the deliberate amber "top" hue; #2/#3 are neutralized
-    // (off-palette silver/bronze tints dropped for the single blue identity).
-    expect(badges[0].className).toContain("amber");
+    // …and only #1 keeps the deliberate "top" hue — now the semantic token,
+    // never the raw palette class it used to be.
+    expect(badges[0].className).toContain("--color-warning");
+    expect(badges[0].className).not.toContain("amber");
     expect(badges[1].className).not.toContain("slate");
-    expect(badges[1].className).not.toContain("amber");
+    expect(badges[1].className).not.toContain("--color-warning");
     expect(badges[2].className).not.toContain("orange");
-    expect(badges[2].className).not.toContain("amber");
+    expect(badges[2].className).not.toContain("--color-warning");
+    // No chip anywhere in this view may carry a raw palette pigment again.
+    for (const badge of badges) expect(badge.className).not.toContain("amber");
     // Plain numbered chips beyond the podium.
     for (const plain of badges.slice(3)) {
       expect(plain.getAttribute("data-medal")).toBeNull();
-      expect(plain.className).not.toContain("amber");
+      expect(plain.className).not.toContain("--color-warning");
       expect(plain.className).not.toContain("orange");
     }
     expect(badges[3].textContent).toBe("4");
   });
 
-  // INVERTED (was: "renders @handles on rows that carry accounts (at any
-  // depth)"). Same correction as the card view — the USERNAME lines are what
-  // the owner asked to remove; the avatar is back.
+  // INVERTED 2026-08 alongside the card-view assertion above: the ROW view
+  // dropped its @handle list too (owner: "I only wanted the usernames
+  // removed"), so a handle must not surface at ANY depth.
   it("renders NO @handles on rows that carry accounts (at any depth)", () => {
     const withHandles = TEN.map((e, i) =>
       i === 7
@@ -357,15 +367,12 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
           }
         : e,
     );
-    const { container } = render(
-      <CreatorLeaderboard entries={withHandles} showAllCreatorsView />,
-    );
+    render(<CreatorLeaderboard entries={withHandles} showAllCreatorsView />);
     switchToAllCreators();
-    // No handle at ANY depth (row #8 here) — not just the top rows.
-    expect(screen.queryByText("@deep.row")).toBeNull();
-    expect(container.innerHTML).not.toContain("deep.row");
-    // The row itself still renders (this is handle removal, not row removal).
     expect(rows()).toHaveLength(10);
+    expect(screen.queryByText("@deep.row")).toBeNull();
+    // …and the deep row still shows its NAME.
+    expect(within(rows()[7]).getByText("Creator 8")).toBeTruthy();
   });
 
   it("collapses long rosters to 15 rows and expands via Show more", () => {
@@ -428,14 +435,12 @@ describe("CreatorLeaderboard · all-creators medal rows", () => {
     switchToAllCreators();
     expect(container.textContent).not.toContain("$");
     expect(container.textContent?.toLowerCase()).not.toContain("earn");
-    // No email-shaped TEXT NODE anywhere.
+    // No email-shaped TEXT NODE anywhere. Since the @handle chips left the
+    // rows (2026-08), there is now no legitimate "@" in this view AT ALL —
+    // which makes the email check strictly stronger than it was.
     expect(screen.queryByText(/\S+@\S+\.\S+/)).toBeNull();
-    // Stronger since the @handle chips left: NOTHING renders an "@" at all,
-    // so an email can't hide behind a "that's just a handle" exception.
-    // (`queryAllByText` — `getAllByText` THROWS on an empty match, which is
-    // exactly the state we now expect.)
-    expect(screen.queryAllByText(/@/)).toEqual([]);
-    expect(container.textContent ?? "").not.toContain("@");
+    expect(screen.queryAllByText(/@/)).toHaveLength(0);
+    expect(container.textContent).not.toContain("@");
   });
 });
 

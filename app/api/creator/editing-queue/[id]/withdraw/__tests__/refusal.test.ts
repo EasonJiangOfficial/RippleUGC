@@ -3,7 +3,7 @@
  * with no notice, so the refusal is the whole feature.
  */
 import { describe, it, expect } from "vitest";
-import { withdrawRefusal } from "../route";
+import { withdrawRefusal } from "@/lib/editing/withdraw-refusal";
 
 describe("withdrawRefusal", () => {
   it("allows a pull-back only from EDITING + NOT_STARTED + nothing delivered", () => {

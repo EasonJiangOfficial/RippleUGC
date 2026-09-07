@@ -241,17 +241,11 @@ const FIXTURES: Record<
       alertType: "EDITOR_QUEUE_BACKLOG",
     } as OrgTrendAlertDTO,
   },
-  va: {
-    linkedId: "va-id-1",
-    alert: {
-      ...BASE,
-      subjectKind: "va",
-      vaId: "va-id-1",
-      vaName: "Vera",
-      vaImage: null,
-      alertType: "VA_WARMUP_BACKLOG",
-    } as OrgTrendAlertDTO,
-  },
+  // TOMBSTONE (2026-08-08): a `va` fixture lived here (subjectKind "va",
+  // alertType VA_WARMUP_BACKLOG, linking to /brand|community/team/va/<id>).
+  // SUBJECT_KINDS is DERIVED from OrgTrendAlertDTO, so dropping the "va" arm of
+  // that union is what removes this case — the guard still fails if a fixture
+  // and a live subject kind ever drift apart.
   campaign: {
     linkedId: "creator-id-9",
     alert: {

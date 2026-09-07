@@ -32,30 +32,14 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+import { withdrawRefusal } from "@/lib/editing/withdraw-refusal";
+import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 
 type Params = { params: Promise<{ id: string }> };
 
-/** The reason a row cannot be pulled back, or `null` when it can. */
-export function withdrawRefusal(row: {
-  creativePhase: string;
-  editorState: string;
-  editedVideoId: string | null;
-}): string | null {
-  if (row.editedVideoId) {
-    return "Your editor already sent a cut back. Use it, ask for changes, or keep your original.";
-  }
-  if (row.creativePhase !== EDITOR_HOLD_PHASE) {
-    return "This post is not with your editor.";
-  }
-  if (row.editorState !== "NOT_STARTED") {
-    return "Your editor has already started on this, so it cannot be pulled back.";
-  }
-  return null;
-}
-
-export const POST = withJsonErrorBoundary<Params>(
+export const POST = routeHandler<Params>(
   "creator/editing-queue/withdraw",
   async (_req, { params }) => {
     const { userId, error } = await requireSession();
@@ -100,6 +84,21 @@ export const POST = withJsonErrorBoundary<Params>(
         editedByUserId: null,
         editStartedAt: null,
         editDoneAt: null,
+        // ═══ AND THE EDITOR'S CLOCKS STOP — editing-assignment-13 ═════════
+        //
+        // The hand-off ARMED `editClaimDueAt` (`handOffDeadlinePatch`); this
+        // reverses the hand-off, so it has to disarm it. It did not, and
+        // `runEditDeadlineSweep`'s `overdueDeadlineWhere` reads ONLY the clocks
+        // and the missed marker — not the phase — so 24h after a pull-back the
+        // sweep opened a CLAIM_TIMEOUT escalation against the editor (admin
+        // queue noise, blaming them for a post nobody held) and told the
+        // creator *"Your editor has not started X within 24 hours"* about a
+        // post they had taken back themselves.
+        //
+        // `finishDeadlinePatch()` is the ONE function that clears both clocks,
+        // shared with the pool delivery's attach (`attachDeliveredCutInTx`,
+        // lib/editor/requests.ts) — the sibling half of the same defect.
+        ...finishDeadlinePatch(),
       },
     });
     if (count === 0) {

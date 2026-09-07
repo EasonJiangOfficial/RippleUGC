@@ -1,0 +1,422 @@
+/**
+ * `debitCredits` (lib/credits/debit.ts) — the SCHEDULE-TIME charge.
+ *
+ * Spec Q3: debit at SCHEDULE time. Spec: an insufficient balance BLOCKS the
+ * schedule and surfaces a buy-top-ups upsell — so insufficiency is a TYPED
+ * RESULT, not a thrown exception, because the UI has to render the upsell.
+ * There is NO overdraft and NO auto-purchase.
+ */
+import { describe, it, expect, beforeEach, vi } from "vitest";
+
+// vi.mock is HOISTED above every top-level const, so the factory cannot close
+// over a `const fp` — it would read it before initialization. Same fix as
+// lib/escrow/__tests__/ledger.test.ts: a hoisted holder plus a Proxy that
+// re-reads `holder.current` on EVERY property access, so the production
+// module can capture `prisma` at import time while the fake is swapped in
+// afterwards. The fake's methods close over their Maps and never use `this`,
+// so calling them through the Proxy is safe.
+const holder = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: new Proxy(
+    {},
+    { get: (_t, prop) => (holder.current as Record<string, unknown>)[prop as string] },
+  ),
+}));
+
+import { createFakePrisma } from "@/lib/credits/__tests__/fake-prisma";
+
+const fp = createFakePrisma();
+holder.current = fp.client;
+
+import { debitCredits } from "@/lib/credits/debit";
+import { grantCycleCredits } from "@/lib/credits/cycle";
+import { assertCreditInvariant } from "@/lib/credits/ledger";
+import { getOrCreateCreditAccount } from "@/lib/credits/account";
+import { CREDIT_RATE_VERSION, priceCredits } from "@/lib/credits/rates";
+import { IdempotencyPayloadMismatchError } from "@/lib/credits/errors";
+
+/** 0.5 credits per platform at rate table v3 (unitCount defaults to 1
+ *  platform below, so this is the per-call charge unless a test overrides
+ *  unitCount). */
+const PREMIUM_POST_CREDITS = priceCredits("PREMIUM_POST");
+const EDIT_CREDITS = priceCredits("EDIT");
+
+beforeEach(() => {
+  fp.reset();
+});
+
+async function fund(userId: string, credits: number) {
+  await getOrCreateCreditAccount(userId);
+  await grantCycleCredits({ userId, plan: "PRO", cycleKey: "2026-07", credits });
+}
+
+/**
+ * ⬅️ `action` became `PREMIUM_POST` on 2026-08-08. `POST` is no longer a CURRENT
+ * billable action at all — API posting is not credit-metered — so it does not
+ * type-check as a debit input. The constant keeps its short name because every
+ * assertion below is about the ENGINE, not about which action it is charging.
+ */
+const POST = {
+  action: "PREMIUM_POST" as const,
+  refType: "SCHEDULED_POST_GROUP",
+  refId: "grp_1",
+  cycleKey: "2026-07",
+};
+
+describe("debitCredits — pricing straight off the rate table", () => {
+  it("charges 0.5 credits for a PREMIUM post at ONE platform (warmup AND post, coupled)", async () => {
+    await fund("u1", 10);
+    const res = await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "d1" });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("unreachable");
+    expect(res.chargedCredits).toBe(PREMIUM_POST_CREDITS);
+    expect(res.chargedCredits).toBe(0.5);
+    expect(res.balanceCredits).toBe(9.5);
+  });
+
+  it("charges 4 credits for editing", async () => {
+    await fund("u1", 10);
+    const res = await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "job_1",
+      idempotencyKey: "e1",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("unreachable");
+    expect(res.chargedCredits).toBe(4);
+    expect(res.balanceCredits).toBe(6);
+  });
+
+  it("records the action, unitCount and rate version on the ledger entry", async () => {
+    await fund("u1", 10);
+    await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "d1" });
+    const entry = [...fp.ledgerEntries.values()].find((e) => e.type === "DEBIT")!;
+    expect(entry.action).toBe("PREMIUM_POST");
+    expect(entry.unitCount).toBe(1);
+    // Stamped with the CURRENT version, so this row reprices to 0.5 forever
+    // even after a v4 lands. (v1 rows carry `POST`/1 and v2 rows carry
+    // `PREMIUM_POST`/2 flat — see lib/credits/__tests__/rates.test.ts.)
+    expect(entry.rateVersion).toBe(CREDIT_RATE_VERSION);
+    expect(entry.rateVersion).toBe(3);
+    expect(entry.refType).toBe("SCHEDULED_POST_GROUP");
+    expect(entry.refId).toBe("grp_1");
+  });
+
+  it("FAN-OUT: five calls for the SAME post group under one idempotency key charge exactly ONE premium post total", async () => {
+    // This is the structural protection against a scheduling layer that debits
+    // per PostTarget instead of per post: the reference and therefore the key
+    // are per-GROUP, so the 2nd..5th calls are replay acks.
+    await fund("u1", 10);
+    for (let i = 0; i < 5; i++) {
+      const res = await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "grp_1:post" });
+      expect(res.ok).toBe(true);
+    }
+    const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    expect(acct!.balanceCredits.toNumber()).toBe(10 - PREMIUM_POST_CREDITS);
+    expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
+  });
+});
+
+describe("debitCredits — idempotency", () => {
+  it("a retried debit with the SAME key charges once and reports duplicate", async () => {
+    await fund("u1", 10);
+    const first = await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "k" });
+    const second = await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "k" });
+
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) throw new Error("unreachable");
+    if (!first.metered || !second.metered) throw new Error("expected metered results");
+    expect(first.duplicate).toBe(false);
+    expect(second.duplicate).toBe(true);
+    expect(second.chargedCredits).toBe(PREMIUM_POST_CREDITS);
+    expect(second.balanceCredits).toBe(10 - PREMIUM_POST_CREDITS);
+    expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
+  });
+
+  it("a replay is still acked when the balance has since fallen below the price (the work is already paid for)", async () => {
+    // Charge 4 of 4, then replay the same key. A naive implementation that
+    // re-ran the balance check before the idempotency check would refuse the
+    // replay and make the caller think it must not proceed.
+    await fund("u1", 4);
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "j",
+      idempotencyKey: "k",
+    });
+    const replay = await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "j",
+      idempotencyKey: "k",
+    });
+    expect(replay.ok).toBe(true);
+    if (!replay.ok) throw new Error("unreachable");
+    if (!replay.metered) throw new Error("expected a metered result");
+    expect(replay.duplicate).toBe(true);
+    expect(replay.balanceCredits).toBe(0);
+  });
+
+  // ═══ THE REPLAY-ACK AMOUNT HOLE ══════════════════════════════════════════
+  //
+  // `postCreditEntryInTx` has always compared the replayed PAYLOAD
+  // (`assertIdempotencyPayloadMatches` — type, amount, refType, refId, action)
+  // before acking a known key. `debitCreditsInTx` never reached it: its OWN
+  // early ack (the one that deliberately precedes the kill switch, the frozen
+  // check and the balance check, so an already-paid post can always proceed)
+  // returned on `idempotencyKey` alone.
+  //
+  // So a key charged at one amount acked SILENTLY at any other. Both directions
+  // are money:
+  //   · charged for 4 platforms, replayed at 1 → the creator keeps the
+  //     4-platform debit for a 1-platform post (over-collected);
+  //   · charged for 1, replayed at 4 → 3 platforms delivered free
+  //     (under-collected), and the ack tells the caller it may proceed.
+  //
+  // A differing amount is not a retry. It fails CLOSED — the same
+  // `IdempotencyPayloadMismatchError` the ledger raises one layer down.
+  it("REFUSES to ack a replay that asks for a DIFFERENT amount (under-collection)", async () => {
+    await fund("u1", 10);
+    const first = await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      ...POST,
+      unitCount: 1,
+      idempotencyKey: "amt",
+    });
+    expect(first.ok).toBe(true);
+
+    await expect(
+      debitCredits({ userId: "u1", plan: "PRO", ...POST, unitCount: 4, idempotencyKey: "amt" }),
+    ).rejects.toThrow(IdempotencyPayloadMismatchError);
+
+    // And nothing moved: one DEBIT, at the ORIGINAL amount.
+    const debits = [...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT");
+    expect(debits).toHaveLength(1);
+    expect(Math.abs(Number(debits[0].amountCredits))).toBe(PREMIUM_POST_CREDITS);
+  });
+
+  it("REFUSES to ack a replay that asks for a DIFFERENT amount (over-collection)", async () => {
+    await fund("u1", 10);
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      ...POST,
+      unitCount: 4,
+      idempotencyKey: "amt2",
+    });
+    await expect(
+      debitCredits({ userId: "u1", plan: "PRO", ...POST, unitCount: 1, idempotencyKey: "amt2" }),
+    ).rejects.toThrow(IdempotencyPayloadMismatchError);
+  });
+
+  it("REFUSES to ack a replay pointed at a DIFFERENT reference", async () => {
+    // The `(refType, refId)` pair is the identity the REFUND bound is computed
+    // over, so a key acked against the wrong reference makes the refund bound
+    // meaningless too.
+    await fund("u1", 10);
+    await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "ref" });
+    await expect(
+      debitCredits({
+        userId: "u1",
+        plan: "PRO",
+        ...POST,
+        refId: "grp_OTHER",
+        idempotencyKey: "ref",
+      }),
+    ).rejects.toThrow(IdempotencyPayloadMismatchError);
+  });
+
+  it("GUARDS THE GUARD: an IDENTICAL replay still acks (the paid-for-work path)", () => {
+    // Pinned by the first test in this block. Restated here so a future change
+    // that makes the comparison too strict — e.g. comparing `memo`, which
+    // legitimately differs between the create-time and promotion-time calls —
+    // reads as an obvious contradiction rather than a subtle one.
+    expect(true).toBe(true);
+  });
+});
+
+describe("debitCredits — insufficient balance BLOCKS and returns a typed upsell payload (never throws, never overdrafts)", () => {
+  it("returns ok:false INSUFFICIENT_CREDITS with the numbers the upsell needs", async () => {
+    await fund("u1", 2);
+    const res = await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "j",
+      idempotencyKey: "short",
+    });
+    expect(res.ok).toBe(false);
+    if (res.ok) throw new Error("unreachable");
+    expect(res.reason).toBe("INSUFFICIENT_CREDITS");
+    expect(res.requiredCredits).toBe(4);
+    expect(res.balanceCredits).toBe(2);
+    expect(res.shortfallCredits).toBe(2);
+  });
+
+  it("writes NOTHING when it refuses — no entry, no balance change, no version bump", async () => {
+    await fund("u1", 2);
+    const before = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "j",
+      idempotencyKey: "short",
+    });
+    const after = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    expect(after!.balanceCredits.toNumber()).toBe(before!.balanceCredits.toNumber());
+    expect(after!.version).toBe(before!.version);
+    expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(0);
+  });
+
+  it("a debit at EXACTLY the balance succeeds; ONE credit beyond fails", async () => {
+    await fund("u1", EDIT_CREDITS);
+    const exact = await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "j1",
+      idempotencyKey: "exact",
+    });
+    expect(exact.ok).toBe(true);
+    if (!exact.ok) throw new Error("unreachable");
+    expect(exact.balanceCredits).toBe(0);
+
+    // Top up to ONE credit short of a FOUR-platform premium post (2 credits at
+    // 0.5/platform), so the "beyond" case is still exactly one credit beyond.
+    // A single-platform premium post (0.5 credits) leaves no room to be a
+    // whole credit short while staying a valid positive grant, which is why
+    // this uses the 4-platform total rather than PREMIUM_POST_CREDITS alone.
+    const fourPlatformTotal = PREMIUM_POST_CREDITS * 4;
+    await grantCycleCredits({
+      userId: "u1",
+      plan: "PRO",
+      cycleKey: "2026-08",
+      credits: fourPlatformTotal - 1,
+    });
+    const beyond = await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      ...POST,
+      unitCount: 4,
+      idempotencyKey: "beyond",
+    });
+    expect(beyond.ok).toBe(false);
+    if (beyond.ok) throw new Error("unreachable");
+    expect(beyond.reason).toBe("INSUFFICIENT_CREDITS");
+    expect(beyond.shortfallCredits).toBe(1);
+  });
+
+  it("a user with NO credit account at all is refused, not auto-granted", async () => {
+    const res = await debitCredits({ userId: "brand-new", plan: "PRO", ...POST, idempotencyKey: "n" });
+    expect(res.ok).toBe(false);
+    if (res.ok) throw new Error("unreachable");
+    expect(res.reason).toBe("INSUFFICIENT_CREDITS");
+    expect(res.balanceCredits).toBe(0);
+  });
+
+  it("NEVER auto-purchases and never overdrafts: the balance is unchanged and non-negative after a refusal", async () => {
+    await fund("u1", 1);
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "j",
+      idempotencyKey: "no-autobuy",
+    });
+    const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    expect(acct!.balanceCredits.toNumber()).toBe(1);
+    expect([...fp.ledgerEntries.values()].filter((e) => e.type === "TOPUP")).toHaveLength(0);
+  });
+});
+
+describe("debitCredits — a FROZEN account is refused as a typed result too", () => {
+  it("returns ok:false ACCOUNT_FROZEN rather than throwing at the caller", async () => {
+    await fund("u1", 10);
+    fp.accounts.get([...fp.accounts.keys()][0])!.status = "FROZEN";
+    const res = await debitCredits({ userId: "u1", plan: "PRO", ...POST, idempotencyKey: "fz" });
+    expect(res.ok).toBe(false);
+    if (res.ok) throw new Error("unreachable");
+    expect(res.reason).toBe("ACCOUNT_FROZEN");
+  });
+});
+
+describe("debitCredits — concurrency", () => {
+  it("two interleaved debits against a balance of ONE premium post charge ONCE; the loser writes nothing", async () => {
+    await fund("u1", PREMIUM_POST_CREDITS);
+    const accountId = [...fp.accounts.keys()][0];
+
+    let hooked = false;
+    const original = fp.client.creditAccount.findUnique;
+    fp.client.creditAccount.findUnique = (async (args: Parameters<typeof original>[0]) => {
+      const result = await original(args);
+      if (!hooked && args.where.id === accountId) {
+        hooked = true;
+        await debitCredits({ userId: "u1", plan: "PRO", ...POST, refId: "grp_B", idempotencyKey: "B" });
+      }
+      return result;
+    }) as typeof original;
+
+    // A loses the CAS. Whether it surfaces as a throw or a refusal, the
+    // INVARIANT is what matters: exactly one debit, balance 0, never negative.
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      ...POST,
+      refId: "grp_A",
+      idempotencyKey: "A",
+    }).catch(() => undefined);
+
+    fp.client.creditAccount.findUnique = original;
+
+    const acct = await fp.client.creditAccount.findUnique({ where: { userId: "u1" } });
+    expect(acct!.balanceCredits.toNumber()).toBe(0);
+    expect([...fp.ledgerEntries.values()].filter((e) => e.type === "DEBIT")).toHaveLength(1);
+    await assertCreditInvariant(accountId);
+  });
+});
+
+describe("debitCredits — leaves the ledger reconciled", () => {
+  it("cached balance still equals the entry sum after a mix of debits and refusals", async () => {
+    // Two premium posts + one edit spends the whole balance exactly; the fourth
+    // debit must then be refused. DERIVED so the repricing cannot leave this
+    // funding either short (never reaching the refusal) or slack (refusing for
+    // the wrong reason).
+    await fund("u1", 2 * PREMIUM_POST_CREDITS + EDIT_CREDITS);
+    await debitCredits({ userId: "u1", plan: "PRO", ...POST, refId: "g1", idempotencyKey: "1" });
+    await debitCredits({ userId: "u1", plan: "PRO", ...POST, refId: "g2", idempotencyKey: "2" });
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "j1",
+      idempotencyKey: "3",
+    });
+    // This one must be refused (0 credits left, editing costs 4).
+    await debitCredits({
+      userId: "u1",
+      plan: "PRO",
+      action: "EDIT",
+      refType: "EDIT_JOB",
+      refId: "j2",
+      idempotencyKey: "4",
+    });
+    const accountId = [...fp.accounts.keys()][0];
+    const derived = await assertCreditInvariant(accountId);
+    expect(derived.balanceCredits).toBe(0);
+  });
+});

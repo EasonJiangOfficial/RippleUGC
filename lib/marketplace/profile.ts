@@ -53,6 +53,7 @@ import {
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { listNiches } from "@/lib/inspiration/niches";
 import { hasNoViewReading } from "@/lib/format-views";
+import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import type {
   CreatorProfileEditorData,
   CreatorProfileSettings,
@@ -111,7 +112,11 @@ export function resolveAvatarUrl(image: string | null): string | null {
   const trimmed = image?.trim();
   if (!trimmed) return null;
   if (/^https?:\/\//i.test(trimmed)) return proxiedThumbUrl(trimmed);
-  return getPublicUrl(trimmed);
+  // getPublicUrlSafe, not getPublicUrl: this is called once PER CREATOR while
+  // building the marketplace directory, so a single avatar stored as a bare
+  // storage path that cannot be resolved used to throw out of the loop and
+  // fail the ENTIRE listing. Same shape as the planner bug (e134a6b7).
+  return getPublicUrlSafe(trimmed);
 }
 
 /**

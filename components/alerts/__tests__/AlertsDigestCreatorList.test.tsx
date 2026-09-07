@@ -299,7 +299,7 @@ describe("AlertsDigestCreatorList · per-row 'Send test' action", () => {
 
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Discord didn't accept the message — check the connection.",
+        "Discord didn't accept the message. Check the connection.",
       ),
     );
     // The toggle never lies — a failed *test* send must not touch it.

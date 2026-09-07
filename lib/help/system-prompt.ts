@@ -1,3 +1,14 @@
+import {
+  BOOSTED_CAMPAIGN_CEILING,
+  BOOSTED_CAMPAIGN_CREDITS_PER_MONTH,
+  INCLUDED_BOOSTED_CAMPAIGNS,
+} from "@/lib/plan/boosted-campaigns";
+import { TRIAL_DURATION_MS, TRIAL_FREE_POSTS } from "@/lib/trial-gate";
+
+/** The trial's day bound, DERIVED — never typed, so it cannot go stale. */
+const TRIAL_DAYS = Math.round(TRIAL_DURATION_MS / 86_400_000);
+
+
 /**
  * Static knowledge base for the RippleUGC help bot.
  * Powered by Groq (see GROQ_CHAT_MODEL in lib/groq-models.ts). Keep under
@@ -15,7 +26,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Dashboard** (/dashboard) — Overview of your activity: scheduled posts, published today, failed posts, recent posts, quick actions, and XP/level progress.
 
-**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Free plan: 1 campaign. Pro: up to 3. Max: up to 7.
+**Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, earnings tracking, and inspiration sources. Lite, Pro and Max all get UNLIMITED campaigns (2026-08-08) — a normal campaign posts through the API and costs nothing to run. A "boosted" campaign is the paid kind: the accounts are warmed up and posted by hand. Pro includes ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaign free and may hold up to ${BOOSTED_CAMPAIGN_CEILING.PRO}; the ones past the included count cost ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month each, recurring. Max includes ${INCLUDED_BOOSTED_CAMPAIGNS.MAX} free and has NO ceiling — past the included ${INCLUDED_BOOSTED_CAMPAIGNS.MAX} a Max creator can buy as many as they like, ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month each (owner, 2026-09-01). A Pro creator who has used all ${BOOSTED_CAMPAIGN_CEILING.PRO} upgrades to Max rather than buying a fourth. Lite has none.
 
 **Campaign Detail** (/campaigns/[id]) — Manage a single campaign: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, and add inspiration creators to study.
 
@@ -27,7 +38,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Finances** (/finances) — Track earnings across all campaigns. See per-video view counts, base pay, view bonuses, and total earnings, set date ranges, and drill into a single video.
 
-**Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and (on Max) ask the AI research agent questions about what's working. On Max the research agent can also propose planner rows, detach reference videos from existing rows, and clear empty planner rows, each behind a Confirm card. Pro/Max only; Free users see a greyed preview with an upgrade CTA.
+**Inspiration** (/inspiration) — Research content: track competitor creators, browse popular creators by niche, study trending video formats, and (on Max) ask the AI research agent questions about what's working. On Max the research agent can also propose planner rows, detach reference videos from existing rows, and clear empty planner rows, each behind a Confirm card. The PAGE and everything else on it (competitor tracking, popular creators, trending formats, search) is on Lite, Pro and Max; only the "AI Ask" research agent is Max-only, since 2026-08-31. Free users see a greyed preview with an upgrade CTA. Lite and Pro users are not missing support: this help bot in the corner and the /support page are on every plan, so send them here or to /support rather than telling them to upgrade.
 
 **Portfolio Maker** (/portfolio-maker) — Generate a bespoke AI-built portfolio website for your creator brand. Included free on every plan and yours to keep forever, at no cost.
 
@@ -63,13 +74,17 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 ## Plan Tiers
 
-**Free Trial** — New accounts start with 7 days of full Max access, no credit card needed. When the trial ends you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
+**Free Trial** — New accounts start with ${TRIAL_DAYS} days of full Max access, no credit card needed. The trial ends after ${TRIAL_DAYS} days and that is the ONLY thing that ends it: posting through the API is free on every plan, so publishing never uses the trial up. The trial's credits cover about ${TRIAL_FREE_POSTS} videos edited and posted on the boosted rail. When the ${TRIAL_DAYS} days are up you choose to keep Max, downgrade to Pro, or drop to Free — there's no automatic charge.
 
-**Free Plan** — Post scheduling, 3 posts/day, 1 campaign, account connections, 1 view refresh/day, basic dashboard.
+**Free Plan** — Not a plan you can buy: it is what an account falls back to when a trial or subscription lapses. Post scheduling, 3 posts/day, 1 campaign, account connections, and the Portfolio Maker (free on every plan).
 
-**Pro Plan** ($29/mo, or $19/mo billed yearly) — Everything in Free plus: inspiration research, Google Drive auto-import, Discord/Slack auto-feedback, up to 3 campaigns, 10 posts/day, 3 view refreshes/day.
+**Lite Plan** ($49/mo) — 40 posts/day through the API, unlimited campaigns, and the Portfolio Maker. No credits, no editing, no boosted campaigns.
 
-**Max Plan** ($49/mo, or $39/mo billed yearly) — Everything in Pro plus: the AI research agent, free Portfolio Maker, up to 10 campaigns, 30 posts/day, 5 view refreshes/day.
+**Pro Plan** ($149/mo) — 60 posts/day, unlimited campaigns, 90 credits/month, and ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} boosted campaign included (up to ${BOOSTED_CAMPAIGN_CEILING.PRO} in total). The Portfolio Maker is included free here too.
+
+**Max Plan** ($349/mo) — 100 posts/day, unlimited campaigns, 190 credits/month, and unlimited boosted campaigns included. The Portfolio Maker is free on every plan, so it is not a Max perk.
+
+**What credits buy** — a warmed-up premium post costs 0.5 credits PER PLATFORM you post it to (1 platform = 0.5 credits, up to 4 platforms = 2 credits), so deselecting platforms lowers the price. An edit costs 4. A boosted campaign past the plan's included count costs ${BOOSTED_CAMPAIGN_CREDITS_PER_MONTH} credits a month, recurring (Pro includes ${INCLUDED_BOOSTED_CAMPAIGNS.PRO} free and allows up to ${BOOSTED_CAMPAIGN_CEILING.PRO}; Max includes ${INCLUDED_BOOSTED_CAMPAIGNS.MAX} free and then sells them with no cap). Ordinary API posting costs NO credits on any plan.
 
 To upgrade: go to Settings → Billing, or visit the Pricing page.
 
@@ -79,9 +94,9 @@ To upgrade: go to Settings → Billing, or visit the Pricing page.
 
 **"Can't connect Instagram"** — You need an Instagram Professional account (Business or Creator) linked to a Facebook Page. Personal accounts won't work.
 
-**"Hit my daily post limit"** — Daily limits are per plan (Free 3, Pro 10, Max 30). A post that cross-posts to several platforms still counts as one. Upgrade in Settings → Billing for a higher cap.
+**"Hit my daily post limit"** — Daily limits are per plan (Free 3, Lite 40, Pro 60, Max 100). A post that cross-posts to several platforms still counts as one. Upgrade in Settings → Billing for a higher cap.
 
-**"Videos not showing views"** — View counts refresh periodically. On the Finances page, click the refresh button. Daily refreshes: Free 1, Pro 3, Max 5.
+**"Videos not showing views"** — View counts refresh periodically. On the Finances page, click the refresh button. Daily refreshes: Free 0, Lite 1, Pro 3, Max 5.
 
 ## Rules
 - Never make up features that don't exist in the app

@@ -5,7 +5,6 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { motion } from "framer-motion";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
 import {
@@ -120,7 +119,10 @@ export default function VideoDetailPage() {
     return (
       <div className="flex h-[50vh] flex-col items-center justify-center gap-4">
         <p className="text-themed-muted">{error ?? "Video not found"}</p>
-        <button onClick={() => router.back()} className="text-sm text-blue-500 hover:text-blue-400">
+        <button
+          onClick={() => router.back()}
+          className="text-body-sm text-[var(--link)] underline-offset-4 hover:underline"
+        >
           Go back
         </button>
       </div>
@@ -136,24 +138,25 @@ export default function VideoDetailPage() {
     : null;
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="max-w-4xl mx-auto space-y-6">
       {/* Back + Header */}
       <div className="flex items-center justify-between">
         <button
           onClick={() => router.back()}
-          className="flex items-center gap-2 text-themed-muted hover:text-themed transition-colors"
+          className="flex items-center gap-2 text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span className="text-sm">{video.type === "inspiration" ? "Back" : "Finances"}</span>
+          <span className="text-body-sm">{video.type === "inspiration" ? "Back" : "Finances"}</span>
         </button>
         <div className="flex items-center gap-2">
+          {/* Tag variant: 1px current-colour border, 2px radius, no fill. */}
           {video.type === "unified" && (
-            <span className="px-2 py-1 rounded-lg bg-blue-500/10 text-blue-500 text-xs font-medium">
+            <span className="rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-primary)]">
               Cross-platform match
             </span>
           )}
           {video.type === "inspiration" && (
-            <span className="px-2 py-1 rounded-lg bg-amber-500/10 text-amber-500 text-xs font-medium">
+            <span className="rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase text-[var(--color-warning)]">
               Inspiration
             </span>
           )}
@@ -162,7 +165,7 @@ export default function VideoDetailPage() {
               href={video.postUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-3 py-1.5"
+              className="flex items-center gap-1.5 border border-[var(--border-strong)] px-3 py-1.5 text-body-sm text-[var(--link)] transition-colors duration-state ease-state hover:border-[var(--link)]"
             >
               <ExternalLink className="w-3 h-3" />
               View on Platform
@@ -175,7 +178,7 @@ export default function VideoDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Thumbnail */}
         <Card className="p-0 overflow-hidden md:col-span-1">
-          <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
+          <div className="aspect-[9/16] relative bg-[var(--surface-secondary)]">
             {thumbnailUrl && !thumbBroken ? (
               <img
                 src={thumbnailUrl}
@@ -203,18 +206,24 @@ export default function VideoDetailPage() {
               <p className="text-themed leading-relaxed">
                 {video.caption ?? <span className="text-themed-dim italic">No description</span>}
               </p>
-              <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
+              <div className="flex flex-wrap items-center gap-4 border-t border-[var(--hairline)] pt-3">
                 {video.postedAt && (
-                  <p className="text-sm text-themed-muted">
-                    Posted {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")} ({timeAgo(video.postedAt)})
+                  <p className="text-body-sm text-themed-muted">
+                    Posted{" "}
+                    <span className="font-mono tabular-nums">
+                      {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")}
+                    </span>{" "}
+                    ({timeAgo(video.postedAt)})
                   </p>
                 )}
                 <Link
                   href={`/campaigns/${video.campaign.id}`}
-                  className="flex items-center gap-2 text-sm text-themed-muted hover:text-themed transition-colors ml-auto"
+                  className="ml-auto flex items-center gap-2 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
                 >
+                  {/* A campaign's own colour is data, not chrome — the dot is
+                      a shape (a swatch), so it keeps rounded-full. */}
                   {video.campaign.color && (
-                    <div className="w-3 h-3 rounded-full" style={{ backgroundColor: video.campaign.color }} />
+                    <div className="h-3 w-3 rounded-full" style={{ backgroundColor: video.campaign.color }} />
                   )}
                   {video.campaign.name}
                 </Link>
@@ -225,17 +234,17 @@ export default function VideoDetailPage() {
           {/* Stats overview */}
           <div className="grid grid-cols-3 gap-3">
             <Card className="p-4 text-center">
-              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
+              <Eye className="w-5 h-5 mx-auto mb-1.5 text-[var(--color-primary)]" />
               <p className="text-2xl font-bold text-themed">{formatViewCount(video.totalViews)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Views</p>
             </Card>
             <Card className="p-4 text-center">
-              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <Heart className="w-5 h-5 mx-auto mb-1.5 text-[var(--color-primary)]" />
               <p className="text-2xl font-bold text-themed">{formatCompactCount(video.totalLikes)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Likes</p>
             </Card>
             <Card className="p-4 text-center">
-              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-[var(--color-primary)]" />
               <p className="text-2xl font-bold text-themed">{formatCompactCount(video.totalComments)}</p>
               <p className="text-xs text-themed-dim mt-0.5">Comments</p>
             </Card>
@@ -246,25 +255,29 @@ export default function VideoDetailPage() {
       {/* ─── Revenue card ──────────────────────────────────────────────── */}
       {totalEarned > 0 && (
         <Card className="p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <DollarSign className="w-5 h-5 text-emerald-400" />
-            <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
+          <div className="mb-4 flex items-center gap-2">
+            <DollarSign className="h-5 w-5 text-[var(--color-success)]" />
+            <h3 className="text-heading-3 text-themed">Estimated Revenue</h3>
           </div>
           <div className="grid grid-cols-3 gap-4">
             <div>
-              <p className="text-xs text-themed-dim">Base Payment</p>
-              <p className="text-lg font-bold text-themed">{fmtMoney(basePay)}</p>
+              <p className="font-mono text-micro uppercase text-themed-muted">Base Payment</p>
+              <p className="mt-1 font-mono text-[20px] font-semibold leading-none tabular-nums text-themed">
+                {fmtMoney(basePay)}
+              </p>
             </div>
             <div>
-              <p className="text-xs text-themed-dim">View Bonus</p>
-              <p className="text-lg font-bold text-emerald-400">{fmtMoney(bonus)}</p>
+              <p className="font-mono text-micro uppercase text-themed-muted">View Bonus</p>
+              <p className="mt-1 font-mono text-[20px] font-semibold leading-none tabular-nums text-[var(--color-success)]">
+                {fmtMoney(bonus)}
+              </p>
               {tier && (
-                <p className="text-[10px] text-themed-dim mt-0.5">Tier: {tier}</p>
+                <p className="mt-1.5 font-mono text-micro uppercase text-themed-dim">Tier: {tier}</p>
               )}
             </div>
             <div>
-              <p className="text-xs text-themed-dim">Total</p>
-              <p className="text-2xl font-bold text-emerald-500 dark:text-emerald-400">
+              <p className="font-mono text-micro uppercase text-themed-muted">Total</p>
+              <p className="mt-1 font-mono text-[28px] font-semibold leading-none tracking-tight tabular-nums text-[var(--color-success)]">
                 {fmtMoney(totalEarned)}
               </p>
             </div>
@@ -274,36 +287,21 @@ export default function VideoDetailPage() {
 
       {/* ─── Platform breakdown ───────────────────────────────────────── */}
       <Card className="p-5">
-        <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
+        <h3 className="mb-4 text-heading-3 text-themed">Platform Performance</h3>
         <div className="space-y-3">
           {video.posts.map((post) => {
             const url = buildPlatformUrl(post.platform, post.username, post.platformPostId);
             return (
-              <motion.div
+              <div
                 key={post.id}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="flex items-center gap-4 p-4 rounded-xl surface-secondary border border-themed"
+                className="flex flex-wrap items-center gap-4 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-4"
               >
-                {/* Platform icon + username */}
-                <div className="flex items-center gap-2.5 min-w-[160px]">
-                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
-                    post.platform === "INSTAGRAM"
-                      ? "bg-blue-500/10 border border-blue-500/20"
-                      : post.platform === "YOUTUBE"
-                      ? "bg-red-500/10 border border-red-500/20"
-                      : "bg-white/10 border border-white/20"
-                  }`}>
-                    <PlatformIcon
-                      platform={post.platform}
-                      className={`w-4 h-4 ${
-                        post.platform === "INSTAGRAM"
-                          ? "text-blue-400"
-                          : post.platform === "YOUTUBE"
-                          ? "text-red-500"
-                          : "text-themed-muted"
-                      }`}
-                    />
+                {/* Platform icon + username. One plate treatment for every
+                    platform — the glyph identifies it, a per-platform tinted
+                    chip was decoration. */}
+                <div className="flex min-w-[160px] items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center border border-[var(--hairline)] bg-[var(--surface)]">
+                    <PlatformIcon platform={post.platform} className="h-4 w-4 text-themed-muted" />
                   </div>
                   <div>
                     <p className="text-sm font-medium text-themed">{formatHandle(post.username)}</p>
@@ -316,15 +314,15 @@ export default function VideoDetailPage() {
                 {/* Metrics */}
                 <div className="flex items-center gap-5 ml-auto">
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Eye className="w-3.5 h-3.5 text-blue-500" />
+                    <Eye className="w-3.5 h-3.5 text-[var(--color-primary)]" />
                     <span>{formatViewCount(post.viewCount)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <Heart className="w-3.5 h-3.5 text-blue-400" />
+                    <Heart className="w-3.5 h-3.5 text-[var(--color-primary)]" />
                     <span>{formatCompactCount(post.likeCount)}</span>
                   </div>
                   <div className="flex items-center gap-1 text-sm text-themed-muted">
-                    <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
+                    <MessageCircle className="w-3.5 h-3.5 text-[var(--color-primary)]" />
                     <span>{formatCompactCount(post.commentCount)}</span>
                   </div>
                 </div>
@@ -334,12 +332,12 @@ export default function VideoDetailPage() {
                   href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-3 py-1.5 shrink-0"
+                  className="flex shrink-0 items-center gap-1.5 border border-[var(--border-strong)] px-3 py-1.5 text-body-sm text-[var(--link)] transition-colors duration-state ease-state hover:border-[var(--link)]"
                 >
                   <ExternalLink className="w-3 h-3" />
                   View
                 </a>
-              </motion.div>
+              </div>
             );
           })}
         </div>

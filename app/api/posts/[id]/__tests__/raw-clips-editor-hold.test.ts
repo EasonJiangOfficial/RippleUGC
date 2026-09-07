@@ -73,7 +73,14 @@ vi.mock("@/lib/storage", () => ({
   deleteStorageObject: vi.fn(),
   getPublicUrl: vi.fn(),
 }));
-vi.mock("@/lib/plan", () => ({ canCreatePost: vi.fn(), EFFECTIVE_PLAN_SELECT: {} }));
+// PARTIAL. The route resolves the caller's EFFECTIVE plan now, and a
+// whole-module factory carrying two exports made every case 500 on a missing
+// `effectivePlan` before the editor hold — this file's actual subject — was
+// ever reached. Only `canCreatePost` stays pinned; everything else is real.
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
+  canCreatePost: vi.fn(),
+}));
 vi.mock("@/lib/approval/gate", () => ({ postNeedsApproval: vi.fn(() => false) }));
 vi.mock("@/lib/messaging", () => ({
   notifyApprovalRequest: vi.fn(async () => ({ sent: [], skipped: [], failed: [] })),
@@ -257,5 +264,58 @@ describe("PATCH /api/posts/[id] — a row out at an editor never gets a publish 
     const res = await PATCH(makeReq(finishBody(EDITED_CUT)), { params });
     expect(res.status).toBe(200);
     expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * ── REASON 3, AT THIS DOOR, AS BEHAVIOUR AND NOT AS A SOURCE PIN ──────────
+   *
+   * editing-assignment-14: the Ripple-pool rail deliberately moves NO column on
+   * the post (`creativePhase` stays FILMING, `editedVideoId` stays null), so
+   * reasons 1 and 2 are both inert and the ONLY fact that says "spoken for" is
+   * the linked `EditRequest`. This is the row every other case here is the
+   * inverse of, and it had no route-level test at all.
+   *
+   * ⚠️ IT ASSERTS 200 AS HARD AS IT ASSERTS THE EMPTY QUEUE. The first repair
+   * answered this by splicing a `prisma.scheduledPost.count(...)` into
+   * `canEnqueue`'s `&&` chain; against this same mocked client — which stubs no
+   * `count` on `scheduledPost` — that call threw and the endpoint 500'd, on
+   * every PATCH that was otherwise going to enqueue, editor or no editor. A
+   * hold that answers 500 is not a hold, so both halves are the assertion.
+   */
+  it("the Ripple pool: a FILMING row with a CLAIMED paid edit is held — 200, and NO publish job", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      makePost({
+        creativePhase: "FILMING",
+        videoId: "vid-1",
+        // The relation the handler's own read carries; the hold rides on this.
+        plannedEditRequests: [{ id: "er_1", status: "CLAIMED" }],
+      }),
+    );
+    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1" });
+    prismaMock.scheduledPost.update.mockResolvedValue(updated);
+    prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
+    txUpdateMock.mockResolvedValue(updated);
+
+    const res = await PATCH(makeReq(finishBody("vid-1")), { params });
+    expect(res.status).toBe(200);
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("…and AVAILABLE holds it too — the window is AVAILABLE..CLAIMED, not CLAIMED alone", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      makePost({
+        creativePhase: "FILMING",
+        videoId: "vid-1",
+        plannedEditRequests: [{ id: "er_2", status: "AVAILABLE" }],
+      }),
+    );
+    const updated = makeUpdated({ creativePhase: "FILMING", videoId: "vid-1" });
+    prismaMock.scheduledPost.update.mockResolvedValue(updated);
+    prismaMock.scheduledPost.findUnique.mockResolvedValue(updated);
+    txUpdateMock.mockResolvedValue(updated);
+
+    const res = await PATCH(makeReq(finishBody("vid-1")), { params });
+    expect(res.status).toBe(200);
+    expect(postQueueAddMock).not.toHaveBeenCalled();
   });
 });

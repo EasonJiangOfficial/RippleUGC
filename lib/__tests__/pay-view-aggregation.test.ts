@@ -21,7 +21,7 @@ import {
   calcSnapshotDashboardEarnings,
   type CampaignRateScope,
 } from "@/lib/dashboard-earnings";
-import { alignRevenueWithAggregate } from "@/app/api/posts/[id]/route";
+import { alignRevenueWithAggregate } from "@/lib/pay-post";
 
 describe("resolveViewAggregationMode", () => {
   it("defaults to HIGHEST for null/undefined/absent/unknown values", () => {

@@ -47,6 +47,7 @@ import { BrandSettingsSections } from "@/components/settings/BrandSettingsSectio
 import { CommunitySettingsSections } from "@/components/settings/CommunitySettingsSections";
 import { CreatorAccountCard } from "@/components/settings/CreatorAccountCard";
 import { DiscordConnectionCard } from "@/components/settings/DiscordConnectionCard";
+import { PartnerCallCard } from "@/components/creator/PartnerCallCard";
 import {
   sessionManagesBrandOrg,
   sessionManagesCommunityOrg,
@@ -142,6 +143,23 @@ export default function SettingsPage() {
           who just caused it. One mount site also means it cannot render twice
           on a dual account. */}
       <DiscordConnectionCard />
+
+      {/* Mounted ONCE and UNGATED, for the same reason as the Discord card
+          above: the forced partner-call onboarding step's href is /settings, so
+          a creator who is sent here must find the card whatever facet shape
+          their session has.
+
+          ⚠️ It is SELF-HIDING, not facet-gated — the component returns null
+          unless GET /api/creator/partner-call says the gate applies, and that
+          route is the only place that knows the session's effective plan.
+          Wrapping this in `showCreator` would be a second, weaker copy of that
+          rule in a place that cannot see the plan, and it would hide the step
+          from the very people it is forcing.
+
+          The merge dropped this mount while leaving the whole backend live
+          (the route, lib/creator/partner-call.ts and the admin tab), so the
+          forced step led to a page with nothing on it. */}
+      <PartnerCallCard />
 
       {facets.length > 1 && (
         <div

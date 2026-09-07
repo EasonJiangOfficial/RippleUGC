@@ -9,15 +9,47 @@ vi.mock("@/lib/editor/dashboard", () => ({
 const mockRequireEditor = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/editor/auth", () => ({ requireEditor: () => mockRequireEditor() }));
 
+const mockGetEditorEarningsSeriesSince = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/editor/earnings", () => ({
+  getEditorEarningsSeriesSince: (...args: unknown[]) =>
+    mockGetEditorEarningsSeriesSince(...args),
+}));
+
+// The release-rate card's source. Mocked at the module boundary like every other
+// data dependency here: unmocked it reaches the REAL Prisma client, which in a
+// unit run has no DATABASE_URL and fails the whole route with an initialization
+// error rather than anything about the route's own logic.
+const mockGetEditorReleaseStats = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/alerts/editor-releases", () => ({
+  getEditorReleaseStats: (...args: unknown[]) => mockGetEditorReleaseStats(...args),
+}));
+
 import { GET } from "../route";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockGetEditorReleaseStats.mockResolvedValue({
+    releases: 2,
+    completions: 8,
+    decided: 10,
+    rate: 0.2,
+    windowDays: 30,
+  });
   mockRequireEditor.mockResolvedValue({
     userId: "ed1",
     creatorUserIds: ["cA"],
     hasOrgRelationship: true,
     error: null,
+  });
+  // ONE aggregation feeds the tile AND the chart, and its `totalCents` is by
+  // construction the sum of its `points` — the fixture keeps that true so a
+  // route that started reading them from two places would fail here.
+  mockGetEditorEarningsSeriesSince.mockResolvedValue({
+    totalCents: 3150,
+    points: [
+      { date: "2026-07-05", cents: 1000 },
+      { date: "2026-07-06", cents: 2150 },
+    ],
   });
   mockGetEditorDashboard.mockResolvedValue({
     period: "30d",

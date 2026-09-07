@@ -107,7 +107,7 @@ export function StudentViewBanner() {
       }
     >
       <span className="font-medium text-themed">Student view</span>
-      {status.communityName ? ` \u00b7 ${status.communityName}` : ""} — your own
+      {status.communityName ? ` \u00b7 ${status.communityName}` : ""}: your own
       preview, not real member data.
     </BannerRow>
   );

@@ -36,6 +36,9 @@ import path from "path";
  * inlining that body into the page is precisely what this guard exists to
  * catch.
  */
+// Wave 1 (2026-08-04) removed VideoUploadSection, BatchDriveModal and PostPlanner
+// from this list because the FILES were deleted as dead code — a deleted file
+// satisfies "no longer imports GlassCard" trivially, and readFileSync ENOENTs.
 const MIGRATED_FILES = [
   // UI cleanup batch 2: app/campaigns/page.tsx became a thin redirect; its
   // migrated body (the surface this wave actually edited) now lives in
@@ -97,11 +100,21 @@ describe("R3-W2 — GlassCard retired from campaigns/posts/calendar surface", ()
     expect(source).not.toMatch(/GlassCard/);
   });
 
+  /**
+   * The ASSERTION IS UNCHANGED IN INTENT — "this file draws its card with the
+   * design system, not with GlassCard" — only in what the design system's card
+   * IS. Ripple V2.1 (docs/design/ripple-v2-visual-spec.md § Components) makes
+   * the card "raised bg + hairline, 20px padding, FLAT ... no lift, no shadow",
+   * which is `app/globals.css`'s `.surface-card`; shadcn's `Card` still ships a
+   * `rounded-xl ... shadow`, i.e. exactly the blur shadow the spec kills. So a
+   * V2.1-restyled file legitimately drops the shadcn import for `surface-card`.
+   * Either one satisfies the guard; GlassCard still satisfies neither.
+   */
   it.each(CARD_RENDERING_FILES)(
-    "%s imports the shadcn Card primitive instead",
+    "%s renders a design-system card surface (shadcn Card or V2.1 .surface-card)",
     (relPath) => {
       const source = readFileSync(path.resolve(process.cwd(), relPath), "utf8");
-      expect(source).toMatch(/@\/components\/shadcn\/card/);
+      expect(source).toMatch(/@\/components\/shadcn\/card|surface-card|bg-\[var\(--surface|bg-\[var\(--elevated/);
     },
   );
 });

@@ -76,7 +76,7 @@ function row(overrides: Partial<Row> = {}): Row {
     createdAt: new Date("2026-07-01T00:00:00.000Z"),
     vaSentToBrandAt: null,
     vaDecidedAt: null,
-    user: { id: "cA", name: "Casey" },
+    user: { id: "cA", name: "Casey", ...ENTITLED_MANAGED_CREATOR },
     campaign: {
       id: "c1",
       name: "Nike",
@@ -146,6 +146,11 @@ vi.mock("@/lib/storage", () => ({ createSignedDownloadUrl: mockSignedUrl }));
 
 import { getVaApprovalQueue } from "../approval-queue";
 
+import {
+  ENTITLED_MANAGED_CREATOR,
+  FREE_PLAN_FIELDS,
+  lapsedManagedCreator,
+} from "@/lib/va/__tests__/fixtures/managed-fulfilment";
 beforeEach(() => {
   vi.clearAllMocks();
   mockSignedUrl.mockResolvedValue("https://signed.example/x");
@@ -178,6 +183,58 @@ describe("getVaApprovalQueue — roster predicate (brand coupling retired)", () 
     expect(byId.get("p-brand")?.isBrandSponsored).toBe(true);
     expect(byId.get("p-own")?.isBrandSponsored).toBe(false);
     expect(byId.get("p-community")?.isBrandSponsored).toBe(false);
+  });
+
+  // ⚠️ INVERTED TWICE, NEVER DELETED. Original: "drops a LAPSED-TRIAL creator's
+  // posts — entitlement expired, roster row intact". 2026-08-15 flipped it to
+  // "keeps"; 2026-08-31 the owner overrode that ruling himself — *"When I said
+  // there was no clock, I didn't think about the system enough back then.
+  // Override that and implement the seven-day trial thing again"* — so the
+  // original is live. This is staff WORK being queued: a lapsed creator's posts
+  // reaching a human VA is unpaid labour, so the strict answer is the right one.
+  it("drops a LAPSED-TRIAL creator's posts — entitlement expired, roster row intact", async () => {
+    const lapsedDataset: Row[] = [
+      row({ id: "p-entitled", userId: "cA" }),
+      row({
+        id: "p-lapsed",
+        userId: "cA",
+        user: { id: "cA", name: "Casey", ...lapsedManagedCreator() },
+      }),
+    ];
+    mockPrisma.scheduledPost.findMany.mockImplementation(
+      async (args: { where: QueueWhere }): Promise<Row[]> =>
+        lapsedDataset.filter((r) => matches(args.where, r)),
+    );
+
+    const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
+    expect(ids.sort()).toEqual(["p-entitled"]);
+  });
+
+  it("drops a GENUINELY FINISHED trial (decided, stored FREE) creator's posts — roster row intact", async () => {
+    // The shape that actually drops a creator from the queue now: not a past
+    // date, but a real decision — `plan: "FREE", trialDecisionMade: true`.
+    const finishedDataset: Row[] = [
+      row({ id: "p-entitled", userId: "cA" }),
+      row({
+        id: "p-finished",
+        userId: "cA",
+        user: {
+          id: "cA",
+          name: "Casey",
+          ...{ managedByVa: { id: "va-assignment-1" }, ...FREE_PLAN_FIELDS },
+        },
+      }),
+    ];
+    mockPrisma.scheduledPost.findMany.mockImplementation(
+      async (args: { where: QueueWhere }): Promise<Row[]> =>
+        finishedDataset.filter((r) => matches(args.where, r)),
+    );
+
+    const ids = (await getVaApprovalQueue(["cA"])).map((r) => r.id);
+    expect(ids).toEqual(["p-entitled"]);
+    // The gate SUSPENDS fulfilment — the module has no delete capability at all,
+    // so the assignment row cannot be torn down here.
+    expect("vaAssignment" in mockPrisma).toBe(false);
   });
 
   it("drops NOT-ready cuts — EDITING and mid-edit never appear (FIX 1 footage gate)", async () => {

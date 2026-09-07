@@ -118,7 +118,7 @@ function CreatorTopVideoTile({
         </span>
       </div>
       <div className="flex items-center gap-1.5 px-2 py-1.5">
-        <Eye className="h-3 w-3 shrink-0 text-blue-500" />
+        <Eye className="h-3 w-3 shrink-0 text-[var(--color-primary)]" />
         <span className="text-xs font-medium text-themed tabular-nums">
           {formatNumber(video.views)}
         </span>

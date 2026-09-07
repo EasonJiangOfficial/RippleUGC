@@ -48,7 +48,7 @@ import {
   type PopularCreatorMetricRefreshJobData,
 } from "@/lib/queue";
 import { fetchSingleVideo } from "@/lib/scrape/fetch-single-video";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -302,6 +302,7 @@ const popularCreatorMetricRefreshWorker =
     ),
     {
       connection: getRedisConnection(),
+      prefix: getQueuePrefix(),
       // Serial — pacing already gates how fast we hit the scrape APIs;
       // parallelism would burn through rate limits.
       concurrency: 1,

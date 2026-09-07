@@ -22,6 +22,7 @@ import {
   clampDescription,
   stripHashtags,
 } from "@/lib/posts/constants";
+import { TUTORIAL_DESCRIPTION_PREFIX } from "@/lib/planner/inline-reschedule";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
@@ -247,9 +248,29 @@ export async function linkReferenceVideo(
   // the user already wrote (`description = ""` predicate, scoped + atomic). A
   // caption that is null/blank or hashtag-only strips to "" and is a no-op.
   // clampDescription keeps it inside the `description.max(2200)` route contract.
+  //
+  // `description` is NOT a free-text column: a leading "[Tutorial] " is a
+  // SYSTEM-OWNED SENTINEL. It marks a row as demo data, and three separate
+  // places read it as a fact about the row rather than as text the content
+  // came with — app/api/posts/[id]/route.ts refuses most mutations on such a
+  // post (isExistingTutorialPost) and refuses to enqueue it for publish
+  // (isTutorialPost), lib/planner/inline-reschedule hides the reschedule
+  // control, and POST /api/tutorial/cleanup HARD-DELETES every post whose
+  // description carries it, with none of the DELETE route's guards.
+  //
+  // A reference caption is EXTERNAL, ATTACKER-CONTROLLED text: anyone can
+  // publish a video captioned "[Tutorial] ..." on a scraped platform and have
+  // it land verbatim in TrendVideo/PublicCreatorVideo.caption, from where any
+  // creator who attaches it — including a different creator, since the trend
+  // corpus is niche-wide — would get the sentinel written onto their own post.
+  // That post is then silently un-schedulable, un-publishable, and deletable
+  // by the tutorial janitor. Never let a scraped caption mint the sentinel:
+  // skip the auto-fill entirely and leave the creator to write their own
+  // caption. (The user typing it themselves is a different door and is the
+  // post routes' business, not ours.)
   if (caption && caption.trim().length > 0) {
     const cleaned = stripHashtags(caption);
-    if (cleaned.length > 0) {
+    if (cleaned.length > 0 && !cleaned.startsWith(TUTORIAL_DESCRIPTION_PREFIX)) {
       await prisma.scheduledPost.updateMany({
         where: { id: postId, userId, description: "" },
         data: { description: clampDescription(cleaned) },

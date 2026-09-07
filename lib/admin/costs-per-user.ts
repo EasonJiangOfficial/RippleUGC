@@ -16,8 +16,12 @@ import {
   isRealStripeSubscriptionId,
   EFFECTIVE_PLAN_SELECT,
   type Plan,
+  type DbPlan,
 } from "@/lib/plan";
-import { monthlyRevenueForSubscription } from "@/lib/pricing-revenue";
+import {
+  monthlyRevenueDetail,
+  type RevenueBasis,
+} from "@/lib/pricing-revenue";
 import {
   costUsageRows,
   storageCostCentsExact,
@@ -62,6 +66,32 @@ export type DataQuality =
  */
 export type MrrBasis = "subscription" | "trial" | "granted" | "none";
 
+export type MrrQuality =
+  | "billed-exact"
+  | "list-price"
+  | "legacy-price"
+  | "list-price-estimate"
+  | "unavailable";
+
+function mrrQualityForBasis(basis: RevenueBasis): MrrQuality {
+  switch (basis) {
+    case "recorded-amount":
+      return "billed-exact";
+    case "list-price":
+      return "list-price";
+    case "legacy-price":
+      return "legacy-price";
+    case "list-price-estimate":
+      return "list-price-estimate";
+    case "none":
+      return "unavailable";
+    default: {
+      const _exhaustive: never = basis;
+      return _exhaustive;
+    }
+  }
+}
+
 export interface CostPerUserUsageEntry {
   provider: string;
   operation: string;
@@ -100,6 +130,7 @@ export interface CostPerUserRow {
   currentMrrCents: number;
   /** Why currentMrrCents is what it is — see MrrBasis. Drives the tier label. */
   mrrBasis: MrrBasis;
+  mrrQuality: MrrQuality;
   marginCents: number;
   /** `User.lastActiveDate` as ISO, or null when the user has never been active. */
   lastActiveAt: string | null;
@@ -115,6 +146,8 @@ export interface TierAverage {
   count: number;
   avgCostCents: number;
   avgMarginCents: number;
+  estimatedRevenueCount: number;
+  legacyPricedCount: number;
 }
 
 export interface CostsPerUserResult {
@@ -245,10 +278,13 @@ async function candidatePayingUsers(): Promise<
     id: string;
     name: string | null;
     email: string;
-    plan: Plan;
+    plan: DbPlan;
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
+    stripePriceAmountCents: number | null;
+    stripePriceInterval: string | null;
+    createdAt: Date;
     trialDecisionMade: boolean;
     lastActiveDate: Date | null;
     role: string;
@@ -270,6 +306,14 @@ async function candidatePayingUsers(): Promise<
       email: true,
       ...EFFECTIVE_PLAN_SELECT,
       stripePriceId: true,
+      // The REAL billed amount — what actually prices a grandfathered
+      // subscriber. Without it every legacy row falls back to list price.
+      stripePriceAmountCents: true,
+      stripePriceInterval: true,
+      // Best available "subscriber since" evidence — the ONLY thing that will
+      // distinguish a pre-V2 legacy subscriber from a NEW V2 subscriber once
+      // the V2 list prices go live. See lib/pricing-legacy.ts.
+      createdAt: true,
       lastActiveDate: true,
       role: true,
       adminRole: true,
@@ -285,10 +329,13 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       id: string;
       name: string | null;
       email: string;
-      plan: Plan;
+      plan: DbPlan;
       trialEndsAt: Date | null;
       stripeSubscriptionId: string | null;
       stripePriceId: string | null;
+      stripePriceAmountCents: number | null;
+      stripePriceInterval: string | null;
+      createdAt: Date;
       trialDecisionMade: boolean;
       lastActiveDate: Date | null;
     }
@@ -303,6 +350,14 @@ async function fetchUserIdentities(userIds: readonly string[]): Promise<
       email: true,
       ...EFFECTIVE_PLAN_SELECT,
       stripePriceId: true,
+      // The REAL billed amount — what actually prices a grandfathered
+      // subscriber. Without it every legacy row falls back to list price.
+      stripePriceAmountCents: true,
+      stripePriceInterval: true,
+      // Best available "subscriber since" evidence — the ONLY thing that will
+      // distinguish a pre-V2 legacy subscriber from a NEW V2 subscriber once
+      // the V2 list prices go live. See lib/pricing-legacy.ts.
+      createdAt: true,
       lastActiveDate: true,
     },
   });
@@ -502,10 +557,13 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     id: string;
     name: string | null;
     email: string;
-    plan: Plan;
+    plan: DbPlan;
     trialEndsAt: Date | null;
     stripeSubscriptionId: string | null;
     stripePriceId: string | null;
+    stripePriceAmountCents: number | null;
+    stripePriceInterval: string | null;
+    createdAt: Date;
     trialDecisionMade: boolean;
     lastActiveDate: Date | null;
   }
@@ -538,7 +596,16 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
   let usageCentsTotal = 0;
   let storageCentsTotal = 0;
   let pfmCentsTotal = 0;
-  const tierBuckets = new Map<string, { count: number; costSum: number; marginSum: number }>();
+  const tierBuckets = new Map<
+    string,
+    {
+      count: number;
+      costSum: number;
+      marginSum: number;
+      estimatedRevenue: number;
+      legacyRevenue: number;
+    }
+  >();
   // currentMrrCents is a CURRENT-STATE figure (matches the design doc + the
   // admin MRR query) — captured once, applied to every row regardless of the
   // requested month.
@@ -564,11 +631,19 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
     const inActiveTrial = u.trialEndsAt !== null && u.trialEndsAt.getTime() > nowMs;
     const isRevenueSubscriber =
       hasRealSub && (u.plan === "PRO" || u.plan === "MAX") && !inActiveTrial;
+    const revenue = monthlyRevenueDetail({
+      plan: u.plan,
+      stripePriceId: u.stripePriceId,
+      stripePriceAmountCents: u.stripePriceAmountCents,
+      stripePriceInterval: u.stripePriceInterval,
+      subscriberSince: u.createdAt,
+    });
     const currentMrrCents = isRevenueSubscriber
-      ? Math.round(
-          monthlyRevenueForSubscription({ plan: u.plan, stripePriceId: u.stripePriceId }) * 100,
-        )
+      ? Math.round(revenue.amount * 100)
       : 0;
+    const mrrQuality: MrrQuality = isRevenueSubscriber
+      ? mrrQualityForBasis(revenue.basis)
+      : "unavailable";
     // Label the tier when it is shown but NOT backed by real money.
     const paidTierShown = tier === "PRO" || tier === "MAX" || tier === "ADMIN";
     let mrrBasis: MrrBasis;
@@ -658,6 +733,7 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       estCostCents,
       currentMrrCents,
       mrrBasis,
+      mrrQuality,
       marginCents,
       lastActiveAt: u.lastActiveDate?.toISOString() ?? null,
     });
@@ -677,10 +753,22 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       usageCentsTotal += usageCostCents;
       storageCentsTotal += storageCostCents;
       pfmCentsTotal += pfmCostCents;
-      const bucket = tierBuckets.get(tier) ?? { count: 0, costSum: 0, marginSum: 0 };
+      const bucket = tierBuckets.get(tier) ?? {
+        count: 0,
+        costSum: 0,
+        marginSum: 0,
+        estimatedRevenue: 0,
+        legacyRevenue: 0,
+      };
       bucket.count += 1;
       bucket.costSum += estCostCents;
       bucket.marginSum += marginCents;
+      if (mrrQuality === "list-price-estimate") bucket.estimatedRevenue += 1;
+      // Counted SEPARATELY from the estimate count — a legacy row is a known
+      // price, so folding it into `estimatedRevenue` would overstate how much of
+      // this tier's average margin is a guess, and dropping it entirely would
+      // hide that the average rests on a cohort default.
+      if (mrrQuality === "legacy-price") bucket.legacyRevenue += 1;
       tierBuckets.set(tier, bucket);
     }
   }
@@ -748,6 +836,8 @@ export async function getCostsPerUser(opts: GetCostsPerUserOptions): Promise<Cos
       count: bucket.count,
       avgCostCents: Math.round(bucket.costSum / bucket.count),
       avgMarginCents: Math.round(bucket.marginSum / bucket.count),
+      estimatedRevenueCount: bucket.estimatedRevenue,
+      legacyPricedCount: bucket.legacyRevenue,
     };
   }
 

@@ -266,8 +266,30 @@ describe("InspirationCreatorsPage gating of the transcription tool", () => {
   });
 
   it("renders the tool for a Pro user (not Max) alongside the locked console", async () => {
+    // ⛳ `softwareFeaturesAvailable` ADDED AT THE v2 <- main MERGE (2026-08-31).
+    // This case arrived from `main`, where the page's library gate read `isPro`.
+    // On this branch InspirationCreatorsPage reads `softwareFeaturesAvailable`
+    // instead — owner ruling 2026-08-15, "give LITE everything except boosted",
+    // so the gate is the SERVER's `isSoftwareFeatureEligible` rather than a raw
+    // tier check. `isPro` alone therefore never reached ProContent and the panel
+    // never rendered. The case's intent is unchanged: a paying non-Max creator
+    // still gets the standalone transcription tool.
+    //
+    // ⛳ AND `inspirationAvailable` REPLACED IT ON 2026-09-03. The page's
+    // library gate moved again — owner: *"limit the inspiration page to pro and
+    // max plan no lite"* — so it now reads the server's `isInspirationEligible`
+    // rather than `isSoftwareFeatureEligible`, which still admits LITE. Both
+    // fields are set here so the fixture states the real payload a PRO account
+    // receives, and so the case keeps testing PRO (the tier this ruling
+    // ADMITS) rather than accidentally testing the field name.
     handlers.set("/api/user/plan", () => ({
-      json: { isPro: true, isMax: false, trial: { isTrialing: false } },
+      json: {
+        isPro: true,
+        isMax: false,
+        softwareFeaturesAvailable: true,
+        inspirationAvailable: true,
+        trial: { isTrialing: false },
+      },
     }));
     handlers.set("/api/inspiration/niches", () => ({ json: { niches: [] } }));
     render(<InspirationCreatorsPage />);

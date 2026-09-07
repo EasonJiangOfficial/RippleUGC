@@ -5,7 +5,7 @@
  * `runDailySync` (BullMQ surface mocked at the module boundary) so a
  * revert of the actual jobId shape makes these assertions fail.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
 
 const {
   prismaMock,
@@ -66,6 +66,7 @@ vi.mock("@/lib/queue", () => ({
   popularCreatorEnrichQueue: enrichQueueMock,
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
 }));
 
@@ -95,7 +96,9 @@ vi.mock("@/lib/inspiration/enrichment-batch-run", () => ({
   upsertEnrichmentBatch: (arg: unknown) => upsertBatchMock(arg),
 }));
 
-import { runDailySync } from "../popular-creator-daily-sync";
+import { runDailySync,
+  popularCreatorDailySyncRepeatableRegistration,
+} from "../popular-creator-daily-sync";
 
 function video(id: string) {
   return {
@@ -197,4 +200,25 @@ describe("runDailySync — enrich-enqueue jobId is UTC-date-keyed (PR-A item 7)"
     expect(day1).toBe("daily-sync-enrich-2026-07-12");
     expect(day2).toBe("daily-sync-enrich-2026-07-13");
   });
+});
+
+/**
+ * ⛳ WAIT FOR THE MODULE'S OWN BOOT WORK BEFORE RUNNING ANYTHING.
+ *
+ * Importing this worker module starts its repeatable registration, which
+ * console.logs when it settles. Unawaited, that log can land while vitest is
+ * closing the worker:
+ *
+ *   EnvironmentTeardownError: [vitest-worker]: Closing rpc while
+ *   "onUserConsoleLog" was pending
+ *
+ * — ZERO failed tests and exit 1, which the push gate correctly refuses. It is
+ * a race, so it surfaces on whichever importing file loses it on a busy box;
+ * that is why every importer gets this, not just the one that happened to fail.
+ *
+ * Not a sleep and not a retry: the promise IS the work, so awaiting it is
+ * deterministic.
+ */
+beforeAll(async () => {
+  await popularCreatorDailySyncRepeatableRegistration;
 });

@@ -146,8 +146,8 @@ export function generateInsights(
       priority: 100,
       title: "Attention flatlines mid-video",
       detail: run
-        ? `Attention goes quiet from ${formatTimestamp(run.start)}–${formatTimestamp(run.end)}. Add a visual change, payoff, or product proof before this lull — dead seconds are the strongest drag on reach.`
-        : "There are stretches where attention drops well below the video's average. Add a beat — a cut, reveal, or proof point — to re-energize them.",
+        ? `Attention goes quiet from ${formatTimestamp(run.start)}–${formatTimestamp(run.end)}. Add a visual change, payoff, or product proof before this lull: dead seconds are the strongest drag on reach.`
+        : "There are stretches where attention drops well below the video's average. Add a beat (a cut, reveal, or proof point) to re-energize them.",
       atSecond: run ? run.start : null,
     });
   }
@@ -160,7 +160,7 @@ export function generateInsights(
       kind: "predictive",
       priority: 90,
       title: "Your best moment lands too late",
-      detail: `Your strongest moment is at ${formatTimestamp(peak)} — late in the video. Move that payoff or most surprising visual earlier; early peaks consistently outperform.`,
+      detail: `Your strongest moment is at ${formatTimestamp(peak)}, late in the video. Move that payoff or most surprising visual earlier; early peaks consistently outperform.`,
       atSecond: peak >= 0 ? peak : null,
     });
   }
@@ -173,7 +173,7 @@ export function generateInsights(
       kind: "predictive",
       priority: 85,
       title: "The opening isn't earning enough focus",
-      detail: `The first seconds aren't holding attention${low >= 0 ? ` (weakest at ${formatTimestamp(low)})` : ""}. Open with the outcome, a product-in-use shot, or your strongest claim — not the setup.`,
+      detail: `The first seconds aren't holding attention${low >= 0 ? ` (weakest at ${formatTimestamp(low)})` : ""}. Open with the outcome, a product-in-use shot, or your strongest claim, not the setup.`,
       atSecond: low >= 0 ? low : 0,
     });
   }
@@ -199,7 +199,7 @@ export function generateInsights(
       kind: "predictive",
       priority: 70,
       title: "Your persuasion is landing",
-      detail: `The persuasive moment${mp >= 0 ? ` around ${formatTimestamp(mp)}` : ""} is doing real work for reach. Keep the intensity — just pair it with concrete proof so it feels earned, not like empty pressure.`,
+      detail: `The persuasive moment${mp >= 0 ? ` around ${formatTimestamp(mp)}` : ""} is doing real work for reach. Keep the intensity, just pair it with concrete proof so it feels earned, not like empty pressure.`,
       atSecond: mp >= 0 ? mp : null,
     });
   }
@@ -268,7 +268,7 @@ export function generateInsights(
       id: "short_runtime",
       kind: "descriptive",
       priority: 10,
-      title: "Very short — make sure it has room",
+      title: "Very short: make sure it has room",
       detail: "This is quite short. Don't pad for length, but test a version with enough room for proof, product context, and a clear payoff.",
       atSecond: null,
     });

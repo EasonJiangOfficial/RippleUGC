@@ -15,7 +15,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { getPublicUrl } from "@/lib/storage";
 import { normalizeSlug } from "@/lib/portfolio/slug";
 import { isPortfolioBrandLogoPath } from "@/lib/portfolio/asset-paths";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const createSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -35,7 +35,7 @@ const updateSchema = z.object({
 });
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const brands = await prisma.portfolioBrand.findMany({
@@ -47,7 +47,7 @@ export async function GET() {
 }
 
 async function postHandler(req: NextRequest) {
-  const { userId, error } = await requireAdmin();
+  const { userId, error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -98,10 +98,10 @@ async function postHandler(req: NextRequest) {
   return NextResponse.json({ brand });
 }
 
-export const POST = withJsonErrorBoundary("admin/portfolio-brands POST", postHandler);
+export const POST = routeHandler("admin/portfolio-brands POST", postHandler);
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => null);
@@ -145,10 +145,10 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json({ brand });
 }
 
-export const PATCH = withJsonErrorBoundary("admin/portfolio-brands PATCH", patchHandler);
+export const PATCH = routeHandler("admin/portfolio-brands PATCH", patchHandler);
 
 async function deleteHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const id = req.nextUrl.searchParams.get("id");
@@ -168,4 +168,4 @@ async function deleteHandler(req: NextRequest) {
   return NextResponse.json({ deleted: true });
 }
 
-export const DELETE = withJsonErrorBoundary("admin/portfolio-brands DELETE", deleteHandler);
+export const DELETE = routeHandler("admin/portfolio-brands DELETE", deleteHandler);

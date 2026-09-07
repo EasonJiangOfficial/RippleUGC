@@ -349,7 +349,7 @@ function resolveTargetCurrency(
   if (!CURRENCY_CODE_RE.test(normalized)) {
     return {
       ok: false,
-      error: `Invalid Wise payout target currency "${raw}" — expected a 3-letter ISO currency code (e.g. "EUR")`,
+      error: `Invalid Wise payout target currency "${raw}": expected a 3-letter ISO currency code (e.g. "EUR")`,
     };
   }
   return { ok: true, value: normalized };
@@ -399,14 +399,14 @@ async function assertEmailRecipientSupported(
       error: `Could not confirm Wise supports paying ${targetCurrency} by email (${extractWiseError(
         body,
         "account requirements lookup failed",
-      )}) — refusing to send`,
+      )}), refusing to send`,
     };
   }
 
   if (!Array.isArray(body)) {
     return {
       ok: false,
-      error: `Wise returned an unreadable account-requirements response for ${targetCurrency} — refusing to send`,
+      error: `Wise returned an unreadable account-requirements response for ${targetCurrency}, refusing to send`,
     };
   }
 
@@ -423,7 +423,7 @@ async function assertEmailRecipientSupported(
     return {
       ok: false,
       error:
-        `Wise cannot pay ${targetCurrency} to an email address — this currency requires full bank details ` +
+        `Wise cannot pay ${targetCurrency} to an email address: this currency requires full bank details ` +
         `(Wise accepts: ${available.join(", ") || "no listed recipient type"}), which RippleUGC does not collect. ` +
         `Ask the creator for a USD payout or a Wise account that can receive USD.`,
     };
@@ -532,7 +532,7 @@ async function createQuote(
           balanceOption.disabledReason?.message
             ? ` (${balanceOption.disabledReason.message})`
             : ""
-        } — cannot fund from balance`,
+        }, cannot fund from balance`,
       };
     }
     deliveredAmount = readQuoteAmount(balanceOption?.targetAmount);
@@ -755,7 +755,7 @@ async function sendWisePayoutCore(
     if ((input.currency as string) !== "USD") {
       return {
         ok: false,
-        error: `Unsupported Wise payout SOURCE currency "${input.currency}" — Ripple sends from a USD balance`,
+        error: `Unsupported Wise payout SOURCE currency "${input.currency}": Ripple sends from a USD balance`,
       };
     }
 
@@ -1018,7 +1018,7 @@ export async function sendWisePayout(
   if ((input.currency as string) !== "USD") {
     return {
       ok: false,
-      error: `Unsupported Wise payout SOURCE currency "${input.currency}" — Ripple sends from a USD balance`,
+      error: `Unsupported Wise payout SOURCE currency "${input.currency}": Ripple sends from a USD balance`,
     };
   }
   const loaded = await loadWiseIntegration(brandId);

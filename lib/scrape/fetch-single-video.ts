@@ -103,19 +103,19 @@ export type InstagramFetchFailureMode =
 const INSTAGRAM_FAILURE_COPY: Record<InstagramFetchFailureMode, string> = {
   "provider-payment-required":
     "Instagram video lookups are paused on our side right now. This isn't a " +
-    "problem with your link — trying again or pasting a different one won't " +
+    "problem with your link: trying again or pasting a different one won't " +
     "help until we've restored it. The team has been notified.",
   "provider-rate-limited":
     "Instagram is limiting how fast we can look up videos right now. Wait a " +
-    "minute and try the same link again — a different link won't help.",
+    "minute and try the same link again; a different link won't help.",
   "provider-timeout":
-    "Instagram took too long to respond. Try the same link again in a moment " +
-    "— a different link won't help.",
+    "Instagram took too long to respond. Try the same link again in a moment" +
+    "; a different link won't help.",
   "provider-unavailable":
     "Instagram video lookups are having trouble right now. Try the same link " +
-    "again in a moment — a different link won't help.",
+    "again in a moment; a different link won't help.",
   "post-gone":
-    "Instagram says that post isn't available — it may have been deleted, or " +
+    "Instagram says that post isn't available: it may have been deleted, or " +
     "it may be private or age-restricted. Trying again won't help; paste a " +
     "different Instagram link.",
   // Keeps the legacy "(RapidAPI returned no usable data)" phrasing: this is

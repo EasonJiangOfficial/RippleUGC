@@ -86,7 +86,6 @@ function makeAccount(): ConnectedAccount {
     browserCookies: null,
     cookieLinkedAt: null,
     cookieExpiresAt: null,
-    autoWarmup: false,
     proxyUrl: null,
     fingerprintSeed: null,
     disconnectedAt: null,

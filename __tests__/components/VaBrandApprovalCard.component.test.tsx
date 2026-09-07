@@ -305,6 +305,34 @@ describe('<VaBrandApprovalCard /> — MONEY-FREE leakage guard', () => {
   });
 });
 
+describe('<VaBrandApprovalCard /> — Approve spends credits', () => {
+  it('names the creator charge on a boosted row', () => {
+    render(
+      <VaBrandApprovalCard
+        post={makeRow({ premiumRail: true })}
+        onApprove={noop}
+        onNeedsChanges={noop}
+        onSendToBrand={noop}
+      />,
+    );
+    const note = screen.getByTestId('approve-spends-credits');
+    expect(note.textContent).toMatch(/spends/i);
+    expect(note.textContent).toMatch(/credit/i);
+  });
+
+  it('hides the charge sentence on an ordinary row', () => {
+    render(
+      <VaBrandApprovalCard
+        post={makeRow()}
+        onApprove={noop}
+        onNeedsChanges={noop}
+        onSendToBrand={noop}
+      />,
+    );
+    expect(screen.queryByTestId('approve-spends-credits')).toBeNull();
+  });
+});
+
 describe('<VaBrandApprovalCard /> — Approve / Needs-changes controls', () => {
   it('renders both decision controls in the default state', () => {
     render(

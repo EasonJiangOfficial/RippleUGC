@@ -173,7 +173,7 @@ describe("CloseCycleConfirmModal — §4.1 contract", () => {
   it("409 drift → shows the re-preview copy and DISABLES until a fresh preview", () => {
     render(
       <CloseCycleConfirmModal
-        {...baseProps({ driftMessage: "The cycle changed since preview — review the updated totals." })}
+        {...baseProps({ driftMessage: "The cycle changed since preview. Review the updated totals." })}
       />,
     );
     expect(screen.getByText(/changed since preview/i)).toBeTruthy();

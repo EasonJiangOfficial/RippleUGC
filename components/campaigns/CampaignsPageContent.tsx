@@ -9,10 +9,11 @@
  * (Total Videos / Published / Instagram / TikTok) was removed per owner
  * directive; everything else is the page content verbatim.
  */
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/shadcn/card";
 import { Button } from "@/components/ui/Button";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { Input } from "@/components/ui/Input";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { motion, AnimatePresence } from "framer-motion";
@@ -30,17 +31,6 @@ import {
   TikTokIcon,
   YouTubeIcon,
 } from "@/components/ui/PlatformIcon";
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Legend,
-} from "recharts";
-import { format, isSameDay, subDays } from "date-fns";
 import { useToast } from "@/lib/toast-context";
 import { useFocusTrap } from "@/lib/use-focus-trap";
 import { categorizeCampaigns } from "@/lib/campaign-categories";
@@ -49,9 +39,17 @@ import { readableForeground } from "@/lib/brand-theme";
 import { campaignEdgeColors } from "@/lib/campaign-edge-color";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { formatCompactCount } from "@/lib/format-views";
+import { BoostedMark } from "@/components/posts/BoostedMark";
+import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
 
-type TimeRange = "7d" | "30d" | "90d";
-type ChartPlatform = "ALL" | "instagram" | "tiktok";
+/** The New-UGC-Deal modal's two tabs. Module-level so the array identity is
+ *  stable across renders (the primitive is controlled and takes it as a prop). */
+type CreateModalTab = "join" | "create";
+const CREATE_MODAL_TABS: readonly TabItem<CreateModalTab>[] = [
+  { id: "join", label: "Join a UGC deal" },
+  { id: "create", label: "Create your own" },
+];
+
 
 interface ConnectedAccount {
   id: string;
@@ -85,75 +83,50 @@ interface Campaign {
     orgType?: "BRAND" | "COMMUNITY" | null;
   } | null;
   isSponsored?: boolean;
+  /**
+   * ⛳ IS THIS DEAL ON THE PARTNER RAIL? (owner, 2026-08-27: *"on the right of
+   * the row of boosted deals it should have the boosted tab"*.)
+   *
+   * ⚠️ THIS PAGE HAS ITS OWN CARD. `components/campaigns/CampaignCard.tsx`
+   * carries the same mark but nothing imports it any more (its only consumer,
+   * `CampaignSection.tsx`, has no importers either) — so converting THAT file
+   * alone would have left the live grid mark-less. Both are kept in step.
+   *
+   * Optional: `fulfilment` is a WRITTEN, UNAPPLIED migration, so on a database
+   * where it is not deployed the list payload carries no such key and the card
+   * shows no tag, which is right.
+   */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
   connectedAccounts: ConnectedAccount[];
   _count: {
     scheduledPosts: number;
   };
 }
 
-interface Post {
-  id: string;
-  status: string;
-  scheduledAt: string;
-  targets: { connectedAccount: { platform: string } }[];
+/* The posts-over-time chart that lived here was removed (UI cleanup batch 2).
+   Its types, its `buildChartData`, its tooltip and its two recharts imports
+   went with it — a merge had restored the `/api/posts` and
+   `/api/posts/graph-data` fetches that fed it, so this page was paying for two
+   requests per visit and firing a "Some data failed to load" toast about data
+   it never rendered. */
+
+/**
+ * MUST reject on a non-2xx. The old call sites were `fetch(u).then(r =>
+ * r.json())`, which RESOLVES on a 500 with the error body — so `Promise
+ * .allSettled` reported "fulfilled", the `Array.isArray` guard below quietly
+ * skipped the write, and the page rendered a first-run empty state at someone
+ * whose deals are all still there.
+ */
+async function fetchJson(url: string) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Request failed (${res.status})`);
+  return res.json();
 }
-
-interface GraphEntry {
-  date: string;
-  status: string;
-  views: number;
-  source: "scheduled" | "synced";
-  platforms?: string[];
-}
-
-// Build chart data from posts
-function buildChartData(entries: GraphEntry[], range: TimeRange, platform: ChartPlatform) {
-  const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
-  const now = new Date();
-
-  const data: { date: string; instagram: number; tiktok: number }[] = [];
-
-  for (let i = days - 1; i >= 0; i--) {
-    const day = subDays(now, i);
-    const label = format(day, "MMM d");
-
-    let instagram = 0;
-    let tiktok = 0;
-
-    for (const entry of entries) {
-      if (!isSameDay(new Date(entry.date), day)) continue;
-
-      const platforms = entry.platforms ?? [];
-      if (platforms.includes("instagram")) instagram++;
-      if (platforms.includes("tiktok")) tiktok++;
-      // If no platform info (old scheduled posts), count as 1
-      if (platforms.length === 0) instagram++;
-    }
-
-    if (platform === "instagram") tiktok = 0;
-    if (platform === "tiktok") instagram = 0;
-
-    data.push({ date: label, instagram, tiktok });
-  }
-
-  return data;
-}
-
-const CustomTooltip = ({ active, payload, label }: any) => {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="bg-[var(--surface)] border border-themed rounded-lg p-3 text-sm overlay-shadow">
-      <p className="text-themed-muted mb-2 text-xs">{label}</p>
-      {payload.map((entry: any) => (
-        <div key={entry.name} className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
-          <span className="text-themed capitalize">{entry.name}</span>
-          <span className="text-themed font-semibold ml-1">{entry.value}</span>
-        </div>
-      ))}
-    </div>
-  );
-};
 
 function CampaignCard({
   campaign,
@@ -251,6 +224,16 @@ function CampaignCard({
                   Sponsored
                 </span>
               )}
+              {/* ⛳ THE ONE BOOSTED MARK (components/posts/BoostedMark.tsx).
+                  Do not re-fork it into a local badge — that fork is exactly
+                  what put a green tag here and a Klein one on the planner row
+                  for the same fact. Read through `isPartnerRailCampaign`, so a
+                  deal picked as Boosted and still awaiting its partner call
+                  wears the tag too. Presentational only: nothing on this card
+                  is billed or counted. */}
+              {isPartnerRailCampaign(campaign) && (
+                <BoostedMark className="shrink-0" />
+              )}
             </div>
             {campaign.description && (
               <p className="text-[13px] text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
@@ -278,35 +261,13 @@ function CampaignCard({
             <span>{campaign._count?.scheduledPosts ?? 0} scheduled posts</span>
           </div>
 
-          {(campaign.connectedAccounts?.length ?? 0) > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {campaign.connectedAccounts!.map((account) => {
-                // Exhaustive per-platform glyphs. The old IG-else-TikTok
-                // ternary rendered YouTube/Facebook accounts with a TikTok
-                // icon, which read as "connected the wrong platform".
-                const platform = account.platform.toUpperCase();
-                return (
-                  <div
-                    key={account.id}
-                    className="flex items-center gap-1.5 surface-secondary rounded-full px-2.5 py-1 text-xs text-themed-muted"
-                  >
-                    {platform === "INSTAGRAM" ? (
-                      <Instagram className="w-3 h-3 text-[var(--color-instagram)]" />
-                    ) : platform === "YOUTUBE" ? (
-                      <YouTubeIcon className="w-3 h-3 text-[var(--color-danger)]" />
-                    ) : platform === "FACEBOOK" ? (
-                      <FacebookIcon className="w-3 h-3 text-[var(--chart-facebook)]" />
-                    ) : (
-                      <TikTokIcon className="w-3 h-3 text-themed" />
-                    )}
-                    {formatHandle(account.username)}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="text-xs text-themed-dim">No accounts linked</p>
-          )}
+          {/* ⛔ NO ACCOUNT CHIPS ON THE CARD (owner, 2026-08-31: *"dont
+              list the attached social media accounts on the cards"*). The
+              handles are a detail of the deal, not a way to tell two deals
+              apart in a grid, and three of them wrapped to two rows and
+              outweighed the name. They are still on the deal page itself,
+              and the delete dialog still names them - that one is a warning
+              about what is being removed, not decoration. */}
         </div>
 
       </Card>
@@ -413,9 +374,13 @@ export function CampaignsPageContent({
   // Deactivated (soft-archived) campaigns — shown read-only in their own section
   // so a creator can still find their past data (and reactivate from the detail).
   const [archivedCampaigns, setArchivedCampaigns] = useState<Campaign[]>([]);
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // THREE states, never two. `fetch(...).then(r => r.json())` treated a 500's
+  // `{error}` body as a fulfilled result that simply was not an array, so a
+  // failed read left `campaigns` at `[]` and drew "No UGC deals yet. Create
+  // one to organize your posts" at a creator who has deals — with no error and
+  // no retry anywhere on the page.
+  const [loadError, setLoadError] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
 
   // Dialog contract for the bespoke New Campaign overlay below.
@@ -435,7 +400,7 @@ export function CampaignsPageContent({
   const [joinMessage, setJoinMessage] = useState("");
 
   // "New Campaign" modal — Join-vs-Create tabs (campaign overhaul Phase 2).
-  const [createTab, setCreateTab] = useState<"join" | "create">("join");
+  const [createTab, setCreateTab] = useState<CreateModalTab>("join");
   const [joinable, setJoinable] = useState<JoinableCampaign[]>([]);
   const [joinableLoading, setJoinableLoading] = useState(false);
   const [joinSearch, setJoinSearch] = useState("");
@@ -444,10 +409,6 @@ export function CampaignsPageContent({
   // Delete confirmation modal
   const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
-
-  // Chart controls
-  const [timeRange, setTimeRange] = useState<TimeRange>("30d");
-  const [chartPlatform, setChartPlatform] = useState<ChartPlatform>("ALL");
 
   // Plan campaign cap (null = unlimited). Drives the "{used}/{limit}" label and
   // disables the create button at the limit. Fetched from /api/campaigns/limit
@@ -482,18 +443,21 @@ export function CampaignsPageContent({
     router.push(`/campaigns/join?master=${encodeURIComponent(target.id)}`);
   };
 
-  useEffect(() => {
+  const loadCampaigns = useCallback(() => {
+    setIsLoading(true);
+    // Only ONE of these is load-bearing: the campaign list. A failed limit or
+    // archived read degrades gracefully (unlimited label / no archived
+    // section), so neither may blank the page — but a failed campaign list
+    // must never be drawn as an empty account.
     Promise.allSettled([
       // excludeCommunities=1: brands only (nav restructuring) — communities
       // are reachable exclusively through the Sidebar's Communities section
       // now, so the server stops returning them to this surface.
-      fetch("/api/campaigns?excludeCommunities=1").then((r) => r.json()),
-      fetch("/api/posts").then((r) => r.json()),
-      fetch("/api/posts/graph-data").then((r) => r.json()),
-      fetch("/api/campaigns/limit").then((r) => r.json()),
-      fetch("/api/campaigns?archived=1&excludeCommunities=1").then((r) => r.json()),
+      fetchJson("/api/campaigns?excludeCommunities=1"),
+      fetchJson("/api/campaigns/limit"),
+      fetchJson("/api/campaigns?archived=1&excludeCommunities=1"),
     ])
-      .then(([campaignsResult, postsResult, graphResult, limitResult, archivedResult]) => {
+      .then(([campaignsResult, limitResult, archivedResult]) => {
         if (
           archivedResult.status === "fulfilled" &&
           Array.isArray(archivedResult.value)
@@ -513,37 +477,17 @@ export function CampaignsPageContent({
           Array.isArray(campaignsResult.value)
         ) {
           setCampaigns(campaignsResult.value);
+          setLoadError(false);
+        } else {
+          setLoadError(true);
         }
-        if (
-          postsResult.status === "fulfilled" &&
-          Array.isArray(postsResult.value)
-        ) {
-          setPosts(postsResult.value);
-        }
-        if (
-          graphResult.status === "fulfilled" &&
-          Array.isArray(graphResult.value)
-        ) {
-          setGraphEntries(graphResult.value);
-        }
-        if (
-          campaignsResult.status === "rejected" ||
-          postsResult.status === "rejected" ||
-          graphResult.status === "rejected"
-        ) {
-          toast.error("Some data failed to load");
-        }
-      })
-      .catch(() => {
-        toast.error("Failed to load UGC deals");
       })
       .finally(() => setIsLoading(false));
   }, []);
 
-  const chartData = useMemo(
-    () => buildChartData(graphEntries, timeRange, chartPlatform),
-    [graphEntries, timeRange, chartPlatform]
-  );
+  useEffect(() => {
+    loadCampaigns();
+  }, [loadCampaigns]);
 
   // Split the flat list into own campaigns and external partnered brands.
   // Server-side excludeCommunities already keeps community campaigns out of
@@ -646,7 +590,25 @@ export function CampaignsPageContent({
       {/* ── Campaign sections ── */}
       {/* (The stat-tiles row — Total Videos / Published / Instagram / TikTok —
           was removed here per owner directive, UI cleanup batch 2.) */}
-      {campaigns.length === 0 ? (
+      {loadError ? (
+        <div>
+          <h2 className="mb-3 text-[11px] font-medium uppercase tracking-[0.14em] text-themed-dim">Your UGC deals</h2>
+          <div
+            data-testid="campaigns-load-error"
+            className="col-span-full py-12 text-center text-themed-dim border border-dashed border-themed rounded-xl surface-secondary"
+          >
+            <Folders className="w-5 h-5 mx-auto mb-3 text-themed-dim" />
+            <p className="text-sm font-medium text-themed">We couldn&apos;t load your UGC deals.</p>
+            <p className="text-[13px] mt-1">Nothing has been deleted. This page just could not read them.</p>
+            <button
+              onClick={loadCampaigns}
+              className="inline-block mt-3 text-[13px] text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+      ) : campaigns.length === 0 ? (
         <div>
           <h2 className="mb-3 text-[11px] font-medium uppercase tracking-[0.14em] text-themed-dim">Your UGC deals</h2>
           <div data-tutorial="campaign-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -709,7 +671,7 @@ export function CampaignsPageContent({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)] backdrop-blur-sm"
             onClick={(e) => e.target === e.currentTarget && setCampaignToDelete(null)}
           >
             <motion.div
@@ -772,7 +734,7 @@ export function CampaignsPageContent({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)] backdrop-blur-sm"
             onClick={(e) => e.target === e.currentTarget && setShowCreate(false)}
           >
             {/* This is a BESPOKE overlay, not components/ui/Modal — which is
@@ -807,27 +769,22 @@ export function CampaignsPageContent({
                 {/* Join-vs-Create tabs (Phase 2): joining an OPEN campaign
                     needs no invite code. Private brand campaigns keep the
                     separate invite-code modal. */}
-                <div className="flex gap-1 p-1 rounded-xl bg-[var(--surface-hover)] mb-6">
-                  {(
-                    [
-                      ["join", "Join a UGC deal"],
-                      ["create", "Create your own"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setCreateTab(key)}
-                      className={`flex-1 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                        createTab === key
-                          ? "bg-[var(--surface)] text-themed"
-                          : "text-themed-dim hover:text-themed"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                {/* ⛳ THE SHARED `ui/Tabs` PRIMITIVE, NOT A LOCAL BUTTON STRIP.
+                    The V2 merge put back a hand-rolled row of plain <button>s
+                    here, which drops `role="tablist"`/`role="tab"`/
+                    `aria-selected` — the a11y contract redesign unit 3.4 moved
+                    this strip onto the primitive to get, and the reason
+                    app/campaigns/__tests__/create-entry-routes-to-wizard.test.ts
+                    looks the switch up by its tab role. A screen reader was
+                    being told these were two unrelated buttons. */}
+                <Tabs
+                  items={CREATE_MODAL_TABS}
+                  value={createTab}
+                  onChange={setCreateTab}
+                  variant="segmented"
+                  label="Join or create a UGC deal"
+                  className="mb-6"
+                />
 
                 {createTab === "join" ? (
                   <div className="space-y-3">
@@ -1000,7 +957,7 @@ export function CampaignsPageContent({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)] backdrop-blur-sm"
             onClick={(e) => e.target === e.currentTarget && setShowJoinBrand(false)}
           >
             <motion.div

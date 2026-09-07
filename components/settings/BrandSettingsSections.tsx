@@ -670,7 +670,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                       setColors({ ...colors, primary: e.target.value })
                     }
                     disabled={disabled}
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
+                    className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
                   />
                 </div>
                 <Input
@@ -699,7 +699,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                       setColors({ ...colors, secondary: e.target.value })
                     }
                     disabled={disabled}
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
+                    className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
                   />
                 </div>
                 <Input
@@ -729,7 +729,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
                     setColors({ ...colors, background: e.target.value })
                   }
                   disabled={disabled}
-                  className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
+                  className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1 disabled:cursor-not-allowed"
                 />
                 <Input
                   value={colors.background}
@@ -772,7 +772,7 @@ export function BrandSettingsSections({ isOwner = true }: { isOwner?: boolean })
               Preview
             </label>
             <div
-              className="rounded-lg p-4 border border-themed"
+              className="rounded-card p-4 border border-themed"
               style={
                 colors.background
                   ? { backgroundColor: colors.background }

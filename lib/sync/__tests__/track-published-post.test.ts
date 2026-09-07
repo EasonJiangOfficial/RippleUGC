@@ -137,6 +137,44 @@ describe("trackPublishedPost", () => {
     expect(create.viewBonusModeSnapshot).toBe("REPLACE");
   });
 
+  it("persists permalinkUrl on CREATE when the caller supplies one", async () => {
+    await trackPublishedPost({
+      postTargetId: "tgt-1",
+      connectedAccountId: "acc-1",
+      platform: "TIKTOK",
+      platformPostId: "7412345678901234567",
+      caption: "x",
+      permalinkUrl: "https://www.tiktok.com/@tt_handle/video/7412345678901234567",
+    });
+
+    const { create } = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(create.permalinkUrl).toBe(
+      "https://www.tiktok.com/@tt_handle/video/7412345678901234567",
+    );
+  });
+
+  it("backfills permalinkUrl on UPDATE when the caller supplies one", async () => {
+    mockPlatformPostFindUnique.mockResolvedValueOnce({
+      paymentPerVideoSnapshot: new Prisma.Decimal("20.00"),
+      viewBonusesSnapshot: null,
+    });
+
+    await trackPublishedPost({
+      postTargetId: "tgt-9",
+      connectedAccountId: "acc-1",
+      platform: "TIKTOK",
+      platformPostId: "7412345678901234567",
+      caption: "x",
+      permalinkUrl: "https://www.tiktok.com/@tt_handle/video/7412345678901234567",
+    });
+
+    const { update } = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(update.permalinkUrl).toBe(
+      "https://www.tiktok.com/@tt_handle/video/7412345678901234567",
+    );
+    expect(update.scheduledPostTargetId).toBe("tgt-9");
+  });
+
   it("uses mediaType REEL for Instagram", async () => {
     await trackPublishedPost({
       postTargetId: "tgt-1",

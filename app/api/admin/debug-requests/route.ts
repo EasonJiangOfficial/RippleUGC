@@ -16,7 +16,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 // ─── GET — list debug requests ────────────────────────────────────────────────
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:system-health");
   if (error) return error;
 
   const url = new URL(req.url);

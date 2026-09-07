@@ -372,7 +372,14 @@ describe("an honest watch on the player's real ping cadence CAN finish", () => {
     expect((await finish()).status).toBe(200);
   });
 
-  it("a lesson with NO durationSec needs one non-zero ping — the anchor alone is not enough", async () => {
+  // ⛔ MOVED TO THE NEW RULING (onboarding-07, 2026-09-06). This case was
+  // "a lesson with NO durationSec needs one non-zero ping — the anchor alone is
+  // not enough", and its second half asserted that a ping at 9 then finished.
+  // That one-ping finish WAS the defect: with no denominator the server cannot
+  // ask "did it reach the end", so it can only refuse. `canFinishLesson` now
+  // does, and `pruneUnresolvableLessons` drops such a lesson from a roadmap step
+  // so the refusal can never become a wall.
+  it("a lesson with NO durationSec is refused no matter how it is pinged", async () => {
     mocks.getLessonForPlayback.mockResolvedValue({
       videoPath: "c/1/v.webm",
       pdfPath: null,
@@ -388,11 +395,13 @@ describe("an honest watch on the player's real ping cadence CAN finish", () => {
     expect(anchored.canFinish).toBe(false);
     expect((await finish()).status).toBe(409);
 
-    // Watching to the end of a 9-second clip then does it.
+    // And watching to the end of a 9-second clip does NOT do it either: the
+    // server has no way to know 9 was the end.
     vi.advanceTimersByTime(8_500);
     const ended = await ping(9);
-    expect(ended.canFinish).toBe(true);
-    expect((await finish()).status).toBe(200);
+    expect(ended.maxPositionSec).toBe(9);
+    expect(ended.canFinish).toBe(false);
+    expect((await finish()).status).toBe(409);
   });
 
   it("does NOT hand out a free finish on a short lesson: jumping straight to the end is still refused", async () => {

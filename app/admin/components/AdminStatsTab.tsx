@@ -40,8 +40,11 @@ import {
   Zap,
 } from "lucide-react";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { adminPlanBadgeClass, adminPlanCycleTitle } from "@/app/admin/plan-cycle";
+import { StatCard } from "@/components/ui/StatCard";
+import { AdminSectionHeader } from "./AdminSectionHeader";
+import { mrrLegacyNote } from "./mrr-legacy-note";
 import {
-  StatCard,
   chartTooltipStyle,
   type AdminStats,
   type UsageData,
@@ -103,11 +106,23 @@ export default function AdminStatsTab({
     stale: boolean;
   }
 
+  interface WorkerLivenessDTO {
+    state: "never" | "alive" | "quiet" | "down";
+    lastSeenAt: string | null;
+    lastSeenService: string | null;
+    ageMs: number | null;
+    startedAt: string | null;
+  }
+
   const [workerStatus, setWorkerStatus] = useState<{
     services: Record<string, ServiceHB>;
     workerStartedAt: string | null;
+    liveness: WorkerLivenessDTO;
+    /** Every service that is SUPPOSED to report — the never-run denominator. */
+    known: string[];
   } | null>(null);
   const [workerLoading, setWorkerLoading] = useState(false);
+  const [showHealthyServices, setShowHealthyServices] = useState(false);
 
   const loadWorkerStatus = useCallback(async () => {
     setWorkerLoading(true);
@@ -125,9 +140,82 @@ export default function AdminStatsTab({
     "inspiration-scraper": { label: "Inspiration Scraper", description: "Refreshes public creator content daily" },
     "auto-refresh-views": { label: "Auto View Refresh", description: "Daily view count sync for all users" },
     "token-refresh": { label: "Token Refresh", description: "Renews expiring Instagram/TikTok tokens" },
+    "clip-retention-sweep": { label: "Clip Retention Sweep", description: "Hourly. Deletes S3 bytes once every post using a clip is published, after the 7 day grace" },
+    "refresh-orchestrator": { label: "Refresh Orchestrator", description: "Hourly liveness stamp for the view refresh lanes" },
+    "health-alert-digest": { label: "Health Alert Digest", description: "Rolls up system health alerts every 10 minutes" },
+    "escrow-disburse": { label: "Escrow Disbursement", description: "Releases held UGC Deal funds every 5 minutes" },
   };
 
-  const ALL_SERVICES = ["posting-bot", "google-drive-watcher", "inspiration-scraper", "auto-refresh-views", "token-refresh"];
+  /** kebab-case service id to a readable fallback label. */
+  const prettyService = (key: string) =>
+    key.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+
+  // The union of "has ever reported" and "is supposed to report". A key that
+  // is only in the second set has NEVER RUN, which is deliberately a different
+  // card from a job that ran and found nothing to do.
+  const ALL_SERVICES = useMemo(() => {
+    const known = workerStatus?.known ?? [];
+    const reported = Object.keys(workerStatus?.services ?? {});
+    return Array.from(new Set([...known, ...reported])).sort();
+  }, [workerStatus]);
+
+  // Sort key. `never` sits LAST, not with the failures: a job that has never
+  // reported is usually a role this deployment does not run, so ranking it as
+  // a problem buries the one sweep that genuinely broke. It is still its own
+  // bucket, never folded into "healthy" and never shown as a zero.
+  const serviceRank = (hb: ServiceHB | undefined) =>
+    !hb ? 3 : hb.status === "error" ? 0 : hb.stale ? 1 : 2;
+
+  const orderedServices = useMemo(
+    () =>
+      [...ALL_SERVICES].sort((a, b) => {
+        const d = serviceRank(workerStatus?.services[a]) - serviceRank(workerStatus?.services[b]);
+        return d !== 0 ? d : a.localeCompare(b);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ALL_SERVICES, workerStatus],
+  );
+
+  const attentionServices = orderedServices.filter(
+    (k) => serviceRank(workerStatus?.services[k]) <= 1,
+  );
+  const neverRunServices = orderedServices.filter(
+    (k) => serviceRank(workerStatus?.services[k]) === 3,
+  );
+  const healthyServices = orderedServices.filter(
+    (k) => serviceRank(workerStatus?.services[k]) === 2,
+  );
+  const visibleServices = showHealthyServices
+    ? orderedServices
+    : attentionServices;
+
+  const relativeAge = (ms: number) => {
+    if (ms < 60_000) return "less than a minute";
+    if (ms < 3_600_000) {
+      const m = Math.floor(ms / 60_000);
+      return `${m} minute${m === 1 ? "" : "s"}`;
+    }
+    if (ms < 86_400_000) {
+      const h = Math.floor(ms / 3_600_000);
+      return `${h} hour${h === 1 ? "" : "s"}`;
+    }
+    const d = Math.floor(ms / 86_400_000);
+    return `${d} day${d === 1 ? "" : "s"}`;
+  };
+
+  // The derived "is it alive" answer, in words. `never` is NOT collapsed into
+  // `down`: nothing has ever reported, which usually means a fresh Redis or a
+  // worker that has not booted since the hash was created.
+  const liveness = workerStatus?.liveness;
+  const livenessCopy: Record<
+    WorkerLivenessDTO["state"],
+    { headline: string; tone: "ok" | "warn" | "bad" }
+  > = {
+    alive: { headline: "Worker is alive", tone: "ok" },
+    quiet: { headline: "Worker has gone quiet", tone: "warn" },
+    down: { headline: "Worker is not reporting", tone: "bad" },
+    never: { headline: "Worker has never reported", tone: "bad" },
+  };
 
   // ─── Service cost cards for usage tracker ─────────────────────────────────
 
@@ -511,40 +599,107 @@ export default function AdminStatsTab({
           WORKER STATUS
           ════════════════════════════════════════════════════════════ */}
 
-      <div className="border-t border-themed pt-6">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-body-sm text-themed flex items-center gap-2">
-              <Server className="h-4 w-4 text-themed-dim" />
-              Worker Services
-            </h2>
-            <p className="text-sm text-themed-muted mt-1">
-              Live status of background services
-              {workerStatus?.workerStartedAt && (
-                <span className="ml-2 text-xs text-themed-dim">
-                  &middot; Worker started {new Date(workerStatus.workerStartedAt).toLocaleString()}
-                </span>
+      <div data-testid="worker-health" className="border-t border-themed pt-6 space-y-4">
+        <AdminSectionHeader
+          eyebrow="Background worker"
+          title="Worker health"
+          description="Is the worker alive, and what did each recurring job do on its last run."
+          icon={Server}
+          accent="blue"
+          meta={
+            <button
+              onClick={loadWorkerStatus}
+              disabled={workerLoading}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium surface-secondary border border-themed hover:border-themed-strong transition-colors flex items-center gap-1.5"
+            >
+              {workerLoading ? (
+                <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={14} />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
               )}
-            </p>
-          </div>
-          <button
-            onClick={loadWorkerStatus}
-            disabled={workerLoading}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium surface-secondary border border-themed hover:border-themed-strong transition-colors flex items-center gap-1.5"
-          >
-            {workerLoading ? (
-              <RippleLoader variant="inline" hideLabel color="current" label="Refreshing" size={14} />
-            ) : (
-              <RefreshCw className="w-3.5 h-3.5" />
-            )}
-            Refresh
-          </button>
+              Refresh
+            </button>
+          }
+        />
+
+        {/* ── Liveness banner ────────────────────────────────────────────── */}
+        {liveness && (() => {
+          const copy = livenessCopy[liveness.state];
+          const ink =
+            copy.tone === "ok"
+              ? "var(--color-success)"
+              : copy.tone === "warn"
+                ? "var(--color-warning)"
+                : "var(--color-danger)";
+          return (
+            <div
+              className="rounded-xl border p-4 space-y-1"
+              style={{
+                borderColor: `color-mix(in srgb, ${ink} 35%, transparent)`,
+                background: `color-mix(in srgb, ${ink} 8%, transparent)`,
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ background: ink }}
+                />
+                <h3 className="text-body-sm font-medium" style={{ color: ink }}>
+                  {copy.headline}
+                </h3>
+              </div>
+              <p className="text-sm text-themed">
+                {liveness.state === "never"
+                  ? "No background job has ever written a heartbeat. Either the worker has not started since this Redis was created, or it cannot reach Redis."
+                  : `Last seen ${relativeAge(liveness.ageMs ?? 0)} ago, from ${
+                      SERVICE_LABELS[liveness.lastSeenService ?? ""]?.label ??
+                      prettyService(liveness.lastSeenService ?? "")
+                    }.`}
+              </p>
+              <p className="text-xs text-themed-muted">
+                {liveness.state === "alive"
+                  ? "A recurring job ran in the last 15 minutes, so the process is ticking. This does not prove every replica is up. Check the per job list below for that."
+                  : liveness.state === "never"
+                    ? "This is not the same as a job that ran and found nothing to do."
+                    : "Short cadence jobs run every 5 to 10 minutes, so a gap this long means the process is not ticking."}
+              </p>
+              <p className="text-xs text-themed-dim pt-1">
+                {liveness.startedAt
+                  ? `Process last booted ${new Date(liveness.startedAt).toLocaleString()}. A boot stamp only proves it started once.`
+                  : "No boot stamp recorded."}
+              </p>
+            </div>
+          );
+        })()}
+
+        {/* ── Per job results ────────────────────────────────────────────── */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-caption text-themed-muted">
+            {attentionServices.length === 0
+              ? `No recurring job needs a look.`
+              : `${attentionServices.length} recurring job${attentionServices.length === 1 ? "" : "s"} need${attentionServices.length === 1 ? "s" : ""} a look.`}
+            {" "}
+            {healthyServices.length} reporting normally, {neverRunServices.length} never run.
+          </p>
+          {orderedServices.length > attentionServices.length && (
+            <button
+              onClick={() => setShowHealthyServices((v) => !v)}
+              className="text-xs text-themed-muted hover:text-themed underline underline-offset-2"
+            >
+              {showHealthyServices
+                ? "Show only jobs that need a look"
+                : `Show all ${orderedServices.length} jobs`}
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {ALL_SERVICES.map((key) => {
+          {visibleServices.map((key) => {
             const hb = workerStatus?.services[key];
-            const meta = SERVICE_LABELS[key] ?? { label: key, description: "" };
+            const meta = SERVICE_LABELS[key] ?? {
+              label: prettyService(key),
+              description: "",
+            };
 
             const statusColor = !hb
               ? "text-themed-muted"
@@ -567,7 +722,7 @@ export default function AdminStatsTab({
               : "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)]";
 
             const statusLabel = !hb
-              ? "No data"
+              ? "Never run"
               : hb.stale
               ? "Stale"
               : hb.status === "ok"
@@ -624,8 +779,9 @@ export default function AdminStatsTab({
                     )}
                   </div>
                 ) : (
-                  <p className="text-xs text-themed-dim italic pt-1">
-                    Never run, waiting for first execution
+                  <p className="text-xs text-themed-muted pt-1 border-t border-themed">
+                    Never run. No heartbeat has ever been recorded, so this is
+                    not the same as a run that found nothing to do.
                   </p>
                 )}
               </div>
@@ -660,19 +816,19 @@ export default function AdminStatsTab({
               User Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <StatCard label="Total Users" value={stats.users.total} icon={Users} color="primary" />
-              <StatCard label="Free Users" value={stats.users.free} icon={Users} color="blue" />
-              <StatCard label="Paying (Pro/Max)" value={stats.users.pro} icon={Crown} color="amber" />
-              <StatCard label="Trial / non-paying MAX" value={stats.users.nonPayingMax} icon={Users} color="blue" />
+              <StatCard label="Total Users" value={stats.users.total} icon={Users} />
+              <StatCard label="Free Users" value={stats.users.free} icon={Users} />
+              <StatCard label="Paying (Pro/Max)" value={stats.users.pro} icon={Crown} tone="warn" />
+              <StatCard label="Trial / non-paying MAX" value={stats.users.nonPayingMax} icon={Users} />
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
-              <StatCard label="Active (7d)" value={stats.users.active7d} icon={Activity} color="green" />
+              <StatCard label="Active (7d)" value={stats.users.active7d} icon={Activity} tone="ok" />
             </div>
 
             <div className="grid grid-cols-3 gap-4 mt-4">
-              <StatCard label="New Today" value={stats.users.newToday} icon={TrendingUp} color="green" />
-              <StatCard label="New This Week" value={stats.users.newThisWeek} icon={TrendingUp} color="blue" />
-              <StatCard label="New This Month" value={stats.users.newThisMonth} icon={TrendingUp} color="primary" />
+              <StatCard label="New Today" value={stats.users.newToday} icon={TrendingUp} tone="ok" />
+              <StatCard label="New This Week" value={stats.users.newThisWeek} icon={TrendingUp} />
+              <StatCard label="New This Month" value={stats.users.newThisMonth} icon={TrendingUp} />
             </div>
 
             {/* Signup Trend */}
@@ -720,11 +876,11 @@ export default function AdminStatsTab({
               Posting Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-              <StatCard label="Total Posts" value={stats.posts.total} icon={Send} color="blue" />
-              <StatCard label="Scheduled" value={stats.posts.scheduled} icon={Send} color="primary" />
-              <StatCard label="Published" value={stats.posts.published} icon={CheckCircle2} color="green" />
-              <StatCard label="Failed" value={stats.posts.failed} icon={AlertTriangle} color="red" />
-              <StatCard label="Avg / User" value={stats.posts.avgPerUser} icon={TrendingUp} color="amber" />
+              <StatCard label="Total Posts" value={stats.posts.total} icon={Send} />
+              <StatCard label="Scheduled" value={stats.posts.scheduled} icon={Send} />
+              <StatCard label="Published" value={stats.posts.published} icon={CheckCircle2} tone="ok" />
+              <StatCard label="Failed" value={stats.posts.failed} icon={AlertTriangle} tone="danger" />
+              <StatCard label="Avg / User" value={stats.posts.avgPerUser} icon={TrendingUp} tone="warn" />
             </div>
 
             {/* Publishing health — TikTok app-level posting-cap hit rate. High +
@@ -737,13 +893,13 @@ export default function AdminStatsTab({
                   label="TikTok cap fails (24h)"
                   value={stats.publishing.tiktokCapFailures24h}
                   icon={AlertTriangle}
-                  color={stats.publishing.tiktokCapFailures24h > 0 ? "red" : "green"}
+                  tone={stats.publishing.tiktokCapFailures24h > 0 ? "danger" : "ok"}
                 />
                 <StatCard
                   label="TikTok cap fails (7d)"
                   value={stats.publishing.tiktokCapFailures7d}
                   icon={AlertTriangle}
-                  color={stats.publishing.tiktokCapFailures7d > 0 ? "amber" : "green"}
+                  tone={stats.publishing.tiktokCapFailures7d > 0 ? "warn" : "ok"}
                 />
               </div>
             )}
@@ -771,7 +927,7 @@ export default function AdminStatsTab({
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                             u.plan === "ADMIN" ? "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]" : u.plan === "MAX" ? "bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]" : u.plan === "PRO" ? "bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)]" : "bg-[var(--surface-hover)] text-themed-muted"
                           }`}
-                          title={`Plan (billing tier). Click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
+                          title={adminPlanCycleTitle(u.plan)}
                         >
                           {togglingPlanId === u.id ? "..." : u.plan}
                         </button>
@@ -813,9 +969,9 @@ export default function AdminStatsTab({
               Engagement Bot
             </h2>
             <div className="grid grid-cols-3 gap-4">
-              <StatCard label="Total Sessions" value={stats.bot.totalSessions} icon={Bot} color="green" />
-              <StatCard label="Completed" value={stats.bot.completed} icon={CheckCircle2} color="blue" />
-              <StatCard label="Failed" value={stats.bot.failed} icon={AlertTriangle} color="red" />
+              <StatCard label="Total Sessions" value={stats.bot.totalSessions} icon={Bot} tone="ok" />
+              <StatCard label="Completed" value={stats.bot.completed} icon={CheckCircle2} />
+              <StatCard label="Failed" value={stats.bot.failed} icon={AlertTriangle} tone="danger" />
             </div>
           </div>
 
@@ -826,8 +982,14 @@ export default function AdminStatsTab({
               Revenue
             </h2>
             <div className="grid grid-cols-2 gap-4">
-              <StatCard label="Active Subscriptions" value={stats.revenue.activeSubscriptions} icon={Crown} color="amber" />
-              <StatCard label="MRR" value={`$${stats.revenue.mrr}`} icon={DollarSign} color="green" />
+              <StatCard label="Active Subscriptions" value={stats.revenue.activeSubscriptions} icon={Crown} tone="warn" />
+              <StatCard
+                label="MRR"
+                value={`$${stats.revenue.mrr}`}
+                icon={DollarSign}
+                tone="ok"
+                sub={mrrLegacyNote(stats.revenue)}
+              />
             </div>
           </div>
 
@@ -838,15 +1000,15 @@ export default function AdminStatsTab({
               Brand Analytics
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <StatCard label="Total Brands" value={stats.brands.total} icon={Building2} color="secondary" />
-              <StatCard label="Total Payments" value={stats.brands.payments.total} icon={CreditCard} color="primary" />
-              <StatCard label="Pending Payments" value={stats.brands.payments.pending} icon={AlertTriangle} color="amber" />
-              <StatCard label="Sent Payments" value={stats.brands.payments.sent} icon={CheckCircle2} color="green" />
+              <StatCard label="Total Brands" value={stats.brands.total} icon={Building2} />
+              <StatCard label="Total Payments" value={stats.brands.payments.total} icon={CreditCard} />
+              <StatCard label="Pending Payments" value={stats.brands.payments.pending} icon={AlertTriangle} tone="warn" />
+              <StatCard label="Sent Payments" value={stats.brands.payments.sent} icon={CheckCircle2} tone="ok" />
             </div>
 
             <div className="grid grid-cols-2 gap-4 mt-4">
-              <StatCard label="Total Payment Volume" value={`$${stats.brands.payments.totalVolume.toLocaleString()}`} icon={DollarSign} color="blue" />
-              <StatCard label="Sent Volume" value={`$${stats.brands.payments.sentVolume.toLocaleString()}`} icon={DollarSign} color="green" />
+              <StatCard label="Total Payment Volume" value={`$${stats.brands.payments.totalVolume.toLocaleString()}`} icon={DollarSign} />
+              <StatCard label="Sent Volume" value={`$${stats.brands.payments.sentVolume.toLocaleString()}`} icon={DollarSign} tone="ok" />
             </div>
 
             {/* ── Brands ───────────────────────────────────────────────

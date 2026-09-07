@@ -9,7 +9,7 @@
  * creator allowlist in lib/creator/api-prefixes.ts) keeps ONE implementation of
  * the caps, the rate-limit bucket and the signature binding.
  */
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { multipartCreateHandler } from "./handler";
 
-export const POST = withJsonErrorBoundary("videos/multipart/create POST", multipartCreateHandler);
+export const POST = routeHandler("videos/multipart/create POST", multipartCreateHandler);

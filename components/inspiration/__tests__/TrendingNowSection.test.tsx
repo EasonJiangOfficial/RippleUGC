@@ -160,7 +160,13 @@ describe("TrendingNowSection · simplified header (owner: remove live feed and v
     expect(queryByText(/^\d+ videos$/)).toBeNull();
   });
 
-  it("still renders the title and the supporting line he did NOT ask to remove", async () => {
+  /**
+   * ⛔ 2026-08-31: HE DID ASK, and this assertion is inverted rather than
+   * deleted. The owner sent one screenshot per section captioned *"remove
+   * this subtext"* / *"same with this"*. The title stays and now carries the
+   * section on its own; the sentence must not grow back.
+   */
+  it("renders the title, and NOT the subtext under it", async () => {
     const { container } = render(
       <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
     );
@@ -168,6 +174,6 @@ describe("TrendingNowSection · simplified header (owner: remove live feed and v
       expect(container.querySelector("img")).not.toBeNull();
     });
     expect(container.textContent).toContain("Trending");
-    expect(container.textContent).toContain("The fastest-moving videos");
+    expect(container.textContent).not.toContain("The fastest-moving videos");
   });
 });

@@ -18,6 +18,10 @@ import {
   DeleteObjectsCommand,
   HeadObjectCommand,
   CopyObjectCommand,
+  // Union of both sides: V2 added ListObjectsV2Command (editor-ingredient
+  // storage accounting); main added the multipart family (#1215/#1225, the
+  // 5 GB lesson-video upload). Neither supersedes the other.
+  ListObjectsV2Command,
   CreateMultipartUploadCommand,
   UploadPartCommand,
   CompleteMultipartUploadCommand,
@@ -26,6 +30,21 @@ import {
   type ListPartsCommandOutput,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { StorageNotConfiguredError } from "@/lib/storage-errors";
+
+/**
+ * ⚠️ RE-EXPORTED, NOT DECLARED HERE. The class lives in a LEAF module because
+ * ~130 test files `vi.mock("@/lib/storage")`, and `lib/api/json-boundary.ts`
+ * has to be able to recognise the error inside those tests too. Read
+ * `lib/storage-errors.ts` for the full argument. This re-export keeps the
+ * barrel complete for everything that legitimately imports from here.
+ */
+export {
+  StorageNotConfiguredError,
+  isStorageNotConfiguredError,
+  STORAGE_NOT_CONFIGURED_CODE,
+  STORAGE_NOT_CONFIGURED_MESSAGE,
+} from "@/lib/storage-errors";
 
 /**
  * Validate the AWS credential env vars before constructing the S3 client.
@@ -38,34 +57,82 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
  * vars are misconfigured — operators have repeatedly mistaken it for an
  * upstream auth bug (e.g. Claude Code SDK auth), so we fail fast here with
  * a self-describing message instead.
+ *
+ * ⚠️ IT NOW THROWS A TYPED ERROR (2026-08-08). The message was already
+ * self-describing to whoever read the STACK; it was not self-describing to the
+ * user, because `withJsonErrorBoundary` mapped every unrecognised throw to
+ * `{"error":"Internal server error"}` with a 500. The owner hit exactly that
+ * trying to upload edit-request material on a machine with no AWS keys. The
+ * type is what lets the boundary answer 503 + a sentence a human can act on
+ * instead. The message text is UNCHANGED so the existing regression suite
+ * (`lib/__tests__/storage-aws-credentials.test.ts`) still means what it meant.
  */
 function requireAwsCredentials(): { accessKeyId: string; secretAccessKey: string } {
   const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
   const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
   if (typeof accessKeyId !== "string" || accessKeyId.trim().length === 0) {
-    throw new Error(
-      "AWS_ACCESS_KEY_ID env var is not configured (required for S3 access)",
-    );
+    throw new StorageNotConfiguredError("AWS_ACCESS_KEY_ID");
   }
   if (typeof secretAccessKey !== "string" || secretAccessKey.trim().length === 0) {
-    throw new Error(
-      "AWS_SECRET_ACCESS_KEY env var is not configured (required for S3 access)",
-    );
+    throw new StorageNotConfiguredError("AWS_SECRET_ACCESS_KEY");
   }
   return { accessKeyId, secretAccessKey };
 }
 
-function getS3Client(): S3Client {
+/**
+ * ═══ THE S3 CLIENT CONFIG — EXPORTED SO IT CAN BE ASSERTED ════════════════
+ *
+ * ⚠️ THE PRODUCTION SHAPE IS `{ region, credentials }` AND NOTHING ELSE, AND
+ * THAT IS A GUARDED PROPERTY (`lib/__tests__/storage-endpoint-override.test.ts`).
+ * This file signs URLs for real customer media; an endpoint that leaked in from
+ * a stray env var would silently send presigned PUTs somewhere else.
+ *
+ * ── Why an override exists at all (owner, 2026-08-08) ────────────────────
+ * *"also make sure upload works right now im getting a internal server error"*.
+ * The proximate cause was missing credentials, but the reason nobody had ever
+ * exercised an upload locally is that this function hard-coded real AWS: no
+ * `endpoint`, so no S3-compatible server (MinIO, LocalStack, R2) could be
+ * pointed at it, so the only way to test an upload was to upload to production
+ * storage. `S3_ENDPOINT` fixes that and is INERT when unset.
+ *
+ * ── forcePathStyle rides WITH the endpoint, never alone ──────────────────
+ * Virtual-hosted addressing (`bucket.host/key`) requires DNS per bucket, which
+ * a container on localhost does not have; every S3-compatible local server
+ * wants path style (`host/bucket/key`). It therefore DEFAULTS ON with a custom
+ * endpoint and is never set without one — a path-style request to real AWS
+ * still works today but is on AWS's deprecation list, so we do not emit one.
+ * `S3_FORCE_PATH_STYLE=false` opts back out for an endpoint that wants
+ * virtual-hosted addressing (some R2/Wasabi setups).
+ */
+export function buildS3ClientConfig(): {
+  region: string;
+  credentials: { accessKeyId: string; secretAccessKey: string };
+  endpoint?: string;
+  forcePathStyle?: boolean;
+} {
   const credentials = requireAwsCredentials();
-  return new S3Client({
+  const base = {
     region: process.env.AWS_REGION ?? "us-east-1",
     credentials,
-  });
+  };
+  const endpoint = process.env.S3_ENDPOINT?.trim();
+  // UNSET ⇒ byte-identical to the pre-2026-08-08 object. No key is even
+  // present, so nothing downstream can observe that the option exists.
+  if (!endpoint) return base;
+  return {
+    ...base,
+    endpoint,
+    forcePathStyle: process.env.S3_FORCE_PATH_STYLE?.trim() !== "false",
+  };
+}
+
+function getS3Client(): S3Client {
+  return new S3Client(buildS3ClientConfig());
 }
 
 function getBucket(): string {
   const bucket = process.env.S3_BUCKET_NAME?.trim();
-  if (!bucket) throw new Error("S3_BUCKET_NAME env var is not configured");
+  if (!bucket) throw new StorageNotConfiguredError("S3_BUCKET_NAME");
   return bucket;
 }
 
@@ -382,17 +449,46 @@ export async function abortMultipartUpload(
 }
 
 /**
+ * Build a `Content-Disposition: attachment` value that survives a hostile
+ * filename. The name comes from user upload, so it reaches an HTTP header
+ * (and an S3 signature) unfiltered otherwise: a quote, a backslash or a CR/LF
+ * would break or split the header. ASCII-folded `filename=` for old clients,
+ * RFC 5987 `filename*=` for everything else.
+ */
+function attachmentDisposition(filename: string): string {
+  const ascii =
+    filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_").trim() ||
+    "download";
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
+
+/**
  * Generate a presigned GET URL so the worker can fetch the video.
  * Expires in 1 hour (3600 seconds).
+ *
+ * ⚠️ INLINE BY DEFAULT, AND THAT DEFAULT IS LOAD-BEARING. Almost every caller
+ * needs the browser to RENDER what it gets — an `<img>` avatar or campaign
+ * logo, a `<video>` the player streams, a lesson playback URL, a PDF a leader
+ * previews in a tab, a logo pasted into an email, plus the worker and the
+ * transcription API which just read the bytes. Sending `attachment` to any of
+ * those breaks them.
+ *
+ * Pass `attachmentFilename` on the paths that must SAVE the file instead. The
+ * header is the only thing that can do it: `<a download>` is ignored on a
+ * cross-origin href, and every one of these URLs is cross-origin S3.
  */
 export async function createSignedDownloadUrl(
   path: string,
   expiresIn: number = 3600,
+  attachmentFilename?: string | null,
 ): Promise<string> {
   const client = getS3Client();
   const command = new GetObjectCommand({
     Bucket: getBucket(),
     Key: path,
+    ...(attachmentFilename
+      ? { ResponseContentDisposition: attachmentDisposition(attachmentFilename) }
+      : {}),
   });
   return getSignedUrl(client, command, { expiresIn });
 }
@@ -587,18 +683,26 @@ export async function uploadBuffer(
  *      Works for unaudited TikTok posts (forced SELF_ONLY) and for Instagram,
  *      but will fail TikTok audit reviews.
  *
- * BUCKET ACCESS, AS OF 2026-07-25 and RE-VERIFIED 2026-07-26 — stated plainly
- * because earlier versions of this comment claimed the opposite: the bucket
- * policy still carries an UNCONDITIONAL public-read grant to `Principal: "*"`,
- * and an anonymous HEAD on the bare-bucket host answers 200 (60/60 sampled
- * objects on 07-25; re-probed 07-26 with no credentials — 3/3 across the
- * `inspiration/` and `thumbs/` prefixes, still 200). Branch 2 therefore resolves in
- * production TODAY; it is NOT yet dev-only, and the bucket is NOT yet locked to
- * "no public access". Removing that grant so only the CloudFront OAC path can
- * read is PLANNED, and is gated on the persisted bare-bucket URLs being
- * migrated first — `scripts/rewrite-bare-s3-urls-to-cdn.ts` does that migration
- * and `scripts/lock-down-s3-public-read.ts` refuses to remove the grant while
- * any remain. Until it lands, treat "the bucket is private" as false.
+ * BUCKET ACCESS, AS OF 2026-08-14 — this paragraph used to claim the
+ * opposite of what is now true, so read the correction, not just the
+ * conclusion: the bucket policy carries ONLY an `AllowCloudFrontServicePrincipal`
+ * statement (verified directly against AWS: `get-bucket-policy-status` returns
+ * `"IsPublic": false`), and an anonymous GET on a real object key now 403s.
+ * The unconditional `Principal: "*"` grant this paragraph used to describe is
+ * GONE — branch 2 (the bare-bucket URL) therefore does NOT resolve
+ * anonymously in production any more; only the CDN (branch 1) does.
+ *
+ * ⚠️ NOT THE SAME AS "LOCKED DOWN", THOUGH — one thing above is still true and
+ * still matters: all four S3 PublicAccessBlock settings are still `false`, so
+ * nothing at the account level stops a public policy from being re-added
+ * later. Removing the grant closed the immediate hole; it did not remove the
+ * ABILITY to reopen it. Treat "the bucket can never become public again" as
+ * false, even though "the bucket is public today" is also false.
+ *
+ * The full history and the live verification live on `getPublicUrl` itself in
+ * `lib/storage-url.ts` — this paragraph is kept in sync with that one; if they
+ * ever disagree, `lib/storage-url.ts` is the one with the actual
+ * implementation and the more recent verification.
  *
  * Both branches accept paths with or without a leading slash.
  *
@@ -714,6 +818,48 @@ export async function headObject(path: string): Promise<
     }
     throw err;
   }
+}
+
+/** One object as returned by `listStorageObjects`. */
+export type StorageObjectSummary = {
+  key: string;
+  sizeBytes: number | null;
+  lastModified: Date | null;
+};
+
+/**
+ * List objects under a key prefix, newest-agnostic, capped at `maxKeys`.
+ *
+ * Added for the abandoned-ingredient sweep
+ * (`lib/editor/ingredient-storage.ts`): finding bytes that no DB row
+ * references requires enumerating the bucket, which nothing here could do.
+ *
+ * DELIBERATELY BOUNDED AND NON-PAGINATING. `maxKeys` is capped at S3's
+ * per-request maximum of 1000 and the continuation token is dropped on the
+ * floor, so one call can never turn into an unbounded scan of a bucket that
+ * holds every video in the product. A sweep that needs more than one pass gets
+ * the rest on its next scheduled run — a cron sweep is allowed to be eventually
+ * complete; a cron sweep that walks a million keys in one transaction is not.
+ */
+export async function listStorageObjects(
+  prefix: string,
+  maxKeys = 1000,
+): Promise<StorageObjectSummary[]> {
+  const client = getS3Client();
+  const res = await client.send(
+    new ListObjectsV2Command({
+      Bucket: getBucket(),
+      Prefix: prefix,
+      MaxKeys: Math.max(1, Math.min(1000, Math.floor(maxKeys))),
+    }),
+  );
+  return (res.Contents ?? [])
+    .filter((o): o is typeof o & { Key: string } => typeof o.Key === "string")
+    .map((o) => ({
+      key: o.Key,
+      sizeBytes: typeof o.Size === "number" ? o.Size : null,
+      lastModified: o.LastModified instanceof Date ? o.LastModified : null,
+    }));
 }
 
 /**

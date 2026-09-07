@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const {
-  requireMaxUserMock,
+  requireProUserMock,
+  userFindUniqueMock,
   retrieveAskContextMock,
   askQueueAddMock,
   trendAskQueryCreateMock,
@@ -19,7 +20,8 @@ const {
     }
   }
   return {
-    requireMaxUserMock: vi.fn(),
+    requireProUserMock: vi.fn(),
+    userFindUniqueMock: vi.fn(),
     retrieveAskContextMock: vi.fn(),
     askQueueAddMock: vi.fn(),
     trendAskQueryCreateMock: vi.fn(),
@@ -37,7 +39,9 @@ const {
 const featureFlags = vi.hoisted(() => ({ INSPIRATION_ASK_DISABLED: false }));
 vi.mock("@/lib/feature-flags", () => featureFlags);
 
-vi.mock("@/lib/plan", () => ({ requireMaxUser: requireMaxUserMock }));
+// ⚠️ 2026-08-31 — the route moved to `requireResearchAgentUser` (MAX / ADMIN
+// / trial). Owner: PRO gets the inspiration page but not the ripple agent.
+vi.mock("@/lib/plan", () => ({ requireResearchAgentUser: requireProUserMock }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     trendAskQuery: {
@@ -48,11 +52,20 @@ vi.mock("@/lib/prisma", () => ({
     // can scope retrieval to the creators actually attached to that campaign.
     campaign: { findMany: campaignFindManyMock },
     niche: { findUnique: nicheFindUniqueMock, findMany: nicheFindManyMock },
+    // 2026-08-16: the route re-reads the caller's entitlement columns to
+    // decide FULL vs LIMITED agent depth. Since 2026-08-31 admission is
+    // requireResearchAgentUser (MAX / ADMIN / trial), so on the live path this
+    // only ever answers FULL; it stays a predicate as the belt to that guard's
+    // braces.
+    user: { findUnique: userFindUniqueMock },
   },
 }));
 vi.mock("@/lib/queue", () => ({
   inspirationAskQueue: { add: askQueueAddMock },
 }));
+// Only retrieval is stubbed. `capAskContext` deliberately lives in the PURE
+// lib/agent/ripple-agent-route module instead of here, so the LIMITED-tier
+// tests below exercise the real cap rather than a stub of it.
 vi.mock("@/lib/inspiration/ask", () => ({
   retrieveAskContext: retrieveAskContextMock,
 }));
@@ -102,11 +115,20 @@ beforeEach(() => {
   // The prose branch: with no `nicheId` posted, the route reads the (global,
   // admin-authored) niche list and looks for a name the question mentions.
   nicheFindManyMock.mockResolvedValue([]);
+  // Default: a genuinely paying PRO subscriber, i.e. the FULL agent. Every
+  // pre-existing assertion in this file describes the full-depth behaviour, so
+  // this default keeps them describing the same thing.
+  userFindUniqueMock.mockResolvedValue({
+    plan: "PRO",
+    trialEndsAt: null,
+    stripeSubscriptionId: "sub_live",
+    trialDecisionMade: true,
+  });
 });
 
 describe("GET /api/inspiration/ask", () => {
   it("returns the caller's rows ordered newest-first", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const now = new Date("2026-01-02T00:00:00Z");
     const older = new Date("2026-01-01T00:00:00Z");
     trendAskQueryFindManyMock.mockResolvedValue([
@@ -133,7 +155,7 @@ describe("GET /api/inspiration/ask", () => {
   });
 
   it("does not return rows belonging to other users", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     // The mock only returns rows matching the prisma query — here we simulate
     // that Prisma returns nothing because no rows belong to u1.
     trendAskQueryFindManyMock.mockResolvedValue([]);
@@ -148,7 +170,7 @@ describe("GET /api/inspiration/ask", () => {
   });
 
   it("returns nextCursor when exactly PAGE_SIZE rows are returned", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const rows = Array.from({ length: 50 }, (_, i) => ({
       id: `q${i}`,
       question: `Q${i}`,
@@ -166,7 +188,7 @@ describe("GET /api/inspiration/ask", () => {
   });
 
   it("passes the before cursor as a createdAt lt filter", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     trendAskQueryFindManyMock.mockResolvedValue([]);
     const cursor = "2026-01-10T00:00:00.000Z";
 
@@ -176,10 +198,10 @@ describe("GET /api/inspiration/ask", () => {
     expect(call.where.createdAt).toEqual({ lt: new Date(cursor) });
   });
 
-  it("returns 403 for a non-Max user", async () => {
-    requireMaxUserMock.mockResolvedValue({
+  it("returns 403 for a non-Pro user", async () => {
+    requireProUserMock.mockResolvedValue({
       userId: null,
-      error: NextResponse.json({ error: "Max only" }, { status: 403 }),
+      error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
     });
     const res = await GET(makeGetReq());
     expect(res.status).toBe(403);
@@ -190,7 +212,7 @@ describe("GET /api/inspiration/ask", () => {
   // Prisma rejects with an unhandled 500 — and a silently-ignored bad cursor
   // would widen the page instead. Reject it with a clear 400.
   it("returns 400 for an unparseable `before` cursor instead of 500ing", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
 
     const res = await GET(makeGetReq({ before: "garbage" }));
 
@@ -201,7 +223,7 @@ describe("GET /api/inspiration/ask", () => {
 
 describe("POST /api/inspiration/ask", () => {
   it("retrieves context, creates a pending row, enqueues a job (happy path)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],
@@ -239,7 +261,7 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   it("still enqueues the job — flagged corpusEmpty: true — when retrieval finds nothing and no link was pasted (2026-07-24 security-fix follow-up, verifier M1: no canned refusal)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
     trendAskQueryCreateMock.mockResolvedValue({ id: "q2", status: "pending" });
 
@@ -268,7 +290,7 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   it("does not set corpusEmpty on the happy path (corpus hits present)", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],
@@ -283,9 +305,168 @@ describe("POST /api/inspiration/ask", () => {
     expect(jobData.corpusEmpty).toBeUndefined();
   });
 
+  /**
+   * ═══ THE DEPTH PREDICATE, NOW BEHIND A NARROWER DOOR ══════════════════════
+   * Owner, 2026-08-16: the full Ripple agent is PRO/MAX; LITE kept the
+   * inspiration library and a LIMITED agent, and admission
+   * (`requireSoftwareFeatureUser`) admitted LITE, so the whole tier difference
+   * lived in these two behaviours.
+   *
+   * ⚠️ 2026-08-31 — ADMISSION NARROWED TO `requireResearchAgentUser`
+   * (MAX / ADMIN / trial). Owner: *"Allow the new pro plan to have the
+   * inspiration page but don't allow them to have the ripple agent"*, and LITE
+   * moved with PRO rather than keeping a feature the tier above it is denied.
+   * No LITE row reaches this route any more.
+   *
+   * These cases are KEPT, and they are not vacuous: the route still asks
+   * `isProTierFeatureEligible` rather than hard-coding `fullAgent = true`, so
+   * this describe is what proves the depth split still WORKS if admission is
+   * ever widened again. It pins a predicate, not a live cohort — the live
+   * refusal is pinned in lib/__tests__/plan-access-guards-edge-cases.test.ts.
+   */
+  describe("agent depth: LIMITED (the capped path, no longer reachable at the door)", () => {
+    /** A genuinely paying LITE row: real subscription, no trial funding. */
+    const LITE_USER = {
+      plan: "LITE",
+      trialEndsAt: null,
+      stripeSubscriptionId: "sub_live",
+      trialDecisionMade: true,
+    };
+
+    it("still ADMITS a LITE caller — the limit is depth, not access", async () => {
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue(LITE_USER);
+      retrieveAskContextMock.mockResolvedValue({
+        citations: [citation],
+        videoBlocks: ["[1] ..."],
+      });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-lite", status: "pending" });
+
+      const res = await POST(makeReq({ question: "What hooks are working?" }));
+      expect(res.status).toBe(200);
+      expect(askQueueAddMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("caps the retrieved citations, and the cap reaches BOTH the job and the response", async () => {
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue(LITE_USER);
+      const many = Array.from({ length: 9 }, (_, i) => ({
+        ...citation,
+        index: i + 1,
+        videoId: `v${i}`,
+      }));
+      retrieveAskContextMock.mockResolvedValue({
+        citations: many,
+        videoBlocks: many.map((_, i) => `[${i + 1}] block`),
+        contextBlocks: many.map((_, i) => `[${i + 1}] block`),
+      });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-lite2", status: "pending" });
+
+      const res = await POST(makeReq({ question: "What hooks are working?" }));
+      const body = await res.json();
+
+      // The response feeds the client's Sources rail and the persisted
+      // citations column, so a cap that only reached the prompt would leave a
+      // LITE creator looking at nine source cards under a three-source answer.
+      expect(body.citations).toHaveLength(3);
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.context.videoBlocks).toHaveLength(3);
+      // And the row that gets persisted carries the capped set too.
+      expect(trendAskQueryCreateMock.mock.calls[0][0].data.citations).toHaveLength(3);
+    });
+
+    it("does NOT cap a full-agent (PRO) caller", async () => {
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      // beforeEach already seeds a paying PRO row.
+      const many = Array.from({ length: 9 }, (_, i) => ({
+        ...citation,
+        index: i + 1,
+        videoId: `v${i}`,
+      }));
+      retrieveAskContextMock.mockResolvedValue({
+        citations: many,
+        videoBlocks: many.map((_, i) => `[${i + 1}] block`),
+        contextBlocks: many.map((_, i) => `[${i + 1}] block`),
+      });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-pro", status: "pending" });
+
+      const res = await POST(makeReq({ question: "What hooks are working?" }));
+      const body = await res.json();
+      expect(body.citations).toHaveLength(9);
+    });
+
+    it("drops pasted video links, so no transcript is ever retrieved for LITE", async () => {
+      // Pasting a link is the ONLY way a transcript enters an answer in this
+      // product (corpus video blocks carry hook + caption, never a transcript
+      // — see formatVideoBlock). So "no script retrieval below the full agent"
+      // is exactly this, and it is also the expensive half: dropping the links
+      // is what stops the worker's yt-dlp fetch and ASR spend.
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue(LITE_USER);
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-lite3", status: "pending" });
+
+      const res = await POST(
+        makeReq({
+          question:
+            "What do you think of https://www.tiktok.com/@user/video/7123456789012345678 ?",
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      // Dropped, not refused: the question is still answered from the corpus.
+      expect(jobData.videoUrls).toBeUndefined();
+      expect(jobData.excessVideoLinkCount).toBeUndefined();
+    });
+
+    it("a TRIAL-funded account is treated as NOT full, even though effectivePlan says MAX", async () => {
+      // effectivePlan resolves an active, undecided trial to "MAX". The trial's
+      // entitlement is auto-posting / auto-warmup / auto-editing over five
+      // videos (owner, 2026-08-14), and the research agent is not among them —
+      // isProTierFeatureEligible is the predicate that closes that gap, and
+      // this asserts the route reads it rather than the plan name.
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue({
+        plan: "MAX",
+        trialEndsAt: new Date("2026-08-20T00:00:00Z"),
+        stripeSubscriptionId: null,
+        trialDecisionMade: false,
+      });
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-trial", status: "pending" });
+
+      await POST(
+        makeReq({
+          question:
+            "What do you think of https://www.tiktok.com/@user/video/7123456789012345678 ?",
+        }),
+      );
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.videoUrls).toBeUndefined();
+    });
+
+    it("fails CLOSED when the entitlement row cannot be read", async () => {
+      // A missing row must not silently grant the full agent.
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      userFindUniqueMock.mockResolvedValue(null);
+      retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "q-null", status: "pending" });
+
+      await POST(
+        makeReq({
+          question:
+            "What do you think of https://www.tiktok.com/@user/video/7123456789012345678 ?",
+        }),
+      );
+      const [, jobData] = askQueueAddMock.mock.calls[0];
+      expect(jobData.videoUrls).toBeUndefined();
+    });
+  });
+
   describe("user-provided video links (owner: not limited to the corpus)", () => {
     it("still enqueues a job when a video link is pasted, even with zero corpus hits", async () => {
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
       trendAskQueryCreateMock.mockResolvedValue({ id: "q3", status: "pending" });
 
@@ -306,7 +487,7 @@ describe("POST /api/inspiration/ask", () => {
     });
 
     it("caps at 5 links and reports the rest as excessVideoLinkCount", async () => {
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
       trendAskQueryCreateMock.mockResolvedValue({ id: "q4", status: "pending" });
 
@@ -323,7 +504,7 @@ describe("POST /api/inspiration/ask", () => {
     });
 
     it("a video link with no corpus hits still creates a citable row (not a synchronous done/answer row) and does not flag corpusEmpty", async () => {
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       retrieveAskContextMock.mockResolvedValue({ citations: [], videoBlocks: [] });
       trendAskQueryCreateMock.mockResolvedValue({ id: "q5", status: "pending" });
 
@@ -344,8 +525,77 @@ describe("POST /api/inspiration/ask", () => {
     });
   });
 
+
+  // ─── Time window (owner report, 2026-08) ─────────────────────────────────
+  // *"What are the trending formats this week?"* came back with cards reading
+  // "trending 2mo ago". The phrase was matched only by the model-tier
+  // classifier and never became a retrieval predicate. The ROUTE is where the
+  // parse has to happen — it is the only layer that knows both the request
+  // instant and the caller's timezone — so these guard that it actually does,
+  // and that an UNTIMED question is left exactly as it was.
+  describe("time-window scoping", () => {
+    beforeEach(() => {
+      // NOTE: renamed from requireProUserMock when the PRO/MAX parity lane
+      // moved the Ask route off requireMaxUser — the research agent is now a
+      // PRO-and-above feature. Semantic conflict: both lanes merged cleanly.
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+      retrieveAskContextMock.mockResolvedValue({
+        citations: [citation],
+        videoBlocks: ["[1] ..."],
+      });
+      trendAskQueryCreateMock.mockResolvedValue({ id: "qt", status: "pending" });
+    });
+
+    it("passes a BOUNDED window to retrieval for 'this week'", async () => {
+      await POST(
+        makeReq({
+          question: "What are the trending formats this week?",
+          // UTC-7. The window must be resolved against the CALLER'S local
+          // week, not the server's — same reason (and same field) as
+          // POST /api/posts/ensure-daily.
+          tzOffsetMinutes: 420,
+        }),
+      );
+
+      const [, filters] = retrieveAskContextMock.mock.calls[0];
+      expect(filters.timeWindow).toBeTruthy();
+      expect(filters.timeWindow.kind).toBe("this-week");
+      expect(filters.timeWindow.label).toBe("this week");
+      expect(filters.timeWindow.tzOffsetMinutes).toBe(420);
+      // A real, bounded, exactly-one-week interval — not an open-ended "since".
+      expect(
+        filters.timeWindow.end.getTime() - filters.timeWindow.start.getTime(),
+      ).toBe(7 * 86_400_000);
+      // Local midnight under UTC-7 is 07:00Z.
+      expect(filters.timeWindow.start.toISOString()).toMatch(
+        /T07:00:00\.000Z$/,
+      );
+    });
+
+    it("passes NO window for a question with no time cue", async () => {
+      await POST(makeReq({ question: "What hooks work best?" }));
+      const [, filters] = retrieveAskContextMock.mock.calls[0];
+      expect(filters.timeWindow).toBeNull();
+    });
+
+    it("still resolves a window (against UTC) when the client sends no offset", async () => {
+      await POST(makeReq({ question: "What formats are trending this week?" }));
+      const [, filters] = retrieveAskContextMock.mock.calls[0];
+      expect(filters.timeWindow).toBeTruthy();
+      expect(filters.timeWindow.tzOffsetMinutes).toBe(0);
+    });
+
+    it("rejects an out-of-range timezone offset rather than trusting it", async () => {
+      const res = await POST(
+        makeReq({ question: "formats this week", tzOffsetMinutes: 5000 }),
+      );
+      expect(res.status).toBe(400);
+      expect(retrieveAskContextMock).not.toHaveBeenCalled();
+    });
+  });
+
   it("returns 403 for a non-Pro user (error path)", async () => {
-    requireMaxUserMock.mockResolvedValue({
+    requireProUserMock.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
     });
@@ -355,14 +605,14 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   it("returns 400 when the question is too short", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const res = await POST(makeReq({ question: "a" }));
     expect(res.status).toBe(400);
     expect(retrieveAskContextMock).not.toHaveBeenCalled();
   });
 
   it("returns 400 for an invalid JSON body", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const badReq = new NextRequest("http://localhost/api/inspiration/ask", {
       method: "POST",
       body: "{ broken",
@@ -373,14 +623,14 @@ describe("POST /api/inspiration/ask", () => {
   });
 
   it("returns 503 when OpenAI embeddings are unavailable", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockRejectedValue(new MissingOpenAIKeyError());
     const res = await POST(makeReq({ question: "What hooks work?" }));
     expect(res.status).toBe(503);
   });
 
   it("returns 500 when retrieval throws unexpectedly", async () => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockRejectedValue(new Error("db exploded"));
     const res = await POST(makeReq({ question: "What hooks work?" }));
     expect(res.status).toBe(500);
@@ -389,7 +639,7 @@ describe("POST /api/inspiration/ask", () => {
   describe("owner kill switch — INSPIRATION_ASK_DISABLED (2026-07-11)", () => {
     it("returns 503 and creates no row / enqueues nothing when disabled", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = true;
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
 
       const res = await POST(makeReq({ question: "What hooks work best?" }));
 
@@ -408,7 +658,7 @@ describe("POST /api/inspiration/ask", () => {
       // Mutation smoke check, inline: the same request that 503s above must
       // go through the full happy path once disabled flips off.
       featureFlags.INSPIRATION_ASK_DISABLED = false;
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       retrieveAskContextMock.mockResolvedValue({
         citations: [citation],
         videoBlocks: ["[1] ..."],
@@ -424,7 +674,7 @@ describe("POST /api/inspiration/ask", () => {
 
     it("does not gate GET (history reading stays available while disabled)", async () => {
       featureFlags.INSPIRATION_ASK_DISABLED = true;
-      requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+      requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
       trendAskQueryFindManyMock.mockResolvedValue([]);
 
       const res = await GET(makeGetReq());
@@ -442,7 +692,7 @@ describe("POST /api/inspiration/ask", () => {
 // from the question text and passes it down.
 describe("POST /api/inspiration/ask — campaign scope", () => {
   beforeEach(() => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],
@@ -510,7 +760,16 @@ describe("POST /api/inspiration/ask — campaign scope", () => {
 
   it("resolves the niche NAME for the prompt's scope note", async () => {
     campaignFindManyMock.mockResolvedValue([]);
-    nicheFindUniqueMock.mockResolvedValue({ name: "Study" });
+    // 2026-08-17: `resolveAskNiche` now reads the WHOLE niche table once with
+    // `findMany` and resolves the requested id from that list, because the same
+    // list is needed anyway to match a niche out of the question text. It no
+    // longer calls `findUnique` at all, so mocking that has no effect.
+    //
+    // Two properties this preserves, both worth keeping asserted: an explicit
+    // client `nicheId` still wins over anything parsed from the text, and the
+    // id forwarded to retrieval is the one the DATABASE returned, never the raw
+    // client value echoed back.
+    nicheFindManyMock.mockResolvedValue([{ id: "n1", name: "Study" }]);
     await POST(makeReq({ question: "top videos", nicheId: "n1" }));
     expect(retrieveAskContextMock).toHaveBeenCalledWith(
       "top videos",
@@ -537,7 +796,7 @@ describe("POST /api/inspiration/ask — a reference skips retrieval", () => {
   const IG = "https://www.instagram.com/p/DcUI7_MSZJ0/";
 
   beforeEach(() => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],
@@ -723,7 +982,7 @@ describe("POST /api/inspiration/ask — a referenced video is the ONLY source", 
   const TT = "https://www.tiktok.com/@someone/video/7412345678901234567";
 
   beforeEach(() => {
-    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     retrieveAskContextMock.mockResolvedValue({
       citations: [citation],
       videoBlocks: ["[1] ..."],

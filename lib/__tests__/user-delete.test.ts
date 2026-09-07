@@ -28,6 +28,7 @@ import {
   assertUserDeletable,
   InFlightPayoutError,
   EscrowFundsInFlightError,
+  RecordsMustBeKeptError,
   UserNotFoundError,
 } from "@/lib/user-delete";
 import { creatorLifecycleLockKey } from "@/lib/creator-lifecycle-lock";
@@ -55,6 +56,16 @@ const h = vi.hoisted(() => ({
   // top-level client (pre-check) and the tx client (authoritative check).
   escrowAccountFindUnique: vi.fn(),
   escrowReservationCount: vi.fn(),
+  // D-5 — the editor-money guard's two reads. Both tables cascade on the
+  // editor, so the guard refuses a delete while anything is still owed. Same
+  // spies on the top-level client (pre-check) and the tx client (authoritative).
+  editorEarningCount: vi.fn(),
+  /** RUGC-B-P1-03 — the creator-side OUTSTANDING-editing-job guard. Present on
+   *  the fake because `assertNoInFlightPayouts` genuinely calls it; a fake that
+   *  omits a delegate the production code uses is not a lighter fake, it is a
+   *  fake that cannot run the code. */
+  editRequestCount: vi.fn(),
+  editorWithdrawalRequestCount: vi.fn(),
   transaction: vi.fn(),
   txUserFindUnique: vi.fn(),
   txUserDelete: vi.fn(),
@@ -83,6 +94,11 @@ vi.mock("@/lib/prisma", () => ({
     payCycleFunding: { count: (...a: unknown[]) => h.payCycleFundingCount(...a) },
     escrowAccount: { findUnique: (...a: unknown[]) => h.escrowAccountFindUnique(...a) },
     escrowReservation: { count: (...a: unknown[]) => h.escrowReservationCount(...a) },
+    editorEarning: { count: (...a: unknown[]) => h.editorEarningCount(...a) },
+    editRequest: { count: (...a: unknown[]) => h.editRequestCount(...a) },
+    editorWithdrawalRequest: {
+      count: (...a: unknown[]) => h.editorWithdrawalRequestCount(...a),
+    },
     $transaction: (...a: unknown[]) => h.transaction(...a),
   },
 }));
@@ -104,6 +120,11 @@ function txClient() {
     payCycleFunding: { count: (...a: unknown[]) => h.payCycleFundingCount(...a) },
     escrowAccount: { findUnique: (...a: unknown[]) => h.escrowAccountFindUnique(...a) },
     escrowReservation: { count: (...a: unknown[]) => h.escrowReservationCount(...a) },
+    editorEarning: { count: (...a: unknown[]) => h.editorEarningCount(...a) },
+    editRequest: { count: (...a: unknown[]) => h.editRequestCount(...a) },
+    editorWithdrawalRequest: {
+      count: (...a: unknown[]) => h.editorWithdrawalRequestCount(...a),
+    },
     user: {
       findUnique: (...a: unknown[]) => h.txUserFindUnique(...a),
       delete: (...a: unknown[]) => h.txUserDelete(...a),
@@ -159,6 +180,12 @@ beforeEach(() => {
   h.txUserDelete.mockResolvedValue({ id: USER_ID });
   h.txPaymentDeleteMany.mockResolvedValue({ count: 0 });
   h.txConnectedPayoutAccountFindUnique.mockResolvedValue(null);
+  // D-5 default: this user is not an editor who is owed anything, so the delete
+  // paths under test proceed exactly as they did before the guard existed. The
+  // guard's own behaviour is proven in ./user-delete-editor-earnings.test.ts.
+  h.editorEarningCount.mockResolvedValue(0);
+  h.editRequestCount.mockResolvedValue(0);
+  h.editorWithdrawalRequestCount.mockResolvedValue(0);
   // Default: the departing creator has NO open community apps → the force-decline
   // is a no-op (no locks, no decline). Specific tests override.
   h.txCommunityAppFindMany.mockResolvedValue([]);
@@ -532,17 +559,24 @@ describe("deleteUserPreservingFinancials — idempotency & concurrency", () => {
     );
   });
 
-  it("does NOT swallow an unrelated (non-retryable) DB error as UserNotFoundError", async () => {
-    // A genuine, NON-retryable failure (FK RESTRICT) must propagate as-is — never
-    // be mistaken for a vanished row (P2025) nor retried (P2034/40001). Uses P2003
-    // (not P2034) precisely so the withOpportunityTxRetry wrap does NOT re-run it.
+  it("does NOT swallow a FK RESTRICT (P2003) as UserNotFoundError, nor retry it — it maps to RecordsMustBeKeptError", async () => {
+    // A genuine, NON-retryable failure (FK RESTRICT) must never be mistaken for
+    // a vanished row (P2025) nor retried (P2034/40001). Uses P2003 (not P2034)
+    // precisely so the withOpportunityTxRetry wrap does NOT re-run it.
+    //
+    // It used to propagate RAW. Since the creator self-delete route was removed
+    // (owner, 2026-09-03) the P2003 → 409 mapping that route carried lives
+    // HERE, as RecordsMustBeKeptError (an InFlightPayoutError, so every delete
+    // route's existing 409 narrowing catches it). Still not P2025, still once.
     const boom = new Prisma.PrismaClientKnownRequestError("foreign key constraint", {
       code: "P2003",
       clientVersion: "6.19.3",
     });
     h.txUserDelete.mockRejectedValue(boom);
 
-    await expect(deleteUserPreservingFinancials(USER_ID)).rejects.toBe(boom);
+    const rejection = deleteUserPreservingFinancials(USER_ID);
+    await expect(rejection).rejects.toBeInstanceOf(RecordsMustBeKeptError);
+    await expect(rejection).rejects.not.toBeInstanceOf(UserNotFoundError);
     // Non-retryable → the tx ran exactly once (no retry storm).
     expect(h.transaction).toHaveBeenCalledTimes(1);
   });

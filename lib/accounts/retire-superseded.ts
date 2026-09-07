@@ -74,6 +74,10 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isRetiredProvider } from "@/lib/providers/types";
+import {
+  CAMPAIGN_CONNECT_MODE_SELECT,
+  isAdminControlledConnect,
+} from "@/lib/connected-account/admin-connect-policy";
 
 /** Prisma client or an open interactive transaction — either works here. */
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -241,13 +245,38 @@ export async function retireSupersededAccounts(
 
   // Carry the campaign link across, but only when the survivor has none —
   // a campaign the creator picked during THIS connect always wins.
-  const adoptedCampaignId =
+  //
+  // THE BOOSTED QUESTION (owner: the boosted rail is per-campaign, with
+  // ADMIN-SET handles and no crossover). This is a creator-reachable write —
+  // it runs off an OAuth reconnect — so it may not bind an account onto an
+  // ADMIN-CONTROLLED (boosted) campaign just because a superseded row happened
+  // to hold that link. Adoption is skipped in that case; the retired row keeps
+  // its own link (it is never cleared, see below), so no history is lost and
+  // the admin rail stays admin-set. Fails OPEN to "adopt" on a read error,
+  // matching campaignConnectMode's own fail-closed-to-CREATOR_CONNECTED rule —
+  // the new power is the admin's, and a bad read must not strand a creator.
+  const candidateCampaignId =
     survivor.campaignId ?? superseded.find((a) => a.campaignId)?.campaignId ?? null;
-  if (!survivor.campaignId && adoptedCampaignId) {
-    await db.connectedAccount.update({
-      where: { id: survivor.id },
-      data: { campaignId: adoptedCampaignId },
-    });
+  let adoptedCampaignId = candidateCampaignId;
+  if (!survivor.campaignId && candidateCampaignId) {
+    let adminControlled = false;
+    try {
+      const campaign = await db.campaign.findUnique({
+        where: { id: candidateCampaignId },
+        select: CAMPAIGN_CONNECT_MODE_SELECT,
+      });
+      adminControlled = isAdminControlledConnect(campaign);
+    } catch {
+      adminControlled = false;
+    }
+    if (adminControlled) {
+      adoptedCampaignId = null;
+    } else {
+      await db.connectedAccount.update({
+        where: { id: survivor.id },
+        data: { campaignId: candidateCampaignId },
+      });
+    }
   }
 
   // Soft retirement — `disconnectedAt` ONLY.

@@ -23,6 +23,9 @@ import {
   isPortfolioMakerGatedPath,
   matchesRoutePattern,
 } from "../api-prefixes";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PORTFOLIO_BUILDER_ENABLED } from "@/lib/portfolio/builder-enabled";
 
 // Concrete request paths for the dynamic patterns (real ids substituted).
 function concreteInstance(pattern: string): string {
@@ -236,9 +239,60 @@ describe("isPortfolioMakerGatedPath — kill switch with editor exempt", () => {
     expect(isPortfolioMakerGatedPath("/portfolio-maker/create")).toBe(true);
   });
 
+  // Owner, 2026-08-27: the OLD builder is retired, so its ADMIN surface is
+  // gated too — it used to stay reachable while only the public maker was dark.
+  it("gates the retired builder's admin screens and APIs", () => {
+    expect(isPortfolioMakerGatedPath("/admin/portfolios")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/admin/portfolio-brands")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/api/admin/portfolios")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/api/admin/portfolio-brands")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/api/admin/portfolio-builder/overview")).toBe(
+      true,
+    );
+    expect(
+      isPortfolioMakerGatedPath("/api/admin/portfolio-builder/portfolios/abc"),
+    ).toBe(true);
+  });
+
+  // The relay a DEPLOYED static site's trial banner links back to. Builder-owned,
+  // and the ONLY gated path inside the `/portfolio/` namespace.
+  it("gates /portfolio/<id>/keep but nothing else under /portfolio/", () => {
+    expect(isPortfolioMakerGatedPath("/portfolio/abc123/keep")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/portfolio/abc123/keep/")).toBe(true);
+    expect(isPortfolioMakerGatedPath("/portfolio/jane")).toBe(false);
+    expect(isPortfolioMakerGatedPath("/portfolio/jane/")).toBe(false);
+  });
+
   it("does not gate unrelated paths", () => {
     expect(isPortfolioMakerGatedPath("/dashboard/portfolio")).toBe(false);
     expect(isPortfolioMakerGatedPath("/portfolio/jane")).toBe(false);
     expect(isPortfolioMakerGatedPath("/api/user/profile")).toBe(false);
+    // The NEW Ripple portfolio feature must stay live. Guarded here so a future
+    // widening of the builder switch cannot take it down by accident.
+    expect(isPortfolioMakerGatedPath("/api/portfolio/profile")).toBe(false);
+    expect(isPortfolioMakerGatedPath("/admin/portfolio-builderish")).toBe(false);
+  });
+});
+
+describe("Portfolio Builder kill switch is OFF (owner, 2026-08-27)", () => {
+  it("PORTFOLIO_BUILDER_ENABLED is false", () => {
+    // Owner: "commeted out for old portfolio maker". Retired, not deleted —
+    // if this is ever flipped back to true it must be a deliberate decision.
+    expect(PORTFOLIO_BUILDER_ENABLED).toBe(false);
+  });
+
+  it("is a hard constant, not an env read", () => {
+    // An env var set on one deploy target would silently un-retire the feature.
+    const src = readFileSync(
+      join(process.cwd(), "lib/portfolio/builder-enabled.ts"),
+      "utf8",
+    );
+    expect(src).not.toContain("process.env");
+  });
+
+  it("the middleware gate reads the constant, not PORTFOLIO_MAKER_ENABLED", () => {
+    const src = readFileSync(join(process.cwd(), "middleware.ts"), "utf8");
+    expect(src).toContain("PORTFOLIO_BUILDER_ENABLED");
+    expect(src).not.toContain("process.env.PORTFOLIO_MAKER_ENABLED");
   });
 });

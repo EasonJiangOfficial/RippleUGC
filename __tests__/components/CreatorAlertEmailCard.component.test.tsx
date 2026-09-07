@@ -8,7 +8,7 @@
  *     per-membership one on the team page)
  *   - loads User.emailOnCreatorAlerts from GET /api/user/profile
  *   - PATCHes { emailOnCreatorAlerts } optimistically on click
- *   - rolls the checkbox back when the PATCH fails
+ *   - rolls the switch back when the PATCH fails
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -64,7 +64,7 @@ describe("CreatorAlertEmailCard", () => {
     });
     renderCard();
 
-    const toggle = await screen.findByRole("checkbox", {
+    const toggle = await screen.findByRole("switch", {
       name: /creator alert emails/i,
     });
     await waitFor(() => expect(toggle).not.toBeChecked());
@@ -83,7 +83,7 @@ describe("CreatorAlertEmailCard", () => {
       });
     renderCard();
 
-    const toggle = await screen.findByRole("checkbox", {
+    const toggle = await screen.findByRole("switch", {
       name: /creator alert emails/i,
     });
     await waitFor(() => expect(toggle).not.toBeDisabled());
@@ -116,7 +116,7 @@ describe("CreatorAlertEmailCard", () => {
       });
     renderCard();
 
-    const toggle = await screen.findByRole("checkbox", {
+    const toggle = await screen.findByRole("switch", {
       name: /creator alert emails/i,
     });
     await waitFor(() => expect(toggle).not.toBeDisabled());

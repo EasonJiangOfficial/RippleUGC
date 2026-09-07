@@ -15,8 +15,13 @@ const { prismaMock, embedTextMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
-vi.mock("../openai", () => ({
-  EMBEDDING_DIMENSIONS: 1536,
+// PARTIAL mock: keep every real export and stub only the network call this
+// suite is about. Listing exports by hand broke the moment openai.ts gained
+// the endpoint resolvers (openAiBaseUrl / openAiChatModel) that
+// format-discovery now calls on every LLM request — the missing export threw
+// inside the judge's own try/catch and read as "not a duplicate".
+vi.mock("../openai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../openai")>()),
   embedText: embedTextMock,
 }));
 

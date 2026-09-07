@@ -19,8 +19,10 @@
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { PrismaClient, Prisma } from "@prisma/client";
-import { BRAND_ROSTER_MEMBERSHIP_INCLUDE } from "@/app/api/brand/creators/route";
-import { COMMUNITY_ROSTER_MEMBERSHIP_SELECT } from "@/app/api/community/creators/route";
+import {
+  BRAND_ROSTER_MEMBERSHIP_INCLUDE,
+  COMMUNITY_ROSTER_MEMBERSHIP_SELECT,
+} from "@/lib/org/roster-query";
 import {
   TRACKER_MEMBERSHIP_SELECT,
   TRACKER_PHASE_INCLUDE,

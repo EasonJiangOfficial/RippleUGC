@@ -18,14 +18,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextResponse } from "next/server";
 
 const {
-  requireMaxUserMock,
+  requireResearchAgentUserMock,
   remainingPostsTodayMock,
   readAskProposalMock,
   listRemovableRowsMock,
   guardAdminImpersonationMock,
   evaluateBatchPlanSpy,
 } = vi.hoisted(() => ({
-  requireMaxUserMock: vi.fn(),
+  requireResearchAgentUserMock: vi.fn(),
   remainingPostsTodayMock: vi.fn(),
   readAskProposalMock: vi.fn(),
   listRemovableRowsMock: vi.fn(),
@@ -34,8 +34,14 @@ const {
 }));
 
 vi.mock("@/lib/plan", () => ({
-  requireMaxUser: requireMaxUserMock,
+  // ⛔ NOT the tombstoned Max-tier guard (lib/plan.ts) — the
+  // research agent is a LITE feature. Pinned by
+  // lib/__tests__/plan-pro-max-feature-parity.test.ts.
+  requireResearchAgentUser: requireResearchAgentUserMock,
   remainingPostsToday: remainingPostsTodayMock,
+  // Identity: these cases feed `evaluateBatchPlan` the remaining-count directly,
+  // which is what `remainingPostsTodayMock` already returns.
+  batchGateRemaining: (v: number | null) => v,
 }));
 vi.mock("@/lib/admin/impersonation", () => ({
   guardAdminImpersonation: guardAdminImpersonationMock,
@@ -91,7 +97,7 @@ function stillRemovable(postIds: string[]) {
 }
 
 beforeEach(() => {
-  requireMaxUserMock.mockReset().mockResolvedValue({ userId: "u1", error: null });
+  requireResearchAgentUserMock.mockReset().mockResolvedValue({ userId: "u1", error: null });
   remainingPostsTodayMock.mockReset().mockResolvedValue(null);
   readAskProposalMock.mockReset();
   listRemovableRowsMock.mockReset().mockResolvedValue([]);
@@ -167,10 +173,10 @@ describe("a live removal proposal", () => {
 });
 
 describe("the gate, re-asked at read time", () => {
-  it("a lapsed MAX plan 403s before the store is touched", async () => {
-    requireMaxUserMock.mockResolvedValue({
+  it("a lapsed paid plan 403s before the store is touched", async () => {
+    requireResearchAgentUserMock.mockResolvedValue({
       userId: null,
-      error: NextResponse.json({ error: "Max plan required" }, { status: 403 }),
+      error: NextResponse.json({ error: "Paid plan required" }, { status: 403 }),
     });
     const res = await GET(new Request("http://x"), params("p1"));
     expect(res.status).toBe(403);

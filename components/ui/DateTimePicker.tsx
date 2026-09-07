@@ -1,5 +1,33 @@
 "use client";
 
+/**
+ * THEMING: tokens, not a manual switch.
+ *
+ * This component used to carry ~32 `isLight ? … : …` ternaries, justified by a
+ * comment stating: "The popover is portaled to document.body, so it can't
+ * inherit the trigger's surrounding theme via CSS — it must be told which mode
+ * to render."
+ *
+ * That premise was FALSE, and it was measured rather than argued. The theme
+ * class is applied to `document.documentElement` (lib/theme-context.tsx), the
+ * tokens are declared under `:root, .light` and `.dark` (app/globals.css), and
+ * <body> is a CHILD of <html> — so a body portal inherits them like any other
+ * node. Appending a div to document.body in a real browser and reading its
+ * computed style gave one value per theme, whatever those values happen to be
+ * — which is the whole point, and why the specimen table that used to sit here
+ * has been removed. It quoted `--surface #0d1220` and `text-themed
+ * rgb(230,232,236)` for Night; V2.2 warmed both, then V2.2.1 cooled them back
+ * to a blue-leading near-black (`#11121A`, `rgb(231,232,237)`)
+ * and the table went on advertising the pre-warming palette. A docblock that
+ * restates token values is a second copy of the palette with no test behind it.
+ * app/globals.css is the source; read it there.
+ *
+ * So every branch was choosing between two values the cascade already knew.
+ * The ternaries are gone and the classes are tokens.
+ *
+ * The `theme` PROP went with them: no caller ever passed it, and the cascade
+ * already delivers the right mode.
+ */
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -36,6 +64,19 @@ import { computePopoverPlacement } from "@/lib/popover-placement";
 // to enforce a buffer — e.g., the post planner sets this to 5 when warmup is
 // enabled (warmup runs before publish), or 0 when it's disabled.
 const DEFAULT_MIN_LEAD_MINUTES = 0;
+
+/**
+ * "180 minutes" is not how anyone says three hours, and the boosted rail's lead
+ * time (owner, 2026-08-31) is exactly that — see `lib/scheduling/lead-time.ts`.
+ * Whole hours read as hours, anything else stays in minutes.
+ */
+function leadPhrase(minutes: number): string {
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const h = minutes / 60;
+    return `${h} hour${h === 1 ? "" : "s"}`;
+  }
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
 
 /* ─── Types ──────────────────────────────────────────────────────────────────── */
 
@@ -573,7 +614,7 @@ export function DateTimePicker({
       );
       if (minLeadMs > 0 && candidate.getTime() < Date.now() + minLeadMs) {
         setLeadError(
-          `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
+          `Posts must be scheduled at least ${leadPhrase(minLeadMinutes)} from now.`,
         );
         return;
       }
@@ -607,7 +648,7 @@ export function DateTimePicker({
     (date: Date) => {
       if (!allowPast && minLeadMs > 0 && date.getTime() < Date.now() + minLeadMs) {
         setLeadError(
-          `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
+          `Posts must be scheduled at least ${leadPhrase(minLeadMinutes)} from now.`,
         );
         return;
       }
@@ -685,6 +726,9 @@ export function DateTimePicker({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={{ duration: 0.15 }}
+            // No theme class is stamped here: the popover portals into
+            // document.body, which INHERITS the `.light` / `.dark` class on
+            // <html> like any other node (see the docblock at the top).
             className="fixed z-[9999] focus:outline-none"
             style={{
               top: popoverPos.top,

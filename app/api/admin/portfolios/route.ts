@@ -27,7 +27,7 @@ const VALID_STATUSES: PortfolioStatus[] = [
 ];
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const statusParam = req.nextUrl.searchParams.get("status");
@@ -61,7 +61,7 @@ const actionSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => null);

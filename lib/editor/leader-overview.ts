@@ -31,7 +31,15 @@ export async function getOrgEditorsOverview(
   const [productivity, assignments] = await Promise.all([
     getEditorProductivity(orgId, opts),
     prisma.editorAssignment.findMany({
-      where: { brandId: orgId },
+      // Double-scope (mirrors getEditorProductivity, awaited right above): the
+      // assignment is this org's AND the creator is STILL a member of it. A
+      // stale assignment for a departed creator would otherwise be counted —
+      // inflating assignedStudents and reporting the drafts they are now
+      // editing FOR ANOTHER ORG as this org's inEditingNow.
+      where: {
+        brandId: orgId,
+        creator: { creatorMemberships: { some: { brandId: orgId } } },
+      },
       select: { editorUserId: true, creatorUserId: true },
     }),
   ]);
@@ -169,8 +177,18 @@ export async function getOrgEditorDetail(
   });
   if (!member) return null;
 
+  // TRIPLE scope (mirrors lib/editor/auth.ts + lib/va/leader-overview.ts):
+  // assigned to THIS editor in THIS org AND the student is STILL a member of it.
+  // `getEditorStudents` filters on the creator ids ALONE, so without the
+  // membership intersection a stale assignment for a creator who left hands this
+  // org's manager that creator's CURRENT other-org drafts — description, private
+  // script, the other org's campaign name, and the raw video URL.
   const assignments = await prisma.editorAssignment.findMany({
-    where: { brandId: orgId, editorUserId },
+    where: {
+      brandId: orgId,
+      editorUserId,
+      creator: { creatorMemberships: { some: { brandId: orgId } } },
+    },
     select: { creatorUserId: true },
   });
   const creatorUserIds = assignments.map((a) => a.creatorUserId);

@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { tabClass } from "@/components/ui/Tabs";
 import type { AdminTab } from "@/lib/admin/admin-tabs";
+import { motion } from "framer-motion";
 
 /**
  * AdminNav — brand-aligned tab strip for the admin dashboard.
@@ -35,6 +36,8 @@ export interface AdminNavItem {
   id: AdminTab;
   label: string;
   icon: LucideIcon;
+  /** Short disambiguator after the label (Editor vs Creator Roadmap). */
+  hint?: string;
   /** Optional small numeric badge (e.g. open debug requests). */
   badge?: number;
   /**
@@ -156,6 +159,11 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
               )}
               <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <span className="whitespace-nowrap">{item.label}</span>
+              {item.hint && (
+                <span className="whitespace-nowrap font-mono text-micro uppercase text-themed-dim">
+                  {item.hint}
+                </span>
+              )}
               {typeof item.badge === "number" && item.badge > 0 && (
                 <span
                   className={cn(
@@ -163,8 +171,8 @@ export function AdminNav({ items, activeTab, onSelect }: AdminNavProps) {
                     item.badgeTone === "muted"
                       ? "bg-[var(--surface-hover)] text-themed-muted"
                       : item.badgeTone === "warning"
-                        ? "bg-[var(--color-warning)] text-white"
-                        : "bg-[var(--color-danger)] text-white",
+                        ? "bg-[var(--warning-fill)] text-[var(--warning-fill-label)]"
+                        : "bg-[var(--danger-fill)] text-[var(--danger-fill-label)]",
                   )}
                   aria-label={
                     item.badgeTone === "warning"

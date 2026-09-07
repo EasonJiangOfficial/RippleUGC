@@ -34,6 +34,8 @@ import { FileText, Link2 } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import type { ReferenceVideoType } from "@/lib/planner/reference-video";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
+import { TranscriptStatusLine } from "@/components/posts/TranscriptStatusLine";
+import { TRANSCRIBE_STATUS_WORKING } from "@/components/posts/transcript-poll";
 import { VideoTranscriptSection } from "./VideoTranscriptSection";
 
 interface ResolvedReference {
@@ -112,10 +114,6 @@ export function TranscribeUrlPanel() {
               >
                 Get the script from any link
               </h2>
-              <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
-                Paste an Instagram or TikTok video link and we&apos;ll write out
-                everything that is said in it.
-              </p>
             </div>
           </div>
 
@@ -196,6 +194,7 @@ function TranscriptRunner({
     transcriptError,
     transcriptStatus,
     budgetExhausted,
+    pollExpired,
     requestTranscript,
   } = useReferenceTranscript({ referenceType, referenceVideoId });
 
@@ -243,11 +242,19 @@ function TranscriptRunner({
             label="Transcribing"
             size={16}
           />
-          {transcriptStatus ?? "Transcribing…"}
+          {transcriptStatus ?? TRANSCRIBE_STATUS_WORKING}
         </p>
       )}
-      {!transcribing && transcriptStatus && !transcript && (
-        <p className="text-[13px] text-themed-muted">{transcriptStatus}</p>
+      {!transcribing && !transcript && (
+        <TranscriptStatusLine
+          status={transcriptStatus}
+          className="block text-[13px] text-themed-muted"
+          onResume={
+            pollExpired && !budgetExhausted
+              ? () => void requestTranscript()
+              : null
+          }
+        />
       )}
       {transcriptError && (
         // Rendered VERBATIM. This is where the TikTok download-quota refusal

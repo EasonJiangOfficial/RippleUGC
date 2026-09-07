@@ -9,18 +9,9 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createSignedUploadUrl } from "@/lib/storage";
+import { MAX_SCREENSHOT_BYTES } from "@/lib/help/screenshot-limits";
 
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
-
-/**
- * Task #131: this route never had a SERVER-side size cap — only the client
- * (`components/help/FeedbackForm.tsx`) checked `file.size > 5 * 1024 * 1024`
- * before upload, which is exactly the "constrained only a client that chose
- * to be honest" gap this ticket is about. 5 MB matches that existing,
- * already-communicated UI limit ("Attach screenshot (max 5MB)") rather than
- * inventing a new number.
- */
-export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 
 const bodySchema = z.object({
   contentType: z.string().refine((t) => ALLOWED_TYPES.includes(t), {

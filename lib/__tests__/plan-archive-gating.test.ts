@@ -21,7 +21,17 @@ const { prismaMock } = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/stripe", () => ({ stripe: {}, planForPriceId: vi.fn() }));
-vi.mock("@/lib/trial-gate", () => ({ needsTrialDecision: () => false }));
+// ⛳ SPREADS THE REAL MODULE (v2 merge, 2026-08-31). This stub listed
+// `needsTrialDecision` alone, which was the whole trial-gate surface `lib/plan.ts`
+// touched on `main`. This branch's `EFFECTIVE_PLAN_SELECT` also pulls
+// `TRIAL_POSTS_SELECT` (the trial's post budget rides along in the same Prisma
+// select), so a hand-listed mock now fails at import with "No export is defined".
+// Spreading keeps the one behaviour this file actually pins — the gate never
+// fires — without having to track every constant the gate grows.
+vi.mock("@/lib/trial-gate", async (importActual) => ({
+  ...(await importActual<typeof import("@/lib/trial-gate")>()),
+  needsTrialDecision: () => false,
+}));
 
 import { canCreateCampaign, getCampaignLimit, getPlanStatus } from "@/lib/plan";
 
@@ -55,7 +65,13 @@ describe("getCampaignLimit — archive-aware", () => {
     prismaMock.campaign.count.mockResolvedValue(2);
     const { used, limit } = await getCampaignLimit("u1");
     expect(used).toBe(2);
-    expect(limit).toBe(3);
+    // ⬅️ 2026-09-02: PRO is capped at 5 again (owner: *"Just Five total,
+    // boosted or normal"*), so the UI renders a real "2 of 5". `null` remains
+    // the wire spelling of UNLIMITED and is still what MAX/ADMIN report — the
+    // point being that no tier may ever render "2 of Infinity". The USED count
+    // is what this test is really about and it is unchanged — still the
+    // archive-aware, own-campaigns-only count below.
+    expect(limit).toBe(5);
     expect(prismaMock.campaign.count).toHaveBeenCalledWith({
       where: { userId: "u1", archivedAt: null, masterCampaignId: null },
     });
@@ -68,7 +84,7 @@ describe("getPlanStatus — needsReconcile flag", () => {
       plan,
       planExpiresAt: null,
       trialEndsAt: null,
-      trialPostsUsed: 0,
+      trialPostsPublished: 0,
       trialCampaignsUsed: 0,
       trialDecisionMade: true,
       stripeSubscriptionId: null,

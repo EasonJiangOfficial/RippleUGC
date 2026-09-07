@@ -73,6 +73,7 @@ export type CreatorTrialGrantDecision =
        */
       readonly reason:
         | "already-granted"
+        | "effective-plan-LITE"
         | "effective-plan-PRO"
         | "effective-plan-MAX"
         | "effective-plan-ADMIN";
@@ -102,6 +103,13 @@ export function decideCreatorTrialGrant(
       return { grant: false, reason: "effective-plan-ADMIN" };
     case "PRO":
       return { grant: false, reason: "effective-plan-PRO" };
+    // LITE (Ripple V2) is a PAID entry tier, so it behaves like PRO here: a
+    // paying user must never be handed a fresh free MAX trial. Added to keep
+    // this switch EXHAUSTIVE — without a case, adding LITE to the Plan union
+    // silently turned this function into one that can fall through and return
+    // undefined (TS2366), which would have read as "grant the trial".
+    case "LITE":
+      return { grant: false, reason: "effective-plan-LITE" };
     case "FREE":
       return {
         grant: true,

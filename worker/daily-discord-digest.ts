@@ -12,8 +12,10 @@
  *      roadmap), ALWAYS record today's cumulative-views snapshot (so tomorrow's
  *      "+X since yesterday" delta stays continuous even on a quiet/failed day),
  *      and — only when there's something to say — send it to the member's
- *      private channel (CreatorApprovalChannel mapping, else the org's fallback
- *      channel) and stamp the per-day idempotency marker.
+ *      private channel — the CreatorApprovalChannel mapping and NOTHING ELSE —
+ *      and stamp the per-day idempotency marker. There is deliberately no
+ *      shared-channel fallback: a personal digest must never land somewhere
+ *      other members can read it (see resolveDigestChannelId).
  *
  * Idempotency: discordDigestSentDay (dayIndex of the last SUCCESSFUL send) is
  * stamped ONLY after a clean send, so a Discord error / missing channel retries
@@ -186,9 +188,19 @@ export async function runDailyDiscordDigest(
           sent++;
         } catch (sendErr) {
           // Release the claim so the next tick retries with the baseline intact.
+          //
+          // ⛔ RESTORE THE PRIOR VALUE — DO NOT NULL IT. Under `force` the claim
+          // above is unconditional, so a manual "Send digest now" re-stamps a day
+          // the 08:00 CRON already owned. Nulling on failure then destroyed the
+          // cron's marker: Discord 500s once for a leader pressing the button and
+          // the member is delivered TODAY'S DIGEST A SECOND TIME by any later
+          // tick. `m.discordDigestSentDay` is this member's value as the sweep
+          // read it, so a claim we genuinely created restores to `null` (retry
+          // next tick, as before) while one that merely re-stamped the cron's day
+          // restores to that day and the once-a-day guard survives.
           await prisma.brandMembership.updateMany({
             where: { brandId, creatorId: m.creatorId, discordDigestSentDay: todayDay },
-            data: { discordDigestSentDay: null },
+            data: { discordDigestSentDay: m.discordDigestSentDay ?? null },
           });
           throw sendErr;
         }

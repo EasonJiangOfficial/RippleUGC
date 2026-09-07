@@ -4,8 +4,8 @@
 -- and is what lets lib/scrape/youtube-inspiration.ts refresh a row without
 -- risking attaching one channel's videos to another's.
 --
--- ⚠️ `IF NOT EXISTS`. The owner applied this by hand against production on
--- 2026-09-03 without recording a
+-- ⚠️ `IF NOT EXISTS`, like its sibling 20260903120000. The owner applied BOTH of
+-- these by hand against production on 2026-09-03 without recording a
 -- `_prisma_migrations` row, so `migrate deploy` will run this statement against
 -- a database that already has the column. A plain `ADD COLUMN` raises 42701
 -- there, which writes a failed migration row and P3009-blocks every migration

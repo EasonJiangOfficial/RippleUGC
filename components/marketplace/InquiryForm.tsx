@@ -50,7 +50,7 @@ export function InquiryForm({
         return;
       }
       if (res.status === 429) {
-        setErrorMsg("You've sent a lot of messages recently — please try again later.");
+        setErrorMsg("You've sent a lot of messages recently. Please try again later.");
       } else if (res.status === 404) {
         setErrorMsg("This creator isn't accepting inquiries right now.");
       } else {
@@ -59,14 +59,14 @@ export function InquiryForm({
       }
       setStatus("error");
     } catch {
-      setErrorMsg("Network error — please try again.");
+      setErrorMsg("Network error. Please try again.");
       setStatus("error");
     }
   }
 
   if (status === "sent") {
     return (
-      <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-6 text-center">
+      <div className="rounded-2xl border border-[color-mix(in_srgb,var(--color-success)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-success)_10%,transparent)] p-6 text-center">
         <p className="text-xl font-semibold text-themed">Message sent</p>
         <p className="mt-1 text-sm text-themed-muted">
           {creatorName.split(" ")[0]} will get back to you by email.

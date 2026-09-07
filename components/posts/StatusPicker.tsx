@@ -75,7 +75,7 @@ function PhasePill({
   const pill = PHASE_PILL_STYLES[phase];
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium ${pill.className} ${dimmed ? "opacity-40" : ""}`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-sm text-micro ${pill.className} ${dimmed ? "opacity-40" : ""}`}
     >
       {pill.label}
     </span>
@@ -394,7 +394,7 @@ export function StatusPicker({
         // Without this the accessible name is just the pill text ("Filming"),
         // which announces as a state, not as something you can change. The
         // pill's whole problem was that it looked (and read) inert.
-        aria-label={`Change creative phase — currently ${currentPill.label}`}
+        aria-label={`Change creative phase, currently ${currentPill.label}`}
         disabled={disabled}
         // `group/phase` is the hook the trigger CHILD uses to render its hover
         // affordance (ring + chevron) — see PostPlannerTable's phase pill.

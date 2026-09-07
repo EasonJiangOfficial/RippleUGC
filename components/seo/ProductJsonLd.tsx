@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
 
 /**
  * SoftwareApplication structured data for the marketing site.
@@ -40,16 +41,23 @@ export async function ProductJsonLd() {
           url: "https://rippleugc.com",
           description:
             "Schedule videos, auto-post to Instagram, TikTok, YouTube & Facebook, track views & earnings, and manage UGC deals.",
+          // ⚠️ READ FROM `MONTHLY_LIST_PRICE`, NEVER HAND-TYPED. A stale
+          // figure here is a price we publish to search engines and never
+          // charge. It used to say `price: "0"` and "Pro starts at $20/month"
+          // long after the V2 restructure (Lite $49 / Pro $149 / Max $349).
+          //
+          // AggregateOffer, not Offer: three sold tiers cannot honestly
+          // collapse into one `price`, and low/high is the schema.org way to
+          // say "a range" without inventing a figure.
           offers: {
-            "@type": "Offer",
-            price: "0",
+            "@type": "AggregateOffer",
             priceCurrency: "USD",
-            description: "Free trial available. Pro starts at $20/month.",
-          },
-          aggregateRating: {
-            "@type": "AggregateRating",
-            ratingValue: "4.9",
-            ratingCount: "120",
+            lowPrice: String(MONTHLY_LIST_PRICE.lite),
+            highPrice: String(MONTHLY_LIST_PRICE.max),
+            offerCount: 3,
+            description:
+              `Free trial available. Monthly plans: Lite $${MONTHLY_LIST_PRICE.lite}, ` +
+              `Pro $${MONTHLY_LIST_PRICE.pro}, Max $${MONTHLY_LIST_PRICE.max}.`,
           },
           publisher: {
             "@type": "Organization",

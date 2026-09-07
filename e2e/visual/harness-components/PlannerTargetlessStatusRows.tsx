@@ -12,6 +12,22 @@
  *
  * Nothing here reaches a database, and the whole route tree 404s under
  * NODE_ENV=production.
+ *
+ * WHAT THIS SURFACE IS FOR, post-2026-08-03. Do NOT re-add a row-level
+ * "Incomplete" marker to satisfy a screenshot of this page, and do not file
+ * its absence as a defect. The owner removed that pill — asked twice, "there
+ * shouldn't be this incomplete thing... on the rows" — see the directive at
+ * `components/posts/PostPlannerTable.tsx`'s row renderer. So the expected
+ * capture is three rows with NO marker of any kind, and that is all this page
+ * proves: that the pill has not crept back.
+ *
+ * `PostPlannerTable` prints no status badge at all, so the honest
+ * `TARGETLESS_STATUS_LABEL` ("NOT SCHEDULED", `lib/posts/targetless-status.ts`)
+ * is NOT visible here — it belongs to the surfaces that do print one
+ * (`PostCard`, `PostCalendar`, `app/posts/[id]/page.tsx`) and is judged on
+ * their own harnesses. The rows themselves are still caught server-side by
+ * `lib/posts/recover-scheduled.ts`'s sweep; only the creator-facing planner
+ * marker was dropped.
  */
 import { useState } from "react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";

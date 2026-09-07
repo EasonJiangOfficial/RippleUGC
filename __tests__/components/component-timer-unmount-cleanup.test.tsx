@@ -63,7 +63,14 @@ function installFetch() {
     if (url.includes("/api/user/plan")) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ isPro: true, driveLinked: false }),
+        // `softwareFeaturesAvailable` — the field GET /api/user/plan actually
+        // returns (lib/plan.ts). The retired `isPro` shape left `canConnect`
+        // false, which swaps the Connect button out from under this walk.
+        json: () =>
+          Promise.resolve({
+            softwareFeaturesAvailable: true,
+            driveLinked: false,
+          }),
       } as unknown as Response);
     }
     return Promise.resolve({

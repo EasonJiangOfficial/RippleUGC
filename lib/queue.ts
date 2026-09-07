@@ -3,10 +3,11 @@ import { createHash } from "crypto";
 import { MIRROR_FAILURE_COOLDOWN_MS } from "@/lib/inspiration/video-mirror";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import type { ReferenceVideoType } from "@prisma/client";
-import { getRedisConnection } from "@/lib/redis-connection";
+import { getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 
 export const postQueue = new Queue("publish-post", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 3,
     backoff: {
@@ -51,28 +52,26 @@ export async function enqueueRetryTarget(
   );
 }
 
-// ─── Engagement queue ─────────────────────────────────────────────────────────
-// The producer (POST /api/accounts/[id]/engagement) and consumer (the worker's
-// engagement-session Worker + the browser-bot engine) were deleted in the
-// Tier B warmup-strip cleanup (owner decision 2026-07-12: VAs do warmups, not
-// a bot). The Queue instance stays — `app/api/posts/[id]/route.ts` still does
-// a defensive `engagementQueue.getJob(...)` lookup when cancelling/rescheduling
-// a post, mirroring `cancelWarmupJobs` below (harmless no-op now that nothing
-// ever enqueues into this queue, but safe to call).
-
-export const engagementQueue = new Queue("engagement-session", {
-  connection: getRedisConnection(),
-  defaultJobOptions: {
-    attempts: 1, // engagement sessions should not auto-retry
-    removeOnComplete: { count: 200 },
-    removeOnFail: { count: 500 },
-  },
-});
+/**
+ * TOMBSTONE (2026-08-08) — THE ENGAGEMENT QUEUE LIVED HERE.
+ *
+ * `engagementQueue` (BullMQ "engagement-session") carried the browser-bot's
+ * like/follow/comment sessions. Its producer (POST /api/accounts/[id]/engagement)
+ * and consumer (the engagement-session Worker + the Patchright engine) went in
+ * the 2026-07-12 Tier B strip; the Queue instance survived only so
+ * `app/api/posts/[id]/route.ts` could do a defensive `getJob(...)` on
+ * cancel/reschedule. That call site is gone too, so the queue is gone.
+ *
+ * The `EngagementSession` TABLE is deliberately still in the schema — it holds
+ * historical bot rows that were NOT verified empty in production, and it is not
+ * one of the four warmup models this deletion dropped.
+ */
 
 // ─── Video matching queue ───────────────────────────────────────────────────
 
 export const matchQueue = new Queue("match-videos", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "exponential", delay: 30_000 },
@@ -104,66 +103,20 @@ export function matchJobId(userId: string): string {
   return `match-user-${userId}-${bucket}`;
 }
 
-// ─── Warmup queue ────────────────────────────────────────────────────────────
-
-export const warmupQueue = new Queue("warmup-session", {
-  connection: getRedisConnection(),
-  defaultJobOptions: {
-    attempts: 1,
-    removeOnComplete: { count: 500 },
-    removeOnFail: { count: 500 },
-  },
-});
-
-export interface WarmupJobData {
-  connectedAccountId: string;
-  platform: "INSTAGRAM" | "TIKTOK";
-  username: string;
-  scheduledPostId?: string;
-  sessionType: "pre-post" | "post-post";
-  recordVideo?: boolean;
-}
-
 /**
- * Cancel the queued warmup BullMQ jobs for a given post.
+ * TOMBSTONE (2026-08-08) — THE WARMUP QUEUE LIVED HERE AND IS GONE FOR GOOD.
  *
- * Removes the delayed `warmup-pre-<postId>-<accountId>` and
- * `warmup-post-<postId>-<accountId>` jobs from the warmup queue. If
- * `accountIds` is not provided, the account IDs are derived from the
- * post's PostTarget rows via Prisma.
+ * `warmupQueue` (BullMQ "warmup-session"), `WarmupJobData` and `cancelWarmupJobs`
+ * fed the automated browser-bot warmup: the publish worker enqueued
+ * `warmup-pre-<postId>-<accountId>` / `warmup-post-…` jobs around each publish,
+ * and cancel/reschedule removed them. The bot ENGINE went in the 2026-07-12 Tier
+ * B strip; the queue, its job type and the cancel helper went on 2026-08-08 with
+ * the rest of the in-app warmup product (zero rows, zero users — see the
+ * tombstone in lib/posts/warmup-gate.ts).
  *
- * "Job not found" errors are swallowed — it is safe to call this even if
- * no warmup was ever queued for the post.
+ * "Warmup" now means the PARTNER'S PHONE FARM: external fulfilment, no in-app
+ * jobs, billed with the post on the premium rail. Do not re-add a queue for it.
  */
-export async function cancelWarmupJobs(
-  postId: string,
-  accountIds?: string[],
-): Promise<void> {
-  let ids = accountIds;
-
-  if (!ids) {
-    // Lazy import to avoid circular dependency and keep the module
-    // usable in worker context where prisma may not be initialised yet.
-    const { prisma } = await import("@/lib/prisma");
-    const targets = await prisma.postTarget.findMany({
-      where: { scheduledPostId: postId },
-      select: { connectedAccountId: true },
-    });
-    ids = targets.map((t) => t.connectedAccountId);
-  }
-
-  for (const accountId of ids) {
-    for (const suffix of ["pre", "post"] as const) {
-      const jobId = `warmup-${suffix}-${postId}-${accountId}`;
-      try {
-        const job = await warmupQueue.getJob(jobId);
-        if (job) await job.remove();
-      } catch {
-        // Job not found or already completed — not an error condition.
-      }
-    }
-  }
-}
 
 // ─── Post warm-up reminder queue ────────────────────────────────────────────
 // A delayed job fired ~5 minutes before a scheduled post goes live. The worker
@@ -182,6 +135,7 @@ export const POST_REMINDER_LEAD_MS = 7 * 60 * 1000;
 
 export const postReminderQueue = new Queue("post-reminder", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 30_000 },
@@ -248,6 +202,7 @@ export type StripeConnectPayoutJobData =
 
 export const stripeConnectPayoutQueue = new Queue("stripe-connect-payouts", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 5,
     backoff: {
@@ -267,6 +222,7 @@ export const stripeConnectPayoutQueue = new Queue("stripe-connect-payouts", {
 // stripe-connect-payouts queue shape.
 export const wiseBatchPayoutQueue = new Queue("wise-batch-payouts", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 5,
     backoff: {
@@ -282,6 +238,7 @@ export const wiseBatchPayoutQueue = new Queue("wise-batch-payouts", {
 
 export const scrapeQueue = new Queue("scrape-creator", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 5000 },
@@ -310,6 +267,7 @@ export interface ScrapeJobData {
 
 export const transcribeQueue = new Queue("transcribe-video", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 5000 },
@@ -364,10 +322,19 @@ export async function enqueueTranscription(
   videoId: string,
   referenceType?: ReferenceVideoType,
 ): Promise<void> {
-  await transcribeQueue.add(
+  // ⛳ NOT a bare `add()` — see `addWithoutCorpse`. `attempts: 2` +
+  // `removeOnFail: { count: 200 }` means a job that exhausts its retries (a
+  // Groq 500, a yt-dlp resolve failure) is RETAINED under this static id, and
+  // every later POST /api/transcribe then returned success while enqueuing
+  // nothing at all — until 200 newer failures happened to evict it. Only
+  // `failed` counts as a corpse here: a just-completed job is retained on
+  // purpose so the client's next poll can read the cached transcript.
+  await addWithoutCorpse(
+    transcribeQueue,
     "transcribe-video",
     { videoId, referenceType } satisfies TranscribeJobData,
     { jobId: transcribeJobId(videoId, referenceType) },
+    ["failed"],
   );
 }
 
@@ -378,6 +345,7 @@ export async function enqueueTranscription(
 
 export const exampleVideoQueue = new Queue("fetch-example-video", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 5000 },
@@ -398,6 +366,7 @@ export interface ExampleVideoJobData {
 
 export const trendIngestQueue = new Queue("trend-ingest", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "fixed", delay: 30_000 },
@@ -420,6 +389,7 @@ export interface TrendIngestJobData {
 
 export const trendEnrichQueue = new Queue("trend-enrich", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 1, // enrichment is best-effort — no retry storms on missing media
     removeOnComplete: { count: 200 },
@@ -442,6 +412,7 @@ export interface TrendEnrichJobData {
 
 export const popularCreatorEnrichQueue = new Queue("popular-creator-enrich", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 1, // enrichment is best-effort — no retry storms on missing media
     removeOnComplete: { count: 200 },
@@ -472,6 +443,7 @@ export const popularCreatorDailySyncQueue = new Queue(
   "popular-creator-daily-sync",
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     defaultJobOptions: {
       // Best-effort daily run — retries would amplify cost without helping
       // (the next day's tick already re-syncs everyone via the overlap
@@ -508,6 +480,7 @@ export const popularCreatorMetricRefreshQueue = new Queue(
   "popular-creator-metric-refresh",
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     defaultJobOptions: {
       // Best-effort daily run — retries amplify cost without helping (the
       // next tier tick re-picks any missed videos by lastMetricSyncAt ASC).
@@ -532,6 +505,7 @@ export interface PopularCreatorMetricRefreshJobData {
 
 export const formatDiscoveryQueue = new Queue("format-discover", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 1, // best-effort — daily cadence means a missed tick is fine
     removeOnComplete: { count: 100 },
@@ -559,6 +533,7 @@ export interface FormatDiscoveryJobData {
 
 export const inspirationAskQueue = new Queue("inspiration-ask", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 2,
     backoff: { type: "exponential", delay: 15_000 },
@@ -637,14 +612,26 @@ export interface InspirationAskJobData {
   /**
    * ⛳ MAY THE AGENT OFFER TO ADD PLANNER ROWS FOR THIS ASK?
    *
-   * Set by `POST /api/inspiration/ask`, which is guarded by `requireMaxUser()`
-   * — so this carries the SERVER'S OWN research gate onto the queue rather than
-   * asking the worker to re-decide entitlement from a userId. `isMax` is
-   * derived from `effectivePlan`, so an ACTIVE TRIAL collapses to MAX and gets
-   * this exactly as it gets every other MAX-tier feature. It is the same
-   * predicate `rippleAgentAccess` (lib/agent/ripple-agent-route.ts) mirrors on
-   * the client, and it is deliberately NOT wider: there is no PRO/LITE tiering
-   * on main and `lib/plan-entitlement.ts` does not exist here.
+   * Set by `POST /api/inspiration/ask` from its own `fullAgent` flag — so this
+   * carries the SERVER'S OWN tier split onto the queue rather than asking the
+   * worker to re-decide entitlement from a userId.
+   *
+   * ⚠️ CORRECTED 2026-08-29. This said the route is *"guarded by
+   * `requireMaxUser()`"*, that the flag is `isMax`, and that *"there is no
+   * PRO/LITE tiering on main and `lib/plan-entitlement.ts` does not exist
+   * here"*. ALL THREE ARE FALSE. `requireMaxUser` is a tombstone with zero
+   * non-test callers; `lib/plan-entitlement.ts` is a real module; and `LITE`
+   * is in the `Plan` enum (prisma/schema.prisma).
+   *
+   * What the route really does: ADMIT on `requireSoftwareFeatureUser()`
+   * (LITE / PRO / MAX / ADMIN), then set this from
+   * `fullAgent = isProTierFeatureEligible(user)` — PRO / MAX / ADMIN, and NOT
+   * a trial-funded account, because the trial's entitlement is auto-posting /
+   * auto-warmup / auto-editing only (owner, 2026-08-14). A paying LITE
+   * subscriber is admitted to research but gets no proposals and a citation
+   * cap. `rippleAgentAccess` (lib/agent/ripple-agent-route.ts) mirrors the
+   * SAME two predicates on the client, via `proFeaturesAvailable` /
+   * `softwareFeaturesAvailable` on the `/api/user/plan` payload.
    *
    * Undefined on every job enqueued before this shipped, which is falsy and
    * reads as "no propose tool" — the safe direction. The worker additionally
@@ -663,6 +650,7 @@ export interface InspirationAskJobData {
 
 export const mediaUrlBackfillQueue = new Queue("media-url-backfill", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // Best-effort, idempotent — the next run picks up anything we missed.
     attempts: 1,
@@ -693,6 +681,7 @@ export interface MediaUrlBackfillJobData {
 
 export const videoMirrorQueue = new Queue("inspiration-video-mirror", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // Two attempts, for two different reasons depending on `strategy`:
     //
@@ -989,19 +978,38 @@ async function confirmEnqueue(
  * `videoMirrorAttemptedAt` cooldown (see `videoMirrorQueue`'s `attempts`
  * comment), which is unaffected by this and still stops a doomed post from
  * being re-downloaded on every play.
+ *
+ * ⛳ GENERIC, AND USED BY THREE QUEUES (2026-09-06). The corpse class is not a
+ * property of the video-mirror queues — it is a property of ANY static jobId
+ * whose queue retains terminal jobs. `filmstrip-<videoId>` (removeOnFail 500)
+ * and `transcribe-<videoId>` (attempts 2, removeOnFail 200) had exactly the
+ * same shape: once the job failed, every later `enqueueFilmstrip` /
+ * `enqueueTranscription` for that video resolved successfully and enqueued
+ * NOTHING, so POST /api/transcribe answered 200 forever while no worker ever
+ * ran, and the cover picker was dead for that video until 200/500 newer
+ * failures evicted the corpse.
  */
-async function addWithoutCorpse(
-  queue: Queue<VideoMirrorJobData>,
-  name: string,
-  data: VideoMirrorJobData,
+async function addWithoutCorpse<T, R, N extends string>(
+  queue: Queue<T, R, N>,
+  // bullmq narrows `add`'s first argument through `ExtractNameType`, so take
+  // the queue's OWN name type rather than a bare string.
+  name: Parameters<Queue<T, R, N>["add"]>[0],
+  data: Parameters<Queue<T, R, N>["add"]>[1],
   opts: { jobId: string; priority?: number },
+  // Which retained terminal states count as a corpse. The video-mirror queues
+  // replace BOTH, because a completed mirror job that never stamped the row is
+  // as dead as a failed one. The filmstrip/transcribe callers pass
+  // `["failed"]` ONLY: their queues retain a completed job so a poll arriving
+  // just after the run can read its verdict / cached transcript, and replacing
+  // that would re-run a metered Whisper transcription on every later poll.
+  corpseStates: readonly string[] = ["completed", "failed"],
 ): Promise<boolean> {
   const job = await queue.add(name, data, opts);
   // Defensive: a job handle without `getState` (an older bullmq, a test
   // double) simply keeps the pre-existing behaviour.
   if (typeof job?.getState !== "function") return true;
   const state = await job.getState();
-  if (state !== "completed" && state !== "failed") return true;
+  if (!corpseStates.includes(state)) return true;
   await job.remove();
   await queue.add(name, data, opts);
   return true;
@@ -1129,6 +1137,7 @@ export const VIDEO_MIRROR_WARM_PRIORITY = 1;
 
 export const videoMirrorWarmQueue = new Queue(VIDEO_MIRROR_WARM_QUEUE_NAME, {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // ONE attempt, unlike the live queue's two. A warm job has no user waiting
     // on it and no expiring URL to race, so the reason the live queue retries
@@ -1207,6 +1216,7 @@ export async function enqueueVideoMirrorWarm(
 
 export const emailOutboxQueue = new Queue("email-outbox", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // Best-effort scheduler tick — the next tick will pick up anything we
     // missed, so retries would amplify cost without helping. The drain
@@ -1237,6 +1247,7 @@ export interface EmailOutboxJobData {
 
 export const lessonTranscodeQueue = new Queue("lesson-transcode", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     // TWO attempts, and the second one is for infrastructure only. The job
     // itself classifies its failures: a media verdict (undecodable source, no
@@ -1377,9 +1388,305 @@ export async function enqueueLessonTranscode(
 
 export const driveWatchQueue = new Queue("drive-watch", {
   connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
   defaultJobOptions: {
     attempts: 1, // polling job — no retries needed
     removeOnComplete: { count: 50 },
     removeOnFail: { count: 100 },
   },
 });
+
+// ─── Discord trending-drops queue (U7, tmp/PLAN-discord-trending-drops.md §6.2) ─
+//
+// ONE queue, `concurrency: 1` on the worker side (worker/trending-drops.ts) —
+// the plan's ENTIRE cross-guild rate-limit bound and shared-bot-token
+// limiter: "It needs no Redis token bucket and no X-RateLimit-Bucket
+// bookkeeping." Shared by BOTH triggers (the scheduled sweep and /trending),
+// which is exactly why `concurrency: 1` alone is sufficient — everything that
+// could ever call Discord for this feature funnels through this one queue.
+//
+// Two job "kinds" share the queue (mirrors StripeConnectPayoutJobData's
+// discriminated-union pattern in this same file) rather than two queues,
+// because they must serialize against EACH OTHER too — a scheduled drop and
+// a `/trending` selection racing on the same config's Discord calls is
+// exactly the concurrency the plan bounds to 1:
+//   - "deliver"       — drive ONE DiscordTrendDelivery row through
+//                        lib/discord/trending/deliver.ts's state machine
+//                        (embed -> transcript -> thread -> chunks).
+//                        jobId is COOLDOWN-BUCKETED per delivery (see
+//                        `discordTrendDeliveryJobId` / `enqueueTrendDelivery`
+//                        below) — a re-enqueue within one bucket (burst
+//                        dedup: the resume cron, or a retried claim, while a
+//                        job for that id is still pending/active) is a
+//                        BullMQ no-op, the same `enqueueTranscription` dedup
+//                        pattern used above. A STATIC `jobId = deliveryId`
+//                        was tried first and was E-1: the state machine is
+//                        persist-and-end, so a 429/5xx job COMPLETES rather
+//                        than throwing, `removeOnComplete: { count: 500 }`
+//                        retains that id, and every later re-enqueue for
+//                        that same delivery — including every resume-cron
+//                        tick and every admin "Retry now" click — silently
+//                        no-opped forever.
+//   - "manual-trigger" — the WORK behind one `/trending` invocation
+//                        (selection + claim + per-video "deliver" enqueues),
+//                        moved OFF the Discord webhook route entirely because
+//                        it returns a type-5 deferral (lib/discord/commands/
+//                        handle.ts) and the actual work — plus the
+//                        interaction follow-up PATCH — has to happen
+//                        somewhere durable. No deterministic jobId: each
+//                        command invocation is its own one-off unit of work,
+//                        and idempotency is already guaranteed downstream by
+//                        claimTrendDelivery's unique-constraint claim.
+export interface DiscordTrendDropDeliverJobData {
+  readonly kind: "deliver";
+  readonly deliveryId: string;
+}
+
+export interface DiscordTrendDropManualTriggerJobData {
+  readonly kind: "manual-trigger";
+  readonly feedConfigId: string;
+  /** The Discord interaction token — needed for the follow-up PATCH
+   *  (plan §8.3, §15 item 1). Opaque; never logged in full. */
+  readonly interactionToken: string;
+  readonly applicationId: string;
+  /** ISO timestamp of when the SLASH COMMAND was invoked (not when this job
+   *  started) — the clock the 15-minute interaction-token ceiling runs
+   *  against, so a queue backlog is measured from the right origin. */
+  readonly requestedAt: string;
+}
+
+export type DiscordTrendDropJobData =
+  | DiscordTrendDropDeliverJobData
+  | DiscordTrendDropManualTriggerJobData;
+
+export const discordTrendDropQueue = new Queue<DiscordTrendDropJobData>("discord-trend-drop", {
+  connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
+  defaultJobOptions: {
+    // Persist-and-end handles RETRYABLE outcomes at the delivery-state level
+    // (deliver.ts sets nextAttemptAt + the resume cron re-enqueues) — BullMQ's
+    // own retry is only a second line of defense against the job THROWING
+    // (an unexpected error, a dropped DB connection), not the normal
+    // 429/5xx path, which the job handles itself and returns from cleanly.
+    attempts: 3,
+    backoff: { type: "exponential", delay: 30_000 },
+    removeOnComplete: { count: 500 },
+    removeOnFail: { count: 500 },
+  },
+});
+
+/**
+ * Bucket width for the delivery-drive queue's jobId — matches the resume
+ * cron's cadence (worker/index.ts, `cron.schedule("*\/5 * * * *", ...)`), so
+ * the NEXT resume-sweep tick always lands in a fresh bucket relative to the
+ * job that set the row's `nextAttemptAt`, instead of colliding with that
+ * job's id in the `removeOnComplete: { count: 500 }` retention set.
+ *
+ * ## Why a static `jobId = deliveryId` was E-1
+ *
+ * `deliver.ts`'s state machine is persist-and-end: a 429/5xx (or a
+ * still-waiting transcript/ASR-budget/thread step) writes `nextAttemptAt`
+ * and the job COMPLETES normally — it never throws. BullMQ's `add()` on an
+ * existing jobId is a documented no-op once that id's hash key is still in
+ * Redis (retained-completed or retained-failed, same mechanism): it only
+ * XADDs a `duplicated` event and returns, never calling `storeJob`, never
+ * pushing onto the wait list (see `videoMirrorJobId`'s doc comment above for
+ * the verbatim bullmq source). With a static id equal to `deliveryId` for
+ * the row's entire lifetime, EVERY re-enqueue after the very first tick was
+ * therefore a silent no-op: the every-5-minute resume cron
+ * (worker/trending-drops.ts#runTrendingDropResumeSweep) could never advance
+ * a stalled delivery past its first phase-batch, and the admin/brand "Retry
+ * now" routes returned `{success:true}` while queuing nothing.
+ *
+ * The fix mirrors `videoMirrorJobId` exactly: bucket the id by wall-clock
+ * time so a re-enqueue from a genuinely later moment gets a fresh id, while
+ * calls within one bucket still collapse (burst dedup unchanged).
+ */
+export const TREND_DELIVERY_RETRY_BUCKET_MS = 5 * 60 * 1000;
+
+/**
+ * Bucket width for an explicit "Retry now" action — short enough that
+ * mashing the button collapses into one job, long enough that a genuine
+ * retry click gets a fresh id even if it lands inside the same normal
+ * bucket as the job that just blocked. Mirrors
+ * `VIDEO_MIRROR_FORCE_BUCKET_MS`'s reasoning exactly.
+ */
+export const TREND_DELIVERY_FORCE_BUCKET_MS = 10 * 60 * 1000;
+
+/** Deterministic, cooldown-bucketed jobId for one delivery-drive job — see
+ *  {@link TREND_DELIVERY_RETRY_BUCKET_MS}'s doc comment for why this is not
+ *  a static `deliveryId`. Shape mirrors {@link videoMirrorJobId}. */
+export function discordTrendDeliveryJobId(
+  deliveryId: string,
+  now: number = Date.now(),
+  opts: { force?: boolean } = {},
+): string {
+  const width = opts.force ? TREND_DELIVERY_FORCE_BUCKET_MS : TREND_DELIVERY_RETRY_BUCKET_MS;
+  const bucket = Math.floor(now / width);
+  const ns = opts.force ? "force-" : "";
+  return `discord-trend-delivery-${ns}${deliveryId}-${bucket}`;
+}
+
+/** Enqueue one delivery-drive job. jobId is cooldown-bucketed — see
+ *  {@link TREND_DELIVERY_RETRY_BUCKET_MS}'s doc comment for why a static
+ *  `deliveryId` silently broke both the resume cron and "Retry now". Pass
+ *  `{ force: true }` for an explicit, user-triggered immediate retry. */
+export async function enqueueTrendDelivery(
+  deliveryId: string,
+  opts: { force?: boolean } = {},
+): Promise<void> {
+  await discordTrendDropQueue.add(
+    "discord-trend-drop",
+    { kind: "deliver", deliveryId } satisfies DiscordTrendDropDeliverJobData,
+    { jobId: discordTrendDeliveryJobId(deliveryId, Date.now(), opts) },
+  );
+}
+
+/** Enqueue one `/trending` manual-trigger job (selection + claim + the
+ *  interaction follow-up). No jobId — see the type's doc comment. */
+export async function enqueueTrendManualTrigger(
+  data: Omit<DiscordTrendDropManualTriggerJobData, "kind">,
+): Promise<void> {
+  await discordTrendDropQueue.add("discord-trend-drop", {
+    kind: "manual-trigger",
+    ...data,
+  } satisfies DiscordTrendDropManualTriggerJobData);
+}
+
+// ─── Cover filmstrip queue ──────────────────────────────────────────────────
+// `VideoCoverPicker` scrubs a server-rendered sprite of stills instead of a
+// `<video>` element, because a browser cannot decode most of what this product
+// is uploaded (iPhone `.mov`/HEVC, Mac `.mov`/ProRes). ffmpeg renders that
+// sprite. See lib/posts/filmstrip.ts for the whole design.
+//
+// It runs HERE and not in the route for the same reason `lesson-transcode`
+// does: ffmpeg has never run inside the Next app, and @ffmpeg-installer's
+// per-platform binary is not traced into a Vercel function — a route that
+// works locally and ENOENTs in production is worse than a spinner. The job
+// itself is light (seeked range reads, seconds), so unlike a lesson encode a
+// creator IS waiting on it; that is what sizes the worker's concurrency, not
+// this file.
+
+export const filmstripQueue = new Queue("video-filmstrip", {
+  connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
+  defaultJobOptions: {
+    // TWO, and the second is for infrastructure only. The handler classifies
+    // its own failures: a media verdict (no video stream, no readable
+    // duration) RETURNS `{ ok: false }` rather than throwing, so it completes
+    // on attempt 1 and the route reads that verdict and refuses honestly. What
+    // retries is an expired signed URL or a network blip.
+    attempts: 2,
+    backoff: { type: "fixed", delay: 5_000 },
+    // Kept long enough that a poll arriving after the job finished can still
+    // read a terminal verdict off the completed job.
+    removeOnComplete: { count: 200 },
+    // NOT removed on failure. The jobId is `filmstrip:<videoId>`, so a
+    // retained failed job is what stops every 2-second poll from enqueuing the
+    // same doomed work again.
+    removeOnFail: { count: 500 },
+  },
+});
+
+// The payload type is defined ONCE, beside the handler that reads it.
+export type { FilmstripJobData } from "@/lib/posts/filmstrip";
+import type { FilmstripJobData } from "@/lib/posts/filmstrip";
+
+/**
+ * One job per video, so polling cannot fan out.
+ *
+ * ⛔ NO COLON. BullMQ builds its Redis keys by joining on `:` and REJECTS a
+ * custom job id containing one — `Error: Custom Id cannot contain :`. The first
+ * live run of the cover picker died on exactly that, and it fails at `add()`
+ * time, so the route 500s and the picker spins rather than showing frames.
+ */
+export function filmstripJobId(videoId: string): string {
+  return `filmstrip-${videoId}`;
+}
+
+/** Enqueue the filmstrip render. Idempotent: BullMQ ignores a duplicate jobId
+ *  while the previous one is still waiting, active, completed or failed. */
+export async function enqueueFilmstrip(videoId: string): Promise<void> {
+  // ⛳ NOT a bare `add()` — see `addWithoutCorpse`. `removeOnFail: { count:
+  // 500 }` retains a failed render under this static id, so a later enqueue
+  // resolved successfully and produced NO runnable work; the picker answered
+  // `{status:"failed", reason:"render-failed"}` for that video for as long as
+  // the corpse survived. Only `failed` is a corpse: a completed job is
+  // retained on purpose so a late poll can still read its verdict.
+  //
+  // ⚠️ THIS ALONE DOES NOT GIVE THE CREATOR A RETRY. `app/api/videos/[id]/
+  // filmstrip/route.ts` calls this only when `getJob()` returns null, and
+  // returns terminal `failed` when a failed job exists — so nothing on the
+  // read path ever reaches here to replace the corpse. That route is a
+  // separate owner's file; this makes the retry POSSIBLE, it does not wire it.
+  await addWithoutCorpse(
+    filmstripQueue,
+    "video-filmstrip",
+    { videoId } satisfies FilmstripJobData,
+    { jobId: filmstripJobId(videoId) },
+    ["failed"],
+  );
+}
+
+// ─── Boosted-handoff cover still ────────────────────────────────────────────
+/**
+ * ONE JPEG of the creator's chosen cover frame, for the BOOSTED (Google Sheet)
+ * rail — where the thing that reads the row is a person, not Post for Me.
+ *
+ * ## Why this queue exists at all
+ *
+ * The API rail can send a bare `frameMs` and let the platform decode it; only a
+ * CROP needs pixels, and `worker/cover-render.ts` renders that inside the
+ * publish job. A BOOSTED post never reaches the publish worker, and a human
+ * partner cannot decode a millisecond offset — so the frame has to become an
+ * image somewhere else, and ffmpeg only exists on the worker.
+ *
+ * ## Why the enqueue is LAZY (the route), not eager (the sheet writer)
+ *
+ * `lib/sheets/handoff-writer.ts` is PRISMA/FETCH-ONLY on purpose. Importing
+ * this module there would put a Redis connection in its import graph — opened
+ * at import time, in every unit test that touches the writer. So the cell holds
+ * a stable link, and the FIRST click enqueues (and briefly waits for) the
+ * render. Every later click is a HEAD on an object that is already there.
+ *
+ * ## Job id
+ *
+ * Keyed on the video AND the framing, so re-cropping a cover is a NEW job
+ * rather than a duplicate BullMQ silently drops — the whole failure mode the
+ * idempotent jobId otherwise creates. NO COLON, for the reason
+ * `filmstripJobId` documents.
+ */
+export const coverStillQueue = new Queue("cover-still", {
+  connection: getRedisConnection(),
+  prefix: getQueuePrefix(),
+  defaultJobOptions: {
+    attempts: 2,
+    backoff: { type: "fixed", delay: 5_000 },
+    removeOnComplete: { count: 200 },
+    // Retained on failure: the jobId is derived from the framing, so a kept
+    // failed job is what stops a partner refreshing a doomed link from
+    // re-enqueuing the same broken render forever.
+    removeOnFail: { count: 500 },
+  },
+});
+
+export interface CoverStillJobData {
+  readonly videoId: string;
+}
+
+/** @see coverStillQueue for why the framing is part of the id. */
+export function coverStillJobId(videoId: string, cropTag: string): string {
+  return `cover-still-${videoId}-${cropTag}`;
+}
+
+/** Enqueue the cover-still render. Idempotent for one (video, framing). */
+export async function enqueueCoverStill(
+  videoId: string,
+  cropTag: string,
+): Promise<void> {
+  await coverStillQueue.add(
+    "cover-still",
+    { videoId } satisfies CoverStillJobData,
+    { jobId: coverStillJobId(videoId, cropTag) },
+  );
+}

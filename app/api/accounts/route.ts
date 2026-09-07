@@ -61,7 +61,9 @@ export async function GET(req: NextRequest) {
       needsReauthAt: true,
       cookieLinkedAt: true,
       cookieExpiresAt: true,
-      autoWarmup: true,
+      // TOMBSTONE (2026-08-08): `autoWarmup` was selected + returned here for
+      // the (already removed) per-account auto-warmup toggle. The column went
+      // with the in-app warmup product.
       // proxyUrl is encrypted; we only surface a boolean to the client.
       proxyUrl: true,
       createdAt: true,
@@ -114,8 +116,12 @@ export async function GET(req: NextRequest) {
         (n, id) => n + (byId.get(id)?._count.platformPosts ?? 0),
         0,
       );
+      // Display marker for a boosted handle. Safety stays on the token
+      // (hasApiRail / FORBIDDEN_SELECT). accessToken is never selected here.
+      const partnerManaged = a.provider === "PARTNER";
       return {
         ...rest,
+        partnerManaged,
         // Fall back to synced PlatformPost count when upstream mediaCount
         // is absent (POST_FOR_ME accounts) — summed over every row the card
         // stands for, not just the survivor.
@@ -137,7 +143,7 @@ export async function GET(req: NextRequest) {
         // never for a direct (TIKTOK_DIRECT) row, never once already migrated.
         needsTikTokBusinessReconnect: needsTikTokBusinessReconnect(a),
         tokenExpiresInDays:
-          a.provider === "POST_FOR_ME"
+          partnerManaged || a.provider === "POST_FOR_ME"
             ? null
             : a.tokenExpiresAt
               ? differenceInDays(a.tokenExpiresAt, new Date())

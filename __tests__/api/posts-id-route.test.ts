@@ -111,6 +111,13 @@ const prismaTransactionMock = vi.fn(async (arg: unknown) => {
         count: (a: unknown) => postTargetCountMock(a),
         findMany: (a: unknown) => postTargetFindManyMock(a),
       },
+      campaign: {
+        findUnique: (a: unknown) => campaignFindUniqueMock(a),
+        findFirst: (a: unknown) => campaignFindFirstMock(a),
+      },
+      user: {
+        findUnique: (a: unknown) => userFindUniqueMock(a),
+      },
     };
     return (arg as (tx: unknown) => unknown)(tx);
   }
@@ -133,12 +140,44 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: (args: unknown) => scheduledPostFindUniqueMock(args),
       delete: (args: unknown) => scheduledPostDeleteMock(args),
     },
+    // See the lib/plan mock note below: the VA-warmup reminder now reads the
+    // roster relation directly, so this delegate must exist. Null = unrostered,
+    // which is every creator in this suite.
+    vaAssignment: { findUnique: async () => null },
     video: {
       findFirst: (args: unknown) => videoFindFirstMock(args),
       delete: (args: unknown) => videoDeleteMock(args),
     },
     connectedAccount: {
-      findMany: (args: unknown) => connectedAccountFindManyMock(args),
+      /**
+       * ⚠️ TWO DIFFERENT QUESTIONS REACH THIS ONE METHOD, and only the first is
+       * what `connectedAccountFindManyMock`'s queued `...Once` values model.
+       *
+       *   1. OWNERSHIP — `{ id: { in }, userId }`. The queue answers it.
+       *   2. THE RAIL PROBE — the same ids PLUS a `sameRailWhere` fragment
+       *      (`accessToken`), added by the target-rail guard in
+       *      app/api/posts/[id]/route.ts so a boosted-stamped post cannot be
+       *      finalized onto the creator's own API accounts.
+       *
+       * Routing (2) into the shared queue would consume the value queued for
+       * (1) and shift every later expectation by one. It is answered here
+       * instead, from the fixture's own truth: every post in this file is
+       * NORMAL rail and every account is one of the creator's own OAuth
+       * accounts, so the API-rail probe returns the ids it was asked about and
+       * a partner-rail probe returns none. The guard's OWN behaviour is pinned
+       * non-vacuously in app/api/posts/[id]/__tests__/target-rail-guard.test.ts.
+       */
+      findMany: (args: unknown) => {
+        const where = (args as { where?: { accessToken?: unknown; id?: { in?: string[] } } })
+          ?.where;
+        if (where?.accessToken !== undefined) {
+          const apiRail = typeof where.accessToken === "object";
+          return Promise.resolve(
+            apiRail ? (where.id?.in ?? []).map((id) => ({ id })) : [],
+          );
+        }
+        return connectedAccountFindManyMock(args);
+      },
     },
     postTarget: {
       create: (args: unknown) => postTargetCreateMock(args),
@@ -202,12 +241,14 @@ vi.mock("@/lib/plan", () => ({
   // The reschedule path selects the creator's effective plan to decide whether
   // the row is VA-grid managed (D1).
   EFFECTIVE_PLAN_SELECT: {},
-  // scheduleVaWarmupRemindersForUltraPost (lib/va/warmup-reminder.ts:124) reads
-  // the creator's effective plan and no-ops for non-ULTRA creators. Every post
-  // in this suite is a plain (non-managed, non-ULTRA) creator whose user row
-  // carries no plan field, so resolve to the stored plan (defaulting FREE) —
-  // never ULTRA — and the warmup path returns before touching the vaAssignment
-  // delegate (which this prisma mock intentionally does not model).
+  // ⚠️ Spec Q17 changed how the VA-warmup reminder no-ops for these rows.
+  // `scheduleVaWarmupRemindersForUltraPost` used to read the creator's
+  // effective plan FIRST and return early for a non-ULTRA creator, so the
+  // vaAssignment delegate was never touched and this mock did not model it.
+  // The plan lookup is gone (the roster query was always the stricter gate), so
+  // the helper now goes straight to `prisma.vaAssignment.findUnique` — which
+  // this file's prisma mock therefore has to answer (it resolves null: every
+  // post in this suite belongs to a plain, unrostered creator).
   effectivePlan: (user: { plan?: string } | null | undefined) =>
     user?.plan ?? "FREE",
 }));
@@ -239,12 +280,8 @@ vi.mock("@/lib/money", async () => {
   return actual;
 });
 
-import {
-  PATCH,
-  DELETE,
-  resolveRate,
-  alignRevenueWithAggregate,
-} from "@/app/api/posts/[id]/route";
+import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
+import { resolveRate, alignRevenueWithAggregate } from "@/lib/pay-post";
 import { Prisma } from "@prisma/client";
 
 function makePatch(id: string, body: unknown): NextRequest {
@@ -1506,7 +1543,14 @@ describe("DELETE /api/posts/[id]", () => {
     warnSpy.mockRestore();
   });
 
-  it("attempts to clean up engagement jobs for each engagement session", async () => {
+  // TOMBSTONE + INVERSION (2026-08-08): "attempts to clean up engagement jobs
+  // for each engagement session" asserted DELETE did `engagementQueue.getJob()`
+  // twice per `EngagementSession` on the post (pre + post = 4 calls for 2
+  // sessions). `engagementQueue` was the warmup BOT's session queue; its
+  // producer and consumer died in the 2026-07-12 Tier B strip and the Queue
+  // itself was deleted on 2026-08-08 with the rest of the in-app warmup product.
+  // The case is INVERTED: DELETE must now touch NO engagement queue at all.
+  it("does NOT touch any engagement queue on delete (the warmup bot's queue is gone)", async () => {
     scheduledPostFindFirstMock.mockResolvedValueOnce({
       ...SCHEDULED_POST,
       engagementSessions: [{ id: "sess-1" }, { id: "sess-2" }],
@@ -1519,8 +1563,8 @@ describe("DELETE /api/posts/[id]", () => {
     });
     expect(res.status).toBe(200);
 
-    // Pre + post jobs per session × 2 sessions = 4 calls.
-    expect(engagementQueueGetJobMock).toHaveBeenCalledTimes(4);
+    expect(engagementQueueGetJobMock).not.toHaveBeenCalled();
+    expect(fakeJob.remove).not.toHaveBeenCalled();
   });
 });
 

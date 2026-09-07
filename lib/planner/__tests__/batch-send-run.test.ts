@@ -65,7 +65,12 @@ describe("runBatchSendToEditor", () => {
       handedOff: 2,
       failed: 0,
     });
-    expect(d.handOff).toHaveBeenCalledWith("post-1", "editor-1");
+    // ⚠️ RE-EXPRESSED 2026-08-28. `handOff` gained a third argument, the board
+    // card's OWN reference id — owner: *"Each single video should have a
+    // reference video"*. `postId` alone cannot say which card minted the row,
+    // so the pool rail could not attach the right reference before handing
+    // off. Asserting the ref is the point of the change, not incidental to it.
+    expect(d.handOff).toHaveBeenCalledWith("post-1", "editor-1", "video-1");
   });
 
   it("reports a row that never got created as failed, and keeps going", async () => {

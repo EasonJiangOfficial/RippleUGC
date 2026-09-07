@@ -197,7 +197,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "This pay cycle is paid out via Stripe Connect — PayPal payout is disabled for it.",
+          "This pay cycle is paid out via Stripe Connect. PayPal payout is disabled for it.",
       },
       { status: 409 },
     );
@@ -224,7 +224,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "PayPal payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed — it can be paid once payouts resume.",
+          "PayPal payouts are temporarily paused by Ripple. No money was sent and nothing about this payment changed. It can be paid once payouts resume.",
         reason: "PAYPAL_SENDS_HALTED",
       },
       { status: 403 },
@@ -337,7 +337,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "PayPal payouts are temporarily paused by Ripple. No money was sent — this payment can be paid once payouts resume.",
+          "PayPal payouts are temporarily paused by Ripple. No money was sent. This payment can be paid once payouts resume.",
         reason: "PAYPAL_SENDS_HALTED",
       },
       { status: 503 },
@@ -488,7 +488,7 @@ export async function POST(
     type: "PAYOUT_SENT",
     title: "Payout on the way",
     body: `Your payout of $${payment.amount.toFixed(2)} from ${brandDisplayName} is on the way!`,
-    linkUrl: "/creator/earnings",
+    linkUrl: "/finances",
   });
 
   return NextResponse.json({

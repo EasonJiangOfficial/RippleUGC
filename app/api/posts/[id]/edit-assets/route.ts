@@ -50,7 +50,7 @@ import { createId } from "@paralleldrive/cuid2";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import {
   abortMultipartUpload,
   completeMultipartUpload,
@@ -478,9 +478,9 @@ async function deleteHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json({ ok: true });
 }
 
-export const GET = withJsonErrorBoundary("posts/[id]/edit-assets GET", getHandler);
-export const POST = withJsonErrorBoundary("posts/[id]/edit-assets POST", postHandler);
-export const DELETE = withJsonErrorBoundary(
+export const GET = routeHandler("posts/[id]/edit-assets GET", getHandler);
+export const POST = routeHandler("posts/[id]/edit-assets POST", postHandler);
+export const DELETE = routeHandler(
   "posts/[id]/edit-assets DELETE",
   deleteHandler,
 );

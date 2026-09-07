@@ -157,7 +157,14 @@ describe("a creator WITH an editor is unaffected", () => {
       })),
     );
     draw();
-    expect(await screen.findByTestId("editing-submit-open")).toBeTruthy();
+    // ⛳ THE PANEL ITSELF, NOT THE COLLAPSED OPENER THAT USED TO STAND IN
+    // FRONT OF IT. Owner, 2026-08-28: *"It should just be expanded in the first
+    // place and then ask for a single video or batch videos"*. Asserting the
+    // open panel (and both answers to its one question) is strictly more than
+    // the old assertion, which only proved a button existed.
+    expect(await screen.findByTestId("editing-submit")).toBeTruthy();
+    expect(screen.getByTestId("editing-submit-single")).toBeTruthy();
+    expect(screen.getByTestId("editing-submit-batch")).toBeTruthy();
     expect(screen.queryByTestId("editing-no-editor")).toBeNull();
   });
 });

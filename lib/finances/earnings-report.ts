@@ -34,6 +34,12 @@ export interface ReportEarningRow {
   description: string;
   totalViews: number;
   basePay: number;
+  /**
+   * The CPM payout for this video. Base Pay + Bonus does NOT equal Total
+   * Earned on a CPM deal, and this is the file the creator sends the brand —
+   * so the missing column made the export fail to add up.
+   */
+  cpm: number;
   bonus: number;
   totalEarned: number;
   tier: string | null;
@@ -280,6 +286,7 @@ export function buildEarningsCsv(
     "Description",
     "Views",
     "Base Pay",
+    "CPM",
     "Bonus",
     "Total Earned",
     "Tier",
@@ -292,6 +299,7 @@ export function buildEarningsCsv(
     quote(e.description),
     String(e.totalViews),
     safeAmount(e.basePay).toFixed(2),
+    safeAmount(e.cpm).toFixed(2),
     safeAmount(e.bonus).toFixed(2),
     safeAmount(e.totalEarned).toFixed(2),
     e.tier ?? "",
@@ -307,6 +315,8 @@ export function buildEarningsCsv(
       quote(line.campaignName),
       quote("UGC Deal view bonus (aggregate: matched on summed views)"),
       "",
+      (0).toFixed(2),
+      // An aggregate campaign bonus has no CPM component of its own.
       (0).toFixed(2),
       delta.toFixed(2),
       delta.toFixed(2),

@@ -16,16 +16,14 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { TranscribeUrlPanel } from "@/components/inspiration/TranscribeUrlPanel";
-
-/**
- * Copied literal, NOT an import: `lib/transcription.ts` pulls ioredis in
- * through the ASR budget module, which cannot be bundled into a client
- * component. The real constant lives at lib/transcription.ts's
- * TIKTOK_DOWNLOAD_QUOTA_MESSAGE and is pinned against drift by
- * lib/__tests__/transcription.test.ts; this copy only feeds a screenshot.
- */
-const TIKTOK_DOWNLOAD_QUOTA_MESSAGE =
-  "TikTok download quota is used up for now, so transcripts are paused to keep video playback working. Try this link again later.";
+// Safe to import for real (unlike lib/transcription): this module is
+// pure string constants with no imports of its own, so it bundles into a
+// client component without dragging ioredis or prisma in behind it.
+import {
+  TRANSCRIBE_FAILURE_NO_AUDIO,
+  TRANSCRIBE_FAILURE_NOT_FOUND,
+  TRANSCRIBE_FAILURE_QUOTA,
+} from "@/lib/inspiration/transcribe-failure-copy";
 
 interface StubReply {
   status: number;
@@ -40,6 +38,15 @@ const CASES: ReadonlyArray<{
   readonly url: string | null;
   readonly resolve?: StubReply;
   readonly transcribe?: StubReply;
+  /**
+   * Elapsed-time switch for the polling cases: `transcribe` is served until
+   * this many ms after the FIRST /api/transcribe call for the case, then
+   * `transcribeLate` takes over. This is what makes the poll window itself
+   * observable in a browser — a job that finishes past the OLD 120s ceiling
+   * cannot be staged with a single static reply.
+   */
+  readonly transcribeAfterMs?: number;
+  readonly transcribeLate?: StubReply;
 }> = [
   { key: "empty", label: "Empty — nothing pasted yet", url: null },
   {
@@ -51,6 +58,26 @@ const CASES: ReadonlyArray<{
       body: { referenceVideoId: "tv-polling", referenceType: "TREND_VIDEO" },
     },
     transcribe: { status: 202, body: { status: "processing" } },
+  },
+  {
+    key: "slow-delivery",
+    label: "Slow job — delivered LONG after the old 120s ceiling",
+    url: "https://www.tiktok.com/@creatorx/video/7000000000000000009",
+    resolve: {
+      status: 200,
+      body: { referenceVideoId: "tv-slow", referenceType: "TREND_VIDEO" },
+    },
+    transcribe: { status: 202, body: { status: "processing" } },
+    transcribeAfterMs: 150_000,
+    transcribeLate: {
+      status: 200,
+      body: {
+        transcript:
+          "This one took two and a half minutes on the worker. Under the old " +
+          "flat 5s / 24 attempt loop the client had already stopped watching, " +
+          "so the only way to see these words was a full page reload.",
+      },
+    },
   },
   {
     key: "success",
@@ -97,13 +124,63 @@ const CASES: ReadonlyArray<{
   },
   {
     key: "quota",
-    label: "TikTok download quota — the message verbatim, retry kept",
+    label: "Download quota spent — try this link later, retry kept",
     url: "https://www.tiktok.com/@creatorx/video/7000000000000000004",
     resolve: {
       status: 200,
       body: { referenceVideoId: "tv-quota", referenceType: "TREND_VIDEO" },
     },
-    transcribe: { status: 502, body: { error: TIKTOK_DOWNLOAD_QUOTA_MESSAGE } },
+    // What the ROUTE now sends. lib/transcription.ts's
+    // TIKTOK_DOWNLOAD_QUOTA_MESSAGE is the internal reason behind it;
+    // app/api/transcribe maps it to this creator-facing line, which keeps the
+    // original's meaning without the vendor plumbing. The raw constant still
+    // reaches the Ask surface verbatim (lib/inspiration/ask-links.ts), which is
+    // a different surface and is unchanged.
+    transcribe: {
+      status: 502,
+      body: {
+        error: TRANSCRIBE_FAILURE_QUOTA,
+        reference: "cmq2rqntc0029xpqkfrzhsc5c",
+      },
+    },
+  },
+  {
+    key: "no-audio",
+    label: "Silent post — nothing to transcribe, and retrying will not help",
+    url: "https://www.instagram.com/p/C0000000006/",
+    resolve: {
+      status: 200,
+      body: {
+        referenceVideoId: "pcv-no-audio",
+        referenceType: "PUBLIC_CREATOR_VIDEO",
+      },
+    },
+    transcribe: {
+      status: 502,
+      body: {
+        error: TRANSCRIBE_FAILURE_NO_AUDIO,
+        reference: "cmti7epkg01bks5qait9jyghh",
+      },
+    },
+  },
+  {
+    key: "worker-died",
+    label: "Worker job died — words, not the internal reason",
+    url: "https://www.instagram.com/reel/C0000000007/",
+    resolve: {
+      status: 200,
+      body: {
+        referenceVideoId: "pcv-dead",
+        referenceType: "PUBLIC_CREATOR_VIDEO",
+      },
+    },
+    transcribe: {
+      status: 502,
+      body: {
+        error: TRANSCRIBE_FAILURE_NOT_FOUND,
+        reference: "cmti7epkg01bks5qait9jyghh",
+      },
+    },
   },
   {
     key: "bad-link",
@@ -124,6 +201,8 @@ function installStubFetch() {
   // The transcribe call carries only a row id, so remember which case each
   // resolved id belongs to.
   const byVideoId = new Map<string, (typeof CASES)[number]>();
+  /** When each case was first polled — drives `transcribeAfterMs`. */
+  const firstPollAt = new Map<string, number>();
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(
       typeof input === "string" ? input : ((input as Request).url ?? input),
@@ -140,7 +219,16 @@ function installStubFetch() {
       }
     } else if (url === "/api/transcribe") {
       const c = byVideoId.get(String(body.videoId));
-      if (c?.transcribe) reply = c.transcribe;
+      if (c?.transcribe) {
+        const first = firstPollAt.get(c.key) ?? Date.now();
+        firstPollAt.set(c.key, first);
+        reply =
+          c.transcribeAfterMs !== undefined &&
+          c.transcribeLate &&
+          Date.now() - first >= c.transcribeAfterMs
+            ? c.transcribeLate
+            : c.transcribe;
+      }
     }
     return {
       ok: reply.status >= 200 && reply.status < 300,

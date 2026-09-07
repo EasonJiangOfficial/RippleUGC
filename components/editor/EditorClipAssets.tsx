@@ -58,6 +58,7 @@ import {
   EDITOR_VIDEO_UPLOAD_BASE,
   uploadVideoFile,
 } from "@/lib/upload/video-upload";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface Asset {
   id: string;
@@ -83,11 +84,20 @@ const ICON: Record<string, typeof Film> = {
   AUDIO: FileAudio,
 };
 
-const LABEL: Record<string, string> = {
-  VIDEO: "Clip",
-  IMAGE: "Photo",
-  AUDIO: "Sound",
-};
+/**
+ * The asset kind, as a CATALOGUE KEY rather than a string. A module constant
+ * cannot call the hook, and a `Record<string, string>` would widen the value to
+ * `string` and lose the compile-time check that the key exists in English.
+ */
+function kindKey(kind: string) {
+  return kind === "VIDEO"
+    ? "assets.kind.video"
+    : kind === "IMAGE"
+      ? "assets.kind.image"
+      : kind === "AUDIO"
+        ? "assets.kind.audio"
+        : "assets.kind.other";
+}
 
 /** A translucent fill that actually compiles on Tailwind 3.4.19. */
 const TINT = { backgroundColor: "color-mix(in srgb, var(--color-primary) 5%, transparent)" };
@@ -127,6 +137,7 @@ export function EditorClipAssets({
 // ───────────────────────────────────────────────────────────────────────────
 
 function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
+  const t = useEditorT("jobs");
   const [assets, setAssets] = useState<Asset[] | null>(null);
 
   useEffect(() => {
@@ -152,7 +163,7 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
   if (assets === null) {
     return (
       <div className="flex justify-center py-3">
-        <RippleLoader variant="inline" label="LOADING" size={18} />
+        <RippleLoader variant="inline" label={t("assets.loading")} size={18} />
       </div>
     );
   }
@@ -160,7 +171,7 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
   if (assets.length === 0) {
     return (
       <p className="text-xs text-[var(--glass-text-muted)]" data-testid="editor-assets-empty">
-        No extra files on this one. The creator sent the video only.
+        {t("assets.empty")}
       </p>
     );
   }
@@ -188,25 +199,36 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
                   {asset.filename}
                 </p>
                 <p className="text-[11px] text-[var(--glass-text-muted)]">
-                  {LABEL[asset.kind] ?? "File"} · {formatBytes(asset.sizeBytes)}
+                  {t("assets.meta", {
+                    kind: t(kindKey(asset.kind)),
+                    size: formatBytes(asset.sizeBytes),
+                  })}
                 </p>
               </div>
               {asset.downloadUrl ? (
                 <a
-                  href={asset.downloadUrl}
-                  download={asset.filename}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  /* ⚠️ OUR ROUTE, NOT THE PRESIGNED URL. This tray renders the
+                     moment it opens, and `asset.downloadUrl` is a 10-minute
+                     presigned link signed at that moment — an editor who reads
+                     the brief and watches the reference video first would press
+                     a dead button. `?download=` re-signs on press, so the href
+                     in the DOM never expires while the capability still lives
+                     ten minutes. `downloadUrl` is now read ONLY as the health
+                     signal for the null branch below. Same shape as
+                     app/api/editor/requests/[id]/assets/route.ts. */
+                  href={`${endpoint}?download=${encodeURIComponent(asset.id)}`}
                   data-testid="editor-clip-asset-download"
-                  aria-label={`Download ${asset.filename}`}
+                  aria-label={t("assets.download.aria", {
+                    filename: asset.filename,
+                  })}
                   className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-[var(--color-primary)]"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden />
-                  Download
+                  {t("assets.download")}
                 </a>
               ) : (
                 <span className="text-[11px] text-[var(--glass-text-muted)]">
-                  Link unavailable
+                  {t("assets.linkUnavailable")}
                 </span>
               )}
             </li>
@@ -214,7 +236,10 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
         })}
       </ul>
       <p className="text-[11px] text-[var(--glass-text-muted)]">
-        {assets.length} {assets.length === 1 ? "file" : "files"} · {formatBytes(total)}
+        {t(assets.length === 1 ? "assets.total.one" : "assets.total.many", {
+          count: assets.length,
+          size: formatBytes(total),
+        })}
       </p>
     </div>
   );
@@ -225,6 +250,7 @@ function IncomingAssets({ endpoint }: { readonly endpoint: string }) {
 // ───────────────────────────────────────────────────────────────────────────
 
 function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
+  const t = useEditorT("jobs");
   const [rows, setRows] = useState<Delivery[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -269,7 +295,7 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
         });
         videoIds.push(videoId);
       }
-      setBusy("Attaching");
+      setBusy(t("delivery.busy.attaching"));
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -279,12 +305,14 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
         const payload = (await res.json().catch(() => ({}))) as { error?: string };
         // A cap or an allowlist refusal is a RULE: the server's sentence is the
         // one the editor should read.
-        throw new Error(payload.error ?? "Could not attach those files.");
+        throw new Error(payload.error ?? t("delivery.error.attach"));
       }
       const data = (await res.json()) as { deliveries?: Delivery[] };
       setRows(data.deliveries ?? []);
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : "Could not attach those files.");
+      setProblem(
+        err instanceof Error ? err.message : t("delivery.error.attach"),
+      );
     } finally {
       setBusy(null);
       if (inputRef.current) inputRef.current.value = "";
@@ -293,15 +321,17 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
 
   const remove = async (id: string) => {
     setProblem(null);
-    setBusy("Removing");
+    setBusy(t("delivery.busy.removing"));
     try {
       const res = await fetch(`${endpoint}?deliveryId=${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
-      if (!res.ok) throw new Error("Could not remove that file.");
+      if (!res.ok) throw new Error(t("delivery.error.remove"));
       setRows(await load());
     } catch (err) {
-      setProblem(err instanceof Error ? err.message : "Could not remove that file.");
+      setProblem(
+        err instanceof Error ? err.message : t("delivery.error.remove"),
+      );
     } finally {
       setBusy(null);
     }
@@ -311,14 +341,14 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="editor-delivery-tray">
-      <p className="text-xs font-medium text-themed">Files you delivered</p>
+      <p className="text-xs font-medium text-themed">{t("delivery.heading")}</p>
 
       {rows.length === 0 ? (
         <p
           className="text-[11px] text-[var(--glass-text-muted)]"
           data-testid="editor-deliveries-empty"
         >
-          Nothing sent back yet. Add the cut and anything that goes with it.
+          {t("delivery.empty")}
         </p>
       ) : (
         <ul className="flex flex-col gap-1.5">
@@ -340,8 +370,18 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
                     {row.filename}
                   </p>
                   <p className="text-[11px] text-[var(--glass-text-muted)]">
-                    Round {row.revisionNumber + 1} · {formatBytes(row.sizeBytes)}
-                    {row.uploadedAt ? null : " · did not finish"}
+                    {/* The whole line per key. " · did not finish" glued onto
+                        a translated prefix would hard-code English clause
+                        order. */}
+                    {t(
+                      row.uploadedAt
+                        ? "delivery.round"
+                        : "delivery.round.unfinished",
+                      {
+                        round: row.revisionNumber + 1,
+                        size: formatBytes(row.sizeBytes),
+                      },
+                    )}
                   </p>
                 </div>
                 <button
@@ -349,7 +389,9 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
                   onClick={() => void remove(row.id)}
                   disabled={busy !== null}
                   data-testid="editor-delivery-remove"
-                  aria-label={`Remove ${row.filename}`}
+                  aria-label={t("delivery.remove.aria", {
+                    filename: row.filename,
+                  })}
                   className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-themed px-2 text-[11px] font-medium text-themed hover:text-[var(--color-danger)] disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
@@ -362,7 +404,7 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
 
       {busy ? (
         <div className="flex items-center gap-2" data-testid="editor-delivery-busy">
-          <RippleLoader variant="inline" label="WORKING" size={16} />
+          <RippleLoader variant="inline" label={t("delivery.working")} size={16} />
           <span className="truncate text-[11px] text-[var(--glass-text-muted)]">
             {busy}
           </span>
@@ -370,7 +412,7 @@ function DeliveryTray({ endpoint }: { readonly endpoint: string }) {
       ) : (
         <label className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md border border-themed px-2.5 py-2 text-[11px] font-medium text-themed hover:text-[var(--color-success)]">
           <UploadCloud className="h-3.5 w-3.5" aria-hidden />
-          Add delivery files
+          {t("delivery.add")}
           <input
             ref={inputRef}
             type="file"

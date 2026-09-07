@@ -22,6 +22,7 @@ import {
   useReferenceTranscript,
   __transcriptCacheForTests,
 } from "@/components/posts/useReferenceTranscript";
+import { transcribePollDelayMs } from "@/components/posts/transcript-poll";
 
 /** Minimal EventSource stand-in — jsdom has none. */
 class FakeEventSource {
@@ -51,9 +52,6 @@ function Probe({ id }: { readonly id: string }) {
     </div>
   );
 }
-
-/** The hook's flat poll cadence — see POLL_INTERVAL_MS in the hook. */
-const POLL_INTERVAL_MS = 5_000;
 
 const processing = () =>
   ({ ok: true, status: 202, json: async () => ({ status: "processing" }) }) as Response;
@@ -151,7 +149,7 @@ describe("transcript SSE push", () => {
     expect(screen.queryByTestId("t")).toBeNull();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      await vi.advanceTimersByTimeAsync(transcribePollDelayMs(0));
     });
     expect(screen.getByTestId("t").textContent).toBe("polled");
   });
@@ -165,7 +163,7 @@ describe("transcript SSE push", () => {
     await clickTranscribe();
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      await vi.advanceTimersByTimeAsync(transcribePollDelayMs(0));
     });
     expect(screen.getByTestId("t").textContent).toBe("polled");
   });

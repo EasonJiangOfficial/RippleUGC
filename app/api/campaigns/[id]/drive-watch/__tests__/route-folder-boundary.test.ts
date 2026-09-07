@@ -33,7 +33,7 @@ const { requireProUserMock, prismaMock } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: requireProUserMock }));
 vi.mock("@/lib/session", () => ({ requireSession: vi.fn() }));
 vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));

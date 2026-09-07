@@ -45,6 +45,7 @@ import {
 } from "@/lib/brand/overview-period";
 import { buildCreatorColorMap, type ShareEntry } from "./creator-share-model";
 import { CreatorShareCard } from "./CreatorShareCard";
+import { SECONDARY_BUTTON } from "./card-chrome";
 
 /** Per-platform card chrome (label + icon + accent tint). */
 const PLATFORM_CARDS: Record<
@@ -146,10 +147,12 @@ export default function CreatorShareSection({
   );
 
   if (isLoading && !data) {
+    // STATIC placeholders — the `skeleton-shimmer` sweep is an infinite
+    // animation, and V2.1 allows none outside RippleLoader.
     return (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="chart-card skeleton-shimmer h-[320px]" />
+          <div key={i} className="chart-card h-[320px]" />
         ))}
       </div>
     );
@@ -158,15 +161,15 @@ export default function CreatorShareSection({
   if (error && !data) {
     return (
       <div className="chart-card flex flex-col items-center justify-center gap-3 p-8 text-center">
-        <p className="text-sm text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           Could not load creator shares: {error}
         </p>
         <button
           type="button"
           onClick={() => void fetchShares()}
-          className="inline-flex items-center gap-2 rounded-lg border border-themed px-3 py-1.5 text-sm font-medium text-themed transition-colors hover:bg-[var(--surface-hover)]"
+          className={SECONDARY_BUTTON}
         >
-          <RefreshCw className="h-4 w-4" />
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
           Retry
         </button>
       </div>

@@ -28,7 +28,7 @@ import { prisma } from "@/lib/prisma";
 import { isSameUtcDay } from "@/lib/date-utc";
 import { claimDailyRefresh, flooredRemaining } from "@/lib/refresh-cap";
 import { syncBrandRoster } from "@/lib/brand-roster-sync";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 // A brand refresh can fan out across MANY creator accounts (token refresh +
 // post sync + follower sync per account). Give the serverless function room
@@ -175,7 +175,7 @@ async function postHandler(_req: NextRequest) {
   });
 }
 
-export const POST = withJsonErrorBoundary("brand/refresh POST", postHandler);
+export const POST = routeHandler("brand/refresh POST", postHandler);
 
 export async function GET(_req: NextRequest) {
   const brand = await requireBrandSession();

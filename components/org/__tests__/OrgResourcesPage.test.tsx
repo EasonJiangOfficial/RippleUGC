@@ -99,6 +99,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.history.pushState({}, "", "/");
 });
 
 describe("folder rename is not trapped inside a button (BLOCKER)", () => {
@@ -355,5 +356,379 @@ describe("upload uses presigned direct-to-S3 PUT (fix 1)", () => {
     );
     // The bytes must NOT be proxied through the Next route any more.
     expect(seen.filter((s) => s === "POST /api/org/resources").length).toBe(1);
+  });
+});
+
+/**
+ * External-review findings on the admin resource-creation write hole.
+ *
+ * Round 2 tried to carry admin intent across a navigation to
+ * /community/resources with a query param — a THIRD review found that (a)
+ * the param does not survive a SECOND in-page action (open a folder, create
+ * inside it, refresh, ...) and (b) /community/resources is unreachable for
+ * an admin with no org at all (app/community/layout.tsx's guard). Both are
+ * fixed by giving resources its own admin tab
+ * (app/admin/components/AdminEditorResourcesTab.tsx — this SAME component,
+ * mounted at `/admin`) instead of navigating anywhere. These tests render
+ * this page AS that tab would (pathname `/admin`) and prove the header
+ * survives however many in-page actions happen, because there is nothing
+ * carried to lose: `adminPlatformScopeHeader()` re-reads the URL fresh on
+ * every call, and the URL never changes.
+ */
+describe("mounted as the admin's Editor Resources tab (pathname /admin — the fix for the resource-creation hole)", () => {
+  function headerOf(init?: RequestInit): string | null {
+    return (init?.headers as Record<string, string> | undefined)?.[
+      "x-admin-platform-scope"
+    ] ?? null;
+  }
+
+  it("upload (presign + confirm) carries the header — the raw S3 PUT never does", async () => {
+    window.history.pushState({}, "", "/admin?tab=editor-resources");
+    const calls: { url: string; method?: string; header: string | null }[] = [];
+    const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, method: init?.method, header: headerOf(init) });
+      if (u.includes("/upload-url")) {
+        return new Response(
+          JSON.stringify({
+            uploadUrl: "https://s3.example/put?sig=1",
+            storagePath: "org-resources/platform-org/abc/deck.pdf",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (u.startsWith("https://s3.example/put")) {
+        return new Response(null, { status: 200 });
+      }
+      if (init?.method === "POST" && u === "/api/org/resources") {
+        return new Response(JSON.stringify({ resource: resource() }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(contents()), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+
+    render(<OrgResourcesPage />);
+    await screen.findByText(/Upload/);
+    const input = document.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    const file = new File(["x".repeat(64)], "deck.pdf", {
+      type: "application/pdf",
+    });
+    await userEvent.setup().upload(input, file);
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/org/resources" && c.method === "POST")).toBe(
+        true,
+      ),
+    );
+
+    const listCall = calls.find(
+      (c) => c.url.startsWith("/api/org/resources") && (!c.method || c.method === "GET"),
+    );
+    const signCall = calls.find((c) => c.url.includes("/upload-url"));
+    const confirmCall = calls.find(
+      (c) => c.url === "/api/org/resources" && c.method === "POST",
+    );
+    const s3Call = calls.find((c) => c.url.startsWith("https://s3.example/put"));
+
+    expect(listCall?.header).toBe("1");
+    expect(signCall?.header).toBe("1");
+    expect(confirmCall?.header).toBe("1");
+    // THE invariant that would 403 the upload if it regressed the other way.
+    expect(s3Call?.header).toBeNull();
+  });
+
+  /**
+   * THE TWO-STEP ASSERTION that would have caught round 2: arrive, take a
+   * SECOND independent action (open a folder), THEN create a resource
+   * inside it. A query-param-based signal dies exactly here — a
+   * pathname-based one, mounted as a real admin tab, cannot.
+   */
+  it("SECOND action still targets the platform org: open a folder, then create a link resource inside it", async () => {
+    window.history.pushState({}, "", "/admin?tab=editor-resources");
+    const calls: { url: string; method?: string; header: string | null }[] = [];
+    const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, method: init?.method, header: headerOf(init) });
+      if (init?.method === "POST" && u === "/api/org/resources") {
+        return new Response(JSON.stringify({ resource: resource() }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (u.includes("folderId=f1")) {
+        return new Response(
+          JSON.stringify(
+            contents({
+              folderId: "f1",
+              breadcrumbs: [{ id: "f1", name: "Ripple Assets" }],
+            }),
+          ),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify(contents({ folders: [folder()] })), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+
+    const user = userEvent.setup();
+    render(<OrgResourcesPage />);
+
+    // Step 1: arrive, list loads (already proven above) — now take a SECOND
+    // action: open the folder.
+    const openFolder = await screen.findByRole("button", { name: /Brand kit/ });
+    await user.click(openFolder);
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.includes("folderId=f1"))).toBe(true),
+    );
+    expect(calls.find((c) => c.url.includes("folderId=f1"))?.header).toBe("1");
+
+    // Step 2: THIRD action — create a link resource while inside that folder.
+    await user.click(screen.getByRole("button", { name: /Add link/ }));
+    await user.type(screen.getByPlaceholderText("Title"), "Brand kit PDF");
+    await user.type(screen.getByPlaceholderText("https://…"), "https://example.com/kit.pdf");
+    await user.click(screen.getAllByRole("button", { name: /^Add link$/ })[1]);
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/org/resources" && c.method === "POST")).toBe(
+        true,
+      ),
+    );
+    const createCall = calls.find(
+      (c) => c.url === "/api/org/resources" && c.method === "POST",
+    );
+    expect(createCall?.header).toBe("1");
+  });
+
+  it("folder creation carries the header too (a second write route, same fetch chokepoint)", async () => {
+    window.history.pushState({}, "", "/admin?tab=editor-resources");
+    const calls: { url: string; method?: string; header: string | null }[] = [];
+    const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, method: init?.method, header: headerOf(init) });
+      if (init?.method === "POST" && u === "/api/org/resources/folders") {
+        return new Response(JSON.stringify({ folder: folder() }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(contents()), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+
+    const user = userEvent.setup();
+    render(<OrgResourcesPage />);
+    // The empty state repeats the toolbar's "New folder" CTA — either one
+    // opens the same form, so the first match is fine.
+    const newFolderButtons = await screen.findAllByRole("button", {
+      name: /New folder/,
+    });
+    await user.click(newFolderButtons[0]);
+    await user.type(screen.getByPlaceholderText("Folder name"), "Ripple Assets");
+    await user.click(screen.getByRole("button", { name: /^Create$/ }));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/org/resources/folders")).toBe(true),
+    );
+    expect(calls.find((c) => c.url === "/api/org/resources/folders")?.header).toBe("1");
+  });
+
+  it("a real leader's own /community/resources visit never carries the header, no matter how many actions they take", async () => {
+    window.history.pushState({}, "", "/community/resources");
+    const calls: { url: string; header: string | null }[] = [];
+    const fn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      calls.push({ url: String(url), header: headerOf(init) });
+      if (init?.method === "POST" && String(url) === "/api/org/resources/folders") {
+        return new Response(JSON.stringify({ folder: folder() }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(contents()), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+
+    const user = userEvent.setup();
+    render(<OrgResourcesPage />);
+    const newFolderButtons = await screen.findAllByRole("button", {
+      name: /New folder/,
+    });
+    await user.click(newFolderButtons[0]);
+    await user.type(screen.getByPlaceholderText("Folder name"), "My Org's Folder");
+    await user.click(screen.getByRole("button", { name: /^Create$/ }));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/org/resources/folders")).toBe(true),
+    );
+    expect(calls.every((c) => c.header === null)).toBe(true);
+  });
+});
+
+/**
+ * The org hid Resources for this seat's role (role-visibility audit,
+ * 2026-08-28). `lib/org/nav-feature-guard.ts` answers 404
+ * `{ error: "resources_hidden" }`. The confined EDITOR/VA reader used to get
+ * that literal string in a red error box, beside a "Try again" button that
+ * could never work — there was nothing to retry, the answer was the org's own
+ * setting. Same shape as the `roadmap_disabled` state in
+ * app/community/roadmap/page.tsx.
+ */
+describe("Resources hidden for this role", () => {
+  function stubHidden() {
+    const fn = vi.fn(async (url: unknown) => {
+      if (String(url).startsWith("/api/org/resources")) {
+        return new Response(JSON.stringify({ error: "resources_hidden" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  }
+
+  it("explains the setting instead of printing the raw error code", async () => {
+    stubHidden();
+    render(<OrgResourcesPage readOnly />);
+
+    expect(await screen.findByText(/turned Resources off/i)).toBeTruthy();
+    expect(screen.queryByText(/resources_hidden/)).toBeNull();
+  });
+
+  it("offers NO retry — there is nothing to retry", async () => {
+    stubHidden();
+    render(<OrgResourcesPage readOnly />);
+
+    await screen.findByText(/turned Resources off/i);
+    expect(
+      screen.queryByRole("button", { name: /try again|retry/i }),
+    ).toBeNull();
+  });
+
+  it("CONTRAST: an ordinary failure is still an error, with a retry", async () => {
+    stubFetch(contents(), { listStatus: 500 });
+    render(<OrgResourcesPage readOnly />);
+
+    expect(
+      await screen.findByRole("button", { name: /try again|retry/i }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/turned Resources off/i)).toBeNull();
+  });
+});
+
+/**
+ * ═══ A RAW CODE IS NEVER THE COPY, AND A REFUSAL IS NEVER RETRYABLE ════════
+ *
+ * The owner opened /editor/resources as `editor@ripple.local` and read:
+ *
+ *     Forbidden                                        [ Try again ]
+ *
+ * Two separate defects in one box. The 403 was lib/community/auth.ts handing
+ * a pool editor's platform seat a blanket refusal (fixed there — the seat now
+ * READS and only writes are refused). This describe pins the OTHER half: the
+ * page printed the server's raw `error` string, so an HTTP reason phrase became
+ * user copy, and it offered a retry for a refusal that will answer identically
+ * forever.
+ *
+ * `resources_hidden` had already been special-cased one code at a time; the
+ * next code walked through the same hole. So this asserts the CLASS behaviour,
+ * not another single code.
+ *
+ * Every case here FAILS against the pre-fix component: it rendered `{error}`
+ * straight from `code || "Request failed"` with an unconditional button.
+ */
+describe("a refusal never leaks a code and never offers a dead retry", () => {
+  function stubRefusal(status: number, body: unknown) {
+    const fn = vi.fn(async (url: unknown) => {
+      if (String(url).startsWith("/api/org/resources")) {
+        return new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  }
+
+  it("turns a bare 403 `Forbidden` into a sentence a person can act on", async () => {
+    stubRefusal(403, { error: "Forbidden" });
+    render(<OrgResourcesPage readOnly />);
+
+    expect(await screen.findByText(/do not have access/i)).toBeTruthy();
+    expect(screen.queryByText(/^Forbidden$/)).toBeNull();
+  });
+
+  it("offers NO retry on a 403 — repeating it cannot change the answer", async () => {
+    stubRefusal(403, { error: "Forbidden" });
+    render(<OrgResourcesPage readOnly />);
+
+    await screen.findByText(/do not have access/i);
+    expect(
+      screen.queryByRole("button", { name: /try again|retry/i }),
+    ).toBeNull();
+  });
+
+  it("does the same for 401 and 404, not just the one code that was reported", async () => {
+    for (const [status, code, expected] of [
+      [401, "Unauthorized", /session has expired/i],
+      [404, "NotFound", /no longer here/i],
+    ] as const) {
+      stubRefusal(status, { error: code });
+      const view = render(<OrgResourcesPage readOnly />);
+      expect(await screen.findByText(expected)).toBeTruthy();
+      expect(screen.queryByText(new RegExp(`^${code}$`))).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /try again|retry/i }),
+      ).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("KEEPS the server's own message when it is a real sentence", async () => {
+    // app/api/org/resources/write-guard.ts already answers in plain English —
+    // the class fallback must not overwrite a better, route-specific reason.
+    stubRefusal(403, {
+      error:
+        "Resources are managed by your org. You can view and download them, but not change them.",
+    });
+    render(<OrgResourcesPage readOnly />);
+
+    expect(await screen.findByText(/managed by your org/i)).toBeTruthy();
+  });
+
+  it("CONTRAST: a 500 is our fault and IS retryable", async () => {
+    stubRefusal(500, { error: "Boom" });
+    render(<OrgResourcesPage readOnly />);
+
+    expect(
+      await screen.findByRole("button", { name: /try again|retry/i }),
+    ).toBeTruthy();
+    // ...and still not the raw token.
+    expect(screen.queryByText(/^Boom$/)).toBeNull();
   });
 });

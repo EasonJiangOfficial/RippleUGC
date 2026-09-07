@@ -52,6 +52,9 @@ const brandFields = {
   // see the card's docblock for what a BRAND manager is actually controlling.
   // prisma/schema.prisma User.hiddenMemberBlocks, lib/org/member-blocks.ts.
   hiddenMemberBlocks: true,
+  // Seated-editor outside-work switch (Team page). Default true.
+  // See prisma/schema.prisma User.editorsMayWorkOutside.
+  editorsMayWorkOutside: true,
 } as const;
 
 const patchSchema = z.object({
@@ -102,6 +105,9 @@ const patchSchema = z.object({
   // allowlist before persisting — this is a privacy setting, so only known keys
   // are ever written. See lib/org/member-blocks.ts.
   hiddenMemberBlocks: z.array(z.string().max(50)).max(50).optional(),
+  // Seated-editor outside-work switch. Default true — existing orgs stay
+  // permissive. Owner-only via requireBrandOwner on this whole PATCH.
+  editorsMayWorkOutside: z.boolean().optional(),
   brandColors: z
     .object({
       primary: z

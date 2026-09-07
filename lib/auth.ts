@@ -2,12 +2,19 @@ import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
+import { grantTrialCredits } from "@/lib/credits";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { verifyCredentials, type VerifiedUser } from "@/lib/auth/credentials";
 import { passesTwoFactorGate } from "@/lib/auth/authorize-gate";
 import { isTokenRevoked } from "@/lib/auth/session-revocation";
 import { normaliseEmail } from "@/lib/email/outbox";
+// Grants are SANITISED at every hop (lib/admin/surfaces.ts). The token field
+// keeps its name `adminCapabilities` so no session shape changes and nobody is
+// forced to re-log-in; legacy capability strings on the row are expanded here.
+// The token is a HINT for edge middleware, never the authority — every route
+// re-reads the row.
+import { sanitizeGrants } from "@/lib/admin/surfaces";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -236,6 +243,8 @@ export const authOptions: NextAuthOptions = {
           user.id = existingUser.id;
           (user as { role?: string }).role = existingUser.role;
           (user as { adminRole?: string }).adminRole = existingUser.adminRole;
+          (user as { adminCapabilities?: string[] }).adminCapabilities =
+            existingUser.adminCapabilities ?? [];
           (user as { onboardingCompleted?: boolean }).onboardingCompleted = existingUser.onboardingCompleted;
           return true;
         }
@@ -251,6 +260,18 @@ export const authOptions: NextAuthOptions = {
             trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
           },
         });
+
+        // FUND THE TRIAL (owner, 2026-08-31: *"but still issue credits"*). The
+        // create above stamps `trialEndsAt`, so this is a trial starting and it
+        // owes the same 27.5 credits registration grants — a Google signup and
+        // an email signup must not be worth different money. Idempotent on the
+        // account for its lifetime, and best-effort: an ungranted trial is a
+        // support ticket, a thrown sign-in callback is a lost account.
+        try {
+          await grantTrialCredits(newUser.id);
+        } catch (grantErr) {
+          console.error("[auth] google signup trial credit grant failed:", grantErr);
+        }
 
         await prisma.account.create({
           data: {
@@ -273,6 +294,8 @@ export const authOptions: NextAuthOptions = {
         user.name = newUser.name;
         (user as { role?: string }).role = newUser.role;
         (user as { adminRole?: string }).adminRole = newUser.adminRole;
+        (user as { adminCapabilities?: string[] }).adminCapabilities =
+          newUser.adminCapabilities ?? [];
         (user as { onboardingCompleted?: boolean }).onboardingCompleted = newUser.onboardingCompleted;
         return true;
        } catch (err) {
@@ -300,6 +323,12 @@ export const authOptions: NextAuthOptions = {
         token.picture = (user as { image?: string | null }).image ?? null;
         token.role = (user as { role?: string }).role ?? "CREATOR";
         token.adminRole = (user as { adminRole?: string }).adminRole ?? "USER";
+        // Scoped admin privileges — carried so middleware.ts (edge, no Prisma)
+        // can let a partner account reach /admin at all. NOT the authority:
+        // every capability-gated route re-reads the row (lib/admin-auth.ts).
+        token.adminCapabilities = sanitizeGrants(
+          (user as { adminCapabilities?: unknown }).adminCapabilities,
+        );
         token.onboardingCompleted = (user as { onboardingCompleted?: boolean }).onboardingCompleted ?? false;
         token.orgType = (user as { orgType?: string }).orgType ?? "BRAND";
         token.roleCheckedAt = Date.now();
@@ -358,6 +387,7 @@ export const authOptions: NextAuthOptions = {
               select: {
                 role: true,
                 adminRole: true,
+                adminCapabilities: true,
                 orgType: true,
                 brandName: true,
                 isCoachingAccount: true,
@@ -368,6 +398,9 @@ export const authOptions: NextAuthOptions = {
             if (fresh) {
               token.role = fresh.role;
               token.adminRole = fresh.adminRole ?? "USER";
+              token.adminCapabilities = sanitizeGrants(
+                fresh.adminCapabilities,
+              );
               token.orgType = fresh.orgType;
               token.isCoachingAccount = fresh.isCoachingAccount;
               // Dual-account creator opt-in — refreshed on the SAME cadence as
@@ -415,6 +448,7 @@ export const authOptions: NextAuthOptions = {
               // the client-side window.
               token.role = "CREATOR";
               token.adminRole = "USER";
+              token.adminCapabilities = [];
               token.isCoachingAccount = false;
               token.teamMemberships = undefined;
               // Strip the creator opt-in too so a deleted row's lingering token
@@ -438,12 +472,15 @@ export const authOptions: NextAuthOptions = {
         const refreshId = token.id as string;
         const dbUser = await prisma.user.findUnique({
           where: { id: refreshId },
-          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true, orgType: true, isCoachingAccount: true, showNotificationBell: true, isCreatorEnabled: true },
+          select: { image: true, role: true, adminRole: true, adminCapabilities: true, onboardingCompleted: true, brandName: true, orgType: true, isCoachingAccount: true, showNotificationBell: true, isCreatorEnabled: true },
         });
         if (dbUser) {
           token.picture = dbUser.image;
           token.role = dbUser.role;
           token.adminRole = dbUser.adminRole ?? "USER";
+          // Immediate refresh on the `update` trigger, so granting or revoking
+          // a capability reaches middleware on the very next request.
+          token.adminCapabilities = sanitizeGrants(dbUser.adminCapabilities);
           token.onboardingCompleted = dbUser.onboardingCompleted;
           token.orgType = dbUser.orgType;
           token.isCoachingAccount = dbUser.isCoachingAccount;
@@ -530,6 +567,7 @@ export const authOptions: NextAuthOptions = {
           id?: string;
           role?: string;
           adminRole?: string;
+          adminCapabilities?: string[];
           orgType?: string;
           onboardingCompleted?: boolean;
           isCoachingAccount?: boolean;
@@ -540,6 +578,9 @@ export const authOptions: NextAuthOptions = {
         u.id = token.id as string;
         u.role = (token.role as string) ?? "CREATOR";
         u.adminRole = (token.adminRole as string) ?? "USER";
+        // Always sanitised on the way out: a hand-edited row or an old token
+        // can only ever yield capabilities this build actually recognises.
+        u.adminCapabilities = sanitizeGrants(token.adminCapabilities);
         u.orgType = (token.orgType as string) ?? "BRAND";
         u.onboardingCompleted = (token.onboardingCompleted as boolean) ?? false;
         // Coaching-account provenance (team-invite auto-provisioned). Tokens

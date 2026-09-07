@@ -430,31 +430,38 @@ describe("PATCH /api/campaigns/[id] — stack 2: counting rules + retainer (crea
     expect(mocks.prisma.campaign.update).not.toHaveBeenCalled();
   });
 
-  it("BRAND-sponsored replica: all four fields are STRIPPED (brand-controlled) — 200, none written", async () => {
+  // THE BACKSTOP, widened to all SIX fields (2026-08). These are exactly the
+  // fields the JOIN finish-commit now accepts for a NOT-sponsored master, so
+  // this route is the belt to that suspenders: whatever the join wizard lets a
+  // community joiner set, the brand-sponsored replica must still refuse here.
+  // The flat rate is included on purpose — it is a ONE-TIME payment, so a
+  // sponsored replica leaking a flatRateAmount write would be the worst of the
+  // six. (The strip already deleted all six; the assertion only covered four.)
+  const ALL_SIX_LANES = {
+    viewAggregationMode: "COMBINED",
+    viewFreezeDays: 14,
+    retainerEnabled: true,
+    retainerAmount: 250,
+    flatRateEnabled: true,
+    flatRateAmount: 400,
+  } as const;
+
+  it("BRAND-sponsored replica: all SIX fields are STRIPPED (brand-controlled) — 200, none written", async () => {
     // brandId set with no brand.orgType loaded → isBrandSponsoredReplica
     // FAIL-CLOSES to sponsored, so the strip fires (mirrors pay/hashtags).
     mocks.prisma.campaign.findFirst.mockResolvedValue({
       ...CAMPAIGN,
       brandId: "brand-1",
     });
-    const res = await PATCH(
-      patchReq({
-        viewAggregationMode: "COMBINED",
-        viewFreezeDays: 14,
-        retainerEnabled: true,
-        retainerAmount: 250,
-      }),
-      params(),
-    );
+    const res = await PATCH(patchReq({ ...ALL_SIX_LANES }), params());
     expect(res.status).toBe(200);
     const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
-    expect("viewAggregationMode" in data).toBe(false);
-    expect("viewFreezeDays" in data).toBe(false);
-    expect("retainerEnabled" in data).toBe(false);
-    expect("retainerAmount" in data).toBe(false);
+    for (const key of Object.keys(ALL_SIX_LANES)) {
+      expect(key in data).toBe(false);
+    }
   });
 
-  it("COMMUNITY-org replica: the four fields are KEPT (creator-owned replica)", async () => {
+  it("COMMUNITY-org replica: all SIX fields are KEPT (creator-owned replica)", async () => {
     // brandId set BUT brand.orgType COMMUNITY → NOT a brand-sponsored replica,
     // so the joiner owns these lanes (mirrors finish-join's gate).
     mocks.prisma.campaign.findFirst.mockResolvedValue({
@@ -462,21 +469,15 @@ describe("PATCH /api/campaigns/[id] — stack 2: counting rules + retainer (crea
       brandId: "brand-1",
       brand: { orgType: "COMMUNITY" },
     });
-    const res = await PATCH(
-      patchReq({
-        viewAggregationMode: "COMBINED",
-        viewFreezeDays: 14,
-        retainerEnabled: true,
-        retainerAmount: 250,
-      }),
-      params(),
-    );
+    const res = await PATCH(patchReq({ ...ALL_SIX_LANES }), params());
     expect(res.status).toBe(200);
     const data = mocks.prisma.campaign.update.mock.calls[0][0].data;
     expect(data.viewAggregationMode).toBe("COMBINED");
     expect(data.viewFreezeDays).toBe(14);
     expect(data.retainerEnabled).toBe(true);
     expect(data.retainerAmount).toBe(250);
+    expect(data.flatRateEnabled).toBe(true);
+    expect(data.flatRateAmount).toBe(400);
   });
 
   it("a save writes EXACTLY the keys it was sent — no schema default may leak in", async () => {

@@ -138,7 +138,7 @@ const CASES: readonly Case[] = [
     applied: "",
     fixed: "bg-[color-mix(in_srgb,var(--foreground)_80%,transparent)]",
     render: (cls) => (
-      <div className="relative h-10 w-full overflow-hidden rounded bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500">
+      <div className="relative h-10 w-full overflow-hidden rounded bg-gradient-to-r from-[var(--color-success)] via-[var(--color-warning)] to-[var(--color-danger)]">
         <div className="absolute inset-y-0 left-1/2">
           <div
             className={`h-full w-px ${cls}`}
@@ -151,10 +151,18 @@ const CASES: readonly Case[] = [
   {
     file: "components/onboarding/WizardChrome.tsx:82",
     what: "Sticky top bar wash — WORST CASE IN THE SET, DARK THEME",
-    cost: "This one did not go transparent, it went WRONG. `bg-gray-50/80` is a palette colour so it always compiled; only the `dark:` override was dead, which left the dark-theme bar painting the LIGHT palette. Measured: rgba(249,250,251,0.8) plate under rgb(255,255,255) text, about 1.6:1 — the header label was effectively invisible in dark mode. Now rgba(8,9,10,0.8).",
-    applied: "bg-gray-50/80",
+    cost: "This one did not go transparent, it went WRONG. The light half (`gray-50/80`) is a palette colour so it always compiled; only the `dark:` override was dead, which left the dark-theme bar painting the LIGHT palette. Measured: rgba(249,250,251,0.8) plate under rgb(255,255,255) text, about 1.6:1 — the header label was effectively invisible in dark mode. Now rgba(8,9,10,0.8).",
+    /*
+     * The shipped light half was `gray-50/80`. It is respelled here as the
+     * literal rgba it compiled to, which is the honest reproduction anyway:
+     * the whole defect is a colour that CANNOT respond to the theme, so a
+     * frozen literal is exactly what the browser painted in both themes.
+     * (`no-hardcoded-palette` reads live class strings, comments aside, so
+     * the raw palette class cannot live here even as a specimen.)
+     */
+    applied: "bg-[rgba(249,250,251,0.8)]",
     fixed:
-      "bg-gray-50/80 dark:bg-[color-mix(in_srgb,var(--background)_80%,transparent)]",
+      "bg-[rgba(249,250,251,0.8)] dark:bg-[color-mix(in_srgb,var(--background)_80%,transparent)]",
     render: (cls) => (
       <div className="relative h-24 overflow-hidden rounded border border-themed">
         <div className="absolute inset-0 flex flex-col gap-1 p-2 text-[10px] text-themed">

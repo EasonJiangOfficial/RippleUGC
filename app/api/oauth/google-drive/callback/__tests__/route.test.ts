@@ -4,7 +4,7 @@
  * Finding (Codex): the Drive OAuth callback used requireSession, but Google
  * Drive batch import is a Pro-marketed feature. A Free user could complete the
  * OAuth handshake and have Drive credentials stored. The callback must be
- * Pro-gated (requireProUser) BEFORE the token exchange / any DB write.
+ * Pro-gated (requireSoftwareFeatureUser) BEFORE the token exchange / any DB write.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
@@ -24,7 +24,7 @@ const {
   axiosPostMock: vi.fn(),
 }));
 
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: requireProUserMock }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/encrypt", () => ({ encrypt: (s: string) => `enc:${s}` }));
 vi.mock("@/lib/oauth-state", () => ({ verifyOAuthNonce: verifyOAuthNonceMock }));

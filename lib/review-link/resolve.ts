@@ -110,6 +110,7 @@ export async function resolveReviewLink(
     ownerLinksDisabled: row.user?.reviewLinksDisabled ?? false,
     creativePhase: row.creativePhase,
     editedVideoId: row.editedVideoId,
+    plannedEditRequests: row.plannedEditRequests,
   };
 
   // NOT_READY is checked BEFORE the general gate purely so the reviewer gets

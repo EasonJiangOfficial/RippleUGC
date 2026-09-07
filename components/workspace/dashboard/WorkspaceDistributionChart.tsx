@@ -33,6 +33,7 @@ import {
   YAxis,
 } from "recharts";
 import { MIN_DISTRIBUTION_SAMPLES } from "@/lib/editor/edit-distribution";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { WorkspaceDistribution } from "./types";
 
 export interface WorkspaceDistributionChartProps {
@@ -42,6 +43,11 @@ export interface WorkspaceDistributionChartProps {
   loading?: boolean;
   /** Shown when there is nothing at all in the window. */
   emptyMessage?: string;
+  /**
+   * The supporting line under `emptyMessage`: the fact behind the blank, then
+   * the next move. Same contract as the creator analytics page's `ChartEmpty`.
+   */
+  emptyHint?: string;
   /** Noun for the sample count, e.g. "finished edits". */
   sampleNoun?: string;
 }
@@ -61,9 +67,16 @@ export function WorkspaceDistributionChart({
   title,
   distribution,
   loading,
-  emptyMessage = "No data for this period",
-  sampleNoun = "finished edits",
+  emptyMessage,
+  emptyHint,
+  sampleNoun,
 }: WorkspaceDistributionChartProps) {
+  // Both defaults moved out of the parameter list because a hook cannot be
+  // called there. Outside `EditorLocaleProvider` `t` is the English
+  // translator, so every existing caller renders the same words.
+  const t = useEditorT("workspace");
+  const empty = emptyMessage ?? t("dashboard.empty.noDataForPeriod");
+  const noun = sampleNoun ?? t("dashboard.distribution.sampleNoun");
   const buckets = distribution?.buckets ?? [];
   const sampleCount = distribution?.sampleCount ?? 0;
   const thin = sampleCount > 0 && sampleCount < MIN_DISTRIBUTION_SAMPLES;
@@ -74,7 +87,10 @@ export function WorkspaceDistributionChart({
         <h2 className="text-body-sm text-themed">{title}</h2>
         {!loading && sampleCount > 0 && (
           <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
-            {sampleCount} {sampleNoun}
+            {t("dashboard.distribution.sampleCount", {
+              count: sampleCount,
+              noun,
+            })}
           </span>
         )}
       </div>
@@ -85,19 +101,33 @@ export function WorkspaceDistributionChart({
           aria-busy="true"
         />
       ) : sampleCount === 0 ? (
-        <div className="mt-4 flex h-[220px] items-center justify-center text-body-sm text-themed-muted">
-          {emptyMessage}
+        // A STRIP, NOT A 220px CENTRED POSTER — the `ChartEmpty` shape the
+        // creator analytics page uses, so a card with nothing to plot stops
+        // reserving a chart's worth of scroll to say so.
+        <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
+          <p className="text-body-sm text-themed-muted">{empty}</p>
+          {emptyHint && (
+            <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
+              {emptyHint}
+            </p>
+          )}
         </div>
       ) : thin ? (
         // Deliberately NOT a chart. Saying "3 edits so far" is more useful than
         // a shape the reader would over-read, and it names the threshold so the
-        // absence looks like a rule rather than a bug.
-        <div className="mt-4 flex h-[220px] flex-col items-center justify-center px-4 text-center">
+        // absence looks like a rule rather than a bug. Left-aligned on the same
+        // strip geometry as the other two non-chart states — the message and
+        // the threshold are unchanged.
+        <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
           <p className="text-body-sm text-themed-muted">
-            Not enough data to show a spread yet.
+            {t("dashboard.distribution.thin")}
           </p>
-          <p className="mt-1 font-mono text-micro uppercase text-themed-dim">
-            {sampleCount} of {MIN_DISTRIBUTION_SAMPLES} {sampleNoun} needed
+          <p className="text-label mt-1 leading-relaxed text-themed-dim">
+            {t("dashboard.distribution.thinNeeded", {
+              count: sampleCount,
+              min: MIN_DISTRIBUTION_SAMPLES,
+              noun,
+            })}
           </p>
         </div>
       ) : (
@@ -135,7 +165,10 @@ export function WorkspaceDistributionChart({
                     color: "var(--glass-text)",
                     fontSize: 12,
                   }}
-                  formatter={(value) => [String(value ?? 0), "edits"]}
+                  formatter={(value) => [
+                    String(value ?? 0),
+                    t("dashboard.distribution.tooltipUnit"),
+                  ]}
                 />
                 {/* Square-ended bars, radius 0 (visual spec § edge). */}
                 <Bar dataKey="count" isAnimationActive>

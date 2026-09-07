@@ -112,11 +112,26 @@ export async function ensureOrCreateReferralCode(
   }
 }
 
-/** Build a shareable referral landing URL with ?ref=<code>. */
+/**
+ * Build a shareable referral link.
+ *
+ * ⚠️ THIS MUST POINT AT `/api/referral/track`, THE ONLY THING THAT SETS THE
+ * ATTRIBUTION COOKIE. It used to return `${base}/?ref=<code>` — the marketing
+ * homepage with a query param that NOTHING reads. There is no middleware rule
+ * for `ref`, no handler on `/`, and `setReferralCookie` has exactly one caller
+ * (app/api/referral/track/route.ts). So every shared link recorded no CLICKED
+ * attribution, set no `ripple_ref` cookie, and left
+ * `readReferralCodeFromRequest` in the register route returning null: the
+ * referral program looked wired end to end and attributed nobody.
+ *
+ * The track route validates the code, rate-limits, records the click, sets the
+ * cookie, and then redirects to /register (anonymous) or /pricing (signed in)
+ * with `?ref=` preserved — which is the landing behaviour this link needs.
+ */
 export function buildReferralLink(code: string, baseUrl?: string): string {
   const base = (baseUrl ?? appUrl()).replace(/\/+$/, "");
   const normalized = normalizeReferralCode(code);
-  return `${base}/?ref=${encodeURIComponent(normalized)}`;
+  return `${base}/api/referral/track?ref=${encodeURIComponent(normalized)}`;
 }
 
 /** Resolve a referral code to its owner row, or null when unknown. */

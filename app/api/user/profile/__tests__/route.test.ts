@@ -6,8 +6,12 @@
  * `id`) are stripped by the zod schema, so `where.id` is ALWAYS the session
  * user. Length caps mirror the DB columns; blanks normalize to null.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
+import {
+  DEFAULT_DISCORD_COMMUNITY_INVITE_URL,
+  discordCommunityInviteUrl,
+} from "@/lib/discord/community-config";
 
 const mockRequireSession = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/session", () => ({
@@ -277,5 +281,29 @@ describe("GET /api/user/profile · About + marketplace source", () => {
     const res = await GET();
     const body = await res.json();
     expect(body.marketplaceAbout).toBeNull();
+  });
+});
+
+describe("GET /api/user/profile · Discord invite follows the env accessor", () => {
+  const ORIGINAL = process.env.DISCORD_COMMUNITY_INVITE_URL;
+
+  afterEach(() => {
+    if (ORIGINAL === undefined) delete process.env.DISCORD_COMMUNITY_INVITE_URL;
+    else process.env.DISCORD_COMMUNITY_INVITE_URL = ORIGINAL;
+  });
+
+  it("ships discordCommunityInviteUrl from discordCommunityInviteUrl()", async () => {
+    process.env.DISCORD_COMMUNITY_INVITE_URL = "https://discord.gg/rotated-by-operator";
+    const res = await GET();
+    const body = await res.json();
+    expect(body.discordCommunityInviteUrl).toBe("https://discord.gg/rotated-by-operator");
+    expect(body.discordCommunityInviteUrl).toBe(discordCommunityInviteUrl());
+  });
+
+  it("falls back to the documented default when the env is unset", async () => {
+    delete process.env.DISCORD_COMMUNITY_INVITE_URL;
+    const res = await GET();
+    const body = await res.json();
+    expect(body.discordCommunityInviteUrl).toBe(DEFAULT_DISCORD_COMMUNITY_INVITE_URL);
   });
 });

@@ -7,13 +7,11 @@
  * same rows. One copy of the entry type, the compact formatter, and the
  * "View as" control — zero duplicated markup between views.
  *
- * The platform-handle chip (`AccountHandle`) that used to live here is GONE:
- * its ONLY two consumers were the two leaderboard views, and the owner asked
- * for the @handle lines under each creator name to be removed ("I only wanted
- * the usernames removed"). The brand dashboard's Top Creators card keeps its
- * OWN, still-live fork of the same chip in
- * `app/brand/dashboard/BrandTopCreatorsSection.tsx` (different payload type,
- * different label copy) — that is where the chip's link/tint guards now live.
+ * IDENTITY ON A LEADERBOARD IS AVATAR + NAME, NOTHING ELSE (owner, 2026-08).
+ * The per-platform @handle chip that used to live here (`AccountHandle`) is
+ * GONE: a creator with seven connected accounts stacked seven @handle lines
+ * under their name, and that list — not the profile picture — was the clutter
+ * the owner asked to remove. See the note on `accounts` below.
  *
  * Client-safe and money-free by type: entries carry views / videos / handles —
  * no earnings, no emails. Keep it that way.
@@ -25,34 +23,43 @@ import type { LeaderboardAccount } from "@/lib/community/types";
 const MEDALS = ["gold", "silver", "bronze"] as const;
 
 /**
- * Rank chip classes. #1 keeps the deliberate gold "top" accent; #2/#3 (and the
- * rest) are the neutral themed plate — the podium stays legible via
- * `data-medal`, but off-palette silver/bronze tints are not invented here.
+ * Rank chip classes. #1 carries the "top" accent; #2/#3 (and the rest) are the
+ * neutral themed plate — the podium is still legible via `data-medal`, but
+ * off-palette silver/bronze tints have no token and are not invented here.
  *
- * MOVED, NOT RESTYLED. These are byte-for-byte the classes
- * `components/leaderboard/RankedCreatorRows.tsx` already shipped; relocating
- * them here is what makes ONE chip possible, and changing them at the same
- * time would have made the move unreviewable. `__tests__/CreatorLeaderboard`'s
- * "only #1 gets the amber 'top' hue" guard still pins them, unchanged.
+ * TOKENS ONLY. This used to be `border-amber-400 bg-amber-400 text-white`,
+ * which is why `components/leaderboard/RankedCreatorRows.tsx` sat on the
+ * hardcoded-palette allowlist; that entry is now DELETED, because raw amber
+ * cannot respond to Day/Night while `--color-warning` does. The gold reads as
+ * an OUTLINE + tint rather than a filled chip on purpose: Night's
+ * `--color-warning` is a bright #E2C14B, and white-on-that fails the text
+ * contrast floor, whereas the token as FOREGROUND clears it in both themes
+ * (pinned by __tests__/design/palette-contrast.test.ts).
  */
 export function rankBadgeClass(rank: number): string {
-  if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
-  return "border-themed bg-[var(--surface)] text-themed-muted";
+  if (rank === 1) {
+    return "border-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_14%,transparent)] text-[var(--color-warning)]";
+  }
+  return "border-[var(--hairline)] bg-[var(--surface)] text-themed-muted";
 }
 
 /**
- * THE rank marker — ONE implementation for every community leaderboard surface.
+ * THE rank marker — ONE implementation for every leaderboard surface.
  *
- * HISTORY (owner, 2026-08-08, looking at a screenshot: *"why does the student
+ * HISTORY (owner, 2026-08-08, looking at a screenshot: "why does the student
  * view of the community dashboard leaderboard thing look different than the
- * team member view"*). It looked different because it WAS different: the
+ * team member view"). It looked different because it WAS different: the
  * team/staff rows rendered this styled chip, while
  * `app/community-view/[communityId]/MemberLeaderboardClient.tsx` kept a private
  * `RankBadge` that painted EMOJI MEDALS on ranks 1-3. Emoji ignore the palette
  * completely, cannot be tinted, and rasterise differently on every OS — three
  * reasons a rank marker cannot be one. One concept had two implementations and
  * had already drifted, so it now has exactly one, and it lives in the shared
- * leaderboard barrel beside the other shared leaderboard primitives.
+ * leaderboard barrel with the other shared primitives.
+ *
+ * The V2.1 data voice: a square hairline plate with a mono, tabular numeral —
+ * an identifier, not a grey bubble (the rationale the member view documented
+ * for its own sub-podium ranks, now applied to every rank on both sides).
  *
  * `app/community-view/[communityId]/__tests__/leaderboard-parity.test.tsx`
  * asserts the two call sites render a BYTE-IDENTICAL chip for the same rank —
@@ -66,7 +73,7 @@ export function RankBadge({ rank }: { rank: number }) {
       data-testid="lb-rank-badge"
       data-medal={medal}
       aria-label={medal ? `Rank ${rank}, ${medal} medal` : `Rank ${rank}`}
-      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-xs font-bold shadow-sm ${rankBadgeClass(
+      className={`flex h-7 w-7 shrink-0 items-center justify-center border font-mono text-mono-data font-medium tabular-nums ${rankBadgeClass(
         rank,
       )}`}
     >
@@ -92,20 +99,24 @@ export { fmtCompact, fmtMoney } from "./format";
 export interface CreatorLeaderboardEntry {
   creatorId: string;
   name: string | null;
-  /** Avatar URL. RENDERED by both views (card 64px, row 32px) with an
-   *  initial-in-a-hue fallback when null. */
+  /**
+   * Avatar URL as the server payload carries it. BOTH leaderboard views RENDER
+   * it (via the shared `components/ui/Avatar` plate, initials when it is
+   * null) — the profile picture is the identity visual the owner wanted kept.
+   * `components/leaderboard/__tests__/identity-visuals.test.tsx` guards it.
+   */
   image: string | null;
   totalViews: number;
   videoCount: number;
   /**
-   * Per-platform handles (no "@") as the server payload carries them — kept
-   * ONLY so `CommunityLeaderboardEntry` (and the brand dashboard payload) stay
-   * structurally assignable. NO leaderboard view renders them: the owner asked
-   * for the USERNAME lines under each name to go ("I only wanted the usernames
-   * removed"), because a creator with seven connected accounts stacked seven
-   * @handle lines. Identity on the cards AND the ranked rows is AVATAR + NAME.
-   * Do not reintroduce an @handle list here —
-   * `components/leaderboard/__tests__/avatar-not-handles.test.tsx` guards it.
+   * Per-platform handles (no "@") as the payload carries them — kept ONLY so
+   * `CommunityLeaderboardEntry` (and the brand dashboard payload) stay
+   * structurally assignable. NO leaderboard view renders them any more: a
+   * creator with seven connected accounts stacked seven @handle lines under
+   * their name (owner: "I only wanted the usernames removed"). Identity on the
+   * cards AND the ranked rows is avatar + name. The same guard file pins it.
+   * Handles still render — with their platform glyph and tint — on the brand
+   * dashboard's Top Creators list and on the creator detail pages.
    */
   accounts?: LeaderboardAccount[];
   /**

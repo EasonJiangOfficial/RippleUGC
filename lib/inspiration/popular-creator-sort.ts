@@ -27,7 +27,7 @@ export const POPULAR_CREATOR_SORTS = [
   {
     key: "viral",
     label: "Most viral",
-    hint: "Server-curated order — most-viewed creators first.",
+    hint: "Server-curated order: most-viewed creators first.",
   },
   {
     key: "followers",

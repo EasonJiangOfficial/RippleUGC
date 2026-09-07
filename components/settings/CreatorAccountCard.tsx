@@ -24,6 +24,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { Card } from "@/components/shadcn/card";
+import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { Clapperboard, ArrowRight } from "lucide-react";
 import { CREATOR_WORKSPACE_HOME } from "@/lib/team/workspace";
@@ -65,8 +66,8 @@ export function CreatorAccountCard() {
       toast.success(
         next
           ? placedOnMax
-            ? "Creator account enabled — you're on the MAX plan."
-            : "Creator account enabled — your creator dashboard is ready."
+            ? "Creator account enabled. You're on the MAX plan."
+            : "Creator account enabled. Your creator dashboard is ready."
           : "Creator account disabled. Your creator data is untouched.",
       );
     } else {
@@ -76,9 +77,9 @@ export function CreatorAccountCard() {
       toast.success(
         next
           ? placedOnMax
-            ? "Creator account enabled — you're on the MAX plan. Access may take a few minutes to activate."
-            : "Creator account enabled — access may take a few minutes to activate."
-          : "Creator account disabled — the change may take a few minutes to apply.",
+            ? "Creator account enabled. You're on the MAX plan. Access may take a few minutes to activate."
+            : "Creator account enabled. Access may take a few minutes to activate."
+          : "Creator account disabled. The change may take a few minutes to apply.",
       );
     }
   };
@@ -89,22 +90,21 @@ export function CreatorAccountCard() {
 
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-sm font-medium text-themed">
+          <p className="text-body-sm font-medium text-themed">
             Also use this login as a creator
           </p>
           <p className="text-xs text-themed-muted mt-0.5">
             Film, post, and join UGC deals under this same account. You keep full
-            brand access — this only adds the creator dashboard. Turning it off
+            brand access, this only adds the creator dashboard. Turning it off
             re-locks the creator pages and never deletes anything.
           </p>
         </div>
-        <input
-          type="checkbox"
+        {/* The canonical Toggle, replacing a raw `accent-blue-500` checkbox. */}
+        <Toggle
           checked={enabled}
+          onChange={handleToggle}
           disabled={saving}
-          onChange={(e) => handleToggle(e.target.checked)}
-          aria-label="Enable creator account"
-          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--color-primary)] disabled:opacity-50"
+          ariaLabel="Enable creator account"
         />
       </div>
 

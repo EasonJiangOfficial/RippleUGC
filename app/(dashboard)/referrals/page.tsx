@@ -19,6 +19,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { ConnectPayoutsCard } from "@/components/creator/ConnectPayoutsCard";
 import { useToast } from "@/lib/toast-context";
 import { safeJson } from "@/lib/safe-json";
+import { readApiFailure, apiFailureToast } from "@/lib/api/failure-reason";
 
 interface ReferralStats {
   clicks: number;
@@ -49,6 +50,7 @@ interface ReferralBalance {
 }
 
 interface ReferralRewards {
+  liteCents: number;
   proCents: number;
   maxCents: number;
 }
@@ -109,7 +111,7 @@ function StatCard({
             <p className="mt-1 text-xs text-themed-muted">{sub}</p>
           ) : null}
         </div>
-        <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-2.5 text-blue-600 dark:text-blue-400">
+        <div className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-2.5 text-[var(--color-primary)]">
           <Icon className="h-5 w-5" />
         </div>
       </div>
@@ -165,11 +167,17 @@ export default function ReferralsPage() {
       const res = await fetch("/api/creator/referrals/withdraw", {
         method: "POST",
       });
-      const json = (await res.json()) as { error?: string; amountCents?: number };
       if (!res.ok) {
-        toast.error(json.error ?? "Withdrawal failed");
+        // This route answers 403 `{ error: "Forbidden" }` and 404
+        // `{ error: "Not found" }`, and both used to become the toast VERBATIM.
+        // `readApiFailure` keeps a bare token out of `reason` and appends the
+        // status, which is what turns a support screenshot into a diagnosis.
+        toast.error(
+          apiFailureToast("Withdrawal failed", await readApiFailure(res)),
+        );
         return;
       }
+      const json = (await res.json()) as { amountCents?: number };
       toast.success(
         json.amountCents != null
           ? `Withdrawal started (${formatUsd(json.amountCents)})`
@@ -225,7 +233,7 @@ export default function ReferralsPage() {
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-themed flex items-center gap-2">
-            <Gift className="h-7 w-7 text-blue-600 dark:text-blue-400" />
+            <Gift className="h-7 w-7 text-[var(--color-primary)]" />
             Referrals
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
@@ -234,6 +242,10 @@ export default function ReferralsPage() {
               <>
                 {" "}
                 You earn{" "}
+                <span className="font-medium text-themed">
+                  {formatUsd(data.rewards.liteCents)}
+                </span>{" "}
+                for Lite,{" "}
                 <span className="font-medium text-themed">
                   {formatUsd(data.rewards.proCents)}
                 </span>{" "}
@@ -286,10 +298,20 @@ export default function ReferralsPage() {
             Your rewards
           </p>
           <p className="mt-2 text-sm text-themed-muted">
-            When a referred creator completes their trial and subscribes, you
-            earn:
+            You earn when a referred creator&apos;s first subscription invoice
+            is actually paid. A free trial does not pay a reward on its own.
+            The reward lands when the trial ends and the first charge goes
+            through.
           </p>
-          <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+          <ul className="mt-4 grid gap-3 sm:grid-cols-3">
+            <li className="rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
+                Lite subscription
+              </p>
+              <p className="mt-1 text-xl font-semibold tabular-nums text-themed">
+                {formatUsd(data.rewards.liteCents)}
+              </p>
+            </li>
             <li className="rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
               <p className="text-xs font-medium uppercase tracking-wide text-themed-dim">
                 Pro subscription
@@ -298,8 +320,8 @@ export default function ReferralsPage() {
                 {formatUsd(data.rewards.proCents)}
               </p>
             </li>
-            <li className="rounded-xl border border-blue-500/30 bg-blue-500/5 px-4 py-3">
-              <p className="text-xs font-medium uppercase tracking-wide text-blue-600 dark:text-blue-400">
+            <li className="rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-[var(--color-primary)]">
                 Max subscription
               </p>
               <p className="mt-1 text-xl font-semibold tabular-nums text-themed">

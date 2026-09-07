@@ -1,1318 +1,190 @@
 "use client";
 
 import Link from "next/link";
-import dynamic from "next/dynamic";
-
-// Draggable 3D brain (react-three-fiber) — client-only, no SSR. Powers the
-// dark "AI Video Feedback" landing section.
-const Brain3D = dynamic(() => import("@/components/sapient/Brain3D"), {
-  ssr: false,
-  loading: () => (
-    <div className="mx-auto h-[420px] w-full max-w-[460px] animate-pulse rounded-3xl bg-white/[0.03]" />
-  ),
-});
-import { useEffect, useState, useRef, useCallback } from "react";
-import { useTheme } from "@/lib/theme-context";
+import { useEffect, useRef, useState } from "react";
 // (removed: the "How we stack up" competitor comparison section — owner
 // request 2026-07-24, LANDING PAGE ONLY. components/CompetitorComparisonTable
 // stays in the tree and is still imported/rendered by app/pricing/page.tsx;
 // do not delete it.)
-import { InteractiveDemo } from "@/components/landing/InteractiveDemo";
-import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
+import { HeroRivers } from "@/components/landing/HeroRivers";
+import { StatementWaves } from "@/components/landing/StatementWaves";
+import { WordStack } from "@/components/landing/WordStack";
+import { WORD_STACK_NAV_ANCHORS } from "@/components/landing/word-stack-motion";
+import BrandRibbon from "@/components/landing/BrandRibbon";
+import dynamic from "next/dynamic";
+// ⚠️ `SECTION_OVERLAP` IS IMPORTED, NOT RETYPED. It is the one frame height
+// every pinned hand-off on this page is built on, and the FeatureCards mount
+// below reads the same constant so the checker's exit and the cards' entrance
+// cannot drift apart — see the long note at that mount.
+import CheckerFlip from "@/components/landing/CheckerFlip";
+import FeatureCards from "@/components/landing/FeatureCards";
+import HallOfFame from "@/components/landing/HallOfFame";
+import { useNearViewport, whenIdle } from "@/components/landing/warm-ahead";
+import UnderwaterGrid from "@/components/landing/UnderwaterGrid";
+import Testimonials from "@/components/landing/Testimonials";
+import { SmoothScroll } from "@/components/landing/SmoothScroll";
+import { motion, AnimatePresence } from "framer-motion";
+import { Sparkles, Zap, Rocket, Check, X, ArrowUp, Star } from "lucide-react";
 import {
-  CalendarDays,
-  LayoutGrid,
-  CloudUpload,
-  Layers,
-  DollarSign,
-  BarChart3,
-  Sparkles,
-  Clock,
-  Zap,
-  Rocket,
-  Check,
-  Play,
-  Star,
-  MessageSquare,
-  X,
-  HardDrive,
-  Instagram,
-  CheckCircle2,
-  Eye,
-  AlertCircle,
-  Building2,
-  Library,
-  // Brain, // (disabled: AI Video Feedback landing section commented out)
-  // ArrowRight, // (disabled: AI Video Feedback landing section commented out)
-} from "lucide-react";
-import { useInView } from "framer-motion";
+  PRICING,
+  computePlanEarnings,
+  creditsLineIndex,
+  formatPrice,
+} from "@/lib/pricing-display";
+// The plan prose moved into the `landing` namespace (the `plan.*` / `trial.*`
+// fragment). These helpers read it through the SAME `t`, so there is still one
+// shared source per tier and no per-card literal can come back.
+import { planLines, planNotLines, TRIAL_VARS } from "@/lib/i18n/en/landing/pricing";
+import {
+  BoostedTip,
+  CreditsTip,
+  EarningsFlow,
+  NAV_HEIGHT_PX,
+} from "@/components/pricing/EarningsFlow";
+import { recommendPlan, type PlanNeeds } from "@/components/pricing/flow/recommend";
+import {
+  computePersonalizedPlanProjection,
+  type EarningsFlowInput,
+} from "@/lib/landing/earnings-flow";
+import {
+  isStale,
+  readAnswers,
+  readInterval,
+  writeInterval,
+} from "@/components/pricing/flow/storage";
 import { Toggle } from "@/components/ui/Toggle";
-import { PRICING, EARNINGS_ASSUMPTIONS, computePlanEarnings, UGC_VIDEO_RATE, vidsForPrice, PLAN_LANDING_INCLUDED, PLAN_LANDING_NOT_INCLUDED_FREE, PLAN_CARD_TAGLINES } from "@/lib/pricing-display";
-import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
+import {
+  EditorDirection,
+  EditorLocaleProvider,
+  useEditorT,
+} from "@/lib/i18n/useEditorLocale";
+
+// three.js touches `window` on import paths; keep it out of the server bundle.
+const Phone3D = dynamic(() => import("@/components/landing/Phone3D"), { ssr: false });
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
   hidden: { opacity: 0, y: 30 },
   visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: [0.25, 0.4, 0.25, 1] as [number, number, number, number] } },
 } as const;
-const fadeIn = {
-  hidden: { opacity: 0 },
-  visible: { opacity: 1, transition: { duration: 0.5, ease: "easeOut" as const } },
-};
 const stagger = {
   visible: { transition: { staggerChildren: 0.12 } },
 };
 
-/* ─── Hero-specific spring config ──────────────────────────────── */
-const SPRING_CONFIG = { stiffness: 150, damping: 20, mass: 0.5 };
-
-/* ─── Social icon SVG paths — all blue shades ─────────────────── */
-const SOCIAL_ICONS = [
-  { // Heart
-    path: "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z",
-    color: "#3b82f6", fill: true,
-  },
-  { // Comment bubble
-    path: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
-    color: "#60a5fa", fill: true,
-  },
-  { // Share/repost
-    path: "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M16 6l-4-4-4 4 M12 2v13",
-    color: "#2563eb", fill: false,
-  },
-  { // Send
-    path: "M22 2L11 13 M22 2l-7 20-4-9-9-4z",
-    color: "#93c5fd", fill: false,
-  },
-  { // Bookmark
-    path: "M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z",
-    color: "#1d4ed8", fill: true,
-  },
-  { // Eye/view
-    path: "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
-    color: "#38bdf8", fill: false,
-  },
-  { // Thumbs up
-    path: "M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3",
-    color: "#7dd3fc", fill: false,
-  },
-];
-
-/* ─── Build a deterministic icon grid ──────────────────────────── */
-/* ─── Particle icon data ───────────────────────────────────────── */
-interface IconParticle {
-  x: number;      // % start position
-  y: number;
-  vx: number;     // % per second velocity
-  vy: number;
-  icon: number;
-  rotation: number;
-  rotSpeed: number; // deg per second
-  size: number;
-}
-
-// Simple deterministic hash for good distribution
-function hash(n: number): number {
-  let x = n;
-  x = ((x >> 16) ^ x) * 0x45d9f3b;
-  x = ((x >> 16) ^ x) * 0x45d9f3b;
-  x = (x >> 16) ^ x;
-  return (x & 0x7fffffff) / 0x7fffffff; // 0–1
-}
-
-function buildParticles(count: number): IconParticle[] {
-  const particles: IconParticle[] = [];
-  const MIN_DIST_PCT = 6; // minimum % distance between any two starting positions
-
-  for (let i = 0; i < count; i++) {
-    let px: number, py: number;
-    let attempt = 0;
-
-    // Try up to 30 seeds to find a position not too close to existing particles
-    do {
-      const seed = i * 6 + attempt * 997;
-      px = hash(seed + 0);
-      py = hash(seed + 1);
-      attempt++;
-    } while (
-      attempt < 30 &&
-      particles.some((p) => {
-        const dx = (1 + px * 98) - p.x;
-        const dy = (1 + py * 98) - p.y;
-        return Math.sqrt(dx * dx + dy * dy) < MIN_DIST_PCT;
-      })
-    );
-
-    const pa = hash(i * 6 + 2);
-    const ps = hash(i * 6 + 3);
-    const pr = hash(i * 6 + 4);
-    const pz = hash(i * 6 + 5);
-
-    const angle = pa * Math.PI * 2;
-    const speed = 1.2 + ps * 2.0;
-
-    particles.push({
-      x: 1 + px * 98,
-      y: 1 + py * 98,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      icon: i % SOCIAL_ICONS.length,
-      rotation: pr * 360 - 180,
-      rotSpeed: (hash(i * 3 + 100) - 0.5) * 20,
-      size: 18 + Math.floor(pz * 5) * 2,
-    });
-  }
-  return particles;
-}
-
-const ICON_PARTICLES_DESKTOP = buildParticles(70);
-const ICON_PARTICLES_MOBILE = buildParticles(30);
-const PROXIMITY_RADIUS = 350;
-const PUSH_STRENGTH = 30;
-const LINE_CONNECT_PX = 120;
-const LINE_HARD_MAX_PX = 180;
-const LINE_MOUSE_RADIUS = 350;
-
-/* ─── Interactive social icon field ────────────────────────────── */
-function HeroIconField() {
-  // Always use desktop particles — same on server and client to avoid hydration mismatch.
-  // Mobile just gets fewer visible particles (most are off-screen anyway).
-  const [particles] = useState(ICON_PARTICLES_DESKTOP);
-
-  const containerRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const iconsRef = useRef<(SVGSVGElement | null)[]>([]);
-  const mouseRef = useRef({ x: -9999, y: -9999 });
-  const rafRef = useRef<number>(0);
-  const lastTimeRef = useRef<number>(0);
-  const visibleRef = useRef(true);
-
-  // Live particle state (mutated in-place each frame)
-  const statesRef = useRef(
-    particles.map((p) => ({
-      x: p.x, y: p.y, rot: p.rotation,
-      sScale: 1, sOpacity: 0.55,
-      absX: 0, absY: 0,
-    }))
-  );
-  // Flat array for line alphas — index = i * N + j, zero GC pressure
-  const N_PARTICLES = particles.length;
-  const lineAlphasRef = useRef(new Float64Array(N_PARTICLES * N_PARTICLES));
-  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
-  const poofRef = useRef<(number | null)[]>(particles.map(() => null));
-
-
-  // Resize canvas
-  useEffect(() => {
-    const resize = () => {
-      const canvas = canvasRef.current;
-      const container = containerRef.current;
-      if (!canvas || !container) return;
-      const rect = container.getBoundingClientRect();
-      canvas.width = rect.width * devicePixelRatio;
-      canvas.height = rect.height * devicePixelRatio;
-      canvas.style.width = `${rect.width}px`;
-      canvas.style.height = `${rect.height}px`;
-    };
-    resize();
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
-
-  // Pause rAF loop when hero section is off-screen
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => { visibleRef.current = entry.isIntersecting; },
-      { threshold: 0 }
-    );
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    let running = true;
-
-    const animate = (now: number) => {
-      if (!running) return;
-      if (!visibleRef.current) {
-        rafRef.current = requestAnimationFrame(animate);
-        return;
-      }
-      const dt = lastTimeRef.current ? Math.min((now - lastTimeRef.current) / 1000, 0.05) : 0.016;
-      lastTimeRef.current = now;
-
-      const { x: mx, y: my } = mouseRef.current;
-      const container = containerRef.current;
-      const canvas = canvasRef.current;
-      if (!container) { rafRef.current = requestAnimationFrame(animate); return; }
-
-      const rect = container.getBoundingClientRect();
-      const states = statesRef.current;
-      const W = rect.width;
-      const H = rect.height;
-
-      // ── Update particles ──────────────────────────────────────
-      for (let i = 0; i < particles.length; i++) {
-        const el = iconsRef.current[i];
-        if (!el) continue;
-
-        const p = particles[i];
-        const s = states[i];
-
-        // Move along velocity vector
-        s.x += p.vx * dt;
-        s.y += p.vy * dt;
-        s.rot += p.rotSpeed * dt;
-
-        // Wrap edges
-        if (s.x < -3) s.x += 106;
-        else if (s.x > 103) s.x -= 106;
-        if (s.y < -3) s.y += 106;
-        else if (s.y > 103) s.y -= 106;
-
-        // Pixel position
-        const pxX = (s.x / 100) * W;
-        const pxY = (s.y / 100) * H;
-        s.absX = pxX;
-        s.absY = pxY;
-
-        // Mouse proximity
-        const viewX = rect.left + pxX;
-        const viewY = rect.top + pxY;
-        const dx = mx - viewX;
-        const dy = my - viewY;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        const proximity = Math.max(0, 1 - dist / PROXIMITY_RADIUS);
-        const proxEased = proximity * proximity;
-
-        // Push away from cursor (applied as % shift)
-        if (dist > 0 && proximity > 0) {
-          const pushPct = (proxEased * PUSH_STRENGTH / W) * 100;
-          s.x += (-dx / dist) * pushPct * dt * 3;
-          s.y += (-dy / dist) * pushPct * dt * 3;
-        }
-
-        const BASE_OPACITY = 0.55;
-        const targetScale = 1 + proxEased * 0.4;
-        const targetOpacity = BASE_OPACITY + proxEased * 0.2;
-        s.sScale += (targetScale - s.sScale) * (targetScale > s.sScale ? 0.12 : 0.04);
-        // Faster return to base, slow fade from hover highlight
-        const opLerp = targetOpacity > s.sOpacity ? 0.12 : s.sOpacity > BASE_OPACITY + 0.05 ? 0.04 : 0.1;
-        s.sOpacity += (targetOpacity - s.sOpacity) * opLerp;
-
-        // ── Poof override ──
-        const half = p.size / 2;
-        const poofStart = poofRef.current[i];
-        if (poofStart !== null) {
-          const pxLeft = (s.x / 100) * W;
-          const pxTop = (s.y / 100) * H;
-          const tx = pxLeft - half;
-          const ty = pxTop - half;
-          const pe = now - poofStart;
-          const P1 = 300, P2 = 250, P3 = 600, P4 = 400;
-          const PT = P1 + P2 + P3 + P4;
-          if (pe < P1) {
-            const t = pe / P1; const e = 1 - Math.pow(1 - t, 3);
-            el.style.transform = `translate(${tx}px, ${ty}px) scale(${1 + e * 2.5}) rotate(${s.rot + e * 30}deg)`;
-            el.style.opacity = String(0.55 + e * 0.45);
-          } else if (pe < P1 + P2) {
-            const t = (pe - P1) / P2; const e = t * t;
-            el.style.transform = `translate(${tx}px, ${ty}px) scale(${3.5 * (1 - e)}) rotate(${s.rot + 30 + e * 60}deg)`;
-            el.style.opacity = String(1 - e);
-          } else if (pe < P1 + P2 + P3) {
-            el.style.transform = `translate(${tx}px, ${ty}px) scale(0)`; el.style.opacity = "0";
-          } else if (pe < PT) {
-            const t = (pe - P1 - P2 - P3) / P4; const e = 1 - Math.pow(1 - t, 2);
-            el.style.transform = `translate(${tx}px, ${ty}px) scale(${e}) rotate(${s.rot}deg)`;
-            el.style.opacity = String(0.55 * e);
-          } else {
-            poofRef.current[i] = null; s.sScale = 1; s.sOpacity = 0.22;
-          }
-          continue;
-        }
-
-        // Position via transform (avoids layout reflow from left/top)
-        const pxLeft = (s.x / 100) * W;
-        const pxTop = (s.y / 100) * H;
-        el.style.transform = `translate(${pxLeft - half}px, ${pxTop - half}px) scale(${s.sScale}) rotate(${s.rot}deg)`;
-        el.style.opacity = String(s.sOpacity);
-      }
-
-      // ── Draw dynamic lines (zero-alloc loop) ──────────────────
-      if (canvas) {
-        if (!ctxRef.current) ctxRef.current = canvas.getContext("2d");
-        const ctx = ctxRef.current;
-        if (ctx) {
-          const dpr = devicePixelRatio;
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          ctx.lineCap = "round";
-          const localMx = mx - rect.left;
-          const localMy = my - rect.top;
-          const alphas = lineAlphasRef.current;
-          const N = N_PARTICLES;
-
-          for (let i = 0; i < N; i++) {
-            const a = states[i];
-            for (let j = i + 1; j < N; j++) {
-              const b = states[j];
-              const pdx = a.absX - b.absX;
-              const pdy = a.absY - b.absY;
-              const pDist = Math.sqrt(pdx * pdx + pdy * pdy);
-              const idx = i * N + j;
-
-              // Hard cap
-              if (pDist > LINE_HARD_MAX_PX) {
-                alphas[idx] = 0;
-                continue;
-              }
-
-              if (pDist > LINE_CONNECT_PX) {
-                const cur = alphas[idx];
-                if (cur > 0.01) {
-                  const next = cur * 0.9;
-                  alphas[idx] = next;
-                  ctx.strokeStyle = `rgba(147, 197, 253, ${next})`;
-                  ctx.lineWidth = (1.0 + next * 1.5) * dpr;
-                  ctx.beginPath();
-                  ctx.moveTo(a.absX * dpr, a.absY * dpr);
-                  ctx.lineTo(b.absX * dpr, b.absY * dpr);
-                  ctx.stroke();
-                } else {
-                  alphas[idx] = 0;
-                }
-                continue;
-              }
-
-              // Connected
-              const distFade = Math.max(0.4, 1 - (pDist / LINE_CONNECT_PX) * 0.6);
-              const midX = (a.absX + b.absX) * 0.5;
-              const midY = (a.absY + b.absY) * 0.5;
-              const mDx = localMx - midX;
-              const mDy = localMy - midY;
-              const mDist = Math.sqrt(mDx * mDx + mDy * mDy);
-              const lineProx = Math.max(0, 1 - mDist / LINE_MOUSE_RADIUS);
-
-              const targetAlpha = 0.7 * distFade + lineProx * lineProx * 0.25;
-              const cur = alphas[idx];
-              const lerp = targetAlpha > cur ? 0.08 : 0.02;
-              const next = cur + (targetAlpha - cur) * lerp;
-              alphas[idx] = next;
-
-              if (next < 0.01) continue;
-              ctx.strokeStyle = `rgba(147, 197, 253, ${next})`;
-              ctx.lineWidth = (1.0 + next * 1.5) * dpr;
-              ctx.beginPath();
-              ctx.moveTo(a.absX * dpr, a.absY * dpr);
-              ctx.lineTo(b.absX * dpr, b.absY * dpr);
-              ctx.stroke();
-            }
-          }
-        }
-      }
-
-      rafRef.current = requestAnimationFrame(animate);
-    };
-
-    const onMove = (e: MouseEvent) => { mouseRef.current = { x: e.clientX, y: e.clientY }; };
-    const onLeave = () => { mouseRef.current = { x: -9999, y: -9999 }; };
-    const onClick = (e: MouseEvent) => {
-      const container = containerRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      let best = -1, bestD = 60;
-      for (let i = 0; i < particles.length; i++) {
-        if (poofRef.current[i] !== null) continue;
-        const s = statesRef.current[i];
-        const d = Math.sqrt((e.clientX - rect.left - s.absX) ** 2 + (e.clientY - rect.top - s.absY) ** 2);
-        if (d < bestD) { bestD = d; best = i; }
-      }
-      if (best >= 0) poofRef.current[best] = performance.now();
-    };
-
-    window.addEventListener("mousemove", onMove, { passive: true });
-    document.addEventListener("mouseleave", onLeave);
-    window.addEventListener("click", onClick);
-    rafRef.current = requestAnimationFrame(animate);
-
-    return () => {
-      running = false;
-      cancelAnimationFrame(rafRef.current);
-      window.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseleave", onLeave);
-      window.removeEventListener("click", onClick);
-    };
-  }, []);
-
-  // Fade out icon field as user scrolls past initial viewport
-  const fieldRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = fieldRef.current;
-    if (!el) return;
-    let raf = 0;
-    const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        // Fade from full opacity to 0 over the first 40% of viewport scroll
-        const scrollY = window.scrollY;
-        const viewH = window.innerHeight;
-        const fade = Math.max(0, 1 - scrollY / (viewH * 0.4));
-        el.style.opacity = String(fade);
-      });
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(raf);
-    };
-  }, []);
-
-  return (
-    <div
-      ref={fieldRef}
-      className="absolute top-0 left-0 right-0 pointer-events-none overflow-hidden"
-      style={{
-        height: "100vh",
-        zIndex: 0,
-      }}
-    >
-    <div
-      ref={containerRef}
-      className="absolute inset-0 pointer-events-none overflow-hidden"
-      style={{
-        maskImage: "radial-gradient(ellipse 90% 80% at 50% 45%, black 20%, transparent 75%)",
-        WebkitMaskImage: "radial-gradient(ellipse 90% 80% at 50% 45%, black 20%, transparent 75%)",
-      }}
-    >
-      <canvas ref={canvasRef} className="absolute inset-0" style={{ pointerEvents: "none" }} />
-      {particles.map((p, i) => {
-        const iconData = SOCIAL_ICONS[p.icon];
-        const half = p.size / 2;
-        return (
-          <svg
-            key={i}
-            ref={(el) => { iconsRef.current[i] = el; }}
-            viewBox="0 0 24 24"
-            className="absolute"
-            style={{
-              left: 0,
-              top: 0,
-              width: p.size,
-              height: p.size,
-              opacity: 0.55,
-              stroke: iconData.color,
-              fill: iconData.fill ? iconData.color : "none",
-              strokeWidth: 1.5,
-              strokeLinecap: "round" as const,
-              strokeLinejoin: "round" as const,
-            }}
-          >
-            <path d={iconData.path} />
-          </svg>
-        );
-      })}
-    </div>
-    </div>
-  );
-}
-
-/* ─── 3D tilt hero image ───────────────────────────────────────── */
-function HeroImage({ mouseX, mouseY, src, placeholder }: {
-  mouseX: number;
-  mouseY: number;
-  src: string;
-  placeholder: string;
-}) {
-  const [imgErr, setImgErr] = useState(false);
-
-  const rotateX = useSpring(useMotionValue(0), SPRING_CONFIG);
-  const rotateY = useSpring(useMotionValue(0), SPRING_CONFIG);
-  const scale = useSpring(useMotionValue(1), SPRING_CONFIG);
-
-  useEffect(() => {
-    // Tilt up to ±4deg based on mouse position
-    rotateX.set(mouseY * -4);
-    rotateY.set(mouseX * 4);
-  }, [mouseX, mouseY, rotateX, rotateY]);
-
-  return (
-    <motion.div
-      className="mt-16 md:mt-20 w-full"
-      style={{ perspective: 1200 }}
-      initial={{ opacity: 0, y: 60 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.8, delay: 0.5, ease: [0.25, 0.4, 0.25, 1] }}
-    >
-      <motion.div
-        style={{ rotateX, rotateY, scale, transformStyle: "preserve-3d" }}
-        onHoverStart={() => scale.set(1.02)}
-        onHoverEnd={() => scale.set(1)}
-        className="relative"
-      >
-        {/* Reflection/glow under the image */}
-        <div
-          className="absolute -bottom-8 left-[10%] right-[10%] h-32 rounded-full blur-3xl opacity-20"
-          style={{ background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)" }}
-        />
-        {imgErr ? (
-          <ImgPlaceholder
-            label={placeholder}
-            className="w-full rounded-2xl aspect-video border border-gray-200"
-          />
-        ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={src}
-            alt={placeholder}
-            className="w-full rounded-2xl shadow-2xl shadow-gray-400/30 border border-gray-200 relative z-10"
-            width={1200}
-            height={722}
-            onError={() => setImgErr(true)}
-          />
-        )}
-      </motion.div>
-    </motion.div>
-  );
-}
-
-/* ─── Glow-follow CTA button ──────────────────────────────────── */
-function HeroCTA() {
-  const btnRef = useRef<HTMLAnchorElement>(null);
-  const [glowPos, setGlowPos] = useState({ x: 50, y: 50 });
-
-  const handleMouseMove = useCallback((e: React.MouseEvent) => {
-    if (!btnRef.current) return;
-    const rect = btnRef.current.getBoundingClientRect();
-    setGlowPos({
-      x: ((e.clientX - rect.left) / rect.width) * 100,
-      y: ((e.clientY - rect.top) / rect.height) * 100,
-    });
-  }, []);
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.6, delay: 0.35, ease: [0.25, 0.4, 0.25, 1] }}
-    >
-      <MagneticButton
-        href="/register"
-        className="group mt-7 relative inline-block px-8 py-4 text-base font-bold text-white bg-gray-900 rounded-xl overflow-hidden transition-shadow hover:shadow-lg hover:shadow-gray-900/20"
-      >
-        {/* Radial glow that follows cursor */}
-        <span
-          className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none"
-          style={{
-            background: `radial-gradient(circle 80px at ${glowPos.x}% ${glowPos.y}%, rgba(255,255,255,0.15), transparent)`,
-          }}
-        />
-        <span className="relative z-10 flex items-center gap-2">
-          Start your free trial
-          <span className="inline-block transition-transform duration-200 group-hover:translate-x-1">
-            &rarr;
-          </span>
-        </span>
-      </MagneticButton>
-    </motion.div>
-  );
-}
-
-/* ─── Morphing hero word ─────────────────────────────────────────── */
-const MORPH_WORDS = ["Automate", "Scale", "Simplify", "Monetize"];
-function MorphingWord() {
-  const [index, setIndex] = useState(0);
-  const measureRef = useRef<HTMLSpanElement>(null);
-  const [width, setWidth] = useState<number | undefined>(undefined);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setIndex((i) => (i + 1) % MORPH_WORDS.length);
-    }, 2800);
-    return () => clearInterval(interval);
-  }, []);
-
-  // Measure the current word after each change (add buffer for italic + shimmer padding)
-  useEffect(() => {
-    if (measureRef.current) {
-      setWidth(measureRef.current.offsetWidth + 8);
-    }
-  }, [index]);
-
-  return (
-    <span
-      className="inline-block relative font-display italic text-[1.12em] mr-[0.28em] align-baseline overflow-visible"
-      style={{ width: width ? `${width}px` : "auto", transition: "width 0.35s cubic-bezier(0.25, 0.4, 0.25, 1)" }}
-    >
-      {/* Hidden measurer — renders current word offscreen to get its width */}
-      <span ref={measureRef} className="invisible absolute whitespace-nowrap" aria-hidden="true">
-        {MORPH_WORDS[index]}
-      </span>
-      <AnimatePresence mode="popLayout">
-        <motion.span
-          key={MORPH_WORDS[index]}
-          initial={{ opacity: 0, y: 30, filter: "blur(8px)" }}
-          animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-          exit={{ opacity: 0, y: -30, filter: "blur(8px)" }}
-          transition={{ duration: 0.35, ease: [0.25, 0.4, 0.25, 1] }}
-          className="absolute left-0 top-0 text-shimmer whitespace-nowrap"
-        >
-          {MORPH_WORDS[index]}
-        </motion.span>
-      </AnimatePresence>
-      {/* Invisible height keeper */}
-      <span className="invisible">A</span>
-    </span>
-  );
-}
-
-/* ─── Animated number counter ────────────────────────────────────── */
-function AnimatedCounter({ value, prefix = "", suffix = "" }: { value: number; prefix?: string; suffix?: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const isInView = useInView(ref, { once: true, amount: 0.5 });
-  const motionVal = useMotionValue(0);
-  const springVal = useSpring(motionVal, { stiffness: 80, damping: 20 });
-  const [display, setDisplay] = useState("0");
-
-  useEffect(() => {
-    if (isInView) motionVal.set(value);
-  }, [isInView, value, motionVal]);
-
-  useEffect(() => {
-    const unsub = springVal.on("change", (v) => {
-      if (value >= 1000) {
-        setDisplay(Math.round(v).toLocaleString());
-      } else if (Number.isInteger(value)) {
-        setDisplay(String(Math.round(v)));
-      } else {
-        setDisplay(v.toFixed(0));
-      }
-    });
-    return unsub;
-  }, [springVal, value]);
-
-  return <span ref={ref}>{prefix}{display}{suffix}</span>;
-}
-
-/* ─── Magnetic button wrapper ────────────────────────────────────── */
-function MagneticButton({ children, className = "", href }: { children: React.ReactNode; className?: string; href: string }) {
-  const ref = useRef<HTMLAnchorElement>(null);
-  const x = useSpring(useMotionValue(0), { stiffness: 300, damping: 20 });
-  const y = useSpring(useMotionValue(0), { stiffness: 300, damping: 20 });
-
-  const handleMouseMove = useCallback((e: React.MouseEvent) => {
-    if (!ref.current) return;
-    const rect = ref.current.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
-    const distX = e.clientX - centerX;
-    const distY = e.clientY - centerY;
-    const dist = Math.sqrt(distX * distX + distY * distY);
-    const maxDist = 120;
-    if (dist < maxDist) {
-      const strength = (1 - dist / maxDist) * 8;
-      x.set(distX * strength / maxDist * 4);
-      y.set(distY * strength / maxDist * 4);
-    }
-  }, [x, y]);
-
-  const handleMouseLeave = useCallback(() => {
-    x.set(0);
-    y.set(0);
-  }, [x, y]);
-
-  return (
-    <motion.a
-      ref={ref}
-      href={href}
-      style={{ x, y }}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
-      className={className}
-    >
-      {children}
-    </motion.a>
-  );
-}
-
-/* ─── Scroll-drawing line (CSS scaleX, no SVG) ───────────────────── */
-function ScrollDrawLine({ className = "" }: { className?: string }) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const fillRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    const fill = fillRef.current;
-    if (!container || !fill) return;
-
-    let raf = 0;
-    const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const rect = container.getBoundingClientRect();
-        const viewH = window.innerHeight;
-        const start = viewH * 1.0;
-        const end = viewH * 0.65;
-        const p = Math.max(0, Math.min(1, (start - rect.top) / (start - end)));
-        fill.style.transform = `scaleX(${p})`;
-      });
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(raf);
-    };
-  }, []);
-
-  return (
-    <div ref={containerRef} className={`absolute ${className}`}>
-      {/* Background track */}
-      <div className="absolute inset-0 bg-gray-200 rounded-full" />
-      {/* Animated fill */}
-      <div
-        ref={fillRef}
-        className="absolute inset-0 rounded-full origin-left"
-        style={{
-          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)",
-          transform: "scaleX(0)",
-          transition: "transform 0.1s linear",
-        }}
-      />
-    </div>
-  );
-}
-
-
-/* ─── Parallax wrapper (zero re-renders, direct DOM mutation) ───── */
-function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: React.ReactNode; speed?: number; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    // No parallax on mobile
-    if (window.innerWidth < 768) return;
-    const el = ref.current;
-    if (!el) return;
-
-    let raf = 0;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      const center = rect.top + rect.height / 2;
-      const viewCenter = window.innerHeight / 2;
-      el.style.transform = `translateY(${(center - viewCenter) * speed}px)`;
-    };
-
-    const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(update);
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    update();
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(raf);
-    };
-  }, [speed]);
-
-  return (
-    <div ref={ref} className={className}>
-      {children}
-    </div>
-  );
-}
-
-/* ─── Scroll-driven timeline (line + node activation) ────────────── */
-// "Editing" and "Warming Up Account" ship as "Automated" (owner-approved
-// small-UI batch, 2026-07-24) but aren't live yet — `comingSoon` keeps them
-// distinguishable from the genuinely-shipped automated steps (Finding
-// Inspiration, Posting, Tracking Payment) via a small label, without
-// splitting the chip/node-color logic that already keys off `automated`.
-const TIMELINE_STEPS = [
-  { step: "Finding Inspiration", icon: Sparkles, automated: true },
-  { step: "Filming", icon: Play, automated: false },
-  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
-  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
-  { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
-  { step: "Tracking Payment", icon: DollarSign, automated: true },
-];
-
-function ScrollTimeline() {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const fillRef = useRef<HTMLDivElement>(null);
-  const nodeRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const labelRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const tagRefs = useRef<(HTMLSpanElement | null)[]>([]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    const fill = fillRef.current;
-    if (!container || !fill) return;
-
-    let raf = 0;
-    const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const rect = container.getBoundingClientRect();
-        const viewH = window.innerHeight;
-        // Completes while heading is still in view
-        const start = viewH * 0.85;
-        const end = viewH * 0.45;
-        const p = Math.max(0, Math.min(1, (start - rect.top) / (start - end)));
-        fill.style.transform = `scaleX(${p})`;
-
-        // Activate nodes as line reaches them
-        const totalNodes = TIMELINE_STEPS.length;
-        for (let i = 0; i < totalNodes; i++) {
-          const nodeThreshold = (i + 0.5) / totalNodes;
-          const active = p >= nodeThreshold;
-          const node = nodeRefs.current[i];
-          const label = labelRefs.current[i];
-          const step = TIMELINE_STEPS[i];
-          if (!node || !label) continue;
-
-          const tag = tagRefs.current[i];
-
-          if (active && step.automated) {
-            node.style.backgroundColor = "#ecfdf5";
-            node.style.borderColor = "#a7f3d0";
-            node.style.color = "#059669";
-            label.style.opacity = "1";
-            if (tag) { tag.style.transform = "scale(1)"; tag.style.opacity = "1"; }
-          } else if (active && !step.automated) {
-            node.style.backgroundColor = "#ffffff";
-            node.style.borderColor = "#e5e7eb";
-            node.style.color = "#9ca3af";
-            label.style.opacity = "1";
-            if (tag) { tag.style.transform = "scale(1)"; tag.style.opacity = "1"; }
-          } else {
-            node.style.backgroundColor = "#f9fafb";
-            node.style.borderColor = "#e5e7eb";
-            node.style.color = "#d1d5db";
-            label.style.opacity = "0.4";
-            if (tag) { tag.style.transform = "scale(0)"; tag.style.opacity = "0"; }
-          }
-        }
-      });
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(raf);
-    };
-  }, []);
-
-  return (
-    <motion.div variants={fadeUp} ref={containerRef} className="relative hidden md:block">
-      {/* Background track */}
-      <div className="absolute top-[32px] left-0 right-0 h-0.5 bg-gray-200 z-0" />
-      {/* Animated fill */}
-      <div
-        ref={fillRef}
-        className="absolute top-[32px] left-0 right-0 h-0.5 z-[1] origin-left"
-        style={{
-          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #1d4ed8)",
-          transform: "scaleX(0)",
-        }}
-      />
-
-      <div className="grid grid-cols-6 gap-0 relative z-10">
-        {TIMELINE_STEPS.map((item, i) => {
-          const Icon = item.icon;
-          return (
-            <div key={item.step} className="flex flex-col items-center text-center">
-              <div
-                ref={(el) => { nodeRefs.current[i] = el; }}
-                className="w-16 h-16 rounded-2xl flex items-center justify-center mb-3 border-2 bg-gray-50 border-gray-200 text-gray-300"
-                style={{ transition: "all 0.4s ease" }}
-              >
-                <Icon className="w-6 h-6" />
-              </div>
-              <div
-                ref={(el) => { labelRefs.current[i] = el; }}
-                style={{ opacity: 0.4, transition: "opacity 0.4s ease" }}
-              >
-                <p className={`text-sm font-medium mb-1.5 ${item.automated ? "text-gray-900" : "text-gray-500"}`}>{item.step}</p>
-                {item.automated ? (
-                  <span
-                    ref={(el) => { tagRefs.current[i] = el; }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold"
-                    style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
-                  ><Check className="w-3 h-3" />Automated</span>
-                ) : (
-                  <span
-                    ref={(el) => { tagRefs.current[i] = el; }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px] font-medium"
-                    style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
-                  >You</span>
-                )}
-                {"comingSoon" in item && item.comingSoon ? (
-                  <p className="mt-1 text-[9px] font-medium text-gray-400">Coming Soon</p>
-                ) : null}
-                {"note" in item && item.note ? (
-                  <p className="mt-1.5 text-[10px] text-gray-500">{item.note}</p>
-                ) : null}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </motion.div>
-  );
-}
-
-/* ─── Horizontal scroll feature carousel ─────────────────────────── */
-function FeatureCarousel({ features, renderCard }: {
-  features: typeof smallFeatures;
-  renderCard: (f: typeof smallFeatures[number], idx: number) => React.ReactNode;
-}) {
-  const sectionRef = useRef<HTMLDivElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const [isMobile, setIsMobile] = useState(false);
-  const seenRef = useRef<Set<number>>(new Set());
-  const [cardH, setCardH] = useState<number>(0);
-  const [sectionHeight, setSectionHeight] = useState<string>("280vh");
-
-  useEffect(() => {
-    setIsMobile(window.innerWidth < 768);
-  }, []);
-
-  // Measure tallest card and calculate needed section height
-  useEffect(() => {
-    if (isMobile) return;
-    const measure = () => {
-      let maxH = 0;
-      cardRefs.current.forEach((c) => {
-        if (c) maxH = Math.max(maxH, c.offsetHeight);
-      });
-      if (maxH > 0) setCardH(maxH);
-
-      // Calculate how tall the section needs to be so the track can scroll fully
-      const cardW = cardRefs.current[0]?.offsetWidth ?? 380;
-      const viewW = window.innerWidth;
-      const viewH = window.innerHeight;
-      const gap = viewW * 0.02;
-      const totalTrackW = features.length * (cardW + gap) - gap;
-      const plOffset = viewW * 0.1;
-      const lastCardCenter = plOffset + totalTrackW - cardW / 2;
-      const maxTranslate = lastCardCenter - viewW * 0.45;
-      // Section height = viewport + offset + enough scroll for full track traverse
-      // Add extra buffer (1.3x) so last card comfortably clears the spotlight
-      const offset = viewH * 0.4;
-      const neededHeight = maxTranslate * 1.3 + viewH + offset;
-      setSectionHeight(`${Math.max(neededHeight, maxH + 32 + viewH * 2)}px`);
-    };
-    const t = setTimeout(measure, 100);
-    window.addEventListener("resize", measure);
-    return () => { clearTimeout(t); window.removeEventListener("resize", measure); };
-  }, [isMobile, features.length]);
-
-  useEffect(() => {
-    if (isMobile) return;
-    const section = sectionRef.current;
-    const track = trackRef.current;
-    if (!section || !track) return;
-
-    let raf = 0;
-    const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const rect = section.getBoundingClientRect();
-        const viewH = window.innerHeight;
-        const sectionH = section.offsetHeight;
-
-        // Scroll progress — start when section is well into view
-        const offset = viewH * 0.4;
-        const scrolled = Math.max(0, -rect.top - offset);
-        const maxScroll = sectionH - viewH - offset;
-        const progress = Math.max(0, Math.min(1, scrolled / maxScroll));
-
-        // Horizontal scroll: move track left based on progress
-        const cardW = cardRefs.current[0]?.offsetWidth ?? 380;
-        const viewW = window.innerWidth;
-        const gap = viewW * 0.02; // matches gap-[2vw]
-        const totalTrackW = features.length * (cardW + gap) - gap;
-        const plOffset = viewW * 0.1; // pl-[10vw]
-        // Ensure last card's center reaches the spotlight center (viewW * 0.45)
-        const lastCardCenter = plOffset + totalTrackW - cardW / 2;
-        const maxTranslate = lastCardCenter - viewW * 0.45;
-
-        track.style.transform = `translateX(${-progress * maxTranslate}px)`;
-
-        // Per-card effects — center of viewport is the "spotlight"
-        const centerX = viewW * 0.45;
-
-        // When near the end of scroll, reveal all remaining cards
-        if (progress >= 0.85) {
-          for (let j = 0; j < features.length; j++) seenRef.current.add(j);
-        }
-
-        cardRefs.current.forEach((card, i) => {
-          if (!card) return;
-          const cardRect = card.getBoundingClientRect();
-          const cardCenter = cardRect.left + cardRect.width / 2;
-          const distFromCenter = Math.abs(cardCenter - centerX);
-          const normalizedDist = Math.min(1, distFromCenter / (viewW * 0.35));
-
-          // Track which cards have been in the center spotlight
-          if (normalizedDist < 0.5) seenRef.current.add(i);
-          const hasBeenSeen = seenRef.current.has(i);
-
-          // Currently centered card gets scale bump — but not at the end
-          const isFocused = progress < 0.85 && normalizedDist < 0.3;
-
-          // Blur: 0 if seen, up to 4px if unseen and far
-          const blur = hasBeenSeen ? 0 : normalizedDist * 4;
-          // Scale: 1.06 when focused, 1 otherwise. At end, all cards same size.
-          const cardScale = isFocused ? 1.06 : 1;
-          // Opacity: dim if unseen
-          const opacity = hasBeenSeen ? 1 : 0.35 + (1 - normalizedDist) * 0.65;
-          // Saturation: greyed out until seen
-          const saturate = hasBeenSeen ? 1 : 0.3 + (1 - normalizedDist) * 0.7;
-
-          card.style.filter = `blur(${blur}px) saturate(${saturate})`;
-          card.style.transform = `scale(${cardScale})`;
-          card.style.opacity = String(opacity);
-        });
-      });
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(raf);
-    };
-  }, [isMobile, features.length]);
-
-  // Mobile: just render the grid directly
-  if (isMobile) {
-    return (
-      <div className="grid grid-cols-1 gap-6">
-        {features.map((f, i) => (
-          <div key={f.title}>{renderCard(f, i)}</div>
-        ))}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      ref={sectionRef}
-      className="relative"
-      style={{ height: sectionHeight }}
-    >
-      <div className="sticky overflow-visible" style={{ top: "max(15vh, 120px)", height: cardH > 0 ? `${cardH + 32}px` : "auto" }}>
-        <div
-          ref={trackRef}
-          className="flex gap-[2vw] pl-[10vw] items-stretch"
-          style={{ willChange: "transform" }}
-        >
-          {features.map((f, i) => (
-            <div
-              key={f.title}
-              ref={(el) => { cardRefs.current[i] = el; }}
-              className="shrink-0 flex"
-              style={{
-                width: "clamp(300px, 28vw, 500px)",
-                transition: "filter 0.4s ease, transform 0.4s ease, opacity 0.4s ease",
-              }}
-            >
-              {renderCard(f, i)}
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ─── Scroll-reveal chart lines ──────────────────────────────────── */
-function ScrollRevealChart() {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const blueLineRef = useRef<SVGPathElement>(null);
-  const amberLineRef = useRef<SVGPathElement>(null);
-  const blueFillRef = useRef<SVGPathElement>(null);
-  const amberFillRef = useRef<SVGPathElement>(null);
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    // No scroll-reveal effect on mobile
-    if (window.innerWidth < 768) { setReady(true); return; }
-    const blue = blueLineRef.current;
-    const amber = amberLineRef.current;
-    if (!blue || !amber) return;
-
-    const blueLen = blue.getTotalLength();
-    const amberLen = amber.getTotalLength();
-    blue.style.strokeDasharray = `${blueLen}`;
-    blue.style.strokeDashoffset = `${blueLen}`;
-    amber.style.strokeDasharray = `${amberLen}`;
-    amber.style.strokeDashoffset = `${amberLen}`;
-    setReady(true);
-
-    const svg = svgRef.current;
-    if (!svg) return;
-
-    let raf = 0;
-    const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const rect = svg.getBoundingClientRect();
-        const viewH = window.innerHeight;
-        const start = viewH * 0.85;
-        const end = viewH * 0.45;
-        const p = Math.max(0, Math.min(1, (start - rect.top) / (start - end)));
-
-        blue.style.strokeDashoffset = `${blueLen * (1 - p)}`;
-        amber.style.strokeDashoffset = `${amberLen * (1 - p)}`;
-
-        if (blueFillRef.current) blueFillRef.current.style.opacity = `${p * 0.15}`;
-        if (amberFillRef.current) amberFillRef.current.style.opacity = `${p * 0.15}`;
-      });
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(raf);
-    };
-  }, []);
-
-  return (
-    <svg ref={svgRef} className="absolute inset-0 w-full h-full" viewBox="0 0 400 160" preserveAspectRatio="none" fill="none">
-      <path ref={blueLineRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55" stroke="#3b82f6" strokeWidth="2" fill="none" strokeLinecap="round" />
-      <path ref={blueFillRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55 V160 H40 Z" fill="url(#blueGrad)" style={{ opacity: ready ? 0 : 0.15 }} />
-      <path ref={amberLineRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35" stroke="#f59e0b" strokeWidth="2" fill="none" strokeLinecap="round" />
-      <path ref={amberFillRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35 V160 H40 Z" fill="url(#amberGrad)" style={{ opacity: ready ? 0 : 0.15 }} />
-      <defs>
-        <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6" /><stop offset="100%" stopColor="#3b82f6" stopOpacity="0" /></linearGradient>
-        <linearGradient id="amberGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f59e0b" /><stop offset="100%" stopColor="#f59e0b" stopOpacity="0" /></linearGradient>
-      </defs>
-    </svg>
-  );
-}
-
-/* ─── Small feature card data ───────────────────────────────────── */
-const smallFeatures = [
-  {
-    icon: LayoutGrid,
-    title: "Visual Content Calendar",
-    desc: "See your entire content schedule at a glance. Month, week, or day view. Drag and drop to reschedule.",
-    image: "/features/content-calendar.webp",
-    placeholder: "Visual content calendar with month view showing scheduled Instagram and TikTok posts",
-    iconBg: "bg-blue-50",
-    iconColor: "text-blue-600",
-  },
-  {
-    icon: Sparkles,
-    title: "Video Inspiration Scraper",
-    desc: "Scrape competitor accounts to see what's going viral. View counts, likes, engagement. Find what works.",
-    image: "/features/inspiration-scraper.webp",
-    placeholder: "Video inspiration scraper showing competitor TikTok and Instagram videos with view counts and engagement",
-    iconBg: "bg-amber-50",
-    iconColor: "text-amber-600",
-  },
-  {
-    icon: CloudUpload,
-    title: "Cloud Video Library",
-    desc: "Upload once, reuse forever. All your videos stored securely, ready to schedule to any account.",
-    image: "/features/video-library.webp",
-    placeholder: "Cloud video library with uploaded UGC videos ready to schedule across social accounts",
-    iconBg: "bg-emerald-50",
-    iconColor: "text-emerald-600",
-  },
-  {
-    icon: Layers,
-    title: "Batch Upload from Google Drive",
-    desc: "Paste a Drive folder link, scan all videos, and schedule in bulk with auto-spaced times.",
-    image: "/features/batch-upload.webp",
-    placeholder: "Batch upload videos from Google Drive with auto-spaced scheduling times",
-    iconBg: "bg-blue-50",
-    iconColor: "text-blue-600",
-  },
-  {
-    icon: Library,
-    title: "Inspiration Library & Research Agent",
-    desc: "Save trending videos to your library and ask the AI research agent what's working: winning formats, hooks, and niches pulled from real creators.",
-    image: "/features/inspiration-scraper.webp",
-    placeholder: "Inspiration library of saved trending videos with an AI research agent answering what's working",
-    iconBg: "bg-blue-50",
-    iconColor: "text-blue-600",
-  },
-];
-
-/* ─── Brand logos ──────────────────────────────────────────────── */
-const brandLogos = [
-  { src: "/slider/sideshift-logo.webp", alt: "SideShift" },
-  { src: "/slider/turbolearn-logo.webp", alt: "Turbo AI" },
-  { src: "/slider/polymarket-logo.webp", alt: "Polymarket" },
-  { src: "/slider/Manus-logo.webp", alt: "Manus" },
-  { src: "/slider/Kalshi-logo.webp", alt: "Kalshi" },
-  { src: "/slider/jobright-logo .webp", alt: "Jobright" },
-  { src: "/slider/ape-logo.webp", alt: "Ape" },
-  { src: "/slider/bloom-logo.webp", alt: "Bloom" },
-  { src: "/slider/methods-logo.webp", alt: "Methods" },
-];
-
-/* ─── Image placeholder ─────────────────────────────────────────── */
-function ImgPlaceholder({ label, className = "", dark = false }: { label: string; className?: string; dark?: boolean }) {
-  return (
-    <div
-      className={`flex items-center justify-center text-sm font-medium ${
-        dark
-          ? "bg-slate-800/50 text-slate-400"
-          : "bg-gray-100 border border-gray-200 text-gray-500"
-      } ${className}`}
-    >
-      {label}
-    </div>
-  );
-}
-
-/* ─── Feature image with fallback ───────────────────────────────── */
-function FeatureImg({
-  src,
-  placeholder,
-  className = "",
-  dark = false,
-  width,
-  height,
-}: {
-  src: string;
-  placeholder: string;
-  className?: string;
-  dark?: boolean;
-  width?: number;
-  height?: number;
-}) {
-  const [err, setErr] = useState(false);
-  if (err) return <ImgPlaceholder label={placeholder} className={className} dark={dark} />;
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={placeholder}
-      className={className}
-      loading="lazy"
-      width={width ?? 800}
-      height={height ?? 450}
-      onError={() => setErr(true)}
-    />
-  );
-}
+/* ─── The hero lives in components/landing/HeroRivers.tsx now ──────
+ * Owner, 2026-09-03: *"get rid of this entirely it's ass redo the hero
+ * section to my description"*. What used to sit here — the status pill,
+ * the morphing accent word, the two-line headline, the glow-follow CTA,
+ * the 70-particle social-icon field and the never-mounted 3D tilt
+ * `HeroImage` — is deleted, not commented out. Its `hero.*` catalogue
+ * keys went with it (see lib/i18n/en/landing/page.ts).
+ */
+
+/* ─── The page-scaffolding helpers went with the sections that used them ──
+ * Deleted 2026-09-03 alongside the sections below (see the ledger inside
+ * `LandingPageBody`): `AnimatedCounter`, `MagneticButton`, `ScrollDrawLine`,
+ * `ParallaxLayer`, `TIMELINE_STEPS` / `TIMELINE_STEP_KEYS` / `ScrollTimeline`,
+ * `FeatureCarousel`, `ScrollRevealChart`, `brandLogos`, `ImgPlaceholder` and
+ * `FeatureImg`. Every one was private to this file and had no caller left;
+ * each was grepped across app/, components/, lib/ and __tests__/ first.
+ *
+ * ⚠️ `components/landing/InteractiveDemo.tsx` is NOT part of this removal.
+ * It was already unmounted before today — the reference below is a stale
+ * comment, not a call site — so it is a pre-existing orphan, and deleting it
+ * (plus its `demo.*` catalogue fragment in five locales) is its own decision,
+ * not a side effect of this one.
+ */
 
 /* ════════════════════════════════════════════════════════════════════
    LANDING PAGE
    ════════════════════════════════════════════════════════════════════ */
+/**
+ * THE LANDING PAGE, IN THE READER'S LANGUAGE.
+ *
+ * Owner, 2026-08-31: *"also have it on the landing page nav bar too to
+ * translate the landing page"*. This is the SAME mechanism the editor
+ * workspace uses — one provider, one catalogue, one `useEditorT` — mounted a
+ * third time. Nothing about a second i18n system exists.
+ *
+ * ⚠️ THE SELECTOR IS GONE FROM THIS PAGE; THE PROVIDER IS NOT, AND THAT IS
+ * NOT AN OVERSIGHT. Owner, 2026-09-01: *"I wante the language selector more on
+ * the editing page not on the main landing page"*, then *"move it over"*. The
+ * CONTROL moved to `/editing`. What stays is this provider, because:
+ *
+ *   · `LandingPageBody` and the two components it mounts (`EarningsFlow`,
+ *     `PlanEarningsBadge`) both call `useEditorT`. Without the
+ *     provider every one of them silently falls back to English, and the four
+ *     landing catalogues that were written on 2026-08-31 become dead files.
+ *   · `EditorDirection` is what makes an Urdu reader's landing page read right
+ *     to left, and it is the ONLY direction mechanism.
+ *   · The store is `localStorage["ripple.editor.locale"]`, shared with
+ *     `/editing` and `/become-editor`. So somebody who picks Urdu on the
+ *     editing page still lands on an Urdu marketing page. Removing the
+ *     provider would have thrown that away to delete four lines.
+ *
+ * ⚠️ `persist={false}` IS MANDATORY HERE, AND IT IS NOT A PREFERENCE.
+ * A visitor to the marketing site has no account, and `/api/editor/locale`
+ * sits behind the editor gate in middleware.ts: a GET would 403 and a PATCH
+ * would 403-then-ROLL-BACK, so the selector would visibly snap back to English
+ * the moment anyone used it. With the flag off, `localStorage` under
+ * `ripple.editor.locale` IS the store — the SAME key `/become-editor` writes,
+ * so somebody who picks Urdu on this page is still reading Urdu when they open
+ * the application form, and still in Urdu on their first workspace load (until
+ * the database, which then has a row, wins).
+ *
+ * `EditorDirection` puts `dir`, `lang` and the `locale-ur` Nastaliq class on
+ * `<html>` while this page is mounted, and restores them on unmount. It is the
+ * ONE direction mechanism; do not add a second.
+ */
 export default function LandingPage() {
-  const { setTheme } = useTheme();
+  return (
+    <EditorLocaleProvider persist={false}>
+      <EditorDirection>
+        <LandingPageBody />
+      </EditorDirection>
+    </EditorLocaleProvider>
+  );
+}
+
+/**
+ * ═══ THE NAV IS ONE PLATE, ALL THE WAY DOWN ═════════════════════════════════
+ *
+ * Owner, 2026-09-03: *"the nav bar should be remaining one color throughout
+ * the whole scroll not change different colors"*.
+ *
+ * ⬅️ WHAT THIS REPLACED, TWICE OVER. The nav has had two switching schemes and
+ * both are deleted:
+ *
+ *   1. `window.scrollY > 20` → `bg-white/80 backdrop-blur-xl`. Past 20px it
+ *      became an 80% white blur and stayed that way for the rest of the page,
+ *      which over International Klein Blue composites to PERIWINKLE — a third
+ *      ground, forbidden by DESIGN.md § Colour, across half the page's scroll
+ *      length, with grey links on it at 3.25:1.
+ *   2. A `SECTION_GROUNDS` table plus a scroll handler that measured each
+ *      section's paint boundary and swapped the nav between transparent-with-
+ *      white-ink over blue and opaque-white-with-dark-ink over white. It fixed
+ *      the periwinkle and the contrast, and it was still a nav that changed
+ *      colour as you scrolled.
+ *
+ * The owner's answer removes the question rather than answering it better, and
+ * it is the right call: a nav that repaints is a nav the eye keeps re-reading.
+ * One solid WHITE plate with dark ink and the black logo, from the first pixel
+ * to the last — no scroll listener, no measurement, no state, and nothing to
+ * get wrong at a boundary. Over the hero's dark water and over the blue
+ * sections the white bar simply sits on top; that is the ruling, and it is
+ * also the only one of the two constants that is readable over BOTH grounds
+ * without changing (an opaque plate owes nothing to what is behind it).
+ *
+ * ⚠️ SO THERE IS NO NAV STATE IN THIS COMPONENT AT ALL, and that is the
+ * property worth keeping: `app/__tests__/landing-nav-one-plate.test.ts` fails
+ * if a scroll listener, a ground table or a conditional plate class comes
+ * back. Contrast is fixed and measured on the one plate it now has:
+ * `--landing-ink-muted` links at 5.55:1, the logo and the filled CTA at
+ * 15.1:1 — every state, at every scroll position, because there is only one.
+ */
+
+function LandingPageBody() {
+  const t = useEditorT("landing");
   // Prevent scroll-in animations from firing during initial hydration
   const [mounted, setMounted] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -1320,57 +192,292 @@ export default function LandingPage() {
     setMounted(true);
     setIsMobile(window.innerWidth < 768);
   }, []);
-  const [yearly, setYearly] = useState(true);
+  // The nav is transparent over the hero and a white plate everywhere else
+  // (owner, 2026-09-03: "at the top it should be transparent nav bar", after
+  // "the nav bar should be remaining one color throughout the whole scroll").
+  // Two states, decided by whether the hero is still under the bar — an
+  // IntersectionObserver on the hero, written straight onto the element as
+  // `data-at-top`, so there is no React state, no scroll listener and no
+  // conditional className. CSS owns every visual consequence.
+  /* ── THE PHONE WAITS FOR THE MAIN THREAD ─────────────────────────────
+     The 3D phone is three.js (491 KB of chunk), an unpacked glTF (916 KB)
+     and 9 fallback stills, and it used to ask for all of it during
+     hydration, shoulder to shoulder with the hero. Measured 2026-09-04 by
+     mounting nothing in its place: 723 KB and 848 ms of long tasks in the
+     first 8 s, and the LCP median moved 2220 -> 728 ms. Owner: *"Okay stream
+     and warm ahead then."*
+
+     ⚠️ THE SCROLL-DISTANCE GATE IS THE INSURANCE, NOT THE SAVING, AND THE
+     ARITHMETIC IS WHY. `phoneNear` watches the STATEMENT — the phone's first
+     duty is that section's sticker slot, and it has to be drawing before the
+     statement's exit begins or the hand-off has nothing to hand to. But the
+     hero is exactly one viewport tall, so the statement's top is 1.0
+     viewport down and its exit begins 1.8 viewports down: 1.5 viewports of
+     lead covers both from a standing start, at EVERY viewport size. Measured,
+     not assumed — the observer reports near on its first callback on every
+     screen this page has. It is kept because it is the correct thing to
+     watch the day the hero gets shorter or the phone's first pose moves;
+     it is not what makes this load cheaper.
+
+     What makes it cheaper is `idle`: the phone mounts at the first quiet
+     moment of the main thread, or 2 s in at the latest, so three.js and the
+     model can never be what the visitor is waiting for during first paint.
+     A visitor scrolling at speed still needs ~1.8 viewports — about 1.8 s at
+     a natural 1,000 px/s — before the phone owes anyone a frame, and the
+     sticker holds the slot until its first frame lands either way (see
+     `data-phone3d` in StatementWaves.tsx).
+
+     ⛔ NO SPECULATIVE WARM QUEUE FOR THE MODEL. Warming it would have to
+     start at the same idle tick that mounts the phone, so the warm fetch and
+     the loader would be racing for one file; `public/` is served
+     `cache-control: public, max-age=0`, so the second of the pair is a
+     revalidation, not a hit. The bytes are already off the critical path
+     once the mount is. */
+  const statementRef = useRef<HTMLDivElement>(null);
+  const statementNear = useNearViewport(statementRef, 1.5);
+  const [idle, setIdle] = useState(false);
+  useEffect(() => whenIdle(() => setIdle(true), 2000), []);
+  const phoneNear = statementNear && idle;
+
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    const hero = document.querySelector("[data-landing-hero]");
+    if (!nav || !hero) return;
+    const io = new IntersectionObserver(
+      ([e]) => nav.setAttribute("data-at-top", e.isIntersecting ? "true" : "false"),
+      { rootMargin: "-12px 0px 0px 0px", threshold: 0 }, // the pill's top edge
+    );
+    io.observe(hero);
+    return () => io.disconnect();
+  }, []);
+
+  /**
+   * WHICH LINK IS THE SECTION YOU ARE LOOKING AT.
+   *
+   * Owner, 2026-09-04, on the same pass that added the feature links: the run
+   * is five items now, and a five-item run with no current-position mark is a
+   * list of places rather than a map of one.
+   *
+   * ⚠️ THE SAME SHAPE AS THE `data-at-top` OBSERVER ABOVE, AND FOR THE SAME
+   * REASON: an attribute written straight onto the element, so there is no
+   * React state, no re-render per scroll frame, no conditional className, and
+   * CSS owns every visual consequence (`.landing-nav-link[data-nav-active]`).
+   * `app/__tests__/landing-nav-one-plate.test.ts` bans both a scroll listener
+   * in this file and a conditional class in the nav; this satisfies both by
+   * construction rather than by care.
+   *
+   * ⚠️ THE ROOT IS THE TOP 20% OF THE VIEWPORT, NOT THE WHOLE OF IT, AND NOT
+   * THE MIDDLE. Two wrong answers were measured before this one:
+   *
+   *   · the full viewport — the word stack is 1100svh, so all three of its
+   *     links would read active for eleven screens at once, which is no
+   *     information at all.
+   *   · a band across the MIDDLE (`-45% 0px -45%`) — it reads correctly while
+   *     scrolling and then fails on the one gesture this mark exists to
+   *     confirm: `[data-landing-anchor]` parks a hash target 68px down the
+   *     viewport, so a link you have just CLICKED leaves its own anchor near
+   *     the top edge and a middle band never sees it. Clicking Editing lit
+   *     nothing. Measured, not reasoned about.
+   *
+   * The top band is where a jump lands AND where a section arrives, so it
+   * answers both.
+   *
+   * ⚠️ THE TARGETS ARE THE ZERO-SIZE ANCHORS THEMSELVES, not their section.
+   * The three feature anchors sit at three different offsets inside ONE
+   * section, so observing the section could never tell them apart.
+   *
+   * ⚠️ EXACTLY ONE LINK IS EVER MARKED. Auto-posting and Auto-warmup point at
+   * two beats of the SAME interlude paragraph and sit 58px apart in the
+   * document, so any band wide enough to be useful holds both at once for a
+   * moment. Two lit links read as a bug, so the callback picks the one nearest
+   * the top edge and clears the rest: the hand-off between neighbours stays a
+   * hand-off instead of a double.
+   */
+  /*
+   * ⚠️ THE DEP IS `mounted`, AND `[]` WAS A REAL BUG UNDER REDUCED MOTION.
+   * WordStack renders its ANIMATED branch on the server pass and swaps to the
+   * static one on its first client frame (`still = mounted && prefersReduced`),
+   * which DESTROYS the three anchors this observer is holding and mounts three
+   * new ones. With `[]` the observer kept watching detached nodes: all three
+   * links clicked and landed correctly and none of them ever lit. `byTarget`
+   * was never empty either, because `#pricing` survives the swap, so the
+   * early return could not catch it.
+   *
+   * `mounted` here flips in the SAME passive-effect flush as WordStack's, and
+   * a child's effect runs before its parent's, so by the time this re-runs the
+   * static branch is committed and the new anchors are in the DOM. It costs
+   * one observer teardown per page load, and `IntersectionObserver` reports
+   * every target on `observe`, so the mark is correct on the next frame.
+   */
+  useEffect(() => {
+    const links = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-nav-target]"),
+    );
+    // A hash target can be missing for one legitimate reason: the section that
+    // owns it is not mounted (reduced motion swaps the word stack's markup).
+    // A missing target simply gets no mark; it never throws and never leaves a
+    // stale one behind.
+    const byTarget = new Map<Element, HTMLElement[]>();
+    for (const link of links) {
+      const id = link.dataset.navTarget;
+      const target = id ? document.getElementById(id) : null;
+      if (!target) continue;
+      byTarget.set(target, [...(byTarget.get(target) ?? []), link]);
+    }
+    if (byTarget.size === 0) return;
+    const inBand = new Set<Element>();
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) inBand.add(entry.target);
+          else inBand.delete(entry.target);
+        }
+        let nearest: Element | null = null;
+        let best = Infinity;
+        for (const target of inBand) {
+          // ⚠️ MEASURED AGAINST THE TARGET'S OWN `scroll-margin-top`, NOT
+          // AGAINST THE VIEWPORT'S TOP EDGE. That margin IS where a hash jump
+          // parks the anchor, so "nearest to its own resting position" is the
+          // only rule that answers "which one did you just click" correctly
+          // when two anchors share a band. Against the raw top edge, clicking
+          // Auto-posting lit Auto-warmup, because warmup then sits 10px above
+          // posting's 68px. Read off the element so the 68 stays in the CSS
+          // (`[data-landing-anchor]` in app/globals.css) and nowhere else.
+          const rest = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+          const d = Math.abs(target.getBoundingClientRect().top - rest);
+          if (d < best) {
+            best = d;
+            nearest = target;
+          }
+        }
+        for (const [target, group] of byTarget) {
+          for (const link of group) {
+            link.toggleAttribute("data-nav-active", target === nearest);
+          }
+        }
+      },
+      { rootMargin: "0px 0px -80% 0px", threshold: 0 },
+    );
+    for (const target of byTarget.keys()) io.observe(target);
+    return () => io.disconnect();
+  }, [mounted]);
+  /**
+   * ⛳ THE BILLING TOGGLE IS BACK ON THE CARDS (2026-09-04). Owner: *"Also I
+   * don't see the yearly toggle to get to the yearly prices."* It was deleted
+   * earlier the same day, when both prices printed on every card; he wants to
+   * be able to SWITCH, so the big number follows the toggle again.
+   *
+   * ⚠️ MONTHLY IS THE DEFAULT HERE AND YEARLY IS THE DEFAULT ON `/pricing`,
+   * and the difference is deliberate: this surface sits directly under a
+   * result chapter that has just quoted a MONTHLY earnings figure, and two
+   * monthly numbers compare while a yearly-effective price against a monthly
+   * income does not.
+   *
+   * ⚠️ RESTORED AFTER MOUNT, NEVER DURING RENDER — the same rule the answers
+   * follow two hooks down. Reading `localStorage` during render is a hydration
+   * mismatch, and monthly is both the SSR value and the fallback, so the one
+   * frame before the effect lands is the default state and not a wrong one.
+   */
+  const [yearly, setYearly] = useState(false);
+  useEffect(() => setYearly(readInterval() === "yearly"), []);
+  const chooseInterval = (next: boolean) => {
+    setYearly(next);
+    writeInterval(next ? "yearly" : "monthly");
+  };
+  /**
+   * THE VISITOR'S OWN ANSWERS, once they finish the typeform — `null` until
+   * then, and `null` again after Start over.
+   *
+   * ⚠️ THE STATE LIVES HERE, NOT INSIDE `<EarningsFlow />`. The cards are in
+   * this file and the flow is a component; without a contract between them the
+   * cards would have to reach into the flow's internals. The flow exposes
+   * `onComplete(answers)` / `onReset()` and this holds the result, which is the
+   * whole of the coupling.
+   *
+   * Restored from `localStorage` after mount, never during the first client
+   * render — reading storage during render is a hydration mismatch. The
+   * visible consequence is one frame of the generic badges before the
+   * personalised ones appear, which is accepted.
+   */
+  const [flowAnswers, setFlowAnswers] = useState<EarningsFlowInput | null>(null);
+  /**
+   * The plan half of the answers, kept beside the earnings half so the card
+   * the recommender picks can wear "Recommended for you" — the reveal names
+   * the tier in words, and the cards sit right under it now (owner,
+   * 2026-09-03: *"combine it with the previous type form and screen section"*).
+   */
+  const [flowNeeds, setFlowNeeds] = useState<PlanNeeds | null>(null);
+  /**
+   * ⚠️ BOTH HALVES, OR THE BADGE AND THE FLOW DISAGREE. `recommendPlan` sizes
+   * the posting fit against the day the visitor's own minute answers imply
+   * (`computePlanVideoDay`), so calling it with the needs alone here would
+   * badge a different card from the one the result chapter just named. Owner,
+   * 2026-09-04: *"You shouldnt use default numbers, use calculations from the
+   * quesitons"*. The two are set together in `onComplete`, so they are never
+   * half-present.
+   */
+  const recommendedTier = flowNeeds
+    ? recommendPlan(flowNeeds, flowAnswers ?? undefined).recommended
+    : null;
+  /**
+   * ═══ THE FORM AND THE CARDS ARE ONE SECTION, SO THEY BOOT TOGETHER ══════
+   *
+   * ⚠️ THIS IS THE DEFECT THE OWNER REPORTED A THIRD TIME (2026-09-03):
+   * *"When I scroll down from the type form on the landing page, I see the
+   * cards. I see the pricing cards. That should not be happening. I should
+   * only see it after the form has been done."*
+   *
+   * The gate below (`flowAnswers ? cards : the locked band`) was never broken.
+   * What was broken is that a RETURNING visitor with fresh saved answers had
+   * `flowAnswers` restored from `localStorage` on mount — which correctly
+   * unlocked the cards — while `<EarningsFlow />` was mounted with no props at
+   * all and so opened on QUESTION ONE. So the screen showed an unanswered
+   * form with a fully priced set of cards under it: the two halves of one
+   * section disagreeing about whether the form was done.
+   *
+   * `undefined` here means "we have not read storage yet". The flow does not
+   * mount until we have, because `initialAnswers` / `startOnReveal` are read
+   * ONCE at its mount; setting them later would leave it on question one.
+   * The section is far below the fold, so the one frame costs nothing visible.
+   */
+  const [flowBoot, setFlowBoot] = useState<
+    | { answers: EarningsFlowInput; needs: PlanNeeds; startOnReveal: true }
+    | { startOnReveal: false }
+    | undefined
+  >(undefined);
+  useEffect(() => {
+    const saved = readAnswers();
+    // ⚠️ STALE ANSWERS ARE NOT SHOWN AS CURRENT. Over 90 days old and the
+    // badges stay generic until the visitor re-runs the flow, rather than
+    // presenting a projection from a job they may no longer have — so a stale
+    // set boots the form at question one and keeps the cards locked, which is
+    // the same state a first-time visitor gets.
+    if (saved && !isStale(saved.answeredAt)) {
+      setFlowAnswers(saved.answers);
+      setFlowNeeds(saved.needs);
+      // ⚠️ BOTH HALVES. Until 2026-09-04 only `answers` was handed back, so a
+      // returning visitor's reveal recomputed the plan from NEED_DEFAULTS and
+      // could name a different tier than the one they were shown — "Lite is
+      // the one." over a month that had asked for editing.
+      setFlowBoot({ answers: saved.answers, needs: saved.needs, startOnReveal: true });
+      return;
+    }
+    setFlowBoot({ startOnReveal: false });
+  }, []);
   const [showContact, setShowContact] = useState(false);
   // Earning-potential headline uses the Max plan (highest capacity).
   const maxEarnings = computePlanEarnings("max");
   const [contactForm, setContactForm] = useState({ name: "", email: "", company: "", message: "" });
   const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
 
-  // ── Hero mouse tracking ──────────────────────────────────────
-  const heroRef = useRef<HTMLElement>(null);
-  const mouseNormRef = useRef({ x: 0, y: 0 });
-  const [mouseNorm, setMouseNorm] = useState({ x: 0, y: 0 });
-  const [demoHovered, setDemoHovered] = useState(false);
-  const throttleRef = useRef(0);
-
-  const handleHeroMouseMove = useCallback((e: React.MouseEvent) => {
-    if (!heroRef.current) return;
-    const rect = heroRef.current.getBoundingClientRect();
-    mouseNormRef.current = {
-      x: ((e.clientX - rect.left) / rect.width - 0.5) * 2,
-      y: ((e.clientY - rect.top) / rect.height - 0.5) * 2,
-    };
-    // Throttle state updates to ~30fps
-    const now = Date.now();
-    if (now - throttleRef.current > 33) {
-      throttleRef.current = now;
-      setMouseNorm(mouseNormRef.current);
-    }
-  }, []);
-
-  const handleHeroMouseLeave = useCallback(() => {
-    mouseNormRef.current = { x: 0, y: 0 };
-    setMouseNorm({ x: 0, y: 0 });
-  }, []);
-
-  // ── Nav scroll state ─────────────────────────────────────────
-  const [navScrolled, setNavScrolled] = useState(false);
+  // ⛔ NO NAV SCROLL STATE. See the note above `LandingPageBody`: the plate is
+  // one colour for the whole page, so there is nothing to listen to and
+  // nothing to measure. What was here — a `SECTION_GROUNDS` table, an
+  // `offsetTop` sweep that added back each pinned section's one-viewport
+  // overlap, a rAF-throttled scroll handler and a `ResizeObserver` — is all
+  // deleted, not disabled.
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  useEffect(() => {
-    const onScroll = () => setNavScrolled(window.scrollY > 20);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-
-  // Force light mode on landing page
-  useEffect(() => {
-    const previous = localStorage.getItem("theme") as "dark" | "light" | null;
-    setTheme("light");
-    return () => {
-      if (previous && previous !== "light") setTheme(previous);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // JSON-LD structured data lives in app/layout.tsx (the SoftwareApplication
   // schema is site-wide, and it carries the CSP nonce there). Keeping a second
@@ -1378,52 +485,198 @@ export default function LandingPage() {
   // its own nonce, which a client component cannot read.
 
   return (
-    <div className="min-h-screen text-gray-900 bg-white">
-      {/* ── SECTION 1: Nav (scroll-aware) ────────────────────────── */}
-      <nav
-        className={`fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 h-14 transition-all duration-300 ${
-          navScrolled
-            ? "bg-white/80 backdrop-blur-xl border-b border-gray-200 shadow-sm"
-            : "bg-transparent border-b border-transparent"
-        }`}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-7 w-auto" width={1353} height={341} />
+    /* ═══ THE LANDING IS LIGHT-ONLY, AND IT IS NOW LIGHT WITHOUT JAVASCRIPT ══
+     *
+     * ⬅️ THIS REPLACES A `localStorage` WRITE IN AN EFFECT. The old code read
+     * the saved theme, called `setTheme("light")` after mount, and restored the
+     * previous value on unmount — so a dark-mode visitor got a FLASH of the
+     * dark landing page on every load (the window between first paint and the
+     * effect), and the page mutated a global preference as a side effect of
+     * being visited.
+     *
+     * The DECISION is unchanged — the landing is light-only, because its two
+     * grounds are white and Klein blue and there is no dark counterpart to
+     * either. Only the mechanism changed. `.light` is the full light token
+     * block in app/globals.css (`:root, .light { … }`), and custom properties
+     * inherit, so re-declaring it here re-grounds this subtree no matter what
+     * `<html>` carries. It also sets `color-scheme: light`, which is what
+     * tells the browser's OWN chrome — scrollbars, form-control internals,
+     * the default focus ring — which theme it belongs to.
+     *
+     * ⚠️ NOTHING OUTSIDE THIS TREE IS TOUCHED, which is the other half of the
+     * fix: a visitor who keeps the app in dark mode still has it in dark mode
+     * after visiting the marketing page. */
+    <div className="light min-h-screen bg-white text-[var(--landing-ink)]">
+      {/* ── Ease scrolling, for the whole page ─────────────────────
+          Owner, 2026-09-03: *"Also implement ease scrolling on the site"*.
+          Renders nothing; mounts Lenis and tears it down on unmount. Skipped
+          entirely under `prefers-reduced-motion`. Read the docblock in
+          SmoothScroll.tsx before touching the page's scroll-snap rule: the
+          two are deliberately arranged to take turns rather than overlap. */}
+      <SmoothScroll />
 
-        <div className="hidden md:flex items-center gap-7 text-[13px] text-gray-500 absolute left-1/2 -translate-x-1/2">
-          <a href="#features" className="hover:text-gray-900 transition-colors">
-            Features
-          </a>
-          <a href="#how-it-works" className="hover:text-gray-900 transition-colors">
-            How It Works
-          </a>
-          <a href="#pricing" className="hover:text-gray-900 transition-colors">
-            Pricing
-          </a>
-          {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
-          <Link href="/marketplace" className="hover:text-gray-900 transition-colors">
-            Marketplace
-          </Link>
-          */}
+      {/* ── SECTION 1: Nav (scroll-aware) ────────────────────────── */}
+      {/* ⛔ NO BORDER AND NO SHADOW, IN EITHER STATE (E2). The old nav wore a
+          `border-b border-gray-200 shadow-sm` the moment it plated. Over the
+          artwork a hairline draws a line ACROSS the picture, and a drop shadow
+          under a marketing nav is the SaaS-header default this page is
+          deliberately not. The white plate is opaque, so what separates it
+          from the content is the same thing that separates every other pair of
+          bands on this page: the colour change.
+
+          The plate and the ink both live in `[data-nav-ground]` in
+          app/globals.css — see the long note there. Nothing about the nav's
+          appearance is decided in this file except WHICH ground it is over. */}
+      {/* ⬅️ A PILL SINCE 2026-09-03. Owner: *"make the NAVBAR actually like a glass
+          morphism translucent thing that's like a round-ish shape, like a big
+          round glass morphism pill"*. That reverses the one-plate / no-blur
+          rulings above: the bar is now a floating, centred, fully rounded
+          glass pill 12px off the top edge, the page's content width at most,
+          `--nav-height` (56px) tall so every pinned section's maths is
+          untouched. What it is made of — the frost, the hairline, the shadow,
+          the two tints — lives in `.landing-nav` in app/globals.css. */}
+      <nav ref={navRef} data-at-top="true" className="landing-nav fixed top-3 inset-x-0 z-50 mx-auto flex h-14 w-[calc(100%-2*var(--landing-gutter))] max-w-[var(--landing-max)] items-center justify-between gap-4 rounded-full ps-5 pe-3 md:ps-6 md:pe-3">
+        {/* ═══ THE LEFT GROUP: THE MARK, THEN THE FEATURES ═════════════════
+            ⬅️ THE LINKS USED TO BE ONE RIGHT-HAND RUN OF FOUR. Owner,
+            2026-09-04: *"For the nav bar why is pricing The only item on there
+            should be all the different main features on there too. Like
+            auto-posting, auto-warm-up, editing"*. Five section links crammed
+            in beside Sign In and Get Started reads as one undifferentiated
+            list of seven; split, the bar says what it means: what the product
+            DOES on the left, who you are and what to do next on the right.
+
+            ⚠️ `For Editors` MOVED WITH THEM, AND THAT REVERSES ITS OWN NOTE.
+            It sat at the head of the right-hand run because that run was the
+            "who are you and what now" group and an audience switch belongs at
+            its head. It still is that group, but Sign In and Get Started are
+            now the ONLY two things in it, and a third item there would put an
+            audience switch inside what is otherwise a two-button account
+            block. It goes last in the left run instead, after the funnel it is
+            an alternative to. It still points at `/editors` (the pitch), never
+            `/become-editor` (the form) and never `/editor` (middleware confines
+            that to accounts holding a seat) — see app/editors/page.tsx. */}
+        <div className="flex min-w-0 items-center gap-1">
+          {/* Both logos are in the DOM; `.landing-nav[data-at-top]` in
+              app/globals.css shows the white one over the hero and the black
+              one on the plate. No conditional markup. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {/* i18n-exempt: brand name — the product's own name is its alt text. */}
+          <img src="/logo-black.webp" alt="RippleUGC logo" className="landing-nav-logo-dark h-7 w-auto" width={1353} height={341} />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo-white.webp" alt="" aria-hidden="true" className="landing-nav-logo-light h-7 w-auto" width={1353} height={341} />
+
+          {/* ⚠️ `xl:flex` (1280), AND THE 256px IT COSTS BOUGHT A LOCALE THAT
+              WAS BROKEN AT `lg`. THIS RUN IS SIZED BY ITS LONGEST TRANSLATION,
+              NOT BY ENGLISH.
+
+              ⬅️ IT SHIPPED AS `lg:flex` (1024) FOR ONE ROUND AND COLLIDED.
+              English cleared 1024 by 12px — a budget with no room for a
+              language. Tagalog needs 723px of run inside the 655px the pill
+              offers at 1024, and `min-w-0` lets a flex row shrink below its
+              content without clipping it, so "Para sa mga editor" painted
+              straight through "Mag-sign in" as overlapping glyphs. Measured
+              every 25px: the run is over its box from 1024 to 1099 and clean
+              only from 1100. Indonesian had 78px left at 1024, i.e. the next
+              one over the edge. A real visitor reaches this — `/editing` and
+              `/become-editor` write `ripple.editor.locale` and this page reads
+              it (see the provider note below).
+
+              ⛔ SO THE BREAKPOINT IS NOT AN ENGLISH MEASUREMENT. 1280 clears
+              the widest of the five catalogues with 180px of margin, which is
+              a budget that survives the next label rather than one that
+              happens to fit today.
+
+              ⚠️ THE ACCOUNT PAIR STAYS AT `lg`. Sign In and Get Started are
+              two short items and the page's only call to action, so they hold
+              their place in the pill from 1024 up; only the five section links
+              fold. Between 1024 and 1279 the pill therefore reads mark ·
+              hamburger · Sign In · Get Started, and the sheet carries the
+              five — with its own Sign In and Get Started hidden at `lg`, so
+              the CTA is never on screen twice.
+
+              The hamburger's breakpoint moved with the run, so there is never
+              a width with neither the run nor the button.
+
+              ⛔ THE THREE FEATURE LINKS ARE HASH LINKS INTO THE WORD STACK,
+              and their ids come from `WORD_STACK_NAV_ANCHORS` rather than
+              being typed here, so a rename cannot leave the nav pointing at an
+              anchor that no longer exists. See the block in
+              components/landing/word-stack-motion.ts for why the offsets are
+              what they are, and `InterludeAnchors` in WordStack.tsx for the
+              zero-size targets themselves.
+
+              ⚠️ A NAV LINK TO A DEAD `#` ANCHOR IS WORSE THAN NO LINK: it
+              scrolls nowhere and reports success. Features / How It Works came
+              out on 2026-09-03 for exactly that reason. These three are
+              covered by app/__tests__/landing-nav-features.test.ts, which pins
+              every id in this file against the anchors in WordStack. */}
+          <div className="ms-2 hidden items-center gap-0.5 xl:flex">
+            {WORD_STACK_NAV_ANCHORS.map((a) => (
+              <a
+                key={a.id}
+                href={`#${a.id}`}
+                data-nav-target={a.id}
+                className="landing-nav-link whitespace-nowrap px-2.5 py-1.5 text-control"
+              >
+                {t(`nav.${a.labelKey}`)}
+              </a>
+            ))}
+            <a href="#pricing" data-nav-target="pricing" className="landing-nav-link whitespace-nowrap px-2.5 py-1.5 text-control">
+              {t("nav.pricing")}
+            </a>
+            {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore this link when the route is re-enabled.
+            <Link href="/marketplace" className="landing-nav-link px-3 py-1.5 text-control">
+              Marketplace
+            </Link>
+            */}
+            <Link href="/editors" className="landing-nav-link whitespace-nowrap px-2.5 py-1.5 text-control">
+              {t("nav.forEditors")}
+            </Link>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="hidden md:flex items-center gap-3">
-            <Link href="/login" className="px-3 py-1.5 text-[13px] text-gray-500 hover:text-gray-900 transition-colors">
-              Sign In
+        <div className="flex items-center gap-1">
+          {/* ⛔ NO LANGUAGE SELECTOR IN THIS NAV. Owner, 2026-09-01: *"I
+              wante the language selector more on the editing page not on the
+              main landing page"*, then *"move it over"*. It shipped here on
+              2026-08-31 and lasted a day.
+
+              The reason it reads wrong here: the five locales (en/hi/tl/ur/id)
+              were written for EDITORS, who are in Pakistan, India, the
+              Philippines and Indonesia. A visitor reading the marketing page
+              is not that audience. The control now sits on `/editing`, where
+              the translated work actually happens — see the header of
+              `components/creator-editing/EditingQueueView.tsx`.
+
+              ⚠️ THE PROVIDER STAYS (see `LandingPage` below). This page and
+              the three components it mounts all call `useEditorT`, and the
+              language somebody chose on `/editing` or `/become-editor` is in
+              the SAME `localStorage` key, so the landing still renders in
+              their language. Only the CONTROL moved. */}
+          <div className="hidden items-center gap-1 lg:flex">
+            <Link href="/login" className="landing-nav-link whitespace-nowrap px-3 py-1.5 text-control">
+              {t("nav.signIn")}
             </Link>
+            {/* ⚠️ THIS IS THE ONLY CALL TO ACTION IN THE FIRST VIEWPORT — the
+                hero's own was removed by owner ruling — so it may never be the
+                thing that dims. It INVERTS with the ground instead of tinting
+                with it: white-on-blue over the artwork, ink-on-white over the
+                white sections. Both are filled buttons, both clear 10:1, and
+                neither is ever the mid-grey a colour transition would pass
+                through. See `.landing-nav-cta` in app/globals.css. */}
             <Link
               href="/register"
-              className="px-4 py-1.5 text-[13px] font-semibold text-white bg-gray-900 rounded-xl hover:bg-gray-800 transition-colors"
+              className="landing-nav-cta ms-2 whitespace-nowrap rounded-xl px-4 py-1.5 text-control font-semibold"
             >
-              Get Started
+              {t("nav.getStarted")}
             </Link>
           </div>
           <button
             type="button"
-            className="md:hidden p-2 text-gray-500 hover:text-gray-900 transition-colors"
+            className="landing-nav-link p-2 xl:hidden"
             onClick={() => setMobileNavOpen(prev => !prev)}
-            aria-label="Toggle navigation menu"
+            aria-label={t("nav.toggleMenu")}
+            aria-expanded={mobileNavOpen}
           >
             {mobileNavOpen ? (
               <X className="w-5 h-5" />
@@ -1441,1273 +694,614 @@ export default function LandingPage() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.2 }}
-            className="fixed top-14 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-b border-gray-200 md:hidden"
+            /* ⚠️ THE SHEET IS THE SAME GLASS AS THE PILL (2026-09-03: "a big
+               round glass morphism pill"), one class, so the two cannot drift:
+               `.landing-nav` gives it the frost, the hairline and the ink;
+               `.landing-nav-sheet` only rounds it as a panel rather than a
+               pill and sits it under the bar. It never carries `data-at-top`,
+               so it is always the light glass with dark ink. */
+            className="landing-nav landing-nav-sheet fixed top-[76px] inset-x-[var(--landing-gutter)] z-40 rounded-3xl xl:hidden"
           >
-            <div className="flex flex-col px-6 py-4 gap-1">
-              <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Features</a>
-              <a href="#how-it-works" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">How It Works</a>
-              <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Pricing</a>
+            <div className="flex flex-col gap-1 px-[var(--landing-gutter)] py-4">
+              {/* ⚠️ THE SHEET CARRIES ALL SEVEN LINKS, NOT A SUBSET. It is the
+                  ONLY navigation below 1024 now (the pill's run is `lg:flex`),
+                  so anything missing here is unreachable at 390 and at 768
+                  alike. Same source array and the same order as the pill, so
+                  the two cannot drift apart. */}
+              {WORD_STACK_NAV_ANCHORS.map((a) => (
+                <a
+                  key={a.id}
+                  href={`#${a.id}`}
+                  data-nav-target={a.id}
+                  onClick={() => setMobileNavOpen(false)}
+                  className="landing-nav-link py-2 text-sm"
+                >
+                  {t(`nav.${a.labelKey}`)}
+                </a>
+              ))}
+              <a href="#pricing" data-nav-target="pricing" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.pricing")}</a>
               {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
               <Link href="/marketplace" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Marketplace</Link>
               */}
-              <div className="border-t border-gray-200 my-2" />
-              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Sign In</Link>
-              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">Get Started</Link>
+              {/* The divider stays. It used to separate the section links
+                  from the language selector; it now separates them from the
+                  two account actions, which is the grouping it was always
+                  really drawing. No language selector here — see the note in
+                  the desktop nav above. */}
+              <div className="my-2 border-t border-[var(--hairline)]" />
+              {/* Same audience switch as the desktop nav, in the same place
+                  relative to the account actions: below the divider, at the
+                  head of the "who are you" group. See the long note there. */}
+              <Link href="/editors" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm">{t("nav.forEditors")}</Link>
+              {/* ⚠️ `lg:hidden`, AND ONLY THESE TWO. The sheet runs to 1279
+                  now, but the pill keeps the account pair from 1024, so
+                  without this the visitor at 1150 sees two Get Started
+                  buttons at once — which reads as a bug, not as a menu. The
+                  five section links above have no such twin and stay. */}
+              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="landing-nav-link py-2 text-sm lg:hidden">{t("nav.signIn")}</Link>
+              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="landing-nav-cta mt-1 block rounded-xl py-2.5 text-center text-sm font-semibold lg:hidden">{t("nav.getStarted")}</Link>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* ── SECTION 2: Hero (Interactive) ─────────────────────────── */}
-      {/* Hero text area — icon field covers only this part */}
-      <section
-        ref={heroRef}
-        className="relative pt-20 pb-10 px-6"
-        onMouseMove={handleHeroMouseMove}
-        onMouseLeave={handleHeroMouseLeave}
-      >
-        {/* Interactive social icon field */}
-        <HeroIconField />
+      {/* ── SECTION 2: Hero ───────────────────────────── */}
+      {/* Rivers of scraped reel thumbnails under a blue film of water, copy
+          bottom-left. Everything it needs lives in the component; the landing
+          page just mounts it. */}
+      <HeroRivers />
 
-        {/* Text content — centered in first viewport */}
-        {/* Everything: pill, heading, paragraph, CTA, demo — one container, vertically centered */}
-        <div
-          className="relative z-10 flex flex-col items-center text-center w-[90vw] max-w-[1200px] mx-auto"
-          style={mounted && isMobile ? undefined : { paddingTop: "clamp(0px, calc((100vh - 5rem - 750px) / 2), 10vh)" }}
-        >
-          {/* Status pill */}
-          <motion.div
-            initial={mounted && !isMobile ? { opacity: 0, y: 20, filter: "blur(8px)" } : false}
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-            transition={{ duration: 0.6, delay: 0.1 }}
-            className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-4 py-1.5 rounded-full text-sm text-gray-600 mb-5"
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            Now posting to Instagram, TikTok, YouTube &amp; Facebook
-          </motion.div>
+      {/* ── The statement: "you handle the filming, we handle the…" ──
+          Owner, 2026-09-03: *"Put a new section in between the hero and the
+          second section. The background should be completely white. with
+          textured waves in the background, And large text on screen"*. Plain
+          flow, white ground; everything it needs lives in the component. */}
+      {/* The phone's gate observes this, and nothing else uses it. One pixel
+          tall with a matching negative margin, so it takes no room and paints
+          nothing (the statement's own white ground covers the band), while
+          still giving `IntersectionObserver` a box with area. A zero-area
+          target is reported as intersecting by Chrome, and it did mount on
+          every measured run, but the whole 3D phone hangs on that reading and
+          it is not a promise every engine makes. */}
+      <div ref={statementRef} aria-hidden="true" className="h-px -mb-px" />
+      <StatementWaves />
 
-          {/* Headline — morphing accent word on desktop, static on mobile */}
-          <motion.h1
-            className="text-4xl md:text-6xl font-extrabold tracking-tight max-w-4xl leading-[1.12] text-gray-900"
-          >
-            {mounted && isMobile ? (
-              <><span className="font-display italic text-shimmer text-[1.12em]">Automate</span>{" "}</>
-            ) : (
-              <MorphingWord />
-            )}
-            {[" your", " UGC"].map((word, i) => (
-              <motion.span
-                key={word}
-                className="inline-block mr-[0.28em]"
-                initial={mounted && !isMobile ? { opacity: 0, y: 40, filter: "blur(8px)" } : false}
-                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                transition={{ duration: 0.5, delay: 0.15 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
-              >
-                {word}
-              </motion.span>
-            ))}
-            <br />
-            {["content", "workflow."].map((word, i) => (
-              <motion.span
-                key={word}
-                className="inline-block mr-[0.28em]"
-                initial={mounted && !isMobile ? { opacity: 0, y: 40, filter: "blur(8px)" } : false}
-                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                transition={{ duration: 0.5, delay: 0.39 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
-              >
-                {word}
-              </motion.span>
-            ))}
-          </motion.h1>
+      {/* ── SECTION 3: the word stack ──────────────────────────────
+          Owner, 2026-09-03: *"the second section on ripple after the hero, I
+          want you to do this cool scrolling effect where, as you scroll, big
+          words should come down and kind of stack on top of each other ... the
+          words should be editing, warmup, posting, inspo, and have cool
+          graphics with animations too"*, and: *"Have the words on the right
+          side of the screen and then on the left should be like a Cool
+          animated graphic of the thing."*
 
-          {/* Subheadline */}
-          <motion.p
-            initial={mounted && !isMobile ? { opacity: 0, y: 20, filter: "blur(6px)" } : false}
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-            transition={{ duration: 0.6, delay: 0.5 }}
-            className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl leading-relaxed"
-          >
-            Schedule videos to Instagram, TikTok, YouTube and Facebook across all your accounts. Upload
-            once, set your time, and let RippleUGC handle the rest, even while you sleep.
-          </motion.p>
+          A 400svh scroll track with one pinned stage inside it. Everything it
+          needs lives in the component; the page just mounts it. It adds NO
+          `scroll-snap-align`, so it never competes with the typeform stage
+          below for the page's `y proximity` snap. */}
+      <WordStack />
 
-          {/* CTA with glow-follow */}
-          <HeroCTA />
+      {/* ── SECTION 4: the brand ribbon ────────────────────────────
+          A white band winding across a full page of the SAME Klein blue the
+          word stack floods to.
 
-          {/* Interactive demo */}
-          <InteractiveDemo mouseX={mouseNorm.x} mouseY={mouseNorm.y} onHoverChange={setDemoHovered} />
-        </div>
-      </section>
+          ⛔ IT MOUNTS IMMEDIATELY AFTER `<WordStack />`, WITH NOTHING BETWEEN
+          THEM, AND THAT ADJACENCY IS THE FEATURE. Owner: *"when you reach the
+          bottom of the second section the blue from the right section should
+          flood and cover the screen like water and thats the transition to the
+          3rd section"*. The flood ends on a full-bleed `var(--landing-blue)`
+          frame and this section opens on the same token, so there is no seam
+          to see — no wrapper, no margin, no padding and no second blue. Put a
+          section between the two, or give either one a background of its own,
+          and the transition the flood exists for is gone. */}
+      <BrandRibbon />
+      {/* The one real 3D phone: a fixed canvas above every section, driven by
+          scrollY. See components/landing/Phone3D.tsx. It is `position: fixed`,
+          so WHERE it mounts in this tree has never mattered; WHEN it mounts
+          now does — see `phoneNear` above. */}
+      {phoneNear && <Phone3D />}
+      {/* Blue → white: the checkerboard flip (owner, 2026-09-03). Pins on the
+          pixel the ribbon unpins and ends on flat white for the pricing section. */}
+      <CheckerFlip />
+      {/* "Optimize Everything UGC": the minor features as glass cards that
+          settle in like waves on the white frame the checkerboard leaves
+          (owner, 2026-09-03).
 
-      {/* ── SECTION 3: Logo Bar (Auto-Scrolling) ──────────────────── */}
-      <section className="py-12 bg-white">
-        <motion.p
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={fadeIn}
-          className="text-center text-sm text-gray-500 uppercase tracking-widest font-medium mb-8"
-        >
-          Used by creators from these brands
-        </motion.p>
-        <div className="overflow-hidden logo-fade">
-          <div className="flex animate-scroll w-max items-center">
-            {[...brandLogos, ...brandLogos, ...brandLogos, ...brandLogos].map((logo, i) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                key={i}
-                src={logo.src}
-                alt={logo.alt}
-                width={148}
-                height={32}
-                className="mx-10 h-8 w-auto object-contain shrink-0 grayscale opacity-50 hover:grayscale-0 hover:opacity-100 transition-all duration-300"
-              />
-            ))}
-          </div>
-        </div>
-      </section>
+          ⬅️ THE NEGATIVE-MARGIN WRAPPER THAT USED TO BE HERE IS GONE. It only
+          ever lived in this file because `components/landing/FeatureCards.tsx`
+          belonged to another agent for a round; the overlap is that section's
+          own business — it decides how far up onto the checkerboard's frozen
+          frame it starts, and it bounds that against the checker's exported
+          track length rather than against a number retyped here. Mounting it
+          is all this line does now. */}
+      {/* ── THE STILL DEEP ────────────────────────────────────────
+          One canvas behind BOTH white sections: a wiggly Firecrawl-style
+          guideline grid that the pointer ripples through, using the hero's own
+          wave sim. Owner, 2026-09-04: *"put the cursor as if the whole white
+          section is basically under water"* and *"there are lines intersecting
+          each other in the background. I want that but I want the lines to be
+          wiggly."*
 
-      {/* ── Workflow Automation Timeline ─────────────────────────────── */}
-      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[1200px] mx-auto flex flex-col"
-        >
-          <motion.div variants={fadeUp} className="text-center mb-10 md:mb-14">
-            <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
-              WORKFLOW
-            </div>
-            <h2 className="text-fluid-heading font-bold text-gray-900 mb-4">
-              You create. We handle <span className="font-display italic text-shimmer text-[1.12em]">the rest.</span>
-            </h2>
-            <p className="text-gray-500 text-base md:text-lg max-w-2xl mx-auto leading-relaxed">
-              RippleUGC automates every step of your content workflow except the creative part, so you can focus on what matters.
-            </p>
-          </motion.div>
+          ⛔ THE WRAPPER SETS NO `overflow`, NO `isolate` AND NO `transform`,
+          and it must not start: the feature cards' entrance is a sticky stage
+          and all three of those break it outright (FeatureCards.tsx documents
+          both failures at length). It is a bare `position: relative` box that
+          owns the white ground; see UnderwaterGrid.tsx for why the ground had
+          to move up here. */}
+      <UnderwaterGrid>
+        <FeatureCards />
+        {/* The Hall of Fame: white, the creators as a particle field on the
+            start side, "Made for UGC creators by a UGC creator" on the end
+            side (owner, 2026-09-03). Normal flow after the cards. */}
+        <HallOfFame />
+      </UnderwaterGrid>
+      {/* Deeper, darker water: the creators' own words on cards in five blues,
+          two rows running opposite ways as a pure map of scroll, between
+          liquid edges that only move while the page is moving (owner,
+          2026-09-04). Normal flow; it overlaps each neighbour by its own edge
+          strip in PAINT only, so nothing above or below it moves. */}
+      <Testimonials />
 
-          {/* ── Mobile: stats row then compact timeline ────────────── */}
-          <motion.div variants={fadeUp} className="md:hidden">
-            {/* Stats row */}
-            <div className="grid grid-cols-3 gap-2">
-              <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
-                <p className="text-[9px] text-gray-500">automated</p>
-              </div>
-              <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
-                <p className="text-[9px] text-gray-500">saved / mo</p>
-              </div>
-              <div className="bg-white rounded-xl border border-emerald-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-emerald-600"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
-                <p className="text-[9px] text-gray-500">extra / mo</p>
-              </div>
-            </div>
-            <p className="text-[9px] text-gray-400 text-center mt-1.5 mb-6">
-              Max plan: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay}/day. Not including view bonuses.
-            </p>
+      {/* ═══ EVERYTHING BETWEEN THE HERO AND PRICING WAS DELETED ═══════════
+          Owner, 2026-09-03, walking down his own landing page a screenshot at
+          a time: *"get rid of this section"* (the workflow strip, "You create.
+          We handle the rest."), *"get rid of this too"* (Scheduling, "Schedule
+          once, publish everywhere"), *"get rid of this"* (Earnings, "Track
+          every dollar you earn"), *"and this"* (Dashboard, "Your command
+          center at a glance"), *"and this get rid of it"* (Auto-schedule,
+          "Drop videos in Drive, we handle the rest") — and then, for the rest
+          of it: *"lowkey get rid of everything ... except for the new sections
+          im telling you to make"*.
 
-            {/* Compact vertical timeline */}
-            <div className="relative pl-8">
-              {/* Vertical line */}
-              <div className="absolute left-[15px] top-2 bottom-2 w-0.5 bg-gray-200" />
+          WHAT THE LANDING PAGE IS NOW, in order, and nothing else:
+            nav → HeroRivers → WordStack → #pricing (typeform + plans) → footer.
 
-              <div className="flex flex-col gap-3">
-                {[
-                  { step: "Finding Inspiration", icon: Sparkles, automated: true },
-                  { step: "Filming", icon: Play, automated: false },
-                  { step: "Editing", icon: LayoutGrid, automated: true, comingSoon: true },
-                  { step: "Warming Up Account", icon: Zap, automated: true, comingSoon: true },
-                  { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
-                  { step: "Tracking Payment", icon: DollarSign, automated: true },
-                ].map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <div key={item.step} className="flex items-center gap-3 relative">
-                      {/* Dot on the line */}
-                      <div className={`absolute -left-8 w-[9px] h-[9px] rounded-full border-2 ${
-                        item.automated ? "border-emerald-400 bg-emerald-100" : "border-gray-300 bg-white"
-                      }`} style={{ top: "50%", transform: "translateY(-50%) translateX(11px)" }} />
-                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                        item.automated ? "bg-emerald-50 text-emerald-600" : "bg-gray-50 text-gray-400"
-                      }`}>
-                        <Icon className="w-4 h-4" />
-                      </div>
-                      <div className="flex flex-col min-w-0">
-                        <p className={`text-sm font-medium ${item.automated ? "text-gray-900" : "text-gray-400"}`}>{item.step}</p>
-                        {"comingSoon" in item && item.comingSoon ? (
-                          <p className="text-[9px] font-medium text-gray-400 mt-0.5">Coming Soon</p>
-                        ) : null}
-                        {"note" in item && item.note ? (
-                          <p className="text-[10px] text-gray-500 mt-0.5">{item.note}</p>
-                        ) : null}
-                      </div>
-                      {item.automated && <Check className="w-3.5 h-3.5 text-emerald-500 ml-auto shrink-0" />}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </motion.div>
+          Deleted here: the "Now posting" logo strip, the workflow automation
+          timeline, the four solo feature sections under `#features`, the
+          `#how-it-works` section, the already-commented `#ai-feedback` block,
+          and (below) the final CTA. `#features` and `#how-it-works` no longer
+          exist as anchors, so their nav and footer links went with them.
 
-          {/* Desktop: horizontal timeline with scroll-driven activation */}
-          <ScrollTimeline />
-
-          {/* Desktop stats row — below timeline */}
-          <motion.div variants={fadeUp} className="hidden md:block mt-14">
-            <div className="flex items-center justify-center gap-3">
-              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={5} /> of 6</p>
-                <p className="text-sm text-gray-500 mt-1">steps automated</p>
-              </div>
-              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
-                <p className="text-sm text-gray-500 mt-1">saved per month</p>
-              </div>
-              <div className="bg-white rounded-2xl border border-emerald-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-emerald-600"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
-                <p className="text-sm text-gray-500 mt-1">extra earning potential/mo</p>
-              </div>
-            </div>
-            <p className="text-center text-xs text-gray-400 mt-4 max-w-lg mx-auto">
-              Max earnings: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay} videos/day = {maxEarnings.videosPerDay}/day. Automating upload &amp; posting saves ~{EARNINGS_ASSUMPTIONS.minutesSavedPerVideo} min/video. Reinvested into filming, that&apos;s ~{maxEarnings.extraVideosPerMonth.toLocaleString()} more videos/mo at ${EARNINGS_ASSUMPTIONS.payPerVideo} each. Not including view bonuses.
-            </p>
-          </motion.div>
-        </motion.div>
-      </section>
-
-      {/* ════════════════════════════════════════════════════════════════
-          SOLO FEATURE SECTIONS
-          ════════════════════════════════════════════════════════════════ */}
-
-      {/* ── SOLO 1: Scheduling ─────────────────────────────────────── */}
-      <section id="features" className="py-[6vh] md:py-[10vh]">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
-        >
-          <motion.div variants={fadeUp}>
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
-              SCHEDULING
-            </div>
-            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
-              Schedule once, publish <span className="font-display italic text-shimmer text-[1.12em]">everywhere</span>
-            </h2>
-            <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
-              Connect all your Instagram, TikTok, YouTube and Facebook accounts. Pick your video, write your caption,
-              choose the time, and RippleUGC posts it automatically across every account you select. Drag
-              and drop in the calendar to reschedule instantly. Posts publish through the platforms&apos;
-              official APIs, so auto-posting <span className="font-medium text-gray-700">never affects your view count or reach</span>.
-            </p>
-            <ul className="space-y-3">
-              {[
-                "Auto-posting never affects your view count or reach",
-                "Post to multiple accounts simultaneously",
-                "Visual calendar with month, week, and day views",
-                "Drag and drop to reschedule posts",
-                "Automatic retry on temporary failures",
-              ].map((b) => (
-                <li key={b} className="flex items-start gap-3 text-gray-600">
-                  <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
-                  {b}
-                </li>
-              ))}
-            </ul>
-          </motion.div>
-          <motion.div variants={fadeUp} className="relative hidden md:block h-[580px]">
-            {/* Card 1 (back-left): Caption + Script + Hashtags */}
-            <ParallaxLayer speed={-0.04} className="absolute left-0 top-0 w-[65%] z-0">
-            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
-              <div className="flex items-center justify-between mb-5">
-                <h3 className="text-base font-semibold text-gray-900">New Post</h3>
-                <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
-                  <X className="w-3.5 h-3.5 text-gray-400" />
-                </div>
-              </div>
-
-              {/* Caption */}
-              <div className="mb-4">
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-gray-500">Caption</label>
-                  <span className="text-[10px] text-gray-400">0 / 5000</span>
-                </div>
-                <p className="text-[10px] text-gray-400 mb-1.5">This will be posted as the caption on Instagram, TikTok, YouTube & Facebook</p>
-                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Write an engaging caption...</p>
-                </div>
-              </div>
-
-              {/* Script */}
-              <div className="mb-4">
-                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  <MessageSquare className="w-3 h-3" /> Script
-                </label>
-                <p className="text-[10px] text-gray-400 mb-1.5">Personal notes only, not included when posting</p>
-                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                  <p className="text-xs text-gray-400">Your talking points, script notes...</p>
-                </div>
-              </div>
-
-              {/* Hashtags */}
-              <div className="mb-4">
-                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  # Hashtags
-                </label>
-                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                  <p className="text-xs text-gray-700">#studying #college #essays #midterms #student</p>
-                </div>
-                <p className="text-[10px] text-gray-400 mt-1">Appended to description at posting time</p>
-              </div>
-
-              {/* Video (partial) */}
-              <div>
-                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  <CalendarDays className="w-3 h-3" /> Video
-                </label>
-                <div className="flex gap-1 p-0.5 bg-gray-100 rounded-lg w-fit">
-                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">File</span>
-                  <span className="px-3 py-1 text-[10px] font-medium rounded-md text-gray-400">Drive</span>
-                </div>
-              </div>
-            </div>
-            </ParallaxLayer>
-
-            {/* Card 2 (front-right): Video + Schedule + Accounts */}
-            <ParallaxLayer speed={0.03} className="absolute right-0 top-10 w-[65%] z-10">
-            <div className="bg-white rounded-2xl shadow-2xl shadow-gray-300/50 border border-gray-200 p-5 md:p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
-              {/* Video upload */}
-              <div className="mb-4">
-                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  <CalendarDays className="w-3 h-3" /> Video
-                </label>
-                <div className="flex gap-1 p-0.5 bg-gray-100 rounded-lg w-fit mb-2">
-                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">File</span>
-                  <span className="px-3 py-1 text-[10px] font-medium rounded-md text-gray-400">Drive</span>
-                </div>
-                <div className="rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 py-6 flex flex-col items-center gap-1">
-                  <CloudUpload className="w-5 h-5 text-gray-300" />
-                  <p className="text-xs font-medium text-gray-500">Click or drag to upload</p>
-                  <p className="text-[10px] text-gray-400">MP4, MOV, WebM up to 500MB</p>
-                </div>
-              </div>
-
-              {/* Schedule */}
-              <div className="mb-4">
-                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
-                  <Clock className="w-3 h-3" /> Schedule
-                </label>
-                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                  <p className="text-xs text-gray-700">Apr 1, 2026 at 9:00 AM</p>
-                </div>
-              </div>
-
-              {/* Accounts */}
-              <div className="mb-4">
-                <label className="text-xs font-medium text-gray-500 mb-2 block">Accounts</label>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
-                    <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-gray-900 flex items-center justify-center">
-                        <svg className="w-3 h-3 fill-white" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
-                      </div>
-                      <div>
-                        <p className="text-xs font-medium text-gray-900">@writingwitheason</p>
-                        <p className="text-[10px] text-gray-400">TIKTOK</p>
-                      </div>
-                    </div>
-                    <div className="w-5 h-5 rounded-full border-2 border-blue-500 bg-blue-500 flex items-center justify-center">
-                      <Check className="w-3 h-3 text-white" />
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
-                    <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center">
-                        <Instagram className="w-3 h-3 text-white" />
-                      </div>
-                      <div>
-                        <p className="text-xs font-medium text-gray-900">@writingwitheason</p>
-                        <p className="text-[10px] text-gray-400">INSTAGRAM</p>
-                      </div>
-                    </div>
-                    <div className="w-5 h-5 rounded-full border-2 border-blue-500 bg-blue-500 flex items-center justify-center">
-                      <Check className="w-3 h-3 text-white" />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Submit */}
-              <div className="w-full py-2.5 rounded-xl bg-gray-100 text-center">
-                <span className="text-xs font-semibold text-gray-500">Submit for Approval</span>
-              </div>
-            </div>
-            </ParallaxLayer>
-          </motion.div>
-
-          {/* Mobile: single card (no overlap) */}
-          <motion.div variants={fadeUp} className="md:hidden">
-            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-5">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-semibold text-gray-900">New Post</h3>
-                <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
-                  <X className="w-3.5 h-3.5 text-gray-400" />
-                </div>
-              </div>
-              <div className="space-y-3">
-                <div>
-                  <label className="text-xs font-medium text-gray-500 mb-1 block">Caption</label>
-                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                    <p className="text-xs text-gray-400">Write an engaging caption...</p>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-gray-500 mb-1 block"># Hashtags</label>
-                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                    <p className="text-xs text-gray-700">#studying #college #essays #midterms</p>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-gray-500 mb-1 block flex items-center gap-1.5">
-                    <Clock className="w-3 h-3" /> Schedule
-                  </label>
-                  <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                    <p className="text-xs text-gray-700">Apr 1, 2026 at 9:00 AM</p>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs font-medium text-gray-500 block">Accounts</label>
-                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-gray-900 flex items-center justify-center">
-                        <svg className="w-3 h-3 fill-white" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
-                      </div>
-                      <span className="text-xs font-medium text-gray-900">@writingwitheason</span>
-                    </div>
-                    <Check className="w-4 h-4 text-blue-500" />
-                  </div>
-                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-blue-600 flex items-center justify-center">
-                        <Instagram className="w-3 h-3 text-white" />
-                      </div>
-                      <span className="text-xs font-medium text-gray-900">@writingwitheason</span>
-                    </div>
-                    <Check className="w-4 h-4 text-blue-500" />
-                  </div>
-                </div>
-                <div className="w-full py-2.5 rounded-xl bg-gray-900 text-center">
-                  <span className="text-xs font-semibold text-white">Schedule Post</span>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
-      </section>
-
-      {/* ── SOLO 2: Earnings ──────────────────────────────────────── */}
-      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[1400px] mx-auto"
-        >
-          <motion.div variants={fadeUp} className="text-center mb-12">
-            <div className="inline-flex items-center gap-2 bg-amber-50 border border-amber-100 px-3 py-1 rounded-full text-xs text-amber-600 uppercase tracking-widest mb-4">
-              EARNINGS
-            </div>
-            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
-              Track <span className="font-display italic text-shimmer text-[1.12em]">every</span> dollar you earn
-            </h2>
-            <p className="text-gray-500 text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
-              See exactly how much you&apos;ve made: per video, per UGC deal, per month. RippleUGC
-              automatically calculates base pay plus view-based bonuses, so you always know what
-              you&apos;re owed.
-            </p>
-          </motion.div>
-          <motion.div variants={fadeUp}>
-            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-5 md:p-7 w-[80vw] max-w-[1100px] mx-auto hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
-              {/* Header */}
-              <div className="flex items-center justify-between mb-5">
-                <div>
-                  <h3 className="text-lg font-bold text-gray-900">Finances</h3>
-                  <p className="text-xs text-gray-400 mt-0.5">Track your earnings across all UGC deals and videos.</p>
-                </div>
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 text-xs text-gray-500">
-                  <CloudUpload className="w-3 h-3" /> Export CSV
-                </div>
-              </div>
-
-              {/* Stat cards */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-                {[
-                  { label: "Total Earned", value: "$1,847.10", icon: DollarSign, color: "text-emerald-500", bg: "bg-emerald-50" },
-                  { label: "This Month", value: "$625.10", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
-                  { label: "Avg per Video", value: "$39.30", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
-                  { label: "Total Videos", value: "47", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
-                ].map((s) => (
-                  <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-lg ${s.bg} flex items-center justify-center`}>
-                      <s.icon className={`w-4 h-4 ${s.color}`} />
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-gray-400">{s.label}</p>
-                      <p className="text-sm font-bold text-gray-900">{s.value}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Chart mockup */}
-              <div className="rounded-xl border border-gray-100 bg-gray-50/30 p-4">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 text-gray-400" />
-                    <span className="text-sm font-semibold text-gray-700">Earnings Over Time</span>
-                  </div>
-                  <div className="flex gap-0.5 p-0.5 bg-gray-100 rounded-lg">
-                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">Week</span>
-                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">Month</span>
-                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">Year</span>
-                  </div>
-                </div>
-                {/* SVG chart lines */}
-                <div className="relative h-40 md:h-48">
-                  {/* Grid lines */}
-                  <div className="absolute inset-0 flex flex-col justify-between">
-                    {["$800", "$600", "$400", "$200", "$0"].map((label) => (
-                      <div key={label} className="flex items-center gap-2">
-                        <span className="text-[9px] text-gray-400 w-7 text-right shrink-0">{label}</span>
-                        <div className="flex-1 border-t border-dashed border-gray-200" />
-                      </div>
-                    ))}
-                  </div>
-                  {/* Chart lines - scroll-reveal from left to right */}
-                  <ScrollRevealChart />
-                  {/* X-axis labels */}
-                  <div className="absolute bottom-0 left-9 right-0 flex justify-between">
-                    {["Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr"].map((m) => (
-                      <span key={m} className="text-[9px] text-gray-400">{m}</span>
-                    ))}
-                  </div>
-                </div>
-                {/* Legend */}
-                <div className="flex items-center gap-5 mt-3">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-blue-500" />
-                    <span className="text-[10px] text-gray-500">Base Pay</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-amber-500" />
-                    <span className="text-[10px] text-gray-500">View Bonus</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-          <motion.div variants={fadeUp} className="flex flex-wrap justify-center gap-x-8 gap-y-3 mt-10">
-            {[
-              "Base pay + view bonus tracking per video",
-              "Filter by UGC deal, time period, or platform",
-              "Export your earnings to CSV anytime",
-            ].map((b) => (
-              <div key={b} className="flex items-center gap-2 text-gray-600">
-                <Check className="w-5 h-5 text-blue-600 shrink-0" />
-                <span className="text-sm">{b}</span>
-              </div>
-            ))}
-          </motion.div>
-        </motion.div>
-      </section>
-
-      {/* ── SOLO 3: Live Dashboard ─────────────────────────────────── */}
-      <section className="py-[6vh] md:py-[10vh]">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
-        >
-          <motion.div variants={fadeUp}>
-            <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
-              DASHBOARD
-            </div>
-            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
-              Your <span className="font-display italic text-shimmer text-[1.12em]">command center</span><br />at a glance
-            </h2>
-            <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
-              See exactly how many posts are scheduled, how many went live today, and flag any failures,
-              all from one dashboard. Real-time stats, recent activity, and actionable insights
-              without digging through menus.
-            </p>
-            <ul className="space-y-3">
-              {[
-                "Scheduled, published, and failed post counts",
-                "Recent post activity with live status",
-                "Instant failure alerts so nothing slips through",
-              ].map((b) => (
-                <li key={b} className="flex items-start gap-3 text-gray-600">
-                  <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
-                  {b}
-                </li>
-              ))}
-            </ul>
-          </motion.div>
-          <motion.div variants={fadeUp}>
-            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-4 md:p-5 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
-              <div className="grid grid-cols-3 gap-2.5">
-                {[
-                  { label: "Total Posted", value: "847", icon: CheckCircle2, color: "text-emerald-500", bg: "bg-emerald-50" },
-                  { label: "Scheduled", value: "12", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
-                  { label: "Total Views", value: "2,483,219", icon: Eye, color: "text-blue-500", bg: "bg-blue-50" },
-                  { label: "Earnings", value: "$18,725", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
-                  { label: "This Week", value: "23", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
-                  { label: "Failed", value: "1", icon: AlertCircle, color: "text-red-400", bg: "bg-red-50" },
-                ].map((s) => (
-                  <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-2.5">
-                    <div className={`w-7 h-7 rounded-lg ${s.bg} flex items-center justify-center shrink-0`}>
-                      <s.icon className={`w-3.5 h-3.5 ${s.color}`} />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[9px] text-gray-400 truncate">{s.label}</p>
-                      <p className="text-sm font-bold text-gray-900 tabular-nums">{s.value}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
-      </section>
-
-      {/* ── SOLO 4: Google Drive Auto-Schedule ─────────────────────── */}
-      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
-        >
-          <motion.div variants={fadeUp} className="order-2 lg:order-1 justify-self-start lg:justify-self-auto">
-            <ParallaxLayer speed={0.04} className="w-full">
-            <div className="relative aspect-[4/5] max-w-md lg:max-w-[480px] hover:-translate-y-2 transition-transform duration-300 rounded-3xl">
-              <div className="absolute inset-0 bg-gradient-to-br from-blue-100 to-blue-50 rounded-3xl" />
-              <div className="absolute inset-6 bg-white rounded-2xl shadow-lg border border-gray-100 p-6 flex flex-col justify-center conic-border">
-                <div className="flex items-center gap-3 mb-6">
-                  <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
-                    <HardDrive className="w-5 h-5 text-blue-600" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-gray-900">Google Drive</p>
-                    <p className="text-xs text-gray-500">Connected</p>
-                  </div>
-                  <div className="ml-auto w-2 h-2 rounded-full bg-emerald-400" />
-                </div>
-                <div className="space-y-3">
-                  {["Morning_Routine.mp4", "GRWM_Date_Night.mp4", "Product_Review.mp4"].map((name, i) => (
-                    <div key={name} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50 border border-gray-100">
-                      <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-600">{i + 1}</div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-gray-900 truncate">{name}</p>
-                        <p className="text-[10px] text-gray-500">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} · Auto-scheduled</p>
-                      </div>
-                      <Check className="w-4 h-4 text-emerald-500" />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-            </ParallaxLayer>
-          </motion.div>
-          <motion.div variants={fadeUp} className="order-1 lg:order-2">
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
-              AUTO-SCHEDULE
-            </div>
-            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
-              <span className="block whitespace-nowrap">Drop videos in Drive,</span>
-              <span className="block whitespace-nowrap">we handle <span className="font-display italic text-shimmer text-[1.12em]">the&nbsp;rest</span></span>
-            </h2>
-            <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
-              Connect a Google Drive folder to any UGC deal. Every time you add a new video,
-              RippleUGC automatically detects it, uploads it, and schedules it across your accounts,
-              with smart time spacing based on your daily posting target.
-            </p>
-            <ul className="space-y-3">
-              {[
-                "Auto-detects new videos every 2 minutes",
-                "Smart scheduling based on your daily post target",
-                "Uses filename as caption + UGC deal default hashtags",
-                "Supports personal and shared Google Drive folders",
-              ].map((b) => (
-                <li key={b} className="flex items-start gap-3 text-gray-600">
-                  <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
-                  {b}
-                </li>
-              ))}
-            </ul>
-          </motion.div>
-        </motion.div>
-      </section>
-
-      {/* ════════════════════════════════════════════════════════════════
-          SMALL FEATURES CARD GRID
-          ════════════════════════════════════════════════════════════════ */}
-      <section id="how-it-works" className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[1400px] mx-auto"
-        >
-          <motion.div variants={fadeUp} className="text-center mb-16">
-            <div className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-3 py-1 rounded-full text-xs text-gray-600 uppercase tracking-widest mb-3">
-              AND MORE
-            </div>
-            <h2 className="text-fluid-heading font-bold text-gray-900 max-w-3xl mx-auto">
-              Everything <span className="font-display italic text-shimmer text-[1.12em]">else</span> you need
-            </h2>
-            <p className="mt-3 text-sm md:text-base text-gray-500 max-w-2xl mx-auto">
-              Powerful tools that round out your content workflow.
-            </p>
-          </motion.div>
-
-          <FeatureCarousel
-            features={smallFeatures}
-            renderCard={(f) => (
-              <div
-                className="bg-white border border-gray-200 rounded-2xl hover:shadow-xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-shadow duration-300 flex flex-col conic-border h-full"
-              >
-                <div className="p-6 flex-shrink-0">
-                  <div className={`w-10 h-10 rounded-lg ${f.iconBg} flex items-center justify-center mb-4`}>
-                    <f.icon className={`w-5 h-5 ${f.iconColor}`} />
-                  </div>
-                  <h3 className="text-base font-semibold text-gray-900 mb-2">{f.title}</h3>
-                  <p className="text-gray-500 text-sm leading-relaxed">{f.desc}</p>
-                </div>
-                <div className="flex-1 px-4 pb-4">
-                  {f.title === "Visual Content Calendar" && (
-                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 text-[10px]">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="font-semibold text-gray-700">April 2026</span>
-                        <div className="flex gap-1">
-                          <span className="px-1.5 py-0.5 rounded bg-white text-gray-400 border border-gray-200">Week</span>
-                          <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white">Month</span>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-7 gap-px bg-gray-200 rounded overflow-hidden">
-                        {["M","T","W","T","F","S","S"].map((d,i) => (
-                          <div key={i} className="bg-gray-50 py-1 text-center text-[8px] text-gray-400 font-medium">{d}</div>
-                        ))}
-                        {Array.from({length: 28}, (_, i) => (
-                          <div key={i} className={`bg-white py-2 text-center ${i === 7 || i === 14 ? "relative" : ""}`}>
-                            <span className="text-gray-500">{i + 1}</span>
-                            {(i === 3 || i === 10 || i === 17 || i === 22) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-blue-500" />}
-                            {(i === 5 || i === 12 || i === 19) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-blue-300" />}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {f.title === "Video Inspiration Scraper" && (
-                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="text-[10px] font-semibold text-gray-700">Trending Videos</span>
-                        <span className="text-[9px] text-gray-400">@competitor</span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {[
-                          { views: "2.1M", color: "bg-blue-100" },
-                          { views: "847K", color: "bg-gray-100" },
-                          { views: "1.5M", color: "bg-blue-100" },
-                          { views: "523K", color: "bg-amber-100" },
-                          { views: "3.2M", color: "bg-emerald-100" },
-                          { views: "978K", color: "bg-gray-100" },
-                        ].map((v, i) => (
-                          <div key={i} className={`${v.color} rounded-lg aspect-[9/16] flex items-end justify-center pb-1.5`}>
-                            <span className="text-[8px] font-bold text-gray-600 bg-white/80 px-1 rounded">{v.views}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {f.title === "Cloud Video Library" && (
-                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-semibold text-gray-700">Your Videos</span>
-                        <span className="text-[9px] text-gray-400">12 files</span>
-                      </div>
-                      <div className="space-y-1.5">
-                        {["Morning_Routine.mp4", "GRWM_Skincare.mp4", "Product_Unboxing.mp4", "Day_In_My_Life.mp4"].map((name, i) => (
-                          <div key={i} className="flex items-center gap-2 bg-white rounded-lg px-2.5 py-2 border border-gray-100">
-                            <div className={`w-8 h-8 rounded ${["bg-blue-100", "bg-gray-100", "bg-blue-100", "bg-amber-100"][i]} flex items-center justify-center`}>
-                              <svg className="w-3 h-3 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="5 3 19 12 5 21 5 3" /></svg>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-[10px] font-medium text-gray-700 truncate">{name}</p>
-                              <p className="text-[8px] text-gray-400">{["1:24", "0:58", "2:15", "3:02"][i]} · {["24MB", "18MB", "45MB", "62MB"][i]}</p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {f.title === "Batch Upload from Google Drive" && (
-                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-                      <div className="flex items-center gap-2 mb-2">
-                        <div className="w-5 h-5 rounded bg-blue-50 flex items-center justify-center"><svg className="w-3 h-3 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="18" rx="2" /><path d="M2 10h20" /></svg></div>
-                        <span className="text-[10px] font-semibold text-gray-700">Batch Upload</span>
-                      </div>
-                      <div className="space-y-1">
-                        {["video_01.mp4", "video_02.mp4", "video_03.mp4"].map((name, i) => (
-                          <div key={i} className="flex items-center justify-between bg-white rounded-lg px-2.5 py-1.5 border border-gray-100">
-                            <div className="flex items-center gap-2">
-                              <div className="w-5 h-5 rounded bg-blue-100 flex items-center justify-center text-[8px] font-bold text-blue-600">{i + 1}</div>
-                              <span className="text-[10px] text-gray-700">{name}</span>
-                            </div>
-                            <span className="text-[8px] text-gray-400">{["9:00 AM", "12:00 PM", "6:00 PM"][i]}</span>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="mt-2 w-full py-1.5 rounded-lg bg-blue-600 text-center">
-                        <span className="text-[9px] font-semibold text-white">Upload & Schedule (3)</span>
-                      </div>
-                    </div>
-                  )}
-                  {f.title === "Inspiration Library & Research Agent" && (
-                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-                      <div className="grid grid-cols-3 gap-1.5 mb-2">
-                        {["2.4M", "890K", "1.1M"].map((v, i) => (
-                          <div
-                            key={i}
-                            className="aspect-[9/16] rounded-md bg-blue-100 flex items-end p-1"
-                          >
-                            <span className="text-[8px] font-semibold text-gray-600">{v} views</span>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="bg-white rounded-lg px-2.5 py-2 border border-gray-100">
-                        <div className="flex items-center gap-1.5 mb-1">
-                          <div className="w-3 h-3 rounded-full bg-blue-100 flex items-center justify-center"><span className="text-[6px] font-semibold text-blue-600">AI</span></div>
-                          <span className="text-[10px] font-medium text-gray-700">Research agent</span>
-                        </div>
-                        <p className="text-[9px] text-gray-500 leading-snug">
-                          &ldquo;A hook in the first 2s plus a question caption is driving the most saves in your niche right now.&rdquo;
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                  {/* (hidden: auto-warmup feature disabled in UI — "Auto
-                      Engagement Warmup Bot" feature card render branch removed.)
-                  {f.title === "Auto Engagement Warmup Bot" && (
-                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-semibold text-gray-700">Warmup Session</span>
-                        <span className="text-[9px] text-emerald-500 font-medium">Active</span>
-                      </div>
-                      <div className="space-y-1.5">
-                        {[
-                          { action: "Watched", count: 24, icon: "\u{1F441}" },
-                          { action: "Liked", count: 8, icon: "\u2764\uFE0F" },
-                          { action: "Followed", count: 3, icon: "\u{1F464}" },
-                          { action: "Commented", count: 2, icon: "\u{1F4AC}" },
-                        ].map((a, i) => (
-                          <div key={i} className="flex items-center justify-between bg-white rounded-lg px-2.5 py-1.5 border border-gray-100">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px]">{a.icon}</span>
-                              <span className="text-[10px] text-gray-600">{a.action}</span>
-                            </div>
-                            <span className="text-[10px] font-bold text-gray-900 tabular-nums">{a.count}</span>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="mt-2 h-1 rounded-full bg-gray-200 overflow-hidden">
-                        <div className="h-full w-[65%] rounded-full bg-emerald-400" />
-                      </div>
-                      <p className="text-[8px] text-gray-400 mt-1">Session 65% complete · 4m 12s</p>
-                    </div>
-                  )}
-                  */}
-                </div>
-              </div>
-            )}
-          />
-        </motion.div>
-      </section>
-
-      {/* ── AI Video Feedback (dark futuristic flagship) — TEMPORARILY DISABLED
-          (UI cleanup batch 2): the AI Video Feedback UI entry points are closed
-          pending re-enable, so this whole landing section (incl. the "Try AI
-          Video Feedback" CTA) is commented out, NOT deleted. To restore: close
-          this comment wrapper right here, re-add the JSX comment markers around
-          the "Atmosphere" line below (they were neutralized so this block
-          comment doesn't terminate early), and restore the Brain + ArrowRight
-          lucide imports at the top of the file.
-      <section id="ai-feedback" className="relative isolate overflow-hidden bg-[#06070d] py-16 md:py-20">
-        (JSX comment neutralized) Atmosphere: neural glows + masked grid
-        <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-          <div className="absolute left-1/2 top-[16%] h-[640px] w-[640px] -translate-x-1/2 rounded-full bg-blue-600/25 blur-[140px]" />
-          <div className="absolute right-[10%] bottom-[6%] h-[420px] w-[420px] rounded-full bg-blue-500/15 blur-[120px]" />
-          <div className="absolute left-[6%] top-[10%] h-[320px] w-[320px] rounded-full bg-blue-600/10 blur-[120px]" />
-          <div
-            className="absolute inset-0 opacity-[0.05]"
-            style={{
-              backgroundImage:
-                "linear-gradient(rgba(255,255,255,0.7) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.7) 1px, transparent 1px)",
-              backgroundSize: "44px 44px",
-              maskImage: "radial-gradient(ellipse at center, black 38%, transparent 78%)",
-              WebkitMaskImage: "radial-gradient(ellipse at center, black 38%, transparent 78%)",
-            }}
-          />
-        </div>
-
-        <div className="relative w-[90vw] max-w-[1200px] mx-auto">
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={stagger}
-            className="text-center"
-          >
-            <motion.span
-              variants={fadeUp}
-              className="inline-flex items-center gap-2 rounded-full border border-blue-400/30 bg-blue-500/10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-blue-300 backdrop-blur"
-            >
-              <Brain className="h-3.5 w-3.5" /> Max · AI Video Feedback
-            </motion.span>
-            <motion.h2
-              variants={fadeUp}
-              className="mx-auto mt-5 max-w-3xl text-4xl md:text-5xl font-extrabold leading-[1.12] tracking-tight text-white [text-wrap:balance]"
-            >
-              See what they{" "}
-              <span className="font-display italic font-normal bg-gradient-to-r from-blue-300 via-blue-400 to-blue-200 bg-clip-text text-transparent inline-block pr-[0.08em]">
-                feel
-              </span>
-              , before you post.
-            </motion.h2>
-            <motion.p
-              variants={fadeUp}
-              className="mx-auto mt-5 max-w-2xl text-base md:text-lg leading-relaxed text-white/55"
-            >
-              Drop in a video and get a brain-response read — attention, buy-intent and persuasion,
-              second by second — so you fix the dips before they cost you views. Stop guessing what&apos;ll hit.
-            </motion.p>
-          </motion.div>
-
-          <div className="mt-8 grid items-center gap-8 lg:mt-10 lg:grid-cols-[1fr_0.9fr]">
-            <motion.div
-              initial={mounted && !isMobile ? { opacity: 0, scale: 0.92 } : false}
-              whileInView={{ opacity: 1, scale: 1 }}
-              viewport={{ once: true, amount: 0.3 }}
-              transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-              className="relative"
-            >
-              <div
-                aria-hidden
-                className="pointer-events-none absolute left-1/2 top-1/2 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-blue-500/20 blur-[80px]"
-              />
-              <Brain3D idle height={isMobile ? 260 : 360} defaultVibe="neon" />
-            </motion.div>
-
-            <motion.div
-              initial={mounted && !isMobile ? "hidden" : false}
-              whileInView="visible"
-              viewport={{ once: true, amount: 0.3 }}
-              variants={stagger}
-              className="flex flex-col gap-4"
-            >
-              {[
-                { label: "Hook & Hold", value: 63, hint: "Does it hook + hold attention — the shape that travels.", color: "linear-gradient(90deg,#34d399,#6ee7b7)" },
-                { label: "Buy Intent", value: 59, hint: "How strongly viewers want what you're showing.", color: "linear-gradient(90deg,#60a5fa,#93c5fd)" },
-                { label: "Persuasion", value: 67, hint: "How hard it moves people to act.", color: "linear-gradient(90deg,#3b82f6,#60a5fa)" },
-              ].map((m) => (
-                <motion.div
-                  key={m.label}
-                  variants={fadeUp}
-                  className="rounded-2xl border border-white/10 bg-white/[0.04] p-5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/45">{m.label}</span>
-                    <span className="text-2xl font-bold tabular-nums text-white">
-                      {m.value}
-                      <span className="text-sm font-normal text-white/35"> / 100</span>
-                    </span>
-                  </div>
-                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                    <motion.div
-                      className="h-full rounded-full"
-                      style={{ backgroundImage: m.color }}
-                      initial={{ width: 0 }}
-                      whileInView={{ width: `${m.value}%` }}
-                      viewport={{ once: true }}
-                      transition={{ duration: 0.9, ease: "easeOut" }}
-                    />
-                  </div>
-                  <p className="mt-2.5 text-xs leading-snug text-white/40">{m.hint}</p>
-                </motion.div>
-              ))}
-              <motion.div variants={fadeUp} className="mt-1 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-                <Link
-                  href="/register"
-                  className="group inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 transition hover:bg-blue-50"
-                >
-                  Try AI Video Feedback
-                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-                </Link>
-                <span className="text-xs text-white/40">Included with Max · drag the brain to explore</span>
-              </motion.div>
-            </motion.div>
-          </div>
-        </div>
-      </section>
-      */}
+          ⚠️ NOT a "hidden for now" — the copy for these lives in the i18n
+          catalogue's history, not in a commented-out JSX island. Restoring a
+          section means restoring it from git, deliberately, not uncommenting
+          six hundred lines that have silently rotted against the current
+          tokens. `app/pricing/page.tsx` is a DIFFERENT page and keeps its own
+          sections; this removal is landing-page-only. */}
 
       {/* ── Pricing ────────────────────────────────────────────────── */}
-      <section id="pricing" className="w-[90vw] max-w-[1200px] mx-auto py-[6vh] md:py-[10vh]">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="text-center"
-        >
-          <motion.div variants={fadeUp} className="flex flex-wrap items-center justify-center gap-2 mb-4">
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 text-xs font-semibold">
-              <Sparkles className="w-3 h-3" />
-              7-day free trial included
+      {/* ⚠️ THE SECTION NO LONGER CARRIES THE 1200px COLUMN, AND THAT IS THE
+          POINT. The typeform stage is FULL BLEED (owner: the question stage
+          goes out of the column), and "full viewport" was already false
+          HORIZONTALLY while the stage sat inside `w-[90vw] max-w-[1200px]`.
+          The clamp moved DOWN onto the two children that still want it — the
+          heading and the plans block — rather than being defeated with a
+          `100vw` breakout, which would have added a horizontal scrollbar's
+          width of overflow on every desktop that shows one. */}
+      {/* ═══ ONE SECTION. THE FORM **IS** THE PRICING SECTION ═══════════════
+          Owner, 2026-09-03, on finding two of them: *"I told you the pricing
+          section and quiz section should be combined, where is there a
+          separate section for pricing?"* — and on what decides which face it
+          wears: *"depending on if the person has filled out the form they
+          either see the form or they see the results and pricing cards"*.
+
+          ⬅️ WHAT WAS HERE. Three stacked blocks pretending to be one section:
+          a centred intro heading ("What are you actually making?") with a
+          sub-line, then the typeform stage, then a SEPARATE `#plans` block
+          that showed the cards if the visitor had finished and a full-width
+          "And what it costs / Finish the four questions to see it / Take me to
+          the questions" band if they had not. So somebody who had not answered
+          scrolled past a question stage and then past a second section whose
+          entire content was a button pointing back up at the first one.
+
+          ⛔ THAT BAND IS DELETED, NOT HIDDEN, AND IT SUPERSEDES AUDIT ITEM D5.
+          D5 asked for the gate to be recomposed; the owner's answer is that
+          the gate should not exist, because a form that has not been filled in
+          IS the "not yet" state. One slot, one predicate, two faces.
+
+          ⚠️ THE GATE'S GUARANTEE IS UNCHANGED AND IS STILL THE POINT. Owner,
+          three times, most recently on a screenshot of priced cards above an
+          unanswered form: *"I already told you I shouldnt be able to see this
+          unless I finish the typeform"*. `flowAnswers` is still `null` until
+          `onComplete` fires, the cards are still a CONDITIONAL RENDER rather
+          than `hidden`/`opacity-0` (a visually hidden card is still read
+          aloud, still tab-stopped and still in the served HTML), and there is
+          now no second path past the flow at all — because there is no second
+          block to scroll to. What changed is that the "not finished" state is
+          the form itself instead of a band advertising the form.
+
+          ⚠️ ONE ANCHOR, AND THE NAV'S "Pricing" LINK POINTS AT IT. `#plans`
+          and `#plan-questions` were two ids on two halves of one idea;
+          `#pricing` is the section and is what `#plan-questions` used to be
+          for, so the flow's own "see plans" affordance and the nav agree.
+          `EarningsFlow`'s internal `goToPlans` moves between its OWN screens
+          and is untouched.
+
+          ⚠️ THE STAGE IS FULL BLEED and carries no column: the question screen
+          goes out of the page's gutter by ruling. The cards' branch below puts
+          `.landing-container` back on, because a three-up comparison wants the
+          page's own axis. */}
+      <section id="pricing" data-landing-anchor>
+        {/* ⬅️ THE INTRO HEADING AND SUB-LINE ARE GONE. Owner, pointing at
+            them: *"remove this"*. They were "What are you actually making?"
+            over "Four questions about your videos, your pay and your hours. No
+            sign-up, nothing to read first." — a heading announcing a form that
+            is directly beneath it and announces itself, plus a sub-line
+            describing the four questions to somebody about to be asked them.
+            The stage starts straight on question one.
+
+            ⚠️ THE ELEMENTS WENT, NOT ONLY THEIR TEXT — and so did the
+            `.landing-container text-center` wrapper and the `stagger`/`fadeUp`
+            entrance that carried them, which would otherwise have left a
+            centred empty box with a margin above the stage. Their keys
+            (`pricing.headingLead`, `pricing.headingAccent`,
+            `pricing.flowSubhead`) are deleted from all five catalogues. */}
+        {/* ⛔ NOT MOUNTED UNTIL STORAGE HAS BEEN READ. See `flowBoot`: the
+            flow reads `initialAnswers` / `startOnReveal` ONCE, at mount, so a
+            returning visitor whose saved answers unlock the cards must not
+            first be shown question one. `undefined` means "storage not read
+            yet"; the section is far below the fold, so the frame it costs is
+            never seen.
+
+            ⚠️ THIS IS THE ONE MOUNT, IN BOTH STATES. It is the form for a
+            visitor who has not finished and its own reveal — the two figures,
+            the delta, and "Start over" — for one who has. The cards below are
+            an addition to that reveal, not a replacement for it, which is what
+            *"they either see the form or they see the results and pricing
+            cards"* asks for: results AND cards. */}
+        {/* ⚠️ `.landing-quiz` RE-GROUNDS THE FLOW TO KLEIN BLUE (C3), and it is
+            a wrapper rather than a change to `--loud` because the SAME
+            component is mounted on `/pricing/decide` and in the review
+            harness, where the navy plate is correct. Custom properties
+            inherit, so one class re-grounds the stage, its canvas ambience and
+            every label on it. It also lifts `--loud-link`, which measures
+            3.90:1 on Klein blue against 6.95:1 on the navy — see the rule in
+            app/globals.css. */}
+        {/* ══ …AND ONLY NOW, WHAT IT COSTS — BEHIND THE FLOW, NOT MERELY
+            BELOW IT (2026-09-02) ══════════════════════════════════════════
+
+            Owner, on a screenshot of Lite/Pro/Max fully priced without having
+            answered anything: *"I already told you I shouldnt be able to see
+            this unless I finish the typeform"*. TWICE — the first time
+            (*"what happened to doing the form first before showing cards"*)
+            was answered by deleting a "Skip to pricing" button, which closed
+            ONE way past the flow. SCROLLING was the other, and scrolling is
+            what he found.
+
+            ⚠️ WHY NOTHING WENT RED. The pre-reveal guard
+            (components/pricing/__tests__/EarningsFlow.test.tsx, "NO PRICE,
+            PLAN NAME OR PLAN COST BEFORE THE REVEAL") renders `<EarningsFlow />`
+            ALONE and asserts on ITS six screens; these cards are a sibling in
+            this file and were never in the tree it inspected. The page-level
+            guard only compared SOURCE ORDER — flow index < cost index < card
+            index — which stayed true the whole time, because the cards were
+            below the flow and simply always rendered. Nothing defaulted to
+            true: `flowAnswers` starts `null` and always did. It was a gap in
+            what was asserted, not a broken condition.
+
+            ⚠️ IT IS A CONDITIONAL RENDER, NOT `hidden` OR `opacity-0`. A
+            visually hidden card is still read aloud, still tab-stopped and
+            still in the served HTML, which would have satisfied the
+            screenshot and none of the instruction.
+
+            ⛔ THE SPACE IS NOT LEFT BLANK. The `else` branch is a full-width
+            statement band naming the way in, with a real `<a href>` to the
+            stage above — so keyboard and screen-reader visitors reach the
+            questions and, once `onComplete` fires, the cards mount into the
+            accessibility tree like any other content. Nothing here is
+            `aria-hidden`.
+
+            ⚠️ CRAWLER COST, ACCEPTED KNOWINGLY. This page is client-rendered
+            and the gated branch means LANDING-PAGE HTML NO LONGER CONTAINS A
+            PRICE. `/pricing` and `/pricing/decide` are separate routes that
+            render their own cards and are UNTOUCHED, so prices remain
+            crawlable there — but link previews of `/` lose them. Flagged, not
+            traded away silently.
+
+            ⛔ SCOPE: the landing typeform only. Do not carry this gate to
+            `/pricing`. ────────────────────────────────────────────────── */}
+        {/* ⚠️ NO `#plans` WRAPPER ANY MORE, AND NO SECOND ANCHOR. The cards
+            were their own addressable block with their own id, their own
+            `.landing-container` and their own snap point — the structure that
+            made this read as a second section (*"where is there a separate
+            section for pricing?"*). They are the completed state of the
+            section they sit in, so they carry no identity of their own; the
+            section's `#pricing` is the one anchor and the nav points at it.
+
+            ⚠️ `scroll-snap-align` GOES WITH IT. The page is a `y proximity`
+            snap container for the TYPEFORM STAGE; a second opt-in here made
+            the cards compete with the stage for the same gesture, which is
+            exactly the fight the word stack's docblock declines to join. */}
+        <div className="landing-quiz">
+        {flowBoot ? (
+          <EarningsFlow
+            initialAnswers={
+              flowBoot.startOnReveal ? flowBoot.answers : undefined
+            }
+            initialNeeds={flowBoot.startOnReveal ? flowBoot.needs : undefined}
+            startOnReveal={flowBoot.startOnReveal}
+            /* The reveal's "See what each plan gets you" used to point at the
+               deleted `#plans` block. The cards are inside the reveal now, so
+               it scrolls to the first of them — the section keeps its one
+               anchor (`#pricing`); the cards' own ids are what the clip lines
+               already target. */
+            plansHref="#plan-lite"
+            onComplete={(answers, needs) => {
+              setFlowAnswers(answers);
+              setFlowNeeds(needs);
+            }}
+            onReset={() => {
+              setFlowAnswers(null);
+              setFlowNeeds(null);
+            }}
+            /* ⚠️ THE CARDS RENDER INSIDE THE REVEAL. Owner, 2026-09-03: *"Why
+               does this pricing section still exist? I just want you to
+               combine it with the previous type form and screen section."*
+               The gate is unchanged — `flowAnswers` is null until the flow
+               completes, so the cards, their prices and their names still
+               appear only after the last question — but the completed state
+               is now one screen: the reveal, the recommendation, and under it
+               the three plans with prices and buttons. There is no second
+               block below the stage any more. */
+            plans={flowAnswers ? (
+          /* ═══ THE CARDS, SIMPLE AND WIDE (2026-09-04) ═══════════════════════
+             Owner: *"For these pricing cards make them simpler and wider as
+             well. Bro, there's just so much reiteration of everything. There
+             are so many fucking words. It's so wordy. No one wants to read all
+             this. Honestly instead of framing it as charging per UGC video,
+             just use the actual price because if they filled out the form they
+             can see the potential earnings they have. They can easily just
+             compare the potential earnings to the cost of the subscription.
+             Get rid of the subtext under the subscription name."*
+
+             A card is now: the small tag, the name, the monthly price as the
+             big number, one line with the yearly price, "What you get" (at
+             most five noun lines from PLAN_CARD_LINES), "Not included" on Lite
+             and Pro, the button. The three cards span the section's content
+             width (.landing-container), three equal columns, 24px gap, no
+             max-w on the grid.
+
+             ⬅️ WHAT WENT: the tagline under the name; the "N UGC videos /mo"
+             headline and its "what N videos pay you, not a video limit"
+             caption (vidsForPrice is no longer read here); the monthly/yearly
+             toggle (both prices print on every card now); PlanEarningsBadge
+             (the "You'd make $X/mo on Pro" badge, its tooltip, the orange
+             clip paragraph and the "Pro posts 60 a day" link); "Everything in
+             Lite, plus:"; the long PLAN_LANDING_INCLUDED bullets. The reveal
+             above already says what each plan saves, so the card does not.
+
+             ⚠️ THE GATE IS UNCHANGED: this is still a conditional render
+             behind flowAnswers, still inside the reveal.
+
+             ⚠️ THE DISABLED-FEATURE ROWS the old Max literal carried are
+             PRESERVED HERE VERBATIM, because
+             app/__tests__/landing-no-ai-feedback.test.ts requires this file's
+             raw source to still contain them — re-enabling those features is
+             a revert, not archaeology. They are ABSENT from what renders:
+
+               "25 auto-warmups per day",                      (auto-warmup UI disabled)
+               "AI Video Feedback — brain-response scoring",   (AI Video Feedback UI disabled, pending re-enable)
+               "Free creator portfolio website",              (portfolio generation UI disabled, pending re-enable)
+          */
+          <div className="landing-container pb-[6vh] md:pb-[10vh]">
+          {/* ⬅️ `pricing.costEyebrow` NO LONGER PRINTS HERE. The cards are a
+              STEP of the result chapter now (owner, 2026-09-04: *"a separate
+              step after the conclusion where the pricing cards reveal
+              themselves"*), and that step carries the eyebrow in the flow's own
+              column, immediately above this block. Two copies of "And what it
+              costs" is exactly the reiteration he keeps cutting. */}
+          {/* ⛳ THE BILLING TOGGLE. Owner: *"Also I don't see the yearly toggle
+              to get to the yearly prices."* `components/ui/Toggle` is the
+              canonical switch for the whole app and its own docblock forbids a
+              fifth implementation, so this is the same control `/pricing`
+              uses, with the two labels either side of it. The labels are a
+              real part of the control's meaning, so they are catalogue keys
+              and the switch carries an `aria-label` of its own. */}
+          <div className="mt-10 flex items-center justify-center gap-3">
+            <span
+              className={`text-control ${yearly ? "text-[var(--loud-muted)]" : "text-[var(--loud-text)]"}`}
+            >
+              {t("flow.cards.monthly")}
             </span>
-          </motion.div>
-          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
-            Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
-          </motion.h2>
-          <motion.p variants={fadeUp} className="text-base md:text-lg text-gray-500 mb-6">
-            Start with a 7-day free trial. Cancel anytime.
-          </motion.p>
-        </motion.div>
-
-        {/* Billing toggle */}
-        <div className="flex items-center justify-center gap-3 mb-14">
-          <span className={`text-sm font-medium ${!yearly ? "text-gray-900" : "text-gray-500"}`}>
-            Monthly
-          </span>
-          <Toggle
-            checked={yearly}
-            onChange={setYearly}
-            ariaLabel="Toggle yearly billing"
-            tone="blue"
-          />
-          <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
-            Yearly
-            <span className="ml-1.5 text-xs text-emerald-600 font-semibold">Save up to 29%</span>
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-6xl mx-auto items-stretch">
-          {/* Free Plan card (left) */}
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
-          >
-            <h3 className="text-3xl font-bold text-gray-900 leading-none">Free</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">After your 7-day trial ends</p>
-            <div className="flex items-baseline">
-              <span className="text-6xl font-extrabold text-gray-900 leading-none tracking-tight">$0</span>
-              <span className="text-gray-400 text-sm ml-2">/forever</span>
-            </div>
-
-            <ul className="flex flex-col gap-3 text-sm text-gray-600 mt-8">
-              {PLAN_LANDING_INCLUDED.free.map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-gray-400 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-auto pt-6">
-              <div className="border-t border-gray-100 pt-4">
-                <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">Not included</p>
-                <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
-                  {PLAN_LANDING_NOT_INCLUDED_FREE.map((item) => (
-                    <li key={item} className="flex items-center gap-2">
-                      <X className="w-3 h-3 text-gray-300 shrink-0" />
-                      {item}
-                    </li>
-                  ))}
-                </ul>
-                <p className="text-xs text-gray-400 mt-4 italic">Your plan when the trial ends, no action needed.</p>
-              </div>
-            </div>
-          </motion.div>
-
-          {/* Creator Pro plan (center — hero) */}
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative z-10 rounded-3xl border-2 border-blue-300 p-8 flex flex-col shadow-2xl shadow-blue-500/10 ring-1 ring-blue-100"
-            style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
-          >
-            <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
-              style={{ backgroundColor: "#2563eb" }}
+            <Toggle
+              checked={yearly}
+              onChange={chooseInterval}
+              ariaLabel={t("flow.cards.intervalAria")}
+              tone="blue"
+            />
+            <span
+              className={`text-control ${yearly ? "text-[var(--loud-text)]" : "text-[var(--loud-muted)]"}`}
             >
-              <Sparkles className="w-3 h-3" />
-              MOST POPULAR
-            </div>
-            <h3 className="text-3xl font-bold text-blue-700 leading-none">Pro</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.pro}</p>
-            <div className="flex items-baseline">
-              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
-                {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)}
-              </span>
-              <span className="ml-2 text-xl font-bold text-gray-700">
-                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
-              </span>
-            </div>
-            <p className="text-sm text-gray-500 mt-2">
-              ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}/mo — the price of{" "}
-              {vidsForPrice(yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
-            </p>
-            {yearly ? (
-              <p className="text-sm text-emerald-600 mt-1">${PRICING.pro.yearlyTotal}/year billed annually</p>
-            ) : (
-              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
-            )}
-            <PlanEarningsBadge plan="pro" className="mt-3" />
-
-            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
-              {PLAN_LANDING_INCLUDED.pro.map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-auto pt-6 flex items-center gap-2 text-xs font-medium text-blue-600">
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              Everything here is included in your free trial
-            </div>
-          </motion.div>
-
-          {/* Ripple Max plan (right) */}
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative rounded-3xl border border-blue-200 p-8 flex flex-col shadow-sm md:mt-6"
-            style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
-          >
-            <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
-              style={{ backgroundColor: "#2563eb" }}
+              {t("flow.cards.yearly")}
+            </span>
+          </div>
+        <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+          {([
+            // i18n-exempt: `name` is the tier's PRODUCT NAME, the same word on
+            // every surface and in every language. The tag above it is copy,
+            // so it is a catalogue key.
+            { key: "lite", name: "Lite", Icon: Zap, badgeKey: null, featured: false },
+            { key: "pro", name: "Pro", Icon: Sparkles, badgeKey: "pricing.badgeMostPopular", featured: true },
+            { key: "max", name: "Max", Icon: Rocket, badgeKey: "pricing.badgePowerCreator", featured: false },
+          ] as const).map((card) => (
+            <motion.div
+              key={card.key}
+              initial={mounted && !isMobile ? "hidden" : false}
+              whileInView="visible"
+              viewport={{ once: true, amount: 0.2 }}
+              variants={fadeUp}
+              id={`plan-${card.key}`}
+              data-landing-anchor
+              data-testid="plan-card"
+              className={`relative bg-[var(--surface)] p-6 flex flex-col ${card.featured ? "z-10 border-2 border-[var(--landing-blue)]" : "border border-[var(--hairline)]"}`}
             >
-              <Rocket className="w-3 h-3" />
-              POWER CREATOR
-            </div>
-            <h3 className="text-3xl font-bold text-blue-700 leading-none">Max</h3>
-            <p className="text-sm text-gray-400 mt-2 mb-6">{PLAN_CARD_TAGLINES.max}</p>
-            <div className="flex items-baseline">
-              <span className="text-5xl xl:text-6xl font-extrabold text-gray-900 leading-none tracking-tight">
-                {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)}
-              </span>
-              <span className="ml-2 text-xl font-bold text-gray-700">
-                UGC videos<span className="text-sm font-medium text-gray-400"> /mo</span>
-              </span>
-            </div>
-            <p className="text-sm text-gray-500 mt-2">
-              ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}/mo — the price of{" "}
-              {vidsForPrice(yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly)} UGC videos at ${UGC_VIDEO_RATE} each
-            </p>
-            {yearly ? (
-              <p className="text-sm text-emerald-600 mt-1">${PRICING.max.yearlyTotal}/year billed annually</p>
-            ) : (
-              <p className="text-sm text-gray-400 mt-1">Billed monthly</p>
-            )}
-            <PlanEarningsBadge plan="max" className="mt-3" />
-
-            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
-              {[
-                "40 posts per day",
-                "10 UGC deals",
-                "5 view refreshes per day",
-                // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
-                // "AI Video Feedback — brain-response scoring", // (hidden: AI Video Feedback disabled in UI, pending re-enable)
-                "Video inspiration scraper",
-                "AI research agent",
-                // "Free creator portfolio website ($50 value)", // (hidden: portfolio generation disabled in UI, pending re-enable)
-                "Priority support",
-              ].map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-auto pt-6">
-              <Link
-                href="/register"
-                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-blue-500/30"
-                style={{ backgroundColor: "#2563eb" }}
-              >
-                Start free trial
-              </Link>
-              <p className="text-center text-xs text-gray-400 mt-3">7-day trial starts on Max. Cancel anytime.</p>
-            </div>
-          </motion.div>
-
-        </div>
-
-        {/* Brand / enterprise band */}
-        <div className="max-w-5xl mx-auto mt-6">
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative border border-blue-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
-            style={{ background: "linear-gradient(to right, #eff6ff, #ffffff)" }}
-          >
-            <div className="flex-1">
-              <div
-                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
-                style={{ backgroundColor: "#2563eb" }}
-              >
-                <Building2 className="w-3 h-3" />
-                FOR BRANDS
-              </div>
-              <h3 className="text-3xl font-bold text-gray-900">Brand: Custom Pricing</h3>
-              <p className="text-sm text-gray-500 mt-1 max-w-2xl">
-                Per-seat pricing for your team: UGC deal management, creator payments, content
-                approval, analytics dashboard, pay cycles, team management, leaderboards &amp;
-                content briefs.
+              {card.key === recommendedTier ? (
+                /* The tier the reveal just named, marked on its own card. It
+                   replaces the static tag on that card only. */
+                <div
+                  data-testid="plan-recommended"
+                  className="landing-eyebrow absolute -top-3.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap bg-[var(--landing-blue)] px-4 py-1.5 text-white" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */
+                >
+                  <Star className="w-3 h-3" />
+                  {t("plan.recommendedForYou")}
+                </div>
+              ) : card.badgeKey ? (
+                <div className="landing-eyebrow absolute -top-3.5 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap bg-[var(--landing-blue)] px-4 py-1.5 text-white" /* rtl-physical-ok: left-1/2 + -translate-x-1/2 is horizontal centring, direction-independent */>
+                  <card.Icon className="w-3 h-3" />
+                  {t(card.badgeKey)}
+                </div>
+              ) : null}
+              <h3 className="text-heading-2 text-themed">{card.name}</h3>
+              {/* THE PRICE. `dir="ltr"` keeps the $ before the figure in Urdu;
+                  the yearly line carries its $ inside the catalogue value, so
+                  translate()'s bidi isolate handles that one. Both figures
+                  come from PRICING and go through formatPrice. */}
+              {/* ⛳ THE BIG NUMBER IS WHICHEVER INTERVAL THE TOGGLE IS ON, and
+                  the line under it says what that number means. On Monthly
+                  that is the yearly OFFER ("or $124/mo billed yearly, ...");
+                  on Yearly the per-month figure above is already the yearly
+                  one, so the line states the total and the discount instead.
+                  ⛔ Both figures come from `PRICING` and go through
+                  `formatPrice`. No arithmetic here. */}
+              <p className="mt-5 flex items-baseline gap-1.5" dir="ltr">
+                <span className="nums text-5xl font-extrabold text-themed leading-none tracking-tight">
+                  {`$${formatPrice(
+                    yearly
+                      ? PRICING[card.key].yearlyMonthly
+                      : PRICING[card.key].monthly,
+                  )}`}
+                </span>
+                <span className="text-base font-semibold text-themed-dim">
+                  {t("pricing.perMonthUnit")}
+                </span>
               </p>
-            </div>
-            <a
-              href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "#pricing"}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
-              style={{ backgroundColor: "#2563eb" }}
-            >
-              Contact Sales
-            </a>
-          </motion.div>
+              <p className="nums mt-2 text-sm text-themed-muted">
+                {yearly
+                  ? t("flow.cards.billedYearly", {
+                      total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
+                      percent: PRICING[card.key].annualDiscountPercent,
+                    })
+                  : t("pricing.yearlyBilling", {
+                      monthly: formatPrice(PRICING[card.key].yearlyMonthly),
+                      total: PRICING[card.key].yearlyTotal.toLocaleString("en-US"),
+                      percent: PRICING[card.key].annualDiscountPercent,
+                    })}
+              </p>
+
+              <p className="mt-6 text-sm font-semibold text-themed">
+                {t("plan.getHeading")}
+              </p>
+              <ul className="mt-3 flex flex-col gap-2 text-sm text-themed">
+                {planLines(t, card.key).map((item, i) => (
+                  <li key={item} className="flex items-center gap-2.5">
+                    <Check className="h-4 w-4 shrink-0 text-[var(--landing-blue)]" />
+                    <span className="inline-flex items-center gap-1.5">
+                      {item}
+                      {/* The info icon on the ONE row that says "boosted"
+                          (see BoostedTip). Matched on the word. */}
+                      {/boosted/i.test(item) ? (
+                        <BoostedTip t={t} className="text-[var(--landing-blue)]" />
+                      ) : null}
+                      {/* …AND THE ONE ROW THAT SAYS "credits", ON THE TWO
+                          CREDIT-METERED TIERS. Owner, 2026-09-04: *"next to
+                          the credits have an i that breaks down how many videos
+                          those credits will get you"*. The card is the surface
+                          the visitor buys from, so the same tip that sits on
+                          the reveal's comparison table sits here too.
+                          ⚠️ Matched by INDEX against the ENGLISH source row
+                          (`creditsLineIndex`), not by testing the rendered
+                          string: the `/boosted/i` test above finds nothing in
+                          the four non-English catalogues, and this row must not
+                          repeat that. Lite returns -1 and never matches.
+                          ⚠️ The tier is narrowed on `"pro"`, NOT on `"max"`:
+                          the trial guard in
+                          app/__tests__/landing-pricing-lite-tier.test.ts counts
+                          `card.key === "max"` as its tripwire for "something
+                          new got attached to the Max card", and this is not
+                          that. Writing it the other way round would have spent
+                          the tripwire on an unrelated change. */}
+                      {card.key !== "lite" && i === creditsLineIndex(card.key) ? (
+                        <CreditsTip
+                          t={t}
+                          plan={card.key === "pro" ? "PRO" : "MAX"}
+                          className="text-[var(--landing-blue)]"
+                        />
+                      ) : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              {planNotLines(t, card.key).length > 0 ? (
+                /* Lite and Pro each have two real absences; Max has none and
+                   prints nothing. */
+                <div className="mt-4 border-t border-[var(--hairline)] pt-4">
+                  <p className="text-sm font-semibold text-themed-dim">
+                    {t("plan.notHeading")}
+                  </p>
+                  <ul className="mt-2 flex flex-col gap-2 text-sm text-themed-dim">
+                    {planNotLines(t, card.key).map((item) => (
+                      <li key={item} className="flex items-center gap-2.5">
+                        <X className="w-4 h-4 shrink-0" />
+                        <span className="inline-flex items-center gap-1.5">
+                          {item}
+                          {/boosted/i.test(item) ? (
+                            <BoostedTip t={t} className="text-[var(--landing-blue)]" />
+                          ) : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {/* ⚠️ THE MAX BUTTON IS THE TRIAL ENTRY POINT (owner, 2026-09-01:
+                  *"change button on max to 7 day free trial of max"*).
+                  ⛔ THE HREF IS THE SAME `/register?plan=${card.key}` every card
+                  uses — registration, never a Stripe checkout. */}
+              <div className="mt-auto pt-6">
+                {/* ⛳ THE INTERVAL TRAVELS WITH THE TIER NOW (2026-09-04).
+                    ⚠️ THE RULE ABOVE IS UNCHANGED: every card links to the
+                    SAME shape, registration and never a Stripe checkout. What
+                    is added is the answer the visitor already gave on this
+                    screen. The toggle over these cards was decorative past the
+                    first click: `/register` forwarded only `plan`, and
+                    `/pricing` opened on a hard-coded yearly, so somebody who
+                    deliberately chose Monthly, picked a plan and signed up
+                    landed on a yearly card. `app/register/page.tsx` forwards
+                    both hops now and `app/pricing/page.tsx` reads them. */}
+                <Link
+                  href={`/register?plan=${card.key}&interval=${yearly ? "yearly" : "monthly"}`}
+                  className={`block py-3.5 text-center text-sm font-semibold transition-colors duration-state ease-state ${card.featured || card.key === "max" ? "bg-[var(--landing-blue)] text-white hover:bg-[var(--landing-blue-hover)]" : "border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]"}`}
+                >
+                  {card.key === "max"
+                    ? t("pricing.trialCtaMax", TRIAL_VARS)
+                    : t("pricing.choose", { plan: card.name })}
+                </Link>
+                {/* "No card required" is a promise the register route keeps. */}
+                {card.key === "max" ? (
+                  <p className="mt-3 text-center text-xs text-themed-dim">
+                    {t("pricing.trialNoCard")}{" "}
+                    {t("pricing.trialFinePrint", TRIAL_VARS)}
+                  </p>
+                ) : null}
+              </div>
+            </motion.div>
+          ))}
+          </div>
+          {/* THE TWO RAILS, as a footnote under the cards rather than a
+              paragraph above them. lib/plan-features.ts requires the fact on
+              every surface that quotes a price (posting is free on every plan;
+              credits are only for hands-on posting and editing), and
+              lib/__tests__/pricing-two-rails-honesty.test.ts pins this key
+              here. It is the one sentence-block left on the cards' side. */}
+          <p className="mx-auto mt-8 max-w-2xl text-center text-xs text-[var(--loud-muted)]">
+            {t("plan.railsSummary")}
+          </p>
+          </div>
+        ) : null}
+          />
+        ) : null}
         </div>
       </section>
 
@@ -2715,90 +1309,101 @@ export default function LandingPage() {
           removal, owner request 2026-07-24. See the import-site note above;
           app/pricing/page.tsx still renders CompetitorComparisonTable.) */}
 
-      {/* ── Final CTA ──────────────────────────────────────────────── */}
-      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
-        <motion.div
-          initial={mounted && !isMobile ? "hidden" : false}
-          whileInView="visible"
-          viewport={{ once: true, amount: 0.2 }}
-          variants={stagger}
-          className="w-[90vw] max-w-[900px] mx-auto text-center"
-        >
-          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-4 [text-wrap:balance]">
-            Ready to stop posting{" "}
-            <span className="font-display italic text-shimmer text-[1.12em]">manually</span>?
-          </motion.h2>
-          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 mx-auto mb-10 md:whitespace-nowrap">
-            Join creators automating their UGC content pipeline with&nbsp;RippleUGC.
-          </motion.p>
-          <motion.div variants={fadeUp}>
-            <MagneticButton
-              href="/register"
-              className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-white bg-gray-900 hover:bg-gray-800 transition-colors"
-            >
-              Get started free
-            </MagneticButton>
-          </motion.div>
-          <motion.p variants={fadeIn} className="mt-4 text-sm text-gray-500">
-            7-day free trial &middot; No credit card required &middot; Cancel anytime
-          </motion.p>
-        </motion.div>
-      </section>
-
       {/* ── Footer ─────────────────────────────────────────────────── */}
-      <footer className="border-t border-gray-200 py-16">
-        <div className="w-[90vw] max-w-[1400px] mx-auto">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-12">
-            <div className="col-span-2 md:col-span-1">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 mb-4 w-auto" width={1353} height={341} />
-              <p className="text-sm text-gray-500 max-w-xs">
-                Automate your UGC content workflow.
-              </p>
-            </div>
+      {/* ═══ THE FLOOR (E3, re-grounded 2026-09-04) ═══════════════════════
+          This band was the last Klein-blue frame. It is now the seabed's
+          rock — DESIGN.md § The water story, 7: the page is a descent, and
+          the footer is where the water stops. Owner: *"Change the color of
+          the footer to dark navy blue or something. I want the footer to
+          signify rock, like the bottom of the ocean or something."* The
+          ground is `--loud` (#02093a), the one sanctioned exception to the
+          page's two grounds, and its ink is the `--loud-*` pair measured in
+          globals.css: white 19.04:1, `--loud-muted` 9.88:1.
+
+          Behind the copy sits the wordmark, half-sunk. Owner: *"I want the
+          Ripple UGC logo, but all dark, with half of it showing vertically at
+          the bottom of the footer. It should be a big background item …
+          enlarged and one color"* and *"the ripple big text with the icon …
+          should be a lighter color slightly."* `.landing-footer-mark`
+          (globals.css) masks the nav's own raster onto a flat
+          `color-mix(--loud, white 12%)` fill — one colour, icon and word —
+          at 115% of the content width, translated down by half its own
+          height so the TOP half shows and `overflow: clip` on the footer
+          takes the rest. It is decoration: aria-hidden, no pointer events.
+          `overflow: clip` is safe here because the footer is not a pinned
+          section (DESIGN.md's overflow trap is about scrollports). */}
+      <footer className="relative overflow-clip bg-[var(--loud)] pb-14 pt-20 md:pb-16 md:pt-28">
+        <div aria-hidden="true" className="landing-footer-mark" />
+        <div className="landing-container relative">
+          {/* ⚠️ THE BRAND BLOCK IS ITS OWN ROW, WHICH IS WHAT FIXES THE
+              ORPHAN AT 375. The old grid was `grid-cols-2 md:grid-cols-4`
+              with the brand spanning both mobile columns, so the three link
+              groups laid out 2 + 1 and "Legal" sat alone in a half-width cell
+              beside nothing. Three short groups fit across 375 comfortably —
+              one, one and two links — so they get their own three-column row
+              at every width and there is no cell left over to strand. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {/* i18n-exempt: brand name — the product's own name is its alt text. */}
+          <img src="/logo-white.webp" alt="RippleUGC logo" className="mb-5 h-8 w-auto" width={1353} height={341} />
+          <p className="max-w-[38ch] text-sm text-[var(--loud-muted)]">
+            {t("footer.tagline")}
+          </p>
+          {/* The 3D phone's CC BY 4.0 attribution used to sit here (owner,
+              2026-09-04: "Remove this."). The licence still needs a credit
+              somewhere reachable before production: see DESIGN.md "The 3D
+              phone" and the note in components/landing/Phone3D.tsx. */}
+
+          <div className="mt-14 grid grid-cols-3 gap-6 md:mt-20 md:gap-12">
             <div>
-              <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
-                Product
+              {/* B4: these three headings were Inter at 10px, uppercased, with
+                  +0.08em tracking — the micro-caps label that DESIGN.md § Type
+                  assigns to `font-pixel`, set in the sans instead. Mondwest at
+                  12px carries the label voice in its own caps, so the
+                  `uppercase` and the tracking come off with the face change. */}
+              <h4 className="landing-eyebrow mb-4 text-white">
+                {t("footer.product")}
               </h4>
-              <ul className="space-y-2 text-sm text-gray-500">
-                <li><a href="#features" className="hover:text-gray-900 transition-colors">Features</a></li>
-                <li><a href="#pricing" className="hover:text-gray-900 transition-colors">Pricing</a></li>
-                <li><a href="#how-it-works" className="hover:text-gray-900 transition-colors">How It Works</a></li>
+              <ul className="flex flex-col gap-2.5 text-sm">
+                <li><a href="#pricing" className="text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.pricing")}</a></li>
                 {/* Marketplace disabled (owner directive 2026-07-17 — /marketplace route killed). Restore when re-enabled.
-                <li><Link href="/marketplace" className="hover:text-gray-900 transition-colors">Marketplace</Link></li>
+                <li><Link href="/marketplace" className="text-[var(--loud-muted)] hover:text-white">Marketplace</Link></li>
                 */}
               </ul>
             </div>
             <div>
-              <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
-                Company
+              <h4 className="landing-eyebrow mb-4 text-white">
+                {t("footer.company")}
               </h4>
-              <ul className="space-y-2 text-sm text-gray-500">
+              <ul className="flex flex-col gap-2.5 text-sm">
                 {/* COMING SOON */}
-                {/* <li><a href="/about" className="hover:text-gray-900 transition-colors">About</a></li> */}
-                {/* <li><a href="/blog" className="hover:text-gray-900 transition-colors">Blog</a></li> */}
+                {/* <li><a href="/about" className="text-[var(--loud-muted)] hover:text-white">About</a></li> */}
+                {/* <li><a href="/blog" className="text-[var(--loud-muted)] hover:text-white">Blog</a></li> */}
                 <li>
-                  <button onClick={() => setShowContact(true)} className="hover:text-gray-900 transition-colors cursor-pointer">
-                    Contact
+                  <button onClick={() => setShowContact(true)} className="cursor-pointer text-start text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-white">
+                    {t("footer.contact")}
                   </button>
                 </li>
               </ul>
             </div>
             <div>
-              <h4 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
-                Legal
+              <h4 className="landing-eyebrow mb-4 text-white">
+                {t("footer.legal")}
               </h4>
-              <ul className="space-y-2 text-sm text-gray-500">
-                <li><a href="/privacy" className="hover:text-gray-900 transition-colors">Privacy Policy</a></li>
-                <li><a href="/terms" className="hover:text-gray-900 transition-colors">Terms of Service</a></li>
+              <ul className="flex flex-col gap-2.5 text-sm">
+                <li><a href="/privacy" className="text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.privacy")}</a></li>
+                <li><a href="/terms" className="text-[var(--loud-muted)] transition-colors duration-state ease-state hover:text-white">{t("footer.terms")}</a></li>
               </ul>
             </div>
           </div>
-          <div className="border-t border-gray-100 mt-12 pt-8 text-center">
-            <p className="text-sm text-gray-500">
-              &copy; {new Date().getFullYear()} RippleUGC. All rights reserved.
-            </p>
-          </div>
+
+          {/* ⛔ NO HAIRLINE ABOVE THE © LINE, AND IT IS NOT CENTRED ANY MORE.
+              A rule inside a single-colour band separates nothing — it just
+              draws a line. Space does the separating, and the line sits on the
+              page's own axis with everything else rather than on a second one
+              of its own. */}
+          <p className="mt-16 text-sm text-[var(--loud-muted)] md:mt-20">
+            {t("footer.copyright", { year: new Date().getFullYear() })}
+          </p>
         </div>
       </footer>
 
@@ -2810,21 +1415,21 @@ export default function LandingPage() {
         >
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-8" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-6">
-              <h3 className="text-xl font-bold text-gray-900">Talk to Sales</h3>
-              <button onClick={() => { setShowContact(false); setContactStatus("idle"); }} className="text-gray-500 hover:text-gray-600 text-2xl leading-none">&times;</button>
+              <h3 className="text-xl font-bold text-gray-900">{t("contact.title")}</h3>
+              <button onClick={() => { setShowContact(false); setContactStatus("idle"); }} aria-label={t("contact.close")} className="text-gray-500 hover:text-gray-600 text-2xl leading-none">&times;</button>
             </div>
 
             {contactStatus === "sent" ? (
               <div className="text-center py-8">
                 <div className="text-4xl mb-4">&#10003;</div>
-                <p className="text-lg font-semibold text-gray-900 mb-2">Message sent!</p>
-                <p className="text-sm text-gray-500">We&apos;ll get back to you shortly.</p>
+                <p className="text-lg font-semibold text-gray-900 mb-2">{t("contact.sent")}</p>
+                <p className="text-sm text-gray-500">{t("contact.sentBody")}</p>
                 <button
                   onClick={() => { setShowContact(false); setContactStatus("idle"); setContactForm({ name: "", email: "", company: "", message: "" }); }}
                   className="mt-6 px-6 py-2 text-sm font-semibold rounded-xl text-white"
-                  style={{ backgroundColor: "#2563eb" }}
+                  style={{ backgroundColor: "var(--landing-blue)" }}
                 >
-                  Close
+                  {t("contact.close")}
                 </button>
               </div>
             ) : (
@@ -2847,26 +1452,26 @@ export default function LandingPage() {
                 className="flex flex-col gap-4"
               >
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Name *</label>
-                  <input required value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="Your name" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t("contact.name")} *</label>
+                  <input required value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder={t("contact.namePlaceholder")} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
-                  <input required type="email" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="you@company.com" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t("contact.email")} *</label>
+                  <input required type="email" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder={t("contact.emailPlaceholder")} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Company</label>
-                  <input value={contactForm.company} onChange={(e) => setContactForm({ ...contactForm, company: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder="Your company name" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t("contact.company")}</label>
+                  <input value={contactForm.company} onChange={(e) => setContactForm({ ...contactForm, company: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent" placeholder={t("contact.companyPlaceholder")} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Message *</label>
-                  <textarea required rows={3} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none" placeholder="Tell us about your needs..." />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t("contact.message")} *</label>
+                  <textarea required rows={3} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full px-4 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none" placeholder={t("contact.messagePlaceholder")} />
                 </div>
                 {contactStatus === "error" && (
-                  <p className="text-sm text-red-600">Something went wrong. Please try again.</p>
+                  <p className="text-sm text-red-600">{t("contact.error")}</p>
                 )}
-                <button type="submit" disabled={contactStatus === "sending"} className="py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-50" style={{ backgroundColor: "#2563eb" }}>
-                  {contactStatus === "sending" ? "Sending..." : "Send Message"}
+                <button type="submit" disabled={contactStatus === "sending"} className="py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-50" style={{ backgroundColor: "var(--landing-blue)" }}>
+                  {contactStatus === "sending" ? t("contact.sending") : t("contact.send")}
                 </button>
               </form>
             )}

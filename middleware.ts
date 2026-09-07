@@ -9,11 +9,17 @@ import {
   isCreatorBootstrapApiPath,
   isPortfolioMakerGatedPath,
 } from "@/lib/creator/api-prefixes";
+import { PORTFOLIO_BUILDER_ENABLED } from "@/lib/portfolio/builder-enabled";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 import {
   ADMIN_IMPERSONATION_COOKIE,
   verifyAdminImpersonationToken,
 } from "@/lib/admin/impersonation-cookie";
+import {
+  adminSurfaceForPath,
+  grantedSurfaces,
+  hasAnyAdminGrant,
+} from "@/lib/admin/surfaces";
 import {
   resolveLoginRedirect,
   type AccountHomeUser,
@@ -176,15 +182,20 @@ export async function middleware(req: NextRequest) {
     if (blocked) return blocked;
   }
 
-  // Token-guarded public ICS feed (§4b): calendar apps (Google/Apple) send NO
-  // auth headers, so EXACTLY `GET /api/va/calendar/<token>` authenticates by its
-  // own HMAC token IN THE ROUTE, not the session. It must bypass BOTH the editor
-  // and VA role-confinement gates below — for a session-less calendar fetch AND
-  // for a logged-in VA/editor who opens the URL. The predicate is exact + GET-
-  // only so nothing else opens: POST, any sub-path, and the authed
-  // /api/va/calendar-url all stay fully behind the role gates.
-  const isPublicCalendarFeed =
-    req.method === "GET" && /^\/api\/va\/calendar\/[^/]+$/.test(pathname);
+  // TOMBSTONE (2026-08-08): `isPublicCalendarFeed` LIVED HERE, and it was the
+  // ONE `/api/va/*` path exempt from the VA session blanket.
+  //
+  // It matched EXACTLY `GET /api/va/calendar/<token>` — the per-VA subscribable
+  // iCal feed of that VA's PRE/POST `VaWarmupTask` windows. Calendar apps
+  // (Google/Apple) send no auth headers, so the route authenticated itself by
+  // verifying an HMAC token in the path, and the predicate was deliberately
+  // exact + GET-only so nothing else opened: POST, any sub-path, and the authed
+  // `/api/va/calendar-url` all stayed behind the role gates.
+  //
+  // The feed, its token minter and the whole in-app warmup product were deleted
+  // (see lib/posts/warmup-gate.ts), so `/api/va/*` now has NO session exemption
+  // at all — which is strictly the safer state. Do NOT re-add a public bypass
+  // here without the same exact-path + method scoping.
 
   // TEAM-INVITE accept surface (multi-seat, 2026-08-18). Owner: "Editors should
   // be able to have a platform pool seat and a brand seat and Community seat.
@@ -209,6 +220,157 @@ export async function middleware(req: NextRequest) {
     (req.method === "POST" &&
       /^\/api\/team-invite\/[^/]+\/accept$/.test(pathname));
 
+  // ── The per-user Discord IDENTITY LINK (2026-08-14) ─────────────────────────
+  //
+  // ⛔ THE BUG THIS FIXES WAS A DEAD END, NOT A DEGRADED EXPERIENCE.
+  // `User.discordUserId` has exactly ONE writer in the whole repo — the two
+  // routes below — and an editor is confined to /editor|/api/editor|/api/auth.
+  // So every editor 403'd on the only route that could set the field, which
+  // meant:
+  //   · lib/discord/payout-gate.ts could never answer anything but "not
+  //     linked" ⇒ NO EDITOR COULD EVER REQUEST A WITHDRAWAL, and
+  //   · lib/editor/onboarding-roadmap-shared.ts's "discord" step could never
+  //     complete ⇒ with EDITOR_ONBOARDING_BLOCKS_CLAIMING on, no editor could
+  //     ever claim a job (lib/editor/pool.ts, lib/editor/requests.ts).
+  // Both were MASKED because Discord is unconfigured everywhere today, so the
+  // gates refuse with `not_configured` and never reach `not_linked`. The moment
+  // the owner sets DISCORD_BOT_TOKEN + DISCORD_COMMUNITY_GUILD_ID, configuring
+  // the feature would have made the editor side STRICTLY WORSE than leaving it
+  // off. It is exempted here rather than in `lib/creator/api-prefixes.ts`
+  // because it is not a creator route: an UNFLAGGED editor needs it, and it is
+  // needed by every confined role, not only dual-account ones.
+  //
+  // ⚠️ EXACTLY TWO ROUTES HERE, MATCHED WHOLE, GET ONLY (a third, the status
+  // read + undo, is added by the 2026-08-28 block below). Deliberately NOT a
+  // `/api/oauth/discord` prefix: the SIBLING route `/api/oauth/discord`
+  // (+ `/callback`) is the BRAND BOT-INSTALL flow (`scope=bot`), which installs
+  // the bot into a guild and stores a brand-scoped integration. That must stay
+  // 403'd for a confined editor, and a prefix match would have opened it.
+  //
+  // What these two can do, which is why opening them is safe: both are GET,
+  // both `requireSession()`, and both act ONLY on the caller's own User row.
+  // The start route redirects to discord.com with a SIGNED, purpose-tagged
+  // state carrying the caller's own userId; the callback refuses unless the
+  // state's userId MATCHES the session (CSRF + IDOR), exchanges the code for a
+  // throwaway `identify` token, and writes `discordUserId`/`discordLinkedAt` on
+  // that same row. No org context, no brand authority, no other user's data,
+  // and no token is persisted.
+  // ── AND THE THIRD ROUTE THE SAME LINK NEEDS (2026-08-28) ───────────────────
+  //
+  // Owner, signed in as an editor: *"I'm pretty sure the local editor account
+  // is not connected to the discord. Why is there no discord connection
+  // thing?"* They were right that they were not connected — and NOT CONNECTED
+  // WAS BEING DRAWN AS A FAILURE. components/editor/EditorSettingsView.tsx
+  // mounts `DiscordConnectionCard` on /editor/settings, that card reads
+  // `GET /api/discord/link` before it can pick a state, and only that read was
+  // still walled. So the two routes above already let an editor START and
+  // FINISH the link, while the card in front of them could never say so: the
+  // 403 landed in its `loadFailed` branch and it rendered "We could not read
+  // your Discord connection just now" with a Try again button that re-failed
+  // forever. The Connect button was never reachable.
+  //
+  // ⚠️ THIS SUPERSEDES the earlier claim (in the test that guards this block)
+  // that "an editor reads their Discord state through /api/editor/onboarding".
+  // That was true of the ROADMAP STEP and is still true of it, but it was never
+  // true of this card, which is the only UI a person can connect from. A state
+  // read that no UI performs is not a substitute for the one the UI performs.
+  //
+  // DELETE is admitted with GET, deliberately and as one unit. Opening only the
+  // read would leave an editor able to link the WRONG Discord account and never
+  // undo it — `User.discordUserId` is @unique, so that mis-link would also
+  // strand the RIGHT Discord account forever (see the route's own docblock).
+  // A card with a live Connect button and a dead Disconnect button is a worse
+  // dead end than the one being fixed, not a smaller one.
+  //
+  // Safe for the same reason the two above are: `/api/discord/link` reads NO id
+  // from the request. Both verbs key on `requireSession().userId` and touch
+  // `where: { id: userId }` only — no org, no brand, no plan authority, no
+  // other user's row, and no token returned or stored. DELETE additionally
+  // requires an explicit `{ confirm: "DISCONNECT" }` body.
+  //
+  // ⚠️ STILL WHOLE-PATH, AND THE FENCE DOES NOT MOVE. `/api/oauth/discord`
+  // (+ `/callback`) — the BRAND BOT-INSTALL flow, `scope=bot` — stays 403'd,
+  // and so does anything deeper than these three exact paths.
+  const isDiscordLinkSurface =
+    (req.method === "GET" &&
+      (pathname === "/api/oauth/discord/link" ||
+        pathname === "/api/oauth/discord/link/callback")) ||
+    ((req.method === "GET" || req.method === "DELETE") &&
+      pathname === "/api/discord/link");
+
+  // ── THE EDITOR'S OWN NOTIFICATION INBOX (2026-09-06) ──────────────────────
+  //
+  // ⛔ THE BELL WAS RENDERED AND EVERY ONE OF ITS CALLS 403'd. `AppLayout`
+  // mounts `<GlobalNotificationBell />` on EVERY shell including the editor's,
+  // and `lib/notifications/surface.ts` carries a first-class `"editor"` surface
+  // authored on the owner's 2026-08-28 ruling that creators must not see editor
+  // rows. So the feature exists, is deliberate, and was reachable by nothing:
+  // this confinement block has no notifications clause, so an editor session
+  // got 403 on GET /api/notifications, GET /api/notifications/count and POST
+  // /api/notifications/read while a creator session on the same box got 200.
+  // A bell that renders and can never open is a dead control on every editor
+  // page, which is the same class of dead end as the Discord link above.
+  //
+  // Safe for the SAME reason `isDiscordLinkSurface` is, and the argument has to
+  // hold per-route rather than by family: all three handlers key on
+  // `requireSession().userId` and every Prisma call is fenced by
+  // `where: { userId }` — the collection GET and count filter
+  // `{ userId, ...notificationSurfaceWhere(surface) }`, and `read`'s two
+  // `updateMany`s are `{ id, userId }` and `{ userId, … }`. No org, no brand,
+  // no other user's row, and the `?surface=` param is narrowed by
+  // `parseNotificationSurface`, which falls back to "creator" on anything
+  // unrecognised rather than widening.
+  //
+  // ⚠️ WHOLE-PATH, and the fence does not move: these three exact paths and no
+  // prefix. `read` is a non-GET on purpose (marking your own row read is the
+  // inbox working at all) and it does NOT bypass the impersonation wall — that
+  // is `lib/community/mutation-guard.ts`, a different gate, still in force.
+  const isOwnNotificationsSurface =
+    (req.method === "GET" &&
+      (pathname === "/api/notifications" ||
+        pathname === "/api/notifications/count")) ||
+    (req.method === "POST" && pathname === "/api/notifications/read");
+
+  // ── The REFERENCE VIDEO an editor is being asked to edit (2026-08-27) ──────
+  //
+  // ⛔ THIS WAS A DEAD END, NOT A DEGRADED EXPERIENCE — same class as the
+  // Discord link above. Owner: *"for some reason when I load the eidtor
+  // marketplace adn the job it doesnt load therefernce video and the details"*.
+  // Three symptoms, ONE gate: an editor is confined to
+  // /editor|/api/editor|/api/auth, and the marketplace job card + slide-out
+  // read the reference from OUTSIDE that surface, so all three 403'd at the
+  // edge and never reached their handlers:
+  //   · components/inspiration/VideoInsightsPanel.tsx  → .../insights
+  //     ⇒ the modal rendered "Couldn't load video details" on every job.
+  //   · components/inspiration/InlineVideoPlayer.tsx   → .../play (probe +
+  //     stream) ⇒ the reference could never be played inline, which is the
+  //     entire basis on which an editor decides to claim a job.
+  //   · components/editor/EditorMarketplaceBoard.tsx `readReference()` mints
+  //     /api/thumbnail as the poster's `healUrl` ⇒ a dead poster could never
+  //     self-heal, so the card's primary information stayed blank.
+  //
+  // ⚠️ GET ONLY, AND THREE PATHS MATCHED WHOLE. Deliberately NOT a bare
+  // `/api/inspiration` prefix: that namespace also carries WRITE routes
+  // (saving, library curation) which must stay 403'd for a confined editor,
+  // and a prefix match would have opened every one of them.
+  //
+  // Why opening these three is safe: app/api/inspiration/video/[id]/insights
+  // (and its /play sibling) are `requireSession()`-gated, NOT plan-gated, so
+  // nothing paid leaks — any signed-in account already reaches them. They are
+  // read-only, they take no org or brand context, and they return public
+  // platform metadata about a video the editor has already been handed as the
+  // brief for a job.
+  //
+  // Exempted HERE rather than in lib/creator/api-prefixes.ts because
+  // `editorCreatorExempt` additionally requires `token.isCreatorEnabled ===
+  // true`, which a plain editor never has — the allowlist there would not have
+  // fixed this for the editors who actually hit it.
+  const isInspirationReadSurface =
+    req.method === "GET" &&
+    (/^\/api\/inspiration\/video\/[^/]+\/insights$/.test(pathname) ||
+      /^\/api\/inspiration\/video\/[^/]+\/play$/.test(pathname) ||
+      pathname === "/api/thumbnail");
+
   // ── Creator-surface detection (hoisted) ─────────────────────────────────────
   // The set of creator routes is computed ONCE up here so all three role gates
   // below can reference it: the creator-route wall (which ejects a role=BRAND
@@ -224,9 +386,15 @@ export async function middleware(req: NextRequest) {
     "/engagement",
     "/finances",
     "/posts",
+    // Creator onboarding roadmap permanent home (not /brand/roadmap).
+    "/roadmap",
     "/settings",
     "/tools",
     "/video-feedback",
+    // Creator plan page. Plan gates and "Manage billing" deep-link here.
+    // A flagged dual-account editor/VA must reach it; a flagless brand
+    // owner is still ejected (this is not the unified-settings carve-out).
+    "/billing",
   ];
   // /onboarding is shared: creator flow at /onboarding, brand flow at /onboarding/brand.
   // Redirect brand users away from /onboarding (creator tour) but not /onboarding/brand.
@@ -253,14 +421,17 @@ export async function middleware(req: NextRequest) {
   // loosened.
   const isCreatorBootstrapApi = isCreatorBootstrapApiPath(pathname);
 
-  // ── Feature B (Portfolio Maker) gate ────────────────────────────────────────
-  // Portfolio Maker ships dark until its infrastructure is provisioned
-  // (Railway worker, Vercel token, Claude credential, wildcard DNS, Stripe
-  // price). Set PORTFOLIO_MAKER_ENABLED=true to expose the public tool.
-  if (
-    isPortfolioMakerGatedPath(pathname) &&
-    process.env.PORTFOLIO_MAKER_ENABLED !== "true"
-  ) {
+  // ── Portfolio Builder kill switch ───────────────────────────────────────────
+  // OWNER, 2026-08-27: *"comment out the whole portoflio builder code now
+  // theres a differnet ripple portofolio feaure"*. The OLD generated-static-site
+  // builder (the maker tool, its API, its admin screens, the keep-it-live relay)
+  // is retired here in ONE place. Nothing is deleted and no rows are touched —
+  // flip PORTFOLIO_BUILDER_ENABLED in lib/portfolio/builder-enabled.ts to
+  // bring it all back.
+  //
+  // This deliberately replaces the old `PORTFOLIO_MAKER_ENABLED` env read: an
+  // env var set on one deploy target would silently un-retire the feature.
+  if (!PORTFOLIO_BUILDER_ENABLED && isPortfolioMakerGatedPath(pathname)) {
     return new NextResponse("Not Found", { status: 404 });
   }
 
@@ -442,10 +613,62 @@ export async function middleware(req: NextRequest) {
   // the DB admin re-check and the live audit row are still validated on every
   // request in lib/admin/impersonation.ts. Middleware only proves the cookie is
   // OURS.
-  const adminActingAs =
-    (await verifyAdminImpersonationToken(
-      req.cookies.get(ADMIN_IMPERSONATION_COOKIE)?.value,
-    )) !== null;
+  //
+  // ⛳ AND WHO IS HOLDING IT (security, 2026-09-06). "Ours" was not enough.
+  // A signature proves the cookie was minted by us; it says nothing about the
+  // browser presenting it, and this token stays valid for its full
+  // ADMIN_IMPERSONATION_MAX_AGE_SEC (2h) no matter what happens in between.
+  // Two ways that turned into an escalation, both with a genuinely signed,
+  // genuinely in-date cookie:
+  //
+  //  - REVOKED. `endAdminImpersonation` closes the audit row (`endedAt`) and
+  //    returns a cookie-clearing directive. The row close is the real
+  //    revocation and every server-side consumer honours it — but the EDGE
+  //    cannot read that row, and clearing depends on the response reaching
+  //    the browser that holds the cookie. Any surviving copy kept exempting.
+  //  - DEMOTED. An admin dropped to EDITOR / VA / BRAND keeps the cookie for
+  //    the rest of its 2h. Their account is now confined; the cookie lifted
+  //    the confinement, and `sessionIsEditor` below is computed from THEIR
+  //    token, so they walked straight into the creator product.
+  //
+  // The fix is the pattern this codebase already uses for edge authorization,
+  // not a database call the edge cannot make: `token.adminRole` is carried in
+  // the NextAuth JWT precisely so middleware can decide admin things without
+  // Prisma (lib/auth.ts — "carried so middleware.ts (edge, no Prisma) can let
+  // a partner account reach /admin at all"), and it is re-read from the row on
+  // the ~5-minute role-refresh cadence, so a demotion propagates on its own.
+  //
+  // So bind the claim to the live session, which the edge already holds:
+  //   1. the claim's `adminId` IS the signed-in user — a cookie copied to, or
+  //      left behind on, any other account exempts nothing; and
+  //   2. that user is STILL a full admin — the same `adminRole === "ADMIN"`
+  //      every server-side consumer of this cookie re-checks against the
+  //      database, and the same bar `POST /api/admin/impersonate` requires to
+  //      mint one (bare `requireAdmin()`, full admin only).
+  //
+  // What that leaves is a still-live full admin holding a revoked cookie. They
+  // keep the edge exemption until it expires — and it buys them nothing: the
+  // exemptions below only lift editor/VA/BRAND confinement, which an admin
+  // account is not subject to anyway, and the act-as swap itself is still
+  // refused server-side by the closed audit row.
+  //
+  // Cost: one extra `getToken` on requests that present a VERIFIED admin act-as
+  // cookie, and none at all on any other request — the JWT decrypt is skipped
+  // entirely when there is no claim to bind.
+  const adminImpersonationClaim = await verifyAdminImpersonationToken(
+    req.cookies.get(ADMIN_IMPERSONATION_COOKIE)?.value,
+  );
+  let adminActingAs = false;
+  if (adminImpersonationClaim) {
+    const actorToken = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+    });
+    adminActingAs =
+      (actorToken?.id as string | undefined) ===
+        adminImpersonationClaim.adminId &&
+      (actorToken?.adminRole as string | undefined) === "ADMIN";
+  }
 
   // ── "Preview as a team-member role": the previewed SEAT'S SURFACE ──────────
   // An org owner previewing an EDITOR/HEAD_EDITOR/VA seat has to be able to
@@ -512,7 +735,7 @@ export async function middleware(req: NextRequest) {
         : undefined,
     );
 
-    if (isEditor && !isPublicCalendarFeed) {
+    if (isEditor) {
       const isEditorSurface = isEditorPage || isEditorApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       // Dual-account exemption: an editor who opted INTO a creator account
@@ -529,8 +752,9 @@ export async function middleware(req: NextRequest) {
         isCreatorBootstrapApi ||
         ((isCreatorPage || isCreatorApi) && token?.isCreatorEnabled === true);
       // Org-CONTENT APIs (Resources + Courses/Recorded calls). The editor's own
-      // /editor/resources + /editor/recorded-calls pages call these; the pages
-      // themselves are inside /editor so they need no exemption. Scoping to the
+      // /editor/resources page calls these; it is inside /editor so it needs no
+      // exemption. (/editor/recorded-calls was retired on 2026-08-27 — owner:
+      // *"recorded calls get rid of"* — but /va and /brand still call these.) Scoping to the
       // editor's own org is done server-side by requireOrgLeader — this only
       // opens the edge. See lib/org/staff-content-access.ts.
       // isTeamInviteAcceptSurface: an existing editor accepting a SECOND org's
@@ -540,6 +764,18 @@ export async function middleware(req: NextRequest) {
         !isAuthApi &&
         !adminActingAs &&
         !isTeamInviteAcceptSurface &&
+        // The per-user Discord identity link (see isDiscordLinkSurface above):
+        // the ONLY writer of User.discordUserId, needed by EVERY confined
+        // editor, flagged or not. Dropping this clause 403s the editor payout
+        // gate and the onboarding Discord step into a permanent dead end.
+        !isDiscordLinkSurface &&
+        // The editor's own inbox (see isOwnNotificationsSurface above): the
+        // bell is mounted on their shell and every call it makes 403'd here.
+        !isOwnNotificationsSurface &&
+        // The reference video + its details (see isInspirationReadSurface
+        // above). Without this the editor marketplace cannot show the one
+        // thing a claim decision rests on.
+        !isInspirationReadSurface &&
         !editorCreatorExempt &&
         !isStaffOrgContentApi(pathname)
       ) {
@@ -594,7 +830,12 @@ export async function middleware(req: NextRequest) {
   //    403'd (API); anonymous page hits go to /login.
   const isVaPage = pathname === "/va" || pathname.startsWith("/va/");
   const isVaApi = pathname.startsWith("/api/va");
-  // The public ICS feed (isPublicCalendarFeed, defined above) bypasses the VA
+  // There is NO public bypass of the VA gate any more: the ICS feed and the
+  // whole in-app warmup product it fed were deleted (see the tombstone above),
+  // and production's leftover `!isPublicCalendarFeed` guard came across in the
+  // 2026-08-26 catch-up merge referencing a name that no longer exists. Dropping
+  // the guard rather than restoring the name is the strictly safer resolution and
+  // the one the tombstone asks for. The old comment continued:
   // blanket for its EXACT GET path only — token-authed in the route.
   {
     const token = await getToken({
@@ -612,7 +853,7 @@ export async function middleware(req: NextRequest) {
         : undefined,
     );
 
-    if (isVa && !isPublicCalendarFeed) {
+    if (isVa) {
       const isVaSurface = isVaPage || isVaApi;
       const isAuthApi = pathname.startsWith("/api/auth");
       // Dual-account exemption (mirrors the editor block): a VA who opted INTO a
@@ -632,6 +873,8 @@ export async function middleware(req: NextRequest) {
         !isVaSurface &&
         !isAuthApi &&
         !adminActingAs &&
+        // Same identity-link exemption as the editor block above.
+        !isDiscordLinkSurface &&
         !vaCreatorExempt &&
         !isStaffOrgContentApi(pathname)
       ) {
@@ -640,7 +883,7 @@ export async function middleware(req: NextRequest) {
         }
         return NextResponse.redirect(new URL("/va", req.url));
       }
-    } else if (!isPublicCalendarFeed && (isVaPage || isVaApi)) {
+    } else if (isVaPage || isVaApi) {
       // Non-VA reaching the VA surface. An owner previewing a VA seat (verified
       // above) is admitted here — that IS the feature.
       if (!adminActingAs && !previewingVaSeat) {
@@ -759,12 +1002,82 @@ export async function middleware(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // Logged in but not an admin — redirect to dashboard (page) or 403 (API)
-    if ((token.adminRole as string | undefined) !== "ADMIN") {
+    // ── THE ONE WAY OUT, WHICH THIS WALL USED TO BLOCK (2026-09-06) ────────
+    //
+    // ⛔ A DEMOTED ADMIN WAS TRAPPED IMPERSONATING SOMEBODY, PERMANENTLY.
+    // `app/api/admin/impersonate/exit/route.ts` says in its own docblock that
+    // it is *"Deliberately NOT requireAdmin: an admin demoted mid-session must
+    // still be able to clear the cookie"* — and this coarse wall 403'd it
+    // before the handler was ever reached, so that intent was dead text.
+    // Measured on the QA lane with a refreshed JWT carrying adminRole USER and
+    // zero grants:
+    //
+    //   POST /api/admin/impersonate/exit   -> 403 {"error":"Forbidden"}
+    //   POST /api/auth/clear-impersonation -> 200, but it deletes only
+    //                                         `rc_impersonate`, never
+    //                                         `admin_impersonation`
+    //   AdminImpersonationSession.endedAt   -> NULL, and nothing can close it
+    //
+    // So the browser keeps a cookie the person cannot clear and the audit row
+    // stays LIVE forever — the record says they are still acting as someone
+    // else, which is worse than useless in an audit table.
+    //
+    // Safe to admit, checked against the handler rather than assumed: it
+    // requires a logged-in session (401 otherwise), resolves `userId` from that
+    // session, and passes ONLY that id to `endAdminImpersonation`. It reads no
+    // id from the request, grants nothing, and can end nobody else's session.
+    // The claim it clears had already stopped validating at demotion, so this
+    // is cookie hygiene and audit hygiene, not an authority.
+    //
+    // ⚠️ WHOLE PATH, POST ONLY. The sibling `/api/admin/impersonate` (the START)
+    // must stay walled — that one IS an authority — and nothing deeper inherits.
+    const isImpersonationExit =
+      req.method === "POST" && pathname === "/api/admin/impersonate/exit";
+
+    // Logged in but not an admin — redirect to dashboard (page) or 403 (API).
+    //
+    // A SCOPED admin (a partner: adminRole is still USER, but the row carries
+    // capabilities — lib/admin/capabilities.ts) passes THIS wall and no other.
+    // This is a coarse "may reach the admin surface at all" gate, deliberately
+    // not an authorisation decision: every /api/admin route re-checks with
+    // `requireAdmin()` (full admin) or `requireAdmin(CAPABILITY)` against the
+    // database, so a route that did not opt in still 403s for them.
+    if (
+      !isImpersonationExit &&
+      (token.adminRole as string | undefined) !== "ADMIN" &&
+      !hasAnyAdminGrant(token.adminCapabilities)
+    ) {
       if (isAdminPage) {
         return NextResponse.redirect(new URL("/dashboard", req.url));
       }
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    /**
+     * ── WALL 1: PER-PAGE, for a SCOPED admin (owner 2026-08-27) ─────────────
+     * Owner: *"pages as a higher level thing in case I dont want some admins to
+     * see certain pages entirely"*.
+     *
+     * Before this, ANY holder of ANY capability could type
+     * /admin/escrow/<brandId> and load the break-glass adjustment UI. The
+     * writes 403'd, but the shell rendered, and that is exactly the thing the
+     * owner asked to be able to switch off.
+     *
+     * DENIAL-ONLY, and the token is a HINT, never authority: a page that gets
+     * past here still has its own server guard (app/admin/escrow/layout.tsx)
+     * and every route behind it re-reads the row. An UNCLAIMED /admin path
+     * (`adminSurfaceForPath` → null) denies, so a new standalone admin page
+     * ships full-admin-only rather than open.
+     *
+     * `/api/admin` deliberately gets NO path→surface rule here — the routes are
+     * the authority and they are gated one by one.
+     */
+    if (isAdminPage && (token.adminRole as string | undefined) !== "ADMIN") {
+      const surface = adminSurfaceForPath(pathname);
+      const allowed = grantedSurfaces(token.adminCapabilities);
+      if (pathname !== "/admin" && (surface === null || !allowed.includes(surface))) {
+        return NextResponse.redirect(new URL("/admin", req.url));
+      }
     }
   }
 
@@ -785,12 +1098,44 @@ export async function middleware(req: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Match all request paths except:
-     * - _next/static (static files)
-     * - _next/image (image optimization)
-     * - favicon.ico, icon.png (browser icons)
-     * - public assets
+     * Match all request paths except genuine static assets:
+     * - _next/static (build output) and _next/image (the image optimizer)
+     * - the public/ asset DIRECTORIES (features, fonts, images, models, slider)
+     * - any SINGLE-SEGMENT dotted path — the files sitting at the root of
+     *   public/: favicon.ico, icon.png, robots.txt, og-image.png, the logos…
+     *
+     * ⚠️ SECURITY — an asset exclusion must NEVER span a "/". This read
+     * `.*\\.(?:svg|png|jpg|jpeg|gif|webp|woff2?|ttf|otf|eot)$`, and in a JS
+     * regex "." matches "/" as well, so the lookahead swallowed WHOLE PATHS:
+     * /campaigns/x.png, /posts/x.png, /editor/x.png, /va/x.png,
+     * /brand/creators/x.png, /admin/anything.png and /api/admin/x.png never
+     * entered this middleware. Next still routed them to the real dynamic
+     * pages (a dynamic segment matches any non-slash string, dots included),
+     * and middleware is the ONLY server-side gate those pages have — their
+     * layouts are "use client" defence-in-depth. So appending ".png" to a URL
+     * skipped, in one move: the anonymous-visitor wall on creator pages, the
+     * editor and VA confinement, the brand and admin walls, the read-only
+     * impersonation non-GET wall, and the CSP header. Any control added to
+     * this file later inherited the hole for free — that is the class, not the
+     * single route.
+     *
+     * ⚠️ `fonts/` IS IN THE CARVE-OUT FOR A REASON, and it must stay. Without
+     * it this matcher runs the full auth/confinement chain on
+     * `/fonts/*.woff2`, and the editor-confinement rule 307s the request to an
+     * HTML page. The browser then reports "Failed to decode downloaded font" —
+     * a message that names the font and says nothing about middleware, so it
+     * reads as a corrupt file. Caught with the Urdu Nastaliq face
+     * (app/globals.css): `curl` fetched it 200 while the real page got a 307,
+     * because the redirect is cookie-dependent. A static font in /public is
+     * never a protected resource. It is a DIRECTORY carve-out now, not an
+     * extension rule, so it cannot swallow a path the way the old one did.
+     *
+     * `[^/]+\\.[^/]+$` cannot cross a segment boundary, and the directory
+     * carve-outs are literal prefixes of public/ folders that have no route in
+     * app/. Both halves are pinned by
+     * __tests__/middleware-matcher-asset-bypass.test.ts, which also fails if an
+     * app route is ever added under one of those directory names.
      */
-    "/((?!_next/static|_next/image|favicon\\.ico|icon\\.png|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|features/|fonts/|images/|models/|slider/|[^/]+\\.[^/]+$).*)",
   ],
 };

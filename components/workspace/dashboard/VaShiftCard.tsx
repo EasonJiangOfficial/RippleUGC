@@ -3,7 +3,6 @@ import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
 import { useEffect, useState } from "react";
 import { CalendarClock, Coffee, Send } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 
 interface ShiftBreak {
   start: string;
@@ -24,6 +23,10 @@ interface Shift {
  * Read-only "Your shift" card for the VA dashboard (Inc 5, §2.4). Shows the
  * admin-set timezone + hours + breaks. The VA cannot edit their shift here —
  * "Request change" only NOTIFIES admins. MONEY-FREE (hours only, no pay).
+ *
+ * V2.1: hours are a figure, so they are set in the mono data voice; the amber
+ * that used to tint this card is gone (warn is a status, not an identity —
+ * one pigment, and shift hours are not a warning).
  */
 export function VaShiftCard() {
   const [shift, setShift] = useState<Shift | null>(null);
@@ -75,32 +78,32 @@ export function VaShiftCard() {
 
   if (loading) {
     return (
-      <GlassCard>
-        <div className="flex items-center gap-2 text-sm text-[var(--glass-text-muted)]">
+      <section className="surface-card p-5">
+        <div className="flex items-center gap-2 text-body-sm text-themed-muted">
           <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} /> Loading your shift…
         </div>
-      </GlassCard>
+      </section>
     );
   }
 
   if (!shift) {
     return (
-      <GlassCard>
-        <p className="text-sm text-[var(--glass-text-muted)]">
-          {error ?? "No shift set yet — your admin will configure your hours."}
+      <section className="surface-card p-5">
+        <p className="text-body-sm text-themed-muted">
+          {error ?? "No shift set yet. Your admin will configure your hours."}
         </p>
-      </GlassCard>
+      </section>
     );
   }
 
   return (
-    <GlassCard>
+    <section className="surface-card p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-2">
           <CalendarClock className="h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
           <h2 className="text-base font-semibold text-themed">Your shift</h2>
         </div>
-        <span className="text-xs text-[var(--glass-text-dim)]">{shift.timezone}</span>
+        <span className="font-mono text-micro uppercase text-themed-muted">{shift.timezone}</span>
       </div>
 
       <div className="mt-3 flex items-baseline gap-2">
@@ -108,15 +111,15 @@ export function VaShiftCard() {
           {shift.start} – {shift.end}
         </span>
         {shift.isDefault && (
-          <span className="text-xs text-[var(--glass-text-dim)]">(default hours)</span>
+          <span className="text-body-sm text-themed-dim">(default hours)</span>
         )}
       </div>
 
       {shift.breaks.length > 0 && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--glass-text-muted)]">
-          <Coffee className="h-4 w-4" aria-hidden />
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-body-sm text-themed-muted">
+          <Coffee className="h-4 w-4 shrink-0" aria-hidden />
           {shift.breaks.map((b, i) => (
-            <span key={i} className="tabular-nums">
+            <span key={i} className="font-mono text-mono-data tabular-nums">
               {b.start}–{b.end}
               {i < shift.breaks.length - 1 ? "," : ""}
             </span>
@@ -124,8 +127,16 @@ export function VaShiftCard() {
         </div>
       )}
 
-      <p className="mt-2 text-xs text-[var(--glass-text-dim)]">
-        Warmup window: {shift.prePostScrollMin} min before each post,{" "}
+      {/*
+        TOMBSTONE (2026-08-08): this read "Warmup window: N min before each post,
+        M min after" — the PRE/POST `VaWarmupTask` block that used to be minted
+        around every slot. The in-app warmup product is deleted, but the two
+        VaProfile minutes are NOT: they still shape the posting grid's slot
+        spacing and the VA's shift capacity (lib/va/schedule/*), so the label is
+        re-worded to say what they actually do now.
+      */}
+      <p className="mt-3 text-body-sm text-themed-dim">
+        Slot padding: {shift.prePostScrollMin} min before each post,{" "}
         {shift.postPostScrollMin} min after.
       </p>
 
@@ -153,7 +164,7 @@ export function VaShiftCard() {
               {requesting ? (
                 <RippleLoader variant="inline" hideLabel color="current" label="Loading" size={16} />
               ) : (
-                <Send className="h-4 w-4" />
+                <Send className="h-4 w-4" aria-hidden />
               )}
               Send request
             </button>
@@ -161,12 +172,12 @@ export function VaShiftCard() {
               type="button"
               disabled={requesting}
               onClick={() => setOpen(false)}
-              className="rounded-lg px-3 py-1.5 text-sm text-[var(--glass-text-muted)] hover:text-themed disabled:opacity-50"
+              className="glass-button inline-flex h-9 items-center px-4 text-body-sm text-themed-muted hover:text-themed disabled:opacity-50"
             >
               Cancel
             </button>
           </div>
-          {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
+          {error && <p className="text-body-sm text-[var(--color-danger)]">{error}</p>}
         </div>
       ) : (
         <button
@@ -177,6 +188,6 @@ export function VaShiftCard() {
           Request a change
         </button>
       )}
-    </GlassCard>
+    </section>
   );
 }

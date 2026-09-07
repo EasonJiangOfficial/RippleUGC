@@ -22,6 +22,16 @@ const mockEscrowAccountFindUnique = vi.hoisted(() =>
   ),
 );
 const mockEscrowReservationCount = vi.hoisted(() => vi.fn(async () => 0));
+// D-5: the editor-money arm of the same shared guard. Zero here so these escrow
+// cases stay about escrow; the arm's own behaviour lives in
+// lib/__tests__/user-delete-editor-earnings.test.ts.
+const mockEditorEarningCount = vi.hoisted(() => vi.fn(async () => 0));
+const mockEditorWithdrawalRequestCount = vi.hoisted(() => vi.fn(async () => 0));
+// RUGC-B-P1-03: the creator-side OUTSTANDING-editing-job arm of the same shared
+// guard. Zero for the same reason as the two above — these cases are about
+// escrow. Its own behaviour lives in
+// app/api/user/delete/__tests__/creator-edit-earnings-order.test.ts.
+const mockEditRequestCount = vi.hoisted(() => vi.fn(async () => 0));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -29,6 +39,9 @@ vi.mock("@/lib/prisma", () => ({
     payCycleFunding: { count: mockPayCycleFundingCount },
     escrowAccount: { findUnique: mockEscrowAccountFindUnique },
     escrowReservation: { count: mockEscrowReservationCount },
+    editorEarning: { count: mockEditorEarningCount },
+    editorWithdrawalRequest: { count: mockEditorWithdrawalRequestCount },
+    editRequest: { count: mockEditRequestCount },
   },
 }));
 
@@ -40,6 +53,8 @@ beforeEach(() => {
   mockPayCycleFundingCount.mockResolvedValue(0);
   mockEscrowAccountFindUnique.mockResolvedValue(null);
   mockEscrowReservationCount.mockResolvedValue(0);
+  mockEditorEarningCount.mockResolvedValue(0);
+  mockEditorWithdrawalRequestCount.mockResolvedValue(0);
 });
 
 describe("P0 #14b (C3, H6): deleteUserPreservingFinancials' in-flight guard now covers escrow (U3 round 2 fix)", () => {

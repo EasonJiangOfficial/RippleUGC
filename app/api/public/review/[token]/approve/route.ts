@@ -29,7 +29,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getClientIp, checkRateLimit } from "@/lib/rate-limit";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { MAX_REJECT_REASON_LENGTH } from "@/lib/messaging/decision";
 import { resolveReviewLink } from "@/lib/review-link/resolve";
 import { applyReviewLinkDecision } from "@/lib/review-link/actions";
@@ -139,7 +139,7 @@ async function approveHandler(
   );
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "public/review/[token]/approve POST",
   approveHandler,
 );

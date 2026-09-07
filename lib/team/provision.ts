@@ -37,6 +37,7 @@ import { defaultEmailOnCreatorAlertsForRole } from "@/lib/team/manage";
 import {
   findCrossOrgConfinedSeat,
   isConfinedStaffRole,
+  preserveCreatorAccess,
 } from "@/lib/team/seat-conflict";
 import {
   sendTeamCredentialsEmail,
@@ -260,6 +261,12 @@ export async function inviteTeamMember(
       if (isUniqueViolation(err)) return { status: "conflict" };
       throw err;
     }
+
+    // A confined seat (VA/EDITOR/HEAD_EDITOR) would otherwise lock an existing
+    // CREATOR out of their own account via the middleware confinement — see
+    // preserveCreatorAccess in lib/team/seat-conflict.ts. Runs AFTER the seat
+    // exists so we never widen an account whose seat failed to create.
+    await preserveCreatorAccess(prisma, existingUser.id, role);
 
     const emailDelivered = await sendTeamEmail(() =>
       sendTeamAddedEmail({ to: existingUser.email, orgId, orgName, orgKind }),

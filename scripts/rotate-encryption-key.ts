@@ -232,7 +232,7 @@ export const CIPHERTEXT_TARGETS: CiphertextTarget[] = [
   {
     model: "connectedAccount",
     columns: [
-      "accessToken", // NOT NULL
+      "accessToken", // empty string is a valid stored state (partner handles)
       "refreshToken",
       "pageAccessToken",
       "browserCookies",

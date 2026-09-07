@@ -13,20 +13,26 @@ export function isReviewer(adminRole: string | null | undefined): boolean {
   return adminRole === "REVIEWER";
 }
 
-/**
- * Backwards-compat shim for the pre-redesign PlannerSlideout.
+/*
+ * HISTORY — there is deliberately no `canPostForUser` here any more.
  *
- * The "Coming Soon" posting gate was removed when each platform's publish
- * permission was approved; posting is enabled for everyone now. The shim
- * lets the older slideout component keep its call site without re-introducing
- * the gating logic. Returns true unconditionally.
+ * A user-level posting gate once hid scheduling behind a disabled "Schedule
+ * Post (Coming Soon)" button while Meta `instagram_business_content_publish`
+ * and TikTok `video.publish` were in App Review. Every one of those
+ * permissions was approved, so the gate was reduced to a back-compat shim
+ * whose entire body was `return true;` — which made the PlannerSlideout's
+ * disabled arm unreachable dead code that still SHIPPED the words "Coming
+ * Soon" to users. Owner directive 2026-08-08 ("in v2 remove coming soon from
+ * everything") retired both: the shim and its one call site are gone.
+ *
+ * Read this before adding anything like it back. Posting is enabled for
+ * everyone; provider selection (direct Meta/TikTok vs Post for Me) is decided
+ * per CONNECTED ACCOUNT at OAuth-connect time and re-read from
+ * `ConnectedAccount.provider` on every publish — see lib/providers/README.md.
+ * A client-side role/email check is not how that decision is made, and a
+ * disabled submit button with no explanation is exactly the dead end this
+ * repo keeps having to delete.
  */
-export function canPostForUser(
-  _adminRole: string | null | undefined,
-  _email?: string | null,
-): boolean {
-  return true;
-}
 
 /**
  * Backwards-compat shim for the pre-redesign PlannerSlideout.
@@ -52,35 +58,28 @@ export const PLANNER_OPTIMISTIC_DRAFTS: boolean =
   process.env.PLANNER_OPTIMISTIC_DRAFTS !== "false";
 
 /**
- * Warm-up / engagement browser-bot automation.
+ * TOMBSTONE (2026-08-08) — `WARMUP_FEATURE_ENABLED` LIVED HERE.
  *
- * SHELVED (2026-06): the headless-browser engagement bot (likes / follows /
- * comments / views via Patchright Chromium) is the highest account-ban-risk
- * surface in the product — exactly the "inauthentic automated behavior"
- * platforms suspend for. Owner decision 2026-07-12: VAs do warmups by hand
- * instead of a bot — see `lib/va/warmup-queue.ts` for the human replacement.
+ * It was the single kill-switch for the in-app warmup product's BOT layer: a
+ * headless-Patchright browser that liked / followed / commented / scrolled on a
+ * creator's IG + TikTok accounts around each publish. Shelved 2026-06 because it
+ * was the highest account-ban-risk surface in the product ("inauthentic
+ * automated behavior" is exactly what platforms suspend for); its ENGINE was
+ * deleted 2026-07-12; the flag, the gates it fed (`isWarmupEligibleAccount`,
+ * `shouldScheduleWarmupAtCreation`), the `warmup-session` queue, the
+ * `ConnectedAccount.autoWarmup` / `browserCookies` columns and the
+ * `ScheduledPost.warmupScheduled` column all went 2026-08-08, along with the
+ * human VA warmup queue and its paid add-on.
  *
- *   - backend: `isWarmupEligibleAccount` returns false while this flag is
- *     off, so the creation route never marks a post warmup-scheduled.
- *   - API: the auto-warmup enable route rejects while this is false.
- *   - UI: the per-account toggle is greyed out; the /engagement page
- *     redirects to the dashboard.
+ * The flag defaulted OFF and was never turned on in production. `heartbeat-
+ * staleness.ts` used to read it to suppress the `engagement-bot` heartbeat; that
+ * suppression is now unconditional. `WARMUP_FEATURE_ENABLED` can be removed from
+ * the environment — nothing reads it.
  *
- * Tier B cleanup (this commit) went further and DELETED the bot engine
- * (`lib/engagement/warmup-bot.ts`, `fingerprint.ts`, `humanize.ts`,
- * `instagram-bot.ts`, `tiktok-bot.ts`, `comments.ts`), the engagement worker
- * + its BullMQ consumer, and every route that only existed to feed the bot
- * (`/api/engagement/warmup*`, `/api/accounts/[id]/engagement`,
- * `/api/accounts/[id]/proxy`, `/api/engagement/session(s)`,
- * `/api/engagement/link-popup`). Flipping this flag back to `true` no
- * longer restores the feature by itself — restoring the bot now requires
- * reverting the Tier B strip commit (or re-implementing the engine) IN
- * ADDITION to flipping this flag. Schema fields (`autoWarmup`, `proxyUrl`,
- * `fingerprintSeed`, `recordWarmup`, `warmupScheduled`, `recordingUrl`) were
- * deliberately left in place so a revert has somewhere to write.
+ * "Warmup" now means the PARTNER'S PHONE FARM (external fulfilment, billed with
+ * the post on the premium credit rail). It has no flag and no code here. See the
+ * full tombstone in lib/posts/warmup-gate.ts before adding anything back.
  */
-export const WARMUP_FEATURE_ENABLED: boolean =
-  process.env.WARMUP_FEATURE_ENABLED === "true";
 
 /**
  * Stripe Connect creator payouts are now controlled by a DB-backed admin toggle
@@ -166,8 +165,8 @@ export const REFERRAL_PROGRAM_ENABLED: boolean =
  * Lives here (not in worker/) so `app/api/inspiration/ask/route.ts` can
  * import it directly — the repo rule is "never import worker code into the
  * Next.js app", and this file is the shared, both-sides-safe home for
- * exactly that kind of flag (see WARMUP_FEATURE_ENABLED above for the same
- * pattern).
+ * exactly that kind of flag (the retired WARMUP_FEATURE_ENABLED tombstoned
+ * above followed the same pattern).
  *
  * Wired at two seams so the feature fails FAST instead of silently:
  *   - API: `POST /api/inspiration/ask` returns 503 before creating a

@@ -21,7 +21,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { endAdminImpersonation } from "@/lib/admin/impersonation";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler() {
   const session = await getServerSession(authOptions);
@@ -39,4 +39,4 @@ async function postHandler() {
   return res;
 }
 
-export const POST = withJsonErrorBoundary("admin/impersonate/exit POST", postHandler);
+export const POST = routeHandler("admin/impersonate/exit POST", postHandler);

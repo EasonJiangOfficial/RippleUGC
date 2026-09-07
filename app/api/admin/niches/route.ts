@@ -7,7 +7,18 @@
  * DELETE /api/admin/niches — delete a niche
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/admin-auth";
+import { requireAdminAny } from "@/lib/admin-auth";
+import type { AdminGrant } from "@/lib/admin/surfaces";
+
+/**
+ * SHARED ROUTE — read by the UGC Deals tab AND the Inspiration tab, so gating
+ * it on one grant would make the other tab unusable for the admin who
+ * legitimately holds it. ANY-of, never all-of.
+ */
+const NICHES_GRANTS: readonly AdminGrant[] = [
+  "page:campaigns",
+  "page:inspiration-content",
+];
 import {
   listNiches,
   createNiche,
@@ -19,7 +30,7 @@ import {
 } from "@/lib/inspiration/niches";
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdminAny(NICHES_GRANTS);
   if (error) return error;
 
   const niches = await listNiches();
@@ -27,7 +38,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdminAny(NICHES_GRANTS);
   if (error) return error;
 
   let body: unknown;
@@ -61,7 +72,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdminAny(NICHES_GRANTS);
   if (error) return error;
 
   let body: unknown;
@@ -98,7 +109,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdminAny(NICHES_GRANTS);
   if (error) return error;
 
   let body: unknown;

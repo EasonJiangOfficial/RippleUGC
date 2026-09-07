@@ -3,6 +3,11 @@ import { loginAsBrand } from "../helpers/auth";
 
 // Smoke-test the /brand/payments page — tab navigation and the Pay Now
 // modal opening (if any payments exist). Doesn't submit the modal.
+//
+// The tab strip is components/ui/Tabs now (Ripple V2.1), so the two tabs
+// carry role="tab" inside a role="tablist" rather than the bare role="button"
+// the hand-rolled strip had. Querying by the tab role is the same assertion,
+// only stronger: it also pins the a11y contract the primitive introduced.
 test.describe("Brand payments page", () => {
   test.beforeEach(async ({ page }) => {
     await loginAsBrand(page);
@@ -11,10 +16,10 @@ test.describe("Brand payments page", () => {
 
   test("shows Pay Cycles and Payments tabs", async ({ page }) => {
     await expect(
-      page.getByRole("button", { name: "Pay Cycles", exact: true }),
+      page.getByRole("tab", { name: "Pay Cycles", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
     await expect(
-      page.getByRole("button", { name: "Payments", exact: true }),
+      page.getByRole("tab", { name: "Payments", exact: true }),
     ).toBeVisible();
   });
 
@@ -22,11 +27,11 @@ test.describe("Brand payments page", () => {
     page,
   }) => {
     await expect(
-      page.getByRole("button", { name: "Pay Cycles", exact: true }),
+      page.getByRole("tab", { name: "Pay Cycles", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
 
     await page
-      .getByRole("button", { name: "Payments", exact: true })
+      .getByRole("tab", { name: "Payments", exact: true })
       .click();
 
     // Either the table renders (with status column headers / amount column)
@@ -44,7 +49,7 @@ test.describe("Brand payments page", () => {
     page,
   }) => {
     await page
-      .getByRole("button", { name: "Payments", exact: true })
+      .getByRole("tab", { name: "Payments", exact: true })
       .click();
 
     // Wait for the tab content to settle
@@ -91,11 +96,11 @@ test.describe("Brand payments page", () => {
   test("switching between Pay Cycles and Payments tabs changes content", async ({
     page,
   }) => {
-    const payCyclesTab = page.getByRole("button", {
+    const payCyclesTab = page.getByRole("tab", {
       name: "Pay Cycles",
       exact: true,
     });
-    const paymentsTab = page.getByRole("button", {
+    const paymentsTab = page.getByRole("tab", {
       name: "Payments",
       exact: true,
     });

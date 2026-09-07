@@ -21,6 +21,7 @@ import {
   DashboardTikTokBusinessNotice,
   TikTokBusinessReconnectNotice,
 } from "@/components/accounts/TikTokBusinessReconnectNotice";
+import { needsTikTokBusinessReconnect } from "@/lib/providers/pfm-tiktok-business";
 
 let userRow: Record<string, boolean>;
 let accounts: unknown[];
@@ -117,6 +118,54 @@ describe("TikTokBusinessReconnectBanner", () => {
     first.unmount();
     render(<TikTokBusinessReconnectBanner />);
     await waitFor(() => expect(screen.queryByTestId(BANNER)).toBeNull());
+  });
+});
+
+/**
+ * The chain, end to end: a stored row → the server's real predicate → the
+ * flag on /api/accounts → what the creator actually sees.
+ *
+ * These do NOT hand-write `needsTikTokBusinessReconnect`. The owner's report
+ * (2026-09-03) was that a creator who had just connected saw the banner, and
+ * the break was in the STORED slug, one layer below the boolean the other
+ * tests above assert on. Wiring the real predicate in is what makes that
+ * layer visible from here.
+ */
+describe("banner ← the real server predicate ← the stored row", () => {
+  function apiRow(
+    id: string,
+    username: string,
+    providerPlatformSlug: string | null,
+  ) {
+    return {
+      id,
+      platform: "TIKTOK",
+      username,
+      needsTikTokBusinessReconnect: needsTikTokBusinessReconnect({
+        platform: "TIKTOK",
+        provider: "POST_FOR_ME",
+        providerPlatformSlug,
+      }),
+    };
+  }
+
+  it("a creator who just connected on the Business rail sees NOTHING", async () => {
+    accounts = [apiRow("fresh", "brand_new", "tiktok_business")];
+    render(<TikTokBusinessReconnectBanner />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(screen.queryByTestId(BANNER)).toBeNull();
+  });
+
+  it("a legacy row (slug written before the column existed) still sees it", async () => {
+    accounts = [apiRow("legacy", "old_hand", null)];
+    render(<TikTokBusinessReconnectBanner />);
+    expect(await screen.findByTestId(BANNER)).toBeTruthy();
+  });
+
+  it("a row explicitly stored as the old `tiktok` slug still sees it", async () => {
+    accounts = [apiRow("legacy2", "old_hand2", "tiktok")];
+    render(<TikTokBusinessReconnectBanner />);
+    expect(await screen.findByTestId(BANNER)).toBeTruthy();
   });
 });
 

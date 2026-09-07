@@ -35,7 +35,6 @@ import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getMarketplaceAbout } from "@/lib/marketplace/public-about";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import {
-  TRACKER_MEMBERSHIP_SELECT,
   trackerFieldsFromRow,
   type TrackerFieldsPayload,
 } from "@/lib/org/tracker";
@@ -53,6 +52,7 @@ import {
 import { aggregateMembers } from "../dashboard/aggregate";
 import { orgVisibleAccountWhere } from "@/lib/brand/member-visibility";
 import { collapseLiveAccountCards } from "@/lib/accounts/collapse-live-cards";
+import { COMMUNITY_ROSTER_MEMBERSHIP_SELECT } from "@/lib/org/roster-query";
 
 /** An empty tracker payload for a member with no tracker data set. */
 const EMPTY_TRACKER: TrackerFieldsPayload = {
@@ -62,30 +62,6 @@ const EMPTY_TRACKER: TrackerFieldsPayload = {
   notes: null,
   phase: null,
 };
-
-/**
- * The membership `select` for the roster read: the join date, portfolio URL,
- * the org-assigned status relation, and the tracker columns + phase relation —
- * all riding ONE query (no N+1). Uses `select` (NOT `include`), so the scalar
- * tracker columns are named explicitly. Exported so a query-shape test can
- * validate it against the REAL generated Prisma client (mirror-check that this
- * side stays correct).
- *
- * `joinedAt` is here because the shared canonical RANKING breaks ties on it
- * (lib/org/creator-sort.ts). Without it this roster's equal-views/equal-videos
- * members fell back to input order and could rank differently from the brand
- * table given identical data.
- */
-export const COMMUNITY_ROSTER_MEMBERSHIP_SELECT = {
-  creatorId: true,
-  joinedAt: true,
-  portfolioUrl: true,
-  // Org-assigned member status — included in the SAME membership read
-  // (no extra query, no N+1).
-  status: { select: { id: true, label: true, color: true } },
-  // Org progress-tracker fields — ride the SAME membership read too.
-  ...TRACKER_MEMBERSHIP_SELECT,
-} as const;
 
 /** One connected-account handle chip on a creator card (shared shape). */
 export type CommunityCreatorAccount = OrgRosterAccount;

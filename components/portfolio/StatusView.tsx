@@ -277,7 +277,7 @@ function StatusBody({
           </h2>
           <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
             Add or remove videos, change your brands, update your niches,
-            handles and other details — then rebuild your site.
+            handles and other details, then rebuild your site.
           </p>
           <Link
             href={`/portfolio-maker/edit?token=${encodeURIComponent(token)}&id=${encodeURIComponent(portfolio.id)}`}
@@ -399,7 +399,7 @@ function ClaimCard({
       </h2>
       <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
         Connect this portfolio to your Ripple account so you can manage it when
-        signed in — no magic link needed.
+        signed in, no magic link needed.
       </p>
 
       {status === "authenticated" ? (
@@ -498,13 +498,13 @@ function BuildLogPanel({
   return (
     <div>
       {failed && phaseSummary && (
-        <div className="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">
-          <p className="font-semibold text-red-400">{phaseSummary.title}</p>
+        <div className="mb-3 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm">
+          <p className="font-semibold text-[var(--color-danger)]">{phaseSummary.title}</p>
           <p className="mt-0.5 text-[13px] text-[var(--glass-text-muted)]">
             {phaseSummary.body}
           </p>
           {phase && (
-            <p className="mt-1 text-[11px] uppercase tracking-wide text-red-400/70">
+            <p className="mt-1 text-[11px] uppercase tracking-wide text-[color-mix(in_srgb,var(--color-danger)_70%,transparent)]">
               phase: {phase}
             </p>
           )}

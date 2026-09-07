@@ -20,6 +20,8 @@ import {
   Check,
   X,
   Send,
+  CalendarClock,
+  ShieldCheck,
 } from "lucide-react";
 import {
   SettingField,
@@ -28,6 +30,10 @@ import {
 } from "./AdminUI";
 import { AdminSectionHeader } from "./AdminSectionHeader";
 import { AdminToggle } from "./AdminPrimitives";
+import { DiscordTrendingFeedSettings } from "@/components/alerts/DiscordTrendingFeedSettings";
+import { AdminDiscordHealthCard } from "./AdminDiscordHealthCard";
+import { ToastProvider } from "@/lib/toast-context";
+import { ToastWrapper } from "@/components/ui/ToastWrapper";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -170,7 +176,7 @@ function BrandBillingSettingsGroup({
     const amount = brand.seatCount * seatPrice;
     if (amount <= 0) {
       setInvoiceResult(
-        "Error: Cannot send invoice — amount is $0. Check seat count and per-seat price.",
+        "Error: Cannot send invoice. Amount is $0. Check seat count and per-seat price.",
       );
       return;
     }
@@ -421,6 +427,155 @@ function BrandBillingSettingsGroup({
           </div>
         )}
       </div>
+    </SettingsGroup>
+  );
+}
+
+// ─── Creator onboarding — the forced partner-call booking link ───────────────
+
+interface CreatorOnboardingSettingsGroupProps {
+  settingsForm: SiteSettingsData;
+  onSetSettingsForm: (form: SiteSettingsData) => void;
+}
+
+/**
+ * The booking link a PRO/MAX creator is pushed to after they create a campaign
+ * (owner directive 2026-08-08). On those plans a scheduled post is published by
+ * a HUMAN (lib/plan/publish-routing.ts), so a Ripple partner has to get on a
+ * call and attach the creator's accounts first.
+ *
+ * ⚠️ THIS IS NOT `brandCalendlyUrl`, and it is a separate group on purpose so
+ * nobody edits one thinking they are editing the other. That field books a
+ * BRAND demo and lives with brand invoicing; this one books an operations call
+ * with a paying creator.
+ *
+ * BLANKING THIS FIELD TURNS THE GATE OFF, it does not break it: with no URL the
+ * onboarding step is skipped entirely rather than blocking anyone (see
+ * lib/creator/partner-call.ts). That is the intended kill switch, and the hint
+ * says so, because an admin clearing a field should know whether they are
+ * disabling a feature or stranding users behind it.
+ *
+ * Same inline PATCH-just-this-field behaviour as the brand billing group above,
+ * for the same reason: it must be correctable without being blocked by
+ * unrelated unsaved edits elsewhere on the tab.
+ */
+function CreatorOnboardingSettingsGroup({
+  settingsForm,
+  onSetSettingsForm,
+}: CreatorOnboardingSettingsGroupProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const bookingUrl = settingsForm.partnerCallBookingUrl ?? "";
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ partnerCallBookingUrl: draft || null }),
+      });
+      if (res.ok) {
+        onSetSettingsForm({
+          ...settingsForm,
+          partnerCallBookingUrl: draft || null,
+        });
+        setEditing(false);
+      } else {
+        // The brand-billing group above swallows failures silently. That was
+        // survivable there (a wrong seat price is visible on the next invoice);
+        // here a rejected URL that appears to save would leave the admin
+        // believing the gate is live when it is off.
+        setError("Couldn't save that link. It must start with http:// or https://.");
+      }
+    } catch {
+      setError("Couldn't save that link. Check your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SettingsGroup
+      icon={CalendarClock}
+      iconBg="bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)]"
+      iconColor="text-[var(--color-primary)]"
+      title="Creator onboarding"
+      hint="Partner call booking link. Clearing it turns the forced step off."
+    >
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-sm font-medium text-themed">Partner call booking link</p>
+          <p className="text-xs text-themed-muted">
+            Where PRO and MAX creators are sent to book the call that attaches
+            their accounts. Not the brand demo link.
+          </p>
+        </div>
+        {editing ? (
+          <div className="flex items-center gap-2">
+            <input
+              type="url"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="https://calendar.app.google/..."
+              className="w-64 rounded-lg border border-themed bg-[var(--surface-secondary)] h-8 px-2 text-sm text-themed"
+              autoFocus
+            />
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              aria-label="Save partner call booking link"
+              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)] transition-colors disabled:opacity-50"
+            >
+              <Check className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => {
+                setEditing(false);
+                setError(null);
+              }}
+              aria-label="Cancel partner call booking link edit"
+              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-danger)_15%,transparent)] text-[var(--color-danger)] transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-themed truncate max-w-[200px]">
+              {bookingUrl || "Not set"}
+            </span>
+            <button
+              onClick={() => {
+                setDraft(bookingUrl);
+                setError(null);
+                setEditing(true);
+              }}
+              aria-label="Edit partner call booking link"
+              className="p-1.5 rounded-lg hover:bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--color-primary)] transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <p role="alert" className="text-xs text-[var(--color-danger)]">
+          {error}
+        </p>
+      )}
+
+      {!bookingUrl && (
+        <p className="text-xs text-themed-muted">
+          No link set, so creators are never asked to book and the onboarding
+          step is skipped. Nobody is blocked.
+        </p>
+      )}
     </SettingsGroup>
   );
 }
@@ -687,6 +842,11 @@ export default function AdminSettingsTab({
               onSetSettingsForm={onSetSettingsForm}
             />
 
+            <CreatorOnboardingSettingsGroup
+              settingsForm={settingsForm}
+              onSetSettingsForm={onSetSettingsForm}
+            />
+
             <SettingsGroup
               icon={Power}
               iconBg="bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)]"
@@ -732,14 +892,14 @@ export default function AdminSettingsTab({
                 label="Automatic Connect payouts"
                 description={
                   settingsForm.stripeConnectEnabled
-                    ? "ON — closing a pay cycle debits the brand's bank via ACH and pays Connect-eligible creators automatically."
-                    : "OFF — new cycles fall back to manual PayPal/Wise payouts (the brand pays each creator with Pay Now)."
+                    ? "ON: closing a pay cycle debits the brand's bank via ACH and pays Connect-eligible creators automatically."
+                    : "OFF: new cycles fall back to manual PayPal/Wise payouts (the brand pays each creator with Pay Now)."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                 Turning this off routes newly closed cycles to manual payout AND
                 pauses the automatic creator transfers of already-debited cycles
-                (funds collected, creators not yet paid) — those stay paused until
+                (funds collected, creators not yet paid). Those stay paused until
                 you re-enable, then resume. It does not claw back transfers already
                 sent. While off, stranded cycles are surfaced as admin alerts, not
                 advanced.
@@ -765,13 +925,13 @@ export default function AdminSettingsTab({
                 label="Automatic Wise batch payouts"
                 description={
                   settingsForm.wiseAutoBatchEnabled
-                    ? "ON — closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
-                    : "OFF — new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
+                    ? "ON: closing a Wise-routed pay cycle pays eligible creators from the brand's own Wise balance in one batch."
+                    : "OFF: new Wise-routed cycles fall back to the manual Wise/PayPal lane and no batch is sent."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                 Gates the AUTOMATIC lane only. Turning it off stops NEW batch
-                sends — it does not cancel Wise transfers already sent for an
+                sends. It does not cancel Wise transfers already sent for an
                 in-flight batch, nor does it stop a manual Pay Now (that is the
                 emergency stop below).
               </p>
@@ -788,13 +948,13 @@ export default function AdminSettingsTab({
                   label="Allow Wise sends (emergency stop)"
                   description={
                     settingsForm.wiseAllSendsEnabled
-                      ? "ON — Wise sends are permitted. This is the FINAL gate checked immediately before every transfer create and fund."
-                      : "OFF — EVERY Wise send is halted right now, including manual Pay Now and any in-flight batch's next transfer. Flip this off first to stop all Wise money."
+                      ? "ON: Wise sends are permitted. This is the FINAL gate checked immediately before every transfer create and fund."
+                      : "OFF: EVERY Wise send is halted right now, including manual Pay Now and any in-flight batch's next transfer. Flip this off first to stop all Wise money."
                   }
                 />
                 <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                   Global kill switch for ALL Wise money movement. Distinct from
-                  the automatic-batch switch above — this also stops manual Pay
+                  the automatic-batch switch above. This also stops manual Pay
                   Now. Seeded OFF (fail-closed): no Wise money moves until you
                   turn it on.
                 </p>
@@ -816,7 +976,7 @@ export default function AdminSettingsTab({
                   placeholder="brand_abc123, brand_def456"
                 />
                 <p className="mt-2 text-xs leading-relaxed text-themed-muted">
-                  Leave EMPTY to allow ALL brands to use Wise — the two switches
+                  Leave EMPTY to allow ALL brands to use Wise. The two switches
                   above are the only gate. Add brand ids ONLY to run a restricted
                   canary: Wise is then limited to the listed brands and every other
                   brand is blocked. Ids are trimmed and de-duped on save.
@@ -843,19 +1003,76 @@ export default function AdminSettingsTab({
                 label="Allow PayPal sends (emergency stop)"
                 description={
                   settingsForm.paypalAllSendsEnabled
-                    ? "ON — PayPal sends are permitted. This is the FINAL gate checked immediately before every payout dispatch."
-                    : "OFF — EVERY brand-credentialed PayPal send is halted right now, including manual Pay Now. Flip this back on to resume PayPal money."
+                    ? "ON: PayPal sends are permitted. This is the FINAL gate checked immediately before every payout dispatch."
+                    : "OFF: EVERY brand-credentialed PayPal send is halted right now, including manual Pay Now. Flip this back on to resume PayPal money."
                 }
               />
               <p className="mt-2 text-xs leading-relaxed text-themed-muted">
                 Global kill switch for brand-credentialed PayPal money movement
-                only — Ripple&apos;s own escrow PayPal sends are stopped
+                only. Ripple&apos;s own escrow PayPal sends are stopped
                 separately by the escrow kill switch. Unlike the Wise switch
                 above, this one is seeded ON: PayPal payouts are live today, so
                 turning this off is a deliberate brake, not restoring a safe
                 default.
               </p>
             </SettingsGroup>
+
+            <SettingsGroup
+              icon={Banknote}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="Discord trending drops"
+              hint="Platform kill switch for automated + /trending video drops into Discord servers"
+              className="lg:col-span-2"
+            >
+              <AdminToggle
+                checked={settingsForm.trendingDropsEnabled}
+                onChange={(next) =>
+                  onSetSettingsForm({
+                    ...settingsForm,
+                    trendingDropsEnabled: next,
+                  })
+                }
+                label="Allow Discord trending drops"
+                description={
+                  settingsForm.trendingDropsEnabled
+                    ? "ON: enabled org feeds may post trending videos to their Discord channel, checked fresh at the point of every send."
+                    : "OFF: no trending-video drop is posted anywhere, scheduled or /trending, right now. Fails closed by default: this must be turned on deliberately."
+                }
+              />
+              <p className="mt-2 text-xs leading-relaxed text-themed-muted">
+                Global switch for the whole feature. Seeded OFF: shipping this
+                does not start posting into any server. Per-org feeds also
+                need their own opt-in before anything is delivered.
+              </p>
+            </SettingsGroup>
+
+            <SettingsGroup
+              icon={ShieldCheck}
+              iconBg="bg-[var(--surface-secondary)]"
+              iconColor="text-themed-muted"
+              title="Discord health"
+              hint="Live, read-only checks against Ripple's own Discord server"
+              className="lg:col-span-2"
+            >
+              <AdminDiscordHealthCard />
+            </SettingsGroup>
+
+            <div className="lg:col-span-2">
+              {/* DiscordTrendingFeedSettings calls useToast(), and app/admin has
+                  no ToastProvider ancestor (AppLayout — which mounts one — is
+                  not used under /admin). A LOCAL provider + renderer keeps this
+                  card self-contained without adding a global one. */}
+              <ToastProvider>
+                <DiscordTrendingFeedSettings
+                  apiBase="/api/admin/discord-trending-feed"
+                  title="Platform trending feed (Ripple's own Discord)"
+                  description="Automatically post trending videos into a channel in Ripple's own Discord server. Off by default: nothing posts until you turn it on below. The kill switch above still gates every send."
+                  notConnectedMessage="Set the platform Discord bot's env vars to enable."
+                />
+                <ToastWrapper />
+              </ToastProvider>
+            </div>
           </div>
 
           {/* Save action */}

@@ -15,6 +15,7 @@ import { requireSession } from "@/lib/session";
 import {
   effectivePlan,
   EFFECTIVE_PLAN_SELECT,
+  PLAN_LIMITS,
   type EffectivePlanUser,
 } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
@@ -72,7 +73,16 @@ async function getRefreshStatus(
       ? settings.maxMaxRefreshes
       : plan === "PRO"
         ? settings.maxProRefreshes
-        : 0; // Free: refresh is a paid feature → 0 (campaign button already disables at <=0)
+        : // ⬅️ 2026-08-15. LITE is a PAID tier and daily view refresh is a plain
+          // software feature, so it is no longer 0 (owner: "give LITE everything
+          // except boosted"). Read from the marketed constant, NOT from
+          // SiteSettings: there is no `maxLiteRefreshes` column and adding one is
+          // a schema change. `PLAN_LIMITS.LITE.refreshesPerDay` is therefore the
+          // ENFORCED number as well as the marketed one — the pricing table and
+          // this cap cannot drift because they are the same constant.
+          plan === "LITE"
+          ? PLAN_LIMITS.LITE.refreshesPerDay
+          : 0; // FREE: refresh is a paid feature → 0 (button already disables at <=0)
   // UTC-anchored day boundary — matches /api/dashboard so a date rollover at
   // 00:00 UTC resets the counter consistently across both refresh entry
   // points. The previous `isSameDay` (date-fns) used the server's local TZ,

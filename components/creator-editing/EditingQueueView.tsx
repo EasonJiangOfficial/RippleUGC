@@ -35,26 +35,27 @@
  * the unscoped whole-account answer is the right one and every assigned editor
  * appears in the picker. Nothing here may grow a second picker.
  */
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import {
-  Clapperboard,
-  Layers,
-  Scissors,
-  Trash2,
-  UploadCloud,
-} from "lucide-react";
+import { Clapperboard, Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import {
-  isUploadCancelled,
-  uploadVideoFile,
-} from "@/lib/upload/video-upload";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
-import { BatchSendToEditorPanel } from "@/components/posts/composer/BatchSendToEditorPanel";
+import {
+  attachPendingReference,
+  BatchSendToEditorPanel,
+} from "@/components/posts/composer/BatchSendToEditorPanel";
+import {
+  InspirationPickerPanel,
+  type PendingReference,
+} from "@/components/posts/InspirationPickerPanel";
+import {
+  RIPPLE_POOL_LABEL,
+  RIPPLE_POOL_TARGET,
+} from "@/lib/editor/send-clips-copy";
 import { useToast } from "@/lib/toast-context";
 import type { EditingQueueRow } from "@/app/api/creator/editing-queue/route";
 import {
@@ -67,23 +68,24 @@ import {
 import { EditingJobsList } from "@/components/editing/EditingJobsList";
 import type { EditingJobRow } from "@/lib/editing/jobs-list";
 import { useImpersonationStatus } from "@/lib/community/use-impersonation";
+import { RESOURCE_ERROR, useResource } from "@/lib/hooks/useResource";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 
 interface QueuePayload {
   readonly visible: boolean;
   readonly editorName: string | null;
   /** FALSE until the org assigns someone. Decides send vs ask, never the page. */
   readonly hasAssignedEditor: boolean;
+  /**
+   * Their plan reaches Ripple's editor pool (owner, 2026-08-27). With NO
+   * assignment this is what turns the page from "ask your org for an editor"
+   * into a working submit surface — the send control inside `RawClipsArea`
+   * carries "Ripple editors" as its destination.
+   */
+  readonly poolEligible: boolean;
   readonly orgs: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly rows: readonly EditingQueueRow[];
 }
-
-const EMPTY: QueuePayload = {
-  visible: true,
-  editorName: null,
-  hasAssignedEditor: false,
-  orgs: [],
-  rows: [],
-};
 
 /**
  * Same cadence as the planner (`PostPlannerTable` 15s). Without a live
@@ -114,6 +116,7 @@ function WithdrawButton({
         toast.error(body.error ?? "Couldn't pull this back.");
         return;
       }
+      notifyCreditsChanged(); // pulling back refunds the edit (2026-09-06)
       toast.success(WITHDRAW_DONE);
       onDone();
     } catch {
@@ -173,17 +176,21 @@ function RowActions({
   }
 
   // The list row already prints the state, who has it and how long they have
-  // had it. `stateNote` is only worth repeating on the two rows that ASK the
-  // creator for something, where the sentence explains the choice: on every
-  // other row it restated the line directly above it.
+  // had it. `stateNote` is only worth repeating on a row that ASKS the creator
+  // for something, where the sentence explains the choice: on every other row
+  // it restated the line directly above it.
+  //
+  // ⚠️ EMPTY IS A REAL ANSWER, not a bug. `stateNote` returns "" for
+  // READY_TO_SEND (owner, 2026-09-01: *"add anything else send it remove that
+  // text"*), and rendering an empty <p> would leave the hole the deletion was
+  // meant to close.
   const explains = row.state === "DELIVERED" || row.state === "READY_TO_SEND";
+  const note = explains ? stateNote(row.state, row) : "";
 
   return (
     <>
-      {explains ? (
-        <p className="text-caption leading-relaxed text-themed-muted">
-          {stateNote(row.state, row)}
-        </p>
+      {note ? (
+        <p className="text-caption leading-relaxed text-themed-muted">{note}</p>
       ) : null}
       {row.state === "DELIVERED" ? (
         <EditorDeliveryCard
@@ -204,6 +211,9 @@ function RowActions({
             creativePhase="FILMING"
             hasVideo={Boolean(row.videoId) || row.editAssetCount > 0}
             size="panel"
+            // Owner, 2026-09-01: *"the costs 4... subtext remove that"*. The
+            // figure stays on the button; the paragraph goes. See `costNote`.
+            costNote={false}
             onUpdated={onChanged}
           />
         </div>
@@ -229,7 +239,22 @@ function toJobRow(row: EditingQueueRow): EditingJobRow {
     // The BRAND is the counterpart a creator recognises. Their editor is named
     // in the sentence under the row, so falling back to the editor keeps a
     // campaign-less draft from rendering an anonymous avatar.
-    counterpartName: row.campaignName ?? row.editorName,
+    /**
+     * ⚠️ THE POST, THEN THE DEAL — NEVER THE EDITOR. Owner, 2026-08-28, on a
+     * card whose title, picker and send button all read "afableogs": *"fix this
+     * ui"*.
+     *
+     * This fell back to `editorName` when a draft had no campaign, so the card
+     * was titled with the destination while the send control one line below
+     * named it twice more. Three copies of one word, and the row's actual
+     * subject — the post — demoted to grey subtitle.
+     *
+     * `rowLabel(row)` is the post's own name and is already computed for the
+     * headline below, so the title costs nothing new. The editor is not lost:
+     * the picker and the button both state it, and for a job already at an
+     * editor the sentence under the row says who has it.
+     */
+    counterpartName: row.campaignName ?? rowLabel(row),
     counterpartImage: row.campaignLogo,
     headline: rowLabel(row),
     clipCount: row.clipCount,
@@ -347,61 +372,97 @@ function AskForEditorCard({ orgs }: { orgs: QueuePayload["orgs"] }) {
 /**
  * The way IN — V2's "Send this to an editor" entry point, over main's uploader.
  *
- * Collapsed to one dashed button until pressed, exactly as V2's panel was: an
- * open drop zone at the top of a queue page is a large empty rectangle every
- * creator scrolls past, and the queue is what they came for.
+ * ═══ ONE FLOW, OPEN ON ARRIVAL, ASKING ONE QUESTION ════════════════════════
+ * Owner, 2026-08-28, five complaints that are one page:
+ *   *"It should just be expanded in the first place and then ask for a single
+ *   video or batch videos"*
+ *   *"why is there 'Choose video to edit' when you're supposed to edit, like,
+ *   upload the clips? Those should be combined not like two separate things.
+ *   Clips include the video"*
+ *   *"On the single option there's not even a reference video selector."*
+ *   *"Each single video should have a reference video"*
+ *   *"it should use the reference video slide out selector not like forcing
+ *   someone to paste in the Instagram or Tik Tok link"*
  *
- * ═══ WHY THERE IS A MAIN VIDEO AS WELL AS THE CLIP TRAY ═══════════════════
- * The hand-off gate is `hasVideo: Boolean(post.videoId)` (lib/footage/workflow.ts
- * via PATCH /api/posts/[id]). `PostEditAsset` rows are EXTRA material and
- * deliberately do not touch `videoId`, so a post carrying nothing but a clip
- * tray is refused with "Upload your clips before sending them to your editor."
- * The Plan flow's clips step pairs the two for exactly this reason, and so does
- * this panel: one video through the shared `uploadVideoFile`, then as many
- * extra clips, photos and sounds as the creator wants through `RawClipsArea`.
+ * So: no collapsed dashed opener, no second "what are you sending?" screen.
+ * The panel is open, and the ONE question it asks is one video or several.
+ * Everything else follows from that answer.
+ *
+ * ═══ WHY THERE IS NO LONGER A "VIDEO TO EDIT" BOX ══════════════════════════
+ * This panel used to carry TWO uploads: a single `videoId` through
+ * `uploadVideoFile` ("The video to edit"), and the clip tray under it. The
+ * argument was that `PATCH /api/posts/[id] { footageAction: "HAND_OFF" }` gated
+ * on `Boolean(post.videoId)` and a clips-only post would be refused.
+ *
+ * ⛳ THAT IS NO LONGER TRUE, AND HAS NOT BEEN SINCE THE MULTI-FILE HAND-OFF.
+ * The route computes `hasStagedClips` — `post.videoId` **or** at least one
+ * `PostEditAsset` — and hands `THAT` to `planFootageTransition`
+ * (app/api/posts/[id]/route.ts, the `footageAction` branch). A clips-only
+ * hand-off is accepted server-side, `SendClipsToEditorButton` already enables
+ * on `hasVideo || panelHasAssets`, and the Plan flow has shipped clips-only
+ * hand-offs for weeks. The second box was asking the creator to answer, twice
+ * and in two vocabularies, a question the server stopped asking.
+ *
+ * One area now: everything they shot, in one place, which is the owner's
+ * *"Clips include the video"*.
  *
  * The draft is minted LAZILY by `ensureDraft`, on the first file and never
- * before: opening the form must not litter the planner with empty rows. That is
+ * before: opening the page must not litter the planner with empty rows. That is
  * the same `POST /api/posts/draft` the planner's "+ Add" uses, and the send is
  * the same `SendClipsToEditorButton` every other surface mounts.
  */
 /**
- * One answer on the "what are you sending?" screen.
+ * ⛳ THE ONE STEP BETWEEN THE ROW AND THE HAND-OFF, on the single path.
  *
- * A local twin of the composer's own `PathCard`, which is not exported and is
- * welded to `NewVideoComposer`'s 4,400-line module. Six lines of markup are a
- * smaller price than a shared component and a prop contract between two files
- * that will never diverge.
+ * Exported and pure-ish (one `fetch`) because it is the only piece of this
+ * panel that can lose a creator money, and driving it through the DOM means
+ * first getting a file past jsdom's file-input handling. Mounted as
+ * `SendClipsToEditorButton`'s `beforeHandOff`.
+ *
+ * Two rules, and the second is a rail check, not a preference:
+ *   1. A picked reference is ATTACHED FIRST. `createEditRequest` refuses
+ *      `NO_REFERENCE_VIDEO` (Q12.3) before it debits, so a hand-off sent first
+ *      comes back as a 400 the creator cannot act on.
+ *   2. NO reference and the destination is Ripple's pool ⇒ refuse here, in
+ *      words, rather than let the server say it in an error code. A hand-off to
+ *      the org's OWN editor raises no EditRequest and needs none.
  */
-function SendPathCard({
-  icon,
-  title,
-  subtitle,
+export async function replayReferenceBeforeHandOff(
+  reference: PendingReference | null,
+  postId: string,
+  editorUserId: string | null,
+): Promise<string | null> {
+  if (reference) return attachPendingReference(postId, reference);
+  return editorUserId === RIPPLE_POOL_TARGET
+    ? `Pick a reference video first. ${RIPPLE_POOL_LABEL} need a video to cut toward.`
+    : null;
+}
+
+function ModeTab({
+  active,
+  label,
   testId,
   onClick,
 }: {
-  icon: React.ReactNode;
-  title: string;
-  subtitle: string;
+  active: boolean;
+  label: string;
   testId: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
+      role="radio"
+      aria-checked={active}
       onClick={onClick}
       data-testid={testId}
-      className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-themed bg-[var(--surface)] px-3 py-3 text-left transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+      className={`min-h-8 rounded-md px-3 text-label font-medium transition-colors duration-state ease-state focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
+        active
+          ? "bg-[var(--surface)] text-themed shadow-sm"
+          : "text-themed-dim hover:text-themed"
+      }`}
     >
-      <span className="shrink-0 text-themed-dim" aria-hidden="true">
-        {icon}
-      </span>
-      <span className="min-w-0">
-        <span className="block text-body-sm font-medium text-themed">
-          {title}
-        </span>
-        <span className="block text-caption text-themed-muted">{subtitle}</span>
-      </span>
+      {label}
     </button>
   );
 }
@@ -413,27 +474,26 @@ function SubmitPanel({
   editorName: string | null;
   onSent: () => void;
 }) {
-  const toast = useToast();
-  const inputId = useId();
   /**
-   * ⛳ THE TWO OPTIONS THE OWNER ASKED FOR, 2026-08-20: *"on the editing page
-   * sending a new video should have 2 options, single video, or batch"*.
-   *
-   * `"choose"` is a SCREEN, not a toggle, for the same reason the composer's
-   * "What are you making?" is one: the two answers run different flows end to
-   * end — one video and its clip tray, versus a board that sorts one pile into
-   * N videos — and a toggle over two flows is how a creator ends up half in
-   * each. It is also the same two card NAMES the composer uses ("Just one" /
-   * "Many at once"), because these are the same two answers to the same
-   * question and a creator should not have to learn them twice.
+   * ⛳ THE ONE QUESTION, AND IT IS ALWAYS ON SCREEN. It was a two-card screen
+   * behind a collapsed row, which is two presses before a creator reaches an
+   * upload control on the page whose whole job is uploading.
    */
-  const [mode, setMode] = useState<
-    "closed" | "choose" | "single" | "batch"
-  >("closed");
+  const [mode, setMode] = useState<"single" | "batch">("single");
   const [postId, setPostId] = useState<string | null>(null);
-  const [videoId, setVideoId] = useState<string | null>(null);
-  const [videoName, setVideoName] = useState("");
-  const [pct, setPct] = useState<number | null>(null);
+  /**
+   * ⛳ THE SINGLE PATH'S REFERENCE VIDEO — it had none at all, which on the
+   * POOL rail meant a send the server was always going to refuse
+   * (`createEditRequest` → `NO_REFERENCE_VIDEO`, Q12.3).
+   *
+   * Held pending, not attached on pick: the draft does not exist until the
+   * first file lands, and a creator may pick the reference first.
+   * {@link attachPendingReference} replays it in `beforeHandOff`, which is the
+   * same replay the batch rail runs.
+   */
+  const [reference, setReference] = useState<PendingReference | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const toast = useToast();
   const drafting = useRef(false);
 
   const ensureDraft = useCallback(async (): Promise<string | null> => {
@@ -464,210 +524,162 @@ function SubmitPanel({
     }
   }, [postId, toast]);
 
-  const pickVideo = async (file: File) => {
-    setPct(0);
-    try {
-      // The draft is minted alongside the upload so the clip tray below has a
-      // post to hang files off the moment the video lands.
-      const [{ videoId: id }] = await Promise.all([
-        uploadVideoFile(file, { onProgress: setPct }),
-        ensureDraft(),
-      ]);
-      setVideoId(id);
-      setVideoName(file.name);
-    } catch (err) {
-      if (!isUploadCancelled(err)) toast.error("Couldn't upload that video.");
-    } finally {
-      setPct(null);
-    }
-  };
-
   const reset = () => {
     setPostId(null);
-    setVideoId(null);
-    setVideoName("");
-    setMode("closed");
+    setReference(null);
   };
 
-  if (mode === "closed") {
-    return (
-      <button
-        type="button"
-        onClick={() => setMode("choose")}
-        data-testid="editing-submit-open"
-        className="mt-6 flex min-h-11 w-full items-center gap-2 rounded-xl border border-dashed border-themed-strong bg-[var(--surface)] px-4 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-      >
-        <Scissors className="h-4 w-4 shrink-0" aria-hidden="true" />
-        {editorName
-          ? `Send a new video to ${editorName}`
-          : "Send a new video to your editor"}
-      </button>
-    );
-  }
-
-  if (mode === "choose") {
-    return (
-      <section
-        className="mt-6 rounded-xl border border-themed bg-[var(--surface)] p-4"
-        data-testid="editing-submit-choose"
-      >
-        <h3 className="text-body-sm font-medium text-themed">
-          {editorName
-            ? `What are you sending ${editorName}?`
-            : "What are you sending your editor?"}
-        </h3>
-        <p className="mt-0.5 text-caption text-themed-muted">
-          Pick one. Everything ends up on the same board either way.
-        </p>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          <SendPathCard
-            icon={<Clapperboard className="h-4 w-4" />}
-            title="Just one"
-            subtitle="One video and its clips, step by step"
-            testId="editing-submit-single"
-            onClick={() => setMode("single")}
-          />
-          <SendPathCard
-            icon={<Layers className="h-4 w-4" />}
-            title="Many at once"
-            subtitle="Drop every clip in and sort them into videos"
-            testId="editing-submit-batch"
-            onClick={() => setMode("batch")}
-          />
-        </div>
-        <button
-          type="button"
-          onClick={() => setMode("closed")}
-          className="relative mt-3 min-h-11 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] sm:min-h-0"
-        >
-          Cancel
-        </button>
-      </section>
-    );
-  }
-
-  if (mode === "batch") {
-    return (
-      <div className="mt-6 max-w-2xl">
-        <BatchSendToEditorPanel
-          onSent={onSent}
-          // Back to the CHOOSER, not to the collapsed button: a creator who just
-          // sent a batch is the likeliest person to send another one.
-          onCancel={() => setMode("choose")}
-        />
-      </div>
-    );
-  }
-
   return (
-    <section className="mt-6 max-w-2xl" data-testid="editing-submit">
+    <section className="mt-6" data-testid="editing-submit">
       <div className="rounded-xl border border-themed bg-[var(--surface)] p-4">
-        <h3 className="flex items-center gap-2 text-body-sm font-medium text-themed">
-          {/* Neutral, not blue: the one accent on this view is the send
-              button inside RawClipsArea below (spec §6). */}
-          <UploadCloud className="h-4 w-4 text-themed-dim" aria-hidden="true" />
-          The video to edit
-        </h3>
-        <p className="mt-1 text-caption leading-relaxed text-themed-muted">
-          The main file your editor cuts. Add extra clips, photos and sounds
-          below.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-body-sm font-medium text-themed">
+            {editorName ? `Send to ${editorName}` : "Send for editing"}
+          </h2>
+          {/* ⛳ THE ANSWER IS A TAB, NOT A SCREEN. The two flows still run end
+              to end differently, but the QUESTION is small enough to live on
+              one row, and a creator who picked wrong changes it in one press
+              instead of backing out of a screen. */}
+          <div
+            role="radiogroup"
+            aria-label="How many videos are you sending?"
+            className="flex items-center gap-0.5 rounded-lg bg-[var(--surface-secondary)] p-0.5"
+          >
+            <ModeTab
+              active={mode === "single"}
+              label="One video"
+              testId="editing-submit-single"
+              onClick={() => setMode("single")}
+            />
+            <ModeTab
+              active={mode === "batch"}
+              label="Several"
+              testId="editing-submit-batch"
+              onClick={() => setMode("batch")}
+            />
+          </div>
+        </div>
 
-        {videoId ? (
-          <p className="mt-3 flex flex-wrap items-center gap-2 text-caption text-themed">
-            <span
-              data-testid="editing-submit-video-name"
-              className="truncate font-medium"
-            >
-              {videoName}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setVideoId(null);
-                setVideoName("");
-              }}
-              className="relative text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
-            >
-              Remove
-            </button>
-          </p>
+        {mode === "batch" ? (
+          <BatchSendToEditorPanel
+            onSent={onSent}
+            // Back to ONE VIDEO, not to a chooser that no longer exists.
+            onCancel={() => setMode("single")}
+          />
         ) : (
-          <label
-            htmlFor={inputId}
-            className="mt-3 inline-flex min-h-11 cursor-pointer items-center rounded-md border border-themed-strong px-3 text-control font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] sm:min-h-9"
-          >
-            Choose a video
-          </label>
+          /* ⛳ THE REFERENCE IS FIRST IN THE DOM AND SECOND ON A WIDE SCREEN.
+             Source order is what a 430px column and a screen reader follow, and
+             stacked BELOW the footage the reference control sat under the send
+             button — seen rendered at 430, and a control a creator only meets
+             after the press is a control they never use. `lg:order` puts it back
+             on the right where the width allows both. */
+          <div className="mt-3 flex flex-col gap-3 lg:flex-row lg:items-start">
+            {/* ⛳ THE REFERENCE SELECTOR THE SINGLE PATH NEVER HAD. Same
+                slide-out the batch cards open, same pick-only replay. */}
+            <div className="rounded-md border border-themed p-3 lg:order-2 lg:w-80 lg:shrink-0">
+              <h3 className="flex items-center gap-2 text-[13px] font-medium text-themed">
+                <Clapperboard
+                  className="h-3.5 w-3.5 text-themed-muted"
+                  aria-hidden="true"
+                />
+                Reference video
+              </h3>
+              <p className="mt-0.5 mb-2 text-[12px] text-themed-dim">
+                The video you want this cut like.
+              </p>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                data-testid="editing-pick-reference"
+                className={`min-h-9 w-full truncate rounded-md border px-2.5 py-1.5 text-left text-caption transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
+                  reference
+                    ? "border-themed text-themed"
+                    : "border-dashed border-themed-strong text-themed-muted hover:text-themed"
+                }`}
+              >
+                {reference
+                  ? reference.snapshot?.title?.trim() || "Reference added"
+                  : "Choose a reference video"}
+              </button>
+              {reference ? (
+                <button
+                  type="button"
+                  onClick={() => setReference(null)}
+                  data-testid="editing-clear-reference"
+                  className="relative mt-2 min-h-11 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:min-h-0"
+                >
+                  Remove
+                </button>
+              ) : null}
+            </div>
+            {/* ⛳ ONE AREA FOR EVERYTHING THEY SHOT. The clips ARE the video;
+                see the module note above for why the second box is gone. */}
+            <div className="min-w-0 lg:order-1 lg:flex-1">
+              <RawClipsArea postId={postId} ensurePostId={ensureDraft}>
+                <SendClipsToEditorButton
+                  postId={postId}
+                  ensurePostId={ensureDraft}
+                  creativePhase="NOT_STARTED"
+                  hasVideo={false}
+                  size="panel"
+                  beforeHandOff={(id, editorUserId) =>
+                    replayReferenceBeforeHandOff(reference, id, editorUserId)
+                  }
+                  onUpdated={() => {
+                    // The draft has left for the editor, so the next send needs
+                    // a NEW draft. Forgetting this is how a second submission
+                    // would pile more clips onto the post already out at the
+                    // editor.
+                    reset();
+                    onSent();
+                  }}
+                />
+              </RawClipsArea>
+            </div>
+
+          </div>
         )}
-        <input
-          id={inputId}
-          type="file"
-          accept="video/*"
-          className="sr-only"
-          data-testid="editing-submit-video-input"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (file) void pickVideo(file);
-          }}
-        />
-        {pct !== null ? (
-          <p
-            className="text-mono-data mt-2 text-themed-muted"
-            data-testid="editing-submit-progress"
-          >
-            {`Uploading ${pct}%`}
-          </p>
-        ) : null}
       </div>
 
-      <RawClipsArea postId={postId} ensurePostId={ensureDraft}>
-        <SendClipsToEditorButton
-          postId={postId}
-          videoIdToAttach={videoId}
-          ensurePostId={ensureDraft}
-          creativePhase="NOT_STARTED"
-          hasVideo={Boolean(videoId)}
-          size="panel"
-          onUpdated={() => {
-            // The draft has left for the editor, so the next send needs a NEW
-            // draft. Forgetting this is how a second submission would pile more
-            // clips onto the post already out at the editor.
-            reset();
-            onSent();
+      {/* Pick-only: the draft may not exist yet, so the choice is replayed
+          against the row in `beforeHandOff` above. */}
+      {pickerOpen ? (
+        <InspirationPickerPanel
+          postId={null}
+          open
+          onClose={() => setPickerOpen(false)}
+          onPicked={() => {}}
+          onPickOnly={(picked) => {
+            setReference(picked);
+            setPickerOpen(false);
           }}
         />
-      </RawClipsArea>
-
-      <button
-        type="button"
-        onClick={() => setMode("choose")}
-        className="relative mt-2 text-label font-medium text-themed-dim transition-colors duration-state ease-state hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] after:content-[\'\'] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-3"
-      >
-        Cancel
-      </button>
+      ) : null}
     </section>
   );
 }
 
 export function EditingQueueView() {
   const { impersonating } = useImpersonationStatus();
-  const [data, setData] = useState<QueuePayload>(EMPTY);
-  const [loaded, setLoaded] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch("/api/creator/editing-queue");
-      if (res.ok) setData((await res.json()) as QueuePayload);
-    } finally {
-      setLoaded(true);
+  // ⚠️ THIS LOADER MUST THROW ON A NON-2xx, and that is the whole fix here.
+  // It used to be `if (res.ok) setData(...)` with a `finally { setLoaded(true) }`
+  // and no error branch, so a 500 or an expired session rendered the SAME page
+  // as an empty queue: "Nothing is with your editor right now" / "You do not
+  // have an editor" to a creator with live jobs and an assigned editor — and,
+  // because the send panel hangs off `hasAssignedEditor`, no way to submit
+  // either. See lib/hooks/useResource.ts.
+  const loadQueue = useCallback(async (): Promise<QueuePayload> => {
+    const res = await fetch("/api/creator/editing-queue");
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error ?? `Request failed (${res.status})`);
     }
+    return (await res.json()) as QueuePayload;
   }, []);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { status, data: payload, error, reload } = useResource(loadQueue);
+  const load = reload;
 
   useEffect(() => {
     const tick = () => {
@@ -685,7 +697,7 @@ export function EditingQueueView() {
     };
   }, [load]);
 
-  if (!loaded) {
+  if (status === "loading") {
     return (
       <div className="flex items-center justify-center py-24">
         <RippleLoader label="Loading" />
@@ -693,6 +705,34 @@ export function EditingQueueView() {
     );
   }
 
+  if (status === "error" || !payload) {
+    return (
+      <div className="mx-auto w-full max-w-7xl" data-testid="editing-page">
+        <h1 className="text-heading-3 text-themed">Editing</h1>
+        <section
+          data-testid="editing-load-error"
+          className="mt-8 rounded-xl border border-themed bg-[var(--surface)] p-8 text-center"
+        >
+          <h2 className="text-body-sm font-medium text-themed">
+            We couldn&apos;t load your editing queue
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-caption leading-relaxed text-themed-muted">
+            {error ?? RESOURCE_ERROR} Nothing has been lost. Any job already
+            with your editor is still there.
+          </p>
+          <Button
+            variant="secondary"
+            className="mt-4"
+            onClick={() => void reload()}
+          >
+            Try again
+          </Button>
+        </section>
+      </div>
+    );
+  }
+
+  const data = payload;
   const { rows, editorName } = data;
   const who = editorName ?? "your editor";
   // The landing view is no longer a tab that can be empty while the work sits
@@ -706,16 +746,26 @@ export function EditingQueueView() {
         data-testid="editing-page"
       >
         <h1 className="text-heading-3 text-themed">Editing</h1>
+        {/* ⛳ ONE LINE. It read: "…follow every job here: who has it, what they
+            are doing with it, and the finished cut the moment it comes back."
+            Every one of those three facts is a column on the row below it, and
+            the empty state said the same sentence a second time. Owner,
+            2026-08-28: *"It's hella cramped and it's hella wordy"*. */}
         <p className="mt-1.5 max-w-prose text-body-sm text-themed-muted">
           {data.hasAssignedEditor
-            ? `Send clips to ${who}, and follow every job here: who has it, what they are doing with it, and the finished cut the moment it comes back.`
-            : "Send clips for editing and follow every job here: who has it, what they are doing with it, and the finished cut the moment it comes back."}
+            ? `Send clips to ${who} and follow every job here.`
+            : "Send clips for editing and follow every job here."}
         </p>
 
         {/* The way in sits ABOVE the queue on purpose. The owner asked for a
             page a creator can submit from, and a send control under three
             sections of history is a control nobody finds on a full account. */}
-        {impersonating ? null : data.hasAssignedEditor ? (
+        {/* ⚠️ `|| poolEligible` (owner, 2026-08-27). A creator with no
+            assignment but a pool-eligible plan gets the SUBMIT panel, not the
+            ask: their destination is Ripple's editors and it works today. The
+            ask card survives for the creator who has neither — an unassigned
+            FREE creator in an org that employs editors. */}
+        {impersonating ? null : data.hasAssignedEditor || data.poolEligible ? (
           <SubmitPanel editorName={editorName} onSent={() => void load()} />
         ) : data.orgs.length > 0 ? (
           <AskForEditorCard orgs={data.orgs} />
@@ -735,8 +785,10 @@ export function EditingQueueView() {
             </h2>
             <p className="mx-auto mt-2 max-w-md text-caption leading-relaxed text-themed-muted">
               {data.hasAssignedEditor
-                ? `Drop your clips in above and send them to ${who}. You will see who has it, how long they have had it, and the finished cut the moment it comes back.`
-                : "You do not have an editor right now. Once your org assigns you one, send your clips from here and follow every job on this page."}
+                ? `Drop your clips in above and send them to ${who}.`
+                : data.poolEligible
+                  ? "Drop your clips in above and send them to Ripple editors."
+                  : "You do not have an editor right now. Once your org assigns you one, send your clips from here."}
             </p>
             <Link
               href="/posts/create"

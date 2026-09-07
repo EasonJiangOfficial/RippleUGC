@@ -30,6 +30,7 @@ import {
 } from "recharts";
 import { formatHandle } from "@/lib/platform-display";
 import { formatCompactCount } from "@/lib/format-views";
+import { BOOSTED_EMPTY_ACCOUNTS_COPY } from "@/lib/creator/partner-call";
 
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -95,6 +96,8 @@ const RANGE_OPTIONS: ReadonlyArray<RangeDays> = [7, 30, 90];
 
 interface CampaignStatsCardProps {
   campaignId: string;
+  /** Boosted campaigns wait for admin/partner handles, not OAuth. */
+  boosted?: boolean;
 }
 
 // Match the compact-number format used in dashboard + PlannerSlideout
@@ -230,7 +233,7 @@ function StatsSkeleton() {
   );
 }
 
-export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
+export function CampaignStatsCard({ campaignId, boosted = false }: CampaignStatsCardProps) {
   const [data, setData] = useState<CampaignStatsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -420,8 +423,11 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
               Connected accounts
             </h3>
             {data.connectedAccounts.length === 0 ? (
-              <p className="text-xs text-themed-muted py-2">
-                No accounts connected yet.
+              <p
+                className="text-xs text-themed-muted py-2"
+                data-testid={boosted ? "boosted-accounts-empty" : undefined}
+              >
+                {boosted ? BOOSTED_EMPTY_ACCOUNTS_COPY : "No accounts connected yet."}
               </p>
             ) : (
               <div className="space-y-2">

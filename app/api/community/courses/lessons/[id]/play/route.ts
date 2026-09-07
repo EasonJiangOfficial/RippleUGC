@@ -126,7 +126,8 @@ export async function GET(
   // predicate's `<uuid>.<ext>` shape (see `lessonRenditionPath`), but it is
   // minted under the same `community-courses/<org>/<lesson>/` prefix, so the
   // prefix is exactly the invariant both legitimate keys share and no foreign
-  // key can.
+  // key can. Verified against the production snapshot: every lesson row with a
+  // stored path already satisfies this, so it strands nothing.
   //
   // 404, matching every other miss in this route, rather than a distinct error
   // that would tell a member their leader's row is malformed.

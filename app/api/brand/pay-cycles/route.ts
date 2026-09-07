@@ -17,6 +17,7 @@ import {
   customCycleTooLong,
 } from "@/lib/pay-cycle-dates";
 import { acquirePayCycleBoundaryLock } from "@/lib/pay-cycle-boundary-lock";
+import { MATURITY_ACCRUAL_FANOUT_CONCURRENCY } from "@/lib/pay-cycle-maturity";
 import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
 
@@ -184,26 +185,6 @@ interface MaturityAccrual {
   entries: { creatorId: string; name: string | null; deltaCents: number }[];
   originCycle: { periodStart: Date; periodEnd: Date };
 }
-
-/**
- * Bounded concurrency for the maturity-accrual fan-out below. Each unit runs
- * a full `computeMaturitySettlementDelta` (itself a `computePayCycleEntryValues`
- * — several DB round trips, including a join-heavy `scheduledPost.findMany`).
- * Under rolling settlement (#1031) a settlement stays PENDING/PARTIAL for the
- * WHOLE maturity window instead of terminalizing on the first wave, so this
- * set grows with cycles-per-window rather than staying near-empty — an
- * unbounded `Promise.all` here turns into unbounded DB fan-out on a
- * user-facing GET. Exported only so tests can assert against the real cap
- * instead of a duplicated literal.
- *
- * Sized like the bounded-worker pattern already used elsewhere in the repo
- * (`lib/inspiration/ask-links.ts`'s `LINK_RESOLVE_CONCURRENCY`,
- * `lib/inspiration/thumbnail-mirror.ts`'s `mirrorThumbnails` default) rather
- * than a new dependency: small enough to bound worst-case load, large enough
- * that the common (near-empty, today: zero in production) case stays fully
- * parallel and no slower than before.
- */
-export const MATURITY_ACCRUAL_FANOUT_CONCURRENCY = 4;
 
 // Reject strings that don't parse to a real date — an Invalid Date sneaking
 // past zod used to surface as a Prisma 500 instead of a clean 400.

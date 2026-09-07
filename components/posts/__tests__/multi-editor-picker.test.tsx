@@ -64,6 +64,33 @@ function stubServer(editors: Editor[], defaultEditorUserId: string | null) {
           }),
         };
       }
+      // ⚠️ THE READS THIS AREA MAKES ARE NOT PATCHES, AND THE CATCH-ALL USED
+      // TO SWALLOW THEM. `RawClipsArea` asks two questions on mount — the row
+      // (`GET /api/posts/[id]`) and its editing request
+      // (`GET /api/posts/[id]/edit-request`) — because a job already out at an
+      // editor must replace this whole section rather than keep offering the
+      // send (owner, 2026-08-27). Falling through to the recorder answered
+      // BOTH with `creativePhase: "EDITING"`, i.e. "these clips are already
+      // gone", so the area correctly rendered "Awaiting final video" and this
+      // file's picker assertions had nothing to find.
+      //
+      // Answering them honestly is the fix. Nothing about the picker changed:
+      // FILMING with no request is a post that has NOT been handed off, which
+      // is the state every test in this file is written about.
+      if (init?.method === undefined || init.method === "GET") {
+        if (String(url).includes("/edit-request")) {
+          return { ok: true, json: async () => ({ gate: null, request: null }) };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            creativePhase: "FILMING",
+            videoId: null,
+            editedVideoId: null,
+            assets: [],
+          }),
+        };
+      }
       patches.push(JSON.parse(String(init?.body ?? "{}")));
       return { ok: true, json: async () => ({ creativePhase: "EDITING" }) };
     }),
@@ -168,6 +195,10 @@ describe("no editor — the whole surface is gone", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
     });
+    // 2026-08-31: this testid now marks a VISUALLY HIDDEN node (the owner had
+    // the grey sentence removed from the layout; `aria-describedby` keeps it
+    // for screen readers). So `null` here still means what it always meant —
+    // the whole surface is absent, not merely unstyled.
     expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
     expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
     expect(screen.queryByText(SEND_CLIPS_NO_EDITOR_REASON)).toBeNull();
@@ -179,6 +210,16 @@ describe("no editor — the whole surface is gone", () => {
  * editors. They did: the heading and the toggle read the server's default
  * while the button read the creator's pick, so the slide-out said "Hand the
  * footage to Priya Raman" directly above a picker set to Sam Okafor.
+ *
+ * ⚠️ 2026-08-31 — THE HEADING HINT IS GONE, AND THAT IS THE POINT OF THE
+ * INVERTED ASSERTION BELOW. Owner, screenshotting the "Raw clips for your
+ * editor" card: *"remove the subtext"*. `rawClipsAreaHint()` was deleted with
+ * it, so the sentence that used to carry the contradiction cannot carry one
+ * again. The invariant this describe block exists for is UNCHANGED and still
+ * checked on the two surfaces that survive (the toggle and the button); what
+ * is added is a guard that the removed sentence stays removed, because a
+ * "helpful" hint growing back here is exactly how the mismatch shipped the
+ * first time.
  */
 describe("no surface names one editor while another is selected", () => {
   it("with several editors the heading and toggle stay generic", async () => {
@@ -196,9 +237,10 @@ describe("no surface names one editor while another is selected", () => {
       </RawClipsArea>,
     );
     expect(await screen.findByTestId("clips-dropzone")).toBeTruthy();
-    expect(
-      await screen.findByText(/Hand the footage to your editor/),
-    ).toBeTruthy();
+    // ⛔ REMOVED COPY, ASSERTED ABSENT (2026-08-31). No hint sentence under
+    // the heading, generic or named.
+    expect(screen.queryByText(/Hand the footage to/)).toBeNull();
+    expect(screen.queryByText(/Not cut yet/)).toBeNull();
     expect(await screen.findByText("Send these to my editor")).toBeTruthy();
     // The choice, and the button, DO name someone. Awaited, not read straight
     // after the heading: the area and the control each fetch access for
@@ -219,8 +261,10 @@ describe("no surface names one editor while another is selected", () => {
         />
       </RawClipsArea>,
     );
-    expect(await screen.findByText(/Hand the footage to Sam/)).toBeTruthy();
+    // The toggle names them; the deleted heading hint does not name anyone,
+    // because it no longer exists (2026-08-31, owner: "remove the subtext").
     expect(await screen.findByText("Send these to Sam")).toBeTruthy();
+    expect(screen.queryByText(/Hand the footage to/)).toBeNull();
     expect(await screen.findByText("Send clips to Sam")).toBeTruthy();
   });
 });

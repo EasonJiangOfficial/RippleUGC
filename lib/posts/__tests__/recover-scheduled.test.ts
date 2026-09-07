@@ -277,6 +277,12 @@ import {
 } from "@/lib/posts/recover-scheduled";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { hashIdSet } from "@/lib/alerts/unchanged-set-suppression";
+import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
+import {
+  NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+  NOT_OUT_AT_EDITOR_WHERE,
+} from "@/lib/posts/editor-hold";
+import { notTrialLapsedWhere } from "@/lib/posts/trial-hold";
 
 const NOW = new Date("2026-06-13T12:00:00.000Z").getTime();
 
@@ -843,7 +849,14 @@ describe("recoverOverdueScheduledPosts", () => {
     );
     expect(strandedAlerts).toHaveLength(1);
     const alert = strandedAlerts[0][0];
-    expect(alert.severity).toBe("WARN");
+    // ⛳ NOT WARN — ERROR (2026-08-16). The comment four lines above says this
+    // alert "must page on" a genuine content loss, and WARN pages NOBODY:
+    // `runHealthAlertDigest` (lib/health/digest.ts) queries CRITICAL and ERROR
+    // only. Every row counted here is a finished video the creator scheduled
+    // that will now never publish — and on the boosted rail one that was already
+    // CHARGED. Its two WARN neighbours (SHELLS_ABANDONED, POSTS_TARGETLESS) stay
+    // WARN on purpose: they are backlog hygiene, not money moving backwards.
+    expect(alert.severity).toBe("ERROR");
     expect(alert.source).toBe(ALERT_SOURCES.CRON_SCHEDULED_RECOVERY);
     expect(alert.context.count).toBe(1);
     expect(alert.context.sampleIds).toEqual(["anc-pub-1"]);
@@ -940,10 +953,18 @@ describe("recoverOverdueScheduledPosts", () => {
     // The alert's id SAMPLE is now TWO findMany reads (oldest-first + newest-first),
     // BOTH publishability-filtered, with `take`s that sum to ALERT_SAMPLE_IDS and
     // `select: { id, scheduledAt }` (scheduledAt feeds the age-spread context).
+    // ⚠️ THREE `scheduledAt.lt` reads now, not two (2026-09-06). The stranded
+    // branch also reads the rows themselves so it can TELL THE CREATOR whose
+    // finished video will never publish — previously it raised
+    // SCHEDULED_POSTS_STRANDED for an operator and wrote nothing to the person
+    // whose post it is. That read is identified by its own `select`
+    // ({ id, userId }); the two ALERT SAMPLE reads are the ones selecting
+    // `scheduledAt`, and only those are asserted below.
     const sampleCalls = mocks.prisma.scheduledPost.findMany.mock.calls.filter(
       (c) =>
         c[0].where.scheduledAt?.lt !== undefined &&
-        c[0].where.scheduledAt?.gte === undefined,
+        c[0].where.scheduledAt?.gte === undefined &&
+        c[0].select?.scheduledAt === true,
     );
     expect(sampleCalls).toHaveLength(2);
     for (const [c] of sampleCalls) {
@@ -1678,5 +1699,208 @@ describe("targetless-with-video bucket (2026-07-30 incident)", () => {
     expect(abandonedCall).toBeDefined();
     expect(abandonedCall![0].where.videoId).toBeNull();
     expect(abandonedCall![0].where.OR).toBeUndefined();
+  });
+});
+
+// ─── The AUTO-EDIT publish gates (owner 2026-08-04) ─────────────────────────
+//
+// This sweep is the SINGLE MOST DANGEROUS place for the auto-edit hold to leak,
+// and unlike the staff-Sheet handoff the risk is not theoretical. Trace the
+// composer's Plan path: it commits a planner row with targets, a schedule and
+// NO video, so `canEnqueue` in PATCH /api/posts/[id] mints no publish job; when
+// the editor delivers, `addDeliveredEditToPlanner` fills `videoId` with a bare
+// `updateMany` and enqueues nothing either. THIS SWEEP IS THEREFORE THE ONLY
+// THING THAT EVER PUSHES SUCH A ROW TOWARD PUBLISHING — it sees (SCHEDULED,
+// past due, has video, has targets) and re-enqueues within ~2 minutes.
+//
+// Which means: without `NOT_EDIT_GATED_WHERE` in the queries below, the overdue
+// sweep is the mechanism by which an unapproved machine cut reaches Instagram.
+describe("auto-edit gated posts are never dragged onto the publish queue", () => {
+  it("the RE-ENQUEUE query carries the exclusion fragment verbatim", async () => {
+    installFindMany({});
+    await recoverOverdueScheduledPosts(NOW);
+
+    const recoverableCall = mocks.prisma.scheduledPost.findMany.mock.calls.find(
+      (c) => c[0].where.scheduledAt?.gte !== undefined && c[0].where.scheduledAt?.lte !== undefined,
+    );
+    expect(recoverableCall).toBeDefined();
+    // ⚠️ MOVED 2026-09-05: the fragment lives inside `AND` now, because a
+    // SECOND relation fragment joined it (`NO_OPEN_PAID_EDIT_REQUEST_WHERE`,
+    // the Ripple-pool hold). BOTH key `plannedEditRequests`, so spreading them
+    // side by side would have SILENTLY OVERWRITTEN this one and dropped the
+    // auto-edit exclusion entirely — the collision this assertion now guards.
+    //
+    // Compared against the EXPORTED fragments, not retyped literals: the point
+    // of the shared constants is that the exclusion here and the predicates the
+    // worker evaluates describe one set.
+    expect(recoverableCall![0].where.plannedEditRequests).toBeUndefined();
+    // ⚠️ MOVED AGAIN 2026-09-06: a THIRD fragment joined them,
+    // `NOT_OUT_AT_EDITOR_WHERE` (editor-hold reason 1, `creativePhase =
+    // EDITING` — the ordinary state of the ASSIGNED-editor rail). Neither of
+    // the first two matched it, so this sweep re-enqueued a post sitting with
+    // an editor every 60 s, the worker refused it every time, and the
+    // creator's Activity list grew two WARN rows a minute for the whole
+    // turnaround. It is NOT keyed on `plannedEditRequests`, so it could have
+    // been spread — it is in `AND` with its siblings so the three read as one
+    // list of "holds the worker will refuse".
+    // ⚠️ AND A FOURTH, 2026-09-06 — the TRIAL BOUNDARY (`notTrialLapsedWhere`,
+    // lib/posts/trial-hold.ts). Owner: *"the posts that are leftover when the
+    // trial ends shuoldnt go up and should be paused"*. The publish worker
+    // pauses those rows, so this sweep must stop dragging them back onto the
+    // queue — the same re-enqueue loop the third fragment was added for.
+    //
+    // It is the only one of the four that is CLOCK-DEPENDENT, which is why it
+    // is a function of `now` rather than a frozen constant: it is compared
+    // against the sweep's OWN clock here so the SQL boundary and the worker's
+    // in-process predicate cannot judge different instants. Behaviourally
+    // evaluated (rows in, verdict out) in
+    // lib/scheduling/__tests__/handoff-sweep-exclusion.test.ts.
+    expect(recoverableCall![0].where.AND).toEqual([
+      NOT_EDIT_GATED_WHERE,
+      NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+      NOT_OUT_AT_EDITOR_WHERE,
+      notTrialLapsedWhere(new Date(NOW)),
+    ]);
+  });
+
+  it("an edit-gated overdue row is NOT re-enqueued (the fragment is what excludes it)", async () => {
+    // The mock models the exclusion the way Postgres would: a row carrying a
+    // live auto-edit request simply does not come back from a query that says
+    // `plannedEditRequests: { none: ... }`. Deleting the fragment from the
+    // production query makes this fixture reachable again and the assertion
+    // below flips — which is exactly the regression under test.
+    mocks.prisma.scheduledPost.findMany.mockImplementation(async (args: {
+      where: {
+        scheduledAt?: { gte?: Date; lte?: Date };
+        plannedEditRequests?: unknown;
+        AND?: unknown;
+      };
+    }) => {
+      const w = args.where ?? {};
+      const isRecoverable =
+        w.scheduledAt?.gte !== undefined && w.scheduledAt?.lte !== undefined;
+      if (!isRecoverable) return [];
+      // The ONE overdue row in this "database" is edit-gated. MOVED
+      // 2026-09-05: the exclusion moved into `AND`, so that is where the mock
+      // now looks for it — deleting the fragment from the production query
+      // still makes this fixture reachable and flips the assertion below.
+      const excluded = ((w.AND ?? []) as Array<Record<string, unknown>>).some(
+        (c) => c.plannedEditRequests !== undefined,
+      );
+      return excluded ? [] : [overdueRow("gated", 30)];
+    });
+
+    const res = await recoverOverdueScheduledPosts(NOW);
+
+    expect(res.reEnqueued).toBe(0);
+    expect(res.recoveredIds).toEqual([]);
+    expect(mocks.postQueue.add).not.toHaveBeenCalled();
+    expect(mocks.prisma.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("the ANCIENT-STRANDED alert query excludes gated rows — 'publish late' is what the hold forbids", async () => {
+    // The STRANDED alert tells an operator the row "needs a human decision
+    // (publish late or cancel)". For an edit-gated post "publish late" is the
+    // precise thing the gate exists to prevent, and the decision belongs to the
+    // creator (who has already been notified), not to an operator.
+    installFindMany({});
+    await recoverOverdueScheduledPosts(NOW);
+
+    const ancientPublishableCall = mocks.prisma.scheduledPost.count.mock.calls.find(
+      (c) =>
+        c[0].where.scheduledAt?.lt !== undefined &&
+        c[0].where.scheduledAt?.gte === undefined &&
+        c[0].where.videoId !== undefined,
+    );
+    expect(ancientPublishableCall).toBeDefined();
+    expect(ancientPublishableCall![0].where.plannedEditRequests).toEqual(
+      (NOT_EDIT_GATED_WHERE as Record<string, unknown>).plannedEditRequests,
+    );
+  });
+
+  it("the staleness window the gates use is the SAME grace this sweep uses", async () => {
+    // `lib/posts/edit-gates.ts` restates the constant rather than importing it
+    // (this module pulls in BullMQ and the gate module must stay client-safe).
+    // The duplication is guarded here, from the side that already mocks BullMQ.
+    const { EDIT_GATE_STALE_GRACE_MS } = await import("@/lib/posts/edit-gates");
+    expect(EDIT_GATE_STALE_GRACE_MS).toBe(OVERDUE_GRACE_MS);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE RIPPLE-POOL HOLD IS EXCLUDED TOO (editing-assignment-14, review)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * A pool row held by reason 3 of `lib/posts/editor-hold.ts` is NOT excluded by
+ * `NOT_EDIT_GATED_WHERE` — that fragment only ever matches `autoEdit: true`,
+ * and the pool arm creates `autoEdit: false`. So this sweep re-enqueued the row
+ * every ~2 minutes for as long as the hold lasted (up to 72h per claim cycle),
+ * the worker refused it every time, and each refusal wrote a WARN PostLog:
+ * roughly 2000 identical lines in that post's creator-visible Activity list.
+ *
+ * ⚠️ THIS IS NOT THE WIDENING THAT WAS REJECTED. Widening
+ * `LIVE_AUTO_EDIT_REQUEST` was refused because DELIVERED is FOREVER, so it
+ * would take every pool post off this sweep permanently. `OPEN` is not
+ * forever: both exits (a delivery, or a timeout's cancel + refund) leave
+ * AVAILABLE/CLAIMED, so the row returns on the next tick.
+ */
+describe("a post whose PAID pool edit is out is not re-enqueued either", () => {
+  it("the two relation fragments compose with AND, never by spreading", () => {
+    // Both key `plannedEditRequests`. A spread would silently overwrite — the
+    // single most likely way for this exclusion to be lost in a later edit.
+    expect(Object.keys(NOT_EDIT_GATED_WHERE)).toEqual(["plannedEditRequests"]);
+    expect(Object.keys(NO_OPEN_PAID_EDIT_REQUEST_WHERE)).toEqual([
+      "plannedEditRequests",
+    ]);
+    expect({
+      ...NOT_EDIT_GATED_WHERE,
+      ...NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+    }).toEqual(NO_OPEN_PAID_EDIT_REQUEST_WHERE);
+  });
+
+  it("an open-paid overdue row is NOT re-enqueued", async () => {
+    mocks.prisma.scheduledPost.findMany.mockImplementation(async (args: {
+      where: { scheduledAt?: { gte?: Date; lte?: Date }; AND?: unknown };
+    }) => {
+      const w = args.where ?? {};
+      const isRecoverable =
+        w.scheduledAt?.gte !== undefined && w.scheduledAt?.lte !== undefined;
+      if (!isRecoverable) return [];
+      // The "database" holds ONE overdue row and its pool job is CLAIMED, so
+      // the open-paid fragment is what must keep it out.
+      const excluded = ((w.AND ?? []) as Array<Record<string, unknown>>).some(
+        (c) =>
+          JSON.stringify(c) === JSON.stringify(NO_OPEN_PAID_EDIT_REQUEST_WHERE),
+      );
+      return excluded ? [] : [overdueRow("pool-held", 30)];
+    });
+
+    const res = await recoverOverdueScheduledPosts(NOW);
+
+    expect(res.reEnqueued).toBe(0);
+    expect(mocks.postQueue.add).not.toHaveBeenCalled();
+  });
+
+  it("the ANCIENT-STRANDED alert still SEES a pool row — an operator should", async () => {
+    // Deliberately asymmetric with the re-enqueue query. A pool hold that has
+    // outlived the 7-day floor has blown its 72h bound and is exactly what the
+    // operator alert is for; silencing it there would hide the one signal that
+    // a hold went unbounded.
+    installFindMany({});
+    await recoverOverdueScheduledPosts(NOW);
+
+    const ancientPublishableCall =
+      mocks.prisma.scheduledPost.count.mock.calls.find(
+        (c) =>
+          c[0].where.scheduledAt?.lt !== undefined &&
+          c[0].where.scheduledAt?.gte === undefined &&
+          c[0].where.videoId !== undefined,
+      );
+    expect(ancientPublishableCall).toBeDefined();
+    expect(ancientPublishableCall![0].where.AND).toBeUndefined();
+    expect(ancientPublishableCall![0].where.plannedEditRequests).toEqual(
+      (NOT_EDIT_GATED_WHERE as Record<string, unknown>).plannedEditRequests,
+    );
   });
 });

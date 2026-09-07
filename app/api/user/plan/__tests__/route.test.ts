@@ -29,6 +29,22 @@ vi.mock("@/lib/session", () => ({
   requireSession: (...args: unknown[]) => mockRequireSession(...args),
 }));
 
+/**
+ * The route reads three User columns of its own for the pre-V2 loyalty
+ * discount (lib/billing/v2-loyalty.ts). The docblock above already promised
+ * Prisma was mocked; it was not, and it is now. `null` = no such row = no
+ * discount, which is the right default for every case asserted below.
+ */
+const mockUserFindUnique = vi.hoisted(() =>
+  vi.fn(async (..._args: unknown[]) => null),
+);
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
+    driveWatchFolder: { count: async () => 0 },
+  },
+}));
+
 vi.mock("@/lib/community", () => ({
   resolveActingUserId: (...args: unknown[]) => mockResolveActingUserId(...args),
 }));

@@ -13,7 +13,7 @@ import {
   getPortfolioSettings,
   invalidatePortfolioSettingsCache,
 } from "@/lib/portfolio/settings";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 /** Serialize the Decimal money column for JSON transport. */
 function serialize(s: Awaited<ReturnType<typeof getPortfolioSettings>>) {
@@ -38,7 +38,7 @@ const patchSchema = z.object({
 });
 
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const settings = await getPortfolioSettings();
@@ -46,7 +46,7 @@ export async function GET() {
 }
 
 async function patchHandler(req: NextRequest) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:portfolio-builder");
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));
@@ -68,4 +68,4 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json(serialize(updated));
 }
 
-export const PATCH = withJsonErrorBoundary("admin/portfolio-builder/settings PATCH", patchHandler);
+export const PATCH = routeHandler("admin/portfolio-builder/settings PATCH", patchHandler);

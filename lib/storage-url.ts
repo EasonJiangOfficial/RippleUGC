@@ -190,16 +190,28 @@ function encodeObjectPath(path: string): string {
  * bucket URL when that env var is unset OR set to something unusable (see
  * `getMediaCdnOrigin`, which validates it and shouts).
  *
- * BUCKET ACCESS, AS OF 2026-07-25: the bucket policy still carries an
- * UNCONDITIONAL public-read grant to `Principal: "*"` — 60/60 sampled objects
- * answer 200 on the bare-bucket host with no credentials. So the fallback
- * branch resolves in production TODAY; that is what makes it a safe
- * degradation rather than a broken one. Removing that grant (leaving only the
- * CloudFront OAC path) is PLANNED, not done — once it lands, this branch
- * becomes dev-only and `normalizeStoredMediaUrl` is what keeps already-stored
- * bare-bucket URLs fetchable. Do not write code that assumes the lockdown has
- * already happened, and do not "simplify" this comment back into claiming it
- * has.
+ * BUCKET ACCESS — TWO READINGS, BOTH LOAD-BEARING:
+ *   2026-07-25: the bucket policy carried an UNCONDITIONAL public-read grant
+ *     to `Principal: "*"`; 60/60 sampled objects answered 200 on the
+ *     bare-bucket host with no credentials.
+ *   2026-08-10 (verified live, read-only, session 019fde51): an
+ *     UNAUTHENTICATED GET on a real object key returns HTTP 403. THE GRANT IS
+ *     GONE, so the bare-bucket fallback below NO LONGER resolves anonymously
+ *     in production.
+ *
+ * Two consequences, and the second is the one that bites:
+ *   1. This fallback is no longer a safe degradation for anonymous readers —
+ *      it is now effectively dev-only, and `MEDIA_CDN_URL` (CloudFront + OAC)
+ *      is the path that works. `normalizeStoredMediaUrl` remains what keeps
+ *      already-stored bare-bucket URLs fetchable.
+ *   2. It is NOT locked down. All four PublicAccessBlock settings are still
+ *      FALSE, so one policy edit re-opens every object in the bucket. Code
+ *      that handles anything sensitive (see `lib/editor/tax-form-catalog.ts`)
+ *      must still treat the KEY as the secret.
+ *
+ * Do not "simplify" this into either claim: not "the bucket is public" (it is
+ * not, today) and not "the lockdown is done" (it is not — the block settings
+ * are off). Both readings delete a real constraint.
  *
  * Throws when neither `MEDIA_CDN_URL` nor `S3_BUCKET_NAME` is usable; callers
  * that must not 500 should catch.

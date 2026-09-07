@@ -80,6 +80,41 @@ beforeEach(() => {
   mocks.finishedLessonIdsFor.mockResolvedValue(new Set());
 });
 
+describe("editor roadmap: this route admits an approved Ripple editor", () => {
+  // The editor roadmap (owner ask) reuses this exact route for the platform
+  // org — see app/editor/roadmap/page.tsx. `requireCommunityMember` itself is
+  // exhaustively tested for the `allowPlatformEditor` predicate elsewhere
+  // (app/api/community/courses/__tests__/editor-course-access.test.ts); this
+  // pins the ONE thing that regresses if someone edits this route: the call
+  // site must actually pass the flag, on the step's OWN brandId (never a
+  // hardcoded or client-supplied id).
+  it("calls requireCommunityMember with { allowPlatformEditor: true } on the step's roadmap.brandId", async () => {
+    await POST(req({ completed: true }), params());
+    expect(mocks.requireCommunityMember).toHaveBeenCalledWith(BRAND_ID, {
+      allowPlatformEditor: true,
+    });
+  });
+
+  // The required-field gate (RoadmapFieldValidationError → 400, asserted
+  // above) and the linked-lesson gate (409, asserted below) are already
+  // ORG-AGNOSTIC — neither branches on brandId — so an editor completing a
+  // step on the platform org's roadmap is gated identically to a brand/
+  // community member. This test is the composition proof: the SAME route,
+  // reached via the SAME allowPlatformEditor admission, still refuses an
+  // unmet required field.
+  it("still 400s a missing required field for the editor-roadmap path (gating is unaffected by who's admitted)", async () => {
+    mocks.recordRoadmapCompletion.mockRejectedValue(
+      new RoadmapFieldValidationError({ f1: "This field is required" }),
+    );
+    const res = await POST(req({ completed: true }), params());
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({
+      error: "Missing or invalid required fields",
+      fieldErrors: { f1: "This field is required" },
+    });
+  });
+});
+
 describe("POST /api/community/roadmap/steps/[id]/check", () => {
   it("checks a TODO step (completed: true) via recordRoadmapCompletion", async () => {
     const res = await POST(req({ completed: true }), params());
@@ -165,7 +200,9 @@ describe("POST /api/community/roadmap/steps/[id]/check", () => {
     expect(mocks.recordRoadmapCompletion).not.toHaveBeenCalled();
     // requireCommunityMember now runs FIRST (fix round 1, finding 3) — a
     // legitimate member still gets checked before the roadmapEnabled lookup.
-    expect(mocks.requireCommunityMember).toHaveBeenCalledWith(BRAND_ID);
+    expect(mocks.requireCommunityMember).toHaveBeenCalledWith(BRAND_ID, {
+      allowPlatformEditor: true,
+    });
   });
 
   it("checks the org's roadmapEnabled by the step's roadmap.brandId (not some other id)", async () => {
@@ -212,7 +249,9 @@ describe("POST /api/community/roadmap/steps/[id]/check", () => {
       denyMembership();
       mocks.prisma.user.findUnique.mockResolvedValue({ roadmapEnabled: false });
       await POST(req({ completed: true }), params());
-      expect(mocks.requireCommunityMember).toHaveBeenCalledWith(BRAND_ID);
+      expect(mocks.requireCommunityMember).toHaveBeenCalledWith(BRAND_ID, {
+      allowPlatformEditor: true,
+    });
       expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
     });
   });

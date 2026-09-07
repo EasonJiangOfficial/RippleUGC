@@ -25,6 +25,8 @@ const checkRateLimitMock = vi.fn();
 const canCreatePostMock = vi.fn();
 const campaignFindFirstMock = vi.fn();
 const scheduledPostCreateMock = vi.fn();
+// Backs the accounts-gate (lib/posts/require-linked-account-campaign.ts).
+const connectedAccountCountMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
@@ -46,6 +48,10 @@ vi.mock("@/lib/prisma", () => ({
     scheduledPost: {
       create: (args: unknown) => scheduledPostCreateMock(args),
     },
+    // `count` backs the accounts-gate
+    // (lib/posts/require-linked-account-campaign.ts) — satisfied by default
+    // so this suite (draft-row defaults/response shape) is unaffected.
+    connectedAccount: { count: (...args: unknown[]) => connectedAccountCountMock(...args) },
   },
 }));
 
@@ -75,6 +81,7 @@ beforeEach(() => {
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   canCreatePostMock.mockResolvedValue({ allowed: true });
   campaignFindFirstMock.mockResolvedValue({ id: "cmp-1" });
+  connectedAccountCountMock.mockResolvedValue(1);
   scheduledPostCreateMock.mockImplementation(
     ({ data }: { data: Record<string, unknown> }) =>
       Promise.resolve({
@@ -93,6 +100,44 @@ beforeEach(() => {
           : null,
       }),
   );
+});
+
+// ─── Approval is OPT-OUT ───────────────────────────────────────────────────
+
+describe("POST /api/posts/draft — the creator approval hold is opt-out", () => {
+  /**
+   * Owner, 2026-08-10: *"this should be on by default not off it should be opt
+   * out not opt in"* — screenshotting the planner slide-out's "Require approval
+   * before publishing" toggle rendered OFF.
+   *
+   * The slide-out's local default was ALREADY `useState(true)`. It never
+   * applied, because `effectiveRequireApproval` reads the PERSISTED column the
+   * moment a row exists (deliberately — that derivation is the fix for the
+   * owner's thrice-reported #1198/#1199 bug), and the planner PRE-CREATES this
+   * row before opening the slide-out. Every planner row therefore arrived with
+   * a NULL column, which `=== true` collapses to OFF.
+   *
+   * So the default has to live on the ROW, and this is where the row is born.
+   */
+  it("writes creatorRequireApproval: true on a freshly created draft", async () => {
+    const res = await POST(makeRequest({}));
+    expect(res.status).toBe(201);
+
+    // Guard the guard: if the create was never called, an `expect` on
+    // `undefined?.data` would vacuously pass.
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+    const { data } = scheduledPostCreateMock.mock.calls[0][0];
+    expect(data.creatorRequireApproval).toBe(true);
+  });
+
+  it("still writes it when the draft is created against a campaign", async () => {
+    const res = await POST(makeRequest({ campaignId: "cmp-1" }));
+    expect(res.status).toBe(201);
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+    expect(
+      scheduledPostCreateMock.mock.calls[0][0].data.creatorRequireApproval,
+    ).toBe(true);
+  });
 });
 
 // ─── Auth + gating ─────────────────────────────────────────────────────────

@@ -1,0 +1,33 @@
+-- ⛔ DELIBERATELY A NO-OP. The teardown this migration used to perform is
+-- DEFERRED until after the V2 launch deploy has been verified.
+--
+-- ═══ WHY ═══════════════════════════════════════════════════════════════════
+-- This migration dropped `ConnectedAccount.autoWarmup`,
+-- `ScheduledPost.recordWarmup` and `ScheduledPost.warmupScheduled`, plus four
+-- tables and an enum. `origin/main` — the code serving production right now —
+-- still DECLARES all three columns in `prisma/schema.prisma` (lines 1244, 1425,
+-- 1426), so its generated client names them in the SELECT list of every
+-- `ScheduledPost` and `ConnectedAccount` read. That includes the publish
+-- worker's queue query.
+--
+-- `prisma migrate deploy` runs BEFORE `next build` on Vercel, and before the
+-- worker boots on every Railway service (`railway.toml` releaseCommand). So on
+-- the launch push these DROPs would land while main is still the live code:
+-- ~4-5 minutes of `42703 column "recordWarmup" does not exist` on every
+-- publish attempt and every accounts/campaigns request. Not a page glitch —
+-- publishing stops.
+--
+-- The four tables are EMPTY in production (§6 pre-flight query), so nothing
+-- here is about data. It is purely about which code is live when it runs.
+--
+-- ═══ WHAT REPLACED IT ══════════════════════════════════════════════════════
+-- The SQL is preserved verbatim in `docs/deferred/drop-warmup-tables.sql` and
+-- lands as its own migration in a follow-up PR once V2 is live and verified —
+-- at which point no deployed code references any of it and the drop is inert.
+-- `docs/deferred/README.md` has the exact command.
+--
+-- Leaving the folder in place (rather than removing it) keeps the migration
+-- name in `_prisma_migrations`, keeps the pending set stable for
+-- `prisma/__tests__/deploy-runbook-migration-drift.test.ts`, and means nothing
+-- has to be restored to the tree later.
+SELECT 1;

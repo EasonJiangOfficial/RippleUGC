@@ -68,8 +68,17 @@ vi.mock("@/lib/admin/use-admin-impersonation", () => ({
 }));
 
 import { SidebarContent } from "@/components/layout/Sidebar";
+import { DEFAULT_DISCORD_COMMUNITY_INVITE_URL } from "@/lib/discord/community-config";
 
-const DISCORD_URL = "https://discord.gg/KCC4QztBh";
+// ⚠️ IMPORTED, NOT RE-TYPED (2026-08-15). This used to be a third hardcoded
+// copy of the invite string, and it went stale the moment the invite was
+// rotated: the previous literal (https://discord.gg/KCC4QztBh) had EXPIRED —
+// Discord answered code 50270 — and this assertion was pinning the card to the
+// dead link. lib/discord/community-config.ts is the one source of truth, and
+// asserting against it means a rotation can never leave this test defending a
+// value nobody serves any more. `lib/discord/health.ts` now resolves that
+// constant against Discord's public invite endpoint on every health run.
+const DISCORD_URL = DEFAULT_DISCORD_COMMUNITY_INVITE_URL;
 const DISMISS_KEY = "ripple:joinDiscordDismissed";
 
 const fetchMock = vi.fn((_url: RequestInfo | URL, _init?: RequestInit) =>
@@ -107,7 +116,11 @@ beforeEach(() => {
     if (href.includes("/api/user/profile") && (!init?.method || init.method === "GET")) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ joinDiscordDismissed: false }),
+        json: () =>
+          Promise.resolve({
+            joinDiscordDismissed: false,
+            discordCommunityInviteUrl: DISCORD_URL,
+          }),
       });
     }
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
@@ -126,6 +139,29 @@ describe("Sidebar · Join Discord card", () => {
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(link.textContent).toMatch(/join discord/i);
+  });
+
+  it("follows DISCORD_COMMUNITY_INVITE_URL when the profile GET carries a rotation", async () => {
+    fetchMock.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
+      const href = String(url);
+      if (href.includes("/api/user/profile") && (!init?.method || init.method === "GET")) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              joinDiscordDismissed: false,
+              discordCommunityInviteUrl: "https://discord.gg/rotated-by-operator",
+            }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+    });
+    stubSession({ id: "creator-1", role: "CREATOR", name: "Cami Creator", email: "cami@example.com" });
+    render(<SidebarContent />);
+
+    const link = await screen.findByRole("link", { name: /join our discord community/i });
+    expect(link.getAttribute("href")).toBe("https://discord.gg/rotated-by-operator");
+    expect(link.getAttribute("href")).not.toBe(DISCORD_URL);
   });
 
   it("renders ABOVE the account/profile menu button in DOM order", async () => {

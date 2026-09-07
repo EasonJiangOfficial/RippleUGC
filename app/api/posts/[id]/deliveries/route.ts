@@ -32,7 +32,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { confirmedDeliveriesQuery } from "@/lib/editing/edit-deliveries";
 
 type Params = { params: Promise<{ id: string }> };
@@ -100,7 +100,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
   return NextResponse.json({ deliveries });
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "posts/[id]/deliveries GET",
   getHandler,
 );

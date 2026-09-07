@@ -120,6 +120,11 @@ describe("toPublicReviewView — exact response shape (leak guard)", () => {
       // "approve the video or deny it", and a deny that required a written
       // paragraph (which is all `FEEDBACK` was) is not a deny button.
       availableActions: ["APPROVE", "DENY", "FEEDBACK"],
+      // A BOOLEAN CONSEQUENCE OF THE BUTTON, never an amount, a plan or a
+      // balance — the same class as `availableActions`. Derived from
+      // `premiumRail`, which is itself never serialized. See the cases further
+      // down that pin both directions.
+      approveSpendsCredits: false,
       campaignName: "Summer Glow Launch",
       caption: "Morning routine w/ the new serum ☀️ #ad",
       creatorName: "Ava Chen",
@@ -156,6 +161,7 @@ describe("toPublicReviewView — exact response shape (leak guard)", () => {
     // Belt-and-braces companion to the equality assert: this one fails with a
     // message that names the count, which is a faster read in CI output.
     expect(Object.keys(toPublicReviewView(row())).sort()).toEqual([
+      "approveSpendsCredits",
       "availableActions",
       "campaignName",
       "caption",
@@ -808,6 +814,7 @@ describe("toPublicReviewView — the owner's stalled row, end to end", () => {
     expect(view).not.toHaveProperty("publishJobId");
     expect(JSON.stringify(view)).not.toContain("2026-07-29");
     expect(Object.keys(view).sort()).toEqual([
+      "approveSpendsCredits",
       "availableActions",
       "campaignName",
       "caption",
@@ -822,6 +829,7 @@ describe("toPublicReviewView — the owner's stalled row, end to end", () => {
       "thumbnailUrl",
       "videoUrl",
     ]);
+    expect(view).not.toHaveProperty("premiumRail");
   });
 
   it("a future-dated enqueued row on the same campaign keeps the scheduled copy", () => {
@@ -969,5 +977,26 @@ describe("a CREATOR-held post renders as actionable on the public review page", 
     });
     expect(approvalWasGenuine(released)).toBe(false);
     expect(toPublicReviewView(released, NOW).status).not.toBe("APPROVED");
+  });
+});
+
+describe("toPublicReviewView — approveSpendsCredits is a boolean, never a rate", () => {
+  it("is false on an ordinary post", () => {
+    expect(toPublicReviewView(row()).approveSpendsCredits).toBe(false);
+  });
+
+  it("is true when the row is on the partner rail", () => {
+    expect(toPublicReviewView(row({ premiumRail: true })).approveSpendsCredits).toBe(
+      true,
+    );
+  });
+
+  it("never serializes premiumRail itself", () => {
+    const view = toPublicReviewView(row({ premiumRail: true })) as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(view).not.toHaveProperty("premiumRail");
+    expect(JSON.stringify(view)).not.toMatch(/premiumRail/);
   });
 });

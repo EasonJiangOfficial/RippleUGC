@@ -52,6 +52,8 @@ const state = (over: Partial<ComposerState> = {}): ComposerState => ({
   caption: "",
   accountIds: [],
   scheduledAt: "",
+  autoEdit: false,
+  assetCount: 0,
   settingsGaps: [],
   ...over,
 });

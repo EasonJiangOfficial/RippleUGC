@@ -20,6 +20,14 @@
  *                         once: the picker appears and the button follows it.
  *   ?state=no-editor    — nothing assigned: no picker, the disabled control
  *                         with its visible reason.
+ *   ?state=awaiting     — the clips are GONE. The whole section is the
+ *                         "Awaiting final video" card, nobody has taken the
+ *                         job yet, and Cancel job is the one action left
+ *                         (owner, 2026-08-27).
+ *   ?state=awaiting-claimed
+ *                       — the same card once an editor has taken it: a
+ *                         delivery deadline, and NO cancel, because the
+ *                         server's CAS is AVAILABLE-only.
  *
  * REAL components, imported not copied (fidelity level 3, e2e/visual/README).
  * `window.fetch` is stubbed; nothing here reaches a database or S3.
@@ -40,7 +48,9 @@ type StateKey =
   | "toggle-off"
   | "editor"
   | "two-editors"
-  | "no-editor";
+  | "no-editor"
+  | "awaiting"
+  | "awaiting-claimed";
 
 const POST_ID = "harness-post-multi-asset";
 const PRIYA = { userId: "ed-priya", name: "Priya Raman", brandId: "brand-a" };
@@ -93,6 +103,25 @@ function accessFor(key: StateKey) {
   return EDITOR_ACCESS;
 }
 
+/**
+ * The awaiting states are SERVER states, so the harness supplies them the only
+ * way the component accepts them: as the two reads `useAwaitingEditor` makes.
+ * Nothing is faked inside the component — this is the real card rendering the
+ * real answer, which is the whole point of a level-3 harness.
+ */
+function awaitingRequest(key: StateKey) {
+  const claimed = key === "awaiting-claimed";
+  return {
+    id: "er_harness",
+    state: claimed ? "CLAIMED" : "AVAILABLE",
+    creditsCharged: 4,
+    claimDeadlineAt: "2026-08-28T09:00:00.000Z",
+    deliveryDeadlineAt: claimed ? "2026-08-29T09:00:00.000Z" : null,
+    editor: claimed ? { id: "ed-priya", name: "Priya Raman" } : null,
+    assets: [],
+  };
+}
+
 function installFetchStub(key: StateKey) {
   if (typeof window === "undefined") return;
   const w = window as Window & { __maRealFetch?: typeof fetch };
@@ -100,6 +129,22 @@ function installFetchStub(key: StateKey) {
   const real = w.__maRealFetch;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : String(input);
+    if (
+      (key === "awaiting" || key === "awaiting-claimed") &&
+      url.includes("/edit-request")
+    ) {
+      return jsonResponse({ gate: null, request: awaitingRequest(key) });
+    }
+    if (
+      (key === "awaiting" || key === "awaiting-claimed") &&
+      url.includes(`/api/posts/${POST_ID}`)
+    ) {
+      return jsonResponse({
+        creativePhase: "FILMING",
+        videoId: null,
+        editedVideoId: null,
+      });
+    }
     if (url.includes("/api/creator/editors")) {
       return jsonResponse({
         orgs: [],
@@ -177,7 +222,11 @@ export function MultiAssetHandoffStates() {
                     ? "Creator — assigned in two orgs, choosing who gets these"
                     : key === "no-editor"
                       ? "Creator — no editor assigned yet"
-                      : "Creator — raw clips for the editor"
+                      : key === "awaiting"
+                        ? "Creator — sent, waiting for an editor to take it"
+                        : key === "awaiting-claimed"
+                          ? "Creator — an editor has taken the job"
+                          : "Creator — raw clips for the editor"
               }
             >
               <RawClipsArea postId={POST_ID}>

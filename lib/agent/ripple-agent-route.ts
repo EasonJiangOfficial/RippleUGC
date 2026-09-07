@@ -52,6 +52,7 @@
  * PURE — no React, no Prisma, no network — so the panel can route BEFORE it
  * posts anything, and so every rule below is unit-testable directly.
  */
+import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 import { classifyAskEntityIntent } from "@/lib/inspiration/ask-intent";
 
 /**
@@ -172,47 +173,94 @@ export function classifyRippleAgentRoute(question: string): RippleAgentRoute {
 }
 
 /**
- * The two access levels the one agent renders, resolved from
+ * The three access levels the one agent renders, resolved from
  * GET /api/user/plan.
  *
- *   "full"   The creator may use BOTH paths: help plus corpus research with
- *            citations and pasted-link transcripts.
- *   "help"   The help agent only, which every signed-in user has always had.
+ *   "full"    Help plus UNCAPPED corpus research: all retrieved citations,
+ *             pasted-link transcription, script retrieval, and the propose
+ *             tools. MAX / ADMIN / an active trial.
+ *   "limited" Help plus corpus research CAPPED to
+ *             `LIMITED_ASK_CITATION_CAP` (3) citations, with no pasted-link
+ *             transcription, no script retrieval and no proposals.
+ *             ⚠️ NO TIER RESOLVES HERE SINCE 2026-08-31 — see the resolver.
+ *   "help"    The help agent only, which every signed-in user has always had.
+ *             LITE and PRO, plus anyone the ask route would refuse.
  *
- * ═══ WHY TWO LEVELS AND NOT V2'S THREE ═════════════════════════════════════
- * V2 had a third "limited" tier for a paying LITE subscriber, gated through
- * `lib/plan-entitlement.ts`. Neither the LITE plan nor that module exists here:
- * this codebase's plan enum is exactly FREE / PRO / MAX / ADMIN
- * (lib/plan.ts#Plan). There is nothing for a middle tier to mean, so there
- * isn't one, and no credit or per-message cost concept came across either —
- * the research path is metered by an hourly rate limit, not by a balance.
+ * ═══ CORRECTED 2026-08-29 — THIS SAID "WHY TWO LEVELS AND NOT V2'S THREE" ══
+ * The old text claimed *"Neither the LITE plan nor `lib/plan-entitlement.ts`
+ * exists here: this codebase's plan enum is exactly FREE / PRO / MAX / ADMIN"*.
+ * BOTH HALVES ARE FALSE and have been since the V2 catch-up merge:
+ * `prisma/schema.prisma` carries `LITE` in the `Plan` enum, and
+ * `lib/plan-entitlement.ts` is a real module holding
+ * `SOFTWARE_FEATURE_PLANS = ["LITE","PRO","MAX","ADMIN"]`.
  */
-export type RippleAgentAccess = "full" | "help";
+export type RippleAgentAccess = "full" | "limited" | "help";
 
 /**
- * ⚠️ THE PREDICATE IS `isMax`, AND THAT IS NOT A TYPO FOR `isPro`.
+ * ⚠️ NARROWED 2026-08-31 — THE RESEARCH AGENT IS A MAX FEATURE NOW.
  *
- * `app/api/inspiration/ask/route.ts` guards BOTH its GET and its POST with
- * `requireMaxUser()`. So MAX and ADMIN are the only plans whose research
- * request the server will actually serve; a PRO account posting a research
- * question gets a 403. Resolving access from anything wider than the server's
- * own gate would put a live composer in front of a creator whose every
- * research question is refused — the dead end this whole merge exists to
- * avoid. The client mirrors the server here; it never re-decides.
+ * Owner, 2026-08-31: *"Allow the new pro plan to have the inspiration page but
+ * don't allow them to have the ripple agent"*, and *"For submitting help and
+ * asking for help, they should just be like a general. They just do it on the
+ * support page and also have the help or help agent or whatever help support
+ * bot in the corner"*. So PRO resolves to `"help"` — this widget IS the corner
+ * bot the owner asked for (`components/help/HelpWidget.tsx`, mounted app-wide
+ * by `components/layout/AppLayout.tsx`), with `/support` beside it.
  *
- * `plan.isMax` comes straight from `getPlanStatus` (lib/plan.ts), which
- * derives it from `effectivePlan` — so an ACTIVE TRIAL, which `effectivePlan`
- * collapses to MAX, gets the full agent exactly as it gets every other
- * MAX-tier feature today. That is the existing behaviour of the inspiration
- * page's own gate (`InspirationCreatorsPage`), not a new grant.
+ * ⚠️ AND LITE COMES WITH IT. LITE used to resolve to `"limited"` (a capped
+ * research agent). Leaving that would have sold the CHEAPER tier a feature the
+ * tier above it is explicitly denied, so the agent stops at MAX for both and
+ * `"limited"` is currently unreachable. The level, `LIMITED_ASK_CITATION_CAP`
+ * and `capAskContext` are kept — the cap machinery is pure, tested, and one
+ * ruling away from returning — but nothing resolves to it today.
  *
- * Fails to "help" on a missing or unreadable field: a working help agent beats
- * a wrongly-unlocked research composer.
+ * ═══ WHY THIS IS NOT A REPEAT OF THE BUG THE 2026-08-29 NOTE DESCRIBES ═════
+ * That correction reverted a resolver that had been hard-coded to
+ * `plan.isMax ? "full" : "help"` while the SERVER served PRO and LITE — a
+ * CLIENT-ONLY narrowing, which locked paying creators out of a feature they
+ * were entitled to. This change moves the SERVER first: all three Ask routes
+ * (`/api/inspiration/ask`, `/ask/[id]`, `/ask/proposal/[id]`) now call
+ * `requireResearchAgentUser()` (lib/plan.ts), i.e. `RESEARCH_AGENT_PLANS`.
+ *
+ * THE CLIENT STILL MIRRORS THE SERVER AND NEVER RE-DECIDES IT. Every field
+ * read below is computed BY a server predicate in `getPlanStatus`
+ * (lib/plan.ts) and shipped on `/api/user/plan`:
+ * `inspirationAvailable = isInspirationEligible(...)` and
+ * `researchAgentAvailable = isResearchAgentEligible(...)` — the SAME functions
+ * behind the two route guards. Reading those booleans rather than a plan name is
+ * what stops the two halves drifting again, and it is preserved here: no plan
+ * name appears in this function.
+ *
+ * ⚠️ `isMax` AND `proFeaturesAvailable` ARE BOTH DELIBERATELY UNREAD.
+ * `isMax` is a TIER-MEMBERSHIP boolean, and `proFeaturesAvailable` admits PRO,
+ * whom the ask route now refuses — reading either would put the client back
+ * ahead of the server, in the opposite direction to 2026-08-29 but by the same
+ * mistake.
+ *
+ * Fails to "help" on a missing or unreadable payload: a working help agent
+ * beats a wrongly-unlocked research composer.
+ *
+ * Guarded by `lib/agent/__tests__/ripple-agent-access-mirrors-server.test.ts`,
+ * which reads the ask route's SOURCE so the two cannot drift apart silently.
  */
 export function rippleAgentAccess(plan: {
-  isMax?: boolean | null;
+  researchAgentAvailable?: boolean | null;
+  inspirationAvailable?: boolean | null;
 }): RippleAgentAccess {
-  return plan.isMax ? "full" : "help";
+  // ADMISSION FIRST, then the depth split — the route's own order. Checking
+  // LIBRARY admission first is what makes the client structurally incapable of
+  // being WIDER than the server: nothing the app would refuse at the door can
+  // reach "full" here, whatever `researchAgentAvailable` says.
+  //
+  // ⬅️ THE ADMISSION FIELD IS `inspirationAvailable`, NOT
+  // `softwareFeaturesAvailable` (2026-09-03). The door this line models is the
+  // inspiration library's, and the library left the software set today (owner:
+  // *"limit the inspiration page to pro and max plan no lite"*). Reading the
+  // old field would have kept LITE admitted at a door the server now closes —
+  // the client running ahead of the server, which is the whole failure mode
+  // this function's header exists to prevent.
+  if (!plan.inspirationAvailable) return "help";
+  return plan.researchAgentAvailable ? "full" : "help";
 }
 
 /**
@@ -256,4 +304,69 @@ export function rippleAgentAccess(plan: {
  */
 export function referencesSpecificVideos(question: string): boolean {
   return PASTED_VIDEO_LINK.test(question);
+}
+
+/**
+ * How many citations a LIMITED research answer may retrieve.
+ *
+ * ⛔ NOTHING RESOLVES TO "limited" TODAY, AND THE TIER THIS WAS WRITTEN FOR NO
+ * LONGER REACHES THE LIBRARY AT ALL. The docblock read *"How many citations a
+ * LIMITED (paying LITE) research answer may retrieve. 'LITE can look, PRO/MAX
+ * can act' is the line"* — both halves are now dead. LITE lost the capped agent
+ * on 2026-08-31 (the agent stops at MAX for every tier below it) and lost the
+ * library itself on 2026-09-03 (owner: *"limit the inspiration page to pro and
+ * max plan no lite"*), so LITE cannot even look.
+ *
+ * ⚠️ KEPT, NOT DELETED, and the reason is unchanged: the cap machinery is pure,
+ * tested, and one ruling away from returning — a future "PRO gets a shallow
+ * agent" would land exactly here. What must NOT survive is the sentence, which
+ * described a live product rule and would now mislead the person who revives
+ * this.
+ *
+ * Applied by slicing the retrieval context AFTER retrieval (see `capAskContext`
+ * in lib/inspiration/ask.ts) rather than by narrowing the queries, so the
+ * citation numbering stays 1..N and a capped answer is a genuine prefix of the
+ * full answer instead of a differently-ranked one.
+ */
+export const LIMITED_ASK_CITATION_CAP = 3;
+
+/**
+ * Trim a retrieval context to its first `max` citations — the LOOK-BUT-DO-NOT-
+ * ACT half of the LIMITED tier.
+ *
+ * ═══ WHY A SLICE, AND NOT NARROWER QUERIES ═════════════════════════════════
+ * `retrieveAskContext` stitches `citations` and `videoBlocks`/`contextBlocks`
+ * together in ONE pass with a single 1-based numbering (the loop at the end of
+ * that function), so index `i` of one array is always index `i` of the other.
+ * Slicing both to the same length therefore leaves the numbering a contiguous
+ * 1..max and the `[n]` markers in the answer still resolve. Passing a per-tier
+ * K down into the three retrieval paths instead would have changed which rows
+ * RANK, so a LIMITED answer would be a differently-ordered answer rather than
+ * a shorter one, and every widen/floor/weak-match flag in the scope note would
+ * have to be re-derived for the smaller set.
+ *
+ * `scopeNote`, `widened`, `timeWindow` and `intent` are carried through
+ * untouched on purpose: they describe how the retrieval was PERFORMED, and it
+ * was performed identically. A LIMITED answer must still say "nothing matched
+ * those words" when nothing did.
+ *
+ * A context already at or under the cap is returned as-is, so the full-agent
+ * path costs nothing.
+ *
+ * It lives HERE rather than beside `retrieveAskContext` because it is pure and
+ * that module is not: keeping it out of `lib/inspiration/ask.ts` is what lets
+ * the route's own tests exercise the real cap while still stubbing retrieval.
+ */
+export function capAskContext(
+  context: AskRetrievalContext,
+  max: number,
+): AskRetrievalContext {
+  if (max < 0 || context.citations.length <= max) return context;
+  const blocks = context.videoBlocks.slice(0, max);
+  return {
+    ...context,
+    citations: context.citations.slice(0, max),
+    videoBlocks: blocks,
+    contextBlocks: blocks,
+  };
 }

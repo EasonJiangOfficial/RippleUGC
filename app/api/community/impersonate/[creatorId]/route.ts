@@ -23,7 +23,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { requireCommunityLeader, startImpersonation } from "@/lib/community";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 type Params = { params: Promise<{ creatorId: string }> };
 
@@ -66,4 +66,4 @@ async function postHandler(_req: NextRequest, { params }: Params) {
   return res;
 }
 
-export const POST = withJsonErrorBoundary("community/impersonate/[creatorId] POST", postHandler);
+export const POST = routeHandler("community/impersonate/[creatorId] POST", postHandler);

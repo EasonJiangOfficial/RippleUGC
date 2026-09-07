@@ -10,10 +10,15 @@ export interface WorkspacePersonStatsBandProps {
   fallbackTiles?: WorkspaceOverviewTile[];
 }
 
+/** Stable identity for the default — `fallbackTiles` is an effect dependency,
+ *  so an inline `= []` would be a NEW array every render and re-fire the fetch
+ *  on every state update. */
+const NO_FALLBACK: WorkspaceOverviewTile[] = [];
+
 export function WorkspacePersonStatsBand({
   statsEndpoint,
   buildTiles,
-  fallbackTiles = [],
+  fallbackTiles = NO_FALLBACK,
 }: WorkspacePersonStatsBandProps) {
   const [tiles, setTiles] = useState<WorkspaceOverviewTile[]>(fallbackTiles);
   const [loading, setLoading] = useState(true);

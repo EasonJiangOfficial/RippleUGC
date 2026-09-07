@@ -15,13 +15,6 @@
  *   2. A user on the TOP tier does NOT. A permanent dead "Upgrade" link on a
  *      MAX account advertises a tier that does not exist.
  *
- * ⚠️ LITE IS THE V2 TIER AND IS INERT ON THIS BRANCH. `enum Plan`
- * (prisma/schema.prisma) here is FREE|PRO|MAX|ADMIN, so no live row is ever
- * LITE on main — the LITE cases below drive the component through a plan
- * string it will only really see after the V2 migration. They are kept so this
- * file stays byte-identical to the one on `v2/catchup`; the case that matters
- * on main today is PRO.
- *
  * The harness (framer-motion passthrough, next-auth/theme/toast/impersonation
  * mocks) is the same one `sidebar-no-ultra-promo.test.tsx` uses.
  */

@@ -46,7 +46,7 @@ import { resolveDisplayImage } from "@/lib/resolve-image";
 import { removeCreatorFromOrg } from "@/lib/remove-creator";
 import { RemoveCreatorConflictError } from "@/lib/remove-creator-errors";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD (UTC)
@@ -378,7 +378,7 @@ async function deleteHandler(
   // 60s and can block behind a concurrent account-delete of the same creator. A
   // terminal interactive-transaction timeout is translated by the engine into a
   // typed RemoveCreatorConflictError — map it to a retryable 409 (mirrors the
-  // reassign route's P2028→409) instead of letting withJsonErrorBoundary 500 it.
+  // reassign route's P2028→409) instead of letting routeHandler 500 it.
   let result;
   try {
     result = await removeCreatorFromOrg(
@@ -409,4 +409,4 @@ async function deleteHandler(
   });
 }
 
-export const DELETE = withJsonErrorBoundary("community/creators/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("community/creators/[id] DELETE", deleteHandler);

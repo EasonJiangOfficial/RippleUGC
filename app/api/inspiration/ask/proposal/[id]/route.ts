@@ -41,10 +41,15 @@
  */
 import { NextResponse } from "next/server";
 
-import { requireMaxUser, remainingPostsToday } from "@/lib/plan";
+import {
+  batchGateRemaining,
+  requireResearchAgentUser,
+  remainingPostsToday,
+} from "@/lib/plan";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import {
   readAskProposal,
+  readAskProposalApplyState,
   STALE_PROPOSAL_MESSAGE,
 } from "@/lib/inspiration/ask-proposal";
 import { listRemovableRows } from "@/lib/inspiration/ask-planner-rows";
@@ -56,11 +61,22 @@ export async function GET(
   _req: Request,
   { params }: Params,
 ): Promise<NextResponse> {
-  // The SAME gate the Ask agent itself is behind (`requireMaxUser`), re-asked
-  // NOW — a proposal lives an hour and a plan can lapse inside one. Matches the
-  // sibling app/api/inspiration/ask/[id]/route.ts; the two must not drift, or a
-  // creator could hold a proposal they are no longer allowed to read.
-  const { userId, error } = await requireMaxUser();
+  // The SAME gate the Ask agent itself is behind (`requireResearchAgentUser`),
+  // re-asked NOW - a proposal lives an hour and a plan can lapse inside one.
+  // Matches the sibling app/api/inspiration/ask/[id]/route.ts; the two must not
+  // drift, or a creator could hold a proposal they are no longer allowed to read.
+  //
+  // IT WAS `requireSoftwareFeatureUser` UNTIL 2026-08-31, when the research
+  // agent narrowed to MAX / ADMIN / trial (owner: PRO gets the inspiration page
+  // but not the ripple agent). All three Ask routes moved together, which is
+  // the whole point of this note: this file has already drifted from its
+  // siblings once (it reached for the Max-tier tombstone after the V2 catch-up
+  // merge while both had widened), and a creator holding a proposal it 403s on
+  // is exactly the shape of that bug.
+  //
+  // Still NOT the tombstoned Max-tier guard in lib/plan.ts: it keeps its zero
+  // non-test callers. Pinned by lib/__tests__/plan-pro-max-feature-parity.test.ts.
+  const { userId, error } = await requireResearchAgentUser();
   if (error) return error;
 
   /**
@@ -84,6 +100,20 @@ export async function GET(
       { status: "expired", error: STALE_PROPOSAL_MESSAGE },
       { status: 410 },
     );
+  }
+  // Already confirmed, or being confirmed right now in another tab. Reported as
+  // itself rather than as a fresh card with a live Confirm button — see
+  // `readAskProposalApplyState`.
+  const applyState = await readAskProposalApplyState(id);
+  if (applyState?.status === "applying") {
+    return NextResponse.json({ status: "applying", proposalId: id });
+  }
+  if (applyState?.status === "applied") {
+    return NextResponse.json({
+      status: "applied",
+      proposalId: id,
+      ...applyState.summary,
+    });
   }
 
   const { proposal } = lookup;
@@ -125,7 +155,7 @@ export async function GET(
   }
 
   const offer = evaluateBatchPlan(
-    { remainingPostsToday: await remainingPostsToday(userId!) },
+    { remainingPostsToday: batchGateRemaining(await remainingPostsToday(userId!)) },
     // Every proposed row is a row to FILM: no video is attached, so none of
     // them consumes day-cap quota. See the honest note in the docblock.
     proposal.items.map((i) => ({ ref: i.ref, hasVideo: false })),
@@ -144,6 +174,22 @@ export async function GET(
      * same value and therefore return the ORIGINAL rows.
      */
     batchRunId: proposal.batchRunId,
+    /**
+     * The start date and cadence the agent asked for, or null when it asked for
+     * none. Normalised at proposal time and stored, so this is exactly what the
+     * confirm door will schedule — the only reason the card may print a date
+     * next to a Confirm button. `?? null` for a blob minted before the field.
+     */
+    schedule: proposal.schedule ?? null,
+    /**
+     * The planner stage every row will land in, or null for the column default.
+     * ⛔ THE CARD MUST PRINT THIS BEFORE THE BUTTON: `POSTED` is the one value
+     * that also decides the row's `PostStatus` (see `phaseRow`,
+     * app/api/posts/batch-plan/route.ts), and a row landing as
+     * already-published without the creator having read that is worse than not
+     * offering the stage at all.
+     */
+    phase: proposal.phase ?? null,
     // `userId` is NOT echoed — the caller is the owner by construction (a
     // foreign owner already read as "expired"), so repeating it back would add
     // an identifier and no information.

@@ -57,6 +57,7 @@ import {
   ArrowUpDown,
   Instagram,
   RefreshCw,
+  Info,
   Youtube,
   Pencil,
   CheckSquare,
@@ -64,6 +65,13 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
+// Aliased: `Tooltip` is already taken in this file by recharts' chart tooltip.
+import {
+  Tooltip as HoverTip,
+  TooltipContent as HoverTipContent,
+  TooltipProvider as HoverTipProvider,
+  TooltipTrigger as HoverTipTrigger,
+} from "@/components/shadcn/tooltip";
 import { useToast } from "@/lib/toast-context";
 import {
   endOfDay,
@@ -415,6 +423,11 @@ export default function FinancesPage() {
   const toast = useToast();
   const [data, setData] = useState<FinancesData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // THREE states, never two. A failed read used to fall through to
+  // `if (!data) return null` — a completely blank content area with no
+  // heading, no error and no retry, which reads as "you have no earnings"
+  // to a creator whose money is right there in the database.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [campaignFilter, setCampaignFilter] = useState("");
   const [showCampaignDropdown, setShowCampaignDropdown] = useState(false);
@@ -484,14 +497,19 @@ export default function FinancesPage() {
     setIsLoading(true);
     fetch(`/api/finances?${params}`)
       .then((res) => {
-        if (!res.ok) throw new Error("Failed to load finances");
+        if (!res.ok) throw new Error("We couldn't load your earnings.");
         return res.json();
       })
       .then((d) => {
         setData(d);
+        setLoadError(null);
       })
       .catch((err) => {
-        toast.error(err.message || "Failed to load finances");
+        const message = err?.message || "We couldn't load your earnings.";
+        setLoadError(message);
+        // The toast is what a REFRESH failure has to lean on: the inline
+        // error below only renders when there is nothing to show.
+        toast.error(message);
       })
       .finally(() => setIsLoading(false));
   };
@@ -637,7 +655,7 @@ export default function FinancesPage() {
       toast.info(
         `Skipped ${blocked.length} post${
           blocked.length === 1 ? "" : "s"
-        } your brand set the payout on — ask them to change those.`,
+        } your brand set the payout on, ask them to change those.`,
       );
     }
     if (ids.length === 0) return;
@@ -816,7 +834,20 @@ export default function FinancesPage() {
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
+        <h1 className="text-2xl font-bold text-themed">Finances</h1>
+        <p className="max-w-md text-themed-muted">
+          {loadError ?? "We couldn't load your earnings."} Nothing has been
+          lost. This page just could not read them.
+        </p>
+        <Button variant="secondary" onClick={fetchFinances}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
 
   const selectedCampaignName = campaignFilter
     ? data.campaigns.find((c) => c.id === campaignFilter)?.name ?? "Unknown"
@@ -885,19 +916,48 @@ export default function FinancesPage() {
         </div>
       </div>
 
-      {/* Projection-lens caption — clear labeling that these are estimates */}
+      {/* ── Projection lens ───────────────────────────────────────────────
+          Owner, 2026-08-31, on the old full-width caption: *"put this in an
+          i icon hover effect"*.
+
+          ⚠️ ONLY THE DEFINITION MOVED. The two conditional lines below are
+          NOT explanation, they are the answer to "why is my chart empty" —
+          `projectionUnavailableHint` names a missing input, and the All Time
+          line says the lens needs a bounded period. Hiding either behind a
+          hover leaves a blank chart with no visible reason, which is the
+          support ticket this caption existed to prevent. They stay on screen;
+          only the "what a projection is" sentence went into the tooltip. */}
       {incomeView === "projected" && (
-        <div className="rounded-xl glass-panel border-l-2 border-l-[var(--color-primary)] px-4 py-2.5 text-xs text-themed-muted">
-          <span className="font-semibold text-[var(--color-primary)]">Projection</span>
-          {": max posts × base pay for the selected period (bonuses/CPM excluded). "}
-          Display only. Payouts always come from real posts.
+        <div className="flex flex-col gap-1 text-xs text-themed-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-semibold text-[var(--color-primary)]">Projection</span>
+            <HoverTipProvider delayDuration={0}>
+              <HoverTip>
+                <HoverTipTrigger asChild>
+                  {/* A real button, not a bare icon: Radix opens on focus as
+                      well as hover, so this is reachable by keyboard. */}
+                  <button
+                    type="button"
+                    aria-label="What a projection is"
+                    data-testid="projection-info"
+                    className="inline-flex items-center justify-center rounded-sm text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+                  >
+                    <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </HoverTipTrigger>
+                <HoverTipContent side="bottom" className="max-w-xs">
+                  Max posts times base pay for the selected period, with bonuses
+                  and CPM excluded. Display only. Payouts always come from real
+                  posts.
+                </HoverTipContent>
+              </HoverTip>
+            </HoverTipProvider>
+          </span>
           {projectionUnavailableHint && (
-            <span className="block mt-1 text-amber-500">{projectionUnavailableHint}</span>
+            <span className="text-[var(--color-warning)]">{projectionUnavailableHint}</span>
           )}
-          {/* "All Time" has no period bound, so there is nothing to prorate
-              the projected line over — point users at the bounded ranges. */}
           {timePeriod === "all" && projection && (
-            <span className="block mt-1">
+            <span>
               The projected line needs a bounded period. Pick a week, month,
               year, or custom range to see it on the chart.
             </span>
@@ -1006,7 +1066,7 @@ export default function FinancesPage() {
               <button
                 onClick={() => { setCampaignFilter(""); setShowCampaignDropdown(false); }}
                 className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                  !campaignFilter ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                  !campaignFilter ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                 }`}
               >
                 All UGC Deals
@@ -1016,7 +1076,7 @@ export default function FinancesPage() {
                   key={c.id}
                   onClick={() => { setCampaignFilter(c.id); setShowCampaignDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    campaignFilter === c.id ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    campaignFilter === c.id ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                   }`}
                 >
                   {c.name}
@@ -1043,7 +1103,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setTimePeriod(opt.value); setShowTimeDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    timePeriod === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    timePeriod === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                   }`}
                 >
                   {opt.label}
@@ -1122,7 +1182,7 @@ export default function FinancesPage() {
                   key={opt.value}
                   onClick={() => { setSortBy(opt.value); setShowSortDropdown(false); }}
                   className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
-                    sortBy === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                    sortBy === opt.value ? "bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] text-[var(--color-primary)]" : "text-themed bg-themed-hover"
                   }`}
                 >
                   {opt.label}
@@ -1294,7 +1354,10 @@ export default function FinancesPage() {
                   <th className="hidden text-left px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">UGC Deal</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Views</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Base</th>
-                  <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Tier / Bonus</th>
+                  {/* CPM shares this column with the tier bonus: a deal has
+                      one or the other, and the mobile layout below is an
+                      explicit row/col grid that a seventh column would break. */}
+                  <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Tier / Bonus / CPM</th>
                   <th className="hidden text-right px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Payment</th>
                   <th className="hidden text-center px-4 py-3 text-xs text-themed-dim font-medium sm:table-cell">Links</th>
                 </tr>
@@ -1313,7 +1376,7 @@ export default function FinancesPage() {
                     onClick={() => {
                       router.push(`/posts/${e.scheduledPostId ?? e.id}`);
                     }}
-                    className={`grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0 px-2 py-1.5 leading-tight sm:table-row sm:gap-0 sm:p-0 sm:leading-[inherit] border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)]" : ""}`}
+                    className={`grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0 px-2 py-1.5 leading-tight sm:table-row sm:gap-0 sm:p-0 sm:leading-[inherit] border-b border-themed last:border-0 bg-themed-hover transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)]" : ""}`}
                   >
                     <td className="col-start-1 row-start-1 row-span-3 flex items-center justify-center sm:table-cell sm:px-3 sm:py-3 sm:text-center">
                       <label className="flex items-center justify-center min-h-11 min-w-11 cursor-pointer sm:contents">
@@ -1377,12 +1440,22 @@ export default function FinancesPage() {
                       {isOverride ? <span className="text-themed-dim">-</span> : fmtMoney(e.basePay)}
                     </td>
                     <td className="col-start-3 row-start-3 justify-self-end text-xs tabular-nums sm:table-cell sm:text-sm sm:px-4 sm:py-3 sm:text-right">
+                      {/* CPM was computed by the API and rendered NOWHERE, so
+                          on a CPM deal Base + Bonus could never add up to
+                          Payment and the creator had no way to see why. `bonus`
+                          is always 0 per-row (the view bonus is a per-campaign
+                          aggregate line), so these two branches never collide. */}
                       {isOverride ? (
                         <span className="text-themed-dim">Custom</span>
                       ) : e.bonus > 0 ? (
                         <span className="text-[var(--color-success)]">
                           {fmtMoney(e.bonus)}
                           {e.tier && <span className="text-xs text-themed-dim ml-1">({e.tier})</span>}
+                        </span>
+                      ) : e.cpm > 0 ? (
+                        <span className="text-[var(--color-success)]">
+                          {fmtMoney(e.cpm)}
+                          <span className="text-xs text-themed-dim ml-1">(CPM)</span>
                         </span>
                       ) : (
                         <span className="text-themed-dim">-</span>
@@ -1426,7 +1499,7 @@ export default function FinancesPage() {
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-[var(--surface-tertiary)] transition-colors text-themed-muted hover:text-themed"
                               title={`${t.platform} ${formatHandle(t.username)} (${formatViewCount(t.viewCount)} views)`}
                             >
                               {t.platform === "INSTAGRAM" ? (

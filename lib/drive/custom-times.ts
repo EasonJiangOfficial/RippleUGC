@@ -6,23 +6,21 @@
  * avoids the worker scheduling 3/day while Campaign.dailyVideos says 6.
  */
 import { prisma } from "@/lib/prisma";
+// The spread itself lives in the PURE window module so the "use client" Drive
+// panel can share it without dragging `prisma` (imported above) into the
+// browser bundle. Re-exported so every existing caller of this module keeps
+// working unchanged.
+export { buildEvenSpreadCustomTimes } from "@/lib/drive/post-window";
+import { buildEvenSpreadCustomTimes } from "@/lib/drive/post-window";
 
-/** Evenly spaced HH:MM slots from 09:00 toward 21:00 — mirrors create/page.tsx. */
-export function buildEvenSpreadCustomTimes(dailyVideos: number): string[] {
-  if (dailyVideos <= 0) return [];
-  const startHour = 9;
-  const endHour = 21;
-  const step = Math.max(1, Math.floor((endHour - startHour) / dailyVideos));
-  const times: string[] = [];
-  for (let i = 0; i < dailyVideos; i++) {
-    const hour = Math.min(endHour, startHour + i * step);
-    times.push(`${String(hour).padStart(2, "0")}:00`);
-  }
-  return times;
-}
-
-export function customTimesJson(dailyVideos: number): string {
-  return JSON.stringify(buildEvenSpreadCustomTimes(dailyVideos));
+export function customTimesJson(
+  dailyVideos: number,
+  windowStartHour?: number | null,
+  windowEndHour?: number | null,
+): string {
+  return JSON.stringify(
+    buildEvenSpreadCustomTimes(dailyVideos, windowStartHour, windowEndHour),
+  );
 }
 
 /**

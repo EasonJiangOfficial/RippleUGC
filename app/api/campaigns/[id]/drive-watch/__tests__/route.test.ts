@@ -40,7 +40,7 @@ const {
 }));
 
 vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: requireProUserMock }));
 vi.mock("@/lib/community", () => ({ resolveActingUserId: resolveActingUserIdMock }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
@@ -549,7 +549,7 @@ describe("PATCH /api/campaigns/[id]/drive-watch — Pro gate", () => {
     expect(prismaMock.driveWatchFolder.update).not.toHaveBeenCalled();
   });
 
-  it("uses requireProUser, not requireSession, for PATCH", async () => {
+  it("uses requireSoftwareFeatureUser, not requireSession, for PATCH", async () => {
     requireProUserMock.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Pro only" }, { status: 403 }),

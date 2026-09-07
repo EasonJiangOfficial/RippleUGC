@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { refuseHiddenStaffRoadmap } from "@/lib/org/staff-nav-access";
 import { getRoadmapForLeader, getOrCreateRoadmap } from "@/lib/community/roadmap";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 export async function GET() {
   const { orgId, userId, roadmapEnabled, error } = await requireOrgLeader();
@@ -78,4 +78,4 @@ async function putHandler(req: NextRequest) {
   return NextResponse.json({ roadmap });
 }
 
-export const PUT = withJsonErrorBoundary("community/roadmap PUT", putHandler);
+export const PUT = routeHandler("community/roadmap PUT", putHandler);

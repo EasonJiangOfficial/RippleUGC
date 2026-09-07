@@ -166,6 +166,9 @@ export function rawFootageOnly(post: ReviewLinkEligibilityInput): boolean {
       creativePhase: post.creativePhase,
       videoId: post.videoId,
       editedVideoId: post.editedVideoId,
+      // Reason 3: a paid Ripple-pool edit is still out. Without this the call
+      // fails open — see `ReviewLinkEligibilityInput.plannedEditRequests`.
+      plannedEditRequests: post.plannedEditRequests,
     }) != null
   );
 }

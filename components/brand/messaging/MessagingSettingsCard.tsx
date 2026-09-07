@@ -76,7 +76,7 @@ export function MessagingSettingsCard({
         </h2>
       </div>
 
-      <p className="text-sm text-themed-muted mb-4">{INTRO_BY_LENS[lens]}</p>
+      <p className="mb-4 text-body text-themed-muted">{INTRO_BY_LENS[lens]}</p>
 
       <div className="space-y-4">
         {MESSAGING_PLATFORMS_BY_LENS[lens].map((platform) => (

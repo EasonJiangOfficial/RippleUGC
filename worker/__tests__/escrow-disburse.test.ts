@@ -82,6 +82,12 @@ describe("runEscrowDisburseTick", () => {
       results: [],
       haltedByCoherenceCheck: false,
       haltedByKillSwitch: false,
+      // Added 2026-09-06 with the anti-starvation rotation: how many OPEN
+      // reservations this tick deliberately stepped over because the current
+      // pass had already tried them. It is process-lifetime state, so its
+      // exact value depends on what earlier tests in this file left behind —
+      // the assertion that matters is that the field exists and is a count.
+      deferred: expect.any(Number),
     });
     expect(mockDisburseEscrowCycle).not.toHaveBeenCalled();
   });
@@ -100,6 +106,7 @@ describe("runEscrowDisburseTick", () => {
       results: [],
       haltedByCoherenceCheck: true,
       haltedByKillSwitch: false,
+      deferred: expect.any(Number),
     });
     expect(mockFindMany).not.toHaveBeenCalled();
     expect(mockDisburseEscrowCycle).not.toHaveBeenCalled();

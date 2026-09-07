@@ -98,7 +98,7 @@ function FeedbackCard({ item }: { item: CampaignFeedbackItem }) {
           <p className="text-xs text-themed-dim mt-1 truncate">{item.caption}</p>
         )}
 
-        <div className="mt-2 rounded-lg border-l-2 border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[var(--color-warning)]/[0.07] px-3 py-2">
+        <div className="mt-2 rounded-lg border-l-2 border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_7%,transparent)] px-3 py-2">
           <p className="text-sm text-themed leading-relaxed whitespace-pre-wrap break-words">
             {item.reason}
           </p>

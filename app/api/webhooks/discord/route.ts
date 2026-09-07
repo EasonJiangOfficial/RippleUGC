@@ -6,11 +6,12 @@
  * slash-command lane — for `/remind` and `/note` plus their `creator:`
  * autocomplete. ONE endpoint, ONE signature check, five interaction types. The
  * flow:
- *   1. Verify the Ed25519 signature over `X-Signature-Timestamp + rawBody`
- *      against DISCORD_PUBLIC_KEY — for EVERY interaction type (button AND
- *      modal submit alike). Bad/absent signature ⇒ 401 (Discord drops the
- *      endpoint and emails us otherwise; it also routinely sends BAD
- *      signatures to confirm we reject them).
+ *   1. Reject a STALE `X-Signature-Timestamp` (replay defence — see
+ *      MAX_INTERACTION_AGE_SECONDS), then verify the Ed25519 signature over
+ *      `X-Signature-Timestamp + rawBody` against DISCORD_PUBLIC_KEY — for EVERY
+ *      interaction type (button AND modal submit alike). Bad/absent/stale
+ *      signature ⇒ 401 (Discord drops the endpoint and emails us otherwise; it
+ *      also routinely sends BAD signatures to confirm we reject them).
  *   2. PING (type 1) ⇒ PONG (type 1).
  *   3. APPLICATION_COMMAND (type 2) ⇒ lib/discord/commands/handle.ts. In a
  *      CONNECTED GUILD the tenant is derived from `guild_id` and the caller is
@@ -50,10 +51,12 @@
  * "you are in this server".
  *
  * Runtime: Node (WebCrypto Ed25519 + raw body). Reads DISCORD_PUBLIC_KEY at
- * call time; a missing key fails gracefully as a 401 (never a crash).
+ * call time via getDiscordWebhookPublicKey; a missing or malformed key fails
+ * closed as a 401 (never a crash, never an unverified interaction).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getDiscordWebhookPublicKey } from "@/lib/discord/env";
 import {
   verifyInteraction,
   buildRejectReasonModal,
@@ -122,6 +125,43 @@ interface DiscordInteraction {
   guild_id?: string;
 }
 
+/**
+ * How stale a signed interaction may be before it is refused, in seconds.
+ *
+ * ⛔ A SIGNATURE IS VALID FOREVER — THAT IS WHAT A SIGNATURE IS. Verifying
+ * Ed25519 proves the bytes came from Discord; it says NOTHING about when, so
+ * anyone who ever observes one signed body (a proxy log, a shared HAR, a copied
+ * curl) can POST those exact bytes again and re-run the interaction. On this
+ * endpoint that means re-approving a post — or, since lib/discord/commands/paid
+ * landed, re-settling a withdrawal, which subtracts real money from a balance
+ * permanently.
+ *
+ * Discord signs `timestamp + body` precisely so freshness is checkable without
+ * any server-side state, and 5 minutes is its own documented guidance. It is
+ * generous next to Discord's 3-second interaction budget: a request that
+ * arrives 5 minutes late is already dead to Discord, so nothing legitimate is
+ * refused here.
+ *
+ * ponytail: a window, not a nonce store. This bounds replay to 5 minutes rather
+ * than eliminating it; a seen-signature cache (Redis, TTL = this window) is the
+ * upgrade if a same-window replay ever matters.
+ */
+const MAX_INTERACTION_AGE_SECONDS = 300;
+
+/**
+ * Is this interaction's signed timestamp close enough to now?
+ *
+ * Absolute skew, so a FUTURE timestamp is refused too — a clock is not a nonce,
+ * and accepting "far ahead" would hand an attacker an arbitrarily long replay
+ * window. Non-numeric input is refused rather than coerced: `Number("")` is 0
+ * and `Number("x")` is NaN, and neither may read as "fresh".
+ */
+function interactionIsFresh(timestamp: string, nowMs: number = Date.now()): boolean {
+  const sentAtSeconds = Number(timestamp);
+  if (!Number.isFinite(sentAtSeconds)) return false;
+  return Math.abs(nowMs / 1000 - sentAtSeconds) <= MAX_INTERACTION_AGE_SECONDS;
+}
+
 /** An ephemeral (clicker-only) notice response. */
 function ephemeral(content: string): NextResponse {
   return NextResponse.json({
@@ -142,19 +182,25 @@ function decider(interaction: DiscordInteraction): { id: string; name: string } 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const signature = req.headers.get("x-signature-ed25519");
   const timestamp = req.headers.get("x-signature-timestamp");
-  const publicKey = process.env.DISCORD_PUBLIC_KEY;
+  const publicKey = getDiscordWebhookPublicKey();
 
   // Raw body BEFORE any JSON parse — the signature is over the exact bytes.
   const rawBody = await req.text();
 
-  // Missing creds / headers ⇒ unauthorized (never crash). DISCORD_PUBLIC_KEY
-  // unset means the integration isn't live yet; reject so Discord doesn't think
-  // the endpoint is verified.
-  if (!signature || !timestamp || !publicKey) {
+  // Missing creds / headers / an unusable public key ⇒ unauthorized (never)
+  // crash, never process). A malformed DISCORD_PUBLIC_KEY is the same as
+  // missing: we cannot verify, so we fail closed.
+  if (!signature || !timestamp || !publicKey.ok) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const valid = await verifyInteraction(rawBody, signature, timestamp, publicKey);
+  // Freshness BEFORE the crypto: it is the cheaper of the two, and a replayed
+  // payload must never reach a handler regardless of how good its signature is.
+  if (!interactionIsFresh(timestamp)) {
+    return NextResponse.json({ error: "Stale interaction" }, { status: 401 });
+  }
+
+  const valid = await verifyInteraction(rawBody, signature, timestamp, publicKey.key);
   if (!valid) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }

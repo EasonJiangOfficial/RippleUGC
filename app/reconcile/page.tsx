@@ -7,6 +7,7 @@ import { Check, Archive, AlertTriangle, Rocket } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Button } from "@/components/ui/Button";
+import { isPlanTier, PLAN_TIER_LABELS } from "@/lib/plan-tiers";
 
 interface ReconcileCampaign {
   id: string;
@@ -82,7 +83,7 @@ export default function ReconcilePage() {
       setKeep(new Set(byActivity.slice(0, body.campaignLimit).map((c) => c.id)));
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : "Could not load your UGC deals.",
+        err instanceof Error ? err.message : "Could not load your UGC Deals.",
       );
     } finally {
       setLoading(false);
@@ -139,12 +140,13 @@ export default function ReconcilePage() {
     }
   }, [keep, keepCount, limit, overLimit, router]);
 
+  // ⛳ ONE SOURCE FOR THE PLAN'S NAME (2026-09-02). This was a hand-typed
+  // if-ladder with no LITE branch, so a Pro-to-Lite downgrade — the exact move
+  // the owner's new caps make common — held the creator on a screen that said
+  // "You're now on LITE", printing the raw enum byte at them.
   const planLabel = useMemo(() => {
     const p = (data?.plan ?? "").toUpperCase();
-    if (p === "FREE") return "Free";
-    if (p === "PRO") return "Creator Pro";
-    if (p === "MAX") return "Ripple Max";
-    return p;
+    return isPlanTier(p) ? PLAN_TIER_LABELS[p] : p;
   }, [data?.plan]);
 
   if (loading) {
@@ -159,7 +161,7 @@ export default function ReconcilePage() {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center gap-4 text-center px-4">
         <p className="text-sm text-themed-muted">
-          We couldn&apos;t load your UGC deals. {loadError}
+          We couldn&apos;t load your UGC Deals. {loadError}
         </p>
         <button
           type="button"
@@ -181,23 +183,31 @@ export default function ReconcilePage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: "easeOut" }}
         >
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-5 tracking-wide">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 border border-[color-mix(in_srgb,var(--color-warning)_25%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] text-micro font-semibold uppercase text-[var(--color-warning)] mb-5">
             <AlertTriangle className="w-3.5 h-3.5" />
             Your plan changed: choose what to keep
           </div>
-          <h1 className="text-3xl sm:text-4xl font-bold text-themed tracking-tight leading-tight">
+          {/* ⚠️ `text-heading-2` (32px / 400), not 36-40px at font-bold.
+              Owner, 2026-08-28: *"if theres any surfaces with that big ass
+              ugly bolded font fix it"*. This is a forced-downgrade GATE the
+              creator is held on, not a marketing hero, and it was one of the
+              loudest headings left in the app. The shimmer span keeps its own
+              display face — that is the one emphasised word, not the whole
+              line. Same size as components/ui/PageHeader.tsx now uses. */}
+          <h1 className="text-heading-2 text-themed">
             Keep up to{" "}
             <span className="text-shimmer font-display italic font-normal">
-              {limit} UGC deal{limit === 1 ? "" : "s"}
+              {limit} UGC Deal{limit === 1 ? "" : "s"}
             </span>
           </h1>
           <p className="mt-3 text-base text-themed-muted max-w-xl mx-auto leading-relaxed">
             You&apos;re now on{" "}
             <span className="text-themed font-medium">{planLabel}</span>, which
-            includes {limit} active UGC deal{limit === 1 ? "" : "s"}. You have{" "}
+            includes {limit} active UGC Deal{limit === 1 ? "" : "s"}, boosted or
+            normal. You have{" "}
             {data.activeCount}. Pick the {limit} to keep. The rest are{" "}
             <span className="text-themed font-medium">archived, not deleted</span>
-            . Nothing is lost: archived UGC deals keep all their posts and data,
+            . Nothing is lost: archived UGC Deals keep all their posts and data,
             and are restored automatically if you upgrade again.
           </p>
         </motion.div>
@@ -206,7 +216,7 @@ export default function ReconcilePage() {
         <div className="flex items-center justify-between mb-4 px-1">
           <span className="text-sm font-medium text-themed-muted">
             Keeping{" "}
-            <span className={overLimit ? "text-red-500" : "text-themed"}>
+            <span className={overLimit ? "text-[var(--color-danger)]" : "text-themed"}>
               {keepCount}
             </span>{" "}
             / {limit}
@@ -218,7 +228,7 @@ export default function ReconcilePage() {
         </div>
 
         {submitError && (
-          <div className="mb-4 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-600 dark:text-red-400 text-center">
+          <div className="mb-4 border border-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-4 py-3 text-body-sm text-[var(--color-danger)] text-center">
             {submitError}
           </div>
         )}
@@ -238,7 +248,7 @@ export default function ReconcilePage() {
                 className={[
                   "w-full text-left rounded-2xl border p-4 flex items-center gap-4 transition-all",
                   selected
-                    ? "border-blue-500/60 bg-blue-500/[0.06] shadow-[0_0_18px_rgba(59,130,246,0.12)]"
+                    ? "border-[var(--color-primary)] bg-[var(--sel)] shadow-[inset_2px_0_0_var(--color-primary)]"
                     : atCap
                       ? "border-themed opacity-50 cursor-not-allowed"
                       : "border-themed hover:border-themed-strong hover:bg-[var(--surface-hover)]",
@@ -249,11 +259,11 @@ export default function ReconcilePage() {
                   className={[
                     "shrink-0 w-6 h-6 rounded-md border-2 flex items-center justify-center",
                     selected
-                      ? "bg-blue-600 border-blue-600"
+                      ? "bg-[var(--accent-fill)] border-[var(--accent-fill)] text-[var(--accent-fill-label)]"
                       : "border-themed",
                   ].join(" ")}
                 >
-                  {selected && <Check className="w-4 h-4 text-white" />}
+                  {selected && <Check className="w-4 h-4" />}
                 </span>
 
                 {/* Color dot */}
@@ -279,7 +289,7 @@ export default function ReconcilePage() {
                   className={[
                     "shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full",
                     selected
-                      ? "bg-blue-500/15 text-blue-600 dark:text-blue-300"
+                      ? "bg-[var(--sel)] text-[var(--color-primary)]"
                       : "bg-[var(--surface-secondary)] text-themed-dim",
                   ].join(" ")}
                 >

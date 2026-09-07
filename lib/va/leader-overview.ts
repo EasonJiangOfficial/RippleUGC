@@ -1,9 +1,18 @@
 /**
  * Leader-facing VA overview — org-wide roster + per-VA drill-down.
- * MONEY-FREE: warmup counts only.
+ *
+ * MONEY-FREE: roster membership and assignment counts only.
+ *
+ * TOMBSTONE (2026-08-26): every row also carried `warmupCompleted` /
+ * `warmupTodayDone` / `warmupTodayTotal`, sourced from `getVaSelfPerformance`
+ * (lib/va/analytics.ts) which counted `prisma.warmupTask` rows, and the roster
+ * was SORTED by `warmupCompleted` descending. All of it belonged to the in-app
+ * warmup product. What survives is the ORG VA ROSTER — who the org's VA seats
+ * are, which creators each is assigned, and what those creators have connected
+ * and scheduled. That is team management, a different feature, and it stays.
+ * The rows now sort by name. See lib/posts/warmup-gate.ts.
  */
 import { prisma } from "@/lib/prisma";
-import { getVaSelfPerformance } from "@/lib/va/analytics";
 import { getVaCreatorStats } from "@/lib/va/creator-stats";
 import { VA_ROLE } from "@/lib/va/auth";
 import { resolveDisplayImage } from "@/lib/resolve-image";
@@ -13,9 +22,6 @@ export interface LeaderVaOverviewRow {
   name: string | null;
   email: string;
   image: string | null;
-  warmupCompleted: number;
-  warmupTodayDone: number;
-  warmupTodayTotal: number;
   assignedCreators: number;
 }
 
@@ -59,7 +65,6 @@ export async function getOrgVasOverview(
   const rows = await Promise.all(
     vaMembers.map(async (member) => {
       const creatorIds = creatorsByVa.get(member.userId) ?? [];
-      const perf = await getVaSelfPerformance(member.userId, creatorIds, opts);
       return {
         userId: member.userId,
         name: member.user.name,
@@ -69,20 +74,12 @@ export async function getOrgVasOverview(
         // broken-image glyph. These rows render as avatars in
         // LeaderVaOverviewView -> AssignedPersonCard.
         image: await resolveDisplayImage(member.user.image),
-        warmupCompleted: perf.warmupCompleted,
-        warmupTodayDone: perf.warmupTodayDone,
-        warmupTodayTotal: perf.warmupTodayTotal,
-        assignedCreators: perf.assignedCreators,
+        assignedCreators: creatorIds.length,
       };
     }),
   );
 
-  rows.sort((a, b) => {
-    if (b.warmupCompleted !== a.warmupCompleted) {
-      return b.warmupCompleted - a.warmupCompleted;
-    }
-    return (a.name ?? a.email).localeCompare(b.name ?? b.email);
-  });
+  rows.sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email));
 
   return rows;
 }
@@ -92,8 +89,6 @@ export interface LeaderVaDetailCreator {
   name: string | null;
   email: string;
   image: string | null;
-  warmupTodayDone: number;
-  warmupTodayTotal: number;
   connectedAccounts: number;
   upcomingPosts: number;
 }
@@ -127,9 +122,6 @@ export async function getOrgVaDetail(
       name: user.name,
       email: user.email,
       image: user.image,
-      warmupCompleted: 0,
-      warmupTodayDone: 0,
-      warmupTodayTotal: 0,
       assignedCreators: 0,
     };
   }

@@ -53,7 +53,12 @@ describe("GET /api/oauth/discord/callback", () => {
     requireBrandSession.mockReset().mockResolvedValue({ brandId: "brand-1", error: null });
     verifyBrandOAuthState.mockReset().mockReturnValue("brand-1");
     saveDiscordConnection.mockReset().mockResolvedValue({ id: "cm-1", campaignId: "c-1" });
-    httpRequest.mockReset().mockResolvedValue({ name: "My Guild" });
+    // Discord's bot-authorization token response: the `guild` object IS the
+    // grant's statement about which server the bot was installed into, and the
+    // only thing this route will bind. See ../route.ts.
+    httpRequest
+      .mockReset()
+      .mockResolvedValue({ guild: { id: "g-9", name: "My Guild" } });
   });
   afterEach(() => {
     delete process.env.DISCORD_BOT_TOKEN;
@@ -104,8 +109,10 @@ describe("GET /api/oauth/discord/callback", () => {
     expect(saveDiscordConnection).not.toHaveBeenCalled();
   });
 
-  it("still connects when the (best-effort) guild-name lookup fails", async () => {
-    httpRequest.mockRejectedValue(new Error("network"));
+  it("connects with a null name when the grant names the guild but not its name", async () => {
+    // The NAME is cosmetic and may legitimately be absent; the ID is the
+    // authorisation fact and is never optional. Only the latter can refuse.
+    httpRequest.mockResolvedValue({ guild: { id: "g-9" } });
     const res = await GET(callbackReq({ code: "c1", guild_id: "g-9", state: "valid" }));
     expect(saveDiscordConnection).toHaveBeenCalledWith(
       expect.objectContaining({ guildId: "g-9", guildName: null }),
@@ -122,4 +129,92 @@ describe("GET /api/oauth/discord/callback", () => {
     expect(res.status).toBe(403);
     expect(saveDiscordConnection).not.toHaveBeenCalled();
   });
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ⛔ CROSS-TENANT GUILD TAKEOVER.
+ *
+ * `guild_id` is a RAW QUERY PARAMETER on a URL the browser follows — the
+ * attacker's own browser. Editing it costs nothing. The only statement about
+ * which guild the install actually happened in that the attacker cannot forge
+ * is Discord's OWN token-exchange response, which carries a `guild` object for
+ * a `scope=bot` grant. So that response — and nothing else — names the guild
+ * we may bind.
+ *
+ * FAIL CLOSED. Binding a guild is an authorisation decision: it decides whose
+ * private creator channels this org may address. When the verification cannot
+ * be performed we refuse, because the alternative ("it is probably fine")
+ * hands one user another user's server. That is the OPPOSITE rule to
+ * lib/discord/creator-join-gate.ts, which fails OPEN — that gate protects a
+ * user from OUR outage, this one protects a user from ANOTHER USER.
+ */
+describe("⛔ the bound guild comes from Discord's grant, never from the query string", () => {
+  it("REFUSES when the code exchange cannot be performed (verification unavailable)", async () => {
+    httpRequest.mockRejectedValue(new Error("discord unreachable"));
+    const res = await GET(callbackReq({ code: "c1", guild_id: "g-9", state: "valid" }));
+    expect(saveDiscordConnection).not.toHaveBeenCalled();
+    expect(locationOf(res)).toContain("discord=unverified_guild");
+  });
+
+  it("REFUSES when the grant names no guild at all (bot scope missing)", async () => {
+    httpRequest.mockResolvedValue({ access_token: "a", scope: "identify" });
+    const res = await GET(callbackReq({ code: "c1", guild_id: "g-9", state: "valid" }));
+    expect(saveDiscordConnection).not.toHaveBeenCalled();
+    expect(locationOf(res)).toContain("discord=unverified_guild");
+  });
+
+  it("REFUSES a callback with no code — there is nothing to verify with", async () => {
+    const res = await GET(callbackReq({ guild_id: "g-9", state: "valid" }));
+    expect(saveDiscordConnection).not.toHaveBeenCalled();
+    expect(locationOf(res)).toContain("discord=unverified_guild");
+  });
+
+  it("*** every persisted field comes from the GRANT, via ONE Discord call ***", async () => {
+    // The guild id AND its name are read out of the token-exchange response.
+    // There is no second `GET /guilds/{id}` any more — that call's failure used
+    // to be swallowed, and deleting it removes the catch rather than narrowing
+    // it. One call, one source of truth, nothing to fall back to.
+    httpRequest.mockResolvedValue({
+      access_token: "a",
+      scope: "bot applications.commands",
+      guild: { id: "g-9", name: "Granted Guild" },
+    });
+    await GET(callbackReq({ code: "c1", guild_id: "g-9", state: "valid" }));
+
+    expect(httpRequest).toHaveBeenCalledTimes(1);
+    expect(String(httpRequest.mock.calls[0][0])).toContain("/oauth2/token");
+    expect(saveDiscordConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ guildId: "g-9", guildName: "Granted Guild" }),
+    );
+  });
+
+  it("REFUSES when the grant's guild disagrees with the query string", async () => {
+    httpRequest.mockResolvedValue({
+      guild: { id: "g-attacker", name: "Throwaway" },
+    });
+    const res = await GET(callbackReq({ code: "c1", guild_id: "g-victim", state: "valid" }));
+    expect(saveDiscordConnection).not.toHaveBeenCalled();
+    expect(locationOf(res)).toContain("discord=guild_mismatch");
+  });
+
+  it("REFUSES when the guild is already bound to ANOTHER org (DB unique index)", async () => {
+    httpRequest.mockResolvedValue({ guild: { id: "g-9", name: "Taken" } });
+    saveDiscordConnection.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), {
+        code: "P2002",
+        meta: { target: ["guildId"] },
+      }),
+    );
+    const res = await GET(callbackReq({ code: "c1", guild_id: "g-9", state: "valid" }));
+    expect(locationOf(res)).toContain("discord=guild_taken");
+  });
+
+  it("REFUSES when the client credentials needed to verify are absent", async () => {
+    delete process.env.DISCORD_CLIENT_ID;
+    delete process.env.DISCORD_APP_ID;
+    const res = await GET(callbackReq({ code: "c1", guild_id: "g-9", state: "valid" }));
+    expect(saveDiscordConnection).not.toHaveBeenCalled();
+    expect(locationOf(res)).toContain("discord=not_configured");
+  });
+});
 });

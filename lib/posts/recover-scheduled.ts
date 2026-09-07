@@ -40,6 +40,17 @@
  * and aborts. Only the job whose id matches the current `publishJobId` can ever
  * publish — re-enqueuing can therefore never cause a duplicate post.
  */
+import {
+  NOT_HANDED_OFF_WHERE,
+  resolvePublishDestination,
+} from "@/lib/scheduling/destination";
+import { NOT_EDIT_GATED_WHERE } from "@/lib/posts/edit-gates";
+import { notTrialLapsedWhere } from "@/lib/posts/trial-hold";
+import {
+  NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+  NOT_OUT_AT_EDITOR_WHERE,
+  isOutAtEditor,
+} from "@/lib/posts/editor-hold";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
@@ -52,6 +63,7 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { shouldSuppressUnchangedSetAlert } from "@/lib/alerts/unchanged-set-suppression";
 import { hasActiveProductionMarker } from "@/lib/posts/active-production-marker";
 import { isPostingPaused } from "@/lib/posting/maintenance";
+import { notifyCreatorPostStranded } from "@/lib/notification-service";
 
 // Re-exported for existing importers (lib/drive/recover-targetless-shells.ts,
 // scripts/cleanup-abandoned-shells.ts) — the implementation itself now lives
@@ -399,18 +411,137 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lte: cutoff, gte: floor },
     videoId: { not: null },
     targets: { some: {} },
+    // ⛔ THE LOAD-BEARING EXCLUSIONS (V2). This sweep re-enqueues a publish job
+    // WITHOUT consulting `resolvePublishDestination`, so without the first a
+    // post handed to staff on the Sheet is dragged back onto the publish queue
+    // within ~2 minutes and auto-publishes to the platforms; without the second
+    // it re-publishes an auto-edited cut no editor delivered and no human
+    // approved. Both are `null` on every row that exists today, so they change
+    // nothing for anyone but PRO/MAX.
+    ...NOT_HANDED_OFF_WHERE,
+    // ⚠️ THESE TWO CANNOT BE SPREAD SIDE BY SIDE. Both key
+    // `plannedEditRequests`, so a second spread would SILENTLY OVERWRITE the
+    // first and drop the auto-edit exclusion entirely — the exact collision
+    // lib/posts/edit-gate-sweep.ts documents for its own `OR`. `AND` composes
+    // them instead.
+    //
+    // WHY THE SECOND ONE IS HERE (2026-09-05 review, publishing-06's new row
+    // class). A Ripple-pool row held by reason 3 is not excluded by
+    // `NOT_EDIT_GATED_WHERE` — that fragment only ever matches
+    // `autoEdit: true`, and the pool arm creates `autoEdit: false` — so this
+    // sweep re-enqueued it every ~2 minutes for as long as the hold lasted, the
+    // worker refused it every time, and each refusal wrote a WARN PostLog: on a
+    // 72h hold, ~2000 identical lines in that post's creator-visible Activity
+    // list. Nothing published either way; this removes the noise and the wasted
+    // BullMQ jobs.
+    //
+    // IT CANNOT STRAND, and the reason is exactly the one that made widening
+    // `LIVE_AUTO_EDIT_REQUEST` unacceptable: DELIVERED is forever, but OPEN is
+    // not. Both exits (a delivery, or a timeout's cancel+refund) leave
+    // AVAILABLE/CLAIMED, so the row re-enters this sweep on the next tick.
+    //
+    // AND THE THIRD ONE, 2026-09-06 (publishing-06 / workers-crons-C1): editor-hold
+    // REASON 1, `creativePhase = EDITING` — the ordinary state of the
+    // ASSIGNED-editor rail. It is not matched by either fragment above
+    // (`NOT_EDIT_GATED_WHERE` only ever matches `autoEdit: true`; the pool arm
+    // creates neither an autoEdit request nor this phase), so this sweep
+    // re-enqueued a post sitting with an editor once a MINUTE for the whole
+    // turnaround, the worker refused it every time, and the creator's Activity
+    // list grew ~2,880 WARN lines a day — one of them ("Publishing now.") false.
+    // Same non-stranding argument as the pool arm: EDITING is left by the
+    // editor's FINISH, so the row re-enters this sweep on the next tick.
+    //
+    // AND THE FOURTH, 2026-09-06 (owner: *"the posts that are leftover when the
+    // trial ends shuoldnt go up and should be paused"*): the row's OWNER is a
+    // creator whose unpaid trial has run out, so the publish worker's trial
+    // hold (lib/posts/trial-hold.ts) refuses it. Same pathology as the two
+    // above and the same non-stranding argument: without this the sweep
+    // re-enqueues a paused post every tick forever and writes a WARN PostLog
+    // into the creator's Activity list each time; with it, the row rejoins the
+    // sweep on the very next tick after the creator subscribes.
+    //
+    // ⚠️ IT TAKES `now` — the SAME clock this sweep already computed its
+    // `cutoff` and `floor` from — so the SQL boundary and the worker's
+    // in-process `unpaidTrialOverAt` cannot disagree about the instant.
+    AND: [
+      NOT_EDIT_GATED_WHERE,
+      NO_OPEN_PAID_EDIT_REQUEST_WHERE,
+      NOT_OUT_AT_EDITOR_WHERE,
+      notTrialLapsedWhere(new Date(now)),
+    ],
   };
   const overdue = await prisma.scheduledPost.findMany({
     where: publishableWhere,
     orderBy: { scheduledAt: "asc" },
     take: SWEEP_BATCH,
-    select: { id: true, publishJobId: true, scheduledAt: true },
+    select: {
+      id: true,
+      publishJobId: true,
+      scheduledAt: true,
+      // The three the rail question needs — see the `premiumRail` check below.
+      userId: true,
+      videoId: true,
+      premiumRail: true,
+      campaignId: true,
+      // Only for the in-loop re-check below — the WHERE above already excludes
+      // this phase; the column is read again because the window read and the
+      // CAS are not one transaction.
+      creativePhase: true,
+    },
   });
 
   let reEnqueued = 0;
   const recoveredIds: string[] = [];
+  const leftToThePartner: string[] = [];
 
   for (const post of overdue) {
+    // ⛔ WHICH RAIL DOES THIS POST BELONG ON? ASK BEFORE PUBLISHING IT. This
+    // sweep used to be RAIL-BLIND.
+    //
+    // `NOT_HANDED_OFF_WHERE` is `publishHandoff: null` — EXACTLY the state of a
+    // boosted row whose Sheet handoff never landed. So the creator paid 0.5
+    // credits per platform for a video hand-posted from a real device, the
+    // handoff failed, and this sweep put it on the FREE API rail ~2 minutes
+    // later. The exclusion was never a rail check; it only ever meant "no
+    // marker was written", which is a different question.
+    //
+    // ⛳ RE-RESOLVE, DO NOT EXCLUDE. `premiumRail: false` on the query above
+    // would be one line and WRONG: a premium row legitimately downgrades all
+    // the time (plan lapsed, campaign un-boosted, Sheet unconfigured), and
+    // `recoverPendingSheetHandoffs` owns ONLY the SHEET_PENDING set — so an
+    // excluded `publishHandoff: null` premium row would belong to NOBODY,
+    // trading a wrong publish for a silent content loss.
+    //
+    // EXTERNAL_SHEET ⇒ still the partner's; leave it alone. It is not dropped:
+    // the row keeps ageing into `skippedAncientPublishable`, the STRANDED
+    // alert, where a human places it or cancels-and-refunds it.
+    //
+    // ⚠️ ONLY FOR A PREMIUM ROW. `resolvePublishRouting` returns AUTO_PUBLISH on
+    // its first line for anything that did not opt in, so asking for the rest
+    // would put a user + campaign read on every overdue post to re-derive a
+    // constant.
+    if (post.premiumRail) {
+      const destination = await resolvePublishDestination({
+        origin: "RECOVERY_SWEEP",
+        userId: post.userId,
+        hasVideo: Boolean(post.videoId),
+        willPublish: true,
+        premiumRail: post.premiumRail,
+        campaignId: post.campaignId,
+      });
+      if (destination === "EXTERNAL_SHEET") {
+        leftToThePartner.push(post.id);
+        continue;
+      }
+    }
+
+    // ⛳ THE SAME QUESTION, ASKED AGAIN AT CLAIM TIME. `publishableWhere`
+    // excludes an editor-held row, but that read and the CAS below are not one
+    // transaction: a post handed to an editor in between would still be
+    // re-enqueued, and the worker would refuse it. Defence in depth, one row's
+    // worth of already-selected data, no extra query.
+    if (isOutAtEditor(post)) continue;
+
     const won = await reEnqueueScheduledPublish({
       postId: post.id,
       expectedPublishJobId: post.publishJobId,
@@ -427,6 +558,24 @@ export async function recoverOverdueScheduledPosts(
   if (reEnqueued > 0) {
     console.log(
       `[scheduled-recovery] re-enqueued ${reEnqueued} overdue SCHEDULED post(s): ${recoveredIds.join(", ")}`,
+    );
+  }
+
+  if (leftToThePartner.length > 0) {
+    // WARN, not INFO: an overdue boosted post with no handoff marker is a post
+    // the creator has PAID for and nobody has delivered. Publishing it here
+    // would be free fulfilment; saying nothing would be silence over money.
+    //
+    // Deliberately a LOG and not an alert: every row here is transient by
+    // design — overdue but still inside MAX_OVERDUE_MS, re-evaluated every 60s,
+    // and cleared by a Sheet that comes back or a plan that renews. Past the
+    // floor the SAME rows land in `skippedAncientPublishable`, the STRANDED
+    // alert, so a code here would fire twice on one post under two names.
+    console.warn(
+      `[scheduled-recovery] left ${leftToThePartner.length} overdue BOOSTED post(s) ` +
+        `alone — they still resolve to the partner rail and must not be published ` +
+        `on the API rail after the creator paid for hand-posting: ` +
+        `${leftToThePartner.join(", ")}`,
     );
   }
 
@@ -460,6 +609,13 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lt: floor },
     videoId: { not: null },
     targets: { some: {} },
+    // Alert-only, but still excluded: a handed-off post past the floor is NOT
+    // "stranded content that will never auto-publish" — it was never going to
+    // auto-publish, by design, and the STRANDED message would send an operator
+    // to publish it a second time. Same argument for an edit-gated row, whose
+    // whole point is that "publish late" is the thing being prevented.
+    ...NOT_HANDED_OFF_WHERE,
+    ...NOT_EDIT_GATED_WHERE,
   };
   const skippedAncientPublishable = await prisma.scheduledPost.count({
     where: ancientPublishableWhere,
@@ -478,6 +634,35 @@ export async function recoverOverdueScheduledPosts(
   });
   const overdueDays = Math.round(MAX_OVERDUE_MS / (24 * 60 * 60 * 1000));
   if (skippedAncientPublishable > 0) {
+    // ⛳ TELL THE PERSON WHOSE VIDEO IT IS, not only the operator (publishing-12).
+    // This branch has always raised SCHEDULED_POSTS_STRANDED for an admin while
+    // the creator's post detail still read SCHEDULED with a date a week in the
+    // past and the planner still filed the row under "UP NEXT" — a finished
+    // video that will never publish, presented as still coming.
+    //
+    // BOUNDED THREE WAYS so a backlog can never become a mail-out: a
+    // `SWEEP_BATCH`-capped read, `notifyCreatorPostStranded`'s permanent
+    // per-post dedupe key (one message per post, ever, not per tick), and a
+    // fail-soft per row so one bad address cannot stop the alert below from
+    // being raised. Oldest-first: the newest rows arrive here on a later tick
+    // and are still ahead of the dedupe key, so nothing is skipped.
+    const strandedRows = await prisma.scheduledPost.findMany({
+      where: ancientPublishableWhere,
+      orderBy: { scheduledAt: "asc" },
+      take: SWEEP_BATCH,
+      select: { id: true, userId: true },
+    });
+    for (const row of strandedRows) {
+      await notifyCreatorPostStranded({
+        userId: row.userId,
+        scheduledPostId: row.id,
+      }).catch((e) =>
+        console.error(
+          `[scheduled-recovery] could not tell ${row.userId} that post ${row.id} is stranded:`,
+          e instanceof Error ? e.message : e,
+        ),
+      );
+    }
     // Both-ends sample: the ancient-publishable set is ancient-only and
     // monotonically growing, so a post that becomes stranded TODAY is its NEWEST
     // member — an oldest-first `take` would bury it forever (see sampleBothEnds).
@@ -492,7 +677,21 @@ export async function recoverOverdueScheduledPosts(
           : ""),
     );
     await recordAlert({
-      severity: "WARN",
+      // ⛳ ERROR, NOT WARN. WARN pages NOBODY: `runHealthAlertDigest` queries
+      // CRITICAL and ERROR only, so a WARN is a row an admin has to go and
+      // find. Every row counted here is a finished video the creator scheduled
+      // that will now never publish — and on the boosted rail one whose credits
+      // were ALREADY TAKEN (see `leftToThePartner` above; those rows age into
+      // exactly this bucket). Money moved backwards and nobody was told.
+      //
+      // Volume is unchanged: the (source, code) fingerprint still collapses a
+      // persistent backlog into occurrenceCount.
+      //
+      // ⚠️ ITS TWO NEIGHBOURS STAY WARN ON PURPOSE. SCHEDULED_SHELLS_ABANDONED
+      // and SCHEDULED_POSTS_TARGETLESS are backlog hygiene — no charge has
+      // fallen on either. Do not "make them consistent"; the split IS the
+      // signal.
+      severity: "ERROR",
       source: ALERT_SOURCES.CRON_SCHEDULED_RECOVERY,
       code: ALERT_CODES.SCHEDULED_POSTS_STRANDED,
       message:
@@ -687,6 +886,10 @@ export async function recoverOverdueScheduledPosts(
     scheduledAt: { lte: cutoff },
     videoId: { not: null },
     targets: { none: {} },
+    // A handed-off row cannot be targetless, but exclude it anyway: this
+    // bucket's whole message is "it can never publish on its own", which is the
+    // intended state for a handoff and not an incident.
+    ...NOT_HANDED_OFF_WHERE,
   };
   const skippedTargetlessWithVideo = await prisma.scheduledPost.count({
     where: targetlessWithVideoWhere,

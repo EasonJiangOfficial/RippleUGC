@@ -40,6 +40,7 @@ export async function GET(_req: NextRequest) {
       scheduledAt: true,
       rejectionReason: true,
       createdAt: true,
+      premiumRail: true,
       user: { select: { id: true, name: true, email: true } },
       campaign: { select: { id: true, name: true } },
       video: { select: { id: true, filename: true, storagePath: true } },

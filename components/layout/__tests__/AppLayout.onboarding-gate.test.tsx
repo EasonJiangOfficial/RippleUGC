@@ -10,15 +10,24 @@
  *   2. An authenticated creator on /community-view/[communityId] must NOT be
  *      bounced just because `onboardingCompleted` is still false — the invite
  *      is useless if it lands them away from the community.
- *   3. Creators with `onboardingCompleted=false` auto-complete that flag and
- *      land on Auto Poster (`/posts/create`); brands still go to
- *      `/onboarding/brand`.
+ *   3. Creators whose ROADMAP is unfinished land on `/roadmap`; brands still
+ *      go to `/onboarding/brand`.
+ *
+ *      ⛔ REVERSED 2026-08-26. This used to read "Creators with
+ *      `onboardingCompleted=false` auto-complete that flag and land on Auto
+ *      Poster (`/posts/create`)". The owner reversed it: *"when the user whos
+ *      not onboarded yet or hasnt completed it yet logs in they should land on
+ *      onboarding page"*. The FLAG half survives verbatim — it is still
+ *      PATCHed, and the tests below still assert that — but it is no longer
+ *      what decides the redirect, because it is set on first app load and so
+ *      drifts from the six live predicates. See `creatorOnboardingBounce`.
  *
  * Every non-essential child (Sidebar, banners, gates, toasts) is mocked to a
  * trivial passthrough so this file isolates AppLayout's own redirect effect.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, waitFor } from "@testing-library/react";
+import { buildCreatorOnboardingRoadmap } from "@/lib/creator/onboarding-roadmap-shared";
 
 const useSession = vi.hoisted(() => vi.fn());
 vi.mock("next-auth/react", () => ({ useSession: () => useSession() }));
@@ -46,6 +55,40 @@ const push = vi.hoisted(() => vi.fn());
 const replace = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
 const currentPathname = vi.hoisted(() => ({ value: "/dashboard" }));
+
+/**
+ * Did AppLayout bounce the creator to the roadmap?
+ *
+ * ⛳ MATCHED ON THE PATHNAME, NOT THE WHOLE STRING (2026-09-06). The bounce now
+ * carries the origin — `router.replace("/roadmap?from=%2Fdashboard")` — so the
+ * roadmap page can say WHICH surface is not open yet. The old assertions were
+ * `toHaveBeenCalledWith("/roadmap")` exactly, and the query broke the two
+ * positive ones LOUDLY. The dozen NEGATIVE ones were the real hazard: they were
+ * still green while silently no longer able to catch a bounce at all, because
+ * `not.toHaveBeenCalledWith("/roadmap")` is satisfied by a call carrying a
+ * query. A "must not bounce" test that cannot see a bounce is worse than no
+ * test, so every one of them routes through this instead.
+ *
+ * The destination is what matters and it has NOT changed; the query is
+ * presentation. Both are asserted: the path must be exactly /roadmap.
+ */
+function bouncedToRoadmap(): boolean {
+  return replace.mock.calls.some(
+    (call: unknown[]) =>
+      typeof call[0] === "string" && (call[0] as string).split("?")[0] === "/roadmap",
+  );
+}
+
+/** The `?from=` a bounce carried, or null if it did not bounce. */
+function bounceOrigin(): string | null {
+  const call = replace.mock.calls.find(
+    (c: unknown[]) =>
+      typeof c[0] === "string" && (c[0] as string).split("?")[0] === "/roadmap",
+  );
+  if (!call) return null;
+  const q = (call[0] as string).split("?")[1] ?? "";
+  return new URLSearchParams(q).get("from");
+}
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace, refresh }),
   usePathname: () => currentPathname.value,
@@ -86,6 +129,11 @@ vi.mock("@/components/invites/PendingInviteResolver", () => ({
 vi.mock("@/components/layout/Sidebar", () => ({
   Sidebar: () => null,
   SidebarContent: () => null,
+  // V2.1: the light/dark wordmark <img> pair was byte-duplicated in Sidebar
+  // and AppLayout, so it was extracted here and AppLayout now imports it. A
+  // partial mock omitting it makes AppLayout render `undefined` and every
+  // test in this file dies on the same "No RippleWordmark export" error.
+  RippleWordmark: () => null,
 }));
 vi.mock("@/components/layout/useSidebarCollapse", () => ({
   useSidebarCollapse: () => ({ collapsed: false, toggle: vi.fn() }),
@@ -113,6 +161,15 @@ vi.mock("@/components/shadcn/ripple-loader", () => ({
 }));
 vi.mock("@/lib/toast-context", () => ({
   ToastProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  // The shell mounts TopupReturnCelebration, which reads the toast actions.
+  // The stub has to mirror the real module or the whole layout fails to render.
+  useToast: () => ({
+    success: () => {},
+    error: () => {},
+    warning: () => {},
+    info: () => {},
+    dismiss: () => {},
+  }),
 }));
 vi.mock("@/components/ui/ToastWrapper", () => ({ ToastWrapper: () => null }));
 vi.mock("@/components/shadcn/sheet", () => ({
@@ -134,6 +191,55 @@ function notImpersonating() {
 
 function jsonRes(body: unknown) {
   return { ok: true, json: async () => body };
+}
+
+// ── Real roadmaps, not hand-built objects ───────────────────────────────────
+// The whole point of this gate is that it reads the SIX LIVE PREDICATES, so
+// the fixtures are produced by the real builder from real signal shapes. A
+// literal `{ nextStep: null }` would pass while proving nothing about whether
+// the predicates still line up.
+const blankRoadmap = buildCreatorOnboardingRoadmap({
+  campaignCount: 0,
+  accountCount: 0,
+  plannedPostCount: 0,
+  publishedPostCount: 0,
+});
+// "FINISHED" MUST KEEP MEANING FINISHED. This fixture is the whole basis of the
+// owner's *"after they finish onboarding the onboarding page will go away"* —
+// if it stops satisfying the checklist, the bounce case below asserts nothing.
+// ⛳ `inspirationVisited: true` ADDED 2026-08-27 for the new "Use the
+// inspiration library" step (owner: *"use inspiration library should be a step
+// just checking out the inspriatoin library"*).
+const finishedRoadmap = buildCreatorOnboardingRoadmap({
+  campaignCount: 1,
+  accountCount: 1,
+  plannedPostCount: 1,
+  publishedPostCount: 1,
+  inspirationVisited: true,
+  // ⛳ ADDED 2026-09-05 with the two steps the owner's videos needed (*"you
+  // might need to make more steps on onboarding for some of these"* —
+  // `credits.mp4`, `finances.mp4`). "Finished" has to keep meaning finished, or
+  // the bounce cases below assert nothing.
+  creditsVisited: true,
+  financesVisited: true,
+});
+
+function mockCreatorSession() {
+  useSession.mockReturnValue({
+    data: { user: { id: "u1", role: "CREATOR" } },
+    status: "authenticated",
+  });
+}
+
+function mockProfileAndRoadmap(profile: unknown, roadmap: unknown) {
+  (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+    async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/user/profile")) return jsonRes(profile);
+      if (url.includes("/api/creator/onboarding-roadmap")) return jsonRes(roadmap);
+      return jsonRes({ success: true });
+    },
+  );
 }
 
 beforeEach(() => {
@@ -199,28 +305,23 @@ describe("AppLayout — onboarding-completion bounce", () => {
     expect(push).not.toHaveBeenCalledWith("/posts/create");
   });
 
-  it("auto-completes onboarding and lands creators on Auto Poster when onboardingCompleted=false", async () => {
-    currentPathname.value = "/campaigns";
-    useSession.mockReturnValue({
-      data: { user: { id: "u1", role: "CREATOR" } },
-      status: "authenticated",
-    });
-    (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
-      async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes("/api/user/profile")) {
-          return jsonRes({ onboardingCompleted: false, role: "CREATOR" });
-        }
-        if (url.includes("/api/user/onboarding-complete")) {
-          return jsonRes({ success: true });
-        }
-        return jsonRes({});
-      },
-    );
+  it("still PATCHes the legacy flag when onboardingCompleted=false, and lands the creator on the roadmap", async () => {
+    // ⛔ WAS "auto-completes onboarding and lands creators on Auto Poster".
+    // SURVIVING PROPERTY (asserted unchanged): the legacy flag is still written
+    // exactly once, because other surfaces still eject an org/user row that has
+    // it false. WHAT CHANGED: the destination, and — more importantly — what
+    // decides it. The creator below has a BLANK roadmap, so `nextStep` is the
+    // campaign step and the bounce fires.
+    currentPathname.value = "/dashboard";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: false }, blankRoadmap);
 
     render(<AppLayout>content</AppLayout>);
 
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/posts/create"));
+    await waitFor(() => expect(bouncedToRoadmap()).toBe(true));
+    // And it says where they came from, so /roadmap can explain itself rather
+    // than appearing for no stated reason (`creatorBounceNotice`).
+    expect(bounceOrigin()).toBe("/dashboard");
     expect(push).not.toHaveBeenCalledWith("/onboarding");
     expect(global.fetch).toHaveBeenCalledWith(
       "/api/user/onboarding-complete",
@@ -228,32 +329,242 @@ describe("AppLayout — onboarding-completion bounce", () => {
     );
   });
 
-  it("does not re-push Auto Poster when the incomplete creator is already there", async () => {
-    currentPathname.value = "/posts/create";
-    useSession.mockReturnValue({
-      data: { user: { id: "u1", role: "CREATOR" } },
-      status: "authenticated",
-    });
-    (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
-      async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes("/api/user/profile")) {
-          return jsonRes({ onboardingCompleted: false, role: "CREATOR" });
-        }
-        return jsonRes({ success: true });
-      },
-    );
+  it("does not bounce an unfinished creator off the page their NEXT STEP points at", async () => {
+    // ⛔ WAS "does not re-push Auto Poster when the incomplete creator is
+    // already there" — a loop guard on one hardcoded path. SURVIVING PROPERTY,
+    // now stated as the general rule it always was an instance of: a creator is
+    // never bounced off the page they have to be on to make progress. The
+    // blank roadmap's next step is the campaign step, so THAT is where they are
+    // allowed to stay. Without this the campaign step could never be completed
+    // from its own CTA.
+    //
+    // ⛳ DERIVED FROM THE ROADMAP, NOT TYPED OUT. This hardcoded "/campaigns"
+    // until 2026-08-27, when the campaign step was repointed at the Auto
+    // Poster's deals tab (owner: "when I click autoposting it goes back to
+    // onboarding for some reason"). A literal path meant this case stopped
+    // exercising the rule the moment the step moved — still green, against a
+    // page the next step no longer points at.
+    currentPathname.value = (blankRoadmap.nextStep?.href ?? "").split("?")[0]!;
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: false }, blankRoadmap);
 
     render(<AppLayout>content</AppLayout>);
 
     await waitFor(() =>
       expect(global.fetch).toHaveBeenCalledWith(
-        "/api/user/onboarding-complete",
-        expect.objectContaining({ method: "PATCH" }),
+        "/api/creator/onboarding-roadmap",
       ),
     );
-    expect(push).not.toHaveBeenCalledWith("/posts/create");
-    expect(push).not.toHaveBeenCalledWith("/onboarding");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("does not bounce a creator who is ALREADY on the roadmap page", async () => {
+    currentPathname.value = "/roadmap";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: false }, blankRoadmap);
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("does NOT bounce a creator whose roadmap is FINISHED — the page goes away", async () => {
+    // The owner's *"after they finish onboarding the onboarding page will go
+    // away"*. Note `onboardingCompleted: false` here ON PURPOSE: the flag and
+    // the predicates disagree, and the PREDICATES win. The reverse case (flag
+    // true, nothing connected) is the bug that started this work.
+    currentPathname.value = "/dashboard";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: false }, finishedRoadmap);
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith(
+        "/api/creator/onboarding-roadmap",
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("a SKIPPED Discord step does not trap anyone", async () => {
+    // `discordJoinConfigured: false` (no DISCORD_COMMUNITY_GUILD_ID — the state
+    // of every environment today) makes the step `skipped`, which is excluded
+    // from `nextStep`. A creator who has done the other steps is FINISHED, and a
+    // step nobody on this deployment can complete must never hold the page
+    // open forever.
+    const skippedDiscord = buildCreatorOnboardingRoadmap({
+      campaignCount: 1,
+      accountCount: 1,
+      plannedPostCount: 1,
+      publishedPostCount: 1,
+      // ⛳ ADDED 2026-08-27 with the new "Use the inspiration library" step
+      // (owner: *"use inspiration library should be a step just checking out
+      // the inspriatoin library"*). The SKIPPED discord step has to be the only
+      // thing left, or the creator is held on /roadmap by an unrelated
+      // outstanding step and the case proves nothing about skipping.
+      inspirationVisited: true,
+      // ⛳ ADDED 2026-09-05, same reason as the line above: the SKIPPED discord
+      // step has to be the ONLY thing outstanding.
+      creditsVisited: true,
+      financesVisited: true,
+      discordJoinConfigured: false,
+      discordJoined: false,
+    });
+    expect(skippedDiscord.steps.find((s) => s.id === "discord")!.skipped).toBe(true);
+
+    currentPathname.value = "/dashboard";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: false }, skippedDiscord);
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() =>
+      expect(global.fetch).toHaveBeenCalledWith(
+        "/api/creator/onboarding-roadmap",
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("a BRAND is never pulled into the creator roadmap", async () => {
+    currentPathname.value = "/brand/dashboard";
+    useSession.mockReturnValue({
+      data: { user: { id: "b1", role: "BRAND" } },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: true, role: "BRAND" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(global.fetch).not.toHaveBeenCalledWith(
+      "/api/creator/onboarding-roadmap",
+    );
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("an ADMIN is never pulled into the creator roadmap", async () => {
+    currentPathname.value = "/dashboard";
+    mockCreatorSession();
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: false, role: "CREATOR", adminRole: "ADMIN" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(global.fetch).not.toHaveBeenCalledWith(
+      "/api/creator/onboarding-roadmap",
+    );
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  /**
+   * A SCOPED admin carries `adminRole = "USER"` and a non-empty
+   * `adminCapabilities` — there is deliberately no `UserRole` member for one
+   * (lib/admin/surfaces.ts). So the `adminRole === "ADMIN"` exemption above
+   * cannot see them, and every partner admin the owner created on 2026-08-26
+   * was pushed into the creator roadmap before they could reach /admin.
+   */
+  it("a SCOPED admin is never pulled into the creator roadmap", async () => {
+    currentPathname.value = "/dashboard";
+    useSession.mockReturnValue({
+      data: {
+        user: {
+          id: "u1",
+          role: "CREATOR",
+          adminRole: "USER",
+          adminCapabilities: ["page:manage"],
+        },
+      },
+      status: "authenticated",
+    });
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      jsonRes({ onboardingCompleted: false, role: "CREATOR", adminRole: "USER" }),
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(global.fetch).not.toHaveBeenCalledWith(
+      "/api/creator/onboarding-roadmap",
+    );
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  /** An UNRECOGNISED grant string is not a scoped admin — same sanitiser the
+   *  server wall runs, so a stale capability exempts nobody. */
+  it("a bogus adminCapabilities entry does NOT exempt anyone", async () => {
+    currentPathname.value = "/dashboard";
+    useSession.mockReturnValue({
+      data: {
+        user: {
+          id: "u1",
+          role: "CREATOR",
+          adminRole: "USER",
+          adminCapabilities: ["page:not-a-real-grant"],
+        },
+      },
+      status: "authenticated",
+    });
+    mockProfileAndRoadmap(
+      { onboardingCompleted: false, role: "CREATOR", adminRole: "USER" },
+      blankRoadmap,
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await waitFor(() => expect(bouncedToRoadmap()).toBe(true));
+  });
+
+  it("an EDITOR seat on /editor is untouched — a shell-less staff surface", async () => {
+    currentPathname.value = "/editor";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: false }, blankRoadmap);
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("a VA seat on /va is untouched", async () => {
+    currentPathname.value = "/va";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: false }, blankRoadmap);
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/user/profile");
+    expect(bouncedToRoadmap()).toBe(false);
+  });
+
+  it("FAILS OPEN — a roadmap fetch that errors never bounces anyone", async () => {
+    currentPathname.value = "/dashboard";
+    mockCreatorSession();
+    (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/creator/onboarding-roadmap")) {
+          return { ok: false, status: 500, json: async () => ({}) };
+        }
+        return jsonRes({ onboardingCompleted: false, role: "CREATOR" });
+      },
+    );
+
+    render(<AppLayout>content</AppLayout>);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(bouncedToRoadmap()).toBe(false);
   });
 
   it("does NOT redirect a BRAND-role seat on /editor when onboardingCompleted=false", async () => {

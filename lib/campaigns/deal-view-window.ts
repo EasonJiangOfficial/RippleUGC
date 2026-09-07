@@ -100,3 +100,28 @@ export function dealViewWindowRisk({
   }
   return { atRiskPosts, atRiskViews };
 }
+
+/**
+ * Row-level version of `isPostViewsFrozen` for UI: tolerant of the shapes a
+ * wire payload actually carries (an ISO string, a missing date, a freeze
+ * window the host has not resolved yet).
+ *
+ * Deliberately DERIVED, never read off `PlatformPost.viewsFrozen`: that
+ * column is only stamped when a sync path runs, so a post can be past its
+ * window and still unstamped, and a row driven by the flag would then claim
+ * to be live when it is not. Same predicate, same window, as the banner —
+ * which is why the two can never disagree on the same data.
+ */
+export function isRowViewsFrozen(
+  postedAt: Date | string | null | undefined,
+  freezeDays: number | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (typeof freezeDays !== "number" || !Number.isFinite(freezeDays)) {
+    return false;
+  }
+  if (postedAt == null) return false;
+  const posted = asDate(postedAt);
+  if (!posted) return false;
+  return isPostViewsFrozen(posted, freezeDays, now);
+}

@@ -61,7 +61,7 @@ export function HexColorInput({
         value={swatch}
         onChange={(e) => commit(e.target.value)}
         aria-label={ariaLabel ? `${ariaLabel} swatch` : "Color swatch"}
-        className="h-10 w-12 shrink-0 cursor-pointer rounded-lg border border-gray-300 bg-transparent p-1"
+        className="h-10 w-12 shrink-0 cursor-pointer rounded-lg border border-themed bg-transparent p-1"
       />
       <input
         type="text"
@@ -76,7 +76,7 @@ export function HexColorInput({
         id={id}
         aria-label={ariaLabel}
         className={cn(
-          "w-28 rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm uppercase focus:border-gray-500 focus:outline-none",
+          "w-28 rounded-lg border border-themed px-3 py-2 font-mono text-sm uppercase focus:border-[var(--link)] focus:outline-none",
           inputClassName,
         )}
       />

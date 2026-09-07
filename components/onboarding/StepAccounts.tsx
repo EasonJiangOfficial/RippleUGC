@@ -1,21 +1,27 @@
 "use client";
 
 /**
- * Step 5 — Connect your accounts (Instagram + TikTok).
+ * Step 5 — Connect your accounts (Instagram, TikTok, Facebook, YouTube).
  *
  * Reuses the EXISTING connect flow end to end: the warmed-up-account warning
  * modal, startOAuthFlow (popup on desktop / redirect on mobile) against
  * /api/oauth/{platform}?campaignId=… (Post-for-Me OAuth; the webhook binds
- * the new account to this campaign), the oauth_complete popup signals, and
- * the /api/accounts/sync-from-pfm reconciler. Fully skippable.
+ * the new account to this deal), the oauth_complete popup signals, and
+ * the /api/accounts/sync-from-pfm reconciler. Fully skippable. Cards stay
+ * visible even when a platform is env-disabled locally: same as /accounts,
+ * we never omit a platform because its OAuth app is missing.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Share2, Instagram, CheckCircle2 } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
-import { Spinner } from "@/components/ui/Spinner";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { Share2, Instagram } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import {
+  FacebookIcon,
+  TikTokIcon,
+  YouTubeIcon,
+} from "@/components/ui/PlatformIcon";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { BoundElsewhereCard } from "@/components/accounts/BoundElsewhereCard";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
@@ -38,13 +44,37 @@ import {
 } from "@/lib/campaign/required-platforms";
 import { formatHandle } from "@/lib/platform-display";
 
-type WizardPlatform = "instagram" | "tiktok";
+type WizardPlatform = "instagram" | "tiktok" | "youtube" | "facebook";
+
+/** Same set /accounts offers. Never filter this list by env. */
+const PLATFORMS: readonly {
+  readonly platform: WizardPlatform;
+  readonly title: string;
+}[] = [
+  { platform: "instagram", title: "Instagram" },
+  { platform: "tiktok", title: "TikTok" },
+  { platform: "facebook", title: "Facebook" },
+  { platform: "youtube", title: "YouTube" },
+];
 
 interface ConnectedAccount {
   readonly id: string;
   readonly platform: string;
   readonly username: string;
 }
+
+/**
+ * The one connect-button treatment. V2.1 kills the Instagram gradient and the
+ * TikTok drop shadow: two equally-weighted actions can't both be the view's
+ * one Klein primary, so both are the hard-edged secondary control and the
+ * platform identity is carried by its icon (the `text-instagram` /
+ * `text-tiktok` tokens) — colour as information, not as decoration.
+ */
+const CONNECT_BUTTON_CLASS =
+  "mt-4 inline-flex items-center justify-center border border-[var(--border-strong)] px-4 py-2.5 text-body-sm font-medium text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px disabled:opacity-60";
+
+/** 7px square status dot — the spec's status mark. Never a filled pill. */
+const STATUS_DOT_CLASS = "inline-block h-[7px] w-[7px] shrink-0";
 
 const POLL_INTERVAL_MS = 1_500;
 const POLL_MAX_ATTEMPTS = 10;
@@ -68,9 +98,20 @@ export interface StepAccountsProps {
   readonly campaign: WizardCampaign;
   readonly onNext: () => void;
   readonly onBack: () => void;
+  /**
+   * Override the "Step N" kicker. This leaf is shared by the onboarding
+   * wizard (where it really is step 5, the default) and the create/join
+   * wizards (where the fulfilment step now leads, shifting it to step 6).
+   */
+  readonly stepNumber?: number;
 }
 
-export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
+export function StepAccounts({
+  campaign,
+  onNext,
+  onBack,
+  stepNumber = 5,
+}: StepAccountsProps) {
   const [accounts, setAccounts] = useState<readonly ConnectedAccount[]>([]);
   const [connecting, setConnecting] = useState<WizardPlatform | null>(null);
   // Platform → the outcome of the last connect attempt that couldn't attach
@@ -305,8 +346,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
   }, []);
 
   const runConnect = useCallback(
-    (platform: "instagram" | "tiktok" | "youtube" | "facebook") => {
-      if (platform !== "instagram" && platform !== "tiktok") return;
+    (platform: WizardPlatform) => {
       // A new attempt supersedes any previous popup watcher.
       closeWatchRef.current?.();
       closeWatchRef.current = null;
@@ -372,24 +412,37 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
 
   const hasAny = accounts.length > 0;
 
-  // Required platforms (owner request 2026-07-22) — VISIBILITY ONLY. This step
-  // only offers Instagram/TikTok connect cards (a pre-existing limitation, not
-  // introduced here); a required YouTube/Facebook must be connected later from
-  // the Accounts page, so the missing-platform copy says so explicitly rather
-  // than implying a control exists on this screen that doesn't.
+  // Required platforms (owner request 2026-07-22) — VISIBILITY ONLY.
+  // Connecting stays optional; this banner never blocks Continue/Skip.
   const requiredPlatforms = campaign.requiredPlatforms ?? [];
   const missingRequired = missingRequiredPlatforms(
     requiredPlatforms,
     accounts.map((a) => a.platform),
   );
-  const CONNECTABLE_HERE = new Set(["INSTAGRAM", "TIKTOK"]);
-  const missingElsewhere = missingRequired.filter((p) => !CONNECTABLE_HERE.has(p));
+
+  const platformIcon = (platform: WizardPlatform): React.ReactNode => {
+    switch (platform) {
+      case "instagram":
+        return <Instagram className="h-4 w-4 text-instagram" />;
+      case "tiktok":
+        return <TikTokIcon className="h-4 w-4 text-themed" />;
+      case "facebook":
+        return (
+          <FacebookIcon className="h-4 w-4 text-[var(--chart-facebook)]" />
+        );
+      case "youtube":
+        return <YouTubeIcon className="h-4 w-4" />;
+      default: {
+        const _exhaustive: never = platform;
+        return _exhaustive;
+      }
+    }
+  };
 
   const renderCard = (
     platform: WizardPlatform,
     title: string,
     icon: React.ReactNode,
-    buttonClass: string,
   ) => {
     const linked = byPlatform(platform);
     const busy = connecting === platform;
@@ -404,23 +457,27 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     // prevent.
     const boundHere = boundElsewhere[platform];
     return (
-      <motion.div variants={stepItemVariants}>
-        <Card className="p-5 h-full flex flex-col">
+      <motion.div key={platform} variants={stepItemVariants}>
+        <div className="surface-card p-5 h-full flex flex-col">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl surface-secondary border border-themed">{icon}</div>
-              <h3 className="font-semibold text-themed">{title}</h3>
+              <div className="p-2 surface-secondary border border-[var(--hairline)]">{icon}</div>
+              <h3 className="text-heading-3 text-themed">{title}</h3>
             </div>
             {linked.length > 0 && (
-              <span className="flex items-center gap-1 text-xs text-emerald-500 dark:text-emerald-400 font-medium">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Connected
+              <span className="flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
+                <span
+                  className={cn(STATUS_DOT_CLASS, "bg-[var(--color-success)]")}
+                  aria-hidden="true"
+                />
+                Connected
               </span>
             )}
           </div>
           <div className="flex-1 space-y-2">
             {linked.map((a) => (
               <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed flex items-center gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-success)]" />
                 <span className="text-sm text-themed-muted">{formatHandle(a.username)}</span>
               </div>
             ))}
@@ -437,8 +494,15 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
               />
             )}
             {busy && (
-              <div className="flex items-center gap-2 text-sm text-themed-muted">
-                <Spinner size="sm" /> Connecting… finish in the popup window.
+              <div className="flex items-center gap-2 text-body-sm text-themed-muted">
+                <RippleLoader
+                  variant="inline"
+                  hideLabel
+                  color="current"
+                  label="Connecting"
+                  size={14}
+                />{" "}
+                Connecting… finish in the popup window.
               </div>
             )}
           </div>
@@ -446,14 +510,14 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
             type="button"
             onClick={() => requestConnect(platform)}
             disabled={busy}
-            className={buttonClass}
+            className={CONNECT_BUTTON_CLASS}
           >
             {icon}
             <span className="ml-2">
               {linked.length > 0 ? `Connect another ${title}` : `Connect ${title}`}
             </span>
           </button>
-        </Card>
+        </div>
       </motion.div>
     );
   };
@@ -462,15 +526,15 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Share2}
-        kicker="Step 5"
+        kicker={`Step ${stepNumber}`}
         title="Connect your accounts"
-        sub="Link the Instagram and TikTok accounts this UGC deal posts to. Use warmed-up accounts — you can always add more later from the Accounts page."
+        sub="Link the Instagram, TikTok, Facebook, and YouTube accounts this deal posts to. Use warmed-up accounts; you can always add more later from the Accounts page."
       />
 
       {requiredPlatforms.length > 0 && (
         <div
           data-testid="required-platforms-banner"
-          className="mb-4 rounded-xl border border-themed bg-themed-hover px-4 py-3 text-sm"
+          className="mb-4 border border-[var(--hairline)] surface-secondary px-4 py-3 text-body-sm"
         >
           <p className="text-themed-muted">
             This UGC deal requires posting to:{" "}
@@ -487,7 +551,7 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
           {missingRequired.length > 0 && (
             <div
               data-testid="required-platforms-missing"
-              className="mt-2 flex items-start gap-2 text-amber-600 dark:text-amber-400"
+              className="mt-2 flex items-start gap-2 text-[var(--color-warning)]"
             >
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
@@ -498,23 +562,8 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
                       PLATFORM_LABELS[p as keyof typeof PLATFORM_LABELS] ?? p,
                   )
                   .join(", ")}
-                . Connecting is optional here — you can also connect later
+                . Connecting is optional here: you can also connect later
                 from the Accounts page.
-                {missingElsewhere.length > 0 && (
-                  <>
-                    {" "}
-                    {missingElsewhere
-                      .map(
-                        (p) =>
-                          PLATFORM_LABELS[
-                            p as keyof typeof PLATFORM_LABELS
-                          ] ?? p,
-                      )
-                      .join(" and ")}{" "}
-                    isn&apos;t connectable on this step — add it from the
-                    Accounts page.
-                  </>
-                )}
               </p>
             </div>
           )}
@@ -522,17 +571,8 @@ export function StepAccounts({ campaign, onNext, onBack }: StepAccountsProps) {
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {renderCard(
-          "instagram",
-          "Instagram",
-          <Instagram className="h-4 w-4 text-instagram" />,
-          "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 transition-all duration-200 disabled:opacity-60",
-        )}
-        {renderCard(
-          "tiktok",
-          "TikTok",
-          <TikTokIcon className="h-4 w-4" />,
-          "mt-4 inline-flex items-center justify-center px-4 py-2.5 rounded-xl text-sm font-medium bg-tiktok text-white dark:text-black opacity-95 hover:opacity-100 shadow-md shadow-black/25 transition-all duration-200 disabled:opacity-60",
+        {PLATFORMS.map(({ platform, title }) =>
+          renderCard(platform, title, platformIcon(platform)),
         )}
       </div>
 

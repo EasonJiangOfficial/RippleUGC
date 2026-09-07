@@ -331,8 +331,10 @@ describe("CampaignDetailPage — Scheduled Posts pagination", () => {
 
     // Switch to Instagram-only (4 items) — must land back on page 1, not
     // stay pinned to a now out-of-range page 2.
+    // The filter strip is ui/Tabs (segmented) since the V2.1 restyle, so the
+    // control is a `role="tab"` inside a tablist rather than a bare button.
     fireEvent.click(
-      within(scheduledPostsSection()).getByRole("button", { name: "Instagram" }),
+      within(scheduledPostsSection()).getByRole("tab", { name: "Instagram" }),
     );
 
     const cards = screen.getAllByTestId("post-card");
@@ -355,7 +357,7 @@ describe("CampaignDetailPage — Scheduled Posts pagination", () => {
     // newest full page and page 2 the remaining 3. Switching to "Oldest"
     // (ascending) must reset to page 1, not keep showing "page 2" of the
     // newly-ordered list.
-    fireEvent.click(screen.getByRole("button", { name: "Oldest" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Oldest" }));
 
     nav = paginationNav()!;
     const page1Button = within(nav).getByRole("button", { name: "1" });

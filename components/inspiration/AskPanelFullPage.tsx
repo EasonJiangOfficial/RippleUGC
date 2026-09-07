@@ -55,6 +55,12 @@ export interface AskPanelFullPageProps {
    */
   actionSuggestions: AskSuggestion[];
   /**
+   * `campaignId -> name`, owned by AskPanel and passed down exactly like
+   * `suggestions`: one fetch, both surfaces. Feeds `AskProposalCard`'s summary
+   * block so the confirm card can NAME the deal instead of showing an id.
+   */
+  campaignNames?: Readonly<Record<string, string>>;
+  /**
    * Which of the two tiers this creator is on. Drives every difference between
    * the full Ripple agent and the help-only one — and the help-only one is
    * GREYED WITH A REASON AND A WAY OUT, never hidden.
@@ -108,8 +114,11 @@ export interface AskPanelFullPageProps {
  * Non-interactive on purpose. It is a label, not a control.
  */
 function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
-  const full = access === "full";
-  const hue = full ? "var(--color-primary)" : "var(--color-warning)";
+  // ⚠️ 2026-08-29 — was `access === "full"`. A "limited" (LITE) creator DOES
+  // reach the research agent, just with a citation cap, so calling their agent
+  // the "Help agent" was the mark lying about a path they can actually use.
+  const research = access !== "help";
+  const hue = research ? "var(--color-primary)" : "var(--color-warning)";
   return (
     <span
       data-testid="ripple-agent-tier"
@@ -121,7 +130,11 @@ function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
         className="h-[7px] w-[7px] shrink-0"
         style={{ backgroundColor: hue }}
       />
-      {full ? "Ripple agent" : "Help agent"}
+      {access === "full"
+        ? "Ripple agent"
+        : access === "limited"
+          ? "Ripple agent · Lite"
+          : "Help agent"}
     </span>
   );
 }
@@ -130,9 +143,22 @@ function RippleAgentTierMark({ access }: { access: RippleAgentAccess }) {
  * The way out of the tier limit. `null` for the full agent — a creator who is
  * not being refused anything must not be sold to.
  *
- * ⚠️ It says MAX, not Pro, because `app/api/inspiration/ask/route.ts` guards
- * both of its methods with `requireMaxUser()`. Naming a plan that would still
- * be refused is worse than naming none.
+ * ⚠️ THE TIER IT NAMES IS MAX AGAIN (2026-08-31), AND THIS TIME THE ROUTE
+ * AGREES. Owner, verbatim: *"Allow the new pro plan to have the inspiration
+ * page but don't allow them to have the ripple agent"*. All three Ask routes
+ * call `requireResearchAgentUser()` — `RESEARCH_AGENT_PLANS` = MAX / ADMIN,
+ * plus an active trial, which `effectivePlan` resolves to MAX.
+ *
+ * ⚠️ Read the two corrections before editing this string; the copy has been
+ * wrong in BOTH directions and each time it cost a real creator:
+ *  · It once said *"It says MAX, not Pro, because the ask route guards both
+ *    methods with `requireMaxUser()`"*. That was false — the route admitted
+ *    LITE and up — so it sold a creator three tiers past what the feature
+ *    cost. Corrected 2026-08-29 to name Lite.
+ *  · Naming Lite is now false in the other direction: a LITE or PRO creator
+ *    reading "starts on Lite" would buy a tier that still cannot ask.
+ * The rule is the same both times: name the tier the SERVER GUARD admits,
+ * never the tier the copy wishes were true.
  */
 function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
   if (access === "full") return null;
@@ -142,11 +168,14 @@ function RippleAgentUpgradeNotice({ access }: { access: RippleAgentAccess }) {
       className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-themed surface-secondary px-3 py-2 text-xs text-themed-muted"
     >
       <span className="font-medium text-themed">
-        Asking how Ripple works is free on every plan.
+        {access === "limited"
+          ? "Researching your niches, with cited videos, is part of your plan."
+          : "Asking how Ripple works is free on every plan, and so is support."}
       </span>
       <span>
-        Researching your niches, with cited videos and pasted link scripts,
-        is part of Max.
+        {access === "limited"
+          ? "Max widens the sources on every answer and adds pasted link scripts and planner proposals."
+          : "Researching your niches, with cited videos, is on Max."}
       </span>
       <a
         href="/pricing"
@@ -202,6 +231,7 @@ export function AskPanelFullPage({
   input,
   suggestions,
   actionSuggestions,
+  campaignNames,
   access,
   busy,
   canEscalate,
@@ -490,9 +520,14 @@ export function AskPanelFullPage({
                         Ask the Ripple agent
                       </h2>
                       <p className="mx-auto mt-1.5 max-w-xl text-sm leading-relaxed text-themed-muted">
+                        {/* "limited" reaches the SAME grounded answer, capped
+                            to fewer sources — but not the planner proposals,
+                            which need `canPropose` (= `fullAgent`). */}
                         {access === "full"
                           ? "Ask what is working in your niches and get an answer grounded in real trending videos, creators, and formats. Or have the agent plan the rows for you."
-                          : "Ask how Ripple works, how to connect an account, or how billing works, and get an answer in a second."}
+                          : access === "limited"
+                            ? "Ask what is working in your niches and get an answer grounded in real trending videos, creators, and formats."
+                            : "Ask how Ripple works, how to connect an account, or how billing works, and get an answer in a second."}
                       </p>
                     </div>
 
@@ -539,7 +574,10 @@ export function AskPanelFullPage({
                               citations={turn.citations ?? []}
                             />
                             {turn.proposalId && (
-                              <AskProposalCard proposalId={turn.proposalId} />
+                              <AskProposalCard
+                                proposalId={turn.proposalId}
+                                campaignNames={campaignNames}
+                              />
                             )}
                             {turn.helpRouted &&
                               turn.sourceQuestion &&
@@ -600,10 +638,16 @@ export function AskPanelFullPage({
                     value={input}
                     onChange={(e) => onInputChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
-                    // The paste-a-link clause is dropped for a help-only
-                    // viewer: that path genuinely does not run for them (the
-                    // ask route is Max-gated), so offering it would be the
-                    // composer promising something the server will not do.
+                    // The paste-a-link clause is offered ONLY on "full".
+                    // Pasted-link transcription is `fullAgent`-gated inside the
+                    // ask route (`videoUrls = fullAgent ? detected.urls : []`),
+                    // so a "limited" viewer's link would be silently ignored —
+                    // the composer must not promise what the server drops.
+                    //
+                    // ⚠️ 2026-08-29 — the old comment said "the ask route is
+                    // Max-gated". It is not; it admits LITE and up. The
+                    // `=== "full"` here is correct for a DIFFERENT reason,
+                    // which is why it did not change with the gate.
                     placeholder={
                       access === "full"
                         ? "Ask about hooks, formats, creators, or paste a TikTok or Instagram link for its script… (Shift+Enter for a new line)"

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono, Libre_Caslon_Display } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { isPostingPaused } from "@/lib/posting/maintenance";
@@ -19,7 +20,43 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 // readouts only (RIPPLE-LINEAR-SPEC §3). `font-mono` (128 call sites) and
 // the two workspace charts' `var(--font-geist-mono)` both resolve here.
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
-const libreCaslon = Libre_Caslon_Display({ subsets: ["latin"], variable: "--font-display", weight: ["400"] });
+// PP Editorial New — the serif the owner pointed at on newformcap.com
+// (2026-09-03: "I like their serif font, use that instead"). Licensed files in
+// lib/fonts/pp/ — NOT app/fonts/: the middleware matcher treats app/<static dir>
+// as ungated, and a guard test refuses any app/ directory named like one. Regular/Italic carry the display work; Ultralight and Ultrabold
+// are there for when a weight is asked for. Every consumer reads `--font-display`.
+const displaySerif = localFont({
+  variable: "--font-display",
+  display: "swap",
+  src: [
+    { path: "../lib/fonts/pp/PPEditorialNew-Ultralight.otf", weight: "200", style: "normal" },
+    { path: "../lib/fonts/pp/PPEditorialNew-UltralightItalic.otf", weight: "200", style: "italic" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Regular.otf", weight: "400", style: "normal" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Italic.otf", weight: "400", style: "italic" },
+    { path: "../lib/fonts/pp/PPEditorialNew-Ultrabold.otf", weight: "800", style: "normal" },
+    { path: "../lib/fonts/pp/PPEditorialNew-UltraboldItalic.otf", weight: "800", style: "italic" },
+  ],
+});
+// PP Mondwest — the pixel serif from the same site ("I also really like this
+// pixelated font"). Exposed as `font-pixel`; where it is used is the owner's
+// call per surface, so nothing reads it by default.
+const pixelSerif = localFont({
+  variable: "--font-pixel",
+  display: "swap",
+  src: [{ path: "../lib/fonts/pp/PPMondwest-Regular.otf", weight: "400", style: "normal" }],
+});
+
+// Sloop Script Bold Two — the script accent. Owner, 2026-09-03, on the
+// statement section under the hero: *"the word 'film' should be blue and
+// should be in the Sloop BD font"*. Exposed as `font-script`; ONE word per
+// heading, never body. Same licensing caveat as the PP faces above: the file
+// came from the owner's machine (~/Library/Fonts), and a web licence has to be
+// confirmed before it ships on the public site.
+const scriptAccent = localFont({
+  variable: "--font-script",
+  display: "swap",
+  src: [{ path: "../lib/fonts/sloop/SloopScriptBoldTwo.ttf", weight: "700", style: "normal" }],
+});
 
 export const metadata: Metadata = {
   title: {
@@ -69,8 +106,8 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable}`} suppressHydrationWarning>
-      <body className={`${inter.variable} ${jetbrainsMono.variable} ${libreCaslon.variable} antialiased`} suppressHydrationWarning>
+    <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} ${scriptAccent.variable}`} suppressHydrationWarning>
+      <body className={`${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} ${scriptAccent.variable} antialiased`} suppressHydrationWarning>
         <ThemeProvider>
           <MotionProvider>
             <AuthProvider>

@@ -60,7 +60,7 @@ export function VideoLinks({ filename, targets = [], size = "sm" }: VideoLinksPr
           target="_blank"
           rel="noopener noreferrer"
           title="Open on Instagram"
-          className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors text-themed-dim hover:text-blue-400"
+          className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/5 transition-colors text-themed-dim hover:text-[var(--link)]"
         >
           <InstagramIcon className={iconSize} />
         </a>

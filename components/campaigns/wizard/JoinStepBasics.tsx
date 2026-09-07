@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Step 1 — Name & color (JOIN wizard, CASE B ONLY).
+ * Step 2 — Name & color (JOIN wizard, CASE B ONLY).
  *
  * Fix round (queued owner item): the join wizard used to start at step 2,
  * skipping the create wizard's step 1 entirely for EVERY replica. For a
@@ -46,17 +46,37 @@ export interface JoinStepBasicsProps {
     data: Readonly<Record<string, unknown>>,
   ) => Promise<string | null>;
   readonly onNext: () => void;
+  readonly onBack?: () => void;
+  /** Seed from an unsaved draft (a refresh resume) instead of `campaign`. */
+  readonly draftName?: string;
+  readonly draftColor?: string;
+  /** Reports every edit so a refresh doesn't lose a value typed but not yet
+   *  Continued past. */
+  readonly onDraftChange?: (name: string, color: string) => void;
 }
 
 export function JoinStepBasics({
   campaign,
   onSave,
   onNext,
+  onBack,
+  draftName,
+  draftColor,
+  onDraftChange,
 }: JoinStepBasicsProps) {
-  const [name, setName] = useState(campaign.name);
-  const [color, setColor] = useState<string>(campaign.color);
+  const [name, setName] = useState(draftName ?? campaign.name);
+  const [color, setColor] = useState<string>(draftColor ?? campaign.color);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const updateName = (v: string) => {
+    setName(v);
+    onDraftChange?.(v, color);
+  };
+  const updateColor = (c: string) => {
+    setColor(c);
+    onDraftChange?.(name, c);
+  };
 
   const trimmed = name.trim();
 
@@ -82,7 +102,7 @@ export function JoinStepBasics({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Folders}
-        kicker="Step 1"
+        kicker="Step 2"
         title="Name & color"
         sub="This UGC deal was seeded from the group you're joining. Rename it or pick a different color if you'd like. It's yours to edit."
       />
@@ -101,7 +121,7 @@ export function JoinStepBasics({
               type="text"
               value={name}
               maxLength={80}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => updateName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleContinue();
               }}
@@ -121,7 +141,7 @@ export function JoinStepBasics({
                   key={c}
                   type="button"
                   aria-label={`Use color ${c}`}
-                  onClick={() => setColor(c)}
+                  onClick={() => updateColor(c)}
                   className={cn(
                     "h-9 w-9 rounded-full flex items-center justify-center transition-transform",
                     color === c
@@ -145,6 +165,7 @@ export function JoinStepBasics({
         onPrimary={() => void handleContinue()}
         primaryDisabled={trimmed.length === 0}
         loading={saving}
+        onBack={onBack}
       />
     </motion.div>
   );

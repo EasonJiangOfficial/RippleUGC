@@ -16,7 +16,7 @@ import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
  * while the check is in flight so gated content never flashes.
  *
  * Brand accounts have no trial/plan and are never gated. The gate also skips
- * onboarding (a brand-new user is not past their trial) and never runs on
+ * onboarding (a brand-new user has not spent their videos) and never runs on
  * /pricing/decide itself.
  *
  * The actual GET /api/user/plan fetch (with capped exponential-backoff retry
@@ -55,7 +55,30 @@ function TrialGateContent({
   const pathname = usePathname();
   const planStatus = usePlanStatus();
 
-  const gated = status === "authenticated" && role !== "BRAND";
+  /**
+   * ⛔ THE EDITOR WORKSPACE IS NEVER TRIAL-GATED.
+   *
+   * `POST /api/auth/register` mints the 7-day MAX creator trial for EVERY new
+   * account, with no branch on the arrival path — including one created from
+   * /editors → /become-editor. Seven days later `needsDecision` flips and this
+   * gate redirected every /editor/** route to /pricing/decide, on every
+   * navigation: an approved editor holding claimed jobs could not deliver them
+   * (so they forfeited), could not open /editor/earnings, and could not request
+   * a withdrawal, until they bought a CREATOR subscription they never asked for.
+   *
+   * Money owed to somebody is not a paywall lever, and delivering work already
+   * claimed is not a creator feature. So the wall is scoped by PATH rather than
+   * by lifting `needsTrialDecision` itself: an editor who ALSO uses the creator
+   * product still meets the decision on the creator surfaces, which is the
+   * behaviour the pricing wall exists for. Whether an editor account should
+   * carry a creator trial at all is the register route's question, not this
+   * component's.
+   */
+  const inEditorWorkspace =
+    pathname === "/editor" || (pathname?.startsWith("/editor/") ?? false);
+
+  const gated =
+    status === "authenticated" && role !== "BRAND" && !inEditorWorkspace;
   const needsDecision =
     planStatus.phase === "resolved" && planStatus.data?.needsDecision === true;
 
@@ -79,13 +102,13 @@ function TrialGateContent({
   if (planStatus.phase === "error") {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
-        <p className="text-sm text-neutral-600">
+        <p className="text-body text-themed-muted">
           We couldn&apos;t verify your plan. Please try again.
         </p>
         <button
           type="button"
           onClick={planStatus.retry}
-          className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-800 hover:bg-neutral-50"
+          className="glass-button h-9 px-6 text-body-sm font-medium text-themed"
         >
           Try again
         </button>

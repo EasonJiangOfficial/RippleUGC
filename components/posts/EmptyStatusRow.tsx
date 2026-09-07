@@ -52,12 +52,12 @@ export interface EmptyStatusRowProps {
   readonly onAdd: () => void;
   /**
    * FLAT (date-grouped) planner only — the section this button sits under, so
-   * the accessible name and test id say "Up next" rather than naming a
-   * creative phase the flat view never shows. Omit in the phase-grouped view.
+   * the accessible name and test id say "Up next" rather than naming a creative
+   * phase the flat view does not show. Omit in the phase-grouped view.
    *
-   * The `phase` prop stays required and is still the phase the created row
-   * gets (NOT_STARTED from the flat view); this only changes how the control
-   * is NAMED, never what it does.
+   * The `phase` prop stays required and is still the phase the created row gets
+   * (NOT_STARTED from the flat view); this only changes how the control is
+   * NAMED, never what it does.
    */
   readonly section?: { readonly key: string; readonly label: string };
   /**

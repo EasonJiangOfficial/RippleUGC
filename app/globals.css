@@ -5,10 +5,22 @@
 /* ── shadcn/ui token bridge ───────────────────────────────────────────
    Maps shadcn's semantic color slots onto the app's EXISTING theme tokens
    so shadcn primitives render native to the palette. Every value derives
-   from a flip-aware token (--surface, --color-*, --glass-*), so this single
-   :root definition auto-adapts under `.dark` with no duplicate block — a
-   custom property's value is substituted at the USE site, where the
-   underlying token has already flipped.
+   from a flip-aware token (--surface, --color-*, --glass-*).
+
+   ⚠️ THIS LIST IS REPEATED, PER THEME, LATER IN THIS LAYER, AND IT HAS TO BE.
+   It used to say one :root definition auto-adapts under `.dark` "because a
+   custom property's value is substituted at the USE site". That is false, and
+   it is the one CSS rule people reliably get backwards: a `var()` inside a
+   CUSTOM PROPERTY resolves at COMPUTED-VALUE TIME on the element where the
+   property is DECLARED, and the resulting colour then inherits. So
+   `--card: var(--surface)` here freezes the LIGHT surface and hands that
+   frozen colour down into every descendant, a `.dark` subtree included.
+   Production never showed it because `.dark` lands on <html>, which IS :root,
+   so :root's own --surface is already the dark one. Scope `.dark` to a <div>,
+   as every review harness does, and <Card> renders white on a dark ground.
+   Found 2026-08-27.
+
+   Search SHADCN-BRIDGE-SCOPED below. Add a token here, add it to both there.
 
    RIPPLE x LINEAR redesign (docs/design/RIPPLE-LINEAR-SPEC.md): the values
    behind these names changed; the names did not. `--accent` stays shadcn's
@@ -63,6 +75,120 @@
        duration is a TOKEN and not a literal at each call site. */
     --duration-state: 200ms;
     --ease-state: ease;
+
+    /* The fixed landing nav's height. ⚠️ ONE CONSTANT, THREE PLACES, AND A
+       TEST PINS ALL THREE: this token, `h-14` on the nav in app/page.tsx, and
+       `NAV_HEIGHT_PX` in components/pricing/EarningsFlow.tsx. The typeform
+       stage is `100svh` MINUS this, because a full-viewport stage whose own
+       bar is also 56px puts its step counter and its exit underneath a
+       `fixed top-0 z-50` nav at the exact moment a scroll-snap succeeds. */
+    --nav-height: 56px;
+
+    /* ═══ THE LANDING'S DEEP BLUE — ONE TOKEN, TWO SECTIONS ═══════════════
+       International Klein Blue. Owner, 2026-09-03: *"when you reach the
+       bottom of the second section the blue from the right section should
+       flood and cover the screen like water and thats the transition to the
+       3rd section"*.
+
+       ⛔ A TOKEN BECAUSE THE SEAM DEPENDS ON IT. The word-stack section
+       (`components/landing/WordStack.tsx`) floods to this colour and section
+       three (`components/landing/BrandRibbon.tsx`) is a full page of it. The
+       whole point of the transition is that a visitor cannot tell where one
+       ends and the other begins, and two hard-coded hexes in two files drift
+       by one digit and put a visible band between them.
+
+       ⚠️ NOT `--color-primary` (#0a66ed), which is the PRODUCT's blue: every
+       button, link and accent in the app. This is a marketing GROUND, used
+       full-bleed behind white display type at 8:1, and giving the two the
+       same name would mean a brand-blue tweak silently repainting a landing
+       page — or worse, the reverse. */
+    --landing-blue: #002FA7;
+
+    /* ═══ THE SAME WATER, DEEPER DOWN ════════════════════════════════════
+       Owner, 2026-09-04: *"for the ribon section as you scroll down it gets
+       darker as if you're going deeper and deeper into the sea"*.
+
+       The ribbon's frame mixes from `--landing-blue` to this across its
+       track, and the checkerboard opens on it, so the descent reads as one
+       fall through water rather than two blue sections.
+
+       ⛔ IT MUST STAY LIGHTER THAN `--loud` (#02093a), AND IT MUST STAY
+       BLUE. `--loud` is the footer's rock floor and the darkest thing on the
+       page; if the water reaches it the floor stops being a destination.
+       Measured relative luminance: Klein 0.0482, this 0.0224 (46% of Klein),
+       `--loud` 0.0051. Same hue to within a degree (223.1° vs 222.2°), so
+       the mix travels down in value, never across in hue. */
+    --landing-deep: #00216F;
+
+    /* ═══ THE LANDING'S ONE AXIS ═════════════════════════════════════════
+       ⚠️ ONE GUTTER AND ONE MAX-WIDTH FOR EVERY LANDING SECTION, because
+       before these existed there were FOUR: the hero copy started at x=56,
+       the quiz at x=160, the CTA card at x=120 and the footer at x=72, so
+       nothing on the page shared a vertical edge with anything else and the
+       whole column read as four pages stacked up. `.landing-container`
+       below is the only way to consume them — a section that sets its own
+       `w-[90vw] max-w-[1200px]` is re-opening the same defect.
+
+       The gutter is also what the WORD STACK's right inset reads, so the
+       stack's right edge lands on the same axis as the footer's and the
+       pricing column's, instead of 40px off it with the `g` descender
+       clipped by the viewport. */
+    --landing-gutter: clamp(20px, 4.5vw, 72px);
+    --landing-max: 1240px;
+    /**
+     * The distance from the VIEWPORT edge to the page's content axis.
+     *
+     * ⚠️ THIS IS NOT THE SAME NUMBER AS THE GUTTER, AND ASSUMING IT WAS PUT
+     * THE BIGGEST TYPE ON THE PAGE 35px OFF THE AXIS. `.landing-container` is
+     * centred and capped, so once the viewport is wider than the cap its
+     * content edge is set by the CAP, not by the gutter: at 1440 the footer's
+     * copy starts 100px in (35px of leftover margin plus a 65px gutter) while
+     * a full-bleed section reading `--landing-gutter` directly starts at 65px.
+     *
+     * `max()` is exactly the container's own arithmetic. Content edge =
+     * (100vw - min(100vw, max + 2g)) / 2 + g, which collapses to `g` while the
+     * viewport is narrow and to `(100vw - max) / 2` once it is not — i.e. to
+     * the larger of the two, always.
+     *
+     * ⛔ USE THIS, NOT `--landing-gutter`, FOR ANYTHING FULL-BLEED that has to
+     * line up with body copy — the word stack's type, a pinned section's
+     * caption. `--landing-gutter` remains right for `.landing-container`'s own
+     * padding, which is inside the capped box.
+     *
+     * ⚠️ `100vw` INCLUDES A CLASSIC SCROLLBAR where one is shown (Windows, and
+     * macOS set to always-show), so on those the axis can sit up to about half
+     * a scrollbar's width out. Overlay scrollbars — macOS by default, every
+     * phone — are exact. The alternative is a JS-measured custom property, and
+     * a resize listener for 7px is not a trade worth making.
+     */
+    --landing-edge: max(
+      var(--landing-gutter),
+      calc((100vw - var(--landing-max)) / 2)
+    );
+
+    /* ═══ THE LANDING'S INK, PER GROUND ══════════════════════════════════
+       The page has exactly TWO grounds (DESIGN.md § Colour): white and
+       Klein blue. Each gets a primary and a secondary ink, and both
+       secondaries clear 4.5:1 — which the app's `--text-dim` (#96948f)
+       does NOT on white (3.03:1). That token stays where it is for product
+       UI; the landing's marketing copy reads these instead.
+
+       Measured against their own ground:
+         --landing-ink            #1a1815 on white   → 15.1:1
+         --landing-ink-muted      #6b6862 on white   →  5.55:1
+         --landing-on-blue        #ffffff on blue    → 10.69:1
+         --landing-on-blue-muted  #c9d5f7 on blue    →  7.30:1 */
+    /* The hover/active step of `--landing-blue`, for the landing's buttons.
+       ⚠️ NOT `--color-primary-hover` (#0251c2): that is the PRODUCT blue's
+       hover and pairing it with a Klein-blue rest state would make a button
+       change HUE on hover rather than value. White on this measures 12.4:1. */
+    --landing-blue-hover: #00248A;
+    --landing-ink: #1a1815;
+    --landing-ink-muted: #6b6862;
+    /* Muted copy on the hero's dark water and the Klein-blue grounds. */
+    --landing-ink-on-blue-muted: #C6DAF7;
+    --landing-on-blue: #ffffff;
+    --landing-on-blue-muted: #c9d5f7;
 
     /* Alias: components/workspace/dashboard/WorkspaceTrendChart.tsx and
        WorkspaceDistributionChart.tsx set `fontFamily: "var(--font-geist-mono),
@@ -470,14 +596,14 @@
        series C* 28.6 or more; every pair 28.8 CIE76 ΔE apart and 28.4 apart
        in CHROMA ALONE; every series clears 3:1 on #ffffff, --surface and
        --background. */
-    --chart-1: #0a66ed; /* blue      L* 46.6  C* 79.5  h 291  4.53:1 worst bg */
-    --chart-2: #0e8188; /* teal      L* 49.0  C* 28.6  h 205  4.15:1 */
-    --chart-3: #a46bd3; /* violet    L* 55.2  C* 61.8  h 313  3.33:1 */
-    --chart-4: #a76a0c; /* amber     L* 50.2  C* 57.8  h  72  3.98:1 */
-    --chart-5: #038ecd; /* azure     L* 55.9  C* 42.1  h 258  3.26:1 */
-    --chart-6: #039c69; /* emerald   L* 56.9  C* 50.2  h 160  3.14:1, floor of the set */
-    --chart-7: #c8389e; /* magenta   L* 49.0  C* 69.8  h 340  4.15:1 */
-    --chart-8: #d66039; /* terracotta L* 55.0 C* 62.2  h  45  3.35:1 */
+    --chart-1: #0a66ed; /* blue      L* 46.6  C* 79.5  h 291  4.73:1 worst bg */
+    --chart-2: #0e8188; /* teal      L* 49.0  C* 28.6  h 205  4.34:1 */
+    --chart-3: #a46bd3; /* violet    L* 55.2  C* 61.8  h 313  3.74:1 */
+    --chart-4: #a76a0c; /* amber     L* 50.2  C* 57.8  h  72  4.46:1 */
+    --chart-5: #038ecd; /* azure     L* 55.9  C* 42.1  h 258  3.65:1 */
+    --chart-6: #039c69; /* emerald   L* 56.9  C* 50.2  h 160  3.28:1, floor of the set */
+    --chart-7: #c8389e; /* magenta   L* 49.0  C* 69.8  h 340  4.65:1 */
+    --chart-8: #d66039; /* terracotta L* 55.0 C* 62.2  h  45  3.50:1 */
 
     /* Semantic series accents (single-series charts + deltas). */
     --chart-views: #317fff; /* L .62 */
@@ -517,6 +643,97 @@
     --input-focus-border: var(--color-primary);
     --input-text: var(--foreground);
     --input-placeholder: var(--glass-text-dim);
+
+    /* ══ THE DISPLAY-SURFACE AND SOLID-FILL BRIDGE ═══════════════════════
+       RESTORED 2026-08-26 BY THE CATCH-UP MERGE. Every token below was
+       declared on the V2 branch, is still WIRED (`loud-link` is in
+       tailwind.config.ts § colors), and is still NAMED by ~55 live files —
+       app/editors, brand onboarding's progress rail, the admin escrow panels,
+       the reconcile picker, the design-language harness. The merge took
+       production's :root block, which does not declare them, so every one of
+       those `var(--…)` references resolved to nothing: unpainted plates,
+       invisible selected rows, buttons with no fill.
+
+       They are re-declared here, DERIVED FROM PRODUCTION'S PALETTE rather
+       than copied from V2's — production's colours driving the components V2
+       built.
+
+       ⚠️ EVERY VALUE IS A LITERAL hex/rgba, NEVER `var(--other-token)`, even
+       where an alias would read better. Four guards PARSE this file
+       (app/review/harness/design-language/palette.ts, palette-contrast,
+       accent-cast-contrast, brand-theme-accent) and each resolves a token to
+       a colour by regex; a `var()` value throws "is not a hex value" in all
+       of them. Keep the literals, and keep them duplicated in .dark below
+       rather than relying on inheritance — those parsers read the two theme
+       BLOCKS separately, so a token declared only here is "missing from
+       Night" as far as they are concerned.
+
+       ── theme-STABLE on purpose ─────────────────────────────────────────
+       `--loud` is a dark display PLATE inside the app, not a rung of the
+       surface ladder, so it reads the same in Day and Night; flipping it
+       would make every label on it need two values. It is production's own
+       Day `--accent-midnight`. Everything on it is measured once:
+         --loud-text     #FFFFFF          19.04:1 on --loud
+         --loud-muted    white 72%         9.88:1
+         --loud-link     #7C96FF           6.95:1
+         --loud-border   Klein 75%         4.37:1  (>= 3:1 non-text)
+         --loud-hairline white 16%         decorative, not a gate
+       #7C96FF is written ONCE, here (and once more in .dark).
+       __tests__/design/no-hardcoded-palette.test.ts bans that hex everywhere
+       in app/ and components/ precisely so this stays its only home. */
+    --loud: #02093a;
+    --loud-text: #ffffff;
+    --loud-muted: rgba(255, 255, 255, 0.72);
+    --loud-link: #7C96FF;
+    --loud-border: rgba(124, 150, 255, 0.75);
+    --loud-hairline: rgba(255, 255, 255, 0.16);
+
+    /* The primary button as a fill/label pair. Both sides are --color-primary
+       and --color-primary-foreground written out (5.08:1); production already
+       holds that pair identical in both themes, so nothing is invented here.
+       The border is transparent by design — the fill IS the edge. */
+    --accent-fill: #0a66ed;
+    --accent-fill-label: #ffffff;
+    --accent-fill-border: transparent;
+
+    /* ── The three SOLID status fills ────────────────────────────────────
+       ⛔ NOT --color-success / --color-warning / --color-danger, and that is
+       the entire reason these exist. Those three flip to LIGHT hues in Night
+       (#27a644 / #d99e2b / #eb5757), so a solid button painted with one and
+       labelled white measures 3.17:1 / 2.37:1 / 3.48:1 there — all under AA,
+       on buttons like "Approve", "Confirm & post" and "Confirm freeze" whose
+       actions are irreversible. These are the DAY hues pinned in BOTH themes,
+       so the white label holds at 6.52:1 / 6.53:1 / 6.73:1 either way. Use
+       the semantic token for TEXT and dots; use the fill pair for a solid
+       button. Guarded by lib/__tests__/themed-text-contrast.guard.test.ts. */
+    --success-fill: #136c33;
+    --success-fill-label: #ffffff;
+    --warning-fill: #984608;
+    --warning-fill-label: #ffffff;
+    --danger-fill: #b31e1e;
+    --danger-fill-label: #ffffff;
+
+    /* The focus colour, spelled out. The RULES that spend it are at the
+       bottom of this file (a two-ring box-shadow halo that deliberately
+       excludes text fields); this is only the value. */
+    --focus: #0a66ed;
+    --scrim: rgba(0, 0, 0, 0.55);
+    /* Label colour for text sitting ON a scrim. Fixed white in BOTH themes,
+       deliberately: --scrim is the same dark rgba in both, so a theme-aware
+       foreground would go dark-on-dark in Day. Same reasoning as the
+       *-fill-label family above, which is why it shares their shape. */
+    --scrim-label: #ffffff;
+    /* Selected-row tint: the accent at 10%, translucent so it composites on
+       whichever rung it lands on, exactly like --surface-hover. */
+    --sel: rgba(10, 102, 237, 0.10);
+    /* Per-theme. Rung 2 (modals, popovers, the panel a row lifts onto), the
+       interaction tint one step past --surface-hover, the decorative text
+       tier, and the graticule's rule — each the Day value of the production
+       token it shadows. */
+    --elevated: #ffffff;
+    --surface-tertiary: rgba(9, 9, 11, 0.05);
+    --text-dim: #96948f;
+    --gridline: rgba(9, 9, 11, 0.10);
   }
 
   /* ── Dark mode (must come after :root so it overrides) ────
@@ -691,9 +908,20 @@
     --chart-3: #d49cf5; /* violet pale — 8.44:1 */
     --chart-4: #c98a1e; /* amber mid   — 6.10:1 */
     --chart-5: #8ab4ff; /* blue pale   — 8.59:1 */
-    --chart-6: #7fe3ee; /* teal pale   — 12.07:1 */
-    --chart-7: #9c62d9; /* violet mid  — 4.41:1, the floor of the set */
-    --chart-8: #ffd9a0; /* amber pale  — 13.41:1 */
+    /* 6-8 are the DARK COUNTERPARTS OF DAY's 6-8, not more steps of 1-5.
+       They used to be a second lightness step of teal, violet and amber —
+       four hue families in two steps each, which collapses to five 30-degree
+       hue buckets and is the "eight tints of one blue" shape the owner
+       objected to. Day already carries emerald, magenta and terracotta here;
+       these are those three lifted for a dark ground, so the two ramps name
+       the same eight families. Measured on --surface-secondary #161718, the
+       lightest dark surface and the worst case; the whole set is 30.5 CIE76
+       dE apart at its closest pair (--chart-4 vs --chart-8), floor 25.
+       Guarded by the polychrome check in
+       app/review/harness/design-language/__tests__/palette.test.ts. */
+    --chart-6: #34d399; /* emerald     — 9.34:1 */
+    --chart-7: #f472b6; /* magenta     — 6.78:1 */
+    --chart-8: #fb8a5c; /* terracotta  — 7.60:1 */
 
     --chart-views: #5796fe; /* L .68 */
     --chart-videos: #106af1; /* L .56 */
@@ -720,6 +948,87 @@
     --input-focus-border: var(--color-primary);
     --input-text: var(--foreground);
     --input-placeholder: var(--glass-text-dim);
+
+    /* ══ THE DISPLAY-SURFACE AND SOLID-FILL BRIDGE (Night) ════════════════
+       The twin of the block in :root above. Duplicated rather than inherited
+       because the CSS-parsing guards read each theme block on its own and
+       treat a token declared only in :root as missing from Night. The
+       theme-STABLE half is byte-identical on purpose — --loud is a display
+       plate and must not flip; the four values under it are the Night ones. */
+    --loud: #02093a;
+    --loud-text: #ffffff;
+    --loud-muted: rgba(255, 255, 255, 0.72);
+    --loud-link: #7C96FF;
+    --loud-border: rgba(124, 150, 255, 0.75);
+    --loud-hairline: rgba(255, 255, 255, 0.16);
+    --accent-fill: #0a66ed;
+    --accent-fill-label: #ffffff;
+    --accent-fill-border: transparent;
+    --success-fill: #136c33;
+    --success-fill-label: #ffffff;
+    --warning-fill: #984608;
+    --warning-fill-label: #ffffff;
+    --danger-fill: #b31e1e;
+    --danger-fill-label: #ffffff;
+    --focus: #0a66ed;
+    --scrim: rgba(0, 0, 0, 0.55);
+    /* Label colour for text sitting ON a scrim. Fixed white in BOTH themes,
+       deliberately: --scrim is the same dark rgba in both, so a theme-aware
+       foreground would go dark-on-dark in Day. Same reasoning as the
+       *-fill-label family above, which is why it shares their shape. */
+    --scrim-label: #ffffff;
+    --sel: rgba(10, 102, 237, 0.10);
+    --elevated: #161718;
+    --surface-tertiary: #23252a;
+    --text-dim: #62666d;
+    --gridline: #23252a;
+  }
+
+  /* ── SHADCN-BRIDGE-SCOPED ──────────────────────────────
+     The bridge from the top of this file, recomputed per theme SCOPE.
+     Read the header comment for why one :root copy is not enough.
+     Their own rules, not extra lines inside the palette blocks above:
+     __tests__/design/*.test.ts parse those two blocks by marker and read
+     every `--token: value` in them as a colour, so a var()-valued token
+     inside either one breaks six suites. Guarded by
+     __tests__/design/shadcn-token-bridge-flips.test.ts. */
+  .light {
+    --card: var(--surface);
+    --card-foreground: var(--foreground);
+    --popover: var(--surface);
+    --popover-foreground: var(--foreground);
+    --primary: var(--color-primary);
+    --primary-foreground: var(--color-primary-foreground);
+    --secondary: var(--surface-secondary);
+    --secondary-foreground: var(--foreground);
+    --muted: var(--surface-secondary);
+    --muted-foreground: var(--glass-text-muted);
+    --accent: var(--surface-hover);
+    --accent-foreground: var(--foreground);
+    --destructive: var(--color-danger);
+    --destructive-foreground: #ffffff;
+    --border: var(--glass-border);
+    --input: var(--input-border);
+    --ring: var(--color-primary);
+  }
+  .dark {
+    --card: var(--surface);
+    --card-foreground: var(--foreground);
+    --popover: var(--surface);
+    --popover-foreground: var(--foreground);
+    --primary: var(--color-primary);
+    --primary-foreground: var(--color-primary-foreground);
+    --secondary: var(--surface-secondary);
+    --secondary-foreground: var(--foreground);
+    --muted: var(--surface-secondary);
+    --muted-foreground: var(--glass-text-muted);
+    --accent: var(--surface-hover);
+    --accent-foreground: var(--foreground);
+    --destructive: var(--color-danger);
+    --destructive-foreground: #ffffff;
+    --border: var(--glass-border);
+    --input: var(--input-border);
+    --ring: var(--color-primary);
   }
 
   /* Root size is FIXED at 16px. It used to be
@@ -747,9 +1056,75 @@
     transition: none;
     overflow-x: clip;
   }
+
+  /* Focus lives at the END of this file, not here. V2 drew a 2px outline in
+     --focus; production replaced that with a two-ring box-shadow halo
+     (--background + --color-primary) so it follows border-radius and so a
+     component's own `outline: none` cannot half-remove it, and it
+     deliberately EXCLUDES text fields, which wear the field edge instead.
+     Re-adding an outline rule here would put both indicators on every input.
+     See the two `:where(:not(input, textarea, select, [contenteditable]))`
+     rules at the bottom of this file. */
+
+  /* Selection: the accent at 85% in Day, the lifted link at 35% in Night —
+     spent as tokens so it tracks the palette instead of pinning V2's Klein. */
+  ::selection {
+    background: color-mix(in srgb, var(--color-primary) 85%, transparent);
+    color: var(--color-primary-foreground);
+  }
+  .dark ::selection {
+    background: color-mix(in srgb, var(--link) 35%, transparent);
+    color: var(--foreground);
+  }
 }
 
 @layer utilities {
+  /* ── The display surface: .graticule / .shield / .surface-display ────
+     ⚠️ RESTORED 2026-08-27. These three were added by 5b13ac318 (Wave 0 of the
+     V2.1 pass) and DELETED by 8461f4d0c, the 697-conflict "catch V2 up with
+     production" merge — while every component that uses them stayed. The
+     result was silent and total: `components/ui/EmptyState.tsx` paints its
+     headline in `--loud-text` (#FFFFFF) and its body in `--loud-muted` (white
+     72%) because `.surface-display` is supposed to put a near-black plate
+     behind them. With the rule gone the plate never rendered, so EVERY empty
+     state in the app was white type on the light ground — invisible in Day,
+     on five call sites including the editor dashboard, /editors, brand
+     onboarding and the portfolio log stream. `.noise-bg`'s comment lower in
+     this layer still says "see .graticule at the top of this layer", which is
+     how the deletion was found.
+
+     The tokens all survived the merge (`--loud*`, `--gridline`, `--background`),
+     so this is a verbatim restore of the rules and nothing else.
+
+     Grain is retired; the only texture in the system is a hairline grid —
+     structure, never noise. Two repeating-linear-gradients every 28px in
+     --gridline, on instrument panels ONLY (display surfaces, mastheads, empty
+     states). NEVER on working surfaces and never under sub-display text: any
+     text below 32px computed that sits inside a .graticule surface must sit on
+     an opaque .shield plate.
+
+     These are the app-wide counterparts of the harness's scoped
+     .dl-grid / .dl-shield / .dl-scope (app/review/harness/design-language). */
+  .graticule {
+    background-image:
+      repeating-linear-gradient(0deg, var(--gridline) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(90deg, var(--gridline) 0 1px, transparent 1px 28px);
+  }
+  .shield {
+    background: var(--background);
+  }
+  /* Display surface — near-black instrument panel. The one poster moment.
+     Same fill in both themes: an instrument screen does not change with the
+     room lights. */
+  .surface-display {
+    background: var(--loud);
+    color: var(--loud-text);
+    --gridline: rgba(230, 232, 238, 0.09);
+  }
+  .surface-display .shield {
+    background: var(--loud);
+  }
+
   /* ── Table horizontal-overflow affordance ────────────────
      macOS hides overlay scrollbars, so a table wider than its wrapper
      dropped whole columns SILENTLY: at 390 the wrapper is 308px and the
@@ -965,6 +1340,10 @@
     @apply relative overflow-hidden rounded-md transition-all duration-state ease-state;
     background: var(--surface-secondary);
     border: 1px solid var(--glass-border);
+    transition: background-color var(--duration-state) var(--ease-state),
+                border-color var(--duration-state) var(--ease-state),
+                color var(--duration-state) var(--ease-state),
+                transform var(--duration-state) var(--ease-state);
   }
   .glass-button:hover {
     background: var(--surface-hover);
@@ -1040,6 +1419,13 @@
     border-radius: 0;
   }
 
+  /* shadcn's `destructive` slot is the destructive BUTTON pair (crimson fill
+     + white label, 6.29:1 in both themes — see the bridge block at the top).
+     `text-destructive` spends the same variable as bare text, where the
+     un-lifted crimson only reaches 3.17:1 on the Night ground. Point those
+     12 sites at the lifted rose (--color-danger, 6.89:1) instead. */
+  .dark .text-destructive { color: var(--color-danger); }
+
   /* Platform color utilities */
   .text-instagram { color: var(--color-instagram); }
   .text-tiktok { color: var(--color-tiktok); }
@@ -1085,8 +1471,25 @@
   }
 
   /* ── Shimmer gradient on accent text ────────────────────
-     Marketing-only. Kept, but every stop now derives from --color-primary
-     so it flips with the theme instead of pinning three hardcoded blues. */
+     Marketing-only. Every stop derives from --color-primary so it flips with
+     the theme instead of pinning three hardcoded blues.
+
+     ⛔ GONE FROM THE LANDING PAGE (2026-09-03), AND IT MAY NOT COME BACK.
+     It sat on the two biggest headings there — the pricing lead-in's accent
+     word and the locked band's whole serif line — as a 4s INFINITE TIMED
+     animation, which breaks two DESIGN.md § Motion rules at once: "every
+     landing transition is scroll-driven ... never a timed animation layered
+     on top", and the `prefers-reduced-motion` rule, which this ignored
+     entirely (the media query below is new). It also painted PRODUCT blue
+     (`--color-primary`, #0a66ed) onto a page whose only blue is
+     `--landing-blue` — the third of the four blues C4 removed.
+
+     The serif accent IS the emphasis on that heading; a gradient on top of it
+     was a second emphasis competing with the first. See DESIGN.md § Type:
+     "put the serif on one word, not the whole line".
+
+     The class survives for its ONE remaining consumer, app/reconcile/page.tsx
+     — a signed-in product surface, not the landing. */
   @keyframes shimmer {
     0%   { background-position: -200% center; }
     100% { background-position: 200% center; }
@@ -1107,6 +1510,277 @@
     padding: 0.05em 0.15em;
     margin: -0.05em -0.15em;
     display: inline-block;
+  }
+
+  /* ═══ THE LANDING PAGE'S ONE COLUMN ═══════════════════════════════════
+     Every landing section's copy sits in this, and nothing on the landing
+     may declare its own width. Before it, four sections carried four
+     different columns (`w-[90vw] max-w-[1200px]`, `max-w-[1400px]`, the
+     quiz's own inset, the CTA card's) and no two left edges lined up.
+
+     `max-width` includes the gutter on both sides so the CONTENT edge — not
+     the box edge — is what lands on `--landing-max`. */
+  .landing-container {
+    width: 100%;
+    max-width: calc(var(--landing-max) + var(--landing-gutter) * 2);
+    margin-inline: auto;
+    padding-inline: var(--landing-gutter);
+  }
+
+  /* ── The landing's eyebrow / kicker voice ──────────────────────────────
+     ⚠️ INTER, NOT THE PIXEL FACE, AND THAT IS A CORRECTION. This class first
+     shipped as PP Mondwest at 11-12px, on the old reading of DESIGN.md § Type
+     ("Pixel accent → small caps eyebrows and labels"). The owner looked at
+     one: *"what is this weird serif font placement"*.
+
+     He is right, and the reason is mechanical rather than a matter of taste.
+     Mondwest is a PIXEL face: its whole character is a visible glyph grid, and
+     at 11px that grid is smaller than the rendering can resolve. What is left
+     is the skeleton — narrow, slabby, vaguely serifed — so the face reads as
+     an odd serif rather than as pixels. DESIGN.md is updated to match
+     (6c30a66ef): `font-pixel` is for pixel moments at 16px AND UP, where the
+     grid is actually visible. The ribbon's "used by creators at:" qualifies;
+     an 11px eyebrow never can.
+
+     ⬅️ AND IT IS STILL NOT `font-mono`, which is what all of these were before
+     either round: JetBrains Mono at 10px on marketing copy — mono wearing a
+     costume for "technical", which DESIGN.md reserves for readouts (IDs,
+     shortcuts, metric values, timestamps) and the craft floor bans outright.
+
+     So: Inter, uppercase, 11px, tracked. The tracking is doing real work here
+     — uppercase Inter at 11px with default spacing sets too tight to scan —
+     and the weight is what separates a label from body copy at the same size.
+     Colour is not set here; each call site passes the muted token for ITS
+     ground, and both clear 4.5:1 (see `--landing-ink-muted` /
+     `--landing-on-blue-muted`). */
+  .landing-eyebrow {
+    font-family: var(--font-inter), Inter, ui-sans-serif, system-ui, sans-serif;
+    font-size: 11px;
+    line-height: 1.4;
+    letter-spacing: 0.14em;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
+  /* ═══ THE NAV IS ONE PLATE, ALL THE WAY DOWN ══════════════════════════
+     Owner, 2026-09-03: *"the nav bar should be remaining one color throughout
+     the whole scroll not change different colors"*, and on which colour:
+     *"probably white ... and then the logo should switch back to the black
+     one"*.
+
+     ⬅️ TWO SWITCHING SCHEMES ARE DELETED HERE, NOT DISABLED:
+
+       1. `scrollY > 20` → `bg-white/80 backdrop-blur-xl`. Past 20px the nav
+          became an 80% white BLUR and stayed so for the rest of the page —
+          which over International Klein Blue composites to PERIWINKLE
+          (#8496d6). A third ground, forbidden by DESIGN.md § Colour, across
+          half the page's scroll length, with grey links on it at 3.25:1.
+       2. `[data-nav-ground]`, which measured each section's paint boundary and
+          swapped between a transparent plate with white ink over blue and an
+          opaque white one with dark ink over white. It fixed both defects
+          above and was still a nav that changed colour as you scrolled.
+
+     The ruling removes the question rather than answering it better. An OPAQUE
+     plate owes nothing to what is behind it, so one white bar is legible over
+     the hero's dark water, over Klein blue and over white alike — which is
+     exactly why the switching could go.
+
+     ⛔ NO BORDER AND NO SHADOW (E2). A hairline under a bar sitting on the
+     artwork draws a line across the picture; a drop shadow is the SaaS-header
+     default this page is deliberately not. The plate is opaque, so what
+     separates it from the content is the colour change — the same thing that
+     separates every other pair of bands on this page.
+
+     ⚠️ TWO STATES SINCE 2026-09-03, both owner rulings in one evening: "the
+     nav bar should be remaining one color throughout the whole scroll" and
+     then "at the top it should be transparent nav bar". So: over the hero
+     (`[data-at-top="true"]`, set by an IntersectionObserver on the hero,
+     never a scroll listener) the bar is transparent with white ink and the
+     white logo; everywhere else it is the one white plate. There is still no
+     per-section ground, no blur, no border, no shadow. */
+  /* ═══ THE PILL (2026-09-03) ═══════════════════════════════════════════════
+     Owner: *"make the NAVBAR actually like a glass morphism translucent thing
+     that's like a round-ish shape, like a big round glass morphism pill"*.
+     That supersedes "no blur, no border, no shadow" above. Glass is made of
+     four things and each is one declaration: a translucent fill, a blur with
+     a little saturation so what shows through stays lively, a 1px inner
+     highlight that reads as the edge of the slab, and a soft shadow that lifts
+     it off the page.
+
+     ⚠️ THE PERIWINKLE TRAP IS STILL REAL, AND IT IS HANDLED BY THE INK, NOT
+     THE FILL. A 62% white frost over Klein blue composites to about #9eb0dd
+     — that IS what glass over blue looks like, and it is now the brief. What
+     must not happen is grey links on it: the links are full `--landing-ink`
+     at 0.78 opacity (≈#3a3c3f over that tint → 6.3:1, ≈#484543 over white →
+     9.4:1) and go to 1 on hover, never a mid-grey. */
+  .landing-nav {
+    background-color: rgba(255, 255, 255, 0.62);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.5),
+      0 8px 30px -12px rgba(0, 0, 0, 0.25);
+    transition: background-color 220ms ease, box-shadow 220ms ease;
+  }
+  /* Over the hero's dark water: the same slab, tinted dark, white ink. */
+  .landing-nav[data-at-top="true"] {
+    background-color: rgba(10, 16, 40, 0.35);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+      0 8px 30px -12px rgba(0, 0, 0, 0.35);
+  }
+  .landing-nav-sheet {
+    /* The card radius: the sheet is a glass card under the pill, and the
+       radius vocabulary (see __tests__/radius-vocabulary-guard.test.ts) has
+       exactly four tokens — no literals, no arithmetic. */
+    border-radius: var(--radius-card);
+  }
+  /* A visitor who asked for no transparency gets two opaque plates instead:
+     white with dark ink, or (over the hero) the hero's own navy with white. */
+  @media (prefers-reduced-transparency: reduce) {
+    .landing-nav {
+      background-color: #ffffff;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    .landing-nav[data-at-top="true"] {
+      background-color: #0a1028;
+    }
+  }
+  .landing-nav-logo-light { display: none; }
+  .landing-nav[data-at-top="true"] .landing-nav-logo-light { display: block; }
+  .landing-nav[data-at-top="true"] .landing-nav-logo-dark { display: none; }
+  .landing-nav-link {
+    color: var(--landing-ink);
+    opacity: 0.78; /* ≈9.4:1 on white, ≈6.3:1 on the frost over Klein blue */
+    transition: color 220ms ease, opacity 220ms ease;
+  }
+  .landing-nav[data-at-top="true"] .landing-nav-link {
+    color: #ffffff; /* on the dark glass over the hero */
+    opacity: 0.86;
+  }
+  .landing-nav[data-at-top="true"] .landing-nav-link:hover,
+  .landing-nav[data-at-top="true"] .landing-nav-link:focus-visible {
+    color: #ffffff;
+  }
+  .landing-nav[data-at-top="true"] .landing-nav-cta {
+    color: var(--landing-ink);
+    background-color: #ffffff;
+  }
+  .landing-nav-link:hover,
+  .landing-nav-link:focus-visible {
+    color: var(--landing-ink); /* 15.1:1 */
+    opacity: 1;
+  }
+  /* ═══ THE SECTION YOU ARE LOOKING AT (2026-09-04) ═════════════════════════
+     The run is five links now (owner: *"all the different main features on
+     there too"*), so it needs a current-position mark. The mark is the SAME
+     step the hover already spends — full ink, full opacity — and nothing else:
+     no underline, no pill, no weight change. A second visual device on a
+     floating glass bar would compete with the one call to action beside it,
+     and a weight change would reflow the run every time the reader crosses a
+     section boundary.
+
+     ⚠️ AN ATTRIBUTE, NOT A CLASS, and it is written by an IntersectionObserver
+     in app/LandingClient.tsx rather than by React. `landing-nav-one-plate`
+     bans a conditional className inside the nav; this keeps every visual
+     consequence in CSS, which is the rule that ban exists to protect.
+
+     ⚠️ THE DARK-GROUND RULE MUST COME AFTER ITS BASE. `.landing-nav[data-at-top]
+     .landing-nav-link` outranks a bare `.landing-nav-link[data-nav-active]`, so
+     over the hero the active link needs its own two-attribute selector or it
+     silently does nothing there. */
+  .landing-nav-link[data-nav-active] {
+    color: var(--landing-ink);
+    opacity: 1;
+  }
+  .landing-nav[data-at-top="true"] .landing-nav-link[data-nav-active] {
+    color: #ffffff;
+    opacity: 1;
+  }
+  /* The one call to action in the first viewport — the hero's own was removed
+     by owner ruling — so it is a filled button rather than a link: it never
+     dims, and it does not have to invert any more because the ground under it
+     never changes. */
+  .landing-nav-cta {
+    color: #ffffff;
+    background-color: var(--landing-ink);
+  }
+  .landing-nav-cta:hover {
+    background-color: #000000;
+  }
+
+  /* ═══ THE QUIZ IS THE LANDING'S THIRD GROUND, AND IT SHOULD NOT BE (C3) ══
+     `<EarningsFlow />`'s stage paints `--loud` (#02093a, a near-black navy).
+     That is right where the component started — it is a dark display PLATE
+     inside the APP, and it is still that on `/pricing/decide` and in the
+     review harness. On the LANDING it is a third ground on a page whose two
+     grounds are white and International Klein Blue (DESIGN.md § Colour), and
+     it lands between a white section and a white section.
+
+     ⛔ SO THIS IS SCOPED, NOT A TOKEN EDIT. `--loud` keeps its value
+     everywhere else; only the landing's mount is re-grounded. Custom
+     properties inherit, so one declaration on a wrapper re-grounds the whole
+     flow, including the canvas ambience, which reads the same token.
+
+     ⚠️ AND `--loud-link` HAD TO MOVE WITH IT, WHICH THE AUDIT DID NOT EXPECT.
+     The brief said the `--loud-*` accents "already work on blue". Six of them
+     do; the link does not, and it is used as TEXT in seven places (the
+     reveal's uplift figure, the comparison values, the plan eyebrow, two tick
+     icons, the top-up sentence). Measured:
+
+       #7C96FF on #02093a (navy)        6.95:1   ✓ its home
+       #7C96FF on #002FA7 (Klein blue)  3.90:1   ✗ below the 4.5:1 floor
+       #A6BAFF on #002FA7               5.64:1   ✓
+
+     Re-grounding without this would have quietly dropped seven live figures
+     under the floor — the exact failure the C3 brief's own "verify contrast of
+     every text on it" clause exists to catch.
+
+     The rest, measured on Klein blue: `--loud-text` white 10.69:1,
+     `--loud-muted` white-72% 6.19:1, `--loud-hairline` decorative. */
+  .landing-quiz {
+    --loud: var(--landing-blue);
+    --loud-link: #A6BAFF;
+    --loud-border: rgba(166, 186, 255, 0.75);
+  }
+
+  /* ⚠️ EVERY LANDING SCROLL TARGET CLEARS THE FIXED NAV. The page already
+     had `scroll-padding-top: var(--nav-height)` on the scroll container —
+     but ONLY inside `@media (min-width: 768px) and (min-height: 640px)`,
+     because it rides along with the scroll-snap rule below. So at 375 there
+     was no offset at all and every `#anchor` jump parked its target's first
+     line UNDER the 56px nav: the quiz heading arrived sliced, and the CTA's
+     serif line was hidden outright.
+
+     `scroll-margin-top` on the TARGET is unconditional and needs no media
+     query, so the two widths stop disagreeing. It reads the same
+     `--nav-height` token as the nav's own height (one constant, three
+     places — see the token's docblock).
+
+     ⛔ NOT `scroll-padding-top` on `html` unscoped: this nav is fixed on the
+     landing route only, and 56px of dead space above every anchor on every
+     other route is the cost of that shortcut. */
+  [data-landing-anchor] {
+    /* The nav's height on every route, and never less than the floating
+       pill's clearance (12px of air plus the 56px pill) — `--nav-height` is 0
+       on the landing now (see the `html:has(.landing-nav)` rule), so the
+       token alone would scroll an anchor under the pill. */
+    scroll-margin-top: max(var(--nav-height), 68px);
+  }
+  /* ═══ THE LANDING PINS AT 0 (2026-09-03) ═══════════════════════════════════
+     Owner, on the first pill build, over the word stack: *"Why is the space
+     on the left, behind the navbar, blue on this?"* Every pinned frame on the
+     landing pins at `top: var(--nav-height)` and is `100svh - nav-height`
+     tall, so the 56px band above it shows the section's TRACK ground — which
+     the old opaque full-width plate hid and a floating pill cannot. So on the
+     landing route the token is 0: frames pin at the top edge, are a full
+     100svh, and the pill floats over the top 68px of whatever is pinned.
+     Scoped with `:has()` on the root so the two components that read the
+     token off `document.documentElement` (CheckerFlip, BrandRibbon) see the
+     same 0 the CSS does; the app's own header keeps 56 everywhere else. */
+  html:has(.landing-nav) {
+    --nav-height: 0px;
   }
 
   /* ── Conic gradient border on hover ───────────────────
@@ -1145,8 +1819,7 @@
     -webkit-mask-composite: xor;
     mask-composite: exclude;
     opacity: 0;
-    transition: opacity 0.3s ease;
-    animation: conic-spin 3s linear infinite;
+    transition: opacity var(--duration-state) var(--ease-state);
     z-index: 10;
     pointer-events: none;
   }
@@ -1154,24 +1827,14 @@
     opacity: 1;
   }
 
-  /* ── Noise / grain texture overlay ──────────────────── */
+  /* ── Grain is retired ────────────────────────────────────
+     V2.1 replaced the feTurbulence film with the graticule (see .graticule
+     at the top of this layer): texture is structure, never noise. The class
+     name and its `position: relative` survive because 8 call sites rely on
+     the containing block for absolutely-positioned children; only the noise
+     tile is gone. */
   .noise-bg {
     position: relative;
-  }
-  .noise-bg::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    opacity: 0.03;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-    background-repeat: repeat;
-    background-size: 180px;
-    z-index: 1;
-  }
-  .noise-bg > * {
-    position: relative;
-    z-index: 2;
   }
 
   /* ── Skeleton loading shimmer ─────────────────────────── */
@@ -1233,6 +1896,644 @@
     border-radius: inherit;
   }
 
+  /* ── The typeform stage ──────────────────────────────────
+     ⚠️ `scroll-snap-type` MUST SIT ON THE SCROLL CONTAINER. A <section> in
+     normal flow is not one, so putting it there does nothing at all. It goes
+     on `html, body` — BOTH, because `html` alone is dead in Firefox and on any
+     page whose `body` has `overflow-x: hidden`, where the root scroller is
+     `body`.
+
+     ⛔ `proximity`, NEVER `mandatory`. Proximity settles the stage flush when
+     the visitor stops near it and does nothing at all when they scroll
+     straight past; mandatory is a trap. `scroll-snap-stop` stays at its
+     default `normal` — `always` would force a stop at the stage, which is a
+     scroll-jack by another name.
+
+     ⚠️ NOTHING MAY DEPEND ON THE SNAP FIRING. `proximity` is discretionary in
+     the spec and Chromium, Firefox AND WebKit may all decline depending on
+     distance, velocity and input device. Safari is not the special case. The
+     GUARANTEE is `min-height`; the alignment is a nicety, and no copy and no
+     test rests on it.
+
+     THE SNAP IS SCOPED BY ALIGNMENT, NOT BY CONTAINER — only the stage and
+     the #plans block carry `scroll-snap-align`, so nothing else on the page
+     snaps. The consequence a builder must know: `html` is now a snap container
+     for the whole document, so anything that later gains a `scroll-snap-align`
+     here will start snapping too. That trade is accepted; the alternative
+     (giving the section its own `overflow-y: auto`) creates a nested scroll
+     region, which is worse for keyboards, screen readers and iOS momentum.
+
+     Off below `md`, and off on any short viewport, so phone momentum
+     scrolling is never fought. */
+  @media (min-width: 768px) and (min-height: 640px) {
+    html,
+    body {
+      scroll-snap-type: y proximity;
+      scroll-padding-top: var(--nav-height);
+    }
+  }
+
+  /* ═══ LENIS AND THE SNAP TAKE TURNS ════════════════════════════════════
+     Owner, 2026-09-03: *"Also implement ease scrolling on the site"*.
+     `components/landing/SmoothScroll.tsx` mounts Lenis on the landing page.
+
+     ⛔ LENIS AND NATIVE SCROLL-SNAP CANNOT SHARE ONE SCROLLER. Lenis animates
+     the window's scroll position frame by frame; the browser's snap engine
+     waits for scrolling to come to REST and then corrects it, and every frame
+     Lenis writes looks like a fresh rest. The two fight, so the typeform stage
+     jitters and at low velocity never settles.
+
+     ⚠️ THE RULE ABOVE IS UNCHANGED, AND THAT IS THE POINT. `y proximity`,
+     `scroll-padding-top`, no `mandatory`, no `scroll-snap-stop: always` — the
+     declaration `app/__tests__/landing-typeform.test.ts` reads is still
+     exactly what it was, and nothing about the "⛔ NO SCROLL-JACKING" contract
+     is relaxed. Lenis adds `lenis-smooth` to `<html>` only while it is
+     actually running, so this suspends the snap for precisely that window and
+     hands it straight back:
+
+       · JavaScript off, or Lenis still loading  -> native snap, as before.
+       · `prefers-reduced-motion`                -> no Lenis at all, native
+                                                    snap, as before.
+       · any page that is not the landing page   -> no Lenis, as before.
+
+     ⛔ AND NOT THE OTHER WAY ROUND. Deleting the snap rule and re-implementing
+     the landing on `lenis/snap` would put the stage's resting position back
+     under JavaScript, which IS the scroll-jack the guard is named for: a
+     visitor who flicks past the typeform must reach the plans, not be pulled
+     back to a question. */
+  html.lenis-smooth,
+  html.lenis-smooth body {
+    scroll-snap-type: none;
+  }
+
+  /* ═══ THE WORD-STACK STRIKE-THROUGH DRAWS FROM THE READING EDGE ═══════
+     Owner, 2026-09-03: *"as you scroll and it moves onto the next word in the
+     second section it should get crossed out"*.
+
+     `components/landing/WordStack.tsx` animates the rule's `scaleX` from 0 to
+     1; where it grows FROM is this rule's job, and it is here rather than
+     inline for one reason: an inline `transformOrigin` would beat any
+     `[dir="rtl"]` override, so a line that draws left-to-right in English
+     would draw backwards — from the end of the word to its start — for an
+     Urdu reader. `transform-origin` is a separate property from `transform`,
+     so framer-motion setting the latter inline leaves this free. */
+  [data-word-strike] {
+    transform-origin: left center;
+  }
+  [dir="rtl"] [data-word-strike] {
+    transform-origin: right center;
+  }
+
+  /* Lenis's own base rule (`node_modules/lenis/dist/lenis.css`), inlined
+     rather than imported: the package stylesheet also ships `overflow: clip`
+     and iframe rules for features this page does not use, and a global CSS
+     import from `node_modules` can only live in the root layout, which would
+     load it on every route including the ones that never mount Lenis. */
+  html.lenis,
+  html.lenis body {
+    height: auto;
+  }
+
+  /* ═══ THE TYPEFORM'S QUESTION-TO-QUESTION TRANSITION ═══════════════════
+     Owner, 2026-09-04, on the first water build: *"the animations right now
+     look amateur"*. That build played four different canvas effects (drops, a
+     wave sweep, a ring, a calm), crossfaded the stage's colour on its own
+     clock beside them, and cut the outgoing question in one frame. Four
+     gimmicks on three clocks is what "amateur" names.
+
+     ═══ ONE MOVE, AND EVERYTHING ON THE STAGE IS A BEAT OF IT ═════════════
+     components/pricing/flow/water.ts names the beats (`WATER_BEATS`, in units
+     of `--duration-state`); this block plays them:
+
+       0.0  a drop in the NEXT ground's colour falls onto the answer that was
+            just chosen — `[data-flow-ring]` at `--flow-drop` scale, held 3rem
+            up and let go with an ease-in (gravity is the one curve here that
+            is not the water ease).
+       0.8  it lands, and the SAME element expands as a ring until it covers
+            the stage. The ring IS the next ground: the section's own plate
+            switches colour the frame the step changes, the OLD colour is held
+            on `[data-flow-plate]` underneath, and the ring in `--loud` grows
+            over it. Colour and ripple are one event; the colour can never
+            arrive late, and there is nothing to crossfade.
+       0.8  the outgoing screen (`data-active="leaving"`) holds still under
+            the falling drop, then sinks 0.5rem and dissolves in the ink it
+            HAD (`--flow-from-ink`) as the ring passes, gone by 1.5. (On Back
+            the ring drains from frame 0, and so does the screen.)
+       1.5  the incoming headline surfaces from below, after the outgoing one
+            is gone — never both half-there in the same slot; the hint
+            follows at +0.4, the chips at +0.8 (60–90ms at the default
+            token). The ghost numeral, the counter and Back
+            (`[data-flow-beat]`) come in on the headline's beat.
+       4.0  the ring is the plate. `animationend` on the ring ends the run and
+            the layers unmount under a section already painted the same.
+
+     The sticky Back/Next bar is painted from the SAME ring: its `::before` is
+     the old plate and its `::after` is the ring's colour, clipped to the
+     ring's own circle in the bar's own coordinates, on the same keyframe
+     percentages and the same ease. Back plays all of it in reverse: the ring
+     is the OLD colour, it drains into the Back button and the drop lifts.
+
+     ⚠️ EVERY NUMBER IS `--duration-state`, and the two files agree on the
+     beats by name. Under `prefers-reduced-motion` the run is never started
+     (EarningsFlow.tsx refuses it), the token is 0 regardless, and the stage
+     cuts: ground and ink switch in the same frame. ⛔ Never a literal ms.
+
+     ⛔ ONE EASE. `--flow-ease` is the water: quick start, long settle.
+     ⛔ ONLY transform, opacity, clip-path and visibility are animated.
+     ⛔ NOTHING ANIMATES OUTSIDE A RUN. Every entrance is gated on
+        `[data-flow-run]`, so first paint, a restored /pricing/decide mount,
+        reduced motion and a stage with no layout are all still. */
+  [data-flow-run] [data-flow-screen][data-active="true"] {
+    /* The distance the incoming screen surfaces from. Down is where the
+       water is, so it rises from below on Next AND on Back — Back drains the
+       ring; the screens still surface. The reveal alone gets 0: it is all
+       numbers, and a figure must never be mid-move while somebody reads it. */
+    --flow-shift: 1.25rem;
+    animation: flow-screen-in calc(var(--duration-state) * 1.4) var(--flow-ease)
+      calc(var(--duration-state) * 1.5) both;
+  }
+  [data-flow-screen="reveal"][data-active="true"] {
+    --flow-shift: 0rem;
+  }
+  @keyframes flow-screen-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, var(--flow-shift, 1.25rem), 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* THE OUTGOING SCREEN. EarningsFlow.tsx keeps it mounted for the run —
+     inert, `aria-hidden`, laid over the incoming screen's slot so it takes no
+     space — and it is painted in the ink it HAD: the stage's tokens have
+     already flipped to the next ground's, and a white question going dark
+     while it sinks into a still-dark plate is exactly the half-state a
+     crossfade produces. It sinks and dissolves under the ring's edge and is
+     gone before the ring is wide. */
+  [data-flow-screen][data-active="leaving"] {
+    position: absolute;
+    inset: 0 0 auto 0;
+    pointer-events: none;
+    --loud-text: var(--flow-from-ink, currentColor);
+    --loud-muted: var(--flow-from-muted, currentColor);
+    color: var(--flow-from-ink, currentColor);
+    animation: flow-screen-out calc(var(--duration-state) * 0.7) var(--flow-ease)
+      calc(var(--duration-state) * 0.8) both;
+  }
+  /* Back has no fall: the ring drains from the first frame, so the screen
+     it is draining from under goes with it from the first frame too. */
+  [data-flow-dir="back"] [data-flow-screen][data-active="leaving"] {
+    animation-delay: calc(var(--duration-state) * 0);
+  }
+  @keyframes flow-screen-out {
+    from {
+      opacity: 1;
+      transform: none;
+    }
+    to {
+      opacity: 0;
+      transform: translate3d(0, 0.5rem, 0);
+      visibility: hidden;
+    }
+  }
+
+  /* ── THE STAGGER: headline → hint → chips ───────────────────────────────
+     Cascading for the prose — the question, then its hint, in the order they
+     are read — then everything below together: a grid of chips is a set of
+     peers and arrives as one. 0.4 of the token a beat (80ms at the default),
+     which is a rhythm rather than a queue.
+     ⚠️ THE QUESTION IS ON THE FIRST BEAT. The thing the visitor is there to
+     read is never the thing being waited on. ⛔ Do not add a later beat. */
+  [data-flow-run] [data-flow-screen][data-active="true"] > * {
+    animation: flow-part-in calc(var(--duration-state) * 1.4) var(--flow-ease)
+      calc(var(--duration-state) * 1.5) both;
+  }
+  [data-flow-run] [data-flow-screen][data-active="true"] > :nth-child(2) {
+    animation-delay: calc(var(--duration-state) * 1.9);
+  }
+  [data-flow-run] [data-flow-screen][data-active="true"] > :nth-child(n + 3) {
+    animation-delay: calc(var(--duration-state) * 2.3);
+  }
+  @keyframes flow-part-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 1rem, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* THE ONE BIG TYPE MOVE. The question is the biggest thing on the screen
+     and the one element with a statement entrance: it surfaces from further
+     down and settles INTO the layout rather than fading onto it.
+     ⛔ ONE. Not eight. A screen where every element makes a statement has no
+     statement in it. ⛔ NEVER ON THE REVEAL, which is where the money is. */
+  [data-flow-run]
+    [data-flow-screen][data-active="true"]:not([data-flow-screen="reveal"])
+    > legend {
+    animation: flow-legend-in calc(var(--duration-state) * 1.55) var(--flow-ease)
+      calc(var(--duration-state) * 1.5) both;
+  }
+  @keyframes flow-legend-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 2.25rem, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* The step numeral, the counter and Back count on the headline's beat.
+     They are keyed on the step in EarningsFlow.tsx, so they re-mount with it
+     and this entrance restarts. */
+  [data-flow-run] [data-flow-beat] {
+    animation: flow-part-in calc(var(--duration-state) * 1.4) var(--flow-ease)
+      calc(var(--duration-state) * 1.5) both;
+  }
+
+  /* BACK ARRIVES SOONER. There is no fall on Back — the ring drains from the
+     first frame on the water ease and is past the question by 0.8 — so the
+     whole arrival sheet above shifts up half a unit (`WATER_BEATS.inBack`).
+     Measured before this: the stage sat empty from ~250ms to 300ms with one
+     white disc closing into the Back button, which is a dead frame. */
+  [data-flow-run][data-flow-dir="back"] [data-flow-screen][data-active="true"],
+  [data-flow-run][data-flow-dir="back"] [data-flow-screen][data-active="true"] > *,
+  [data-flow-run][data-flow-dir="back"]
+    [data-flow-screen][data-active="true"]:not([data-flow-screen="reveal"])
+    > legend,
+  [data-flow-run][data-flow-dir="back"] [data-flow-beat] {
+    animation-delay: calc(var(--duration-state) * 1);
+  }
+  [data-flow-run][data-flow-dir="back"]
+    [data-flow-screen][data-active="true"]
+    > :nth-child(2) {
+    animation-delay: calc(var(--duration-state) * 1.4);
+  }
+  [data-flow-run][data-flow-dir="back"]
+    [data-flow-screen][data-active="true"]
+    > :nth-child(n + 3) {
+    animation-delay: calc(var(--duration-state) * 1.8);
+  }
+
+  /* The progress rail fills left-to-right instead of blinking a new colour on.
+     `transform`, not `width`, so it never triggers layout. ⚠️ The rail is
+     `aria-hidden` decoration (the real count rides in the fieldset's
+     accessible name), so this carries no information on its own. */
+  [data-flow-rail] {
+    position: relative;
+    overflow: hidden;
+  }
+  [data-flow-rail]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--loud-link);
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform calc(var(--duration-state) * 1.2) var(--flow-ease);
+  }
+  [dir="rtl"] [data-flow-rail]::after {
+    transform-origin: right center;
+  }
+  [data-flow-rail][data-filled="true"]::after {
+    transform: scaleX(1);
+  }
+
+  /* The chip that was just chosen gets one small, fast acknowledgement. This
+     is the only motion in the flow the visitor causes directly, so it is the
+     one that most makes the form feel answered rather than submitted. */
+  [data-flow-screen][data-active="true"] input:checked + .nums,
+  [data-flow-screen][data-active="true"] input:checked ~ span {
+    animation: flow-chip-pop calc(var(--duration-state) * 0.9)
+      var(--flow-ease) both;
+  }
+  @keyframes flow-chip-pop {
+    0% {
+      transform: scale(1);
+    }
+    45% {
+      transform: scale(1.06);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  /* ⚠️ `will-change` IS PROMOTED ONLY FOR THE LENGTH OF A RUN, and the whole
+     point is that it is REMOVED afterwards: `[data-flow-run]` leaves the stage
+     with the run, the leaving screen unmounts, and the ring and plate are
+     keyed on the run and go with it. Nothing retains a compositor layer for a
+     move that is over. */
+  [data-flow-run] [data-flow-screen][data-active="true"],
+  [data-flow-run] [data-flow-screen][data-active="true"] > *,
+  [data-flow-screen][data-active="leaving"],
+  [data-flow-ring],
+  [data-flow-plate] {
+    will-change: transform, opacity;
+  }
+
+  /* THE ONE EASE, the water's: quick start, long settle. It is what makes a
+     ring read as a ripple (fast where the drop hit, slow at the shore) and a
+     rising line read as surfacing rather than sliding. Gravity, on the drop,
+     is the only other curve in the flow. */
+  :root {
+    --flow-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+
+  /* ══════════════════════════════════════════════════════════════════════
+     THE RING IS THE GROUND
+     ══════════════════════════════════════════════════════════════════════
+     Owner, 2026-09-04: *"It could change the background color to a darker
+     blue, a lighter blue, or white alongside a different animation effect"*.
+
+     ═══ HOW ONE ATTRIBUTE RE-GROUNDS THE WHOLE STAGE ══════════════════════
+     `.surface-display` paints the stage from `--loud` / `--loud-text`, and
+     every hairline, chip, rail and ghost numeral inside it reads a `--loud-*`
+     token. So a ground is a re-declaration of that token set ON THE STAGE, and
+     custom properties inherit: one attribute moves the plate, the ink, the
+     rules and the accent together. ⛔ Not a class per element, and not a
+     second colour system.
+
+     ═══ AND THE COLOUR ARRIVES AS WATER, NOT AS A CROSSFADE ═══════════════
+     The section's own paint SNAPS to the new `--loud` the frame the step
+     changes — there is no `background-color` transition here any more. What
+     the visitor sees instead is the two layers EarningsFlow.tsx mounts for
+     the run: `[data-flow-plate]`, the colour that was on screen (`--flow-from`,
+     measured at the click), and `[data-flow-ring]`, a circle in the NEW
+     colour that lands as a drop and expands until it covers the stage. The
+     mapping below is the whole trick — forward, the plate is the old colour
+     and the ring is the new; Back, the ring is the old colour draining off
+     the new plate, which is the section's own paint. At rest both resolve to
+     `--loud`, so the bar's two fills are seamless before, during and after.
+
+     ═══ EVERY GROUND WAS MEASURED TWICE, AND THAT IS WHY THE INK MOVES TOO ═
+     At rest, and again under a crest at its measured ceiling
+     (`WATER_MAX_ALPHA`, 0.13 of the ground's own ink) covering the text
+     outright — which is the worst case a question screen can reach:
+
+                              text          muted         link
+       ground 0  #002FA7   10.69 / 7.82   6.19 / 4.87   5.64 / 4.13
+       ground 1  #02093a   19.04 / 13.85  9.88 / 7.90   6.95 / 5.05
+       ground 2  #C6DAF7   12.46 / 9.69   5.89 / 5.10   7.52 / 5.85
+       ground 3  #ffffff   17.72 / 13.55  7.00 / 6.14  10.69 / 8.17
+
+     ⚠️ ground 0's washed LINK is 4.13, and it is the one figure under 4.5. On
+     a QUESTION screen `--loud-link` is never text — it is the chosen chip's
+     border and the progress rail's fill, where the floor is 3:1. It IS text on
+     the reveal (the uplift figure, the comparison values, the top-up
+     sentence), and the reveal is precisely where WaterTransition.tsx draws
+     nothing at all and the ground stays `home`.
+
+     ⛔ THE TWO LIGHT GROUNDS COULD NOT KEEP THE DARK PLATE'S INK, and that is
+     the whole reason they carry six declarations rather than one. White text
+     on #C6DAF7 is 1.42:1 and `--landing-ink-muted` on it is 3.91:1 — under the
+     floor — so the muted rung is `--landing-ink` at 72%. Ground 3 uses the
+     same 72% ink rather than the `--landing-ink-muted` token for the SAME
+     reason one rung down: the grey token is 5.55 on plain white but 4.25 under
+     a crest, and a crest is what a visitor sees on the way in. Changing a
+     ground without re-measuring its rungs BOTH ways is how this quietly drops
+     half the flow's text under 4.5:1.
+
+     ⚠️ THE INK NEVER SITS ON THE WRONG PLATE. The tokens flip with the step,
+     but the outgoing screen keeps the ink it had (`--flow-from-ink`, above)
+     and the incoming one does not surface until the ring has passed where it
+     stands (the 1.2 beat), so on every sampled frame a line of text is over
+     the ground it was measured on, or dissolving at under a fifth of its
+     opacity. */
+  [data-flow-ground] {
+    --flow-plate: var(--loud);
+    --flow-ring: var(--loud);
+    --flow-rim: var(--loud-text);
+  }
+  [data-flow-run][data-flow-ground] {
+    --flow-plate: var(--flow-from, var(--loud));
+  }
+  [data-flow-run][data-flow-dir="back"] {
+    --flow-plate: var(--loud);
+    --flow-ring: var(--flow-from, var(--loud));
+    --flow-rim: var(--flow-from-ink, var(--loud-text));
+  }
+
+  /* THE TWO LAYERS. Mounted by EarningsFlow.tsx for the run, keyed on it, and
+     sized to the stage as it was at the click (`--flow-h`): on the landing the
+     reveal appends the plan cards to the same section, and the layers must
+     not be stretched over them. ⛔ NOT `overflow: hidden` on the stage: that
+     makes it a scrollport, the pinned-section trap DESIGN.md names, and this
+     ring is larger than the stage by design. `clip-path` clips paint only. */
+  [data-flow-layers] {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    height: var(--flow-h, 100%);
+    z-index: 0;
+    pointer-events: none;
+    clip-path: inset(0);
+  }
+  [data-flow-plate] {
+    position: absolute;
+    inset: 0;
+    background: var(--flow-plate);
+  }
+  [data-flow-dir="back"] [data-flow-plate] {
+    display: none;
+  }
+  /* The drop and the ring are ONE element: a circle centred where the drop
+     lands, wide enough to reach the farthest corner (`--flow-r`, measured),
+     scaled down to a drop and let go. Its rim is a hairline of its own ink at
+     the measured ceiling, INSIDE the edge, so the colour front reads as a
+     wave's crest and not as a wipe; it scales with the ring, so it is finest
+     while the ring is small. */
+  [data-flow-ring] {
+    position: absolute;
+    inset: var(--flow-oy, 50%) auto auto var(--flow-ox, 50%);
+    width: calc(var(--flow-r, 100vmax) * 2);
+    height: calc(var(--flow-r, 100vmax) * 2);
+    margin: calc(var(--flow-r, 100vmax) * -1) 0 0 calc(var(--flow-r, 100vmax) * -1);
+    border-radius: var(--radius-pill); /* a circle on a square box; the radius vocabulary has no literal */
+    background: var(--flow-ring);
+    box-shadow: inset 0 0 0 0.25rem
+      color-mix(in srgb, var(--flow-rim) 13%, transparent);
+    transform: translate3d(0, -3rem, 0) scale(var(--flow-drop, 0.005));
+    animation: flow-ring-in calc(var(--duration-state) * 4) var(--flow-ease) both;
+  }
+  /* 0–20% is the fall (0.8 of 4 units), on gravity; 20–100% is the ring, on
+     the water ease. The same percentages drive the bar's clip below. */
+  @keyframes flow-ring-in {
+    0% {
+      transform: translate3d(0, -3rem, 0) scale(var(--flow-drop, 0.005));
+      animation-timing-function: cubic-bezier(0.5, 0, 1, 0.6);
+    }
+    20% {
+      transform: translate3d(0, 0, 0) scale(var(--flow-drop, 0.005));
+      animation-timing-function: var(--flow-ease);
+    }
+    100% {
+      transform: none;
+    }
+  }
+  /* Back: the same ring, the old colour, draining into the button the visitor
+     pressed on the SAME water ease (quick start, long settle — the water
+     rushes back to the point and closes slowly), then the drop lifts away.
+     ⛔ Not an ease-in "played backwards": measured, that left the old colour
+     over the whole stage until ~500ms and put the incoming ink on it. */
+  [data-flow-dir="back"] [data-flow-ring] {
+    animation-name: flow-ring-out;
+  }
+  @keyframes flow-ring-out {
+    0% {
+      transform: none;
+      animation-timing-function: var(--flow-ease);
+    }
+    80% {
+      transform: translate3d(0, 0, 0) scale(var(--flow-drop, 0.005));
+      animation-timing-function: cubic-bezier(0.3, 0, 0.7, 1);
+    }
+    100% {
+      transform: translate3d(0, -3rem, 0) scale(var(--flow-drop, 0.005));
+    }
+  }
+
+  /* ⛔ THE STICKY BACK/NEXT BAR IS PAINTED FROM THE SAME RING. It has no fill
+     of its own: `::before` is the plate's colour and `::after` is the ring's,
+     clipped to the ring's own circle in the bar's coordinates (`--flow-bar-*`,
+     measured at the click), on the same keyframe percentages and the same
+     ease as `[data-flow-ring]`. Measured before this existed, with the bar
+     painted from `--loud` directly: at t=53ms after Next the bar was already
+     rgb(2, 9, 58) and the section still rgb(0, 47, 167), a hard-edged band
+     across the bottom ~85px of the stage. The bar cannot now show a colour a
+     frame before the plate under it does, because it is the same circle. */
+  [data-flow-bar] {
+    z-index: 0;
+  }
+  [data-flow-bar]::before,
+  [data-flow-bar]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  [data-flow-bar]::before {
+    background: var(--flow-plate);
+  }
+  [data-flow-bar]::after {
+    background: var(--flow-ring);
+    clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+    visibility: hidden;
+  }
+  [data-flow-run] [data-flow-bar]::after {
+    visibility: visible;
+    animation: flow-bar-ring-in calc(var(--duration-state) * 4) var(--flow-ease) both;
+  }
+  @keyframes flow-bar-ring-in {
+    0% {
+      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+      animation-timing-function: step-end;
+    }
+    20% {
+      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+      animation-timing-function: var(--flow-ease);
+    }
+    100% {
+      clip-path: circle(var(--flow-r, 100vmax) at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+    }
+  }
+  [data-flow-run][data-flow-dir="back"] [data-flow-bar]::after {
+    animation-name: flow-bar-ring-out;
+  }
+  @keyframes flow-bar-ring-out {
+    0% {
+      clip-path: circle(var(--flow-r, 100vmax) at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+      animation-timing-function: var(--flow-ease);
+    }
+    80% {
+      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+      animation-timing-function: step-end;
+    }
+    100% {
+      clip-path: circle(0px at var(--flow-bar-ox, 50%) var(--flow-bar-oy, 50%));
+    }
+  }
+
+  /* GROUND 0 — the page's own Klein blue, and it is DECLARED rather than
+     inherited. Inheriting it was right on the landing, where `.landing-quiz`
+     already re-grounds `--loud` to Klein, and wrong on /pricing/decide, whose
+     mount is the navy ground 1 paints: measured on the real page, steps 0 and 1
+     came back the same colour and the first Next changed nothing but the
+     motion. The reveal uses `data-flow-ground="home"`, which declares nothing,
+     so each surface keeps its own plate exactly where the money is. */
+  [data-flow-ground="0"] {
+    --loud: var(--landing-blue);
+    --loud-text: #ffffff;
+    --loud-muted: rgba(255, 255, 255, 0.72);
+    /* ⛔ NOT `#7C96FF`: 3.90:1 on Klein, under the floor. The lifted
+       `#A6BAFF` is 5.64:1 and is the same value `.landing-quiz` uses. */
+    --loud-link: #A6BAFF;
+    --loud-border: rgba(166, 186, 255, 0.75);
+    --loud-hairline: rgba(255, 255, 255, 0.16);
+    --gridline: rgba(230, 232, 238, 0.09);
+  }
+
+  /* GROUND 1 — the darker blue: the seabed's rock, the same navy the landing
+     footer uses (DESIGN.md, "the floor"). `--accent-midnight` is the root
+     token for it, read rather than retyped, because `--loud` itself is already
+     overridden on the landing and cannot be read back from in here. */
+  [data-flow-ground="1"] {
+    --loud: var(--accent-midnight);
+    --loud-text: #ffffff;
+    --loud-muted: rgba(255, 255, 255, 0.72);
+    --loud-link: #7C96FF;
+    --loud-border: rgba(124, 150, 255, 0.75);
+    --loud-hairline: rgba(255, 255, 255, 0.16);
+    --gridline: rgba(230, 232, 238, 0.09);
+  }
+
+  /* GROUND 2 — the lighter blue. `--landing-ink-on-blue-muted` is the page's
+     existing pale blue; the ink flips to the landing's own dark ink because
+     white on it is 1.42:1. */
+  [data-flow-ground="2"] {
+    --loud: var(--landing-ink-on-blue-muted);
+    --loud-text: var(--landing-ink);
+    --loud-muted: rgba(26, 24, 21, 0.72);
+    --loud-link: var(--landing-blue);
+    --loud-border: rgba(0, 47, 167, 0.75);
+    --loud-hairline: rgba(26, 24, 21, 0.16);
+    --gridline: rgba(26, 24, 21, 0.08);
+  }
+
+  /* GROUND 3 — white, the landing's other ground. Same fill in both themes:
+     this is a poster plate, not a room light (see `.surface-display`). */
+  [data-flow-ground="3"] {
+    --loud: #ffffff;
+    --loud-text: var(--landing-ink);
+    /* ⛔ NOT `--landing-ink-muted`: 5.55 at rest but 4.25 under the wave. */
+    --loud-muted: rgba(26, 24, 21, 0.72);
+    --loud-link: var(--landing-blue);
+    --loud-border: rgba(0, 47, 167, 0.75);
+    --loud-hairline: rgba(26, 24, 21, 0.14);
+    --gridline: rgba(26, 24, 21, 0.06);
+  }
+
+  /* THE CANVAS. The three crests that trail the ring are drawn in JS
+     (WaterTransition.tsx): they ride the ring's own origin and radius, read
+     back from the custom properties above, and they are what makes a ring of
+     colour read as water. The only thing CSS owns here is that it never
+     intercepts a pointer and never sits on a question — it is `z-0` under the
+     form's `z-10`. `will-change` is added by the component for the life of
+     one run and removed with it, so no layer is retained.
+     ⛔ NOTHING LOOPS. The canvas draws one run per navigation and stops. */
+  [data-flow-water] {
+    pointer-events: none;
+  }
+
   /* ── Reduced motion ─────────────────────────────────────
      Zeroing --duration-state here is what makes the new 200ms default safe
      to hand to every hover and state transition in the app at once: the
@@ -1250,20 +2551,134 @@
     .animate-blob {
       animation: none !important;
     }
+
+    /* ⚠️ A 4s INFINITE TIMED ANIMATION THAT REDUCED MOTION DID NOT STOP.
+       It is off the landing page entirely now (see the class above); this
+       covers its one remaining consumer, app/reconcile/page.tsx. The
+       gradient STAYS — only the sweep goes, so the text keeps its colour
+       rather than falling back to transparent fill. */
     .text-shimmer {
       animation: none !important;
+      background-position: 50% center !important;
     }
-    .conic-border::before {
+
+    /* ⛔ THE WATER COLLAPSES TO INSTANT, AND IT DOES IT EXPLICITLY.
+       Zeroing --duration-state is not enough for a canvas: a
+       `requestAnimationFrame` loop is not stopped by a 0ms duration, so
+       WaterTransition.tsx reads THIS SAME media query itself and draws exactly
+       one frame — the settled one, which is an empty stage. This block is the
+       CSS half: the ring, the held plate and the leaving screen never
+       mount, the ground swaps, and every `will-change` goes so no compositor
+       layer is retained for motion that will never happen.
+
+       ⬅️ IT USED TO STOP THE THREE AMBIENCE DIRECTIONS ([data-flow-field],
+       [data-morph-rank], and the shared-element `view-transition-name`). All
+       three were deleted on 2026-09-04 with the graphs the owner cut, so there
+       is nothing left to loop and nothing left to capture.
+
+       ⚠️ THE LOOK SURVIVES. The grounds, the ghost numerals, the display scale
+       and the contrast are all untouched here. Only movement goes. */
+    [data-flow-ground],
+    [data-flow-bar] {
+      transition: none !important;
+    }
+    /* The ring, the held plate and the bar's clipped fill are never mounted
+       under reduced motion (EarningsFlow.tsx refuses the run); this is the
+       belt to that brace, so a stale `[data-flow-run]` could not animate. */
+    [data-flow-layers],
+    [data-flow-ring],
+    [data-flow-plate],
+    [data-flow-bar]::after,
+    [data-flow-screen][data-active="leaving"] {
       animation: none !important;
+      display: none !important;
+    }
+    [data-flow-water] {
+      will-change: auto !important;
+    }
+    [data-flow-screen][data-active="true"],
+    [data-flow-screen][data-active="true"] > *,
+    [data-flow-beat] {
+      animation: none !important;
+      will-change: auto !important;
     }
     .skeleton-shimmer::after {
       animation: none !important;
+    }
+    /* Every decorative transition in this stylesheet goes to zero too. The
+       loader is deliberately absent: RippleLoader owns its own reduced-motion
+       branch (a static ripple mark) and must not be overridden from here. */
+    .glass-input,
+    .glass-button,
+    .glass-button-primary,
+    .chart-card,
+    .conic-border::before {
+      transition: none !important;
+    }
+    .glass-button:active,
+    .glass-button-primary:active {
+      transform: none !important;
     }
     .spotlight-flash {
       animation: none !important;
       box-shadow: 0 0 0 2px var(--color-primary) !important;
     }
+    /* Scroll-reveal wrappers (e.g. app/editors' Reveal): framer-motion's
+       useReducedMotion() resolves synchronously on the client but stays null
+       during SSR (no window there), so the server always ships the
+       motion-initial inline style (opacity:0). If the reveal component ever
+       branched its JSX between a `motion.div` (initial opacity 0) and a plain
+       `div` based on that value, the two trees mismatch on the very first
+       client render, and React's hydration explicitly will NOT patch a
+       mismatched style attribute to match ("This won't be patched up") —
+       the section stays stuck invisible. The real fix is that both branches
+       render the same `motion.div` (see Reveal in app/editors/EditorsClient.tsx);
+       this rule is belt-and-suspenders: it forces full visibility from the
+       server-rendered HTML itself, before any JS runs at all. */
+    .reveal-fx {
+      opacity: 1 !important;
+      transform: none !important;
+      transition: none !important;
+    }
   }
+}
+
+
+/* ── landing footer ─────────────────────────────────────────────────────
+   The seabed's rock (DESIGN.md § The water story, 7; app/LandingClient.tsx
+   § THE FLOOR). The wordmark is the nav's own raster, public/logo-white.webp,
+   used as a MASK: the raster's alpha is the shape, so the blue wave icon
+   and the white word come out as ONE flat colour — the owner's *"enlarged
+   and one color"*. There is no SVG of the mark in the repo; the mask is
+   what makes the raster behave like one.
+
+   The fill is the ground lifted 12% toward white, picked by capture: at 8%
+   it vanished against the navy, at 18% it read as a second colour with its
+   own edge. 12% is relief — rock under rock — which is the owner's
+   *"lighter color slightly"*.
+
+   Width is 115% of the content column (`--landing-max`), capped at the
+   viewport so it scales with the phone below md and is never cut at the
+   sides — at 375 the 115% box lost the icon's edge and the `e`, which read
+   as a wrong crop, not a big mark. The only clip is the vertical one. `translate: 0 50%`
+   sinks it by half its own height: the top half shows, the footer's
+   `overflow: clip` takes the bottom half. Logical insets only. */
+.landing-footer-mark {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  margin-inline: auto;
+  width: min(100vw, calc(var(--landing-max) * 1.15));
+  aspect-ratio: 1353 / 341;
+  translate: 0 50%;
+  background: color-mix(in srgb, var(--loud), white 12%);
+  -webkit-mask-image: url("/logo-white.webp");
+  mask-image: url("/logo-white.webp");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  pointer-events: none;
 }
 
 /* ── The focus floor ───────────────────────────────────────────
@@ -1298,6 +2713,147 @@
       0 0 0 2px var(--background),
       0 0 0 4px var(--color-primary);
   }
+
+  /* ── SCOPED-THEME TEXT COLOUR ────────────────────────────────────────────
+     The SAME class of bug as `--card` in this file's header comment, one
+     level up: a theme class SCOPED TO A <div> (every review harness in
+     app/review/harness/**) redefines the TOKENS, but `color` is not a token.
+     `body { color: var(--foreground) }` already FROZE it at the ROOT theme's
+     foreground, and that computed colour inherits straight through the scoped
+     subtree, so anything carrying no colour class of its own paints the WRONG
+     theme's text.
+
+     A native <select> is exactly that: Tailwind preflight gives form controls
+     `color: inherit`, and this repo's selects are `bg-transparent` with no
+     text colour. On /review/harness/boosted-partner-tiktok-settings?theme=dark
+     the "Who can view this video" value MEASURED #08090a on #08090a: 1.00:1,
+     invisible. Found 2026-09-02. Guarded by
+     __tests__/design/scoped-theme-text-colour.test.ts.
+
+     INERT in production, where the ThemeProvider (lib/theme-context.tsx) puts
+     the class on <html> and body's own rule already resolves the right theme.
+
+     `color-scheme` (in each palette block) is the other half and was already
+     correct: it paints the OPTION POPUP, which the UA draws outside our
+     stylesheet and which no `color` rule of ours can reach.
+
+     `:where()` keeps the specificity at 0, so every `text-*` utility and every
+     component rule still wins; this only replaces what a scoped subtree would
+     otherwise INHERIT.
+
+     ⚠️ PLACEMENT IS PINNED BY TWO GUARDS, so do not move it.
+     · Not EARLIER: interaction-contract.test.ts finds the focus halo by
+       searching for the FIRST `:where(` in this file and slicing to the next
+       `}`. Any `:where(` above that point makes the search land here instead.
+     · Not LATER: focus-ring-is-instant.test.ts asserts the unlayered
+       `:focus-visible` transition override is the LAST rule in the file. */
+  :where(.light, .dark) {
+    color: var(--foreground);
+  }
+}
+
+/* ⚠️ THE URDU BLOCK MUST STAY ABOVE THE `:focus-visible` OVERRIDE THAT
+   FOLLOWS IT. __tests__/design/focus-ring-is-instant.test.ts asserts that
+   override is the LAST rule in this file — that is how it outranks Tailwind's
+   `transition-all` without a specificity hack, and appending after it is what
+   broke that guard once already. Everything below only needs to sit after
+   `@tailwind utilities` (line 3), which it does. */
+
+/* ═══ URDU: NASTALIQ, AND THE LEADING THAT MAKES IT READABLE ════════════════
+   Urdu is not merely right-to-left; it is written in NASTALIQ, a cursive
+   calligraphic form of the Perso-Arabic script that slopes down and to the
+   left across a word. Set in the Naskh face a default sans stack falls back
+   to, Urdu is legible but reads the way English set in Fraktur reads to us.
+   A native reader notices immediately.
+
+   ═══ SELF-HOSTED, AND NOT THROUGH next/font ═══════════════════════════════
+   Every other face here (Inter, JetBrains Mono, Libre Caslon in
+   app/layout.tsx; the three in app/fable/layout.tsx) comes through
+   `next/font/google`, which also self-hosts. This one deliberately does not,
+   for ONE reason: next/font has to be imported at MODULE scope, the only
+   module that could hold it is app/editor/layout.tsx, and that file is
+   imported by five existing component tests. `next/font/google` is a build-
+   time SWC transform — untransformed, its runtime import throws — so wiring
+   it there turns five green suites red to change a typeface. The file below
+   is the same bytes next/font would have emitted, fetched from the same
+   Google Fonts release (v23, the `arabic` subset), served from our own
+   origin. No runtime request to fonts.gstatic.com, no new third-party origin.
+
+   ⚠️ ARABIC SUBSET ONLY — 233 KB (239,212 bytes), and that size is the whole
+   reason this is not loaded globally. Nastaliq needs thousands of contextual
+   ligature forms, so it is an order of magnitude larger than a Latin subset.
+   The `latin` and `latin-ext` subsets of the same family are NOT downloaded:
+   Latin runs inside Urdu text fall through to `--font-inter` in the stack
+   below, which every reader already has.
+
+   ⚠️ THE 233 KB IS BILLED TO URDU READERS ONLY, and no `preload` link is what
+   guarantees it. A browser fetches a font file only when it paints an element
+   that actually uses the family, and `.locale-ur` is put on <html> by
+   `EditorDirection` (lib/i18n/useEditorLocale.tsx) only while the reader's
+   locale is `ur`. English, Hindi, Tagalog and Indonesian editors never
+   request this file. */
+@font-face {
+  font-family: "Noto Nastaliq Urdu";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/noto-nastaliq-urdu-arabic.woff2") format("woff2");
+}
+
+/* ⚠️ UNLAYERED AND LAST IN THE FILE ON PURPOSE, the same reason the
+   focus-visible rule above is. `line-height` is set by ~every Tailwind
+   `text-*` utility, and `.locale-ur *` TIES those on specificity (0,1,0), so
+   only source order decides the winner — and `@tailwind utilities` is
+   expanded at the top of this file. Move this block earlier and Urdu silently
+   goes back to `leading-tight`.
+
+   ⚠️ WHY `*` FOR THE LEADING BUT NOT FOR THE FAMILY. font-family INHERITS, so
+   declaring it once on <html> reaches everything — and leaves the `font-mono`
+   and `font-display` call sites free to keep their own face, which is right:
+   an invoice id or a timestamp is not Urdu prose. line-height does NOT
+   survive that way, because each text utility re-declares it on the element
+   itself.
+
+   ⚠️ ``.locale-ur body`` IS NOT REDUNDANT WITH ``.locale-ur``, and leaving it
+   out is how the first attempt shipped English metrics with Urdu text: the
+   base layer above sets `font-family` on `body` ITSELF, which stops the
+   family inheriting down from <html> no matter what <html> says. Verified in
+   a live browser — `getComputedStyle(document.body).fontFamily` read back
+   "Inter, …" with `.locale-ur` present on <html>. Naming `body` here (0,1,1,
+   and later in the file) is what actually wins. It is also what reaches the
+   PORTALS, which mount on `document.body`.
+
+   Nastaliq's ligature tails descend far below the baseline; at Tailwind's
+   `leading-tight` they are clipped by the line beneath. 2 is the ratio
+   Google's own Noto specimen sets Urdu at. */
+.locale-ur,
+.locale-ur body {
+  font-family: "Noto Nastaliq Urdu", var(--font-inter), system-ui, sans-serif;
+}
+
+.locale-ur * {
+  line-height: 2;
+}
+
+/* ─── Landing hero: the thumbnail rivers ──────────────────────────────────
+   The strip is rendered twice inside one flex track, so translating it by
+   exactly -50% lands tile 1 of copy 2 where tile 1 of copy 1 started — the
+   loop is seamless with no JS. Direction is the whole difference between the
+   two keyframes; per-row speed and start offset are an inline
+   animation-duration and a NEGATIVE animation-delay.
+
+   `prefers-reduced-motion` is handled in the component (animation-play-state),
+   not here, because the same component also has to switch the WebGL layer off
+   and one source of that decision is enough.
+
+   Composited only: transform on a will-change:transform element, never left. */
+@keyframes hero-river-left {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(-50%, 0, 0); }
+}
+@keyframes hero-river-right {
+  from { transform: translate3d(-50%, 0, 0); }
+  to   { transform: translate3d(0, 0, 0); }
 }
 
 /* ── The focus halo must NEVER fade in ────────────────────────────────

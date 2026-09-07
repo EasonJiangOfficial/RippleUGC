@@ -44,8 +44,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
-  ArrowUpDown,
   BarChart3,
+  ChevronDown,
   DollarSign,
   Eye,
   Link2,
@@ -74,6 +74,14 @@ import type { OrgRosterCreator } from "@/lib/org/roster-row";
 import type { TrackerPhasePayload } from "@/lib/org/tracker";
 import { formatHandle } from "@/lib/platform-display";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+
+/**
+ * Tag chip — 1px hairline border, 2px radius, transparent fill (V2.1 § Status).
+ * NOT uppercased: these carry handles and campaign names, which are DATA, and
+ * a handle is case-bearing.
+ */
+const CHIP =
+  "inline-flex items-center gap-1 rounded-sm border border-current px-1.5 py-0.5 font-mono text-mono-data text-themed-muted";
 
 /** Which org's roster this is — drives ONLY the detail href and the noun. */
 export type OrgRosterKind = "brand" | "community";
@@ -318,18 +326,29 @@ export function OrgCreatorsRoster({
       className="space-y-4"
     >
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <p className="max-w-2xl text-sm text-themed-muted">
+        <p className="max-w-2xl text-body-sm text-themed-muted">
           Every creator in your {orgKind === "brand" ? "program" : "community"},
           ranked by total views. Open a member&apos;s dashboard in a read-only
           session with <span className="font-medium text-themed">View as</span>.
           You can browse but not change anything; exit anytime from the banner.
         </p>
-        <div className="flex items-center gap-2">
-          <label htmlFor="creator-sort" className="text-xs text-themed-dim">
+        <div className="flex min-w-0 items-center gap-2">
+          {/* Field labels are micro-caps mono in `muted` (spec § Inputs). */}
+          <label
+            htmlFor="creator-sort"
+            className="font-mono text-micro uppercase text-themed-muted"
+          >
             Sort by
           </label>
+          {/* ONE chevron. This carried a decorative ArrowUpDown inside its
+              left padding AND the browser's own dropdown arrow on the right —
+              two glyphs for one control, with `pr-3` leaving the selected
+              label crowding the native arrow. The native arrow is also drawn
+              by the UA, so it did not follow the theme: on Night it sat dark
+              on a dark input. `appearance-none` plus our own token-coloured
+              chevron makes it read the same in both themes. Same recipe as the
+              role select in components/org/OrgTeamCard. */}
           <div className="relative inline-flex items-center">
-            <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-themed-dim" />
             <select
               id="creator-sort"
               value={`${sort.key}:${sort.direction}`}
@@ -340,7 +359,7 @@ export function OrgCreatorsRoster({
                 ];
                 setSort({ key, direction });
               }}
-              className="glass-input rounded-lg py-1.5 pl-8 pr-3 text-xs text-themed"
+              className="glass-input h-9 max-w-full cursor-pointer appearance-none py-0 pl-3 pr-8 text-body-sm text-themed"
             >
               {sortOptions.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -348,11 +367,31 @@ export function OrgCreatorsRoster({
                 </option>
               ))}
             </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-themed-muted" />
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {/* INTRINSIC grid, not a breakpoint ladder. The card has a real minimum
+          useful width (~18rem: rank badge + 44px avatar + a readable name, and
+          the metrics line stops wrapping to three rows below it), so the
+          column count is derived from the SPACE AVAILABLE rather than from
+          hand-picked viewport widths — which is what "adjust the amount of
+          cards that can fit in a row based on the sizing" asks for, and which
+          the old `sm:grid-cols-2 lg:grid-cols-3` could not do: it capped at
+          3-up forever, so an ultrawide leader got three very wide cards and a
+          1024px leader got three cramped ones.
+
+          auto-FILL, not auto-fit: auto-fit collapses the empty tracks, so an
+          org with two members would stretch two cards across the whole
+          viewport (~900px each on a 1920). auto-fill holds the track, so cards
+          keep an honest width whatever the roster size.
+
+          `min(100%,18rem)` is the floor, so the track can never be wider than
+          the container — at 320px the grid degrades to one column instead of
+          overflowing. Static class literal: an interpolated template would be
+          purged (tailwind.config content globs). */}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4">
         {sorted.map((c) => (
           <CreatorCard
             key={c.id}
@@ -494,11 +533,17 @@ function CreatorCard({
           onNavigate();
         }
       }}
-      className="surface-card flex cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+      // `min-w-0`: a grid item's automatic minimum size is its MIN-CONTENT
+      // width, so without this the card silently grows past its 1fr track
+      // (Tailwind tracks are minmax(0,1fr)) whenever one row inside it cannot
+      // shrink — the mechanism behind every "content runs past the card"
+      // symptom on this surface. Landed in dd16fd90e (2026-08-08) and lost in
+      // the v2/catchup merge; every inner row already carries its own min-w-0.
+      className="surface-card flex min-w-0 cursor-pointer flex-col gap-3 rounded-2xl p-4 transition-colors hover:bg-[var(--surface-hover)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
     >
       {/* Identity — the rank badge leads the card exactly as the Rank column
           led a brand table row (same badge, same canonical ordering). */}
-      <div className="flex items-center gap-3">
+      <div className="flex min-w-0 items-center gap-3">
         <CreatorRankBadge rank={c.rank} />
         <UserAvatar
           image={c.image}
@@ -509,7 +554,8 @@ function CreatorCard({
         />
         <div className="min-w-0">
           {/* A REAL link, so cmd-click / keyboard / open-in-new-tab all work.
-              Blue is the app's link accent; emerald is reserved for MONEY. */}
+              `--link` is the one accent (Klein, lifted in Night); money keeps
+              its own semantic token and nothing else spends the pigment. */}
           <Link
             href={href}
             onClick={(e) => e.stopPropagation()}
@@ -518,7 +564,7 @@ function CreatorCard({
             {c.name ?? "Unknown Member"}
           </Link>
           {subline && (
-            <span className="block truncate text-xs text-themed-dim">
+            <span className="block truncate font-mono text-mono-data text-themed-dim">
               {subline}
             </span>
           )}
@@ -526,17 +572,18 @@ function CreatorCard({
       </div>
 
       {/* Metrics — videos / views / avg per video (the table's metric columns). */}
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-themed-dim tabular-nums">
+      {/* Figures are the mono data voice, always tabular (V2.1 § Type). */}
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data tabular-nums text-themed-dim">
         <span className="inline-flex items-center gap-1.5">
-          <Video className="h-3.5 w-3.5" />
+          <Video className="h-3.5 w-3.5 shrink-0" />
           {c.videoCount.toLocaleString()} videos
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <Eye className="h-3.5 w-3.5" />
+          <Eye className="h-3.5 w-3.5 shrink-0" />
           {c.totalViews.toLocaleString()} views
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <TrendingUp className="h-3.5 w-3.5" />
+          <TrendingUp className="h-3.5 w-3.5 shrink-0" />
           {fmtCompact(avgViewsPerVideo(c))} avg / video
         </span>
       </p>
@@ -544,7 +591,7 @@ function CreatorCard({
       {/* MONEY — brand lens only (CR-8). The community page never passes
           showEarnings, so nothing below renders for it. */}
       {showEarnings && (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-themed-muted">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-mono-data tabular-nums text-themed-muted">
           <span className="inline-flex items-center gap-1.5 text-themed">
             <DollarSign className="h-3.5 w-3.5 text-[var(--color-success)]" />
             {fmtMoney(c.totalPaid ?? 0)} paid
@@ -555,18 +602,21 @@ function CreatorCard({
         </p>
       )}
 
-      {/* About — headline bold, bio line-clamped. NO empty state: a creator who
-          has written no About renders nothing here (owner, 2026-08-14: "remove
-          all the unnecessary fluff like: no about yet"). */}
+      {/* About — headline bold, bio line-clamped. Renders NOTHING when the
+          creator hasn't written one (Jomar/Discord, 2026-08-10): an empty
+          card is cleaner than a row of "No X yet" noise, and the pattern is
+          the SAME one the portfolio link and deals block already use below.
+          Reaffirmed by the owner, 2026-08-14: "remove all the unnecessary
+          fluff like: no about yet". */}
       {(c.about.headline || c.about.bio) && (
         <div className="min-w-0">
           {c.about.headline && (
-            <p className="truncate text-sm font-medium text-themed">
+            <p className="truncate text-body-sm font-medium text-themed">
               {c.about.headline}
             </p>
           )}
           {c.about.bio && (
-            <p className="line-clamp-3 text-xs text-themed-muted">
+            <p className="line-clamp-3 text-body-sm text-themed-muted">
               {c.about.bio}
             </p>
           )}
@@ -619,18 +669,20 @@ function CreatorCard({
           {visibleDeals.map((d) => (
             <span
               key={`${d.campaignName}::${d.brandName}`}
-              className="surface-secondary inline-flex max-w-full items-center truncate rounded-full px-2 py-0.5 text-xs text-themed"
-              title={`${d.campaignName} — ${d.brandName}`}
+              className={`${CHIP} min-w-0 max-w-full text-themed`}
+              title={`${d.campaignName} (${d.brandName})`}
             >
-              {d.campaignName} — {d.brandName}
+              <span className="min-w-0 truncate">
+                {d.campaignName} ({d.brandName})
+              </span>
             </span>
           ))}
           {extraDeals > 0 && (
             <span
-              className="text-xs text-themed-dim"
+              className="shrink-0 font-mono text-mono-data text-themed-dim"
               title={c.deals
                 .slice(MAX_VISIBLE_DEALS)
-                .map((d) => `${d.campaignName} — ${d.brandName}`)
+                .map((d) => `${d.campaignName} (${d.brandName})`)
                 .join(", ")}
             >
               +{extraDeals} more
@@ -646,19 +698,13 @@ function CreatorCard({
         onClick={(e) => e.stopPropagation()}
       >
         <ViewProfileButton href={c.publicProfileUrl} />
-        <Button
-          variant="ghost"
-          size="sm"
-          className="border border-themed"
-          onClick={onNavigate}
-        >
+        <Button variant="secondary" size="sm" onClick={onNavigate}>
           <BarChart3 className="mr-1.5 h-3.5 w-3.5" />
           Analytics
         </Button>
         <Button
-          variant="ghost"
+          variant="secondary"
           size="sm"
-          className="border border-themed"
           isLoading={viewingAs === c.id}
           disabled={busy}
           onClick={() => onViewAs(c.id)}
@@ -670,7 +716,9 @@ function CreatorCard({
           <Button
             variant="danger"
             size="sm"
-            className="ml-auto"
+            // ui/Button's danger variant still carries rounded-xl (Wave 0 did
+            // not restyle Button); radius is 0 in V2.1.
+            className="ml-auto rounded-none"
             aria-label={`Remove ${label}`}
             isLoading={removingId === c.id}
             disabled={busy}

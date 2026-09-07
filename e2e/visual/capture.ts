@@ -20,6 +20,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { readPaintedGround } from "../../lib/design/painted-ground";
 
 /**
  * Arbitrary, unlikely to collide with a dev server on 3000.
@@ -73,6 +74,49 @@ const TINY_WEBM = Buffer.from(
 );
 
 const SURFACES: Surface[] = [
+  // ═══ The boosted mark replaces the "Managed by the Ripple team" pill ══════
+  // Owner, 2026-08-31: *"instead of managed by ripple team put the boosted tag
+  // graphic on the card instead on your accounts popup"*. Both surfaces that
+  // rendered that pill, so the two can be read for one visual language: the
+  // Your Accounts card grid (a partner card BESIDE an ordinary "Active" one),
+  // and the UGC deal page's account indicator row (`campaign-account-status`,
+  // whose fixture list gained a PARTNER row for this).
+  {
+    slug: "accounts-boosted-mark",
+    path: "/review/harness/accounts-boosted-mark",
+    settleMs: 700,
+  },
+  // ═══ The boosted inclusion, after the 2026-08-31 ruling ═══════════════════
+  // Owner: *"For Pro Yeah limited to three boosted campaigns ... Also make sure
+  // the limiting to three shows up in the UI"*. Three states on one page: below
+  // the cap, AT the cap (the Max link), and MAX's unlimited — which is the one
+  // that must never render as "3 of Infinity" or "3 of 0".
+  {
+    slug: "boosted-inclusion-cap",
+    path: "/review/harness/boosted-inclusion-cap",
+    settleMs: 400,
+  },
+  // ═══ Google Drive auto-post: the rail toggle + the daily posting hours ═══
+  // Owner 2026-08-31. The panel lives inside AccountsModal behind auth, Drive
+  // OAuth and a saved watch folder, so it is otherwise unseeable locally. The
+  // three states are the whole ruling: a boosted deal CHOOSES, the account list
+  // FOLLOWS that choice, and a normal deal is never offered it.
+  {
+    slug: "drive-autopost-rail-boosted",
+    path: "/review/harness/drive-autopost-rail?state=boosted",
+    settleMs: 700,
+  },
+  {
+    slug: "drive-autopost-rail-normal",
+    path: "/review/harness/drive-autopost-rail?state=normal",
+    settleMs: 700,
+  },
+  {
+    slug: "drive-autopost-rail-plain-campaign",
+    path: "/review/harness/drive-autopost-rail?state=plain",
+    settleMs: 700,
+  },
+
   // ═══ Advisory TikTok/YouTube notice (PLATFORM_DEGRADED) ═══════════════
   // The REAL banner inside the REAL shell chrome. Two things are being
   // judged: that it reads as "two platforms are unreliable" and never as the
@@ -110,6 +154,43 @@ const SURFACES: Surface[] = [
       }
       await page.waitForTimeout(250);
     },
+  },
+  // ═══ Bulk plan: material + the organiser (owner, 2026-08-12) ═══════════
+  // *"it should be upload your material … then theres a organzing tool that
+  // assigns clips to certain videos … also wheres the auto editing toggle? The
+  // flow should be different if the auto editing is on"*.
+  //
+  // The toggle forks screen ① into two genuinely different products, so BOTH
+  // halves are captured; the organiser is captured empty and half-sorted,
+  // because "the pile empties as you sort" is the whole interaction and one
+  // frame of it says nothing. Every state is driven by the harness through the
+  // REAL toggle, the REAL uploader and the REAL per-file selects.
+  {
+    slug: "batch-plan-source-auto-edit-off",
+    path: "/review/harness/batch-plan?world=source",
+    settleMs: 400,
+  },
+  {
+    slug: "batch-plan-source-auto-edit-on",
+    path: "/review/harness/batch-plan?world=materialOn",
+    settleMs: 600,
+  },
+  {
+    slug: "batch-plan-material-staged",
+    path: "/review/harness/batch-plan?world=materialStaged",
+    settleMs: 900,
+  },
+  {
+    slug: "batch-plan-organise-empty",
+    path: "/review/harness/batch-plan?world=organiseEmpty",
+    settleMs: 1200,
+  },
+  {
+    // The one with a 74-character filename in it — truncation is the only
+    // thing keeping the per-file select on the card at 390px.
+    slug: "batch-plan-organise",
+    path: "/review/harness/batch-plan?world=organise",
+    settleMs: 1800,
   },
   // ═══ Auto Poster redesign (docs/plans/auto-poster-redesign-prd.md §4) ═══
   // The REAL page (app/posts/create/page.tsx) behind stubbed transport. Every
@@ -690,6 +771,23 @@ const SURFACES: Surface[] = [
     path: "/review/harness/creator-identity-cards",
   },
   {
+    slug: "creators-roster-card",
+    path: "/review/harness/creators-roster-card",
+  },
+  {
+    // Drives the REAL disclosure button so the click actually expands the
+    // account list (not a separately fed "already expanded" fixture) —
+    // proves the dropdown works, not just that it renders collapsed.
+    slug: "creators-roster-card-accounts-expanded",
+    path: "/review/harness/creators-roster-card",
+    action: async (page) => {
+      await page
+        .getByRole("button", { name: /show connected accounts for alicia rivera/i })
+        .click();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
     slug: "campaign-account-status",
     path: "/review/harness/campaign-account-status",
   },
@@ -948,12 +1046,46 @@ const SURFACES: Surface[] = [
     path: "/review/harness/planner-review-link",
     settleMs: 700,
   },
+  // Planner phase pills — the six-state style map, on both bases, both themes.
+  // Real import of PHASE_PILL_STYLES, so it cannot drift from what ships.
+  {
+    slug: "phase-pills",
+    path: "/review/harness/phase-pills",
+  },
   // Campaign-name tag on planner rows (owner ruling 2026-08-12). Real
   // PostPlannerTable, default flat view — three campaigns + one campaign-less
   // row, one with a long name to check truncation at 390px.
   {
     slug: "planner-campaign-tag",
     path: "/review/harness/planner-campaign-tag",
+    settleMs: 700,
+  },
+  // ═══ The boosted change freeze, on the row's delete control ═══════════════
+  // Owner: *"I shouldn't be able to delete a row from Postponer if the post is
+  // boosted and already scheduled within three hours"*. The X is hover-revealed,
+  // so the capture HOVERS the frozen row for real rather than forcing a class:
+  // what is being judged is that a creator who reaches for it finds it dead and
+  // reads why, not that a disabled attribute exists in the DOM.
+  //
+  // Desktop only for the hovered state (there is no hover on a touch viewport);
+  // the resting capture below runs at both widths so the 390px row is judged too.
+  {
+    slug: "planner-boosted-delete-lock-hovered",
+    path: "/review/harness/planner-boosted-delete-lock",
+    settleMs: 700,
+    viewports: ["desktop"],
+    action: async (page) => {
+      const locked = page
+        .locator('[data-testid="planner-row"]')
+        .filter({ hasText: "goes live in 40 minutes" })
+        .first();
+      await locked.hover();
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    slug: "planner-boosted-delete-lock",
+    path: "/review/harness/planner-boosted-delete-lock",
     settleMs: 700,
   },
   // Campaign picker dropdown (owner: "what happened to this being a
@@ -1314,6 +1446,41 @@ const SURFACES: Surface[] = [
     path: "/review/harness/leader-attach-resources?surface=roadmap",
     settleMs: 500,
   },
+
+  // ── Leader roadmap check-off (#leader-roadmap-checkoff, 2026-08-15) ──────
+  // Owner: "on the team side I should be able to check off items on my end
+  // for my creators aswell". The real CreatorMemberOpsCard (leader
+  // creator-detail hub, Roadmap tab) and the real MemberRoadmapView (member's
+  // own page), stubbed via e2e/visual/fixtures/leader-roadmap-checkoff.ts.
+  {
+    // The leader's Roadmap tab at rest: one plain actionable step (a working
+    // "Mark done" button), one lesson-gated refused step, one required-field
+    // refused step, one leader-completed step ("done ... by Coach Sam"), and
+    // one member-self-completed step (plain "done ...", no attribution).
+    slug: "leader-roadmap-checkoff-mixed",
+    path: "/review/harness/leader-roadmap-checkoff?view=leader",
+    settleMs: 500,
+  },
+  {
+    // The headline proof: click the REAL "Mark done" button on the
+    // actionable step and it becomes done — not a second hand-fed fixture.
+    slug: "leader-roadmap-checkoff-after-mark-done",
+    path: "/review/harness/leader-roadmap-checkoff?view=leader",
+    settleMs: 500,
+    action: async (page) => {
+      await page.getByRole("button", { name: /mark done/i }).first().click();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    // The MEMBER's own view of the exact same roadmap, unchanged by this
+    // feature — including the leader-completed step, which a member simply
+    // sees as done (no "by" line; that's leader-only information).
+    slug: "leader-roadmap-checkoff-member-view",
+    path: "/review/harness/leader-roadmap-checkoff?view=member",
+    settleMs: 500,
+  },
+
   {
     slug: "sidebar-resources-nav-community-visible",
     path: "/review/harness/sidebar-resources-nav?org=community&hidden=0",
@@ -1542,6 +1709,24 @@ const SURFACES: Surface[] = [
     },
   },
   {
+    // ⛳ WHAT A "+ Add" ROW LOOKS LIKE SINCE 2026-08-10 — approval is opt-out
+    // (owner: "this should be on by default not off it should be opt out not
+    // opt in"). POST /api/posts/draft now writes `creatorRequireApproval: true`
+    // at creation, so the row is flagged while still SCHEDULED — nothing HOLDS
+    // a row that has no targets yet. This is the frame that replaces
+    // `planner-draft-approval-off` as the everyday planner state; that one is
+    // kept because legacy rows created before this change still read null.
+    slug: "planner-draft-approval-fresh-default-on",
+    path: "/review/harness/planner-creator-approval?state=draft-fresh",
+    settleMs: 600,
+    action: async (page) => {
+      await page
+        .getByTestId("creator-require-approval-toggle")
+        .scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+    },
+  },
+  {
     // The persisted-ON draft, fed as a fixture: toggle ON and the schedule
     // field relabelled, purely from the column.
     slug: "planner-draft-approval-persisted-on",
@@ -1716,6 +1901,195 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(200);
     },
   },
+
+  // ── The planner row's EDITING section (owner spec Q12.5, moved 2026-08-08)
+  // The REAL `PostEditRequestPanel` on fixtures. It owns no transport, so there
+  // is nothing to stub and nothing that can drift from the shipped component.
+  //
+  // ⚠️ These slugs replaced the `edit-request-*` set, which photographed the
+  // standalone /editing board. Owner, 2026-08-08: "editing shouldnt be it's own
+  // page. this should be built into the plan post flow and also the auto poster
+  // slideout when I click on a row." The board is gone; the states it covered
+  // are all still captured, in the surface the creator now meets them in.
+  {
+    slug: "planner-edit-request-entry",
+    path: "/review/harness/planner-edit-request?case=entry",
+  },
+  {
+    slug: "planner-edit-request-composing",
+    path: "/review/harness/planner-edit-request?case=composing",
+  },
+  {
+    // Q12.3 is 0.9%-adoption territory, so the reference-video requirement has
+    // to READ as a precondition rather than as a late error. This is the
+    // evidence: the refusal names it BEFORE any file can be accepted.
+    slug: "planner-edit-request-no-reference",
+    path: "/review/harness/planner-edit-request?case=no-reference",
+  },
+  {
+    slug: "planner-edit-request-assembling",
+    path: "/review/harness/planner-edit-request?case=assembling",
+  },
+  {
+    // Q6 — the block is visible BEFORE the creator assembles anything, and the
+    // way out of it (buy top-ups) is on the same screen.
+    slug: "planner-edit-request-insufficient-credits",
+    path: "/review/harness/planner-edit-request?case=insufficient-credits",
+  },
+  {
+    // Q8 — a LITE creator must see NO balance, NO price and NO upsell. This
+    // screenshot is the proof that none of those strings render.
+    slug: "planner-edit-request-lite",
+    path: "/review/harness/planner-edit-request?case=lite",
+  },
+  {
+    // A delivery waiting to go onto the post, with the editor's own note about
+    // the cut — the field the retired board carried on the wire and never drew.
+    slug: "planner-edit-request-delivered",
+    path: "/review/harness/planner-edit-request?case=delivered",
+  },
+  {
+    // Every lifecycle state at once, including Q14's TWO distinct timeout
+    // outcomes and the "send it again" way forward each of them offers.
+    slug: "planner-edit-request-statuses",
+    path: "/review/harness/planner-edit-request?case=statuses",
+  },
+  {
+    // The REAL remove handler driven for real: the tray is the component's own
+    // state machine, not a fixture that happens to render.
+    slug: "planner-edit-request-tray-trimmed",
+    path: "/review/harness/planner-edit-request?case=assembling",
+    action: async (page) => {
+      await page.getByRole("button", { name: /Remove whoosh-transition/i }).click();
+      await page.waitForTimeout(200);
+    },
+  },
+
+  // ── EDITOR marketplace (owner spec Q12.2 / Q12.4 / Q14) ──────────────────
+  // The REAL `EditorMarketplaceBoard` on fixtures with an INJECTED clock, so
+  // every countdown is byte-stable. `live` drives the REAL container over a
+  // stubbed fetch, which is the only capture that proves the page is wired.
+  {
+    slug: "editor-marketplace-empty",
+    path: "/review/harness/editor-marketplace?case=empty",
+  },
+  {
+    slug: "editor-marketplace-populated",
+    path: "/review/harness/editor-marketplace?case=populated",
+  },
+  {
+    slug: "editor-marketplace-claimed",
+    path: "/review/harness/editor-marketplace?case=claimed",
+  },
+  {
+    slug: "editor-marketplace-delivered",
+    path: "/review/harness/editor-marketplace?case=delivered",
+  },
+  {
+    // Q14's TWO outcomes in one frame. THIS is the evidence that
+    // "nobody claimed it" and "claimed then abandoned" do not collapse into
+    // one grey cancelled row.
+    slug: "editor-marketplace-timeouts",
+    path: "/review/harness/editor-marketplace?case=timeouts",
+  },
+  {
+    // Q15 — a team seat with no admin grant must be TOLD, not shown an empty
+    // pool that reads as a broken page.
+    slug: "editor-marketplace-inactive",
+    path: "/review/harness/editor-marketplace?case=inactive",
+  },
+  {
+    slug: "editor-marketplace-error",
+    path: "/review/harness/editor-marketplace?case=error",
+  },
+  {
+    // The REAL container, mounted and fetched. Needs a settle: the GET is a
+    // client-side stub that never touches the network, so `networkidle`
+    // resolves before the queue has rendered.
+    slug: "editor-marketplace-live",
+    path: "/review/harness/editor-marketplace?case=live",
+    settleMs: 500,
+  },
+  {
+    // LOSING THE RACE, driven through the REAL Claim button on the REAL
+    // container. `r2` is the contested row, so this is the 409 branch — and it
+    // must read as a normal outcome, never as the red failure tone.
+    slug: "editor-marketplace-claim-lost",
+    path: "/review/harness/editor-marketplace?case=live",
+    settleMs: 500,
+    action: async (page) => {
+      const rows = page.getByTestId("editor-pool-row");
+      await rows.nth(1).getByTestId("editor-claim-button").click();
+      await page.getByTestId("editor-claim-lost").first().waitFor({ timeout: 5000 });
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    // WINNING the race, same way: the row leaves "Open jobs" and appears under
+    // "Your active jobs" with a deliver form — driven by the real button and
+    // the real refetch, not by swapping a fixture.
+    slug: "editor-marketplace-claim-won",
+    path: "/review/harness/editor-marketplace?case=live",
+    settleMs: 500,
+    action: async (page) => {
+      const rows = page.getByTestId("editor-pool-row");
+      await rows.first().getByTestId("editor-claim-button").click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    // The delivery CONFIRMATION, driven through the real file input and the
+    // real Deliver button over the stubbed presign → PUT → deliver chain.
+    //
+    // ⚠️ The deliver panel now lives in the JOB SLIDE-OUT, not on the card —
+    // owner's ask was a slide-out with "a place to upload the final video", and
+    // one upload affordance rather than two. So the run opens the job first.
+    slug: "editor-marketplace-delivered-confirmation",
+    path: "/review/harness/editor-marketplace?case=claimed",
+    action: async (page) => {
+      await page.getByTestId("editor-open-deliver").first().click();
+      await page.getByTestId("editor-deliver-form").waitFor({ timeout: 5000 });
+      await page.getByTestId("editor-deliver-file").setInputFiles([
+        { name: "final-cut.mp4", mimeType: "video/mp4", buffer: Buffer.alloc(4096) },
+      ]);
+      await page.getByTestId("editor-deliver-button").click();
+      await page.getByTestId("editor-deliver-done").first().waitFor({ timeout: 5000 });
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    // THE SLIDE-OUT ITSELF, open on an unclaimed job: the reference video, the
+    // brief, and the claim. Captured at the default width AND at 390 — a
+    // `fixed` panel that runs past the viewport is CLIPPED, not scrolled, so a
+    // page-level overflow check reads `scrollWidth - clientWidth === 0` and
+    // cannot see it. It has to be looked at open, at mobile width.
+    slug: "editor-marketplace-job-slideout",
+    path: "/review/harness/editor-marketplace?case=populated",
+    settleMs: 600,
+    action: async (page) => {
+      await page.getByTestId("editor-job-thumb").first().click();
+      await page.getByTestId("editor-job-slideout").waitFor({ timeout: 5000 });
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    // Hyper Credits balance card — every state a creator can land in, stacked
+    // on one page. The LITE case (owner spec Q8) must render an EMPTY slot: no
+    // balance, no price, no upsell.
+    slug: "credits-balance",
+    path: "/review/harness/credits-balance",
+    settleMs: 300,
+  },
+  {
+    // The REAL /credits page (app/credits/page.tsx) — the platform-aware
+    // slider next to the pack cards, whose blurbs are now derived from the
+    // same estimateCredits math instead of a hand-typed (and since-wrong)
+    // string. Two fetches settle after networkidle (balance, packs), hence
+    // the settle.
+    slug: "credits-page",
+    path: "/review/harness/credits-page",
+    settleMs: 500,
+  },
   // ── The Niche tab + the campaign-scoped empty states (owner ask 2026-08-01:
   // "there should be a sort by campaign tab ... also a niche tab") ──────────
   //
@@ -1788,6 +2162,14 @@ const SURFACES: Surface[] = [
         .selectOption("camp-2");
       await page.waitForTimeout(600);
     },
+  },
+  {
+    // /settings editor roster — REAL CreatorEditorRoster behind stubbed
+    // GET /api/creator/editors. Exists to prove the success/warning tokens
+    // (Assigned chip + "yours" count) against both themes at 1440 and 390.
+    slug: "creator-editor-roster",
+    path: "/review/harness/creator-editor-roster",
+    settleMs: 400,
   },
   {
     // /editor/queue — the surface that had NO capture at all, which is why the
@@ -2043,6 +2425,82 @@ const SURFACES: Surface[] = [
       await page.waitForTimeout(400);
     },
   },
+  {
+    // The "UGC Deal" picker, closed. Only exists when no campaign is bound.
+    slug: "planner-slideout-ugc-deal-closed",
+    path: "/review/harness/planner-ugc-deal-picker",
+    settleMs: 900,
+  },
+  {
+    // …and OPEN, which is the frame that matters. The menu is portalled to
+    // document.body and has to paint ABOVE the slide-out panel; at shadcn's
+    // stock z-50 it opened behind it and the user saw nothing (2026-08-10).
+    // A screenshot is the only artefact that shows the difference — the DOM
+    // is identical either way. `e2e/visual/ugc-deal-dropdown-audit.mjs`
+    // asserts it; this captures it.
+    slug: "planner-slideout-ugc-deal-open",
+    path: "/review/harness/planner-ugc-deal-picker",
+    settleMs: 900,
+    action: async (page) => {
+      await page.getByRole("combobox").first().click();
+      await page.waitForTimeout(400);
+    },
+  },
+
+  // ═══ SELF-SERVE EDITOR SIGNUP + THE OWNER'S APPROVAL QUEUE (2026-08-11) ═══
+  // Owner: *"they should be able to just sign up to Ripple and then start
+  // editing… then I manually approve them."*
+  {
+    // ⚠️ THE PAIR TO LOOK AT IS "PENDING" AND "REVOKED". They come from
+    // different columns (`approvedAt` vs `active`) and the worst available bug
+    // is showing one of them the other's message — so they must not be
+    // mistakable on screen.
+    slug: "become-editor-states",
+    path: "/review/harness/become-editor",
+  },
+  {
+    // Three row states in ONE table, pending sorted to the TOP. A queue that
+    // sorts its decisions in among everything else stops being worked.
+    slug: "admin-editors-approval",
+    path: "/review/harness/admin-editors-approval",
+    settleMs: 400,
+  },
+
+  // ═══ Drive auto-post: the folder's RAIL choice (owner, 2026-08-14) ═══════
+  // *"For Google Drive I should be able to choose whether post should be
+  // posted normally or boosted depending on the campaign status"*. The control
+  // is DESIGNED to render three different ways, so all three are captured. The
+  // real campaign <select> is driven rather than pre-selected — the control
+  // only mounts after a campaign is chosen.
+  ...(["boosted", "normal", "ineligible", "railLocked", "creditShort"] as const).map((world) => ({
+    slug: `drive-rail-choice-${world}`,
+    path: `/review/harness/drive-rail-choice?world=${world}`,
+    settleMs: 400,
+    action: async (page: Page) => {
+      // ⛳ RE-EXPRESSED 2026-09-02: the deal picker is a Radix `Select`
+      // mounting `DealOptionRow` now, not a native `<select>` (owner: *"the
+      // selector shouldnt be a default selector, use the same selector
+      // components as the posting flow"*). Its options only exist once the
+      // trigger is open, so the control is CLICKED rather than
+      // `selectOption`-ed. Same deal is chosen; same states follow.
+      await page.getByTestId("drive-campaign-select").click();
+      await page.getByRole("option", { name: /Sleep Gummies/ }).click();
+      // The rail control sits under the "Post to" heading; wait for the
+      // section, then let the gate fetch settle so the screenshot is never of
+      // a loading shell.
+      await page
+        .getByRole("heading", { name: "Post to", exact: true })
+        .first()
+        .waitFor();
+      await page.waitForTimeout(800);
+      const rail = page.getByTestId("drive-premium-rail-toggle-block");
+      if ((await rail.count()) > 0) {
+        throw new Error(
+          `drive-rail-choice-${world}: folder rail toggle is gone; campaign owns the rail`,
+        );
+      }
+    },
+  })),
 
   // ═══ Admin per-user costs — sort + community/brand filters ═══
   // The REAL AdminCostsPerUserSection behind a stubbed transport that applies
@@ -2132,8 +2590,9 @@ const SURFACES: Surface[] = [
   // The REAL `BatchPlanPanel` behind stubbed `BatchRunDeps`, driven through
   // its own controls. The states that matter here are the ones a single happy
   // screenshot would hide: fifty staged rows (is it a usable list or a wall?),
-  // the whole-batch refusal (ONE sentence, never fifty), a run in flight, and
-  // a finished run with a retry.
+  // the over-long batch answered ONCE for the whole batch (never fifty-one
+  // errors), the day-cap warning with its shortfall, a run in flight, and a
+  // finished run with a retry.
   {
     slug: "batch-plan-source-empty",
     path: "/review/harness/batch-plan-panel",
@@ -2154,20 +2613,29 @@ const SURFACES: Surface[] = [
     action: (page) => stageBatchClips(page, 50),
   },
   {
-    // ⛳ 51 — ONE sentence for the whole batch, and a dead Continue, BEFORE a
-    // single byte moves. Never fifty-one errors.
-    slug: "batch-plan-refused-too-many",
+    // ⛳ 51 — the bound applied to the WHOLE batch, BEFORE a single byte moves.
+    // The shipped panel does not refuse the batch, it KEEPS 50 and says once
+    // that the extras were dropped. Never fifty-one errors either way, and the
+    // frame worth looking at is whether "50 videos staged." reads as a
+    // deliberate answer rather than as files silently going missing.
+    slug: "batch-plan-source-overflow-truncated",
     path: "/review/harness/batch-plan-panel",
     settleMs: 400,
     action: (page) => stageBatchClips(page, 51),
   },
   {
-    // The other refusal: a creator with two posts left staging five. Same
-    // shape, different reason, and the reason carries the shortfall.
-    slug: "batch-plan-refused-day-cap",
+    // The day cap: a creator with two posts left staging five. It is a WARNING
+    // on the plan screen, not a refusal on the source screen, so the shot has
+    // to walk one step further in — and it carries the shortfall ("the last 3
+    // won't be planned today"), which is the number to act on.
+    slug: "batch-plan-cap-warning",
     path: "/review/harness/batch-plan-panel?gate=capped",
     settleMs: 400,
-    action: (page) => stageBatchClips(page, 5),
+    action: async (page) => {
+      await stageBatchClips(page, 5);
+      await page.getByTestId("batch-continue").click();
+      await page.waitForTimeout(300);
+    },
   },
   {
     slug: "batch-plan-review-times",
@@ -2175,7 +2643,7 @@ const SURFACES: Surface[] = [
     settleMs: 400,
     action: async (page) => {
       await stageBatchClips(page, 6);
-      await page.getByTestId("batch-plan-continue").click();
+      await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(300);
     },
   },
@@ -2187,9 +2655,9 @@ const SURFACES: Surface[] = [
     settleMs: 400,
     action: async (page) => {
       await stageBatchClips(page, 6);
-      await page.getByTestId("batch-plan-continue").click();
+      await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(250);
-      await page.getByTestId("batch-plan-run").click();
+      await page.locator("[data-batch-run]").click();
       await page.waitForTimeout(900);
     },
   },
@@ -2201,10 +2669,10 @@ const SURFACES: Surface[] = [
     settleMs: 400,
     action: async (page) => {
       await stageBatchClips(page, 6);
-      await page.getByTestId("batch-plan-continue").click();
+      await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(250);
-      await page.getByTestId("batch-plan-run").click();
-      await page.getByTestId("batch-plan-retry").waitFor({ timeout: 10_000 });
+      await page.locator("[data-batch-run]").click();
+      await page.getByTestId("batch-retry").waitFor({ timeout: 10_000 });
       await page.waitForTimeout(300);
     },
   },
@@ -2217,10 +2685,15 @@ const SURFACES: Surface[] = [
     settleMs: 400,
     action: async (page) => {
       await stageBatchClips(page, 6);
-      await page.getByTestId("batch-plan-continue").click();
+      await page.getByTestId("batch-continue").click();
       await page.waitForTimeout(250);
-      await page.getByTestId("batch-plan-run").click();
-      await page.getByTestId("batch-plan-summary").waitFor({ timeout: 10_000 });
+      await page.locator("[data-batch-run]").click();
+      // ⚠️ NOT `batch-summary` — that testid is live DURING the run too
+      // ("N of M done."), so waiting on it screenshots the first frame of a
+      // run instead of its result. Done only exists once the run is over.
+      await page
+        .getByRole("button", { name: "Done" })
+        .waitFor({ timeout: 10_000 });
       await page.waitForTimeout(700);
     },
   },
@@ -2295,6 +2768,32 @@ const SURFACES: Surface[] = [
     path: "/review/harness/inspiration-transcribe-url",
     settleMs: 700,
   },
+  // ═══ Activity Log — humanised publish failures ═══════════════════════════
+  // The owner's own post showed ~900 characters of Google RPC internals (our
+  // Google Cloud project number included) and an internal database id in the
+  // creator-facing Activity Log. A REAL import of summarizePostLogMessage, so
+  // the sentences cannot drift from what ships, over verbatim production
+  // payloads: a YouTube project-wide upload-quota 429, TikTok's app-wide
+  // reached_active_user_cap, and a dead Meta credential. The "before" column
+  // is the raw row, so a capture proves the difference instead of asserting
+  // it. The second slug drives the REAL <details> toggles open, proving the
+  // full payload is still one click away for support.
+  {
+    slug: "activity-log-summary",
+    path: "/review/harness/activity-log-summary",
+  },
+  {
+    slug: "activity-log-summary-expanded",
+    path: "/review/harness/activity-log-summary",
+    action: async (page) => {
+      await page.evaluate(() => {
+        document
+          .querySelectorAll("[data-testid='after'] details")
+          .forEach((d) => d.setAttribute("open", ""));
+      });
+      await page.waitForTimeout(150);
+    },
+  },
 ];
 
 /**
@@ -2307,7 +2806,7 @@ const SURFACES: Surface[] = [
  */
 async function stageBatchClips(page: Page, count: number): Promise<void> {
   await page.setInputFiles(
-    '[data-testid="batch-plan-file-input"]',
+    '[data-testid="batch-file-input"]',
     Array.from({ length: count }, (_, i) => ({
       name: `clip-${String(i + 1).padStart(2, "0")}.webm`,
       mimeType: "video/webm",
@@ -2329,7 +2828,14 @@ const SELECTED_SURFACES =
 
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },
-  { name: "mobile", width: 390, height: 900 },
+  // 390 is the default (iPhone 12-15). Overridable so a narrower device can be
+  // checked without editing this file — 375 (iPhone SE/8) is the usual second
+  // width, and it is the one that finds a header row that only just fits.
+  {
+    name: "mobile",
+    width: Number(process.env.VISUAL_MOBILE_WIDTH ?? 390),
+    height: 900,
+  },
 ] as const;
 
 const THEMES = ["light", "dark"] as const;
@@ -2467,19 +2973,64 @@ async function main() {
           // mode — the file name would still say `--dark`. Assert the painted
           // background instead of trusting the seed: bail loudly rather than
           // bank a mislabelled image as evidence.
-          const bg = await page.evaluate(
-            () => getComputedStyle(document.body).backgroundColor,
+          // ⚠️ KEEP THIS evaluate() TRIVIAL — no helper functions inside it.
+          // This file runs under tsx/esbuild, which annotates nested function
+          // declarations with a `__name(...)` helper that does NOT exist in the
+          // page context; a luminance helper declared in here dies with
+          // "ReferenceError: __name is not defined" and takes every capture
+          // with it. Read the two raw values here, do the arithmetic in Node.
+          const painted = await page.evaluate(() => ({
+            bg: getComputedStyle(document.body).backgroundColor,
+            rootClass: document.documentElement.className,
+          }));
+          const ground = readPaintedGround(painted.bg);
+
+          // ⚠️ DO NOT PUT A COLOUR LITERAL BACK HERE. This assertion has gone
+          // stale TWICE from exactly that, and each time it did not fail loudly
+          // in a useful way — it failed on EVERY surface, so the harness stopped
+          // producing evidence at all until someone noticed:
+          //   · 2026-08-11 — V2.1 Signal/Grid (f5af3e57) repainted both grounds
+          //     and orphaned `rgb(9, 9, 11)` / `rgb(247, 247, 248)`.
+          //   · 2026-08-14 — V2.2.1 cooled the Night ground `#0B0905` -> `#070910`
+          //     (a HUE change that held luminance), orphaning `rgb(11, 9, 5)`.
+          // A pinned literal couples this gate to the palette, so every routine
+          // retune breaks the tool that is supposed to verify the retune.
+          //
+          // What this check actually exists for is ONE failure mode: theming is
+          // CLASS-based (`.dark` on <html>), so Playwright's `colorScheme` is a
+          // no-op and a "dark" capture can silently render light while the file
+          // name still says `--dark`. So assert THAT, directly — the applied
+          // class, plus a ground whose luminance is on the right side of the
+          // divide. Both are immune to hue and shade moves and neither is
+          // lenient about the mix-up: the two grounds sit at opposite ends of
+          // the scale (Night ~0.003, Day ~0.956), nowhere near the bound.
+          //
+          // The ground half lives in lib/design/painted-ground.ts BECAUSE
+          // e2e/** is excluded from vitest — inline, it could never be tested,
+          // and it shipped wrong three times. It also refuses a TRANSPARENT
+          // body, which an earlier version read as black and banked as a valid
+          // dark capture. See lib/__tests__/painted-ground.test.ts.
+          const themeClassApplied = new RegExp(`(^|\\s)${theme}(\\s|$)`).test(
+            painted.rootClass,
           );
-          // The two painted `body` backgrounds of the app shell, measured (NOT
-          // guessed): zinc-950 in dark, and the near-white app canvas in light —
-          // which is `rgb(247, 247, 248)`, not pure white. Pinning the real
-          // values is the point; a lenient check would pass on the very mix-up
-          // it exists to catch.
-          const expected =
-            theme === "dark" ? "rgb(8, 9, 10)" : "rgb(247, 247, 245)";
-          if (bg !== expected) {
+          // ⛔ A `const expected = theme === "dark" ? "rgb(8, 9, 10)" : ...`
+          // comparison stood here and the merge left it under the docblock that
+          // exists to forbid it — the third time a pinned literal was welded
+          // into this gate, and it was already welded onto the CLASS message
+          // below. The class check IS the assertion that message describes.
+          if (!themeClassApplied) {
             throw new Error(
-              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${bg}, expected ${expected} — the ${theme} theme did not apply, so this capture is not evidence.`,
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: <html> class is "${painted.rootClass}" and carries no "${theme}" — the theme did not apply, so this capture is not evidence.`,
+            );
+          }
+          if (!ground.ok) {
+            throw new Error(
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background ${ground.reason}, so this capture is not evidence.`,
+            );
+          }
+          if (ground.isDark !== (theme === "dark")) {
+            throw new Error(
+              `[visual] ${surface.slug} ${viewport.name} ${theme}: body background is ${painted.bg} (luminance ${ground.luminance.toFixed(4)}), which is a ${ground.isDark ? "dark" : "light"} ground — the ${theme} theme did not paint, so this capture is not evidence.`,
             );
           }
           const filename = `${surface.slug}--${viewport.name}--${theme}.png`;

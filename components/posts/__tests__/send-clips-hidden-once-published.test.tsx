@@ -121,6 +121,10 @@ describe("SendClipsToEditorButton status gate", () => {
     });
     expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
     expect(screen.queryByTestId("send-clips-editor-picker")).toBeNull();
+    // 2026-08-31: this testid now marks a VISUALLY HIDDEN node (the owner had
+    // the grey sentence removed from the layout; `aria-describedby` keeps it
+    // for screen readers). So `null` here still means what it always meant —
+    // the whole surface is absent, not merely unstyled.
     expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
     expect(container.textContent).not.toContain("Send clips to Sam");
   });

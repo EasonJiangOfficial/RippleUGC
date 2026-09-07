@@ -4,11 +4,11 @@
  * the format cards. Pro-gated.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireInspirationUser } from "@/lib/plan";
 import { rankFormatsForNiche } from "@/lib/inspiration/trends";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireProUser();
+  const { error } = await requireInspirationUser();
   if (error) return error;
 
   const nicheId = req.nextUrl.searchParams.get("nicheId")?.trim();

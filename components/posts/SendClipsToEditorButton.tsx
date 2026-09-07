@@ -5,19 +5,29 @@
  * post slideout to PATCH /api/posts/[id] { footageAction: "HAND_OFF" }.
  * Owner: copy names the editor; Lite/FREE with no assignment is disabled.
  */
-import { useCallback, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import {
+  RIPPLE_POOL_LABEL,
+  RIPPLE_POOL_TARGET,
   canSeeAutoEditingUi,
   sendClipsRefusalReason,
   sendClipsToEditorLabel,
 } from "@/lib/editor/send-clips-copy";
 import { useSendClipsAccess } from "@/components/posts/SendClipsAccess";
+import { EDITOR_DELIVERY_PROMISE } from "@/lib/editor/windows";
 import { useHasEditAssets } from "@/components/posts/ClipsHandoffPanel";
 import { canSendClipsToEditor } from "@/lib/posts/editor-hold";
+import { useAwaitingEditorRefresh } from "@/components/posts/use-awaiting-editor";
 
+import {
+  credits,
+  useCreditBalance,
+} from "@/components/credits/use-credit-balance";
+import { EditCostNote } from "@/components/credits/ActionCostNote";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 export function SendClipsToEditorButton({
   postId,
   videoIdToAttach,
@@ -27,7 +37,9 @@ export function SendClipsToEditorButton({
   hasVideo,
   brandId,
   size = "row",
+  costNote = true,
   onUpdated,
+  beforeHandOff,
 }: {
   readonly postId: string | null;
   readonly videoIdToAttach?: string | null;
@@ -46,6 +58,38 @@ export function SendClipsToEditorButton({
    * and then be refused. Omit for a campaign-less post — it has no org.
    */
   readonly brandId?: string | null;
+  /**
+   * Draw the credit sentence under a `size="panel"` button. Owner, 2026-09-01,
+   * on the /editing job card: *"the costs 4... subtext remove that"*. It is the
+   * PARAGRAPH he deleted, not the price — the figure stays on the button label,
+   * which is where this repo puts the cost of a control that spends. Every
+   * roomier surface (the slide-out, the composer's video step, /posts/[id])
+   * keeps it, so the sentence is only gone from the one cramped card.
+   */
+  readonly costNote?: boolean;
+  /**
+   * ⛳ ONE STEP THE CALLER OWNS, RUN BETWEEN THE ROW AND THE HAND-OFF.
+   *
+   * It exists for the /editing submit panel's REFERENCE VIDEO. That surface
+   * mints its draft lazily, so the reference the creator picked has nothing to
+   * attach to until this control has already run `ensurePostId` — and it must
+   * be attached BEFORE the hand-off, because `createEditRequest` refuses
+   * `NO_REFERENCE_VIDEO` (Q12.3) on the pool rail.
+   *
+   * Resolves with a sentence to ABORT (shown exactly where a server refusal
+   * would be), or `null` to carry on. It is handed the destination the creator
+   * chose in THIS control's own picker, because the requirement is per rail:
+   * a named editor needs no reference, Ripple's pool does.
+   *
+   * ⚠️ It must not spend anything and must not hand off. This is the same
+   * shape `videoIdToAttach` already has (a PATCH before the PATCH), kept as a
+   * callback rather than a second data prop because what it does is the
+   * caller's business, not this control's.
+   */
+  readonly beforeHandOff?: (
+    postId: string,
+    editorUserId: string | null,
+  ) => Promise<string | null>;
   readonly size?: "row" | "panel";
   readonly onUpdated?: (patch: {
     creativePhase: string;
@@ -54,6 +98,14 @@ export function SendClipsToEditorButton({
   }) => void;
 }) {
   const access = useSendClipsAccess(brandId);
+  // ⚠️ UNCONDITIONAL, AND UP HERE WITH THE OTHER HOOKS. This component has
+  // several early `return null` guards below (no editor assigned, auto editing
+  // off, the post already out at an editor), so a `useCreditBalance()` placed
+  // next to the value it feeds renders a different NUMBER OF HOOKS on
+  // different passes — React throws "Rendered more hooks than during the
+  // previous render" and the whole tree dies. Q8 and the price both come off
+  // this one read; see `cost` further down.
+  const { balance } = useCreditBalance();
   // Inside a ClipsHandoffPanel the FILES are footage too, not just `videoId`.
   // EITHER counts: a legacy post whose raw footage is the attached video hands
   // off exactly as it did, and a post whose footage is six dropped files hands
@@ -61,8 +113,35 @@ export function SendClipsToEditorButton({
   // first case, which is the whole planner slide-out.
   const panelHasAssets = useHasEditAssets();
   const toast = useToast();
+  /**
+   * ⛳ THE ENCLOSING CARD'S RE-READ. This control is passed into
+   * `RawClipsArea` (and the Plan step's `UploadArea`) as CHILDREN, so it can
+   * never reach that card's `useAwaitingEditor` state by prop. A no-op where
+   * there is no card — the planner table row has none. See
+   * components/posts/use-awaiting-editor.ts.
+   */
+  const refreshAwaiting = useAwaitingEditorRefresh();
+  // Ties the visually-hidden refusal text to the button it refuses. Up here
+  // with the other hooks: several `return null` guards sit below.
+  const reasonId = useId();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * ⚠️ A REF, NOT THE `pending` STATE, AND BOTH ARE KEPT.
+   *
+   * `setPending(true)` does not change `pending` until the next render, and the
+   * `disabled` attribute only lands on the DOM after that render. Two clicks
+   * inside one frame therefore both read `pending === false` and both fire.
+   * The ref flips SYNCHRONOUSLY, inside the first handler, so the second press
+   * returns before it reaches `fetch`. `pending` stays because it is what makes
+   * the control LOOK busy; this is what makes it BE busy.
+   *
+   * The server is still the authority — `createEditRequest`'s deterministic
+   * `clientKey` id collapses a duplicate pool send into one request and one
+   * 4-credit debit — but a client that can fire twice is a client that shows
+   * two toasts and races two responses for one action.
+   */
+  const inFlight = useRef(false);
 
   // ── WHICH editor gets these clips ─────────────────────────────────────────
   //
@@ -73,19 +152,47 @@ export function SendClipsToEditorButton({
   // (planner row, slide-out, Plan clips step, /posts/[id]), so the choice lives
   // here and every surface gets it for free.
   //
+  // ⚠️ AND "RIPPLE EDITORS" IS ONE OF THE CHOICES (owner, 2026-08-27):
+  // *"you as the creator should be able to submit videos to either your
+  // assigned editor or to Ripple editors"*. It is a DESTINATION in the SAME
+  // picker, not a second control — one list, one press, so the creator never
+  // has to work out which of two send buttons applies to them.
+  //
   // `null` means "whatever the server pre-selected" — derived, not copied into
   // state, so a late-arriving access payload does not need a sync effect and
   // cannot leave a stale id selected.
   const [picked, setPicked] = useState<string | null>(null);
+  /**
+   * Every destination this creator has, in the order the picker shows them:
+   * their assigned editors first (the org rail), Ripple's pool last (ours).
+   *
+   * `access.poolEligible` is the SERVER's plan answer, never re-derived here.
+   */
+  const destinations: ReadonlyArray<{ id: string; label: string }> = [
+    ...access.editors.map((e) => ({
+      id: e.userId,
+      label: e.name ?? "Your editor",
+    })),
+    ...(access.poolEligible
+      ? [{ id: RIPPLE_POOL_TARGET, label: RIPPLE_POOL_LABEL }]
+      : []),
+  ];
   const selectedId =
-    picked && access.editors.some((e) => e.userId === picked)
+    picked && destinations.some((d) => d.id === picked)
       ? picked
-      : access.defaultEditorUserId;
+      : (access.defaultEditorUserId ?? destinations[0]?.id ?? null);
+  const toPool = selectedId === RIPPLE_POOL_TARGET;
   const selected =
     access.editors.find((e) => e.userId === selectedId) ?? null;
 
   const run = useCallback(async () => {
-    if (!access.allowed || !access.hasAssignedEditor || pending) return;
+    // ⚠️ NOT `!selectedId`. A legacy payload can report `hasAssignedEditor`
+    // with an EMPTY `editors` list; the field is then omitted and the server
+    // notifies every assigned editor, which is the pre-2026-08-19 behaviour
+    // and still correct. A POOL send always HAS an id, because the pool option
+    // is itself a destination entry.
+    if (!access.allowed || pending || inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     setError(null);
     try {
@@ -113,13 +220,23 @@ export function SendClipsToEditorButton({
           return;
         }
       }
+      if (beforeHandOff) {
+        const refused = await beforeHandOff(id, selectedId ?? null);
+        if (refused) {
+          setError(refused);
+          return;
+        }
+      }
       const res = await fetch(`/api/posts/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           footageAction: "HAND_OFF",
-          // The server re-checks this against the EditorAssignment row and
-          // notifies ONLY this editor. Omitted when nothing is assigned.
+          // The server re-checks a NAMED editor against the EditorAssignment
+          // row and notifies only them. The `RIPPLE_POOL_TARGET` sentinel is
+          // re-checked against the POOL PLAN GATE instead and takes the
+          // EditRequest rail (4 credits, charged there). Same field, one
+          // shared constant, so the two can never be spelled differently.
           ...(selectedId ? { handOffEditorUserId: selectedId } : {}),
         }),
       });
@@ -128,6 +245,13 @@ export function SendClipsToEditorButton({
         creativePhase?: string;
         editorState?: string;
         footageApprovedAt?: string | null;
+        /**
+         * The pool rail's answer: this press reused an EXISTING live request
+         * rather than raising one (the deterministic `clientKey` collapsing a
+         * genuine double press). Nothing was charged and nothing was created,
+         * so it must not be reported as a fresh send.
+         */
+        duplicate?: boolean;
       };
       if (!res.ok) {
         setError(
@@ -135,30 +259,74 @@ export function SendClipsToEditorButton({
         );
         return;
       }
+      // ⛳ ONLY THE POOL RAIL COSTS, AND ONLY A REAL SEND. A NAMED editor is a
+      // notification and charges nothing; `duplicate` means the server matched
+      // an EXISTING live request and charged nothing either (the deterministic
+      // clientKey collapsing a genuine double press). Firing on those two would
+      // repaint a figure that did not move.
+      if (toPool && !data.duplicate) notifyCreditsChanged();
+      // A POOL send does NOT move the row: its state is reported by the
+      // request, not by `creativePhase` (see the route's HAND_OFF branch), so
+      // pushing "EDITING" into the caller here would be a lie the planner then
+      // renders. The server echoes the row's real phase either way.
       onUpdated?.({
-        creativePhase: data.creativePhase ?? "EDITING",
+        creativePhase: data.creativePhase ?? (toPool ? "NOT_STARTED" : "EDITING"),
         editorState: data.editorState,
         footageApprovedAt: data.footageApprovedAt ?? null,
       });
-      const sentTo = selected?.name ?? access.editorName;
-      toast.success(
-        sentTo ? `Clips sent to ${sentTo}.` : "Clips sent to your editor.",
-      );
+      const sentTo = toPool
+        ? RIPPLE_POOL_LABEL
+        : (selected?.name ?? access.editorName);
+      // ⛳ THE TOAST NAMES THE 24 HOURS (owner, 2026-08-27: *"also for the
+      // toast notificatoin mention 24 hours aswell"*), and it names them with
+      // `EDITOR_DELIVERY_PROMISE` — the SAME sentence the composer's toggle
+      // card and the awaiting card render, derived from
+      // `EDIT_REQUEST_DELIVERY_WINDOW_MS`, the constant the sweep measures
+      // against. A second hand-written "back in 24 hours" here is how a promise
+      // outlives the timeout behind it, and this repo has already shipped that
+      // exact drift once (72h enforced, 24h promised, for a week).
+      //
+      // ⚠️ A PRESS THAT CHANGED NOTHING IS NOT A SEND. `duplicate` means the
+      // server matched an EXISTING live request and charged nothing, so
+      // "Clips sent" would be the second telling of a story that happened
+      // once. It is still not an ERROR — the job really is with the editors,
+      // which is a different sentence, not a red one.
+      if (data.duplicate) {
+        toast.info(
+          sentTo
+            ? `These clips are already with ${sentTo}.`
+            : "These clips are already with your editor.",
+        );
+      } else {
+        toast.success(
+          `${sentTo ? `Clips sent to ${sentTo}.` : "Clips sent to your editor."} ${EDITOR_DELIVERY_PROMISE}`,
+        );
+      }
+      // ⛳ RE-READ THE JOB, LAST. The section this button sits in decides
+      // between "upload your clips" and "awaiting final video" from server
+      // state, and until this line nothing told it to look again: the owner
+      // could press send over and over because the uploader and the button
+      // simply stayed there. It runs on the duplicate arm too — that arm means
+      // a job IS out, which is precisely the state the card must show.
+      refreshAwaiting();
     } catch {
       setError("Network error. Try again.");
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }, [
     access.allowed,
-    access.hasAssignedEditor,
     access.editorName,
+    beforeHandOff,
     selected,
     selectedId,
+    toPool,
     ensurePostId,
     onUpdated,
     pending,
     postId,
+    refreshAwaiting,
     toast,
     videoIdToAttach,
   ]);
@@ -173,7 +341,8 @@ export function SendClipsToEditorButton({
   //     predicate in lib/posts/editor-hold.ts, which owns the editor round
   //     trip's relationship to the post lifecycle;
   //   · the access fetch has not landed yet — a one-tick flicker, not a state;
-  //   · no assigned editor, or auto-editing switched off (owner 2026-08-21 —
+  //   · no DESTINATION at all (no assigned editor and not pool-eligible), or
+  //     auto-editing switched off (owner 2026-08-21, narrowed 2026-08-27 —
   //     see the guard below, and lib/editor/send-clips-copy.ts).
   //
   // It is still NOT gated on `hasVideo`, and that stays. The owner's 2026-08-18
@@ -185,12 +354,18 @@ export function SendClipsToEditorButton({
   if (!canSendClipsToEditor({ status, creativePhase })) return null;
   if (access.status === "loading") return null;
 
-  // ⚠️ NO ASSIGNED EDITOR RENDERS NOTHING. Owner, 2026-08-21: *"make sure if
+  // ⚠️ NO DESTINATION RENDERS NOTHING. Owner, 2026-08-21: *"make sure if
   // theres no editors assigned to creators htey dont see a place to submit
   // clips for videos to be edited across all surfaces"*. This used to be a
   // DISABLED button carrying `SEND_CLIPS_NO_EDITOR_REASON` as visible text —
   // "dont see" makes that wrong, because a greyed control with a sentence
   // beside it is still seeing it.
+  //
+  // ⚠️ THE INPUT CHANGED ON 2026-08-27, THE RULE DID NOT. It reads the
+  // SERVER's `access.allowed` (`canUseEditing` — an assignment OR a
+  // pool-eligible plan) instead of `access.hasAssignedEditor`, because a
+  // pool-eligible creator with no assignment DOES have somewhere to send
+  // clips: Ripple's editors. Hiding is still the answer when there is nowhere.
   //
   // This is THE choke point for that instruction: the planner slide-out, the
   // Plan flow's clips step, /posts/[id] and the /editing submit panel all
@@ -201,7 +376,7 @@ export function SendClipsToEditorButton({
   //
   // It also covers the creator's own auto-editing switch, which used to be
   // checked one line above: `canSeeAutoEditingUi` is the AND of both.
-  if (!canSeeAutoEditingUi(access.hasAssignedEditor, access.autoEditingEnabled))
+  if (!canSeeAutoEditingUi(access.allowed, access.autoEditingEnabled))
     return null;
 
   // Only the has-no-clips-yet refusal can reach here now, and it still
@@ -212,19 +387,62 @@ export function SendClipsToEditorButton({
     hasVideo: hasVideo || panelHasAssets === true,
   });
   const disabled = pending || reason !== null;
-  const label = pending
+  /**
+   * ⛳ THE PRICE, ON THE CONTROL THAT SPENDS IT (owner, 2026-08-27: *"you need
+   * to mention the cost of editing in all these surfaces involvign sendign
+   * clips to be edited into a vieo, I dont see a credit cost for anythign
+   * right now in the ui"*, naming the *"post planner slideout when sending to
+   * editor"* among them).
+   *
+   * This is the SAME `EditRequest` charge `PostEditRequestPanel` has always
+   * put on its own button ("Send to editors · 4 credits"), and this rail is
+   * the one that carried no figure at all. So it is deliberately the same
+   * shape and the same separator rather than a second idiom, and it is on the
+   * LABEL rather than beside it so the row size gets it too: a planner table
+   * cell has no room for a sentence, and a cost that only exists on the wide
+   * surface is a cost half the presses never see.
+   *
+   * ⛔ READ, NEVER RESTATED. `editCostCredits` is `priceCredits("EDIT", 1)`
+   * resolved server-side from the versioned rate table
+   * (app/api/credits/balance/route.ts), and `credits()` is the shared
+   * pluraliser — a rate table may price an action at exactly 1, and
+   * "1 credits" reads as a bug to whoever sees it.
+   *
+   * Spec Q8 falls out of the `metered` narrowing: a creator outside the credit
+   * system, an ADMIN, an in-flight fetch and a failed one all leave `cost`
+   * null and the label exactly as it was.
+   *
+   * ═══ ⛔ ONLY THE POOL RAIL CHARGES — `toPool` GATES IT (fixed 2026-08-28) ══
+   * A NAMED editor is FREE: the org already employs them, and `PATCH
+   * /api/posts/[id]`'s HAND_OFF branch only mints an `EditRequest` (and only
+   * `createEditRequest` charges the 4 `EDIT` credits) when the destination is
+   * the `RIPPLE_POOL_TARGET` sentinel. Quoting the pool's price on "Send clips
+   * to Dana" invented a charge the server never takes — the most expensive
+   * kind of wrong number, because it talks a creator out of a free action.
+   * `components/posts/composer/BatchSendToEditorPanel.tsx` already gates its
+   * own cost line on the same `toPool`; this is that rule, on this rail.
+   */
+  const cost =
+    toPool && balance?.metered ? credits(balance.editCostCredits) : null;
+  const base = pending
     ? "Sending…"
-    : selected
-      ? sendClipsToEditorLabel(selected.name)
-      : access.label;
+    : toPool
+      ? sendClipsToEditorLabel(RIPPLE_POOL_LABEL)
+      : selected
+        ? sendClipsToEditorLabel(selected.name)
+        : access.label;
+  // Never on the in-flight label: "Sending… · 4 credits" reads as a second
+  // charge about to happen.
+  const label = cost && !pending ? `${base} · ${cost}` : base;
 
-  // ONE assigned editor is not a choice, it is friction: the button already
-  // carries their name. The picker appears only from two upwards. Zero is the
-  // untouched disabled control with its visible reason.
+  // ONE destination is not a choice, it is friction: the button already
+  // carries its name ("Send clips to Dana", "Send clips to Ripple editors").
+  // The picker appears only from two upwards. Zero cannot reach here — the
+  // guard above already returned null.
   const picker =
-    access.editors.length > 1 ? (
+    destinations.length > 1 ? (
       <label className="flex flex-col gap-1">
-        <span className="sr-only">Choose the editor</span>
+        <span className="sr-only">Choose where these clips go</span>
         <select
           value={selectedId ?? ""}
           disabled={pending}
@@ -233,9 +451,9 @@ export function SendClipsToEditorButton({
           data-testid="send-clips-editor-picker"
           className="min-h-8 rounded-md border border-themed bg-transparent px-2 py-1 text-xs text-themed disabled:opacity-50"
         >
-          {access.editors.map((e) => (
-            <option key={e.userId} value={e.userId}>
-              {e.name ?? "Your editor"}
+          {destinations.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.label}
             </option>
           ))}
         </select>
@@ -252,19 +470,43 @@ export function SendClipsToEditorButton({
           variant="secondary"
           disabled={disabled}
           title={reason ?? undefined}
+          aria-describedby={reason ? reasonId : undefined}
           onClick={() => void run()}
           data-testid="send-clips-to-editor"
         >
           <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden />
           {label}
         </Button>
-        {/* The reason is VISIBLE text, not only a `title`. A greyed control
-            with a tooltip is invisible on touch and to a screen reader that
-            never focuses a disabled button. */}
+        {/* WHAT THE CHARGE ACTUALLY IS, in a sentence, where there is room for
+            one. The label carries the figure on both sizes; this adds the two
+            things a bare number cannot say: WHEN it is taken, and that it
+            comes back if nobody picks the job up. That refund promise is real
+            and server-side, and it was traced before it was repeated here —
+            see components/credits/ActionCostNote.tsx.
+            ⛔ POOL RAIL ONLY, for the same reason the label's figure is —
+            "Costs 4 credits, taken when it is sent" is false on a NAMED
+            editor, who is free. See the `cost` docblock above. */}
+        {toPool && costNote ? <EditCostNote testId="send-clips-cost" /> : null}
+        {/* ── THE REFUSAL: OFF SCREEN, STILL ANNOUNCED ──────────────────────
+            Owner, 2026-08-31, from a screenshot: the grey sentence under this
+            button ("Attach your clips to this post first…") is gone.
+
+            It was there for a reason that has NOT gone away — a greyed control
+            with only a `title` is invisible on touch and to a screen reader
+            that never focuses a disabled button — so the sentence is kept in
+            the DOM as VISUALLY HIDDEN text and wired to the button with
+            `aria-describedby`. Assistive tech still reads it; nothing renders.
+            `title` stays on top of that for the pointer, because `title`
+            ALONE is exactly the failure this note used to name.
+
+            ⛔ Do not delete the span, and do not make `sendClipsRefusalReason`
+            return null: `disabled` above is `reason !== null`, so a null
+            reason ENABLES a button the server refuses. Only the pixels went. */}
         {reason ? (
           <span
+            id={reasonId}
             data-testid="send-clips-refusal-reason"
-            className="text-xs text-themed-dim"
+            className="sr-only"
           >
             {reason}
           </span>

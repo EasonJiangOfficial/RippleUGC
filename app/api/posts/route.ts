@@ -3,23 +3,36 @@
  * GET  /api/posts  — list all scheduled posts for the user
  */
 import { NextRequest, NextResponse } from "next/server";
+import {
+  EDIT_HOLD_REQUEST_SELECT,
+  EDIT_REQUEST_OPEN_STATUSES,
+} from "@/lib/posts/editor-hold";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
+import {
+  earliestScheduleMs,
+  leadTimeRefusal,
+  scheduleLeadTime,
+} from "@/lib/scheduling/lead-time";
+
 import { resolveActingUserId } from "@/lib/community";
 import {
   scopeRowAdmission,
   connectedAccountScopeWhere,
 } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
-import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import {
   isPostingPaused,
   POSTING_PAUSED_STATUS,
   postingPausedResponseBody,
 } from "@/lib/posting/maintenance";
-import type { PublishJobData } from "@/lib/queue";
-import { canCreatePost, incrementPostUsage, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import { canCreatePost, EFFECTIVE_PLAN_SELECT, type EffectivePlanUser } from "@/lib/plan";
+import {
+  unpaidTrialOverAt,
+  boostedBeyondTrialReason,
+  BOOSTED_BEYOND_TRIAL_CODE,
+} from "@/lib/trial-gate";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrlSafe } from "@/lib/media/safe-url";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
@@ -28,7 +41,6 @@ import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { TERMINAL_PHASES } from "@/lib/planner/creative-phase";
 import { comparePlannerWireOrder } from "@/lib/planner/wire-order";
 import { PLANNER_ROW_CAP, PLANNER_HIDDEN_HEADER } from "@/lib/planner/window";
-import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
 import { NEW_POST_REQUIRE_APPROVAL } from "@/lib/posts/new-post-defaults";
 import { notifyApprovalRequest } from "@/lib/messaging";
@@ -37,17 +49,84 @@ import {
   plannableCampaignWhere,
 } from "@/lib/campaigns/creator-scope";
 import { syncReviewLinkForPostSafe } from "@/lib/review-link/auto-mint";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   buildReviewLinkSurface,
   REVIEW_LINK_RAW_COLUMNS,
 } from "@/lib/review-link/surface";
 import { formatHandle } from "@/lib/platform-display";
+import { createScheduledPostRow } from "@/lib/scheduling/create";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
+import { effectivePlan } from "@/lib/plan";
+import { requireLinkedAccountCampaign } from "@/lib/posts/require-linked-account-campaign";
+import { CAMPAIGN_FULFILMENT } from "@/lib/plan/boosted-campaigns";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
+import { sameRailWhere } from "@/lib/connected-account/rails";
+import { railMismatchRefusal } from "@/lib/connected-account/rail-mismatch";
+import { isScheduleCreditsRefusedError } from "@/lib/scheduling/hooks";
+import { CREDIT_TX_OPTIONS } from "@/lib/credits/tx";
+import {
+  enqueueScheduledPublish,
+  ExternalSheetHandoffError,
+} from "@/lib/scheduling/enqueue";
+import {
+  MANAGED_FULFILMENT_SELECT,
+  type ManagedFulfilmentUser,
+} from "@/lib/va/managed-creator";
+import {
+  batchOperationKey,
+  beginBatchOperation,
+  claimBatchOperation,
+  readBatchOperation,
+  releaseBatchOperation,
+} from "@/lib/idempotency/batch-operations";
+import {
+  findBatchOperation,
+  isDuplicateBatchOperation,
+  recordBatchOperation,
+} from "@/lib/idempotency/batch-operation-record";
 
 const createSchema = z.object({
+  /**
+   * ⛳ THE BULK CALLER'S LOGICAL OPERATION ID (2026-08, Codex HIGH).
+   *
+   * `runBatchPost` calls this route once per video and used to have no way to
+   * say "this is the SAME video I already asked you to schedule". A response
+   * lost after the insert committed was reported as retryable, and the retry
+   * created a second `ScheduledPost` — with a second `PREMIUM_POST` debit,
+   * because `scheduledPostChargeKey` is derived from the NEW row's id.
+   *
+   * Together with `batchItemRef` this identifies the operation independently of
+   * anything the server minted, so a replay can be answered with the ORIGINAL
+   * post. Both are OPTIONAL: every single-post caller omits them and behaves
+   * exactly as before.
+   *
+   * Length-capped because they are opaque client strings used as a store key.
+   */
+  batchRunId: z.string().min(1).max(64).optional(),
+  /** The batch item's stable `ref`. Meaningless without `batchRunId`. */
+  batchItemRef: z.string().min(1).max(128).optional(),
   videoId: z.string().min(1),
   // Caption is optional — a post may be published with no caption at all
-  // (empty string allowed). Only the length ceiling is enforced.
-  description: z.string().max(2200),
+  // (empty string allowed). Only the length ceiling is enforced beyond the
+  // system-owned prefix below.
+  //
+  // ⛳ `[Tutorial] ` IS A SYSTEM-OWNED PREFIX HERE TOO (2026-08-14 — MONEY).
+  // `PATCH /api/posts/[id]` already 400s any request that introduces this
+  // prefix (route.ts, "the two sources cannot diverge") — it is what freezes
+  // a tutorial row (`isExistingTutorialPost`) against real publishing/charging
+  // and what `POST /api/tutorial/cleanup` reads to find legacy demo data to
+  // delete. This door had zero tutorial awareness: a creator could POST a
+  // brand-new premium, boosted-campaign post captioned "[Tutorial] …", get
+  // charged normally at creation (nothing in `recordScheduledPostsCreated`
+  // reads the description), and the row would then be frozen by PATCH's guard
+  // and deleted outright by cleanup — charged, then deleted, no refund. Same
+  // rule as PATCH, same message, so the prefix is system-owned at every door.
+  description: z.string().max(2200).refine(
+    (val) => !val.startsWith("[Tutorial] "),
+    { message: "Captions cannot start with \"[Tutorial] \" — that prefix is reserved for the onboarding demo." },
+  ),
   script: z.string().max(5000).optional(),
   scheduledAt: z.string().datetime(), // ISO 8601
   accountIds: z.array(z.string()).min(1, "Select at least one account"),
@@ -57,16 +136,49 @@ const createSchema = z.object({
     { message: "Maximum 5 hashtags allowed" }
   ),
   firstComment: z.string().max(2200).optional(),
-  recordWarmup: z.boolean().default(false),
-  // Per-post override: if false, skip pre/post warmup sessions for this
-  // post even when the connected account has autoWarmup=true. Defaults
-  // to true so existing behavior is preserved.
-  runWarmup: z.boolean().default(true),
+  // TOMBSTONE (2026-08-08): `recordWarmup` (record the bot's warmup session)
+  // and `runWarmup` (per-post opt-out of pre/post warmup) were accepted here.
+  // Both were dead — the composer hard-coded them to `false` — and both went
+  // with the in-app warmup product. UNKNOWN KEYS ARE IGNORED by this schema, so
+  // an old client that still posts them gets a 201, not a 400.
+  /**
+   * ⛳ THE FULFILMENT RAIL (owner, 2026-08-08). `false`/absent = the API rail
+   * (Post-for-Me): free on every plan, bounded only by
+   * `PLAN_LIMITS[plan].postsPerDay`. `true` = the PREMIUM rail: the partner
+   * warms the connected accounts up and posts by hand, for 0.5 credits per platform.
+   *
+   * ⚠️ DEFAULTS TO FALSE, AND THAT DEFAULT IS THE PRODUCT. The owner: *"I keep
+   * the normal api posting for all plans … then have OPTION to do the higher
+   * quality posting with warmup"*. Every existing client omits the field and
+   * therefore keeps posting free, which is exactly right.
+   *
+   * ⚠️ NOT A GRANT OF ANYTHING. An opt-in from a tier that cannot reach the
+   * partner (LITE/FREE/ADMIN), or on a service where the handoff Sheet is
+   * unconfigured, is silently DOWNGRADED to the API rail and not charged —
+   * `resolvePublishRouting` (lib/plan/publish-routing.ts) is the one place that
+   * decides, and both the destination and the charge read it.
+   *
+   * ⛳ THE CREATOR'S PER-POST RAIL CHOICE. THREE-STATE, AND OMITTING IT IS A
+   * REAL VALUE (owner 2026-08-29: *"for boosted camapigns they should be able
+   * to post normally with api or boosted, with boosted posting being defualt
+   * on toggle"*).
+   *
+   * ⚠️ `.optional()`, NEVER `.default(false)` — that default was correct only
+   * while the column was a pure stamp of `Campaign.fulfilment` and this field
+   * was ignored. Now that an explicit `false` exits the rail, a zod default of
+   * `false` would make EVERY existing client — none of which send this field —
+   * silently opt every boosted post onto the free API rail and stop the
+   * charge. Absent must keep meaning "follow the campaign"; `stampPremiumRail`
+   * resolves it with `?? true`.
+   *
+   * A client `true` on a normal campaign is still refused below.
+   */
+  premiumRail: z.boolean().optional(),
   /**
    * Override the minimum-future-time buffer. When true, the only floor
    * is the bare minimum BullMQ needs to pick up the job (~10 seconds).
    * Set by the "Post Now" UI affordance for users who want immediate
-   * publishing. Has no effect when warmup is required — warmup needs real
+   * publishing. Has no effect when approval is required — approval needs real
    * lead time and can't be skipped.
    */
   postNow: z.boolean().default(false),
@@ -163,6 +275,31 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // ⛔ NOT WHILE LOGGED IN AS SOMEBODY ELSE (admin "Log in as").
+  //
+  // THIS DOOR SPENDS. `origin: "CREATOR_API"` is in
+  // `CHARGEABLE_SCHEDULE_ORIGINS` (lib/scheduling/hooks.ts), so the row this
+  // handler inserts carries a real `PREMIUM_POST` debit against the CREATOR's
+  // balance, posted through `debitCreditsInTx` inside the same transaction.
+  // Under act-as that money moved with nothing on the post, the ledger row or
+  // any notification naming the admin — `CreditLedgerEntry` has no actor
+  // column — so the creator's only record of it is a balance that went down.
+  //
+  // ⚠️ THE LINE IS "DOES IT COST", NOT "IS IT A WRITE". `POST
+  // /api/posts/batch-plan` (plain, non-confirm) stays deliberately UNGUARDED
+  // and must: its rows land targetless and unenqueued and `BATCH_PLAN` is
+  // absent from `CHARGEABLE_SCHEDULE_ORIGINS`, so a support admin staging
+  // files spends nothing. Same for `POST /api/posts/draft`. That route's own
+  // docblock states the rule this follows: staging is a visible thing the
+  // admin just typed; spending is the creator's assent, and an admin cannot
+  // manufacture it.
+  //
+  // PATCH /api/posts/[id] carries the same guard for the same reason — it is
+  // where a free BATCH_PLAN/draft row's DEFERRED charge falls due, so guarding
+  // only this door would leave "create free, then promote" as the bypass.
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
+
   const rl = await checkRateLimit(`posts:${userId}`, { maxRequests: 30, windowSec: 60 });
   if (!rl.allowed) {
     return NextResponse.json({ error: "Too many requests. Please slow down." }, { status: 429 });
@@ -177,14 +314,53 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, recordWarmup, runWarmup, postNow, creatorRequireApproval } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, postNow, creatorRequireApproval, premiumRail, batchRunId, batchItemRef } = parsed.data;
+
+  // ═══ REPLAY OF A BATCH ITEM THAT ALREADY COMMITTED ════════════════════════
+  // Answered BEFORE any gate, any read and any write, so a retry of an item
+  // whose first attempt committed can never reach the insert — and therefore
+  // can never reach the debit. It is deliberately AFTER the rate limit: a 429
+  // is a pre-commit refusal and must stay freely retryable.
+  //
+  // ⚠️ THE KEY IS ONLY CLAIMED BY A COMMITTED CREATE (below), so a 402/403/404
+  // /409 leaves nothing behind and the creator can fix the cause and retry.
+  const batchOpKey =
+    batchRunId && batchItemRef
+      ? batchOperationKey("batch-post", userId!, batchRunId, batchItemRef)
+      : null;
+  /** The SAME identity, for the durable Postgres record. */
+  const batchOpId = batchOpKey
+    ? ({
+        flow: "batch-post" as const,
+        userId: userId!,
+        batchRunId,
+        ref: batchItemRef!,
+      })
+    : null;
+  if (batchOpKey && batchOpId) {
+    // Redis first (cheap, and the common case), then Postgres. The DB read is
+    // what answers a retry whose 15-minute lease already expired — the residual
+    // window lib/idempotency/batch-operations.ts documents and could not close.
+    const prior =
+      (await readBatchOperation(batchOpKey)) ??
+      (await findBatchOperation(batchOpId));
+    if (prior) {
+      // 200, not 201: nothing was created by THIS request. The body carries the
+      // original id, which is all `runBatchPost` reads — so the item reports as
+      // `planned` against the post that already exists.
+      return NextResponse.json(
+        { id: prior.postId, idempotentReplay: true },
+        { status: 200 },
+      );
+    }
+  }
   // `let` so Post Now can override it to "as soon as possible" below (the UI's
   // time picker is minute-granular, so without this Post Now waits for the next
   // whole-minute slot instead of publishing immediately).
   let scheduledDate = new Date(scheduledAt);
 
   // Sanity: must be in the future at all (more nuanced buffer check happens
-  // after campaign lookup, since warmup requirements affect it). Post Now is
+  // after campaign lookup, since approval requirements affect it). Post Now is
   // exempt — its time is overridden to now + the minimal buffer below, so the
   // client may legitimately send the current minute.
   if (!postNow && scheduledDate.getTime() <= Date.now()) {
@@ -194,6 +370,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // ⛳ THE ACCOUNTS GATE (owner, 2026-08-14) — see
+  // lib/posts/require-linked-account-campaign.ts. AFTER the batch-replay
+  // short-circuit above (a retry of an already-committed item must still
+  // return that item, never a fresh refusal) and BEFORE any other create
+  // precondition, same tier as the plan check right below.
+  const linkedAccountRefusal = await requireLinkedAccountCampaign(userId!);
+  if (linkedAccountRefusal) return linkedAccountRefusal;
+
   // Check plan limits
   const planCheck = await canCreatePost(userId!);
   if (!planCheck.allowed) {
@@ -202,8 +386,39 @@ export async function POST(req: NextRequest) {
 
   const planUser = await prisma.user.findUnique({
     where: { id: userId! },
-    select: EFFECTIVE_PLAN_SELECT,
+    // Both the effective PLAN (credit/limit checks) and roster MEMBERSHIP (the
+    // VA-grid snap) are read off this row — two different questions since spec
+    // Q17; see lib/va/managed-creator.ts.
+    select: { ...EFFECTIVE_PLAN_SELECT, ...MANAGED_FULFILMENT_SELECT } as const,
   });
+
+  /**
+   * ⛳ THE ROUTING DECISION, RESOLVED ONCE FOR THIS REQUEST.
+   *
+   * Read from ONE snapshot and then threaded — never re-derived — through the
+   * creation charge, the promotion seam's charge, the destination choice and
+   * the compensation refund. It is the `plan` field of every `ScheduleIntent`
+   * this handler builds.
+   *
+   * ⚠️ THREE INDEPENDENT READS USED TO ANSWER THE SAME QUESTION HERE, and with
+   * stable inputs they always agreed — which is exactly why the bug was silent.
+   * A plan or trial transition landing mid-request split them:
+   *
+   *   · creation charged on this snapshot's PRO/MAX and debited credits, then
+   *     `resolvePublishDestination` reloaded a lapsed FREE and sent the post to
+   *     the free API queue — paid for, not delivered, NOT REFUNDED;
+   *   · or the charge seam saw an ineligible plan and skipped the debit while a
+   *     later read saw an eligible one, putting the post on the paid partner
+   *     rail UNBILLED;
+   *   · or a downstream failure after charging left the refund re-reading a
+   *     downgraded plan and DECLINING TO REFUND.
+   *
+   * `null` means "no User row" and is deliberately the same sentinel both
+   * consumers already use (`intent.plan ?? loadEffectivePlan(…)` in
+   * lib/scheduling/hooks.ts): it falls back to a fail-CLOSED database read
+   * rather than silently skipping a charge.
+   */
+  const requestEffectivePlan = planUser ? effectivePlan(planUser) : null;
 
   // Verify the video belongs to the user
   const video = await prisma.video.findFirst({
@@ -247,6 +462,7 @@ export async function POST(req: NextRequest) {
     requireApproval: boolean;
     approvalMode: string;
     brand: { orgType: string } | null;
+    fulfilment: string;
   } | null = null;
   if (campaignId) {
     postCampaign = await prisma.campaign.findFirst({
@@ -261,6 +477,9 @@ export async function POST(req: NextRequest) {
         requireApproval: true,
         approvalMode: true,
         brand: { select: { orgType: true } },
+        // ⛳ THE BOOSTED-CAMPAIGN GATE (owner, 2026-08-12) — see the refusal
+        // right below.
+        fulfilment: true,
       },
     });
     // Dual-account F1: an `isCreatorEnabled` brand owner's session userId IS the
@@ -276,6 +495,66 @@ export async function POST(req: NextRequest) {
         { status: 404 },
       );
     }
+  }
+
+  // ⛳ THE BOOSTED-CAMPAIGN GATE (owner, 2026-08-12, verbatim): "premium posts
+  // are boosted posts from boosted campaigns enabled, if it's a normal
+  // campaign it shouldnt allow the premium boosted posting only the api
+  // posting". EXPLICIT REFUSAL, not the silent downgrade
+  // `resolvePublishRouting` performs internally — this is the fresh, creator-
+  // facing request `resolvePublishRouting`'s own docblock says must reject
+  // rather than downgrade, so a customer never believes they bought warmup
+  // and did not. No campaign at all ⇒ nothing backs a boost either.
+  const postCampaignBoosted = postCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+  // ⛳ THE CAMPAIGN GATES, THE CREATOR CHOOSES (owner 2026-08-29). This line
+  // read `= postCampaignBoosted` from 2026-08-15 to 2026-08-29, with the
+  // comment "the request body's per-post toggle does not decide the column —
+  // the campaign does". The owner reversed that half: a boosted deal now
+  // carries both rails. The campaign still GATES (a NORMAL deal can never be
+  // stamped true), and an ABSENT choice still follows the campaign, so nothing
+  // that does not send the field changes behaviour. Shared with the Drive
+  // worker so the two paths cannot disagree — see `stampPremiumRail`.
+  const stampedPremiumRail = stampPremiumRail(postCampaignBoosted, premiumRail);
+  if (premiumRail && !postCampaignBoosted) {
+    return NextResponse.json(
+      {
+        error:
+          "Premium posting is part of a boosted campaign. Boost this campaign, or " +
+          "turn off the real-device toggle to post on the normal API rail.",
+        code: "PREMIUM_REQUIRES_BOOSTED_CAMPAIGN",
+      },
+      { status: 400 },
+    );
+  }
+
+  // ⛳ THE TARGETS MUST BE ON THE STAMPED RAIL — see
+  // lib/connected-account/rail-mismatch.ts for why. `accounts` above is
+  // resolved by OWNERSHIP ONLY, so without this a boosted-stamped post could
+  // carry the creator's own API accounts (and a normal one the partner's
+  // handles). Asked of Postgres with `sameRailWhere` — the ONE predicate — so
+  // the token itself is never projected into this handler.
+  const onRailIds = new Set(
+    (
+      await prisma.connectedAccount.findMany({
+        where: {
+          id: { in: accountIds },
+          userId: userId!,
+          ...sameRailWhere(!stampedPremiumRail),
+        },
+        select: { id: true },
+      })
+    ).map((a) => a.id),
+  );
+  if (onRailIds.size !== accountIds.length) {
+    // MIXED refuses whole — silently dropping the off-rail half would publish
+    // to fewer places than the creator chose.
+    return NextResponse.json(
+      railMismatchRefusal(
+        stampedPremiumRail,
+        accounts.filter((a) => !onRailIds.has(a.id)),
+      ),
+      { status: 400 },
+    );
   }
 
   // Approval gate. TWO ways a post is HELD at PENDING_APPROVAL instead of
@@ -295,43 +574,93 @@ export async function POST(req: NextRequest) {
 
   // Buffer logic — needs 5 min only when something has to happen BEFORE the
   // scheduled time:
-  //   - Pre-post warmup (any selected account with autoWarmup + cookies on a
-  //     warmup-eligible platform AND runWarmup=true for this post)
   //   - Approval: a held post that's later approved publishes via a 5-min
   //     buffer, so reserve the lead time up front and ignore postNow.
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
-  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
-  const needsLeadTime = willRunWarmup || needsApproval;
+  const needsLeadTime = needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
-  // no warmup requirement, since warmup needs real lead time and can't
+  // no lead-time requirement, since approval needs real lead time and can't
   // be skipped. The UI should disable the Post Now checkbox in that case.
-  let minBufferMs: number;
-  let minBufferLabel: string;
-  if (needsLeadTime) {
-    minBufferMs = 5 * 60 * 1000;
-    minBufferLabel = "5 minutes";
-  } else if (postNow) {
-    minBufferMs = 10 * 1000;
-    minBufferLabel = "10 seconds";
-  } else {
-    minBufferMs = 30 * 1000;
-    minBufferLabel = "30 seconds";
-  }
+  //
+  // ⚠️ BOOSTED OVERRIDES ALL THREE (owner, 2026-08-31): a boosted post is
+  // posted BY HAND by a partner off the Google Sheet, so it needs 3 hours of
+  // lead time and "Post Now" is not a thing that can be honoured on that rail.
+  // The ladder itself now lives in `lib/scheduling/lead-time.ts` so this route,
+  // PATCH /api/posts/[id], the batch door and the two compose surfaces all read
+  // ONE constant. Do not re-inline it here.
+  const lead = scheduleLeadTime({
+    boosted: stampedPremiumRail,
+    needsApproval: needsLeadTime,
+    postNow,
+  });
+  const minBufferMs = lead.ms;
   // Post Now = publish as soon as BullMQ can pick the job up. The time picker is
   // minute-granular, so the UI rounds "now" up to the next whole minute (up to
   // ~60s away) — overriding to now + the minimal buffer makes it genuinely
-  // immediate. Only when no lead time is required (warmup/approval can't be
+  // immediate. Only when no lead time is required (approval can't be
   // skipped). This also means the early "must be in the future" sanity check
   // never blocks Post Now even if the client sends the current minute.
-  if (postNow && !needsLeadTime) {
+  // ⚠️ NOT on the boosted rail — there `minBufferMs` is 3 hours, and silently
+  // rewriting the creator's time three hours forward is exactly the "silently
+  // rewrite it" behaviour the ruling forbids. Boosted falls through to the
+  // refusal below, which NAMES the earliest time it would accept.
+  if (postNow && !needsLeadTime && !stampedPremiumRail) {
     scheduledDate = new Date(Date.now() + minBufferMs);
   }
 
   if (scheduledDate.getTime() - Date.now() < minBufferMs) {
+    const nowMs = Date.now();
     return NextResponse.json(
-      { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
+      {
+        error: leadTimeRefusal(lead, nowMs),
+        code: stampedPremiumRail ? "BOOSTED_MIN_LEAD_TIME" : undefined,
+        // The instant, so a browser can re-say it in the creator's own zone.
+        earliestAt: new Date(earliestScheduleMs(lead, nowMs)).toISOString(),
+      },
       { status: 400 }
+    );
+  }
+
+  // ═══ ⛳ BOOSTED MAY NOT BE BOOKED PAST THE TRIAL (owner, 2026-09-06) ══════
+  //
+  // Verbatim: *"for boosted posting it should know if a person is scheudlign a
+  // post outside of their trial period and prevent them from doing that"*.
+  //
+  // ⛔ THE RULING IS SCOPED TO BOOSTED AND SO IS THIS GATE. A trialing creator
+  // may still PLAN ordinary API posts as far ahead as they like — refusing
+  // those would break the planner for every trial account, and the owner did
+  // not ask for it. An ordinary post booked past the trial is handled at the
+  // OTHER end by the same rule: the worker pauses it instead of publishing
+  // (lib/posts/trial-hold.ts). Boosted is refused at the door instead because
+  // it is the rail that spends the partner's money and the creator's credits.
+  //
+  // ⛳ IT SITS DIRECTLY AFTER THE LEAD-TIME REFUSAL AND BEFORE EVERY WRITE.
+  // `scheduledDate` is FINAL here — the Post Now override ~15 lines up has
+  // already run — so this judges the instant that would actually be stored, not
+  // the one the client sent. Nothing below has been created or charged yet.
+  //
+  // ⛳ AND IT COSTS NO QUERY: `planUser` is the EFFECTIVE_PLAN_SELECT row read
+  // once at the top of this handler, which already carries all four columns
+  // `unpaidTrialOverAt` reads.
+  //
+  // A creator with NO trial (a subscriber, an ADMIN, a team seat) short-
+  // circuits FALSE on the predicate's own first lines and never reaches this.
+  if (
+    stampedPremiumRail &&
+    planUser &&
+    unpaidTrialOverAt(planUser, scheduledDate)
+  ) {
+    return NextResponse.json(
+      {
+        error: boostedBeyondTrialReason(),
+        code: BOOSTED_BEYOND_TRIAL_CODE,
+        upgradeRequired: true,
+        // The instant, so the browser can say the date in the creator's own
+        // zone — see `boostedBeyondTrialReason`'s note on why we name none.
+        trialEndsAt: planUser.trialEndsAt?.toISOString(),
+      },
+      { status: 403 },
     );
   }
 
@@ -408,7 +737,9 @@ export async function POST(req: NextRequest) {
       description,
       ...(script ? { script } : {}),
       scheduledAt,
-      recordWarmup,
+      // ⛳ STAMP THE RAIL FROM THE CAMPAIGN (worker shape, no folder).
+      // The 3-hour freeze reads this column, not live fulfilment.
+      premiumRail: stampedPremiumRail,
       status: initialStatus,
       // Explicit sortOrder so new posts never inherit the 0 sentinel
       // from the column default — see lib/planner/sort-order.ts. New
@@ -474,14 +805,196 @@ export async function POST(req: NextRequest) {
     campaign: true,
     user: { select: { name: true, email: true } },
   } as const;
+  // Row creation goes through the shared scheduling layer
+  // (lib/scheduling/create.ts) — the one chokepoint every ScheduledPost
+  // creator now shares. The payload, the client (`prisma` or the managed-snap
+  // `tx`) and the `include` are all unchanged, so the row written and the
+  // shape returned are identical to before.
+  //
+  // On the managed path this runs INSIDE createManagedUltraPost's
+  // advisory-locked snap transaction.
+  //
+  // ⚠️ `db` IS PASSED AS `intent.tx` — that is what makes the 1-credit POST
+  // charge (owner spec Q1/Q3) commit with the row instead of beside it. The
+  // charge is posted by lib/scheduling/hooks.ts through `debitCreditsInTx`, so
+  // an insufficient balance throws and the insert unwinds with it: there is no
+  // half-created post to reconcile and no unbilled post to find later.
+  // `plan` is the EFFECTIVE plan, never the stored column — a lapsed trial
+  // still STORES `MAX` (see lib/plan.ts:150), and metering those users would
+  // charge people the product treats as FREE.
   const createScheduledPost = (
     db: typeof prisma | Prisma.TransactionClient,
     scheduledAt: Date,
-  ) => db.scheduledPost.create({ data: buildCreateData(scheduledAt), include: createInclude });
+  ) =>
+    createScheduledPostRow(
+      {
+        origin: "CREATOR_API",
+        userId: userId!,
+        campaignId: campaignId ?? null,
+        hasVideo: true,
+        hasTargets: accounts.length > 0,
+        // ⛳ PER-PLATFORM PRICING (2026-08-12): PREMIUM_POST now costs 1 credit
+        // PER PLATFORM TARGET, not a flat charge — see lib/credits/rates.ts v3
+        // and ScheduleIntent.targetCount's docblock. `accounts` is exactly the
+        // set of PostTarget rows this create writes (see `targets: { create:
+        // accounts.map(...) }` above), so its length IS the unit count.
+        targetCount: accounts.length,
+        willPublish: !needsApproval,
+        // The rail decides the CHARGE as well as the destination — one
+        // predicate, `resolvePublishRouting`, read by both. Passing it here is
+        // what makes an opted-in post cost `accounts.length` credits and an
+        // API-rail post cost nothing.
+        premiumRail: stampedPremiumRail,
+        // ⛳ THE CAMPAIGN GATE, RESOLVED ONCE, ABOVE. Threaded so the charge
+        // (recordScheduledPostsCreated) and the destination
+        // (resolvePublishDestination, via enqueueScheduledPublish below) read
+        // the identical answer this request's own 400 refusal already used —
+        // never a second, independently-timed read.
+        campaignBoosted: postCampaignBoosted,
+        tx: db,
+        plan: requestEffectivePlan,
+      },
+      async () => {
+        const created = await db.scheduledPost.create({
+          data: buildCreateData(scheduledAt),
+          include: createInclude,
+        });
+        // ⛳ THE DURABLE IDENTITY, IN THE SAME TRANSACTION AS THE ROW AND ITS
+        // DEBIT. A duplicate raises P2002 here and unwinds BOTH — Postgres
+        // refuses the second post, rather than a code path remembering to. This
+        // is what closes the window the Redis lease could not: a process that
+        // died after committing and before claiming leaves this row behind, so
+        // the retry finds it however long it takes.
+        if (batchOpId) {
+          await recordBatchOperation(db, batchOpId, { postId: created.id });
+        }
+        return created;
+      },
+    );
 
-  const post = await createScheduledPost(prisma, scheduledDate);
+  // ⛳ TAKE THE OPERATION KEY, IMMEDIATELY BEFORE THE FIRST WRITE.
+  //
+  // Not at the top of the handler: every refusal above this line (a 400 on the
+  // schedule time, a 403 plan cap, a 404 account, a 409) is a pre-commit refusal
+  // and must leave the key free so the creator can fix the cause and retry. Not
+  // after the commit either — that was the defect. `SET NX` is what makes two
+  // CONCURRENT submits of the same `(batchRunId, ref)` resolve to ONE row; the
+  // replay read at the top of the handler cannot, because both attempts pass it.
+  const opClaim = batchOpKey ? await beginBatchOperation(batchOpKey) : null;
+  if (opClaim?.state === "replay") {
+    return NextResponse.json(
+      { id: opClaim.result.postId, idempotentReplay: true },
+      { status: 200 },
+    );
+  }
+  if (opClaim?.state === "in-flight") {
+    // Another attempt is mid-write and may already have committed. 409 rather
+    // than a fabricated success: there is no id to hand back, and retrying is
+    // safe — it resolves to the replay above once the other attempt finishes.
+    return NextResponse.json(
+      {
+        error: "This post is already being created. Give it a moment, then retry.",
+        reason: "in-flight",
+      },
+      { status: 409 },
+    );
+  }
+  const opToken = opClaim?.state === "claimed" ? opClaim.token : null;
+  /** Give the key back — ONLY on a path that proves nothing was committed. */
+  const releaseOpKey = async () => {
+    if (batchOpKey && opToken) await releaseBatchOperation(batchOpKey, opToken);
+  };
 
-  await incrementPostUsage(userId!);
+  let post: Awaited<ReturnType<typeof createScheduledPost>>;
+  try {
+    // ⚠️ WRAPPED IN A TRANSACTION *ONLY* SO THE DEBIT AND THE DURABLE CLAIM
+    // HAVE ONE TO JOIN. The insert itself is a single statement with a nested
+    // `targets.create`, which Postgres already runs atomically — this adds no
+    // atomicity to the row. What it adds is a handle: `intent.tx` is what lets
+    // lib/scheduling/hooks.ts post the charge through `debitCreditsInTx` in the
+    // SAME transaction, and it is what makes the `BatchOperation` P2002 unwind
+    // the post instead of leaving an orphan row behind.
+    //
+    // Explicit non-default timings (CREDIT_TX_OPTIONS) because this transaction
+    // takes the per-account advisory lock and can genuinely queue behind another
+    // writer on the same balance; Prisma's 2s/5s defaults are not sized for that.
+    post = await prisma.$transaction(
+      (tx) => createScheduledPost(tx, scheduledDate),
+      CREDIT_TX_OPTIONS,
+    );
+  } catch (err) {
+    // ── THE DURABLE CONSTRAINT FIRED: THIS ITEM ALREADY COMMITTED ─────────
+    // Checked FIRST, because it is the one throw that proves the opposite of a
+    // failure. The unique index on (userId, flow, batchRunId, ref) rejected the
+    // insert, so the whole transaction — post AND debit — rolled back and the
+    // ORIGINAL post is still there. Answer with it, exactly as the replay above
+    // would have if the Redis lease had survived.
+    //
+    // ⛔ AND DO NOT RELEASE THE KEY HERE. A row exists; handing the lease back
+    // would invite a retry that races this same constraint again.
+    if (batchOpId && isDuplicateBatchOperation(err)) {
+      const prior = await findBatchOperation(batchOpId);
+      if (prior) {
+        return NextResponse.json(
+          { id: prior.postId, idempotentReplay: true },
+          { status: 200 },
+        );
+      }
+      // The index fired but the row is unreadable — do not fabricate a success.
+      // 409 keeps it retryable, and the retry resolves to the replay above.
+      return NextResponse.json(
+        {
+          error: "This post was already created. Refresh, then retry if it is missing.",
+          reason: "in-flight",
+        },
+        { status: 409 },
+      );
+    }
+    // A credit refusal is an ORDINARY, EXPECTED outcome, not a server fault, so
+    // it gets 402 and the exact numbers the upsell needs. The debit and the
+    // insert shared a transaction and both unwound, so this is a
+    // proven-nothing-committed path and the key goes back — a creator who tops
+    // up must be able to retry the same batch item.
+    if (isScheduleCreditsRefusedError(err)) {
+      await releaseOpKey();
+      return NextResponse.json(
+        {
+          error: err.message,
+          reason: err.reason,
+          requiredCredits: err.requiredCredits,
+          balanceCredits: err.balanceCredits,
+          shortfallCredits: err.shortfallCredits,
+          buyCreditsUrl: "/pricing",
+        },
+        { status: 402 },
+      );
+    }
+    // ⛔ AND THE UNKNOWN FAILURE IS NOT RELEASED, DELIBERATELY. A throw that is
+    // not the typed refusal is not proof the transaction rolled back — and a
+    // wrongly-released key turns the next Retry into a second post with a second
+    // debit. Holding the lease costs the creator a wait (PENDING_TTL_SECONDS),
+    // which is the recoverable side of the trade.
+    throw err;
+  }
+
+  // ⛳ CLAIM THE OPERATION — the row and its debit are committed, so from here
+  // on a replay must be answered with THIS post rather than a second one. Done
+  // immediately after the create and before any of the non-fatal tail below
+  // (enqueue, review link), because every one of those can throw and the
+  // creator's retry must not become a duplicate. Best-effort by construction:
+  // `claimBatchOperation` never throws, it logs.
+  if (batchOpKey) await claimBatchOperation(batchOpKey, { postId: post.id });
+
+  // ⚠️ NO TRIAL-POST INCREMENT HERE (2026-08-13). `incrementPostUsage(userId!)`
+  // used to sit on this line. The trial budget is now a COUNT of posts that
+  // ACTUALLY PUBLISHED (lib/trial-posts.ts) — creating a post spends nothing,
+  // because a post created here may never go out. `canCreatePost` above is what
+  // refuses the sixth.
+
+  // Set ONLY by the D3 branch below — a truthful, Q10-safe note that the post
+  // exists but its schedule is unconfirmed. Null on every ordinary create, so
+  // the response body is byte-identical to before for every non-handoff post.
+  let scheduleWarning: string | null = null;
 
   // Enqueue jobs after post creation — failures here shouldn't return 500
   // since the post is already saved in the database.
@@ -523,48 +1036,113 @@ export async function POST(req: NextRequest) {
         status: POSTING_PAUSED_STATUS,
       });
     } else {
-      const jobId = `post-${post.id}-${Date.now()}`;
-      await prisma.scheduledPost.update({
-        where: { id: post.id },
-        data: { publishJobId: jobId },
+      // ⛳ THE DESTINATION SEAM, NOT A RAW ENQUEUE (restored in the V2 merge).
+      // This block briefly minted the `publish-post` job inline again —
+      // `prisma.scheduledPost.update({ publishJobId })` + `postQueue.add(...)`
+      // — while the file kept importing `enqueueScheduledPublish`, describing
+      // it two comments above, and catching its `ExternalSheetHandoffError`
+      // below. That is defect D2 re-opened: a post spec Q4 routes to the staff
+      // Sheet auto-published to the platforms anyway, and the D3 catch branch
+      // was unreachable. `enqueueScheduledPublish` mints the versioned
+      // publishJobId, persists it, charges once and enqueues — see
+      // lib/scheduling/enqueue.ts.
+      await enqueueScheduledPublish({
+        postId: post.id,
+        scheduledAt: scheduledDate,
+        intent: {
+          origin: "CREATOR_API",
+          userId: userId!,
+          campaignId: campaignId ?? null,
+          hasVideo: true,
+          hasTargets: accounts.length > 0,
+          // Matches the creation charge's unit count — see the comment there.
+          // This call replay-acks the same idempotency key when already
+          // charged, but must still resolve to a positive integer.
+          targetCount: accounts.length,
+          willPublish: true,
+          premiumRail: stampedPremiumRail,
+          // ⛳ THE SAME CAMPAIGN DECISION THE CREATION CHARGE WAS POSTED
+          // AGAINST — see the comment on the `createScheduledPostRow` intent
+          // above.
+          campaignBoosted: postCampaignBoosted,
+          // ⛳ THE SAME DECISION THE CREATION CHARGE WAS POSTED AGAINST, so the
+          // promotion seam and `resolvePublishDestination` cannot each reload
+          // it and disagree with the debit above.
+          plan: requestEffectivePlan,
+        },
       });
-      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: post.id } satisfies PublishJobData,
-        { delay: delayMs, jobId }
-      );
 
-      // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
-      // than that). Tells the user to warm up the accounts this post targets.
-      await enqueuePostReminder(post.id, scheduledDate);
-
+      // ⛔ NO `enqueuePostReminder` HERE — `enqueueScheduledPublish` ALREADY
+      // SENT IT. The merge restored the destination seam above but left
+      // production's own reminder call standing beside it, so every creator
+      // post enqueued TWO warm-up reminders and got the notification twice.
+      // The seam's docblock lists that exact call as one of the five steps it
+      // absorbed from this file; re-adding it here re-opens the duplicate.
     }
 
-    // Warmup is enqueued by the publish worker (the SINGLE authoritative
-    // enqueue site — worker/index.ts), which runs the pre-post warmup right
-    // before publishing (blocking until it finishes) and the post-post warmup
-    // right after. The worker gates that on `post.warmupScheduled`, so this
-    // route's only warmup responsibility is to RECORD the per-post decision:
-    // set the flag true iff warmup is wanted (per-post runWarmup override on)
-    // AND at least one selected account is warmup-eligible (autoWarmup +
-    // cookies on a browser-bot platform). YouTube is API-only, never warms up.
-    //
-    // This single flag is the end-to-end gate: runWarmup=false leaves it
-    // false (no warmup anywhere), and the "Cancel warmup" button / cancel
-    // paths clear it (so the worker skips warmup too). It also drives the
-    // "Cancel warmup" button visibility in the planner slideout.
-    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
-
-    if (willScheduleWarmup) {
-      await prisma.scheduledPost.update({
-        where: { id: post.id },
-        data: { warmupScheduled: true },
-      });
-    }
+    // TOMBSTONE (2026-08-08): this route used to RECORD the per-post warmup
+    // decision by stamping `ScheduledPost.warmupScheduled` (true iff the
+    // per-post `runWarmup` override was on AND at least one selected account was
+    // warmup-eligible). That column, the flag, and the publish worker's
+    // warmup-enqueue site are all gone with the in-app warmup product.
   } catch (queueErr) {
-    // Post was created — queue/warmup failures are non-fatal
-    console.error("[posts] Failed to enqueue jobs (post was still created):", queueErr);
+    // ── D3: THE STAFF-SHEET HANDOFF FAILURE IS NOT AN ORDINARY QUEUE BLIP ────
+    //
+    // `ExternalSheetHandoffError` (lib/scheduling/enqueue.ts) had ZERO catchers
+    // anywhere in the repo: it fell into this generic branch, which logs
+    // "queue/warmup failures are non-fatal" and returns 201 with a fully normal
+    // post body. That sentence is TRUE of a Redis blip — the overdue sweep heals
+    // it — and FALSE of this error. The row is `SHEET_PENDING`: excluded from
+    // every recovery sweep, blocked at the worker, and absent from the Sheet.
+    // The creator was told their post was scheduled and it was not going out.
+    //
+    // What is honest to say, and no more. Spec Q10 is explicit that "the
+    // customer is never told a human is involved", so the response must NOT
+    // mention staff, a sheet, or a fulfilment queue — the trade Q10 made was
+    // customer-facing silence IN EXCHANGE FOR internal alerting, and this branch
+    // pays both halves: a loud, kind-tagged operator alert, and a truthful
+    // customer-facing warning that the schedule is unconfirmed.
+    //
+    // STILL 201, deliberately. The post EXISTS, the credit was already refunded
+    // by `enqueueScheduledPublish`, and the row is durably parked in a state
+    // `recoverPendingSheetHandoffs` (lib/sheets/handoff-recovery.ts) retries and
+    // alerts on. A 500 would tell the creator to re-create a post that is
+    // already there, which is how you get duplicates.
+    if (queueErr instanceof ExternalSheetHandoffError) {
+      console.error(
+        `[posts] staff-Sheet handoff FAILED for post ${queueErr.postId} ` +
+          `(${queueErr.kind})` +
+          (queueErr.missing.length > 0 ? ` missing: ${queueErr.missing.join(", ")}` : "") +
+          `: ${queueErr.message} — the post is SHEET_PENDING and will NOT ` +
+          `auto-publish; the handoff recovery sweep owns it from here.`,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.API_POSTS_CREATE,
+        code: ALERT_CODES.SHEET_HANDOFF_PENDING_STALE,
+        message:
+          `A scheduled post could not be handed to the staff Sheet (${queueErr.kind}). ` +
+          `It is marked SHEET_PENDING: it will NOT auto-publish and no human has ` +
+          `been shown it yet.`,
+        context: {
+          postId: queueErr.postId,
+          kind: queueErr.kind,
+          missing: [...queueErr.missing],
+        },
+        entityType: "ScheduledPost",
+        entityId: queueErr.postId,
+      });
+      // Flagged rather than returned here: the review-link mint + the campaign
+      // money serialisation below still have to run, and duplicating that tail
+      // inside a catch is how the two responses drift apart.
+      scheduleWarning =
+        "This post was saved, but we could not confirm its publishing " +
+        "schedule. Our team has been alerted and it will be retried " +
+        "automatically. Please check back before its scheduled time.";
+    } else {
+      // Post was created — queue/warmup failures are non-fatal
+      console.error("[posts] Failed to enqueue jobs (post was still created):", queueErr);
+    }
   }
 
   // ATTACH PATH 1 of 7 — creator direct upload, row born WITH a video.
@@ -591,7 +1169,11 @@ export async function POST(req: NextRequest) {
     // null — but stripping the raw link columns makes that a structural
     // guarantee rather than an ordering coincidence. The token reaches a client
     // only as the derived `reviewLink` URL on the post-detail GET.
-    { ...serializedPost, ...REVIEW_LINK_RAW_COLUMNS },
+    {
+      ...serializedPost,
+      ...REVIEW_LINK_RAW_COLUMNS,
+      ...(scheduleWarning ? { scheduleWarning } : {}),
+    },
     { status: 201 },
   );
   } catch (err: unknown) {
@@ -639,12 +1221,31 @@ export async function GET(req: NextRequest) {
     ...(status ? { status: status as typeof validStatuses[number] } : {}),
     // Hide soft-cancelled empty auto-shells (user dismissed today's slot).
     // Legit cancelled posts with video/content still list normally.
+    //
+    // ⛳ AND NEVER A ROW THAT IS OUT AT AN EDITOR. The Plan flow mints its
+    // planner row lazily and sends the clips off BEFORE the caption, platform
+    // and schedule steps are answered, so an abandoned flow leaves a row that
+    // matches every column above. It was dismissable as an empty slot and then
+    // hidden here forever, while `EditRequest` held 4 charged EDIT credits
+    // pointing at it. `plannedEditRequests` is the same fact
+    // `isAutoGeneratedShell` reads (lib/planner/orphan-filter.ts) — one rule,
+    // spelled here in Prisma because this hide is a query, not a predicate.
     NOT: {
       status: "CANCELLED",
       videoId: null,
       targets: { none: {} },
       description: "",
       creativePhase: "NOT_STARTED",
+      plannedEditRequests: { none: {} },
+      // ⛳ AND NEVER A ROW WHOSE HASHTAGS SOMEBODY TYPED. The composer now
+      // autosaves the caption step as it is typed, and hashtags are the one
+      // field it can save that no other arm here reads — a row carrying only
+      // them was still a disposable shell. `null` is exact rather than
+      // approximate: neither `POST /api/posts/draft` nor `ensureDailyRows`
+      // writes this column, so every real shell has it NULL. Same rule as
+      // `isAutoGeneratedShell`'s `hashtags` arm (lib/planner/orphan-filter.ts)
+      // — the two are a pair and must be changed together.
+      hashtags: null,
     },
   };
 
@@ -686,6 +1287,35 @@ export async function GET(req: NextRequest) {
           select: { id: true, platform: true, username: true },
         },
       },
+    },
+    /**
+     * ⛳ IS THIS ROW OUT AT AN EDITOR? One `take: 1` per row, projected to the
+     * boolean `atEditors` below.
+     *
+     * The Plan flow sends the clips off from the CLIPS step — before caption,
+     * platforms and schedule are answered — and a hand-off to Ripple's editor
+     * pool deliberately leaves `creativePhase` alone (the pool has no worker
+     * that reads `ScheduledPost`, see the HAND_OFF branch of
+     * `PATCH /api/posts/[id]`). So a creator who abandons the flow there had a
+     * row that said nothing at all about the 4 EDIT credits it had just cost.
+     * A named-editor hand-off says it through `creativePhase: EDITING`; this
+     * is the same sentence for the pool rail, and it is a READ, so no
+     * lifecycle, no hold, and nothing to unwind on a cancel.
+     *
+     * Status literals rather than the `EDIT_REQUEST_STATUS` map for the same
+     * reason `lib/editor/videos.ts` uses one: this file must not pull the
+     * editing domain module in for a `where`.
+     */
+    plannedEditRequests: {
+      // ⛳ WAS A FOURTH HAND-WRITTEN COPY OF THE OPEN PAIR. It is now the
+      // exported constant, because this list also feeds the review-link gate
+      // below (reason 3 of the editor hold) and a publish decision must not
+      // depend on a literal that can drift. `EDIT_HOLD_REQUEST_SELECT` carries
+      // `status`, which the old `select: { id: true }` did not — without it
+      // `hasOpenPaidEditRequest` reads `undefined` and fails open.
+      where: { status: { in: [...EDIT_REQUEST_OPEN_STATUSES] } },
+      select: EDIT_HOLD_REQUEST_SELECT,
+      take: 1,
     },
   } satisfies Prisma.ScheduledPostInclude;
 
@@ -860,6 +1490,15 @@ export async function GET(req: NextRequest) {
       trendingFormat: post.trendingFormatId
         ? (formatById.get(post.trendingFormatId) ?? null)
         : null,
+      /**
+       * TRUE while this row has a live `EditRequest` (AVAILABLE or CLAIMED) —
+       * see `plannedEditRequests` in `plannerInclude`. The planner renders it
+       * as "With editors" so a row whose clips are out at Ripple's pool says
+       * so before its plan is finished. The relation itself is dropped from
+       * the wire: the planner needs the FACT, not the request ids.
+       */
+      atEditors: (post.plannedEditRequests?.length ?? 0) > 0,
+      plannedEditRequests: undefined,
       // The planner row's affordance. `null` means "this row may not have a
       // public link at all" (no video, or a kill switch) OR "you are viewing
       // somebody else's planner" — the row renders nothing in both cases.
@@ -871,6 +1510,7 @@ export async function GET(req: NextRequest) {
             ownerLinksDisabled,
             creativePhase: post.creativePhase,
             editedVideoId: post.editedVideoId,
+            plannedEditRequests: post.plannedEditRequests,
             reviewPublicId: post.reviewPublicId,
             reviewLinkExpiresAt: post.reviewLinkExpiresAt,
             reviewLinkRevokedAt: post.reviewLinkRevokedAt,

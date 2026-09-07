@@ -20,7 +20,7 @@ import {
 } from "@/lib/inspiration/thumbnail-proxy";
 import { timeAgo } from "@/lib/relative-time";
 import { SectionHeader } from "./SectionHeader";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
 import { CopyLinkButton } from "./CopyLinkButton";
@@ -31,7 +31,15 @@ import { formatCompact } from "./format";
 import { trendingThumbType, type TrendingItem } from "./trending-item";
 import { formatHandle } from "@/lib/platform-display";
 
-const PAGE_SIZE = 10;
+/**
+ * Owner, 2026-08-28: *"make the load limit for this section on the inspo page
+ * 8 vids"*. This constant is the ONLY thing that decides how many tiles the
+ * section shows at a time — `/api/inspiration/trending` returns the whole
+ * velocity-ranked feed (capped server-side, default 24) and paging is done
+ * here, so the number is not enforced twice. It also matches the skeleton
+ * grid's `count={8}`, so the loading state is now the same size as the feed.
+ */
+const PAGE_SIZE = 8;
 
 
 type RecencyRange = "daily" | "weekly" | "all";
@@ -132,8 +140,11 @@ export function TrendingNowSection({
       aria-labelledby="trending-now-heading"
     >
       {/* Owner, 2026-08 ("remove live feed and video counter"): no eyebrow and
-          no "N videos" pill. The description line stays — he asked about the
-          mini text above the title, not the supporting copy under it. */}
+          no "N videos" pill.
+          ⛔ AND NO `description` since 2026-08-31 — the owner screenshotted this
+          block captioned *"remove this subtext"*. The heading carries it. The
+          grid / skeleton / <EmptyState> below always fills the block, so the
+          heading is never left over blank space. Do not put one back. */}
       <SectionHeader
         icon={Flame}
         accent="orange"
@@ -142,7 +153,6 @@ export function TrendingNowSection({
             Trending <em>now</em>
           </>
         }
-        description="The fastest-moving videos from popular creators, ranked by views per hour and weighted for recency."
       />
 
       <div
@@ -183,7 +193,6 @@ export function TrendingNowSection({
       ) : items.length === 0 ? (
         <EmptyState
           icon={Flame}
-          pulsing
           title={
             selectedNicheName
               ? `No popular-creator trends in ${selectedNicheName} yet`

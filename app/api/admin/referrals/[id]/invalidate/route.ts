@@ -13,7 +13,7 @@ const bodySchema = z.object({
 type Params = { params: Promise<{ id: string }> };
 
 export async function POST(req: NextRequest, { params }: Params) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:referrals");
   if (error) return error;
 
   const { id } = await params;

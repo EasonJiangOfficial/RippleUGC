@@ -56,7 +56,11 @@ vi.mock("@/components/layout/WorkspaceShell", () => ({
 import VaLayout from "../layout";
 
 describe("VaLayout", () => {
-  it("renders WorkspaceShell with students section, Dashboard, and Overall", () => {
+  // TOMBSTONE (2026-08-08): this also asserted an "Overall" nav link to
+  // `/va/overall`. That page — and `/va/today`, the warmup runsheet that was the
+  // VA HOME — rendered nothing but `WarmupTask` / `VaWarmupTask` rows and went
+  // with the in-app warmup product. `/va/approvals` is the VA home now.
+  it("renders WorkspaceShell with students section, Approvals (home) and Dashboard", () => {
     render(
       <VaLayout>
         <div>child</div>
@@ -68,14 +72,17 @@ describe("VaLayout", () => {
       "VA",
     );
     expect(screen.getByText("Your students")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute(
+      "href",
+      "/va/approvals",
+    );
     expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
       "href",
       "/va/dashboard",
     );
-    expect(screen.getByRole("link", { name: "Overall" })).toHaveAttribute(
-      "href",
-      "/va/overall",
-    );
+    // The deleted warmup surfaces must not come back as nav entries.
+    expect(screen.queryByRole("link", { name: "Today" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Overall" })).toBeNull();
     expect(screen.getByText("child")).toBeInTheDocument();
   });
 });

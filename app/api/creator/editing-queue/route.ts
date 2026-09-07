@@ -22,7 +22,11 @@ import { resolveActingUserId } from "@/lib/community/acting-user";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { resolveSendClipsAccess } from "@/lib/editor/editing-access";
 import { resolveEditingPageAccess } from "@/lib/editor/editing-page-access";
-import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+import {
+  EDITOR_HOLD_PHASE,
+  EDIT_REQUEST_OPEN_STATUSES,
+  OPEN_PAID_EDIT_REQUEST_WHERE,
+} from "@/lib/posts/editor-hold";
 import {
   resolveEditingState,
   type CreatorEditingState,
@@ -129,8 +133,8 @@ export async function GET() {
   // TWO access reads, because they answer two different questions and merging
   // them is the defect this route was corrected for.
   //
-  //   `resolveEditingPageAccess` — MAY THEY OPEN THIS PAGE. Any creator in an
-  //       org that employs an editor, assigned or not (owner, 2026-08-19).
+  //   `resolveEditingPageAccess` — MAY THEY OPEN THIS PAGE. An assigned
+  //       editor, a pool-eligible plan, or a job in flight (owner, 2026-08-27).
   //       `visible` drives BOTH the page guard and the sidebar row, which reads
   //       this exact field, so the row and the page cannot disagree.
   //
@@ -173,6 +177,21 @@ export async function GET() {
         { editorState: { not: "NOT_STARTED" } },
         { editorDeliveredAt: { not: null } },
         { editRevisionCount: { gt: 0 } },
+        // ⛳ A LIVE EditRequest ON THIS ROW — editing-intake-09.
+        //
+        // The pool rail writes NOTHING to `ScheduledPost`: the HAND_OFF arm
+        // returns early and leaves the row FILMING, and `batch-plan` leaves it
+        // NOT_STARTED with the material on `EditRequestAsset` rather than
+        // `PostEditAsset`. Every arm above reads a post column, so the five
+        // rows a batch planned with `autoEdit` (20 credits) were not on this
+        // page at all. This arm is what fetches them; `resolveEditingState`
+        // below is what names them.
+        //
+        // `OPEN_PAID_EDIT_REQUEST_WHERE` is the SAME frozen predicate the
+        // publish hold uses (lib/posts/editor-hold.ts) — reused rather than
+        // respelled, so "the job is still out" cannot mean one thing to the
+        // publish gate and another to the creator's board.
+        OPEN_PAID_EDIT_REQUEST_WHERE,
       ],
     },
     // NEWEST first. It was `asc` when the read could only return live rows;
@@ -216,6 +235,13 @@ export async function GET() {
       editAssets: { select: { kind: true } },
       editClaimDueAt: true,
       editDeliveryDueAt: true,
+      // editing-intake-09. `take: 1` because the question is boolean — is a
+      // paid job still out on this row — not "how many".
+      plannedEditRequests: {
+        where: { status: { in: [...EDIT_REQUEST_OPEN_STATUSES] } },
+        select: { id: true },
+        take: 1,
+      },
       // At most one break is OPEN per post (partial unique index). Taking one
       // row is the whole question: is this post paused right now.
       editBreaks: { where: { endedAt: null }, select: { id: true }, take: 1 },
@@ -291,6 +317,8 @@ export async function GET() {
     const state = resolveEditingState({
       ...p,
       editAssetCount: p._count.editAssets,
+      // editing-intake-09 — the one editing fact that is not a post column.
+      hasLivePoolRequest: p.plannedEditRequests.length > 0,
     });
     if (state) rows.push(toRow(p, state));
   }
@@ -300,6 +328,10 @@ export async function GET() {
     editorName: access.editorName,
     // What the page needs to know to offer the ASK instead of the hand-off.
     hasAssignedEditor: access.hasAssignedEditor,
+    // ⚠️ AND WHETHER RIPPLE'S POOL IS A DESTINATION (owner, 2026-08-27).
+    // Without it the page would show "ask your org for an editor" to a Pro
+    // creator who can already send work to Ripple's editors today.
+    poolEligible: access.poolEligible,
     orgs: pageAccess.orgs,
     rows,
   });

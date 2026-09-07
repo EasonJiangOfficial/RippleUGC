@@ -206,12 +206,12 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
       body: { ok: true, status: "SENT", reconciling: true },
     });
 
-    expect(await screen.findByText("Sent to Wise — confirming")).toBeInTheDocument();
+    expect(await screen.findByText("Sent to Wise, confirming")).toBeInTheDocument();
     // The confident-success copy must be absent — this is the whole point of G15.
     expect(screen.queryByText("Payout sent!")).not.toBeInTheDocument();
     // The informational (not success) toast fired.
     expect(
-      await screen.findByText("Sent to Wise — confirming payout"),
+      await screen.findByText("Sent to Wise, confirming payout"),
     ).toBeInTheDocument();
   });
 
@@ -227,7 +227,7 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
     expect(
       await screen.findByText("Recorded on your payment ledger"),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Sent to Wise — confirming")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sent to Wise, confirming")).not.toBeInTheDocument();
   });
 
   it("non-2xx payout error → send-error, never the reconciling or success outcome", async () => {
@@ -237,7 +237,7 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
     });
 
     expect(await screen.findByText("Wise upstream exploded")).toBeInTheDocument();
-    expect(screen.queryByText("Sent to Wise — confirming")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sent to Wise, confirming")).not.toBeInTheDocument();
     expect(screen.queryByText("Payout sent!")).not.toBeInTheDocument();
   });
 });
@@ -252,6 +252,19 @@ describe("PayNowModal — G15 reconciling send outcome", () => {
 // provider isn't working). The button therefore led to a page with no PayPal
 // control on it: a dead end at the end of a money flow. Wise keeps its CTA,
 // because the Wise connect row is genuinely there.
+//
+// UPDATED (H4): the Wise CTA was a `<Link href="/brand/settings#integrations">`.
+// `/brand/settings` is a server redirect to `/settings` and drops the fragment,
+// and no `#integrations` anchor exists anywhere — a dead end.
+//
+// UPDATED AGAIN (H4 verify): re-pointing that Link at
+// `/brand/payments#brand-funding-source` did not fix it either, because
+// app/brand/payments/page.tsx is the ONLY place PayNowModal is mounted — the
+// CTA navigated to the page it was already on and left this full-viewport
+// overlay covering the destination. It is now a BUTTON that closes the modal
+// and scrolls to `#brand-funding-source`, so the test drives the click and
+// asserts both halves instead of reading an href string (an href assertion is
+// exactly what let the same dead end survive a fix).
 // ───────────────────────────────────────────────────────────────────────────
 describe("PayNowModal — missing integration has no dead-end CTA", () => {
   const LIVE: PayNowPaymentRecord = {
@@ -283,11 +296,11 @@ describe("PayNowModal — missing integration has no dead-end CTA", () => {
     );
   }
 
-  function renderModal() {
+  function renderModal(onClose: () => void = vi.fn()) {
     render(
       <ToastProvider>
         <ToastWrapper />
-        <PayNowModal payment={LIVE} onClose={vi.fn()} onPaid={vi.fn()} />
+        <PayNowModal payment={LIVE} onClose={onClose} onPaid={vi.fn()} />
       </ToastProvider>,
     );
   }
@@ -300,20 +313,180 @@ describe("PayNowModal — missing integration has no dead-end CTA", () => {
     // The dead-end CTA is gone.
     expect(screen.queryByRole("button", { name: /Connect PayPal/i })).not.toBeInTheDocument();
     expect(
+      document.querySelector('a[href="/brand/payments#brand-funding-source"]'),
+    ).toBeNull();
+    expect(
       document.querySelector('a[href="/brand/settings#integrations"]'),
     ).toBeNull();
     // And it names the resolution that actually exists.
     expect(screen.getByText(/switch their payout method to Wise/i)).toBeInTheDocument();
   });
 
-  it("WISE: keeps its Connect CTA — that control really is on the settings page", async () => {
+  it("WISE: its Connect CTA CLOSES the modal and scrolls to the funding card it covers", async () => {
     stubDisconnected("WISE");
-    renderModal();
+    const onClose = vi.fn();
+    // The real anchor, as app/brand/payments/page.tsx renders it around
+    // BrandFundingSection. jsdom has no scrollIntoView, so it is stubbed here.
+    const anchor = document.createElement("div");
+    anchor.id = "brand-funding-source";
+    const scrollIntoView = vi.fn();
+    (anchor as unknown as { scrollIntoView: () => void }).scrollIntoView =
+      scrollIntoView;
+    document.body.appendChild(anchor);
+
+    renderModal(onClose);
 
     expect(await screen.findByText("Wise not connected")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Connect Wise/i })).toBeInTheDocument();
+    const cta = screen.getByRole("button", { name: /Connect Wise/i });
+    // ⛔ NOT A LINK. A link here navigates to the page the modal is mounted on.
+    expect(cta.closest("a")).toBeNull();
+
+    fireEvent.click(cta);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    anchor.remove();
+  });
+});
+
+describe("PayNowModal — Remind creator is a real send", () => {
+  const PENDING: PayNowPaymentRecord = {
+    ...BASE,
+    status: "PENDING",
+    creator: { id: "cr-1", name: "Alice Creator", email: "alice@x.test" },
+    campaign: { id: "camp-1", name: "UGC Program" },
+    deletedCreatorName: null,
+    deletedCreatorEmail: null,
+  };
+
+  function stubNoPayoutInfo(remind?: { status: number; body: unknown }) {
+    const jsonRes = (status: number, body: unknown): Response =>
+      ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => body,
+      }) as unknown as Response;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/payout-info")) {
+        return Promise.resolve(jsonRes(404, { error: "not found" }));
+      }
+      if (url.includes("/remind")) {
+        return Promise.resolve(
+          jsonRes(remind?.status ?? 200, remind?.body ?? { ok: true, deduped: false }),
+        );
+      }
+      return Promise.resolve(jsonRes(200, {}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("POSTs /remind and toasts Reminder sent", async () => {
+    const fetchMock = stubNoPayoutInfo();
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal payment={PENDING} onClose={vi.fn()} onPaid={vi.fn()} />
+      </ToastProvider>,
+    );
+    const btn = await screen.findByRole("button", { name: /Remind creator/i });
+    fireEvent.click(btn);
+    expect(await screen.findByText("Reminder sent")).toBeInTheDocument();
+    const remindCall = fetchMock.mock.calls.find(([input]) =>
+      String(input).includes("/api/brand/payments/pay-1/remind"),
+    );
+    expect(remindCall).toBeTruthy();
+    expect(remindCall![1]).toEqual(
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "PAYMENT" }),
+      }),
+    );
+  });
+
+  it("double-click while in flight sends ONE request", async () => {
+    let resolveRemind: ((value: Response) => void) | undefined;
+    const jsonRes = (status: number, body: unknown): Response =>
+      ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => body,
+      }) as unknown as Response;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/payout-info")) {
+        return Promise.resolve(jsonRes(404, { error: "not found" }));
+      }
+      if (url.includes("/remind")) {
+        return new Promise<Response>((resolve) => {
+          resolveRemind = resolve;
+        });
+      }
+      return Promise.resolve(jsonRes(200, {}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal payment={PENDING} onClose={vi.fn()} onPaid={vi.fn()} />
+      </ToastProvider>,
+    );
+    const btn = await screen.findByRole("button", { name: /Remind creator/i });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/remind"))).toHaveLength(1);
+    resolveRemind!(jsonRes(200, { ok: true, deduped: false }));
+    expect(await screen.findByText("Reminder sent")).toBeInTheDocument();
+  });
+
+  it("already paid — no fetch, error toast", async () => {
+    const fetchMock = stubNoPayoutInfo();
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal
+          payment={{ ...PENDING, status: "SENT" }}
+          onClose={vi.fn()}
+          onPaid={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+    const btn = await screen.findByRole("button", { name: /Remind creator/i });
+    fireEvent.click(btn);
+    expect(await screen.findByText("This payment is already paid.")).toBeInTheDocument();
     expect(
-      document.querySelector('a[href="/brand/settings#integrations"]'),
-    ).not.toBeNull();
+      fetchMock.mock.calls.some(([input]) => String(input).includes("/remind")),
+    ).toBe(false);
+  });
+
+  it("no creator — no fetch, error toast", async () => {
+    const fetchMock = stubNoPayoutInfo();
+    render(
+      <ToastProvider>
+        <ToastWrapper />
+        <PayNowModal
+          payment={{
+            ...PENDING,
+            creatorId: "",
+            creator: null,
+            deletedCreatorName: "Gone",
+            deletedCreatorEmail: null,
+          }}
+          onClose={vi.fn()}
+          onPaid={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+    const btn = await screen.findByRole("button", { name: /Remind creator/i });
+    fireEvent.click(btn);
+    expect(
+      await screen.findByText("This payment has no creator to remind."),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input).includes("/remind")),
+    ).toBe(false);
   });
 });

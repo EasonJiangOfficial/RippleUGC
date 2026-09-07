@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
+import { guardAdminImpersonation } from "@/lib/admin/impersonation";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { toNum, toNumOrNull } from "@/lib/money";
@@ -227,6 +228,10 @@ export async function PATCH(req: NextRequest) {
   const brand = await requireBrandSession();
   if (brand.error) return brand.error;
   const brandId = brand.brandId;
+
+  // This writes the brand's program-campaign pay config — real money.
+  const guarded = await guardAdminImpersonation();
+  if (guarded) return guarded;
 
   const brandCheck = await loadOrgType(brandId);
   if (brandCheck instanceof NextResponse) return brandCheck;

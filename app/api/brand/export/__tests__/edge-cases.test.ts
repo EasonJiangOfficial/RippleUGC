@@ -1,12 +1,12 @@
 /**
  * Edge case tests for CSV export logic.
  *
- * Imports the real escapeCSV/buildCSV from app/api/brand/export/route.ts
- * (exported for exactly this purpose) instead of a local copy, so these
- * tests can't drift from the actual implementation.
+ * Imports the real escapeCSV/buildCSV from lib/finances/csv.ts (the module
+ * app/api/brand/export/route.ts itself imports from) instead of a local
+ * copy, so these tests can't drift from the actual implementation.
  */
 import { describe, it, expect } from "vitest";
-import { escapeCSV, buildCSV } from "@/app/api/brand/export/route";
+import { escapeCSV, buildCSV } from "@/lib/finances/csv";
 
 // ─── Tests ─────────────────────────────────────────────────────────────────
 

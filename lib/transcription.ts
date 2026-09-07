@@ -587,7 +587,7 @@ export async function transcribeFromMedia(
   // internally — never throws.
   await saveCachedTranscript(video.postUrl, transcript, referenceType, videoId);
 
-  // The measurement that sizes the client's poll cadence in
+  // The measurement that sizes TRANSCRIBE_POLL_SCHEDULE_MS in
   // components/posts/useReferenceTranscript.ts. Keep the shape stable — it is
   // grep-able as `[transcribe] timing`.
   console.log(

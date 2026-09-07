@@ -4,9 +4,23 @@
  * Sticky filter bar for the alerts pages — status (unread/all), group
  * (all/wins/needs-attention), creator, and a "Clear All" reset. Collapses to
  * a toggleable panel below 640px (the segmented controls don't fit).
+ *
+ * V2.1: the segmented buttons borrow `ui/Tabs`' exported `tabClass` so there is
+ * exactly ONE segmented look in the app — but NOT its `role="tablist"` /
+ * `role="tab"` semantics. These are filters over one list, not tabs switching
+ * panels; `role="group"` + `aria-pressed` is the correct pattern and is what
+ * the page's tests drive.
+ *
+ * V2.2 typography: every control in this bar — segmented buttons, the creator
+ * select, "Clear All" and the mobile "Filters" disclosure — is sentence case at
+ * `text-control` (12px). The segmented pair used to render "ALL | UNREAD" in
+ * all-caps, which read as a heading and competed with the page title it sits
+ * under. A filter is a control, not a label; caps stay on the quiet section
+ * labels ("WINS 1", "NEEDS ATTENTION 2") where they belong.
  */
 import { useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
+import { tabClass } from "@/components/ui/Tabs";
 import { cn } from "@/lib/utils";
 
 export interface AlertsFilters {
@@ -47,7 +61,7 @@ function Segmented<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex items-center gap-0.5 rounded-lg border border-themed p-0.5"
+      className="inline-flex divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]"
     >
       {options.map((o) => (
         <button
@@ -118,7 +132,7 @@ export function AlertsFilterBar({
         <button
           type="button"
           onClick={() => onChange({ ...DEFAULT_ALERTS_FILTERS })}
-          className="text-xs font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
+          className="text-control text-[var(--link)] transition-colors duration-state ease-state hover:underline"
         >
           Clear All
         </button>
@@ -137,7 +151,7 @@ export function AlertsFilterBar({
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((p) => !p)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted"
+          className="inline-flex h-8 items-center gap-1.5 border border-[var(--border-strong)] px-2.5 text-control text-themed-muted"
         >
           <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
           Filters

@@ -7,7 +7,14 @@
  * component serving two audiences is exactly the shape this repo keeps breaking:
  * a predicate written for one caller, later read by two.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, it, expect } from "vitest";
+import {
+  CREATOR_EDITING_STATES,
+  CREATOR_EDITING_STATE_META,
+} from "@/components/creator-editing/editing-queue-format";
 import {
   DEFAULT_JOB_SORT,
   countNeedsViewer,
@@ -265,10 +272,53 @@ describe("tint and progress", () => {
     ).toBe("active");
   });
 
-  it("greens the row only for the person who has to review it", () => {
+  it("tints the row only for the person who has to act on it", () => {
     const row = job({ state: "DELIVERED", editorDeliveredAt: ago(HOUR) });
-    expect(jobTint(row, "CREATOR", NOW)).toBe("review");
+    // ⚠️ WAS `"review"`, A GREEN RAIL, UNTIL 2026-09-01. The creator's
+    // DELIVERED badge moved to amber that day and the green rail under it made
+    // the row say "settled" in the signal a reader takes in FIRST. There is no
+    // green tint any more; see the JobTint doc in lib/editing/jobs-list.ts.
+    expect(jobTint(row, "CREATOR", NOW)).toBe("active");
     expect(jobTint(row, "EDITOR", NOW)).toBe("none");
+  });
+
+  /**
+   * THE RAIL FOLLOWS THE BADGE, AND NOTHING MAY SEPARATE THEM AGAIN.
+   *
+   * This is the drift the repo keeps rediscovering: two modules decide one
+   * row's appearance — `CREATOR_EDITING_STATE_META` picks the word and its
+   * hue, `jobTint` picks the rail — and a change to either alone desynced
+   * them. So the rule is asserted across both rather than inside one.
+   *
+   * The rule: amber badge ⇒ tinted row; green badge ⇒ no tint, because a
+   * settled row needs no rail at all and green is now reserved for settled.
+   */
+  it("pins every creator badge hue to the rail under it", () => {
+    for (const state of CREATOR_EDITING_STATES) {
+      const tone = CREATOR_EDITING_STATE_META[state].tone;
+      const tint = jobTint(job({ state }), "CREATOR", NOW);
+      if (tone.includes("--color-warning")) {
+        expect.soft(`${state}:${tint}`).toBe(`${state}:active`);
+      }
+      if (tone.includes("--color-success")) {
+        expect.soft(`${state}:${tint}`).toBe(`${state}:none`);
+      }
+    }
+  });
+
+  it("leaves no green token in the tint table the component draws from", () => {
+    // `JobTint` no longer HAS a green member, so this catches the other half:
+    // somebody quietly repainting the surviving `active` row/rail green.
+    const src = readFileSync(
+      join(process.cwd(), "components/editing/EditingJobsList.tsx"),
+      "utf8",
+    );
+    const table = src.slice(
+      src.indexOf("const TINT: Record<JobTint"),
+      src.indexOf("const CHIP_BASE"),
+    );
+    expect(table).toContain("--color-warning");
+    expect(table).not.toContain("--color-success");
   });
 
   it("walks the four real steps of one round trip", () => {

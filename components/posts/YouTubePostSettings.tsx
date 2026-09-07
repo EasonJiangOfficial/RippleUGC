@@ -150,16 +150,40 @@ export function YouTubePostSettings({
             maxLength={TITLE_MAX_LEN + 20 /* allow overrun so the warning shows */}
             onChange={(e) => update({ title: e.target.value })}
             placeholder="Video title for YouTube"
-            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[var(--color-primary)]"
+            aria-invalid={titleMissing || titleTooLong}
+            aria-required="true"
+            /* ⛳ THE DANGER BORDER SURVIVES FOCUS, and that is deliberate.
+               It is now the ONLY thing at this field that says "not filled
+               in", so letting `focus:border-[var(--color-primary)]` repaint it
+               blue the moment the creator clicks in would hide the refusal in
+               exactly the state they are most likely to look at it. */
+            className={`w-full bg-transparent border rounded-lg px-3 py-2 text-sm focus:outline-none ${
+              titleMissing || titleTooLong
+                ? "border-[var(--color-danger)] focus:border-[var(--color-danger)]"
+                : "border-themed focus:border-[var(--color-primary)]"
+            }`}
             data-testid={`youtube-title-${accountId}`}
           />
+          {/* ⛔ THE EMPTY-TITLE SENTENCE IS GONE, THE REFUSAL IS NOT.
+              Owner, 2026-08-31, screenshotting "Title is required.":
+              *"remove the subtext"*. It read as subtext because it WAS eager
+              hint text, not an error state: `titleMissing` is just
+              `title.trim() === ""`, so it rendered on a field nobody had
+              touched yet, before any submit.
+
+              What actually refuses a submit is untouched and still speaks:
+              `isYouTubeSettingsValid` gates the schedule handler, which
+              toasts *"YouTube @handle: please fill in title + visibility
+              before scheduling."* At the field, refusal now shows as a danger
+              border plus `aria-invalid` / `aria-required`, and the label keeps
+              its `*`. The too-long message stays written out because it
+              carries a number the border cannot ("YouTube allows 100
+              characters"), and it can only appear after real typing. */}
           <div className="flex items-center justify-between mt-1">
             <span className="text-xs text-themed-dim">
-              {titleMissing
-                ? "Title is required."
-                : titleTooLong
-                  ? "Title is too long. YouTube allows 100 characters."
-                  : ""}
+              {!titleMissing && titleTooLong
+                ? "Title is too long. YouTube allows 100 characters."
+                : ""}
             </span>
             <span
               className={`text-xs ${

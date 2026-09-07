@@ -110,7 +110,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       setCopiedId(link.id);
       armTimeout(() => setCopiedId((c) => (c === link.id ? null : c)), 2000);
     } catch {
-      setError("Could not copy — select and copy the link manually.");
+      setError("Could not copy. Select and copy the link manually.");
     }
   };
 
@@ -133,14 +133,15 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
         <select
           value={role}
           onChange={(e) => setRole(e.target.value)}
-          className="glass-input h-10 cursor-pointer px-3 text-sm"
+          className="glass-input h-9 cursor-pointer px-3 text-body"
+          aria-label="Invite link role"
         >
           <option value="MANAGER">Manager</option>
           <option value="EDITOR">Editor</option>
           <option value="VA">VA</option>
         </select>
         <Button size="sm" onClick={generate} isLoading={busy} disabled={busy}>
-          <Link2 className="mr-1.5 h-4 w-4" />
+          <Link2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
           Generate link
         </Button>
       </div>
@@ -150,15 +151,15 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
       )}
 
       {links.length === 0 ? (
-        <p className="text-xs text-themed-muted">
+        <p className="text-body-sm text-themed-muted">
           No active links yet. Generate one above.
         </p>
       ) : (
-        <div className="space-y-2">
+        <div className="divide-y divide-[var(--hairline)] border-y border-[var(--hairline)]">
           {links.map((link) => (
             <div
               key={link.id}
-              className="flex flex-col gap-2 rounded-lg surface-secondary p-3 sm:flex-row sm:items-center"
+              className="flex flex-col gap-2 px-2 py-3 transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] sm:flex-row sm:items-center"
             >
               <span className="rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] px-2.5 py-1 text-xs font-semibold text-[var(--color-primary)]">
                 {ROLE_LABEL[link.role] ?? link.role}
@@ -167,10 +168,10 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                 readOnly
                 value={link.url}
                 onFocus={(e) => e.currentTarget.select()}
-                className="glass-input h-9 min-w-0 flex-1 px-2 text-xs text-themed"
+                className="glass-input h-9 min-w-0 flex-1 px-2 font-mono text-mono-data text-themed"
               />
               <div className="flex items-center gap-2">
-                <span className="whitespace-nowrap text-xs text-themed-muted">
+                <span className="nums whitespace-nowrap font-mono text-mono-data text-themed-muted">
                   {link.useCount}
                   {link.maxUses != null ? `/${link.maxUses}` : ""} used
                 </span>
@@ -199,7 +200,7 @@ export function ShareableInviteLink({ apiBase }: { apiBase: string }) {
                 </button>
               </div>
               {link.expiresAt && (
-                <span className="text-xs text-themed-dim">
+                <span className="nums font-mono text-mono-data text-themed-dim">
                   Expires{" "}
                   {new Date(link.expiresAt).toLocaleDateString("en-US", {
                     month: "short",

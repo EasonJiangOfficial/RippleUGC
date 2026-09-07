@@ -542,22 +542,58 @@ export async function runInspirationRefreshJob(
     // A permanently-failing creator therefore still stamps and rotates out.
     orderBy: { lastScrapedAt: { sort: "asc", nulls: "first" } },
     take: cap,
-    select: { id: true, username: true, platform: true },
+    // `lastScrapedAt` is selected for the same-day skip below, not just the
+    // ordering — see the dedup comment at the enqueue loop.
+    select: { id: true, username: true, platform: true, lastScrapedAt: true },
   });
 
+  // ── SAME-DAY DEDUP: the ROW is the record, the jobId is only the backstop ──
+  //
   // Date-keyed jobId (PR-A item 7): a UTC date key instead of Date.now() so
-  // BullMQ's jobId dedupe actually dedupes a same-day re-fired tick (e.g. a
-  // catch-up run after a missed hourly tick) against an already-queued job
-  // for the same creator. If the queue's removeOnComplete setting keeps
-  // completed jobs around for the day, a same-day re-fire becomes a no-op —
-  // that is the DESIRED semantics here (never double-queue the same creator
-  // on the same UTC day), not a bug.
-  const dateKey = utcDateKey(new Date());
+  // BullMQ's jobId dedupe dedupes a same-day re-fired tick (e.g. a catch-up
+  // run after a missed hourly tick) against an already-queued job for the
+  // same creator. Never double-queuing a creator on the same UTC day is the
+  // DESIRED semantics.
+  //
+  // ⚠️ THAT ID ALONE CANNOT CARRY IT. `scrapeQueue` sets
+  // `removeOnComplete: { count: 200 }` (lib/queue.ts) — a BOUNDED retention
+  // window, not a durable record. Past 200 completions in a UTC day the
+  // oldest `daily-<id>-<dateKey>` keys are EVICTED, `add()` stops being a
+  // no-op, and a later tick re-queues creators it already scraped today:
+  // doubled metered RapidAPI spend with no signal. Harmless below ~200
+  // creators/day and silently wrong above it, which is the worst shape a cost
+  // guard can have. Reconciling the two numbers just moves the line.
+  //
+  // So the dedup key lives where it is durable — on the ROW. Every TERMINAL
+  // scrape path stamps `lastScrapedAt` (the enumeration in the orderBy
+  // comment above; the rotation's fairness ordering already depends on that
+  // same invariant), so "scraped today" is a fact in Postgres that no
+  // retention window can evict. The jobId stays exactly as it was: it still
+  // collapses a re-fire against a job that is queued-but-not-yet-run, which
+  // is the one case the row cannot answer because nothing has stamped it yet.
+  //
+  // The two deliberate NON-stamping paths (bulk budget deferral, the 402
+  // rethrow) keep their rotation priority through this skip too — unstamped
+  // reads as "not scraped today", so they stay eligible, exactly as before.
+  const now = new Date();
+  const dateKey = utcDateKey(now);
+  let queued = 0;
+  let skippedSameDay = 0;
   for (const creator of creators) {
+    if (creator.lastScrapedAt && isSameUtcDay(creator.lastScrapedAt, now)) {
+      skippedSameDay += 1;
+      continue;
+    }
     await scrapeQueue.add(
       `daily-${creator.id}`,
       { creatorId: creator.id },
       { jobId: `daily-${creator.id}-${dateKey}` },
+    );
+    queued += 1;
+  }
+  if (skippedSameDay > 0) {
+    console.log(
+      `[inspiration-rotation] Skipped ${skippedSameDay} creator(s) already scraped on ${dateKey}`,
     );
   }
 
@@ -622,7 +658,12 @@ export async function runInspirationRefreshJob(
     }
   }
 
-  return creators.length;
+  // What was actually ENQUEUED, not what was selected — the caller prints this
+  // as "Queued N creators" into the heartbeat, and a same-day skip is not a
+  // queued creator. Saturation above deliberately still measures the
+  // SELECTION (`creators.length`): the cap is consumed by the query, not by
+  // how many of its rows turned out to still need work.
+  return queued;
 }
 
 /**

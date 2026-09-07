@@ -12,20 +12,47 @@
  * Every state below is reached by driving the REAL controls (the file input,
  * Continue, Plan). Nothing is hand-fed, so a screenshot proves the interaction
  * produces the state rather than that a fixture renders.
+ *
+ * ═══ REPOINTED 2026-08-26 ══════════════════════════════════════════════════
+ * This harness was written against a DRAFT `BatchPlanPanel` that took a single
+ * `gate={{ remainingPostsToday }}` prop and REFUSED an over-cap batch on the
+ * source screen. The panel that actually ships takes `allowance`
+ * (`{ limit, remaining }`), and it WARNS on the plan screen instead of
+ * refusing. The three harness gate names are unchanged and still mean the same
+ * three situations; only the prop they are expressed in moved:
+ *
+ *   "ready"   remainingPostsToday: null → { limit: null, remaining: null }
+ *             Uncapped (ADMIN). `null` meant "no ceiling" in both shapes, and
+ *             the panel's `remaining !== null` read is what makes it uncapped.
+ *   "loading" gate: null            → allowance: null
+ *             The read has not landed. Identical in both shapes, and the panel
+ *             deliberately renders NO cap line rather than inventing "0 left".
+ *   "capped"  remainingPostsToday: 2 → { limit: 40, remaining: 2 }
+ *             Two posts left. `remaining` carries the whole old meaning; the
+ *             `limit` is NEW because the shipped sentence quotes the ceiling
+ *             too, and 40 is the lowest real `PLAN_LIMITS[*].postsPerDay`, the
+ *             only plan on which "2 left" is an ordinary afternoon.
+ *
+ * `editGate` and `autoEditGate` are pinned to `null` rather than left
+ * undefined: undefined makes the panel FETCH them, and a harness route must
+ * never talk to a live endpoint. `null` is "unknown", which fails the auto-edit
+ * toggle closed — correct here, since none of these scenarios flips it (the
+ * auto-edit worlds are `BatchPlanHarness`'s job).
  */
 import { useMemo } from "react";
 
 import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
-import type { BatchPlanGate } from "@/lib/planner/batch-plan";
 import type { BatchRunDeps } from "@/lib/planner/batch-plan-run";
 
 export type HarnessGate = "ready" | "loading" | "capped";
 export type HarnessRun = "ok" | "slow" | "fail" | "partial";
 
-const GATES: Record<HarnessGate, BatchPlanGate | null> = {
-  ready: { remainingPostsToday: null },
+type Allowance = { limit: number | null; remaining: number | null } | null;
+
+const ALLOWANCES: Record<HarnessGate, Allowance> = {
+  ready: { limit: null, remaining: null },
   loading: null,
-  capped: { remainingPostsToday: 2 },
+  capped: { limit: 40, remaining: 2 },
 };
 
 /** A response the panel's `errorMessage` / JSON reads can handle. */
@@ -94,7 +121,9 @@ export function BatchPlanPanelHarness({
         { id: "camp-glow", name: "Glow Skincare" },
         { id: "camp-brew", name: "Nine Bar Coffee" },
       ]}
-      gate={GATES[gate]}
+      allowance={ALLOWANCES[gate]}
+      editGate={null}
+      autoEditGate={null}
       onBack={() => {}}
       onPlanned={() => {}}
       onOpenDriveAutoPost={() => {}}

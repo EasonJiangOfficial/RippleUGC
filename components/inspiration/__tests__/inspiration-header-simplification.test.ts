@@ -133,13 +133,25 @@ describe("/inspiration sections — no eyebrow, no counter pill", () => {
     );
   });
 
-  it("keeps the per-section description copy he did NOT ask about", () => {
-    // Deleting copy nobody asked to delete is loss, not simplification. If a
-    // later pass removes these it should be because he asked, and this
-    // assertion is where that decision gets recorded.
+  it("passes no description to SectionHeader either, since 2026-08-31", () => {
+    // ⛔ HE ASKED. This assertion used to say the opposite — "deleting copy
+    // nobody asked to delete is loss, not simplification" — and named itself
+    // as the place a later decision would be recorded. This is that record:
+    // one screenshot per section, captioned *"remove this subtext"* and
+    // *"same with this"*, for all four of Trending now, Tracked competitors,
+    // Popular creators and Trending formats.
+    //
+    // Inverted rather than deleted, for the same reason as the eyebrow and
+    // meta guards above: a test that merely STOPS checking lets the sentence
+    // grow back one line at a time.
+    //
+    // ⚠️ Nothing is orphaned. Every one of these four renders a grid, a
+    // skeleton, an <ErrorRetry> or an <EmptyState> with its own copy directly
+    // under the header in every state, so no bare heading stands over blank
+    // space and no section had to be hidden.
     for (const file of pageSections) {
       for (const el of sectionHeaderElements(read(file))) {
-        expect(el).toMatch(/\bdescription\s*=/);
+        expect(el).not.toMatch(/\bdescription\s*=/);
       }
     }
   });

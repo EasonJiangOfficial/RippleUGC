@@ -3,19 +3,21 @@
 /**
  * Shared client for /brand/alerts and /community/alerts (§7). The `variant`
  * controls the API base (/api/brand/alerts vs /api/community/alerts) and the
- * creator links. Layout: header → sticky filter bar → WINS group (emerald) →
- * NEEDS ATTENTION group (amber) → pagination.
+ * creator links. Layout: PageHeader → sticky filter bar → WINS group (the `ok`
+ * status colour) → NEEDS ATTENTION group (`warn`) → pagination. Every
+ * empty/error/disabled state is the shared `ui/EmptyState` display surface —
+ * this file used to hand-roll four near-identical GlassCard variants of it.
  *
  * Actions are optimistic: mark-read flips the row + decrements the badge
  * count immediately (reverted on failure); dismiss removes the card
  * immediately (restored on failure). Both lenses are money-free.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { motion } from "framer-motion";
-import { AlertOctagon, ArrowLeft, RefreshCw, Settings, Zap } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { AlertOctagon, RefreshCw, Settings, Zap } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { useToast } from "@/lib/toast-context";
 import type { OrgTrendAlertDTO } from "@/lib/alerts/org-trend-feed";
 import type { AvailableChannel } from "@/lib/approval/messaging-types";
@@ -276,22 +278,21 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
     return (
       <div className="space-y-6">
         <Header variant={variant} unreadCount={null} />
-        <GlassCard className="max-w-md text-center">
-          <AlertOctagon className="mx-auto mb-3 h-10 w-10 text-red-400" />
-          <h2 className="mb-1 text-lg font-semibold text-themed">
-            Could not load alerts
-          </h2>
-          <p className="text-sm text-themed-muted">{error}</p>
+        <EmptyState
+          icon={AlertOctagon}
+          title="Could not load alerts"
+          description={error}
+        />
+        <div className="flex justify-center">
           <Button
             variant="primary"
             size="sm"
-            className="mt-4"
             onClick={() => fetchAlerts(filters, page)}
           >
             <RefreshCw className="mr-2 h-4 w-4" />
             Retry
           </Button>
-        </GlassCard>
+        </div>
       </div>
     );
   }
@@ -300,11 +301,15 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
     return (
       <div className="space-y-6" aria-busy="true" aria-label="Loading alerts">
         <Header variant={variant} unreadCount={null} />
+        {/* STATIC placeholders. The old `skeleton-shimmer` runs an infinite
+            sweep; motion is an event, never an ambience (visual spec § Motion,
+            and the same call the Wave 0 StatCard skeleton makes). */}
         <div className="space-y-3">
           {Array.from({ length: COLLAPSED_LIMIT }).map((_, i) => (
             <div
               key={i}
-              className="skeleton-shimmer h-[120px] rounded-lg surface-card"
+              data-testid="alerts-skeleton-row"
+              className="surface-card h-[120px]"
             />
           ))}
         </div>
@@ -318,23 +323,12 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
     return (
       <div className="space-y-6">
         <Header variant={variant} unreadCount={null} />
-        <GlassCard className="py-16 text-center">
-          <Settings className="mx-auto mb-3 h-10 w-10 text-themed-dim" />
-          <h2 className="text-lg font-semibold text-themed">
-            Alerts is turned off
-          </h2>
-          <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
-            Alerts is disabled in your settings — trend evaluation, digest
-            emails, and Discord pings are all paused. Turn it back on to
-            resume.
-          </p>
-          <Link
-            href="/settings"
-            className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
-          >
-            Go to Settings
-          </Link>
-        </GlassCard>
+        <EmptyState
+          icon={Settings}
+          title="Alerts is turned off"
+          description="Alerts is disabled in your settings: trend evaluation, digest emails, and Discord pings are all paused. Turn it back on to resume."
+          action={{ label: "Go to Settings", href: "/settings" }}
+        />
       </div>
     );
   }
@@ -372,48 +366,40 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
 
       {alerts.length === 0 ? (
         isTrulyEmpty ? (
-          <GlassCard className="py-16 text-center">
-            <Zap className="mx-auto mb-3 h-10 w-10 text-themed-dim" />
-            <h2 className="text-lg font-semibold text-themed">No alerts yet</h2>
-            <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
-              Your creators&apos; performance is looking solid. We&apos;ll
-              notify you here when trends shift or opportunities emerge.
-            </p>
-            <Link
-              href={dashboardHref}
-              className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 transition-colors hover:text-blue-500 dark:text-blue-400"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Back to Dashboard
-            </Link>
-          </GlassCard>
+          <EmptyState
+            icon={Zap}
+            title="No alerts yet"
+            description="Your creators' performance is looking solid. We'll notify you here when trends shift or opportunities emerge."
+            action={{ label: "Back to Dashboard", href: dashboardHref }}
+          />
         ) : (
-          <GlassCard className="py-16 text-center">
-            <Zap className="mx-auto mb-3 h-10 w-10 text-themed-dim" />
-            <h2 className="text-lg font-semibold text-themed">
-              No alerts match these filters
-            </h2>
-            <p className="mx-auto mt-1 max-w-md text-sm text-themed-muted">
-              Try widening the read-status, group, or creator filters.
-            </p>
+          <>
+            <EmptyState
+              icon={Zap}
+              title="No alerts match these filters"
+              description="Try widening the read-status, group, or creator filters."
+            />
             {hasActiveFilters && (
-              <Button
-                variant="secondary"
-                size="sm"
-                className="mt-5"
-                onClick={() => onFiltersChange({ ...DEFAULT_ALERTS_FILTERS })}
-              >
-                Clear filters
-              </Button>
+              // Outside the display panel: EmptyState's one action slot is a
+              // link, and this is a state reset, not a navigation.
+              <div className="flex justify-center">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onFiltersChange({ ...DEFAULT_ALERTS_FILTERS })}
+                >
+                  Clear filters
+                </Button>
+              </div>
             )}
-          </GlassCard>
+          </>
         )
       ) : (
         <>
           {wins.length > 0 && (
             <AlertGroup
               heading="Wins"
-              accentClass="text-emerald-600 dark:text-emerald-300"
+              accentClass="text-[var(--color-success)]"
               alerts={wins}
               variant={variant}
               onMarkRead={markRead}
@@ -426,7 +412,7 @@ export function AlertsPageClient({ variant }: AlertsPageClientProps) {
           {attention.length > 0 && (
             <AlertGroup
               heading="Needs Attention"
-              accentClass="text-amber-600 dark:text-amber-300"
+              accentClass="text-[var(--color-warning)]"
               alerts={attention}
               variant={variant}
               onMarkRead={markRead}
@@ -472,21 +458,27 @@ function Header({
 }) {
   return (
     <div>
-      <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+      {/* The eyebrow sits ABOVE PageHeader — same call the primitive makes for
+          back-links: not common enough across pages to be a prop. */}
+      <p className="mb-1.5 font-mono text-micro uppercase text-[var(--link)]">
         {variant === "brand" ? "Brand analytics" : "Community analytics"}
       </p>
-      <h1 className="flex items-center gap-3 text-3xl font-bold leading-[1.05] tracking-tight text-themed sm:text-4xl">
-        Alerts
-        {unreadCount !== null && unreadCount > 0 && (
-          <span className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-full bg-red-500 px-1.5 text-xs font-bold text-white">
-            {unreadCount > 99 ? "99+" : unreadCount}
+      <PageHeader
+        title={
+          <span className="flex items-center gap-3">
+            Alerts
+            {unreadCount !== null && unreadCount > 0 && (
+              // Tag, not a filled pill: 1px current-colour border, 2px radius,
+              // mono figures (visual spec § Status). Day #BE123C 6.02:1 /
+              // Night #F26D7E 6.89:1 on their grounds.
+              <span className="nums inline-flex items-center rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro text-[var(--color-danger)]">
+                {unreadCount > 99 ? "99+" : unreadCount}
+              </span>
+            )}
           </span>
-        )}
-      </h1>
-      <p className="mt-1.5 text-sm text-themed-muted">
-        Creator trend shifts from the nightly evaluation: wins worth
-        amplifying and declines worth a check-in.
-      </p>
+        }
+        description="Creator trend shifts from the nightly evaluation: wins worth amplifying and declines worth a check-in."
+      />
     </div>
   );
 }
@@ -514,11 +506,9 @@ function AlertGroup({
 }) {
   return (
     <section aria-label={heading}>
-      <h2
-        className={`mb-3 text-xs font-semibold uppercase tracking-[0.14em] ${accentClass}`}
-      >
+      <h2 className={`mb-3 font-mono text-micro uppercase ${accentClass}`}>
         {heading}
-        <span className="ml-2 text-themed-dim nums">{alerts.length}</span>
+        <span className="nums ml-2 text-themed-dim">{alerts.length}</span>
       </h2>
       <div className="space-y-3">
         {alerts.map((a, i) => (

@@ -145,19 +145,27 @@ describe("EditorDashboardView — the raw numbers survive the charts", () => {
     stubFetch();
     render(<EditorDashboardView />);
     await waitFor(() => expect(screen.getByText("Videos edited")).toBeInTheDocument());
+    // ⚠️ RE-EXPRESSED, NOT WEAKENED, 2026-08-27. Owner: *"fix this
+    // information, you can compact this probably into 1 line"*. Seven tiles
+    // became four. The promise this test makes — "the raw numbers survive the
+    // charts" — is unchanged; what changed is WHERE three of them survive, and
+    // each one is asserted at its new home rather than dropped.
     for (const label of [
       "Videos edited",
       "Avg edit time",
-      "Avg revisions",
       "In editing",
-      "Assigned clients",
-      "Queue total",
-      "Completed this week",
     ]) {
       expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
     expect(screen.getByText("1h 38m")).toBeInTheDocument();
-    expect(screen.getByText("0.0")).toBeInTheDocument();
+    // The three cut figures, still on the page:
+    //   Queue total    → the queue snapshot card prints every segment count.
+    //   Avg revisions  → the "Revisions per edit" distribution, which shows the
+    //                    spread the single mean was hiding. "0.0" was the mean.
+    //   Assigned clients → the "By client" breakdown and the clients grid.
+    expect(screen.getByText("Queue snapshot")).toBeInTheDocument();
+    expect(screen.getByText(/Revisions per edit/)).toBeInTheDocument();
+    expect(screen.getByText(/By client/)).toBeInTheDocument();
   });
 
   it("keeps every per-client count readable next to the share donut", async () => {

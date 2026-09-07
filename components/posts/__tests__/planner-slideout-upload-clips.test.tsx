@@ -225,10 +225,35 @@ async function expectNoClipsSurface() {
   await waitFor(() => {
     expect(screen.queryByTestId("send-clips-to-editor")).toBeNull();
   });
+  // 2026-08-31: this testid now marks a VISUALLY HIDDEN node (the owner had
+  // the grey sentence removed from the layout; `aria-describedby` keeps it for
+  // screen readers). So `null` here still means what it always meant — the
+  // whole surface is absent, not merely unstyled.
   expect(screen.queryByTestId("send-clips-refusal-reason")).toBeNull();
   // The collapsed container: no hollow "Raw clips for your editor" shell.
   expect(screen.queryByTestId("raw-clips-area")).toBeNull();
   expect(screen.queryByText(SEND_CLIPS_NO_EDITOR_REASON)).toBeNull();
+}
+
+
+/**
+ * ── THE REFUSAL AFTER 2026-08-31: OFF SCREEN, STILL ANNOUNCED ─────────────
+ *
+ * These used to assert the sentence was VISIBLE under the button. The owner
+ * screenshotted that grey line and asked for it gone, so the assertion moved
+ * rather than went away: the sentence must still be in the DOM, visually
+ * hidden (`sr-only`), and wired to the disabled control with
+ * `aria-describedby` so a screen reader still reads it — plus `title` for the
+ * pointer. A test that merely stopped checking would be a guard switched off,
+ * and the button staying DISABLED is still the load-bearing half.
+ */
+async function expectRefusalHiddenButAnnounced(button: HTMLElement) {
+  const node = await screen.findByTestId("send-clips-refusal-reason");
+  expect(node.textContent).toBe(SEND_CLIPS_NO_VIDEO_REASON);
+  expect(node.className).toContain("sr-only");
+  expect(node.id).toBeTruthy();
+  expect(button.getAttribute("aria-describedby")).toBe(node.id);
+  expect(button.getAttribute("title")).toBe(SEND_CLIPS_NO_VIDEO_REASON);
 }
 
 describe("post planner slide-out — single existing post", () => {
@@ -281,9 +306,7 @@ describe("post planner slide-out — single existing post", () => {
     const button = await control();
     expect(button.textContent).toContain("Send clips to Priya");
     expect(button.disabled).toBe(true);
-    expect(
-      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
-    ).toBe(SEND_CLIPS_NO_VIDEO_REASON);
+    await expectRefusalHiddenButAnnounced(button);
   });
 });
 
@@ -308,9 +331,7 @@ describe("post planner slide-out — blank draft (the plan flow)", () => {
     const button = await control();
     // Still refuses the hand-off — there is nothing to hand off — but says so.
     expect(button.disabled).toBe(true);
-    expect(
-      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
-    ).toBe(SEND_CLIPS_NO_VIDEO_REASON);
+    await expectRefusalHiddenButAnnounced(button);
   });
 
   it("a file that is still uploading is not yet something to hand off", async () => {
@@ -338,11 +359,10 @@ describe("post planner slide-out — blank draft (the plan flow)", () => {
       expect(screen.getByText(/Uploading|%/)).toBeInTheDocument();
     });
     // #1340's rule survives: an in-flight file is NOT a hand-off. What changed
-    // is that the refusal is visible instead of the control disappearing.
-    expect((await control()).disabled).toBe(true);
-    expect(
-      (await screen.findByTestId("send-clips-refusal-reason")).textContent,
-    ).toBe(SEND_CLIPS_NO_VIDEO_REASON);
+    // is that the refusal is announced instead of the control disappearing.
+    const inFlightButton = await control();
+    expect(inFlightButton.disabled).toBe(true);
+    await expectRefusalHiddenButAnnounced(inFlightButton);
   });
 });
 
@@ -363,13 +383,7 @@ describe("planner table rows — the hand-off is NOT here any more", () => {
   it("a row in FILMING with a video renders nothing", async () => {
     stubFetch(makePost(), WITH_EDITOR);
     const { container } = render(
-      <FootageWorkflowActions
-        postId="post-1"
-        creativePhase="FILMING"
-        editorState="NOT_STARTED"
-        hasVideo
-        onUpdated={vi.fn()}
-      />,
+      <FootageWorkflowActions creativePhase="FILMING" />,
     );
 
     await waitFor(() => expect(container.textContent).toBe(""));
@@ -380,35 +394,27 @@ describe("planner table rows — the hand-off is NOT here any more", () => {
   it("a NOT_STARTED row renders nothing either", async () => {
     stubFetch(makePost(), WITH_EDITOR);
     const { container } = render(
-      <FootageWorkflowActions
-        postId="post-1"
-        creativePhase="NOT_STARTED"
-        editorState="NOT_STARTED"
-        hasVideo={false}
-        onUpdated={vi.fn()}
-      />,
+      <FootageWorkflowActions creativePhase="NOT_STARTED" />,
     );
 
     await waitFor(() => expect(container.textContent).toBe(""));
   });
 
-  it("but a DELIVERED cut still gets its way into the slide-out from the row", async () => {
-    // The row keeps the one control it must keep: the way to reach the accept
-    // / request-changes decision. Losing this with the hand-off would strand
-    // every held post.
+  it("a DELIVERED cut is STATED on the row, never acted on there", async () => {
+    // Owner, 2026-08-28: *"Review this edit should not be something that pops
+    // up in the post plan a row"*. The row says the post is held; opening it is
+    // how the creator reaches the accept / request-changes decision, which
+    // still lives only in EditorDeliveryCard.
     stubFetch(makePost(), WITH_EDITOR);
     render(
       <FootageWorkflowActions
-        postId="post-1"
         creativePhase="FEEDBACK"
-        editorState="DONE"
-        hasVideo
         videoId="raw-1"
         editedVideoId="cut-1"
-        onUpdated={vi.fn()}
       />,
     );
 
-    expect(await screen.findByTestId("review-editor-delivery")).toBeTruthy();
+    expect(await screen.findByTestId("row-delivery-hold-note")).toBeTruthy();
+    expect(screen.queryByText("Review the edit")).toBeNull();
   });
 });

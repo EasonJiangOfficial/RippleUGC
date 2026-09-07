@@ -174,7 +174,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "This pay cycle is paid out via Stripe Connect — Wise payout is disabled for it.",
+          "This pay cycle is paid out via Stripe Connect. Wise payout is disabled for it.",
       },
       { status: 409 },
     );
@@ -287,7 +287,7 @@ export async function POST(
         error:
           reservation.reason === "unknown_balance"
             ? "We couldn't confirm your Wise balance, so no payout was sent. Check your Wise connection and try again."
-            : `Your available Wise balance is short of the $${requiredUsd} needed for this payout. No money was sent — top up your Wise balance and try again.`,
+            : `Your available Wise balance is short of the $${requiredUsd} needed for this payout. No money was sent. Top up your Wise balance and try again.`,
         reason: reservation.reason,
       },
       { status: 409 },
@@ -569,7 +569,10 @@ export async function POST(
       type: "PAYMENT_FAILED",
       title: "Wise payout failed",
       body: `Payment to creator could not be sent: ${failureReason}`,
-      linkUrl: `/brand/payments/${payment.id}`,
+      // The list, not `/brand/payments/${payment.id}` — there is no per-payment
+      // page (`app/brand/payments/[id]` has never existed), so the deep link
+      // this used to build 404'd.
+      linkUrl: "/brand/payments",
     });
 
     // Money did NOT move (definitive REJECTED / transfer-create failure / no-id) — RELEASE
@@ -631,7 +634,7 @@ export async function POST(
     type: "PAYMENT_SENT",
     title: "Your payout is on the way!",
     body: `$${payment.amount.toFixed(2)} ${payment.currency} has been sent to your Wise account.`,
-    linkUrl: `/creator/payments`,
+    linkUrl: "/finances",
   });
 
   return NextResponse.json({

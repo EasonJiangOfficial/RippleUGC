@@ -334,7 +334,11 @@ export function ClipsHandoffPanel({
   return (
     <EditAssetCountContext.Provider value={hasStoredAssets}>
     <div className="flex flex-col gap-3" data-testid="clips-handoff-panel">
-      {/* ── The per-post send-to-editor switch ───────────────────────────── */}
+      {/* ── The per-post send-to-editor switch ─────────────────────────────
+          ⛔ NO `description`. Owner, 2026-08-31, from a screenshot: the
+          subtitle under this toggle is gone. The label plus the switch's own
+          on/off state carry it; the sentence restated them at twice the
+          height of the control it explained. Do not put one back. */}
       <Toggle
         checked={sendToEditor}
         onChange={setSendToEditor}
@@ -343,13 +347,6 @@ export function ClipsHandoffPanel({
         className="min-h-11 rounded-lg border border-themed px-2.5 py-2 !mx-0"
         testId="send-to-editor-toggle"
         label={editorName ? `Send these to ${editorName}` : "Send these to my editor"}
-        description={
-          sendToEditor
-            ? editorName
-              ? `On: everything you add below goes to ${editorName}, and the finished cut comes back onto this post.`
-              : "On: everything you add below goes to your editor, and the finished cut comes back onto this post."
-            : "Off: nothing is sent and no editor is told. Turn this on to hand your footage to your editor."
-        }
       />
 
       {/* ── The drop zone ─────────────────────────────────────────────────

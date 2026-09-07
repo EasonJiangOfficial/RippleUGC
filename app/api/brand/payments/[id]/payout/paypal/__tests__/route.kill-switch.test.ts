@@ -265,7 +265,7 @@ describe("the pre-send hook — the second enforcement point", () => {
     mockSendPayPalPayout.mockResolvedValue({
       ok: false,
       haltedBeforeSend: true,
-      error: "PayPal sending is halted by the emergency stop — no payout was sent",
+      error: "PayPal sending is halted by the emergency stop; no payout was sent",
     });
 
     const res = await POST(req(), ctx("pay-1"));

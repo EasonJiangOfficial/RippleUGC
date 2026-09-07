@@ -33,7 +33,7 @@ export interface AdminStats {
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
-      trialDaysLeft: number | null;
+      trialPostsLeft: number | null;
       trialEndsAt: string | null;
       /** Names of COMMUNITY orgs this account belongs to / leads. */
       communities: string[];
@@ -55,7 +55,7 @@ export interface AdminStats {
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;
-      trialDaysLeft: number | null;
+      trialPostsLeft: number | null;
       trialEndsAt: string | null;
       communities: string[];
       brands: string[];
@@ -75,6 +75,12 @@ export interface AdminStats {
   revenue: {
     activeSubscriptions: number;
     mrr: number;
+    /** Subscribers inside `mrr` priced at the PRE-V2 LEGACY plan price
+     *  (lib/pricing-legacy.ts) rather than at a V2 list price that is not
+     *  live yet. Optional so a stale/cached response renders without them. */
+    mrrLegacySubscribers?: number;
+    /** Dollars of `mrr` those legacy subscribers contribute. */
+    mrrLegacyAmount?: number;
   };
   brands: {
     total: number;
@@ -132,6 +138,12 @@ export interface SiteSettingsData {
   // brand-credentialed PayPal send within one payment. See lib/site-settings.ts
   // getPayPalAllSendsEnabled for the read semantics.
   paypalAllSendsEnabled: boolean;
+  // Discord trending-drops PLATFORM kill switch (SiteSettings.trendingDropsEnabled,
+  // U6 of tmp/PLAN-discord-trending-drops.md). Default OFF, fail-closed on an
+  // absent row — the OPPOSITE posture from the PayPal switch above: skipping one
+  // trending-video drop costs nothing, so the safe direction is closed. See
+  // lib/site-settings.ts's getTrendingDropsEnabled.
+  trendingDropsEnabled: boolean;
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;
@@ -146,6 +158,12 @@ export interface SiteSettingsData {
   // is pre-serialized server-side via `toNum`, so this is a plain number here).
   brandSeatPriceUsd: number;
   brandCalendlyUrl: string | null;
+  // Creator PARTNER ONBOARDING CALL booking link (owner 2026-08-08) — a
+  // SIBLING of brandCalendlyUrl, not the same meeting: that one books a brand
+  // demo, this one books the call where a Ripple partner attaches a PRO/MAX
+  // creator's social accounts. Seeded (never null in practice) because an
+  // empty value makes the onboarding gate skip itself entirely.
+  partnerCallBookingUrl: string | null;
 }
 
 export interface InspirationStats {

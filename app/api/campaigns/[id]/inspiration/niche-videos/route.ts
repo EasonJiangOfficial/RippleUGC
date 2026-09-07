@@ -31,7 +31,7 @@
  * manually-set creator niche (`hasManuallySetNiche`) is never touched.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireInspirationUser } from "@/lib/plan";
 import { resolveActingUserId } from "@/lib/community";
 import { sessionControlsCampaign } from "@/lib/community/session-scope";
 import { prisma } from "@/lib/prisma";
@@ -52,11 +52,20 @@ const NO_NICHE = { niche: null, items: [], nextCursor: null } as const;
 
 export async function GET(req: NextRequest, { params }: Params) {
   // Pro gate FIRST. The rows this returns are TrendVideo / PublicCreatorVideo
-  // catalogue rows — the exact corpus `GET /api/inspiration/videos` gates
-  // behind Pro. Without this the niche tab would be a Pro bypass for the same
-  // content. (The sibling campaign-inspiration GET is deliberately ungated: it
+  // catalogue rows — the exact corpus `GET /api/inspiration/videos` gates.
+  // Without this the niche tab would be a bypass for the same content.
+  // (The sibling campaign-inspiration GET is deliberately on a WIDER gate: it
   // returns only the campaign's OWN scraped sources.)
-  const { error: planError } = await requireProUser();
+  //
+  // ⬅️ MOVED `requireSoftwareFeatureUser` -> `requireInspirationUser`
+  // (2026-09-03). The comment above already named the invariant — "the exact
+  // corpus GET /api/inspiration/videos gates" — and that sibling stopped
+  // admitting LITE today (owner: *"limit the inspiration page to pro and max
+  // plan no lite"*). Leaving this route on the old guard would have made the
+  // composer's "Niche" tab a working, library-wide read for exactly the tier
+  // the ruling excludes: the bypass this line exists to prevent, one gate
+  // later. THIS ROUTE FOLLOWS `/api/inspiration/videos`, whatever it is on.
+  const { error: planError } = await requireInspirationUser();
   if (planError) return planError;
 
   const {

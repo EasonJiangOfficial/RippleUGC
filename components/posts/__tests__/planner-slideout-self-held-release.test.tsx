@@ -154,6 +154,15 @@ describe("PlannerSlideout — a SELF-held post can be released", () => {
 
     await screen.findByTestId("self-held-banner");
     expect(screen.getByTestId("self-approve-button")).toBeInTheDocument();
+    expect(screen.getByTestId("self-held-banner").textContent).not.toMatch(/spends/i);
+  });
+
+  it("a boosted self-held post says Approve spends credits", async () => {
+    stubFetch(makeHeldPost({ premiumRail: true }));
+    render(<PlannerSlideout {...slideoutProps({ existingPostId: "post-1" })} />);
+    const banner = await screen.findByTestId("self-held-banner");
+    expect(banner.textContent).toMatch(/spends/i);
+    expect(banner.textContent).toMatch(/credit/i);
   });
 
   it("the release button POSTs to /self-approve", async () => {
@@ -180,10 +189,16 @@ describe("PlannerSlideout — a SELF-held post can be released", () => {
     // assert on every one of them rather than picking one.
     const badges = await screen.findAllByText("PENDING APPROVAL");
     expect(badges.length).toBeGreaterThan(0);
-    // The Badge component's "warning" variant is amber; "default" is neutral
-    // grey. Assert on the painted class rather than on the variant name so a
-    // silent fallback to `default` fails here.
-    for (const badge of badges) expect(badge.className).toMatch(/amber/);
+    // The Badge component's "warning" variant now paints the --color-warning
+    // TOKEN (it was a hand-paired amber literal until components/ui/Badge.tsx
+    // moved onto the semantic tokens). Still asserted on the painted class
+    // rather than the variant name, so a silent fallback to `default` fails
+    // here — which is the whole point of this test.
+    for (const badge of badges) {
+      expect(badge.className).toContain("--color-warning");
+      // …and explicitly NOT the neutral default it used to fall back to.
+      expect(badge.className).not.toContain("--surface-hover");
+    }
   });
 });
 

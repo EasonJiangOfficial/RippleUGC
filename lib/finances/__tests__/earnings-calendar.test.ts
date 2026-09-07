@@ -24,6 +24,7 @@ function row(
     campaignName: "Glow",
     description: "hook take",
     totalViews: 0,
+    cpm: 0,
     basePay: 0,
     bonus: 0,
     totalEarned: 0,

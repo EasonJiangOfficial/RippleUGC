@@ -30,6 +30,7 @@ import {
   recordPfmLinkedAccount,
 } from "@/lib/oauth-pfm-pending-attach";
 import { decideCampaignAttach } from "@/lib/providers/pfm-reconcile";
+import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
 import { stampCreatorNicheFromCampaign } from "@/lib/campaign/niche-stamp";
 import { createNotification } from "@/lib/notification-service";
 import {
@@ -51,9 +52,14 @@ function secretsMatch(provided: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+// ⚠️ KEEP IN SYNC WITH `PFM_PLATFORM_MAP` in lib/providers/pfm-reconcile.ts.
+// Without the `tiktok_business` row a freshly-connected Business account is
+// acked-and-dropped here — and since buildAuthRedirectUrl starts EVERY new
+// TikTok connection as `tiktok_business`, that is every new creator's TikTok.
 const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
   instagram: "INSTAGRAM",
   tiktok: "TIKTOK",
+  tiktok_business: "TIKTOK",
   youtube: "YOUTUBE",
   facebook: "FACEBOOK",
 };
@@ -146,8 +152,26 @@ async function handleAccountEvent(
   // still treats it as live: the matcher includes its posts, the worker
   // tries to publish to it, and campaign UIs show it as connected.
   if (sa.status === "disconnected") {
+    // ⛳ SCOPED TO THE TENANT THE EVENT NAMES (publishing-13).
+    //
+    // `providerAccountId` carries NO uniqueness in the schema —
+    // `ConnectedAccount`'s only constraint is
+    // `@@unique([userId, platform, platformUserId])`, which is PER USER — so two
+    // Ripple users who connect the same social account hold two rows with the
+    // same `sa.id`. This write used to have no `userId` in its WHERE, so one
+    // authentic event for user A marked user B's row disconnected too
+    // (measured: `{"ok":true,"disconnected":2}`, two different userIds) and B
+    // was told nothing: their targets are CANCELLED at publish time, a path
+    // that sends no email and no bell, so their posts stopped going out
+    // silently. `external_id` IS our userId (we set it when minting the PFM
+    // auth URL), so the event knows exactly whose account it is about.
     const updated = await prisma.connectedAccount.updateMany({
-      where: { providerAccountId: sa.id, provider: "POST_FOR_ME", disconnectedAt: null },
+      where: {
+        providerAccountId: sa.id,
+        provider: "POST_FOR_ME",
+        userId,
+        disconnectedAt: null,
+      },
       data: { disconnectedAt: new Date() },
     });
     console.log(
@@ -159,20 +183,28 @@ async function handleAccountEvent(
     // same-episode webhook retries. Awaited (not fire-and-forget) so a
     // serverless freeze after the response can't drop it.
     if (userId && updated.count > 0) {
-      const u = await prisma.user.findUnique({
-        where: { id: userId },
-        select: { emailOnAccountAlerts: true },
-      });
+      // EVERY user whose rows this write touched — which the WHERE above makes
+      // exactly one, by construction, and that is the point: the bell is
+      // derived from the scope of the write instead of being hard-wired to
+      // `sa.external_id` beside it. Widening the scope widens this list with
+      // it; before, one event marked two tenants' rows and rang one bell.
+      const touchedUserIds = [userId];
       const day = Math.floor(Date.now() / 86_400_000);
-      await createNotification({
-        userId,
-        type: "ACCOUNT_DISCONNECTED",
-        title: `${platform} account disconnected`,
-        body: `Your ${platform} account was disconnected from RippleUGC. Reconnect it so your scheduled posts keep publishing.`,
-        linkUrl: "/campaigns",
-        dedupeKey: `account-disconnected:${sa.id}:${day}`,
-        skipEmail: u ? !u.emailOnAccountAlerts : false,
-      }).catch(() => {});
+      for (const uid of touchedUserIds) {
+        const u = await prisma.user.findUnique({
+          where: { id: uid },
+          select: { emailOnAccountAlerts: true },
+        });
+        await createNotification({
+          userId: uid,
+          type: "ACCOUNT_DISCONNECTED",
+          title: `${platform} account disconnected`,
+          body: `Your ${platform} account was disconnected from RippleUGC. Reconnect it so your scheduled posts keep publishing.`,
+          linkUrl: "/campaigns",
+          dedupeKey: `account-disconnected:${sa.id}:${day}`,
+          skipEmail: u ? !u.emailOnAccountAlerts : false,
+        }).catch(() => {});
+      }
     }
     return NextResponse.json({ ok: true, disconnected: updated.count });
   }
@@ -211,6 +243,14 @@ async function handleAccountEvent(
       platformUserId,
       provider: "POST_FOR_ME",
       providerAccountId: sa.id,
+      // PFM's own platform enum for this account, stamped at CONNECT time and
+      // taken verbatim (same source as lib/providers/pfm-reconcile.ts, so the
+      // two connect paths cannot disagree). Without it a row this webhook
+      // created sat at NULL until the next reconcile, and NULL means "legacy,
+      // pre-column" — which is what told a creator who had JUST connected on
+      // the Business rail to reconnect. `sa.platform` is already narrowed to a
+      // known slug by PLATFORM_SLUG_TO_ENUM above, so garbage cannot land here.
+      providerPlatformSlug: sa.platform,
       username: sa.username ?? sa.id.slice(0, 16),
       profilePictureUrl: sa.profile_photo_url ?? null,
       accessToken: placeholderToken,
@@ -223,6 +263,11 @@ async function handleAccountEvent(
     update: {
       provider: "POST_FOR_ME",
       providerAccountId: sa.id,
+      // Re-asserted on every event. For a legacy row this writes "tiktok",
+      // which is exactly what NULL already meant. For a row the creator has
+      // just reconnected it writes "tiktok_business", which is what moves that
+      // account onto the Business rail without waiting for a reconcile.
+      providerPlatformSlug: sa.platform,
       // Don't clobber a manual TikTok @handle override — PFM ships
       // TikTok's display_name in `username`, not the real handle.
       ...(platform === "TIKTOK"
@@ -309,11 +354,38 @@ async function handleAccountEvent(
       where: { id: pendingCampaignId, userId },
       select: { id: true, brandId: true },
     });
+    // ─── THE BOOSTED INVARIANT ───────────────────────────────────────────────
+    // This webhook is the PRODUCTION-PRIMARY bind path, and it re-validated
+    // OWNERSHIP above ("the intent could be stale / the campaign deleted") but
+    // never CONNECT MODE — so the one path most connects actually travel was
+    // the one path that never asked. An OAuth-start intent is a CREATOR's
+    // intent; it does not become an admin's just because a webhook carries it.
+    // Both ends again: `camp.id` is where the account is going, `priorRow`'s
+    // campaign is where it would be moved FROM (the transaction below evicts
+    // the campaign's current holder, which is itself a detach).
+    // `account.id` is the row being bound. It came from PFM's OAuth flow, so
+    // it carries a real token — a creator's OWN account, which they may now
+    // bind to a boosted deal (2026-08-29, the normal-posting set). Only a
+    // token-less partner handle is still refused here.
+    const boostedRefusal = camp
+      ? await refuseAdminControlledCampaignWrite(
+          [camp.id, priorRow?.campaignId],
+          account.id,
+        )
+      : null;
+    if (boostedRefusal) {
+      console.log(
+        `[pfm-webhook] refused campaign bind for account ${account.id}: campaign ` +
+          `${boostedRefusal.campaignId} is admin-controlled (boosted). The account ` +
+          `stays connected, unbound — an admin binds boosted campaigns.`,
+      );
+    }
     // Decide against the PRE-upsert state: a brand-new (priorRow null),
     // orphaned, or soft-disconnected row attaches; an actively-bound-elsewhere
     // row is left where it is.
-    const decision = camp ? decideCampaignAttach(priorRow, camp.id) : null;
-    if (camp && decision?.action === "attach") {
+    const decision =
+      camp && !boostedRefusal ? decideCampaignAttach(priorRow, camp.id) : null;
+    if (camp && !boostedRefusal && decision?.action === "attach") {
       // The just-connected/reconnected pick wins the campaign's single
       // per-platform slot: move any OTHER active account on this
       // campaign+platform off it (it stays connected, just orphaned for

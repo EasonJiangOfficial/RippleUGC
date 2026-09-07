@@ -84,7 +84,7 @@ describe("POST /api/admin/portfolio-builder/brands/upload-url", () => {
 });
 
 describe("POST /api/admin/portfolio-builder/brands — head-verify + ownership", () => {
-  const BODY = { name: "Acme", logoPath: "portfolio-assets/brand-logos/abcasset0000000000000000.png" };
+  const BODY = { name: "Acme", logoPath: "portfolio-assets/brand-logos/abclogozzzzzzzzzzzzzzzzz.png" };
 
   it("refuses a logoPath outside the brand-logos prefix WITHOUT calling headObject", async () => {
     const res = await brandsPost(

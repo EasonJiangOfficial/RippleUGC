@@ -69,9 +69,16 @@ export interface BatchSendDeps {
    * rather than replaced: they are the only thing on screen that says what to
    * change.
    */
+  /**
+   * ⛳ `ref` IS THE BOARD ROW, and it is here because the reference video is
+   * PER VIDEO (owner, 2026-08-28: *"Each single video should have a reference
+   * video"*). The pool rail attaches that video's own reference before it
+   * hands off, and `postId` alone cannot say which board card minted the row.
+   */
   readonly handOff: (
     postId: string,
     editorUserId: string | null,
+    ref: string,
   ) => Promise<string | null>;
 }
 
@@ -182,7 +189,7 @@ export async function runBatchSendToEditor(
 
     onProgress?.({ ref, phase: "handoff" });
     try {
-      const refusal = await deps.handOff(postId, editorUserId);
+      const refusal = await deps.handOff(postId, editorUserId, ref);
       record(
         refusal
           ? { ref, status: "created", postId, handoffFailure: refusal }

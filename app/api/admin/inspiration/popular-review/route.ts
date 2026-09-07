@@ -20,17 +20,17 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { listPopularReviewQueue } from "@/lib/inspiration/popular-review-queue";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function getHandler() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const queue = await listPopularReviewQueue();
   return NextResponse.json(queue);
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "admin/inspiration/popular-review GET",
   getHandler,
 );

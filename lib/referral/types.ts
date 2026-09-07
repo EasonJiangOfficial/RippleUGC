@@ -9,6 +9,7 @@ export interface ReferralProgramSettingsDto {
   enabled: boolean;
   /** Legacy fallback when plan tier is unknown. */
   referrerRewardCents: number;
+  referrerRewardLiteCents: number;
   referrerRewardProCents: number;
   referrerRewardMaxCents: number;
   attributionWindowDays: number;

@@ -23,6 +23,9 @@ export async function GET(req: NextRequest) {
   // (/community/course) is untouched. See lib/org/member-blocks.ts.
   const { memberId, error } = await requireCommunityMember(communityId, {
     block: "course",
+    // The Ripple editor-training course lives on the platform org; approved
+    // editors are its members. No-op for every other org id.
+    allowPlatformEditor: true,
   });
   if (error) return error;
 

@@ -28,6 +28,9 @@ import {
   GripVertical,
   X,
 } from "lucide-react";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState } from "@/components/ui/EmptyState";
 import {
   DndContext,
   DragOverlay,
@@ -60,7 +63,8 @@ import {
 import { uploadLessonFile } from "@/lib/upload/lesson-upload";
 import { isUploadCancelled } from "@/lib/upload/multipart-upload";
 import type { CourseKind } from "@/lib/community/course-kind";
-import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { adminPlatformScopeHeader } from "@/lib/community/admin-platform-scope";
+import { RESOURCE_ERROR, useResource } from "@/lib/hooks/useResource";
 
 const BUILDER_COPY = {
   COURSE: {
@@ -122,10 +126,34 @@ interface Course {
   modules: CourseModule[];
 }
 
+/* ── V2.1 recipes (Signal · Grid · Klein) ───────────────────────────────
+   36px controls, 1px borders, radius 0 (collapsed globally by
+   tailwind.config), depth from hairlines rather than shadow, and every
+   label/numeral in the mono data voice. Mirrors the roadmap builder's block
+   so the two shared org surfaces read as one product. `CARD` is spelled out
+   rather than using `.surface-card` because several call sites override the
+   border colour on hover, and a utility can't reliably beat that class's
+   `border` shorthand. */
+const CARD = "border border-[var(--hairline)] bg-[var(--surface)]";
+const INPUT = "glass-input h-9 px-3 text-body-sm";
+/** Labels, statuses, column headers — never sentences. */
+const MICRO = "font-mono text-micro uppercase text-themed-muted";
+const BTN_PRIMARY =
+  "inline-flex h-9 items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-4 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] active:translate-y-px";
+const BTN_SECONDARY =
+  "inline-flex h-9 items-center gap-1.5 border border-[var(--border-strong)] px-3 text-body-sm text-themed transition-colors duration-state ease-state hover:bg-[var(--surface-hover)] active:translate-y-px";
+const ICON_BTN =
+  "inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:text-themed";
+const ICON_BTN_DANGER =
+  "inline-flex min-h-[44px] min-w-[44px] items-center justify-center text-themed-muted transition-colors duration-state ease-state hover:text-[var(--color-danger)]";
+
 async function api(url: string, method: string, body?: unknown) {
   const res = await fetch(url, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...adminPlatformScopeHeader(),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
@@ -251,7 +279,7 @@ function DragHandle({
       // `text-themed-muted`, not `-dim`: this is a primary affordance the
       // leader has to NOTICE (the roadmap builder's grip uses the same token).
       // At `-dim` it reads as decoration on both themes.
-      className="-m-2.5 shrink-0 touch-none cursor-grab rounded p-2.5 text-themed-muted hover:text-themed active:cursor-grabbing"
+      className="-m-2.5 shrink-0 touch-none cursor-grab p-2.5 text-themed-muted transition-colors duration-state ease-state hover:text-themed active:cursor-grabbing"
     >
       <GripVertical className="h-4 w-4" />
     </button>
@@ -271,7 +299,7 @@ function ReorderError({ message, onDismiss }: { message: string; onDismiss: () =
       <button
         onClick={onDismiss}
         aria-label="Dismiss reorder error"
-        className="shrink-0 rounded p-0.5 hover:opacity-70"
+        className="shrink-0 transition-opacity duration-state ease-state hover:opacity-70"
       >
         <X className="h-3.5 w-3.5" />
       </button>
@@ -290,8 +318,6 @@ export default function CourseBuilderPage({
     kind === "RECORDED_CALLS"
       ? "/api/community/courses?kind=RECORDED_CALLS"
       : "/api/community/courses";
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [loading, setLoading] = useState(true);
   const [newCourse, setNewCourse] = useState("");
   // Hoisted ONE level above every lesson row (mirrors the roadmap builder's
   // `resourceCatalog` prop-threading, app/community/roadmap/page.tsx) — each
@@ -300,19 +326,19 @@ export default function CourseBuilderPage({
   // real course). Fetched once here and threaded down instead.
   const { resources: resourceCatalog } = useOrgResourceCatalog();
 
-  const reload = useCallback(async () => {
-    try {
-      const data = await api(listUrl, "GET");
-      setCourses(data.courses ?? []);
-    } catch {
-      /* surfaced inline by individual actions */
-    } finally {
-      setLoading(false);
-    }
+  // ⚠️ THIS LOADER MUST THROW. It used to swallow the failure and leave
+  // `courses` at `[]`, so a 500 or an expired session rendered an EMPTY
+  // library above a live "Add course" box — identical to a leader who has
+  // never made one, and an invitation to re-create twelve courses that
+  // already exist. `api()` throws on a non-2xx; the three states now come
+  // from useResource (lib/hooks/useResource.ts).
+  const loadCourses = useCallback(async (): Promise<Course[]> => {
+    const data = await api(listUrl, "GET");
+    return (data.courses ?? []) as Course[];
   }, [listUrl]);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
+
+  const { status, data, error, reload } = useResource(loadCourses);
+  const courses = data ?? [];
 
   async function createCourse() {
     if (!newCourse.trim()) return;
@@ -324,10 +350,39 @@ export default function CourseBuilderPage({
     void reload();
   }
 
-  if (loading) {
+  if (status === "loading") {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
         <RippleLoader variant="inline" />
+      </div>
+    );
+  }
+
+  // The "Add" box is deliberately NOT rendered here. A create control above an
+  // empty list is exactly what says "you have nothing" — the one thing we
+  // cannot claim when the read failed.
+  if (status === "error") {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-8">
+        <header className="mb-6 flex items-center gap-2">
+          <Icon className="h-6 w-6 text-themed-dim" />
+          <h1 className="text-heading-3 text-themed">{copy.title}</h1>
+        </header>
+        <div className="rounded-xl surface-card p-6 text-center">
+          <p className="text-sm font-medium text-themed">
+            We couldn&apos;t load this list
+          </p>
+          <p className="mx-auto mt-1.5 max-w-md text-sm text-themed-muted">
+            {error ?? RESOURCE_ERROR} Nothing has been deleted. This page just
+            could not read it.
+          </p>
+          <button
+            onClick={() => void reload()}
+            className="mt-4 inline-flex items-center rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+          >
+            Try again
+          </button>
+        </div>
       </div>
     );
   }
@@ -339,7 +394,7 @@ export default function CourseBuilderPage({
         <h1 className="text-heading-3 text-themed">{copy.title}</h1>
       </header>
 
-      <div className="mb-8 flex gap-2 rounded-xl surface-card p-4">
+      <div className={`mb-8 flex gap-2 ${CARD} p-5`}>
         <input
           value={newCourse}
           onChange={(e) => setNewCourse(e.target.value)}
@@ -429,13 +484,13 @@ function CourseCard({
       setReorderError(
         err instanceof Error
           ? err.message
-          : "Couldn't save the new section order — reload and try again.",
+          : "Couldn't save the new section order. Reload and try again.",
       );
     });
   }
 
   return (
-    <section className="rounded-2xl surface-card p-5">
+    <section className={`${CARD} p-5`}>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-body-sm text-themed">{course.title}</h2>
         <div className="flex items-center gap-2">
@@ -444,7 +499,9 @@ function CourseCard({
               await api(`/api/community/courses/${course.id}`, "PATCH", { published: !course.published });
               onChange();
             }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+            // Status is typographic in V2.1: a bordered mono micro-caps label
+            // in the status colour, never a filled pill.
+            className={`inline-flex h-9 items-center gap-2 border px-3 text-control transition-colors duration-state ease-state ${
               course.published
                 ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
                 : "surface-secondary text-themed-muted"
@@ -509,13 +566,16 @@ function CourseCard({
               ? (() => {
                   const m = sorted.find((x) => x.id === activeDragId);
                   return m ? (
+                    // Elevation is STRUCTURAL in V2.1: the border sharpens to
+                    // load-bearing weight and takes the 2px Klein inset edge.
+                    // No blur shadow, no accent ring.
                     <div
                       data-dnd-id={m.id}
                       className="flex items-center gap-2 rounded-xl border border-themed surface-card px-4 py-3 shadow-2xl ring-1 ring-[var(--color-primary)]"
                     >
-                      <GripVertical className="h-4 w-4 shrink-0 text-themed-dim" />
-                      <span className="truncate text-sm font-semibold text-themed">{m.title}</span>
-                      <span className="shrink-0 text-xs text-themed-muted">
+                      <GripVertical className="h-4 w-4 shrink-0 text-themed-muted" />
+                      <span className="truncate text-body-sm font-medium text-themed">{m.title}</span>
+                      <span className={`shrink-0 ${MICRO}`}>
                         {m.lessons.length} lesson{m.lessons.length === 1 ? "" : "s"}
                       </span>
                     </div>
@@ -531,7 +591,7 @@ function CourseCard({
           value={newModule}
           onChange={(e) => setNewModule(e.target.value)}
           placeholder="New module / section title…"
-          className="flex-1 rounded-lg border border-themed bg-transparent px-3 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
+          className={`flex-1 ${INPUT}`}
         />
         <button
           onClick={async () => {
@@ -540,7 +600,7 @@ function CourseCard({
             setNewModule("");
             onChange();
           }}
-          className="inline-flex items-center gap-1 rounded-lg surface-secondary px-3 py-1.5 text-sm text-themed-muted hover:text-themed"
+          className={BTN_SECONDARY}
         >
           <Plus className="h-4 w-4" /> Section
         </button>
@@ -662,7 +722,7 @@ function ModuleBlock({
       setReorderError(
         err instanceof Error
           ? err.message
-          : "Couldn't save the new lesson order — reload and try again.",
+          : "Couldn't save the new lesson order. Reload and try again.",
       );
     });
   }
@@ -676,7 +736,7 @@ function ModuleBlock({
   }
 
   return (
-    <div className="rounded-xl border border-themed p-4">
+    <div className="border border-[var(--hairline)] p-4">
       <div className="flex items-center justify-between gap-2">
         {dragHandle}
         {editing ? (
@@ -693,7 +753,7 @@ function ModuleBlock({
               }}
               autoFocus
               placeholder="Section title"
-              className="flex-1 rounded-md border border-themed bg-transparent px-2.5 py-1 text-sm font-semibold text-themed focus:outline-none"
+              className={`flex-1 ${INPUT}`}
             />
             <button
               onClick={() => void saveTitle()}
@@ -706,7 +766,7 @@ function ModuleBlock({
                 setEditing(false);
                 setTitle(mod.title);
               }}
-              className="rounded-md surface-card px-2.5 py-1 text-xs text-themed-muted hover:text-themed"
+              className={BTN_SECONDARY}
             >
               Cancel
             </button>
@@ -720,7 +780,7 @@ function ModuleBlock({
             <h3 className="truncate text-caption text-themed group-hover:underline">
               {mod.title}
             </h3>
-            <Pencil className="h-3 w-3 shrink-0 text-themed-dim opacity-0 group-hover:opacity-100" />
+            <Pencil className="h-3 w-3 shrink-0 text-themed-muted opacity-0 transition-opacity duration-state ease-state group-hover:opacity-100" />
           </button>
         )}
         <button
@@ -773,8 +833,8 @@ function ModuleBlock({
                     data-dnd-id={l.id}
                     className="flex items-center gap-2 rounded-lg surface-secondary px-3 py-3 shadow-2xl ring-1 ring-[var(--color-primary)]"
                   >
-                    <GripVertical className="h-4 w-4 shrink-0 text-themed-dim" />
-                    <span className="truncate text-sm text-themed">{l.title}</span>
+                    <GripVertical className="h-4 w-4 shrink-0 text-themed-muted" />
+                    <span className="truncate text-body-sm text-themed">{l.title}</span>
                   </div>
                 ) : null;
               })()
@@ -787,7 +847,7 @@ function ModuleBlock({
           value={newLesson}
           onChange={(e) => setNewLesson(e.target.value)}
           placeholder="New lesson title…"
-          className="flex-1 rounded-lg border border-themed bg-transparent px-3 py-1.5 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
+          className={`flex-1 ${INPUT}`}
         />
         <button
           onClick={async () => {
@@ -796,7 +856,7 @@ function ModuleBlock({
             setNewLesson("");
             onChange();
           }}
-          className="inline-flex items-center gap-1 rounded-lg surface-secondary px-2.5 py-1.5 text-xs text-themed-muted hover:text-themed"
+          className={BTN_SECONDARY}
         >
           <Plus className="h-3.5 w-3.5" /> Lesson
         </button>
@@ -844,7 +904,7 @@ function SortableLessonRow({
       }}
       data-dnd-id={lesson.id}
       data-dnd-row="lesson"
-      className="space-y-2 rounded-lg surface-secondary p-3"
+      className="space-y-2 bg-[var(--surface-secondary)] p-3"
     >
       <LessonRow
         lesson={lesson}
@@ -949,6 +1009,14 @@ function LessonRow({
     const controller = new AbortController();
     setUpload({ pct: 0, controller });
     setError(null);
+    // Set once `uploadLessonFile` resolves — the bytes are durably in storage
+    // at that point (see its docblock). Tracked so a failure in the PATCH
+    // below is reported as ITS OWN thing, not folded into "the upload
+    // failed": storage is already billed for this path and there is no
+    // automatic cleanup for this step (unlike the multipart /complete
+    // failure, which the engine aborts) — the worst case the report asked
+    // for, and the actual place it can still happen after this round's fix.
+    let uploadedPath: string | null = null;
     try {
       const { path } = await uploadLessonFile(lesson.id, file, kind, {
         signal: controller.signal,
@@ -958,6 +1026,7 @@ function LessonRow({
         // reads as progress rather than a hang.
         onFinalizing: () => setUpload((s) => (s ? { ...s, pct: 100, finalizing: true } : s)),
       });
+      uploadedPath = path;
       if (kind === "video") {
         const durationSec = await readDuration(file).catch(() => null);
         await api(`/api/community/courses/lessons/${lesson.id}`, "PATCH", {
@@ -972,8 +1041,20 @@ function LessonRow({
       // A cancel is the user getting what they asked for, not a failure. The
       // uploader has already aborted the multipart upload server-side by the
       // time this lands, so there is nothing to report and nothing to clean up.
-      if (!isUploadCancelled(e)) {
-        setError(e instanceof Error ? e.message : "Upload failed");
+      if (isUploadCancelled(e)) {
+        // no-op
+      } else if (uploadedPath) {
+        console.error(
+          `[course/lesson ${lesson.id}] uploaded to ${uploadedPath} but could not attach it to the lesson:`,
+          e,
+        );
+        setError(
+          `The file finished uploading, but could not be attached to the lesson: ${
+            e instanceof Error ? e.message : "unknown reason"
+          }. Do not re-upload yet - the file already exists in storage.`,
+        );
+      } else {
+        setError(e instanceof Error ? e.message : "Upload failed (no error details available)");
       }
     } finally {
       setUpload(null);
@@ -1040,19 +1121,21 @@ function LessonRow({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Lesson title"
-              className="min-w-0 flex-1 rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed focus:outline-none"
+              className={`min-w-0 flex-1 ${INPUT}`}
             />
           ) : (
             <button
               onClick={() => setEditing(true)}
-              className="min-w-0 break-words text-left text-sm text-themed hover:underline"
+              className="min-w-0 break-words text-left text-body-sm text-themed hover:underline"
               title="Edit lesson"
             >
               {lesson.title}
             </button>
           )}
           {lesson.isEmpty && (
-            <span className="shrink-0 rounded-full border border-themed px-2 py-0.5 text-[11px] font-medium text-themed">
+            // The spec's tag: 1px current-colour border, 2px radius,
+            // transparent fill, mono micro-caps. Never a filled pill.
+            <span className="shrink-0 rounded-sm border border-current px-1.5 py-0.5 font-mono text-micro uppercase text-[var(--color-warning)]">
               Needs content
             </span>
           )}
@@ -1061,7 +1144,7 @@ function LessonRow({
           {!editing && (
             <button
               onClick={() => setEditing(true)}
-              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center -my-2 rounded text-themed-muted hover:text-themed"
+              className={`-my-2 ${ICON_BTN}`}
               aria-label="Edit lesson"
             >
               <Pencil className="h-3.5 w-3.5" />
@@ -1094,7 +1177,7 @@ function LessonRow({
             onChange={(e) => setDesc(e.target.value)}
             placeholder="Description (shown to members with the lesson)"
             rows={2}
-            className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-xs text-themed placeholder:text-themed-dim focus:outline-none"
+            className="glass-input w-full px-3 py-2 text-body-sm"
           />
           {/* Text is always editable now — it is one of three independent
               slots, not exclusive with video/PDF. */}
@@ -1103,7 +1186,7 @@ function LessonRow({
             onChange={(e) => setText(e.target.value)}
             placeholder="Written lesson content (shown to members alongside any video/PDF)…"
             rows={8}
-            className="w-full rounded-md border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none"
+            className="glass-input w-full px-3 py-2 text-body-sm"
           />
         </>
       )}
@@ -1135,11 +1218,15 @@ function LessonRow({
           onRemove={() => void removePdf()}
         />
 
-        <div className="inline-flex items-center gap-1.5 rounded-lg surface-card px-2 py-1 text-[11px]">
+        {/* Shape deliberately mirrors LessonAttachmentSlot (video/PDF) so the
+            three slots read as one row — that component is outside this unit,
+            so its 11px sentence-case pill is matched here rather than diverged
+            from. See the report's token/primitive gaps. */}
+        <div className={`inline-flex items-center gap-1.5 ${CARD} px-2 py-1 text-[11px]`}>
           <span className="font-medium text-themed-muted">{lesson.hasText ? "Text ✓" : "No text"}</span>
           <button
             onClick={() => setEditing(true)}
-            className="inline-flex items-center gap-1 text-themed-muted hover:text-themed"
+            className="inline-flex items-center gap-1 text-themed-muted transition-colors duration-state ease-state hover:text-themed"
           >
             <Pencil className="h-3 w-3" /> {lesson.hasText ? "Edit" : "Write"}
           </button>
@@ -1160,19 +1247,14 @@ function LessonRow({
           <button onClick={() => void save()} className="rounded-md bg-[var(--color-primary)] px-3 py-1 text-xs font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]">
             Save
           </button>
-          <button
-            onClick={cancelEdit}
-            className="rounded-md surface-card px-3 py-1 text-xs text-themed-muted hover:text-themed"
-          >
+          <button onClick={cancelEdit} className={BTN_SECONDARY}>
             Cancel
           </button>
         </div>
       )}
 
-      <div className="border-t border-themed pt-2">
-        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-themed-dim">
-          Library resources
-        </p>
+      <div className="border-t border-[var(--hairline)] pt-3">
+        <p className={`mb-2 ${MICRO}`}>Library resources</p>
         <OrgResourcePicker
           resources={catalog}
           selectedIds={orgResourceIds}

@@ -34,8 +34,19 @@ const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const spki = publicKey.export({ type: "spki", format: "der" });
 const PUBLIC_KEY_HEX = Buffer.from(spki.subarray(spki.length - 32)).toString("hex");
 
-function signedRequest(body: string, opts?: { badSig?: boolean }): NextRequest {
-  const timestamp = "1700000000";
+/**
+ * A correctly-signed interaction.
+ *
+ * ⚠️ THE TIMESTAMP DEFAULTS TO **NOW**, not to a frozen constant. It is part of
+ * the signed payload, and the route rejects a stale one (replay defence), so a
+ * hard-coded 2023 timestamp would make every test in this file a replay.
+ * `opts.timestamp` is how the replay tests reach back in time.
+ */
+function signedRequest(
+  body: string,
+  opts?: { badSig?: boolean; timestamp?: string },
+): NextRequest {
+  const timestamp = opts?.timestamp ?? String(Math.floor(Date.now() / 1000));
   const msg = Buffer.concat([Buffer.from(timestamp), Buffer.from(body)]);
   let sigHex = sign(null, msg, privateKey).toString("hex");
   if (opts?.badSig) sigHex = (sigHex[0] === "0" ? "1" : "0") + sigHex.slice(1);
@@ -94,10 +105,18 @@ describe("POST /api/webhooks/discord", () => {
     expect(handleApprovalDecision).not.toHaveBeenCalled();
   });
 
-  it("401s when DISCORD_PUBLIC_KEY is unset (graceful, no crash)", async () => {
+  it("401s when DISCORD_PUBLIC_KEY is unset (fail closed, no crash)", async () => {
     delete process.env.DISCORD_PUBLIC_KEY;
     const res = await POST(signedRequest(JSON.stringify({ type: 1 })));
     expect(res.status).toBe(401);
+    expect(handleApprovalDecision).not.toHaveBeenCalled();
+  });
+
+  it("401s when DISCORD_PUBLIC_KEY is malformed (bad webhook, fail closed)", async () => {
+    process.env.DISCORD_PUBLIC_KEY = "not-a-64-char-hex-key";
+    const res = await POST(signedRequest(JSON.stringify({ type: 1 })));
+    expect(res.status).toBe(401);
+    expect(handleApprovalDecision).not.toHaveBeenCalled();
   });
 
   it("401s when the signature headers are missing", async () => {
@@ -107,6 +126,71 @@ describe("POST /api/webhooks/discord", () => {
     });
     const res = await POST(req);
     expect(res.status).toBe(401);
+  });
+
+  // ═════════════════════════════════════════════════════════════════════════
+  /**
+   * ⛔ REPLAY. A valid signature is valid FOREVER — that is what a signature
+   * is. Anyone who ever observes one signed `/paid` body (a proxy log, a
+   * mis-shared HAR, a copied curl) can POST those exact bytes again and settle
+   * the money again. Discord signs the TIMESTAMP together with the body for
+   * precisely this reason, so freshness is checkable without any server state.
+   */
+  describe("⛔ replay: a signature is valid forever, a request must not be", () => {
+    /** Discord's own recommendation; also what its libraries default to. */
+    const WINDOW_SECONDS = 300;
+
+    it("*** REJECTS a replayed interaction whose timestamp has gone stale ***", async () => {
+      const stale = String(Math.floor(Date.now() / 1000) - (WINDOW_SECONDS + 60));
+      const res = await POST(
+        signedRequest(JSON.stringify({ type: 1 }), { timestamp: stale }),
+      );
+      expect(res.status).toBe(401);
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+
+    it("*** a replayed APPROVE decision never reaches the decision handler ***", async () => {
+      const stale = String(Math.floor(Date.now() / 1000) - 86_400); // yesterday
+      const body = JSON.stringify({
+        type: 3,
+        data: { custom_id: "approve:post-1" },
+        member: { user: { id: "u-1", username: "alice" } },
+        channel_id: "chan-A",
+        guild_id: "guild-1",
+      });
+      const res = await POST(signedRequest(body, { timestamp: stale }));
+      expect(res.status).toBe(401);
+      expect(handleApprovalDecision).not.toHaveBeenCalled();
+    });
+
+    it("rejects a timestamp from the FUTURE too (a clock is not a nonce)", async () => {
+      const ahead = String(Math.floor(Date.now() / 1000) + (WINDOW_SECONDS + 60));
+      const res = await POST(
+        signedRequest(JSON.stringify({ type: 1 }), { timestamp: ahead }),
+      );
+      expect(res.status).toBe(401);
+    });
+
+    it("rejects a non-numeric timestamp instead of reading it as 0 or NaN", async () => {
+      const res = await POST(
+        signedRequest(JSON.stringify({ type: 1 }), { timestamp: "not-a-number" }),
+      );
+      expect(res.status).toBe(401);
+    });
+
+    it("ACCEPTS a fresh interaction (the window is not a blanket refusal)", async () => {
+      const res = await POST(signedRequest(JSON.stringify({ type: 1 })));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ type: 1 });
+    });
+
+    it("ACCEPTS a slightly-late-but-inside-the-window interaction", async () => {
+      const recent = String(Math.floor(Date.now() / 1000) - (WINDOW_SECONDS - 30));
+      const res = await POST(
+        signedRequest(JSON.stringify({ type: 1 }), { timestamp: recent }),
+      );
+      expect(res.status).toBe(200);
+    });
   });
 
   it("approve button → handleApprovalDecision(postId, DISCORD, APPROVED, …, origin) + UPDATE_MESSAGE", async () => {

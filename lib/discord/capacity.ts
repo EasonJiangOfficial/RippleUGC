@@ -39,7 +39,8 @@ export const DISCORD_CATEGORY_CHANNEL_CAP = 50;
  */
 export const DISCORD_GUILD_CHANNEL_CAP = 500;
 
-/** Remaining guild slots at or below which an operator is warned BEFORE the wall. */
+/** Remaining slots at or below which an operator is warned BEFORE the wall. */
+export const DISCORD_CATEGORY_WARN_ROOM = 5;
 export const DISCORD_GUILD_WARN_ROOM = 25;
 
 /**
@@ -56,6 +57,20 @@ export interface DiscordChannelCapacity {
   readonly childCount: Map<string, number>;
   /** Every channel in the guild, categories included. Against the 500 cap. */
   guildTotal: number;
+  /**
+   * Every channel id the listing returned, CATEGORIES INCLUDED. Free — it is
+   * the same response the counts come from, so asking "does this channel still
+   * exist?" costs no extra Discord call and the sweep stays O(1) per tick.
+   *
+   * ⚠️ ABSENCE IS NOT PROOF OF DELETION. `GET /guilds/{id}/channels` returns
+   * only what the BOT can see, so a category the bot has no VIEW_CHANNEL on
+   * (real: `Ripple-Creator-support-2`, 403) hides every channel inside it.
+   * A reader must therefore check that the CATEGORY is in this set before it
+   * treats a missing child as gone — see `deadChannelSteps` in ./provisioning.ts.
+   * Not updated by `reserveChannelSlot`: it is a snapshot of what Discord
+   * listed, not a running tally.
+   */
+  readonly channelIds: Set<string>;
 }
 
 /** Count a guild channel listing. Categories count toward the guild total
@@ -64,16 +79,18 @@ export function buildChannelCapacity(
   channels: readonly DiscordChannel[],
 ): DiscordChannelCapacity {
   const childCount = new Map<string, number>();
+  const channelIds = new Set<string>();
   let guildTotal = 0;
   for (const channel of channels) {
     if (!channel || typeof channel.id !== "string") continue;
     guildTotal++;
+    channelIds.add(channel.id);
     const parent = channel.parent_id;
     if (typeof parent === "string" && parent.length > 0) {
       childCount.set(parent, (childCount.get(parent) ?? 0) + 1);
     }
   }
-  return { childCount, guildTotal };
+  return { childCount, guildTotal, channelIds };
 }
 
 /** Channels currently filed under a category. */

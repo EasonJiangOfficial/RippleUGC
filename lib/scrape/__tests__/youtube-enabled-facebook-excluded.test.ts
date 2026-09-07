@@ -24,7 +24,7 @@ import {
   enrichableMatchesScrapable,
   ENRICHABLE_PLATFORMS,
 } from "@/lib/inspiration/auto-enrich-policy";
-import { addSourceSchema } from "@/app/api/campaigns/[id]/inspiration/route";
+import { addSourceSchema } from "@/lib/inspiration/add-source-schema";
 
 function source(relative: string): string {
   return readFileSync(

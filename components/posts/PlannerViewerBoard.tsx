@@ -28,14 +28,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight,
   CalendarDays,
   ChevronRight,
   Clock,
   ExternalLink,
   Film,
   Inbox,
-  Pause,
   Play,
   UploadCloud,
   Video as VideoIcon,
@@ -49,17 +47,36 @@ import {
 } from "@/lib/upload/video-upload";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { VideoThumbnail } from "@/components/posts/VideoThumbnail";
-import { ReadOnlyPostDetail } from "@/components/posts/ReadOnlyPostDetail";
+import {
+  EditorStateTag,
+  ReadOnlyPostDetail,
+} from "@/components/posts/ReadOnlyPostDetail";
 import { formatEditTimeLabel, readTiming } from "@/components/posts/viewerPostTiming";
 import {
   groupPosts,
+  UNCATEGORIZED_BRAND_LABEL,
   type CreativePhase,
   type PhaseGroup,
   type PlannerCampaign,
   type PlannerPost,
 } from "@/lib/planner/grouping";
 import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
+// Owner, 2026-08-26: *"there should be a load limit on these like whats on the
+// creator post planner"*. Same cap (ROW_LIMIT_PER_BRAND = 10), same slicing,
+// same "Show all (N)" / "Show less" copy and the same per-(phase, brand)
+// localStorage key as PostPlannerTable — IMPORTED, not re-implemented, so the
+// two planners can never disagree about how many rows "collapsed" means.
+import { sliceBrandPosts } from "@/lib/planner/brand-row-limit";
+import {
+  isShowAll,
+  readShowAllSet,
+  toggleShowAll,
+  writeShowAllSet,
+} from "@/lib/planner/collapse-state";
 import {
   decodeSnapshot,
   safeExternalHref,
@@ -68,7 +85,6 @@ import {
 } from "@/lib/planner/reference-video";
 import type {
   PlannerViewerRole,
-  ViewerEditorState,
   ViewerPlanner,
   ViewerPlannerPost,
 } from "@/lib/planner/viewer-post";
@@ -84,10 +100,10 @@ export interface PlannerViewerBoardProps {
 
 // ─── Presentational helpers ─────────────────────────────────────────────────
 
-function firstLine(text: string | null): string {
-  if (!text) return "(untitled)";
+function firstLine(text: string | null, untitled: string): string {
+  if (!text) return untitled;
   const trimmed = text.trim();
-  if (!trimmed) return "(untitled)";
+  if (!trimmed) return untitled;
   const line = trimmed.split("\n")[0];
   return line.length > 90 ? `${line.slice(0, 90)}…` : line;
 }
@@ -100,27 +116,74 @@ function formatScheduled(iso: string): string {
   }
 }
 
-const EDITOR_STATE_BADGE: Record<
-  ViewerEditorState,
-  { label: string; className: string }
-> = {
-  NOT_STARTED: {
-    label: "Not started editing",
-    className: "bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] text-[var(--text-muted)]",
-  },
-  IN_PROGRESS: {
-    label: "Editing",
-    className: "bg-[color-mix(in_srgb,var(--color-primary)_15%,transparent)] text-[var(--link)]",
-  },
-  DONE: {
-    label: "Done",
-    className: "bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] text-[var(--color-success)]",
-  },
+/**
+ * Phase tone for the group header's typographic status. `PHASE_PILL_STYLES`
+ * carries the LABEL, but its `className` is dead on arrival: Tailwind only
+ * scans `app/**` and `components/**`, so every class literal declared in
+ * `lib/` is purged from the build. The label is data and survives; the tone is
+ * declared here, where the scanner can see it.
+ */
+/**
+ * The phase word for the group header. `PHASE_PILL_STYLES` stays the authority
+ * on which phases exist; a phase with no key here renders the label that file
+ * already carries rather than nothing.
+ */
+const PHASE_LABEL_KEYS: Record<string, MessageKey<"workspace">> = {
+  NOT_STARTED: "planner.phase.NOT_STARTED",
+  FILMING: "planner.phase.FILMING",
+  EDITING: "planner.phase.EDITING",
+  FEEDBACK: "planner.phase.FEEDBACK",
+  ERROR: "planner.phase.ERROR",
+  POSTED: "planner.phase.POSTED",
 };
+
+function phaseLabelFor(
+  phase: string,
+  fallback: string,
+  t: Translator<"workspace">,
+): string {
+  const key = PHASE_LABEL_KEYS[phase];
+  return key ? t(key) : fallback;
+}
+
+const PHASE_TONE: Record<string, string> = {
+  NOT_STARTED: "text-themed-dim",
+  FILMING: "text-themed-muted",
+  EDITING: "text-themed",
+  FEEDBACK: "text-[var(--color-warning)]",
+  ERROR: "text-[var(--color-danger)]",
+  POSTED: "text-[var(--color-success)]",
+};
+
+// The editor-state vocabulary lives in ReadOnlyPostDetail (`EditorStateTag`),
+// which this file already imports for the detail modal. The byte-identical
+// copy that used to sit here is gone — one concept, one implementation.
+
+/**
+ * The one sentence an editor gets for a refused PATCH to
+ * `/api/editor/videos/[id]`. 403 is the only status with a cause they can act
+ * on — someone else holds the session — so it is the only one worth naming.
+ * Module scope, and pure, so the `useCallback`s below can use it with no dep.
+ */
+function patchFailure(
+  status: number,
+  t: Translator<"workspace">,
+): string {
+  return status === 403
+    ? t("planner.error.notYours")
+    : t("planner.error.save", { status });
+}
+
+/** Compact row action. Primary = Klein fill; secondary = load-bearing outline. */
+const ACTION_BASE =
+  "inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-body-sm font-medium transition-colors duration-state ease-state disabled:opacity-60";
+const ACTION_PRIMARY = `${ACTION_BASE} border border-[var(--accent-fill-border)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]`;
+const ACTION_SECONDARY = `${ACTION_BASE} border border-[var(--border-strong)] text-themed hover:bg-[var(--surface-hover)]`;
 
 // ─── Read-only reference chip (reuses the creator planner's snapshot decode) ──
 
 function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
+  const t = useEditorT("workspace");
   const snapshot = useMemo(
     () => decodeSnapshot(post.referenceVideoSnapshot),
     [post.referenceVideoSnapshot],
@@ -129,10 +192,10 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
   if (!isLinked) {
     return (
       <span
-        className="text-[11px] text-themed-dim"
+        className="font-mono text-micro uppercase text-themed-dim"
         data-testid="viewer-reference-empty"
       >
-        No reference
+        {t("planner.reference.none")}
       </span>
     );
   }
@@ -145,7 +208,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
 
   const body = (
     <>
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded bg-[var(--surface-secondary)]">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-badge bg-[var(--surface-secondary)]">
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -158,7 +221,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
           <VideoIcon className="h-2.5 w-2.5 text-themed-dim" />
         )}
       </span>
-      <span className="truncate text-[11px] text-themed-muted">{title}</span>
+      <span className="truncate text-mono-data text-themed-muted">{title}</span>
     </>
   );
 
@@ -170,7 +233,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
         rel="noopener noreferrer"
         aria-label={viewOnLabel(snapshot?.platform ?? null)}
         data-testid="viewer-reference"
-        className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[var(--surface-secondary)] px-1.5 py-0.5 transition-colors hover:bg-[var(--surface-hover)]"
+        className="inline-flex max-w-[200px] items-center gap-1.5 rounded-badge bg-[var(--surface-secondary)] px-1.5 py-0.5 transition-colors hover:bg-[var(--surface-hover)]"
       >
         {body}
       </a>
@@ -179,7 +242,7 @@ function ReferenceChip({ post }: { post: ViewerPlannerPost }) {
   return (
     <span
       data-testid="viewer-reference"
-      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md bg-[var(--surface-secondary)] px-1.5 py-0.5"
+      className="inline-flex max-w-[200px] items-center gap-1.5 rounded-badge bg-[var(--surface-secondary)] px-1.5 py-0.5"
     >
       {body}
     </span>
@@ -193,11 +256,10 @@ interface ViewerRowProps {
   readonly brandColor: string;
   readonly viewerRole: Exclude<PlannerViewerRole, "CREATOR">;
   readonly pending: boolean;
+  /** This row's last failed action, or null. See the board's `actionError`. */
+  readonly actionError: string | null;
   readonly onStart: (postId: string) => void;
-  readonly onFinish: (postId: string) => void;
   readonly onDeliver: (postId: string, file: File) => void;
-  readonly onPause: (postId: string) => void;
-  readonly onResume: (postId: string) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
 }
 
@@ -211,26 +273,25 @@ function ViewerRow({
   brandColor,
   viewerRole,
   pending,
+  actionError,
   onStart,
-  onFinish,
   onDeliver,
-  onPause,
-  onResume,
   onOpen,
 }: ViewerRowProps) {
+  const t = useEditorT("workspace");
   const deliverInputRef = useRef<HTMLInputElement | null>(null);
   const videoUrl = safeExternalHref(post.video?.url ?? null);
   const editorState = post.editorState;
-  const badge = EDITOR_STATE_BADGE[editorState] ?? EDITOR_STATE_BADGE.NOT_STARTED;
-  const editTime = formatEditTimeLabel(readTiming(post));
-  const isPaused = Boolean(post.openBreak);
+  const editTime = formatEditTimeLabel(readTiming(post), t);
 
   return (
     <div
       role="button"
       tabIndex={0}
       data-testid="planner-viewer-row"
-      aria-label={`Open post details: ${firstLine(post.description)}`}
+      aria-label={t("planner.openRow", {
+        caption: firstLine(post.description, t("planner.untitled")),
+      })}
       onClick={() => onOpen(post)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -238,11 +299,11 @@ function ViewerRow({
           onOpen(post);
         }
       }}
-      className="flex cursor-pointer flex-col gap-2.5 rounded-md border border-themed bg-[var(--surface)] p-2.5 text-left transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] sm:flex-row sm:items-start"
+      className="flex cursor-pointer flex-col gap-2.5 rounded-card border border-themed bg-[var(--surface)] p-2.5 text-left transition-colors hover:border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)] hover:bg-[var(--surface-hover)] sm:flex-row sm:items-start"
       style={{ borderLeft: `3px solid ${brandColor}` }}
     >
       {/* Thumbnail — the creator's own uploaded video. */}
-      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[var(--surface-secondary)]">
+      <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-control bg-[var(--surface-secondary)]">
         {post.video?.id ? (
           <VideoThumbnail
             videoId={post.video.id}
@@ -256,18 +317,18 @@ function ViewerRow({
       <div className="min-w-0 flex-1">
         {/* Caption (read-only). */}
         <p
-          className="truncate text-sm font-medium text-themed"
+          className="truncate text-body-sm font-medium text-themed"
           data-testid="viewer-caption"
         >
-          {firstLine(post.description)}
+          {firstLine(post.description, t("planner.untitled"))}
         </p>
 
         {/* Meta line — schedule + reference, NO platforms/accounts. Script is
             NOT shown on the row anymore (requirement A); it lives in the
             read-only detail opened by clicking the row. */}
-        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="inline-flex items-center gap-1 text-[11px] text-themed-dim">
-            <CalendarDays className="h-3 w-3" />
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <span className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted">
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
             {formatScheduled(post.scheduledAt)}
           </span>
           <span onClick={stop}>
@@ -275,10 +336,10 @@ function ViewerRow({
           </span>
           {editTime && (
             <span
-              className="inline-flex items-center gap-1 text-[11px] text-themed-muted"
+              className="inline-flex items-center gap-1.5 font-mono text-mono-data nums text-themed-muted"
               data-testid="viewer-edit-time"
             >
-              <Clock className="h-3 w-3" />
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               {editTime}
             </span>
           )}
@@ -286,12 +347,8 @@ function ViewerRow({
 
         {/* Editor-only action row: video link + Start/Move. No posting. */}
         {viewerRole === "EDITOR" && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${badge.className}`}
-            >
-              {badge.label}
-            </span>
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <EditorStateTag state={editorState} />
             {videoUrl && (
               <a
                 href={videoUrl}
@@ -299,10 +356,10 @@ function ViewerRow({
                 rel="noopener noreferrer"
                 onClick={stop}
                 data-testid="viewer-video-link"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-primary)] hover:underline"
+                className="inline-flex items-center gap-1.5 text-body-sm font-medium text-[var(--color-primary)] hover:underline"
               >
-                <ExternalLink className="h-3 w-3" />
-                Open video
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("planner.openVideo")}
               </a>
             )}
             {editorState === "NOT_STARTED" && (
@@ -314,56 +371,30 @@ function ViewerRow({
                 }}
                 disabled={pending}
                 data-testid="viewer-start-editing"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
+                className={ACTION_PRIMARY}
               >
-                <Play className="h-3.5 w-3.5" />
-                {pending ? "Starting…" : "Start editing"}
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                {pending ? t("planner.starting") : t("planner.startEditing")}
               </button>
             )}
             {editorState === "IN_PROGRESS" && (
               <>
-                {isPaused && (
-                  <span
-                    className="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-warning)]"
-                    data-testid="viewer-paused-chip"
-                  >
-                    Paused
-                  </span>
-                )}
-                {isPaused ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      stop(e);
-                      onResume(post.id);
-                    }}
-                    disabled={pending}
-                    data-testid="viewer-resume-editing"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-[var(--surface-hover)] disabled:opacity-60"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    {pending ? "Resuming…" : "Resume editing"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      stop(e);
-                      onPause(post.id);
-                    }}
-                    disabled={pending}
-                    data-testid="viewer-pause-editing"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed transition hover:bg-[var(--surface-hover)] disabled:opacity-60"
-                  >
-                    <Pause className="h-3.5 w-3.5" />
-                    {pending ? "Pausing…" : "Pause editing"}
-                  </button>
-                )}
-                {/* The delivery. One press: pick the cut, it uploads, and
-                    the SAME request that finishes the row carries its id to
-                    the creator's post. "Move to Feedback" stays for the case
-                    where the file goes over some other way (Drive), which is
-                    how every delivery worked before this. */}
+                {/* THE ONLY hand-off control. One press: pick the cut, it
+                    uploads, and the SAME request that finishes the row carries
+                    its id to the creator's post — so the phase flip EDITING →
+                    FEEDBACK rides the delivery's own compare-and-set.
+
+                    NO "Move to Feedback" BUTTON — owner, 2026-08-28: *"why is
+                    there a move to feedback button if the editor submits the
+                    video it should move to feedback automatically"*, *"there
+                    shouldnt need to be a button for it"*. Sending the video IS
+                    the hand-off; a second click was a step that could be
+                    forgotten, stranding the post in EDITING.
+
+                    The Drive/out-of-band case (a cut that never uploads here)
+                    keeps its manual FINISH at /editor/jobs — see
+                    `jobActionsFor` in components/editing/EditorJobsView.tsx,
+                    which PATCHes the SAME route with no video id. */}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -372,10 +403,10 @@ function ViewerRow({
                   }}
                   disabled={pending}
                   data-testid="viewer-deliver-edit"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-2.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-control bg-[var(--success-fill)] px-2.5 py-1.5 text-xs font-medium text-[var(--success-fill-label)] transition hover:opacity-90 disabled:opacity-60"
                 >
                   <UploadCloud className="h-3.5 w-3.5" />
-                  {pending ? "Sending…" : "Send finished video"}
+                  {pending ? t("planner.sending") : t("planner.deliver")}
                 </button>
                 <input
                   ref={deliverInputRef}
@@ -388,20 +419,18 @@ function ViewerRow({
                     if (f) onDeliver(post.id, f);
                   }}
                 />
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    stop(e);
-                    onFinish(post.id);
-                  }}
-                  disabled={pending}
-                  data-testid="viewer-move-feedback"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-60"
-                >
-                  <ArrowRight className="h-3.5 w-3.5" />
-                  {pending ? "Moving…" : "Move to Feedback"}
-                </button>
               </>
+            )}
+            {/* Said on the row it belongs to, which is also where the retry
+                is — the same choice `EditorJobsView` makes for this route. */}
+            {actionError && (
+              <span
+                role="status"
+                data-testid="viewer-action-error"
+                className="w-full font-mono text-mono-data text-[var(--color-danger)]"
+              >
+                {actionError}
+              </span>
             )}
           </div>
         )}
@@ -414,7 +443,7 @@ function ViewerRow({
         {viewerRole === "EDITOR" && post.latestRevisionNote && (
           <div
             data-testid="viewer-revision-note"
-            className="mt-2 rounded-lg border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
+            className="mt-2 rounded-control border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
           >
             <span className="font-semibold">Changes requested:</span>{" "}
             {post.latestRevisionNote}
@@ -432,12 +461,14 @@ interface PhaseSectionProps {
   readonly byId: ReadonlyMap<string, ViewerPlannerPost>;
   readonly viewerRole: Exclude<PlannerViewerRole, "CREATOR">;
   readonly pendingId: string | null;
+  /** The one row whose last action failed, and what to say on it. */
+  readonly actionError: { postId: string; message: string } | null;
   readonly onStart: (postId: string) => void;
-  readonly onFinish: (postId: string) => void;
   readonly onDeliver: (postId: string, file: File) => void;
-  readonly onPause: (postId: string) => void;
-  readonly onResume: (postId: string) => void;
   readonly onOpen: (post: ViewerPlannerPost) => void;
+  /** Set of `showAllKey(phase, brandKey)` the viewer has expanded. */
+  readonly showAllSet: ReadonlySet<string>;
+  readonly onToggleShowAll: (phase: CreativePhase, brandKey: string) => void;
 }
 
 function PhaseSection({
@@ -445,15 +476,19 @@ function PhaseSection({
   byId,
   viewerRole,
   pendingId,
+  actionError,
   onStart,
-  onFinish,
   onDeliver,
-  onPause,
-  onResume,
   onOpen,
+  showAllSet,
+  onToggleShowAll,
 }: PhaseSectionProps) {
+  const t = useEditorT("workspace");
   const [expanded, setExpanded] = useState(true);
   const pill = PHASE_PILL_STYLES[group.phase];
+  // The phase word, if this locale has one. An unknown phase keeps the label
+  // `PHASE_PILL_STYLES` already carries rather than rendering nothing.
+  const phaseLabel = phaseLabelFor(group.phase, pill.label, t);
 
   return (
     <section aria-labelledby={`viewer-phase-${group.phase}`}>
@@ -462,43 +497,62 @@ function PhaseSection({
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
         id={`viewer-phase-${group.phase}`}
-        className="group -mx-1 flex w-full items-center gap-2 rounded-lg px-1 py-2 transition-colors hover:bg-[var(--surface-hover)]"
+        className="group -mx-1 flex w-full items-center gap-2 rounded-control px-1 py-2 transition-colors hover:bg-[var(--surface-hover)]"
       >
         <ChevronRight
-          className={`h-4 w-4 text-themed-muted transition-transform ${expanded ? "rotate-90" : ""}`}
+          className={`h-4 w-4 text-themed-muted transition-transform duration-state ease-state ${expanded ? "rotate-90" : ""}`}
+          aria-hidden="true"
         />
         <span
-          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${pill.className}`}
+          className={`inline-flex items-center gap-1.5 text-micro ${
+            PHASE_TONE[group.phase] ?? "text-themed-muted"
+          }`}
         >
-          {pill.label}
+          <span className="h-[7px] w-[7px] shrink-0 bg-current" aria-hidden="true" />
+          {phaseLabel}
         </span>
-        <span className="text-xs text-themed-dim">
-          {group.totalPosts} {group.totalPosts === 1 ? "post" : "posts"}
+        <span className="text-micro nums text-themed-dim">
+          {group.totalPosts === 1
+            ? t("planner.count.one", { count: group.totalPosts })
+            : t("planner.count.many", { count: group.totalPosts })}
         </span>
         <div className="ml-2 h-px flex-1 bg-[var(--surface-secondary)]" />
       </button>
 
       {expanded && (
         <div className="space-y-4 py-2 pl-5">
-          {group.brandGroups.map((brand) => (
+          {group.brandGroups.map((brand) => {
+            const expandedBrand = isShowAll(
+              group.phase as CreativePhase,
+              brand.key,
+              showAllSet,
+            );
+            const slice = sliceBrandPosts({
+              posts: brand.posts,
+              isShowAll: expandedBrand,
+            });
+            return (
             <div key={brand.key} className="space-y-2">
               <div className="flex items-center gap-2">
-                <span
-                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-medium text-themed-muted"
-                  style={{ backgroundColor: `${brand.color}1A` }}
-                >
+                {/* The brand dot keeps its campaign colour — that is DATA, and
+                    a dot is a circle, not an edge-scale step. The tinted plate
+                    behind it is gone: depth is structural in V2.1. */}
+                <span className="inline-flex items-center gap-1.5 font-mono text-micro uppercase text-themed-muted">
                   <span
-                    className="h-1.5 w-1.5 rounded-full"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{ backgroundColor: brand.color }}
+                    aria-hidden="true"
                   />
-                  {brand.label}
+                  {brand.label === UNCATEGORIZED_BRAND_LABEL
+                    ? t("planner.brand.uncategorized")
+                    : brand.label}
                 </span>
-                <span className="text-[10px] text-themed-dim">
+                <span className="font-mono text-micro nums text-themed-dim">
                   {brand.posts.length}
                 </span>
               </div>
               <div className="space-y-2">
-                {brand.posts.map((p) => {
+                {slice.visible.map((p) => {
                   const full = byId.get(p.id);
                   if (!full) return null;
                   return (
@@ -508,18 +562,36 @@ function PhaseSection({
                       brandColor={brand.color}
                       viewerRole={viewerRole}
                       pending={pendingId === p.id}
+                      actionError={
+                        actionError?.postId === p.id ? actionError.message : null
+                      }
                       onStart={onStart}
-                      onFinish={onFinish}
                       onDeliver={onDeliver}
-                      onPause={onPause}
-                      onResume={onResume}
                       onOpen={onOpen}
                     />
                   );
                 })}
               </div>
+              {/* Same control the creator planner shows (PostPlannerTable
+                  "FIX 3"): only when the brand holds more than the cap. */}
+              {slice.showLink && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onToggleShowAll(group.phase as CreativePhase, brand.key)
+                  }
+                  aria-expanded={expandedBrand}
+                  data-testid="viewer-show-all"
+                  className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-control px-2.5 py-1.5 text-[12px] text-themed-dim transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--link)] sm:min-h-0"
+                >
+                  {expandedBrand
+                    ? t("planner.showLess")
+                    : t("planner.showAll", { count: slice.realCount })}
+                </button>
+              )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>
@@ -532,10 +604,47 @@ export function PlannerViewerBoard({
   dataEndpoint,
   viewerRole,
 }: PlannerViewerBoardProps) {
+  const t = useEditorT("workspace");
   const [data, setData] = useState<ViewerPlanner | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * A FAILED ACTION, SAID ON THE ROW IT BELONGS TO — never on `error`.
+   *
+   * `error` is the LOAD error state, and the board replaces itself with a
+   * single red line when it is set (see the early return below). Routing an
+   * upload failure or a refused PATCH through it therefore deleted the whole
+   * planner, and only a page reload brought it back — for a failure whose
+   * retry is the button that just vanished.
+   *
+   * It also closes the silent half of the same wound: `startEditing` and
+   * `finishEditing` used to `return` on `!res.ok`, so an editor whose delivery
+   * was refused (403 "another editor owns this session" — a real, supported
+   * two-editors-on-one-creator config) saw the spinner stop and nothing else,
+   * and re-uploaded the whole cut forever. Same shape as
+   * `components/editing/EditorJobsView.tsx`, which already renders this route's
+   * refusals correctly.
+   */
+  const [actionError, setActionError] = useState<{
+    postId: string;
+    message: string;
+  } | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<ViewerPlannerPost | null>(null);
+  // Lazy init reads localStorage on mount only — same persistence the creator
+  // planner uses, so a refresh does not silently re-collapse the viewer's list.
+  const [showAllSet, setShowAllSet] = useState<Set<string>>(() => new Set());
+  useEffect(() => setShowAllSet(readShowAllSet()), []);
+
+  const handleToggleShowAll = useCallback(
+    (phase: CreativePhase, groupKey: string) => {
+      setShowAllSet((prev) => {
+        const next = toggleShowAll(phase, groupKey, prev);
+        writeShowAllSet(next);
+        return next;
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -555,12 +664,13 @@ export function PlannerViewerBoard({
         }
       })
       .catch((e) => {
-        if (active) setError(e instanceof Error ? e.message : "Failed to load");
+        if (active)
+          setError(e instanceof Error ? e.message : t("planner.error.load"));
       });
     return () => {
       active = false;
     };
-  }, [dataEndpoint]);
+  }, [dataEndpoint, t]);
 
   const byId = useMemo(() => {
     const map = new Map<string, ViewerPlannerPost>();
@@ -581,13 +691,17 @@ export function PlannerViewerBoard({
   // Editor edit sub-workflow — the ONLY write path in this read-mostly board.
   const startEditing = useCallback(async (postId: string) => {
     setPendingId(postId);
+    setActionError(null);
     try {
       const res = await fetch(`/api/editor/videos/${postId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "START" }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        setActionError({ postId, message: patchFailure(res.status, t) });
+        return;
+      }
       setData((prev) =>
         prev
           ? {
@@ -599,78 +713,34 @@ export function PlannerViewerBoard({
           : prev,
       );
     } catch {
-      /* leave state unchanged — the badge/button stays actionable */
+      // Leave state unchanged — the badge/button stays actionable — but SAY
+      // so, or the press reads as a no-op.
+      setActionError({ postId, message: t("planner.error.network") });
     } finally {
       setPendingId(null);
     }
-  }, []);
-
-  // Pause / Resume — open/close a durable EditBreak (req D). A paused post STAYS
-  // IN_PROGRESS in the EDITING section; only its open break flips the affordance.
-  // The board tracks the open break locally (the PATCH response is authoritative
-  // server-side) so the row re-renders Pause <-> Resume without a full reload.
-  const pauseEditing = useCallback(async (postId: string) => {
-    setPendingId(postId);
-    try {
-      const res = await fetch(`/api/editor/videos/${postId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "PAUSE" }),
-      });
-      if (!res.ok) return;
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              posts: prev.posts.map((p) =>
-                p.id === postId
-                  ? {
-                      ...p,
-                      openBreak: {
-                        id: `local-${postId}`,
-                        startedAt: new Date().toISOString(),
-                      },
-                    }
-                  : p,
-              ),
-            }
-          : prev,
-      );
-    } catch {
-      /* leave state unchanged — the editor can retry */
-    } finally {
-      setPendingId(null);
-    }
-  }, []);
-
-  const resumeEditing = useCallback(async (postId: string) => {
-    setPendingId(postId);
-    try {
-      const res = await fetch(`/api/editor/videos/${postId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "RESUME" }),
-      });
-      if (!res.ok) return;
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              posts: prev.posts.map((p) =>
-                p.id === postId ? { ...p, openBreak: null } : p,
-              ),
-            }
-          : prev,
-      );
-    } catch {
-      /* leave state unchanged — the editor can retry */
-    } finally {
-      setPendingId(null);
-    }
-  }, []);
+  }, [t]);
 
   /**
-   * FINISH, optionally CARRYING the cut the editor just uploaded.
+   * NO PAUSE CONTROL — owner, 2026-08-26: *"there should be no pause button
+   * what does pause even mean"*. The affordance is gone from this board and
+   * from /editor/jobs (`jobActionsFor`); the `EditBreak` model, the
+   * PATCH `{ action: "PAUSE" | "RESUME" }` route and the net-time maths in
+   * `lib/editor/breaks.ts` are DELIBERATELY LEFT: they carry `editNetMs` and
+   * `editBreakCount` on rows that were paused before today, and the editor
+   * dashboard's "avg edit" metric and edit-time distribution read them. With
+   * no button no new break is ever opened, so `editNetMs` is simply gross
+   * elapsed time from here on, and history keeps its meaning.
+   *
+   * A row left paused by the old UI is NOT stuck: FINISH closes any open break
+   * under the same lock (see the FINISH branch of the route), and this board no
+   * longer renders a paused row any differently from an in-progress one.
+   */
+
+  /**
+   * FINISH, ALWAYS CARRYING the cut the editor just uploaded — there is no
+   * other way to reach it from this board any more (the "Move to Feedback"
+   * button is gone; see the row's action block).
    *
    * Owner, 2026-08-18: *"when the editor gets done and attaches it on their
    * end it should show up on the creator's end"*. The file rides the same
@@ -681,19 +751,23 @@ export function PlannerViewerBoard({
    * route and the schema comment. The creator presses "Use this video" to make
    * it the one that publishes.
    */
-  const finishEditing = useCallback(async (postId: string, deliveredVideoId?: string) => {
+  const finishEditing = useCallback(async (postId: string, deliveredVideoId: string) => {
     setPendingId(postId);
+    setActionError(null);
     try {
       const res = await fetch(`/api/editor/videos/${postId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          deliveredVideoId
-            ? { action: "FINISH", deliveredVideoId }
-            : { action: "FINISH" },
-        ),
+        body: JSON.stringify({ action: "FINISH", deliveredVideoId }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        // ⛔ THE HAND-OFF THAT FAILED IN SILENCE. The bytes are already
+        // uploaded by the time this runs, so a bare `return` left the editor
+        // watching an unchanged row after a complete upload — with no reason
+        // and nothing to do but upload it again.
+        setActionError({ postId, message: patchFailure(res.status, t) });
+        return;
+      }
       // FINISH flips the creator's phase EDITING → FEEDBACK. The board now shows
       // BOTH sections (requirement C), so the row MOVES from the EDITING section
       // into the FEEDBACK section (requirement E — same transition as the button)
@@ -712,11 +786,13 @@ export function PlannerViewerBoard({
           : prev,
       );
     } catch {
-      /* leave the row in place so the editor can retry */
+      // Leave the row in place so the editor can retry — and tell them why
+      // they have to.
+      setActionError({ postId, message: t("planner.error.network") });
     } finally {
       setPendingId(null);
     }
-  }, []);
+  }, [t]);
 
   /**
    * Upload the finished cut, then FINISH the row carrying its id.
@@ -731,6 +807,7 @@ export function PlannerViewerBoard({
   const deliverEdit = useCallback(
     async (postId: string, file: File) => {
       setPendingId(postId);
+      setActionError(null);
       try {
         const { videoId } = await uploadVideoFile(file, {
           endpointBase:
@@ -739,9 +816,14 @@ export function PlannerViewerBoard({
         await finishEditing(postId, videoId);
       } catch (err) {
         if (!isUploadCancelled(err)) {
-          setError(
-            err instanceof Error ? err.message : "Couldn't upload that video.",
-          );
+          // ⛔ NOT `setError`. That is the LOAD failure state, and setting it
+          // replaced the entire board with one red line for a failed upload —
+          // recoverable only by reloading the page.
+          setActionError({
+            postId,
+            message:
+              err instanceof Error ? err.message : "Couldn't upload that video.",
+          });
         }
         setPendingId(null);
       }
@@ -751,9 +833,9 @@ export function PlannerViewerBoard({
 
   if (error) {
     return (
-      <Card className="p-5 text-center">
-        <p className="text-sm text-[var(--color-danger)]">{error}</p>
-      </Card>
+      <div className="surface-card p-5 text-center">
+        <p className="text-body-sm text-[var(--color-danger)]">{error}</p>
+      </div>
     );
   }
 
@@ -766,20 +848,18 @@ export function PlannerViewerBoard({
   }
 
   if (totalPosts === 0) {
+    // The board's empty state IS the whole page here, so it earns the one
+    // display surface the spec allows per view (§ Components → Empty states).
     return (
-      <Card className="flex flex-col items-center gap-3 p-5 py-12 text-center">
-        <Inbox className="h-8 w-8 text-themed-dim" />
-        <div>
-          <p className="text-base font-semibold text-themed">
-            Nothing to show yet
-          </p>
-          <p className="mt-1 text-sm text-[var(--glass-text-muted)]">
-            {viewerRole === "EDITOR"
-              ? "When a creator hands a video off for editing, it shows up here."
-              : "Posts your creators are working on will appear here."}
-          </p>
-        </div>
-      </Card>
+      <EmptyState
+        icon={Inbox}
+        title={t("planner.empty.title")}
+        description={
+          viewerRole === "EDITOR"
+            ? t("planner.empty.editor")
+            : t("planner.empty.staff")
+        }
+      />
     );
   }
 
@@ -787,7 +867,9 @@ export function PlannerViewerBoard({
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         <Clock className="h-4 w-4 text-themed-dim" aria-hidden />
-        <span className="text-xs text-themed-dim">{totalPosts} posts</span>
+        <span className="font-mono text-micro nums uppercase text-themed-muted">
+          {t("planner.total", { count: totalPosts })}
+        </span>
       </div>
       {grouped.map((group) => (
         <PhaseSection
@@ -796,12 +878,12 @@ export function PlannerViewerBoard({
           byId={byId}
           viewerRole={viewerRole}
           pendingId={pendingId}
+          actionError={actionError}
           onStart={startEditing}
-          onFinish={finishEditing}
           onDeliver={deliverEdit}
-          onPause={pauseEditing}
-          onResume={resumeEditing}
           onOpen={setSelected}
+          showAllSet={showAllSet}
+          onToggleShowAll={handleToggleShowAll}
         />
       ))}
 

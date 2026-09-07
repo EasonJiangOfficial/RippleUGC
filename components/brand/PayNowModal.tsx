@@ -1,9 +1,8 @@
 "use client";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import Link from "next/link";
 import {
   AlertCircle,
   ArrowRightLeft,
@@ -147,6 +146,9 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
   const toast = useToast();
   const [state, setState] = useState<ModalState>({ kind: "loading" });
   const [remindLoading, setRemindLoading] = useState(false);
+  // Guards the double-click: `remindLoading` is state, so a second click in the
+  // same tick still reads the stale `false`. A ref flips synchronously.
+  const remindInFlightRef = useRef(false);
   const armTimeout = useUnmountSafeTimeout();
 
   const loadData = useCallback(async (target: PayNowPaymentRecord) => {
@@ -233,13 +235,45 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
     onClose();
   };
 
-  const handleRemindCreator = () => {
+  /**
+   * A REAL send, not a 400ms fake. This button used to be a `setTimeout` that
+   * toasted "Reminder sent" and posted nothing — the creator was never
+   * reminded, and the brand had no way to tell. It POSTs
+   * `/api/brand/payments/:id/remind` (which dedupes server-side and reports it
+   * back), and refuses up-front in the two cases the route cannot serve:
+   * a detached payment with no creator, and one that is already paid.
+   */
+  const handleRemindCreator = async () => {
+    if (!payment || remindInFlightRef.current) return;
+    if (!payment.creatorId || !payment.creator) {
+      toast.error("This payment has no creator to remind.");
+      return;
+    }
+    if (payment.status === "SENT" || payment.status === "CONFIRMED") {
+      toast.error("This payment is already paid.");
+      return;
+    }
+    remindInFlightRef.current = true;
     setRemindLoading(true);
-    // TODO: wire to real notification endpoint — stub for now
-    armTimeout(() => {
-      toast.success("Reminder sent");
+    try {
+      const res = await fetch(`/api/brand/payments/${payment.id}/remind`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind }),
+      });
+      const body = (await res.json().catch(() => null)) as
+        | { error?: string; deduped?: boolean }
+        | null;
+      if (!res.ok) {
+        throw new Error(body?.error ?? "Couldn't send reminder");
+      }
+      toast.success(body?.deduped ? "Reminder already sent" : "Reminder sent");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Couldn't send reminder");
+    } finally {
+      remindInFlightRef.current = false;
       setRemindLoading(false);
-    }, 400);
+    }
   };
 
   const handleSend = async () => {
@@ -275,7 +309,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
       if (body?.reconciling === true) {
         setState({ kind: "reconciling", method });
         toast.info(
-          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"} — confirming payout`,
+          `Sent to ${method === "PAYPAL" ? "PayPal" : "Wise"}, confirming payout`,
         );
         armTimeout(() => {
           onPaid();
@@ -301,7 +335,7 @@ export const PayNowModal = ({ payment, onClose, onPaid, kind = "PAYMENT" }: PayN
     <AnimatePresence>
       <motion.div
         key="overlay"
-        className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
+        className="fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-sm"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -554,12 +588,17 @@ function NoCreatorInfoBody({
  * The two rails get DIFFERENT answers, because only one of them has somewhere
  * to send the brand:
  *
- *  - WISE — the Wise connect row exists on `/brand/settings#integrations`, so
- *    "Connect Wise" is a real, actionable CTA. Unchanged.
+ *  - WISE — the Wise connect row lives in PaymentIntegrationsCard, which is only
+ *    mounted by BrandFundingSection on `/brand/payments` (anchor
+ *    `#brand-funding-source`). The CTA used to point at
+ *    `/brand/settings#integrations`, but that route is a server redirect to
+ *    `/settings` (which drops the fragment) and no `#integrations` anchor exists
+ *    anywhere — so this "real, actionable CTA" was another dead end. Now it
+ *    deep-links to the page that actually renders the control.
  *  - PAYPAL — there is NO PayPal connect control anywhere in the app. The row
  *    and its modal were commented out of `PaymentIntegrationsCard` on
  *    2026-07-22 (owner request: provider not working). The old code offered a
- *    "Connect PayPal" button here anyway, pointing at that same settings
+ *    "Connect PayPal" button here anyway, pointing at that same dead settings
  *    anchor — a button whose entire purpose was to reach a control that is not
  *    on the page it opens. Brands clicked it, found Wise and Stripe, and had no
  *    way to act. So this branch now states the situation plainly and names the
@@ -597,7 +636,7 @@ function MissingIntegrationBody({
               {isPaypal ? (
                 <>
                   This creator is set up to receive payouts via PayPal, but
-                  PayPal isn&apos;t available for your account — there&apos;s no
+                  PayPal isn&apos;t available for your account: there&apos;s no
                   PayPal connection to set up in your settings. Ask them to
                   switch their payout method to Wise, then pay this one again.
                 </>
@@ -616,12 +655,30 @@ function MissingIntegrationBody({
           Close
         </Button>
         {!isPaypal && (
-          <Link href="/brand/settings#integrations">
-            <Button variant="primary">
-              <Settings className="h-4 w-4 mr-1.5" />
-              Connect Wise
-            </Button>
-          </Link>
+          /* ⚠️ IT CLOSES THE MODAL FIRST, AND IT IS NOT A LINK.
+             This was `<Link href="/brand/payments#brand-funding-source">`,
+             which is the page the modal is ALREADY mounted on
+             (app/brand/payments/page.tsx is its only mount site). Navigating
+             to the route you are on left this full-viewport overlay open —
+             `fixed inset-0 z-50` plus `body { overflow: hidden }` — over the
+             card it was sending the brand to, so the original dead end
+             survived the fix with a different cause. Closing and scrolling is
+             the same idiom the page's own `revealStripeConnect` uses for the
+             same anchor. */
+          <Button
+            variant="primary"
+            onClick={() => {
+              onClose();
+              if (typeof document !== "undefined") {
+                document
+                  .getElementById("brand-funding-source")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }
+            }}
+          >
+            <Settings className="h-4 w-4 mr-1.5" />
+            Connect Wise
+          </Button>
         )}
       </div>
     </div>
@@ -732,11 +789,11 @@ function ReconcilingBody({ method }: { method: "PAYPAL" | "WISE" }) {
         <Clock className="h-7 w-7" />
       </motion.div>
       <p className="text-sm font-medium text-themed">
-        Sent to {rail} — confirming
+        Sent to {rail}, confirming
       </p>
       <p className="mt-1 max-w-xs text-center text-xs text-themed-muted">
         This payout is being reconciled. We&apos;ll confirm it once {rail} reports the
-        transfer — no need to send it again.
+        transfer, no need to send it again.
       </p>
     </div>
   );

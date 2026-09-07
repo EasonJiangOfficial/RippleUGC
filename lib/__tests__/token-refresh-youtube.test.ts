@@ -95,11 +95,11 @@ function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccoun
     browserCookies: null,
     cookieLinkedAt: null,
     cookieExpiresAt: null,
-    autoWarmup: false,
     proxyUrl: null,
     fingerprintSeed: null,
     needsReauthAt: null,
     providerPlatformSlug: null,
+    boostedScanCompletedAt: null,
     ...overrides,
   };
 }

@@ -217,14 +217,14 @@ export default function AdminCostsTab() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-[var(--surface-secondary)] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-control bg-[var(--surface-secondary)] flex items-center justify-center">
               <TrendingUp className="w-5 h-5 text-[var(--color-success)]" />
             </div>
             <div>
-              <p className="text-xs text-themed-dim uppercase tracking-wider">Monthly Revenue</p>
+              <p className="text-micro text-themed-dim uppercase">Monthly Revenue</p>
               <p className="text-2xl font-bold font-mono tabular-nums text-[var(--color-success)]">${summary.totalRevenue.toFixed(2)}</p>
               {!!summary.totalOneTimeRevenue && (
-                <p className="text-[10px] font-mono tabular-nums text-themed-dim">+ ${summary.totalOneTimeRevenue.toFixed(2)} one-time</p>
+                <p className="text-micro font-mono tabular-nums text-themed-dim">+ ${summary.totalOneTimeRevenue.toFixed(2)} one-time</p>
               )}
             </div>
           </div>
@@ -232,14 +232,14 @@ export default function AdminCostsTab() {
 
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-[var(--surface-secondary)] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-control bg-[var(--surface-secondary)] flex items-center justify-center">
               <TrendingDown className="w-5 h-5 text-[var(--color-danger)]" />
             </div>
             <div>
-              <p className="text-xs text-themed-dim uppercase tracking-wider">Monthly Costs</p>
+              <p className="text-micro text-themed-dim uppercase">Monthly Costs</p>
               <p className="text-2xl font-bold font-mono tabular-nums text-[var(--color-danger)]">${summary.totalMonthlyCost.toFixed(2)}</p>
               {!!summary.totalOneTimeCost && (
-                <p className="text-[10px] font-mono tabular-nums text-themed-dim">+ ${summary.totalOneTimeCost.toFixed(2)} one-time</p>
+                <p className="text-micro font-mono tabular-nums text-themed-dim">+ ${summary.totalOneTimeCost.toFixed(2)} one-time</p>
               )}
             </div>
           </div>
@@ -247,11 +247,11 @@ export default function AdminCostsTab() {
 
         <div className="rounded-xl border border-themed bg-[var(--surface)] p-5">
           <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-[var(--surface-secondary)] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-control bg-[var(--surface-secondary)] flex items-center justify-center">
               <DollarSign className={`w-5 h-5 ${summary.netProfit >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`} />
             </div>
             <div>
-              <p className="text-xs text-themed-dim uppercase tracking-wider">Net Profit</p>
+              <p className="text-micro text-themed-dim uppercase">Net Profit</p>
               <p className={`text-2xl font-bold font-mono tabular-nums ${summary.netProfit >= 0 ? "text-[var(--color-success)]" : "text-[var(--color-danger)]"}`}>
                 {summary.netProfit >= 0 ? "+" : ""}${summary.netProfit.toFixed(2)}
               </p>
@@ -292,7 +292,7 @@ export default function AdminCostsTab() {
                 value={addForm.name}
                 onChange={(e) => setAddForm({ ...addForm, name: e.target.value })}
                 placeholder="Name (e.g. Domain, Contractor, Sponsor deal)"
-                className="sm:col-span-2 w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                className="sm:col-span-2 w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
               />
               <input
                 type="number"
@@ -301,7 +301,7 @@ export default function AdminCostsTab() {
                 value={addForm.monthlyCost}
                 onChange={(e) => setAddForm({ ...addForm, monthlyCost: e.target.value })}
                 placeholder="$/mo"
-                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
               />
               <select
                 value={addForm.category}
@@ -362,7 +362,7 @@ export default function AdminCostsTab() {
           <div key={cat} className="rounded-xl border border-themed bg-[var(--surface)] p-5">
             <div className="flex items-center gap-2 mb-4">
               <Icon className="w-4 h-4 text-themed-muted" />
-              <h3 className="text-caption text-themed uppercase tracking-wider">
+              <h3 className="text-micro text-themed uppercase">
                 {categoryLabels[cat] ?? cat}
               </h3>
             </div>
@@ -375,13 +375,13 @@ export default function AdminCostsTab() {
                   <div key={service.name} className="py-2 border-b border-themed last:border-0 space-y-2">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium text-themed">{service.name}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-medium">
+                      <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)] text-[var(--color-warning)] font-medium">
                         Editing
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <label className="text-[10px] text-themed-dim uppercase tracking-wider block mb-1">Cost/mo ($)</label>
+                        <label className="text-micro text-themed-dim uppercase block mb-1">Cost/mo ($)</label>
                         <input
                           type="number"
                           step="0.01"
@@ -392,23 +392,23 @@ export default function AdminCostsTab() {
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] text-themed-dim uppercase tracking-wider block mb-1">Plan</label>
+                        <label className="text-micro text-themed-dim uppercase block mb-1">Plan</label>
                         <input
                           type="text"
                           value={editForm.plan}
                           onChange={(e) => setEditForm({ ...editForm, plan: e.target.value })}
                           placeholder="e.g. Pro"
-                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                         />
                       </div>
                       <div>
-                        <label className="text-[10px] text-themed-dim uppercase tracking-wider block mb-1">Usage note</label>
+                        <label className="text-micro text-themed-dim uppercase block mb-1">Usage note</label>
                         <input
                           type="text"
                           value={editForm.usage}
                           onChange={(e) => setEditForm({ ...editForm, usage: e.target.value })}
                           placeholder="e.g. Free tier"
-                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                         />
                       </div>
                     </div>
@@ -446,18 +446,18 @@ export default function AdminCostsTab() {
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium text-themed">{service.name}</span>
                         {service.plan && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] font-medium">
+                          <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)] font-medium">
                             {service.plan}
                           </span>
                         )}
                         {service.error && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] font-medium flex items-center gap-0.5">
+                          <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)] font-medium flex items-center gap-0.5">
                             <AlertCircle className="w-2.5 h-2.5" />
                             Error
                           </span>
                         )}
                         {!service.error && !service.isManual && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] font-medium flex items-center gap-0.5">
+                          <span className="text-micro px-1.5 py-0.5 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)] font-medium flex items-center gap-0.5">
                             <CheckCircle2 className="w-2.5 h-2.5" />
                             Live
                           </span>

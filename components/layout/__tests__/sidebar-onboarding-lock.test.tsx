@@ -13,7 +13,7 @@
  * lib/creator/__tests__/onboarding-roadmap-shared.test.ts.
  *
  * Analytics (owner directive, 2026-07-22): while the roadmap gate is active
- * (the SAME "plan" step that gates Referrals and drives the /dashboard
+ * (the SAME "accounts" step that gates Referrals and drives the /dashboard
  * page's own "Complete your roadmap … to unlock your full dashboard"
  * header), the Analytics nav item greys out + shows the lock icon
  * identically to Finances/Referrals — never disappears, never hard-redirects.
@@ -21,6 +21,15 @@
  * framer-motion is mocked with a CACHED per-tag proxy (uncached proxies
  * remount subtrees per render — a known flake source, matches the other
  * Sidebar test files in this directory).
+ */
+/*
+ * ⛳ THIS FILE DROVE THE NAV LOCK THROUGH THE "plan" STEP UNTIL 2026-08-27.
+ * Owner: *"open planner shouldnt even be a step"*. "Open your planner" was
+ * removed from the roadmap, and every NAV_RULES entry it carried (/tools,
+ * /referrals, /video-feedback, /inspiration, /dashboard) moved to "accounts",
+ * the surviving prerequisite. The cases below are unchanged in what they
+ * assert — a locked row is greyed, named and not clickable — only the step
+ * driving them moved.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ACCOUNTS_SURFACE_PATH } from "@/lib/accounts-surface";
@@ -75,16 +84,23 @@ vi.mock("@/components/creator/useCreatorOnboardingRoadmap", () => ({
 
 import { SidebarContent } from "@/components/layout/Sidebar";
 
-/** Full 5-step set, all UNLOCKED by default — tests override the one step
- * under examination via `overrides`. */
+/** Full step set, all UNLOCKED by default — tests override the one step
+ * under examination via `overrides`.
+ *
+ * UPDATED 2026-08-08: this was a 5-step set whose second entry was
+ * `{ id: "drive", … skipped: true }`. The owner dropped the Google Drive
+ * onboarding requirement, so there is no drive step to stub — and it could not
+ * have affected any lock here anyway: NAV_RULES never named "drive", which is
+ * exactly why removing the step could not strand a sidebar item behind a
+ * prerequisite that no longer exists. See
+ * lib/creator/__tests__/no-drive-onboarding.test.ts, which derives that from
+ * the rule table rather than asserting it by hand. */
 function buildSteps(
   overrides: Partial<Record<CreatorOnboardingStep["id"], Partial<CreatorOnboardingStep>>> = {},
 ): CreatorOnboardingStep[] {
   const base: CreatorOnboardingStep[] = [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
-    { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: true, skipped: true },
     { id: "accounts", title: "Connect your accounts", description: "d", href: ACCOUNTS_SURFACE_PATH, completed: true, skipped: false },
-    { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: true, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },
   ];
   return base.map((s) => (overrides[s.id] ? { ...s, ...overrides[s.id] } : s));
@@ -107,6 +123,13 @@ const fetchMock = vi.fn((url: RequestInfo | URL) => {
           plan: "FREE",
           trialUser: false,
           trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+          proFeaturesAvailable: false,
+          // 2026-08-15: FREE gets neither field — see the note on `stubPlan`
+          // below for what this field now gates.
+          softwareFeaturesAvailable: false,
+          // 2026-09-03: FREE gets the library field too, and it is false for
+          // the same reason — FREE is in no entitlement set at all.
+          inspirationAvailable: false,
         }),
     });
   }
@@ -123,6 +146,44 @@ function stubPlan(plan: string) {
             plan,
             trialUser: false,
             trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+            // These fixtures are genuinely-paying accounts (never trialing —
+            // see `trial.isTrialing: false` above), so `proFeaturesAvailable`
+            // mirrors real PRO/MAX/ADMIN tier membership exactly like the
+            // server's isProTierFeatureEligible would for a non-trial user.
+            proFeaturesAvailable: plan === "PRO" || plan === "MAX" || plan === "ADMIN",
+            // 2026-08-15: LITE gets every SOFTWARE feature — only boosted
+            // campaigns and credit-metered work stay PRO+. A paying LITE
+            // subscriber is `softwareFeaturesAvailable: true` even though
+            // `proFeaturesAvailable` (narrowed to VA seats) is false, so this
+            // is deliberately a DIFFERENT predicate from the one above. Still
+            // shipped, still true for LITE — it now answers for Drive batch
+            // import, AI Video Feedback and view refreshes.
+            softwareFeaturesAvailable:
+              plan === "LITE" || plan === "PRO" || plan === "MAX" || plan === "ADMIN",
+            // ⛳ 2026-09-03: the `proOnly` nav filter (Inspiration) moved OFF
+            // the field above and onto this one. Owner: *"limit the inspiration
+            // page to pro and max plan no lite"*. LITE is deliberately excluded
+            // here and deliberately included above — that difference IS the
+            // ruling, and a fixture that sets both the same way would stop
+            // testing it.
+            inspirationAvailable:
+              plan === "PRO" || plan === "MAX" || plan === "ADMIN",
+          }),
+      });
+    }
+    // THE EDITING ROW'S SERVER ANSWER (v2 <- main merge, 2026-08-31). The row is
+    // LIVE only when GET /api/creator/editing-queue says `visible`, and greyed
+    // "Coming soon" otherwise (owner, 2026-08-31, arriving via `main` b39221dba).
+    // These fixtures carry no assigned editor and no job in flight, so the honest
+    // answer is the POOL-ELIGIBLE arm of lib/editor/editing-page-access.ts alone:
+    // the paying tiers. Without this the row would read "Coming soon" and the
+    // onboarding-unlock case below could no longer see the lock it is asserting on.
+    if (String(url).includes("/api/creator/editing-queue")) {
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            visible: plan === "PRO" || plan === "MAX" || plan === "ADMIN",
           }),
       });
     }
@@ -150,9 +211,18 @@ beforeEach(() => {
 
 describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
   it.each([
-    ["Finances", "/finances", "accounts" as const, "Locked — Connect your accounts to unlock"],
-    ["Analytics", "/dashboard", "plan" as const, "Locked — Plan your first week to unlock"],
-    ["Portfolio", "/dashboard/portfolio", "campaign" as const, "Locked — Set up your campaign to unlock"],
+    ["Finances", "/finances", "accounts" as const, "Locked: Connect your accounts to unlock"],
+    // ⛳ MOVED, not weakened. Analytics asserted the lock copy of the deleted
+    // "plan" step ("Locked: Plan your first week to unlock"). Owner 2026-08-27:
+    // *"open planner shouldnt even be a step"* — NAV_RULES["/dashboard"] now
+    // names "accounts", so the SAME property (Analytics is greyed, href-neutral
+    // and titled with its blocking step) is asserted against that step's copy.
+    ["Analytics", "/dashboard", "accounts" as const, "Locked: Connect your accounts to unlock"],
+    // ⛳ MOVED. Portfolio was gated on "campaign". Owner 2026-08-27:
+    // *"portoflio should be gated until connect accounts is done"* — the gate is
+    // one step LATER now, so the case still proves Portfolio is locked by its
+    // prerequisite, just the correct (stricter) one.
+    ["Portfolio", "/dashboard/portfolio", "accounts" as const, "Locked: Connect your accounts to unlock"],
   ])("%s is present, greyed, and href-neutralized when %s is incomplete", (name, href, stepId, reason) => {
     stubRoadmap(buildSteps({ [stepId]: { completed: false, skipped: false } }));
     render(<SidebarContent />);
@@ -165,11 +235,56 @@ describe("Sidebar · onboarding-locked items are RENDERED, not absent", () => {
     expect(link.className).toMatch(/opacity-40/);
     expect(link.className).toMatch(/cursor-not-allowed/);
     // Accessible label carries the reason for screen readers.
-    expect(link.getAttribute("aria-label")).toBe(`${name} — ${reason}`);
+    expect(link.getAttribute("aria-label")).toBe(`${name}: ${reason}`);
     // sr-only text repeats the reason.
     expect(link.textContent).toContain(reason);
     // Lock icon (lucide) renders — same visual language as CreatorToolsHub's badge.
     expect(link.querySelector("svg.lucide-lock")).toBeTruthy();
+  });
+});
+
+describe("Sidebar · Editing is gated on the UGC-deal (campaign) step", () => {
+  /**
+   * Owner, 2026-08-26: *"in onboarding editing page should be gated"* …
+   * *"it should be gated till someone creates their ugc account"*. A UGC deal
+   * is a `Campaign`, so the prerequisite is the "campaign" step — the same one
+   * Portfolio already waits on, through the same NAV_RULES path.
+   *
+   * MAX, not the FREE default: `applyLiteEditingLock` runs AFTER
+   * `applyOnboardingLock` and overwrites the Editing row's lockReason with the
+   * plan upsell, so a FREE fixture would prove the plan gate, not this one.
+   *
+   * DESTINATION RE-EXPRESSED 2026-08-27 (the old path -> `/editing`, owner:
+   * *"the editing page on v2 should be fully replaced by the one on
+   * production"*). The property is unchanged: the Editing row waits on the
+   * campaign step. Only the href it carries when unlocked moved.
+   */
+  it("locks Editing with the roadmap's own copy when no campaign exists", async () => {
+    stubPlan("MAX");
+    stubRoadmap(buildSteps({ campaign: { completed: false, skipped: false } }));
+    render(<SidebarContent />);
+
+    const link = await screen.findByRole("link", { name: /Editing/i });
+    const reason = "Locked: Set up your campaign to unlock";
+    expect(link.getAttribute("href")).toBe("#");
+    expect(link.getAttribute("aria-disabled")).toBe("true");
+    expect(link.getAttribute("title")).toBe(reason);
+    expect(link.getAttribute("aria-label")).toBe(`Editing: ${reason}`);
+    expect(link.className).toMatch(/opacity-40/);
+    expect(link.className).toMatch(/cursor-not-allowed/);
+    // Same padlock the four neighbouring locked rows render.
+    expect(link.querySelector("svg.lucide-lock")).toBeTruthy();
+  });
+
+  it("unlocks Editing once the campaign step is done", async () => {
+    stubPlan("MAX");
+    stubRoadmap(buildSteps());
+    render(<SidebarContent />);
+
+    const link = await screen.findByRole("link", { name: "Editing" });
+    expect(link.getAttribute("href")).toBe("/editing");
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+    expect(link.getAttribute("title")).toBeNull();
   });
 });
 
@@ -187,7 +302,7 @@ describe("Sidebar · clicking a locked item never navigates", () => {
   });
 
   it("Analytics: behaves identically to locked Finances — preventDefault fires, onNavigate is NOT called", () => {
-    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
     const onNavigate = vi.fn();
     render(<SidebarContent onNavigate={onNavigate} />);
 
@@ -240,8 +355,9 @@ describe("Sidebar · unlocked states render a normal link", () => {
     expect(link.getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("completed plan step unlocks Analytics — returns to normal, matching the roadmap-unlock condition (owner directive)", () => {
-    stubRoadmap(buildSteps({ plan: { completed: true, skipped: false } }));
+  // ⛳ MOVED: "completed plan step" → "completed accounts step". Same property.
+  it("completed accounts step unlocks Analytics — returns to normal, matching the roadmap-unlock condition (owner directive)", () => {
+    stubRoadmap(buildSteps({ accounts: { completed: true, skipped: false } }));
     render(<SidebarContent />);
 
     const link = screen.getByRole("link", { name: "Analytics" });
@@ -252,32 +368,55 @@ describe("Sidebar · unlocked states render a normal link", () => {
   });
 });
 
-describe("Sidebar · proOnly plan gate is UNCHANGED (regression pin)", () => {
-  it("Inspiration is ABSENT (not locked-visible) for a FREE creator, regardless of roadmap state", async () => {
+describe("Sidebar · the proOnly plan gate GREYS the row now, it does not hide it", () => {
+  /**
+   * ⛳ THIS CASE WAS INVERTED ON 2026-09-04, AND THE OWNER INVERTED IT. It read
+   * *"Inspiration is ABSENT (not locked-visible) for a FREE creator"* and
+   * asserted `queryByRole(...)` was null. Owner: *"pages not accessible to lite
+   * plan should still showed up but greyed out in nav bar and when you click or
+   * hover it tells you to upgrade"*. A hidden row is a row with nowhere for
+   * that sell to live, so the plan gate now does what the onboarding gate has
+   * always done - keep the row, grey it, explain it.
+   *
+   * The property this file exists for is UNCHANGED and is asserted below: the
+   * plan gate and the onboarding gate STACK, and the plan wins the copy.
+   */
+  it("Inspiration is PRESENT but plan-locked for a FREE creator, regardless of roadmap state", async () => {
     stubPlan("FREE");
-    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
     render(<SidebarContent />);
 
-    await waitFor(() =>
-      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/user/plan"))).toBe(true),
+    /* The PLAN reason, not the onboarding one - plan-locked wins the wording on
+       a row that is both, because it is the one the creator can act on today.
+       Queried BY that name rather than asserted on a held reference: the row
+       wears the onboarding reason until `/api/user/plan` resolves, and becoming
+       plan-locked wraps it in a tooltip, which replaces the anchor node. */
+    const link = await waitFor(() =>
+      screen.getByRole("link", { name: "Inspiration: Upgrade to Pro or Max" }),
     );
-    expect(screen.queryByRole("link", { name: /inspiration/i })).toBeNull();
+    expect(link.getAttribute("href")).toBe("#");
+    expect(link.getAttribute("aria-disabled")).toBe("true");
   });
 
-  it("Inspiration is present but LOCKED for a PRO creator who hasn't finished the plan step", async () => {
+  // ⛳ MOVED from the "plan" step to "accounts" (owner 2026-08-27, *"open
+  // planner shouldnt even be a step"*). The property under test is the proOnly
+  // gate and the onboarding lock STACKING — a PRO creator sees Inspiration but
+  // it stays locked while its prerequisite step is incomplete. Only the name of
+  // that prerequisite (and therefore the lock copy) changed.
+  it("Inspiration is present but LOCKED for a PRO creator who hasn't connected accounts", async () => {
     stubPlan("PRO");
-    stubRoadmap(buildSteps({ plan: { completed: false, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: false, skipped: false } }));
     render(<SidebarContent />);
 
     const link = await screen.findByRole("link", { name: /inspiration/i });
     expect(link.getAttribute("href")).toBe("#");
     expect(link.getAttribute("aria-disabled")).toBe("true");
-    expect(link.getAttribute("title")).toBe("Locked — Plan your first week to unlock");
+    expect(link.getAttribute("title")).toBe("Locked: Connect your accounts to unlock");
   });
 
-  it("Inspiration is a normal unlocked link for a PRO creator who finished the plan step", async () => {
+  it("Inspiration is a normal unlocked link for a PRO creator who connected accounts", async () => {
     stubPlan("PRO");
-    stubRoadmap(buildSteps({ plan: { completed: true, skipped: false } }));
+    stubRoadmap(buildSteps({ accounts: { completed: true, skipped: false } }));
     render(<SidebarContent />);
 
     const link = await screen.findByRole("link", { name: "Inspiration" });

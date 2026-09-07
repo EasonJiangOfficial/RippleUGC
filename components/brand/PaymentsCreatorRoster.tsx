@@ -39,6 +39,7 @@ import { Badge, type BadgeProps } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
+import { Avatar } from "@/components/ui/Avatar";
 import {
   FacebookIcon,
   TikTokIcon,
@@ -264,7 +265,7 @@ function refreshOutcomeLine(o: RefreshOutcome): {
   if (o.failed > 0) parts.push(`${o.failed} failed`);
   if (o.notFound > 0) parts.push(`${o.notFound} not found`);
   return {
-    text: `Refreshed ${o.ok} of ${total} accounts — ${parts.join(", ")}`,
+    text: `Refreshed ${o.ok} of ${total} accounts: ${parts.join(", ")}`,
     // Rate-limited ≠ broken: the per-account refresh cap is 5/hour, so the
     // right advice is "wait", distinct from hard failures.
     hint:
@@ -330,11 +331,11 @@ const RAIL_WARNING_COPY: Record<
   NonNullable<PayoutRailInfo["warning"]>,
   string
 > = {
-  STRIPE_UNAVAILABLE: "Stripe unavailable — will pay manually",
-  STRIPE_NOT_ONBOARDED: "Stripe onboarding incomplete — will pay manually",
-  WISE_UNAVAILABLE: "Wise disabled — will pay manually",
-  WISE_NOT_CONNECTED: "Connect Wise first — will pay manually",
-  WISE_NO_EMAIL: "No Wise email on file — will pay manually",
+  STRIPE_UNAVAILABLE: "Stripe unavailable, will pay manually",
+  STRIPE_NOT_ONBOARDED: "Stripe onboarding incomplete, will pay manually",
+  WISE_UNAVAILABLE: "Wise disabled, will pay manually",
+  WISE_NOT_CONNECTED: "Connect Wise first, will pay manually",
+  WISE_NO_EMAIL: "No Wise email on file, will pay manually",
 };
 
 const PAYOUT_METHOD_LABEL: Record<"STRIPE_CONNECT" | "PAYPAL" | "WISE", string> = {
@@ -356,18 +357,20 @@ export function PayoutMethodDisplay({
 }) {
   if (!method || method.kind === null) {
     return (
-      <span className="text-xs italic text-themed-dim">
+      <span className="text-body-sm text-themed-dim">
         Awaiting creator setup
       </span>
     );
   }
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-xs font-medium text-themed">
+      <span className="text-body-sm font-medium text-themed">
         {PAYOUT_METHOD_LABEL[method.kind]}
       </span>
+      {/* Status is typographic in V2.1 — a micro-caps mono label in the status
+          colour, never a filled pill. */}
       <span
-        className={`text-[11px] ${
+        className={`font-mono text-micro uppercase ${
           method.ready
             ? "text-[var(--color-success)]"
             : "text-[var(--color-warning)]"
@@ -605,12 +608,12 @@ export function PaymentsCreatorRoster({
 
   return (
     <div>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-5 py-4 border-b border-themed">
+      <div className="flex flex-col gap-3 border-b border-[var(--hairline)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3 min-w-0">
           <Users className="h-5 w-5 text-[var(--color-primary)] shrink-0" />
           <div className="min-w-0">
-            <h2 className="text-base font-semibold text-themed">Creators</h2>
-            <p className="text-xs text-themed-dim truncate">
+            <h2 className="text-heading-3 text-themed">Creators</h2>
+            <p className="truncate text-body-sm text-themed-dim">
               Owed by creator for {cycleOptionLabel(cycle)}. Expand a row for
               that creator&apos;s videos, matching, and payout details.
             </p>
@@ -624,7 +627,7 @@ export function PaymentsCreatorRoster({
         </div>
       ) : error ? (
         <div className="flex flex-col items-center justify-center py-8 px-5 text-center">
-          <p className="text-sm text-themed-muted mb-3">{error}</p>
+          <p className="mb-3 text-body text-themed-muted">{error}</p>
           <Button variant="secondary" size="sm" onClick={() => fetchRoster()}>
             <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
             Retry
@@ -632,14 +635,14 @@ export function PaymentsCreatorRoster({
         </div>
       ) : !roster || roster.creators.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-8 px-5 text-center">
-          <Users className="h-8 w-8 text-themed-dim mb-2" />
-          <p className="text-sm text-themed-muted">
+          <Users className="mb-2 h-8 w-8 text-themed-dim" />
+          <p className="text-body text-themed-muted">
             No creators in your program yet.
           </p>
         </div>
       ) : (
         <div className="px-5 py-3">
-          <p className="text-xs text-themed-dim mb-3">
+          <p className="mb-3 text-body-sm text-themed-dim">
             {frozen
               ? "Amounts are locked from when this cycle closed. The video lists below are live and may differ if matches or flags changed since."
               : "Live owed totals for this open cycle. Amounts lock in when the cycle closes."}
@@ -652,13 +655,16 @@ export function PaymentsCreatorRoster({
           {hasAnyAccount && (
             <div
               data-testid="views-freshness"
-              className={`mb-3 flex flex-col gap-2 rounded-lg border px-3 py-2 sm:flex-row sm:items-center sm:justify-between ${
+              // Stale is carried by the EDGE, not a wash: the frame goes to the
+              // warn pigment (≥3:1 non-text) while the plate stays the same
+              // secondary surface. Depth is structural in V2.1.
+              className={`mb-3 flex flex-col gap-2 border px-3 py-2 sm:flex-row sm:items-center sm:justify-between ${
                 freshness.stale
                   ? "border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_12%,transparent)]"
-                  : "border-themed bg-white/40 bg-[var(--surface-hover)]"
+                  : "border-themed bg-[var(--surface-hover)]"
               }`}
             >
-              <div className="min-w-0 text-xs">
+              <div className="min-w-0 text-body-sm">
                 {refreshing ? (
                   <span className="text-themed-muted">
                     Refreshing views… {refreshProgress?.done ?? 0}/
@@ -736,27 +742,31 @@ export function PaymentsCreatorRoster({
           {/* ── Compact per-creator payout table ──────────────────────────── */}
           <div className="-mx-5 overflow-x-auto">
             <table className="w-full min-w-[920px]">
+              {/* Column headers are micro-caps mono on ONE rule at
+                  `border` weight — the V2.1 table head. (ui/Table itself does
+                  not fit here: these rows expand into a second, full-width
+                  <tr> that the primitive has no seam for.) */}
               <thead>
-                <tr className="border-b border-themed">
-                  <th className="px-4 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                <tr className="border-b border-[var(--border-strong)]">
+                  <th className="px-4 py-2 text-left font-mono text-micro uppercase text-themed-muted">
                     Creator
                   </th>
-                  <th className="px-3 py-2 text-right text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                  <th className="px-3 py-2 text-right font-mono text-micro uppercase text-themed-muted">
                     Videos
                   </th>
-                  <th className="px-3 py-2 text-right text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                  <th className="px-3 py-2 text-right font-mono text-micro uppercase text-themed-muted">
                     Views
                   </th>
-                  <th className="px-3 py-2 text-right text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                  <th className="px-3 py-2 text-right font-mono text-micro uppercase text-themed-muted">
                     Amount due
                   </th>
-                  <th className="px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                  <th className="px-3 py-2 text-left font-mono text-micro uppercase text-themed-muted">
                     Payout via
                   </th>
-                  <th className="px-3 py-2 text-center text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                  <th className="px-3 py-2 text-center font-mono text-micro uppercase text-themed-muted">
                     Auto
                   </th>
-                  <th className="px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-themed-dim">
+                  <th className="px-3 py-2 text-left font-mono text-micro uppercase text-themed-muted">
                     Status
                   </th>
                   <th className="w-10 px-2 py-2" aria-hidden />
@@ -773,7 +783,7 @@ export function PaymentsCreatorRoster({
                         onClick={() =>
                           setExpandedId(expanded ? null : creator.id)
                         }
-                        className="cursor-pointer border-t border-themed transition-colors hover:bg-[var(--surface-hover)]"
+                        className="cursor-pointer border-t border-[var(--hairline)] transition-colors duration-state ease-state hover:bg-[var(--surface-hover)]"
                       >
                         <td className="px-4 py-2">
                           <div className="flex min-w-0 items-center gap-2.5">
@@ -784,10 +794,10 @@ export function PaymentsCreatorRoster({
                               fallbackClassName="text-[10px]"
                             />
                             <div className="min-w-0">
-                              <p className="truncate text-sm font-medium text-themed">
+                              <p className="truncate text-body-sm font-medium text-themed">
                                 {creator.name ?? "Unknown creator"}
                               </p>
-                              <p className="flex min-w-0 items-center gap-1.5 text-[11px] text-themed-dim">
+                              <p className="flex min-w-0 items-center gap-1.5 font-mono text-micro text-themed-dim">
                                 {creator.accounts.length === 0 ? (
                                   <span>No connected accounts</span>
                                 ) : (
@@ -809,22 +819,22 @@ export function PaymentsCreatorRoster({
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-2 text-right text-sm tabular-nums text-themed-muted">
+                        <td className="px-3 py-2 text-right font-mono text-mono-data tabular-nums text-themed-muted">
                           {creator.videoCount}
                         </td>
                         <td className="px-3 py-2 text-right">
-                          <span className="block text-sm tabular-nums text-themed-muted">
+                          <span className="block font-mono text-mono-data tabular-nums text-themed-muted">
                             {fmtViews(creator.totalViews)}
                           </span>
                           {creator.accounts.length > 0 && (
-                            <span className="block text-[10px] leading-tight text-themed-dim">
+                            <span className="block font-mono text-micro leading-tight text-themed-dim">
                               {creator.viewsSyncedAt
                                 ? formatAgo(creator.viewsSyncedAt)
                                 : "not refreshed"}
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-right text-sm font-semibold tabular-nums text-themed">
+                        <td className="px-3 py-2 text-right font-mono text-mono-data font-semibold tabular-nums text-themed">
                           {fmtMoney(creator.totalPay)}
                         </td>
                         <td
@@ -858,7 +868,7 @@ export function PaymentsCreatorRoster({
                               ariaLabel={`Auto payout for ${creator.name ?? "creator"}`}
                             />
                           ) : (
-                            <span className="text-xs text-themed-dim">—</span>
+                            <span className="text-body-sm text-themed-dim">—</span>
                           )}
                         </td>
                         <td className="px-3 py-2">
@@ -876,7 +886,7 @@ export function PaymentsCreatorRoster({
                             </p>
                           )}
                           {rail && !rail.effectiveAutoPayout && (
-                            <p className="mt-0.5 text-[11px] leading-tight text-themed-dim">
+                            <p className="mt-0.5 font-mono text-micro uppercase leading-tight text-themed-dim">
                               Manual payout
                             </p>
                           )}
@@ -890,7 +900,7 @@ export function PaymentsCreatorRoster({
                               e.stopPropagation();
                               setExpandedId(expanded ? null : creator.id);
                             }}
-                            className="rounded p-1 text-themed-dim hover:text-themed"
+                            className="p-1 text-themed-dim transition-colors duration-state ease-state hover:text-themed"
                           >
                             {expanded ? (
                               <ChevronUp className="h-4 w-4" />
@@ -902,13 +912,13 @@ export function PaymentsCreatorRoster({
                       </tr>
 
                       {expanded && (
-                        <tr className="border-t border-themed">
+                        <tr className="border-t border-[var(--hairline)]">
                           <td colSpan={8} className="px-4 pb-5 pt-1">
                             <div className="space-y-4">
                     {/* Per-cycle payout breakdown for this creator (frozen
                         entry amounts on closed cycles, live canonical
                         numbers on open ones — same source as the row total). */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-xl border border-themed bg-white/40 bg-[var(--surface-hover)] px-4 py-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 rounded-xl border border-themed bg-[var(--surface-hover)] px-4 py-3">
                       {[
                         { label: "Videos", value: String(creator.videoCount) },
                         { label: "Views", value: fmtViews(creator.totalViews) },
@@ -917,17 +927,17 @@ export function PaymentsCreatorRoster({
                         { label: "Bonus", value: fmtMoney(creator.bonusPay) },
                       ].map((cell) => (
                         <div key={cell.label} className="min-w-0">
-                          <p className="text-[10px] uppercase tracking-wide text-themed-dim">
+                          <p className="font-mono text-micro uppercase text-themed-muted">
                             {cell.label}
                           </p>
-                          <p className="text-sm font-semibold text-themed tabular-nums truncate">
+                          <p className="truncate font-mono text-mono-data font-semibold tabular-nums text-themed">
                             {cell.value}
                           </p>
                         </div>
                       ))}
                     </div>
                     {frozen && !creator.hasEntry && (
-                      <p className="text-xs text-themed-dim">
+                      <p className="text-body-sm text-themed-dim">
                         This creator had no payout entry when the cycle
                         closed.
                       </p>

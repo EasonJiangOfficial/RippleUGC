@@ -5,19 +5,17 @@
  * unified leaderboard's "All creators" view (brand + community dashboards) and
  * the windowed full list on /community/leaderboard.
  *
- * Each row: rank chip · avatar · name · right-aligned primary metric (per the
+ * Each row: rank chip · AVATAR · name · right-aligned primary metric (per the
  * active Most Views / Most Videos sort) with the other metric quiet beneath.
- * Rank #1 carries the gold "top" chip; #2/#3 (and the rest) are neutral
- * numbered chips. Long lists collapse to `pageSize` rows (~15) with a "Show
- * more" expander — purely client-side, the caller already holds the full
- * roster.
- *
- * Identity is AVATAR + NAME and nothing else. The per-platform @handle list
- * that used to sit under the name is deliberately GONE (owner: "on leaderboard
- * can you remove the visuals for the user names… I only wanted the usernames
- * removed") — a creator with seven connected accounts stacked seven @handle
- * lines in one row. `entry.accounts` is still carried by the payload and
- * rendered by nobody here.
+ * IDENTITY IS AVATAR + NAME, NOTHING ELSE (owner, 2026-08: the profile picture
+ * stays, "I only wanted the usernames removed") — the per-platform @handle
+ * list that used to sit under the name is gone, because a creator with seven
+ * connected accounts stacked seven @handle lines per row. `entry.accounts` is
+ * carried by the payload and rendered by nobody here; `entry.image` IS
+ * rendered, through the shared `components/ui/UserAvatar` frame. Rank #1 carries
+ * the gold "top" chip; #2/#3 (and the rest) are neutral numbered chips. Long
+ * lists collapse to `pageSize` rows (~15) with a "Show more" expander — purely
+ * client-side, the caller already holds the full roster.
  *
  * The ENTRIES PROP IS ALREADY SORTED — rank is positional (index + 1). The
  * unified leaderboard sorts by the active metric before passing entries; the
@@ -64,8 +62,9 @@ interface RankedCreatorRowsProps {
   pageSize?: number;
   /**
    * The VIEWER's own creatorId, when the viewer is themselves on this board.
-   * Their row gets the selection tint plus a "You" tag — the same affordance
-   * the brand-campaign creator board gives ("the viewer's own row highlighted").
+   * Their row gets the selection treatment plus a "You" tag — the same
+   * affordance the brand-campaign creator board gives ("the viewer's own row
+   * highlighted").
    *
    * Optional and additive: the LEADER dashboards never pass it (a brand or
    * community leader is not a creator on their own leaderboard), so they render
@@ -87,7 +86,7 @@ function rosterKeyOf(entries: ReadonlyArray<CreatorLeaderboardEntry>): string {
   return entries.map((entry) => entry.creatorId).join(ROSTER_KEY_SEPARATOR);
 }
 
-/** One ranked row's body (chip · avatar · identity · metrics). */
+/** One ranked row's body (chip · avatar · name · metrics). */
 function RowBody({
   entry,
   rank,
@@ -116,9 +115,9 @@ function RowBody({
         className="h-8 w-8 shrink-0 rounded-full"
       />
 
-      {/* Identity: the NAME, and — when the viewer is on this board — the "You"
-          tag. No @handle list — the owner asked for the username lines to go;
-          `entry.accounts` stays on the payload here, unrendered. */}
+      {/* Identity: the name, and — when the viewer is on this board — the
+          "You" tag. Tag variant: 1px current-colour border, 2px radius,
+          transparent fill; never a filled pill (visual spec § Status). */}
       <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
         <span className="block truncate text-sm font-semibold text-themed">
           {entry.name ?? "Unknown Creator"}
@@ -126,7 +125,7 @@ function RowBody({
         {isViewer && (
           <span
             data-testid="lb-you-tag"
-            className="shrink-0 rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+            className="shrink-0 rounded-sm border border-current px-1.5 py-px font-mono text-micro uppercase text-[var(--link)]"
           >
             You
           </span>
@@ -159,7 +158,7 @@ function RowBody({
             : `${fmtCompact(entry.totalViews)} views`}
         </span>
         {metric !== "earnings" && entry.totalEarnings != null && (
-          <span className="mt-0.5 block text-[11px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+          <span className="mt-0.5 block text-[11px] font-semibold tabular-nums text-[var(--color-success)]">
             {fmtMoney(entry.totalEarnings)} earned
           </span>
         )}

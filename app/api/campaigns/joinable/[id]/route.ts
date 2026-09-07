@@ -22,7 +22,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
 import { toNumOrNull } from "@/lib/money";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 
 type Params = { params: Promise<{ id: string }> };
@@ -175,7 +175,7 @@ async function getHandler(_req: Request, { params }: Params) {
   });
 }
 
-export const GET = withJsonErrorBoundary(
+export const GET = routeHandler(
   "campaigns/joinable/[id] GET",
   getHandler,
 );

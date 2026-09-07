@@ -74,6 +74,10 @@ export const COMMAND_OPTION_TYPE_STRING = 3;
 export const REMIND_COMMAND_NAME = "remind";
 /** `/note` — append a note to one roster creator's progress log. */
 export const NOTE_COMMAND_NAME = "note";
+/** `/trending` — on-demand trending-video drop for THIS channel (U8 of
+ *  tmp/PLAN-discord-trending-drops.md). No options: the channel it is run
+ *  in IS the target, resolved via DiscordTrendingFeedConfig.channelId. */
+export const TRENDING_COMMAND_NAME = "trending";
 
 /** The option every command uses to pick a creator (autocompleted). */
 export const CREATOR_OPTION = "creator";
@@ -101,6 +105,11 @@ export interface DiscordCommandDefinition {
   readonly description: string;
   readonly type: number;
   readonly options: readonly DiscordCommandOption[];
+  /** Omitted (Discord defaults to usable-in-DM) on `/remind` and `/note` —
+   *  see this file's "NOT SET HERE" note above. `/trending` sets this
+   *  explicitly `false`: its whole authorization model is "which channel",
+   *  which a DM has none of. */
+  readonly dm_permission?: boolean;
 }
 
 /**
@@ -121,7 +130,7 @@ const DISCORD_STRING_OPTION_MAX = 1000;
 const creatorOption: DiscordCommandOption = {
   type: COMMAND_OPTION_TYPE_STRING,
   name: CREATOR_OPTION,
-  description: "Who it's about — defaults to this channel's creator",
+  description: "Who it's about, defaults to this channel's creator",
   required: false,
   autocomplete: true,
   // No max_length: the value is an <orgId>:<creatorId> pair when picked from
@@ -146,7 +155,7 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
       {
         type: COMMAND_OPTION_TYPE_STRING,
         name: WHAT_OPTION,
-        description: "What to do — only you ever see this",
+        description: "What to do, only you ever see this",
         required: true,
         max_length: DISCORD_STRING_OPTION_MAX,
       },
@@ -161,11 +170,76 @@ export const DISCORD_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = 
       {
         type: COMMAND_OPTION_TYPE_STRING,
         name: TEXT_OPTION,
-        description: "The note — staff only, the creator never sees it",
+        description: "The note: staff only, the creator never sees it",
         required: true,
         max_length: DISCORD_STRING_OPTION_MAX,
       },
       creatorOption,
     ],
+  },
+  {
+    name: TRENDING_COMMAND_NAME,
+    description: "Drop a trending video into this channel now (staff only)",
+    type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
+    options: [],
+    // `dm_permission: false` — a feed is a channel thing; a DM has no config
+    // to resolve. Set HERE (unlike /remind, /note) because this command's
+    // authorization is channel-bound by construction — see U8's handler.
+    dm_permission: false,
+  },
+] as const;
+
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * ─── `/paid` — A SEPARATE SURFACE, ON PURPOSE ──────────────────────────────
+ *
+ * Owner, 2026-08-14: *"when they hit request turn it to pending until I've done
+ * a slash paid command in the discord channel with the editor"*, and — the
+ * scoping decision that makes this its own array — *"remind and note are on
+ * community and brand side only and those work, /paid is only for the ripple
+ * ugc discord server"*.
+ *
+ * ⛔ IT IS DELIBERATELY **NOT** IN `DISCORD_COMMAND_DEFINITIONS` ABOVE.
+ * Registration is a bulk PUT of a whole array to one target, and those three
+ * commands are registered against BRAND and COMMUNITY guilds. Adding `/paid` to
+ * that array would publish a payout-settlement command into every server the
+ * bot is in — in front of every brand and every community — which is precisely
+ * the failure this split prevents. `/remind` and `/note` work today and their
+ * registration is untouched by this file's addition.
+ *
+ * ⚠️ REGISTRATION SCOPE IS NOT AUTHORISATION. Keeping the command out of other
+ * guilds' pickers only controls VISIBILITY. Nothing stops a crafted interaction
+ * arriving from elsewhere, so `lib/discord/commands/paid.ts` independently
+ * re-checks the guild, the caller's Ripple admin rights, and the channel
+ * mapping on every single call. This array is defence in depth, not the fence.
+ *
+ * NO `creator:`-style option, and no editor option at all: WHO is being paid
+ * comes from the CHANNEL (the private editor channel the provisioning sweep
+ * created), never from something the caller types. An option would be a way to
+ * name somebody else's withdrawal.
+ */
+export const PAID_COMMAND_NAME = "paid";
+/** `/paid`'s optional free-text reference (a PayPal transaction id, a date). */
+export const REFERENCE_OPTION = "reference";
+
+export const RIPPLE_ONLY_COMMAND_DEFINITIONS: readonly DiscordCommandDefinition[] = [
+  {
+    name: PAID_COMMAND_NAME,
+    description: "Mark this editor's pending withdrawal as paid (owner only)",
+    type: APPLICATION_COMMAND_TYPE_CHAT_INPUT,
+    options: [
+      {
+        type: COMMAND_OPTION_TYPE_STRING,
+        name: REFERENCE_OPTION,
+        description: "Optional: PayPal transaction id or a note for the record",
+        required: false,
+        max_length: 200,
+      },
+    ],
+    // `dm_permission: false` for the same reason `/trending` sets it: the
+    // editor is resolved FROM THE CHANNEL, and a DM has no editor channel to
+    // resolve. A DM invocation would refuse anyway; this keeps it out of the
+    // picker there too.
+    dm_permission: false,
   },
 ] as const;

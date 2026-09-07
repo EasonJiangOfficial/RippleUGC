@@ -263,7 +263,7 @@ export function pfmAccountChoiceInterstitial(
   // Where the user ends up after authorizing, per transport.
   const returnNote = isPopup
     ? `This opens in a new window or tab to log in. Once you're done there, come back to this page (or RippleUGC) to continue.`
-    : `This continues in this tab. Once ${esc(label)} is done you'll land back on RippleUGC automatically — you don't need to close anything.`;
+    : `This continues in this tab. Once ${esc(label)} is done you'll land back on RippleUGC automatically. You don't need to close anything.`;
 
   // INSTAGRAM-only: Meta's account picker silently shows nothing for
   // ineligible accounts, with no error explaining why — this callout
@@ -307,7 +307,7 @@ export function pfmAccountChoiceInterstitial(
   const instagramPersonalSwitchNote = `
         <p><strong>If Instagram tells you to switch:</strong> a Personal account already logged in in this browser cannot continue, even if it is the UGC account you want. Either convert that logged-in account to <strong>Creator</strong>, then use the <strong>3 dots</strong> menu to switch accounts and continue; or log into your UGC Instagram account in this browser first, then switch it to Creator or Business when Instagram prompts you.</p>
         <a class="secondary" href="https://www.instagram.com/accounts/logout/" target="_blank" rel="noopener noreferrer">Log out of Instagram</a>
-        <p class="hint">Opens in a new tab — log out, come back here, press Continue.</p>
+        <p class="hint">Opens in a new tab: log out, come back here, press Continue.</p>
         <p class="hint">Or paste this into a private window and connect there:</p>
         <code>${esc(recoveryUrl)}</code>`;
 
@@ -317,7 +317,7 @@ export function pfmAccountChoiceInterstitial(
         ? `
       <div class="callout">
         <h2>Before you continue</h2>
-        <p>Meta's account picker only lists Instagram accounts that meet all of these — if yours doesn't, the picker will look empty with no explanation:</p>
+        <p>Meta's account picker only lists Instagram accounts that meet all of these. If yours doesn't, the picker will look empty with no explanation:</p>
         <ul>
           <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
           <li>Linked to a Facebook Page</li>
@@ -328,7 +328,7 @@ export function pfmAccountChoiceInterstitial(
         : `
       <div class="callout">
         <h2>Before you continue</h2>
-        <p>Meta's login only proceeds for Instagram accounts that meet all of these — if yours doesn't, it will fail with no explanation:</p>
+        <p>Meta's login only proceeds for Instagram accounts that meet all of these. If yours doesn't, it will fail with no explanation:</p>
         <ul>
           <li>Instagram <strong>Business</strong> or <strong>Creator</strong> account</li>
           <li>You sign in on <strong>Instagram's own site</strong> with your Instagram account, not through Facebook. RippleUGC never sees or stores your password.</li>
@@ -377,7 +377,7 @@ export function pfmAccountChoiceInterstitial(
     <main>
       <h1>Confirm the ${label} account first</h1>
       <p>Post for Me may use the ${label} account already signed in to this browser. If that is not the account you want to connect, ${switchAdvice}.</p>
-      <p>Already connected this ${label} account? It lives under <strong>Accounts</strong> — reconnecting shows no new login screen. To add a <em>different</em> ${label} account, sign in as that account or use a private window first.</p>${instagramRequirements}
+      <p>Already connected this ${label} account? It lives under <strong>Accounts</strong>. Reconnecting shows no new login screen. To add a <em>different</em> ${label} account, sign in as that account or use a private window first.</p>${instagramRequirements}
       <p class="note">${returnNote}</p>
       <a class="primary" href="${href}">Continue to ${label}</a>
     </main>

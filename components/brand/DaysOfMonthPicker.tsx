@@ -22,8 +22,12 @@ interface DaysOfMonthPickerProps {
   dense?: boolean;
 }
 
-/** Ordinal label for a day-of-month, e.g. 1 → "1st", 22 → "22nd". */
-function ordinalOf(n: number): string {
+/**
+ * Ordinal label for a day-of-month, e.g. 1 → "1st", 22 → "22nd". Exported
+ * because the payments page's monthly-anchor selector carried a second,
+ * byte-identical copy of it.
+ */
+export function ordinalOf(n: number): string {
   const mod100 = n % 100;
   if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
   switch (n % 10) {
@@ -58,17 +62,17 @@ export function DaysOfMonthPicker({
     );
 
   return (
-    <div className={cn("rounded-xl border border-themed", dense ? "p-3" : "p-4")}>
+    <div className={cn("border border-[var(--hairline)]", dense ? "p-3" : "p-4")}>
       <div
         className={cn(
           "flex items-center justify-between gap-3",
           dense ? "mb-2" : "mb-3",
         )}
       >
-        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+        <span className="font-mono text-micro uppercase text-themed-muted">
           Pay days of the month
         </span>
-        <span className="text-[11px] tabular-nums text-themed-dim">
+        <span className="font-mono text-micro tabular-nums text-themed-muted">
           {value.length} selected
         </span>
       </div>
@@ -87,9 +91,12 @@ export function DaysOfMonthPicker({
               aria-pressed={active}
               onClick={() => toggle(day)}
               className={cn(
-                "h-8 rounded-lg text-xs font-medium tabular-nums transition-colors",
+                // Klein = selection. Both states carry a 1px border so the grid
+                // never shifts by a pixel when a day is picked; in Night the
+                // accent fill NEEDS that border (1.86:1 against the ground).
+                "h-8 border font-mono text-mono-data tabular-nums transition-colors duration-state ease-state",
                 active
-                  ? "bg-[var(--surface-secondary)] text-white shadow-sm"
+                  ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] shadow-sm"
                   : "surface-secondary text-themed-muted hover:text-themed",
               )}
             >
@@ -98,7 +105,7 @@ export function DaysOfMonthPicker({
           );
         })}
       </div>
-      <p className={cn("text-xs text-themed-dim", dense ? "mt-2" : "mt-3")}>
+      <p className={cn("text-body-sm text-themed-dim", dense ? "mt-2" : "mt-3")}>
         {value.length > 0 ? (
           <span className="text-themed-muted">
             Pays on the {formatDayList(value)} each month.
@@ -106,7 +113,7 @@ export function DaysOfMonthPicker({
         ) : (
           "Pick the days you pay on (e.g. 10, 20, 30)."
         )}{" "}
-        Days past a month&apos;s length use its last day — Feb has no 30th, so
+        Days past a month&apos;s length use its last day: Feb has no 30th, so
         it pays on the 28th/29th.
       </p>
     </div>

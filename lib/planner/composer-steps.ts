@@ -54,6 +54,103 @@ import { formatHandle } from "@/lib/platform-display";
  * optional but still show it"*). That is the whole reason it is a step rather
  * than a field: keeping it visible is what keeps Inspiration discoverable, and
  * making it skippable is what stops it being a wall.
+ *
+ * ── Why `assets` is its OWN step and not part of `reference` ───────────────
+ * Owner, 2026-08-03: *"if someone clicks the plan mode they should be able to
+ * upload assets, images, videos, sound effects, etc, and that should be sent to
+ * the editor for an optional auto editing stage."*
+ *
+ * The tempting cheap move is to bolt a file tray onto the `reference` step,
+ * since both are "stuff about the video you have not shot yet". It was rejected
+ * against rule (a) above, on three counts:
+ *
+ *   1. THEY ARE DIFFERENT DECISIONS. `reference` answers *"what should this
+ *      look like?"* — one pick, from a curated Inspiration list, read-only.
+ *      `assets` answers *"what raw material am I handing over?"* — an N-file
+ *      upload the creator assembles, removes from, and re-adds to. Putting a
+ *      single-select picker and a multi-file tray on one screen is two
+ *      decisions on one screen, which is the thing this module exists to stop.
+ *   2. THE MODALITY IS DIFFERENT AND SO IS THE FAILURE MODE. The picker cannot
+ *      fail slowly; an upload can (progress, refusal by type, refusal by size,
+ *      partial failure of file 3 of 5). A screen that owns a fallible,
+ *      long-running action must be able to say so without a picker's state
+ *      competing for the same space.
+ *   3. THE SAME ARGUMENT THAT MADE `reference` A STEP APPLIES AGAIN. It is a
+ *      step rather than a field *because that is what keeps it discoverable*.
+ *      Ingredients are the input to a PAID editing request; a tray tucked under
+ *      a picker is exactly the "nobody found it" outcome that reasoning rejects.
+ *
+ * `assets` therefore sits BETWEEN `reference` and `caption`: after the creator
+ * has said what they are going for, before they write what it says. Attaching
+ * nothing is still the overwhelmingly common case and the Plan path is still
+ * walkable end to end without touching this step — but it is no longer true
+ * that it NEVER blocks; see `canAdvance` for the one condition that does.
+ *
+ * ── The editor toggle is NOT a step, but it IS the first thing on one ──────
+ * ⚠️ SUPERSEDED 2026-08-08, AND THE OLD TEXT IS KEPT BECAUSE IT WAS THE REASON
+ * THE FEATURE SHIPPED THE WAY IT DID:
+ *
+ *   > "It is rendered ON the `assets` step and only once at least one file is
+ *   > staged… it is a MODIFIER of the decision that screen already owns… and it
+ *   > is meaningless with nothing attached… out of `canAdvance` because it can
+ *   > never block."
+ *
+ * The owner inverted the dependency: *"there should be a toggle for auto
+ * editing on then it allows importing material which is required… if the toggle
+ * is off then dont allow user to upload material"*. The toggle is no longer a
+ * modifier of the upload — it is the PRECONDITION for it, so it renders FIRST
+ * and unconditionally, and it CAN block (see `canAdvance`).
+ *
+ * It still is not a step of its own. A single checkbox on its own full screen
+ * would be a screen most creators answer by pressing Continue, and it is the
+ * same decision as "what material am I handing over" — the two are now
+ * literally inseparable. It stays out of `ComposerStepId` for that reason.
+ *
+ * ── Why `assets` is PLAN-only ──────────────────────────────────────────────
+ * Not an oversight and not a both-sides-should-match omission. The Post path's
+ * `video` step IS the finished cut — the creator already has the thing an
+ * editor would produce. Ingredients exist to brief an edit that has not
+ * happened yet, so they are genuinely specific to the path where the video does
+ * not exist. The owner's instruction names Plan mode explicitly.
+ *
+ * ── …and it is NO LONGER tier-gated (owner, 2026-08-15) ────────────────────
+ * *"make sure lite auto-editing in any of the flows is greyed out and shows that
+ * they need to upgrade and allows them to skip it"*.
+ *
+ * ⚠️ SUPERSEDES the 2026-08-08 instruction — *"youre going to have to change the
+ * plan flow in auto posting to not include the auto editing part for lite plan
+ * user"* — which is kept here because it is why this machine grew a second
+ * dimension at all:
+ *
+ *   > "LITE → the step is ABSENT. LITE is a tier that structurally does not have
+ *   > editing. There is nothing to un-block… Showing it would be showing a
+ *   > permanent no. A reasonable alternative was an UPSELL step for LITE instead
+ *   > of nothing. It was rejected because the owner's instruction is omission,
+ *   > verbatim."
+ *
+ * The upsell alternative is now the ruling. So EVERY tier walks the `assets`
+ * step, and what differs is what the step RENDERS:
+ *
+ *   LITE            → the step is PRESENT, the toggle is DISABLED and unchecked,
+ *                     and `ComposerAssetsStep` shows the `PLAN_NOT_ELIGIBLE`
+ *                     refusal — the reason (editing costs credits, this plan has
+ *                     none) plus a "Choose a plan" action.
+ *   FREE / expired  → unchanged: PRESENT, `PLAN_NOT_ELIGIBLE`. A lapsed trial's
+ *     trial          stored plan is still MAX and the refusal is the only thing
+ *                     that says why editing stopped.
+ *   PRO / MAX       → the step is PRESENT and fully live.
+ *
+ * ⛳ AND IT IS SKIPPABLE FOR ALL OF THEM. `canAdvance`'s `assets` case is the
+ * pairing `autoEdit === assetCount > 0`; a refused creator has `autoEdit` false
+ * (the disabled box cannot be ticked) and no files, so `false === false` and
+ * Continue works. That is what stops the reinstated step being a dead end —
+ * this repo has shipped several of those. See the `assets` case below.
+ *
+ * ⚠️ THE MACHINE ITSELF DID NOT CHANGE. `editingAvailable === false` still drops
+ * the step; nothing PASSES false any more, because `getPlanStatus().editingAvailable`
+ * is `!isEditingSurfaceHiddenForPlan(plan)` and that list is now empty
+ * (lib/editor/editing-surface.ts). The dimension is kept rather than ripped out
+ * so a future editing-free tier is one string in that array, not a new gate.
  */
 
 export type ComposerPath = "post" | "plan";
@@ -262,8 +359,9 @@ export interface ComposerFlowOptions {
   /**
    * May this creator hand raw clips to an editor right now?
    *
-   * `canSeeAutoEditingUi(hasAssignedEditor, autoEditingEnabled)` — an AND of
-   * "an editor is assigned" and "the creator's own auto-editing switch is on".
+   * `canSeeAutoEditingUi(canUseEditing, autoEditingEnabled)` — an AND of the
+   * server's eligibility answer (an assigned editor OR a pool-eligible plan,
+   * owner 2026-08-27) and the creator's own auto-editing switch.
    * Optional and defaulting FALSE so a caller that has not resolved it yet
    * shows today's flow rather than a step that leads nowhere.
    */
@@ -323,7 +421,10 @@ export const COMPOSER_STEP_TITLES: Record<ComposerStepId, string> = {
   reference: "Start from a reference",
   videos: "Which videos are you making?",
   clips: "Clips for your editor",
-  caption: "What does this post say?",
+  // ⛳ NAMES THE TWO FIELDS. Owner, 2026-08-27: *"What does the psot say?
+  // doesnt amek sense it should say 'choose a caption and hashtags'"*. The old
+  // title was a riddle about the screen rather than an instruction for it.
+  caption: "Choose a caption and hashtags",
   platforms: "Where should it post?",
   schedule: "When should it go out?",
 };
@@ -421,6 +522,15 @@ export interface ComposerState {
   readonly accountIds: ReadonlyArray<string>;
   readonly scheduledAt: string;
   /**
+   * "Have an editor edit this for me" — `EditRequest.autoEdit`, in the owner's
+   * language (2026-08-08: *"auto editing is human editing… the editor is doing
+   * it for them"*). Paired with {@link ComposerState.assetCount}; see
+   * `canAdvance`.
+   */
+  readonly autoEdit: boolean;
+  /** How many ingredient files are staged on the `assets` step. */
+  readonly assetCount: number;
+  /**
    * Selected accounts whose per-platform settings are still incomplete.
    *
    * Computed by the composer, not here: the rules belong to the settings
@@ -472,12 +582,14 @@ export interface ComposerState {
 /**
  * Can the user move on from `step`?
  *
- * Only FOUR steps can block, and each blocks on something the user can see:
+ * FIVE steps can block, and each blocks on something the user can see:
  *   - `campaign`  — everything downstream is scoped by it, so an unscoped
  *                   flow would show an empty account list and seed no
  *                   hashtags. (Unreachable unless there are ≥2 campaigns —
  *                   the step is not in the flow otherwise.)
  *   - `video`     — nothing to post without a file.
+ *   - `assets`    — ONLY when the editor toggle and the tray disagree; see the
+ *                   ⚠️ block below.
  *   - `platforms` — a post with no target can never publish (this is exactly
  *                   the "targetless draft presenting as SCHEDULED" class the
  *                   planner already has to warn about) — AND every target it
@@ -510,6 +622,34 @@ export interface ComposerState {
  * have picked a platform is the "one long form" this replaces. Hashtags live
  * on the caption step and are optional there, exactly as they were when they
  * had a step of their own.
+ *
+ * ── ⚠️ `assets` USED TO NEVER BLOCK, AND NOW CONDITIONALLY DOES ────────────
+ * The superseded reasoning is kept, because it was right under the old model:
+ *
+ *   > "Attaching nothing is the common case, the Plan path has to stay walkable
+ *   > end to end without ever touching it… Blocking here would make an OPTIONAL
+ *   > paid add-on mandatory to reach the schedule step."
+ *
+ * That is STILL TRUE with the editor toggle OFF, which is still the default and
+ * still the common case: `autoEdit === false` with an empty tray advances
+ * exactly as it always did, and the Plan path is still walkable end to end
+ * without touching this step.
+ *
+ * What changed is the toggle (owner, 2026-08-08): *"for autoediting material is
+ * required not optional, if the toggle is off then dont allow user to upload
+ * material"*. So the step is satisfied when the pair AGREES:
+ *
+ *   OFF + no files → advance (the untouched, most common path)
+ *   ON  + files    → advance
+ *   ON  + no files → BLOCKED. The request would be a paid editor job with
+ *                    nothing to edit — and the server refuses it too
+ *                    (`AUTO_EDIT_WITHOUT_MATERIAL`), so advancing would spend
+ *                    five more screens on a handoff that cannot happen.
+ *   OFF + files    → BLOCKED. Only reachable by uploading and then turning the
+ *                    toggle back off (including for anyone mid-composer when
+ *                    this shipped). Both exits are one click and the screen
+ *                    names them; the files are never silently discarded and
+ *                    never silently sent.
  */
 export function canAdvance(step: ComposerStepId, state: ComposerState): boolean {
   switch (step) {
@@ -550,7 +690,21 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
      * never fire.
      */
     case "clips":
-      return (state.referenceGaps?.length ?? 0) === 0;
+      // ⛳ TWO RULES ON ONE STEP, AND BOTH ARE REAL. The merge kept only the
+      // first; the second is V2's and its cases are still in
+      // __tests__/lib/planner/composer-steps.test.ts.
+      //
+      //   1. REFERENCE GAPS — a clip going to an editor needs a reference to
+      //      work from, so a gap blocks and the sentence names the videos.
+      //   2. THE PAIRING — material and the editor toggle are ONE decision, so
+      //      the step is done when they say the same thing (`⇔`, not
+      //      implication). Editor on with an empty tray is a request nobody can
+      //      fill; files staged with the editor off is footage that will never
+      //      be sent.
+      return (
+        (state.referenceGaps?.length ?? 0) === 0 &&
+        state.autoEdit === state.assetCount > 0
+      );
     /**
      * ⛳ THE LIST IS NEVER EMPTY, so there is nothing here to block on. It is
      * seeded with one video and the remove control is hidden at one — a
@@ -563,7 +717,29 @@ export function canAdvance(step: ComposerStepId, state: ComposerState): boolean 
   }
 }
 
-/** Why the Continue button is disabled — shown, never left to guesswork. */
+/**
+ * Why the Continue button is disabled.
+ *
+ * ⚠️ NO LONGER RENDERED AS A VISIBLE LINE (2026-08-31). The owner
+ * screenshotted "Upload a video to continue." captioned *"remove this
+ * subtext"*. The grey sentence beside a disabled Continue is gone from the
+ * layout — from ALL SIX of these messages, not one of them, because six
+ * refusals behaving two different ways is worse than either.
+ *
+ * IT IS STILL ANNOUNCED. `NewVideoComposer` keeps whatever this returns in
+ * the DOM as `sr-only` text, wired to the Continue button with
+ * `aria-describedby`, and puts the same string on the button's `title`. That
+ * is the pattern established the same night on the send-clips button
+ * (1efa3f3dd). The original reason for a visible line has not gone away — a
+ * greyed control with only a `title` is dead on touch and unread by a screen
+ * reader that never focuses a disabled button — so only the pixels went.
+ *
+ * ⛔ DO NOT MAKE THIS RETURN NULL TO HIDE THE WORDS. `NewVideoComposer`
+ * disables Continue from `canAdvance` and shows this alongside; the two are
+ * read together, and a caller that swaps a real reason for null hands the
+ * user a disabled control with no explanation anywhere — pointer, touch or
+ * screen reader. Hide it in the VIEW, never at the source.
+ */
 export function blockedReason(
   step: ComposerStepId,
   state: ComposerState,
@@ -590,7 +766,14 @@ export function blockedReason(
     // name the control that clears it is a dead end.
     case "clips": {
       const gaps = state.referenceGaps ?? [];
-      if (gaps.length === 0) return null;
+      if (gaps.length === 0) {
+        // The pairing half. Two different disagreements, two different
+        // sentences — a shared "clips step incomplete" would tell the creator
+        // nothing about which way to move.
+        return state.autoEdit
+          ? "Add at least one file for the editor, or turn editing off."
+          : "Turn editing on to send these files, or remove them.";
+      }
       // Names the videos, so the fix is a specific one rather than a hunt.
       const which = gaps.length <= 3 ? gaps.join(", ") : `${gaps.length} videos`;
       const one = gaps.length === 1;
@@ -599,6 +782,61 @@ export function blockedReason(
     default:
       return null;
   }
+}
+
+/**
+ * ─── THE EDITING SCHEDULING NOTICE — WHEN IS IT SHOWN? ─────────────────────
+ *
+ * Owner, verbatim: *"for the scheduling section of the plan post flow, if the
+ * person selected auto editing, mention how editing might take up to 24 hours
+ * and to take that into account when scheduling."*
+ *
+ * A predicate rather than an inline `&&` in the JSX, for the same reason
+ * everything else in this file is: the composer's rendering is not unit-testable
+ * without a DOM and six screens of navigation, and "only when auto-edit is ON"
+ * is precisely the part that must not silently become "always".
+ *
+ * FOUR conditions, and dropping any one of them makes the notice a lie:
+ *
+ *   1. `step === "schedule"` — the owner named the scheduling section. The same
+ *      sentence on the assets step would be advice with nothing to act on.
+ *   2. `path === "plan"` — the Post path uploads a finished cut and raises no
+ *      editing request at all, so nothing about it can take 24 hours.
+ *   3. `autoEdit` — the owner's condition, verbatim: "if the person selected
+ *      auto editing".
+ *   4. `assetCount > 0` — the toggle is INERT with nothing attached. The
+ *      composer only calls `sendToEditor` when files are staged
+ *      (`path === "plan" && assets.length > 0`, NewVideoComposer.handleFinish),
+ *      so a creator who ticked the box and then removed every file raises NO
+ *      request and waits for NO edit. Warning them about a delay that cannot
+ *      happen would train people to ignore the notice.
+ *      ⚠️ Since 2026-08-08 `canAdvance` will not let that pair past the assets
+ *      step at all, so this condition is now DEFENCE IN DEPTH rather than the
+ *      only guard. It is kept: the two rules are enforced in different places
+ *      for different reasons, and a predicate that relies on another module
+ *      having blocked something is a predicate that breaks silently.
+ *
+ * Conditions 2–4 are exactly the ones that decide whether an auto-edit
+ * `EditRequest` is created, which is what makes this predicate honest: the
+ * notice appears if and only if the post will actually be gated by
+ * `lib/posts/edit-gates.ts`.
+ */
+export interface AutoEditNoticeState {
+  readonly path: ComposerPath | null;
+  /** The composer's auto-edit toggle. */
+  readonly autoEdit: boolean;
+  /** How many ingredient files are staged. */
+  readonly assetCount: number;
+}
+
+export function showsAutoEditScheduleNotice(
+  step: ComposerStepId,
+  state: AutoEditNoticeState,
+): boolean {
+  if (step !== "schedule") return false;
+  if (state.path !== "plan") return false;
+  if (!state.autoEdit) return false;
+  return state.assetCount > 0;
 }
 
 /** Index of `step` within its path, or -1. */

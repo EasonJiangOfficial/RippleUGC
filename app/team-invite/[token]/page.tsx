@@ -206,7 +206,7 @@ export default function TeamInviteAcceptPage({
         redirect: false,
       });
       if (signInRes?.error) {
-        toast.success("Account verified — please log in to finish joining.");
+        toast.success("Account verified, please log in to finish joining.");
         router.push(
           `/login?callbackUrl=${encodeURIComponent(`/team-invite/${token}`)}`,
         );
@@ -235,7 +235,7 @@ export default function TeamInviteAcceptPage({
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
         <GlassCard variant="glass" className="max-w-md w-full text-center">
-          <AlertCircle className="w-12 h-12 text-yellow-500 mx-auto mb-4" />
+          <AlertCircle className="w-12 h-12 text-[var(--color-warning)] mx-auto mb-4" />
           <h1 className="text-2xl font-bold text-themed mb-2">
             Invite unavailable
           </h1>
@@ -268,7 +268,7 @@ export default function TeamInviteAcceptPage({
 
           <h1 className="text-2xl font-bold tracking-tight text-themed mb-2">
             Join{" "}
-            <span className="font-display italic text-blue-600 dark:text-blue-400">
+            <span className="font-display italic text-[var(--color-primary)]">
               {orgName}
             </span>
           </h1>

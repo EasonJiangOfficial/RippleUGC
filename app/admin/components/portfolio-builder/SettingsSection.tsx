@@ -73,7 +73,7 @@ export default function SettingsSection() {
       <div className="space-y-6">
         {/* Pricing + trial */}
         <div className="space-y-3">
-          <h3 className="text-caption uppercase tracking-wide text-themed-muted">
+          <h3 className="text-micro uppercase text-themed-muted">
             Pricing &amp; trial
           </h3>
           <div className="grid grid-cols-2 gap-4">
@@ -96,7 +96,7 @@ export default function SettingsSection() {
 
         {/* Generation controls */}
         <div className="space-y-3">
-          <h3 className="text-caption uppercase tracking-wide text-themed-muted">
+          <h3 className="text-micro uppercase text-themed-muted">
             Generation
           </h3>
           <Toggle
@@ -128,7 +128,7 @@ export default function SettingsSection() {
 
         {/* Caps */}
         <div className="space-y-3">
-          <h3 className="text-caption uppercase tracking-wide text-themed-muted">
+          <h3 className="text-micro uppercase text-themed-muted">
             Per-run caps
           </h3>
           <div className="grid grid-cols-2 gap-4">

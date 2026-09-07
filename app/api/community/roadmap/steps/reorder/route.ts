@@ -27,7 +27,7 @@ import { z } from "zod";
 import { requireOrgLeader } from "@/lib/community/auth";
 import { refuseHiddenStaffRoadmap } from "@/lib/org/staff-nav-access";
 import { getRoadmapForLeader, reorderRoadmapSteps } from "@/lib/community/roadmap";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 const schema = z.object({
   steps: z
@@ -83,7 +83,7 @@ async function putHandler(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Send the complete roadmap order — every step exactly once. Reload and try again.",
+          "Send the complete roadmap order: every step exactly once. Reload and try again.",
         code: result.reason,
         expected: result.expected,
         received: result.received,
@@ -100,4 +100,4 @@ async function putHandler(req: NextRequest) {
   });
 }
 
-export const PUT = withJsonErrorBoundary("community/roadmap/steps/reorder PUT", putHandler);
+export const PUT = routeHandler("community/roadmap/steps/reorder PUT", putHandler);

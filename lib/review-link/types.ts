@@ -36,6 +36,26 @@ export interface ReviewLinkEligibilityInput {
    * `videoId` is still the raw footage.
    */
   readonly editedVideoId: string | null;
+  /**
+   * The post's linked `EditRequest`s, projected through
+   * `EDIT_HOLD_REQUEST_SELECT` (lib/posts/editor-hold.ts).
+   *
+   * REQUIRED, for the same reason `creativePhase` above is, and it was found
+   * missing by the 2026-09-05 review. `editorHoldReason`'s reason 3 holds a row
+   * whose PAID Ripple-pool edit is AVAILABLE or CLAIMED, and that rail
+   * deliberately moves NO column on the post — `creativePhase` stays FILMING
+   * and `editedVideoId` stays null. `EditorHoldRow.plannedEditRequests` is
+   * optional and absent means "there are none", so `rawFootageOnly` answered
+   * `false` for such a row with no type error and no failing test, and a brand
+   * was shown the creator's RAW CLIPS to approve while the paid cut was being
+   * made. That is precisely what this gate's header forbids: *"the org never
+   * sees raw clips, they dont approve raw clips, the org only cares about the
+   * final videos"*. Required means the next caller must answer the question
+   * rather than fail open past it.
+   */
+  readonly plannedEditRequests: ReadonlyArray<{
+    readonly status?: string | null;
+  }>;
 }
 
 /**
@@ -216,6 +236,15 @@ export interface PublicReviewView {
   readonly scheduledAt: string | null;
   /** The reference video, or null when none is attached. */
   readonly reference: PublicReviewReference | null;
+  /**
+   * True when Approve will debit the creator's boosted credits.
+   *
+   * ⛳ THE CHARGE HAPPENS ON APPROVE (2026-08-15). A boolean, never an amount
+   * or a plan — those are money. Same class as `availableActions`: it answers
+   * what the Approve button does. Default false. `premiumRail` on the row is
+   * read only to derive this and is never serialized.
+   */
+  readonly approveSpendsCredits: boolean;
 }
 
 /** Successful public GET body. */

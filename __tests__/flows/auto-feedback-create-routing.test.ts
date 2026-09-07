@@ -51,8 +51,7 @@ vi.mock("@/lib/messaging", () => ({
 
 vi.mock("@/lib/prisma", () => {
   const genId = () => `id-${++store.seq}`;
-  return {
-    prisma: {
+  const prismaStub: Record<string, unknown> = {
       // POST /api/posts:160 selects the creator's effective-plan fields via
       // prisma.user.findUnique. A real creator row is returned (non-ULTRA, no
       // active trial) so the managed-grid + warmup gates resolve to plain.
@@ -79,6 +78,10 @@ vi.mock("@/lib/prisma", () => {
               a.disconnectedAt === null,
           ),
         ),
+        // `count` backs the accounts-gate
+        // (lib/posts/require-linked-account-campaign.ts) — satisfied by
+        // default so this suite (approval routing) is unaffected.
+        count: vi.fn(async () => 1),
       },
       campaign: {
         findFirst: vi.fn(async ({ where, select }: any) => {
@@ -123,8 +126,14 @@ vi.mock("@/lib/prisma", () => {
           return p;
         }),
       },
-    },
   };
+  /**
+   * The credit debit joins the insert's transaction (lib/scheduling/hooks.ts),
+   * so the non-managed create path now opens one. The callback runs inline
+   * against this same store-backed stub.
+   */
+  prismaStub.$transaction = async (fn: (tx: unknown) => unknown) => fn(prismaStub);
+  return { prisma: prismaStub };
 });
 
 const route = await import("@/app/api/posts/route");

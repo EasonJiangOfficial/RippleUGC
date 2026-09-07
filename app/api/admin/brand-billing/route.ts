@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/admin-auth";
+import { requireAdminAny } from "@/lib/admin-auth";
+import type { AdminGrant } from "@/lib/admin/surfaces";
+
+/** SHARED ROUTE — the Settings tab's billing card AND the Invoices tab read it. */
+const BRAND_BILLING_GRANTS: readonly AdminGrant[] = ["page:settings", "page:invoices"];
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 
@@ -7,7 +11,7 @@ import { toNum } from "@/lib/money";
  * GET /api/admin/brand-billing — list all brands with billing info
  */
 export async function GET() {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdminAny(BRAND_BILLING_GRANTS);
   if (error) return error;
 
   const brands = await prisma.user.findMany({

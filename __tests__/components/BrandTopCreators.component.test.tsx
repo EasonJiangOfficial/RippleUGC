@@ -272,6 +272,15 @@ describe("BrandTopCreators · handle chip tints — re-homed from the leaderboar
     expected: string;
     forbidden: string[];
   }> = [
+    // ⚠️ V2 MERGE 2026-08-08 — the TINTS moved to SEMANTIC TOKENS.
+    // This guard arrived from origin/main (PR #1269), where YouTube's chip was
+    // the raw Tailwind `text-red-*`. On V2 the palette lane converted every chip
+    // to a token, so `text-red` no longer exists to assert. The guard's INTENT is
+    // unchanged and is the whole point of it — each platform carries its OWN tint
+    // and NONE of the other three, so a fall-through in ANY direction fails.
+    // Only the expected VALUES moved; nothing was weakened and no case was
+    // dropped. Values verified against BrandTopCreatorsSection's live
+    // `accountChipParts`, not guessed.
     {
       platform: "FACEBOOK",
       username: "alice_fb",

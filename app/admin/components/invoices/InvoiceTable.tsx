@@ -53,10 +53,10 @@ export default function InvoiceTable({
   onDelete,
 }: InvoiceTableProps) {
   if (loading) {
-    return <p className="text-sm text-themed-muted py-8 text-center">Loading invoices...</p>;
+    return <p className="py-8 text-center text-body-sm text-themed-muted">Loading invoices...</p>;
   }
   if (invoices.length === 0) {
-    return <p className="text-sm text-themed-muted py-8 text-center">No invoices yet</p>;
+    return <p className="py-8 text-center text-body-sm text-themed-muted">No invoices yet</p>;
   }
 
   return (
@@ -82,7 +82,7 @@ export default function InvoiceTable({
                 <td className="py-3 px-3 text-themed-muted font-mono text-xs">{fmtDate(invoice.invoiceDate)}</td>
                 <td className="py-3 px-3 text-right font-mono tabular-nums text-themed">{fmtMoney(invoice.total)}</td>
                 <td className="py-3 px-3 text-center">
-                  <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${STATUS_STYLE[invoice.status]}`}>
+                  <span className={`inline-block px-2 py-0.5 rounded-full text-label font-semibold ${STATUS_STYLE[invoice.status]}`}>
                     {STATUS_LABEL[invoice.status]}
                   </span>
                 </td>

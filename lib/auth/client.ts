@@ -20,7 +20,15 @@
 export type StartResult =
   | { kind: "ok" }
   | { kind: "2fa_required"; emailHint: string; delayed: boolean }
-  | { kind: "error"; message: string };
+  /**
+   * `unverified` mirrors /2fa/start's 403 "Please verify your email before
+   * signing in" branch. It is surfaced as a FLAG rather than inferred from the
+   * copy, because it is the one login failure with a specific way out (resend
+   * the code / finish verifying) and the form previously offered neither —
+   * leaving a user whose verification mail was lost with no route back into
+   * their own account.
+   */
+  | { kind: "error"; message: string; unverified?: boolean };
 
 export type VerifyResult =
   | { kind: "ok" }
@@ -71,6 +79,7 @@ export async function startTwoFactor(
     return {
       kind: "error",
       message: typeof data.error === "string" ? data.error : GENERIC_ERROR,
+      unverified: status === 403,
     };
   } catch {
     return { kind: "error", message: GENERIC_ERROR };

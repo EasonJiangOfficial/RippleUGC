@@ -22,6 +22,10 @@
  *      `lib/planner/material-groups.ts`, whose own rules are pinned in
  *      `__tests__/lib/planner/material-groups.test.ts`.
  */
+// ⛳ The caption step title changed 2026-08-27 (owner: *"What does the psot
+// say? doesnt amek sense it should say 'choose a caption and hashtags'"*).
+// These cases navigate BY that title, so they follow it; what each one
+// asserts about the step is unchanged.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -101,7 +105,7 @@ const access = {
   status: "ready" as const,
   allowed: true,
   hasAssignedEditor: true,
-  editorName: "Mia",
+  editorName: "Mia" as string | null,
   label: "Send clips to Mia",
   editors: [{ userId: "u-mia", name: "Mia" }] as {
     userId: string;
@@ -116,6 +120,32 @@ vi.mock("@/components/posts/SendClipsAccess", () => ({
   SendClipsAccessProvider: ({ children }: { children: React.ReactNode }) =>
     children,
 }));
+/**
+ * ⛔ THE RATE IS A FIXTURE, AND IT IS DELIBERATELY NOT 4.
+ *
+ * Every credit figure in the UI must be READ from `/api/credits/balance`
+ * (`priceCredits("EDIT", 1)`), never typed into a component — two docblocks in
+ * this repo said "50 credits" for a month after the rate moved to 30. A test
+ * that stubs the real rate cannot tell a read apart from a hardcode, so this
+ * stubs a rate the rate table has never used: an assertion on "7 credits"
+ * fails the moment somebody types a literal.
+ */
+const creditBalance = {
+  metered: true as boolean,
+  plan: "PRO",
+  balanceCredits: 40,
+  monthlyAllotmentCredits: 60,
+  postCostCredits: 0.5,
+  editCostCredits: 7,
+  accountStatus: "ACTIVE",
+  currentCycleKey: "2026-08",
+  lowBalance: false,
+};
+vi.mock("@/components/credits/use-credit-balance", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  useCreditBalance: () => ({ balance: creditBalance, refresh: vi.fn() }),
+}));
+
 vi.mock("@/components/posts/ClipsHandoffPanel", () => ({
   ClipsHandoffPanel: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="clips-handoff-panel">{children}</div>
@@ -245,6 +275,8 @@ beforeEach(() => {
   access.editorName = "Mia";
   access.editors = [{ userId: "u-mia", name: "Mia" }] as typeof access.editors;
   access.defaultEditorUserId = "u-mia";
+  creditBalance.metered = true;
+  creditBalance.editCostCredits = 7;
   fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
     // `POST /api/posts/batch-plan` answers ONE outcome per submitted item, in
     // the submitted order — not `{ id }`. The Plan batch mints its rows there
@@ -289,6 +321,34 @@ const videoFile = (name: string) =>
 
 const heading = () =>
   screen.getByRole("heading", { level: 2 }).textContent?.trim();
+/**
+ * ⛳ RE-EXPRESSED 2026-08-27, NOT WEAKENED. Owner, verbatim: *"I like the
+ * single plan flow step of choosign the campagin I like the component you have
+ * for that I dont like the batch plan step where you select the deal from a
+ * dropdown, the dropdown needs to be custom with the deal name, logo, and
+ * boosted status with the deal color aswell, match it to similar to the single
+ * video plan flow"*.
+ *
+ * `composer-videos-deal-<id>` was a native `<select>`, so these tests drove it
+ * with `fireEvent.change` and read `.value`. It is a Radix `Select` now — the
+ * testid is on a `<button role="combobox">` and the options only mount once it
+ * is open. Every assertion below still asserts the SAME FACT (which deal this
+ * row is on, and that an unanswered row is on none); only the way the control
+ * is operated and read has changed, because the control changed.
+ *
+ * Driving it exactly the way `planner-slideout-ugc-deal-dropdown.test.tsx`
+ * already drives the same primitive: click the trigger, find the option by its
+ * accessible name, click it.
+ */
+async function pickDeal(videoId: string, dealName: string | RegExp) {
+  fireEvent.click(screen.getByTestId(`composer-videos-deal-${videoId}`));
+  fireEvent.click(await screen.findByRole("option", { name: dealName }));
+}
+
+/** What the row's closed picker SAYS it is on. The identity, as a reader sees it. */
+const dealOn = (videoId: string) =>
+  screen.getByTestId(`composer-videos-deal-${videoId}`).textContent ?? "";
+
 const advance = () =>
   screen.getByRole("button", { name: /Continue|Schedule|Send/ });
 
@@ -416,7 +476,7 @@ describe("the shape of both flows", () => {
       // editor who has to cut toward it.
       "Set up each video",
       "Sort your clips into videos",
-      "What does this post say?",
+      "Choose a caption and hashtags",
       "Where should they post?",
       "When should they go out?",
     ]);
@@ -502,7 +562,7 @@ describe("the shape of both flows", () => {
     expect(heading()).toBe("Which UGC deal is this for?");
     expect(screen.queryByTestId("composer-videos-step")).toBeNull();
     expect(advance()).toBeDisabled();
-    expect(screen.getByText("Pick a UGC deal to continue.")).toBeTruthy();
+    expectRefusalAnnouncedNotShown(advance(), "Pick a UGC deal to continue.");
   });
 });
 
@@ -547,26 +607,22 @@ describe("the videos step", () => {
     await user.click(screen.getByRole("button", { name: /^Many at once/ }));
     await user.click(screen.getByTestId("composer-videos-add"));
 
-    const one = screen.getByTestId("composer-videos-deal-video-1") as HTMLSelectElement;
-    const two = screen.getByTestId("composer-videos-deal-video-2") as HTMLSelectElement;
-    expect(one.value).toBe("");
-    expect(two.value).toBe("");
-    expect(one.textContent).toContain("No UGC deal");
+    // Both rows start on the real "no deal" ANSWER, which the control names
+    // rather than leaving blank.
+    expect(dealOn("video-1")).toContain("No UGC deal");
+    expect(dealOn("video-2")).toContain("No UGC deal");
 
-    fireEvent.change(one, { target: { value: "camp-glow" } });
-    fireEvent.change(two, { target: { value: "camp-north" } });
-    expect(one.value).toBe("camp-glow");
-    expect(two.value).toBe("camp-north");
+    await pickDeal("video-1", /Glow Skincare/);
+    await pickDeal("video-2", /Northbound Coffee/);
+    expect(dealOn("video-1")).toContain("Glow Skincare");
+    expect(dealOn("video-2")).toContain("Northbound Coffee");
   });
 
   /** One deal is not a choice, so it is applied rather than asked for. */
   it("applies the only deal there is, per video, without asking", async () => {
     const user = userEvent.setup();
     await enter(user, "Plan", "Many at once");
-    expect(
-      (screen.getByTestId("composer-videos-deal-video-1") as HTMLSelectElement)
-        .value,
-    ).toBe("camp-glow");
+    expect(dealOn("video-1")).toContain("Glow Skincare");
   });
 });
 
@@ -584,9 +640,7 @@ describe("removing a video leaves nothing orphaned", () => {
 
     // Give the middle one a deal and, further on, a reference and a time — the
     // three things that could survive it.
-    fireEvent.change(screen.getByTestId("composer-videos-deal-video-2"), {
-      target: { value: "camp-glow" },
-    });
+    await pickDeal("video-2", /Glow Skincare/);
     await user.click(advance()); // -> reference
     await pickReferenceFor(user, "video-2");
     await user.click(screen.getByRole("button", { name: /Back/ })); // -> videos
@@ -752,7 +806,10 @@ describe("a clip that fails to upload", () => {
     await user.clear(box);
     await user.type(box, "day 3 of my glow routine");
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // ⛳ ALREADY TICKED ON ARRIVAL. Platform selection is opt-OUT (owner,
+    // 2026-08-10), so every eligible account of the chosen deal starts
+    // selected. Clicking it here would UNtick the only account and the post
+    // would go nowhere — which is exactly what this walk used to do.
     await user.click(advance()); // -> schedule
 
     uploadEditAssetFile.mockRejectedValueOnce(new Error("network died"));
@@ -927,12 +984,8 @@ describe("per-video UGC deal, end to end", () => {
     await user.click(screen.getByRole("button", { name: /^Plan/ }));
     await user.click(screen.getByRole("button", { name: /^Many at once/ }));
     await user.click(screen.getByTestId("composer-videos-add"));
-    fireEvent.change(screen.getByTestId("composer-videos-deal-video-1"), {
-      target: { value: "camp-glow" },
-    });
-    fireEvent.change(screen.getByTestId("composer-videos-deal-video-2"), {
-      target: { value: "camp-north" },
-    });
+    await pickDeal("video-1", /Glow Skincare/);
+    await pickDeal("video-2", /Northbound Coffee/);
     await user.click(advance()); // -> reference
   }
 
@@ -1301,7 +1354,7 @@ describe("the Post batch still publishes", () => {
 
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // Already ticked on arrival — opt-out default, see above.
     await user.click(advance()); // -> schedule
     await user.click(screen.getByRole("button", { name: /Schedule 2 videos/ }));
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
@@ -1370,7 +1423,7 @@ describe("the Post batch still publishes", () => {
 
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // Already ticked on arrival — opt-out default, see above.
     await user.click(advance()); // -> schedule
     await user.click(screen.getByRole("button", { name: /Schedule 2 videos/ }));
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
@@ -1431,7 +1484,7 @@ describe("the Post batch still publishes", () => {
     await user.click(advance()); // -> the file step
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // Already ticked on arrival — opt-out default, see above.
     await user.click(advance()); // -> schedule
     await user.click(screen.getByRole("button", { name: /Schedule 2 videos/ }));
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
@@ -1474,7 +1527,7 @@ describe("the Post batch still publishes", () => {
       expect(screen.getByTestId("batch-queue-when-video-2")).toBeTruthy(),
     );
     await user.click(advance()); // -> caption
-    expect(heading()).toBe("What does this post say?");
+    expect(heading()).toBe("Choose a caption and hashtags");
 
     // Video 1 has a reference, so its caption arrives prefilled from it.
     expect(
@@ -1554,6 +1607,127 @@ describe("the Post batch still publishes", () => {
 
 // ═══════════════════════════════════════════════════════════════════════════
 /**
+ * ⛳ THE CLIPS STEP MUST SAY WHERE THE CLIPS GO.
+ *
+ * Owner, verbatim: *"Where is the button to send to the editor in the planning
+ * flow at this step? I don't understand what the point of it is if you're just
+ * gonna sort the clips and then not send it to the editor"*, over a screenshot
+ * of step 3/6 with an organiser and a bare Continue.
+ *
+ * The report is NOT that the hand-off is missing. It is real and it is three
+ * steps later — the last step's button reads "Send N videos to Mia" and
+ * `runPlanItem` issues `PATCH { footageAction: "HAND_OFF" }`. What was missing
+ * was any statement of it on the step that does the sorting, and for ONE class
+ * of creator there was genuinely no destination at all:
+ *
+ *   `stepsForPath` puts this step in the flow on `clipsAccess.allowed`, which
+ *   since 2026-08-27 is an assignment OR a pool-eligible plan. Every control
+ *   ON the step is gated on `hasAssignedEditor`. A pool-eligible creator with
+ *   no assignment therefore walked onto a step whose every destination-naming
+ *   control was hidden, and sorted clips into silence.
+ */
+describe("the clips step says where the clips are going", () => {
+  const walkToClips = async (user: ReturnType<typeof userEvent.setup>) => {
+    await enter(user, "Plan", "Many at once");
+    await user.click(advance()); // videos → reference
+    await user.click(advance()); // reference → clips
+    expect(heading()).toBe("Sort your clips into videos");
+  };
+
+  it("names the assigned editor and how many videos reach them", async () => {
+    const user = userEvent.setup();
+    await walkToClips(user);
+
+    // Nothing sorted yet: it must say that rather than promise a hand-off.
+    expect(
+      screen.getByTestId("composer-batch-handoff-summary").textContent,
+    ).toContain("Nothing is assigned yet");
+    // And the assigned-editor rail is the one on screen.
+    expect(screen.getByTestId("composer-batch-editor-only").textContent).toBe(
+      "Mia",
+    );
+    expect(screen.queryByTestId("composer-batch-pool-destination")).toBeNull();
+  });
+
+  /**
+   * ⛳ THE STEP THE OWNER WAS STANDING ON. `allowed` without
+   * `hasAssignedEditor` is a REACHABLE state — it is the whole point of the
+   * 2026-08-27 ruling — and before this it rendered no editor word anywhere.
+   */
+  it("a pool-eligible creator with no assignment is told the destination and the cost", async () => {
+    access.hasAssignedEditor = false;
+    access.editorName = null;
+    access.editors = [];
+    access.defaultEditorUserId = null;
+    access.label = "Send clips to Ripple editors";
+
+    const user = userEvent.setup();
+    await walkToClips(user);
+
+    const card = screen.getByTestId("composer-batch-pool-destination");
+    expect(card.textContent).toContain("Ripple editors");
+    // WHERE the send actually happens today, so the sorting is not a void.
+    expect(card.textContent).toContain("Planner");
+    // ⛔ READ, NEVER TYPED. The fixture rate is 7, a number the rate table has
+    // never charged, so a literal `4` in the component fails here.
+    expect(
+      screen.getByTestId("composer-batch-pool-cost").textContent,
+    ).toContain("7 credits");
+
+    // The assigned-editor rail is absent, not merely disabled: there is no
+    // editor to name.
+    expect(screen.queryByTestId("composer-batch-editor-only")).toBeNull();
+    expect(screen.queryByTestId("composer-batch-handoff-summary")).toBeNull();
+  });
+
+  /**
+   * SPEC Q8. A creator outside the credit system is never shown a figure, not
+   * even a zero — and the destination sentence still has to be there, because
+   * it is the part that answers the owner's question.
+   */
+  it("shows no price to an unmetered creator, but still names the destination", async () => {
+    access.hasAssignedEditor = false;
+    access.editorName = null;
+    access.editors = [];
+    access.defaultEditorUserId = null;
+    creditBalance.metered = false;
+
+    const user = userEvent.setup();
+    await walkToClips(user);
+
+    expect(
+      screen.getByTestId("composer-batch-pool-destination").textContent,
+    ).toContain("Ripple editors");
+    expect(screen.queryByTestId("composer-batch-pool-cost")).toBeNull();
+    expect(
+      screen.getByTestId("composer-batch-pool-destination").textContent,
+    ).not.toMatch(/credit/i);
+  });
+});
+
+/**
+ * ⛔ 2026-08-31 — THE CONTINUE REFUSAL IS OFF SCREEN, NOT GONE.
+ * Owner screenshotted "Upload a video to continue." captioned *"remove this
+ * subtext"*, and the whole family of six went with it (lib/planner/
+ * composer-steps.ts `blockedReason`). The sentence is still in the DOM as
+ * `sr-only`, wired to Continue with `aria-describedby` plus `title` — the
+ * original objection (a greyed control with only a tooltip is dead on touch
+ * and unread by a screen reader) is still true.
+ *
+ * Asserted, not merely un-asserted: the words must be PRESENT, HIDDEN, and
+ * REFERENCED by the disabled button. That fails both ways — if the visible
+ * line comes back, and if someone "cleans up" the hidden span.
+ */
+function expectRefusalAnnouncedNotShown(button: HTMLElement, text: string) {
+  const node = screen.getByTestId("composer-blocked-reason");
+  expect(node.textContent).toBe(text);
+  expect(node.className).toContain("sr-only");
+  expect(button.getAttribute("aria-describedby")).toBe(node.id);
+  expect(button.getAttribute("title")).toBe(text);
+}
+
+// =========================================================================
+/**
  * ⛳ THE REFERENCE STEP IS ON POST TOO — AND IT HAS TO ACTUALLY SAVE.
  *
  * The reference is picked before any row exists, so it is replayed against the
@@ -1584,7 +1758,9 @@ describe("a Post batch saves the reference it was told to", () => {
     );
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // Already ticked on arrival — V2 defaults the Post path to opt-out, so
+    // clicking the account here would DESELECT it. See "the Post batch still
+    // publishes" above.
     await user.click(advance()); // -> schedule
     await user.click(screen.getByRole("button", { name: /Schedule 1 video/ }));
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());
@@ -1608,7 +1784,9 @@ describe("a Post batch saves the reference it was told to", () => {
     );
     await user.click(advance()); // -> caption
     await user.click(advance()); // -> platforms
-    await user.click(screen.getByRole("button", { name: /@sunnyhaul/ }));
+    // Already ticked on arrival — V2 defaults the Post path to opt-out, so
+    // clicking the account here would DESELECT it. See "the Post batch still
+    // publishes" above.
     await user.click(advance()); // -> schedule
     await user.click(screen.getByRole("button", { name: /Schedule 1 video/ }));
     await waitFor(() => expect(screen.getByTestId("batch-results")).toBeTruthy());

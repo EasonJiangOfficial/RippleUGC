@@ -45,7 +45,7 @@ describe("AccountReconnectBanner", () => {
     );
     expect(
       screen.getByText(
-        /Facebook had trouble confirming Page permissions for this post — this is usually temporary and often clears on its own\. Try Retry first; if it keeps failing, reconnect the account and approve ALL requested permissions — make sure your Facebook Page is selected\./i,
+        /Facebook had trouble confirming Page permissions for this post. This is usually temporary and often clears on its own\. Try Retry first; if it keeps failing, reconnect the account and approve ALL requested permissions. Make sure your Facebook Page is selected\./i,
       ),
     ).toBeInTheDocument();
     expect(

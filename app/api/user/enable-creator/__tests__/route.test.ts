@@ -631,6 +631,9 @@ describe("POST — 500 on DB failure (explicit, not a throw)", () => {
 
 describe("cross-tenant / privilege — caller can only ever touch their OWN row", () => {
   it("reads (user + memberships) and writes are keyed to the SESSION id, never a body id", async () => {
+    // ADMIN is the operator tier that still resolves "already-provisioned", so
+    // the route takes the flag-only write this assertion inspects. (It was ULTRA
+    // before spec Q17; that plan now takes the place-max path instead.)
     mockUserFindUnique.mockResolvedValue(
       dbUser({ plan: "ADMIN", role: "BRAND" }),
     );

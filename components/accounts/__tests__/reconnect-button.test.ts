@@ -32,6 +32,15 @@ describe("shouldShowReconnectButton", () => {
   it("does NOT show Reconnect for a healthy Instagram account", () => {
     expect(shouldShowReconnectButton({ tokenExpired: false })).toBe(false);
   });
+
+  it("never shows Reconnect for a PARTNER handle, even if tokenExpired is true", () => {
+    expect(
+      shouldShowReconnectButton({
+        tokenExpired: true,
+        provider: "PARTNER",
+      }),
+    ).toBe(false);
+  });
 });
 
 /**

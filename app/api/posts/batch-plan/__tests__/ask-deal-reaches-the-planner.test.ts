@@ -64,6 +64,7 @@ vi.mock("@/lib/cron-lock", () => ({
   withCronLock: vi.fn(async () => ({ ran: false })),
 }));
 vi.mock("@/lib/redis-connection", () => ({
+  getQueuePrefix: () => "bull-test",
   getWorkerConnection: () => ({}),
   getRedisConnection: () => ({}),
 }));
@@ -98,7 +99,51 @@ const prismaMock = vi.hoisted(() => ({
     update: vi.fn(),
     updateMany: vi.fn(),
   },
-  batchOperation: { findMany: vi.fn(async () => []) },
+  /**
+   * ⛳ THE DURABLE IDEMPOTENCY RECORD — `findUnique`, NOT ONLY `findMany`.
+   *
+   * `findBatchOperation` (lib/idempotency/batch-operation-record.ts:126) reads
+   * ONE row per item by its `(userId, flow, batchRunId, ref)` unique key. With
+   * only `findMany` on the delegate the call threw `is not a function`
+   * SYNCHRONOUSLY, so the helper's own `.catch` (which exists to degrade a read
+   * failure to the Redis lease) never ran, and every case in this file came
+   * back 500 instead of exercising the deal hop it exists to pin.
+   *
+   * `null` = "no previous attempt", which is what every case here assumes.
+   */
+  batchOperation: {
+    findMany: vi.fn(async () => []),
+    findUnique: vi.fn(async () => null),
+    create: vi.fn(async () => ({})),
+    update: vi.fn(async () => ({})),
+  },
+  /**
+   * ⛳ THE ACCOUNTS GATE READS THIS DELEGATE, SO THE FIXTURE MUST HAVE ONE.
+   *
+   * `hasLinkedAccountCampaign` (lib/posts/require-linked-account-campaign.ts)
+   * counts live `ConnectedAccount` rows bound to a non-archived campaign, and
+   * the write door calls it once per request. With no delegate at all the
+   * count threw and EVERY case in this file came back 500 instead of
+   * exercising the deal hop it exists to pin. One is enough — this creator has
+   * a linked account, which is the state every case here assumes.
+   */
+  connectedAccount: { count: vi.fn(async () => 1) },
+  /**
+   * The ask door reads the caller's entitlement row to decide FULL AGENT vs the
+   * LITE answer (`isProTierFeatureEligible`, app/api/inspiration/ask/route.ts).
+   * A REAL PAYING MAX subscriber: a live `stripeSubscriptionId` is what makes
+   * `isTrialFunded` false, and a trial-funded row would be refused the full
+   * agent and quietly send this file down the wrong branch. The deal is this
+   * file's subject; the tier only has to stay out of the way.
+   */
+  user: {
+    findUnique: vi.fn(async () => ({
+      plan: "MAX",
+      stripeSubscriptionId: "sub_live_1",
+      trialEndsAt: null,
+      trialDecisionMade: true,
+    })),
+  },
   $transaction: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -181,9 +226,30 @@ vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: true }),
 }));
 
-vi.mock("@/lib/plan", () => ({
+/**
+ * PARTIAL, not a replacement. Two things changed under this file:
+ *
+ *   · The ask surface reaches `requireSoftwareFeatureUser`, which a whole-module
+ *     factory does not carry, so every case died on a missing export rather
+ *     than on anything to do with the deal.
+ *   · `remainingPostsToday` answers a `DailyPostAllowance` now, not the scalar
+ *     production returned. `null` is not that shape, and the route reads
+ *     `.remaining` off it through `batchGateRemaining`.
+ *
+ * Spreading the real module keeps every other plan rule authentic; only the two
+ * session/quota seams this file has to hold still are pinned. Uncapped is
+ * expressed as `Infinity`, which is what `batchGateRemaining` turns into the
+ * gate's `null` — writing `null` here would be main's old vocabulary.
+ */
+vi.mock("@/lib/plan", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plan")>()),
   requireMaxUser: async () => ({ userId: OWNER, error: null }),
-  remainingPostsToday: async () => null,
+  requireSoftwareFeatureUser: async () => ({ userId: OWNER, error: null }),
+  remainingPostsToday: async () => ({
+    limit: Infinity,
+    usedToday: 0,
+    remaining: Infinity,
+  }),
 }));
 vi.mock("@/lib/session", () => ({
   requireSession: async () => ({ userId: OWNER, error: null }),
@@ -247,11 +313,23 @@ beforeEach(() => {
     id: "ask-1",
     status: "pending",
   });
-  // `$transaction(array)` — the route builds N `create` promises and awaits
-  // them as one. Running them is what makes `scheduledPost.create`'s arguments
-  // the real assertion surface.
-  prismaMock.$transaction.mockImplementation(async (ops: unknown[]) =>
-    Promise.all(ops as Promise<unknown>[]),
+  prismaMock.batchOperation.findUnique.mockResolvedValue(null);
+  /**
+   * ⛳ `$transaction(callback)` — ONE TRANSACTION PER ITEM, which is the shape
+   * this route actually uses: it opens a transaction per row so the planner row
+   * and its durable idempotency record commit together, and so item 13 failing
+   * leaves items 1-12 committed. The old array form here modelled a
+   * whole-batch transaction the route does not open, so nothing ran and
+   * `scheduledPost.create` was never called with anything to assert on.
+   *
+   * The `tx` handed to the callback is the same mock client, so
+   * `tx.scheduledPost.create`'s arguments stay this file's assertion surface.
+   */
+  prismaMock.$transaction.mockImplementation(
+    async (fn: unknown) =>
+      typeof fn === "function"
+        ? await (fn as (tx: unknown) => unknown)(prismaMock)
+        : await Promise.all(fn as Promise<unknown>[]),
   );
   let n = 0;
   prismaMock.scheduledPost.create.mockImplementation(async () => ({
@@ -339,8 +417,19 @@ async function askThroughToThePlanner(question: string, toolArgs: string) {
     }),
   );
 
+  /**
+   * ⛳ `?? null` — "NO KEY" AND "null" ARE THE SAME FACT HERE.
+   *
+   * The route writes `...(rowCampaignId ? { campaignId: rowCampaignId } : {})`,
+   * so a row with no deal carries no `campaignId` KEY at all rather than an
+   * explicit null. Prisma treats an omitted optional FK on `create` as NULL, so
+   * the column lands identically either way and every "lands no deal" case
+   * below keeps asserting the literal `null` it always did — the fact under
+   * test is the stored deal, not which of the two spellings the route used.
+   */
   const writtenDeals = prismaMock.scheduledPost.create.mock.calls.map(
-    (c) => (c[0] as { data: { campaignId: string | null } }).data.campaignId,
+    (c) =>
+      (c[0] as { data: { campaignId?: string | null } }).data.campaignId ?? null,
   );
   return {
     routeResolved: job.context.campaignName ?? null,
@@ -359,7 +448,11 @@ describe("the deep-research ask — the ordinary retrieval branch", () => {
       '{"refs":[1,2,3],"campaignName":"Phrasly"}',
     );
     expect(out.routeResolved).toBe("Phrasly");
-    expect(out.planStatus).toBe(201);
+    // 200, not 201. The confirm door reports a per-item outcome list for a call
+    // that may have planned some rows and refused others, so it answers 200
+    // whenever it committed — V2's contract, and the canonical one. The
+    // property is unchanged: the write door ACCEPTED this batch.
+    expect(out.planStatus).toBe(200);
     expect(out.cardCampaignId).toBe("deal-phrasly");
     expect(out.writtenDeals).toEqual(PHRASLY);
   });
@@ -568,7 +661,8 @@ describe("the creator owns a MASTER and a replica with the SAME name", () => {
     // The route still resolves the NAME — that half was never broken, and the
     // confirm card printing "Phrasly deal" is exactly why three fixes missed.
     expect(out.routeResolved).toBe("Phrasly");
-    expect(out.planStatus).toBe(201);
+    // 200, not 201 — see the note on the first case in this file.
+    expect(out.planStatus).toBe(200);
 
     // ⛳ THE ASSERTION. The master id is what production stored.
     expect(out.cardCampaignId).toBe(REPLICA.id);

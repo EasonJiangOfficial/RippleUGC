@@ -10,7 +10,7 @@ const { requireProUserMock, listInspirationVideosMock } = vi.hoisted(() => ({
   listInspirationVideosMock: vi.fn(),
 }));
 
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireInspirationUser: requireProUserMock }));
 vi.mock("@/lib/inspiration/videos-list", () => ({
   listInspirationVideos: listInspirationVideosMock,
 }));

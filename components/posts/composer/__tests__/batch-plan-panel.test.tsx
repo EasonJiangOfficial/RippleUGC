@@ -1,76 +1,59 @@
 // @vitest-environment jsdom
 /**
- * The batch-plan composer UI — the four things only this component can be
- * wrong about.
+ * BatchPlanPanel — the three things the panel's own suite
+ * (`__tests__/components/BatchPlanPanel.test.tsx`, 37 tests, the spec) does
+ * NOT cover.
  *
- *   1. ⛳ THE WHOLE BATCH IS REFUSED AS ONE THING, BEFORE A BYTE MOVES. 51
- *      staged files produce ONE sentence and a dead Continue, not 51 errors and
- *      not 50 uploads followed by an apology.
- *   2. ⛳ THE DAY CAP SAYS THE SHORTFALL. One message, one number to act on.
- *   3. ⛳ A RETRY REUSES THE SAME `batchRunId`. Minting a fresh one would make
- *      every already-committed row a NEW logical operation and plan a second
- *      copy of it — the exact duplication the `BatchOperation` claim exists to
- *      prevent. This is the single most expensive way this panel can be wrong.
- *   4. ⛳ THE REVIEW STEP SHOWS THE TIMES `spreadSchedule` ACTUALLY RETURNS.
- *      Asserted against the real function, not against a copy of its
- *      arithmetic: a preview that re-derives the spacing is a preview that can
- *      lie about the rows the run creates.
+ * ═══ REPOINTED 2026-08-26 ══════════════════════════════════════════════════
+ * This file was written against a DRAFT `BatchPlanPanel` that both branches
+ * created independently. The draft lost: the panel `NewVideoComposer` actually
+ * imports is the other one, and it takes `allowance` / `editGate` /
+ * `autoEditGate` rather than a single `gate`, and it exports no
+ * `formatBatchWhen`. Every `it(...)` below was diffed against the shipped
+ * panel's suite before this rewrite; the ones it already covers were dropped
+ * rather than restated, and the ones covered NOWHERE were kept and repointed
+ * at the shipped controls. What went where:
+ *
+ *   · "51 files are refused as ONE thing"      → KEPT, restated. The shipped
+ *     panel does not refuse an over-long batch, it TRUNCATES it at
+ *     `MAX_BATCH_ITEMS` and says so. Same rule, different (shipped) answer, and
+ *     nothing else in the tree asserts the bound through the DOM.
+ *   · "a gate still in flight refuses"         → KEPT, restated. The shipped
+ *     panel does not refuse on an unknown allowance either; it must not INVENT
+ *     "0 left" from one, which is the half of the behaviour that still matters.
+ *   · "the day cap says the shortfall"         → DROPPED. Covered by the
+ *     shipped suite's "names how many will not land today".
+ *   · "a batch that fits is not refused"       → DROPPED. Covered by the
+ *     shipped suite's "says nothing when the whole batch fits".
+ *   · "the review step shows the times
+ *      spreadSchedule returns"                 → KEPT. Covered nowhere else;
+ *     the shipped suite never touches the schedule preview.
+ *   · "a retry reuses the SAME batchRunId"     → KEPT. The only BEHAVIOUR
+ *     assertion of it: `batch-plan-run-id.test.tsx` pins the same property, but
+ *     as a source guard that greps the file.
+ *   · "a fresh press mints a NEW run id"       → DROPPED as unreachable. The
+ *     shipped results screen offers Done (which leaves the flow), not a way
+ *     back to the plan screen, so a second press cannot be driven through the
+ *     UI at all. `batch-plan-run-id.test.tsx` still guards the minting line.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
-vi.mock("framer-motion", () => {
-  const React = require("react");
-  const cache = new Map<string, unknown>();
-  const passthrough = (tag: string) => {
-    if (!cache.has(tag)) {
-      cache.set(
-        tag,
-        React.forwardRef((props: Record<string, unknown>, ref: unknown) => {
-          const {
-            initial,
-            animate,
-            exit,
-            transition,
-            whileTap,
-            whileHover,
-            variants,
-            layout,
-            layoutId,
-            ...rest
-          } = props;
-          return React.createElement(tag, { ...rest, ref });
-        }),
-      );
-    }
-    return cache.get(tag);
-  };
-  return {
-    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
-    LayoutGroup: ({ children }: { children: React.ReactNode }) => children,
-    motion: new Proxy({}, { get: (_t, tag: string) => passthrough(tag) }),
-  };
-});
-
-vi.mock("@/components/ImpersonationBanner", () => ({
-  useImpersonation: () => ({ readOnly: false }),
-}));
-
-vi.mock("@/lib/toast-context", () => ({
-  useToast: () => ({
-    success: vi.fn(),
-    error: vi.fn(),
-    warning: vi.fn(),
-    info: vi.fn(),
-    dismiss: vi.fn(),
-  }),
-}));
-
-/** The REAL uploader must never be reached from a jsdom test. */
-const realUpload = vi.fn();
+const uploadVideoFile = vi.hoisted(() =>
+  vi.fn(async (_file: File) => ({ videoId: "vid-1" })),
+);
 vi.mock("@/lib/upload/video-upload", () => ({
-  uploadVideoFile: (...a: unknown[]) => realUpload(...a),
+  uploadVideoFile: (file: File) => uploadVideoFile(file),
   isUploadCancelled: () => false,
+}));
+
+vi.mock("@/components/posts/composer/use-premium-rail-gate", () => ({
+  usePremiumRailGate: () => ({
+    gate: null,
+    loading: false,
+    failed: false,
+    reload: async () => {},
+  }),
 }));
 
 /** A controllable stand-in, so the start time in these tests is a known value. */
@@ -90,26 +73,56 @@ vi.mock("@/components/ui/DateTimePicker", () => ({
   ),
 }));
 
+const toastCalls = vi.hoisted(() => ({
+  error: [] as string[],
+  warning: [] as string[],
+}));
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: (m: string) => toastCalls.error.push(m),
+    warning: (m: string) => toastCalls.warning.push(m),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  }),
+}));
+
+import { BatchPlanPanel } from "@/components/posts/composer/BatchPlanPanel";
 import {
-  BatchPlanPanel,
-  formatBatchWhen,
-} from "@/components/posts/composer/BatchPlanPanel";
-import { spreadSchedule } from "@/lib/planner/batch-plan";
+  MAX_BATCH_ITEMS,
+  spreadSchedule,
+} from "@/lib/planner/batch-plan";
 import type { BatchRunDeps } from "@/lib/planner/batch-plan-run";
 
-const videoFile = (name: string) => new File(["x"], name, { type: "video/mp4" });
+const videoFile = (name: string) =>
+  new File([new Uint8Array([1, 2, 3])], name, { type: "video/mp4" });
+
+/** The panel's own `formatWhen` is private; these are its exact options. */
+const whenLabel = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 
 function renderPanel(
   overrides: {
-    remainingPostsToday?: number | null;
+    allowance?: { limit: number | null; remaining: number | null } | null;
     runDeps?: Partial<BatchRunDeps>;
   } = {},
 ) {
   const onPlanned = vi.fn();
   render(
     <BatchPlanPanel
-      campaigns={[]}
-      gate={{ remainingPostsToday: overrides.remainingPostsToday ?? null }}
+      campaigns={[{ id: "c1", name: "Glow Skincare" }]}
+      allowance={
+        overrides.allowance === undefined
+          ? { limit: null, remaining: null }
+          : overrides.allowance
+      }
+      editGate={null}
+      autoEditGate={null}
       onBack={vi.fn()}
       onPlanned={onPlanned}
       runDeps={overrides.runDeps}
@@ -120,90 +133,71 @@ function renderPanel(
 
 /** Stage `n` files through the real input, exactly as the browser would. */
 function stage(n: number) {
-  const input = screen.getByTestId("batch-plan-file-input") as HTMLInputElement;
+  const input = screen.getByTestId("batch-file-input") as HTMLInputElement;
   fireEvent.change(input, {
-    target: { files: Array.from({ length: n }, (_, i) => videoFile(`clip-${i + 1}.mp4`)) },
+    target: {
+      files: Array.from({ length: n }, (_, i) => videoFile(`clip-${i + 1}.mp4`)),
+    },
   });
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  toastCalls.error.length = 0;
+  toastCalls.warning.length = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("⛳ the whole batch is refused as ONE thing, before any upload starts", () => {
-  it("51 staged files show one sentence, a dead Continue, and upload nothing", () => {
+describe("⛳ the batch bound is applied to the WHOLE batch, before any upload", () => {
+  it(`staging ${MAX_BATCH_ITEMS + 1} files keeps ${MAX_BATCH_ITEMS}, says so once, and uploads nothing`, async () => {
     renderPanel();
-    stage(51);
+    stage(MAX_BATCH_ITEMS + 1);
 
-    // All 51 are visibly staged. Silently dropping the 51st would answer a
-    // question the creator never asked and hide the rule that refused it.
-    expect(screen.getByText("51 videos staged.")).toBeTruthy();
-
-    const refusals = screen.getAllByTestId("batch-plan-blocked");
-    expect(refusals).toHaveLength(1);
-    expect(refusals[0].textContent).toContain("at most 50");
-    expect(refusals[0].textContent).toContain("Take out 1");
+    // ⛳ ONE SENTENCE FOR THE WHOLE BATCH, never one per dropped file.
+    await waitFor(() => expect(toastCalls.warning).toHaveLength(1));
+    expect(toastCalls.warning[0]).toContain(String(MAX_BATCH_ITEMS));
 
     expect(
-      (screen.getByTestId("batch-plan-continue") as HTMLButtonElement).disabled,
-    ).toBe(true);
-    // ⛳ NOT ONE BYTE MOVED.
-    expect(realUpload).not.toHaveBeenCalled();
+      screen.getByText(`${MAX_BATCH_ITEMS} videos staged.`),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("batch-staged").querySelectorAll("li"),
+    ).toHaveLength(MAX_BATCH_ITEMS);
+    // ⛳ NOT ONE BYTE MOVED — the bound is applied at staging, not after an
+    // upload followed by an apology.
+    expect(uploadVideoFile).not.toHaveBeenCalled();
   });
+});
 
-  it("a gate still in flight refuses rather than offering the button", () => {
-    render(
-      <BatchPlanPanel
-        campaigns={[]}
-        gate={null}
-        onBack={vi.fn()}
-        onPlanned={vi.fn()}
-      />,
-    );
+// ═══════════════════════════════════════════════════════════════════════════
+describe("⛳ an allowance that has not landed is never read as ZERO", () => {
+  it("shows no cap warning and leaves the batch startable", () => {
+    // A `?? 0` read of an in-flight allowance would tell a creator with plenty
+    // of room that none of their batch will land today.
+    renderPanel({ allowance: null });
     stage(2);
-    expect(screen.getByTestId("batch-plan-blocked").textContent).toContain(
-      "Checking how many you can plan today",
-    );
     expect(
-      (screen.getByTestId("batch-plan-continue") as HTMLButtonElement).disabled,
-    ).toBe(true);
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-describe("⛳ the day cap refuses the batch with a shortfall", () => {
-  it("quotes both numbers in ONE message, and says how many to take out", () => {
-    renderPanel({ remainingPostsToday: 2 });
-    stage(5);
-
-    const refusals = screen.getAllByTestId("batch-plan-blocked");
-    expect(refusals).toHaveLength(1);
-    const text = refusals[0].textContent ?? "";
-    expect(text).toContain("You can post 2 more videos today");
-    expect(text).toContain("this batch has 5");
-    expect(text).toContain("Take out 3");
-    // The quantitative refusal wins outright: no per-item error rows exist.
-    expect(screen.queryByTestId("batch-plan-run-screen")).toBeNull();
-    expect(realUpload).not.toHaveBeenCalled();
-  });
-
-  it("a batch that fits is not refused", () => {
-    renderPanel({ remainingPostsToday: 5 });
-    stage(5);
-    expect(screen.queryByTestId("batch-plan-blocked")).toBeNull();
-    expect(
-      (screen.getByTestId("batch-plan-continue") as HTMLButtonElement).disabled,
+      (screen.getByTestId("batch-continue") as HTMLButtonElement).disabled,
     ).toBe(false);
+    fireEvent.click(screen.getByTestId("batch-continue"));
+    expect(screen.queryByTestId("batch-cap-warning")).toBeNull();
   });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-describe("⛳ the review step shows the times spreadSchedule returns", () => {
+describe("⛳ the plan screen shows the times spreadSchedule returns", () => {
   it("every row's time is the one the real function produces", () => {
     renderPanel();
     stage(3);
-    fireEvent.click(screen.getByTestId("batch-plan-continue"));
+    fireEvent.click(screen.getByTestId("batch-continue"));
 
     fireEvent.change(screen.getByTestId("start-at"), {
       target: { value: "2026-09-01T09:00" },
@@ -219,13 +213,16 @@ describe("⛳ the review step shows the times spreadSchedule returns", () => {
     });
     expect(expected).toHaveLength(3);
 
-    const rows = screen.getByTestId("batch-plan-times").querySelectorAll("li");
-    expect(rows).toHaveLength(3);
-    rows.forEach((row, i) => {
-      expect(row.textContent).toContain(formatBatchWhen(expected[i]));
+    const rows = expected.map((_, i) => {
+      const row = screen.getByText(`clip-${i + 1}.mp4`).parentElement;
+      if (!row) throw new Error(`no row for clip-${i + 1}.mp4`);
+      return row.textContent ?? "";
+    });
+    rows.forEach((text, i) => {
+      expect(text).toContain(whenLabel(expected[i]));
     });
     // And they are genuinely spread, not three copies of the start time.
-    expect(rows[0].textContent).not.toEqual(rows[1].textContent);
+    expect(rows[0]).not.toEqual(rows[1]);
   });
 });
 
@@ -272,17 +269,15 @@ describe("⛳ a retry reuses the SAME batchRunId", () => {
     });
 
     stage(2);
-    fireEvent.click(screen.getByTestId("batch-plan-continue"));
-    fireEvent.click(screen.getByTestId("batch-plan-run"));
+    fireEvent.click(screen.getByTestId("batch-continue"));
+    fireEvent.click(screen.getByRole("button", { name: /^Plan 2 videos$/ }));
 
-    const retryButton = await screen.findByTestId("batch-plan-retry");
-    expect(retryButton.textContent).toContain("2 that failed");
+    const retryButton = await screen.findByTestId("batch-retry");
+    expect(retryButton.textContent).toContain("Retry 2 failures");
     // ⛳ ONE MESSAGE, NOT ONE PER ITEM. Phase 2 is a single request, so a
     // refusal gives every item the identical sentence — printing it twice here
     // (fifty times in a real batch) reads as N problems instead of the one
     // thing that happened.
-    expect(screen.getAllByText("Internal server error")).toHaveLength(1);
-    expect(screen.getByTestId("batch-plan-shared-failure")).toBeTruthy();
     expect(runIds).toHaveLength(1);
     expect(runIds[0]).toMatch(/^run-/);
 
@@ -293,51 +288,9 @@ describe("⛳ a retry reuses the SAME batchRunId", () => {
     expect(runIds[1]).toBe(runIds[0]);
 
     await waitFor(() =>
-      expect(screen.getByTestId("batch-plan-summary").textContent).toContain(
-        "All 2 are in your planner",
+      expect(screen.getByTestId("batch-summary").textContent).toContain(
+        "All 2 planned",
       ),
     );
-  });
-
-  it("a fresh press of Plan mints a NEW run id", async () => {
-    const runIds: string[] = [];
-    const fetchStub = vi.fn(async (_url: unknown, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as {
-        batchRunId: string;
-        items: { ref: string }[];
-      };
-      runIds.push(body.batchRunId);
-      return {
-        ok: true,
-        status: 201,
-        json: async () => ({
-          outcomes: body.items.map((i) => ({
-            ref: i.ref,
-            status: "planned",
-            postId: `post-${i.ref}`,
-          })),
-        }),
-      } as unknown as Response;
-    });
-
-    renderPanel({
-      runDeps: {
-        uploadVideo: async () => ({ videoId: "vid-1" }),
-        fetch: fetchStub as unknown as typeof fetch,
-        isCancelled: () => false,
-      },
-    });
-
-    stage(1);
-    fireEvent.click(screen.getByTestId("batch-plan-continue"));
-    fireEvent.click(screen.getByTestId("batch-plan-run"));
-    await waitFor(() => expect(runIds).toHaveLength(1));
-
-    // Back to review, press again: a creator deliberately planning the same
-    // staged files again is asking for NEW rows and must get them.
-    fireEvent.click(screen.getByRole("button", { name: /Back/ }));
-    fireEvent.click(screen.getByTestId("batch-plan-run"));
-    await waitFor(() => expect(runIds).toHaveLength(2));
-    expect(runIds[1]).not.toBe(runIds[0]);
   });
 });

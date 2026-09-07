@@ -94,6 +94,16 @@ const ENDPOINTS: Record<
     editorBase: "/brand/team/editors" | "/community/team/editors";
     vaBase: "/brand/team/va" | "/community/team/va";
     teamHref: "/brand/team" | "/community/team";
+    /**
+     * The org's VA↔creator and editor↔creator assignment APIs. These MUST be
+     * passed per lens: the brand routes resolve their org with
+     * `requireBrandSession()`, which is brand-PREFERRED, so on
+     * /community/team a leader who also holds a brand seat was shown the
+     * BRAND's roster under the COMMUNITY's overview — and "Assign" wrote
+     * against the brand roster.
+     */
+    vaAssign: string;
+    editorAssign: string;
   }
 > = {
   brand: {
@@ -103,6 +113,8 @@ const ENDPOINTS: Record<
     editorBase: "/brand/team/editors",
     vaBase: "/brand/team/va",
     teamHref: "/brand/team",
+    vaAssign: "/api/brand/team/va-assignments",
+    editorAssign: "/api/brand/team/editor-assignments",
   },
   community: {
     invite: "/api/community/team",
@@ -111,6 +123,8 @@ const ENDPOINTS: Record<
     editorBase: "/community/team/editors",
     vaBase: "/community/team/va",
     teamHref: "/community/team",
+    vaAssign: "/api/community/team/va-assignments",
+    editorAssign: "/api/community/team/editor-assignments",
   },
 };
 
@@ -253,6 +267,7 @@ export function OrgTeamPageView({ orgKind }: { orgKind: OrgKind }) {
             <div className="border-t border-themed pt-8">
               <EditorManager
                 inviteEndpoint={endpoints.invite}
+                assignEndpoint={endpoints.editorAssign}
                 hideInvite
                 hideHeader
               />
@@ -271,6 +286,7 @@ export function OrgTeamPageView({ orgKind }: { orgKind: OrgKind }) {
             <div className="border-t border-themed pt-8">
               <VaManager
                 inviteEndpoint={endpoints.invite}
+                assignEndpoint={endpoints.vaAssign}
                 hideInvite
                 hideHeader
               />

@@ -36,7 +36,11 @@
  * same safety argument the `[n]` citation indices make on the add path.
  */
 import { prisma } from "@/lib/prisma";
-import { editorHoldReason, type EditorHoldRow } from "@/lib/posts/editor-hold";
+import {
+  editorHoldReason,
+  EDIT_HOLD_REQUEST_SELECT,
+  type EditorHoldRow,
+} from "@/lib/posts/editor-hold";
 import { MAX_ASK_PROPOSAL_ROWS } from "@/lib/inspiration/ask-proposal";
 
 /** Statuses a planner row may be un-planned from. Rule 3 above. */
@@ -135,6 +139,10 @@ export async function listRemovableRows(
       creativePhase: true,
       videoId: true,
       editedVideoId: true,
+      // Reason 3 of the hold: without this the filter below fails open and
+      // offers a row whose paid Ripple-pool edit is still out as an "ask"
+      // candidate. See lib/posts/editor-hold.ts.
+      plannedEditRequests: { select: EDIT_HOLD_REQUEST_SELECT },
       _count: { select: { editAssets: true } },
     },
   });

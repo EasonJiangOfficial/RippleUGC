@@ -227,10 +227,10 @@ export default function AdminFeedbackTab() {
                       <span className="text-sm font-medium text-themed truncate">
                         {fb.userName ?? fb.userEmail}
                       </span>
-                      <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${statusConfig.bg} ${statusConfig.color}`}>
+                      <span className={`inline-flex rounded-full px-2 py-0.5 text-micro font-medium ${statusConfig.bg} ${statusConfig.color}`}>
                         {statusConfig.label}
                       </span>
-                      <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${catConfig.bg} ${catConfig.color}`}>
+                      <span className={`inline-flex rounded-full px-2 py-0.5 text-micro font-medium ${catConfig.bg} ${catConfig.color}`}>
                         {catConfig.label}
                       </span>
                     </div>
@@ -238,7 +238,7 @@ export default function AdminFeedbackTab() {
                       {fb.message.slice(0, 100)}{fb.message.length > 100 ? "..." : ""}
                     </p>
                   </div>
-                  <span className="text-[10px] text-themed-dim shrink-0">
+                  <span className="text-micro text-themed-dim shrink-0">
                     {new Date(fb.createdAt).toLocaleDateString()}
                   </span>
                   {expanded ? (
@@ -267,7 +267,7 @@ export default function AdminFeedbackTab() {
                             alt="Feedback screenshot"
                             className="max-h-64 max-w-full rounded-lg border border-[var(--glass-border)] object-contain"
                           />
-                          <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[10px] text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                          <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-micro text-white opacity-0 group-hover:opacity-100 transition-opacity">
                             <ExternalLink className="h-3 w-3" />
                             Open
                           </span>

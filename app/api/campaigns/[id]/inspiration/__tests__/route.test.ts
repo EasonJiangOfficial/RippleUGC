@@ -11,8 +11,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const requireProUser = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/plan", () => ({ requireProUser: (...a: unknown[]) => requireProUser(...a) }));
+const requireSoftwareFeatureUser = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: (...a: unknown[]) => requireSoftwareFeatureUser(...a) }));
 
 vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
 
@@ -80,7 +80,7 @@ const ADOPTED = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  requireProUser.mockResolvedValue({ userId: "u1", error: null });
+  requireSoftwareFeatureUser.mockResolvedValue({ userId: "u1", error: null });
   checkRateLimit.mockResolvedValue({ allowed: true });
   mockPrisma.campaign.findFirst.mockResolvedValue({ id: CAMPAIGN_ID });
   mockPrisma.publicCreator.update.mockResolvedValue({});

@@ -88,6 +88,29 @@ export interface BatchRunItem extends BatchSourceItem {
    * can tell the two apart. See `resolveRowDeal` in the route.
    */
   readonly campaignId?: string | null;
+  /**
+   * ⛳ ACCEPTED, DELIBERATELY NOT SENT. V2's panel carried a per-item premium
+   * toggle; on main the RAIL is a property of the campaign, stamped server
+   * side, so `runBatchPlan` never puts this on the wire. Kept on the type
+   * because V2's panel still sets it, and dropping the field would turn a
+   * harmless no-op into a compile error in the UI lane. Pinned by
+   * __tests__/lib/planner/batch-plan-run.test.ts ("does not send a per-item
+   * rail toggle").
+   */
+  readonly premiumRail?: boolean;
+  /**
+   * ⛳ SEND THIS CLIP TO THE EDITORS — V2's auto-edit rail. Accepted here so a
+   * staged item keeps the flag through a retry; the request body is built by
+   * the auto-edit door, not by this runner.
+   */
+  readonly autoEdit?: boolean;
+  /**
+   * ⛳ THE ORGANISER'S MATERIAL — files filed under THIS video, staged through
+   * the ingredient presign handshake. An item carrying these has no `File` and
+   * SKIPS phase 1 entirely; running the uploader on one fails it on "the file
+   * is no longer available".
+   */
+  readonly assetPaths?: readonly string[];
 }
 
 /** Live progress for one item, so the panel can render a row per file. */
@@ -131,6 +154,14 @@ export interface BatchRunArgs {
   readonly batchRunId: string;
   /** The batch's default UGC deal. A row may override it — see `campaignId`. */
   readonly campaignId?: string;
+  /**
+   * The ONE reference link the whole batch's edit requests carry. Sent only
+   * when at least one item is marked for editing; the route requires it then
+   * and ignores it otherwise (`EditRequest.referenceVideoId` is NOT NULL).
+   */
+  readonly referenceVideoId?: string;
+  /** The batch's ONE brief for the editors. Sent with the reference or not at all. */
+  readonly notes?: string;
   readonly deps: BatchRunDeps;
   readonly onProgress?: (p: BatchRunProgress) => void;
   /** Reports each item's final outcome as it is known, not only at the end. */
@@ -310,6 +341,8 @@ export async function runBatchPlan(
     items,
     batchRunId,
     campaignId,
+    referenceVideoId,
+    notes,
     deps,
     onProgress,
     onOutcome,
@@ -335,6 +368,16 @@ export async function runBatchPlan(
         code: "CANCELLED",
         message: "Stopped.",
       });
+      continue;
+    }
+    // ⛳ A VIDEO GROUP HAS NOTHING TO SOURCE. Its material went to storage at
+    // STAGING time, through the ingredient presign handshake — see
+    // `BatchRunItem.assetPaths`, whose docblock already said this item skips
+    // phase 1. It carries no `File` and no `driveFileId`, so `resolveItemSource`
+    // would fall through to its Drive branch and fail every grouped video with
+    // "No Drive file id for this row". Straight to phase 2.
+    if (item.assetPaths && item.assetPaths.length > 0) {
+      sourced.set(item.ref, item);
       continue;
     }
     onProgress?.({ ref: item.ref, phase: "sourcing", pct: 0 });
@@ -388,6 +431,16 @@ export async function runBatchPlan(
           // ⛳ Constant across every retry of this run — see `batchRunId`.
           batchRunId,
           ...(campaignId ? { campaignId } : {}),
+          // Sent only when something is actually marked for editing, so a plain
+          // batch's payload is byte-for-byte what it was before this existed.
+          ...(referenceVideoId && toPlan.some((i) => i.autoEdit)
+            ? { referenceVideoId }
+            : {}),
+          // The brief rides with the reference: both are meaningless without an
+          // editor, and the route ignores them when nothing is marked.
+          ...(notes?.trim() && toPlan.some((i) => i.autoEdit)
+            ? { notes: notes.trim() }
+            : {}),
           items: toPlan.map((i) => ({
             ref: i.ref,
             ...(i.videoId ? { videoId: i.videoId } : {}),
@@ -401,6 +454,10 @@ export async function runBatchPlan(
             // deal, and a brand deal there flips `postNeedsApproval` onto its
             // brand branch — away from the creator's own hold.
             ...(i.campaignId !== undefined ? { campaignId: i.campaignId } : {}),
+            ...(i.autoEdit ? { autoEdit: true } : {}),
+            // The organiser's grouping. Absent on every auto-edit-OFF batch, so
+            // that payload is byte-for-byte what it was before this field.
+            ...(i.assetPaths?.length ? { assetPaths: [...i.assetPaths] } : {}),
           })),
         }),
         signal,

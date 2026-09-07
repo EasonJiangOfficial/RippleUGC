@@ -131,13 +131,14 @@ describe("POST /api/stripe/webhook — hardening", () => {
     expect(res.status).toBe(200);
 
     // The downgrade is gated on the event's subscription id AND that the user
-    // is currently PRO/MAX (a downgrade for an already-FREE user is a no-op).
+    // is currently on a SOLD tier — LITE/PRO/MAX (a downgrade for an already-
+    // FREE or comped-ADMIN user is a no-op).
     expect(mockUserUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           id: "user_1",
           stripeSubscriptionId: "sub_A",
-          plan: { in: ["PRO", "MAX"] },
+          plan: { in: ["LITE", "PRO", "MAX"] },
         },
         data: expect.objectContaining({ plan: "FREE" }),
       }),
@@ -165,7 +166,7 @@ describe("POST /api/stripe/webhook — hardening", () => {
         where: {
           id: "user_1",
           stripeSubscriptionId: "sub_A",
-          plan: { in: ["PRO", "MAX"] },
+          plan: { in: ["LITE", "PRO", "MAX"] },
         },
       }),
     );
@@ -213,7 +214,7 @@ describe("POST /api/stripe/webhook — hardening", () => {
         where: {
           id: "user_1",
           stripeSubscriptionId: "sub_A",
-          plan: { in: ["PRO", "MAX"] },
+          plan: { in: ["LITE", "PRO", "MAX"] },
         },
         data: expect.objectContaining({ plan: "FREE", trialEndsAt: null }),
       }),
@@ -364,13 +365,25 @@ describe("POST /api/stripe/webhook — hardening", () => {
       email: "ava@example.com",
     });
 
+    mockMarkPaid.mockResolvedValue({ updated: true, wasTakenDown: false });
+
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
-    // The event reaches the portfolio handler rather than being dropped. The
-    // charge is gone, so that handler refunds and grants free — never markPaid.
-    expect(mockRefundCreate).toHaveBeenCalledWith({ payment_intent: "pi_1" });
-    expect(mockMarkPortfolioPaidFree).toHaveBeenCalledWith("pf_1");
-    expect(mockMarkPaid).not.toHaveBeenCalled();
+    // ⛳ THE PROPERTY IS THE ROUTING, AND IT IS UNCHANGED: an
+    // `async_payment_succeeded` event REACHES the portfolio handler instead of
+    // being dropped on the floor. That is what "Bug 5" was about.
+    //
+    // What changed is only what the handler then does. It used to refund and
+    // grant free; since 2026-08-26 a late payment is RECONCILED with `markPaid`
+    // — the refund branch ran unconditionally (`isPortfolioFreeForEmail` is true
+    // for everyone now) and had made `markPaid` unreachable, so the webhook
+    // could not record a real payment at all. See
+    // `__tests__/api/portfolio-webhook-payment.test.ts` for the full ruling.
+    expect(mockMarkPaid).toHaveBeenCalledWith(
+      expect.objectContaining({ portfolioId: "pf_1" }),
+    );
+    expect(mockRefundCreate).not.toHaveBeenCalled();
+    expect(mockMarkPortfolioPaidFree).not.toHaveBeenCalled();
   });
 
   // ── Task: subscription.deleted is a no-op for an already-FREE user ────────
@@ -381,19 +394,19 @@ describe("POST /api/stripe/webhook — hardening", () => {
       type: "customer.subscription.deleted",
       data: { object: { id: "sub_A", customer: "cus_1", status: "canceled" } },
     });
-    // The user is already FREE → the `plan IN (PRO,MAX)` guard matches 0 rows.
+    // The user is already FREE → the `plan IN (LITE,PRO,MAX)` guard matches 0 rows.
     mockUserUpdateMany.mockResolvedValue({ count: 0 });
 
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
-    // The downgrade WHERE pins the sub id AND plan IN (PRO,MAX) so a redundant
+    // The downgrade WHERE pins the sub id AND plan IN (LITE,PRO,MAX) so a redundant
     // re-null of an already-FREE user never happens.
     expect(mockUserUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           id: "user_1",
           stripeSubscriptionId: "sub_A",
-          plan: { in: ["PRO", "MAX"] },
+          plan: { in: ["LITE", "PRO", "MAX"] },
         },
       }),
     );

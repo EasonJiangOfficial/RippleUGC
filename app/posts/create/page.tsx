@@ -66,11 +66,12 @@
  * here with its `?success=` toast instead of on a 404.
  */
 
-import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { Folders, ListVideo, Plus, Share2 } from "lucide-react";
+import { Folders, ListVideo, Lock, Plus, Share2 } from "lucide-react";
 import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { PostCalendar } from "@/components/posts/PostCalendar";
@@ -79,19 +80,36 @@ import { AccountsModal } from "@/components/posts/AccountsModal";
 import { NewVideoComposer } from "@/components/posts/composer/NewVideoComposer";
 import { SendClipsAccessProvider } from "@/components/posts/SendClipsAccess";
 import { SLIDEOUT_EXIT_MS } from "@/components/ui/SlideoutPanel";
-import {
-  FirstRunChecklist,
-  TrendingInspirationStrip,
-} from "@/components/posts/PlannerEmptyState";
+// ⛔ The retired first-run checklist from PlannerEmptyState is deliberately NOT
+// imported here, and its NAME is not spelled anywhere in this file — the guard
+// in lib/creator/__tests__/publish-never-gates.test.ts is a raw source scan, so
+// even a comment mentioning it turns that test red.
+//
+// ⛔ NEITHER IS THE ROADMAP CARD, SINCE 2026-08-26. Owner: *"then move the
+// onboarding component onto the page instead having it be everywhere in auto
+// poster page"*. It renders on `/roadmap` and nowhere else. Auto Poster is a
+// working surface again; what it shows an un-onboarded creator is a LOCK on the
+// two feature tabs (below) plus the sidebar Roadmap row, not a checklist.
+import { TrendingInspirationStrip } from "@/components/posts/PlannerEmptyState";
 import { CreatorWorkspaceHub } from "@/components/creator/CreatorWorkspaceHub";
 import { CampaignsPageContent } from "@/components/campaigns/CampaignsPageContent";
+import { CreditBalanceCard } from "@/components/credits/CreditBalanceCard";
+import { startCreditTopup } from "@/components/credits/start-topup";
 import { SectionErrorBoundary } from "@/components/ui/SectionErrorBoundary";
-import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import { ACCOUNTS_SURFACE_PARAM } from "@/lib/accounts-surface";
+import {
+  CREATOR_ROADMAP_PATH,
+  navLockStep,
+  PLANNING_SURFACE_PATH,
+  POSTING_SURFACE_PATH,
+  type CreatorOnboardingStep,
+} from "@/lib/creator/onboarding-roadmap-shared";
 import type { PlannerView } from "@/lib/planner/view-control";
 import { useCreatorOnboardingRoadmap } from "@/components/creator/useCreatorOnboardingRoadmap";
 import { useSpotlightTarget } from "@/lib/spotlight";
+import { useToast } from "@/lib/toast-context";
+import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -130,6 +148,26 @@ interface Campaign {
      *  post to. Drives the postable-campaign filter. */
     orgType?: "BRAND" | "COMMUNITY" | null;
   } | null;
+  /**
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? (owner, 2026-08-12). `/api/campaigns`
+   * spreads the raw Prisma row, which already carries `fulfilment` — this
+   * just names it on the wire type. Stamps the campaign rail downstream.
+   */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * ⛳ PICKED AS BOOSTED, AWAITING THE PARTNER CALL (owner, 2026-08-27).
+   * `fulfilment` is still NORMAL and nothing has been charged. `/api/campaigns`
+   * uses `include:`, so this scalar is already on the wire — it just was not
+   * named here, which left the composer's and the slideout's boosted marks
+   * reading `undefined` and behaving exactly like the old raw check.
+   * Forwarded to both child surfaces below; read only through
+   * `isPartnerRailCampaign`.
+   */
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 /**
@@ -142,6 +180,7 @@ type AutoPosterTab = "new" | "planner" | "campaigns";
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 function AutoPosterPageInner() {
+  const toast = useToast();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -172,13 +211,73 @@ function AutoPosterPageInner() {
   // "accounts" section. The collapsed "Posting source" row inside is still
   // there (AccountsModal.tsx), just one click further than it briefly was.
   const [accountsOpen, setAccountsOpen] = useState(false);
+  const [accountsSection, setAccountsSection] = useState<
+    "accounts" | "posting-source"
+  >("accounts");
   const accountsParam = searchParams.get(ACCOUNTS_SURFACE_PARAM);
   useEffect(() => {
     if (accountsParam) setAccountsOpen(true);
   }, [accountsParam]);
-  const openAccounts = useCallback(() => setAccountsOpen(true), []);
+  const openAccounts = useCallback(() => {
+    setAccountsSection("accounts");
+    setAccountsOpen(true);
+  }, []);
+  const openDriveAutoPost = useCallback(() => {
+    setAccountsSection("posting-source");
+    setAccountsOpen(true);
+  }, []);
+
+  // ─── `?post=<id>` — open the row slideout straight from a link ────────────
+  // Owner, 2026-08-08: "editing shouldnt be it's own page. this should be built
+  // into the plan post flow and also the auto poster slideout when I click on a
+  // row." Editing therefore lives in that slideout — so the creator
+  // notifications about an edit request (delivered / re-offered / cancelled)
+  // must be able to OPEN it, not merely land near it. `creatorEditRequestLink`
+  // (lib/editor/notifications.ts) builds exactly this URL.
+  //
+  // Campaign props are left empty on purpose: for an existing post the slideout
+  // fetches GET /api/posts/[id] and renders that post's OWN campaign, so a link
+  // does not need to know one. Runs once per id — a creator who closes the
+  // slideout must not have it reopened by a re-render.
+  const postParam = searchParams.get("post");
+  const openedPostParamRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!postParam || openedPostParamRef.current === postParam) return;
+    openedPostParamRef.current = postParam;
+    setSlideoutCampaignId("");
+    setSlideoutDate("");
+    setSlideoutSlotIndex(0);
+    setSlideoutPostId(postParam);
+    setSlideoutOpen(true);
+  }, [postParam]);
 
   const { roadmap } = useCreatorOnboardingRoadmap();
+
+  // ═══ POSTING AND PLANNING ARE GATED ON A CONNECTED ACCOUNT ════════════════
+  // Owner, 2026-08-26: *"same with posting"* … *"and planning"*, both gated on
+  // *"connected the social media accounts"*. The rule table is NAV_RULES (see
+  // POSTING_SURFACE_PATH / PLANNING_SURFACE_PATH); `navLockStep` is its ONE
+  // reader, so this padlock and the sidebar's can never disagree about whether
+  // a surface is locked or about which step to name.
+  //
+  // ⚠️ THE TABS, NOT THE PAGE. `/posts/create` itself is ungateable — it is
+  // where the accounts modal lives, so locking it would put the remedy behind
+  // the padlock. The third tab (UGC Deals) and the "Your accounts" button are
+  // both ungated, which is what a locked creator uses to get out.
+  //
+  // ⚠️ FAILS OPEN while the roadmap loads (`steps` empty ⇒ `navLockStep` finds
+  // no unmet prerequisite), so a slow fetch never flashes a false padlock —
+  // the same direction the sidebar's `applyOnboardingLock` fails.
+  const roadmapSteps = useMemo(() => roadmap?.steps ?? [], [roadmap?.steps]);
+  const tabLocks = useMemo(
+    () => ({
+      new: navLockStep(POSTING_SURFACE_PATH, roadmapSteps, roadmap?.navRules),
+      planner: navLockStep(PLANNING_SURFACE_PATH, roadmapSteps, roadmap?.navRules),
+      campaigns: null as CreatorOnboardingStep | null,
+    }),
+    [roadmapSteps, roadmap?.navRules],
+  );
+  const activeLock = tabLocks[activeTab];
 
   // The onboarding checklist's "Connect posting source" CTA lands here and
   // flashes this control. The posting source now lives INSIDE the accounts
@@ -188,12 +287,44 @@ function AutoPosterPageInner() {
     useSpotlightTarget<HTMLButtonElement>("connect-posting-source");
 
   // ─── Plan status ──────────────────────────────────────────────────────────
+  // Hyper Credits gate (lib/credits/plans.ts `isCreditMeteredPlan`, surfaced
+  // on `getPlanStatus` as `creditMetered`) — drives the credit balance card.
+  // There is no daily video cap any more (owner, V2: "for video counter theres
+  // no max limit anymore so remove it"), so `uploads.today/limit` is no longer
+  // read here at all; the credit balance is the only "how much can I post"
+  // number on this page.
+  const [creditMetered, setCreditMetered] = useState(false);
+  const [creditUnlimited, setCreditUnlimited] = useState(false);
+  /**
+   * Does this creator's TIER have editing? Drives whether the composer's
+   * editing step is IN THE FLOW at all (owner, 2026-08-08: LITE's must not be).
+   *
+   * ⚠️ `undefined` UNTIL THE FETCH RESOLVES, AND PASSED THROUGH AS `undefined`.
+   * Not `false`. Starting at `false` would give every creator a shorter flow
+   * for a moment and then grow a step under them; starting at `true` would
+   * flash a step LITE never gets. `undefined` means "not known yet", and
+   * `stepsForPath` treats that as "show it" — the fail-safe direction, since the
+   * step itself still refuses politely and the server refuses authoritatively.
+   * A failed fetch stays `undefined` for the same reason.
+   */
+  const [editingAvailable, setEditingAvailable] = useState<boolean | undefined>(
+    undefined,
+  );
+  // Videos-today counter. Same /api/user/plan payload, so it rides the one
+  // fetch below rather than opening a second.
   const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.uploads) setUploadLimit(data.uploads);
+        setCreditMetered(Boolean(data?.creditMetered));
+        setCreditUnlimited(Boolean(data?.creditUnlimited));
+        // Only narrowed once the field actually arrives — an older cached
+        // bundle or a 404 leaves it unknown rather than asserting `false`.
+        if (typeof data?.editingAvailable === "boolean") {
+          setEditingAvailable(data.editingAvailable);
+        }
       })
       .catch(() => {});
   }, []);
@@ -331,6 +462,33 @@ function AutoPosterPageInner() {
   // ─── Empty-state situation (§4: SITUATIONAL, not one generic card) ────────
   const hasAccount = accountCount > 0;
   const hasCampaign = campaigns.length > 0;
+  /**
+   * ⛳ THE ACCOUNTS GATE (owner, 2026-08-14): "if theres no connected
+   * accounts obviously dont allow posting or planning, there need to be at
+   * least 1 campaign with linked accounts."
+   *
+   * NOT `hasAccount`. `hasAccount` is user-scoped ("does a connection exist
+   * anywhere"), which is deliberately what step 2 of the checklist below
+   * means — but it is the WRONG predicate for "can this creator post or
+   * plan": an account connected at the account level with no campaign
+   * (`lib/oauth-pfm-pending-attach.ts` never writes a campaignId) satisfies
+   * `hasAccount` while satisfying nothing the server will actually let
+   * through — see `lib/posts/require-linked-account-campaign.ts`, the
+   * authoritative server-side version of this same check.
+   *
+   * `campaigns` here already carries `connectedAccounts` filtered to LIVE
+   * ones only (GET /api/campaigns: `disconnectedAt: null`) — the exact same
+   * shape the server checks, so this can never disagree with it about
+   * "linked". No new fetch needed.
+   *
+   * NO DEADLOCK: the "Your accounts" button in the header (below) and the
+   * per-account campaign picker inside that modal (components/accounts/
+   * AccountsContent.tsx) are NEVER gated by this flag — they are how a
+   * creator satisfies it in the first place, exactly as they always were.
+   */
+  const hasLinkedAccountCampaign = campaigns.some(
+    (c) => (c.connectedAccounts?.length ?? 0) > 0,
+  );
   const [plannerIsEmpty, setPlannerIsEmpty] = useState(false);
   useEffect(() => {
     fetch("/api/posts")
@@ -351,29 +509,36 @@ function AutoPosterPageInner() {
   const setupUnknown = campaignsFailed || accountsFailed;
 
   // `plannerIsEmpty` is REQUIRED, not decorative. Keying the onboarding story
-  // on `!hasAccount` ALONE reproduced the very bug the comment above describes,
-  // through the other door: a creator with 140 scheduled posts who loses their
-  // last connected account had their entire Planner replaced by "Let's get your
-  // first video posting automatically" — work looking deleted, no error, no way
-  // back. That is production-reachable and not rare: `instagram-deauth`
-  // (app/api/auth/instagram-deauth/route.ts) stamps `disconnectedAt` whenever a
-  // user revokes Ripple in Instagram's own settings, brand removal does the
-  // same, and so does any delete-then-reconnect.
+  // on `!hasLinkedAccountCampaign` ALONE reproduced the very bug the comment
+  // above describes, through the other door: a creator with 140 scheduled
+  // posts who loses their last connected account had their entire Planner
+  // replaced by "Let's get your first video posting automatically" — work
+  // looking deleted, no error, no way back. That is production-reachable and
+  // not rare: `instagram-deauth` (app/api/auth/instagram-deauth/route.ts)
+  // stamps `disconnectedAt` whenever a user revokes Ripple in Instagram's own
+  // settings, brand removal does the same, and so does any delete-then-
+  // reconnect.
   //
   // Someone with posts is BY DEFINITION not on their first run. They get the
   // real surfaces plus the reconnect prompt below. `plannerIsEmpty` defaults
   // false, so an unknown planner also falls to the real surfaces — the
   // fail-safe direction, since hiding a creator's work is far worse than
   // showing a checklist one render late.
-  const showFirstRun =
-    setupLoaded && !setupUnknown && !hasAccount && plannerIsEmpty;
-
-  // An established creator with no account still needs telling — their posts
-  // cannot publish — but as a banner ABOVE their work, never instead of it.
+  //
+  // ⛳ ACCOUNTS GATE (owner, 2026-08-14): the predicate is
+  // `hasLinkedAccountCampaign`, not `hasAccount` — see its docblock above.
+  // This is what blocks CREATING for a brand-new creator (nothing to view
+  // yet, so replacing the composer/planner with the checklist loses no
+  // work) while `showReconnectPrompt` below still only WARNS an established
+  // creator, never hides their planner — the server is the real backstop
+  // for "create" there (lib/posts/require-linked-account-campaign.ts).
+  // An established creator with no linked-account campaign still needs
+  // telling — their posts cannot publish and new ones will be refused — but
+  // as a banner ABOVE their work, never instead of it.
   const showReconnectPrompt =
-    setupLoaded && !setupUnknown && !hasAccount && !plannerIsEmpty;
+    setupLoaded && !setupUnknown && !hasLinkedAccountCampaign && !plannerIsEmpty;
 
-  const showTrendingStrip = setupLoaded && hasAccount && plannerIsEmpty;
+  const showTrendingStrip = setupLoaded && hasLinkedAccountCampaign && plannerIsEmpty;
 
   // ─── The Planner tab's body ───────────────────────────────────────────────
   // Lifted out of the JSX verbatim (same four branches, same order, same
@@ -381,16 +546,7 @@ function AutoPosterPageInner() {
   // of a four-deep ternary — the alternative was three copies of the boundary
   // or a wrapper that changes the layout. Nothing about which branch renders
   // has changed.
-  const plannerBody = showFirstRun ? (
-    <FirstRunChecklist
-      hasCampaign={hasCampaign}
-      hasAccount={hasAccount}
-      onConnectAccounts={openAccounts}
-      onStartVideo={() => setActiveTab("new")}
-    />
-  ) : showTrendingStrip ? (
-    <TrendingInspirationStrip />
-  ) : plannerView === "calendar" ? (
+  const plannerBody = plannerView === "calendar" ? (
     <div className="space-y-4">
       {/* D13: the standalone List/Calendar segmented control is gone — the
           same PlannerViewMenu the table uses lives here too, reduced to
@@ -521,6 +677,15 @@ function AutoPosterPageInner() {
         </div>
       </div>
 
+      {/* Credits used to render as a CARD here (owner spec Q6: "visible before
+          composing"). The owner has since ruled twice that credits belong in
+          the nav and nowhere else — "theres no such thing as a card, it should
+          be a usage bar in the nav bar" — so the card is gone and
+          `components/credits/SidebarCredits` is the single surface. It is
+          persistent chrome, so the balance is visible before composing on THIS
+          page and every other one, which is strictly more of what Q6 asked
+          for. Guarded by app/posts/create/__tests__ — do not re-add a
+          page-level balance card here. */}
       {/* ─── Three tabs. Campaigns came back 2026-08-02 by owner request. ───
           It wraps at 390px rather than scrolling sideways, so nothing is
           reachable only by a horizontal drag. */}
@@ -536,12 +701,23 @@ function AutoPosterPageInner() {
             { key: "campaigns" as const, label: "UGC Deals", icon: Folders },
           ]).map(({ key, label, icon: Icon }) => {
             const isActive = activeTab === key;
+            const lock = tabLocks[key];
             return (
               <button
                 key={key}
                 role="tab"
                 type="button"
-                onClick={() => setActiveTab(key)}
+                /* GREYED AND BLOCKED, NEVER HIDDEN — the standing owner rule
+                   for onboarding gates ("grey it out and explain what to do").
+                   `aria-disabled` rather than `disabled` so the tab keeps its
+                   place in the tab ring and a screen reader reads the reason;
+                   the click is refused in the handler instead. */
+                onClick={() => {
+                  if (lock) return;
+                  setActiveTab(key);
+                }}
+                aria-disabled={lock ? true : undefined}
+                title={lock ? `Locked: ${lock.title} to unlock` : undefined}
                 /* Active tab = the `/editing` tab idiom: a raised neutral
                    plate with an inset hairline, accent on the LABEL only.
                    Blue may mark an active nav state; it may not be the
@@ -549,14 +725,20 @@ function AutoPosterPageInner() {
                    --color-primary tab was while the real row actions below
                    it were quiet green and amber tints. */
                 className={`flex min-h-11 sm:min-h-0 items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] ${
-                  isActive
-                    ? "bg-[var(--surface-secondary)] text-[var(--color-primary)] shadow-[inset_0_0_0_1px_var(--glass-border)]"
-                    : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
+                  lock
+                    ? "text-themed-muted opacity-50 cursor-not-allowed"
+                    : isActive
+                      ? "bg-[var(--surface-secondary)] text-[var(--color-primary)] shadow-[inset_0_0_0_1px_var(--glass-border)]"
+                      : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
                 }`}
                 aria-selected={isActive}
                 aria-pressed={isActive}
               >
-                <Icon className="w-3.5 h-3.5" />
+                {lock ? (
+                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Icon className="w-3.5 h-3.5" />
+                )}
                 {label}
               </button>
             );
@@ -564,8 +746,9 @@ function AutoPosterPageInner() {
         </div>
       </div>
 
-      {/* No connected account, but this creator HAS posts — so they are not on
-          their first run. Warn them (nothing can publish) without taking their
+      {/* No campaign has a linked account, but this creator HAS posts — so
+          they are not on their first run. Warn them (nothing can publish,
+          and new posts/planner rows are refused) without taking their
           Planner away. See `showReconnectPrompt`. */}
       {showReconnectPrompt && (
         <div
@@ -618,7 +801,57 @@ function AutoPosterPageInner() {
           loss. The boundaries also name the failing section in telemetry
           (components/ui/SectionErrorBoundary.tsx). They are a floor, not a
           licence: an unguarded payload is still a bug to fix at the source. */}
-      {activeTab === "campaigns" ? (
+      {/* ═══ THE LOCKED TAB BODY ═════════════════════════════════════════════
+          Rendered INSTEAD of the composer/planner when their prerequisite is
+          unmet, so a creator who arrives with `?tab=new` in the URL (a
+          bookmark, an OAuth return, the default tab) gets the explanation
+          rather than the feature. The tab padlock above only stops CLICKS.
+
+          ⚠️ CHROME, NOT ENFORCEMENT. Everything real behind these tabs is
+          re-checked server-side: `POST /api/posts/*` and the planner's
+          ensure-daily already refuse a creator with no live account, and
+          `redirectIfCreatorNavLocked` guards the routes. This panel is the
+          honest explanation of a refusal that happens anyway. */}
+      {activeLock ? (
+        <div
+          data-testid="auto-poster-tab-locked"
+          role="status"
+          className="flex flex-col items-start gap-3 rounded-lg border border-themed bg-[var(--surface-secondary)] px-4 py-6"
+        >
+          <div className="flex items-center gap-2 text-themed">
+            <Lock className="w-4 h-4" aria-hidden="true" />
+            <h2 className="text-sm font-semibold">
+              {activeTab === "new" ? "Posting" : "Planning"} is locked
+            </h2>
+          </div>
+          <p className="text-[13px] text-themed-muted">
+            {activeLock.title} to unlock. {activeLock.description}
+          </p>
+          {/* The accounts step's destination is a MODAL on this very page, so
+              it opens rather than navigates — a <Link> to `?accounts=1` would
+              work too, but this keeps the creator's tab state. Every other
+              step is a real route. */}
+          {activeLock.id === "accounts" ? (
+            <Button type="button" size="sm" onClick={openAccounts}>
+              Connect an account
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => router.push(activeLock.href)}
+            >
+              Go to {activeLock.title}
+            </Button>
+          )}
+          <Link
+            href={CREATOR_ROADMAP_PATH}
+            className="text-[13px] underline text-themed-muted hover:text-themed"
+          >
+            See your full roadmap
+          </Link>
+        </div>
+      ) : activeTab === "campaigns" ? (
         /* Owner 2026-08-02: "add campaigns tab back". The SAME component
            `/campaigns` renders — mounted, not copied — so the standalone route
            keeps working and there is one campaigns UI to maintain, not two.
@@ -631,14 +864,6 @@ function AutoPosterPageInner() {
         </div>
       ) : activeTab === "new" ? (
         <SectionErrorBoundary name="composer" label="the composer">
-          {showFirstRun ? (
-            <FirstRunChecklist
-              hasCampaign={hasCampaign}
-              hasAccount={hasAccount}
-              onConnectAccounts={openAccounts}
-              onStartVideo={() => setActiveTab("new")}
-            />
-          ) : (
             <NewVideoComposer
               campaigns={campaigns.map((c) => ({
                 id: c.id,
@@ -650,6 +875,18 @@ function AutoPosterPageInner() {
                 color: c.color ?? null,
                 logoUrl: c.logoUrl ?? null,
                 defaultHashtags: c.defaultHashtags ?? null,
+                // Carried for the SAME reason the slide-out branch below
+                // carries it: a brand-owned deal's approval is the brand's
+                // decision, so the batch panel must not offer a creator toggle
+                // the server will ignore (lib/approval/gate.ts).
+                brandId: c.brandId ?? null,
+                // ⛳ Campaign rail stamp — premium
+                // posting only exists inside a boosted campaign (2026-08-12).
+                fulfilment: c.fulfilment ?? null,
+                // ⛳ And the PENDING half of the same fact, so the picker's
+                // boosted mark covers a deal whose partner call has not landed
+                // yet. Display only — the premium-rail flag still reads
+                // `fulfilment`.
                 // `?? []` — the same guard the slide-out branch below has
                 // always had. `/api/campaigns` includes the relation today, so
                 // this is belt-and-braces; the two branches reading the SAME
@@ -666,6 +903,10 @@ function AutoPosterPageInner() {
                   // composer went on offering dead accounts while the API
                   // already knew better.
                   tokenExpired: a.tokenExpired,
+                  // ⛳ THE RAIL MARKER. Without it every account reads as a
+                  // normal-rail account and the boosted half of the toggle
+                  // shows an empty list — see `accountMatchesRail`.
+                  provider: a.provider ?? null,
                 })),
               }))}
               onCreated={() => {
@@ -673,8 +914,9 @@ function AutoPosterPageInner() {
                 setActiveTab("planner");
               }}
               onConnectAccounts={openAccounts}
+              onOpenDriveAutoPost={openDriveAutoPost}
+              editingAvailable={editingAvailable}
             />
-          )}
         </SectionErrorBoundary>
       ) : (
         <SectionErrorBoundary name="planner" label="your planner">
@@ -682,19 +924,27 @@ function AutoPosterPageInner() {
         </SectionErrorBoundary>
       )}
 
-      {/* Roadmap + to-dos/weekly-goals hub — BELOW the Planner, and ONLY on
-          the Planner tab.
-          It used to sit between the header and the tabs. Seen rendered, that
-          was the old problem wearing new clothes: for a fully-onboarded
-          creator the hub is ~600px of to-do and progress-log chrome, so the
-          Post/Plan choice — the primary action this redesign exists to
-          surface — started below the fold on desktop AND mobile. §1's third
-          mechanism was "the primary action is missing… the user must scroll";
-          shipping a version where you scroll past a to-do list to reach it
-          would have re-created that with extra steps.
-          It stays on the Planner tab (still fully self-gating: focus mode and
-          the org/creator hide prefs are its own), because that is the working
-          surface where a to-do list belongs. */}
+      {/* ── INSPIRATION IS A FOOTNOTE TO THE PLANNER, NOT A STAND-IN ────────
+          Owner 2026-08: "for nothing scheduled yet i dont want a placeholder i
+          just want the people to see the post planner empty and ready to add
+          more rows."
+
+          This strip used to sit in the tab body's `showTrendingStrip ? ... :`
+          arm, which meant a fully set-up creator with zero posts got the strip
+          INSTEAD of the planner — the planner was never mounted, so the grid
+          they were asking to see did not exist on the page at all. It is the
+          same complaint as the in-table placeholder, one level up.
+
+          The strip itself is worth keeping (it is the only route from an empty
+          queue to an idea), so it moved rather than being deleted: the planner
+          renders, empty and ready, and the strip sits BELOW it as a nudge. Same
+          gate as before — `showTrendingStrip` is unchanged — only its position
+          in the tree. Not shown in the calendar view, which has its own month
+          grid and no row to add. */}
+      {activeTab === "planner" && showTrendingStrip && plannerView !== "calendar" && (
+        <TrendingInspirationStrip />
+      )}
+
       {activeTab === "planner" && <CreatorWorkspaceHub />}
 
       {/* Row slide-out — everything that left the table (platforms, reference,
@@ -765,6 +1015,14 @@ function AutoPosterPageInner() {
               // Required platforms — forces on the matching destination
               // checkboxes in the slideout.
               requiredPlatforms: c.requiredPlatforms ?? [],
+              // ⛳ Campaign rail — premium posting only exists
+              // inside a boosted campaign (2026-08-12).
+              fulfilment: c.fulfilment ?? null,
+              // ⛳ The PENDING half. `PlannerSlideout.CampaignOption` has read
+              // this since its own conversion, but this map never sent it — so
+              // the field was always `undefined` there and the converted
+              // predicate collapsed straight back to the old raw check. That is
+              // the silent-no-op class the sweep is meant to close.
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}
@@ -801,8 +1059,11 @@ function AutoPosterPageInner() {
           refreshSetupState();
         }}
         roadmapSteps={roadmap?.steps ?? []}
+        roadmapNavRules={roadmap?.navRules}
         nextStep={roadmap?.nextStep ?? null}
+        discordGate={roadmap?.discord}
         onAccountsChanged={refreshSetupState}
+        initialSection={accountsSection}
       />
     </div>
     </SendClipsAccessProvider>

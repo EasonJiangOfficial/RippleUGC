@@ -7,7 +7,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { deleteStorageObject, headObject } from "@/lib/storage";
-import { MAX_SCREENSHOT_BYTES } from "@/app/api/help/screenshot/route";
+import { MAX_SCREENSHOT_BYTES } from "@/lib/help/screenshot-limits";
 
 const bodySchema = z.object({
   category: z.enum(["BUG", "FEATURE_REQUEST", "USABILITY", "OTHER"]),

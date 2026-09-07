@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell, Check, ExternalLink } from "lucide-react";
 import { timeAgo } from "@/lib/relative-time";
+import { notificationSurfaceFor } from "@/lib/notifications/surface";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
+import type { Translator } from "@/lib/i18n/catalogue";
 
 interface NotificationItem {
   readonly id: string;
@@ -58,14 +61,26 @@ function playChime() {
  * Fire an OS/browser notification for the newest item (only if the user granted
  * permission). Pulls the latest notification so the alert is specific — "Warm
  * up…", "Post published", "Post failed…".
+ *
+ * `t` is passed in rather than read here: this is not a component, so it
+ * cannot call the hook. The title is a COUNTED PAIR picked by this call site
+ * (see the "NO PLURAL ENGINE" note in lib/i18n/catalogue.ts). The BODY and the
+ * specific title both come from the API and are never keyed.
  */
-async function fireOsNotification(delta: number) {
+async function fireOsNotification(
+  delta: number,
+  t: Translator<"workspace">,
+  surface: string,
+) {
   try {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-    let title = delta > 1 ? `${delta} new notifications` : "New notification";
+    let title =
+      delta > 1
+        ? t("inbox.osTitle.many", { count: delta })
+        : t("inbox.osTitle.one");
     let body = "";
     try {
-      const res = await fetch("/api/notifications?limit=1");
+      const res = await fetch(`/api/notifications?limit=1&surface=${surface}`);
       if (res.ok) {
         const list = await res.json();
         if (Array.isArray(list) && list[0]?.title) {
@@ -84,6 +99,14 @@ async function fireOsNotification(delta: number) {
 
 export function NotificationInbox() {
   const router = useRouter();
+  // WHICH HAT. The bell is mounted on every surface (creator/brand via
+  // AppLayout, editor + VA via WorkspaceShell, admin inside both), and one
+  // human can hold all of them — so the pathname, not the session, is what
+  // says whose inbox this is. See lib/notifications/surface.ts.
+  const surface = notificationSurfaceFor(usePathname());
+  // Outside `EditorLocaleProvider` (every creator surface) this is the English
+  // translator, so the creator-side copy is byte-identical to what it was.
+  const t = useEditorT("workspace");
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifications, setNotifications] = useState<readonly NotificationItem[]>([]);
@@ -96,14 +119,14 @@ export function NotificationInbox() {
 
   const fetchUnreadCount = useCallback(async () => {
     try {
-      const res = await fetch("/api/notifications/count");
+      const res = await fetch(`/api/notifications/count?surface=${surface}`);
       if (res.ok) {
         const data = await res.json();
         const next: number = data.unread ?? 0;
         const prev = prevUnreadRef.current;
         if (prev !== null && next > prev) {
           playChime();
-          void fireOsNotification(next - prev);
+          void fireOsNotification(next - prev, t, surface);
         }
         prevUnreadRef.current = next;
         setUnreadCount(next);
@@ -111,7 +134,7 @@ export function NotificationInbox() {
     } catch {
       // Silently fail polling
     }
-  }, []);
+  }, [t, surface]);
 
   // Ask for OS-notification permission on first interaction with the bell (a
   // user gesture, which browsers require for the prompt).
@@ -129,7 +152,7 @@ export function NotificationInbox() {
   const fetchNotifications = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/notifications?limit=20");
+      const res = await fetch(`/api/notifications?limit=20&surface=${surface}`);
       if (res.ok) {
         const data = await res.json();
         setNotifications(data);
@@ -139,7 +162,7 @@ export function NotificationInbox() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [surface]);
 
   // Poll for unread count
   useEffect(() => {
@@ -170,7 +193,7 @@ export function NotificationInbox() {
 
   const handleMarkAllRead = async () => {
     try {
-      await fetch("/api/notifications/read", {
+      await fetch(`/api/notifications/read?surface=${surface}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
@@ -217,7 +240,7 @@ export function NotificationInbox() {
         /* Control focus idiom (detached halo) — see Sidebar.tsx. The bell is
            the first stop on the keyboard path and had no focus style at all. */
         className="relative flex items-center justify-center w-10 h-10 rounded-lg hover:bg-[var(--surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
-        aria-label="Notifications"
+        aria-label={t("inbox.bell")}
       >
         <Bell className="w-5 h-5 text-themed-muted" />
         {unreadCount > 0 && (
@@ -244,14 +267,14 @@ export function NotificationInbox() {
           >
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-themed">
-              <h3 className="text-sm font-semibold text-themed">Notifications</h3>
+              <h3 className="text-sm font-semibold text-themed">{t("inbox.title")}</h3>
               {unreadCount > 0 && (
                 <button
                   onClick={handleMarkAllRead}
-                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                  className="flex items-center gap-1 text-xs text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] transition-colors"
                 >
                   <Check className="w-3 h-3" />
-                  Mark all read
+                  {t("inbox.markAllRead")}
                 </button>
               )}
             </div>
@@ -260,12 +283,12 @@ export function NotificationInbox() {
             <div className="flex-1 overflow-y-auto">
               {loading && notifications.length === 0 ? (
                 <div className="flex items-center justify-center py-12">
-                  <RippleLoader variant="inline" hideLabel label="Loading notifications" size={20} />
+                  <RippleLoader variant="inline" hideLabel label={t("inbox.loading")} size={20} />
                 </div>
               ) : notifications.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-12 gap-2">
                   <Bell className="w-8 h-8 text-themed-dim" />
-                  <p className="text-sm text-themed-dim">No notifications yet</p>
+                  <p className="text-sm text-themed-dim">{t("inbox.empty")}</p>
                 </div>
               ) : (
                 notifications.map((notification) => (
@@ -273,7 +296,7 @@ export function NotificationInbox() {
                     key={notification.id}
                     onClick={() => handleClickNotification(notification)}
                     className={`w-full text-left px-4 py-3 border-b border-themed/50 hover:bg-[var(--surface-hover)] transition-colors ${
-                      !notification.read ? "bg-blue-500/5" : ""
+                      !notification.read ? "bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)]" : ""
                     }`}
                   >
                     <div className="flex items-start gap-3">

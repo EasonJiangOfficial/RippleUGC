@@ -22,6 +22,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { InspirationCard } from "@/components/campaigns/InspirationCard";
 import { ToastProvider } from "@/lib/toast-context";
+import { __transcriptCacheForTests } from "@/components/posts/useReferenceTranscript";
 import { ToastContainer } from "@/components/ui/Toast";
 import type { ReactNode } from "react";
 
@@ -108,6 +109,12 @@ describe("<InspirationCard /> — transcript budget-denial vs genuine failure", 
   let fetchSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    // The card now shares `useReferenceTranscript`'s module-level transcript
+    // cache with every other transcript surface. That cache is deliberately
+    // process-wide (re-opening a card must not re-transcribe), so a test that
+    // successfully transcribes this id would otherwise hand the NEXT test a
+    // transcript it never asked for.
+    __transcriptCacheForTests.clear();
     fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
   });

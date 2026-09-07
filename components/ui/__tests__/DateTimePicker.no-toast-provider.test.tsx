@@ -58,7 +58,12 @@ describe("DateTimePicker without a ToastProvider", () => {
     fireEvent.click(screen.getByText("In 1 hour"));
 
     const alert = screen.getByTestId("datetime-lead-error");
-    expect(alert.textContent).toContain("at least 600 minutes from now");
+    // 600 minutes is TEN HOURS, and that is how the refusal now says it —
+    // "180 minutes" was how the boosted rail's 3-hour lead time (owner,
+    // 2026-08-31) read out loud, which is not how anyone says three hours.
+    expect(alert.textContent).toContain("at least 10 hours from now");
+    // A lead that is not whole hours keeps saying minutes.
+    expect(alert.textContent).not.toContain("600 minutes");
     // The refusal is the behaviour that matters; the message only explains it.
     expect(onChange).not.toHaveBeenCalled();
   });

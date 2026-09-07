@@ -18,8 +18,10 @@
  *  - Adopt-only campaignId: a campaign is attached only to a NEW row or an
  *    ORPHANED existing row (campaignId == null) — never moves an account
  *    already on a campaign.
- *  - One-per-platform-per-campaign: if the target campaign already has an
- *    active account on that platform, the new account stays orphaned.
+ *  - One-per-platform-per-campaign PER RAIL: if the target campaign already has
+ *    an active API-RAIL account on that platform, the new account stays
+ *    orphaned. A boosted deal's admin-set PARTNER handle holds a separate slot
+ *    and never blocks the creator's own account (owner 2026-08-29).
  *  - TikTok `username` is updated only from handle-shaped PFM data; PFM's
  *    display_name is stored separately and manual @handle overrides survive
  *    when PFM does not provide a real handle.
@@ -40,6 +42,8 @@ import {
   parseRetryAfterMs,
 } from "@/lib/providers/pfm-backoff";
 import type { ConnectedAccount, Platform } from "@prisma/client";
+import { refuseAdminControlledCampaignWrite } from "@/lib/connected-account/campaign-bind-guard";
+import { sameRailWhere } from "@/lib/connected-account/rails";
 
 interface PfmSocialAccount {
   id: string;
@@ -405,7 +409,75 @@ export async function reconcilePfmAccounts(args: {
    */
   providerAccountIds?: string[];
 }): Promise<ReconcileResult> {
-  const { userId, attachCampaignId, connectedPlatform = null, providerAccountIds } = args;
+  const { userId, connectedPlatform = null, providerAccountIds } = args;
+
+  // ─── THE BOOSTED INVARIANT, FOR BOTH RECONCILE CALLERS AT ONCE ────────────
+  // `POST /api/accounts/sync-from-pfm` and `GET /api/oauth/post-for-me/callback`
+  // each validated that the requested campaign BELONGS to the caller and then
+  // handed it straight here — ownership, never connect mode. Both bind through
+  // this one function, so the check belongs here rather than in two routes: a
+  // third caller gets it for free, which is exactly how the invariant reached
+  // only 4 of 7 write paths in the first place.
+  //
+  // Degrades to a PASSIVE reconcile (attach nothing) rather than throwing. The
+  // accounts still sync and the creator's row still heals; the campaign binding
+  // is simply not theirs to make. Fails closed to NORMAL on a bad read, like
+  // every other consumer of this predicate.
+  //
+  // ⚠️ ASKED PER ACCOUNT, INSIDE THE LOOP — NOT ONCE UP FRONT (2026-08-29).
+  // It used to be one call here, passing `null` for the account id, which the
+  // guard reads as "unproven ⇒ refuse". That was correct while a boosted deal
+  // had exactly ONE account set; it is wrong now that it carries two. The
+  // owner's ask (*"for normal api posting they have to connect their accounts
+  // again through api, there would be 2 sets of accounts for a ugc deal"*)
+  // makes THIS the main path for the second set — every account reconciled
+  // here is a Post-for-Me OAuth account — so a blanket refusal locked real
+  // users out of the feature.
+  //
+  // The guard cannot be asked before PFM's list is fetched, because up there
+  // no account id exists to prove the rail with. So the question moved down to
+  // `mayMoveAccount` below, which is called once the row under consideration
+  // is known. No waiver argument was added to the guard: it still derives the
+  // answer itself, from the token it reads itself. See
+  // `lib/connected-account/campaign-bind-guard.ts`.
+  const requestedCampaignId = args.attachCampaignId;
+
+  /**
+   * May a creator-initiated PFM reconcile write `campaignId` on this row?
+   *
+   * `account === null` means PFM is about to CREATE the row, and that answer is
+   * "yes" without a read: a token-less `provider: "PARTNER"` handle is minted
+   * only by `upsertPartnerHandleAccount` in
+   * `lib/connected-account/admin-connect.ts` (`accessToken: ""`,
+   * `platformUserId: "partner:<handle>"`), never by this function — the upsert
+   * below always writes `encrypt("pfm:<id>")`, which is never empty, and a
+   * provider from `assignedProvider`, which throws on "PARTNER". So a
+   * brand-new PFM row is API-rail by construction, exactly as
+   * `resolveCreatorCampaignBinding` argues for the three OAuth callbacks.
+   *
+   * ⚠️ IT IS ALSO ASKED BEFORE A DETACH. A detach is a write: the
+   * just-connected branch below EVICTS whatever account holds the campaign's
+   * platform slot, and on a boosted deal that holder may be the partner's
+   * handle. Both ends of the move go in, per the guard's own contract.
+   */
+  async function mayMoveAccount(
+    campaignIds: ReadonlyArray<string | null>,
+    account: { id: string; campaignId: string | null } | null,
+  ): Promise<boolean> {
+    if (!account) return true;
+    const refusal = await refuseAdminControlledCampaignWrite(
+      [...campaignIds, account.campaignId],
+      account.id,
+    );
+    if (!refusal) return true;
+    console.log(
+      `[pfm-reconcile] not moving account ${account.id} on campaign ` +
+        `${refusal.campaignId} for user ${userId}: the campaign is ` +
+        `admin-controlled (boosted) and the account is partner-managed. ` +
+        `Syncing accounts only.`,
+    );
+    return false;
+  }
 
   const apiKey = process.env.POST_FOR_ME_API_KEY;
   if (!apiKey) {
@@ -510,9 +582,20 @@ export async function reconcilePfmAccounts(args: {
     // Passive reconcile (connectedPlatform == null) attaches nothing, exactly
     // as the dedicated passive path always did.
     let canAttach =
-      attachCampaignId !== null &&
+      requestedCampaignId !== null &&
       connectedPlatform != null &&
       platform === connectedPlatform;
+
+    // ─── THE BOOSTED INVARIANT, NOW ASKED WITH THE ROW IN HAND ────────────
+    // Only reached when this account is actually a candidate to be bound, so
+    // a passive reconcile and every off-platform account still cost nothing —
+    // and a brand-new row (`existing == null`) costs nothing either, because
+    // `mayMoveAccount` answers it without a read. See its docblock.
+    const attachCampaignId =
+      canAttach && !(await mayMoveAccount([requestedCampaignId], existing))
+        ? null
+        : requestedCampaignId;
+    canAttach = canAttach && attachCampaignId !== null;
     // A NEWLY-connected account on the just-connected platform is the one the
     // user explicitly chose in PFM's chooser for THIS campaign — it must win
     // the slot over any older account already bound there.
@@ -533,17 +616,40 @@ export async function reconcilePfmAccounts(args: {
     // campaignId with zero signal (see the branch's comment).
     let attachCampaignData: { campaignId: string | null } | Record<string, never> = {};
     if (canAttach && attachCampaignId) {
+      // PER-RAIL SLOT (2026-08-29). Every account this reconciler places is a
+      // Post-for-Me OAuth account — API-rail by construction (the upsert below
+      // always writes `encrypt("pfm:<id>")`, never empty). So the slot it
+      // competes for is the API-rail slot, and a boosted deal's token-less
+      // PARTNER handle on the same platform is simply not in the running: it
+      // holds the OTHER slot. That is the change that lets one deal carry two
+      // sets of accounts (`sameRailWhere`).
+      //
+      // ⚠️ THE `mayMoveAccount(conflict)` BRANCH BELOW STAYS. It is now
+      // unreachable through this query for a partner handle, and it stays as
+      // the fail-closed backstop for anything that reaches it another way — a
+      // guard that is load-bearing is not deleted because one caller stopped
+      // feeding it.
       const conflict = await prisma.connectedAccount.findFirst({
         where: {
           campaignId: attachCampaignId,
           platform,
           disconnectedAt: null,
+          ...sameRailWhere(true),
           ...(existing?.id ? { NOT: { id: existing.id } } : {}),
         },
-        select: { id: true },
+        // `campaignId` is here only so the bind guard sees both ends of the
+        // eviction; it is `attachCampaignId` by the where-clause above.
+        select: { id: true, campaignId: true },
       });
       if (conflict) {
-        if (isJustConnected) {
+        if (isJustConnected && !(await mayMoveAccount([attachCampaignId], conflict))) {
+          // ⛔ THE SLOT IS HELD BY THE PARTNER'S HANDLE ON A BOOSTED DEAL.
+          // Evicting it is the detach this guard exists to stop — a creator's
+          // stray reconnect must never unbind the account an admin set. The
+          // just-connected account does NOT take the slot either; it upserts
+          // orphaned, exactly like any other account that loses a conflict.
+          canAttach = false;
+        } else if (isJustConnected) {
           // Move the previously-bound account off this campaign so the
           // just-connected pick takes the slot (it stays connected, just
           // orphaned for reassignment).

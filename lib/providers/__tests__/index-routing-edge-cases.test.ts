@@ -16,6 +16,15 @@
  * imports resolve without pulling axios / Prisma / sync modules.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// These exercise publish ROUTING, so they must opt past the real-publish kill
+// switch (lib/publish-kill-switch.ts), which blocks outside production by
+// design. Opting in here is deliberate and scoped to this file: it asserts
+// which PROVIDER gets called, and every provider is mocked, so nothing leaves
+// the process.
+beforeEach(() => {
+  vi.stubEnv("ALLOW_REAL_PUBLISH", "true");
+});
 import type { ConnectedAccount } from "@prisma/client";
 
 const mockMetaPublish = vi.fn();

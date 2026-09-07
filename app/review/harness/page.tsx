@@ -12,6 +12,16 @@ export default function HarnessIndex() {
 
   const pages = [
     {
+      href: "/review/harness/accounts-boosted-mark",
+      label:
+        "Your Accounts — a partner (boosted) card wearing the shared BoostedMark instead of the old grey “Managed by the Ripple team” pill, beside an ordinary OAuth card that keeps its green Active pill",
+    },
+    {
+      href: "/review/harness/activity-log-summary",
+      label:
+        "Activity Log — humanised publish failures (YouTube upload quota, TikTok's app-wide creator cap, a dead credential) beside the raw rows that shipped before, with the full payload behind Technical details",
+    },
+    {
       href: "/review/harness/analytics-day-calendars",
       label:
         "Analytics — Views by platform and Videos by platform, each with Chart | Calendar, plus View distribution",
@@ -30,6 +40,11 @@ export default function HarnessIndex() {
       href: "/review/harness/deal-revenue-gap",
       label:
         "UGC deal — Revenue Tracking card + the relocated deal status control (?mode=view|edit, ?earnings=empty|some, ?archived=1). Measured by e2e/visual/tools/dealgap.mjs",
+    },
+    {
+      href: "/review/harness/video-cover-crop",
+      label:
+        "Cover image — zoom and position on a picked frame and on an uploaded image, with the 9:16 crop window (?videoId=<id>, needs a signed-in owner of that video)",
     },
     {
       href: "/review/harness/deal-view-window-banner?state=shown",
@@ -79,6 +94,38 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/inline-video-player",
       label: "InlineVideoPlayer — preparing / failed / unsupported shells",
+    },
+    {
+      href: "/review/harness/batch-plan?world=source",
+      label: "Batch plan vids — ① source (upload default, Drive a peer)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=plan",
+      label: "Batch plan vids — ② plan, premium mark affordable (total quoted)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=premiumShortfall",
+      label:
+        "Batch plan vids — ② 20 premium rows on a 1-post balance (blocked, total named)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=capped",
+      label: "Batch plan vids — ② the day cap will truncate this batch",
+    },
+    {
+      href: "/review/harness/batch-plan?world=editAssign",
+      label:
+        "Batch plan vids — ② 5 clips assigned for auto editing (total quoted before commit)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=editShortfall",
+      label:
+        "Batch plan vids — ② 4 clips assigned on a 1-edit balance (refused, real total named)",
+    },
+    {
+      href: "/review/harness/batch-plan?world=discordNudge",
+      label:
+        "Batch plan vids — ① no Discord link (optional nudge, auto-edit toggle still live)",
     },
     {
       href: "/review/harness/inline-reconnect",
@@ -171,6 +218,16 @@ export default function HarnessIndex() {
     {
       href: "/review/harness/creator-identity-cards",
       label: "Creator card identity — displayName null vs populated",
+    },
+    {
+      href: "/review/harness/creators-roster-card",
+      label:
+        "Creators roster card + tracker — empty-state noise removed, date joined / days in program",
+    },
+    {
+      href: "/review/harness/campaign-deactivate-top",
+      label:
+        "Campaign detail header — deactivate next to the campaign name",
     },
     {
       href: "/review/harness/campaign-account-status",
@@ -284,6 +341,11 @@ export default function HarnessIndex() {
       label:
         "PlannerSlideout — defect-2 fix: Remove uploaded video actually detaches + clears the review link",
     },
+    {
+      href: "/review/harness/planner-ugc-deal-picker",
+      label:
+        "PlannerSlideout — UGC Deal dropdown: the portalled menu must paint ABOVE the slide-out panel (click it)",
+    },
     // The REAL Auto Poster page against stubbed transport. `?world=` picks the
     // situation and `?tab=` the panel — it was capture-only until now, which
     // made the three owner reversals of 2026-08-02 hard to eyeball by hand.
@@ -302,9 +364,54 @@ export default function HarnessIndex() {
         "Auto Poster — Planner; hover, tap or Enter on a row's date opens the calendar (§4-rev D12)",
     },
     {
+      href: "/review/harness/discord-connection",
+      label:
+        "Discord connection card + auto-edit gate — all nine ?discord= outcomes, linked/unlinked/unconfigured, and every blocked-gate reason",
+    },
+    {
       href: "/review/harness/admin-costs-sorting",
       label:
         "Admin per-user costs — sortable columns + community/brand filters. Add ?costSort=cost&costDir=asc, or ?costCommunity=Apex Creators / ?costBrand=Northside Studio, to open on that view",
+    },
+    {
+      href: "/review/harness/creator-editor-roster",
+      label:
+        "Settings — creator editor roster (real CreatorEditorRoster, stubbed GET)",
+    },
+    {
+      href: "/review/harness/boosted-differentiation",
+      label:
+        "Boosted vs normal: planner, cards, rail picker (eligible / ineligible / rail locked / credit short), boost panel",
+    },
+    {
+      href: "/review/harness/boosted-slideout?state=create-boosted",
+      label: "Planner slideout: create on a boosted campaign (eligible gate)",
+    },
+    {
+      href: "/review/harness/boosted-slideout?state=create-boosted-ineligible",
+      label: "Planner slideout: boosted campaign, ineligible plan (rail hidden)",
+    },
+    {
+      href: "/review/harness/boosted-slideout?state=create-boosted-rail-locked",
+      label: "Planner slideout: boosted campaign, rail locked (rail hidden)",
+    },
+    {
+      href: "/review/harness/boosted-slideout?state=create-boosted-credit-short",
+      label: "Planner slideout: boosted campaign, credit short (rail greyed)",
+    },
+    {
+      href: "/review/harness/boosted-upgrade-cta?state=ineligible",
+      label:
+        "Boosted refusals: wizard + boost panel (plan / trial cap) + the picker's ineligible page, each with its upgrade link",
+    },
+    {
+      href: "/review/harness/boosted-upgrade-cta?state=spent",
+      label:
+        "Boosted refusals: the picker's SPENT-inclusion page (a way back, deliberately no upsell)",
+    },
+    {
+      href: "/review/harness/drive-rail-choice?world=boosted",
+      label: "Drive rail choice: boosted / normal / ineligible / railLocked / creditShort",
     },
   ];
 
@@ -322,7 +429,7 @@ export default function HarnessIndex() {
           <li key={p.href}>
             <Link
               href={p.href}
-              className="text-sm text-blue-500 hover:text-blue-400 underline"
+              className="text-sm text-[var(--color-primary)] hover:text-[var(--color-primary-hover)] underline"
             >
               {p.label}
             </Link>

@@ -64,7 +64,8 @@ type BannerField =
   | "postingPausedBannerDismissed"
   | "reconnectBannerDismissed"
   | "platformDegradedBannerDismissed"
-  | "tiktokBusinessBannerDismissed";
+  | "tiktokBusinessBannerDismissed"
+  | "v2LaunchBannerDismissed";
 
 export function useBannerDismissal(
   storageKey: string,

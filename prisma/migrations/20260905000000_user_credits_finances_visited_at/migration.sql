@@ -1,0 +1,32 @@
+-- ═══════════════════════════════════════════════════════════════════════════
+-- THE TWO NEW ONBOARDING STEPS' SIGNALS.
+--
+-- Owner, 2026-09-05, handing the step videos over: *"these are the videos you
+-- need to attach to the onboarding items, use the names of the files to figure
+-- out what to attach, you might need to make more steps on onboarding for some
+-- of these"*. Two of the seven files — `credits.mp4` and `finances.mp4` — had
+-- no step to hang on, so two steps were added, and each needs the same "did
+-- they go and look" signal `/inspiration` and `/editing` already have.
+--
+-- Same shape as `20260904120000_user_editing_visited_at`, deliberately:
+-- nullable, no default, NO BACKFILL. NULL means "not yet"; stamping existing
+-- rows would tick a step for every creator who has never opened the page.
+-- Stamped first-wins by `markCreditsVisited` / `markFinancesVisited` from each
+-- route's server layout.
+--
+-- ⛳ ITS OWN DIRECTORY RATHER THAN A LINE APPENDED TO
+-- `20260904140000_creator_roadmap_mode_and_step_progress`, WHICH IS THE SAME
+-- RULING AND WOULD HAVE READ BETTER. That migration was already applied to
+-- local databases before these two columns were asked for, and Prisma records
+-- a CHECKSUM: editing an applied migration gives everyone who has it a `P3006`
+-- and a `migrate resolve` to run by hand. The deploy runbook has a whole
+-- section on that exact injury. A new directory costs one line in the pending
+-- list and injures nobody.
+--
+-- Additive, no data loss, cannot fail on apply, and `IF NOT EXISTS` so an
+-- empty-database replay in either order succeeds.
+-- ═══════════════════════════════════════════════════════════════════════════
+
+-- AlterTable
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "creditsVisitedAt"  TIMESTAMP(3);
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "financesVisitedAt" TIMESTAMP(3);

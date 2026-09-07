@@ -96,11 +96,11 @@ interface DashboardData {
 const DashboardCharts = dynamic(() => import("./charts/DashboardCharts"), {
   ssr: false,
   loading: () => (
-    <div className="space-y-5">
-      <div className="chart-card skeleton-shimmer h-[372px]" />
+    <div className="space-y-5" aria-busy="true" aria-label="Loading charts">
+      <div className="chart-card h-[372px] bg-[var(--surface-secondary)]" />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+          <div key={i} className="chart-card h-[292px] bg-[var(--surface-secondary)]" />
         ))}
       </div>
     </div>
@@ -118,7 +118,7 @@ const CreatorShareSection = dynamic(
     loading: () => (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="chart-card skeleton-shimmer h-[320px]" />
+          <div key={i} className="chart-card h-[320px] bg-[var(--surface-secondary)]" />
         ))}
       </div>
     ),
@@ -316,7 +316,7 @@ export default function CommunityDashboardPage() {
           <h2 className="text-body-sm mb-1 text-themed">
             Could not load dashboard
           </h2>
-          <p className="text-themed-muted text-sm">{error}</p>
+          <p className="text-body-sm text-themed-muted">{error}</p>
           <Button
             variant="primary"
             size="sm"
@@ -523,8 +523,10 @@ export default function CommunityDashboardPage() {
 /**
  * On-brand loading state: a structural skeleton that mirrors the real layout
  * (header → overview tiles → lead chart → 3-up grid → leaderboard) so the page
- * doesn't jump on hydrate. Uses the shared `.skeleton-shimmer` sweep +
- * `.chart-card` elevation for consistency with the loaded view.
+ * doesn't jump on hydrate. Plates are STATIC: `.skeleton-shimmer` is an
+ * infinite CSS sweep, and V2.1 motion is an event, never an ambience (the same
+ * call `ui/StatCard`'s own `loading` state makes). Frames stay `.chart-card` so
+ * the placeholder reads as the real layout.
  */
 function DashboardSkeleton() {
   return (
@@ -532,31 +534,31 @@ function DashboardSkeleton() {
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-2">
-          <div className="skeleton-shimmer h-7 w-64 rounded-lg bg-[var(--surface-secondary)]" />
-          <div className="skeleton-shimmer h-4 w-44 rounded bg-[var(--surface-secondary)]" />
+          <div className="h-8 w-64 bg-[var(--surface-secondary)]" />
+          <div className="h-4 w-44 bg-[var(--surface-secondary)]" />
         </div>
-        <div className="skeleton-shimmer h-9 w-40 rounded-lg bg-[var(--surface-secondary)]" />
+        <div className="h-9 w-40 bg-[var(--surface-secondary)]" />
       </div>
 
       {/* Overview tile row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="chart-card skeleton-shimmer h-[148px]" />
+          <div key={i} className="chart-card h-[148px] bg-[var(--surface-secondary)]" />
         ))}
       </div>
 
       {/* Lead chart + 3-up */}
       <div className="space-y-5">
-        <div className="chart-card skeleton-shimmer h-[372px]" />
+        <div className="chart-card h-[372px] bg-[var(--surface-secondary)]" />
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+            <div key={i} className="chart-card h-[292px] bg-[var(--surface-secondary)]" />
           ))}
         </div>
       </div>
 
       {/* Leaderboard */}
-      <div className="chart-card skeleton-shimmer h-[320px]" />
+      <div className="chart-card h-[320px] bg-[var(--surface-secondary)]" />
     </div>
   );
 }

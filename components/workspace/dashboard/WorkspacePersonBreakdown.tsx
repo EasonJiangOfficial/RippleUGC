@@ -11,22 +11,27 @@
 
 import Link from "next/link";
 import { Donut, type DonutSlice } from "@/app/community/dashboard/charts/chart-kit";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import type { WorkspacePersonRow } from "./types";
 import { formatDurationMs } from "./format";
+import type { MessageKey, Translator } from "@/lib/i18n/catalogue";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-
-function initials(name: string | null, email: string): string {
-  const base = (name ?? email).trim();
-  const parts = base.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return base.slice(0, 2).toUpperCase();
-}
+// The one monogram helper (components/ui/Avatar) — the inline copies this file
+// used to carry had the `??` bug that renders a blank plate for an empty name.
+import { avatarInitials } from "@/components/ui/Avatar";
 
 export interface WorkspacePersonBreakdownProps {
   title: string;
   rows: WorkspacePersonRow[];
   loading?: boolean;
   emptyMessage?: string;
+  /**
+   * The supporting line under `emptyMessage`: the fact behind the blank, then
+   * the next move. Same contract as the creator analytics page's `ChartEmpty`
+   * (`app/community/dashboard/charts/chart-kit.tsx`) — "an empty state that
+   * does not explain itself reads as a broken feature".
+   */
+  emptyHint?: string;
 }
 
 /** The ramp wraps — legible past more clients than a list this size shows. */
@@ -34,12 +39,30 @@ function shareColor(index: number): string {
   return `var(--chart-${(index % 4) + 1})`;
 }
 
+/**
+ * The SERVER writes these metric words (app/api/editor/dashboard/route.ts), so
+ * the row re-keys them off the English label rather than inventing a second
+ * vocabulary. A label with no key renders exactly what the server sent.
+ */
+const METRIC_LABEL_KEYS: Record<string, MessageKey<"workspace">> = {
+  "in editing": "dashboard.person.inEditing",
+};
+
+function metricWord(label: string, t: Translator<"workspace">): string {
+  const key = METRIC_LABEL_KEYS[label];
+  return key ? t(key) : label;
+}
+
 export function WorkspacePersonBreakdown({
   title,
   rows,
   loading,
-  emptyMessage = "No data yet",
+  emptyMessage,
+  emptyHint,
 }: WorkspacePersonBreakdownProps) {
+  // English outside `EditorLocaleProvider` (the org-leader team views).
+  const t = useEditorT("workspace");
+  const empty = emptyMessage ?? t("dashboard.person.emptyDefault");
   const maxCount = rows.reduce((m, r) => Math.max(m, r.count), 0);
   const total = rows.reduce((n, r) => n + r.count, 0);
   const contributing = rows.filter((r) => r.count > 0);
@@ -74,7 +97,14 @@ export function WorkspacePersonBreakdown({
           ))}
         </ul>
       ) : rows.length === 0 ? (
-        <p className="mt-4 text-body-sm text-themed-muted">{emptyMessage}</p>
+        <div className="mt-4 min-w-0 py-1 text-left" data-chart-empty="true">
+          <p className="text-body-sm text-themed-muted">{empty}</p>
+          {emptyHint && (
+            <p className="text-label mt-1 max-w-[56ch] leading-relaxed text-themed-dim">
+              {emptyHint}
+            </p>
+          )}
+        </div>
       ) : (
         <>
           {showDonut && (
@@ -86,7 +116,7 @@ export function WorkspacePersonBreakdown({
               <Donut
                 slices={slices}
                 centerValue={String(total)}
-                centerLabel="Total"
+                centerLabel={t("dashboard.person.total")}
                 hideLegend
               />
             </div>
@@ -109,7 +139,7 @@ export function WorkspacePersonBreakdown({
                 )}
                 <UserAvatar
                   image={row.image}
-                  fallback={initials(row.name, row.email)}
+                  fallback={avatarInitials(row.name, row.email)}
                   className="h-8 w-8 shrink-0 rounded-full ring-1 ring-black/5 dark:ring-white/10"
                   fallbackClassName="bg-[var(--surface-secondary)] font-semibold text-themed"
                 />
@@ -136,7 +166,9 @@ export function WorkspacePersonBreakdown({
                     {m.label === "avg" || m.label === "avg edit"
                       ? formatDurationMs(typeof m.value === "number" ? m.value : null)
                       : m.value}
-                    {m.label !== "avg" && m.label !== "avg edit" ? ` ${m.label}` : " avg"}
+                    {m.label !== "avg" && m.label !== "avg edit"
+                      ? ` ${metricWord(m.label, t)}`
+                      : ` ${t("dashboard.person.avg")}`}
                   </span>
                 ))}
                 <span className="shrink-0 font-mono text-mono-data font-medium tabular-nums text-themed">

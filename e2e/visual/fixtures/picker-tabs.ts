@@ -13,10 +13,10 @@ export const HARNESS_TAB_HINTS: Record<HarnessPickerTab, string> = {
   campaign:
     "Videos scraped from the inspiration accounts added to this campaign.",
   niche:
-    "Everything in the library that shares this campaign's niche — not only the accounts it tracks.",
+    "Everything in the library that shares this campaign's niche, not only the accounts it tracks.",
   all: "Everything in the inspiration library, newest first and spread across creators.",
   trend:
-    "The fastest-moving videos right now — ranked by views per hour, same as Trending Now on the Inspiration page.",
+    "The fastest-moving videos right now, ranked by views per hour, same as Trending Now on the Inspiration page.",
 };
 
 /** The four-tab set — a campaign-scoped post (the two campaign tabs first).

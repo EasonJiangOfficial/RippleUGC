@@ -38,7 +38,7 @@ describe("brand create validation", () => {
   it("accepts a minimal valid create", () => {
     const r = createSchema.safeParse({
       name: "Nike",
-      logoPath: "portfolio-assets/brand-logos/abcasset0000000000000000.png",
+      logoPath: "portfolio-assets/brand-logos/abczzzzzzzzzzzzzzzzzzzzz.png",
     });
     expect(r.success).toBe(true);
   });

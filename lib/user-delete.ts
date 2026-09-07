@@ -94,6 +94,36 @@ const IN_FLIGHT_FUNDING_STATUSES: PayCycleFundingStatus[] = [
 ];
 
 /**
+ * EditRequest statuses that mean "this job is still out with the editors", and
+ * therefore block the creator's account delete (owner 2026-09-03: *"no
+ * outstanding jobs pending"*).
+ *
+ * `EditRequest.status` is a TEXT column bounded by the `EditRequest_status_known`
+ * CHECK to exactly four values (20260730010000_editor_marketplace:313), and this
+ * is the NON-TERMINAL pair of them:
+ *
+ *   AVAILABLE  in the pool, unclaimed. BLOCKS — the creator has paid 4 credits
+ *              for a cut they have not received.
+ *   CLAIMED    an editor is working it right now, against a brief whose author
+ *              is about to stop existing. BLOCKS.
+ *   DELIVERED  finished. The owner ruling names this case explicitly: *"they can
+ *              have editing jobs completed"*. Does NOT block.
+ *   CANCELLED  terminal, and already refunded by the sweep. Does NOT block —
+ *              terminal history must never wedge an account permanently shut,
+ *              the same reasoning that keeps SETTLED/CANCELLED withdrawal
+ *              requests out of the editor-side guard above.
+ *
+ * ⚠️ It is spelled out here rather than imported from
+ * `lib/editor/requests.ts`'s identical `LIVE_EDIT_REQUEST_STATUSES` ONLY because
+ * that module pulls in credits, notifications and alerts, and this one is on the
+ * account-delete path in four routes. The two are asserted equal, and asserted
+ * to cover every CHECK-allowed value, by
+ * `lib/__tests__/user-delete-outstanding-edit-requests.test.ts` — so this copy
+ * cannot silently drift and a FIFTH status cannot be added without a decision.
+ */
+const OUTSTANDING_EDIT_REQUEST_STATUSES: string[] = ["AVAILABLE", "CLAIMED"];
+
+/**
  * Thrown when the user no longer exists (e.g. a concurrent double-delete raced
  * us between the existence check and the delete). Callers map this to 404 so a
  * double-submit is an idempotent no-op, never a 500.
@@ -167,6 +197,104 @@ export class EscrowFundsInFlightError extends InFlightPayoutError {
   }
 }
 
+/**
+ * D-5 — thrown when the user is an EDITOR who is still owed money: unpaid
+ * `EditorEarning` rows (RECORDED or FAILED) or an OPEN `EditorWithdrawalRequest`.
+ *
+ * ⚠️ BOTH TABLES CASCADE ON THE EDITOR (`prisma/schema.prisma`:
+ * `EditorEarning.editor` and `EditorWithdrawalRequest.editor` are
+ * `onDelete: Cascade`), so before this guard the ordinary self-serve account
+ * delete in Settings destroyed the entire record of what Ripple owed an editor
+ * — no error, no alert, no audit trail. Note the deliberate asymmetry it was
+ * hiding: `EditorEarning.request` is `onDelete: Restrict` specifically so an
+ * accrual survives its EditRequest being tidied up ("deleting a request that
+ * owes an editor money should FAIL LOUDLY, not silently erase the debt"). The
+ * EDITOR side had no equivalent protection.
+ *
+ * REFUSING rather than flipping the FK to Restrict is deliberate: the flip is a
+ * migration, and it would surface as a raw Postgres constraint violation (a
+ * 500) instead of the clean typed 409 this produces — the same reasoning that
+ * put {@link EscrowFundsInFlightError} in front of the escrow cascades.
+ *
+ * SUBCLASSES {@link InFlightPayoutError} for the same reason that one does:
+ * `app/api/brand/delete`, `app/api/admin/users` and
+ * `app/api/admin/brands` all already narrow their catch on
+ * `instanceof InFlightPayoutError` → 409, so this new failure mode is handled
+ * correctly by every one of them with ZERO changes to those route files.
+ */
+export class EditorEarningsUnpaidError extends InFlightPayoutError {
+  constructor(
+    userId: string,
+    public readonly detail: {
+      unpaidEarningCount: number;
+      openWithdrawalCount: number;
+    },
+  ) {
+    super(userId);
+    this.name = "EditorEarningsUnpaidError";
+    this.message =
+      `User ${userId} is an editor who is still owed money — ` +
+      `${detail.unpaidEarningCount} unpaid earning(s) and ` +
+      `${detail.openWithdrawalCount} open withdrawal request(s). Deleting the ` +
+      `account would CASCADE both away and destroy the record of the debt. ` +
+      `Pay or forfeit the earnings and settle or cancel the withdrawal request ` +
+      `first, then delete.`;
+  }
+}
+
+/**
+ * RUGC-B-P1-03 — the user is a CREATOR with an editing job still out with the
+ * editors (AVAILABLE or CLAIMED).
+ *
+ * Unlike its siblings this is a TEMPORARY refusal, and the message says so: the
+ * two Q14 sweeps in `lib/editor/request-sweep.ts` resolve every live request
+ * inside the delivery window with no human action, after which the delete
+ * succeeds. A COMPLETED history never reaches here — the owner ruled that
+ * finished jobs must not block a delete.
+ *
+ * SUBCLASSES {@link InFlightPayoutError} for the same reason
+ * {@link EditorEarningsUnpaidError} does: every delete route already narrows its
+ * catch on the base class → 409, so this failure mode is handled correctly in
+ * routes this change never touched.
+ */
+/**
+ * A `Restrict` relation under the User cascade refused the delete (Postgres
+ * P2003) AFTER every guard passed. The guards are the real fix; this is the
+ * belt-and-braces mapping that stops any FUTURE Restrict from re-arming the
+ * irreversible-then-fail sequence (Stripe already cancelled, then a 500).
+ *
+ * Lived in the creator self-delete route until that route was removed
+ * (owner, 2026-09-03: *"Just get rid of the account deletion feature in its
+ * entirety"*). It sits in the shared function now, so the admin user delete,
+ * the admin brand delete and the brand self-delete all map it to 409 through
+ * the {@link InFlightPayoutError} narrowing they already have.
+ */
+export class RecordsMustBeKeptError extends InFlightPayoutError {
+  constructor(userId: string) {
+    super(userId);
+    this.name = "RecordsMustBeKeptError";
+    this.message =
+      "This account still has records that must be kept, so it cannot be " +
+      "deleted automatically. Please contact support.";
+  }
+}
+
+export class OutstandingEditRequestsError extends InFlightPayoutError {
+  constructor(
+    userId: string,
+    public readonly detail: { outstandingCount: number },
+  ) {
+    super(userId);
+    this.name = "OutstandingEditRequestsError";
+    this.message =
+      `User ${userId} still has ${detail.outstandingCount} editing job(s) in ` +
+      `progress. Deleting the account now would strand work an editor may be ` +
+      `part-way through. Wait for those jobs to be delivered, or cancel them ` +
+      `from the editing page, then delete. Editing jobs that are already ` +
+      `finished do not block the delete.`;
+  }
+}
+
 export interface DeleteUserResult {
   /** Payments where the user was the BRAND: snapshotted + detached (brandId → null). */
   paymentsDetachedAsBrand: number;
@@ -215,6 +343,92 @@ async function assertNoInFlightPayouts(
     throw new InFlightPayoutError(userId);
   }
   await assertNoEscrowFundsInFlight(client, userId);
+  await assertNoUnpaidEditorEarnings(client, userId);
+  await assertNoOutstandingEditRequests(client, userId);
+}
+
+/**
+ * RUGC-B-P1-03 — the user (as a CREATOR) must have no OUTSTANDING editing job.
+ *
+ * Owner ruling 2026-09-03: *"creators should be able to delete their account if
+ * they have no outstanding jobs pending, they can have editing jobs completed,
+ * fix the relations"*. So a finished history does NOT block the delete — only
+ * work still out with the editors does.
+ *
+ * The relations carry the other half: `EditRequest.creator` is `onDelete:
+ * SetNull` (20260903150000_edit_request_creator_set_null), so a DELIVERED or
+ * CANCELLED request DETACHES and survives, and the `EditorEarning` under it —
+ * which is `onDelete: Restrict` on its request — is never touched. The editor
+ * still gets paid. Under the old `Cascade` the delete could not complete at all:
+ * it hit that Restrict and raised a P2003, AFTER the route had already cancelled
+ * the user's Stripe subscription.
+ *
+ * This runs in the SAME shared guard as every other arm, so the route pre-check
+ * refuses BEFORE anything irreversible happens — the ordering the route comment
+ * already intends — and all four delete routes 409 with no edit of their own.
+ *
+ * ⚠️ WHY OUTSTANDING WORK BLOCKS RATHER THAN DETACHING TOO. An AVAILABLE or
+ * CLAIMED request is a live obligation in both directions: the creator has paid
+ * 4 credits for a cut they have not received, and an editor may be working it
+ * right now against a brief whose author is about to stop existing. Detaching it
+ * would strand the job in the pool with no one to deliver to. Refusing gives a
+ * clean, actionable 409 instead, and the two Q14 sweeps
+ * (`lib/editor/request-sweep.ts`) resolve the request on their own within the
+ * delivery window, after which the delete succeeds.
+ */
+async function assertNoOutstandingEditRequests(
+  client: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  const outstandingCount = await client.editRequest.count({
+    where: { creatorUserId: userId, status: { in: OUTSTANDING_EDIT_REQUEST_STATUSES } },
+  });
+  if (outstandingCount > 0) {
+    throw new OutstandingEditRequestsError(userId, { outstandingCount });
+  }
+}
+
+/**
+ * D-5 — the user (as an EDITOR) must not be owed anything before deletion.
+ *
+ * Run through the SAME {@link assertNoInFlightPayouts} both callers already use
+ * — the route pre-check AND the authoritative in-transaction check — so one
+ * guard covers every delete path with no edit to any route. That is the whole
+ * reason it goes here rather than in the four callers.
+ *
+ * WHICH STATUSES BLOCK, AND WHY EACH:
+ *   RECORDED   owed and payable. Obviously blocks.
+ *   FAILED     ALSO owed. A definitive provider rejection does not cancel the
+ *              debt — Ripple still has to pay it, and `lib/editor/payout.ts`'s
+ *              `reinstateFailedEditorEarning` is how it re-enters the pool.
+ *              Omitting FAILED here would leave the exact rows that are hardest
+ *              to notice as the ones that silently vanish.
+ *   PAID       the money already left; deleting the account does not un-send
+ *              it. Does not block.
+ *   FORFEITED  the editor lost it by design (owner 2026-08-15). Does not block.
+ *
+ * Withdrawal requests: only REQUESTED (open) blocks. SETTLED and CANCELLED are
+ * terminal history and must never wedge an account permanently shut.
+ */
+async function assertNoUnpaidEditorEarnings(
+  client: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  const [unpaidEarningCount, openWithdrawalCount] = await Promise.all([
+    client.editorEarning.count({
+      where: { editorUserId: userId, status: { in: ["RECORDED", "FAILED"] } },
+    }),
+    client.editorWithdrawalRequest.count({
+      where: { editorUserId: userId, status: "REQUESTED" },
+    }),
+  ]);
+
+  if (unpaidEarningCount > 0 || openWithdrawalCount > 0) {
+    throw new EditorEarningsUnpaidError(userId, {
+      unpaidEarningCount,
+      openWithdrawalCount,
+    });
+  }
 }
 
 /**
@@ -429,6 +643,12 @@ export async function deleteUserPreservingFinancials(
       err.code === "P2025"
     ) {
       throw new UserNotFoundError(userId);
+    }
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2003"
+    ) {
+      throw new RecordsMustBeKeptError(userId);
     }
     throw err;
   }

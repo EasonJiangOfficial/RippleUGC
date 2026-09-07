@@ -11,7 +11,6 @@
 import React, { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Hash } from "lucide-react";
-import { Card } from "@/components/shadcn/card";
 import {
   stepListVariants,
   stepItemVariants,
@@ -38,6 +37,21 @@ export interface StepHashtagsProps {
    * WITHOUT any PATCH. Defaults to false.
    */
   readonly readOnly?: boolean;
+  /** Optional Back handler — the onboarding wizard never passes this (step 2
+   *  there has nothing before it); the create/join wizards do. */
+  readonly onBack?: () => void;
+  /**
+   * Override the "Step N" kicker. This leaf is shared by the onboarding
+   * wizard (where it really is step 2, the default) and the create/join
+   * wizards (where the fulfilment step now leads, shifting it to step 3).
+   */
+  readonly stepNumber?: number;
+  /** Seed the input from an unsaved draft (a refresh resume) instead of the
+   *  last-saved `campaign` value — the create/join wizards pass this. */
+  readonly draftValue?: string;
+  /** Reports every keystroke so a refresh doesn't lose a value typed but not
+   *  yet Continued past. Optional — onboarding never passes this. */
+  readonly onDraftChange?: (value: string) => void;
 }
 
 export function StepHashtags({
@@ -45,8 +59,12 @@ export function StepHashtags({
   onSave,
   onNext,
   readOnly = false,
+  onBack,
+  stepNumber = 2,
+  draftValue,
+  onDraftChange,
 }: StepHashtagsProps) {
-  const [value, setValue] = useState(campaign.defaultHashtags ?? "");
+  const [value, setValue] = useState(draftValue ?? campaign.defaultHashtags ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,7 +99,7 @@ export function StepHashtags({
     <motion.div variants={stepListVariants} initial="hidden" animate="show">
       <StepHeading
         icon={Hash}
-        kicker="Step 2"
+        kicker={`Step ${stepNumber}`}
         title="Default hashtags"
         sub={
           readOnly
@@ -91,17 +109,17 @@ export function StepHashtags({
       />
 
       <motion.div variants={stepItemVariants}>
-        <Card className="p-5 space-y-4">
+        <div className="surface-card p-5 space-y-4">
           {readOnly && (
             <p
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-themed-muted rounded-full border border-themed px-2.5 py-1"
+              className="inline-flex items-center gap-1.5 rounded-sm border border-[var(--border-strong)] px-2 py-0.5 font-mono text-micro uppercase text-themed-muted"
               role="note"
             >
               Set by the brand
             </p>
           )}
           <div>
-            <label htmlFor="wizard-hashtags" className="block text-sm font-medium text-themed-muted mb-2">
+            <label htmlFor="wizard-hashtags" className="block font-mono text-micro uppercase text-themed-muted mb-2">
               Hashtags <span className="text-themed-dim">(up to {MAX_DEFAULT_HASHTAGS}, optional)</span>
             </label>
             <input
@@ -110,16 +128,19 @@ export function StepHashtags({
               value={value}
               maxLength={2200}
               disabled={readOnly}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={(e) => {
+                setValue(e.target.value);
+                onDraftChange?.(e.target.value);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleContinue();
               }}
               placeholder="#fyp #studytok #productivity"
-              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-500/50 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all disabled:opacity-70 disabled:cursor-not-allowed"
+              className="glass-input w-full px-4 py-3 font-mono text-body-sm focus:outline-none disabled:opacity-70 disabled:cursor-not-allowed"
               autoFocus={!readOnly}
             />
             {!readOnly && (
-              <p className="mt-2 text-xs text-themed-dim">
+              <p className="mt-2 text-body-sm text-themed-muted">
                 Separate with spaces and start each with #
               </p>
             )}
@@ -132,7 +153,7 @@ export function StepHashtags({
                   key={`${t}-${i}`}
                   initial={{ opacity: 0, scale: 0.85 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-500/10 border border-blue-500/20 text-blue-500 dark:text-blue-400"
+                  className="inline-flex items-center rounded-sm border border-current px-2 py-0.5 font-mono text-micro text-[var(--color-primary)]"
                 >
                   {t}
                 </motion.span>
@@ -141,11 +162,11 @@ export function StepHashtags({
           )}
 
           {tooMany && (
-            <p className="text-sm text-amber-500" role="alert">
+            <p className="text-body-sm text-[var(--color-warning)]" role="alert">
               Maximum {MAX_DEFAULT_HASHTAGS} hashtags allowed
             </p>
           )}
-        </Card>
+        </div>
       </motion.div>
 
       <StepError message={error} />
@@ -155,6 +176,7 @@ export function StepHashtags({
         onPrimary={() => void handleContinue()}
         primaryDisabled={tooMany}
         loading={saving}
+        onBack={onBack}
       />
     </motion.div>
   );

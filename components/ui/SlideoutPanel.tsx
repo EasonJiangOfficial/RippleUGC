@@ -30,6 +30,15 @@ interface SlideoutPanelProps {
    * video showed nothing). See `SLIDEOUT_LAYER_ELEVATED`.
    */
   layer?: SlideoutLayer;
+  /**
+   * Accessible name of the close button. Defaults to English "Close" so every
+   * existing caller is unchanged; an editor-side caller passes the translated
+   * string (lib/i18n/en/workspace.ts, "overlay.close"). NOT `useEditorT` in
+   * here: this panel renders on creator surfaces product-wide, and the hook is
+   * only safe in a component that never renders inside the editor provider for
+   * a creator, which has not been established for this one.
+   */
+  closeLabel?: string;
 }
 
 /**
@@ -116,6 +125,7 @@ export function SlideoutPanel({
   width = "max-w-md",
   children,
   layer = SLIDEOUT_LAYER_BASE,
+  closeLabel = "Close",
 }: SlideoutPanelProps) {
   // Portal target — set after mount so SSR doesn't try to use document.
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
@@ -188,7 +198,7 @@ export function SlideoutPanel({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close"
+                aria-label={closeLabel}
                 className="ml-auto p-2 rounded-lg bg-black/5 dark:bg-white/5 text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
               >
                 <X className="w-5 h-5" />

@@ -112,13 +112,19 @@ const acceptsField = (src: string, field: string) =>
 const VALIDATORS = [
   "isLessonUploadPath",
   "isOrgResourceStoragePath",
+  "isOwnedEditDeliveryPath",
+  "isOwnedEditRequestAssetPath",
   "isPortfolioAssetPath",
   "isPortfolioBrandLogoPath",
   "storageKeyIsOwnedBy",
-  // DELEGATE — not a predicate itself; it hands the key straight to
-  // `isOrgResourceStoragePath` (lib/org/resources.ts) and refuses on failure.
-  // A name may join this list ONLY if that is true of it.
+  "verifyIngredientObjects",
+  // DELEGATES — these are not predicates themselves; each one immediately
+  // hands the key to one of the predicates above and refuses on failure.
+  // A name may join this list ONLY if that is true of it:
+  //   createFileResourceFromUpload -> isOrgResourceStoragePath (lib/org/resources.ts)
+  //   discardIngredientObjects     -> isOwnedEditRequestAssetPath (lib/editor/ingredient-storage.ts)
   "createFileResourceFromUpload",
+  "discardIngredientObjects",
 ];
 
 /**

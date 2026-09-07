@@ -1,30 +1,63 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { TRIAL_ENDED_HEADLINE } from "@/app/trial-copy";
+import {
+  COMMUNITY_FUNDING_ENDED_BODY,
+  COMMUNITY_FUNDING_ENDED_HEADLINE,
+  EXISTING_SUBSCRIBER_CREDIT_NOTE,
+  FREE_PLAN_RETIRED_HEADLINE,
+  TRIAL_ENDED_HEADLINE,
+  V2_LOYALTY_EYEBROW,
+  communityFundingEndingBody,
+  communityFundingEndingHeadline,
+  trialEndingBody,
+  trialEndingHeadline,
+  v2LoyaltyBody,
+  v2LoyaltyFirstMonthNote,
+} from "@/app/trial-copy";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { Toggle } from "@/components/ui/Toggle";
+import { Table, type TableColumn } from "@/components/ui/Table";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
-import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
+import { EarningsFlow } from "@/components/pricing/EarningsFlow";
+import {
+  isStale,
+  readAnswers,
+  type SavedAnswers,
+} from "@/components/pricing/flow/storage";
+import type { PlanNeeds } from "@/components/pricing/flow/recommend";
+import {
+  computePersonalizedPlanProjection,
+  type EarningsFlowInput,
+} from "@/lib/landing/earnings-flow";
+import {
+  PLAN_FEATURES,
+  PLAN_RAILS_SUMMARY,
+  type PlanFeature,
+} from "@/lib/plan-features";
 import {
   PLAN_CARD_HIGHLIGHTS,
   PLAN_CARD_TAGLINES,
   PRICING,
+  formatPrice,
   UGC_VIDEO_RATE,
   vidsForPrice,
+  type SoldTier,
 } from "@/lib/pricing-display";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
 import { AlertCircle, Check, X } from "lucide-react";
+import { signOut } from "next-auth/react";
 
 type Interval = "monthly" | "yearly";
-type Action = "free" | "pro" | "max" | null;
+type Action = SoldTier | null;
 
 /**
- * Forced pricing decision page (post-trial).
+ * Forced pricing decision page (post-trial, and now post-free-plan-retirement).
  *
  * Trial users are on MAX during the trial. When it ends they must choose:
- * Keep Max (checkout), Downgrade to Pro (checkout), or Downgrade to Free.
+ * Keep Max (checkout), Downgrade to Pro (checkout), or step down to Lite.
  * The card is never charged until they pick a paid tier. TrialGate routes
  * expired-trial users here and blocks the rest of the app until they decide.
  *
@@ -32,7 +65,7 @@ type Action = "free" | "pro" | "max" | null;
  * Three filled blue buttons stood side by side here, which is spec §6 broken
  * three times over. Only ONE choice is being recommended — Max, the plan the
  * user is already on and the one the badge calls out — so Max keeps the filled
- * accent and Pro and Free become neutral ghosts. Every button still fires the
+ * accent and Pro and Lite become neutral ghosts. Every button still fires the
  * same handler it did before.
  *
  * ⚠️ A REAL COPY DEFECT, not a restyle: this page hand-wrote its own
@@ -48,6 +81,16 @@ type Action = "free" | "pro" | "max" | null;
  * The comparison grid also stops striping rows in tinted blue. A price table
  * is not an action, so it gets no accent (spec §6); the columns are separated
  * by hairlines, which is what carries structure in this language.
+ *
+ * ═══ THE DECLINE-TO-FREE LINK IS GONE (owner, 2026-08-11) ══════════════════
+ * It used to be possible to "decline" (POST /api/pricing/decision/free) and
+ * land in the dashboard with posting paused. That is no longer a coherent
+ * exit: the owner's ruling is "there will no longer be a free plan", and
+ * `needsFreePlanUpgrade` gates on the STORED plan being FREE regardless of
+ * `trialDecisionMade` — so declining would just set plan=FREE and bounce the
+ * user straight back to this same page. Removing the exit entirely was still
+ * not an option (a gate with no way out is a support ticket), so the exit is
+ * now Sign out, not a fake downgrade.
  */
 export default function PricingDecidePage() {
   const router = useRouter();
@@ -55,6 +98,8 @@ export default function PricingDecidePage() {
   const [interval, setInterval] = useState<Interval>("yearly");
   const [action, setAction] = useState<Action>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Where a refusal says to go next, when it says so (see `choosePaid`). */
+  const [errorHref, setErrorHref] = useState<string | null>(null);
 
   const confirming = searchParams.get("status") === "success";
 
@@ -90,27 +135,247 @@ export default function PricingDecidePage() {
     };
   }, [confirming, router]);
 
-  const chooseFree = useCallback(async () => {
-    setError(null);
-    setAction("free");
-    try {
-      const res = await fetch("/api/pricing/decision/free", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        router.replace("/dashboard");
-        return;
-      }
-      setError(data?.error || "Could not switch to Free. Please try again.");
-    } catch {
-      setError("Could not switch to Free. Please try again.");
-    } finally {
-      setAction(null);
+  const [signingOut, setSigningOut] = useState(false);
+
+  /**
+   * WHICH WALL IS THIS? THREE different cohorts are routed here and each one
+   * is told a different true thing. See app/trial-copy.ts for all three.
+   *
+   *   "trial"      the 5 free videos are spent.       TRIAL_ENDED_HEADLINE
+   *   "community"  somebody else was paying, and
+   *                stopped.                    COMMUNITY_FUNDING_ENDED_HEADLINE
+   *   "free"       a stored FREE plan, retired.  FREE_PLAN_RETIRED_HEADLINE
+   *
+   * `null` = not yet known (we render the loader rather than flash the wrong
+   * sentence); a failed/blocked fetch resolves to `"trial"`, the status-quo
+   * copy and by far the largest cohort, so a transient 500 never turns the
+   * paywall into an error card.
+   *
+   * ⚠️ "community" IS CHECKED FIRST because it is the narrowest and the only
+   * one whose members ALSO satisfy another branch: 23 of these accounts carry a
+   * trial marker and would otherwise be told they posted five free videos,
+   * which is not what happened to them.
+   */
+  const [cohort, setCohort] = useState<
+    "trial" | "community" | "free" | null
+  >(null);
+
+  /**
+   * THE CUTOFF, for a community member who has NOT reached it yet — the ISO
+   * `communityFundingEndsAt` from GET /api/user/plan, null for everybody else
+   * including the same cohort after the date.
+   *
+   * ⚠️ IT PICKS THE TENSE, and that is the whole reason this page can now be
+   * visited EARLY. `COMMUNITY_FUNDING_ENDED_*` says "has ended", which is false
+   * to somebody who can still post today and would be the sentence that makes
+   * them stop using access they still have. Non-null switches both lines to the
+   * future tense and names the date.
+   *
+   * ⛔ IT IS NOT A WALL. `needsExpiredPlanDecision` (lib/plan-expiry.ts) is
+   * untouched and still date-gated, so nothing about this drags anybody here
+   * early; the banner links here, and they choose to come.
+   */
+  const [endsAt, setEndsAt] = useState<string | null>(null);
+
+  /**
+   * THE SAME TENSE SWITCH, FOR THE TRIAL COHORT — the ISO `trial.trialEndsAt`
+   * off GET /api/user/plan, and ONLY when the server says the trial is still
+   * running. Null for an expired trial and for every other cohort.
+   *
+   * ⚠️ IT PICKS THE TENSE, and it exists because the fix above was made for
+   * the community cohort ALONE. `TRIAL_ENDED_HEADLINE` says "has ended", which
+   * is false to a creator with seven days left — and they reach this page
+   * without being dragged: the sidebar's trial branch links here and the URL
+   * is typeable. Being told the trial is over and invited to pay is the one
+   * sentence that makes somebody stop using access they still hold.
+   *
+   * ⛔ THE PREDICATE IS `trial.trialExpired`, NOT A CLIENT CLOCK COMPARISON.
+   * That field is `isTrialOver` (lib/trial-gate.ts), the SAME authority
+   * `needsTrialDecision` uses for the wall itself, so the headline and the
+   * gate cannot disagree — and a skewed browser clock cannot flip the copy.
+   * The date is used for DISPLAY only, and only after that flag has spoken.
+   *
+   * ⛔ IT IS NOT A WALL either. `needsExpiredPlanDecision` is untouched;
+   * nothing about this brings anybody here early.
+   */
+  const [trialEndsAt, setTrialEndsAt] = useState<string | null>(null);
+
+  /**
+   * Is this visit FORCED? False for the pre-cutoff cohort member who followed
+   * the warning banner here of their own accord — and without an exit that
+   * visitor is trapped on a page whose only other controls are three
+   * checkouts. (The `signOut` exit the docblock above describes is the WALLED
+   * user's exit and is not rendered on this page at all today.)
+   */
+  const [walled, setWalled] = useState(true);
+
+  /**
+   * Does this visitor already hold a LIVE Stripe subscription?
+   *
+   * ⚠️ IT ONLY DRIVES COPY. The server decides what actually happens
+   * (lib/stripe/live-plan-change.ts); this just makes sure a subscriber is
+   * told where their money goes BEFORE they click, instead of finding out
+   * from a card statement that never gets smaller. `false` until the payload
+   * lands, so an unknown visitor is never shown a claim about their billing.
+   */
+  const [subscribed, setSubscribed] = useState(false);
+
+  /**
+   * ═══ THE PRE-V2 LOYALTY DISCOUNT — % OFF THE FIRST MONTH, OR NULL ═══════
+   * Owner, 2026-09-01: *"make sure 30% first month shows up on the decision
+   * screen for them"*.
+   *
+   * ⛔ THE NUMBER IS THE SERVER'S ANSWER, NOT A LOCAL DECISION. It arrives on
+   * `v2LoyaltyPercentOff` from GET /api/user/plan, which resolves it from the
+   * User row and the coupon env var through the SAME `v2LoyaltyOffer` the two
+   * purchase routes re-run before they attach anything to Stripe. Nothing here
+   * can make a visitor eligible, and there is no request field that could.
+   *
+   * ⚠️ NULL IS EVERY "NO" AT ONCE — not pre-V2, already claimed, or the coupon
+   * env var unset. So an ineligible visitor gets no banner, no "0% off" and no
+   * empty box: `null` renders NOTHING, and the whole page is behind the loader
+   * until `cohort` lands in the same response, so there is no flash either.
+   */
+  const [loyaltyPercentOff, setLoyaltyPercentOff] = useState<number | null>(
+    null,
+  );
+
+  /**
+   * ═══ THE TYPEFORM GATE — OWNER RULING ═══════════════════════════════════
+   *
+   * *"this decide screen should now lead with the type form. The only
+   * exception to this is if, in local storage, it's marked as if a creator has
+   * already filled it out on the landing page or somewhere else. That's the
+   * only exception and then obviously that data should be loaded on the decide
+   * screen based on their data, like how much they would be projected to make
+   * using ripple."*
+   *
+   * So it is ONE CHECK, not a hierarchy:
+   *
+   *     answers in localStorage  →  the cards, with THEIR projection on them
+   *     no answers               →  run the form first
+   *
+   * It is the SAME `<EarningsFlow />` the landing page mounts and the same
+   * `localStorage` key — one form, two surfaces. A visitor who answered on the
+   * landing page is not asked again here, which is the whole requirement.
+   *
+   * ⚠️ `null` MEANS "NOT READ YET", NOT "NO ANSWERS". Reading storage during
+   * render is a hydration mismatch, so the read is an effect and the gate
+   * holds until it has run. Without that distinction the page would flash the
+   * form at every visitor who has already answered.
+   */
+  const [answers, setAnswers] = useState<SavedAnswers | null>(null);
+  const [gate, setGate] = useState<"reading" | "form" | "cards">("reading");
+  /** Their stale answers, pre-filled into the form for a re-consent. */
+  const [prefill, setPrefill] = useState<EarningsFlowInput | undefined>();
+  const [prefillNeeds, setPrefillNeeds] = useState<PlanNeeds | undefined>();
+
+  /*
+   * ⬅️ THE `?direction=` SWITCH IS GONE (2026-09-04). It chose between three
+   * ambience skins the owner asked to see side by side on 2026-09-03 and then
+   * rejected: *"For this typeform can you get rid of these weird graphs?"*
+   * The three folders under components/pricing/flow/directions/, their CSS
+   * blocks and the review harness went with it. There is one flow again, and
+   * its motion is the water transition in components/pricing/flow/water.ts.
+   */
+
+  useEffect(() => {
+    // Every failure mode of localStorage — blocked, private window, corrupt,
+    // hand-edited, wrong version — comes back as `null` from readAnswers, and
+    // they all resolve the same way: RUN THE FORM. Never a blank screen and
+    // never a projection built on a shape we did not validate.
+    const saved = readAnswers();
+    if (!saved) return setGate("form");
+    if (isStale(saved.answeredAt)) {
+      setPrefillNeeds(saved.needs);
+      // ⛔ An old projection is never presented as current. The form leads,
+      // PRE-FILLED, and one pass of Next confirms it. A re-consent, not a
+      // re-interrogation.
+      setPrefill(saved.answers);
+      return setGate("form");
     }
-  }, [router]);
+    setAnswers(saved);
+    setGate("cards");
+  }, []);
+
+  /** "12 Mar" — the date they last stated these numbers. */
+  const answeredOn = answers
+    ? new Date(answers.answeredAt).toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+      })
+    : "";
+
+  useEffect(() => {
+    // The ?status=success path renders its own full-page loader and then
+    // navigates away — it never shows this copy, so don't make it wait.
+    if (confirming) {
+      setCohort("trial");
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/user/plan", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        if (!data) return setCohort("trial");
+        // Set only for a Creator Catalyst member whose comped access has
+        // ended (lib/plan-expiry.ts). Absent on every other payload.
+        setWalled(data.needsDecision !== false);
+        setSubscribed(data.hasLiveSubscription === true);
+        // Absent on every payload that is not an eligible pre-V2 account.
+        setLoyaltyPercentOff(
+          typeof data.v2LoyaltyPercentOff === "number"
+            ? data.v2LoyaltyPercentOff
+            : null,
+        );
+        // A cohort member BEFORE the cutoff. Set on the same field the banner
+        // reads, so the two surfaces can never disagree about who is warned.
+        if (typeof data.communityFundingEndsAt === "string") {
+          setEndsAt(data.communityFundingEndsAt);
+          return setCohort("community");
+        }
+        if (data.communityFunded) return setCohort("community");
+        // `trial.trialEndsAt` is the MARKER that this account has a trial. It is
+        // never compared to `now` (lib/plan.ts) — presence is the whole test.
+        //
+        // Which TENSE that cohort is addressed in is a separate question, and
+        // `trial.trialExpired` (server-side `isTrialOver`) is its answer. A
+        // still-running trial keeps its end date for the future-tense copy; an
+        // expired one carries none, so the copy falls back to the ended pair.
+        if (
+          data?.trial?.trialExpired === false &&
+          typeof data?.trial?.trialEndsAt === "string"
+        ) {
+          setTrialEndsAt(data.trial.trialEndsAt);
+        }
+        setCohort(data?.trial?.trialEndsAt != null ? "trial" : "free");
+      })
+      .catch(() => {
+        if (!cancelled) setCohort("trial");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [confirming]);
+
+  /**
+   * The card CTAs ("Keep Max", "Downgrade to Pro", the "Your trial plan" badge)
+   * all ASSERT a trial, so only the trial cohort may see them. A community
+   * account was on comped Max, never on a trial plan, and the free cohort was
+   * never on Max at all.
+   */
+  const hadTrial = cohort === "trial";
+
+  const handleSignOut = useCallback(async () => {
+    setSigningOut(true);
+    await signOut({ callbackUrl: "/login" });
+  }, []);
 
   const choosePaid = useCallback(
-    async (tier: "pro" | "max") => {
+    async (tier: SoldTier) => {
       setError(null);
+      setErrorHref(null);
       setAction(tier);
       try {
         const res = await fetch(`/api/pricing/decision/${tier}`, {
@@ -123,40 +388,51 @@ export default function PricingDecidePage() {
           window.location.href = data.url;
           return;
         }
-        if (data?.error === "Already subscribed") {
-          router.replace("/dashboard");
-          return;
-        }
+        // ⛔ NO SILENT BOUNCE. This used to `router.replace("/dashboard")` on
+        // `error === "Already subscribed"`, and that is how the real blocker
+        // stayed invisible: the three decision routes answered EVERY live
+        // subscriber with that 409, so the whole still-subscribed merge-day
+        // cohort clicked a plan, was thrown back to the dashboard with no
+        // message, and stayed on the plan they wanted to leave. The routes no
+        // longer refuse them (they change the plan in place), and a failure
+        // now has to SAY something — a paywall that navigates away on error
+        // is a paywall nobody can report a bug against.
         setError(data?.error || "Could not start checkout. Please try again.");
+        // `nextHref` rides along on the one refusal that has somewhere to go:
+        // a shortened commitment (yearly → monthly), which belongs to the
+        // Stripe portal because only it shows the new price and start date.
+        setErrorHref(typeof data?.nextHref === "string" ? data.nextHref : null);
         setAction(null);
       } catch {
         setError("Could not start checkout. Please try again.");
+        setErrorHref(null);
         setAction(null);
       }
     },
-    [interval, router],
+    [interval],
   );
 
   if (confirming) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-4">
-        <Spinner size="lg" />
-        <p className="text-[13px] text-[var(--text-muted)]">
-          Confirming your subscription...
-        </p>
-      </div>
-    );
+    // variant="drop" is itself the full-page state (fixed inset-0 on the
+    // themed ground), so it needs no centering wrapper of its own.
+    return <RippleLoader variant="drop" label="Confirming your subscription" />;
   }
 
-  // Order: Free (left) · Pro (middle) · Max (right).
+  if (cohort === null || gate === "reading") {
+    return <RippleLoader variant="drop" label="Loading your plan" />;
+  }
+
+  // Order: Lite (left) · Pro (middle) · Max (right) — ascending, matching
+  // SOLD_TIERS. Every card is a real checkout; the decline path is the link
+  // rendered under the grid, not a card.
   const cards = [
     {
-      key: "free" as const,
-      label: "Free",
-      price: null,
+      key: "lite" as const,
+      label: "Lite",
+      price: PRICING.lite,
       badge: "",
-      cta: "Downgrade to Free",
-      onClick: chooseFree,
+      cta: hadTrial ? "Continue with Lite" : "Choose Lite",
+      onClick: () => choosePaid("lite"),
       /** The ONE filled accent on this view (spec §6). */
       primary: false,
     },
@@ -165,7 +441,7 @@ export default function PricingDecidePage() {
       label: "Pro",
       price: PRICING.pro,
       badge: "",
-      cta: "Downgrade to Pro",
+      cta: hadTrial ? "Downgrade to Pro" : "Choose Pro",
       onClick: () => choosePaid("pro"),
       primary: false,
     },
@@ -173,40 +449,182 @@ export default function PricingDecidePage() {
       key: "max" as const,
       label: "Max",
       price: PRICING.max,
-      badge: "Your trial plan",
-      cta: "Keep Max",
+      badge: hadTrial ? "Your trial plan" : "",
+      cta: hadTrial ? "Keep Max" : "Choose Max",
       onClick: () => choosePaid("max"),
       primary: true,
     },
-  ];
+  ] satisfies ReadonlyArray<{ key: SoldTier; [k: string]: unknown }>;
 
   const yearly = interval === "yearly";
+
+  /**
+   * The discount as it applies to WHAT IS ON SCREEN.
+   *
+   * ⚠️ MONTHLY ONLY, AND THE SERVER AGREES. The Stripe coupon is
+   * `duration: "once"`, which means one INVOICE — on a yearly plan that invoice
+   * is the whole year, so 30% off would be twelve months, not one. Both
+   * purchase paths refuse to attach it on `yearly`, so showing it here while
+   * the toggle says Yearly would advertise a discount checkout would not apply.
+   */
+  const loyalty = yearly ? null : loyaltyPercentOff;
 
   return (
     <div className="mx-auto w-full max-w-[1080px] px-6 py-12 sm:py-16">
       {/* ── One focal heading, left-aligned ─────────────────────────── */}
       <div className="max-w-[620px]">
         <p className="text-[13px] text-[var(--color-warning)]">
-          {TRIAL_ENDED_HEADLINE}
+          {cohort === "community"
+            ? endsAt
+              ? communityFundingEndingHeadline(new Date(endsAt))
+              : COMMUNITY_FUNDING_ENDED_HEADLINE
+            : hadTrial
+              ? trialEndsAt
+                ? trialEndingHeadline(new Date(trialEndsAt))
+                : TRIAL_ENDED_HEADLINE
+              : FREE_PLAN_RETIRED_HEADLINE}
         </p>
         <h1 className="mt-3 text-[32px] font-normal leading-[1.13] tracking-[-0.022em] text-[var(--text-primary)]">
           Choose your plan
         </h1>
         <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
-          You&apos;ve been on Max during your trial. Keep it, step down to Pro,
-          or continue on Free.{" "}
+          {cohort === "community"
+            ? endsAt
+              ? communityFundingEndingBody(new Date(endsAt))
+              : COMMUNITY_FUNDING_ENDED_BODY
+            : hadTrial
+              ? trialEndsAt
+                ? trialEndingBody(new Date(trialEndsAt))
+                : "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
+              : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
           <span className="text-[var(--text-body)]">
             No charge until you pick a paid plan.
           </span>
         </p>
+        {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
+            in the table below as their posting budget and prices the whole
+            product wrong — API posting is free on every plan. Sourced from
+            lib/plan-features.ts so all three pricing surfaces say it
+            identically and none of them can drift. Lost in the V2 merge and
+            restored; pinned by lib/__tests__/pricing-two-rails-honesty.test.ts. */}
+        <p className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
+          {PLAN_RAILS_SUMMARY}
+        </p>
+        {/* THE WAY BACK, for a visit nobody forced. Only rendered when the app
+            is not actually gated, so the walled user still has no exit that
+            would bounce them straight back here. */}
+        {!walled && (
+          <Link
+            href="/dashboard"
+            className="mt-4 inline-block text-[13px] text-[var(--link)] underline underline-offset-2"
+          >
+            Not now, back to my dashboard
+          </Link>
+        )}
       </div>
+
+      {/* ── THE PRE-V2 LOYALTY DISCOUNT ──────────────────────────────
+          Above the cards, because it changes the price ON them, and a saving
+          discovered under a table is a saving nobody read. Rendered only when
+          the server said yes AND the monthly toggle is showing — see `loyalty`.
+          A neutral surface, not the success token: a discount is a LABEL, not
+          state (spec §6), and this page's one accent belongs to the Max CTA. */}
+      {loyalty ? (
+        <div className="mt-6 max-w-[720px] rounded-xl border border-[var(--glass-border)] bg-[var(--surface)] p-4">
+          <p className="text-[13px] font-medium text-[var(--text-primary)]">
+            {V2_LOYALTY_EYEBROW}
+          </p>
+          <p className="mt-1.5 text-[13px] leading-[1.6] text-[var(--text-muted)]">
+            {v2LoyaltyBody(loyalty)}
+          </p>
+        </div>
+      ) : null}
 
       {error && (
         <div className="mt-6 flex max-w-[620px] items-start gap-2 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] p-2.5 text-[13px] leading-[1.45] text-[var(--color-danger)]">
           <AlertCircle size={15} className="mt-[1px] shrink-0" />
-          <p>{error}</p>
+          <p>
+            {error}
+            {errorHref ? (
+              <>
+                {" "}
+                <Link
+                  href={errorHref}
+                  className="underline underline-offset-2"
+                >
+                  Go to billing
+                </Link>
+              </>
+            ) : null}
+          </p>
         </div>
       )}
+
+      {/*
+        ═══ THE TYPEFORM COMES BEFORE THE PAYMENT ═══════════════════════════
+        Owner: *"If they haven't filled out the type form yet, then make them
+        do that first before they see the payment."*
+
+        ⚠️ IT GATES THE PAYMENT, NOT THE PAGE. The block above is the WALL'S
+        OWN EXPLANATION — which of the three cohorts this visitor is, and why
+        they are here. Putting six questions in front of that would show a
+        walled creator a questionnaire with no statement of why they cannot
+        post, which is the one sentence they actually came for. Everything
+        below this line is the payment: the billing toggle, the three
+        checkouts and the comparison table.
+
+        ⚠️ THE X IS STILL AN EXIT. The rule is that the form comes first, not
+        that a paywall gets no way out — a gated page whose only controls are
+        three checkouts and six questions is a support ticket. Skipping lands
+        on the cards with the GENERIC ceilings, because a visitor who answered
+        nothing has no personal number to show. That is the honest result of
+        skipping, not a punishment for it.
+      */}
+      {gate === "form" ? (
+        <div className="mt-8">
+          <EarningsFlow
+            initialAnswers={prefill}
+            initialNeeds={prefillNeeds}
+            prefilledNote={
+              prefill
+                ? "Still about right? Update anything that has changed."
+                : null
+            }
+            onExit={() => setGate("cards")}
+            onComplete={(completed, completedNeeds) => {
+              // `<EarningsFlow />` has already written them to localStorage.
+              // ONE WRITER, so the two surfaces cannot disagree about shape.
+              setAnswers({
+                v: 2,
+                answers: completed,
+                needs: completedNeeds,
+                answeredAt: new Date().toISOString(),
+              });
+              setGate("cards");
+            }}
+          />
+        </div>
+      ) : (
+        <>
+      {/* Where these numbers came from, and how to correct them. Quiet, but
+          never absent: a projection with no date beside it reads as current
+          however old it is. */}
+      {answers ? (
+        <p className="mt-6 text-[13px] text-[var(--text-faint)]">
+          Based on the numbers you gave us on {answeredOn}.{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setPrefill(answers.answers);
+              setPrefillNeeds(answers.needs);
+              setGate("form");
+            }}
+            className="text-[var(--link)] underline underline-offset-2"
+          >
+            Update them
+          </button>
+        </p>
+      ) : null}
 
       {/* ── Billing interval ────────────────────────────────────────── */}
       <div className="mt-8 flex items-center gap-3">
@@ -291,32 +709,38 @@ export default function PricingDecidePage() {
                     ${monthly}/mo, the price of {videos} UGC videos at $
                     {UGC_VIDEO_RATE} each
                   </p>
+                  {/* Both numbers, together, so nobody is surprised by month
+                      two. `formatPrice` keeps 69.3 from rendering as a
+                      one-decimal price. */}
+                  {loyalty ? (
+                    <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-primary)]">
+                      {v2LoyaltyFirstMonthNote(
+                        formatPrice(
+                          Math.round(monthly * (100 - loyalty)) / 100,
+                        ),
+                        formatPrice(monthly),
+                      )}
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-[13px] text-[var(--text-faint)]">
                     {yearly
                       ? `$${c.price.yearlyTotal}/year billed annually`
                       : "Billed monthly. Cancel anytime."}
                   </p>
-                  <PlanEarningsBadge plan={c.key} className="mt-4" />
+                  <PlanEarningsBadge
+                    plan={c.key}
+                    className="mt-4"
+                    projection={
+                      answers
+                        ? computePersonalizedPlanProjection(
+                            answers.answers,
+                            c.key,
+                          )
+                        : undefined
+                    }
+                  />
                 </>
-              ) : (
-                <>
-                  <div className="mt-6 flex items-baseline gap-2">
-                    <span className="nums text-[44px] font-medium leading-none tracking-[-0.022em] text-[var(--text-primary)]">
-                      $0
-                    </span>
-                    <span className="text-[13px] text-[var(--text-muted)]">
-                      /forever
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
-                    Free forever after your trial.
-                  </p>
-                  {/* Reserves the row the paid cards give PlanEarningsBadge, so
-                      the three feature lists start on the same baseline. */}
-                  <div className="mt-1 h-[13px]" aria-hidden />
-                  <div className="mt-4 h-5" aria-hidden />
-                </>
-              )}
+              ) : null}
 
               <ul className="mt-6 flex flex-1 flex-col gap-2.5 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45] text-[var(--text-body)]">
                 {PLAN_CARD_HIGHLIGHTS[c.key].map((item) => (
@@ -324,7 +748,7 @@ export default function PricingDecidePage() {
                     <Check
                       className={cn(
                         "mt-px h-3.5 w-3.5 shrink-0",
-                        c.key === "free"
+                        c.key === "lite"
                           ? "text-[var(--text-faint)]"
                           : "text-[var(--color-primary)]",
                       )}
@@ -349,8 +773,14 @@ export default function PricingDecidePage() {
               >
                 {action === c.key ? (
                   <>
-                    <Spinner size="sm" />
-                    {c.key === "free" ? "Switching..." : "Redirecting..."}
+                    <RippleLoader
+                      variant="inline"
+                      hideLabel
+                      color="current"
+                      label="Redirecting to checkout"
+                      size={14}
+                    />
+                    Redirecting...
                   </>
                 ) : (
                   c.cta
@@ -361,13 +791,26 @@ export default function PricingDecidePage() {
         })}
       </div>
 
+      {/* ── WHAT A STEP DOWN DOES TO MONEY ALREADY PAID ───────────────
+          Under the cards, not inside a per-button confirm step. Two reasons:
+          this is the one screen the merge-day cohort has to get through, and
+          an extra click on it is friction on a paywall; and the sentence is
+          something to read BEFORE choosing, not an obstacle placed after the
+          choice is made. Only a live subscriber sees it — it is a claim about
+          THEIR billing and would be false to anyone else. */}
+      {subscribed && (
+        <p className="mt-4 max-w-[720px] text-[13px] leading-[1.6] text-[var(--text-muted)]">
+          {EXISTING_SUBSCRIBER_CREDIT_NOTE}
+        </p>
+      )}
+
       {/* ── Full comparison ─────────────────────────────────────────── */}
       <div className="mt-10 overflow-hidden rounded-xl border border-[var(--glass-border)] bg-[var(--surface)]">
         <div className="grid grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
           <div className="border-b border-[var(--glass-border)] px-5 py-3 text-[12px] text-[var(--text-faint)]">
             Compare plans
           </div>
-          {(["Free", "Pro", "Max"] as const).map((label) => (
+          {(["Lite", "Pro", "Max"] as const).map((label) => (
             <div
               key={label}
               className="border-b border-l border-[var(--glass-border)] px-3 py-3 text-center text-[12px] font-medium text-[var(--text-body)]"
@@ -389,6 +832,8 @@ export default function PricingDecidePage() {
       <p className="mt-4 text-[13px] text-[var(--text-faint)]">
         You can upgrade or downgrade anytime from Settings.
       </p>
+        </>
+      )}
     </div>
   );
 }
@@ -433,7 +878,7 @@ function FeatureRow({
       >
         {feature.name}
       </div>
-      <Cell value={feature.free} last={last} />
+      <Cell value={feature.lite} last={last} />
       <Cell value={feature.pro} last={last} />
       <Cell value={feature.max} last={last} />
     </>

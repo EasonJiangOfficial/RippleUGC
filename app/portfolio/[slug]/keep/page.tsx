@@ -1,4 +1,13 @@
 /**
+ * ⛔ RETIRED — OLD PORTFOLIO BUILDER (owner, 2026-08-27:
+ * "comment out the whole portoflio builder code now theres a differnet ripple
+ * portofolio feaure" / "commeted out for old portfolio maker").
+ *
+ * This file is kept, not deleted. The middleware 404s every route below while
+ * PORTFOLIO_BUILDER_ENABLED is false. THE SWITCH LIVES IN
+ * lib/portfolio/builder-enabled.ts — flip it to bring this back.
+ */
+/**
  * Public relay page reached from the deployed portfolio's
  * `TrialCountdownBanner` "Keep this site live" button.
  *
@@ -76,9 +85,10 @@ export default async function KeepLivePage({ params }: PageProps) {
   // LIVE_TRIAL and TAKEN_DOWN are the keepable statuses. PENDING,
   // GENERATING, and GENERATION_FAILED still render the same form because
   // the creator may have followed an emailed link before the status
-  // settled — the form's POST returns a 409 with friendly copy when the
-  // API status allowlist (LIVE_TRIAL | TAKEN_DOWN only) rejects the
-  // submit. Keeping the form visible means a creator never hits a hard
+  // settled — the form's POST answers with a friendly 202 when the API
+  // status allowlist (LIVE_TRIAL | TAKEN_DOWN only) rejects the submit,
+  // telling them it is free and the worker keeps it automatically once the
+  // build lands. Keeping the form visible means a creator never hits a hard
   // dead-end here while their portfolio finishes building.
   return (
     <Shell>

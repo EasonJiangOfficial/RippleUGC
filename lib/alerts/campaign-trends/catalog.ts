@@ -109,12 +109,12 @@ export function buildAlertCopy(
     case "BUDGET_CAP_80":
       return {
         title: `${fmt(ctx.campaignName)} has spent ${fmt(ctx.pct)}% of its budget cap`,
-        message: `This cycle's projected spend is $${fmt(ctx.cycleSpend)} of the $${fmt(ctx.budgetCap)} budget cap. Planning number only — it never blocks posting or payouts.`,
+        message: `This cycle's projected spend is $${fmt(ctx.cycleSpend)} of the $${fmt(ctx.budgetCap)} budget cap. Planning number only: it never blocks posting or payouts.`,
       };
     case "BUDGET_CAP_100":
       return {
         title: `${fmt(ctx.campaignName)} has reached its budget cap`,
-        message: `This cycle's projected spend is $${fmt(ctx.cycleSpend)}, at or above the $${fmt(ctx.budgetCap)} budget cap. Planning number only — posting and payouts continue unaffected.`,
+        message: `This cycle's projected spend is $${fmt(ctx.cycleSpend)}, at or above the $${fmt(ctx.budgetCap)} budget cap. Planning number only: posting and payouts continue unaffected.`,
       };
   }
 }

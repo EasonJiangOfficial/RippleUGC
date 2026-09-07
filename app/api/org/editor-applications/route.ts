@@ -22,7 +22,7 @@ import { z } from "zod";
 import { requireOrgSession } from "@/lib/brand-auth";
 import { parseOrgKindParam } from "@/lib/org/member-statuses";
 import { requireTeamInviteManager } from "@/lib/team/invite-link-http";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   decideApplication,
   listPendingApplications,
@@ -83,5 +83,5 @@ async function patchHandler(req: NextRequest) {
   return NextResponse.json({ ok: true, status: result.status });
 }
 
-export const GET = withJsonErrorBoundary("org/editor-applications GET", getHandler);
-export const PATCH = withJsonErrorBoundary("org/editor-applications PATCH", patchHandler);
+export const GET = routeHandler("org/editor-applications GET", getHandler);
+export const PATCH = routeHandler("org/editor-applications PATCH", patchHandler);

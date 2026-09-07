@@ -102,4 +102,19 @@ describe("CampaignStatsCard — R3-W2 shadcn swap", () => {
     expect(container.querySelector(".surface-card")).toBeNull();
     expect(container.querySelector(".glass-panel")).toBeNull();
   });
+
+  it("boosted empty accounts copy does not tell the creator to connect", async () => {
+    global.fetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        json: async () => STATS_RESPONSE,
+      }),
+    ) as unknown as typeof fetch;
+
+    render(<CampaignStatsCard campaignId="camp-1" boosted />);
+
+    expect(await screen.findByTestId("boosted-accounts-empty")).toBeTruthy();
+    expect(screen.queryByText("No accounts connected yet.")).toBeNull();
+    expect(screen.queryByText(/connect an account/i)).toBeNull();
+  });
 });

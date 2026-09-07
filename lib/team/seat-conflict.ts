@@ -46,6 +46,15 @@ export const CONFINED_STAFF_ROLES = ["VA", "EDITOR", "HEAD_EDITOR"] as const;
 
 export type ConfinedStaffRole = (typeof CONFINED_STAFF_ROLES)[number];
 
+/**
+ * The confined roles whose PLATFORM-ORG seat is the general Ripple pool rather
+ * than a rival team, and is therefore exempt from the cross-org refusal.
+ *
+ * ⚠️ EDITORS ONLY, and VA's absence is load-bearing — see the NOT block in
+ * `queryCrossOrgConfinedSeat`.
+ */
+const PLATFORM_POOL_EXEMPT_ROLES = ["EDITOR", "HEAD_EDITOR"] as const;
+
 /** True when `role` confines an account to one workspace (VA/EDITOR/HEAD_EDITOR). */
 export function isConfinedStaffRole(role: string): role is ConfinedStaffRole {
   return (CONFINED_STAFF_ROLES as readonly string[]).includes(role);
@@ -100,6 +109,35 @@ async function queryCrossOrgConfinedSeat(
       userId,
       role: { in: conflictingRolesFor(targetRole) },
       brandId: { not: orgId },
+      // ⚠️ A PLATFORM-ORG **EDITOR** SEAT IS NOT "ANOTHER RIPPLE TEAM" (owner,
+      // 2026-08-11: editors are all in the general Ripple pool and *"can, on
+      // the editor side, join a brand or community if they want"*).
+      //
+      // A general-pool editor's seat lives in the platform org — that is how
+      // lib/editor/provisioning.ts gives them one acting org without violating
+      // the one-org rule. Without this carve-out, every approved editor would
+      // hold a platform seat and the guard would refuse EVERY subsequent brand
+      // or community invite, making "join an org" unreachable for exactly the
+      // population the owner wants joining orgs.
+      //
+      // It does not weaken the rule the guard exists to enforce. The trap being
+      // prevented is a workspace resolving to the WRONG org; `requireEditor`
+      // (lib/editor/auth.ts) deliberately PREFERS a real org seat over the
+      // platform one, so the brand that issues this invite is the org the editor
+      // actually lands in. A second BRAND seat is still refused, as before.
+      //
+      // ⛔ AND IT IS NARROWED TO EDITOR ROLES ON PURPOSE. `lib/va/auth.ts`
+      // resolves the VA workspace by OLDEST seat and has NO equivalent
+      // preference, so exempting a platform **VA** seat would let an Ultra VA
+      // take a brand VA seat whose work they could then never see — the precise
+      // silent failure this module exists to refuse. A platform VA seat still
+      // blocks.
+      NOT: {
+        AND: [
+          { brand: { isPlatformOrg: true } },
+          { role: { in: [...PLATFORM_POOL_EXEMPT_ROLES] } },
+        ],
+      },
     },
     select: { role: true },
   });
@@ -137,4 +175,52 @@ export async function findCrossOrgConfinedSeatTx(
   targetRole: ConfinedStaffRole,
 ): Promise<ConfinedStaffRole | null> {
   return queryCrossOrgConfinedSeat(tx, orgId, userId, targetRole);
+}
+
+/**
+ * Keep an EXISTING creator's own account reachable when they take a confined
+ * staff seat (VA / EDITOR / HEAD_EDITOR). The SECOND half of every staff-seat
+ * grant, run by all three minting doors (invite, invite-link accept, role
+ * change) exactly like the cross-org guard above.
+ *
+ * ⚠️ THIS IS THE SAME MOMENT `lib/editor/provisioning.ts` stamps the flag, and
+ * for the same documented reason. middleware.ts confines any account holding a
+ * VA or editor seat to /va or /editor UNLESS `isCreatorEnabled` is true — so
+ * minting the seat WITHOUT the flag locks an ordinary Ripple creator out of
+ * their own dashboard, posts, campaigns, finances, billing and settings the
+ * instant an org adds them by email. The victim clicks nothing to cause it, and
+ * there is no self-serve exit: `enable-creator` 403s a VA/EDITOR/HEAD_EDITOR
+ * seat and nobody can remove their own seat. The flag only ADDS surfaces; it
+ * removes nothing.
+ *
+ * Scope is deliberately narrow — `role === "CREATOR"` ONLY:
+ *   - `role === "BRAND"` (an org owner taking a staff seat elsewhere) is NOT
+ *     touched: for them the flag IS the creator opt-in
+ *     (lib/creator/capability.ts), and setting it here would hand them creator
+ *     capability they never asked for.
+ *   - `role === "VA"` (a dedicated VA account) is not creator-capable either
+ *     way, so the flag would open pages whose APIs still 403.
+ *
+ * MANAGER is not workspace-confined, so nothing is done for it. Idempotent: a
+ * no-op when the flag is already set. Runs on whichever client the caller passes
+ * — `PrismaClient` is assignable to `Prisma.TransactionClient` — so a door
+ * inside a transaction commits the flag atomically with its seat row.
+ */
+export async function preserveCreatorAccess(
+  client: Prisma.TransactionClient,
+  userId: string,
+  role: string,
+): Promise<void> {
+  if (!isConfinedStaffRole(role)) return;
+  const user = await client.user.findUnique({
+    where: { id: userId },
+    select: { role: true, isCreatorEnabled: true },
+  });
+  if (!user || user.role !== "CREATOR" || user.isCreatorEnabled === true) {
+    return;
+  }
+  await client.user.update({
+    where: { id: userId },
+    data: { isCreatorEnabled: true },
+  });
 }

@@ -811,7 +811,14 @@ describe("OrgCreatorsRoster · phase is set by org staff", () => {
     });
     const row = screen.getByLabelText("Phase and UGC deals for Alice");
     expect(within(row).getByLabelText("Set phase for Alice")).toBeTruthy();
-    expect(within(row).getByText("Spring Drop — Acme")).toBeTruthy();
+    // SEPARATOR, 2026-08-26: "Deal — Brand" became "Deal (Brand)". The
+    // catch-up merge reintroduced the em dash and the copy guard
+    // (__tests__/copy/no-emdash-ui.test.ts, ALLOWED frozen and empty) took it
+    // back out in d4c5faf74, choosing parentheses for the aside. The property
+    // asserted is unchanged and is NOT the punctuation: the deal chip is
+    // INSIDE the labelled assignment row, beside the phase control, on ONE
+    // row. Only the string moved.
+    expect(within(row).getByText("Spring Drop (Acme)")).toBeTruthy();
   });
 });
 
@@ -834,11 +841,13 @@ describe("OrgCreatorsRoster · About, portfolio and deals", () => {
     expect(screen.getByText("I make skincare demos.")).toBeTruthy();
   });
 
-  it("renders nothing when a creator has written no About", () => {
+  it("renders no About block at all when a creator has written none", () => {
     renderRoster({
       creators: [creator({ id: "alice", name: "Alice" })],
     });
-    expect(screen.queryByText(/no about yet/i)).toBeNull();
+    // Hidden entirely, not a "No about yet" placeholder line (Jomar/Discord,
+    // 2026-08-10) — an empty roster card should read as empty, not broken.
+    expect(screen.queryByText(/no about/i)).toBeNull();
   });
 
   it("renders the portfolio link only when one resolved", () => {
@@ -872,15 +881,24 @@ describe("OrgCreatorsRoster · About, portfolio and deals", () => {
         }),
       ],
     });
-    expect(screen.getByText("C1 — B1")).toBeTruthy();
-    expect(screen.getByText("C3 — B3")).toBeTruthy();
-    expect(screen.queryByText("C4 — B4")).toBeNull();
+    // Separator re-expressed to the parenthesised form (see the assignment-row
+    // case above). The property is the COLLAPSE, not the punctuation: the
+    // first three deals render and the fourth does not.
+    expect(screen.getByText("C1 (B1)")).toBeTruthy();
+    expect(screen.getByText("C3 (B3)")).toBeTruthy();
+    // ⚠️ NEGATIVE ASSERTION, KEPT HONEST. This must fail if the cap is lifted,
+    // so it is paired with the "+1 more" count below AND written in the SAME
+    // rendered form as the two positives above — a query for a string the card
+    // can no longer emit in any state would pass vacuously and guard nothing.
+    expect(screen.queryByText("C4 (B4)")).toBeNull();
     expect(screen.getByText("+1 more")).toBeTruthy();
   });
 
-  it("renders nothing when a creator is on no active campaigns", () => {
+  it("renders no deals block at all when a creator is on no active campaigns", () => {
     renderRoster({ creators: [creator({ id: "alice", name: "Alice" })] });
-    expect(screen.queryByText(/no active campaigns/i)).toBeNull();
+    // Hidden entirely, not a "No active campaigns" placeholder line
+    // (Jomar/Discord, 2026-08-10) — same empty-state treatment as About.
+    expect(screen.queryByText(/no active campaign/i)).toBeNull();
   });
 });
 
@@ -907,7 +925,7 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
     expect(screen.getByText("Logged today")).toBeInTheDocument();
   });
 
-  it("shows an amber 'Last update Nd ago' once stale (≥3 days)", () => {
+  it("marks a stale 'Last update Nd ago' with the WARNING token (≥3 days)", () => {
     const stale = new Date(Date.now() - 4 * 86_400_000).toISOString();
     renderRoster({
       creators: [
@@ -927,8 +945,10 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
     expect(chip.className).toMatch(/color-warning/);
   });
 
-  it("renders nothing when the creator has never posted", () => {
+  it("renders no freshness chip at all when the creator has never posted", () => {
     renderRoster();
+    // Hidden entirely, not a "No updates yet" placeholder line (Jomar/Discord,
+    // 2026-08-10) — same empty-state treatment as About and deals.
     expect(screen.queryByText(/no updates yet/i)).toBeNull();
   });
 });
@@ -938,14 +958,73 @@ describe("OrgCreatorsRoster · progress-log freshness", () => {
 /* -------------------------------------------------------------------------- */
 
 /**
- * Emerald is this roster's MONEY accent (the Total Paid DollarSign, the
- * earnings KPI). The retired brand table once gave the creator-name link an
- * emerald hover, so hovering a name read as a money affordance. Derived from
- * the RENDERED tree rather than the source string, so a comment mentioning
- * emerald can never satisfy (or trip) it.
+ * The MONEY accent is not a LINK accent.
+ *
+ * The retired brand table gave the creator-name link a money-coloured hover,
+ * so hovering a name read as a money affordance. Still guarded, still derived
+ * from the RENDERED tree (never from the source string, so prose about a hue
+ * can neither satisfy nor trip it) — but no longer phrased in Tailwind shades.
+ *
+ * REPLACED, not deleted, by the V2.1 conversion: the pair used to be literal
+ * `emerald` vs `blue-600`, and the assertions read
+ * `toMatch(/hover:text-blue-600/)` + `not.toMatch(/emerald/)`. Both classes are
+ * banned by the palette ratchet (__tests__/design/no-hardcoded-palette.test.ts),
+ * so leaving them here would have made two guards contradict each other. The
+ * tokens now carry the same two meanings — `--link` is action/selection/focus/
+ * links, `--color-success` is money — and the MONEY token is discovered from
+ * the tree rather than restated, so renaming it fails this instead of quietly
+ * making it vacuous.
  */
-describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", () => {
-  it("the creator-name link uses the shared blue link hover, never emerald", () => {
+const MONEY_TOKEN = "--color-success";
+const LINK_TOKEN = "--link";
+
+describe("OrgCreatorsRoster · the money accent is not a link accent", () => {
+  it("the money token really is on the money affordance (the guard is not vacuous)", () => {
+    /* REPLACED, not deleted (2026-08, the token-cleanup lane). This used to
+       assert that EVERY element carrying `--color-success` sits inside the
+       Total Paid line. That was only ever true because the default fixture
+       renders no `latestEntry`: `--color-success` is the spec's `ok` token and
+       the spec spends it on "posted / paid", so the freshness chip's "Logged
+       today" dot is a second, legitimate carrier — it was a raw
+       `bg-emerald-500` when the old assertion was written, which is exactly
+       the frozen hue the palette ratchet exists to remove.
+
+       So the fixture below now DOES render a today-entry, and the rule is
+       stated as what it always meant: money marks are not INTERACTIVE. The
+       defect this describe-block exists for was a creator-name link with a
+       money-coloured hover — "hovering a name read as a money affordance" —
+       which is about anchors and buttons, not about every span on the card. */
+    const today = new Date().toISOString().slice(0, 10);
+    const { container } = renderRoster({
+      creators: sample().map((c) => ({
+        ...c,
+        latestEntry: {
+          authorRole: "MEMBER" as const,
+          entryDate: `${today}T00:00:00.000Z`,
+          bodyPreview: "Posted a reel",
+        },
+      })),
+    });
+    // The chip really is on screen, so the widened fixture is not a no-op.
+    expect(screen.getAllByText("Logged today").length).toBeGreaterThan(0);
+
+    const moneyMarked = Array.from(
+      container.querySelectorAll<HTMLElement>("*"),
+    ).filter((el) => el.getAttribute("class")?.includes(MONEY_TOKEN));
+    expect(moneyMarked.length).toBeGreaterThan(0);
+
+    // Non-vacuous: at least one carrier IS the Total Paid figure.
+    expect(
+      moneyMarked.some((el) => /paid/i.test(el.closest("p")?.textContent ?? "")),
+    ).toBe(true);
+
+    // …and not one of them is something you can click.
+    for (const el of moneyMarked) {
+      expect(el.closest("a, button")).toBeNull();
+    }
+  });
+
+  it("the creator-name link uses the LINK token, never the money one", () => {
     renderRoster();
     const nameLink = screen.getByRole("link", { name: "Alice" });
     expect(nameLink.getAttribute("href")).toBe("/brand/creators/alice");
@@ -954,7 +1033,7 @@ describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", 
     expect(nameLink.className).not.toMatch(/emerald/);
   });
 
-  it("NO anchor anywhere in the roster carries an emerald class", () => {
+  it("NO anchor anywhere in the roster carries the money token", () => {
     renderRoster({
       creators: sample().map((c) => ({
         ...c,
@@ -965,7 +1044,7 @@ describe("OrgCreatorsRoster · emerald is the money accent, not a link accent", 
     const anchors = Array.from(document.querySelectorAll("a"));
     expect(
       anchors
-        .filter((a) => /emerald/.test(a.className))
+        .filter((a) => a.className.includes(MONEY_TOKEN))
         .map((a) => a.getAttribute("href") ?? a.textContent ?? "?"),
     ).toEqual([]);
     // The walker itself must not be vacuous — there ARE anchors to check.

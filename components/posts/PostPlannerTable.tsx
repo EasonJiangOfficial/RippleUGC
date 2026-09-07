@@ -45,6 +45,7 @@ import {
   Type as TypeIcon,
   CalendarDays,
   Search,
+  AlertTriangle,
   Inbox,
   Image as ImageIcon,
   Layers,
@@ -60,7 +61,7 @@ import {
   readPlannerSortMode,
   writePlannerSortMode,
 } from "@/lib/planner/post-sort";
-import { Card } from "@/components/shadcn/card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
@@ -88,6 +89,12 @@ import {
 } from "@/lib/planner/creative-phase";
 import { PHASE_PILL_STYLES } from "@/components/posts/phase-pill-styles";
 import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
+import { PlannerColumnHeaders } from "@/components/posts/PlannerColumnHeaders";
+import { BoostedMark } from "@/components/posts/BoostedMark";
+import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
+import { stampPremiumRail } from "@/lib/plan/publish-routing";
+import { PlanRefusalNotice } from "@/components/plan/PlanRefusalNotice";
+import { planRefusalAction, type PlanRefusalAction } from "@/lib/plan/refusal-action";
 import {
   isPhaseExpanded,
   isBrandExpanded,
@@ -121,6 +128,7 @@ import {
 } from "@/lib/planner/sections";
 import {
   buildDateSections,
+  PLANNER_DATE_SECTION_LABELS,
   type PlannerDateSection,
 } from "@/lib/planner/date-sections";
 import {
@@ -147,6 +155,7 @@ import {
   seedCampaignIdForAddRow,
 } from "@/lib/planner/add-row-slot";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
+import { boostedFreezeLockReason } from "@/lib/scheduling/lead-time";
 import { PLANNER_UNDO_MS } from "@/lib/planner/deferred-delete";
 import { usePlannerDeferredDelete } from "@/lib/hooks/usePlannerDeferredDelete";
 import { PlannerUndoSnackbar } from "@/components/posts/PlannerUndoSnackbar";
@@ -209,6 +218,25 @@ interface ApiCampaign {
    * "Awaiting video" chip's tooltip to the auto-fill hint.
    */
   driveWatchFolder?: { isActive: boolean } | null;
+  /**
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? (owner, 2026-08-14). GET /api/campaigns
+   * spreads the raw Prisma row, which already carries `fulfilment` — see the
+   * identical field on `Campaign` in app/posts/create/page.tsx and
+   * `ComposerCampaign` in NewVideoComposer.tsx. Drives the per-row
+   * `BoostedMark`. Absent/stale payload ⇒ treated as NOT boosted, the
+   * fail-safe direction.
+   */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * Picked as Boosted, awaiting the partner call: `fulfilment` is still NORMAL
+   * and nothing has been charged. Read through `isPartnerRailCampaign`, never
+   * compared here.
+   */
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 interface ApiTarget {
@@ -222,6 +250,15 @@ interface ApiPost {
   /** Server-default NOT_STARTED — see prisma/schema.prisma CreativePhase. */
   creativePhase: string;
   editorState?: string;
+  /**
+   * Derived by `GET /api/posts`: this row has a LIVE `EditRequest`
+   * (AVAILABLE or CLAIMED). The Plan flow sends clips off from its clips step,
+   * before the caption, platform and schedule steps are answered, and a
+   * hand-off to Ripple's editor pool leaves `creativePhase` alone — so without
+   * this the row of an abandoned Plan flow was silent about the 4 EDIT credits
+   * it had already cost.
+   */
+  atEditors?: boolean;
   /** Creator approved the edit while still in FEEDBACK. */
   footageApprovedAt?: string | null;
   /**
@@ -279,7 +316,27 @@ interface ApiPost {
    * switch) and when the planner is being read under "View as".
    */
   reviewLink?: ReviewLinkSurface | null;
+  /**
+   * The row's RESOLVED rail (`ScheduledPost.premiumRail`), not its campaign's
+   * fulfilment. `GET /api/posts` uses `include:`, so the column already rode the
+   * wire; the row simply never read it. Drives the boosted change freeze on the
+   * X icon — see `boostedFreezeLockReason`.
+   *
+   * `null`/absent means "never chose", which follows the campaign: the
+   * `stampPremiumRail` contract, resolved for display by `rowBoostedFor`.
+   */
+  premiumRail?: boolean | null;
 }
+
+/**
+ * The two fields a row's BOOSTED display resolves from: its deal (the gate)
+ * and its own stamped rail (the choice). Structural, so a raw wire row, an
+ * `ApiPost` and a fixture all satisfy it without a cast.
+ */
+type RowRailSource = {
+  readonly campaignId?: string | null;
+  readonly premiumRail?: boolean | null;
+};
 
 function formatScheduled(iso: string): string {
   try {
@@ -367,11 +424,25 @@ export function PostPlannerTable({
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
   const [posts, setPosts] = useState<ApiPost[]>([]);
+  // A FAILED LOAD IS NOT AN EMPTY PLANNER. The poll used to `return` silently
+  // on a non-ok response, leaving `posts` at [] — so a 500 from /api/posts
+  // rendered "Nothing planned yet" over a planner holding thousands of rows.
+  // The owner hit exactly that and reasonably read it as a design problem.
+  const [loadFailed, setLoadFailed] = useState(false);
   // Rows the server's window could not return (`X-Ripple-Planner-Hidden`).
   // A silent truncation is what made a capacity limit look like a wrong
   // scheduled count; the planner says so out loud now.
   const [hiddenPostCount, setHiddenPostCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  /**
+   * The last plan/trial/accounts-gate refusal from `POST /api/posts/draft`,
+   * plus the route it earns. Held rather than toasted — see the panel's own
+   * note in the render, and `lib/plan/refusal-action.ts` for the decision.
+   */
+  const [planRefusal, setPlanRefusal] = useState<{
+    readonly message: string;
+    readonly action: PlanRefusalAction | null;
+  } | null>(null);
   const [query, setQuery] = useState("");
   // Row sort mode. Init to the SSR-safe default and hydrate from localStorage on
   // mount (so server + first client render match — no hydration mismatch).
@@ -472,6 +543,12 @@ export function PostPlannerTable({
    * while its draft is being created — prevents double-clicks from
    * minting two draft rows when the user impatiently re-clicks.
    */
+  /**
+   * Monotonic per-press counter, used ONLY to salt the in-flight key on the
+   * slot-exhaustion path (see `dedupeSalt` on `createDraftPost`). A ref, not
+   * state: it must not trigger a render, and it must survive one.
+   */
+  const addPressSeqRef = useRef(0);
   const [pendingAdds, setPendingAdds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -583,10 +660,17 @@ export function PostPlannerTable({
         fetch("/api/campaigns"),
         fetch("/api/posts"),
       ]);
-      if (!campaignsRes.ok || !postsRes.ok) return;
+      if (!campaignsRes.ok || !postsRes.ok) {
+        // Only claim failure for THIS poll if it is still the current one, and
+        // never wipe rows already on screen — a transient blip mid-session
+        // should leave the planner usable and let the next poll recover.
+        if (mySeq === fetchSeq.current) setLoadFailed(true);
+        return;
+      }
       const campaignsData = (await campaignsRes.json()) as ApiCampaign[];
       const postsData = (await postsRes.json()) as ApiPost[];
       if (mySeq !== fetchSeq.current) return;
+      setLoadFailed(false);
       // `headers?.` — a Response is guaranteed to have them, a hand-rolled
       // fetch stub in a component test is not, and a missing header must read
       // as "nothing hidden" rather than throw inside the poll.
@@ -650,6 +734,17 @@ export function PostPlannerTable({
     } catch (err) {
       // eslint-disable-next-line no-console
       console.warn("[planner-table] data fetch failed:", err);
+      // SAME VERDICT AS THE `!ok` BRANCH ABOVE, AND FOR THE SAME REASON.
+      // A failed load is not an empty planner — but only the non-ok response
+      // said so. Offline, a DNS failure, an aborted request or a body that is
+      // not JSON all land HERE, and this branch only logged: `posts` stayed
+      // `[]` and the creator with 140 rows read "Nothing planned yet" and was
+      // invited to re-create work that already exists.
+      //
+      // Guarded on `mySeq` exactly like the branch above, so a stale poll
+      // cannot mark the current one failed; and `posts` is left alone, so a
+      // blip mid-session leaves the rows on screen and the next poll recovers.
+      if (mySeq === fetchSeq.current) setLoadFailed(true);
     } finally {
       if (mySeq === fetchSeq.current) setIsLoading(false);
     }
@@ -830,6 +925,50 @@ export function PostPlannerTable({
   );
 
   /**
+   * ⛳ IS THIS ROW'S CAMPAIGN BOOSTED? (owner, 2026-08-14 — "the boosted ones
+   * should look different"). Same lookup source as the callbacks above, so a
+   * row can never disagree with its own campaign about its fulfilment.
+   * False for a placeholder/unattached row — renders no mark, matching
+   * `campaignNameFor`.
+   */
+  const campaignBoostedFor = useCallback(
+    (campaignId: string | null | undefined): boolean => {
+      if (!campaignId) return false;
+      const campaign = campaigns.find((c) => c.id === campaignId);
+      // ⛳ PENDING COUNTS. Owner, 2026-08-27: *"rows with boosted campaigns on
+      // the post planner need the boosted tag too"*. This tested
+      // `fulfilment === "BOOSTED"` directly, so a deal picked as Boosted and
+      // waiting on its partner call showed no mark — `fulfilment` stays NORMAL
+      // until the charge lands.
+      //
+      // `isPartnerRailCampaign` is the one definition of "on the partner rail",
+      // pending included. Re-spelling the check locally is exactly how five
+      // separate surfaces ended up disagreeing about the same deal.
+      return campaign ? isPartnerRailCampaign(campaign) : false;
+    },
+    [campaigns],
+  );
+
+  /**
+   * ⛳ IS THIS ROW BOOSTED? The deal only GATES; the row CHOOSES. A single
+   * post and a Drive folder each pick their own rail, so a normal post
+   * (`premiumRail: false`) can sit on a boosted deal.
+   *
+   * The badge and the row tint used to read `campaignBoostedFor` alone, so
+   * such a row wore a BOOSTED pill next to a live delete X: the badge was
+   * lying, and it read as the boosted delete freeze being broken.
+   *
+   * `stampPremiumRail` is the SAME resolution the API and the worker stamp
+   * with, so the pill cannot disagree with the rail the row was written on:
+   * the campaign gates, the row chooses, and absent follows the campaign.
+   */
+  const rowBoostedFor = useCallback(
+    (post: RowRailSource): boolean =>
+      stampPremiumRail(campaignBoostedFor(post.campaignId), post.premiumRail),
+    [campaignBoostedFor],
+  );
+
+  /**
    * Campaign ORG for a row. Scopes the send-clips gate to the same org the
    * server HAND_OFF scopes it to, so an editor assigned in another community
    * can no longer light the button up on this brand's row and then 403.
@@ -934,6 +1073,16 @@ export function PostPlannerTable({
    */
   const handleRowDeleteRequest = useCallback(
     (post: ApiPost) => {
+      // ⛳ THE BOOSTED CHANGE FREEZE. Placed on the shared entry point rather
+      // than the X icon alone: this delete is OPTIMISTIC (the row is pulled from
+      // local state before the request is even sent), so a frozen row would
+      // vanish, come back 409, and snap back. `DELETE /api/posts/[id]` is still
+      // the authority; this only keeps the planner honest about it.
+      const frozen = boostedFreezeLockReason(post);
+      if (frozen) {
+        toast.error(frozen);
+        return;
+      }
       const action = deleteActionFor({
         postId: post.id,
         status: post.status,
@@ -953,7 +1102,7 @@ export function PostPlannerTable({
           return;
       }
     },
-    [handleDeletePost],
+    [handleDeletePost, toast],
   );
 
   // ─── FIX 4 — Drag and drop ──────────────────────────────────────────────
@@ -1728,6 +1877,8 @@ export function PostPlannerTable({
       slotIndex: number,
       creativePhase?: CreativePhase,
       openAfterCreate?: boolean,
+      /** See `dedupeSalt` on `createDraftPost` — the slot-exhaustion path. */
+      dedupeSalt?: string,
     ) => Promise<void>
   >(async () => {});
 
@@ -1976,6 +2127,22 @@ export function PostPlannerTable({
        * there would make clicking a row look broken.
        */
       openAfterCreate = false,
+      /**
+       * Extra discriminator for the in-flight key, for the ONE case where the
+       * resolved timestamp is not unique per press.
+       *
+       * `nextAddRowSlot` searches 09:00-23:00 across a 14-day lookahead and,
+       * when every slot is taken, deliberately falls back to today 23:00 —
+       * its docblock accepts a duplicate timestamp because it wants
+       * "press the button, get a row" to be UNCONDITIONALLY true. But the key
+       * below is built from that timestamp, so on exactly that path two
+       * presses compute the same key and the second is swallowed as a
+       * double-click. That silently breaks the guarantee the module states.
+       * Found by a Codex review; low severity (it needs all 210 searched slots
+       * occupied) but it is a real contradiction, so the caller passes a
+       * per-press value there and only there.
+       */
+      dedupeSalt?: string,
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -1995,7 +2162,7 @@ export function PostPlannerTable({
       // press, so consecutive adds get distinct keys and both land. A genuine
       // double-fire within one render still computes the same time, so it is
       // still de-duped — which is what this guard was actually for.
-      const addKey = `${campaignId}:${slotIndex}:${scheduledAtIso}`;
+      const addKey = `${campaignId}:${slotIndex}:${scheduledAtIso}${dedupeSalt ? `:${dedupeSalt}` : ""}`;
       if (pendingAdds.has(addKey)) {
         return;
       }
@@ -2054,7 +2221,17 @@ export function PostPlannerTable({
             (body as { error: string }).error.trim()
               ? (body as { error: string }).error
               : "Couldn't add a video.";
-          toast.error(serverMessage);
+          // ⛳ THE ONLY PLACE THE PANEL BELOW CAN BE RAISED. `setPlanRefusal`
+          // was called with `null` and nothing else, so the persistent
+          // refusal panel — the whole point of holding this as state — could
+          // never render. A plan-gated or account-gated creator got the same
+          // 4-second toast with nothing to press that the panel was built to
+          // replace. Same decision function as the composer and the accounts
+          // screen: a refusal that names no route still keeps its toast,
+          // because a panel with no exit is a worse dead end.
+          const action = planRefusalAction(body);
+          if (action) setPlanRefusal({ message: serverMessage, action });
+          else toast.error(serverMessage);
           return;
         }
 
@@ -2062,6 +2239,8 @@ export function PostPlannerTable({
         if (realPost === null) {
           throw new Error("Draft-post API returned an empty/invalid body");
         }
+        // A row landed, so whatever the last refusal was, it no longer holds.
+        setPlanRefusal(null);
 
         // 3. Replace the placeholder with the canonical server row. We
         //    swap-in-place (not append) so the table doesn't reorder
@@ -2241,6 +2420,9 @@ export function PostPlannerTable({
         // closed is what makes a run of clicks lay out a week instead of a
         // click-close-click-close chore.
         false,
+        // Only when the slot search was exhausted does the timestamp repeat,
+        // and only then does the key need a per-press discriminator.
+        slot.exhausted ? String(++addPressSeqRef.current) : undefined,
       );
     },
     [today, posts, addRowCampaignId],
@@ -2248,9 +2430,26 @@ export function PostPlannerTable({
 
 
   if (isLoading) {
+    /* Loads INTO the planner's chrome, not in front of it. This used to be a
+       bare 40vh centred loader, so the first paint after a load was: a tall
+       empty plate, then the whole grid arriving at once — and with the empty
+       state now being the grid itself (see the `planner-empty-grid` branch
+       below), that plate was the last remaining "placeholder then planner"
+       flash on this surface. Rendering the same column-header strip the loaded
+       planner uses means the headers are already in place when the rows land;
+       only the rows appear.
+
+       Still the shared RippleLoader — there is no second spinner here, and
+       `animate-spin` is banned repo-wide (__tests__/design/no-animate-spin). */
     return (
-      <div className="relative flex h-[40vh] items-center justify-center">
-        <RippleLoader variant="drop" className="absolute" />
+      <div className="space-y-4" data-testid="planner-loading">
+        <div className="pl-5 pb-2">
+          <PlannerColumnHeaders />
+        </div>
+        <div className="relative flex h-[32vh] items-center justify-center">
+          <RippleLoader variant="drop" className="absolute" />
+          <span className="sr-only">Loading your planner</span>
+        </div>
       </div>
     );
   }
@@ -2269,6 +2468,16 @@ export function PostPlannerTable({
       }}
     >
     <div className="space-y-4">
+      {/* ⛳ A PLAN REFUSAL IS A WALL, NOT A TOAST. Held above the toolbar so it
+          outlives the 4 seconds a toast got, and carrying the route the server
+          named (`nextHref`) or the upgrade path `upgradeRequired` implies. */}
+      {planRefusal && (
+        <PlanRefusalNotice
+          testId="planner-plan-refusal"
+          title={planRefusal.message}
+          action={planRefusal.action}
+        />
+      )}
       {/* One toolbar line: search · [group & sort & view ▾] · count. */}
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         {/* Full-width on its own line below sm. As a flex-1 sibling it lost
@@ -2313,12 +2522,13 @@ export function PostPlannerTable({
             onSortModeChange={handleSortModeChange}
           />
         </div>
-        <div className="text-xs text-themed-dim whitespace-nowrap">
+        {/* Figure readout — the data voice: mono, micro caps, tabular. */}
+        <div className="text-micro font-mono uppercase nums text-themed-dim whitespace-nowrap">
           {totalVisiblePosts} posts
           {hiddenPostCount > 0 && (
             <span
               className="ml-1 text-themed-muted"
-              title="This board is at its display limit. Older finished posts are hidden — everything still in production is shown."
+              title="This board is at its display limit. Older finished posts are hidden; everything still in production is shown."
             >
               · {hiddenPostCount} older hidden
             </span>
@@ -2327,12 +2537,11 @@ export function PostPlannerTable({
       </div>
 
       {query.trim() && sections.length === 0 && (
-        <Card className="p-12 text-center">
-          <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
-          <p className="text-lg text-themed-muted">
-            No posts match your search.
-          </p>
-        </Card>
+        <EmptyState
+          icon={Inbox}
+          title="No matches"
+          description="No posts match your search."
+        />
       )}
 
       {/* ── FLAT (default): light date headings over one ungrouped list ── */}
@@ -2370,6 +2579,7 @@ export function PostPlannerTable({
                   }
                   brandColor={campaignColorFor(post.campaignId)}
                   campaignName={campaignNameFor(post.campaignId)}
+                  rowBoosted={rowBoostedFor(post)}
                   brandId={campaignBrandIdFor(post.campaignId)}
                   isPlaceholder={isPlaceholderRow(post.id)}
                   onDeleteRequest={() =>
@@ -2419,24 +2629,105 @@ export function PostPlannerTable({
           );
         })}
 
-      {groupMode === "none" &&
+      {/* The load FAILED and we have nothing on screen. Distinct from an empty
+          planner and it must stay distinct: telling someone with 5,000 posts
+          that they have none is worse than telling them the request broke,
+          because it invites them to start re-creating work that already
+          exists. Only shown when there is genuinely nothing to render —
+          rows already on screen survive a blip and the next poll recovers. */}
+      {loadFailed && posts.length === 0 && (
+        <div data-testid="planner-load-failed">
+          <EmptyState
+            icon={AlertTriangle}
+            title="Couldn't load your planner"
+            description="This is a loading problem, not an empty planner. Your posts are safe. Retry, and if it keeps failing the server is returning an error."
+          />
+          <div className="mt-4 flex justify-center">
+            <button
+              type="button"
+              onClick={() => void fetchData()}
+              className="glass-button-primary px-3 py-2 text-body-sm font-medium"
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ⚠️ The opening of this branch — the negated load flag, the group-mode
+          check and the brace — is matched as a LITERAL, on ONE LINE, by
+          components/posts/__tests__/planner-load-failure-not-empty.test.ts,
+          which also uses it as the end marker when it slices the failed-load
+          branch above. Do not reflow those terms across lines: the guard stops
+          finding the branch it guards, and it fails pointing at itself rather
+          than at whatever broke. (The literal is deliberately not repeated in
+          this comment — two copies would make that slice end here instead.) */}
+      {!loadFailed && groupMode === "none" &&
+        /* The condition is "no UPCOMING section", NOT "no sections at all"
+           (#1281). buildDateSections drops empty buckets, and `posted` is
+           deliberately denied a footer — you cannot schedule into the past. So
+           a creator whose posts have ALL been published rendered exactly one
+           section, `posted`, with no footer on it and no empty-state below it:
+           no way to add a row anywhere on the page. Reported 2026-08-09 with
+           126 posted and nothing upcoming. */
         !dateSections.some((s) => s.key !== "posted") &&
         !query.trim() && (
-        <Card className="p-12 text-center">
-          <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
-          <p className="text-lg text-themed-muted mb-5">
-            {dateSections.length === 0
-              ? "Nothing planned yet."
-              : "Nothing coming up."}
-          </p>
-          {/* A dead end otherwise. The condition is "no UPCOMING section",
-              NOT "no sections at all": buildDateSections drops empty buckets,
-              and `posted` is deliberately denied a footer (you cannot schedule
-              into the past). So a creator whose posts have ALL been published
-              rendered exactly one section, `posted`, with no footer on it and
-              no empty-card fallback — no way to add a row anywhere on the
-              page. Reported 2026-08-09 with 126 posted and nothing upcoming. */}
-          <div className="max-w-xs mx-auto">
+        /* ── AN EMPTY PLANNER IS STILL A PLANNER ────────────────────────────
+           Owner 2026-08, verbatim: "for nothing scheduled yet i dont want a
+           placeholder i just want the people to see the post planner empty and
+           ready to add more rows."
+
+           This branch used to render `ui/EmptyState` — the display surface,
+           graticule and signal band — as a poster moment. That put a marketing
+           plate IN FRONT OF the planner: a new creator's first look at the tool
+           was an advert for it rather than the thing itself, and the grid they
+           were about to fill in was nowhere on screen.
+
+           So the empty state is now the planner's OWN chrome, rendered empty:
+           the same "Up next" section heading a populated planner opens with,
+           the same `PlannerColumnHeaders` strip `BrandTable` uses, and the same
+           `EmptyStatusRow` quick-add that every populated section carries in
+           its footer. Nothing here is a second, empty-only affordance — every
+           piece is the real one, which is the point: what you see empty is
+           exactly what you get once it fills.
+
+           The entry point is NOT removed, only folded in: the quick-add is a
+           BUTTON wired to POST /api/posts/draft (`handleAddToPhase`), so it
+           creates the first row in place rather than linking away.
+
+           "Up next" is read from PLANNER_DATE_SECTION_LABELS rather than
+           re-typed, because that is genuinely where the row this button creates
+           lands (a new draft is scheduled ahead — see placeholderScheduledAt).
+
+           ⚠️ Guarded by __tests__/components/EmptyStatusRow.test.ts and
+           components/posts/__tests__/planner-load-failure-not-empty.test.ts,
+           which slice this file from the `planner-empty-grid` test id. */
+        <section
+          data-testid="planner-empty-grid"
+          aria-labelledby="planner-empty-section"
+        >
+          {/* Deliberately NOT a <button>: the real DateSection heading is a
+              collapse toggle, and a toggle over zero rows is a control that
+              does nothing. Same type, same rhythm, same hairline rule — minus
+              the affordance that would lie. */}
+          <div
+            id="planner-empty-section"
+            className="w-full flex items-center gap-2 py-2 px-1 -mx-1"
+          >
+            {/* Holds the 3.5 chevron's width so the label sits on the same
+                x-position it will once there are rows to collapse. */}
+            <span className="w-3.5 shrink-0" aria-hidden />
+            <span className="text-micro font-mono uppercase text-themed-muted">
+              {PLANNER_DATE_SECTION_LABELS.upNext}
+            </span>
+            <span className="text-micro font-mono nums text-themed-dim">0</span>
+            <div className="flex-1 h-px bg-[var(--hairline)] ml-1" />
+          </div>
+
+          {/* pl-5 matches DateSection's expanded body, so the headers and the
+              add-row sit exactly where real rows will. */}
+          <div className="pl-5 pb-2 space-y-2">
+            <PlannerColumnHeaders />
             <EmptyStatusRow
               phase="NOT_STARTED"
               variant="empty"
@@ -2447,7 +2738,7 @@ export function PostPlannerTable({
               onAdd={() => handleAddToPhase("NOT_STARTED")}
             />
           </div>
-        </Card>
+        </section>
       )}
 
       {/* ── PHASE grouping (opt-in): the original two-level view ───────── */}
@@ -2503,6 +2794,7 @@ export function PostPlannerTable({
                     pendingPhase={pendingPhase}
                     onDeleteRequest={handleRowDeleteRequest}
                     campaignNameFor={campaignNameFor}
+                    rowBoostedFor={rowBoostedFor}
                     campaignBrandIdFor={campaignBrandIdFor}
                     isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
                     onToggleShowAll={() =>
@@ -2594,7 +2886,9 @@ function PhaseSection({
     <section
       aria-labelledby={`phase-${phase}`}
       ref={setNodeRef}
-      className={`rounded-xl transition-colors ${
+      /* Drop target = the selection language: `--sel` tint plus a 1px accent
+         edge. No ring-offset halo — depth here is a border, not a glow. */
+      className={`transition-colors duration-state ease-state ${
         isDropHighlight
           ? "ring-2 ring-[color-mix(in_srgb,var(--color-primary)_60%,transparent)] ring-offset-2 ring-offset-transparent bg-[color-mix(in_srgb,var(--color-primary)_4%,transparent)]]"
           : ""
@@ -2615,12 +2909,17 @@ function PhaseSection({
         >
           <ChevronRight className="w-4 h-4" />
         </motion.span>
+        {/* Tag, not pill: 2px radius (the <24px-tall exception), 1px
+            current-colour border, transparent fill. `pill.className` still
+            supplies the per-phase tint — see the report note about
+            lib/planner/creative-phase.ts sitting outside Tailwind's content
+            globs. */}
         <span
-          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${pill.className}`}
+          className={`inline-flex items-center px-2 py-0.5 rounded-sm text-micro ${pill.className}`}
         >
           {pill.label}
         </span>
-        <span className="text-xs text-themed-dim">
+        <span className="text-micro nums text-themed-dim">
           {totalPosts} {totalPosts === 1 ? "post" : "posts"}
         </span>
         <div className="flex-1 h-px bg-[var(--surface-secondary)] ml-2" />
@@ -2702,12 +3001,12 @@ function DateSection({
         <span className="text-[11px] font-medium uppercase tracking-wider text-themed-muted">
           {section.label}
         </span>
-        <span className="text-[11px] tabular-nums text-themed-dim">
+        <span className="text-micro font-mono nums text-themed-dim">
           {section.totalPosts}
         </span>
         <div className="flex-1 h-px bg-[var(--glass-border)] ml-1" />
         {!expanded && (
-          <span className="text-[11px] font-medium text-themed-dim group-hover:text-themed-muted">
+          <span className="text-micro font-mono uppercase text-themed-dim group-hover:text-themed-muted">
             Expand
           </span>
         )}
@@ -2764,6 +3063,10 @@ interface BrandTableProps {
   /** Same campaign-name lookup the flat view uses — a brand can hold several
    *  campaigns, so the group header's `brand.label` alone doesn't say which. */
   campaignNameFor: (campaignId: string | null | undefined) => string | null;
+  /** ⛳ Boosted lookup. A brand group can hold a MIX of boosted and normal
+   *  deals AND a mix of rails inside ONE deal, so this is resolved per row
+   *  from the row's own stamped rail, never on the group or the deal. */
+  rowBoostedFor: (post: RowRailSource) => boolean;
   /** Campaign org lookup — scopes the row's send-clips gate. */
   campaignBrandIdFor: (campaignId: string | null | undefined) => string | null;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
@@ -2785,6 +3088,7 @@ function BrandTable({
   onScheduleChange,
   onFootageUpdate,
   campaignNameFor,
+  rowBoostedFor,
   campaignBrandIdFor,
   pendingPhase,
   onDeleteRequest,
@@ -2806,17 +3110,19 @@ function BrandTable({
         >
           <ChevronRight className="w-3.5 h-3.5" />
         </motion.span>
+        {/* Brand identity keeps its own colour (data, not palette): a 7px
+            square mark in the brand hue plus a micro-caps mono label. */}
         <span
-          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium text-themed-muted"
+          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-micro font-mono uppercase text-themed-muted"
           style={{ backgroundColor: `${brand.color}1A` }}
         >
           <span
-            className="w-1.5 h-1.5 rounded-full"
+            className="w-[7px] h-[7px] shrink-0"
             style={{ backgroundColor: brand.color }}
           />
           {brand.label}
         </span>
-        <span className="text-[10px] text-themed-dim">{brand.posts.length}</span>
+        <span className="text-micro font-mono nums text-themed-dim">{brand.posts.length}</span>
       </button>
 
       <AnimatePresence initial={false}>
@@ -2829,24 +3135,11 @@ function BrandTable({
             className="overflow-hidden"
           >
             <div className="space-y-2">
-              {/* Column headers — match the per-row block grid so labels
-                  line up over their cells. The 44px first column aligns
-                  with the thumbnail tile inside each block-card. */}
-              <div className="hidden sm:grid grid-cols-[44px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
-                <div />
-                <div className="flex items-center gap-1">
-                  <TypeIcon className="w-3 h-3" />
-                  Name
-                </div>
-                <div className="flex items-center gap-1">
-                  <Layers className="w-3 h-3" />
-                  Phase
-                </div>
-                <div className="flex items-center gap-1">
-                  <CalendarDays className="w-3 h-3" />
-                  Date
-                </div>
-              </div>
+              {/* Column headers — match the per-row block grid so labels line
+                  up over their cells. Shared with the EMPTY planner via
+                  components/posts/PlannerColumnHeaders so the two can never
+                  drift into labelling different columns. */}
+              <PlannerColumnHeaders />
 
               {(() => {
                 // FIX 3 — slice to first ROW_LIMIT_PER_BRAND real rows
@@ -2867,6 +3160,7 @@ function BrandTable({
                     onFootageUpdate={(patch) => onFootageUpdate(post.id, patch)}
                     brandColor={brand.color}
                     campaignName={campaignNameFor(post.campaignId)}
+                    rowBoosted={rowBoostedFor(post)}
                     brandId={campaignBrandIdFor(post.campaignId)}
                     isPlaceholder={isPlaceholderRow(post.id)}
                     onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
@@ -2932,6 +3226,13 @@ interface RowProps {
   readonly campaignName: string | null;
   /** The post's campaign org — scopes the row's send-clips gate. */
   readonly brandId?: string | null;
+  /**
+   * ⛳ IS THIS ROW BOOSTED? (owner, 2026-08-14 — "the boosted ones should look
+   * different"). Renders `BoostedMark` beside the campaign tag and tints the
+   * row. The ROW'S resolved rail, not its deal's fulfilment: see
+   * `rowBoostedFor`.
+   */
+  readonly rowBoosted: boolean;
   /**
    * Synthetic placeholder row generated from a campaign's dailyVideos
    * quota — not a real ScheduledPost. Renders with a muted, dashed-border
@@ -3019,6 +3320,7 @@ function Row({
   onFootageUpdate,
   brandColor,
   campaignName,
+  rowBoosted,
   brandId,
   isPlaceholder,
   onDeleteRequest,
@@ -3061,6 +3363,10 @@ function Row({
       status: post.status,
       creativePhase: post.creativePhase,
     }) !== "hidden";
+  // ⛳ Boosted change freeze — the row is with the partner, so the X is dead.
+  // Same predicate the DELETE route uses, read from the row's own resolved
+  // rail; placeholder rows are synthetic and have neither field.
+  const boostedDeleteLock = isPlaceholder ? null : boostedFreezeLockReason(post);
 
   // Whether the DATE cell offers the inline calendar. Mirrors the PATCH
   // route's own `editableStatuses`, so the affordance can never appear on a
@@ -3100,7 +3406,18 @@ function Row({
       className={`group relative grid grid-cols-[28px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-1 sm:grid-cols-[28px_minmax(0,3fr)_minmax(110px,1fr)_minmax(130px,165px)] sm:gap-3 px-2.5 py-2 text-xs items-center transition-colors border-b ${
         isPlaceholder
           ? "border-dashed border-themed bg-transparent text-themed-muted hover:bg-[var(--surface-hover)] cursor-pointer"
-          : `border-themed bg-[var(--surface)] hover:bg-[var(--surface-hover)] ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
+          : `border-themed ${
+              // ⛳ A BOOSTED ROW IS A DIFFERENT KIND OF ROW (owner, 2026-08-14:
+              // "when a creator shows boosted it should change the color, or
+              // show some kind of effect"). A tag alone made it a LABELLED
+              // version of the same thing; a tinted ground makes the boosted
+              // rows a visibly separate population on the board. It is never
+              // the only signal — the mark on the title line carries the same
+              // fact in shape and in words.
+              rowBoosted
+                ? "bg-[color-mix(in_srgb,var(--color-primary)_6%,var(--surface))] hover:bg-[color-mix(in_srgb,var(--color-primary)_11%,var(--surface))]"
+                : "bg-[var(--surface)] hover:bg-[var(--surface-hover)]"
+            } ${dragEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`
       } ${isDragging ? "overlay-shadow rounded-md border-b-0" : ""}`}
     >
       {/* Drag-handle visual cue. The actual drag listeners live on the
@@ -3125,8 +3442,11 @@ function Row({
               ? "Dismiss this placeholder slot"
               : "Delete this post"
           }
+          disabled={boostedDeleteLock !== null}
+          title={boostedDeleteLock ?? undefined}
           onClick={(e) => {
             e.stopPropagation();
+            if (boostedDeleteLock) return;
             onDeleteRequest();
           }}
           onKeyDown={(e) => {
@@ -3134,7 +3454,7 @@ function Row({
             // user activates the icon with Enter / Space.
             if (e.key === "Enter" || e.key === " ") e.stopPropagation();
           }}
-          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] transition-opacity"
+          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] transition-opacity disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-themed-dim disabled:group-hover:opacity-60"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -3154,19 +3474,48 @@ function Row({
         )}
       </div>
 
-      <div role="cell" className="col-span-2 sm:col-span-1 min-w-0">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onClick();
-          }}
-          className={`text-left w-full truncate rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] ${
-            isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
-          }`}
-        >
-          {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
-        </button>
+      {/* ⛳ THE BOOSTED MARK IS A CELL-LEVEL CHILD, NOT A TITLE-LINE ONE
+          (owner, 2026-08-31: "these are not centered vertically").
+
+          THE REAL CAUSE, because it is not what it looks like: the mark and
+          the phase pill are NOT in one container at all. The mark sat at the
+          end of the TITLE LINE inside this cell, and the phase pill lives in
+          the NEXT grid column. This cell is two lines tall (title + the
+          campaign tag under it) while the phase cell is one, and the row grid
+          is `items-center` — so each cell is centred on the row independently:
+          the pill landed on the row's centre line, the mark on the title's,
+          exactly half the campaign-tag line apart (measured: 336.5 vs 344.5).
+          Nothing was the wrong SIZE; they simply had two different centres.
+
+          So the mark becomes a direct flex child of the cell, and the cell
+          centres its children. Its centre is now the cell's centre, which IS
+          the phase pill's centre — and it stays that way if either badge
+          changes height, or if the campaign tag / Drive marker lines below
+          appear or disappear.
+
+          Horizontal position is unchanged: the title button was already
+          `flex-1`, so the mark was already pinned to this cell's right edge.
+          `shrink-0` so a long title can never squeeze it out. One shared mark
+          — see components/posts/BoostedMark.tsx. */}
+      <div
+        role="cell"
+        className="col-span-2 sm:col-span-1 flex min-w-0 items-center gap-1.5"
+      >
+        <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClick();
+            }}
+            className={`text-left min-w-0 flex-1 truncate rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--background)] ${
+              isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
+            }`}
+          >
+            {isPlaceholder ? "Click to fill slot" : rowTitle(post)}
+          </button>
+        </div>
         {/* Campaign tag — owner, 2026-08-12: "put back the tag of what
             campaign the vid belongs to". A colour stripe alone isn't
             identity on a board with several campaigns; this reuses the same
@@ -3186,6 +3535,10 @@ function Row({
               style={{ backgroundColor: brandColor }}
             />
             <span className="truncate">{campaignName}</span>
+            {/* The boosted mark used to live HERE and moved to the title line
+                above (2026-08-15) — see the comment there. This tag is the
+                campaign's IDENTITY; the rail is not an identity, and stacking
+                both in one 11px line meant whichever came second lost. */}
           </span>
         )}
         {/* Owner 2026-08-02: "attach video shouldn't be on the row". The row
@@ -3201,7 +3554,7 @@ function Row({
             filling a planned slot. */}
         {filledFromDrive && (
           <span
-            className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-themed-dim"
+            className="mt-0.5 inline-flex items-center gap-1 text-micro font-mono uppercase text-themed-dim"
             title="This video was added automatically from your Drive folder"
             data-testid="filled-from-drive-marker"
           >
@@ -3240,6 +3593,10 @@ function Row({
             className="mt-0.5 max-w-full"
           />
         )}
+        </div>
+        {rowBoosted && !isPlaceholder && (
+          <BoostedMark className="shrink-0" />
+        )}
       </div>
 
       <div
@@ -3272,7 +3629,7 @@ function Row({
               its opacity animates) so hovering never reflows the row. */}
           <span
             data-testid="phase-pill"
-            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[10px] font-medium ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] ${phasePill.className} ${
+            className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-sm text-micro ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] duration-state ease-state ${phasePill.className} ${
               phaseLocked
                 ? "opacity-60"
                 : "group-hover/phase:ring-current/50 group-focus-visible/phase:ring-current/50"
@@ -3289,19 +3646,33 @@ function Row({
         </StatusPicker>
         {!isPlaceholder ? (
           <>
+            {/* The row STATES the hold; it takes no footage decision. The
+                "Approve video" button that used to live here went on
+                2026-09-01 (owner: *"remove it from the row, you cant even
+                watch the video"*), and with it the last prop this needed
+                beyond the two video ids. `onFootageUpdate` is unchanged and
+                still serves the slide-out paths above. */}
             <FootageWorkflowActions
-              postId={post.id}
               creativePhase={phase}
-              editorState={post.editorState ?? "NOT_STARTED"}
-              hasVideo={Boolean(post.video?.id)}
               videoId={post.video?.id ?? post.videoId ?? null}
               editedVideoId={post.editedVideoId}
-              brandId={brandId}
-              footageApprovedAt={post.footageApprovedAt}
-              onReviewDelivery={onClick}
-              onUpdated={(patch) => onFootageUpdate(patch)}
             />
+            {post.atEditors ? (
+              /* Same TAG idiom as "Approved" below: a tinted, low-contrast
+                 chip, never a filled pill. It is a READ of the live edit
+                 request, so it clears itself when the cut lands or the
+                 request is cancelled. No em dash, no raw palette class. */
+              <span
+                className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-warning)_15%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-warning)]"
+                data-testid="at-editors-tag"
+              >
+                With editors
+              </span>
+            ) : null}
             {post.footageApprovedAt && phase === "FEEDBACK" ? (
+              /* Status TAG per spec: 1px current-colour border, 2px radius,
+                 transparent fill — never a filled pill. `--color-success` is
+                 5.54:1 in Day / 10.11:1 in Night on their grounds. */
               <span
                 className="inline-flex items-center rounded-md bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-success)]"
                 data-testid="footage-approved-tag"
@@ -3357,7 +3728,7 @@ function Row({
             onChange={onScheduleChange}
             openOnHover
             triggerVariant="bare"
-            triggerAriaLabel={`Change date and time — currently ${scheduledLabel}`}
+            triggerAriaLabel={`Change date and time, currently ${scheduledLabel}`}
             triggerContent={
               <span className="inline-flex items-center gap-1 whitespace-nowrap">
                 <CalendarDays
@@ -3374,7 +3745,7 @@ function Row({
              publishing, cancelled, a tutorial row, or a synthetic placeholder).
              It renders as plain text with no affordance — a calendar that
              opened and then 409'd would be the "Assign Staff" defect again. */
-          <span className="whitespace-nowrap px-1 text-themed-muted tabular-nums">
+          <span className="whitespace-nowrap px-1 text-mono-data font-mono nums text-themed-muted">
             {scheduledLabel}
           </span>
         )}

@@ -22,6 +22,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireOrgLeader } from "@/lib/community/auth";
+import { refusePlatformStaffWrite } from "@/lib/org/staff-write-guard";
 import { findOwnedLesson, lessonHasContent, resourceSchema } from "@/lib/community/courses";
 import { recomputeStepsForAllMembers } from "@/lib/community/roadmap";
 import {
@@ -32,7 +33,7 @@ import {
 } from "@/lib/org/resources";
 import { deleteStorageObject } from "@/lib/storage";
 import { isLessonUploadPath, lessonUploadPrefix } from "@/lib/community/lesson-upload-limits";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   lessonRenditionPath,
   shouldEnqueueLessonTranscode,
@@ -85,8 +86,13 @@ async function patchHandler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, error, teamRole } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  // The RIPPLE PLATFORM pool seat writes NOTHING. A real employing org's
+  // staff may still add content (owner, 2026-08-19). See
+  // lib/org/staff-write-guard.ts.
+  const platformStaffDenied = refusePlatformStaffWrite(teamRole);
+  if (platformStaffDenied) return platformStaffDenied;
   const { id } = await params;
 
   const owned = await findOwnedLesson(orgId!, id);
@@ -127,8 +133,8 @@ async function patchHandler(
   //
   // Same 403 / "Invalid upload path" shape as those routes on purpose: a
   // differing status or message is itself information an attacker can probe.
-  // `null` is not a path — it is "clear this slot" — and is handled by the
-  // emptiness gate below, not here.
+  // `null` is not a path — it is "clear this slot" — and is checked separately
+  // above by the emptiness gate.
   for (const candidate of [parsed.data.videoPath, parsed.data.pdfPath]) {
     if (candidate != null && !isLessonUploadPath(candidate, orgId!, id)) {
       return NextResponse.json({ error: "Invalid upload path" }, { status: 403 });
@@ -395,14 +401,19 @@ async function patchHandler(
   });
 }
 
-export const PATCH = withJsonErrorBoundary("community/courses/lessons/[id] PATCH", patchHandler);
+export const PATCH = routeHandler("community/courses/lessons/[id] PATCH", patchHandler);
 
 async function deleteHandler(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { orgId, userId, error } = await requireOrgLeader({ allowStaff: true });
+  const { orgId, userId, error, teamRole } = await requireOrgLeader({ allowStaff: true });
   if (error) return error;
+  // The RIPPLE PLATFORM pool seat writes NOTHING. A real employing org's
+  // staff may still add content (owner, 2026-08-19). See
+  // lib/org/staff-write-guard.ts.
+  const platformStaffDenied = refusePlatformStaffWrite(teamRole);
+  if (platformStaffDenied) return platformStaffDenied;
   const { id } = await params;
 
   const owned = await findOwnedLesson(orgId!, id);
@@ -471,4 +482,4 @@ async function deleteHandler(
   return NextResponse.json({ ok: true });
 }
 
-export const DELETE = withJsonErrorBoundary("community/courses/lessons/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("community/courses/lessons/[id] DELETE", deleteHandler);

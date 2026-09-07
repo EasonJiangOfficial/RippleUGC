@@ -16,6 +16,16 @@ import { NextRequest, NextResponse } from "next/server";
 const adminAuthMock = vi.hoisted(() => ({ requireAdmin: vi.fn() }));
 vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...a: unknown[]) => adminAuthMock.requireAdmin(...a),
+  /**
+   * Owner 2026-08-27 ("pages as a higher level thing"): a shared admin route
+   * now asks for ANY of several grants, and the settings handler resolves the
+   * caller's grants once to decide which FIELDS it may write. Both route
+   * through the same pass/fail decision this file already makes, so every
+   * assertion below is unchanged — this is mock plumbing, not a relaxation.
+   * `callerAdminGrants` → null means "full admin", i.e. nothing is stripped.
+   */
+  requireAdminAny: (...a: unknown[]) => adminAuthMock.requireAdmin(...a),
+  callerAdminGrants: async () => null,
 }));
 
 // ─── Site-settings mock (GET path) ────────────────────────────────────────────
@@ -414,6 +424,50 @@ describe("PATCH /api/admin/settings — paypalAllSendsEnabled emergency stop", (
   });
 });
 
+// Discord trending-drops PLATFORM kill switch (U6 of
+// tmp/PLAN-discord-trending-drops.md, plan §7) — SiteSettings.trendingDropsEnabled,
+// default OFF, fail-closed on an absent row (opposite posture from paypalAllSendsEnabled).
+describe("PATCH /api/admin/settings — trendingDropsEnabled kill switch", () => {
+  it("admin opts IN → persisted on both branches + cache invalidated", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ trendingDropsEnabled: true }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.trendingDropsEnabled).toBe(true);
+    expect(upsert.mock.calls[0][0].create.trendingDropsEnabled).toBe(true);
+    expect(siteSettingsMock.invalidateSettingsCache).toHaveBeenCalledTimes(1);
+    const json = await res.json();
+    expect(json.trendingDropsEnabled).toBe(true);
+  });
+
+  it("admin flips it back OFF → persisted", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ trendingDropsEnabled: false }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.trendingDropsEnabled).toBe(false);
+  });
+
+  it("rejects a non-boolean value → 400, no DB write", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ trendingDropsEnabled: "on" }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("non-admin can NOT edit it → 403, no DB write", async () => {
+    asNonAdmin();
+    const res = await PATCH(patchReq({ trendingDropsEnabled: true }), undefined);
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("leaves it untouched when omitted (can never silently switch itself on)", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ maxFreeRefreshes: 3 }), undefined);
+    expect(res.status).toBe(200);
+    expect("trendingDropsEnabled" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+});
+
 // Pay stack 3 (cycle payout maturity window): the "View tracking" settings group
 // gained a platform-default toggle (cyclePayoutMode) + days input (maturityWindowDays)
 // a campaign inherits when it has no override of its own (lib/pay-cycle-maturity.ts).
@@ -608,5 +662,68 @@ describe("PATCH /api/admin/settings — full settings-form save (the real 'Save 
     expect(update.refreshOrchestratorHour).toBe(9);
     expect(update.inspirationRefreshHour).toBe(9);
     expect(update.autoRefreshHour).toBe(9);
+  });
+});
+
+describe("PATCH partnerCallBookingUrl — the creator partner-call link", () => {
+  /**
+   * A separate column from `brandCalendlyUrl` on purpose (different meeting,
+   * different audience), and validated harder than it: the value is rendered
+   * as an href a creator clicks, and `z.string().url()` alone happily accepts
+   * `javascript:` — zod only asks whether `new URL()` parses.
+   */
+  it("accepts the owner's Google appointment schedule", async () => {
+    asAdmin();
+    const url = "https://calendar.app.google/qxYquvptmbEYugkJA";
+    const res = await PATCH(patchReq({ partnerCallBookingUrl: url }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.partnerCallBookingUrl).toBe(url);
+  });
+
+  it("accepts null (the kill switch: the onboarding step then skips itself)", async () => {
+    asAdmin();
+    const res = await PATCH(patchReq({ partnerCallBookingUrl: null }), undefined);
+    expect(res.status).toBe(200);
+    expect(upsert.mock.calls[0][0].update.partnerCallBookingUrl).toBeNull();
+  });
+
+  it.each([
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "file:///etc/passwd",
+  ])("REJECTS %s with 400 and writes nothing", async (bad) => {
+    asAdmin();
+    const res = await PATCH(patchReq({ partnerCallBookingUrl: bad }), undefined);
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-URL string", async () => {
+    asAdmin();
+    const res = await PATCH(
+      patchReq({ partnerCallBookingUrl: "book a call" }),
+      undefined,
+    );
+    expect(res.status).toBe(400);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("does NOT touch brandCalendlyUrl (the two links are independent)", async () => {
+    asAdmin();
+    await PATCH(
+      patchReq({ partnerCallBookingUrl: "https://calendly.com/ripple/partner" }),
+      undefined,
+    );
+    expect("brandCalendlyUrl" in upsert.mock.calls[0][0].update).toBe(false);
+  });
+
+  it("a non-admin cannot set it", async () => {
+    asNonAdmin();
+    const res = await PATCH(
+      patchReq({ partnerCallBookingUrl: "https://evil.test/book" }),
+      undefined,
+    );
+    expect(res.status).toBe(403);
+    expect(upsert).not.toHaveBeenCalled();
   });
 });

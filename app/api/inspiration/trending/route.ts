@@ -7,11 +7,11 @@
  * primary+pad ranking lives there now; search.ts's copy is unedited/dead).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireProUser } from "@/lib/plan";
+import { requireInspirationUser } from "@/lib/plan";
 import { getTrendingFeed } from "@/lib/inspiration/trending-feed";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireProUser();
+  const { error } = await requireInspirationUser();
   if (error) return error;
 
   const params = req.nextUrl.searchParams;

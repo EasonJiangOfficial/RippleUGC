@@ -37,14 +37,17 @@ const fmt = (iso: string) =>
 const toDateInput = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
 
 function StatusIcon({ status, completed }: { status: Status; completed: boolean }) {
-  if (completed) return <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
-  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-red-500" />;
-  if (status === "due") return <Circle className="h-4 w-4 text-amber-500" />;
+  if (completed) return <CheckCircle2 className="h-4 w-4 text-[var(--color-success)]" />;
+  if (status === "overdue") return <AlertCircle className="h-4 w-4 text-[var(--color-danger)]" />;
+  if (status === "due") return <Circle className="h-4 w-4 text-[var(--color-warning)]" />;
   return <Circle className="h-4 w-4 text-themed-dim" />;
 }
 
-const inputCls =
-  "w-full rounded-lg border border-themed surface-secondary px-3 py-2 text-sm text-themed placeholder:text-themed-dim focus:border-[var(--color-primary)] focus:outline-none";
+// The one input treatment: `.glass-input` (app/globals.css) already IS the
+// V2.1 field — raised fill, 1px load-bearing `--input-border`, radius 0, and a
+// focus state that is an accent border plus a 1px accent ring. This used to be
+// a hand-rolled copy of all four, repeated verbatim in three sibling editors.
+const inputCls = "glass-input w-full px-3 py-2 text-body-sm";
 
 export function CreatorTodoEditor({
   memberId,
@@ -145,11 +148,11 @@ export function CreatorTodoEditor({
   const body = (
     <>
       {!embedded && (
-        <div className="mb-5 flex items-center gap-3 border-b border-themed pb-4">
+        <div className="mb-5 flex items-center gap-3 border-b border-[var(--border-strong)] pb-4">
           <ListChecks className="h-5 w-5 text-[var(--color-primary)]" />
-          <h2 className="text-base font-semibold text-themed">Personal to-dos</h2>
+          <h2 className="text-heading-3 text-themed">Personal to-dos</h2>
           {todos && todos.length > 0 && (
-            <span className="ml-auto text-xs text-themed-muted tabular-nums">
+            <span className="ml-auto font-mono text-micro uppercase tabular-nums text-themed-muted">
               {todos.filter((t) => t.completedAt).length}/{todos.length} done
             </span>
           )}
@@ -157,7 +160,7 @@ export function CreatorTodoEditor({
       )}
       {embedded && todos && todos.length > 0 && (
         <div className="mb-4 flex justify-end">
-          <span className="text-xs text-themed-muted tabular-nums">
+          <span className="font-mono text-micro uppercase tabular-nums text-themed-muted">
             {todos.filter((t) => t.completedAt).length}/{todos.length} done
           </span>
         </div>
@@ -177,7 +180,7 @@ export function CreatorTodoEditor({
             ) : (
               <li
                 key={t.id}
-                className="flex items-start gap-3 rounded-lg surface-secondary px-3 py-2.5"
+                className="flex items-start gap-3 border border-[var(--hairline)] bg-[var(--surface-secondary)] px-3 py-2.5"
               >
                 {readOnly ? (
                   <span className="mt-0.5 shrink-0">
@@ -195,19 +198,19 @@ export function CreatorTodoEditor({
                   </button>
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className={`text-sm ${t.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>
+                  <p className={`text-body-sm ${t.completedAt ? "text-themed-dim line-through" : "text-themed"}`}>
                     {t.title}
                   </p>
                   {t.description && (
                     <p className="mt-0.5 text-xs text-themed-muted">{t.description}</p>
                   )}
-                  <p className="mt-0.5 text-xs text-themed-dim">
+                  <p className="mt-0.5 font-mono text-mono-data tabular-nums text-themed-dim">
                     {t.startDate ? `${fmt(t.startDate)} – ${fmt(t.dueDate)}` : `Due ${fmt(t.dueDate)}`}
                     {t.status === "overdue" && !t.completedAt && (
-                      <span className="ml-1 font-medium text-red-500">· overdue</span>
+                      <span className="ml-1 uppercase text-[var(--color-danger)]">· overdue</span>
                     )}
                     {t.completedAt && (
-                      <span className="ml-1 text-emerald-500">· done {fmt(t.completedAt)}</span>
+                      <span className="ml-1 text-[var(--color-success)]">· done {fmt(t.completedAt)}</span>
                     )}
                   </p>
                 </div>
@@ -215,14 +218,14 @@ export function CreatorTodoEditor({
                   <div className="flex shrink-0 gap-1">
                     <button
                       onClick={() => setEditingId(t.id)}
-                      className="rounded-md p-1.5 text-themed-dim transition hover:text-themed"
+                      className="p-1.5 text-themed-dim transition-colors duration-state ease-state hover:text-themed"
                       aria-label="Edit to-do"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
                     <button
                       onClick={() => void remove(t.id)}
-                      className="rounded-md p-1.5 text-themed-dim transition hover:text-red-500"
+                      className="p-1.5 text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)]"
                       aria-label="Delete to-do"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -234,17 +237,17 @@ export function CreatorTodoEditor({
           )}
         </ul>
       ) : (
-        <p className="mb-5 text-sm text-themed-muted">
+        <p className="mb-5 text-body-sm text-themed-muted">
           {readOnly
             ? "No personal to-dos yet."
-            : "No personal to-dos yet. Add one below — it shows up on this creator’s dashboard."}
+            : "No personal to-dos yet. Add one below: it shows up on this creator’s dashboard."}
         </p>
       )}
 
       {/* Add form — the leader's only write path here, so it goes entirely
           under "View as" (the middleware would 403 the POST anyway). */}
       {!readOnly && (
-        <div className="space-y-2 rounded-xl surface-secondary p-3">
+        <div className="space-y-2 border border-[var(--hairline)] bg-[var(--surface-secondary)] p-3">
           <input
             className={inputCls}
             placeholder="To-do title (e.g. Post 3 reels this week)"
@@ -284,7 +287,7 @@ export function CreatorTodoEditor({
           <button
             onClick={() => void add()}
             disabled={!title.trim() || !dueDate || busy}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-3 py-2 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
           >
             <Plus className="h-4 w-4" /> Add to-do
           </button>
@@ -313,7 +316,7 @@ function TodoEditRow({
   const [dueDate, setDueDate] = useState(toDateInput(todo.dueDate));
 
   return (
-    <li className="space-y-2 rounded-lg border border-[var(--color-primary)] surface-secondary p-3">
+    <li className="space-y-2 border border-[var(--color-primary)] bg-[var(--surface-secondary)] p-3">
       <input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
       <input
         className={inputCls}
@@ -336,13 +339,13 @@ function TodoEditRow({
         <button
           onClick={() => onSave({ title, description, startDate, dueDate })}
           disabled={!title.trim() || !dueDate || busy}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-foreground)] transition hover:opacity-90 disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 border border-[var(--accent-fill-border)] bg-[var(--color-primary)] px-3 py-1.5 text-body-sm font-medium text-[var(--color-primary-foreground)] transition-colors duration-state ease-state hover:bg-[var(--color-primary-hover)] disabled:opacity-40"
         >
           Save
         </button>
         <button
           onClick={onCancel}
-          className="inline-flex items-center gap-1.5 rounded-lg surface-card px-3 py-1.5 text-sm text-themed-muted transition hover:text-themed"
+          className="inline-flex items-center gap-1.5 border border-[var(--border-strong)] px-3 py-1.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >
           <X className="h-3.5 w-3.5" /> Cancel
         </button>

@@ -21,7 +21,7 @@ vi.mock("@/lib/session", () => ({
 
 const mockRequireProUser = vi.fn();
 vi.mock("@/lib/plan", () => ({
-  requireProUser: () => mockRequireProUser(),
+  requireSoftwareFeatureUser: () => mockRequireProUser(),
 }));
 
 const mockCampaignFindFirst = vi.fn();

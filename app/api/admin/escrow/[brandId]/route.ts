@@ -15,7 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { serializeEscrowAccountForJsonOrNull } from "@/lib/escrow/serialize";
 import { isProposalExpired } from "@/lib/escrow/proposal";
 
@@ -25,7 +25,7 @@ const DEFAULT_LEDGER_LIMIT = 50;
 type Params = { params: Promise<{ brandId: string }> };
 
 async function getHandler(req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  const guard = await requireAdmin("page:escrow");
   if (guard.error) return guard.error;
 
   const { brandId } = await params;
@@ -114,14 +114,18 @@ async function getHandler(req: NextRequest, { params }: Params): Promise<NextRes
   });
 }
 
-export const GET = withJsonErrorBoundary("admin/escrow/[brandId] GET", getHandler);
+export const GET = routeHandler("admin/escrow/[brandId] GET", getHandler);
 
 const patchSchema = z.object({
   escrowEnabled: z.boolean(),
 });
 
 async function patchHandler(req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  // ⚠️ `escrow.adjust`, NOT `page:escrow`. Turning escrow OFF for a brand
+  // disables the whole hold-and-release money control for that account; it is
+  // a write on the money rail, not a read of it. The GET above keeps
+  // `page:escrow` — looking is the read grant, changing is not.
+  const guard = await requireAdmin("escrow.adjust");
   if (guard.error) return guard.error;
 
   const { brandId } = await params;
@@ -152,4 +156,4 @@ async function patchHandler(req: NextRequest, { params }: Params): Promise<NextR
   return NextResponse.json(updated);
 }
 
-export const PATCH = withJsonErrorBoundary("admin/escrow/[brandId] PATCH", patchHandler);
+export const PATCH = routeHandler("admin/escrow/[brandId] PATCH", patchHandler);

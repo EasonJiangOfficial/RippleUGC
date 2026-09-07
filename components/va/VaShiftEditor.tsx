@@ -53,8 +53,11 @@ function timezoneOptions(): string[] {
   ];
 }
 
-const inputCls =
-  "h-9 w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-2.5 text-sm text-themed outline-none focus:border-[var(--color-primary)]";
+/** The canonical flat input (globals.css): raised fill, load-bearing 1px, radius 0. */
+const inputCls = "glass-input h-9 w-full px-2.5 text-body-sm";
+
+/** Micro mono caps in muted — the spec's field label. */
+const labelCls = "font-mono text-micro uppercase text-themed-muted";
 
 export function VaShiftEditor({
   vaUserId,
@@ -178,23 +181,23 @@ export function VaShiftEditor({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-themed"
+        className="flex w-full items-center justify-between px-3 py-2 text-control text-themed"
       >
         <span className="flex items-center gap-1.5">
-          <Clock className="h-3.5 w-3.5 text-[var(--glass-text-muted)]" />
+          <Clock className="h-3.5 w-3.5 text-themed-muted" />
           Shift &amp; hours
         </span>
         {open ? (
-          <ChevronUp className="h-4 w-4 text-[var(--glass-text-muted)]" />
+          <ChevronUp className="h-4 w-4 text-themed-muted" />
         ) : (
-          <ChevronDown className="h-4 w-4 text-[var(--glass-text-muted)]" />
+          <ChevronDown className="h-4 w-4 text-themed-muted" />
         )}
       </button>
 
       {open && (
-        <div className="space-y-3 border-t border-[var(--glass-border)] px-3 py-3">
+        <div className="space-y-3 border-t border-[var(--hairline)] px-3 py-3">
           {!loaded && !err ? (
-            <p className="text-xs text-[var(--glass-text-muted)]">
+            <p className="text-body-sm text-themed-muted">
               Loading {vaLabel}&apos;s shift…
             </p>
           ) : (
@@ -213,20 +216,19 @@ export function VaShiftEditor({
                 </p>
               )}
 
-              <label className="inline-flex items-center gap-2 text-xs text-themed">
+              <label className="inline-flex items-center gap-2 text-body-sm text-themed">
                 <input
                   type="checkbox"
                   checked={useDefault}
                   onChange={(e) => setUseDefault(e.target.checked)}
+                  className="h-4 w-4 rounded-sm accent-[var(--color-primary)]"
                 />
                 Use default hours (09:00–17:00)
               </label>
 
               <div className="grid gap-2 sm:grid-cols-3">
                 <label className="block space-y-1">
-                  <span className="text-[10px] font-medium uppercase tracking-wide text-[var(--glass-text-muted)]">
-                    Timezone
-                  </span>
+                  <span className={labelCls}>Timezone</span>
                   <select
                     value={timezone}
                     onChange={(e) => setTimezone(e.target.value)}
@@ -268,7 +270,7 @@ export function VaShiftEditor({
               </div>
 
               {preservedBreaks.length > 0 && !useDefault && (
-                <p className="text-[10px] text-[var(--glass-text-dim)]">
+                <p className="text-body-sm text-themed-muted">
                   {preservedBreaks.length} break
                   {preservedBreaks.length === 1 ? "" : "s"} set by an admin are
                   kept. Ask an admin to change breaks.

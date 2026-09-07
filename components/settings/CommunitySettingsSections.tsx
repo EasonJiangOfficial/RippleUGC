@@ -477,7 +477,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     onChange={(e) =>
                       setColors({ ...colors, primary: e.target.value })
                     }
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                    className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1"
                   />
                 </div>
                 <Input
@@ -504,7 +504,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                     onChange={(e) =>
                       setColors({ ...colors, secondary: e.target.value })
                     }
-                    className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                    className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1"
                   />
                 </div>
                 <Input
@@ -532,7 +532,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
                   onChange={(e) =>
                     setColors({ ...colors, background: e.target.value })
                   }
-                  className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                  className="h-12 w-12 cursor-pointer rounded-control border border-themed bg-transparent p-1"
                 />
                 <Input
                   value={colors.background}
@@ -572,7 +572,7 @@ export function CommunitySettingsSections({ isOwner = true }: { isOwner?: boolea
               Preview
             </label>
             <div
-              className="rounded-lg p-4 border border-themed"
+              className="rounded-card p-4 border border-themed"
               style={
                 colors.background
                   ? { backgroundColor: colors.background }

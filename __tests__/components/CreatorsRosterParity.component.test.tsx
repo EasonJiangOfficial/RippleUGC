@@ -301,21 +301,64 @@ describe("Creator-roster parity · ONE roster component, rendered by both pages"
     }
   });
 
-  it.each(ROSTER_PAGES)(
-    "%s renders the shared invite card and the shared view toggle",
-    (rel) => {
-      const src = pageSource(rel);
-      expect(src).toContain("@/components/org/OrgInviteCreatorsCard");
-      expect(src).toContain("<OrgInviteCreatorsCard");
-      expect(src).toContain("@/components/org/CreatorsViewToggle");
-      expect(src).toContain("<CreatorsViewToggle");
-      // The retired per-side forks must not come back.
-      expect(src).not.toContain("components/brand/InviteCreatorsCard");
-      expect(src).not.toContain("components/community/CommunityInviteCard");
-      // …nor a hand-rolled copy of the toggle.
-      expect(src).not.toContain('aria-label="Creators view"');
-    },
-  );
+  /**
+   * REPLACES an older assertion that each page mounted `<CreatorsViewToggle`
+   * DIRECTLY. That was true and is now false, because the toggle moved into
+   * the shared band header (components/org/CreatorsSectionHeader) along with
+   * the eyebrow and the section title the community page never had. Inverting
+   * it is the stronger claim: a page that reaches past the shared header for
+   * the bare toggle is exactly how the community side lost its heading in the
+   * first place, so mounting the toggle directly is now a FAILURE, and the ONE
+   * site that may mount it is re-derived from the shared header's own source.
+   *
+   * Same story for the KPI band: both pages hand-rolled a `<StatCard>` grid
+   * (four tiles on brand, three differently-labelled ones on community, in a
+   * different position), so mounting StatCard directly is a failure too.
+   */
+  it.each(ROSTER_PAGES)("%s mounts the SHARED page bands, not forks", (rel) => {
+    const src = pageSource(rel);
+    expect(src).toContain("@/components/org/OrgInviteCreatorsCard");
+    expect(src).toContain("<OrgInviteCreatorsCard");
+    expect(src).toContain("@/components/org/OrgCreatorsKpiRow");
+    expect(src).toContain("<OrgCreatorsKpiRow");
+    expect(src).toContain("@/components/org/CreatorsSectionHeader");
+    expect(src).toContain("<CreatorsSectionHeader");
+    // The retired per-side forks must not come back.
+    expect(src).not.toContain("components/brand/InviteCreatorsCard");
+    expect(src).not.toContain("components/community/CommunityInviteCard");
+    // …nor a hand-rolled copy of the toggle, the header or the tile grid.
+    expect(src).not.toContain('aria-label="Creators view"');
+    expect(src).not.toContain("<CreatorsViewToggle");
+    expect(src).not.toContain("<StatCard");
+  });
+
+  it("the shared band header is the ONE site that mounts the view toggle", () => {
+    const header = pageSource("components/org/CreatorsSectionHeader.tsx");
+    expect(header).toContain("@/components/org/CreatorsViewToggle");
+    expect(header).toContain("<CreatorsViewToggle");
+
+    // Derived from the tree: nothing else in components/** or app/** may
+    // mount it, so the two lenses cannot acquire different band headers.
+    const mounts: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(path.join(REPO_ROOT, dir))) {
+        const rel = path.posix.join(dir, entry);
+        if (statSync(path.join(REPO_ROOT, rel)).isDirectory()) {
+          if (entry === "__tests__" || entry === "node_modules") continue;
+          walk(rel);
+          continue;
+        }
+        if (!/\.tsx$/.test(entry)) continue;
+        if (stripComments(readFileSync(path.join(REPO_ROOT, rel), "utf8"))
+          .includes("<CreatorsViewToggle")) {
+          mounts.push(rel);
+        }
+      }
+    };
+    walk("components");
+    walk("app");
+    expect(mounts).toEqual(["components/org/CreatorsSectionHeader.tsx"]);
+  });
 
   /**
    * The rank badge is ONE component over ONE ordering. The brand table used to
@@ -424,7 +467,11 @@ describe("Creator-roster parity · both PAGES render the same roster, money asid
         w.queryByRole("button", { name: /show connected accounts/i }),
       ).toBeNull();
       expect(w.getByRole("link", { name: /^Portfolio/ })).toBeTruthy();
-      expect(w.getByText("Campaign — Brand")).toBeTruthy();
+      // "Campaign (Brand)", not "Campaign — Brand": the copy guard
+      // (__tests__/copy/no-emdash-ui.test.ts) took the em dash the catch-up
+      // merge reintroduced back out in d4c5faf74. The parity property is
+      // untouched — BOTH lenses render the deal chip.
+      expect(w.getByText("Campaign (Brand)")).toBeTruthy();
       expect(w.getByRole("button", { name: /analytics/i })).toBeTruthy();
 
       // Brand-table affordances.

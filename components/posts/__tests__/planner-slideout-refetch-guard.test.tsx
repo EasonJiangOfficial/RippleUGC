@@ -179,7 +179,7 @@ describe("PlannerSlideout — caption-save refetch guard", () => {
     // The refetch failure degrades to the shared mild toast — never the raw
     // "Unexpected end of JSON input" parser exception.
     expect(toastErrorMock).toHaveBeenCalledWith(
-      "Saved, but refreshing the post failed — reload the page to see the latest.",
+      "Saved, but refreshing the post failed. Reload the page to see the latest.",
     );
     for (const call of toastErrorMock.mock.calls) {
       expect(String(call[0])).not.toMatch(/Unexpected end of JSON input/i);

@@ -75,9 +75,9 @@ export function CampaignPayEditor({
 
   if (info.brandName !== null) {
     return (
-      <div className="mt-2 pt-2 border-t border-themed flex items-center justify-between gap-2 text-xs text-themed-dim">
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--hairline)] pt-2 text-body-sm text-themed-dim">
         <span>{paySummary(info)}</span>
-        <span className="shrink-0 uppercase tracking-wider text-[10px] px-2 py-0.5 rounded-md border border-themed">
+        <span className="shrink-0 rounded-sm border border-current px-2 py-0.5 font-mono text-micro uppercase">
           Set by {info.brandName}
         </span>
       </div>
@@ -108,14 +108,14 @@ export function CampaignPayEditor({
 
   if (!editing) {
     return (
-      <div className="mt-2 pt-2 border-t border-themed flex items-center justify-between gap-2 text-xs text-themed-dim">
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--hairline)] pt-2 text-body-sm text-themed-dim">
         <span>{paySummary(info)}</span>
         <button
           type="button"
           onClick={() => setEditing(true)}
           title="Edit this UGC deal's pay structure"
           aria-label="Edit pay structure"
-          className="shrink-0 inline-flex items-center gap-1 text-themed-muted hover:text-themed border border-themed rounded-lg px-2 py-1 transition-colors"
+          className="inline-flex shrink-0 items-center gap-1 border border-[var(--border-strong)] px-2 py-1 text-themed-muted transition-colors duration-state ease-state hover:text-themed"
         >
           <Pencil className="w-3 h-3" />
           Edit pay
@@ -125,7 +125,7 @@ export function CampaignPayEditor({
   }
 
   return (
-    <div className="mt-2 pt-2 border-t border-themed">
+    <div className="mt-2 border-t border-[var(--hairline)] pt-2">
       <PayStructureForm
         initial={info}
         saving={saving}

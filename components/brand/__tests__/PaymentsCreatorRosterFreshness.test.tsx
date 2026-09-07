@@ -173,7 +173,7 @@ describe("PaymentsCreatorRoster — view-freshness banner", () => {
     expect(refreshBtn()).toBeEnabled();
   });
 
-  it("STALE (oldest >6h): amber styling + warning; the OLDEST watermark wins over a fresh one", async () => {
+  it("STALE (oldest >6h): warn-pigment frame + warning; the OLDEST watermark wins over a fresh one", async () => {
     installFetch(() => ({
       cycle: { id: "cycle-open" },
       mode: "live",

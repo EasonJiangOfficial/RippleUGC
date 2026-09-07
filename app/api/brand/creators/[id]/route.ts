@@ -30,7 +30,7 @@ import { buildProfileUrlMap } from "@/lib/account-profile-url";
 import { getPublicProfileUrls } from "@/lib/marketplace/public-url";
 import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import type { DashboardPlatform } from "@/lib/community/dashboard-types";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD
@@ -438,7 +438,7 @@ async function deleteHandler(
   // 60s and can block behind a concurrent account-delete of the same creator. A
   // terminal interactive-transaction timeout is translated by the engine into a
   // typed RemoveCreatorConflictError — map it to a retryable 409 (mirrors the
-  // reassign route's P2028→409) instead of letting withJsonErrorBoundary 500 it.
+  // reassign route's P2028→409) instead of letting routeHandler 500 it.
   let result;
   try {
     result = await removeCreatorFromOrg(brand.brandId, creatorId, brand.userId);
@@ -467,4 +467,4 @@ async function deleteHandler(
   });
 }
 
-export const DELETE = withJsonErrorBoundary("brand/creators/[id] DELETE", deleteHandler);
+export const DELETE = routeHandler("brand/creators/[id] DELETE", deleteHandler);

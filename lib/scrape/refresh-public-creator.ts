@@ -226,7 +226,7 @@ export interface RefreshPublicCreatorOptions {
  * explicit that no action is needed. Exported for tests + UI copy checks.
  */
 export const INTERACTIVE_BUDGET_SCRAPE_ERROR =
-  "Daily fetch budget reached — retries automatically tomorrow";
+  "Daily fetch budget reached, retries automatically tomorrow";
 
 /**
  * User-facing scrapeError stamped when the PROVIDER answers HTTP 402
@@ -240,7 +240,7 @@ export const INTERACTIVE_BUDGET_SCRAPE_ERROR =
  * as a clean scrape and never retry. Exported for tests + UI copy checks.
  */
 export const PROVIDER_PAYMENT_REQUIRED_SCRAPE_ERROR =
-  "Provider billing issue — retries automatically once resolved";
+  "Provider billing issue, retries automatically once resolved";
 
 /** True when `err` is a provider daily-budget-exhausted gate throw. */
 function isBudgetExhaustedError(err: unknown): boolean {

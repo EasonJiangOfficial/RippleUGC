@@ -8,18 +8,16 @@
  *
  * - **Top 5** (default): the original card row — header with a trophy +
  *   right-aligned "Most Views" / "Most Videos" segmented toggle, then FIVE
- *   creator cards (5-up desktop → 2-up → 1-up). Each card: large avatar circle
- *   (initial fallback in a neutral blue hue), a numbered rank chip under
- *   the avatar, the name, and the big metric value in blue. Rank styling: #1
- *   keeps the gold border + soft gold gradient + crown above the avatar (the
+ *   creator cards (5-up desktop → 2-up → 1-up). Each card: the crown row, a
+ *   64px AVATAR, a numbered rank chip tucked under it, the name, and the big
+ *   metric value in blue. IDENTITY IS AVATAR + NAME, NOTHING ELSE (owner,
+ *   2026-08: the profile picture stays, "I only wanted the usernames
+ *   removed") — the per-platform @handle list that used to sit under the name
+ *   is gone, because a creator with seven connected accounts stacked seven
+ *   @handle lines per card. `entry.accounts` is still carried by the payload
+ *   and rendered by nobody here. Rank styling: #1 keeps the gold border + soft
+ *   gold gradient + the crown above the avatar + the gold avatar ring (the
  *   deliberate "top" accent); all other ranks neutral.
- *
- *   Identity is AVATAR + NAME and nothing else. The per-platform @handle list
- *   that used to sit under the name is deliberately GONE (owner: "on
- *   leaderboard can you remove the visuals for the user names… I only wanted
- *   the usernames removed") — a creator with seven connected accounts used to
- *   stack seven @handle lines under one card. `entry.accounts` is still
- *   carried by the payload and rendered by nobody here.
  * - **All creators** (opt-in via `showAllCreatorsView`): EVERY creator as
  *   ranked ROWS (shared `RankedCreatorRows`) with GOLD / SILVER / BRONZE medal
  *   chips on ranks 1/2/3, ~15 rows then "Show more". Same metric toggle —
@@ -41,6 +39,7 @@
  */
 import { useMemo, useState } from "react";
 import { Crown, Users } from "lucide-react";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { RankedCreatorRows } from "./RankedCreatorRows";
 import {
@@ -50,7 +49,6 @@ import {
   type CreatorLeaderboardEntry,
   type LeaderboardMetric,
 } from "./shared";
-import { UserAvatar } from "@/components/ui/UserAvatar";
 
 export type { CreatorLeaderboardEntry } from "./shared";
 
@@ -110,9 +108,25 @@ const RANK_AVATAR_HUES = [
   "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
 ] as const;
 
+/**
+ * ⚠️ The #1 gold (`rankChipClass`, `cardClass`, the crown, the avatar ring) is
+ * a MEDAL hue and is deliberately exempt from the semantic-token palette. It
+ * is not `--color-warning`: nothing is wrong with placing first, and binding
+ * it to the warning token means any future retune of warnings silently
+ * restyles the podium. Gold stays literal amber in all four, so change them
+ * together or not at all.
+ */
+/** #1's avatar ring — the medal gold above, matching the chip and the crown. */
+const RANK_ONE_AVATAR_RING = "ring-2 ring-amber-400";
+
 /** Rank-chip treatment — gold #1 ("top"), neutral otherwise. */
 function rankChipClass(rank: number): string {
-  if (rank === 1) return "border-amber-400 bg-amber-400 text-white";
+  // The GOLD stays (see the docblock above — it is a medal hue, deliberately
+  // literal, and `__tests__/avatar-not-handles` asserts amber-400 on the card
+  // and the avatar ring). Only the LABEL changed: white on amber-400 measured
+  // 1.67:1 in BOTH themes, so the "1" on the podium chip was unreadable. Dark
+  // ink on it is 12.6:1, and it is theme-independent exactly like the fill.
+  if (rank === 1) return "border-amber-400 bg-amber-400 text-black";
   return "border-themed bg-[var(--surface)] text-themed-muted";
 }
 
@@ -139,7 +153,9 @@ function LeaderCard({
 }) {
   const body = (
     <>
-      {/* Crown above the #1 avatar; a spacer keeps other avatars aligned. */}
+      {/* Crown above the #1 avatar; a spacer keeps other avatars aligned.
+          `avatar-not-handles` pins BOTH boxes at h-5/w-5 so all five avatars
+          share one baseline across the grid. */}
       {rank === 1 ? (
         <Crown
           data-testid="top5-crown"
@@ -150,12 +166,17 @@ function LeaderCard({
         <span aria-hidden className="mb-1 h-5 w-5" />
       )}
 
-      {/* Big avatar — image, or an initial in the rank's hue. */}
+      {/* Profile picture — production's shared `UserAvatar`, which also
+          degrades a URL that FAILS TO LOAD to the initial instead of the
+          browser's broken-image glyph (#1490). The V2 `Avatar` plate this
+          briefly used has no such fallback, and the row view below never
+          stopped using `UserAvatar`, so the two halves of one leaderboard
+          disagreed. #1 gets the medal-gold ring. */}
       <UserAvatar
         image={entry.image}
         name={entry.name}
         alt={entry.name ?? "Creator"}
-        className={`h-16 w-16 shrink-0 rounded-full ${rank === 1 ? "ring-2 ring-amber-400" : ""}`}
+        className={`h-16 w-16 shrink-0 rounded-full ${rank === 1 ? RANK_ONE_AVATAR_RING : ""}`}
         fallbackClassName={`text-xl ${RANK_AVATAR_HUES[(rank - 1) % RANK_AVATAR_HUES.length]}`}
       />
 
@@ -174,14 +195,9 @@ function LeaderCard({
         {entry.name ?? "Unknown Creator"}
       </span>
 
-      {/* NO @handle list here — identity is avatar + name. A creator with
-          several connected accounts used to stack one @handle line per
-          account under this name; the owner asked for exactly those username
-          lines to go. `entry.accounts` stays on the payload, unrendered. */}
-
       {/* Big metric — the blue identity accent. */}
       <span className="mt-auto flex flex-col items-center pt-2">
-        <span className="text-2xl font-bold leading-tight tabular-nums text-blue-600 dark:text-blue-400">
+        <span className="text-2xl font-bold leading-tight tabular-nums text-[var(--color-primary)]">
           {metric === "earnings"
             ? fmtMoney(entry.totalEarnings ?? 0)
             : metric === "views"
@@ -198,7 +214,7 @@ function LeaderCard({
         {/* Leader-only money line: always visible when the payload carries
             earnings and money is not already the big metric. */}
         {metric !== "earnings" && entry.totalEarnings != null && (
-          <span className="mt-0.5 text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+          <span className="mt-0.5 text-xs font-semibold tabular-nums text-[var(--color-success)]">
             {fmtMoney(entry.totalEarnings)} earned
           </span>
         )}

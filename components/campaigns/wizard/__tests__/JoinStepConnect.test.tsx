@@ -74,7 +74,17 @@ function makePopupClosedThrow() {
 
 import { JoinStepConnect } from "@/components/campaigns/wizard/JoinStepConnect";
 
-type AccountRow = { id: string; platform: string; username: string };
+type AccountRow = {
+  id: string;
+  platform: string;
+  username: string;
+  // /api/accounts returns the creator's WHOLE account list with the campaign
+  // each row is bound to. Step 5 needs that to tell "free, this campaign can
+  // adopt it" apart from "already posting for another campaign" — the exact
+  // conflation the owner hit ("it loaded accounts from other campaigns").
+  campaignId?: string | null;
+  campaign?: { id: string; name: string } | null;
+};
 
 /** Mutable server view of /api/accounts, flipped mid-test to model an upsert. */
 let currentAccounts: AccountRow[] = [];
@@ -104,6 +114,9 @@ function baseProps() {
     initialError: null,
     onPersistBeforeRedirect: vi.fn(),
     onPlatformConnected: vi.fn(),
+    // Step 5 now reports the accounts the joiner PICKED (the finish-commit's
+    // primary attach instruction) alongside the platform hint.
+    onSelectedAccountIdsChange: vi.fn(),
     onNext: vi.fn(),
     onBack: vi.fn(),
   };
@@ -122,6 +135,36 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("JoinStepConnect · four platforms (owner, 2026-08)", () => {
+  it("renders Instagram, TikTok, Facebook, and YouTube connect cards", async () => {
+    installFetch();
+    render(<JoinStepConnect {...baseProps()} />);
+
+    expect(
+      await screen.findByRole("button", { name: /Connect Instagram/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect TikTok/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect Facebook/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Connect YouTube/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("deal copy names all four platforms' destination as a deal, not a campaign", async () => {
+    installFetch();
+    render(<JoinStepConnect {...baseProps()} />);
+
+    expect(
+      await screen.findByText(/Pick which of your accounts this deal posts from/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/this campaign posts from/i)).toBeNull();
+  });
 });
 
 describe("P1-1 — baseline captured pre-launch (id-diff detects an account upserted before polling)", () => {
@@ -1391,5 +1434,252 @@ describe("D4 — youtube_no_channel shows specific, non-retryable copy (not the 
       /has no YouTube channel\. Create a channel on YouTube first, then reconnect\./i,
     );
     expect(banner).not.toHaveTextContent(/try connecting again/i);
+  });
+});
+
+/**
+ * THE OWNER'S BUG (2026-08): "I tried to add a new campaign and when I got to
+ * the connect account section, it loaded accounts from other campaigns for some
+ * reason." The screenshot showed FOUR Instagram handles under a green
+ * "Connected" chip on a campaign that did not exist yet — three of them already
+ * posting for other campaigns, none of them attached to anything here.
+ *
+ * The list itself is right (a creator has to be able to choose from the
+ * accounts they own; scoping it to "already on THIS campaign" would render it
+ * empty on the only path that matters). What was wrong was that it CLAIMED
+ * attachment and offered no way to choose. These tests pin the replacement: an
+ * explicit pick, three distinguishable states, and a payload that says exactly
+ * what the commit will do.
+ */
+describe("step 5 lists the creator's OWN accounts, and never claims they are attached", () => {
+  const FOUR_HANDLES: AccountRow[] = [
+    { id: "ig-free", platform: "INSTAGRAM", username: "ripple_ugc", campaignId: null },
+    {
+      id: "ig-other-1",
+      platform: "INSTAGRAM",
+      username: "easonjiang_official",
+      campaignId: "camp-1",
+      campaign: { id: "camp-1", name: "Lifting Run" },
+    },
+    {
+      id: "ig-other-2",
+      platform: "INSTAGRAM",
+      username: "eason.lifts",
+      campaignId: "camp-2",
+      campaign: { id: "camp-2", name: "Writing Run" },
+    },
+    {
+      id: "ig-other-3",
+      platform: "INSTAGRAM",
+      username: "writingwitheason",
+      campaignId: "camp-3",
+      campaign: null,
+    },
+  ];
+
+  it("NOTHING is claimed as attached on a brand-new campaign, even with four accounts listed", async () => {
+    installFetch();
+    currentAccounts = [...FOUR_HANDLES];
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+
+    // All four are visible — the creator needs to see what they own …
+    await screen.findByText("@ripple_ugc");
+    expect(screen.getByText("@easonjiang_official")).toBeInTheDocument();
+    expect(screen.getByText("@eason.lifts")).toBeInTheDocument();
+    expect(screen.getByText("@writingwitheason")).toBeInTheDocument();
+
+    // … but nothing is promised. The old card rendered a green "Connected"
+    // chip here purely because the list was non-empty.
+    expect(screen.queryByText("Attaches on finish")).not.toBeInTheDocument();
+    expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+    expect(props.onSelectedAccountIdsChange).not.toHaveBeenCalled();
+  });
+
+  it("an account posting for ANOTHER campaign names that campaign and is NOT selectable", async () => {
+    installFetch();
+    currentAccounts = [...FOUR_HANDLES];
+    render(<JoinStepConnect {...baseProps()} />);
+
+    await screen.findByText("@easonjiang_official");
+    // Named, so the creator understands WHY it is unavailable …
+    expect(screen.getByText("On Lifting Run")).toBeInTheDocument();
+    expect(screen.getByText("On Writing Run")).toBeInTheDocument();
+    // … and a bound row with no campaign name still says it is spoken for.
+    expect(screen.getByText("On another deal")).toBeInTheDocument();
+
+    // The commit refuses to steal an in-use account, so it must not be
+    // offerable: only the FREE handle is a checkbox.
+    const checkboxes = screen.getAllByRole("checkbox");
+    expect(checkboxes).toHaveLength(1);
+    expect(checkboxes[0]).toHaveAccessibleName(/ripple_ugc/);
+  });
+
+  it("picking a free account reports its id and flips the card to 'Attaches on finish'", async () => {
+    installFetch();
+    currentAccounts = [...FOUR_HANDLES];
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+
+    const row = await screen.findByRole("checkbox", { name: /ripple_ugc/ });
+    expect(row).toHaveAttribute("aria-checked", "false");
+    await userEvent.click(row);
+
+    expect(row).toHaveAttribute("aria-checked", "true");
+    expect(props.onSelectedAccountIdsChange).toHaveBeenLastCalledWith(["ig-free"]);
+    // The ROW says what happens to that account; the CARD chip says the
+    // platform is covered. Two different strings on purpose — one label for
+    // both was exactly what made four listed handles unreadable.
+    expect(screen.getByText("Will attach")).toBeInTheDocument();
+    expect(screen.getByText("Attaches on finish")).toBeInTheDocument();
+
+    // Clicking again un-picks it — the promise is fully reversible.
+    await userEvent.click(row);
+    expect(row).toHaveAttribute("aria-checked", "false");
+    expect(props.onSelectedAccountIdsChange).toHaveBeenLastCalledWith([]);
+  });
+
+  it("one account per platform: picking a SECOND Instagram replaces the first", async () => {
+    installFetch();
+    currentAccounts = [
+      { id: "ig-a", platform: "INSTAGRAM", username: "handle_a", campaignId: null },
+      { id: "ig-b", platform: "INSTAGRAM", username: "handle_b", campaignId: null },
+    ];
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /handle_a/ }),
+    );
+    await userEvent.click(screen.getByRole("checkbox", { name: /handle_b/ }));
+
+    // The server enforces one ACTIVE account per platform per campaign, so
+    // offering two would be another promise it could not keep.
+    expect(props.onSelectedAccountIdsChange).toHaveBeenLastCalledWith(["ig-b"]);
+    expect(screen.getByRole("checkbox", { name: /handle_a/ })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+  });
+
+  it("picks on DIFFERENT platforms coexist", async () => {
+    installFetch();
+    currentAccounts = [
+      { id: "ig-a", platform: "INSTAGRAM", username: "handle_a", campaignId: null },
+      { id: "tt-a", platform: "TIKTOK", username: "handle_t", campaignId: null },
+    ];
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+
+    await userEvent.click(
+      await screen.findByRole("checkbox", { name: /handle_a/ }),
+    );
+    await userEvent.click(screen.getByRole("checkbox", { name: /handle_t/ }));
+    expect(props.onSelectedAccountIdsChange).toHaveBeenLastCalledWith([
+      "ig-a",
+      "tt-a",
+    ]);
+  });
+
+  it("a restored pick is honoured — and PRUNED when that account is no longer free", async () => {
+    installFetch();
+    // The account the creator ticked before an OAuth round-trip has since been
+    // bound to another campaign. The commit would refuse it, so the UI must
+    // stop promising it rather than show a tick the finish will ignore.
+    currentAccounts = [
+      {
+        id: "ig-taken",
+        platform: "INSTAGRAM",
+        username: "taken",
+        campaignId: "camp-9",
+        campaign: { id: "camp-9", name: "Somewhere Else" },
+      },
+    ];
+    const props = { ...baseProps(), initialSelectedAccountIds: ["ig-taken"] };
+    render(<JoinStepConnect {...props} />);
+
+    await screen.findByText("On Somewhere Else");
+    await waitFor(() =>
+      expect(props.onSelectedAccountIdsChange).toHaveBeenCalledWith([]),
+    );
+    expect(screen.queryByText("Attaches on finish")).not.toBeInTheDocument();
+  });
+
+  it("all accounts on a platform in use elsewhere → says so instead of pretending", async () => {
+    installFetch();
+    currentAccounts = [
+      {
+        id: "tt-taken",
+        platform: "TIKTOK",
+        username: "taken_tt",
+        campaignId: "camp-9",
+        campaign: { id: "camp-9", name: "Somewhere Else" },
+      },
+    ];
+    render(<JoinStepConnect {...baseProps()} />);
+    expect(
+      await screen.findByText(
+        /Every TikTok account you have is already posting for another deal/i,
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a connect made HERE auto-picks the account it produced (and only that one)", () => {
+  it("ticks the newly-appeared account and reports its id, leaving the rest alone", async () => {
+    installFetch();
+    currentAccounts = [
+      { id: "ig-old", platform: "INSTAGRAM", username: "older", campaignId: null },
+    ];
+    const props = baseProps();
+    render(<JoinStepConnect {...props} />);
+    await screen.findByText("@older");
+
+    // Baseline captured at click time = { ig-old }.
+    await userEvent.click(
+      screen.getByRole("button", { name: /Connect another Instagram/i }),
+    );
+    // OAuth upserts the new account server-side.
+    currentAccounts = [
+      { id: "ig-new", platform: "INSTAGRAM", username: "brandnew", campaignId: null },
+      ...currentAccounts,
+    ];
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { type: "oauth_complete", platform: "instagram", success: true },
+        }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(props.onSelectedAccountIdsChange).toHaveBeenCalledWith(["ig-new"]),
+    );
+    // Connecting an account IS the creator saying "use this one" — but it must
+    // not sweep up the accounts they did NOT connect.
+    expect(
+      await screen.findByRole("checkbox", { name: /older/ }),
+    ).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("a SAME-TAB return (no id baseline) picks the newest free account on that platform", async () => {
+    installFetch();
+    currentAccounts = [
+      { id: "tt-new", platform: "TIKTOK", username: "newest", campaignId: null },
+      {
+        id: "tt-bound",
+        platform: "TIKTOK",
+        username: "bound",
+        campaignId: "camp-1",
+        campaign: { id: "camp-1", name: "Other" },
+      },
+    ];
+    const props = { ...baseProps(), justConnectedPlatform: "tiktok" as const };
+    render(<JoinStepConnect {...props} />);
+
+    await waitFor(() =>
+      expect(props.onSelectedAccountIdsChange).toHaveBeenCalledWith(["tt-new"]),
+    );
   });
 });

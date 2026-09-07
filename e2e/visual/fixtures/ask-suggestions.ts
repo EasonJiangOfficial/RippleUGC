@@ -18,10 +18,10 @@ export interface HarnessAskNiche {
 }
 
 export const ASK_CONTEXTUAL_CAMPAIGNS: HarnessAskCampaign[] = [
-  // Deliberately FIRST — buildAskSuggestions' round-robin interleave always
-  // includes campaign[0] within the cap, so this is what actually exercises
-  // the long-name clamp in the rendered chip row (a later index can get cut
-  // by ASK_SUGGESTIONS_CAP before ever reaching the screen).
+  // Deliberately FIRST — campaign[0] is the deal the ADD write pill names, so
+  // this is what actually exercises the long-name clamp in the rendered chip
+  // row. (Since the 2026-09-02 cut to four starters, campaigns no longer feed
+  // the QUESTION chips at all; only the write pills name a UGC Deal.)
   {
     id: "c1",
     name: "Summer Skincare Refresh — Extremely Long Campaign Name For Wrap Testing",

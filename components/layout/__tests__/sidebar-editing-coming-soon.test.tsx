@@ -81,6 +81,20 @@ function stubFetch({ editingVisible }: { editingVisible: boolean }) {
               plan: "PRO",
               trialUser: false,
               trial: { isTrialing: false, trialExpired: false, daysLeft: 0 },
+              // ⛳ ADDED AT THE v2 <- main MERGE (2026-08-31). This branch's
+              // sidebar filters `proOnly` rows (Inspiration) on
+              // `softwareFeaturesAvailable`, not `proFeaturesAvailable` — owner
+              // ruling 2026-08-15, "give LITE everything except boosted". A
+              // fixture from `main` predates that field, so Inspiration never
+              // rendered and the ordering case below timed out waiting for it.
+              proFeaturesAvailable: true,
+              softwareFeaturesAvailable: true,
+              // ⛳ 2026-09-03: `proOnly` (Inspiration) reads THIS now, not
+              // `softwareFeaturesAvailable` — owner: *"limit the inspiration
+              // page to pro and max plan no lite"*. Same reason the field above
+              // was added at the 2026-08-31 merge: without it Inspiration never
+              // renders and the ordering case below times out waiting for it.
+              inspirationAvailable: true,
             }),
         });
       }
@@ -120,7 +134,16 @@ describe("Sidebar · Editing coming-soon row", () => {
     // Hover (pointer): the native title tooltip.
     expect(row.getAttribute("title")).toBe("Coming soon");
     // Screen reader: accessible name AND sr-only text — never colour alone.
-    expect(row.getAttribute("aria-label")).toBe("Editing — Coming soon");
+    // ⛳ SEPARATOR IS ":" NOT "—" (v2 <- main merge, 2026-08-31). On `main` this
+    // row was its own constant and spelled its accessible name with an em dash.
+    // On this branch the row reuses the sidebar's SHARED locked affordance,
+    // which renders `${item.name}: ${lockReason}` for every locked row (and for
+    // the click toast and the referrals menu item). That is precisely what this
+    // row was specified to do — main's own docblock: "reuses the existing
+    // `locked` affordance ... rather than inventing a second disabled style" —
+    // so the shared convention is the correct one to assert, and pinning the em
+    // dash here would have forced a second style into existence.
+    expect(row.getAttribute("aria-label")).toBe("Editing: Coming soon");
     expect(row.textContent).toContain("Coming soon");
     // Tab-reachable: it is still a focusable anchor, not a div.
     expect(row.tagName).toBe("A");
@@ -133,7 +156,7 @@ describe("Sidebar · Editing coming-soon row", () => {
     const notPrevented = fireEvent.click(rows[rows.length - 1]);
     expect(notPrevented).toBe(false);
     expect(onNavigate).not.toHaveBeenCalled();
-    expect(toastInfo).toHaveBeenCalledWith("Editing — Coming soon");
+    expect(toastInfo).toHaveBeenCalledWith("Editing: Coming soon");
   });
 
   it("never implies an upgrade unlocks it", () => {
@@ -166,13 +189,26 @@ describe("Sidebar · Editing coming-soon row", () => {
     const creatorOrder = hrefs.filter((h) =>
       ["/posts/create", "/inspiration", "/dashboard", "/dashboard/portfolio", "/finances", "/editing"].includes(h ?? ""),
     );
+    // ⛳ "/editing" MOVED FROM LAST TO AFTER "/inspiration" (v2 <- main merge,
+    // 2026-08-31). On `main` this row was APPENDED to the creator list at
+    // render time, so it necessarily came last. On this branch it is a normal
+    // member of the module-level `creatorCoreNavigation` table, sitting where
+    // the owner put it — Inspiration directly under Auto Poster, Editing next
+    // (see the table's own docblock in components/layout/Sidebar.tsx). That
+    // position is independently pinned by
+    // components/layout/__tests__/sidebar-editing-nav.test.tsx ("orders Editing
+    // inside the creator group, after Inspiration"), so the two suites would
+    // otherwise assert contradictory layouts.
+    //
+    // What THIS case is really for is unchanged and still enforced: the
+    // coming-soon row does not add, drop or reshuffle any OTHER creator item.
     expect(creatorOrder).toEqual([
       "/posts/create",
       "/inspiration",
+      "/editing",
       "/dashboard",
       "/dashboard/portfolio",
       "/finances",
-      "/editing",
     ]);
   });
 });

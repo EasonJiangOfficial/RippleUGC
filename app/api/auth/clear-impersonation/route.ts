@@ -28,7 +28,8 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { clearAdminImpersonationByCookie } from "@/lib/admin/impersonation";
+import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler() {
   const store = await cookies();
@@ -45,7 +46,24 @@ async function postHandler() {
     maxAge: 0,
   });
 
+  // ⛳ AND THE ADMIN ACT-AS COOKIE, WHICH THIS ROUTE USED TO IGNORE.
+  //
+  // It cleared `rc_impersonate` (the leader's read-only "View as") ONLY, so an
+  // admin who was DEMOTED while a full "Log in as" session was open had nowhere
+  // to go: `/api/admin/impersonate/exit` and `/api/admin/impersonate/status`
+  // both 403 behind the coarse admin wall once the JWT refreshes, and THIS
+  // route — the one endpoint that still answered 200 for them — deleted the
+  // wrong cookie. The signed `admin_impersonation` cookie then sat in the
+  // browser for the rest of its 2 h life (which is what makes the edge
+  // confinement bypass reachable) and its `AdminImpersonationSession` row
+  // stayed `endedAt: null` permanently.
+  //
+  // Same no-session rationale the docblock above gives for the first cookie,
+  // and it holds harder here: the ONLY effect is revocation.
+  const adminClear = await clearAdminImpersonationByCookie();
+  if (adminClear) store.set(adminClear.cookie);
+
   return NextResponse.json({ ok: true });
 }
 
-export const POST = withJsonErrorBoundary("auth/clear-impersonation POST", postHandler);
+export const POST = routeHandler("auth/clear-impersonation POST", postHandler);

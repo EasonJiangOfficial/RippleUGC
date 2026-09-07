@@ -59,6 +59,9 @@ vi.mock("@/components/alerts/AlertsDigestToggle", () => ({
 vi.mock("@/components/alerts/AlertRoutingMatrix", () => ({
   AlertRoutingMatrix: () => <div data-testid="alert-routing-matrix" />,
 }));
+vi.mock("@/components/alerts/DiscordTrendingFeedSettings", () => ({
+  DiscordTrendingFeedSettings: () => <div data-testid="discord-trending-feed-settings" />,
+}));
 vi.mock("framer-motion", () => {
   const React = require("react");
   const cache = new Map<string, unknown>();

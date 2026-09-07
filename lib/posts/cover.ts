@@ -26,6 +26,19 @@ export function coverStoragePath(userId: string, videoId: string): string {
   return `covers/${userId}/${videoId}.jpg`;
 }
 
+/**
+ * Where the UNCROPPED upload is kept.
+ *
+ * `coverStoragePath` holds the bytes we publish, which for a zoomed cover are
+ * a crop. Re-opening the picker must re-crop the ORIGINAL, or adjusting the
+ * zoom a second time would crop the crop and eat the picture one save at a
+ * time. Same rule as every other key here: minted from the server's own ids,
+ * never from a request.
+ */
+export function coverSourceStoragePath(userId: string, videoId: string): string {
+  return `covers/${userId}/${videoId}.src`;
+}
+
 /** Largest cover image we accept. Platform covers are a single still. */
 export const MAX_COVER_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_COVER_IMAGE_LABEL = "5 MB";
@@ -38,6 +51,24 @@ const ALLOWED_COVER_MIME = new Set([
 
 export function isAllowedCoverMime(mime: string): boolean {
   return ALLOWED_COVER_MIME.has(mime.split(";")[0].trim().toLowerCase());
+}
+
+/**
+ * Does this video carry a creator-chosen cover at all?
+ *
+ * The same null/null test {@link resolveVideoCover} makes, named so callers
+ * that need the QUESTION rather than the answer can ask it without inventing
+ * their own predicate. The boosted-rail Sheet writer uses it to decide between
+ * a `cover_url` link and an EMPTY cell — and an empty cell means "no cover,
+ * the platform picks its own frame", which is why this must not be confused
+ * with `resolveVideoCover` returning undefined for a MISCONFIGURED bucket.
+ */
+export function hasVideoCover(
+  video: VideoCoverColumns | null | undefined,
+): boolean {
+  if (!video) return false;
+  if (video.coverImagePath) return true;
+  return typeof video.coverFrameMs === "number" && video.coverFrameMs >= 0;
 }
 
 export function resolveVideoCover(

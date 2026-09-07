@@ -3,7 +3,8 @@
  *
  * ## Why this module exists
  *
- * `worker/index.ts` runs the FULL worker: 19 BullMQ workers + 38 crons. On
+ * `worker/index.ts` runs the FULL worker: 18 BullMQ workers + 47 crons (the
+ * exact cron count is pinned by worker/__tests__/cron-nesting.test.ts). On
  * Railway the same `railway.toml` start command boots that file on every
  * service that does NOT set `WORKER_ROLE=portfolio`. Today that is exactly
  * two services — Scheduler-Poster (`WORKER_ROLES=publish,housekeeping,
@@ -167,6 +168,23 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
     "media-url-backfill",
     "email-outbox",
     "lesson-transcode",
+    // Cover-picker filmstrip (worker/filmstrip.ts). Housekeeping because
+    // ffmpeg already lives on this service — but for the OPPOSITE reason to
+    // lesson-transcode above: a creator IS waiting on this one, staring at the
+    // cover picker. It earns the role by being CHEAP (seeked single-frame
+    // grabs that range-read the source instead of downloading it), not by
+    // being batch work, which is why its worker runs concurrency 3 rather
+    // than lesson-transcode's 1.
+    "video-filmstrip",
+    // The boosted-handoff cover still (worker/cover-still.ts). Same role and
+    // same argument as the filmstrip above: ffmpeg already lives here, and a
+    // PARTNER is waiting on it — they just clicked `cover_url` in the staff
+    // Sheet. A boosted post never reaches the publish worker, so this is the
+    // only place its cover can become an image.
+    "cover-still",
+    // Discord trending-drops (U7, tmp/PLAN-discord-trending-drops.md §6.2) —
+    // concurrency-1 worker shared by both the scheduled sweep and /trending.
+    "discord-trend-drop",
   ],
 };
 
@@ -177,6 +195,17 @@ export const ROLE_QUEUES: Record<WorkerRole, readonly string[]> = {
  *
  * - `generate-portfolio` — worker/portfolio.ts. Booted only when
  *   `WORKER_ROLE=portfolio` (worker/start.ts dispatch); never by index.ts.
+ *   ⚠️ **NO SERVICE SETS THAT TODAY (2026-09-06).** Portfolio-builder was the
+ *   only one, and the owner deleted it — the in-app creator portfolio at
+ *   `/dashboard/portfolio` replaced that product and shares none of its code.
+ *   So this queue has no consumer: anything enqueued to it waits forever.
+ *   Measured the same day against production Redis (`bull` prefix): waiting 0,
+ *   active 0, consumers 0, last completed job 2026-06-21. Dormant, not
+ *   stranded. The remaining producer that a stranger can reach is the public
+ *   `/portfolio-maker` form (`app/api/portfolio/submit/route.ts`); close it
+ *   with the admin `generationEnabled` switch that route already checks.
+ *   This entry stays listed so the coverage test keeps accounting for the
+ *   queue — it is unhosted ON PURPOSE, which is not the same as forgotten.
  *
  * NOTE (2026-07-12): `warmup-session` (worker/warmup.ts, the automated warmup
  * bot) was removed here — owner decision that VAs, not a bot, do warmups.
@@ -226,7 +255,6 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "capacity-check": "housekeeping",
   "creator-trend-alerts": "housekeeping",
   "editor-trend-alerts": "housekeeping",
-  "va-trend-alerts": "housekeeping",
   "campaign-pace-alerts": "housekeeping",
   "creator-performance-emails": "housekeeping",
   "post-milestone-emails": "housekeeping",
@@ -241,4 +269,14 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "escrow-deposit-release": "housekeeping",
   "escrow-disburse": "housekeeping",
   "escrow-wise-reconcile": "housekeeping",
+  // Hourly S3 retention sweep — registered under `roles.has("housekeeping")`
+  // in worker/index.ts (the `cron.schedule("0 * * * *")` clip-retention block).
+  "clip-retention-sweep": "housekeeping",
+  // Both daily money crons are registered under `roles.has("housekeeping")`
+  // in worker/index.ts, so that is the role whose absence makes them stale.
+  "credit-cycle-rollover": "housekeeping",
+  "boosted-campaign-charges": "housekeeping",
+  // The third money cron — the 5-minute edit-request refund sweep, registered
+  // under `roles.has("housekeeping")` in worker/index.ts.
+  "edit-request-timeout-sweep": "housekeeping",
 };

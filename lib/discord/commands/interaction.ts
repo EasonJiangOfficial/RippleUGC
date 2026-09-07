@@ -13,6 +13,7 @@
 import {
   DISCORD_RESPONSE_MESSAGE,
   DISCORD_RESPONSE_AUTOCOMPLETE_RESULT,
+  DISCORD_RESPONSE_DEFERRED_CHANNEL_MESSAGE,
   DISCORD_FLAG_EPHEMERAL,
 } from "@/lib/messaging/discord";
 
@@ -41,6 +42,20 @@ export interface CommandInteraction {
   user?: { id?: string; username?: string; global_name?: string };
   channel_id?: string;
   guild_id?: string;
+  /**
+   * The interaction's own token — needed ONLY by `/trending`
+   * (lib/discord/commands/handle.ts), which defers (type 5) and hands this
+   * to the worker so it can PATCH the follow-up confirmation later
+   * (tmp/PLAN-discord-trending-drops.md §8.3). Every other command answers
+   * immediately and never reads this field. Trustworthy like every other
+   * field here: the whole envelope is Ed25519-verified upstream in
+   * app/api/webhooks/discord before handleDiscordCommand ever sees it.
+   */
+  token?: string;
+  /** The bot's own application id, as Discord echoes it on every
+   *  interaction — read by `/trending` as a fallback source for the
+   *  follow-up PATCH URL when DISCORD_APP_ID/DISCORD_CLIENT_ID is unset. */
+  application_id?: string;
 }
 
 /** The JSON body of an interaction response (what the route returns). */
@@ -157,6 +172,22 @@ export function ephemeralReply(content: string): InteractionResponse {
       // replies, and a name containing "@everyone" must not ping a server.
       allowed_mentions: { parse: [] },
     },
+  };
+}
+
+/**
+ * A DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE (type 5) reply, ephemeral — the ONE
+ * response `/trending` sends synchronously (tmp/PLAN-discord-trending-drops.md
+ * §8.3). Discord shows "<bot> is thinking..." until a worker PATCHes
+ * `/webhooks/{app}/{token}/messages/@original` with the real confirmation.
+ * Every OTHER command on this endpoint answers immediately
+ * (see lib/discord/commands/handle.ts's module doc for why) — this is the
+ * escape hatch that doc names, used for exactly one command.
+ */
+export function deferredEphemeralReply(): InteractionResponse {
+  return {
+    type: DISCORD_RESPONSE_DEFERRED_CHANNEL_MESSAGE,
+    data: { flags: DISCORD_FLAG_EPHEMERAL },
   };
 }
 

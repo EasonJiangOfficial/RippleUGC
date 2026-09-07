@@ -14,8 +14,13 @@ import {
   syncBrandInspirationForCreator,
   syncGroupInspirationForCreator,
 } from "@/lib/brand-inspiration";
-import { withJsonErrorBoundary, parseJsonBody } from "@/lib/api/json-boundary";
+import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { campaignPlatformTakenMessage } from "@/lib/accounts/campaign-slot-conflict";
+import {
+  refuseAdminControlledCampaignWrite,
+  adminControlledCampaignWriteResponse,
+} from "@/lib/connected-account/campaign-bind-guard";
+import { sameRailAsWhere } from "@/lib/connected-account/rails";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -37,6 +42,23 @@ async function postHandler(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "UGC Deal not found" }, { status: 404 });
   }
 
+  // ⛳ THE BOOSTED REFUSAL MOVED DOWN, AND NARROWED (owner 2026-08-29).
+  //
+  // This route used to refuse EVERY attach onto an admin-controlled (boosted)
+  // campaign, right here, before the body was even parsed. That was correct
+  // while a boosted deal had exactly ONE account set — the partner's. The owner
+  // asked for two (*"there would be 2 sets of accounts for a ugc deal"*), and
+  // the second set is the creator's OWN OAuth accounts, which they must
+  // therefore be able to attach to a boosted deal.
+  //
+  // So the question is no longer "is this campaign boosted" but "is this
+  // ACCOUNT the partner's", and that cannot be asked until the account is
+  // known. It is now asked ONCE, below, through the shared guard
+  // (`refuseAdminControlledCampaignWrite`) with BOTH ends of the move — which
+  // is strictly more coverage than the pair of checks it replaces, because the
+  // old target-only 403 and the old origin-only guard call were two different
+  // questions asked in two different places.
+
   const body = await parseJsonBody(req);
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
@@ -56,13 +78,37 @@ async function postHandler(req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Account not found" }, { status: 404 });
   }
 
-  // Enforce 1 account per platform per campaign
+  // ─── BOTH ENDS OF THE MOVE, ONE QUESTION ──────────────────────────────────
+  // A target-only check is half a check: an account currently bound to a
+  // BOOSTED campaign could be moved OFF it onto a NORMAL one and a target-only
+  // test waves it through — the same detach the report found on PATCH
+  // /api/accounts/[id], reached by a different door. Both ids go in.
+  //
+  // The guard reads the account's rail itself: a token-less PARTNER handle on
+  // an admin-controlled campaign is still refused at EITHER end, while the
+  // creator's own OAuth account is theirs to point wherever they like.
+  //
+  // No extra round-trip in the ordinary case: attaching an ORPHAN to a normal
+  // campaign passes ids the guard finds nothing admin-controlled in, and it
+  // never reads the account at all.
+  const refusal = await refuseAdminControlledCampaignWrite(
+    [account.campaignId, campaignId],
+    account.id,
+  );
+  if (refusal) return adminControlledCampaignWriteResponse(refusal);
+
+  // Enforce 1 account per platform per campaign PER RAIL. On a boosted deal the
+  // partner's handle and the creator's own OAuth account for the SAME platform
+  // are two different slots — that is what lets the deal post both ways. See
+  // `sameRailWhere`. On a normal deal there are no partner handles, so this
+  // reads exactly as the old one-per-platform rule.
   const existingSamePlatform = await prisma.connectedAccount.findFirst({
     where: {
       campaignId,
       platform: account.platform,
       disconnectedAt: null,
       id: { not: accountId },
+      ...sameRailAsWhere(account),
     },
     select: { username: true },
   });
@@ -132,4 +178,4 @@ async function postHandler(req: NextRequest, { params }: Params) {
   return NextResponse.json(warnings.length > 0 ? { ...updated, warnings } : updated);
 }
 
-export const POST = withJsonErrorBoundary("campaigns/[id]/accounts POST", postHandler);
+export const POST = routeHandler("campaigns/[id]/accounts POST", postHandler);

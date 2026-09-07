@@ -32,7 +32,21 @@ function paid(plan: Plan): EffectivePlanUser {
   };
 }
 
-describe("evaluateDriveWatchPlan — allowed tiers (PRO+)", () => {
+describe("evaluateDriveWatchPlan — allowed tiers (every SOLD tier)", () => {
+  it("⛳ ALLOWS a paid LITE owner (was SKIPPED until 2026-08-15)", () => {
+    // Drive batch import became a LITE feature — owner: "give LITE everything
+    // except boosted". The CREATION route (`requireSoftwareFeatureUser`) and
+    // THIS per-tick poller re-check had to move together: if only the route had
+    // widened, a LITE creator would connect a folder successfully and then the
+    // very next poll would pause it as `plan-lapsed`. Auto-import that silently
+    // never runs, with nothing but a log line to show for it — which is exactly
+    // the class of half-migration this suite exists to catch.
+    expect(evaluateDriveWatchPlan(paid("LITE"))).toEqual({
+      allowed: true,
+      plan: "LITE",
+    });
+  });
+
   it("allows a paid PRO owner", () => {
     expect(evaluateDriveWatchPlan(paid("PRO"))).toEqual({
       allowed: true,
@@ -56,8 +70,18 @@ describe("evaluateDriveWatchPlan — allowed tiers (PRO+)", () => {
     };
     expect(evaluateDriveWatchPlan(admin)).toEqual({ allowed: true, plan: "ADMIN" });
   });
+});
 
-  it("allows a MAX owner on an ACTIVE trial (trial counts while live)", () => {
+describe("evaluateDriveWatchPlan — trial-funded (not entitled to the PRO/MAX feature set)", () => {
+  // ── INVERTED 2026-08-14 ──────────────────────────────────────────────────
+  // This case used to be "allows a MAX owner on an ACTIVE trial (trial counts
+  // while live)" and asserted the OLD contract: an active trial's effective
+  // MAX admitted every PRO-tier feature. Owner ruling: the trial is "5 videos
+  // with auto-posting, auto-warmup and auto-editing" — Drive batch import is
+  // none of those, so it must be refused during an active trial even though
+  // `effectivePlan` still resolves MAX (see lib/plan-entitlement.ts's
+  // isProTierFeatureEligible). The assertion is inverted, not deleted.
+  it("SKIPS a MAX owner on an ACTIVE trial as trial-not-entitled (was: allowed)", () => {
     // Registration shape: plan=MAX, future trial, no sub, no decision → MAX.
     const activeTrial: EffectivePlanUser = {
       plan: "MAX",
@@ -66,6 +90,22 @@ describe("evaluateDriveWatchPlan — allowed tiers (PRO+)", () => {
       trialDecisionMade: false,
     };
     expect(evaluateDriveWatchPlan(activeTrial)).toEqual({
+      allowed: false,
+      reason: "trial-not-entitled",
+      plan: "MAX",
+    });
+  });
+
+  it("still allows a paid MAX owner even if a stale trialEndsAt is in the future", () => {
+    // A real subscription always wins — isTrialFunded is false the moment
+    // stripeSubscriptionId is truthy, regardless of trialEndsAt.
+    const paidWithStaleTrialDate: EffectivePlanUser = {
+      plan: "MAX",
+      trialEndsAt: future(),
+      stripeSubscriptionId: "sub_live123",
+      trialDecisionMade: true,
+    };
+    expect(evaluateDriveWatchPlan(paidWithStaleTrialDate)).toEqual({
       allowed: true,
       plan: "MAX",
     });
@@ -73,9 +113,12 @@ describe("evaluateDriveWatchPlan — allowed tiers (PRO+)", () => {
 });
 
 describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
-  it("SKIPS the exact bug shape: MAX plan, EXPIRED trial, no sub, no decision → FREE", () => {
-    // This is the defect: raw plan stays MAX after a trial lapses, but the
-    // effective plan is FREE — the poller must stop importing.
+  // ⚠️ RE-INVERTED (merge repair). V2 turned this around on the reasoning that
+  // "no post count reaches `effectivePlan` on this shape". That is no longer
+  // true — the fixture below carries `scheduledPosts: SPENT`, the 5-post budget
+  // the owner's 2026-08-15 ruling made the real end of the trial. A spent trial
+  // resolves to FREE, so the poller pauses it as `plan-lapsed`, fail-closed.
+  it("SKIPS the exact bug shape: MAX plan, spent trial, no sub, no decision → FREE", () => {
     const lapsed: EffectivePlanUser = {
       plan: "MAX",
       trialEndsAt: past(),
@@ -103,9 +146,10 @@ describe("evaluateDriveWatchPlan — fail-closed (plan lapsed)", () => {
     });
   });
 
-  it("SKIPS a PRO plan whose expired trial + no sub forces the decision (→ FREE)", () => {
-    // Even a stored PRO plan lapses to FREE when the trial expired undecided
-    // and there is no real subscription — must fail closed.
+  // ⚠️ RE-INVERTED (merge repair), same reason as above: the fixture's SPENT
+  // budget reaches `effectivePlan`, so a stored PRO row on a spent trial with
+  // no real subscription lapses to FREE and must fail closed.
+  it("SKIPS a PRO plan whose spent trial + no sub forces the decision (→ FREE)", () => {
     const proLapsed: EffectivePlanUser = {
       plan: "PRO",
       trialEndsAt: past(),

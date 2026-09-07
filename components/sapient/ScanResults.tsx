@@ -103,20 +103,20 @@ function scoreBand(v: number | null): { word: string; color: string } {
 /** Plain-language meaning + the lever to pull, per headline metric. */
 const METRIC_COPY: Record<string, { strong: string; weak: string }> = {
   "Hook & Hold": {
-    strong: "Strong hook that holds attention — the attention shape that tends to travel.",
-    weak: "The hook or hold is soft — sharpen the first 3s and keep attention from flat-lining. This is the signal that actually tracks reach (unlike the lens averages).",
+    strong: "Strong hook that holds attention, the attention shape that tends to travel.",
+    weak: "The hook or hold is soft. Sharpen the first 3s and keep attention from flat-lining. This is the signal that actually tracks reach (unlike the lens averages).",
   },
   "Buy intent": {
     strong: "Viewers want what you're showing.",
-    weak: "Desire is soft — make the benefit/offer land harder and sooner.",
+    weak: "Desire is soft. Make the benefit/offer land harder and sooner.",
   },
   Persuasion: {
-    strong: "Your content actually moves people to act — exactly what converts.",
-    weak: "Low pull — add proof, a sharper reason-why, and a clear CTA.",
+    strong: "Your content actually moves people to act, exactly what converts.",
+    weak: "Low pull. Add proof, a sharper reason-why, and a clear CTA.",
   },
   Overall: {
     strong: "A high-performing, conversion-ready video.",
-    weak: "Mixed signals — start with the top fix below.",
+    weak: "Mixed signals. Start with the top fix below.",
   },
 };
 
@@ -141,7 +141,7 @@ function Why({ text }: { text?: string | null }) {
   if (!text) return null;
   return (
     <div className="mt-3">
-      <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--glass-text-dim)] hover:text-[var(--glass-text-muted)]">
+      <button onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 text-control text-[var(--glass-text-dim)] hover:text-[var(--glass-text-muted)]">
         <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} /> Why this score
       </button>
       {open && <p className="mt-2 text-xs leading-relaxed text-[var(--glass-text-muted)]">{text}</p>}
@@ -244,7 +244,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
               {tier.label}{scan.viewOutlookLeaning ? `, leaning ${scan.viewOutlookLeaning}` : ""}
             </span>
           </div>
-          <p className="mt-2 text-xs text-[var(--glass-text-dim)]">Calibrated 3-tier outlook (90% within one tier). We don&apos;t predict exact view counts — that wasn&apos;t accurate enough to be honest.</p>
+          <p className="mt-2 text-xs text-[var(--glass-text-dim)]">Calibrated 3-tier outlook (90% within one tier). We don&apos;t predict exact view counts. That wasn&apos;t accurate enough to be honest.</p>
         </div>
       )}
 
@@ -271,7 +271,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
                 </span>
               </div>
               <p className="mt-1 text-[11px] leading-snug text-[var(--glass-text-dim)]">
-                Play or drag — the brain map and the graphs below follow the exact moment you&apos;re on.
+                Play or drag: the brain map and the graphs below follow the exact moment you&apos;re on.
               </p>
               {n > 1 && (
                 <input
@@ -315,14 +315,14 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
       {/* Insights */}
       {scan.insights && scan.insights.length > 0 && (
         <div>
-          <div className="mb-3 flex items-center gap-2"><Lightbulb className="h-4 w-4 text-amber-300" /><h3 className="text-sm font-semibold text-[var(--foreground)]">What to change</h3></div>
+          <div className="mb-3 flex items-center gap-2"><Lightbulb className="h-4 w-4 text-[var(--color-warning)]" /><h3 className="text-sm font-semibold text-[var(--foreground)]">What to change</h3></div>
           <div className="space-y-2.5">
             {scan.insights.map((ins) => (
               <Card key={ins.id}>
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-[var(--foreground)]">{ins.title}</span>
                   {ins.atSecond != null && <span className="rounded-full bg-[var(--surface-secondary)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--glass-text-muted)]">{mmss(ins.atSecond)}</span>}
-                  {ins.kind === "predictive" && <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-600">drives reach</span>}
+                  {ins.kind === "predictive" && <span className="rounded-full bg-[color-mix(in_srgb,var(--color-success)_15%,transparent)] px-2 py-0.5 text-[10px] text-[var(--color-success)]">drives reach</span>}
                 </div>
                 <p className="mt-1.5 text-sm leading-relaxed text-[var(--glass-text-muted)]">{ins.detail}</p>
               </Card>
@@ -353,7 +353,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
             </div>
             {typeof m.sovereignty === "number" && (
               <p className="mt-2 text-xs text-[var(--glass-text-muted)]">
-                Persuasion strength <span className="font-semibold text-[var(--foreground)]">{Math.round(clamp(100 - m.sovereignty))}</span>/100 — how strongly the video pulls a viewer toward acting.
+                Persuasion strength <span className="font-semibold text-[var(--foreground)]">{Math.round(clamp(100 - m.sovereignty))}</span>/100, how strongly the video pulls a viewer toward acting.
               </p>
             )}
             <div className="mt-3 space-y-2.5">
@@ -414,7 +414,7 @@ export function ScanResults({ scan, onReset }: { scan: ScanResultsData; onReset:
                 <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--glass-text-dim)]">Persuasion levers you used</p>
                 {(m.tactics ?? []).slice(0, 3).map((t, i) => (
                   <p key={i} className="text-[11px] text-[var(--glass-text-muted)]">
-                    <span className="text-emerald-600">{t.tactic}</span>{t.at_sec != null ? ` · ${mmss(t.at_sec)}` : ""}
+                    <span className="text-[var(--color-success)]">{t.tactic}</span>{t.at_sec != null ? ` · ${mmss(t.at_sec)}` : ""}
                   </p>
                 ))}
               </div>

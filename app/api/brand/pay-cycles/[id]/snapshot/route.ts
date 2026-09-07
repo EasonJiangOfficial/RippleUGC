@@ -303,7 +303,7 @@ export async function POST(
           if (prepared > 0) {
             throw new CaptureError(
               409,
-              "The next pay cycle already has payments prepared from its current window — pay or void them, or re-close that cycle, before extending this one into it.",
+              "The next pay cycle already has payments prepared from its current window. Pay or void them, or re-close that cycle, before extending this one into it.",
             );
           }
 

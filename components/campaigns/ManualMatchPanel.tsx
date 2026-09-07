@@ -5,6 +5,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import {
   Ban,
   DollarSign,
+  Info,
   ExternalLink,
   Instagram,
   Eye,
@@ -14,6 +15,12 @@ import {
   X,
   Plus,
 } from "lucide-react";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/shadcn/tooltip";
 import { getPlatformVideoUrl, formatHandle } from "@/lib/platform-display";
 import {
   FacebookIcon,
@@ -27,6 +34,7 @@ import { PostThumbnail } from "@/components/posts/PostThumbnail";
 import { ScheduledPostsPagination } from "@/components/posts/ScheduledPostsPagination";
 import { useToast } from "@/lib/toast-context";
 import { formatViewCount, formatCompactCount } from "@/lib/format-views";
+import { isRowViewsFrozen } from "@/lib/campaigns/deal-view-window";
 import {
   emptySelection,
   selectPost,
@@ -326,6 +334,17 @@ interface ManualMatchPanelProps {
    * the host typically increments a counter after its sync completes.
    */
   refreshToken?: number | string;
+  /**
+   * Resolved campaign-over-site view-counting window in days
+   * (`resolveViewFreezeDays`). When set, every row DERIVES its own frozen
+   * state from its OWN `postedAt` against this window and shows the
+   * "Views final" tag once it is past. Per POST, never per deal — a
+   * deal-level flag on a row was the defect fixed in a0c5a97ee.
+   *
+   * Omitted (the brand lens today) = no tag anywhere, so this stays a
+   * creator-side disclosure until a host opts in.
+   */
+  viewFreezeDays?: number | null;
 }
 
 // ─── Platform display ───────────────────────────────────────────────────────
@@ -505,6 +524,7 @@ export function ManualMatchPanel({
   onMatched,
   onChanged,
   refreshToken,
+  viewFreezeDays,
 }: ManualMatchPanelProps) {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("matched");
@@ -1177,12 +1197,34 @@ export function ManualMatchPanel({
         <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-themed bg-[var(--surface-secondary)] px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <DollarSign className="w-4 h-4 text-themed-dim shrink-0" />
+            {/* ⛔ THE EXPLANATION IS A HOVER, NOT A LINE (owner, 2026-08-31:
+                *"move this subtext into an i icon"*). It states a rule people
+                query when the number surprises them, so it has to stay
+                reachable - it just does not need to sit under the label all
+                the time. A real <button> trigger, so Radix opens it on focus
+                as well as hover and a keyboard can reach it. */}
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-themed">Total payout</p>
-              <p className="text-[11px] text-themed-dim truncate">
-                Each video pays once on its best platform, including its share
-                of any view bonus
-              </p>
+              <span className="inline-flex items-center gap-1.5">
+                <p className="text-xs font-semibold text-themed">Total payout</p>
+                <TooltipProvider delayDuration={0}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="How total payout is worked out"
+                        data-testid="total-payout-info"
+                        className="inline-flex items-center justify-center rounded-sm text-themed-dim transition-colors hover:text-themed-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-primary)]"
+                      >
+                        <Info className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" className="max-w-xs">
+                      Each video pays once on its best platform, including its
+                      share of any view bonus.
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              </span>
             </div>
           </div>
           <span className="text-base font-medium text-themed tabular-nums shrink-0">
@@ -1237,6 +1279,7 @@ export function ManualMatchPanel({
           getPayout={getPayout}
           renderPayout={renderPayout}
           irrelevantLens={irrelevantLens}
+          viewFreezeDays={viewFreezeDays}
           onRemovePost={handleRemovePost}
           onOpenPicker={setPickerSlot}
           onAddToGroup={handleAddToGroup}
@@ -1260,6 +1303,7 @@ export function ManualMatchPanel({
           healUrlFor={endpoints.thumbnailUrl}
           renderPayout={renderPayout}
           irrelevantLens={irrelevantLens}
+          viewFreezeDays={viewFreezeDays}
           onSelect={handleSelect}
           onRemoveCommitted={(i) => setSelection((p) => removeCommitted(p, i))}
           onRemoveDraftSlot={(pl) => setSelection((p) => removeFromDraft(p, pl))}
@@ -1309,6 +1353,7 @@ function MatchedTab({
   getPayout,
   renderPayout,
   irrelevantLens,
+  viewFreezeDays,
   onRemovePost,
   onOpenPicker,
   onAddToGroup,
@@ -1333,6 +1378,8 @@ function MatchedTab({
   ) => ReactNode;
   /** Which irrelevant family drives the toggle (styles the undo rules). */
   irrelevantLens: "brand" | "creator" | null;
+  /** Resolved freeze window; undefined/null = no "Views final" tag. */
+  viewFreezeDays?: number | null;
   onRemovePost: (group: MatchedGroup, post: MatchedPairPost) => void;
   onOpenPicker: (slot: string | null) => void;
   onAddToGroup: (groupId: string, platformPostId: string) => Promise<void>;
@@ -1479,6 +1526,7 @@ function MatchedTab({
                   // fails closed on such groups (404), so never offer it.
                   hideRemove={readOnly || groupOffCampaign}
                   irrelevantLens={irrelevantLens}
+                  viewFreezeDays={viewFreezeDays}
                   onRemove={() => onRemovePost(group, post)}
                   onToggleIrrelevant={
                     onToggleIrrelevant && post.onCampaign !== false
@@ -1539,6 +1587,7 @@ function MatchedPostCard({
   disabled,
   hideRemove,
   irrelevantLens,
+  viewFreezeDays,
   onRemove,
   onToggleIrrelevant,
 }: {
@@ -1552,6 +1601,8 @@ function MatchedPostCard({
   hideRemove: boolean;
   /** Which irrelevant family drives the toggle (creator: brand-mark lock). */
   irrelevantLens: "brand" | "creator" | null;
+  /** Resolved freeze window; undefined/null = no "Views final" tag. */
+  viewFreezeDays?: number | null;
   onRemove: () => void;
   /** Mark Irrelevant / Undo for this post; absent when neither family set. */
   onToggleIrrelevant?: () => void;
@@ -1600,8 +1651,11 @@ function MatchedPostCard({
             {truncate(post.caption, 32)}
           </p>
         )}
-        <span className="flex items-center gap-0.5 text-[10px] text-themed/40 tabular-nums">
-          <Eye className="w-2.5 h-2.5" /> {formatViewCount(post.viewCount)} views
+        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] text-themed/40 tabular-nums">
+          <span className="flex items-center gap-0.5">
+            <Eye className="w-2.5 h-2.5" /> {formatViewCount(post.viewCount)} views
+          </span>
+          {isRowViewsFrozen(post.postedAt, viewFreezeDays) && <ViewsFinalBadge />}
         </span>
         {postedLabel && (
           <span className="text-[10px] text-themed/40">Posted {postedLabel}</span>
@@ -1820,6 +1874,7 @@ function UnmatchedTab({
   healUrlFor,
   renderPayout,
   irrelevantLens,
+  viewFreezeDays,
   onSelect,
   onRemoveCommitted,
   onRemoveDraftSlot,
@@ -1847,6 +1902,8 @@ function UnmatchedTab({
   ) => ReactNode;
   /** Which irrelevant family drives the toggle (styles the undo rules). */
   irrelevantLens: "brand" | "creator" | null;
+  /** Resolved freeze window; undefined/null = no "Views final" tag. */
+  viewFreezeDays?: number | null;
   onSelect: (id: string) => void;
   onRemoveCommitted: (index: number) => void;
   onRemoveDraftSlot: (platform: MatchPlatform) => void;
@@ -1971,15 +2028,28 @@ function UnmatchedTab({
         </div>
       )}
 
-      {/* One column per platform — each sorted by the shared panel sort. */}
-      <div className="grid grid-cols-4 gap-3 flex-1 min-h-0">
+      {/* One column per platform — each sorted by the shared panel sort.
+          THE FOUR COLUMNS ARE THE FOUR PLATFORMS, so the grouping is the
+          meaning and it survives every width; only the ARRANGEMENT changes.
+          Below `lg` four columns put a card at ~80px, which clipped the
+          handle, the caption, the view count and the "Views final" tag away
+          entirely and overlapped the platform headers into each other — the
+          whole surface was unreadable on a phone. So the buckets stack (one
+          full-width section per platform, header included) and pair up at
+          `sm`; the shipped 4-across returns at `lg`, where the slideout is
+          its full max-w-4xl and each column is the ~205px it always was.
+          The per-column scroller is `lg`-only for the same reason: stacked,
+          four equal-height rows would each get a quarter of the panel, so
+          below `lg` the sections size to their content and the panel body
+          (SlideoutPanel's `flex-1 overflow-y-auto`) does the scrolling. */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 lg:flex-1 lg:min-h-0">
         {PLATFORM_ORDER.map((platform) => {
           const posts = sortUnmatchedPosts(
             unmatchedByPlatform[platform],
             sortOption,
           );
           return (
-            <div key={platform} className="flex flex-col min-h-0">
+            <div key={platform} className="flex flex-col lg:min-h-0">
               <div className="flex items-center gap-1.5 mb-3 pb-2 border-b border-themed">
                 <PlatformIcon platform={platform} className="w-4 h-4" />
                 <h3 className="text-sm font-semibold text-themed">
@@ -1992,7 +2062,7 @@ function UnmatchedTab({
                   None unmatched
                 </p>
               ) : (
-                <div className="space-y-2 overflow-y-auto flex-1 pr-1">
+                <div className="space-y-2 lg:overflow-y-auto lg:flex-1 pr-1">
                   {posts.map((post) => (
                     <PostCard
                       key={post.id}
@@ -2003,6 +2073,7 @@ function UnmatchedTab({
                         { offCampaign: post.onCampaign === false },
                       )}
                       irrelevantLens={irrelevantLens}
+                      viewFreezeDays={viewFreezeDays}
                       healUrl={healUrlFor ? healUrlFor(post.id) : null}
                       // Only committed posts are locked; draft posts stay
                       // clickable so the user can toggle them off. In
@@ -2264,6 +2335,27 @@ function OffCampaignBadge() {
 }
 
 /**
+ * Quiet end-state pill: this video has left its UGC Deal's view-counting
+ * window, so the number beside it stopped moving and is now final. It is a
+ * NORMAL end state, not a warning, so it wears the neutral surface tokens
+ * (same weight as OffCampaignBadge), never a danger or warning tone.
+ *
+ * The same predicate and the same resolved window drive the page-level
+ * DealViewWindowBanner, so a row and the banner can never disagree.
+ */
+function ViewsFinalBadge() {
+  return (
+    <span
+      data-testid="views-frozen-tag"
+      title="The view counting window for this video has ended: this number is final and will not change."
+      className="inline-flex items-center rounded-full border border-themed bg-[var(--surface-hover)] px-1.5 text-[9px] font-medium leading-[13px] text-themed-muted shrink-0"
+    >
+      Views final
+    </span>
+  );
+}
+
+/**
  * Red 🚫 "Mark Irrelevant" / "Undo" text control. Rendered OUTSIDE any
  * selectable button so the action never collides with card selection (nested
  * buttons are invalid HTML). `disabled` keeps the undo visible but inert on
@@ -2314,6 +2406,8 @@ interface PostCardProps {
   payoutArea: ReactNode;
   /** Which irrelevant family drives the toggle (creator: brand-mark lock). */
   irrelevantLens: "brand" | "creator" | null;
+  /** Resolved freeze window; undefined/null = no "Views final" tag. */
+  viewFreezeDays?: number | null;
   /** Self-heal thumbnail endpoint for this post (endpoints.thumbnailUrl). */
   healUrl?: string | null;
   disabled: boolean;
@@ -2327,6 +2421,7 @@ function PostCard({
   style,
   payoutArea,
   irrelevantLens,
+  viewFreezeDays,
   healUrl,
   disabled,
   onSelect,
@@ -2402,6 +2497,9 @@ function PostCard({
                 <span className="flex items-center gap-0.5">
                   <Eye className="w-2.5 h-2.5" /> {formatCompactCount(post.viewCount)}
                 </span>
+              )}
+              {isRowViewsFrozen(post.postedAt, viewFreezeDays) && (
+                <ViewsFinalBadge />
               )}
             </div>
           </button>

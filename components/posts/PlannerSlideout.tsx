@@ -15,19 +15,22 @@ import { Badge } from "@/components/ui/Badge";
 import { MeaningIcon } from "@/components/ui/MeaningIcon";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { StatCard } from "@/components/ui/StatCard";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import {
   Select,
-  SelectValue,
   SelectTrigger,
+  SelectValue,
   SelectContent,
   SelectItem,
 } from "@/components/shadcn/select";
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
+import { accountsUpdatedToast } from "@/components/posts/credits-adjustment-toast";
 import { VideoCoverPicker } from "@/components/posts/VideoCoverPicker";
 import { uploadVideoFile, isUploadCancelled } from "@/lib/upload/video-upload";
 import { safeJson } from "@/lib/safe-json";
+import { summarizePostLogMessage } from "@/lib/posts/failure-summary";
 import {
   UploadCloud,
   X,
@@ -61,16 +64,12 @@ import {
 } from "@/lib/planner/drive-fill";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
 import { RawClipsArea } from "@/components/posts/RawClipsArea";
-import { BatchSendToEditorEntry } from "@/components/posts/composer/BatchSendToEditorPanel";
 import {
   PostingPausedNote,
   usePostingPaused,
 } from "@/components/PostingPausedGate";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
-import {
-  FINAL_VIDEO_AREA_TITLE,
-  FINAL_VIDEO_AREA_HINT,
-} from "@/lib/editor/send-clips-copy";
+import { FINAL_VIDEO_AREA_TITLE } from "@/lib/editor/send-clips-copy";
 import { formatContextFor } from "@/lib/planner/format-context";
 import { normalizeScriptSentences } from "@/lib/planner/script-sentences";
 import { useRouter } from "next/navigation";
@@ -85,6 +84,32 @@ import {
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { ReviewLinkShare } from "@/components/posts/ReviewLinkShare";
+import { BoostedMark, BoostedRailNote } from "@/components/posts/BoostedMark";
+import {
+  PostRailChoice,
+  emptyRailNotice,
+  noAccountsSelectedNotice,
+  railSwitchNotice,
+} from "@/components/posts/PostRailChoice";
+import { accountMatchesRail } from "@/lib/connected-account/rails";
+import type { PostRail } from "@/lib/credits/premium-post-cost";
+import {
+  BOOSTED_MIN_LEAD_MINUTES,
+  boostedFreezeLockReason,
+  leadTimeRefusal,
+  scheduleLeadTime,
+} from "@/lib/scheduling/lead-time";
+import {
+  CAMPAIGN_FULFILMENT,
+  isPartnerRailCampaign,
+} from "@/lib/plan/boosted-campaigns";
+import {
+  PremiumPostCostNote,
+  PremiumPostCostSuffix,
+} from "@/components/credits/ActionCostNote";
+// Editing moved INTO this slideout on 2026-08-08 (owner). Everything about it
+// — transport, state, pixels — is behind this one component.
+import { PostEditRequestSection } from "@/components/posts/PostEditRequestSection";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import type { ReviewLinkSurface } from "@/lib/review-link/types";
 import { SetDefaultHashtagsPrompt } from "@/components/posts/SetDefaultHashtagsPrompt";
@@ -101,7 +126,7 @@ import {
   type InstagramSettings,
   type IgTrialReelType,
 } from "@/components/posts/InstagramPostSettings";
-import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
 // Communities (brand orgType === "COMMUNITY") are metrics-only — a creator
 // can view them but cannot post into them, so they're excluded from the
 // postable "Campaign" picker. The helper imports the COMMUNITY discriminator
@@ -117,6 +142,11 @@ import {
   readPlannerDraftSync,
 } from "@/lib/hooks/usePlannerDraft";
 import { usePlannerServerDraft } from "@/lib/hooks/usePlannerServerDraft";
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
+import {
+  approveSpendsCreditsCopy,
+  premiumApproveCredits,
+} from "@/lib/plan/premium-rail";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -151,6 +181,26 @@ interface CampaignOption {
   /** Brand-set required platforms (owner request 2026-07-22). Absent on
    *  stale/cached payloads → treated as no requirement. */
   requiredPlatforms?: string[];
+  /**
+   * ⛳ IS THIS A BOOSTED CAMPAIGN? The rail belongs to the campaign, not the
+   * post. Absent/stale payload ⇒ treated as NOT boosted.
+   */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * Set when the creator picked Boosted but the partner call has not happened,
+   * so `fulfilment` is still NORMAL and no charge has been made.
+   *
+   * ⛳ WITHOUT IT THE PICKER LIES. Owner, 2026-08-27: *"on the right of the row
+   * of boosted deals it should have the boosted tab"* — a pending deal showed
+   * no mark, because every surface tested `fulfilment === "BOOSTED"` on its
+   * own. Read through `isPartnerRailCampaign`, never re-spelled locally; this
+   * is the fourth surface to have needed it.
+   */
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
 }
 
 /**
@@ -285,6 +335,8 @@ interface ExistingPost {
    * default-ON state, which is about a post that does not exist yet.
    */
   creatorRequireApproval?: boolean | null;
+  /** True when self-approve will debit boosted credits. */
+  premiumRail?: boolean;
   targets: Array<{
     id: string;
     status: string;
@@ -360,6 +412,14 @@ const TikTokIcon = ({ className }: { className?: string }) => (
   </svg>
 );
 
+/**
+ * Platform glyphs ride the PLATFORM tokens, not raw palette values — the same
+ * source `.text-instagram` / `--chart-*` already use. Two bugs fell out of the
+ * old literals: Instagram was tinted BLUE (it has its own `--color-instagram`),
+ * and TikTok was `fill-white`, i.e. invisible on every light-theme chip. The
+ * TikTok token is `#010101` in Day and `#ffffff` in Night, which is the flip
+ * that mark actually needs.
+ */
 function PlatformGlyph({ platform, className }: { platform: string; className?: string }) {
   const p = platform.toLowerCase();
   if (p === "instagram") {
@@ -371,7 +431,7 @@ function PlatformGlyph({ platform, className }: { platform: string; className?: 
   if (p === "facebook") {
     return <Facebook className={`${className ?? ""} text-[var(--chart-facebook)]`} />;
   }
-  return <TikTokIcon className={`${className ?? ""} fill-white`} />;
+  return <TikTokIcon className={`${className ?? ""} fill-[var(--color-tiktok)]`} />;
 }
 
 function toLocalDatetimeString(d: Date): string {
@@ -512,26 +572,39 @@ export function PlannerSlideout({
   const toast = useToast();
   const router = useRouter();
 
-  // ─── Posting gate ─────────────────────────────────────────────────────────
-  // Posting is hidden behind a Coming Soon CTA for normal users until each
-  // platform's publish permission is approved (Meta
-  // `instagram_business_content_publish`, TikTok `video.publish`, etc.).
-  // Admins (incl. the seeded App Review reviewer account) bypass the gate so
-  // the full flow can be exercised for the App Review screencast.
+  // ─── Session ──────────────────────────────────────────────────────────────
+  // There is NO posting gate here any more. Every platform's publish
+  // permission (Meta `instagram_business_content_publish`, TikTok
+  // `video.publish`, …) was approved, so the disabled "Schedule Post" CTA and
+  // its explanation were deleted along with the `canPostForUser` shim that
+  // could only ever return true (owner directive 2026-08-08 — remove every
+  // "coming soon" affordance from v2). Per-account provider routing still
+  // happens server-side at publish time; do NOT reintroduce a client-side
+  // disabled submit button here.
   const { data: sessionData } = useSession();
-  const sessionAdminRole = (sessionData?.user as { adminRole?: string } | undefined)
-    ?.adminRole;
-  const sessionEmail = sessionData?.user?.email ?? null;
   const sessionUserId =
     (sessionData?.user as { id?: string } | undefined)?.id ?? null;
-  const postingEnabled = canPostForUser(sessionAdminRole, sessionEmail);
 
-  // ─── Pro plan check ───────────────────────────────────────────────────────
-  const [isPro, setIsPro] = useState(false);
+  // ─── SOFTWARE-feature check (reference-video / inspiration picker) ────────
+  // ⚠️ 2026-08-14 — a SERVER-COMPUTED field, never `isPro || trial.isTrialing`.
+  // That OR treated any active trial as Pro and left this section ungreyed for
+  // a control the server would then 403.
+  //
+  // ⚠️ 2026-08-15 — `softwareFeaturesAvailable`, NOT `proFeaturesAvailable`.
+  // The reference-video picker reads the inspiration library, which is now a
+  // feature of every SOLD tier including LITE (owner: "give LITE everything
+  // except boosted"); its routes moved to `requireSoftwareFeatureUser` in the
+  // same commit. Reading the PRO field here would grey the picker out for a
+  // paying LITE creator the server would happily serve — the mirror image of
+  // the 2026-08-14 bug, and just as invisible.
+  //
+  // The trial exclusion is UNCHANGED: `isSoftwareFeatureEligible` refuses a
+  // trial-funded account exactly as `isProTierFeatureEligible` does.
+  const [softwareFeatures, setSoftwareFeatures] = useState(false);
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setIsPro(d?.isPro || d?.trial?.isTrialing || false))
+      .then((d) => setSoftwareFeatures(Boolean(d?.softwareFeaturesAvailable)))
       .catch(() => {});
   }, []);
 
@@ -622,6 +695,25 @@ export function PlannerSlideout({
     : undefined;
 
   const campaignId = selectedCampaignId || initialCampaignId;
+  /**
+   * ⛳ IS THIS SLIDE-OUT LOOKING AT A BOOSTED CAMPAIGN? (owner, 2026-08-14:
+   * "the planner slideout and other surfaces that share the normal post thing
+   * are differentiated"). Until now the ONLY thing this component did with
+   * `fulfilment` was unused except as a stamp. Rendered as the shared
+   * `BoostedMark` in both branches
+   * (compose form + existing post), never as a second badge.
+   *
+   * FAIL-SAFE ABSENT: a caller that passes no `campaigns` array (or a payload
+   * from a database where the `fulfilment` migration is not deployed) yields
+   * `false` and NO mark — which is right. Claiming "Normal" on a campaign we
+   * cannot read would be worse than saying nothing.
+   */
+  // `isPartnerRailCampaign` is the ONE definition of "on the partner rail",
+  // and since 2026-08-31 it is `fulfilment === "BOOSTED"` and nothing else
+  // (owner: *"what is pending boost ... that shoudlnt be a thing"*).
+  const campaignBoosted = activeCampaign
+    ? isPartnerRailCampaign(activeCampaign)
+    : false;
   const campaignName = activeCampaign?.name ?? initialCampaignName;
   const campaignColor = activeCampaign?.color ?? initialCampaignColor;
   // Defaults saved through the inline "Set default hashtags" prompt this
@@ -693,6 +785,45 @@ export function PlannerSlideout({
   } = usePlannerServerDraft(existingPostId ?? null, {
     enabled: isBlankDraftMode,
   });
+
+  /**
+   * ⛳ THE CREATOR'S PER-POST RAIL CHOICE (owner, 2026-08-29: *"for boosted
+   * camapigns they should be able to post normally with api or boosted, with
+   * boosted posting being defualt on toggle"*). It used to read
+   * `const premiumRail = campaignBoosted` — the rail followed the deal and
+   * nobody was ever asked.
+   *
+   * BOOSTED is the initial state, matching the server's own resolution of an
+   * absent choice (`stampPremiumRail`'s `?? true`). Reset on open with the rest
+   * of the transient form state, so a NORMAL pick does not leak into the next
+   * post opened in the same slideout instance.
+   */
+  const [rail, setRail] = useState<PostRail>("BOOSTED");
+  /**
+   * Is the boost LIVE — i.e. is there genuinely a choice to make?
+   *
+   * ⚠️ NOT `campaignBoosted`, which is `isPartnerRailCampaign` and true from
+   * the moment a boost is REQUESTED. `POST /api/posts` stamps the rail from
+   * `fulfilment === BOOSTED`, so a pending deal posts on the free API rail
+   * whatever this form sends; a switch there would be a control with no effect.
+   */
+  const boostLive = activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED;
+  // Sent on submit so the finalize PATCH charge sees THIS request's stamp,
+  // matching POST /api/posts. A pending deal keeps its previous value (true,
+  // downgraded server-side) — only a live boost can be switched off here.
+  const premiumRail = campaignBoosted && (!boostLive || rail === "BOOSTED");
+
+  /**
+   * ⛳ THE BOOSTED CHANGE FREEZE, AS THE DELETE BUTTON SEES IT.
+   *
+   * Reads the SAVED row (`existingPost.premiumRail`), never the `premiumRail`
+   * form value above — the form value is what a NEW post would be stamped with,
+   * and the freeze is about the row the partner already holds. Null on a
+   * compose-mode slideout, which has no row to lock.
+   */
+  const boostedDeleteLock = existingPost
+    ? boostedFreezeLockReason(existingPost)
+    : null;
 
   // ─── Reference video (paste-a-link) ────────────────────────────────────────
   // Attaching a reference from a pasted URL is only available on a saved
@@ -932,6 +1063,44 @@ export function PlannerSlideout({
   const [script, setScript] = useState("");
   const [hashtags, setHashtags] = useState(campaignDefaultHashtags ?? "");
   const [scheduledAt, setScheduledAt] = useState("");
+  /**
+   * ⛳ THE BOOSTED RAIL'S 3-HOUR FLOOR (owner, 2026-08-31). A boosted post is
+   * posted BY HAND by a partner off the Google Sheet, so it needs three hours
+   * of lead time. DERIVED from `premiumRail`, never its own state — flipping
+   * the rail toggle re-derives it in the same render, so the picker's floor
+   * moves with the toggle and `leadTimeWarning` below appears the moment a
+   * time that was fine on the normal rail stops being fine on the boosted one.
+   * The number is the server's constant; the two cannot disagree.
+   */
+  const minLeadMinutes = premiumRail
+    ? BOOSTED_MIN_LEAD_MINUTES
+    : runWarmup
+      ? 5
+      : 0;
+  /**
+   * Non-null when the CURRENTLY PICKED time is inside the lead-time window.
+   * ⚠️ Shown, never auto-corrected: silently pushing the creator's chosen time
+   * three hours forward is exactly the silent rewrite the ruling forbids.
+   * Recomputed every render (two `Date` reads — cheaper than memoising), so a
+   * rail flip surfaces it immediately.
+   */
+  const leadTimeWarning = (() => {
+    if (!scheduledAt) return null;
+    const when = new Date(scheduledAt).getTime();
+    if (Number.isNaN(when)) return null;
+    const lead = scheduleLeadTime({ boosted: premiumRail });
+    const nowMs = Date.now();
+    if (when - nowMs >= lead.ms) return null;
+    return leadTimeRefusal(lead, nowMs, (ms) =>
+      new Date(ms).toLocaleString(undefined, {
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+        month: "short",
+        day: "numeric",
+      }),
+    );
+  })();
   const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(
     new Set()
   );
@@ -964,11 +1133,52 @@ export function PlannerSlideout({
 
   // ─── Filter valid accounts ──────────────────────────────────────────────────
 
+  /**
+   * ⛳ THE ACCOUNTS THIS RAIL CAN ACTUALLY POST TO (owner, 2026-08-31: *"The
+   * account list should switch because boosted campaigns could have a
+   * different amount of accounts or different accounts connected than the
+   * normal posting"*).
+   *
+   * ⚠️ FILTERED ONLY WHERE THERE IS A CHOICE. `rail` is state that exists on
+   * every deal but only MEANS anything when `boostLive` — it initialises to
+   * "BOOSTED" and a normal deal renders no switch, so keying the list off it
+   * unconditionally would show a normal deal only the partner handles it does
+   * not have and hide every account it does. `listRail` is that guard: null on
+   * a deal with no switch, and the list is then exactly what it always was.
+   */
+  const listRail = boostLive ? rail : null;
   const validAccounts = campaignAccounts.filter((a) => {
     if (!YOUTUBE_ENABLED && a.platform === "YOUTUBE") return false;
+    // DISPLAY predicate on the display marker — the client never holds
+    // `accessToken`. `assertApiRail` is still what stops a publish.
+    if (listRail && !accountMatchesRail(a, listRail)) return false;
     if (!a.tokenExpiresAt) return true;
     return new Date(a.tokenExpiresAt) > new Date();
   });
+
+  /**
+   * ⛳ FLIPPING THE TOGGLE MUST NOT KEEP A SELECTION FROM THE OTHER RAIL.
+   *
+   * The two rails are DISJOINT — an account is a partner handle or it is one of
+   * the creator's own — so there is never an intersection to carry over. Three
+   * API handles chosen, then boosted turned on, are not targets any more, and a
+   * post that publishes to an account the creator can no longer SEE is the
+   * exact bug this feature exists to prevent.
+   *
+   * So the picks are replaced with the new rail's accounts, matching what
+   * opening the slide-out and switching deal already do, and the swap is
+   * ANNOUNCED. Silent is the one thing it must not be.
+   */
+  const railSeedRef = useRef(rail);
+  useEffect(() => {
+    if (!open || !boostLive) return;
+    if (railSeedRef.current === rail) return;
+    railSeedRef.current = rail;
+    setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+    toast.info(railSwitchNotice(rail));
+    // `validAccounts` is a fresh array each render; the ref guard above is what
+    // makes this fire once per actual flip rather than once per render.
+  }, [open, boostLive, rail, validAccounts, toast]);
 
   // ─── Initialize form when panel opens ───────────────────────────────────────
 
@@ -978,6 +1188,12 @@ export function PlannerSlideout({
     submittedRef.current = false;
 
     // Reset transient state
+    // The rail choice is per POST, so it goes back to the boosted default on
+    // every open — a NORMAL pick must not follow the creator to the next post.
+    setRail("BOOSTED");
+    // Keep the flip detector in step with the reset, so reopening a slide-out
+    // that was left on NORMAL is not read as a creator flipping the switch.
+    railSeedRef.current = "BOOSTED";
     setFile(null);
     setIsUploading(false);
     setUploadProgress(0);
@@ -1352,7 +1568,7 @@ export function PlannerSlideout({
     const data = await safeJson<ExistingPost>(res);
     if (!res.ok || data === null) {
       toast.error(
-        "Saved, but refreshing the post failed — reload the page to see the latest.",
+        "Saved, but refreshing the post failed. Reload the page to see the latest.",
       );
       return null;
     }
@@ -1406,7 +1622,13 @@ export function PlannerSlideout({
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error ?? "Failed to update accounts");
       }
-      toast.success("Accounts updated!");
+      const body = await res.json().catch(() => ({} as { creditsAdjustment?: { charged?: number; refunded?: number } }));
+      // ⛳ A RETARGET MOVES MONEY — that is what `creditsAdjustment` on the very
+      // next line IS. Adding or dropping a platform target reprices the
+      // `PREMIUM_POST` charge (0.5/platform, rate table v3), so every credit
+      // readout on the page has to re-read. See credits-changed.ts.
+      notifyCreditsChanged();
+      toast.success(accountsUpdatedToast(body.creditsAdjustment));
       setIsEditingAccounts(false);
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
@@ -1537,7 +1759,7 @@ export function PlannerSlideout({
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error ?? "Failed to approve");
       }
-      toast.success("Approved — this post is scheduled to publish.");
+      toast.success("Approved. This post is scheduled to publish.");
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
@@ -1597,7 +1819,7 @@ export function PlannerSlideout({
       toast.success(
         brandGated
           ? "Sent back to the brand for review."
-          : "Sent back for review — share the review link again.",
+          : "Sent back for review. Share the review link again.",
       );
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
@@ -1635,8 +1857,8 @@ export function PlannerSlideout({
       }
       toast.success(
         next
-          ? "Approval required — this post is held until you approve it."
-          : "Approval no longer required — this post is scheduled to publish.",
+          ? "Approval required. This post is held until you approve it."
+          : "Approval no longer required. This post is scheduled to publish.",
       );
       const updated = await refetchExistingPost(existingPost.id);
       if (updated) setExistingPost(updated);
@@ -2146,7 +2368,7 @@ export function PlannerSlideout({
     // the button's state, so disabling it would not close the window anyway.
     // The PATCH is one round-trip, so this is a brief and self-explaining wait.
     if (isSavingRequireApproval) {
-      toast.info("Saving the approval setting — try again in a moment.");
+      toast.info("Saving the approval setting. Try again in a moment.");
       return;
     }
 
@@ -2157,7 +2379,17 @@ export function PlannerSlideout({
       return toast.error("Please enter a Google Drive link.");
     }
     if (selectedAccounts.size === 0) {
-      return toast.error("Select at least one account.");
+      // ⛳ SAYS WHICH RAIL IS EMPTY when there was nothing to select. The
+      // server refuses this either way (`accountIds` is `.min(1)` in
+      // app/api/posts/route.ts's `createSchema`), so this is the advice, not
+      // the enforcement — and "select at least one account" is impossible
+      // advice on a boosted deal with no partner handles.
+      return toast.error(
+        noAccountsSelectedNotice({
+          rail: listRail,
+          railEmpty: validAccounts.length === 0,
+        }),
+      );
     }
     if (!scheduledAt) {
       return toast.error("Please select a schedule time.");
@@ -2166,6 +2398,11 @@ export function PlannerSlideout({
     const scheduleDate = new Date(scheduledAt);
     if (isNaN(scheduleDate.getTime()) || scheduleDate <= new Date()) {
       return toast.error("Schedule time must be in the future.");
+    }
+    // The boosted floor, said before the round trip. The server enforces the
+    // same rule from the same constant — this is convenience, not enforcement.
+    if (leadTimeWarning) {
+      return toast.error(leadTimeWarning);
     }
 
     // TikTok compliance: every selected TikTok account must have all
@@ -2324,7 +2561,13 @@ export function PlannerSlideout({
               ? { postToAccountIds: Array.from(selectedAccounts) }
               : { accountIds: Array.from(selectedAccounts) }),
             campaignId,
-            recordWarmup: isPro && recordWarmup,
+            // `recordWarmup` is a `const false` (see its declaration), so this
+            // has always sent `false`. The conjunction used to read `isPro &&
+            // …`; that identifier was renamed to `softwareFeatures` on
+            // 2026-08-15, and warmup is emphatically NOT a software feature —
+            // so the dead guard is dropped rather than left reading as though
+            // LITE's widened access could switch the phone farm on.
+            recordWarmup,
             runWarmup,
             // A held post ignores postNow server-side (needsLeadTime forces a
             // 5-minute floor); send the honest value so the request matches
@@ -2339,6 +2582,12 @@ export function PlannerSlideout({
             ...(brandApprovalManaged
               ? {}
               : { creatorRequireApproval: effectiveRequireApproval }),
+            // ⛳ THE CHOSEN RAIL. Sent as a BOOLEAN on any boosted deal, never
+            // omitted-when-false: the server resolves an ABSENT choice with
+            // `?? true`, so omitting it on a normal pick would silently put the
+            // post back on the boosted rail and charge for it. A normal deal
+            // still sends nothing at all — it has no choice to express.
+            ...(campaignBoosted ? { premiumRail } : {}),
             // Only send tiktokSettings if any TikTok account is selected.
             // Each entry is keyed by connectedAccountId; the backend validates
             // every TIKTOK accountId has a matching entry.
@@ -2391,6 +2640,11 @@ export function PlannerSlideout({
 
       setUploadProgress(100);
       submittedRef.current = true;
+      // ⛳ THE OWNER'S PATH. Scheduling onto a boosted deal posts a
+      // `PREMIUM_POST` debit inside the same transaction as the row, so by the
+      // time this line runs the balance has already moved. AFTER the `!postRes.ok`
+      // throw above — a 402 refusal spent nothing.
+      notifyCreditsChanged();
       clearDraft();
       // TikTok content sharing guidelines (Point 5): notify users that the
       // content may take a few minutes to process and become visible. For
@@ -2450,10 +2704,10 @@ export function PlannerSlideout({
       aria-disabled="true"
       className="rounded-xl border border-themed bg-[var(--surface-secondary)] p-3 opacity-60"
     >
-      <p className="text-sm font-medium text-themed">Cover image</p>
-      <p className="mt-0.5 text-xs text-themed-dim">
-        Attach a video first, then you can pick a frame or upload an image.
-      </p>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm font-medium text-themed">Cover image</p>
+        <p className="text-xs text-themed-dim">No video yet</p>
+      </div>
     </div>
   );
 
@@ -2522,18 +2776,29 @@ export function PlannerSlideout({
 
     return (
       <div className="space-y-4">
+        {/* ⛳ THE BOOSTED RAIL, ANNOUNCED — same strip as the compose form, so
+            an already-scheduled boosted post opens looking like the different
+            kind of thing it is rather than a normal post wearing a tag. */}
+        {campaignBoosted && <BoostedRailNote />}
+
         {/* Header: Campaign + Status + Actions */}
-        <div className="flex items-center justify-between">
-          <Badge
-            className="text-xs"
-            style={{
-              backgroundColor: `${existingPost.campaign?.color ?? campaignColor}20`,
-              borderColor: `${existingPost.campaign?.color ?? campaignColor}40`,
-              color: existingPost.campaign?.color ?? campaignColor,
-            }}
-          >
-            {existingPost.campaign?.name ?? campaignName}
-          </Badge>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Badge
+              className="text-xs"
+              style={{
+                backgroundColor: `${existingPost.campaign?.color ?? campaignColor}20`,
+                borderColor: `${existingPost.campaign?.color ?? campaignColor}40`,
+                color: existingPost.campaign?.color ?? campaignColor,
+              }}
+            >
+              {existingPost.campaign?.name ?? campaignName}
+            </Badge>
+            {/* The inline mark used to sit here. `BoostedRailNote` above now
+                carries the same fact louder and with the sentence that
+                explains it, so a second badge two lines below it was the
+                double-badging the shared mark exists to prevent. */}
+          </div>
           <div className="flex items-center gap-2">
             <Badge variant={STATUS_BADGE_VARIANT[existingPost.status] ?? "default"}>
               {statusLabel(existingPost.status)}
@@ -2548,6 +2813,9 @@ export function PlannerSlideout({
             anywhere, and the user transition matrix blocks
             PENDING_APPROVAL → SCHEDULED on the PATCH route. */}
         {selfHeld && (
+          /* Status is TYPOGRAPHIC in V2.1: a 7px square in the status colour
+             plus a micro-caps mono label, on a raised card with a status-tinted
+             border. No filled amber wash, no pill. */
           <div
             className="rounded-xl bg-[color-mix(in_srgb,var(--color-warning)_5%,transparent)] border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] p-4"
             data-testid="self-held-banner"
@@ -2560,7 +2828,7 @@ export function PlannerSlideout({
             </div>
             <p className="text-sm text-themed leading-relaxed">
               You asked for this post to be approved before it publishes. It
-              won&apos;t go out until you approve it here — or until someone
+              won&apos;t go out until you approve it here, or until someone
               approves it through this post&apos;s review link.
             </p>
             {/* Stacks below ~640px: Button is `whitespace-nowrap` at a fixed
@@ -2576,9 +2844,24 @@ export function PlannerSlideout({
               >
                 <CheckCircle2 className="w-4 h-4 mr-1.5" />
                 Approve &amp; schedule
+                {/* Approve is the CHARGE moment for a held boosted post
+                    (lib/plan/premium-rail.ts), so this button spends too. Same
+                    suffix component as Schedule Post, which also means the
+                    figure is metered-gated: a LITE creator sees no number. */}
+                <PremiumPostCostSuffix
+                  partnerRail={existingPost.premiumRail === true}
+                  boostLive={existingPost.premiumRail === true}
+                  platformCount={existingPost.targets.length}
+                  testId="self-approve-cost-label"
+                />
               </Button>
               <span className="text-xs text-themed-dim">
-                Publishes at the scheduled time once approved.
+                {existingPost.premiumRail
+                  ? approveSpendsCreditsCopy({
+                      audience: "creator",
+                      credits: premiumApproveCredits(existingPost.targets.length),
+                    })
+                  : "Publishes at the scheduled time once approved."}
               </span>
             </div>
           </div>
@@ -2620,7 +2903,7 @@ export function PlannerSlideout({
                   <div className="w-full h-2 bg-[var(--surface-secondary)] rounded-full overflow-hidden">
                     <div className="h-full bg-[var(--color-warning)] transition-all duration-500" style={{ width: `${pct}%` }} />
                   </div>
-                  <p className="text-[10px] text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
+                  <p className="text-micro font-mono nums text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
                 </div>
               );
             })()}
@@ -2711,16 +2994,35 @@ export function PlannerSlideout({
         {existingPost.video && (
           <div className="rounded-xl overflow-hidden bg-[var(--surface-secondary)]">
             <div className="aspect-video relative">
+              {/* ⚠️ `videoUrl` FIRST, `/stream` ONLY AS THE FALLBACK.
+                  `/api/videos/[id]/stream` is scoped to the SIGNED-IN OWNER of
+                  the `Video` row. Once the creator accepts an editor's cut,
+                  `videoId` points at a row owned by the EDITOR (both rails mint
+                  it under the editor's account), so the owner-scoped route 404s
+                  for the creator looking at their own post: black player,
+                  permanently blank thumbnail, no error.
+
+                  `videoUrl` is the storage PUBLIC url the same GET already
+                  computes and has always returned on this payload — it is what
+                  `EditorDeliveryCard` plays the delivered cut with, one section
+                  above. It was declared on `ExistingPost` and never read.
+
+                  The `/stream` fallback stays for the only case that produces a
+                  null url: `getPublicUrl` throwing (unconfigured bucket), where
+                  the creator's OWN upload still plays. */}
               <video
-                src={`/api/videos/${existingPost.video.id}/stream`}
+                src={
+                  existingPost.videoUrl ??
+                  `/api/videos/${existingPost.video.id}/stream`
+                }
                 className="w-full h-full object-contain"
                 controls
                 playsInline
                 preload="metadata"
               />
             </div>
-            <div className="px-3 py-2 border-t border-themed flex items-center justify-between">
-              <p className="text-xs text-themed-dim truncate">{existingPost.video.filename}</p>
+            <div className="px-3 py-2 border-t border-[var(--hairline)] bg-[var(--surface)] flex items-center justify-between">
+              <p className="text-mono-data font-mono text-themed-dim truncate">{existingPost.video.filename}</p>
               {canReplaceVideo && (
                 <button
                   onClick={() => setShowReplace(!showReplace)}
@@ -2872,7 +3174,7 @@ export function PlannerSlideout({
                   value={replaceDriveUrl}
                   onChange={(e) => setReplaceDriveUrl(e.target.value)}
                   placeholder="https://drive.google.com/..."
-                  className="flex-1 px-3 py-2 rounded-lg surface-secondary border border-themed text-themed text-xs"
+                  className="flex-1 glass-input px-3 py-2 text-body-sm"
                   disabled={isReplacing}
                 />
                 <Button size="sm" onClick={handleReplaceDrive} isLoading={isReplacing} disabled={!replaceDriveUrl.trim()}>
@@ -2888,7 +3190,9 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Metrics cards (only when there's data) */}
+        {/* Metrics — three hand-rolled tiles retired for ui/StatCard
+            (`layout="row"`: icon beside a micro-caps label over a mono,
+            tabular figure). Same three numbers, one primitive. */}
         {existingPost.totalViews > 0 && (
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
@@ -2925,9 +3229,12 @@ export function PlannerSlideout({
                   : "grid-cols-3"
               }`}
             >
+              {/* Money is the data voice: mono, tabular, so the four columns
+                  align digit-for-digit. Green stays SEMANTIC (earnings), not
+                  decorative — Base is neutral ink, the earned parts are `ok`. */}
               <div>
-                <p className="text-[10px] text-themed-dim">Base</p>
-                <p className="text-sm font-bold text-themed">{fmtMoney(existingPost.revenue.base)}</p>
+                <p className="text-micro font-mono uppercase text-themed-dim">Base</p>
+                <p className="text-mono-data font-mono nums font-semibold text-themed">{fmtMoney(existingPost.revenue.base)}</p>
               </div>
               <div>
                 <p className="text-[10px] text-themed-dim">Bonus</p>
@@ -2992,7 +3299,7 @@ export function PlannerSlideout({
                 </button>
                 <button
                   onClick={() => setIsEditingCaption(false)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                  className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed"
                 >
                   Cancel
                 </button>
@@ -3018,7 +3325,7 @@ export function PlannerSlideout({
               {existingPost.description || "No caption"}
             </div>
           ) : (
-            <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
+            <div className="surface-secondary border border-themed p-4 text-body text-themed whitespace-pre-wrap">
               {existingPost.description || "No caption"}
             </div>
           )}
@@ -3030,7 +3337,7 @@ export function PlannerSlideout({
             <label className="block text-xs font-medium text-themed-dim mb-1.5">
               Script
             </label>
-            <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
+            <div className="surface-secondary border border-themed p-4 text-body text-themed whitespace-pre-wrap">
               {existingPost.script}
             </div>
           </div>
@@ -3073,7 +3380,7 @@ export function PlannerSlideout({
             (ScheduledPost.trendingFormatId); null for every other row. */}
         {formatContext && (
           <div
-            className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
+            className="flex items-start gap-2 surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
             <MeaningIcon meaning="idea" icon={Sparkles} className="w-4 h-4 shrink-0 mt-0.5" />
@@ -3091,11 +3398,17 @@ export function PlannerSlideout({
             chooser as the planner table row. Pro-gated; the picker enforces
             the gate, the UI greys out for non-Pro. The post always has a saved
             id here, which the picker needs to attach. */}
-        <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
+        <div>
           <label className="block text-xs font-medium text-themed-dim mb-1.5">
             Inspiration &amp; reference video
           </label>
           {attachedReference ? (
+            // ⚠️ 2026-08-14 — VIEWING an already-attached reference stays
+            // clickable regardless of plan (read-only, already-fetched client
+            // state; no server call). Only "Change" — attaching a DIFFERENT
+            // reference, the actual Pro-gated action — is withheld for a
+            // non-Pro account, so a trial user who attached one before this
+            // gate existed can still see what it is.
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -3119,7 +3432,7 @@ export function PlannerSlideout({
                   <span className="block text-xs font-medium text-themed truncate">
                     {attachedReference.snapshot.title?.trim() || "Reference video"}
                   </span>
-                  <span className="block text-[10px] text-themed-dim uppercase tracking-wider">
+                  <span className="block text-micro font-mono uppercase text-themed-dim">
                     {attachedReference.snapshot.platform ?? "linked"}
                   </span>
                 </span>
@@ -3165,6 +3478,59 @@ export function PlannerSlideout({
             }}
           />
         </div>
+
+        {/* ─── EDITING LIVES HERE NOW (owner, 2026-08-08) ──────────────────
+            "editing shouldnt be it's own page. this should be built into the
+            plan post flow and also the auto poster slideout when I click on a
+            row."
+
+            ⚠️ THAT REVERSES THE EARLIER DECISION THIS FILE WAS BUILT AROUND.
+            The retired components/editing/EditRequestBoard.tsx carried the
+            owner's previous ruling verbatim — "Make this a separate page…  It
+            should not be a part of the post planner" — and, as its
+            consequence, "components/posts/PlannerSlideout.tsx (4,074 lines) is
+            deliberately untouched". Both were true; both are SUPERSEDED as of
+            2026-08-08. Not lost, not overlooked.
+
+            It sits directly under the reference video because Q12.3 makes that
+            reference a hard precondition of a request — the thing you need is
+            the thing immediately above. EVERY fetch, every piece of state and
+            every pixel is inside PostEditRequestSection, so this file's share
+            of the feature is this one tag. */}
+        <PostEditRequestSection
+          postId={existingPost.id}
+          campaignId={existingPost.campaign?.id ?? campaignId ?? null}
+          referenceVideoId={
+            attachedReference?.referenceVideoId ??
+            existingPost.referenceVideoId ??
+            null
+          }
+          referenceVideoType={
+            attachedReference?.type ?? existingPost.referenceVideoType ?? null
+          }
+          referenceVideoSnapshot={
+            attachedReference?.snapshot ??
+            existingPost.referenceVideoSnapshot ??
+            null
+          }
+          caption={existingPost.description}
+          postHasVideo={Boolean(existingPost.video || existingPost.videoId)}
+          // A video that has already gone out cannot be helped by an editor —
+          // an existing request still shows its state (it is still the
+          // creator's money), but nothing new is offered.
+          canRaiseRequest={
+            existingPost.status !== "PUBLISHED" &&
+            existingPost.status !== "PUBLISHING"
+          }
+          onPostUpdated={() => {
+            // The delivered cut is now this row's video — refresh the panel
+            // (the preview above) AND tell the planner behind it.
+            void refetchExistingPost(existingPost.id).then((updated) => {
+              if (updated) setExistingPost(updated);
+            });
+            onPostUpdated?.();
+          }}
+        />
 
         {/* Schedule info */}
         <div className="flex flex-wrap items-center gap-3">
@@ -3243,7 +3609,11 @@ export function PlannerSlideout({
             tone="emerald"
             testId="existing-creator-require-approval-toggle"
             label="Require approval before publishing"
-            description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+            /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of the
+               same control in the composer: the "Pending approval" sentence
+               under this toggle is gone on every surface that carries it. The
+               label plus the switch's own on/off state say it. Do not put one
+               back on either of the two mutually exclusive branches here. */
           />
         )}
 
@@ -3284,7 +3654,7 @@ export function PlannerSlideout({
                         else next.add(a.id);
                         setEditAccountIds(next);
                       }}
-                      className="accent-blue-500"
+                      className="accent-[var(--color-primary)]"
                     />
                     <div className="w-7 h-7 rounded-full bg-[var(--surface-secondary)] flex items-center justify-center shrink-0">
                       <PlatformGlyph platform={a.platform} className="w-3.5 h-3.5" />
@@ -3302,7 +3672,7 @@ export function PlannerSlideout({
                   </button>
                   <button
                     onClick={() => setIsEditingAccounts(false)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                    className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed"
                   >
                     Cancel
                   </button>
@@ -3461,7 +3831,7 @@ export function PlannerSlideout({
                     </button>
                     <button
                       onClick={() => setIsEditingTiktok(false)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                      className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed"
                     >
                       Cancel
                     </button>
@@ -3560,7 +3930,7 @@ export function PlannerSlideout({
                     </button>
                     <button
                       onClick={() => setIsEditingInstagram(false)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                      className="glass-button px-4 h-9 text-body-sm text-themed-muted hover:text-themed"
                     >
                       Cancel
                     </button>
@@ -3608,7 +3978,27 @@ export function PlannerSlideout({
                     <CheckCircle2 className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0 mt-0.5" />
                   )}
                   <div className="flex-1 min-w-0">
-                    <p className="text-themed-muted">{log.message}</p>
+                    {/* Same single mapping the post-detail Activity Log uses —
+                        a creator never reads the raw provider blob by default,
+                        and the untouched original stays behind the toggle. */}
+                    {(() => {
+                      const { summary, detail } = summarizePostLogMessage(log.message);
+                      return (
+                        <>
+                          <p className="text-themed-muted">{summary}</p>
+                          {detail && (
+                            <details className="mt-1">
+                              <summary className="cursor-pointer text-[10px] text-themed-dim hover:text-themed-muted">
+                                Technical details
+                              </summary>
+                              <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-themed-dim">
+                                {detail}
+                              </p>
+                            </details>
+                          )}
+                        </>
+                      );
+                    })()}
                     <p className="text-themed-dim text-[10px]">{timeAgo(log.createdAt)}</p>
                   </div>
                 </div>
@@ -3633,14 +4023,24 @@ export function PlannerSlideout({
               already unreachable dead code (no live caller). See git history
               for the original implementation if the warmup feature is ever
               restored. */}
+          {/* ⛳ THE BOOSTED FREEZE, AS AN AFFORDANCE (see
+              `boostedFreezeLockReason`). The 409 that actually stops this lives
+              in `DELETE /api/posts/[id]`; this only makes sure the creator never
+              presses a button that was never going to work. Read from the SAME
+              two fields the route reads, so the two cannot disagree. */}
           <button
-            disabled={isDeleting}
+            disabled={isDeleting || boostedDeleteLock !== null}
+            title={boostedDeleteLock ?? undefined}
+            aria-disabled={boostedDeleteLock !== null}
             onClick={async () => {
+              if (boostedDeleteLock) return;
               if (!confirm("Delete this post? This removes the video and all data permanently.")) return;
               setIsDeleting(true);
               try {
                 const res = await fetch(`/api/posts/${existingPost.id}`, { method: "DELETE" });
                 if (res.ok) {
+                  // A delete refunds a boosted post; announce it (2026-09-06).
+                  notifyCreditsChanged();
                   toast.success("Post deleted");
                   onPostCreated(); // triggers planner refresh
                 } else {
@@ -3653,12 +4053,20 @@ export function PlannerSlideout({
                 setIsDeleting(false);
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all ml-auto"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] hover:bg-[color-mix(in_srgb,var(--color-danger)_20%,transparent)] border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] rounded-lg transition-all ml-auto disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)]"
           >
             <Trash2 className="w-3 h-3" />
             {isDeleting ? "Deleting..." : "Delete"}
           </button>
         </div>
+        {boostedDeleteLock && (
+          <p
+            data-testid="boosted-delete-lock"
+            className="pt-2 text-[11px] leading-relaxed text-themed-dim"
+          >
+            {boostedDeleteLock}
+          </p>
+        )}
 
         {/* Reference video viewer — opened from the attached-reference chip
             above. Unlink PATCHes the reference-video route back to null. */}
@@ -3723,8 +4131,46 @@ export function PlannerSlideout({
     // nothing) for a genuinely new post (no existingPost at all) or any row
     // with no trendingFormatId.
     const formatContext = existingPost ? formatContextFor(existingPost) : null;
+    // The deal's identity pill. ONE definition, rendered in one of two places:
+    // on the boosted strip's line when this deal cannot be switched away from,
+    // otherwise on its own below. `max-w-full truncate` so a long deal name
+    // wraps the sentence rather than overflowing the strip at 390px.
+    const dealPill = (
+      <Badge
+        className="max-w-full truncate text-xs"
+        style={{
+          backgroundColor: `${campaignColor}20`,
+          borderColor: `${campaignColor}40`,
+          color: campaignColor,
+        }}
+      >
+        {campaignName}
+      </Badge>
+    );
+    // True when the deal is fixed (assigned, and no second postable deal to
+    // switch to) — the case whose pill row the owner asked to merge into the
+    // boosted strip. The `<Select>` case keeps its own row and its label.
+    const dealIsFixed =
+      !!campaignId &&
+      !(
+        postableCampaigns &&
+        postableCampaigns.length > 0 &&
+        (!campaignId || postableCampaigns.length > 1)
+      );
     return (
       <form onSubmit={handleSubmit} className="space-y-4">
+        {/* ⛳ THE BOOSTED RAIL, ANNOUNCED (owner, 2026-08-14). First thing in
+            the form, above the deal picker, because it is the fact that
+            changes what everything below MEANS: who publishes this post, what
+            it costs, and why the rail control near the Schedule button is
+            live at all. Re-picking a deal below swaps it live.
+
+            Owner, 2026-08-31: *"combine these"* — when the deal is fixed, its
+            pill rides this line instead of stacking a near-identical row under
+            it that carried a SECOND boosted mark. */}
+        {campaignBoosted && (
+          <BoostedRailNote pill={dealIsFixed ? dealPill : undefined} />
+        )}
         {/* ─── Review outcome on a TARGET-LESS row ──────────────────────────
             THIS BRANCH IS THE OWNER'S BUG, and it is why the same panel is
             rendered twice rather than once.
@@ -3836,13 +4282,30 @@ export function PlannerSlideout({
             live/published target. Once a campaign IS assigned, a second
             postable campaign has to actually exist to switch to — one
             postable campaign total means it's already the one selected, so
-            it falls back to static text with a reason instead of a dropdown
-            offering no real alternative. */}
-        <div>
-          {postableCampaigns &&
-          postableCampaigns.length > 0 &&
-          (!campaignId || postableCampaigns.length > 1) ? (
-            <div>
+            it falls back to a static pill instead of a dropdown offering no
+            real alternative.
+
+            ⛳ THE STATIC PILL IS NOT ALWAYS RENDERED HERE (owner, 2026-08-31:
+            *"combine these"* over a screenshot of the boosted strip with this
+            pill row stacked under it, and *"remove this"* over the reason
+            line). On a BOOSTED deal with nothing to switch to, the pill is
+            handed to `BoostedRailNote` above and rides ITS line — which is
+            also what deletes the second boosted mark, since the two rows that
+            each carried one are now a single row.
+
+            ⚠️ THE SWITCHER ITSELF IS UNTOUCHED. The `<Select>` branch below is
+            what does real work (two or more postable deals, or none assigned
+            yet) and renders exactly as it did, in place, with its label — a
+            dropdown does not belong inside a one-line callout. Only the
+            can't-switch fallback moved.
+
+            "No other UGC deals available to switch to" is DELETED, not moved:
+            it explained an absence on a control that no longer looks like a
+            control. */}
+        {postableCampaigns &&
+        postableCampaigns.length > 0 &&
+        (!campaignId || postableCampaigns.length > 1) ? (
+          <div>
               <label className="block text-sm font-medium text-themed-muted mb-2">
                 UGC Deal
               </label>
@@ -3871,6 +4334,12 @@ export function PlannerSlideout({
                           style={{ backgroundColor: campaignColor ?? "var(--color-primary)" }}
                         />
                         <span className="truncate">{campaignName}</span>
+                        {/* The rail travels with the choice: picking a
+                            different deal in this very dropdown can flip this
+                            post from free-and-API to hand-posted-and-billed,
+                            so the mark has to be ON the control, not only in
+                            the list it came from. */}
+                        {campaignBoosted && <BoostedMark className="shrink-0" />}
                       </span>
                     )}
                   </SelectValue>
@@ -3884,6 +4353,9 @@ export function PlannerSlideout({
                           style={{ backgroundColor: c.color ?? "var(--color-primary)" }}
                         />
                         <span className="truncate">{c.name}</span>
+                        {isPartnerRailCampaign(c) && (
+                          <BoostedMark className="shrink-0" />
+                        )}
                       </span>
                     </SelectItem>
                   ))}
@@ -3893,24 +4365,9 @@ export function PlannerSlideout({
                 <p className="text-xs text-[var(--color-warning)] mt-2">Select a UGC deal to continue</p>
               )}
             </div>
-          ) : campaignId ? (
-            <div>
-              <Badge
-                className="text-xs"
-                style={{
-                  backgroundColor: `${campaignColor}20`,
-                  borderColor: `${campaignColor}40`,
-                  color: campaignColor,
-                }}
-              >
-                {campaignName}
-              </Badge>
-              <p className="text-xs text-themed-dim mt-2">
-                No other UGC deals available to switch to
-              </p>
-            </div>
-          ) : null}
-        </div>
+        ) : campaignId && !campaignBoosted ? (
+          <div className="flex flex-wrap items-center gap-2">{dealPill}</div>
+        ) : null}
 
         {/* Reference video — the SAME chooser as the planner row's "Add
             reference" cell, attached to THIS post. The planner pre-creates a
@@ -3926,15 +4383,16 @@ export function PlannerSlideout({
             browsing entry point — there's no separate browse button near
             Caption/Script below. */}
         {existingPostId && (
-          <div
-            data-testid="reference-video-section"
-            className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}
-          >
+          <div data-testid="reference-video-section">
             <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
               <VideoIcon className="w-4 h-4" />
               Inspiration &amp; reference video
             </label>
             {attachedReference ? (
+              // ⚠️ 2026-08-14 — VIEWING an already-attached reference stays
+              // clickable regardless of plan (read-only, already-fetched
+              // client state; no server call). Only "Change" — the actual
+              // Pro-gated action — is withheld for a non-Pro account.
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -3958,7 +4416,7 @@ export function PlannerSlideout({
                     <span className="block text-xs font-medium text-themed truncate">
                       {attachedReference.snapshot.title?.trim() || "Reference video"}
                     </span>
-                    <span className="block text-[10px] text-themed-dim uppercase tracking-wider">
+                    <span className="block text-micro font-mono uppercase text-themed-dim">
                       {attachedReference.snapshot.platform ?? "linked"}
                     </span>
                   </span>
@@ -4060,9 +4518,8 @@ export function PlannerSlideout({
             Caption
             <CaptionDriveHint />
           </label>
-          <p className="text-[11px] text-themed-dim mb-2">
-            This will be posted as the caption on Instagram, TikTok &amp; YouTube
-          </p>
+          {/* ⛔ No "This will be posted as the caption on ..." line. Owner,
+              2026-08-31: *"remove the subtext"*. The label says Caption. */}
           <input
             type="text"
             className="w-full glass-input px-4 py-2.5 text-sm"
@@ -4109,10 +4566,10 @@ export function PlannerSlideout({
             }}
             maxLength={2200}
           />
-          <div className="flex justify-between text-xs mt-1">
-            <span className="text-themed-dim">
-              Appended to description at posting time
-            </span>
+          {/* ⛔ No "Appended to description at posting time" line. Owner,
+              2026-08-31: *"remove the subtext"*. Only the counter is left, so
+              the row is justify-end and not justify-between. */}
+          <div className="flex justify-end text-xs mt-1">
             <span
               className={
                 (hashtags.match(/#\S+/g) ?? []).length >= MAX_HASHTAGS
@@ -4154,9 +4611,6 @@ export function PlannerSlideout({
             <MessageSquare className="w-4 h-4" />
             Script
           </label>
-          <p className="text-[11px] text-themed-dim mb-2">
-            Personal notes only, not included when posting
-          </p>
           <textarea
             className="w-full min-h-[6rem] glass-input resize-y p-4 text-sm"
             style={{ fieldSizing: "content" } as React.CSSProperties}
@@ -4188,7 +4642,7 @@ export function PlannerSlideout({
             matched a published TrendingFormat; null otherwise. */}
         {formatContext && (
           <div
-            className="flex items-start gap-2 rounded-xl surface-secondary border border-themed p-3"
+            className="flex items-start gap-2 surface-secondary border border-themed p-3"
             data-testid="format-context-section"
           >
             <MeaningIcon meaning="idea" icon={Sparkles} className="w-4 h-4 shrink-0 mt-0.5" />
@@ -4217,19 +4671,20 @@ export function PlannerSlideout({
           />
         </RawClipsArea>
 
-        {/* ── "Many at once", the third surface of the batch send ───────────
-            Owner, 2026-08-20: the single-vs-batch choice must reach the
-            planner slide-out too, not only the editing page. This form fills
-            in ONE row, so the batch is offered as a way OUT of it rather than
-            a mode inside it: the panel mints its own rows and hands each one
-            over, and this row is left exactly as the creator left it.
-            It renders nothing for a creator with no assigned editor — the
-            guard lives inside the entry, beside every other one. */}
-        <BatchSendToEditorEntry
-          brandId={existingPost?.campaign?.brandId ?? null}
-          onSent={onPostCreated}
-        />
+        {/* ⛔ NO BATCH ENTRY IN A PLANNING ROW. Owner, 2026-08-31, on the
+            "Sending several? Send many at once" prompt that used to sit here:
+            *"remove this, you cant do mulitple in one planning row"*.
 
+            It was not a broken link. `BatchSendToEditorEntry` expanded
+            `BatchSendToEditorPanel` INLINE, inside this one row's form, and
+            that panel mints its own posts and hands each one off — so pressing
+            it opened a many-video board inside a surface that describes one
+            video, and finishing there silently left this row unsent. The batch
+            board is still reachable, on the surface that is actually about a
+            set of videos: the editing queue page mounts
+            `BatchSendToEditorPanel` directly
+            (`components/creator-editing/EditingQueueView.tsx`). Nothing was
+            made unreachable by this removal. */}
         {/* Video upload */}
         <div>
           {/* Named, not just "Video" — this box and the Raw clips area below
@@ -4238,9 +4693,6 @@ export function PlannerSlideout({
             <VideoIcon className="w-4 h-4" />
             {FINAL_VIDEO_AREA_TITLE}
           </label>
-          <p className="mb-2 mt-0.5 text-xs text-themed-dim">
-            {FINAL_VIDEO_AREA_HINT}
-          </p>
 
           {/* Upload mode toggle */}
           <div className="flex gap-2 mb-3">
@@ -4302,7 +4754,7 @@ export function PlannerSlideout({
                 </div>
               ) : !file ? (
                 <div
-                  className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all group ${
+                  className={`relative border border-dashed p-6 text-center transition-colors duration-state ease-state group ${
                     isUploading
                       ? "cursor-not-allowed opacity-50 border-[var(--border-strong)]"
                       : "cursor-pointer"
@@ -4349,7 +4801,7 @@ export function PlannerSlideout({
               ) : (
                 <div className="space-y-3">
                   {videoPreviewUrl && (
-                    <div className="rounded-xl bg-black mx-auto overflow-hidden" style={{ maxWidth: 200 }}>
+                    <div className="bg-[var(--loud)] border border-[var(--hairline)] mx-auto overflow-hidden" style={{ maxWidth: 200 }}>
                       <video
                         key={videoPreviewUrl}
                         className="w-full rounded-xl"
@@ -4414,10 +4866,9 @@ export function PlannerSlideout({
                 className="w-full"
                 disabled={isUploading}
               />
-              <p className="text-xs text-themed-dim">
-                Paste a Google Drive share link. File must be publicly
-                accessible.
-              </p>
+              {/* ⛔ No "Paste a Google Drive share link ..." line. Owner,
+                  2026-08-31: *"remove the subtext"*. The input's own
+                  placeholder already shows a Drive URL. */}
               {/* Blank-draft: attach now (same as file pick) so the review
                   URL mints under the upload before Schedule. Brand-new
                   composer still waits for Schedule submit. */}
@@ -4497,9 +4948,21 @@ export function PlannerSlideout({
               currentVideoId={
                 existingPost.video?.id ?? existingPost.videoId ?? null
               }
-              onUsed={(videoId) =>
-                setExistingPost((prev) => (prev ? { ...prev, videoId } : prev))
-              }
+              onUsed={(videoId) => {
+                setExistingPost((prev) => (prev ? { ...prev, videoId } : prev));
+                // ⚠️ THE REFETCH IS NOT OPTIONAL HERE EITHER. Accepting the cut
+                // rotates the review link SERVER-SIDE (PR #1371 mints it on
+                // every `videoId` change), and the share block ~30 lines above
+                // renders off `existingPost.reviewLink`. Patching `videoId`
+                // locally and stopping meant the link this branch is supposed
+                // to reveal never appeared — the sibling branch in
+                // `renderExistingPost` has always refetched. Nothing is minted
+                // here; this only reads what the accept already produced.
+                void (async () => {
+                  const updated = await refetchExistingPost(existingPost.id);
+                  if (updated) setExistingPost(updated);
+                })();
+              }}
               onDismissed={() =>
                 setExistingPost((prev) =>
                   prev
@@ -4563,7 +5026,7 @@ export function PlannerSlideout({
               data-testid="post-now-toggle"
               title={
                 creatorHoldActive
-                  ? "Unavailable while this post requires approval — it publishes after you approve it."
+                  ? "Unavailable while this post requires approval. It publishes after you approve it."
                   : undefined
               }
             >
@@ -4611,10 +5074,20 @@ export function PlannerSlideout({
             }}
             min={getLocalNow()}
             className="w-full"
-            // Buffer mirrors the backend: 5 min if warmup must run before
-            // publish, else 0 (any future time).
-            minLeadMinutes={runWarmup ? 5 : 0}
+            // Buffer mirrors the backend, from the backend's own constant:
+            // 3 hours on the boosted rail (the partner posts these by hand),
+            // else 5 min if warmup must run before publish, else 0.
+            minLeadMinutes={minLeadMinutes}
           />
+          {leadTimeWarning && (
+            <p
+              role="status"
+              data-testid="lead-time-warning"
+              className="mt-2 rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-2.5 py-2 text-xs text-[var(--color-danger)]"
+            >
+              {leadTimeWarning}
+            </p>
+          )}
         </div>
 
         {/* ─── Require approval — the creator's own pre-publish hold ──────────
@@ -4654,9 +5127,14 @@ export function PlannerSlideout({
             tone="emerald"
             testId="creator-require-approval-toggle"
             label="Require approval before publishing"
-            description="Hold this post at Pending approval. It won't publish until you approve it here, or someone approves it through this post's review link."
+            /* ⛔ NO `description`. Owner, 2026-08-31, from a screenshot of the
+               same control in the composer: the "Pending approval" sentence
+               under this toggle is gone on every surface that carries it. The
+               label plus the switch's own on/off state say it. Do not put one
+               back on either of the two mutually exclusive branches here. */
           />
         )}
+
 
         {/* (hidden: auto-warmup feature disabled in UI — "Run warmup before
             posting" toggle removed. Original JSX preserved below for recovery;
@@ -4683,22 +5161,55 @@ export function PlannerSlideout({
             </div>
         */}
 
+        {/* ⛳ THE RAIL, CHOSEN DIRECTLY ABOVE THE LIST IT REWRITES. Owner,
+            2026-08-31, verbatim: *"For account selection on the Post Planner
+            slide out, this is where the Boosted vs Normal tab should be for
+            social media accounts selection"*.
+
+            It used to sit beside the Schedule button, next to the price it
+            decides — but the thing it VISIBLY changes is `validAccounts` (the
+            rails are disjoint, so every pick is replaced on a flip), and a
+            switch a whole panel away from its own effect reads as broken. The
+            price still follows it: `PremiumPostCostNote` re-renders from the
+            same `rail` state on the submit button below.
+
+            A NORMAL deal renders no switch here, only the guidance line — the
+            boosted rail is unreachable on it, not merely unselected (see
+            PostRailChoice). */}
+        <PostRailChoice
+          boostLive={boostLive}
+          rail={rail}
+          onRailChange={setRail}
+          className="mb-4"
+        />
+
         {/* Account checkboxes */}
         <div>
           <label className="block text-sm font-medium text-themed-muted mb-2">
             Accounts
           </label>
           {validAccounts.length === 0 ? (
-            <div className="py-4 text-center border border-dashed border-themed rounded-xl">
-              <p className="text-sm text-themed-dim">
-                No connected accounts.
+            /* ⛳ AN EMPTY RAIL SAYS WHICH RAIL IS EMPTY. A boosted deal can hold
+               partner handles and no accounts of the creator's own, or the
+               reverse, so "No connected accounts." on a deal that plainly HAS
+               accounts reads as a broken screen. The way out differs too: only
+               the Ripple team can add a partner handle, so the connect link is
+               a false affordance on the boosted rail and is not offered there. */
+            <div
+              data-testid="accounts-empty-rail"
+              className="py-4 text-center border border-dashed border-themed rounded-xl"
+            >
+              <p className="mx-auto max-w-sm px-3 text-sm text-themed-dim">
+                {listRail ? emptyRailNotice(listRail) : "No connected accounts."}
               </p>
-              <a
-                href={`/campaigns/${campaignId}`}
-                className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
-              >
-                Connect accounts
-              </a>
+              {listRail !== "BOOSTED" && (
+                <a
+                  href={`/campaigns/${campaignId}`}
+                  className="text-xs text-[var(--link)] hover:underline mt-1 inline-block"
+                >
+                  Connect accounts
+                </a>
+              )}
             </div>
           ) : (
             <div className="space-y-2">
@@ -4870,17 +5381,23 @@ export function PlannerSlideout({
             toggle + confirm modal removed. Original JSX preserved below for
             recovery; `recordWarmup` is now a const false.)
 
-        <div className={`flex items-center justify-between ${!isPro ? "opacity-50" : ""}`}>
+            ⚠️ IF YOU REVIVE THIS, IT MUST NOT READ `softwareFeatures`. The
+            identifier was renamed with the rest of the file on 2026-08-15, but
+            warmup is the PARTNER'S PHONE FARM — credit-metered, PRO+, the one
+            thing LITE genuinely cannot have. Fetch `proFeaturesAvailable` for
+            it, or restoring this block hands the premium rail to LITE.)
+
+        <div className={`flex items-center justify-between ${!softwareFeatures ? "opacity-50" : ""}`}>
           <div>
-            <p className="text-sm font-medium text-themed">Record Warmup {!isPro && <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>}</p>
+            <p className="text-sm font-medium text-themed">Record Warmup {!softwareFeatures && <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>}</p>
             <p className="text-[10px] text-themed-dim mt-0.5">
               Only recommended for testing. Do not use regularly.
             </p>
           </div>
           <Toggle
-            checked={recordWarmup && isPro}
+            checked={recordWarmup && softwareFeatures}
             onChange={(next) => {
-              if (!isPro) return;
+              if (!softwareFeatures) return;
               if (next) {
                 setShowRecordConfirm(true);
               } else {
@@ -4889,7 +5406,7 @@ export function PlannerSlideout({
             }}
             ariaLabel="Record warmup session"
             tone="emerald"
-            disabled={!isPro}
+            disabled={!softwareFeatures}
           />
         </div>
 
@@ -4958,51 +5475,95 @@ export function PlannerSlideout({
           );
         })()}
 
-        {/* Submit — gated by canPostForUser while we await Meta/TikTok app
-            review for content publishing scopes. Admin-role users (incl. the
-            seeded App Review reviewer account) keep full access so the
-            posting flow stays recordable for App Review. */}
-        {!postingEnabled ? (
-          <div className="space-y-2">
-            <Button
-              type="button"
-              variant="primary"
-              size="lg"
-              className="w-full"
-              disabled
-              aria-disabled="true"
-              title="Scheduling is coming soon"
-            >
-              Schedule Post (Coming Soon)
-            </Button>
-            <p className="text-center text-xs text-themed-dim">
-              We&apos;re polishing the scheduling pipeline. You can still draft posts, set hashtags, script, and pull inspiration. They&apos;ll save as drafts.
-            </p>
-          </div>
-        ) : (
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            className="w-full"
-            isLoading={isUploading || isSubmitting}
-            // Keep the button CLICKABLE — only block while a submit is already
-            // in flight. handleSubmit() is the single source of truth for
-            // validation and surfaces a specific toast for whatever's missing
-            // (video, accounts, schedule time, TikTok/YouTube settings, etc.).
-            // A silently-disabled button with no explanation was leaving users
-            // stuck "after entering all their info" — especially because it
-            // required a campaign, which the API treats as OPTIONAL.
-            disabled={isUploading || isSubmitting}
-            // POSTING_PAUSED: scheduling is the one thing maintenance mode
-            // closes. The server already 503s this, so leaving the control live
-            // meant a creator filled the whole form and got an error at the very
-            // end. `requiresPosting` greys it with the reason beside it.
-            requiresPosting
-          >
-            Schedule Post
-          </Button>
-        )}
+        {/* Submit — ALWAYS live. The old `!postingEnabled` fork rendered a
+            disabled "Schedule Post (Coming Soon)" button; its condition was
+            `!canPostForUser(...)`, and that shim's whole body was
+            `return true;`, so the disabled arm was unreachable dead code.
+            Deleted with the shim, 2026-08-08 (see the session block above and
+            lib/feature-flags.ts's HISTORY note). POSTING_PAUSED maintenance
+            mode is a different thing and still greys it — `requiresPosting`. */}
+        {/* ⛳ WHAT PRESSING THIS COSTS. Owner, 2026-08-27, verbatim: *"for
+            boosted campaigns on the post planner slideout button for
+            shceudlign post make sure the cost is there for if theyre
+            posting"*.
+
+            ⚠️ TWO PREDICATES, AND COLLAPSING THEM MISPRICES THE BUTTON.
+            `campaignBoosted` here is `isPartnerRailCampaign(activeCampaign)` —
+            the DISPLAY predicate, true from the moment a boost is requested —
+            so the note is rendered for a PENDING deal too. Whether a CHARGE
+            happens is a different test: `POST /api/posts` stamps the rail from
+            `postCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED`
+            (app/api/posts/route.ts:453-456), so a pending deal posts on the
+            free API rail and is charged NOTHING. `boostLive` carries that
+            distinction into the copy rather than letting the note quote a
+            price the server will not take.
+
+            A normal deal renders nothing at all: API posting is free on every
+            plan, and a price on that button would be both wrong and alarming.
+
+            `selectedAccounts.size` is exactly the `PostTarget` count this
+            submit sends (`postToAccountIds: Array.from(selectedAccounts)`),
+            which is what `PREMIUM_POST` multiplies by since rate table v3. A
+            flat per-post figure would be wrong for anyone posting to two or
+            three, which is most of them. */}
+        <PremiumPostCostNote
+          /* FOLLOWS THE TOGGLE, not the campaign: `premiumRail` is
+             `campaignBoosted && the chosen rail`, so switching to normal
+             removes the price rather than quoting a charge the server will
+             not take. */
+          partnerRail={premiumRail}
+          boostLive={
+            activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
+          }
+          platformCount={selectedAccounts.size}
+          // A HELD post is not debited on create — `POST /api/posts` passes
+          // `willPublish: !needsApproval` — so the sentence must say WHEN, or
+          // it promises a charge that does not land until Approve is pressed.
+          chargedOnApproval={creatorHoldActive}
+          className="text-center"
+          testId="schedule-post-cost"
+        />
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          className="w-full"
+          isLoading={isUploading || isSubmitting}
+          // Keep the button CLICKABLE — only block while a submit is already
+          // in flight. handleSubmit() is the single source of truth for
+          // validation and surfaces a specific toast for whatever's missing
+          // (video, accounts, schedule time, TikTok/YouTube settings, etc.).
+          // A silently-disabled button with no explanation was leaving users
+          // stuck "after entering all their info" — especially because it
+          // required a campaign, which the API treats as OPTIONAL.
+          disabled={isUploading || isSubmitting}
+          // POSTING_PAUSED: scheduling is the one thing maintenance mode
+          // closes. The server already 503s this, so leaving the control live
+          // meant a creator filled the whole form and got an error at the very
+          // end. `requiresPosting` greys it with the reason beside it.
+          requiresPosting
+        >
+          Schedule Post
+          {/* ⛳ THE PRICE, ON THE CONTROL THAT SPENDS IT. Owner, a second time:
+              *"On boosted campaigns the schedule button on the planner slide
+              out should mention the credits. I don't understand why this is
+              not fixed yet. I already told you about this"* — the first fix
+              landed only as the sentence above, which is not the button.
+              Same component, same `selectedAccounts.size`, so the label and
+              the sentence cannot disagree. Renders nothing on a pending or
+              unboosted deal, which the server posts free. */}
+          <PremiumPostCostSuffix
+            /* Same `premiumRail` the submit body sends, so the figure on the
+               button is the figure the server will charge — zero, and no
+               suffix at all, on the normal rail. */
+            partnerRail={premiumRail}
+            boostLive={
+              activeCampaign?.fulfilment === CAMPAIGN_FULFILMENT.BOOSTED
+            }
+            platformCount={selectedAccounts.size}
+            testId="schedule-post-cost-label"
+          />
+        </Button>
         <PostingPausedNote />
       </form>
     );

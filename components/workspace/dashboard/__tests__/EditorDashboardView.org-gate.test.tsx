@@ -90,23 +90,41 @@ function stubFetch(hasOrgRelationship: boolean) {
 }
 
 describe("EditorDashboardView — assigned-clients gate", () => {
-  it("shows the card + overview tile, headed 'Assigned clients', for an editor with an org", async () => {
+  it("shows the assigned-clients card, headed 'Assigned clients', for an editor with an org", async () => {
     stubFetch(true);
     render(<EditorDashboardView />);
 
     await waitFor(() => expect(screen.getByText("Videos edited")).toBeInTheDocument());
 
-    expect(screen.getAllByText("Assigned clients").length).toBeGreaterThanOrEqual(2);
-    for (const label of [
-      "Videos edited",
-      "Avg edit time",
-      "Avg revisions",
-      "In editing",
-      "Queue total",
-      "Completed this week",
-    ]) {
+    // ⚠️ RE-EXPRESSED, NOT WEAKENED, 2026-08-27. Owner, about the seven stat
+    // tiles: *"fix this information, you can compact this probably into 1
+    // line"*. The tile band is now FOUR, and the "Assigned clients" TILE is
+    // one of the three cut — because it said the same thing twice, next to a
+    // "By client" breakdown and an AssignedPersonGrid that both already list
+    // the clients by name.
+    //
+    // What this test guards is unchanged and is the stronger claim: the fact
+    // still reaches the editor. It reaches them ONCE, as the grid's own
+    // heading (which now carries the count the tile used to), not zero times.
+    expect(screen.getAllByText(/Assigned clients/).length).toBeGreaterThanOrEqual(1);
+    for (const label of ["Videos edited", "Avg edit time", "In editing"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
+    // The three cut tiles, each asserted where the figure MOVED to rather than
+    // simply asserted absent — "we deleted it" is not the same promise as "you
+    // can still see it".
+    //   Queue total         → the WorkspaceQueueBars card, which prints every
+    //                         segment's own count.
+    //   Avg revisions       → the "Revisions per edit" distribution. NOT
+    //                         asserted here: this fixture sends no
+    //                         `revisionDistribution`, so the card correctly
+    //                         declines to draw. It IS asserted in
+    //                         EditorDashboardView.chart-periods.test.tsx,
+    //                         whose fixture supplies one.
+    //   Completed this week → "Videos edited", which at 7d IS that figure and
+    //                         unlike it follows the 7d/30d/90d selector.
+    expect(screen.getByText("Queue snapshot")).toBeInTheDocument();
+    expect(screen.getByText(/By client/)).toBeInTheDocument();
 
     expect(screen.queryByText("Your students")).toBeNull();
     expect(screen.queryByText("No students assigned yet")).toBeNull();

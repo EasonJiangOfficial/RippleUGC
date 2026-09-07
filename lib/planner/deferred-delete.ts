@@ -18,6 +18,7 @@
  * binding.
  */
 
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 export const PLANNER_UNDO_MS = 5000;
 
 export interface DeferredDeleteItem {
@@ -130,6 +131,13 @@ export function createDeferredDeleteController<TSnapshot>(
         config.onRestore(entry.snapshot, id);
         config.onError(msg);
       } else {
+        // ⛳ A REFUND IS A BALANCE CHANGE TOO (owner, 2026-09-06). The spend
+        // paths announce; these did not, so deleting a boosted post put the
+        // credits back in the ledger and the rail kept the old figure until a
+        // hard reload. Owner, on the planner X: *"I delted the video row with
+        // the x and it didnt reufnd me the credits"* — it HAD refunded (REFUND
+        // +2.00, balanceAfter 500.00); only the readout was stale.
+        notifyCreditsChanged();
         config.onSweep(id);
       }
     } catch (err) {

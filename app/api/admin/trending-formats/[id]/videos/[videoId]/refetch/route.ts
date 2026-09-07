@@ -11,7 +11,7 @@ import { refetchExampleVideo } from "@/lib/inspiration/trending-formats";
 type Params = { params: Promise<{ id: string; videoId: string }> };
 
 export async function POST(_req: NextRequest, { params }: Params) {
-  const { error } = await requireAdmin();
+  const { error } = await requireAdmin("page:inspiration-content");
   if (error) return error;
 
   const { id, videoId } = await params;

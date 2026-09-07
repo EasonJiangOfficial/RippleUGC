@@ -13,7 +13,7 @@ describe("payoutRowDisabledReason", () => {
         provider: "WISE",
         providerPayoutId: "918273",
       }),
-    ).toBe("Payout reached Wise — being reconciled; contact support");
+    ).toBe("Payout reached Wise, being reconciled; contact support");
   });
 
   it("Wise FAILED WITHOUT providerPayoutId → retryable (null)", () => {

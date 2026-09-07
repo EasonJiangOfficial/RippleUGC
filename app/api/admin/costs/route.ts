@@ -11,8 +11,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requireAdmin } from "@/lib/admin-auth";
 
 type CostFrequency = "monthly" | "oneTime";
 
@@ -258,17 +257,14 @@ function getManualServices(overrides: CostOverrides): ServiceCost[] {
 // ─── Route handler ───────────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string })?.id;
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { adminRole: true },
-  });
-  if (user?.adminRole !== "ADMIN") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  /**
+   * Was a HAND-ROLLED fresh-DB `adminRole === "ADMIN"` check that bypassed
+   * lib/admin-auth.ts entirely (owner 2026-08-27: admin pages need per-page
+   * permissions). `requireAdmin` keeps the same fresh read on the scoped path
+   * and the same fail-closed posture, and it is now reachable by a grant.
+   */
+  const { error } = await requireAdmin("page:costs");
+  if (error) return error;
 
   // Load overrides + fetch auto services in parallel
   const [stripe, overrides] = await Promise.all([
@@ -326,17 +322,14 @@ const patchSchema = z.object({
 });
 
 export async function PATCH(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string })?.id;
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { adminRole: true },
-  });
-  if (user?.adminRole !== "ADMIN") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  /**
+   * Was a HAND-ROLLED fresh-DB `adminRole === "ADMIN"` check that bypassed
+   * lib/admin-auth.ts entirely (owner 2026-08-27: admin pages need per-page
+   * permissions). `requireAdmin` keeps the same fresh read on the scoped path
+   * and the same fail-closed posture, and it is now reachable by a grant.
+   */
+  const { error } = await requireAdmin("page:costs");
+  if (error) return error;
 
   const body = await req.json();
   const parsed = patchSchema.safeParse(body);
@@ -373,17 +366,14 @@ export async function PATCH(req: NextRequest) {
 // ─── DELETE: remove an admin-added custom expense line ──────────────────────
 
 export async function DELETE(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string })?.id;
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { adminRole: true },
-  });
-  if (user?.adminRole !== "ADMIN") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  /**
+   * Was a HAND-ROLLED fresh-DB `adminRole === "ADMIN"` check that bypassed
+   * lib/admin-auth.ts entirely (owner 2026-08-27: admin pages need per-page
+   * permissions). `requireAdmin` keeps the same fresh read on the scoped path
+   * and the same fail-closed posture, and it is now reachable by a grant.
+   */
+  const { error } = await requireAdmin("page:costs");
+  if (error) return error;
 
   const name = new URL(req.url).searchParams.get("name");
   if (!name) return NextResponse.json({ error: "Missing name" }, { status: 400 });

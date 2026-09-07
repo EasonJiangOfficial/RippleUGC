@@ -313,6 +313,61 @@ describe("POST /api/dashboard — Pro daily refresh cap", () => {
     expect(body.refreshCount).toBe(2);
   });
 
+  it("⛳ Lite tier cap is 1 — a PAID tier gets a real, non-zero allowance (2026-08-15)", async () => {
+    authedAs("u-lite");
+    // LITE was pinned to 0 alongside FREE, because both refresh entry points ran
+    // a `MAX / PRO / else-0` ladder. Owner, 2026-08-15: "give LITE everything
+    // except boosted" — refresh is neither boosted nor credit-metered, so a hard
+    // 0 was the last place a plain software feature was denied to a paying tier.
+    //
+    // ⚠️ 1, NOT 3. Refresh is the one unlocked feature with a real per-use
+    // provider cost (metered RapidAPI budget whose guards fail OPEN), so the
+    // entry tier gets the smallest non-zero step and the 1/3/5 ladder survives.
+    // The number is asserted EXACTLY because both entry points read it from
+    // `PLAN_LIMITS.LITE.refreshesPerDay` — there is no `maxLiteRefreshes`
+    // SiteSettings column, so this constant IS the enforced cap.
+    findUniqueUserMock.mockResolvedValueOnce({
+      plan: "LITE",
+      dashboardRefreshCount: 0,
+      dashboardRefreshDate: new Date(),
+    });
+    mockClaimSucceeds(1);
+    findManyConnectedAccountMock.mockResolvedValueOnce([]);
+
+    const { POST } = await import("@/app/api/dashboard/route");
+    const res = await POST(makeReq());
+    const body = (await res.json()) as {
+      refreshCount: number;
+      maxRefreshes: number;
+    };
+
+    expect(res.status).toBe(200);
+    expect(body.maxRefreshes).toBe(1);
+    // The cap is not merely REPORTED as 1 — it is the number handed to the
+    // atomic claim, which is what actually bounds the spend.
+    const [, , ctxArg, capArg] = claimDailyRefreshMock.mock.calls[0];
+    expect(ctxArg).toEqual({ plan: "LITE", isAdmin: false });
+    expect(capArg).toBe(1);
+  });
+
+  it("⛳ …and a Lite user who has used that one refresh today is blocked with 429", async () => {
+    // The other side of the same number. A cap that is reported but never
+    // enforced would pass the case above on its own.
+    authedAs("u-lite");
+    findUniqueUserMock.mockResolvedValueOnce({
+      plan: "LITE",
+      dashboardRefreshCount: 1,
+      dashboardRefreshDate: new Date(),
+    });
+
+    const { POST } = await import("@/app/api/dashboard/route");
+    const res = await POST(makeReq());
+    const body = (await res.json()) as { maxRefreshes: number };
+
+    expect(res.status).toBe(429);
+    expect(body.maxRefreshes).toBe(1);
+  });
+
   it("Free tier cap is 0 — refresh is a paid feature, denied even on the first attempt", async () => {
     authedAs("u-free");
     // Fresh day, zero refreshes used: free tier still can't refresh (cap 0).

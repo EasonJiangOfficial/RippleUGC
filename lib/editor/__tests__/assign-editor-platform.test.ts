@@ -3,15 +3,21 @@
  *
  * assignEditorToStudent — the Ripple PLATFORM-org auto-attach path.
  *
- * When the acting org is the platform org, an Ultra creator who has no org (or
- * is already on the platform org) is auto-attached to it AS PART of the editor
- * link — Ultra creators belong to Ripple, so requiring a separate pre-attach
- * step would make the assignment fail for exactly the creators this org serves.
- * A NON-platform org keeps the strict "must already be a member" rule.
+ * When the acting org is the platform org, a ROSTERED (VA-managed) creator who
+ * has no org (or is already on the platform org) is auto-attached to it AS PART
+ * of the editor link — rostered creators belong to Ripple, so requiring a
+ * separate pre-attach step would make the assignment fail for exactly the
+ * creators this org serves. A NON-platform org keeps the strict "must already be
+ * a member" rule.
+ *
+ * ⚠️ The gate is MEMBERSHIP (`managedByVa`), not the plan. Spec Q17 deleted the
+ * ULTRA tier these cases used to spell as `plan: "ULTRA"`; assigning a staff
+ * editor is staff-fulfilment work, so it keys on the roster. Keying it on
+ * PRO/MAX instead would auto-attach 140 paying creators to the platform org.
  *
  * isPlatformOrgId is REAL here (only @/lib/prisma is mocked): the mocked
  * user.findUnique answers BOTH the platform-flag probe (select.isPlatformOrg)
- * and the student lookup (select.plan/brandId) by args.
+ * and the student lookup (select.managedByVa/brandId) by args.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -57,7 +63,7 @@ const tx = {
 /** Route user.findUnique by its select: the flag probe vs. the student lookup. */
 function wire(opts: {
   actingIsPlatform: boolean;
-  student: { plan: string; brandId: string | null } | null;
+  student: { managedByVa: { id: string } | null; brandId: string | null } | null;
 }) {
   userFindUnique.mockImplementation(
     async (args: { select?: { isPlatformOrg?: boolean } }) => {
@@ -115,7 +121,7 @@ describe("assignEditorToStudent — platform auto-attach", () => {
 
   it("(17) platform + student with no membership → invalid-student, NO writes", async () => {
     bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: true, student: { plan: "MAX", brandId: null } });
+    wire({ actingIsPlatform: true, student: { managedByVa: null, brandId: null } });
 
     const result = await assignEditorToStudent("platform-1", "ed-1", "creator-1");
     expect(result).toEqual({ status: "invalid-student" });
@@ -136,7 +142,9 @@ describe("assignEditorToStudent — platform auto-attach", () => {
 
   it("(18) NON-platform (brand-org) head-editor + student with no membership → invalid-student unchanged, NO writes", async () => {
     bmFindFirst.mockResolvedValue(null);
-    wire({ actingIsPlatform: false, student: { plan: "MAX", brandId: null } });
+    // The student shape the gate reads is roster membership + org, not plan —
+    // production narrowed the select. `managedByVa: null` is the same fixture.
+    wire({ actingIsPlatform: false, student: { managedByVa: null, brandId: null } });
 
     const result = await assignEditorToStudent("brand-x", "ed-1", "creator-1");
     expect(result).toEqual({ status: "invalid-student" });

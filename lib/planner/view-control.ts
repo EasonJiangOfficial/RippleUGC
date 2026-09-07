@@ -53,7 +53,7 @@ export function plannerViewControlLabel(
   groupMode: PlannerGroupMode,
   sortMode: PlannerSortMode,
 ): string {
-  return `Group and sort posts — currently ${summarizePlannerView(groupMode, sortMode)}`;
+  return `Group and sort posts, currently ${summarizePlannerView(groupMode, sortMode)}`;
 }
 
 /**
@@ -107,5 +107,5 @@ export function plannerControlLabel(
  * view axis is named.
  */
 export function plannerViewOnlyLabel(view: PlannerView): string {
-  return `Planner view — currently ${PLANNER_VIEW_LABELS[view]}`;
+  return `Planner view, currently ${PLANNER_VIEW_LABELS[view]}`;
 }

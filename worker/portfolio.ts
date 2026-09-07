@@ -124,7 +124,7 @@ import {
 } from "@/lib/portfolio/email";
 import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
 import { deleteStorageObject } from "@/lib/storage";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import { createJobLogger, type JobLogger } from "@/lib/portfolio/job-log";
 import {
   GenerationError,
@@ -1804,6 +1804,13 @@ const portfolioWorker = new Worker<PortfolioJobData>(
       });
 
       // Notify the creator (best-effort).
+      //
+      // ⚠️ THIS USED TO BE GATED ON `portfolio?.trialEndsAt`, and that gate had
+      // to go. A permanently-granted portfolio never gets a trial window
+      // written (markPortfolioPaidFree writes none), so now that EVERY
+      // portfolio is granted, the trial-shaped condition would have silently
+      // suppressed the "your portfolio is live" email for every creator. The
+      // email is about the site being live; it has nothing to do with billing.
       const portfolio = await prisma.portfolio.findUnique({
         where: { id: portfolioId },
       });
@@ -1903,7 +1910,7 @@ const portfolioWorker = new Worker<PortfolioJobData>(
               data: {
                 status: "GENERATION_FAILED",
                 generationError:
-                  "Daily generation cap reached — your portfolio is queued for the next available slot.",
+                  "Daily generation cap reached: your portfolio is queued for the next available slot.",
               },
             })
             .catch(() => {});
@@ -1999,6 +2006,7 @@ const portfolioWorker = new Worker<PortfolioJobData>(
   },
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: 1, // generation is heavy — never run two at once
     // Lock must outlast the WORST-CASE single attempt: the CLI can run up to
     // MAX_CLI_TIMEOUT_MS (60min) before its own hard timeout fires, then build

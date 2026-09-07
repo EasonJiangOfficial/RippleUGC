@@ -10,8 +10,8 @@
  * than a mock-up.
  *
  * `kase.locked` drives the SAME onboarding-roadmap gate the old nav item
- * carried (NAV_RULES["/referrals"] === "plan" —
- * `lib/creator/onboarding-roadmap-shared.ts`): `false` stubs the "plan" step
+ * carried (NAV_RULES["/referrals"] === "accounts" —
+ * `lib/creator/onboarding-roadmap-shared.ts`): `false` stubs the "accounts" step
  * completed (Referrals renders as a normal link), `true` stubs it incomplete
  * (Referrals renders greyed, with the lock icon, exactly like the sidebar's
  * other onboarding-locked items).
@@ -26,6 +26,10 @@
  *    catch-all for everything else (`/api/creator/programs` etc. all treat
  *    a missing/empty payload as "nothing to show", never an error).
  */
+// ⛳ The "plan" step ("Open your planner") was REMOVED from the roadmap on
+// 2026-08-27 (owner: *"open planner shouldnt even be a step"*). Every
+// NAV_RULES entry it carried moved to "accounts", the surviving
+// prerequisite. These cases assert the same property against that step.
 import { useState } from "react";
 import { SessionProvider } from "next-auth/react";
 import { ToastProvider } from "@/lib/toast-context";
@@ -39,13 +43,19 @@ function jsonResponse(body: unknown): Response {
 }
 
 function buildRoadmapSteps(locked: boolean): CreatorOnboardingStep[] {
-  // Every step besides "plan" completed — only the "plan" step (the one
+  // Every step besides "accounts" completed — only the "accounts" step (the one
   // Referrals is gated on) varies with `locked`.
+  //
+  // ⚠️ `completed: !locked` IS THE WHOLE FIXTURE. The step that varied here used
+  // to be "plan"; when that step was deleted (owner 2026-08-27, *"open planner
+  // shouldnt even be a step"*) the varying entry was folded into "accounts" and
+  // briefly left hardcoded `true`, which rendered the `locked: true` case
+  // UNLOCKED — a harness that silently proved nothing.
   return [
     { id: "campaign", title: "Set up your campaign", description: "d", href: "/campaigns", completed: true, skipped: false },
-    { id: "drive", title: "Connect posting source", description: "d", href: "/posts/create", completed: true, skipped: false },
-    { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: true, skipped: false },
-    { id: "plan", title: "Plan your first week", description: "d", href: "/posts/create", completed: !locked, skipped: false },
+    // The "drive" step was removed 2026-08-08 with the Google Drive onboarding
+    // requirement. It never gated Referrals (that is the "accounts" step).
+    { id: "accounts", title: "Connect your accounts", description: "d", href: "/accounts", completed: !locked, skipped: false },
     { id: "publish", title: "Publish your first video", description: "d", href: "/posts/create", completed: true, skipped: false },
   ];
 }
@@ -96,7 +106,7 @@ export function SidebarReferralsMenu({ kase }: { kase: SidebarReferralsMenuCase 
           <div className="min-w-0 flex-1 p-6">
             <h1 className="text-lg font-semibold text-themed">
               Harness: Referrals in the account dropdown —{" "}
-              {kase.locked ? "LOCKED (onboarding plan step incomplete)" : "unlocked"}
+              {kase.locked ? "LOCKED (onboarding accounts step incomplete)" : "unlocked"}
             </h1>
             <p className="mt-2 text-sm text-themed-muted">
               Click the profile button (bottom of the sidebar) to open the

@@ -1,14 +1,25 @@
 "use client";
 
 /**
- * SetDefaultHashtagsPrompt — inline planner touchpoint for campaigns that
- * have NO default hashtags yet.
+ * SetDefaultHashtagsPrompt — the ONE editor for `Campaign.defaultHashtags`,
+ * rendered behind TWO doors.
  *
- * Rendered under the post composer's Hashtags field (PlannerSlideout) for
- * the creator's OWN campaigns only (brand campaigns own defaultHashtags —
- * the campaign PATCH strips it server-side). Expands into a small input and
- * saves via the existing PATCH /api/campaigns/[id] `defaultHashtags` field;
- * new drafts then pick the default up exactly as they already do.
+ * DOOR 1 (planner, `alwaysOpen` false — the original): a collapsed "Set
+ * default hashtags for this campaign" link under the post composer's Hashtags
+ * field (PlannerSlideout), shown only when the campaign has none yet.
+ *
+ * DOOR 2 (Drive auto-post settings, `alwaysOpen` true): an already-expanded
+ * editor seeded with the saved value, sitting directly under the campaign
+ * picker in DriveAutoPostSettings. A creator who auto-posts from Drive never
+ * opens the planner composer, so door 1 was invisible to exactly the people
+ * whose every video inherits this value (paying-creator report, 2026-08-15).
+ *
+ * ONE SOURCE OF TRUTH, TWO DOORS: both write the same
+ * PATCH /api/campaigns/[id] `defaultHashtags` field, so a value set at either
+ * door shows at the other. Creator's OWN campaigns only — brand-sponsored
+ * replicas own defaultHashtags and the PATCH strips it server-side
+ * (`isBrandSponsoredReplica`, app/api/campaigns/[id]/route.ts), so callers
+ * must not render an editor for those or the save silently no-ops.
  */
 
 import { useState } from "react";
@@ -30,6 +41,12 @@ interface Props {
   suggestedValue?: string;
   /** Fired with the saved value so the parent can use it immediately. */
   onSaved: (value: string) => void;
+  /** Door 2: skip the collapsed link and render the editor expanded. */
+  alwaysOpen?: boolean;
+  /** Door 2: the value already saved on the campaign, used to seed the input. */
+  initialValue?: string;
+  /** Door 2: replaces the "pre-fill every new post you plan" explainer. */
+  description?: string;
 }
 
 export function SetDefaultHashtagsPrompt({
@@ -37,21 +54,39 @@ export function SetDefaultHashtagsPrompt({
   campaignName,
   suggestedValue,
   onSaved,
+  alwaysOpen = false,
+  initialValue,
+  description,
 }: Props) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(initialValue ?? "");
   const [saving, setSaving] = useState(false);
+
+  /**
+   * Nothing to save when the box still matches what is stored. On door 2 this
+   * is what keeps the button honest: it is mounted permanently against a
+   * campaign that usually HAS no hashtags yet, and an always-enabled Save on an
+   * empty box invites a click that PATCHes null over null and reports
+   * "cleared". Door 1 keeps its original rule (it only ever adds a first
+   * value, so empty is simply not submittable).
+   */
+  const saved = (initialValue ?? "").trim();
+  const nothingToSave = alwaysOpen
+    ? value.trim() === saved
+    : !value.trim();
 
   const save = async () => {
     const trimmed = value.trim();
-    if (!trimmed) return;
+    // Door 2 is the campaign's standing setting, so emptying the box is a real
+    // intent — send null to clear it (the PATCH schema is `.nullable()`).
+    if (nothingToSave) return;
     setSaving(true);
     try {
       const res = await fetch(`/api/campaigns/${campaignId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ defaultHashtags: trimmed }),
+        body: JSON.stringify({ defaultHashtags: trimmed || null }),
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
@@ -61,7 +96,11 @@ export function SetDefaultHashtagsPrompt({
             : "Failed to save default hashtags",
         );
       }
-      toast.success(`Default hashtags saved for ${campaignName}`);
+      toast.success(
+        trimmed
+          ? `Default hashtags saved for ${campaignName}`
+          : `Default hashtags cleared for ${campaignName}`,
+      );
       onSaved(trimmed);
       setOpen(false);
     } catch (err) {
@@ -73,7 +112,7 @@ export function SetDefaultHashtagsPrompt({
     }
   };
 
-  if (!open) {
+  if (!open && !alwaysOpen) {
     return (
       <button
         type="button"
@@ -93,8 +132,12 @@ export function SetDefaultHashtagsPrompt({
   return (
     <div className="rounded-xl border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] p-3 space-y-2">
       <p className="text-xs text-themed-muted">
-        These hashtags pre-fill every new post you plan for{" "}
-        <span className="font-medium text-themed">{campaignName}</span>.
+        {description ?? (
+          <>
+            These hashtags pre-fill every new post you plan for{" "}
+            <span className="font-medium text-themed">{campaignName}</span>.
+          </>
+        )}
       </p>
       <input
         type="text"
@@ -121,17 +164,20 @@ export function SetDefaultHashtagsPrompt({
           {countHashtags(value)} / {MAX_HASHTAGS}
         </span>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
-          >
-            Cancel
-          </button>
+          {/* Door 2 has nothing to collapse back to — it IS the section. */}
+          {!alwaysOpen && (
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+            >
+              Cancel
+            </button>
+          )}
           <button
             type="button"
             onClick={save}
-            disabled={saving || !value.trim()}
+            disabled={saving || nothingToSave}
             className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-50"
             data-testid="set-default-hashtags-save"
           >

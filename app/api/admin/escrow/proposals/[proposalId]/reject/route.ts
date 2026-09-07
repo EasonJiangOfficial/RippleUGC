@@ -8,7 +8,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { withJsonErrorBoundary } from "@/lib/api/json-boundary";
+import { routeHandler } from "@/lib/api/json-boundary";
 import {
   rejectAdjustmentProposal,
   ProposalNotFoundError,
@@ -20,7 +20,11 @@ import {
 type Params = { params: Promise<{ proposalId: string }> };
 
 async function postHandler(_req: NextRequest, { params }: Params): Promise<NextResponse> {
-  const guard = await requireAdmin();
+  // `escrow.adjust`, matching approve: resolving a proposal either way is the
+  // second half of the two-man rule and must cost the same grant the proposer
+  // paid. A rejecter who only holds the read grant could otherwise kill every
+  // pending break-glass adjustment.
+  const guard = await requireAdmin("escrow.adjust");
   if (guard.error) return guard.error;
   const rejectedByUserId = guard.userId!;
 
@@ -44,7 +48,7 @@ async function postHandler(_req: NextRequest, { params }: Params): Promise<NextR
     }
     if (err instanceof ProposalNotPendingError) {
       return NextResponse.json(
-        { error: "This proposal was already resolved by another admin — refresh and try again." },
+        { error: "This proposal was already resolved by another admin. Refresh and try again." },
         { status: 409 },
       );
     }
@@ -52,7 +56,7 @@ async function postHandler(_req: NextRequest, { params }: Params): Promise<NextR
   }
 }
 
-export const POST = withJsonErrorBoundary(
+export const POST = routeHandler(
   "admin/escrow/proposals/[proposalId]/reject POST",
   postHandler,
 );

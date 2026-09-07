@@ -115,7 +115,6 @@ function makeAccount(idx: number): ConnectedAccount {
     browserCookies: null,
     cookieLinkedAt: null,
     cookieExpiresAt: null,
-    autoWarmup: false,
     proxyUrl: null,
     fingerprintSeed: null,
     disconnectedAt: null,

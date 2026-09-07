@@ -125,7 +125,18 @@ function inputCls(extra = ""): string {
   return `w-full rounded-lg border border-themed bg-transparent px-2.5 py-1.5 text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] ${extra}`;
 }
 
-const labelCls = "block text-[10px] font-medium uppercase tracking-wider text-themed-dim mb-1";
+const labelCls = "block text-micro font-medium uppercase text-themed-dim mb-1";
+
+/**
+ * "Absorb" — merges one campaign into another, destructively. Exported so the
+ * visual harness (`/review/harness/contrast-sev1`) can render the REAL class
+ * string; it is 1200 lines deep inside a fetch-driven tab and a copy would
+ * drift. It was `bg-[var(--warning-fill)] text-[var(--warning-fill-label)]`, which is 1.75:1 in
+ * Night because --color-warning flips to #E2C14B there — an unlabelled
+ * destructive button. --warning-fill is the theme-stable pigment.
+ */
+export const ABSORB_BUTTON_CLASS =
+  "px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--warning-fill)] text-[var(--warning-fill-label)] disabled:opacity-40 hover:bg-[var(--warning-fill)] transition-colors";
 
 export default function AdminCampaignsTab() {
   const [masters, setMasters] = useState<MasterRow[]>([]);
@@ -312,14 +323,14 @@ export default function AdminCampaignsTab() {
         const g = d.groupPay;
         setPayNote(
           !g
-            ? "No creators in this group yet — master defaults shown (new joiners copy these)."
+            ? "No creators in this group yet. Master defaults shown (new joiners copy these)."
             : g.uniform
               ? `All ${g.total} creator${g.total === 1 ? "" : "s"} in this group use this pay structure.`
-              : `Most common pay shown (${g.matching} of ${g.total} creators) — the others set their own rates.`,
+              : `Most common pay shown (${g.matching} of ${g.total} creators). The others set their own rates.`,
         );
       } catch {
         if (openSeq.current === seq)
-          setPayNote("Couldn't load the group's current pay — blank fields stay unchanged on save.");
+          setPayNote("Couldn't load the group's current pay. Blank fields stay unchanged on save.");
       }
     })();
   }, []);
@@ -433,7 +444,7 @@ export default function AdminCampaignsTab() {
           throw new Error(
             typeof body?.error === "string"
               ? body.error
-              : "Save failed — check the field values.",
+              : "Save failed. Check the field values.",
           );
         }
         setSaveMsg("Saved.");
@@ -515,7 +526,7 @@ export default function AdminCampaignsTab() {
           );
         if (skipped.length > 0)
           parts.push(
-            `${skipped.length} skipped — ${skipped
+            `${skipped.length} skipped: ${skipped
               .map((s) => `${s.ownerName}: ${s.reason}`)
               .join(" | ")}`,
           );
@@ -668,7 +679,7 @@ export default function AdminCampaignsTab() {
       const skippedRows = body?.skipped ?? [];
       if (skippedRows.length > 0) {
         extraParts.push(
-          `${skippedRows.length} skipped — ${skippedRows
+          `${skippedRows.length} skipped: ${skippedRows
             .map((s) => `${s.ownerName}: ${s.reason}`)
             .join(" | ")}`,
         );
@@ -734,7 +745,7 @@ export default function AdminCampaignsTab() {
           Create UGC deal
         </h2>
         <p className="text-xs text-themed-dim mb-4">
-          Publish an open UGC deal creators can browse and join — no need to group
+          Publish an open UGC deal creators can browse and join, no need to group
           existing creator UGC deals first. Use private master for invite-code-only
           UGC deals.
         </p>
@@ -826,12 +837,12 @@ export default function AdminCampaignsTab() {
         </div>
         {createMode === "open" ? (
           <p className="mt-3 text-xs text-themed-dim">
-            Shows up in the creator &ldquo;Join a UGC deal&rdquo; tab immediately — creators
+            Shows up in the creator &ldquo;Join a UGC deal&rdquo; tab immediately: creators
             can join without an invite code.
           </p>
         ) : (
           <p className="mt-3 text-xs text-themed-dim">
-            Hidden from browse-to-join — creators need an invite code to connect.
+            Hidden from browse-to-join: creators need an invite code to connect.
           </p>
         )}
         {createError && (
@@ -861,7 +872,7 @@ export default function AdminCampaignsTab() {
                   style={{ backgroundColor: m.color }}
                 />
                 <span className="truncate max-w-[180px]">{m.name}</span>
-                <span className="text-[10px] uppercase tracking-wide text-themed-dim">
+                <span className="text-micro uppercase text-themed-dim">
                   {m.creatorCount} joined
                 </span>
               </button>
@@ -893,7 +904,7 @@ export default function AdminCampaignsTab() {
         )}
         {masters.length === 0 && (
           <p className="text-sm text-themed-dim">
-            No master UGC deals yet — create an open UGC deal above.
+            No master UGC deals yet: create an open UGC deal above.
           </p>
         )}
         <div className="space-y-2">
@@ -910,12 +921,12 @@ export default function AdminCampaignsTab() {
                 <span className="text-sm font-medium text-themed truncate">{m.name}</span>
                 <span className="text-xs text-themed-dim truncate">{m.brandLabel}</span>
                 {m.niche && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
+                  <span className="px-1.5 py-0.5 rounded-full text-micro font-medium uppercase bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]">
                     {m.niche.name}
                   </span>
                 )}
                 {m.isJoinable && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-wide bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]">
+                  <span className="px-1.5 py-0.5 rounded-full text-micro font-medium uppercase bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] text-[var(--color-primary)]">
                     Open join
                   </span>
                 )}
@@ -978,16 +989,16 @@ export default function AdminCampaignsTab() {
                       onChange={(e) => setEditor({ ...editor, isJoinable: e.target.checked })}
                       className="rounded border-themed"
                     />
-                    Open join — creators can browse and join this UGC deal without an invite code
+                    Open join: creators can browse and join this UGC deal without an invite code
                   </label>
 
                   {/* Pay lane — leave a field blank to keep the current value. */}
                   <div>
-                    <p className="text-[10px] font-medium uppercase tracking-wider text-themed-dim mb-1">
+                    <p className="text-micro font-medium uppercase text-themed-dim mb-1">
                       Pay structure (blank = unchanged; view bonuses and CPM can be combined)
                     </p>
                     {payNote && (
-                      <p className="text-[11px] text-themed-muted mb-2">{payNote}</p>
+                      <p className="text-label text-themed-muted mb-2">{payNote}</p>
                     )}
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                       <div>
@@ -1198,14 +1209,14 @@ export default function AdminCampaignsTab() {
                           // instead of rendering an enabled-looking picker with
                           // only the placeholder option next to a permanently
                           // disabled button, under copy promising a merge.
-                          <p className="text-[11px] text-themed-dim">
+                          <p className="text-label text-themed-dim">
                             {m.brandId
                               ? `No eligible target — “${m.brandLabel}” has no other active master to merge this one into. A brand master can only absorb into another master under the same brand, so create or activate one first.`
                               : "No eligible target — there is no other active master UGC deal to fold this one into. Create another master first."}
                           </p>
                         ) : (
                           <>
-                            <p className="text-[11px] text-themed-muted">
+                            <p className="text-label text-themed-muted">
                               {m.brandId
                                 ? `Merge this brand master into another active master under the same brand ("${m.brandLabel}"): its `
                                 : "Fold this standalone master into another active master (brand-linked or standalone): its "}
@@ -1243,7 +1254,7 @@ export default function AdminCampaignsTab() {
                                     );
                                 }}
                                 disabled={!absorbTargetId || absorbing}
-                                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-warning)] text-white disabled:opacity-40 hover:bg-[color-mix(in_srgb,var(--color-warning)_82%,var(--foreground))] transition-colors"
+                                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--warning-fill)] text-[var(--warning-fill-label)] disabled:opacity-40 hover:bg-[color-mix(in_srgb,var(--warning-fill)_82%,var(--foreground))] transition-colors"
                               >
                                 {absorbing ? "Absorbing…" : "Absorb"}
                               </button>
@@ -1314,9 +1325,9 @@ export default function AdminCampaignsTab() {
         </h2>
         <p className="text-xs text-themed-dim mb-4">
           Optional: merge creator-made UGC deals that share a name into one master, or
-          check any rows below — same name or not — and group them yourself. To launch
+          check any rows below (same name or not) and group them yourself. To launch
           a new joinable UGC deal from scratch, use &ldquo;Create open UGC deal&rdquo;
-          above — grouping is not required.
+          above, grouping is not required.
         </p>
         {selectedIds.size > 0 && (
           <div className="mb-4 space-y-2 rounded-lg border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_12%,transparent)] p-3">
@@ -1366,14 +1377,14 @@ export default function AdminCampaignsTab() {
                 <button
                   onClick={() => void handleGroupSelected()}
                   disabled={selectGrouping || !selectMasterName.trim()}
-                  className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-[11px] font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
+                  className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-label font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
                 >
                   {selectGrouping ? "Grouping…" : `Group ${selectedIds.size} selected`}
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedIds(new Set())}
-                  className="text-[11px] text-themed-dim hover:text-themed transition-colors"
+                  className="text-label text-themed-dim hover:text-themed transition-colors"
                 >
                   Clear
                 </button>
@@ -1396,14 +1407,14 @@ export default function AdminCampaignsTab() {
                 <button
                   onClick={() => void handleGroupSelected()}
                   disabled={selectGrouping || !selectTargetMasterId}
-                  className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-[11px] font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
+                  className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-label font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
                 >
                   {selectGrouping ? "Grouping…" : `Group ${selectedIds.size} selected`}
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedIds(new Set())}
-                  className="text-[11px] text-themed-dim hover:text-themed transition-colors"
+                  className="text-label text-themed-dim hover:text-themed transition-colors"
                 >
                   Clear
                 </button>
@@ -1433,7 +1444,7 @@ export default function AdminCampaignsTab() {
         {clusters.length > 0 && (
           <div className="mb-4 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-medium uppercase tracking-wider text-themed-dim">
+              <span className="text-micro font-medium uppercase text-themed-dim">
                 Group under master
               </span>
               {/* Options are `${name} · ${brandLabel|Standalone}` and can run
@@ -1459,7 +1470,7 @@ export default function AdminCampaignsTab() {
                 // Label + swatch travel together — wrapping them apart reads
                 // as an orphaned control.
                 <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-themed-dim">
+                  <span className="text-micro font-medium uppercase text-themed-dim">
                     Default color
                   </span>
                   <input
@@ -1492,8 +1503,8 @@ export default function AdminCampaignsTab() {
                   <button
                     onClick={() => void handleGroup(rows)}
                     disabled={groupingKey !== null}
-                    title={`Group these ${rows.length} UGC deals under one master (keeps every creator's metrics)${groupTargetMasterId ? "" : " — new standalone master"}`}
-                    className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-[11px] font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
+                    title={`Group these ${rows.length} UGC deals under one master (keeps every creator's metrics)${groupTargetMasterId ? "" : ", new standalone master"}`}
+                    className="ml-auto px-2.5 py-1 rounded-lg bg-[var(--color-primary)] text-[var(--color-primary-foreground)] text-label font-medium disabled:opacity-40 hover:bg-[var(--color-primary-hover)] transition-colors"
                   >
                     {groupingKey === rows[0].id ? "Grouping…" : "Group into master"}
                   </button>
@@ -1529,7 +1540,7 @@ export default function AdminCampaignsTab() {
             </div>
           ))}
           {ungrouped.length === 0 && (
-            <p className="text-sm text-themed-dim">None — every UGC deal is brand-linked.</p>
+            <p className="text-sm text-themed-dim">None: every UGC deal is brand-linked.</p>
           )}
         </div>
       </Card>

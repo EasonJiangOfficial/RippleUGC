@@ -5,7 +5,6 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card } from "@/components/shadcn/card";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
-import { Spinner } from "@/components/ui/Spinner";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
@@ -15,13 +14,29 @@ import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { AccountStatusIndicator } from "@/components/campaigns/AccountStatusIndicator";
 import { ImageWithFallback } from "@/components/ui/ImageWithFallback";
 import { ColorPickerPanel, DEFAULT_COLOR } from "@/components/ui/ColorPicker";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
+import { BoostCampaignPanel } from "@/components/campaigns/BoostCampaignPanel";
+import { isPartnerRailCampaign } from "@/lib/plan/boosted-campaigns";
+import { BoostedAccountCards } from "@/components/campaigns/BoostedAccountCards";
 import { RevenueTrackingCard } from "@/components/campaigns/RevenueTrackingCard";
 import { DealStatusControl } from "@/components/campaigns/DealStatusControl";
 import {
   SegmentedTabs,
   type SegmentedTabOption,
 } from "@/components/dashboard/RangeControls";
+
+/** Scheduled-Posts filter strips (ui/Tabs, segmented). */
+const POST_PLATFORM_TABS: readonly TabItem<PlatformFilter>[] = [
+  { id: "ALL", label: "All Platforms" },
+  { id: "instagram", label: "Instagram" },
+  { id: "tiktok", label: "Tiktok" },
+];
+const SORT_TABS: readonly TabItem<SortOption>[] = [
+  { id: "recent", label: "Recent" },
+  { id: "upcoming", label: "Upcoming" },
+  { id: "oldest", label: "Oldest" },
+];
 import {
   ManualMatchPanel,
   creatorMatchPanelEndpoints,
@@ -42,6 +57,28 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 import { CampaignCreatorLeaderboard } from "@/components/campaigns/CampaignCreatorLeaderboard";
 import { CampaignFeedbackFeed } from "@/components/campaigns/CampaignFeedbackFeed";
 import { CampaignAnalyticsSection } from "@/components/campaigns/analytics/CampaignAnalyticsSection";
+
+/**
+ * The deal page's two ACCOUNT SETS, as segments.
+ *
+ * Owner, 2026-08-25: *"there would be 2 sets of accounts for a ugc deal, for
+ * the ugc deal page, have a boosted and normal posting tab, when they switch
+ * between itll show the different sets of accounts"*.
+ *
+ * The labels name the RAIL, not the owner of the accounts, because that is what
+ * actually differs at publish time: "Boosted" is the partner's phone farm,
+ * "Normal posting" is Ripple posting through the platform APIs. Module scope so
+ * the array identity is stable across renders.
+ */
+type AccountRail = "boosted" | "normal";
+const ACCOUNT_RAIL_OPTIONS: ReadonlyArray<SegmentedTabOption<AccountRail>> = [
+  // `accent` = wear the product's boosted blue when SELECTED (owner,
+  // 2026-09-01: *"make these toggles more noticible theyre too small and have
+  // no color or differentiation"*). Only the boosted segment takes it: blue is
+  // what BOOSTED means everywhere else on this page.
+  { value: "boosted", label: "Boosted", accent: true },
+  { value: "normal", label: "Normal posting" },
+];
 
 /** The Earnings stat tile's scope segments. Module scope so the array identity
  *  is stable across renders (a fresh literal would re-render the control). */
@@ -164,6 +201,14 @@ interface Post {
   ultraScriptDroppedAt?: string | null;
   referenceVideoId?: string | null;
   script?: string | null;
+  /**
+   * Staff-sheet handoff marker. PostCard shows "In progress" off THIS field,
+   * not off status — a handed-off row stays SCHEDULED until writeback — so the
+   * pill is invisible unless the list ships it AND the page passes it down.
+   * GET /api/campaigns/[id] ships it; guarded by
+   * __tests__/design/campaign-list-handoff-pill.test.ts.
+   */
+  publishHandoff?: string | null;
 }
 
 interface ConnectedAccount {
@@ -176,6 +221,15 @@ interface ConnectedAccount {
   // "Needs Reconnect", every direct provider reads "Token Expired". Already
   // selected + returned by app/api/campaigns/[id]/route.ts.
   provider: string;
+  /**
+   * Server-computed display marker for a PARTNER handle (the boosted rail's
+   * token-less rows). Set in app/api/campaigns/[id]/route.ts from
+   * `provider === "PARTNER"`; SAFETY still lives on the token server-side
+   * (`hasApiRail`), which no browser payload may ever carry. Optional so a
+   * stale/cached payload falls back to the provider string below rather than
+   * putting a partner handle in the creator's own list.
+   */
+  partnerManaged?: boolean;
   tokenExpiresAt: string | null;
   tokenExpired?: boolean;
   /** Server-computed: this TikTok account is still on Post for Me's legacy
@@ -233,6 +287,20 @@ interface Campaign {
   createdAt: string;
   /** Soft-archive (deactivate) timestamp; null = active. */
   archivedAt: string | null;
+  /** Absent on stale payloads → treated as not boosted. */
+  fulfilment?: "NORMAL" | "BOOSTED" | null;
+  /**
+   * PENDING BOOST — the creator chose Boosted and nothing has been charged.
+   * Absent on stale payloads → treated as no pending boost. Read only through
+   * `isBoostPending` / `isPartnerRailCampaign` (lib/plan/boosted-campaigns.ts),
+   * never re-derived, and NEVER treated as "billed": `BOOSTED_CAMPAIGN_WHERE`
+   * does not see it.
+   */
+  // ⛔ `boostRequestedAt` WAS DECLARED HERE AND WAS REMOVED 2026-08-31.
+  // Nothing displays a pending boost any more (owner: *"what is pending
+  // boost ... that shoudlnt be a thing"*); `isPartnerRailCampaign` reads
+  // `fulfilment` alone. Re-declaring it here is how the false "Boosted"
+  // badge comes back. Guarded by __tests__/boosted-label-reads-fulfilment.test.ts.
   paymentPerVideo: number | null;
   basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
@@ -485,11 +553,11 @@ function ViewCountInput({
   );
 }
 
-/** Spinner row shown in a platform section while an account connects. */
+/** Loading row shown in a platform section while an account connects. */
 function ConnectingRow() {
   return (
     <div className="flex items-center gap-2 mb-2 py-2.5 px-3 rounded-xl surface-secondary border border-themed">
-      <Spinner size="sm" />
+      <RippleLoader variant="inline" hideLabel color="current" label="Connecting" size={16} />
       <span className="text-sm text-themed-muted">Connecting account…</span>
     </div>
   );
@@ -543,8 +611,35 @@ export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const toast = useToast();
+  /**
+   * WHICH SET OF ACCOUNTS THE DEAL PAGE IS SHOWING (owner, 2026-08-25:
+   * *"for the ugc deal page, have a boosted and normal posting tab, when they
+   * switch between itll show the different sets of accounts"*).
+   *
+   * "boosted" is the default and it is the RIGHT default: a boosted deal is
+   * delivered by the partner, so the set the creator has business with first is
+   * the partner's. A NORMAL deal never renders the toggle at all (owner:
+   * *"nomral campagins can only post normally"*) and this value is then
+   * ignored — `showPartnerAccountSet` below is false whatever it holds, so the
+   * normal grid renders exactly as it always did.
+   */
+  /**
+   * ⛳ `null` UNTIL THE CREATOR PICKS, so the DEFAULT can depend on the deal,
+   * which is not known when this initialises. A boosted deal opens on its
+   * partner-run accounts; a NORMAL deal opens on its OWN accounts and only
+   * sees the boosted preview if it asks for it. ⛔ Defaulting every deal to
+   * "boosted" put a normal deal's self-serve connect grid behind a tab it
+   * never chose.
+   */
+  const [pickedRail, setPickedRail] = useState<AccountRail | null>(null);
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // THREE states, never two. Any non-2xx used to `router.push("/campaigns")`,
+  // so a 500 or a dropped connection was indistinguishable from "this deal was
+  // deleted" — and because `fetchCampaign` also runs on the OAuth-connect
+  // return, a blip ejected the creator out of the connect they were finishing.
+  // A deal that really is gone (404) or not theirs (403) still routes away.
+  const [loadError, setLoadError] = useState(false);
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("ALL");
   const [sort, setSort] = useState<SortOption>("recent");
   const [postsPage, setPostsPage] = useState(1);
@@ -1314,12 +1409,23 @@ export default function CampaignDetailPage() {
         const data = await campaignRes.json();
         campaignData = data;
         setCampaign(data);
+        setLoadError(false);
         // Pay drafts are no longer mirrored here — PayStructureForm seeds
         // itself from `campaign` and is remounted on edit-toggle.
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
-      } else {
+      } else if (campaignRes.status === 404 || campaignRes.status === 403) {
+        // GONE, or never theirs. The list page is the right place to land.
         router.push("/campaigns");
+      } else {
+        // Anything else is OUR failure, not a missing deal. Keep the creator
+        // where they are: a re-read after a mutation or an OAuth return keeps
+        // the page it already has and says so in a toast; a first read with
+        // nothing to fall back on gets the retry screen below.
+        setLoadError(true);
+        if (campaign) {
+          toast.error("Couldn't refresh this UGC deal. Showing the last load.");
+        }
       }
       if (refreshRes.ok) {
         const rd = await refreshRes.json();
@@ -1788,17 +1894,27 @@ export default function CampaignDetailPage() {
 
   // Both the banner's visibility AND the exposure its dismissal baselines
   // against come from one pass — see deal-view-window-dismiss.ts.
-  const viewWindowRisk = useMemo(() => {
-    if (!campaign) return { atRiskPosts: 0, atRiskViews: 0 };
-    const freezeDays =
+  //
+  // ONE resolved window feeds BOTH the banner and the per-row "Views final"
+  // tag in the Posted Videos gallery, so the page-level warning and the rows
+  // can never disagree about which videos have stopped counting.
+  const resolvedViewFreezeDays = useMemo(() => {
+    if (!campaign) return null;
+    return (
       effectiveViewFreezeDays ??
-      resolveViewFreezeDays(campaign.viewFreezeDays, null);
+      resolveViewFreezeDays(campaign.viewFreezeDays, null)
+    );
+  }, [campaign, effectiveViewFreezeDays]);
+  const viewWindowRisk = useMemo(() => {
+    if (!campaign || resolvedViewFreezeDays == null) {
+      return { atRiskPosts: 0, atRiskViews: 0 };
+    }
     return dealViewWindowRisk({
       posts: campaignVideos.flatMap((video) => video.posts),
       dealCreatedAt: campaign.createdAt,
-      freezeDays,
+      freezeDays: resolvedViewFreezeDays,
     });
-  }, [campaign, campaignVideos, effectiveViewFreezeDays]);
+  }, [campaign, campaignVideos, resolvedViewFreezeDays]);
   const showViewWindowBanner = viewWindowRisk.atRiskPosts > 0;
   // Retainer (Stack 2): the campaign's fixed PER-PAY-CYCLE amount, paid to
   // every active roster member regardless of views. retainerAmount arrives as
@@ -1897,7 +2013,36 @@ export default function CampaignDetailPage() {
     );
   }
 
-  if (!campaign) return null;
+  if (!campaign) {
+    return (
+      <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-6 text-center">
+        <h1 className="text-xl font-semibold text-themed">
+          {loadError
+            ? "We couldn't load this UGC deal"
+            : "This UGC deal is unavailable"}
+        </h1>
+        <p className="max-w-md text-sm text-themed-muted">
+          {loadError
+            ? "Nothing has been deleted. This page just could not read it. Your posts, earnings and connected accounts are untouched."
+            : "Taking you back to your UGC deals."}
+        </p>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => void fetchCampaign()}
+            className="rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+          >
+            Try again
+          </button>
+          <button
+            onClick={() => router.push("/campaigns")}
+            className="text-sm text-[var(--link)] hover:text-[var(--color-primary)] transition-colors"
+          >
+            Back to UGC deals
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const posts = campaign.scheduledPosts;
   const hasPosts = posts.length > 0;
@@ -1912,10 +2057,53 @@ export default function CampaignDetailPage() {
   const scheduledCount = campaign.scheduledPostCount ?? posts.filter((p) => p.status === "SCHEDULED").length;
   const failedCount = posts.filter((p) => p.status === "FAILED").length;
 
-  const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
-  const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
-  const youtubeAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
-  const facebookAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "facebook");
+  // ─── THE TWO ACCOUNT SETS OF A UGC DEAL ───────────────────────────────────
+  // A BOOSTED deal now carries both (owner 2026-08-25): the partner's handles,
+  // which an admin binds and the creator may not touch, and the creator's OWN
+  // OAuth accounts, which post through the platform APIs for free. They are
+  // told apart by the server-computed `partnerManaged` marker.
+  //
+  // ⚠️ THE SELF-SERVE GRID READS `normalAccounts`, NOT EVERY ACCOUNT. Before
+  // the split it read the whole list, so on a boosted deal a partner handle
+  // would have appeared in the creator's own grid — with a Disconnect button
+  // the server refuses (`refuseAdminControlledCampaignWrite`).
+  const isPartnerAccount = (a: ConnectedAccount) =>
+    a.partnerManaged ?? a.provider === "PARTNER";
+  const partnerAccounts = campaign.connectedAccounts.filter(isPartnerAccount);
+  const normalAccounts = campaign.connectedAccounts.filter(
+    (a) => !isPartnerAccount(a),
+  );
+  // ⛳ `fulfilment` AND NOTHING ELSE (owner 2026-08-31: *"voice cursor is a
+  // boosted campaign what do you mean pending"*). This used to also pass
+  // `boostRequestedAt`, which is how this page showed a BOOSTED badge for a
+  // deal the database said was NORMAL.
+  const isPartnerRailDeal = isPartnerRailCampaign({
+    fulfilment: campaign.fulfilment,
+  });
+  const accountRail: AccountRail =
+    pickedRail ?? (isPartnerRailDeal ? "boosted" : "normal");
+  const showPartnerAccountSet = isPartnerRailDeal && accountRail === "boosted";
+  /**
+   * ⛳⛳ 2026-09-01 — A NORMAL DEAL GETS THE TOGGLE TOO, AND ITS BOOSTED TAB IS
+   * A PREVIEW. Owner: *"if a campaign is normal and they switch to boosted tab
+   * it should show a preview of it, and to buy it"*.
+   *
+   * ⚠️ THIS REVERSES A WRITTEN RULE, ON PURPOSE. Both this page and
+   * `PostRailChoice` held that a normal deal gets NO rail control, because
+   * *"a dead segment advertises a product the person cannot buy from this
+   * screen"*. The premise was the parenthetical: from THIS screen they now
+   * can. `BoostCampaignPanel` renders directly above the preview and carries
+   * the whole purchase — the offer, the quote, the confirm, and every refusal
+   * (ineligible plan, trial cap, ceiling) — so the segment is no longer dead.
+   * ⛔ The composer's toggle is NOT reversed: it picks the rail for one post
+   * and has nothing to sell, so a normal deal still gets no control there.
+   */
+  const showBoostedPreview = !isPartnerRailDeal && accountRail === "boosted";
+
+  const instagramAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
+  const tiktokAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
+  const youtubeAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
+  const facebookAccounts = normalAccounts.filter((a) => a.platform.toLowerCase() === "facebook");
 
   // "Finished" posts leave the Scheduled Posts list once they're done —
   // published content shows in the per-platform sections below; cancelled /
@@ -2008,7 +2196,10 @@ export default function CampaignDetailPage() {
           <ChevronLeft className="w-4 h-4" />
           UGC Deals
         </Link>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        {/* <header>, not a bare div: the deactivate control is pinned to the
+            PageHeader TITLE ROW, and the placement guard identifies that row by
+            `h1.closest("header")`. Landmark semantics also match what this is. */}
+        <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex items-center gap-4 min-w-0">
           {/* Color accent — click to recolor (self-serve campaigns only;
               brand campaigns own their color, stripped server-side). */}
@@ -2028,10 +2219,10 @@ export default function CampaignDetailPage() {
               <ImageWithFallback
                 src={headerLogoUrl}
                 alt={`${headerOrgName || "Brand"} logo`}
-                className="h-11 w-11 shrink-0 rounded-xl object-contain ring-1 ring-[var(--glass-border)]"
+                className="h-11 w-11 shrink-0 rounded-control object-contain ring-1 ring-[var(--glass-border)]"
                 fallback={
                   <div
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg font-bold ring-1 ring-[var(--glass-border)]"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-lg font-bold ring-1 ring-[var(--glass-border)]"
                     style={{ backgroundColor: accentColor, color: accentTextColor }}
                     role="img"
                     aria-label={`${headerOrgName || "Program"} logo`}
@@ -2204,7 +2395,7 @@ export default function CampaignDetailPage() {
             onDeactivate={handleDeactivate}
             onReactivate={handleReactivate}
           />
-        </div>
+        </header>
       </div>
 
       {/* Connect-bank prompt for PAID sponsored brand campaigns. Self-gated:
@@ -2360,6 +2551,110 @@ export default function CampaignDetailPage() {
           genuinely different things and stay as they are.) The row height is
           set by the tallest card's real content, which is why the Facebook
           caveat below was cut to the one line that changes what you do. */}
+      {/* ⛳ THE PARTNER RAIL KEEPS ITS PLATFORM CARDS (owner 2026-08-27, twice:
+          *"the social media platform cards sohuld be there"*).
+          This branch used to collapse the entire four-card grid into ONE
+          sentence, which deleted the only place saying which platforms the
+          rail even covers and made a boosted deal look like a page that failed
+          to load. `BoostedAccountCards` keeps all four cards and wears the
+          Klein/radius-0 boosted treatment so it cannot be mistaken for a
+          broken self-serve card. ⛳ THE KLEIN/RADIUS-0 TREATMENT STAYS — it is
+          what makes a partner-run card unmistakable, and it is unaffected by
+          the button change below. What went, 2026-09-01, is the per-card
+          "Book meeting": the deal now has exactly ONE booking action, in the
+          fulfilment header directly above this grid (owner: *"move book
+          meeting button to only one place on the card"*).
+
+          ⚠️ The condition is now the deal's RAIL, not "boosted AND empty": a
+          partner-attached handle is still not something the creator may detach
+          (`refuseAdminControlledCampaignWrite` refuses it), so the self-serve
+          grid's Connect/Disconnect buttons were never right for it either. A
+          PENDING boost gets the same cards, because the creator's next action
+          is the same — book the call. */}
+      {/* ⛳ THE RAIL TOGGLE — ONLY ON A BOOSTED DEAL.
+          A boosted deal can post BOTH ways (`resolvePublishRouting` reads
+          `premiumRail` per post), so it has two sets of accounts and needs a
+          way to switch between them. A NORMAL deal has ONE rail and nothing to
+          switch, so it gets no toggle at all — owner: *"nomral campagins can
+          only post normally"*. That asymmetry is deliberate: a disabled or
+          single-option toggle would advertise a rail the deal cannot use. */}
+      {/* ⛳ The toggle is no longer boosted-only: a normal deal uses it to look
+          at what boosting would give it, and to buy it. */}
+      {(
+        /* The wrapper carries the test id, not the control: SegmentedTabs does
+           not forward unknown props, and TypeScript waves any `data-*` through
+           on a JSX component — so a `data-testid` written on it would compile
+           and then simply not exist in the DOM. */
+        <div data-testid="account-rail-tabs" className="w-fit">
+          <SegmentedTabs
+            emphasis
+            ariaLabel="Which accounts to show"
+            value={accountRail}
+            onChange={setPickedRail}
+            options={ACCOUNT_RAIL_OPTIONS}
+          />
+        </div>
+      )}
+      {showBoostedPreview ? (
+      /* ⛳⛳ THE PREVIEW. The real four cards, the real fulfilment panel, and
+         no pretending: the banner says this deal is on normal posting and
+         nothing here is live. `pointer-events-none` on the grid because it is
+         a picture of a product, not a control surface (there is nothing to
+         click in it since the per-platform buttons went, so this is belt and
+         braces against a future one). The PANEL above it is NOT inert: it is
+         the whole point, and it already handles every refusal an ineligible
+         plan can hit. */
+      <div className="surface-card space-y-4 p-5">
+        <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} flush />
+        <div
+          data-testid="boosted-preview"
+          aria-label="Preview of boosted accounts"
+          className="pointer-events-none select-none opacity-70"
+        >
+          <BoostedAccountCards accounts={[]} pending={false} preview />
+        </div>
+      </div>
+      ) : showPartnerAccountSet ? (
+      /* ⛳⛳ ONE SECTION, NOT TWO (owner, 2026-09-01: *"combine these
+         sections"*). The fulfilment summary and the partner-run platform
+         cards describe the same thing — how this UGC Deal gets posted — and
+         reading as two blocks, several screens apart, made the page feel
+         longer than it is. They share one card now, so the ONE booking action
+         (`boost-partner-call`, inside the panel) sits directly above the grid
+         it belongs to. `flush` drops the panel's own card chrome so this is a
+         card, not a card inside a card. */
+      <div className="surface-card space-y-4 p-5">
+        <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} flush />
+        <BoostedAccountCards
+          accounts={partnerAccounts}
+          pending={campaign.fulfilment !== "BOOSTED"}
+        />
+      </div>
+      ) : (
+      <>
+      {/* THE NORMAL SET ON A BOOSTED DEAL IS USUALLY EMPTY, so this note is
+          the screen, not a footnote on it. Two things it must do and one it
+          must not: say what connecting an account here BUYS (Ripple posts it
+          itself, free), say it is IN ADDITION (the partner keeps posting —
+          switching tabs must never read as switching the product off), and
+          never imply the creator has to do this. */}
+      {isPartnerRailDeal && (
+        <div
+          data-testid="normal-rail-note"
+          className="rounded-xl border border-themed surface-secondary px-3.5 py-3"
+        >
+          <p className="text-body-sm text-themed">
+            Connect your own accounts to post this UGC Deal yourself, through
+            the platform APIs.
+          </p>
+          <p className="mt-1 text-body-sm text-themed-muted">
+            This is free, and it is <span className="font-medium">extra</span>.
+            The Ripple partner keeps running the boosted accounts on the Boosted
+            tab either way. These are separate accounts, so connect them here
+            even if the partner already has the same platform.
+          </p>
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <Card className="p-5">
@@ -2655,6 +2950,8 @@ export default function CampaignDetailPage() {
           />
         </Card>
       </div>
+      </>
+      )}
 
       {/* Default Hashtags + Posting Target — same row (owner request: "put
           these in the same row on the campaign page"). Formerly "Budget &
@@ -2817,7 +3114,31 @@ export default function CampaignDetailPage() {
           shares/saved across the campaign's connected accounts, plus the
           per-account follower/post counts. Shows up immediately after a
           campaign has connected accounts with synced PlatformPost rows. */}
-      <CampaignStatsCard campaignId={id} />
+      {/* HOW THIS CAMPAIGN IS FULFILLED, and the only control that changes it.
+          A boosted campaign runs on the partner's phone farm and is the one
+          RECURRING charge in the product (30 credits/month beyond the 1 that
+          Pro includes and the 3 that Max does), so the panel quotes the price
+          and the inclusion BEFORE the creator confirms. It renders nothing on a
+          joined replica, or on a database where the fulfilment migrations are
+          not deployed. `fetchCampaign` re-reads the row so the header's
+          fulfilment copy cannot go stale after a flip. */}
+      {/* ⛳ NOT WHEN IT IS ALREADY COMBINED ABOVE. On the partner-rail set
+          this panel renders inside the accounts card (owner, 2026-09-01:
+          *"combine these sections"*); rendering it here too would print the
+          fulfilment summary twice. Every other deal, and the Normal tab of a
+          boosted one, still gets it in its original place. */}
+      {!showPartnerAccountSet && !showBoostedPreview && (
+        <BoostCampaignPanel campaignId={id} onChanged={fetchCampaign} />
+      )}
+
+      {/* ⛳ `boosted` here picks the EMPTY-STATE COPY only ("the Ripple partner
+          attaches your handles" vs "no accounts connected yet"). It reads
+          `fulfilment` through the one predicate — there is no pending state to
+          include any more (owner 2026-08-31). */}
+      <CampaignStatsCard
+        campaignId={id}
+        boosted={isPartnerRailDeal}
+      />
 
       {/* Activity Chart */}
       <Card className="p-5 space-y-5">
@@ -2843,7 +3164,14 @@ export default function CampaignDetailPage() {
             </div>
           </div>
         </div>
-        <div className={`h-52 relative ${!hasPosts && !hasGraphData ? "opacity-25 pointer-events-none select-none" : ""}`}>
+        {/* ⚠️ THE DIMMING WRAPS THE CHART, NOT THE EMPTY STATE. Both classes
+            used to sit on this outer box, which also contains the "No posts
+            yet" overlay — so the overlay was rendered at 25% opacity AND its
+            "Schedule your first post →" link inherited `pointer-events: none`
+            and could not be clicked at all. The one call to action on an empty
+            UGC deal was inert. */}
+        <div className="h-52 relative">
+        <div className={`h-full w-full ${!hasPosts && !hasGraphData ? "opacity-25 pointer-events-none select-none" : ""}`}>
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
@@ -2864,6 +3192,7 @@ export default function CampaignDetailPage() {
               {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="var(--chart-tiktok)" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
             </AreaChart>
           </ResponsiveContainer>
+          </div>
           {!hasPosts && !hasGraphData && (
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-center">
@@ -3049,6 +3378,7 @@ export default function CampaignDetailPage() {
                 onMatched={() => fetchCampaign()}
                 onChanged={() => fetchCampaign()}
                 refreshToken={galleryRefreshToken}
+                viewFreezeDays={resolvedViewFreezeDays}
               />
             </motion.div>
           )}
@@ -3087,21 +3417,24 @@ export default function CampaignDetailPage() {
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
             >
+              {/* One control, one implementation: both strips are ui/Tabs
+                  (segmented), so they carry role="tablist"/role="tab" and the
+                  V2 control type scale instead of a bespoke pill row. */}
               <div className="flex flex-wrap gap-2 mb-4">
-                <div className="flex gap-1 p-1 glass-panel rounded-xl">
-                  {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((f) => (
-                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                      {f === "ALL" ? "All Platforms" : f.charAt(0).toUpperCase() + f.slice(1)}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex gap-1 p-1 glass-panel rounded-xl">
-                  {([{ value: "recent", label: "Recent" }, { value: "upcoming", label: "Upcoming" }, { value: "oldest", label: "Oldest" }] as { value: SortOption; label: string }[]).map((s) => (
-                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-[var(--surface-hover)] text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
+                <Tabs
+                  variant="segmented"
+                  label="Post platform"
+                  value={platformFilter}
+                  onChange={setPlatformFilter}
+                  items={POST_PLATFORM_TABS}
+                />
+                <Tabs
+                  variant="segmented"
+                  label="Post order"
+                  value={sort}
+                  onChange={setSort}
+                  items={SORT_TABS}
+                />
               </div>
 
               {/* ONE outer border with hairline dividers between rows — the
@@ -3137,6 +3470,7 @@ export default function CampaignDetailPage() {
                         ultraScriptDroppedAt={post.ultraScriptDroppedAt}
                         referenceVideoId={post.referenceVideoId}
                         script={post.script}
+                        publishHandoff={post.publishHandoff}
                       />
                     </motion.div>
                   ))
@@ -3155,7 +3489,7 @@ export default function CampaignDetailPage() {
 
       {/* Reschedule modal */}
       {reschedulePostId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
           <div className="bg-[var(--surface)] rounded-2xl p-6 w-full max-w-sm overlay-shadow border border-themed" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold text-themed mb-4 flex items-center gap-2">
               <CalendarClock className="w-5 h-5 text-[var(--color-warning)]" />

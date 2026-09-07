@@ -24,14 +24,31 @@
  * no-ops rather than double-resolves or throws.
  */
 import { prisma } from "@/lib/prisma";
-import { readAllHeartbeats } from "@/lib/worker-heartbeat";
+import { readAllHeartbeats, STALE_THRESHOLDS } from "@/lib/worker-heartbeat";
 import { recordAlert, resolveAlert } from "./record";
 import { ALERT_CODES, ALERT_SOURCES } from "./registry";
 
 export interface StaleHeartbeatReport {
   scanned: number;
   staleCount: number;
+  /**
+   * Every service this tick considers unobservable: the STALE ones (present in
+   * the hash but past their threshold) AND the ABSENT ones (expected for a
+   * role this deployment runs, but never present in the hash at all).
+   */
   staleServices: string[];
+  /**
+   * The absent subset of `staleServices` — expected, enabled, and has NEVER
+   * written a heartbeat. See `absentExpectedServices` for why this is its own
+   * field and why it is NOT alerted from here.
+   */
+  absentServices: string[];
+  /**
+   * Services whose newest heartbeat is FRESH but reports `status: "error"`.
+   * These are alerted: a cron that fails on every tick keeps a recent
+   * `lastRunAt`, so the staleness filter can never see it.
+   */
+  erroringServices: string[];
   /** Stale services skipped because their feature is intentionally OFF. */
   skippedDisabled: string[];
   /** Services whose open heartbeat-missed alert was auto-resolved this tick. */
@@ -49,15 +66,13 @@ export interface StaleHeartbeatReport {
 async function disabledServiceNames(): Promise<Set<string>> {
   const disabled = new Set<string>();
 
-  // Warmup + engagement bot run only behind the global warmup flag. Read it in
-  // its own try so a throwing flag module can't abort the whole staleness
-  // check — fail open (Codex review).
-  try {
-    const { WARMUP_FEATURE_ENABLED } = await import("@/lib/feature-flags");
-    if (!WARMUP_FEATURE_ENABLED) disabled.add("engagement-bot");
-  } catch {
-    // Unreadable flag → fail open (still alert on a genuinely-stale heartbeat).
-  }
+  // The engagement/warmup bot is PERMANENTLY off: the in-app warmup product was
+  // deleted 2026-08-08 (see lib/posts/warmup-gate.ts) and nothing writes this
+  // heartbeat any more. It used to be suppressed conditionally, behind
+  // `WARMUP_FEATURE_ENABLED` — that flag is gone, so the suppression is now
+  // unconditional. The `engagement-bot` ServiceName stays in STALE_THRESHOLDS
+  // because historical WorkerHeartbeat rows still carry it.
+  disabled.add("engagement-bot");
 
   // Daily auto view-sync is gated on a site setting; when off, the
   // auto-refresh-views cron returns before ever writing a heartbeat.
@@ -126,15 +141,81 @@ export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
     });
   }
 
+  // ── A FRESH HEARTBEAT THAT SAYS `error` (QA D7) ───────────────────────────
+  //
+  // The filter above can only see `stale`. A cron that THROWS on every tick
+  // writes an `error` heartbeat with `lastRunAt = now`, so it is never stale:
+  // no alert row was ever written and the admin panel showed a recent run
+  // while the work had silently stopped. Measured on `clip-retention-sweep`,
+  // whose failure mode (a revoked S3 key) fails every tick forever.
+  //
+  // Distinct CODE from WORKER_STALLED on purpose — "it is running and failing"
+  // and "it is not running" are different incidents with different first
+  // moves, and folding them into one fingerprint would let a recovery from one
+  // auto-resolve the other.
+  const erroring = Object.entries(all.services).filter(
+    ([name, s]) => !s.stale && s.status === "error" && !disabled.has(name),
+  );
+  for (const [serviceName, heartbeat] of erroring) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.INTERNAL_ALERTS,
+      code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+      message: `Service ${serviceName} reported status=error on its most recent run — it is ticking and failing, so its heartbeat never goes stale`,
+      context: {
+        service: serviceName,
+        lastRunAt: heartbeat.lastRunAt,
+        lastMessage: heartbeat.message,
+      },
+      entityType: "ServiceHeartbeat",
+      entityId: serviceName,
+    });
+  }
+
   const recoveredServices = await autoResolveRecoveredHeartbeats(all);
+  const absent = absentExpectedServices(all, disabled);
 
   return {
     scanned: Object.keys(all.services).length,
-    staleCount: stale.length,
-    staleServices: stale.map(([name]) => name),
+    staleCount: stale.length + absent.length,
+    staleServices: [...stale.map(([name]) => name), ...absent],
+    absentServices: absent,
+    erroringServices: erroring.map(([name]) => name),
     skippedDisabled,
     recoveredServices,
   };
+}
+
+/**
+ * Expected services that have NEVER written a heartbeat (QA E2/G8/J5).
+ *
+ * `checkHeartbeatStaleness` could only ever flag a service PRESENT in the
+ * hash, so a cron that never wrote one was not stale — it was ABSENT, and
+ * absence is silence. Measured: `edit-request-timeout-sweep` REFUNDS CREDITS
+ * and had no heartbeat entry at all, so "the role never booted" and "it ran
+ * and found nothing to do" were the same observation. `STALE_THRESHOLDS` is
+ * the roster of every service that is supposed to exist, so anything in it and
+ * not in the hash is the answer.
+ *
+ * FLEET-WIDE, not process-wide: this check runs on the housekeeping replica,
+ * and the whole point is to notice that some OTHER role never booted. Scoping
+ * it to `WORKER_ROLES` of the process running it would re-hide exactly the
+ * case J5 names.
+ *
+ * ⚠️ REPORTED, NOT ALERTED FROM HERE. One alert row per never-seen service
+ * would mean a burst of N CRITICALs on any fresh environment (a new database,
+ * a QA lane, a first deploy) — the false-positive storm `disabledServiceNames`
+ * exists to prevent. The heartbeat-staleness cron in worker/index.ts files ONE
+ * aggregate row instead, which is also the honest shape: "these N services
+ * have never been seen" is one fact, not N.
+ */
+function absentExpectedServices(
+  all: Awaited<ReturnType<typeof readAllHeartbeats>>,
+  disabled: Set<string>,
+): string[] {
+  return Object.keys(STALE_THRESHOLDS).filter(
+    (name) => !(name in all.services) && !disabled.has(name),
+  );
 }
 
 /**

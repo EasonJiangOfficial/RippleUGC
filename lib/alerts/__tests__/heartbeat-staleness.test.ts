@@ -1,8 +1,9 @@
 /**
  * Tests for checkHeartbeatStaleness — specifically that stale heartbeats for
- * INTENTIONALLY-DISABLED services (auto view-sync off, warmup off) do NOT fire
- * the false-positive CRITICAL alerts that buried the System Health feed, while
- * a genuinely-stale real worker still alerts.
+ * INTENTIONALLY-DISABLED services (auto view-sync off, the retired
+ * engagement/warmup bot) do NOT fire the false-positive CRITICAL alerts that
+ * buried the System Health feed, while a genuinely-stale real worker still
+ * alerts.
  *
  * Also covers the auto-resolve-on-recovery behavior: a heartbeat-missed
  * CRITICAL alert must close itself the moment the worker writes a fresh
@@ -11,17 +12,23 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockReadAllHeartbeats = vi.hoisted(() => vi.fn());
+/**
+ * The EXPECTED-SERVICE ROSTER, mutable per test. `checkHeartbeatStaleness`
+ * reads `Object.keys(STALE_THRESHOLDS)` at call time to find services that
+ * have NEVER written a heartbeat (absence, which the stale filter structurally
+ * cannot see). Default EMPTY so every pre-existing test in this file keeps
+ * measuring only the stale path; the absence tests fill it in explicitly.
+ */
+const mockStaleThresholds = vi.hoisted(() => ({}) as Record<string, number>);
 vi.mock("@/lib/worker-heartbeat", () => ({
   readAllHeartbeats: () => mockReadAllHeartbeats(),
+  STALE_THRESHOLDS: mockStaleThresholds,
 }));
 
-// Warmup OFF (prod) by default — flips engagement-bot into the disabled set.
-const warmupFlag = vi.hoisted(() => ({ value: false }));
-vi.mock("@/lib/feature-flags", () => ({
-  get WARMUP_FEATURE_ENABLED() {
-    return warmupFlag.value;
-  },
-}));
+// TOMBSTONE (2026-08-08): `engagement-bot` used to be suppressed CONDITIONALLY,
+// behind a mocked `WARMUP_FEATURE_ENABLED` flag that this file flipped per test.
+// The in-app warmup product (and that flag) were deleted, so the suppression is
+// unconditional and there is nothing left to mock.
 
 const mockGetSiteSettings = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/site-settings", () => ({
@@ -65,7 +72,7 @@ function openHeartbeatAlerts(...entityIds: string[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  warmupFlag.value = false;
+  for (const k of Object.keys(mockStaleThresholds)) delete mockStaleThresholds[k];
   mockGetSiteSettings.mockResolvedValue({ autoRefreshEnabled: false });
   // Default: no open heartbeat alerts, so the auto-resolve pass is a no-op
   // unless a test explicitly seeds openAlerts.
@@ -85,7 +92,7 @@ describe("checkHeartbeatStaleness — skips intentionally-disabled services", ()
     expect(report.skippedDisabled).toContain("auto-refresh-views");
   });
 
-  it("does NOT alert for stale engagement-bot when warmup is OFF", async () => {
+  it("does NOT alert for the stale engagement-bot heartbeat (the bot is deleted, so its staleness is by design)", async () => {
     mockReadAllHeartbeats.mockResolvedValue({
       services: { "engagement-bot": hb("engagement-bot", true) },
       workerStartedAt: null,
@@ -269,5 +276,83 @@ describe("checkHeartbeatStaleness — auto-resolve on recovery", () => {
 
     expect(mockResolveAlert).toHaveBeenCalledTimes(1);
     expect(report.recoveredServices).toEqual([]);
+  });
+});
+
+// ─── The two states the `stale` filter structurally cannot see ──────────────
+//
+// `stale` is computed from `lastRunAt` alone, so it is blind at both ends:
+//   · a cron THROWING on every tick keeps a FRESH lastRunAt (QA D7), and
+//   · a cron that has NEVER run has no entry at all (QA E2/G8/J5).
+// Both used to be silence. These pin the two branches that ended it.
+
+describe("checkHeartbeatStaleness — a FRESH heartbeat that reports status=error", () => {
+  it("alerts, under its own code, and is NOT reported as stale", async () => {
+    mockReadAllHeartbeats.mockResolvedValue({
+      services: {
+        "clip-retention-sweep": { ...hb("clip-retention-sweep", false), status: "error" as const, message: "AccessDenied" },
+      },
+      workerStartedAt: null,
+    });
+
+    const report = await checkHeartbeatStaleness();
+
+    expect(report.erroringServices).toEqual(["clip-retention-sweep"]);
+    expect(report.staleServices).toEqual([]);
+    expect(mockRecordAlert).toHaveBeenCalledTimes(1);
+    expect(mockRecordAlert.mock.calls[0][0]).toMatchObject({
+      source: ALERT_SOURCES.INTERNAL_ALERTS,
+      // A DIFFERENT code from WORKER_STALLED on purpose — "running and failing"
+      // and "not running" are separate incidents, and sharing a fingerprint
+      // would let a recovery from one auto-resolve the other.
+      code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+      entityType: "ServiceHeartbeat",
+      entityId: "clip-retention-sweep",
+    });
+  });
+
+  it("stays quiet for a service that is intentionally disabled", async () => {
+    mockReadAllHeartbeats.mockResolvedValue({
+      services: { "engagement-bot": { ...hb("engagement-bot", false), status: "error" as const } },
+      workerStartedAt: null,
+    });
+
+    const report = await checkHeartbeatStaleness();
+
+    expect(report.erroringServices).toEqual([]);
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+});
+
+describe("checkHeartbeatStaleness — expected services that have NEVER written", () => {
+  it("reports the absent ones and does NOT file one alert row each", async () => {
+    Object.assign(mockStaleThresholds, {
+      "escrow-disburse": 1,
+      "edit-request-timeout-sweep": 1,
+      "credit-cycle-rollover": 1,
+    });
+    mockReadAllHeartbeats.mockResolvedValue({
+      services: { "escrow-disburse": hb("escrow-disburse", false) },
+      workerStartedAt: null,
+    });
+
+    const report = await checkHeartbeatStaleness();
+
+    expect(report.absentServices).toEqual(["edit-request-timeout-sweep", "credit-cycle-rollover"]);
+    // They ARE in staleServices — that is the field every caller pages on.
+    expect(report.staleServices).toEqual(["edit-request-timeout-sweep", "credit-cycle-rollover"]);
+    expect(report.staleCount).toBe(2);
+    // …but N CRITICAL rows for one fact is the storm `disabledServiceNames`
+    // exists to avoid. worker/index.ts files ONE aggregate row instead.
+    expect(mockRecordAlert).not.toHaveBeenCalled();
+  });
+
+  it("never reports a disabled service as absent", async () => {
+    Object.assign(mockStaleThresholds, { "engagement-bot": 1, "auto-refresh-views": 1 });
+    mockReadAllHeartbeats.mockResolvedValue({ services: {}, workerStartedAt: null });
+
+    const report = await checkHeartbeatStaleness();
+
+    expect(report.absentServices).toEqual([]);
   });
 });

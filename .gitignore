@@ -208,6 +208,9 @@ playwright-report/
 # Playwright signed-in browser state, written by the `setup` project.
 e2e/.auth/
 
+# Scratch file seeded into agent worktrees during the V2 catch-up sweep.
+MY-FILES.txt
+.env*
 # Scratch probes written at the repo root during debugging sessions.
 # Named for the thing they checked once; none is a supported entry point.
 /cap-m.mjs
@@ -222,3 +225,7 @@ e2e/.auth/
 # reproducible); the 1.2MB of fetched markdown is not, exactly as a lockfile
 # is committed and node_modules is not.
 /.agents/
+
+# Per-lane Next build directories for the sealed QA environment (see
+# scripts/qa/infra/env.sh). One `.next` cannot hold two `next dev` servers.
+.next-qa-*

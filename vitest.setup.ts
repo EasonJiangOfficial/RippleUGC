@@ -10,7 +10,51 @@
  * that so the file is safe to load under both environments.
  */
 
+import { createRequire } from 'node:module';
 import { afterEach, vi } from 'vitest';
+import { isQaWorktree } from './scripts/qa/guard/qa-worktree';
+
+// ⛔ THE GUARD, FORCED — for QA worktrees only.
+//
+// `package.json` ships `test = vitest run`, and that is what people type. The
+// documented `NODE_OPTIONS=--require .../qa-preflight.cjs` line was correct and
+// NOTHING made it happen: `env -u NODE_OPTIONS -u QA_GUARD npx vitest run …`
+// ran 68 tests with no `[qa-preflight] sealed:` banner anywhere, i.e. with no
+// rail at all, in the worktree that shares a box with the owner's production
+// credentials. Documentation is not a rail; this line is.
+//
+// Keyed off the TREE (a `.env.qa` at the repo root), never off QA_GUARD — the
+// hazard is the shell that forgot to export QA_GUARD. Inert on v2/catchup, on
+// `main` and on the owner's machine, none of which have a `.env.qa`.
+//
+// The guard REFUSES (exit 1, reasons on stderr) when the environment is not the
+// sealed one, so a bare `npx vitest run` in the QA worktree now fails closed
+// instead of running unguarded. Load it with
+// `scripts/qa/infra/qa.sh vitest <paths>`.
+if (isQaWorktree()) {
+  // Loaded WITHOUT its `--require` side effects so an unsealed run reports the
+  // reasons instead of vitest's bare "process.exit unexpectedly called with 1".
+  const previous = process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS;
+  process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS = '1';
+  const guard = createRequire(import.meta.url)('./scripts/qa/guard/qa-preflight.cjs');
+  if (previous === undefined) delete process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS;
+  else process.env.QA_PREFLIGHT_NO_SIDE_EFFECTS = previous;
+
+  const violations: string[] = guard.environmentViolations(process.env);
+  if (violations.length > 0) {
+    throw new Error(
+      [
+        'vitest refused to start: this is a sealed QA worktree and the environment is not the sealed one.',
+        '',
+        ...violations.map((v: string) => `  ${v}`),
+        '',
+        '  Run it through the one door:  scripts/qa/infra/qa.sh vitest <paths>',
+        '  (docs/QA-ENV.md §3). `npx vitest run` on its own has no rails.',
+      ].join('\n'),
+    );
+  }
+  guard.installEgressGuard();
+}
 
 // Global guard: no test may ever construct a REAL ioredis client via
 // lib/redis-pubsub.ts. That module's getPublisher() returns a module-level,

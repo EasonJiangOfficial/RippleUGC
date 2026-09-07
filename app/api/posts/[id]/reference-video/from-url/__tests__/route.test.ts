@@ -52,7 +52,7 @@ const {
   };
 });
 
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireSoftwareFeatureUser: requireProUserMock }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
 vi.mock("@/lib/posts/reference-video", () => ({
   linkReferenceVideo: linkReferenceVideoMock,

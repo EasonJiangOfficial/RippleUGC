@@ -100,6 +100,16 @@ export async function sendMagicLinkEmail(params: {
 
 // ─── Live notification ───────────────────────────────────────────────────────
 
+/**
+ * "Your portfolio is live." Carries NO price and NO deadline: the creator
+ * portfolio is included free on every plan since 2026-08-08, so a new site is
+ * permanent the moment it deploys.
+ *
+ * `trialEndsAt` was a REQUIRED param and the worker only sent this email when
+ * the portfolio had one. That is why it must go: entitled owners are granted
+ * permanently (no trial window is ever written), so keeping the dependency
+ * would have silently stopped the live-notification email for every creator.
+ */
 export async function sendPortfolioLiveEmail(params: {
   to: string;
   displayName: string;

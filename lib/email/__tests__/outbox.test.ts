@@ -524,14 +524,18 @@ describe("drainOutbox — atomic claim (MEDIUM: concurrent drainers double-send)
 
     await drainOutbox({ providers: [resend] });
 
-    // The claim must target this row's id, gate on PENDING/stale-SENDING, and
-    // flip it to SENDING — and it must happen BEFORE the provider is invoked.
-    expect(prismaMock.emailOutbox.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ id: row.id }),
-        data: { status: "SENDING" },
-      }),
-    );
+    // The claim must target this row's id, COMPARE-AND-SWAP on the exact
+    // status it read, and flip it to a fresh `SENDING:<claimedAt>:<nonce>` —
+    // and it must happen BEFORE the provider is invoked. (The claim used to
+    // re-state `{PENDING} OR {SENDING ∧ createdAt < stale}`, a predicate a
+    // claim never moves, so on an aged row both drainers won it — see the
+    // aged-row test below.)
+    const claimArg = prismaMock.emailOutbox.updateMany.mock.calls[0]?.[0] as {
+      where?: Record<string, unknown>;
+      data?: { status?: string };
+    };
+    expect(claimArg?.where).toEqual({ id: row.id, status: "PENDING" });
+    expect(claimArg?.data?.status).toMatch(/^SENDING:\d+:/);
     expect(resend.send).toHaveBeenCalledOnce();
   });
 
@@ -593,9 +597,71 @@ describe("drainOutbox — atomic claim (MEDIUM: concurrent drainers double-send)
       | undefined;
     const orBranches = findManyArg?.where?.OR ?? [];
     expect(
-      orBranches.some((b) => b.status === "SENDING"),
+      orBranches.some(
+        (b) =>
+          typeof b.status === "object" &&
+          (b.status as { startsWith?: string } | null)?.startsWith === "SENDING",
+      ),
     ).toBe(true);
     expect(resend.send).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a row another drainer claimed SECONDS ago, however old the row is", async () => {
+    // THE MONEY BUG (QA discord-notifications #1/#2). A 20-minute-old backlog
+    // row — the shape a replica without RESEND_API_KEY leaves behind — that a
+    // live drainer claimed one second ago. The old re-claim keyed on
+    // `createdAt`, which a claim never moves, so this row read as a crash
+    // orphan and the second drainer sent it again. On the SES fallback (no
+    // idempotency key at all) that is a real second "you were paid" e-mail.
+    const liveClaim = makeOutboxRow({
+      status: `SENDING:${Date.now() - 1_000}:abcd1234`,
+      createdAt: new Date(Date.now() - 20 * 60 * 1000),
+    });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([liveClaim]);
+
+    const resend = makeStubProvider("resend", {
+      status: "sent",
+      providerMessageId: "id",
+    });
+
+    const result = await drainOutbox({ providers: [resend] });
+
+    expect(result).toEqual({
+      sent: 0,
+      failed: 0,
+      unknown: 0,
+      retried: 0,
+      skipped: 1,
+    });
+    // Refused BEFORE the CAS — no claim attempt, no provider call.
+    expect(prismaMock.emailOutbox.updateMany).not.toHaveBeenCalled();
+    expect(resend.send).not.toHaveBeenCalled();
+  });
+
+  it("re-claims a row whose CLAIM (not its createdAt) has gone stale", async () => {
+    // The other half of the same rule: a drainer really did die mid-send, so
+    // the claim is an hour old and the row must come back.
+    const orphan = makeOutboxRow({
+      status: `SENDING:${Date.now() - 60 * 60 * 1000}:deadbeef`,
+      createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+    });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([orphan]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", {
+      status: "sent",
+      providerMessageId: "id",
+    });
+
+    const result = await drainOutbox({ providers: [resend] });
+
+    expect(result.sent).toBe(1);
+    // The CAS compares against the stale claim it read, so a concurrent
+    // drainer holding the same value loses the race instead of tying.
+    const claimArg = prismaMock.emailOutbox.updateMany.mock.calls[0]?.[0] as {
+      where?: Record<string, unknown>;
+    };
+    expect(claimArg?.where).toEqual({ id: orphan.id, status: orphan.status });
   });
 });
 

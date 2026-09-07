@@ -18,6 +18,7 @@ import { RefreshCw, ChevronRight, Lock } from "lucide-react";
 import { readAdminApiResponse, describeAdminApiError } from "@/lib/admin/api-fetch";
 import { formatUsd, formatDateTime, EntryTypeBadge, StatusBadge } from "./components/format";
 import { ProposalQueue, type ProposalRow } from "./components/ProposalQueue";
+import { Toggle } from "@/components/ui/Toggle";
 
 interface EscrowAccountSummary {
   id: string;
@@ -120,7 +121,7 @@ export default function AdminEscrowOverviewPage() {
         <div>
           <h1 className="text-heading-3 text-themed">Escrow</h1>
           <p className="mt-1 text-sm text-themed-muted">
-            Fund-first brand escrow — balances, rollout, and ledger activity across every brand.
+            Fund-first brand escrow: balances, rollout, and ledger activity across every brand.
           </p>
         </div>
         <button
@@ -150,12 +151,12 @@ export default function AdminEscrowOverviewPage() {
         <div className="space-y-8">
           {/* ── Brands table ─────────────────────────────────────────── */}
           <section>
-            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-micro uppercase text-themed-dim">
               Brands ({data.brands.length})
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-themed text-xs uppercase tracking-wider text-themed-dim">
+                <thead className="border-b border-[var(--border-strong)] font-mono text-micro uppercase text-themed-muted">
                   <tr>
                     <th className="px-4 py-3">Brand</th>
                     <th className="px-4 py-3">Escrow</th>
@@ -186,24 +187,21 @@ export default function AdminEscrowOverviewPage() {
                         <p className="text-xs text-themed-dim">{b.email}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={b.escrowEnabled}
+                        {/* The shared switch, not a private copy. This WAS a
+                            fourth re-implementation whose OFF state was a
+                            `bg-white` thumb on `--surface-secondary` with no
+                            ring — on a near-white Day card that is a knob you
+                            cannot see on a track you cannot see, i.e. no
+                            visible control at all. `components/ui/Toggle`
+                            carries the ring that gives the off state an edge,
+                            and the same geometry every other toggle uses. */}
+                        <Toggle
+                          checked={b.escrowEnabled}
+                          onChange={(next) => toggleEscrow(b.id, next)}
                           disabled={togglingId === b.id}
-                          onClick={() => toggleEscrow(b.id, !b.escrowEnabled)}
-                          className={`relative h-6 w-11 rounded-full transition-colors disabled:opacity-50 ${
-                            b.escrowEnabled
-                              ? "bg-[var(--color-success)]"
-                              : "bg-[var(--surface-secondary)]"
-                          }`}
-                        >
-                          <span
-                            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                              b.escrowEnabled ? "translate-x-5" : "translate-x-0.5"
-                            }`}
-                          />
-                        </button>
+                          tone="emerald"
+                          ariaLabel={`Escrow for ${b.brandName}`}
+                        />
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-themed">
                         {b.account ? formatUsd(b.account.availableCents) : "—"}
@@ -235,7 +233,7 @@ export default function AdminEscrowOverviewPage() {
 
           {/* ── Proposal queue (H12) ────────────────────────────────── */}
           <section>
-            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-micro uppercase text-themed-dim">
               Pending proposals ({data.proposals.length})
             </h2>
             <ProposalQueue
@@ -247,7 +245,7 @@ export default function AdminEscrowOverviewPage() {
 
           {/* ── Held cycles ──────────────────────────────────────────── */}
           <section>
-            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-micro uppercase text-themed-dim">
               Held cycles
             </h2>
             <div className="rounded-xl border border-themed p-4 text-sm text-themed-dim">
@@ -264,12 +262,12 @@ export default function AdminEscrowOverviewPage() {
 
           {/* ── Recent ledger activity (all brands) ─────────────────── */}
           <section>
-            <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+            <h2 className="mb-2 text-micro uppercase text-themed-dim">
               Recent ledger activity
             </h2>
             <div className="overflow-x-auto rounded-xl border border-themed">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-themed text-xs uppercase tracking-wider text-themed-dim">
+                <thead className="border-b border-[var(--border-strong)] font-mono text-micro uppercase text-themed-muted">
                   <tr>
                     <th className="px-4 py-3">Brand</th>
                     <th className="px-4 py-3">Type</th>

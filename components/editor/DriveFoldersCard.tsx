@@ -8,14 +8,20 @@
  * Drive folder ids (their session has no creator OAuth creds, so there is no
  * Drive picker here); a typo is caught server-side against the creator's stored
  * credentials.
+ *
+ * V2.1 (Signal · Grid · Klein): a flat `surface-card` panel, radius 0, hairline
+ * sub-frames per campaign, and the auto-import state rendered as a TYPOGRAPHIC
+ * status — a 7px square dot plus a micro-caps mono label in the status token,
+ * never a filled pill. Drive folder ids are identifiers, so the fields keep the
+ * mono data voice via `ui/Input`'s own styling.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FolderInput, HardDrive } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+import { RippleLoader } from "@/components/shadcn/ripple-loader";
 import { useToast } from "@/lib/toast-context";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 interface DriveWatchConfig {
   campaignId: string;
@@ -82,7 +88,8 @@ function buildPatch(
   return patch;
 }
 
-function errorMessage(body: unknown): string {
+/** `fallback` is passed in because this is not a component and cannot hook. */
+function errorMessage(body: unknown, fallback: string): string {
   if (body && typeof body === "object") {
     const b = body as {
       error?: string;
@@ -94,12 +101,13 @@ function errorMessage(body: unknown): string {
           .filter(Boolean)
           .join(" ")
       : "";
-    return fieldMsg || b.error || "Could not save Drive folders";
+    return fieldMsg || b.error || fallback;
   }
-  return "Could not save Drive folders";
+  return fallback;
 }
 
 export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
+  const t = useEditorT("workspace");
   const toast = useToast();
   const [configs, setConfigs] = useState<DriveWatchConfig[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -109,16 +117,18 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
   const load = useCallback(async () => {
     try {
       const res = await fetch(`/api/editor/creators/${creatorId}/drive-watch`);
-      if (!res.ok) throw new Error(`Failed to load (${res.status})`);
+      if (!res.ok) {
+        throw new Error(t("common.error.load", { status: res.status }));
+      }
       const json = (await res.json()) as { configs: DriveWatchConfig[] };
       setConfigs(json.configs);
       setDrafts(
         Object.fromEntries(json.configs.map((c) => [c.campaignId, toDraft(c)])),
       );
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Something went wrong");
+      setLoadError(e instanceof Error ? e.message : t("common.error.generic"));
     }
-  }, [creatorId]);
+  }, [creatorId, t]);
 
   useEffect(() => {
     void load();
@@ -160,7 +170,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
         });
         const body = await res.json().catch(() => null);
         if (!res.ok) {
-          toast.error(errorMessage(body));
+          toast.error(errorMessage(body, t("drive.error.save")));
           return;
         }
         const updated = body as DriveWatchConfig & { driveValidationWarning?: string };
@@ -176,49 +186,48 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
         if (updated.driveValidationWarning) {
           toast.warning(updated.driveValidationWarning);
         } else {
-          toast.success("Drive folders updated");
+          toast.success(t("drive.saved"));
         }
       } catch {
-        toast.error("Could not save Drive folders");
+        toast.error(t("drive.error.save"));
       } finally {
         setSavingId(null);
       }
     },
-    [creatorId, drafts, toast],
+    [creatorId, drafts, toast, t],
   );
 
   if (loadError) {
     return (
-      <GlassCard>
-        <p className="text-sm text-[var(--color-danger)]">{loadError}</p>
-      </GlassCard>
+      <div className="surface-card p-6 shadow-[inset_2px_0_0_var(--color-danger)]">
+        <p className="text-body-sm text-[var(--color-danger)]">{loadError}</p>
+      </div>
     );
   }
 
   if (configs === null) {
     return (
-      <GlassCard className="flex items-center justify-center py-10">
-        <Spinner />
-      </GlassCard>
+      <div className="surface-card flex items-center justify-center p-6 py-10">
+        <RippleLoader
+          variant="inline"
+          hideLabel
+          label={t("drive.loading")}
+          size={28}
+        />
+      </div>
     );
   }
 
   return (
-    <GlassCard className="space-y-5">
+    <section className="surface-card space-y-5 p-6">
       <div className="flex items-center gap-2">
         <HardDrive size={18} className="text-themed-muted" />
-        <h2 className="text-body-sm text-themed">Drive folders</h2>
+        <h2 className="text-body-sm text-themed">{t("drive.title")}</h2>
       </div>
-      <p className="text-xs text-[var(--glass-text-muted)]">
-        Change which Google Drive folders the auto-poster watches for this
-        creator. The READY folder is the one videos are imported from; the RAW
-        folder is never imported.
-      </p>
+      <p className="max-w-2xl text-body-sm text-themed-muted">{t("drive.intro")}</p>
 
       {configs.length === 0 ? (
-        <p className="text-sm text-themed-muted">
-          This creator has no Drive-watched UGC deals yet.
-        </p>
+        <p className="text-sm text-themed-muted">{t("drive.empty")}</p>
       ) : (
         <div className="space-y-6">
           {configs.map((c) => {
@@ -226,49 +235,79 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
             return (
               <div
                 key={c.campaignId}
-                className="rounded-2xl border border-[var(--glass-border)] p-4"
+                className="border border-[var(--hairline)] p-4"
               >
-                <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="mb-4 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-themed">
+                    <p className="truncate text-body-sm font-medium text-themed">
                       {c.campaignName}
                     </p>
-                    <p className="text-xs text-themed-muted">
-                      {c.isActive ? "Auto-import active" : "Auto-import paused"}
-                      {!c.driveConnected && " · Drive not connected (saves unverified)"}
+                    {/* Typographic status: a square dot + micro mono label, in
+                        --color-success / --color-warning / --glass-text-dim.
+                        Recomputed against the V2.2 neutral ground: Day 5.54:1 /
+                        5.68:1 / 5.32:1, Night 10.11:1 / 11.33:1 / 5.85:1 — all
+                        clear 4.5:1. (The previous note quoted #818BA6 for the
+                        faint step, which stopped being a token when Night
+                        warmed to #948A7A; __tests__/design/palette-contrast.test.ts
+                        owns these numbers now, this is a pointer, not a copy.) */}
+                    <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-micro uppercase">
+                      <span
+                        className={
+                          c.isActive
+                            ? "inline-flex items-center gap-1.5 text-[var(--color-success)]"
+                            : "inline-flex items-center gap-1.5 text-themed-dim"
+                        }
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="h-[7px] w-[7px] shrink-0 bg-current"
+                        />
+                        {c.isActive
+                          ? t("drive.status.active")
+                          : t("drive.status.paused")}
+                      </span>
+                      {!c.driveConnected && (
+                        <span className="inline-flex items-center gap-1.5 text-[var(--color-warning)]">
+                          <span
+                            aria-hidden="true"
+                            className="h-[7px] w-[7px] shrink-0 bg-current"
+                          />
+                          {t("drive.status.notConnected")}
+                        </span>
+                      )}
                     </p>
                   </div>
-                  <FolderInput size={16} className="shrink-0 text-themed-muted" />
+                  <FolderInput size={16} className="shrink-0 text-themed-muted" aria-hidden="true" />
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Input
-                    label="Main folder ID"
+                    label={t("drive.field.mainId")}
                     value={draft.folderId}
                     onChange={(e) => setField(c.campaignId, "folderId", e.target.value)}
                   />
                   <Input
-                    label="Main folder name"
+                    label={t("drive.field.mainName")}
                     value={draft.folderName}
                     onChange={(e) => setField(c.campaignId, "folderName", e.target.value)}
                   />
                   <Input
-                    label="READY folder ID (import source)"
+                    label={t("drive.field.readyId")}
                     value={draft.readyFolderId}
                     onChange={(e) => setField(c.campaignId, "readyFolderId", e.target.value)}
                   />
                   <Input
-                    label="READY folder name"
+                    label={t("drive.field.readyName")}
                     value={draft.readyFolderName}
                     onChange={(e) => setField(c.campaignId, "readyFolderName", e.target.value)}
                   />
                   <Input
-                    label="RAW folder ID (never imported)"
+                    label={t("drive.field.rawId")}
                     value={draft.rawFolderId}
                     onChange={(e) => setField(c.campaignId, "rawFolderId", e.target.value)}
                   />
                   <Input
-                    label="RAW folder name"
+                    label={t("drive.field.rawName")}
                     value={draft.rawFolderName}
                     onChange={(e) => setField(c.campaignId, "rawFolderName", e.target.value)}
                   />
@@ -281,7 +320,7 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
                     isLoading={savingId === c.campaignId}
                     disabled={!dirtyById[c.campaignId]}
                   >
-                    Save folders
+                    {t("drive.save")}
                   </Button>
                 </div>
               </div>
@@ -289,6 +328,6 @@ export function DriveFoldersCard({ creatorId }: { creatorId: string }) {
           })}
         </div>
       )}
-    </GlassCard>
+    </section>
   );
 }

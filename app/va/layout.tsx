@@ -27,7 +27,6 @@ import { useRouter } from "next/navigation";
 import {
   Flame,
   LayoutDashboard,
-  LayoutGrid,
   CheckCircle,
   FolderOpen,
   Video,
@@ -46,21 +45,58 @@ import {
   type WorkspaceAssigneeNavConfig,
 } from "@/components/layout/WorkspaceShell";
 import { sessionIsVa, type VaSessionUser } from "@/lib/va/session";
+import {
+  navRowVisible,
+  useHiddenNavKeys,
+} from "@/lib/org/use-nav-visibility";
 
-// The runsheet is the VA home (plan §3: VA = 2 screens — /va/approvals + /va/today).
-const VA_HOME = "/va/today";
+// Brand approvals are the VA home.
+//
+// TOMBSTONE (2026-08-08): the home used to be `/va/today` — the per-post WARMUP
+// runsheet (plan §3: "VA = 2 screens — /va/approvals + /va/today"). `/va/today`,
+// `/va/warmup` and `/va/overall` rendered nothing but `WarmupTask` /
+// `VaWarmupTask` rows and went with the in-app warmup product; approvals is what
+// is left of the VA's day. See the tombstone in lib/posts/warmup-gate.ts.
+const VA_HOME = "/va/approvals";
 
+/**
+ * ⚠️ THIS ARRAY GOES THROUGH THE PER-ROLE VISIBILITY
+ * SEAM, THROUGH `navKey`. Settings → What people see → Team members can hide
+ * "Resources" and "Group calls" from the VA role; the ORG sidebar has always
+ * honoured that (components/layout/Sidebar.tsx → `staffNavHiddenForRole`) and
+ * so have the routes (lib/org/nav-feature-guard.ts). This shell did not — the
+ * row rendered and the click landed on a page the server refused.
+ *
+ * A row carrying a `navKey` is filtered by `useHiddenNavKeys()`
+ * (GET /api/org/nav-visibility, added for exactly this: the brand/community
+ * settings routes are leader-only, so a confined seat had nothing it was
+ * allowed to read `hiddenNavItems` from). A row with NO `navKey` always
+ * renders.
+ *
+ * ⚠️ IT FAILS OPEN, on purpose. An unanswered or failed read hides nothing —
+ * a nav row is not a permission, the ROUTES are. The page-level "turned off"
+ * state in components/org/OrgResourcesPage.tsx therefore stays: it is what a
+ * direct URL still meets. Same wiring in app/editor/layout.tsx.
+ */
 const VA_NAV = [
-  // Front-loaded at shift start (plan §3): brand approvals are the VA's first
-  // pass of the day, before the posting runsheet.
-  { name: "Approvals", href: "/va/approvals", icon: CheckCircle },
-  { name: "Today", href: VA_HOME, icon: Flame },
+  { name: "Approvals", href: VA_HOME, icon: CheckCircle },
   { name: "Dashboard", href: "/va/dashboard", icon: LayoutDashboard },
-  { name: "Overall", href: "/va/overall", icon: LayoutGrid },
+  // ⚠️ NO "Overall" ROW. It went with the warmup product in the same
+  // 2026-08-08 deletion the tombstone above describes, and this file was left
+  // half-migrated by the v2/catchup merge — the tombstone and `VA_HOME`
+  // landed, this one row did not. It is not merely cosmetic: the merge already
+  // removed `app/api/va/today`, `app/api/va/warmup-task`, `app/api/va/warmup`
+  // and `app/api/va/calendar*`, so `/va/overall` is a page whose every fetch
+  // now 404s. A nav row to a surface that cannot load is worse than no row.
   // Org content the VA maintains for the org that employs them (owner
   // directive 2026-08-19) — the SAME library and builder the leader uses.
-  { name: "Resources", href: "/va/resources", icon: FolderOpen },
-  { name: "Group calls", href: "/va/recorded-calls", icon: Video },
+  { name: "Resources", href: "/va/resources", icon: FolderOpen, navKey: "resources" },
+  {
+    name: "Group calls",
+    href: "/va/recorded-calls",
+    icon: Video,
+    navKey: "recorded-calls",
+  },
 ] as const;
 
 export default function VaLayout({ children }: { children: React.ReactNode }) {
@@ -78,7 +114,14 @@ export default function VaLayout({ children }: { children: React.ReactNode }) {
   const previewRole = usePreviewRoleStatus();
   const previewingVaSeat = isPreviewingRole(previewRole, ["VA"]);
   const previewUndecided = previewRole.status === "loading";
-  const navItems = useMemo(() => [...VA_NAV], []);
+  const hiddenNavKeys = useHiddenNavKeys();
+  const navItems = useMemo(
+    () =>
+      VA_NAV.filter((item) =>
+        navRowVisible(hiddenNavKeys, "navKey" in item ? item.navKey : undefined),
+      ).map((item) => ({ name: item.name, href: item.href, icon: item.icon })),
+    [hiddenNavKeys],
+  );
   const assigneeNav = useMemo<WorkspaceAssigneeNavConfig>(
     () => ({
       sectionLabel: "Your students",

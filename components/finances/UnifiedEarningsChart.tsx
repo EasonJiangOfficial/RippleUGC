@@ -105,18 +105,19 @@ export function UnifiedTooltip({
     );
   if (!entries.length) return null;
   return (
-    <div className="bg-[var(--surface)] border border-themed rounded-xl p-3 text-sm shadow-xl">
-      <p className="text-themed-muted mb-2 text-xs">{label}</p>
+    <div className="border border-[var(--border-strong)] bg-[var(--surface)] p-3 text-body-sm">
+      <p className="mb-2 font-mono text-micro uppercase text-themed-muted">{label}</p>
       {entries.map((entry) => (
         <div key={entry.dataKey} className="flex items-center gap-2">
+          {/* 7px SQUARE series mark — the round dot was the pill-era tell. */}
           <div
-            className="w-2 h-2 rounded-full"
+            className="h-[7px] w-[7px] shrink-0"
             style={{ backgroundColor: entry.color }}
           />
           <span className="text-themed">
             {SERIES_LABELS[entry.dataKey] ?? entry.dataKey}
           </span>
-          <span className="text-themed font-bold ml-1">
+          <span className="ml-1 font-mono font-semibold tabular-nums text-themed">
             ${entry.value.toFixed(2)}
           </span>
         </div>
@@ -145,8 +146,8 @@ function LegendButton({
       onClick={onClick}
       aria-pressed={selected}
       title={`Highlight the ${label.toLowerCase()} line`}
-      className={`flex items-center gap-1.5 text-xs transition-colors ${
-        selected ? "text-themed font-semibold" : "text-themed-dim hover:text-themed"
+      className={`flex items-center gap-1.5 text-control transition-colors duration-state ease-state ${
+        selected ? "font-semibold text-themed" : "text-themed-dim hover:text-themed"
       }`}
     >
       <span

@@ -14,7 +14,9 @@
  * Shared by BOTH brand and community orgs (a community org authenticates as a
  * BRAND-role user, exactly like the sibling /available-channels route). The
  * connection is resolved via the org's master campaign (userId==orgId), so a
- * caller can only ever read/write its OWN connection — no IDOR.
+ * caller can only ever read/write its OWN connection row. Owning the ROW is not
+ * owning the CHANNEL it points at, so PUT also validates the channel id against
+ * the connection's own guild before persisting it (see the check in PUT).
  *
  * Graceful: not connected → { connected:false, channels:[] } (200). A live
  * channel-list failure returns the saved values with an empty list, never a
@@ -110,6 +112,48 @@ export async function PUT(req: NextRequest): Promise<NextResponse> {
       : typeof rawChannelName === "string"
         ? rawChannelName
         : null;
+
+  // Guild-scoped channel validation — the SAME rule the sibling alert-routing
+  // route enforces for raw channel-id targets. Owning the connection row is not
+  // the same as owning the channel it points at: without this, any brand could
+  // save a snowflake from ANOTHER org's guild and have Ripple's shared bot post
+  // its win embeds there (cross-tenant write / content injection). The `wins`
+  // sentinel is exempt from alert-routing's check precisely because the id is
+  // validated HERE, so this is the only door. Fails closed.
+  if (channelId !== null) {
+    if (!connection.botAccessToken || !connection.guildId) {
+      return NextResponse.json(
+        {
+          error:
+            "Cannot target a specific channel until Discord is fully connected",
+        },
+        { status: 400 },
+      );
+    }
+    let ownChannelIds: ReadonlySet<string>;
+    try {
+      const channels = await discord.fetchChannels(
+        decrypt(connection.botAccessToken),
+        connection.guildId,
+      );
+      ownChannelIds = new Set(channels.map((c) => c.id));
+    } catch (err) {
+      console.error(
+        "[brand/messaging/discord/wins-channel] channel validation failed:",
+        err,
+      );
+      return NextResponse.json(
+        { error: "Could not verify the target channel — try again" },
+        { status: 502 },
+      );
+    }
+    if (!ownChannelIds.has(channelId)) {
+      return NextResponse.json(
+        { error: `Channel ${channelId} is not in this workspace` },
+        { status: 400 },
+      );
+    }
+  }
 
   await prisma.campaignMessaging.update({
     where: { id: connection.id },

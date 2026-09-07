@@ -155,6 +155,36 @@ async function flush(times = 6) {
   });
 }
 
+/** The <h2> of the composer step currently on screen. */
+function stepHeading(): string {
+  return screen.getByRole("heading", { level: 2 }).textContent?.trim() ?? "";
+}
+
+/**
+ * Press Continue until the step whose <h2> reads `title` is on screen.
+ *
+ * ⚠️ DELIBERATELY NOT A FIXED NUMBER OF CLICKS — RE-POINTED, not weakened
+ * (V2 epic catch-up, 2026-08-10). Both walks below arrived from production
+ * clicking Continue exactly twice for reference → caption → platforms. The
+ * epic inserts an `assets` step between them, so those clicks stopped a step
+ * short and every case failed hunting for controls that had not rendered yet.
+ * `stepsForPath`'s docblock is explicit that callers must never hard-code the
+ * flow length.
+ *
+ * Stops early when Continue is disabled, so a step that legitimately BLOCKS
+ * still fails the assertion instead of spinning — the blocked-YouTube case in
+ * this file depends on that.
+ */
+async function advanceToStep(title: string) {
+  for (let i = 0; i < 8 && stepHeading() !== title; i++) {
+    const btn = screen.getByRole("button", { name: "Continue" });
+    if (btn.hasAttribute("disabled")) break;
+    fireEvent.click(btn);
+    await flush();
+  }
+  expect(stepHeading()).toBe(title);
+}
+
 /**
  * Walk the real Plan flow to the schedule step with the YouTube account
  * selected. `caption` of "" leaves the caption step untouched — which the
@@ -171,7 +201,9 @@ async function walkToScheduleStep(caption: string) {
 
   fireEvent.click(screen.getByText("Plan"));
   await flush();
-  // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
+  // The count screen (owner, 2026-08-20) — ONE screen, not two. The epic's
+  // separate one-or-batch question and production's count screen merged into
+  // this single card, so the walk answers it once.
   fireEvent.click(screen.getByText("Just one"));
   await flush();
   // reference (optional, never blocks) → caption
@@ -181,22 +213,23 @@ async function walkToScheduleStep(caption: string) {
     fireEvent.change(screen.getByLabelText("Caption"), { target: { value: caption } });
     await flush();
   }
-  // caption → platforms
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await advanceToStep("Where should it post?");
+  // The one account is pre-selected on arrival (opt-out default,
+  // 2026-08-10) — no click needed to pick it.
   await flush();
-  fireEvent.click(screen.getByText("@acmetube"));
-  await flush();
-  // platforms → schedule
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  await flush();
+  await advanceToStep("When should it go out?");
 }
 
 /**
- * Walk only as far as the PLATFORMS step, leaving the account unselected.
- * Split out of `walkToScheduleStep` when PR #1276 moved the YouTube/TikTok gate
- * onto `canAdvance("platforms")`: with an untitled YouTube account selected the
- * schedule step is now UNREACHABLE, so a helper that insists on getting there
- * cannot express the blocked case at all.
+ * Walk only as far as the PLATFORMS step. Split out of `walkToScheduleStep`
+ * when PR #1276 moved the YouTube/TikTok gate onto `canAdvance("platforms")`:
+ * with an untitled YouTube account selected the schedule step is now
+ * UNREACHABLE, so a helper that insists on getting there cannot express the
+ * blocked case at all.
+ *
+ * ⚠️ The account is now pre-selected on arrival too (opt-out default,
+ * 2026-08-10) — this helper no longer "leaves it unselected"; the caller that
+ * wants the blocked-YouTube case gets it for free, with no click required.
  */
 async function walkToPlatformsStep(caption: string) {
   render(
@@ -209,7 +242,9 @@ async function walkToPlatformsStep(caption: string) {
 
   fireEvent.click(screen.getByText("Plan"));
   await flush();
-  // The count screen (owner, 2026-08-20). These walks are the SINGLE flow.
+  // The count screen (owner, 2026-08-20) — ONE screen, not two. The epic's
+  // separate one-or-batch question and production's count screen merged into
+  // this single card, so the walk answers it once.
   fireEvent.click(screen.getByText("Just one"));
   await flush();
   // reference → caption. Optional, never blocks.
@@ -238,8 +273,7 @@ describe("/posts/create · scheduling to YouTube with no caption", () => {
   // and the composer is still standing rather than replaced by an error card.
   it("blocks IN the composer instead of sending a title the server must reject", async () => {
     await walkToPlatformsStep("");
-    fireEvent.click(screen.getByText("@acmetube"));
-    await flush();
+    // Already selected on arrival — no click needed to trigger the gate.
 
     // The gate is on the step that owns the control: Continue will not advance.
     const advance = screen.getByRole("button", { name: "Continue" });
@@ -265,13 +299,24 @@ describe("/posts/create · scheduling to YouTube with no caption", () => {
     fireEvent.click(screen.getByRole("button", { name: /Schedule it/i }));
     await flush();
 
-    expect(patchedBodies).toHaveLength(1);
-    const sent = patchedBodies[0].youtubeSettings;
+    // ⛳ THE FINISH PATCH, PICKED BY THE FIELD IT OWNS — not `[0]` (2026-08-31).
+    // The composer autosaves the caption step as it is typed now
+    // (`usePlannerServerDraft`, owner: *"it should save on there if they
+    // exit"*), so the caption walk above legitimately PATCHes the draft before
+    // "Schedule it" is ever pressed. Those saves carry `description`/`hashtags`
+    // and nothing else. Exactly ONE request may carry `youtubeSettings`, and it
+    // is the one this case is about — a stricter test than the count was.
+    const finishBodies = patchedBodies.filter((b) => "youtubeSettings" in b);
+    expect(finishBodies).toHaveLength(1);
+    const sent = finishBodies[0].youtubeSettings;
     expect(routeYoutubeSettingsSchema.safeParse(sent).success).toBe(true);
-    // First LINE of the caption — a YouTube title is single-line, and slicing
-    // the raw caption used to push the second paragraph into it.
+    // The ENTIRE caption, with newlines flattened to single spaces — owner
+    // directive 2026-08-10, reversing the first-line rule this test used to
+    // pin. A YouTube title is still single-line, so the flattening is what
+    // keeps the second paragraph from arriving as a literal newline; it is
+    // NOT a reversion to the old first-95-characters slice.
     expect((sent as Record<string, { title: string }>).yt1.title).toBe(
-      "GRWM before the gym",
+      "GRWM before the gym second paragraph #fyp",
     );
   });
 });

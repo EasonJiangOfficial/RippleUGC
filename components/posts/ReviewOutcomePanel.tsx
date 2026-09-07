@@ -46,8 +46,10 @@
  */
 
 import { format, parseISO } from "date-fns";
-import { CheckCircle2, MessageSquare, RotateCcw, Upload, XCircle } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, MessageSquare, RotateCcw, Undo2, Upload, XCircle } from "lucide-react";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
+import { REVIEW_DECIDED_VIA_PUBLIC_LINK } from "@/lib/review-link/constants";
 import {
   recordedReviewDecision,
   reviewerFeedbackFor,
@@ -55,7 +57,28 @@ import {
 } from "@/lib/review-link/decision-record";
 import { resubmitGateFor } from "@/lib/review-link/resubmit-gate";
 
+/**
+ * What the creator is told after pressing Undo. Mirrors
+ * `CancelLinkApprovalResult["outcome"]` plus a transport-failure arm; each one
+ * says something DIFFERENT, because they are different events. TOO_LATE in
+ * particular is not a failure — the approval did exactly what it promised — and
+ * dressing it up as "could not undo" would be the second lie in this feature.
+ */
+const UNDO_RESULT_COPY: Record<string, string> = {
+  CANCELLED:
+    "Approval undone. This video won't publish — it's back in Pending approval. Credits already spent on it are not refunded.",
+  ALREADY_CANCELLED:
+    "Already undone. This video is back in Pending approval and won't publish.",
+  TOO_LATE:
+    "Too late — the publisher already picked this video up, so it's going out. Nothing was changed.",
+  NOT_LINK_APPROVED:
+    "This approval didn't come from the public review link, so there's nothing here to undo.",
+  ERROR: "Could not reach the server. Nothing was changed — try again.",
+};
+
 export interface ReviewOutcomePanelPost {
+  /** Needed to address the cancel request. Omit and the undo is not offered. */
+  readonly id?: string | null;
   readonly status: string;
   readonly rejectionReason?: string | null;
   /** Decision-agnostic reviewer note (ScheduledPost.reviewFeedback). */
@@ -123,6 +146,44 @@ export function ReviewOutcomePanel({
   const outcome = recordedReviewDecision(post);
   const feedback = reviewerFeedbackFor(post);
   const isDenied = post.status === "REJECTED";
+
+  // ── The undo for an ANONYMOUS approval ───────────────────────────────────
+  //
+  // `POST /api/posts/[id]/review-link/cancel` and the 30-minute publish floor
+  // (`LINK_APPROVAL_PUBLISH_BUFFER_MS`) both shipped, both work — and until now
+  // NOTHING in the app called the endpoint. So the window existed only in the
+  // backend, every link approval was irreversible in practice, and the
+  // notification that said "open the post to cancel" pointed at nothing. This
+  // is the control that sentence was always describing.
+  //
+  // The predicate is the SAME one `cancelLinkApproval` enforces — link
+  // provenance plus still-SCHEDULED — so this is never a dead button. Anything
+  // past SCHEDULED is the worker's, and an authenticated approval has its own
+  // affordances and is deliberately out of scope there.
+  const [undoState, setUndoState] = useState<"idle" | "sending" | string>("idle");
+  const canUndoLinkApproval =
+    outcome === "ACCEPTED" &&
+    post.status === "SCHEDULED" &&
+    post.reviewDecidedVia === REVIEW_DECIDED_VIA_PUBLIC_LINK &&
+    Boolean(post.id);
+
+  async function undoLinkApproval() {
+    setUndoState("sending");
+    try {
+      const res = await fetch(`/api/posts/${post.id}/review-link/cancel`, {
+        method: "POST",
+      });
+      const body = (await res.json()) as { outcome?: string };
+      setUndoState(
+        body.outcome && body.outcome in UNDO_RESULT_COPY ? body.outcome : "ERROR",
+      );
+    } catch {
+      setUndoState("ERROR");
+    }
+  }
+  // ponytail: no router.refresh() on success — the result line already states
+  // the new truth and the next navigation re-reads the row. Wire a callback if
+  // a stale SCHEDULED badge elsewhere on the screen starts confusing people.
 
   // ── May this be sent back yet? ───────────────────────────────────────────
   //
@@ -207,8 +268,14 @@ export function ReviewOutcomePanel({
               Accepted
             </h3>
           </div>
+          {/* Once the undo has landed, the `post` prop is STALE — it still says
+              SCHEDULED — so this standing sentence would sit directly above
+              "it won't publish". Drop the promise, keep the fact. */}
           <p className="mt-1.5 text-sm text-themed-muted leading-relaxed">
-            A reviewer approved this video. It publishes at its scheduled time.
+            A reviewer approved this video.
+            {undoState === "CANCELLED" || undoState === "ALREADY_CANCELLED"
+              ? ""
+              : " It publishes at its scheduled time."}
           </p>
           {byline && (
             <p
@@ -216,6 +283,55 @@ export function ReviewOutcomePanel({
               className="mt-2 text-xs text-themed-dim"
             >
               {byline}
+            </p>
+          )}
+
+          {/* ── The undo, while it can still win ──────────────────────────
+              Rendered ONLY here: an undo is meaningful for exactly the case
+              this block already describes — a recorded approval that has not
+              gone out yet. Once pressed, the button is replaced by what
+              actually happened rather than left sitting there re-armed. */}
+          {canUndoLinkApproval &&
+            (undoState === "idle" || undoState === "sending" ? (
+              <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
+                <button
+                  type="button"
+                  onClick={undoLinkApproval}
+                  disabled={undoState === "sending"}
+                  data-testid="review-outcome-undo"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-themed px-3 py-2 text-xs font-medium text-themed transition-colors hover:bg-black/5 dark:hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {undoState === "sending" ? (
+                    <RippleLoader
+                      variant="inline"
+                      hideLabel
+                      color="current"
+                      label="Undoing approval"
+                      size={14}
+                    />
+                  ) : (
+                    <Undo2 className="w-3.5 h-3.5" />
+                  )}
+                  {undoState === "sending" ? "Undoing…" : "Undo approval"}
+                </button>
+                {/* The honest limit, next to the control. A premium-rail
+                    approve DEBITS the creator's credits and this undo does not
+                    give them back — the refund would have to live in
+                    `lib/credits`, which does not implement one. Saying "undo"
+                    without saying that would promise a restoration that never
+                    happens. */}
+                <span className="text-xs text-themed-dim">
+                  Stops the publish. Credits already spent are not refunded.
+                </span>
+              </div>
+            ) : null)}
+          {undoState !== "idle" && undoState !== "sending" && (
+            <p
+              role="status"
+              data-testid="review-outcome-undo-result"
+              className="mt-3 text-xs text-themed-muted leading-relaxed"
+            >
+              {UNDO_RESULT_COPY[undoState]}
             </p>
           )}
         </div>
@@ -308,7 +424,7 @@ export function ReviewOutcomePanel({
             <span className="text-xs text-themed-dim">
               {brandOwnsApproval
                 ? "Goes back to the brand for a decision."
-                : "Goes back to Pending approval — share the review link again."}
+                : "Goes back to Pending approval. Share the review link again."}
             </span>
           ) : (
             <span

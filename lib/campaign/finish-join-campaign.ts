@@ -142,6 +142,29 @@ export interface JoinEdits {
   readonly cpmMode?: "ADD" | "REPLACE";
   readonly cpmMinViews?: number | null;
   readonly tierEvaluationMode?: "PER_VIDEO" | "COMBINED_BRACKETED" | "COMBINED_FLAT";
+  /**
+   * Stack 2 counting rules + the retainer / one-time flat-rate lanes. These
+   * were DELIBERATELY absent until 2026-08 and the join wizard froze their
+   * controls with a "Set by the campaign" chip as a result. On a NOT-sponsored
+   * master (standalone brandId-null OR COMMUNITY-org) there is no brand to have
+   * set them — the replica is the creator's own campaign, and PATCH
+   * /api/campaigns/[id] already lets that creator edit every one of these the
+   * moment the join finishes. Declaring them here removes a schema limitation
+   * that was being presented to the joiner as a business rule (owner report:
+   * "there are no brands controlling them").
+   *
+   * They remain BRAND-CONTROLLED on a brand-SPONSORED master: buildReplicaData
+   * drops every edit except `notes` there, so a sponsored replica still copies
+   * the master's numbers verbatim. That is what keeps the FLAT RATE safe — it
+   * is a ONE-TIME payment the brand commits to, and a joiner who could raise it
+   * would be resizing a payment that can only ever be made once.
+   */
+  readonly viewAggregationMode?: "HIGHEST" | "COMBINED";
+  readonly viewFreezeDays?: number | null;
+  readonly retainerEnabled?: boolean;
+  readonly retainerAmount?: number | null;
+  readonly flatRateEnabled?: boolean;
+  readonly flatRateAmount?: number | null;
   readonly notes?: string | null;
 }
 
@@ -317,6 +340,31 @@ function buildReplicaData(
     ...(edits.tierEvaluationMode !== undefined
       ? { tierEvaluationMode: edits.tierEvaluationMode }
       : {}),
+    // Stack 2 counting rules + the retainer / one-time flat-rate lanes. A
+    // NOT-sponsored master has no brand to own them, so the joiner's edit wins
+    // over the master's copied value here — exactly as PATCH /api/campaigns/[id]
+    // already lets this creator edit them once the join has finished. A
+    // brand-SPONSORED master never reaches this overlay (its edits are stripped
+    // to `notes`), so a brand's committed retainer / one-time flat rate is
+    // still copied verbatim and unreachable from the join wizard.
+    ...(edits.viewAggregationMode !== undefined
+      ? { viewAggregationMode: edits.viewAggregationMode }
+      : {}),
+    ...(edits.viewFreezeDays !== undefined
+      ? { viewFreezeDays: edits.viewFreezeDays }
+      : {}),
+    ...(edits.retainerEnabled !== undefined
+      ? { retainerEnabled: edits.retainerEnabled }
+      : {}),
+    ...(edits.retainerAmount !== undefined
+      ? { retainerAmount: edits.retainerAmount }
+      : {}),
+    ...(edits.flatRateEnabled !== undefined
+      ? { flatRateEnabled: edits.flatRateEnabled }
+      : {}),
+    ...(edits.flatRateAmount !== undefined
+      ? { flatRateAmount: edits.flatRateAmount }
+      : {}),
   };
 }
 
@@ -403,6 +451,31 @@ function buildStandaloneEditOverlay(
     ...(edits.cpmMinViews !== undefined ? { cpmMinViews: edits.cpmMinViews } : {}),
     ...(edits.tierEvaluationMode !== undefined
       ? { tierEvaluationMode: edits.tierEvaluationMode }
+      : {}),
+    // Stack 2 counting rules + the retainer / one-time flat-rate lanes. A
+    // NOT-sponsored master has no brand to own them, so the joiner's edit wins
+    // over the master's copied value here — exactly as PATCH /api/campaigns/[id]
+    // already lets this creator edit them once the join has finished. A
+    // brand-SPONSORED master never reaches this overlay (its edits are stripped
+    // to `notes`), so a brand's committed retainer / one-time flat rate is
+    // still copied verbatim and unreachable from the join wizard.
+    ...(edits.viewAggregationMode !== undefined
+      ? { viewAggregationMode: edits.viewAggregationMode }
+      : {}),
+    ...(edits.viewFreezeDays !== undefined
+      ? { viewFreezeDays: edits.viewFreezeDays }
+      : {}),
+    ...(edits.retainerEnabled !== undefined
+      ? { retainerEnabled: edits.retainerEnabled }
+      : {}),
+    ...(edits.retainerAmount !== undefined
+      ? { retainerAmount: edits.retainerAmount }
+      : {}),
+    ...(edits.flatRateEnabled !== undefined
+      ? { flatRateEnabled: edits.flatRateEnabled }
+      : {}),
+    ...(edits.flatRateAmount !== undefined
+      ? { flatRateAmount: edits.flatRateAmount }
       : {}),
   };
 }

@@ -102,7 +102,7 @@ export default function AdminEscrowBrandDetailPage() {
   if (error && !data) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-8">
-        <div className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-4 text-sm text-[var(--color-danger)]">
+        <div className="rounded-card border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] p-4 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       </div>
@@ -132,7 +132,7 @@ export default function AdminEscrowBrandDetailPage() {
         </div>
         <div className="flex items-start gap-4">
           <div className="text-right">
-            <p className="text-xs uppercase tracking-wide text-themed-dim">Escrow rollout</p>
+            <p className="text-micro uppercase text-themed-dim">Escrow rollout</p>
             <p
               className={`text-sm font-semibold ${
                 brand.escrowEnabled ? "text-[var(--color-success)]" : "text-themed-muted"
@@ -165,7 +165,7 @@ export default function AdminEscrowBrandDetailPage() {
           <BalanceTile label="Pending" cents={account.pendingCents} />
           <BalanceTile label="Reserved" cents={account.reservedCents} />
           <div className="rounded-xl border border-themed p-3">
-            <p className="text-xs uppercase tracking-wide text-themed-dim">Status</p>
+            <p className="text-micro uppercase text-themed-dim">Status</p>
             <div className="mt-1">
               <StatusBadge status={account.status} />
             </div>
@@ -198,7 +198,7 @@ export default function AdminEscrowBrandDetailPage() {
 
       {/* ── Manual adjustment (break-glass) ───────────────────────────── */}
       <section className="mb-8">
-        <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+        <h2 className="mb-2 text-micro uppercase text-themed-dim">
           Manual adjustment
         </h2>
         <AdjustmentPanel
@@ -214,7 +214,7 @@ export default function AdminEscrowBrandDetailPage() {
       {/* ── Pending proposals for this brand (H12) ──────────────────── */}
       {data.proposals.length > 0 && (
         <section className="mb-8">
-          <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+          <h2 className="mb-2 text-micro uppercase text-themed-dim">
             Pending proposals ({data.proposals.length})
           </h2>
           <ProposalQueue
@@ -230,12 +230,12 @@ export default function AdminEscrowBrandDetailPage() {
 
       {/* ── Ledger ─────────────────────────────────────────────────────── */}
       <section>
-        <h2 className="mb-2 text-caption uppercase tracking-wide text-themed-dim">
+        <h2 className="mb-2 text-micro uppercase text-themed-dim">
           Ledger ({ledger.total})
         </h2>
         <div className="overflow-x-auto rounded-xl border border-themed">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-themed text-xs uppercase tracking-wider text-themed-dim">
+            <thead className="border-b border-[var(--border-strong)] font-mono text-micro uppercase text-themed-muted">
               <tr>
                 <th className="px-4 py-3">Type</th>
                 <th className="px-4 py-3 text-right">Amount</th>
@@ -334,7 +334,7 @@ function BalanceTile({
 }) {
   return (
     <div className="rounded-xl border border-themed p-3">
-      <p className="text-xs uppercase tracking-wide text-themed-dim">{label}</p>
+      <p className="text-micro uppercase text-themed-dim">{label}</p>
       <p className={`mt-1 tabular-nums ${emphasis ? "text-xl font-bold text-themed" : "text-lg font-semibold text-themed-muted"}`}>
         {formatUsd(cents)}
       </p>

@@ -41,6 +41,55 @@ export interface StepProps {
   editMode?: boolean;
 }
 
+// ─── Local chrome (V2.1 tokens) ──────────────────────────────────────────────
+//
+// Four steps had grown byte-identical "dashed add-row" buttons and a dozen
+// copies of the same hand-rolled `rounded-lg border … bg-[var(--input-bg)]`
+// input class string. Both are consolidated here: `INPUT` is the flat input
+// skin (`.glass-input` — raised bg, 1px load-bearing border, radius 0, accent
+// focus ring, the same skin `ui/Input` renders) and `AddRowButton` is the one
+// add affordance.
+
+/**
+ * Flat input skin for the bare `<input>`/`<select>`/`<textarea>` controls in
+ * these steps.
+ *
+ * `min-w-0` is load-bearing, not cosmetic: every one of these sits in a
+ * `flex` row as `flex-1`, and a flex item's default `min-width: auto` refuses
+ * to shrink below its intrinsic width. At 390px that pushed the row's delete
+ * button 36px past the card's right edge (measured). Fixing it here fixes all
+ * five rows at once; on a non-flex parent `min-width: 0` is a no-op.
+ */
+const INPUT = "glass-input min-w-0 px-3 py-2 text-sm";
+
+/** Section label — micro-caps mono in muted, per the spec's label style. */
+const SECTION_LABEL = "font-mono text-micro uppercase text-themed-muted";
+
+/** Icon-only destructive control (remove a row). Never compresses. */
+const ROW_ACTION =
+  "shrink-0 p-2 text-themed-dim transition-colors duration-state ease-state hover:text-[var(--color-danger)]";
+
+function AddRowButton({
+  onClick,
+  disabled,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex w-full items-center justify-center gap-2 border border-dashed border-[var(--border-strong)] py-2.5 text-body-sm text-themed-muted transition-colors duration-state ease-state hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-50 disabled:hover:border-[var(--border-strong)] disabled:hover:text-themed-muted"
+    >
+      {children}
+    </button>
+  );
+}
+
 // ─── Video category selector (showcase grouping) ─────────────────────────────
 
 /**
@@ -68,13 +117,13 @@ function CategorySelect({
   ariaLabel: string;
 }) {
   return (
-    <label className="flex items-center gap-1.5 text-xs text-[var(--glass-text-muted)]">
+    <label className="flex items-center gap-1.5 text-body-sm text-themed-muted">
       <span className="shrink-0">Category</span>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value as PortfolioVideoCategory)}
         aria-label={ariaLabel}
-        className="rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-2 text-sm"
+        className="glass-input px-2 py-2 text-sm"
       >
         {PORTFOLIO_VIDEO_CATEGORIES.map((c) => (
           <option key={c} value={c}>
@@ -101,7 +150,7 @@ export function IdentityStep({ draft, update, errors, editMode }: StepProps) {
         disabled={editMode}
         hint={
           editMode
-            ? "Locked — this is the email your manage link belongs to."
+            ? "Locked: this is the email your manage link belongs to."
             : "We'll email you a private link to manage your portfolio."
         }
       />
@@ -126,7 +175,7 @@ export function IdentityStep({ draft, update, errors, editMode }: StepProps) {
         disabled={editMode}
         hint={
           editMode
-            ? `Locked — your live site stays at ${draft.preferredSlug || "yourname"}.rippleugc.com.`
+            ? `Locked: your live site stays at ${draft.preferredSlug || "yourname"}.rippleugc.com.`
             : `Your site: ${draft.preferredSlug || "yourname"}.rippleugc.com`
         }
         maxLength={40}
@@ -214,19 +263,17 @@ export function HandlesStep({ draft, update, errors }: StepProps) {
   return (
     <div className="space-y-3">
       {handles.map((h, idx) => (
-        <div
-          key={idx}
-          className="rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
-        >
+        <div key={idx} className="surface-card p-3">
           <div className="flex gap-2">
             <select
               value={h.platform}
+              aria-label={`Platform for handle ${idx + 1}`}
               onChange={(e) =>
                 setHandle(idx, {
                   platform: e.target.value as (typeof PLATFORMS)[number],
                 })
               }
-              className="rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-2 py-2 text-sm"
+              className="glass-input min-w-0 shrink-0 px-2 py-2 text-sm"
             >
               {PLATFORMS.map((p) => (
                 <option key={p} value={p}>
@@ -238,14 +285,16 @@ export function HandlesStep({ draft, update, errors }: StepProps) {
               value={h.handle}
               onChange={(e) => setHandle(idx, { handle: e.target.value })}
               placeholder="@handle"
-              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+              aria-label={`Handle ${idx + 1}`}
+              className={`flex-1 font-mono ${INPUT}`}
             />
             <button
               type="button"
+              aria-label={`Remove handle ${idx + 1}`}
               onClick={() =>
                 update({ handles: handles.filter((_, i) => i !== idx) })
               }
-              className="rounded-lg p-2 text-[var(--glass-text-dim)] hover:text-[var(--color-danger)]"
+              className={ROW_ACTION}
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -260,26 +309,27 @@ export function HandlesStep({ draft, update, errors }: StepProps) {
               })
             }
             placeholder="Follower count (optional)"
+            aria-label={`Follower count for handle ${idx + 1}`}
             inputMode="numeric"
-            className="mt-2 w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+            className={`mt-2 w-full font-mono tabular-nums ${INPUT}`}
           />
         </div>
       ))}
       {handles.length < PORTFOLIO_LIMITS.maxHandles && (
-        <button
-          type="button"
+        <AddRowButton
           onClick={() =>
             update({
               handles: [...handles, { platform: "TIKTOK", handle: "" }],
             })
           }
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--input-border)] py-2.5 text-sm text-[var(--glass-text-muted)] hover:border-[var(--color-primary)] hover:text-[var(--color-primary)]"
         >
           <Plus className="h-4 w-4" /> Add handle
-        </button>
+        </AddRowButton>
       )}
       {errors.handles && (
-        <p className="text-xs text-[var(--color-danger)]">{errors.handles}</p>
+        <p className="text-body-sm text-[var(--color-danger)]">
+          {errors.handles}
+        </p>
       )}
     </div>
   );
@@ -292,7 +342,7 @@ export function MetricsStep({ draft, update }: StepProps) {
   return (
     <div className="space-y-6">
       <div className="space-y-2">
-        <p className="text-sm font-medium">Highlight metrics (optional)</p>
+        <p className={SECTION_LABEL}>Highlight metrics (optional)</p>
         {metrics.map((m, idx) => (
           <div key={idx} className="flex gap-2">
             <input
@@ -305,7 +355,8 @@ export function MetricsStep({ draft, update }: StepProps) {
                 })
               }
               placeholder="Total views"
-              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+              aria-label={`Metric ${idx + 1} label`}
+              className={`flex-1 ${INPUT}`}
             />
             <input
               value={m.value}
@@ -317,29 +368,29 @@ export function MetricsStep({ draft, update }: StepProps) {
                 })
               }
               placeholder="12.4M"
-              className="w-28 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+              aria-label={`Metric ${idx + 1} value`}
+              className={`w-28 font-mono tabular-nums ${INPUT}`}
             />
             <button
               type="button"
+              aria-label={`Remove metric ${idx + 1}`}
               onClick={() =>
                 update({ metrics: metrics.filter((_, i) => i !== idx) })
               }
-              className="rounded-lg p-2 text-[var(--glass-text-dim)] hover:text-[var(--color-danger)]"
+              className={ROW_ACTION}
             >
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
         ))}
         {metrics.length < 12 && (
-          <button
-            type="button"
+          <AddRowButton
             onClick={() =>
               update({ metrics: [...metrics, { label: "", value: "" }] })
             }
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--input-border)] py-2 text-sm text-[var(--glass-text-muted)] hover:border-[var(--color-primary)]"
           >
             <Plus className="h-4 w-4" /> Add metric
-          </button>
+          </AddRowButton>
         )}
       </div>
       <AssetUploader
@@ -476,8 +527,8 @@ export function ViralStep({ draft, update }: StepProps) {
       />
 
       <div>
-        <p className="text-sm font-medium">Your best work</p>
-        <p className="-mt-0.5 text-xs text-[var(--glass-text-muted)]">
+        <p className={SECTION_LABEL}>Your best work</p>
+        <p className="mt-1 text-body-sm text-themed-muted">
           Add screenshots and/or short video clips of your standout content.
           Tag each one with the brand it was made for (optional) and its
           organic view count (optional). Both render as captions on your
@@ -494,9 +545,7 @@ export function ViralStep({ draft, update }: StepProps) {
 
       {screenshots.length > 0 && (
         <div className="space-y-2">
-          <p className="text-xs font-medium text-[var(--glass-text-muted)]">
-            Per-screenshot details (optional)
-          </p>
+          <p className={SECTION_LABEL}>Per-screenshot details (optional)</p>
           {screenshots.map((shot, idx) => {
             // Show a short identifier so creators can match the row to the
             // thumbnail — the asset path's tail is the closest thing to a
@@ -505,11 +554,8 @@ export function ViralStep({ draft, update }: StepProps) {
               shot.storagePath.split("/").pop()?.slice(0, 18) ??
               `Screenshot ${idx + 1}`;
             return (
-              <div
-                key={shot.storagePath}
-                className="space-y-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
-              >
-                <p className="font-mono text-xs text-[var(--glass-text-dim)]">
+              <div key={shot.storagePath} className="surface-card space-y-2 p-3">
+                <p className="font-mono text-mono-data text-themed-dim">
                   {idTail}
                 </p>
                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -521,7 +567,7 @@ export function ViralStep({ draft, update }: StepProps) {
                     placeholder="Brand (optional)"
                     aria-label={`Brand for screenshot ${idx + 1}`}
                     maxLength={80}
-                    className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+                    className={`flex-1 ${INPUT}`}
                   />
                   <input
                     value={shot.viewCount ?? ""}
@@ -531,7 +577,7 @@ export function ViralStep({ draft, update }: StepProps) {
                     placeholder="Views, e.g. 880k+"
                     aria-label={`View count for screenshot ${idx + 1}`}
                     maxLength={32}
-                    className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm sm:w-36"
+                    className={`w-full font-mono tabular-nums sm:w-36 ${INPUT}`}
                   />
                 </div>
                 <CategorySelect
@@ -562,19 +608,14 @@ export function ViralStep({ draft, update }: StepProps) {
 
       {videos.length > 0 && (
         <div className="space-y-2">
-          <p className="text-xs font-medium text-[var(--glass-text-muted)]">
-            Per-video details (optional)
-          </p>
+          <p className={SECTION_LABEL}>Per-video details (optional)</p>
           {videos.map((clip, idx) => {
             const idTail =
               clip.storagePath.split("/").pop()?.slice(0, 18) ??
               `Video ${idx + 1}`;
             return (
-              <div
-                key={clip.storagePath}
-                className="space-y-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
-              >
-                <p className="font-mono text-xs text-[var(--glass-text-dim)]">
+              <div key={clip.storagePath} className="surface-card space-y-2 p-3">
+                <p className="font-mono text-mono-data text-themed-dim">
                   {idTail}
                 </p>
                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -586,7 +627,7 @@ export function ViralStep({ draft, update }: StepProps) {
                     placeholder="Brand (optional)"
                     aria-label={`Brand for video ${idx + 1}`}
                     maxLength={80}
-                    className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+                    className={`flex-1 ${INPUT}`}
                   />
                   <input
                     value={clip.viewCount ?? ""}
@@ -596,7 +637,7 @@ export function ViralStep({ draft, update }: StepProps) {
                     placeholder="Views, e.g. 880k+"
                     aria-label={`View count for video ${idx + 1}`}
                     maxLength={32}
-                    className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm sm:w-36"
+                    className={`w-full font-mono tabular-nums sm:w-36 ${INPUT}`}
                   />
                 </div>
                 <CategorySelect
@@ -759,8 +800,8 @@ export function BrandsStep({ draft, update }: StepProps) {
   return (
     <div className="space-y-5">
       <div>
-        <p className="text-sm font-medium">Brands you've worked with</p>
-        <p className="mt-1 text-xs text-[var(--glass-text-muted)]">
+        <p className={SECTION_LABEL}>Brands you&apos;ve worked with</p>
+        <p className="mt-1 text-body-sm text-themed-muted">
           Search the library to grab a vetted logo, or upload your own. We
           show whichever you provide on your portfolio.
         </p>
@@ -776,7 +817,7 @@ export function BrandsStep({ draft, update }: StepProps) {
       {/* ── Search + library picker ─────────────────────────────────────── */}
       <div>
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--glass-text-dim)]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-themed-dim" />
           <input
             type="text"
             value={query}
@@ -789,7 +830,7 @@ export function BrandsStep({ draft, update }: StepProps) {
             }}
             placeholder="Search brands or type a new one…"
             disabled={atCap}
-            className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] py-2 pl-9 pr-3 text-sm disabled:opacity-50"
+            className="glass-input w-full py-2 pl-9 pr-3 text-sm disabled:opacity-50"
             aria-label="Search brand library"
           />
         </div>
@@ -813,15 +854,15 @@ export function BrandsStep({ draft, update }: StepProps) {
                       alt={`${brand.name} logo`}
                       size={32}
                     />
-                    <span className="flex-1 truncate text-sm font-medium">
+                    <span className="min-w-0 flex-1 truncate text-body-sm font-medium text-themed">
                       {brand.name}
                     </span>
-                    <Plus className="h-4 w-4 shrink-0 text-[var(--glass-text-dim)] group-hover:text-[var(--color-primary)]" />
+                    <Plus className="h-4 w-4 shrink-0 text-themed-dim group-hover:text-[var(--color-primary)]" />
                   </button>
                 ))}
               </div>
             ) : (
-              <div className="rounded-lg border border-dashed border-[var(--input-border)] bg-[var(--surface)] p-3 text-center text-xs text-[var(--glass-text-muted)]">
+              <div className="border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-3 text-center text-body-sm text-themed-muted">
                 {query
                   ? "No matches in the library. Press Enter to add it as a custom brand."
                   : "No more brands in the library."}
@@ -832,7 +873,7 @@ export function BrandsStep({ draft, update }: StepProps) {
 
         {/* Empty library — keep the custom-add affordance obvious */}
         {libraryLoaded && library.length === 0 && (
-          <p className="mt-2 text-xs text-[var(--glass-text-muted)]">
+          <p className="mt-2 text-body-sm text-themed-muted">
             The brand library is empty right now. Type a name and press Enter
             to add your own.
           </p>
@@ -840,22 +881,23 @@ export function BrandsStep({ draft, update }: StepProps) {
 
         {/* Inline "add as custom" CTA when query has no library match */}
         {query.trim() && !findLibraryMatch(library, query) && (
-          <button
-            type="button"
-            onClick={() => addCustomBrand(query)}
-            disabled={atCap || queryDuplicate}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--input-border)] py-2 text-sm text-[var(--glass-text-muted)] transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-50"
-          >
-            <Plus className="h-4 w-4" />
-            {queryDuplicate
-              ? `"${query.trim()}" is already added`
-              : `Add "${query.trim()}" as a custom brand`}
-          </button>
+          <div className="mt-3">
+            <AddRowButton
+              onClick={() => addCustomBrand(query)}
+              disabled={atCap || queryDuplicate}
+            >
+              <Plus className="h-4 w-4" />
+              {queryDuplicate
+                ? `"${query.trim()}" is already added`
+                : `Add "${query.trim()}" as a custom brand`}
+            </AddRowButton>
+          </div>
         )}
 
         {atCap && (
-          <p className="mt-2 text-xs text-[var(--color-danger)]">
-            You've added the maximum of {PORTFOLIO_LIMITS.maxBrands} brands.
+          <p className="mt-2 text-body-sm text-[var(--color-danger)]">
+            You&apos;ve added the maximum of {PORTFOLIO_LIMITS.maxBrands}{" "}
+            brands.
           </p>
         )}
       </div>
@@ -863,8 +905,11 @@ export function BrandsStep({ draft, update }: StepProps) {
       {/* ── Selected brands ─────────────────────────────────────────────── */}
       {brands.length > 0 && (
         <div className="space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--glass-text-dim)]">
-            Your brands ({brands.length}/{PORTFOLIO_LIMITS.maxBrands})
+          <p className={SECTION_LABEL}>
+            Your brands{" "}
+            <span className="tabular-nums">
+              ({brands.length}/{PORTFOLIO_LIMITS.maxBrands})
+            </span>
           </p>
           {brands.map((brand, idx) => {
             const matched = isLibraryMatched(brand);
@@ -874,7 +919,7 @@ export function BrandsStep({ draft, update }: StepProps) {
             return (
               <div
                 key={`${brand.brandId ?? "custom"}-${idx}`}
-                className="rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
+                className="surface-card p-3"
               >
                 {matched ? (
                   <div className="flex items-center gap-3">
@@ -883,16 +928,18 @@ export function BrandsStep({ draft, update }: StepProps) {
                       alt={`${brand.name} logo`}
                       size={40}
                     />
-                    <div className="flex-1">
-                      <p className="text-sm font-medium">{brand.name}</p>
-                      <p className="flex items-center gap-1 text-xs text-[var(--color-success)]">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-body-sm font-medium text-themed">
+                        {brand.name}
+                      </p>
+                      <p className="flex items-center gap-1.5 font-mono text-micro uppercase text-[var(--color-success)]">
                         <Check className="h-3 w-3" /> Logo from library
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => unlinkBrand(idx)}
-                      className="rounded-lg p-2 text-[var(--glass-text-dim)] transition hover:text-[var(--foreground)]"
+                      className="p-2 text-themed-dim transition-colors duration-state ease-state hover:text-themed"
                       title="Use a custom logo instead"
                       aria-label={`Switch ${brand.name} to a custom logo`}
                     >
@@ -901,7 +948,7 @@ export function BrandsStep({ draft, update }: StepProps) {
                     <button
                       type="button"
                       onClick={() => removeBrand(idx)}
-                      className="rounded-lg p-2 text-[var(--glass-text-dim)] transition hover:text-[var(--color-danger)]"
+                      className={ROW_ACTION}
                       title="Remove"
                       aria-label={`Remove ${brand.name}`}
                     >
@@ -917,25 +964,26 @@ export function BrandsStep({ draft, update }: StepProps) {
                       value={brand.customLogo ? [brand.customLogo] : []}
                       onChange={(next) => updateCustomLogo(idx, next[0])}
                     />
-                    <div className="flex-1 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-1">
                       <input
                         value={brand.name}
                         onChange={(e) =>
                           updateCustomName(idx, e.target.value)
                         }
                         placeholder="Brand name"
+                        aria-label={`Brand ${idx + 1} name`}
                         maxLength={120}
-                        className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+                        className={`w-full ${INPUT}`}
                       />
-                      <p className="text-xs text-[var(--glass-text-muted)]">
-                        Upload a logo or just leave the name. We'll save it as
-                        a new brand.
+                      <p className="text-body-sm text-themed-muted">
+                        Upload a logo or just leave the name. We&apos;ll save
+                        it as a new brand.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => removeBrand(idx)}
-                      className="rounded-lg p-2 text-[var(--glass-text-dim)] transition hover:text-[var(--color-danger)]"
+                      className={ROW_ACTION}
                       title="Remove"
                       aria-label={`Remove ${brand.name || "brand"}`}
                     >
@@ -970,7 +1018,7 @@ function BrandLogo({
   if (!src || errored) {
     return (
       <div
-        className="flex shrink-0 items-center justify-center rounded-md bg-[var(--surface-secondary)] text-[var(--glass-text-dim)]"
+        className="flex shrink-0 items-center justify-center border border-[var(--hairline)] bg-[var(--surface-secondary)] text-themed-dim"
         style={{ width: size, height: size }}
         aria-hidden
       >
@@ -986,7 +1034,7 @@ function BrandLogo({
       width={size}
       height={size}
       onError={() => setErrored(true)}
-      className="shrink-0 rounded-md bg-white object-contain"
+      className="shrink-0 border border-[var(--hairline)] bg-white object-contain"
       style={{ width: size, height: size }}
     />
   );
@@ -1008,35 +1056,34 @@ export function TestimonialsStep({ draft, update }: StepProps) {
   };
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium">
-        Testimonials from brands you've worked with (optional)
+      <p className={SECTION_LABEL}>
+        Testimonials from brands you&apos;ve worked with (optional)
       </p>
-      <p className="-mt-1 text-xs text-[var(--glass-text-muted)]">
+      <p className="text-body-sm text-themed-muted">
         A short quote from a brand contact is the strongest trust signal you
         can show.
       </p>
       {testimonials.map((t, idx) => (
-        <div
-          key={idx}
-          className="space-y-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
-        >
+        <div key={idx} className="surface-card space-y-2 p-3">
           <div className="flex items-start gap-2">
             <textarea
               value={t.quote}
               onChange={(e) => setTestimonial(idx, { quote: e.target.value })}
               placeholder="What did they say about working with you?"
+              aria-label={`Testimonial ${idx + 1} quote`}
               maxLength={600}
               rows={3}
-              className="flex-1 resize-none rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+              className={`flex-1 resize-none ${INPUT}`}
             />
             <button
               type="button"
+              aria-label={`Remove testimonial ${idx + 1}`}
               onClick={() =>
                 update({
                   testimonials: testimonials.filter((_, i) => i !== idx),
                 })
               }
-              className="rounded-lg p-2 text-[var(--glass-text-dim)] hover:text-[var(--color-danger)]"
+              className={ROW_ACTION}
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -1046,8 +1093,9 @@ export function TestimonialsStep({ draft, update }: StepProps) {
               value={t.name}
               onChange={(e) => setTestimonial(idx, { name: e.target.value })}
               placeholder="Name"
+              aria-label={`Testimonial ${idx + 1} name`}
               maxLength={80}
-              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+              className={`flex-1 ${INPUT}`}
             />
             <input
               value={t.title ?? ""}
@@ -1055,24 +1103,23 @@ export function TestimonialsStep({ draft, update }: StepProps) {
                 setTestimonial(idx, { title: e.target.value || undefined })
               }
               placeholder="Role @ Company"
+              aria-label={`Testimonial ${idx + 1} role`}
               maxLength={120}
-              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+              className={`flex-1 ${INPUT}`}
             />
           </div>
         </div>
       ))}
       {testimonials.length < PORTFOLIO_LIMITS.maxTestimonials && (
-        <button
-          type="button"
+        <AddRowButton
           onClick={() =>
             update({
               testimonials: [...testimonials, { quote: "", name: "" }],
             })
           }
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--input-border)] py-2 text-sm text-[var(--glass-text-muted)] hover:border-[var(--color-primary)]"
         >
           <Plus className="h-4 w-4" /> Add testimonial
-        </button>
+        </AddRowButton>
       )}
     </div>
   );
@@ -1094,14 +1141,15 @@ export function AestheticStep({ draft, update }: StepProps) {
   return (
     <div className="space-y-4">
       <div>
-        <p className="mb-2 text-sm font-medium">Choose a vibe</p>
+        <p className={`mb-2 ${SECTION_LABEL}`}>Choose a vibe</p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {VIBES.map((v) => (
             <button
               key={v}
               type="button"
+              aria-pressed={aesthetic.vibe === v}
               onClick={() => update({ aesthetic: { ...aesthetic, vibe: v } })}
-              className={`rounded-lg border px-3 py-2.5 text-sm transition ${
+              className={`border px-3 py-2.5 text-body-sm transition-[border-color,background-color,box-shadow] duration-state ease-state ${
                 aesthetic.vibe === v
                   ? "border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_10%,transparent)] font-medium text-[var(--color-primary)]"
                   : "border-[var(--input-border)] bg-[var(--surface)]"
@@ -1114,7 +1162,7 @@ export function AestheticStep({ draft, update }: StepProps) {
       </div>
       <div className="flex gap-3">
         <div className="flex-1">
-          <label className="mb-1.5 block text-sm font-medium">
+          <label className="mb-1.5 block text-sm font-medium text-themed">
             Primary color
           </label>
           <HexColorInput
@@ -1126,7 +1174,7 @@ export function AestheticStep({ draft, update }: StepProps) {
           />
         </div>
         <div className="flex-1">
-          <label className="mb-1.5 block text-sm font-medium">
+          <label className="mb-1.5 block text-sm font-medium text-themed">
             Accent color
           </label>
           <HexColorInput

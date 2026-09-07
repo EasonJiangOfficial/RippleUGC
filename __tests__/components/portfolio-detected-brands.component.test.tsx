@@ -70,7 +70,7 @@ describe("DetectedBrands", () => {
       }
       return jsonResponse({
         assetRef: {
-          storagePath: "portfolio-assets/copy123asset00000000000.png",
+          storagePath: "portfolio-assets/copy123zzzzzzzzzzzzzzzzz.png",
           mimeType: "image/png",
           sizeBytes: 123,
         },
@@ -84,7 +84,7 @@ describe("DetectedBrands", () => {
         {
           name: "Acme",
           customLogo: {
-            storagePath: "portfolio-assets/copy123asset00000000000.png",
+            storagePath: "portfolio-assets/copy123zzzzzzzzzzzzzzzzz.png",
             mimeType: "image/png",
             sizeBytes: 123,
           },

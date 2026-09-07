@@ -60,6 +60,11 @@ import type {
   SyncOptions,
   SyncResult,
 } from "./types";
+import { assertRealPublishAllowed } from "@/lib/publish-kill-switch";
+import {
+  assertApiRailForProviderAccountIds,
+  type RailEvidenceAccount,
+} from "@/lib/connected-account/rails";
 import { pfmRequest } from "./pfm-request";
 import {
   mirrorThumbnails,
@@ -355,29 +360,23 @@ export function pfmFailureDetail(result: PfmSocialPostResult): string {
   return base;
 }
 
-/**
- * True when a publish error is TikTok's active-creator cap
- * (`reached_active_user_cap`). This caps how many DISTINCT CREATORS may post
- * through ONE API client in a rolling 24-hour window, and it is SHARED by every
- * creator publishing through our provider's TikTok client — NOT a per-creator
- * daily posting cap, and NOT a content, auth, or RippleUGC error. It does not
- * clear on a clock: it is lifted by getting the client audited or its quota
- * raised (TikTok only accepts a quota-increase request AFTER the cap is hit).
- * Callers use this to surface a truthful message + a rate-limit (429) instead
- * of a generic hard failure.
- */
-export function isTikTokRateCapError(message: string): boolean {
-  return /reached_active_user_cap|active[_ ]user[_ ]cap/i.test(message);
-}
-
-/**
- * User-facing copy for the shared active-creator cap. It must NOT call this a
- * daily posting cap, promise a clock reset, or tell the creator there is
- * nothing to do — none of that is true, and Ripple (not the creator) is the
- * one who has to act. Pinned by lib/providers/__tests__/tiktok-rate-cap.test.ts.
- */
-export const TIKTOK_RATE_CAP_MESSAGE =
-  "TikTok caps how many creators can post through Ripple's TikTok app in a 24-hour window, and that cap is full right now. Nothing is wrong with your account or your video. Ripple keeps retrying this post in the background. If it still can't get through, Ripple has to raise the cap with TikTok, which isn't something you can fix.";
+// ─── TikTok active-user-cap classifier + creator-facing cap copy ───────────
+// MOVED to lib/posts/failure-summary.ts (2026-09-01) and re-exported here so
+// every existing importer (worker/index.ts, lib/posting/batch-publish.ts,
+// lib/posts/retry-publish.ts and their tests) is unchanged.
+//
+// WHY IT MOVED: these three are creator-facing COPY, and the post-detail
+// Activity Log is a CLIENT component. Importing them from this module would
+// pull axios + the whole PFM client into the browser bundle. failure-summary.ts
+// is pure and dependency-free for exactly that reason (same rationale as
+// lib/providers/pfm-errors.ts). Their docblocks moved with them — do not
+// re-add a second copy of this copy here; one wrong duplicate of the cap
+// message is precisely the drift this repo already paid for once.
+export {
+  isTikTokRateCapError,
+  TIKTOK_RATE_CAP_MESSAGE,
+  TIKTOK_RATE_CAP_EXHAUSTED_MESSAGE,
+} from "@/lib/posts/failure-summary";
 
 interface PfmSocialPostResponse {
   id: string;
@@ -1677,6 +1676,13 @@ export interface BatchPublishResult {
 
 export async function publishBatchPostForMe(params: {
   targets: BatchPublishTarget[];
+  /**
+   * Rail evidence for every target. REQUIRED, never optional: a
+   * `BatchPublishTarget` carries only a `providerAccountId`, and this module
+   * reads `accessToken` nowhere at all, so without the rows the guard below
+   * would have nothing to check and would be satisfied by silence.
+   */
+  accounts: RailEvidenceAccount[];
   caption: string;
   platformCaption?: string;
   videoUrl: string;
@@ -1684,6 +1690,22 @@ export async function publishBatchPostForMe(params: {
   externalId: string;
   onProviderPostCreated?: (providerPostId: string) => Promise<void>;
 }): Promise<BatchPublishResult> {
+  // The SECOND real-publish edge. This function does NOT go through
+  // `publishForAccount` (lib/posting/batch-publish.ts imports it directly), so
+  // the kill switch has to be repeated here — guarding only the provider seam
+  // would leave batch/Drive posting live. Checked before the body is built so
+  // a blocked attempt does no work.
+  assertRealPublishAllowed("publishBatchPostForMe");
+  // Rail guard, beside the kill switch and for the same reason. This module
+  // publishes off `providerAccountId` plus the PFM API key and never reads
+  // `accessToken`, so a partner-delivered (token-less) row would publish FOR
+  // REAL here — the one silent-publish vector in the codebase. Also before the
+  // body is built, so a refused attempt does no work.
+  assertApiRailForProviderAccountIds(
+    params.targets.map((t) => t.providerAccountId),
+    params.accounts,
+    "publishBatchPostForMe",
+  );
   const body = buildBatchPublishBody(
     params.targets,
     params.caption,

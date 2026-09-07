@@ -335,7 +335,27 @@ describe("CampaignDetailPage — the deal status control is page-level", () => {
     expect(within(status).getByRole("button", { name: "Deactivate" })).toBeTruthy();
   });
 
-  it("keeps the sentence that says deactivating is reversible", async () => {
+  /**
+   * ⛳⛳ THE SENTENCE MOVED, THE REASSURANCE DID NOT (owner, 2026-08-31, on a
+   * screenshot of this row: *"move this subtext into an i icon next to it or
+   * something instead of having this big paragraph out"*).
+   *
+   * This case used to pin the whole three-sentence paragraph on screen. The
+   * paragraph is gone, and the assertion is deliberately SPLIT rather than
+   * deleted, because the two halves have opposite rules:
+   *
+   *   1. "REVERSIBLE" MUST STAY VISIBLE. It is the answer to the hesitation
+   *      that "Deactivate" causes, and it is needed BEFORE the click, not
+   *      after. A screen showing a destructive-sounding button with the
+   *      calming half hidden behind a hover would be strictly worse than the
+   *      paragraph it replaced.
+   *   2. THE MECHANICS may hide. Planner rows, active surfaces and "earnings
+   *      are kept" are detail, so they are one deliberate interaction away in
+   *      `components/ui/InfoTip.tsx` — still pinned, exactly, just not
+   *      printed. Its trigger is a real <button>, so it is reachable by
+   *      keyboard and by tap, which a bare `title` never was.
+   */
+  it("keeps the word REVERSIBLE on screen, and the mechanics one click away", async () => {
     render(
       <ToastProvider>
         <CampaignDetailPage />
@@ -343,11 +363,16 @@ describe("CampaignDetailPage — the deal status control is page-level", () => {
     );
     await screen.findByRole("heading", { name: "Revenue Tracking" });
 
-    expect(
-      within(screen.getByTestId("deal-status-control")).getByText(
-        /Deactivating stops new daily planner rows and hides this UGC deal from active surfaces\. Earnings and past posts stay intact, and it is reversible\./,
-      ),
-    ).toBeTruthy();
+    const control = within(screen.getByTestId("deal-status-control"));
+    expect(control.getByTestId("deal-status-reassurance").textContent).toBe(
+      "Reversible",
+    );
+
+    fireEvent.click(control.getByTestId("deal-status-detail-trigger"));
+    const detail = await screen.findByTestId("deal-status-detail");
+    expect(detail.textContent).toMatch(
+      /Deactivating stops new daily planner rows and hides this UGC deal from active surfaces\. Earnings and past posts stay intact, and you can reactivate it anytime\./,
+    );
   });
 
   it("still asks for a confirm before deactivating, and never on the way back", async () => {

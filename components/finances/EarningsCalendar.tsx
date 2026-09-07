@@ -17,6 +17,7 @@ import {
   ChevronRight,
   DollarSign,
   Eye,
+  Scissors,
   TrendingUp,
   Video,
 } from "lucide-react";
@@ -43,19 +44,63 @@ import {
   type CalendarEarningRow,
   type EarningsCalendarModel,
 } from "@/lib/finances/earnings-calendar";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
-const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"] as const;
+/**
+ * ⚠️ KEYS, NOT COPY. English repeats two initials (S, T), so there are seven
+ * entries rather than five; `useEditorT` resolves each one, and outside
+ * `EditorLocaleProvider` it resolves to exactly the English it always was.
+ */
+const WEEKDAY_HEADERS = [
+  "calendar.weekday.sun",
+  "calendar.weekday.mon",
+  "calendar.weekday.tue",
+  "calendar.weekday.wed",
+  "calendar.weekday.thu",
+  "calendar.weekday.fri",
+  "calendar.weekday.sat",
+] as const;
 
 type EarningsTab = "calendar" | "trend";
-
-const EARNINGS_TABS = [
-  { value: "calendar" as const, label: "Calendar" },
-  { value: "trend" as const, label: "Over time" },
-];
 
 function fmtMoney(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
+
+/**
+ * ═══ ONE CALENDAR, TWO AUDIENCES ═══════════════════════════════════════════
+ * Owner, 2026-08-27: *"bring over the finance earnign claendar from creator
+ * side and adapt it to editors side earnings"*. The grid, the money tint, the
+ * pager and the highlight walk are IDENTICAL for both, so the component is
+ * shared and only the vocabulary and the creator-only tiles are switched here.
+ *
+ * ⚠️ THE ABSENT TILES ARE ABSENT, NOT BLANK. An editor has no view count and no
+ * top video: rendering those tiles as a dash would claim we measured something
+ * and got nothing. `showViewsToday` / `showTopVideo` remove them outright.
+ *
+ * One table, one switch. Spelling "is this the editor one?" a second time
+ * inside the JSX is exactly how a shared surface drifts apart.
+ */
+const CALENDAR_VARIANTS = {
+  creator: {
+    countIcon: Video,
+    countLabel: "calendar.stat.postsToday",
+    avgLabel: "calendar.stat.avgPerVideo",
+    dayCountKey: "calendar.dayCount.posts",
+    showViewsToday: true,
+    showTopVideo: true,
+  },
+  editor: {
+    countIcon: Scissors,
+    countLabel: "calendar.stat.jobsToday",
+    avgLabel: "calendar.stat.avgPerJob",
+    dayCountKey: "calendar.dayCount.jobs",
+    showViewsToday: false,
+    showTopVideo: false,
+  },
+} as const;
+
+export type EarningsCalendarVariant = keyof typeof CALENDAR_VARIANTS;
 
 export function EarningsCalendarView({
   model,
@@ -65,6 +110,7 @@ export function EarningsCalendarView({
   onPrev,
   onNext,
   overTime,
+  variant = "creator",
 }: {
   model: EarningsCalendarModel;
   month: string;
@@ -73,17 +119,25 @@ export function EarningsCalendarView({
   onPrev: () => void;
   onNext: () => void;
   overTime?: ReactNode;
+  /** "editor" swaps the vocabulary and drops the tiles an editor has no data for. */
+  variant?: EarningsCalendarVariant;
 }) {
+  const t = useEditorT("earnings");
   const maxDeal = model.byDeal[0]?.earnings ?? 0;
+  const v = CALENDAR_VARIANTS[variant];
   const { highlights: h, sidebar } = model;
   const [tab, setTab] = useState<EarningsTab>("calendar");
-  const isCalendar = tab === "calendar";
+  const isCalendar = tab === "calendar" || !overTime;
+  const earningsTabs = [
+    { value: "calendar" as const, label: t("calendar.tab.calendar") },
+    { value: "trend" as const, label: t("calendar.tab.overTime") },
+  ];
 
   const pager = (
-    <div className="flex items-center gap-1" role="group" aria-label="Month">
+    <div className="flex items-center gap-1" role="group" aria-label={t("calendar.pager.ariaLabel")}>
       <button
         type="button"
-        aria-label="Previous month"
+        aria-label={t("calendar.pager.prev")}
         disabled={!canPrev}
         onClick={onPrev}
         className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
@@ -95,7 +149,7 @@ export function EarningsCalendarView({
       </span>
       <button
         type="button"
-        aria-label="Next month"
+        aria-label={t("calendar.pager.next")}
         disabled={!canNext}
         onClick={onNext}
         className="inline-flex h-7 w-7 items-center justify-center rounded-md text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed disabled:opacity-30"
@@ -107,23 +161,31 @@ export function EarningsCalendarView({
 
   return (
     <ChartCard
-      title={isCalendar ? "Earnings calendar" : "Earnings over time"}
-      subtitle={
-        isCalendar
-          ? `Accrued per day · ${formatLocalMonthHeading(month)}`
-          : "Weekly earnings"
+      title={
+        isCalendar ? t("calendar.title") : t("calendar.overTime.title")
       }
+      /* The calendar carries no subtitle: the month pager in `action` already
+         names the period, so a second line only repeated it. */
+      subtitle={isCalendar ? undefined : t("calendar.overTime.subtitle")}
       icon={isCalendar ? Calendar : TrendingUp}
       accent="var(--chart-earnings)"
       height={isCalendar ? "auto" : 280}
       action={
-        <ChartCardTabs
-          options={EARNINGS_TABS}
-          value={tab}
-          onChange={setTab}
-          ariaLabel="Earnings view"
-          extra={isCalendar ? pager : undefined}
-        />
+        /* ⚠️ NO TAB TO NOWHERE. The "Over time" chart is supplied by the
+           caller; the editor surface has no weekly trend to hand over, and a
+           tab whose only content is an empty state is a dead control. Without
+           `overTime` the card is just the calendar and its month pager. */
+        overTime ? (
+          <ChartCardTabs
+            options={earningsTabs}
+            value={tab}
+            onChange={setTab}
+            ariaLabel={t("calendar.tabs.ariaLabel")}
+            extra={isCalendar ? pager : undefined}
+          />
+        ) : (
+          pager
+        )
       }
     >
       {isCalendar ? (
@@ -133,10 +195,10 @@ export function EarningsCalendarView({
             <div className="mb-1.5 grid grid-cols-7 gap-1.5">
               {WEEKDAY_HEADERS.map((d, i) => (
                 <div
-                  key={`${d}-${i}`}
+                  key={d + i}
                   className="text-center text-[10px] font-medium uppercase tracking-wide text-themed-dim"
                 >
-                  {d}
+                  {t(d)}
                 </div>
               ))}
             </div>
@@ -170,8 +232,11 @@ export function EarningsCalendarView({
                         {day.dayOfMonth}
                       </span>
                       {day.videoCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] text-themed-dim">
-                          <Video className="h-2.5 w-2.5" />
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] text-themed-dim"
+                          title={t(v.dayCountKey, { count: day.videoCount })}
+                        >
+                          <v.countIcon className="h-2.5 w-2.5" />
                           {day.videoCount}
                         </span>
                       )}
@@ -192,27 +257,25 @@ export function EarningsCalendarView({
                 );
               })}
             </div>
-            <p className="mt-3 text-label text-themed-dim">
-              Paid days use the money tint. Today has the primary ring. A missing
-              reading shows as a dash, not $0.
-            </p>
           </div>
 
           <div className="space-y-3">
-            <SidebarStat
-              meaning="performance"
-              icon={Eye}
-              label="Views today"
-              value={
-                sidebar.viewsToday == null
-                  ? "—"
-                  : formatViewCount(sidebar.viewsToday)
-              }
-            />
+            {v.showViewsToday && (
+              <SidebarStat
+                meaning="performance"
+                icon={Eye}
+                label={t("calendar.stat.viewsToday")}
+                value={
+                  sidebar.viewsToday == null
+                    ? "—"
+                    : formatViewCount(sidebar.viewsToday)
+                }
+              />
+            )}
             <SidebarStat
               meaning="content"
-              icon={Video}
-              label="Posts today"
+              icon={v.countIcon}
+              label={t(v.countLabel)}
               value={
                 sidebar.postsToday == null
                   ? "—"
@@ -222,7 +285,7 @@ export function EarningsCalendarView({
             <SidebarStat
               meaning="performance"
               icon={TrendingUp}
-              label="Avg / video"
+              label={t(v.avgLabel)}
               value={
                 sidebar.avgPerVideo == null
                   ? "—"
@@ -232,17 +295,19 @@ export function EarningsCalendarView({
             <SidebarStat
               meaning="money"
               icon={DollarSign}
-              label="This month"
+              label={t("calendar.stat.thisMonth")}
               value={
                 sidebar.thisMonth == null ? "—" : fmtMoney(sidebar.thisMonth)
               }
             />
 
             <div>
-              <p className="mb-2 text-label text-themed-dim">By UGC Deal</p>
+              <p className="mb-2 text-label text-themed-dim">
+                {t("calendar.byDeal.title")}
+              </p>
               {model.byDeal.length === 0 ? (
                 <p className="text-caption text-themed-muted">
-                  No deal earnings in this month.
+                  {t("calendar.byDeal.empty")}
                 </p>
               ) : (
                 <ul className="space-y-2">
@@ -271,52 +336,61 @@ export function EarningsCalendarView({
           </div>
         </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div
+        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+          v.showTopVideo ? "lg:grid-cols-4" : "lg:grid-cols-3"
+        }`}
+      >
         <HighlightBlock
-          label="Best day"
+          label={t("calendar.bestDay.label")}
           value={
             h.bestDay
               ? fmtMoney(h.bestDay.earnings)
-              : "No paid day yet"
+              : t("calendar.bestDay.empty")
           }
           hint={h.bestDay ? formatHighlightDate(h.bestDay.date) : undefined}
         />
         <HighlightBlock
-          label="Best week"
+          label={t("calendar.bestWeek.label")}
           value={
             h.bestWeek
               ? fmtMoney(h.bestWeek.earnings)
-              : "No 7-day stretch yet"
+              : t("calendar.bestWeek.empty")
           }
           hint={
             h.bestWeek
-              ? `${formatHighlightDate(h.bestWeek.start)} to ${formatHighlightDate(h.bestWeek.end)}`
-              : "Best 7 days in a row"
+              ? t("calendar.bestWeek.range", {
+                  start: formatHighlightDate(h.bestWeek.start),
+                  end: formatHighlightDate(h.bestWeek.end),
+                })
+              : t("calendar.bestWeek.hint")
           }
         />
         <HighlightBlock
-          label="Paid days"
+          label={t("calendar.paidDays.label")}
           value={`${h.paidDays.paid} / ${h.paidDays.elapsed}`}
-          hint="Paid days so far this month"
+          hint={t("calendar.paidDays.hint")}
         />
-        <HighlightBlock
-          label="Top video"
-          value={
-            h.topVideo
-              ? h.topVideo.views == null
-                ? "—"
-                : formatViewCount(h.topVideo.views)
-              : "No videos this month"
-          }
-          hint={h.topVideo ? h.topVideo.dealName : undefined}
-        />
+        {v.showTopVideo && (
+          <HighlightBlock
+            label={t("calendar.topVideo.label")}
+            value={
+              h.topVideo
+                ? h.topVideo.views == null
+                  ? "—"
+                  : formatViewCount(h.topVideo.views)
+                : t("calendar.topVideo.empty")
+            }
+            hint={h.topVideo ? h.topVideo.dealName : undefined}
+          />
+        )}
       </div>
         </div>
       ) : (
         overTime ?? (
           <ChartEmpty
-            message="No earnings in this window"
-            hint="Widen the range to reach older posts."
+            message={t("calendar.overTime.empty")}
+            hint={t("calendar.overTime.emptyHint")}
           />
         )
       )}
@@ -384,6 +458,7 @@ export function EarningsCalendar({
   campaignId?: string | null;
   overTime?: ReactNode;
 }) {
+  const t = useEditorT("earnings");
   const [month, setMonth] = useState(() => localMonthKey());
   const [model, setModel] = useState<EarningsCalendarModel | null>(null);
   const [error, setError] = useState("");
@@ -401,7 +476,7 @@ export function EarningsCalendar({
 
     fetch(`/api/finances?${params}`)
       .then((res) => {
-        if (!res.ok) throw new Error("Failed to load calendar");
+        if (!res.ok) throw new Error(t("calendar.error.loadFailed"));
         return res.json();
       })
       .then((data: {
@@ -428,13 +503,15 @@ export function EarningsCalendar({
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load calendar");
+        setError(
+          err instanceof Error ? err.message : t("calendar.error.loadFailed"),
+        );
       });
 
     return () => {
       cancelled = true;
     };
-  }, [month, campaignId, requestKey]);
+  }, [month, campaignId, requestKey, t]);
 
   if (error) {
     return (
@@ -449,7 +526,7 @@ export function EarningsCalendar({
       <Card
         className="skeleton-shimmer h-[28rem]"
         aria-busy="true"
-        aria-label="Loading earnings calendar"
+        aria-label={t("calendar.loading")}
       />
     );
   }

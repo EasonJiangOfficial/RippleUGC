@@ -28,7 +28,7 @@ import { invoiceToRenderData } from "@/lib/invoice/invoice-serialize";
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin("page:invoices");
   if (auth.error) return auth.error;
   const { id } = await params;
 
@@ -57,7 +57,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // Unreachable: assertPdfServable rejects a non-DRAFT row with a null s3Path.
     // Defensive belt-and-suspenders — never fall through to a live re-render.
     return NextResponse.json(
-      { error: "Invoice issuance is incomplete — the frozen PDF is not yet available." },
+      { error: "Invoice issuance is incomplete: the frozen PDF is not yet available." },
       { status: 409 },
     );
   }

@@ -283,4 +283,20 @@ async function postHandler(req: NextRequest) {
   );
 }
 
-export const POST = withJsonErrorBoundary("campaigns POST", postHandler);
+/**
+ * ⚠️ Wrapped in an arrow with a REQUIRED param, not exported directly.
+ *
+ * withJsonErrorBoundary returns `(req?: Request, ctx?: Ctx)` — an OPTIONAL
+ * first argument, because ~530 test call sites invoke handlers with no
+ * request. Next requires a route export whose first param is
+ * `Request | NextRequest`, so exporting the wrapper directly fails TS2344 in
+ * the generated `.next/dev/types` the moment the dev server compiles this
+ * route. This arrow restores the arity Next demands without changing the
+ * shared wrapper or the tests that rely on its tolerance.
+ *
+ * ⚠️ ALL 176 boundary-wrapped routes share this latent defect; it only
+ * surfaces for routes a dev server has actually compiled, which is why it
+ * appears at random. Fixing it properly at the wrapper is its own unit.
+ */
+const campaignsPost = withJsonErrorBoundary("campaigns POST", postHandler);
+export const POST = (req: NextRequest): Promise<NextResponse> => campaignsPost(req);

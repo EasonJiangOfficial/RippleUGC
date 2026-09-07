@@ -79,7 +79,7 @@ import {
   type VideoMirrorDb,
   type VideoMirrorReadDb,
 } from "@/lib/inspiration/video-mirror";
-import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { getWorkerConnection as getRedisConnection, getQueuePrefix } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -125,6 +125,7 @@ const videoMirrorWorker = new Worker<VideoMirrorJobData>(
   ),
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     // Raised from 2 to 4 (2026-07-26). The module doc justified 2 on peak
     // memory (2 × the MIRROR_MAX_BYTES cap) and CDN politeness, on the premise
     // that a job is bandwidth-bound. Measurement says otherwise: the median
@@ -219,6 +220,7 @@ const videoMirrorWarmWorker = new Worker<VideoMirrorJobData>(
   },
   {
     connection: getRedisConnection(),
+    prefix: getQueuePrefix(),
     concurrency: WARM_MIRROR_CONCURRENCY,
     limiter: WARM_MIRROR_LIMITER,
     stalledInterval: 5 * 60 * 1000,

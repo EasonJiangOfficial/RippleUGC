@@ -131,12 +131,12 @@ export const DEFAULT_VIDEO_CATEGORY: PortfolioVideoCategory = "NORMAL";
  * prefix before persisting.
  */
 export const assetRefSchema = z.object({
-  // TIGHTENED. This was `regex(/^portfolio-assets\//)` — a bare prefix test,
-  // which `portfolio-assets/../community-courses/<victim>/x.mp4` satisfies.
-  // Every org shares one bucket and this value ends up in
+  // TIGHTENED 2026-08-28. This was `regex(/^portfolio-assets\//)` — a bare
+  // prefix test, which `portfolio-assets/../community-courses/<victim>/x.mp4`
+  // satisfies. Every org shares one bucket and this value ends up in
   // `PortfolioAsset.storagePath` (and, via `customLogo`, in
   // `PortfolioBrand.logoPath`), both of which are later handed to
-  // `createSignedDownloadUrl`/`getPublicUrl` — so the check has to pin the
+  // `createSignedDownloadUrl`/`getPublicUrl` — so the prefix has to be the
   // WHOLE key, not its first segment. `isPortfolioAssetPath` pins the
   // remainder to exactly `<cuid2>.<ext>`; see lib/portfolio/asset-paths.ts for
   // the residual this does NOT close (the namespace is flat, so shape is not
