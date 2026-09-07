@@ -58,6 +58,8 @@ enum OrgType {
 }
 
 model User {
+  swelloCreatorMappings SwelloCreatorMapping[] @relation("SwelloCreatorOwner")
+  verifiedSwelloMappings SwelloCreatorMapping[] @relation("SwelloMappingVerifier")
   id                       String    @id @default(cuid())
   email                    String    @unique
   name                     String?
@@ -1376,6 +1378,7 @@ enum CampaignFulfilment {
 }
 
 model Campaign {
+  swelloCreatorMapping SwelloCreatorMapping?
   id          String  @id @default(cuid())
   userId      String
   name        String
@@ -1788,6 +1791,7 @@ enum Platform {
 }
 
 model ConnectedAccount {
+  swelloAccountMapping SwelloAccountMapping?
   id             String    @id @default(cuid())
   userId         String
   campaignId     String?
@@ -2167,6 +2171,7 @@ enum PublishHandoff {
 }
 
 model ScheduledPost {
+  swelloOperations SwelloOperation[]
   id              String     @id @default(cuid())
   userId          String
   campaignId      String?
@@ -10998,4 +11003,75 @@ model EditTask {
   // Bare status scan (system sweeps) + stale-claim sweep (CLAIMED + claimedAt).
   @@index([status])
   @@index([status, claimedAt])
+}
+
+/// Explicit operator-verified identity link. Names and usernames never authorize
+/// an account import. Disabled/revoked mappings are retained for reconciliation.
+model SwelloCreatorMapping {
+  lastSyncedAccountId Int?
+  id String @id @default(cuid())
+  remoteCreatorId Int @unique
+  lastSyncedAt DateTime?
+  creatorUserId String
+  campaignId String @unique
+  verifiedByUserId String
+  verifiedAt DateTime @default(now())
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  creator User @relation("SwelloCreatorOwner", fields: [creatorUserId], references: [id], onDelete: Restrict)
+  verifier User @relation("SwelloMappingVerifier", fields: [verifiedByUserId], references: [id], onDelete: Restrict)
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  accounts SwelloAccountMapping[]
+  @@index([creatorUserId])
+}
+
+/// Stable provider identity survives username changes and local disconnects.
+/// Deleting a ConnectedAccount keeps its mapping tombstone: sync never revives it.
+model SwelloAccountMapping {
+  operations SwelloOperation[]
+  id String @id @default(cuid())
+  remoteAccountId Int @unique
+  creatorMappingId String
+  connectedAccountId String? @unique
+  platform Platform
+  schedulable Boolean
+  unschedulableReason String?
+  observedAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  creatorMapping SwelloCreatorMapping @relation(fields: [creatorMappingId], references: [id], onDelete: Restrict)
+  connectedAccount ConnectedAccount? @relation(fields: [connectedAccountId], references: [id], onDelete: SetNull)
+  @@index([creatorMappingId])
+}
+
+/// Disabled integration journal. A receipt is not a credit debit or publication.
+/// Request bodies can contain private media URLs; never serialize this model to UI/logs.
+model SwelloOperation {
+  id String @id @default(cuid())
+  scheduledPostId String
+  accountMappingId String
+  action String
+  revision Int
+  requestHash String
+  requestBody Json
+  clientReference String @unique
+  idempotencyKey String @unique
+  remoteAccountId Int
+  state String @default("INTENT")
+  firstAttemptAt DateTime?
+  attemptToken String?
+  leaseExpiresAt DateTime?
+  remoteContentId Int?
+  remotePostId String?
+  receiptObservedAt DateTime?
+  receiptConfirmedAt DateTime?
+  refusalCode String?
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Restrict)
+  accountMapping SwelloAccountMapping @relation(fields: [accountMappingId], references: [id], onDelete: Restrict)
+  @@unique([scheduledPostId, accountMappingId, action, revision])
+  @@index([state, leaseExpiresAt])
 }

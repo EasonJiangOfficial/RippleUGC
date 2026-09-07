@@ -268,6 +268,7 @@ import cron from "node-cron";
 // every worker replica runs the same cron tick concurrently. `withCronLock`
 // ensures exactly one replica runs each tick across the whole deployment.
 import { withCronLock } from "@/lib/cron-lock";
+import { runSwelloAccountSync } from "@/lib/swello/account-sync";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
 import { heartbeatMonitorService, runHeartbeatMonitor } from "@/lib/alerts/heartbeat-monitor";
 import type { ServiceName } from "@/lib/worker-heartbeat";
@@ -4215,6 +4216,23 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
     }
   });
 });
+
+// Account import only. This never switches the publishing rail or writes Sheets.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("swello-account-sync", 5 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const result = await runSwelloAccountSync();
+      const message = "skipped" in result
+        ? `Skipped: ${result.skipped}; no Swello requests`
+        : `${Object.values(result.counts).reduce<number>((sum, n) => sum + (n ?? 0), 0)} accounts checked${result.capped ? "; remaining work deferred" : ""}`;
+      await heartbeat("swello-account-sync", "ok", message, Date.now() - start);
+    } catch (error) {
+      await heartbeat("swello-account-sync", "error", "Swello account import failed", Date.now() - start);
+      throw error;
+    }
+  });
+}, { name: "swello-account-sync" });
 
 // Each deployed service samples its own cgroup. Shared queue/database pressure
 // is sampled only by housekeeping; the stable service lock spans rolling deploys.

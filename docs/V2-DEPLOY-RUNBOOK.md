@@ -1,10 +1,10 @@
 # V2 DEPLOY RUNBOOK
 
-**Current snapshot — 2026-09-07 09:31:05 UTC:** V2 has launched. The
-onboarding rollout receipt adds one migration after the deployed Facebook rollout. A read-only query through the
+**Current snapshot — 2026-09-07 13:48:40 UTC:** V2 has launched. The
+Swello foundation adds three additive migrations after the deployed onboarding receipt. A read-only query through the
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
-records: **153** directories, **152 applied**, **1 pending**, **0 unresolved**.
+records: **156** directories, **153 applied**, **3 pending**, **0 unresolved**.
 The exact pending name and scope are in §1. This is a pre-deploy snapshot;
 read back migration completion and exact application/worker deployments after
 shipping. No migration or account write was performed to produce this snapshot.
@@ -102,8 +102,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-07 09:31:05 UTC this tree carries 153 migration
-   directories and 1 pending** (the figures §1 states, and the two
+   both move. **As of 2026-09-07 13:48:40 UTC this tree carries 156 migration
+   directories and 3 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -112,7 +112,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** (1 as of 2026-09-07 09:31:05 UTC).
+2. **The current pending migrations in §1** (3 as of 2026-09-07 13:48:40 UTC).
    Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -343,7 +343,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (153 dirs / 1 pending at 2026-09-07 09:31:05 UTC;
+      live query (156 dirs / 3 pending at 2026-09-07 13:48:40 UTC;
       recheck after deployment), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] **BOTH** warmup-drop folders still carry NO DDL (they are
@@ -401,25 +401,34 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-07 09:31:05 UTC
+### Current production snapshot — 2026-09-07 13:48:40 UTC
 
-`prisma/migrations/` has **153** migration directories in this branch. The verified
-main baseline has all 152 of its directories applied successfully.
-**1 is pending**, in Prisma's filesystem/lexical apply order:
+`prisma/migrations/` has **156** migration directories in this branch. The verified
+main baseline has all 153 of its directories applied successfully.
+**3 are pending**, in Prisma's filesystem/lexical apply order:
 
 ```
-20260907154000_roadmap_rollout_seen
+20260907152000_swello_account_mappings
+20260907170000_swello_operation_journal
+20260907171000_swello_account_sync_cursor
 ```
 
-This migration adds nullable `User.roadmapRolloutSeenOfferAt`, the offer timestamp
-whose roadmap was shown after the creator chose trial or a paid plan. It is a
-presentation receipt and does not reset completion, lesson progress, or dismissal.
-Apply before promoting the new application, whose user selectors read this field.
+These add verified creator/account mappings, a durable operation journal and an
+account import cursor. New tables enable RLS and revoke anonymous/authenticated
+access inline. They do not switch publishing from Sheets, charge credits, or
+enable Swello. Keep provider flags disabled until authenticated contract and
+pilot checks pass. Apply before the new application/worker selectors are used.
 
-The read-only comparison at 2026-09-07 09:31:05 UTC migration readback confirmed all 152 baseline names
-successfully applied and zero unresolved failures. Facebook sync state was read
-back as JSONB after its migration completed at 08:34:48 UTC. Other branches may
-add further migrations; re-run §6's full comparison at integration and deployment.
+The read-only comparison at 2026-09-07 13:48:40 UTC found all 153 baseline names
+in the successful, non-rolled-back history and zero unresolved failures. The
+full historical ledger contains 361 successful names; that is not the number
+of directories in this checkout. Five older migration file checksums differ
+from their recorded history: `20260809140000_discord_user_link`,
+`20260820180000_editor_workflow_and_identity`, `20260822120000_batch_operation`,
+`20260822130000_discord_member_provisioning`, and
+`20260902120000_public_creator_yt_channel_id`. These predate this change; do not
+rewrite their history or replay them. Pin and verify the three new checksums
+and exact pending set before deployment, then read back completion.
 
 ### Historical migration repairs and pre-launch snapshots
 

@@ -253,6 +253,7 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "stripe-reconciliation": "housekeeping",
   "health-alert-digest": "housekeeping",
   "capacity-check": "housekeeping",
+  "swello-account-sync": "housekeeping",
   "runtime-capacity-scheduler": "housekeeping",
   "runtime-capacity-inspiration": "enrich",
   "heartbeat-monitor-scheduler": "housekeeping",

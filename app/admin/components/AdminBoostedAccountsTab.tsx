@@ -40,6 +40,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Link2, RefreshCw, Unlink } from "lucide-react";
 import { Card } from "@/components/shadcn/card";
+import AdminSwelloMapping from "./AdminSwelloMapping";
 import {
   PARTNER_HANDLE_PLATFORMS,
   PARTNER_PROVIDER,
@@ -832,6 +833,7 @@ export default function AdminBoostedAccountsTab() {
           ) : null}
         </Card>
       )}
+      {selectedCampaignId ? <AdminSwelloMapping key={selectedCampaignId} campaignId={selectedCampaignId} /> : null}
     </div>
   );
 }
