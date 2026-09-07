@@ -483,7 +483,7 @@ export default function Testimonials() {
       </svg>
 
       <div
-        className="relative flex min-h-[110svh] flex-col justify-center gap-10 py-20 md:gap-14 md:py-28"
+        className="relative flex min-h-[110vh] supports-[height:1svh]:min-h-[110svh] flex-col justify-center gap-10 py-20 md:gap-14 md:py-28"
         style={{ zIndex: 2, pointerEvents: "auto" }}
       >
         {/* ⬅️ THE EYEBROW AND THE SUB LINE ARE GONE, and so is the two column

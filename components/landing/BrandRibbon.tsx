@@ -530,6 +530,7 @@ export default function BrandRibbon() {
     <section
       ref={trackRef}
       data-brand-ribbon=""
+      data-reduced-motion={reduced ? "" : undefined}
       className="relative w-full"
       /* ⚠️ THE SECTION ITSELF IS TRANSPARENT AND THE BLUE IS ON THE FRAME. The
          negative margin makes this box overlap the tail of the section above,
@@ -542,7 +543,7 @@ export default function BrandRibbon() {
     >
       <div
         ref={frameRef}
-        className="sticky top-[var(--nav-height)] h-[calc(100svh-var(--nav-height))] w-full overflow-hidden"
+        className="sticky top-[var(--nav-height)] h-[calc(100vh-var(--nav-height))] supports-[height:1svh]:h-[calc(100svh-var(--nav-height))] w-full overflow-hidden"
         /* ⚠️ ONE BLUE, SHARED. The section above ends by flooding the viewport
            with the same International Klein Blue, so the two read as a single
            continuous ground and any drift between them is a seam across the
@@ -683,7 +684,7 @@ export default function BrandRibbon() {
                 ref={frontCanvasRef}
                 aria-hidden="true"
                 data-ribbon-front=""
-                className="pointer-events-none fixed inset-x-0 top-[var(--nav-height)] z-[41] h-[calc(100svh-var(--nav-height))] w-full transition-opacity duration-500"
+                className="pointer-events-none fixed inset-x-0 top-[var(--nav-height)] z-[41] h-[calc(100vh-var(--nav-height))] supports-[height:1svh]:h-[calc(100svh-var(--nav-height))] w-full transition-opacity duration-500"
                 style={{ opacity: glReady && frontPinned ? 1 : 0, willChange: "opacity" }}
               />,
               document.body,

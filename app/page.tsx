@@ -6,12 +6,9 @@
  * server-rendered to be indexed, and it reads the CSP nonce from request
  * headers.
  *
- * That nonce read used to live in the ROOT LAYOUT, where `headers()` opted
- * every route in the app into dynamic rendering — a build measured 794 routes
- * dynamic against exactly 1 static, including `/terms` and `/privacy`, which
- * fetch nothing. It also silently defeated `export const revalidate = 300` on
- * `app/portfolio/[slug]`. Keeping it here confines the dynamic cost to the one
- * page that actually needs the markup.
+ * The root layout waits for a request because the site's nonce-based CSP
+ * requires dynamically rendered HTML on every page. ProductJsonLd also reads
+ * that request nonce to authorize its own inline structured-data script.
  */
 import LandingClient from "./LandingClient";
 import { ProductJsonLd } from "@/components/seo/ProductJsonLd";

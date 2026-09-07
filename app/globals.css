@@ -2876,8 +2876,8 @@
    rule wins. Keep it that way. */
 /* ═══ THE LANDING ON A BROWSER WITHOUT `svh` ════════════════════════════════
  *
- * Reported 2026-09-07: desktop visitors in the Philippines got a WHITE PAGE on
- * the landing. Server was clean — 1701 x 200, zero 5xx, and zero reports on
+ * Reported 2026-09-07: desktop visitors in multiple countries got a WHITE PAGE
+ * on the landing. Server was clean — 1701 x 200, zero 5xx, and zero reports on
  * `/api/client-errors`, so nothing was throwing. Nothing was throwing because
  * this is a CSS failure, not a JS one.
  *
@@ -2904,7 +2904,7 @@
  * a plain inline one.
  */
 @supports not (height: 1svh) {
-  /* Tailwind arbitrary utilities, one per distinct pattern on the landing. */
+  /* Legacy viewport fallbacks. */
   .h-\[calc\(100svh-var\(--nav-height\)\)\] {
     height: calc(100vh - var(--nav-height));
   }
@@ -2917,15 +2917,45 @@
   .pb-\[6svh\] { padding-bottom: 6vh; }
   .pb-\[5svh\] { padding-bottom: 5vh; }
 
-  /* The stages whose height is an inline style. */
+  /* Inline dimensions need stylesheet fallbacks because an old browser drops
+     the entire declaration when it encounters svh. */
   [data-word-stack-stage],
   [data-landing-vh-pane] {
     height: calc(100vh - var(--nav-height)) !important;
   }
-  /* Scroll tracks measured in viewport multiples. */
-  [data-landing-vh-track] { height: 400vh !important; }
-  [data-brand-ribbon] { height: 300vh !important; }
-  [data-landing-vh-section] { min-height: calc(100vh - var(--nav-height)); }
+  [data-brand-ribbon] {
+    height: 300vh !important;
+    margin-top: calc(var(--nav-height) - 100vh) !important;
+  }
+  [data-brand-ribbon][data-reduced-motion] {
+    height: 100vh !important;
+    margin-top: 0 !important;
+  }
+  [data-landing-vh-section] {
+    height: 720vh !important;
+    margin-top: calc(var(--nav-height) - 100vh) !important;
+  }
+  [data-landing-vh-section][data-static-frame] {
+    height: calc(100vh - var(--nav-height)) !important;
+    margin-top: 0 !important;
+  }
+  [data-statement-progress] { height: 360vh !important; }
+  [data-landing-vh-track] {
+    height: 1100vh !important;
+    margin-top: calc(var(--nav-height) - 100vh) !important;
+  }
+  [data-landing-anchor][data-viewport-anchor] {
+    top: calc(var(--landing-anchor-vh) + max(var(--nav-height), 68px)) !important;
+  }
+  [data-feature-cards]:not([data-pinned]) {
+    margin-top: calc(var(--nav-height) - 190vh) !important;
+  }
+  [data-feature-cards-track][data-measured] {
+    height: calc(var(--feature-stage-height) + 85vh) !important;
+  }
+  [data-earnings-stage] {
+    min-height: calc(100vh - 56px - var(--kb-inset, 0px)) !important;
+  }
 }
 
 :where(:not(input, textarea, select, [contenteditable])):focus-visible {

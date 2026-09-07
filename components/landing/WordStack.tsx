@@ -140,11 +140,14 @@ function InterludeAnchors() {
           key={a.id}
           id={a.id}
           data-landing-anchor
+          data-viewport-anchor
           aria-hidden="true"
           className="pointer-events-none absolute start-0 block h-0 w-0"
           style={{
+            "--landing-anchor-vh":
+              interludeAnchorVh(a.interlude, a.q).toFixed(3) + "vh",
             top: `calc(${interludeAnchorVh(a.interlude, a.q).toFixed(3)}svh + max(var(--nav-height), 68px))`,
-          }}
+          } as React.CSSProperties}
         />
       ))}
     </>
@@ -498,7 +501,7 @@ export function WordStack() {
           style={{ height: "calc(100svh - var(--nav-height))" }}
         >
           <div
-            className="relative h-[40svh] w-full shrink-0 md:h-full md:w-1/2"
+            className="relative h-[40vh] supports-[height:1svh]:h-[40svh] w-full shrink-0 md:h-full md:supports-[height:1svh]:h-full md:w-1/2"
             style={{ background: PAPER }}
           >
             {/* A frozen MotionValue: the scenes take one, and at a fixed value
@@ -508,7 +511,7 @@ export function WordStack() {
               container — see the notes there. Sharing the shape is what stops
               the two drifting until one of them is the broken one. */}
           <div
-            className="relative flex w-full flex-1 items-end pb-[5svh] pe-5 ps-5 md:h-full md:w-1/2 md:pb-[6svh] md:pe-10 md:ps-10"
+            className="relative flex w-full flex-1 items-end pb-[5vh] supports-[height:1svh]:pb-[5svh] pe-5 ps-5 md:h-full md:w-1/2 md:pb-[6vh] md:supports-[height:1svh]:pb-[6svh] md:pe-10 md:ps-10"
             style={{ background: PANEL }}
           >
             <h2 id="word-stack-heading" className="sr-only">
@@ -559,7 +562,7 @@ export function WordStack() {
         {WORD_STACK_INTERLUDES.map(({ key }, k) => (
           <div
             key={key}
-            className="relative py-[18svh]"
+            className="relative py-[18vh] supports-[height:1svh]:py-[18svh]"
             style={{ background: "var(--loud)", color: "var(--loud-text)" }}
           >
             {/* The same nav anchors as the animated branch, but this branch has
@@ -676,7 +679,7 @@ export function WordStack() {
                  left section with the animations and stuff"* — so this half
                  alone is allowed an inset, which `SceneLayer` carries. ── */}
           <motion.div
-            className="relative z-0 h-[40svh] w-full shrink-0 md:h-full md:w-[var(--seam-white)]"
+            className="relative z-0 h-[40vh] supports-[height:1svh]:h-[40svh] w-full shrink-0 md:h-full md:supports-[height:1svh]:h-full md:w-[var(--seam-white)]"
             /* The white runs to `x + amplitude`, UNDER the crest band, so the
                crest's troughs show white and never a strip of nothing. Owner:
                *"it looks like just two bumps… the trough is filled in"*. */
@@ -831,7 +834,7 @@ export function WordStack() {
                ⛔ THE QUERY CONTAINER IS THE `<ol>`, NOT THIS PANEL — see the
                note there. `cqw` must measure the box the words are SET in, and
                below `md` that box is narrower than the panel. */
-            className="relative z-20 flex w-full flex-1 items-end pb-[5svh] pe-5 ps-5 md:h-full md:w-[var(--seam-panel)] md:pb-[6svh] md:pe-10 md:ps-10"
+            className="relative z-20 flex w-full flex-1 items-end pb-[5vh] supports-[height:1svh]:pb-[5svh] pe-5 ps-5 md:h-full md:w-[var(--seam-panel)] md:pb-[6vh] md:supports-[height:1svh]:pb-[6svh] md:pe-10 md:ps-10"
             /* The panel starts at `x + amplitude`, behind the crest's troughs
                (see WORD_STACK_SEAM): the blue's visible left edge is the crest
                drawn by `FloodLayer`, never this box's straight edge. */
@@ -1310,5 +1313,3 @@ function FloodLayer({ progress: flood }: FloodRendererProps) {
     </>
   );
 }
-
-

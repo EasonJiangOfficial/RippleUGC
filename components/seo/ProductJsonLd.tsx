@@ -6,17 +6,10 @@ import { MONTHLY_LIST_PRICE } from "@/lib/pricing-display";
  *
  * ⚠️ THIS MUST NOT BE RENDERED FROM THE ROOT LAYOUT.
  *
- * It reads the CSP nonce from the request headers, and `headers()` opts its
- * whole render tree into dynamic rendering. In the root layout that is EVERY
- * route: a build measured 794 routes `ƒ Dynamic` against exactly 1 `○ Static`,
- * including `/terms` and `/privacy`, which fetch nothing at all. It also
- * silently defeated `export const revalidate = 300` on `app/portfolio/[slug]`
- * and left the `revalidatePath()` call in lib/marketplace/profile.ts inert,
- * because nothing was ever cached for it to invalidate.
- *
- * Mount it ONLY on public marketing pages that are dynamic anyway. Describing
- * the product on `/dashboard` was wrong for SEO regardless — this markup
- * belongs on the pages a search engine indexes.
+ * Keep this product markup on public marketing pages for SEO. The root
+ * layout separately waits for each request because the site's nonce-based CSP
+ * requires request-time rendering on every page, including client-only shells.
+ * Moving this component must never remove that shared security requirement.
  *
  * The nonce is required because the CSP uses `script-src 'strict-dynamic'`,
  * which blocks an inline script that does not carry it.

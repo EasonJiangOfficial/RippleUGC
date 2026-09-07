@@ -36,7 +36,8 @@ describe("hall of fame — the section is the two-column grid itself", () => {
     const section = hof.match(/<section[\s\S]*?>/)?.[0] ?? "";
     expect(section).toContain("md:grid");
     expect(section).toContain("md:grid-cols-2");
-    expect(section).toContain("md:min-h-[100svh]");
+    expect(section).toContain("md:min-h-[100vh]");
+    expect(section).toContain("md:supports-[height:1svh]:min-h-[100svh]");
     expect(section).toContain("w-full");
   });
 
@@ -57,9 +58,11 @@ describe("hall of fame — the section is the two-column grid itself", () => {
     expect(col).not.toMatch(/max-w-|rounded|inset-|border/);
     // It fills the column it is given: full width, and the section's height.
     expect(col).toContain("w-full");
-    expect(col).toContain("md:min-h-[100svh]");
+    expect(col).toContain("md:min-h-[100vh]");
+    expect(col).toContain("md:supports-[height:1svh]:min-h-[100svh]");
     // Below md it is still full-bleed, ~70svh tall, with the copy after it.
-    expect(col).toContain("h-[70svh]");
+    expect(col).toContain("h-[70vh]");
+    expect(col).toContain("supports-[height:1svh]:h-[70svh]");
   });
 
   it("floods the column with the canvas, edge to edge and top to bottom", () => {

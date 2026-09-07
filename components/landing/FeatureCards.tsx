@@ -797,6 +797,8 @@ export default function FeatureCards({
          `overflowX: clip` keeps the horizontal safety without turning this
          element into a scroll container, which is what `hidden` would do. */
       className="relative w-full"
+      data-feature-cards=""
+      data-pinned={pinned ? "" : undefined}
       style={{
         /* ⚠️ TRANSPARENT, NOT `#FFFFFF`, AND NOTHING CHANGES VISUALLY.
            `UnderwaterGrid` owns the white ground for both white sections, and
@@ -897,12 +899,15 @@ export default function FeatureCards({
           `z-index`, and adding one is how this breaks next time. */}
       <div
         ref={trackRef}
+        data-feature-cards-track=""
+        data-measured={!pinned && stageHeight !== 0 ? "" : undefined}
         style={{
+          "--feature-stage-height": stageHeight + "px",
           height:
             pinned || stageHeight === 0
               ? undefined
               : `calc(${stageHeight}px + ${STAGE_HOLD_SVH}svh)`,
-        }}
+        } as React.CSSProperties}
       >
         <div
           ref={stageRef}

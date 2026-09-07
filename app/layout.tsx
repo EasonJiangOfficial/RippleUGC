@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import localFont from "next/font/local";
 import { AuthProvider } from "@/components/providers/AuthProvider";
@@ -105,6 +106,12 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  // Middleware issues a fresh nonce-based CSP for every document request.
+  // Prerendered HTML has no request nonce, so strict-dynamic blocks Next's
+  // scripts and client-gated pages stay blank. Render every page at request
+  // time so Next stamps its scripts with the nonce from the forwarded CSP.
+  await connection();
+
   return (
     <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} ${scriptAccent.variable}`} suppressHydrationWarning>
       <body className={`${inter.variable} ${jetbrainsMono.variable} ${displaySerif.variable} ${pixelSerif.variable} ${scriptAccent.variable} antialiased`} suppressHydrationWarning>

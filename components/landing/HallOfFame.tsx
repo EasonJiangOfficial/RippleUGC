@@ -58,7 +58,7 @@ export default function HallOfFame() {
     <section
       data-hall-of-fame=""
       aria-labelledby="hall-of-fame-heading"
-      className="relative w-full text-[var(--landing-ink)] md:grid md:min-h-[100svh] md:grid-cols-2"
+      className="relative w-full text-[var(--landing-ink)] md:grid md:min-h-[100vh] md:supports-[height:1svh]:min-h-[100svh] md:grid-cols-2"
       style={{ background: PAPER }}
     >
       {/* ── The field: the whole start half, edge to edge ─────────────
@@ -66,7 +66,7 @@ export default function HallOfFame() {
           the grid's first `1fr` and nothing may inset it. */}
       <div
         data-hall-of-fame-field-col=""
-        className="relative h-[70svh] w-full md:h-auto md:min-h-[100svh]"
+        className="relative h-[70vh] supports-[height:1svh]:h-[70svh] w-full md:h-auto md:supports-[height:1svh]:h-auto md:min-h-[100vh] md:supports-[height:1svh]:min-h-[100svh]"
       >
         <div className="absolute inset-0">
           <HallOfFameField label={t("hallOfFame.fieldLabel")} />
