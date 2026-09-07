@@ -133,7 +133,8 @@ describe("the Hindi is actually Hindi", () => {
     // the Discord server, the PayPal login and the IRS site are all in English.
     expect(hiWorkspace["become.heading.approved"]).toContain("Ripple");
     expect(hiWorkspace["onboarding.discord.title"]).toContain("Discord");
-    expect(hiEarnings["payout.email.label"]).toContain("PayPal");
+    expect(hiEarnings["payout.email.label"].replace("{method}", "PayPal")).toContain("PayPal");
+    expect(hiEarnings["payout.email.label"].replace("{method}", "Wise")).toContain("Wise");
     expect(hiMarketplace["deliver.formats"]).toContain("MP4");
   });
 });

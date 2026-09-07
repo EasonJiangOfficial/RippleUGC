@@ -25,15 +25,18 @@ import { useEditorT } from "@/lib/i18n/useEditorLocale";
 
 export function EditorPayoutDestinationCard({
   masked,
+  payoutMethod = "PAYPAL",
   onChanged,
   onBanner,
 }: {
   /** `summary.paypalEmailMasked` — MASKED, never the real address. */
   masked: string | null;
+  payoutMethod?: "PAYPAL" | "WISE";
   onChanged: () => Promise<void>;
   onBanner: (message: string) => void;
 }) {
   const t = useEditorT("earnings");
+  const [selectedMethod, setSelectedMethod] = useState(payoutMethod);
   const [editing, setEditing] = useState(false);
   const [emailInput, setEmailInput] = useState("");
   const [saving, setSaving] = useState(false);
@@ -46,7 +49,7 @@ export function EditorPayoutDestinationCard({
       const res = await fetch("/api/editor/payout-account", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paypalEmail: emailInput.trim() }),
+        body: JSON.stringify({ payoutMethod: selectedMethod, payoutEmail: emailInput.trim() }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -75,11 +78,12 @@ export function EditorPayoutDestinationCard({
       {masked && !editing ? (
         <div className="flex flex-wrap items-center gap-3">
           <span className="rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 py-1.5 text-sm text-themed">
-            {masked}
+            {payoutMethod === "WISE" ? "Wise" : "PayPal"} · <span>{masked}</span>
           </span>
           <button
             type="button"
             onClick={() => {
+              setSelectedMethod(payoutMethod);
               setEditing(true);
               setEmailInput("");
             }}
@@ -90,12 +94,21 @@ export function EditorPayoutDestinationCard({
         </div>
       ) : (
         <form onSubmit={saveDestination} className="flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[240px]">
+          <div className="w-full">
+            <label htmlFor="editor-payout-method" className="mb-1 block text-xs font-medium text-themed-muted">{t("payout.method.label")}</label>
+            <select id="editor-payout-method" value={selectedMethod} disabled={saving} onChange={e => setSelectedMethod(e.target.value as "PAYPAL" | "WISE")} className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed">
+              {/* i18n-exempt: PayPal is the provider brand name. */}
+              <option value="PAYPAL">PayPal</option>
+              {/* i18n-exempt: Wise is the provider brand name. */}
+              <option value="WISE">Wise</option>
+            </select>
+          </div>
+          <div className="w-full min-w-0 basis-full">
             <label
               htmlFor="editor-paypal-email"
               className="mb-1 block text-xs font-medium text-themed-muted"
             >
-              {t("payout.email.label")}
+              {t("payout.email.label", { method: selectedMethod === "WISE" ? "Wise" : "PayPal" })}
             </label>
             <input
               id="editor-paypal-email"
@@ -111,6 +124,7 @@ export function EditorPayoutDestinationCard({
               // i18n-exempt: a sample ADDRESS, not copy.
               placeholder="you@example.com"
               required
+              disabled={saving}
               className="h-10 w-full rounded-lg border border-themed bg-[var(--surface-secondary)] px-3 text-sm text-themed"
             />
           </div>

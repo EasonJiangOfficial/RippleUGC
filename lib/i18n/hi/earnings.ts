@@ -3,7 +3,7 @@
  * `lib/i18n/en/earnings.ts`; the English file stays the source of truth for
  * which keys exist.
  *
- * ⛔ Never translated, and so never touched here: Ripple, PayPal, Stripe,
+ * ⛔ Never translated, and so never touched here: Ripple, Wise / PayPal, Stripe,
  * Discord, the IRS, W-9, W-8BEN and W-8BEN-E, currency codes, money amounts and
  * file-format names.
  *
@@ -33,7 +33,7 @@ export const earnings = {
   "withdraw.requesting": "माँगा जा रहा है",
   // ⛔ Never "your money is on its way": a person pays by hand, when they get to it.
   "withdraw.notInstant":
-    "माँगने से पैसा नहीं भेजा जाता। कोई व्यक्ति आपके PayPal पर हाथ से पेमेंट करता है और उसे पूरा मार्क करता है।",
+    "माँगने से पैसा नहीं भेजा जाता। कोई व्यक्ति आपके Wise / PayPal पर हाथ से पेमेंट करता है और उसे पूरा मार्क करता है।",
   "withdraw.banner.requested":
     "${amount} माँग लिया गया। Ripple से आपको पेमेंट करने के लिए कह दिया गया है। पेमेंट {masked} पर हाथ से की जाएगी, इसलिए यह तुरंत नहीं होती।",
   "withdraw.error.requestFailed": "वह अनुरोध भेजा नहीं जा सका",
@@ -59,7 +59,8 @@ export const earnings = {
   // ═══ WHERE THE MONEY GOES (EditorPayoutDestinationCard) ══════════════════
   "payout.title": "पेमेंट कहाँ आएगी",
   "payout.change": "बदलें",
-  "payout.email.label": "आपका PayPal ईमेल",
+  "payout.method.label": "भुगतान का तरीका",
+  "payout.email.label": "आपका {method} ईमेल",
   "payout.save": "सेव करें",
   "payout.saving": "सेव हो रहा है",
   "payout.cancel": "रद्द करें",
@@ -84,7 +85,7 @@ export const earnings = {
   "tax.why":
     "आपकी पहली पेमेंट से पहले एक साइन किया हुआ फ़ॉर्म फ़ाइल पर होना ज़रूरी है, बाद में नहीं। US के बाहर वह फ़ॉर्म W-8BEN है: यह बताता है कि आप US व्यक्ति नहीं हैं, यह कभी IRS को नहीं भेजा जाता, और Ripple बस इसे अपने पास रखता है।",
   "tax.needDestination":
-    "पहले अपना PayPal ईमेल जोड़ें: टैक्स का सवाल पेमेंट कहाँ आएगी, यह तय करने का ही हिस्सा है।",
+    "पहले अपना Wise / PayPal ईमेल जोड़ें: टैक्स का सवाल पेमेंट कहाँ आएगी, यह तय करने का ही हिस्सा है।",
   "tax.usPerson.question": "क्या आप US व्यक्ति हैं?",
   "tax.usPerson.hint": "(US नागरिक, US निवासी, या US कंपनी)",
   "tax.usPerson.yes": "US व्यक्ति",

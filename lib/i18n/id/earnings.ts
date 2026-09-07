@@ -6,7 +6,7 @@
  * renders OUTSIDE `EditorLocaleProvider` and therefore stays English. These
  * translations only ever show to an editor under /editor.
  *
- * ⛔ NEVER TRANSLATED: Ripple, PayPal, Stripe, Discord, the IRS, W-9, W-8BEN
+ * ⛔ NEVER TRANSLATED: Ripple, Wise / PayPal, Stripe, Discord, the IRS, W-9, W-8BEN
  * and W-8BEN-E, currency codes, money amounts, file-format names, and every
  * string the SERVER sends already written. "US person" is the term of art on
  * the IRS form the editor is about to sign, so it stays in English here too:
@@ -36,7 +36,7 @@ export const earnings = {
   // ⛔ NEVER "uang Anda sedang dikirim". Requesting emails the owner; a person
   // pays by hand, whenever they get to it.
   "withdraw.notInstant":
-    "Mengajukan tidak langsung mengirim uang. Seseorang membayar PayPal Anda secara manual lalu menandainya selesai.",
+    "Mengajukan tidak langsung mengirim uang. Seseorang membayar Wise / PayPal Anda secara manual lalu menandainya selesai.",
   "withdraw.banner.requested":
     "Diajukan ${amount}. Ripple sudah diminta membayar Anda. Pembayaran ke {masked} dilakukan manual, jadi tidak instan.",
   "withdraw.error.requestFailed": "Tidak bisa mengirim permintaan itu",
@@ -63,7 +63,8 @@ export const earnings = {
   // ═══ WHERE THE MONEY GOES (EditorPayoutDestinationCard) ══════════════════
   "payout.title": "Ke mana Anda dibayar",
   "payout.change": "Ubah",
-  "payout.email.label": "Email PayPal Anda",
+  "payout.method.label": "Metode pembayaran",
+  "payout.email.label": "Email {method} Anda",
   "payout.save": "Simpan",
   "payout.saving": "Menyimpan",
   "payout.cancel": "Batal",
@@ -90,7 +91,7 @@ export const earnings = {
   "tax.why":
     "Satu formulir bertanda tangan harus tersimpan sebelum pembayaran pertama Anda, bukan sesudahnya. Di luar AS formulir itu adalah W-8BEN: isinya menyatakan Anda bukan US person, tidak pernah dikirim ke IRS, dan Ripple hanya menyimpannya.",
   "tax.needDestination":
-    "Tambahkan email PayPal Anda dulu: pertanyaan pajak adalah bagian dari mengatur ke mana Anda dibayar.",
+    "Tambahkan email Wise / PayPal Anda dulu: pertanyaan pajak adalah bagian dari mengatur ke mana Anda dibayar.",
   "tax.usPerson.question": "Apakah Anda US person?",
   "tax.usPerson.hint": "(warga negara AS, penduduk AS, atau perusahaan AS)",
   "tax.usPerson.yes": "US person",

@@ -5,12 +5,10 @@
  * Owner, 2026-08-09, verbatim: *"dont make it automatically then just have it
  * send a notification to my email, have them input their paypal email though"*.
  *
- * So the destination is ONE PayPal email address. There is no rail choice on
- * the editor-facing model: `EditorPayoutRail = "WISE" | "PAYPAL"` still exists
- * in `lib/editor/payout.ts` for whenever automatic payouts are switched on, and
- * that file is untouched — but the thing the owner asked an editor to type is a
- * PayPal email, and offering a second rail nobody will pay over would be a
- * choice that misleads.
+ * Current owner ruling, 2026-09-07: editors choose Wise or PayPal and enter
+ * an email for that provider. Existing PayPal-named helpers and encrypted
+ * columns remain compatibility names for this shared email shape. Saving a
+ * destination never enables automatic sending.
  *
  * ═══ ⚠️ THIS VALUE IS PII *AND* A MONEY DESTINATION ════════════════════════
  * Two different failure modes, and they need two different defences:
@@ -50,6 +48,8 @@
  */
 export const EDITOR_PAYOUT_FORBIDDEN_RESPONSE_FIELDS = [
   "paypalEmailEncrypted",
+  "payoutEmail",
+  "wiseEmail",
   // Whatever a handler happens to name a decrypted value. Present so a sentinel
   // that iterates this list catches the "I'll just add the plaintext for the
   // admin table" change, which is the realistic regression.

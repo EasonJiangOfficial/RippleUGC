@@ -49,6 +49,7 @@ import { routeHandler } from "@/lib/api/json-boundary";
 import {
   getEditorPayoutAccountView,
   setEditorPayPalEmail,
+  setEditorPayoutDestination,
   setEditorTaxResidency,
 } from "@/lib/editor/payout-account";
 
@@ -76,6 +77,7 @@ async function getHandler() {
   const view = await getEditorPayoutAccountView(userId);
   return NextResponse.json({
     configured: view.configured,
+    payoutMethod: view.payoutMethod ?? "PAYPAL",
     paypalEmailMasked: view.paypalEmailMasked,
     version: view.version,
     updatedAt: view.updatedAt?.toISOString() ?? null,
@@ -100,12 +102,14 @@ async function putHandler(req: Request) {
   if (guarded) return guarded;
 
   const body = (await req.json().catch(() => null)) as
-    | { paypalEmail?: unknown; usPerson?: unknown }
+    | { paypalEmail?: unknown; payoutEmail?: unknown; payoutMethod?: unknown; usPerson?: unknown }
     | null;
 
   // ⚠️ `userId` is READ FROM THE SESSION, never from `body`. The body is
   // destructured to exactly one field on purpose.
-  const result = await setEditorPayPalEmail(userId, body?.paypalEmail);
+  const result = body && "payoutMethod" in body
+    ? await setEditorPayoutDestination(userId, body.payoutMethod, body.payoutEmail)
+    : await setEditorPayPalEmail(userId, body?.paypalEmail);
   if (!result.ok) {
     return NextResponse.json(
       { error: result.error, rejection: result.rejection },
@@ -134,6 +138,7 @@ async function putHandler(req: Request) {
   return NextResponse.json({
     configured: true,
     created: result.created,
+    payoutMethod: result.view.payoutMethod ?? "PAYPAL",
     paypalEmailMasked: result.view.paypalEmailMasked,
     version: result.view.version,
     updatedAt: result.view.updatedAt?.toISOString() ?? null,

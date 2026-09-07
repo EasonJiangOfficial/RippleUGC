@@ -125,7 +125,7 @@ const EDITORS = [
 const STUBS: Record<string, unknown> = {
   "/api/admin/editors": { editors: EDITORS },
   "/api/admin/editor-tax-forms": { editors: [] },
-  "/api/admin/editor-withdrawals": { requests: [] },
+  "/api/admin/editor-withdrawals": { requests: [], liabilities: {totals:{recordedCents:15000,paidCents:2000,outstandingCents:13000,reservedCents:1500,availableCents:11500},editors:[{editorUserId:"editor-demo",name:"Alex Editor",email:"alex@example.invalid",recordedCents:15000,paidCents:2000,outstandingCents:13000,reservedCents:1500,availableCents:11500}]} },
   "/api/admin/editor-earnings": {
     earnings: [],
     payoutsEnabled: false,

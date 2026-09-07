@@ -316,6 +316,7 @@ export interface EditorWithdrawalRequestView {
   /** The SAME figure in credits: 1050 cents -> "10.50". */
   readonly amountCredits: string;
   readonly status: string;
+  readonly payoutMethod?: "PAYPAL" | "WISE";
   readonly paypalEmailMasked: string;
   readonly requestedAt: Date;
   readonly settledAt: Date | null;
@@ -359,6 +360,7 @@ export interface EditorWithdrawalSummary {
   /** True when a request could be raised this instant. */
   readonly canRequest: boolean;
   readonly hasDestination: boolean;
+  readonly payoutMethod?: "PAYPAL" | "WISE";
   readonly paypalEmailMasked: string | null;
   readonly openRequest: EditorWithdrawalRequestView | null;
   /**
@@ -467,6 +469,7 @@ function toView(row: {
   editorUserId: string;
   amountCents: number;
   status: string;
+  payoutMethod?: "PAYPAL" | "WISE";
   paypalEmailMasked: string;
   requestedAt: Date;
   settledAt: Date | null;
@@ -481,6 +484,7 @@ function toView(row: {
     // conversion, because the owner (and the editor) think in credits.
     amountCredits: formatCredits(row.amountCents),
     status: row.status,
+    payoutMethod: row.payoutMethod ?? "PAYPAL",
     paypalEmailMasked: row.paypalEmailMasked,
     requestedAt: row.requestedAt,
     settledAt: row.settledAt,
@@ -498,6 +502,7 @@ const REQUEST_VIEW_SELECT = {
   editorUserId: true,
   amountCents: true,
   status: true,
+  payoutMethod: true,
   paypalEmailMasked: true,
   requestedAt: true,
   settledAt: true,
@@ -627,6 +632,7 @@ export async function getEditorWithdrawalSummary(
       shortfallCents === 0 &&
       openRow === null,
     hasDestination: destination.configured,
+    payoutMethod: destination.payoutMethod ?? "PAYPAL",
     paypalEmailMasked: destination.paypalEmailMasked,
     openRequest: openRow ? toView(openRow) : null,
     usPerson: tax.usPerson,
@@ -739,7 +745,7 @@ export async function requestEditorWithdrawal(
       ok: false,
       refusal: "NO_DESTINATION",
       error:
-        "Add your PayPal email before requesting a withdrawal: there is " +
+        "Add your payout email before requesting a withdrawal: there is " +
         "nowhere to send the money without it.",
       summary,
     };
@@ -851,7 +857,7 @@ export async function requestEditorWithdrawal(
   // straight to `./withdrawal-notify`.
   const account = await client.editorPayoutAccount.findUnique({
     where: { userId: editorUserId },
-    select: { paypalEmailEncrypted: true, paypalEmailMasked: true, version: true },
+    select: { payoutMethod: true, paypalEmailEncrypted: true, paypalEmailMasked: true, version: true },
   });
   if (!account) {
     // The destination was deleted between the summary read and here. Refuse
@@ -861,7 +867,7 @@ export async function requestEditorWithdrawal(
       ok: false,
       refusal: "NO_DESTINATION",
       error:
-        "Add your PayPal email before requesting a withdrawal: there is " +
+        "Add your payout email before requesting a withdrawal: there is " +
         "nowhere to send the money without it.",
       summary,
     };
@@ -900,6 +906,7 @@ export async function requestEditorWithdrawal(
         status: EDITOR_WITHDRAWAL_OPEN_STATUS,
         // SNAPSHOT: what the owner will actually be shown, frozen now, so a
         // later edit of the destination cannot rewrite history.
+        payoutMethod: account.payoutMethod ?? "PAYPAL",
         paypalEmailEncrypted: account.paypalEmailEncrypted,
         paypalEmailMasked: account.paypalEmailMasked,
         destinationVersion: account.version,

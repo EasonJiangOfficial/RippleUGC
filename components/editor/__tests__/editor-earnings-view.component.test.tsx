@@ -277,7 +277,7 @@ describe("⛔ the copy never implies money is sending", () => {
     expect(
       await screen.findByText(/Requesting does not send money/i),
     ).toBeTruthy();
-    expect(screen.getByText(/pays your PayPal by hand/i)).toBeTruthy();
+    expect(screen.getByText(/pays your Wise \/ PayPal by hand/i)).toBeTruthy();
   });
 
   it("the confirmation says they have been ASKED to pay, and that it is not instant", async () => {
@@ -339,7 +339,7 @@ describe("the payout destination", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
     const put = calls.find((c) => c.method === "PUT");
     expect(put?.url).toContain("/api/editor/payout-account");
-    expect(put?.body).toEqual({ paypalEmail: "new@example.com" });
+    expect(put?.body).toEqual({ payoutMethod: "PAYPAL", payoutEmail: "new@example.com" });
     expect(await screen.findByText(/ne\*\*\*\*@example\.com/)).toBeTruthy();
   });
 
@@ -355,7 +355,7 @@ describe("the payout destination", () => {
     fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
     await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
     const put = calls.find((c) => c.method === "PUT");
-    expect(Object.keys(put?.body as object)).toEqual(["paypalEmail"]);
+    expect(Object.keys(put?.body as object)).toEqual(["payoutMethod", "payoutEmail"]);
   });
 
   it("surfaces the SERVER's rejection instead of pretending it saved", async () => {

@@ -1,3 +1,4 @@
+import { getEditorLiabilities } from "@/lib/editor/liabilities";
 /**
  * ADMIN-ONLY: the editor-withdrawal queue — WHERE THE OWNER ACTS.
  *
@@ -56,6 +57,7 @@ export interface AdminEditorWithdrawalDto {
    */
   statusLabel: string;
   /** MASKED. Never the real address — that only ever went to the owner's email. */
+  payoutMethod?: "PAYPAL" | "WISE";
   paypalEmailMasked: string;
   requestedAt: string;
   settledAt: string | null;
@@ -71,6 +73,7 @@ function toDto(row: AdminEditorWithdrawalRow): AdminEditorWithdrawalDto {
     amountCredits: row.amountCredits,
     status: row.status,
     statusLabel: editorWithdrawalStatusLabel(row.status),
+    payoutMethod: row.payoutMethod ?? "PAYPAL",
     paypalEmailMasked: row.paypalEmailMasked,
     requestedAt: row.requestedAt.toISOString(),
     settledAt: row.settledAt?.toISOString() ?? null,
@@ -84,7 +87,7 @@ async function getHandler() {
   if (error) return error;
 
   const rows = await listEditorWithdrawalRequests();
-  return NextResponse.json({ requests: rows.map(toDto) });
+  return NextResponse.json({ requests: rows.map(toDto), liabilities: await getEditorLiabilities() });
 }
 
 const decisionSchema = z.object({
@@ -189,6 +192,7 @@ async function postHandler(req: Request) {
       amountCents: result.request.amountCents,
       amountCredits: result.request.amountCredits,
       status: result.request.status,
+      payoutMethod: result.request.payoutMethod ?? "PAYPAL",
       paypalEmailMasked: result.request.paypalEmailMasked,
       requestedAt: result.request.requestedAt.toISOString(),
       settledAt: result.request.settledAt?.toISOString() ?? null,

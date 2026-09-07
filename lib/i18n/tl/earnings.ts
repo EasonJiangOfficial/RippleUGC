@@ -5,7 +5,7 @@
  * REGISTER: Taglish. "withdraw", "credits", "payout", "tax form" and
  * "assignment" stay English; the sentences around them are Filipino.
  *
- * ⛔ NEVER TRANSLATED: Ripple, PayPal, Stripe, Discord, the IRS, W-9,
+ * ⛔ NEVER TRANSLATED: Ripple, Wise / PayPal, Stripe, Discord, the IRS, W-9,
  * W-8BEN, W-8BEN-E, currency codes and money amounts.
  *
  * ⚠️ The `Error: ` prefix is CODE, not copy, and lives at the call site. Only
@@ -30,7 +30,7 @@ export const earnings = {
   "withdraw.cta": "Humiling ng ${amount}",
   "withdraw.requesting": "Humihiling",
   "withdraw.notInstant":
-    "Ang paghiling ay hindi pagpapadala ng pera. May taong magbabayad sa PayPal mo nang manu-mano at siya ang magmamarka nito bilang tapos.",
+    "Ang paghiling ay hindi pagpapadala ng pera. May taong magbabayad sa Wise / PayPal mo nang manu-mano at siya ang magmamarka nito bilang tapos.",
   "withdraw.banner.requested":
     "Humiling ng ${amount}. Hiniling na sa Ripple na bayaran ka. Babayaran ka sa {masked} nang manu-mano, kaya hindi ito instant.",
   "withdraw.error.requestFailed": "Hindi naipadala ang hiling na iyon",
@@ -56,7 +56,8 @@ export const earnings = {
   // ═══ WHERE THE MONEY GOES ════════════════════════════════════════════════
   "payout.title": "Saan ka binabayaran",
   "payout.change": "Palitan",
-  "payout.email.label": "PayPal email mo",
+  "payout.method.label": "Paraan ng pagbabayad",
+  "payout.email.label": "{method} email mo",
   "payout.save": "I-save",
   "payout.saving": "Sine-save",
   "payout.cancel": "Kanselahin",
@@ -79,7 +80,7 @@ export const earnings = {
   "tax.why":
     "Isang pirmadong form ang dapat naka-file bago ang unang bayad sa iyo, hindi pagkatapos. Sa labas ng US, ang form na iyon ay W-8BEN: pinapatunayan nito na hindi ka US person, hindi ito kailanman ipinapadala sa IRS, at itinatago lang ito ng Ripple.",
   "tax.needDestination":
-    "Idagdag mo muna ang PayPal email mo: bahagi ang tanong tungkol sa buwis ng pag-set up kung saan ka babayaran.",
+    "Idagdag mo muna ang Wise / PayPal email mo: bahagi ang tanong tungkol sa buwis ng pag-set up kung saan ka babayaran.",
   "tax.usPerson.question": "US person ka ba?",
   "tax.usPerson.hint": "(US citizen, US resident, o US company)",
   "tax.usPerson.yes": "US person",

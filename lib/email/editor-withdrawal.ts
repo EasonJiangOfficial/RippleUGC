@@ -70,6 +70,7 @@ export interface EditorWithdrawalRequestEmailParams {
    * WHERE. The editor's REAL PayPal address — the owner has to type it in.
    * Never the masked form: a mask is unusable for actually sending money.
    */
+  readonly payoutMethod?: "PAYPAL" | "WISE";
   readonly paypalEmail: string;
   readonly requestedAt: Date;
   /** Absolute base URL — always `appUrl()`, never a relative link. */
@@ -137,7 +138,7 @@ export function buildEditorWithdrawalRequestEmail(
     emailParagraph(
       `<strong>${escapeHtml(who)}</strong> requested a withdrawal. Nothing has ` +
         `been sent: Ripple does not pay editors automatically. Pay this from ` +
-        `PayPal by hand, then mark the request as paid so the amount stops ` +
+        `${params.payoutMethod === "WISE" ? "Wise" : "PayPal"} by hand, then mark the request as paid so the amount stops ` +
         `counting against their balance.`,
     ),
     `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:20px 0;padding:16px;background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};border-radius:12px;">`,
@@ -148,7 +149,7 @@ export function buildEditorWithdrawalRequestEmail(
     // text rather than a `mailto:` — a clickable link here invites a reply to
     // the editor's PayPal inbox instead of a payment.
     detailRow(
-      "Send to (PayPal)",
+      `Send to (${params.payoutMethod === "WISE" ? "Wise" : "PayPal"})`,
       `<span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(params.paypalEmail)}</span>`,
     ),
     detailRow("Requested", `${escapeHtml(formatInstantUtc(params.requestedAt))}`),
@@ -158,7 +159,7 @@ export function buildEditorWithdrawalRequestEmail(
     emailFootnote(
       `1 credit = $1.00. This is a contractor payment out of Ripple's own ` +
         `revenue: it is not escrow and not a brand payout. Marking it paid ` +
-        `records that YOU sent it; it does not contact PayPal.`,
+        `records that YOU sent it; it does not send money.`,
     ),
   ].join("");
 
