@@ -510,6 +510,16 @@ export async function removeGuildMemberRole(
   }
 }
 
+/** PUT changes only one role's overwrite; unrelated private grants survive. */
+export async function putChannelRoleOverwrite(botToken: string, channelId: string, roleId: string, allow: string, deny: string): Promise<DiscordResult<null>> {
+  try {
+    await httpRequest<unknown>(`${DISCORD_API}/channels/${encodeURIComponent(channelId)}/permissions/${encodeURIComponent(roleId)}`, {
+      method: "PUT", headers: botAuth(botToken), body: JSON.stringify({ type: 0, allow, deny }),
+    });
+    return { ok: true, value: null };
+  } catch (err) { return { ok: false, failure: classifyDiscordError(err) }; }
+}
+
 /**
  * PATCH /channels/{id} — REPLACE a channel's permission overwrites wholesale.
  *
@@ -593,6 +603,7 @@ export async function fetchCurrentUser(
 }
 
 export interface DiscordGuild {
+  readonly owner_id?: string;
   readonly id: string;
   readonly name?: string;
 }
@@ -627,6 +638,7 @@ export async function fetchGuild(
 
 /** A guild role. `position` is what decides whether the bot may grant it. */
 export interface DiscordRole {
+  readonly permissions?: string;
   readonly id: string;
   readonly name: string;
   readonly position: number;

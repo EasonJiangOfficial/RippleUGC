@@ -93,7 +93,7 @@ const { prismaMock, restMock } = vi.hoisted(() => {
         findMany: vi.fn(async ({ where }: { where: { discordUserId: { in: string[] } } }) =>
           where.discordUserId.in.map((discordUserId) => ({
             id: discordUserId, discordUserId, role: "CREATOR", isCreatorEnabled: false, plan: "PRO", trialEndsAt: null,
-            stripeSubscriptionId: "sub_paid", trialDecisionMade: true,
+            stripeSubscriptionId: "sub_paid", stripePriceId: "price_1U4ZLzFDeEerKtlLd6oFkqIb", trialDecisionMade: true,
             creatorTrialGrantedAt: null, scheduledPosts: [], planExpiresAt: null, isCoachingAccount: false,
           }))),
       },

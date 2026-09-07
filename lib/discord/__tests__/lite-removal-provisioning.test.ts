@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const f=vi.hoisted(()=>({upsert:vi.fn(),update:vi.fn(),remove:vi.fn(),eligible:vi.fn(),lite:vi.fn()}));
 vi.mock("@/lib/prisma",()=>({prisma:{discordMemberProvision:{upsert:f.upsert,update:f.update}}}));
-vi.mock("../editing-entitlement",()=>({loadEditingEligibleDiscordIds:f.eligible,loadConfirmedLiteDiscordIds:f.lite,removeConfirmedLiteEditingChannel:f.remove}));
+vi.mock("../editing-entitlement",()=>({ensureEligibleEditingRole:vi.fn(async()=>({ok:true,value:false})),loadEditingEligibleDiscordIds:f.eligible,loadConfirmedLiteDiscordIds:f.lite,removeConfirmedLiteEditingChannel:f.remove}));
 import { provisionMemberChannels } from "../provisioning";
 const config={guildId:"111111111111111111",botToken:"test",staffRoleIds:[],botUserId:null,creatorSupportCategoryId:"222222222222222222",creatorEditorChatCategoryId:"333333333333333333"};
 const member={user:{id:"d1",username:"creator"},roles:[]};

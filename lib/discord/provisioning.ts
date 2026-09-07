@@ -44,7 +44,7 @@
  * NO next/*, NO next-auth, NO react — the Railway worker imports this.
  */
 import { prisma } from "@/lib/prisma";
-import { loadEditingEligibleDiscordIds, loadConfirmedLiteDiscordIds, removeConfirmedLiteEditingChannel } from "./editing-entitlement";
+import { ensureEligibleEditingRole, loadEditingEligibleDiscordIds, loadConfirmedLiteDiscordIds, removeConfirmedLiteEditingChannel } from "./editing-entitlement";
 import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
@@ -839,6 +839,11 @@ export async function provisionMemberChannels(
     const removed = await removeConfirmedLiteEditingChannel(config, discordUserId, row.id, row.editingChannelId);
     if (!removed.ok) return { status: "failed", failure: removed.failure, editorRoleGranted, roleWrites: roleResult.writes };
     if (removed.value) { row.editingChannelId = null; editingChannelRemoved = true; }
+  }
+
+  if (!isEditor && editingEligible && row.editingChannelId) {
+    const ensured = await ensureEligibleEditingRole(config, discordUserId, row.editingChannelId);
+    if (!ensured.ok) return { status: "failed", failure: ensured.failure, editorRoleGranted, roleWrites: roleResult.writes };
   }
 
   if (isProvisionComplete(row, isEditor, editingEligible)) {
