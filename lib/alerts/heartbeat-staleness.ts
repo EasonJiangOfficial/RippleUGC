@@ -106,7 +106,8 @@ async function disabledServiceNames(): Promise<Set<string>> {
  * incident (recordAlert's ON CONFLICT clears resolvedAt + bumps
  * reopenCount), so it is never confused with the stale, already-closed one.
  */
-export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
+export async function checkHeartbeatStaleness(signal?: AbortSignal): Promise<StaleHeartbeatReport> {
+  signal?.throwIfAborted();
   const all = await readAllHeartbeats();
   const disabled = await disabledServiceNames();
   const allStale = Object.entries(all.services).filter(([, s]) => s.stale);
@@ -117,6 +118,7 @@ export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
     .map(([name]) => name);
 
   for (const [serviceName, heartbeat] of stale) {
+    signal?.throwIfAborted();
     const ageMin = Math.round(
       (Date.now() - new Date(heartbeat.lastRunAt).getTime()) / 60_000,
     );
@@ -157,6 +159,7 @@ export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
     ([name, s]) => !s.stale && s.status === "error" && !disabled.has(name),
   );
   for (const [serviceName, heartbeat] of erroring) {
+    signal?.throwIfAborted();
     await recordAlert({
       severity: "ERROR",
       source: ALERT_SOURCES.INTERNAL_ALERTS,
@@ -172,7 +175,8 @@ export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
     });
   }
 
-  const recoveredServices = await autoResolveRecoveredHeartbeats(all);
+  signal?.throwIfAborted();
+  const recoveredServices = await autoResolveRecoveredHeartbeats(all, signal);
   const absent = absentExpectedServices(all, disabled);
 
   return {
@@ -233,6 +237,7 @@ function absentExpectedServices(
  */
 async function autoResolveRecoveredHeartbeats(
   all: Awaited<ReturnType<typeof readAllHeartbeats>>,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const openAlerts = await prisma.systemAlert.findMany({
     where: {
@@ -252,6 +257,7 @@ async function autoResolveRecoveredHeartbeats(
 
   const recovered: string[] = [];
   for (const alert of openAlerts) {
+    signal?.throwIfAborted();
     const serviceName = alert.entityId;
     if (!serviceName) continue;
     if (!healthyServiceNames.has(serviceName)) continue;

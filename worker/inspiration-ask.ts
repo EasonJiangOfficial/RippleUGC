@@ -52,7 +52,7 @@
  */
 import { Worker, Job } from "bullmq";
 import { Prisma } from "@prisma/client";
-import cron from "node-cron";
+import { monitoredCron as cron } from "@/lib/worker/monitored-cron";
 import { prisma } from "@/lib/prisma";
 import { withCronLock } from "@/lib/cron-lock";
 import { inspirationAskQueue, type InspirationAskJobData } from "@/lib/queue";
@@ -2012,7 +2012,7 @@ cron.schedule(ASK_ORPHAN_SWEEP_CRON, () => {
   ).catch((e) =>
     console.error("[inspiration-ask] orphan sweep error:", e),
   );
-});
+}, { name: "inspiration-ask-orphan-sweep" });
 
 // Say WHERE the LLM lives, once, at boot. `OPENAI_BASE_URL` is the difference
 // between "the key is dead" and "we are talking to a gateway" when the first

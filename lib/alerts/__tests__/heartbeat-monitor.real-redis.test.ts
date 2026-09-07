@@ -11,6 +11,7 @@ vi.mock("ioredis", async (original) => {
   } };
 });
 vi.mock("@/lib/site-settings", () => ({ getSiteSettings: async () => ({ autoRefreshEnabled: true, inspirationAutoRefresh: true }) }));
+vi.mock("../operational-probes", () => ({ runOperationalProbes: async () => ({ cron: { expected: 59, failed: 0, pending: 0 }, storage: { status: "ok", reason: "readable" } }) }));
 vi.mock("@/lib/prisma", () => ({ prisma: { systemAlert: { findMany: async () => state.alerts.filter(a => !a.resolved).map(a => ({ entityId: a.entityId })) } } }));
 vi.mock("../record", () => ({
   recordAlert: async (alert: Record<string, unknown>) => { state.alerts.push(alert); },
@@ -68,4 +69,35 @@ it.skipIf(!enabled)("a separate Inspiration process detects stopped Scheduler an
   scheduler(Date.now());
   await runHeartbeatMonitor("heartbeat-monitor-inspiration");
   expect(state.alerts.find(a => a.entityId === "heartbeat-monitor-scheduler")?.resolved).toBe(true);
+}, 20_000);
+
+it.skipIf(!enabled)("the session-free Vercel route observes both stopped worker processes", async () => {
+  state.alerts.length = 0;
+  const previousSecret = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = "synthetic-observer-local-redis-secret";
+  try {
+    for (const roles of [["publish", "housekeeping", "warmup"], ["scrape", "enrich"]]) {
+      const child = spawnSync(process.execPath, ["--require", require.resolve("tsx/cjs"), "-e", `
+        const {writeHeartbeat}=require('./lib/worker-heartbeat');
+        const {HEARTBEAT_OWNER}=require('./lib/worker/roles');
+        (async()=>{for(const [service,role] of Object.entries(HEARTBEAT_OWNER)) {
+          if(${JSON.stringify(roles)}.includes(role)) await writeHeartbeat({service,status:'ok',lastRunAt:new Date(Date.now()-30*3600000).toISOString()});
+        }process.exit(0)})().catch(()=>process.exit(1));
+      `], { cwd: process.cwd(), env: { ...process.env, REDIS_URL: localUrl }, timeout: 10_000, encoding: "utf8" });
+      expect(child.status).toBe(0);
+    }
+    const { GET } = await import("@/app/api/cron/worker-observer/route");
+    const { NextRequest } = await import("next/server");
+    const response = await GET(new NextRequest("http://localhost/api/cron/worker-observer", { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } }));
+    expect(response.status).toBe(503);
+    expect(state.alerts).toContainEqual(expect.objectContaining({ entityId: "heartbeat-monitor-scheduler", severity: "CRITICAL" }));
+    expect(state.alerts).toContainEqual(expect.objectContaining({ entityId: "heartbeat-monitor-inspiration", severity: "CRITICAL" }));
+    const { readAllHeartbeats } = await import("@/lib/worker-heartbeat");
+    expect((await readAllHeartbeats()).services["heartbeat-monitor-vercel"]).toMatchObject({ status: "ok", stale: false });
+    const { closeCronLock } = await import("@/lib/cron-lock");
+    await closeCronLock();
+  } finally {
+    if (previousSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = previousSecret;
+  }
 }, 20_000);
