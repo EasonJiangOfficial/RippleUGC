@@ -657,6 +657,8 @@ export async function fetchGuildRoles(
 
 export interface DiscordChannel {
   readonly id: string;
+  readonly guild_id?: string;
+  readonly permission_overwrites?: readonly DiscordPermissionOverwrite[];
   readonly name?: string;
   readonly type: number;
   readonly parent_id?: string | null;
@@ -675,11 +677,12 @@ export interface DiscordChannel {
 export async function fetchChannel(
   botToken: string,
   channelId: string,
+  signal?: AbortSignal,
 ): Promise<DiscordResult<DiscordChannel>> {
   try {
     const channel = await httpRequest<DiscordChannel>(
       `${DISCORD_API}/channels/${encodeURIComponent(channelId)}`,
-      { method: "GET", headers: botAuth(botToken) },
+      { method: "GET", headers: botAuth(botToken), signal },
     );
     if (!channel || typeof channel.id !== "string" || channel.id.length === 0) {
       return {
@@ -911,5 +914,21 @@ export async function fetchChannelMessage(
     return { ok: true, value: message };
   } catch (err) {
     return { ok: false, failure: classifyDiscordError(err) };
+  }
+}
+
+/** A missing channel is an already-completed deletion. Other failures retry later. */
+export async function deleteChannel(
+  botToken: string,
+  channelId: string,
+): Promise<DiscordResult<true>> {
+  try {
+    await httpRequest(`${DISCORD_API}/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE", headers: botAuth(botToken), signal: AbortSignal.timeout(4000),
+    });
+    return { ok: true, value: true };
+  } catch (err) {
+    const failure = classifyDiscordError(err);
+    return failure.kind === "not_found" ? { ok: true, value: true } : { ok: false, failure };
   }
 }

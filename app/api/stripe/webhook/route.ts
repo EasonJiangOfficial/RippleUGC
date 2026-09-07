@@ -52,7 +52,8 @@ import { recordConversion } from "@/lib/referral/attribution";
 import { isFirstPaidInvoiceForUser } from "@/lib/referral/conversion";
 import { handleReferralTransferWebhook } from "@/lib/referral/withdraw";
 // PRE-V2 LOYALTY — the CHECKOUT half of the once-only stamp. See below.
-import { subscriptionCarriedV2Loyalty } from "@/lib/billing/v2-loyalty";
+import { subscriptionCarriedV2Loyalty, CREATOR_TRIAL_CHOICE_METADATA_KEY } from "@/lib/billing/v2-loyalty";
+import { persistCreatorTrialPlanChoice } from "@/lib/billing/creator-trial-plan-choice";
 
 import {
   handleConnectedAccountPayoutEvent,
@@ -245,9 +246,7 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   // (spec P4 leaves them on retired prices forever). See lib/pricing-revenue.ts.
   const billed = subscriptionBilledAmount(subscription);
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
+  const planData = {
       plan,
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,
@@ -259,7 +258,7 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
       trialDecisionMade: true,
       // ═══ PRE-V2 LOYALTY — THE ONCE-ONLY STAMP, CHECKOUT HALF ═══════════
       // `subscription.metadata.v2Loyalty` is OUR OWN marker, set only by
-      // `applyV2LoyaltyDiscountToCheckoutSessionParams` when the 30% coupon
+      // `applyV2LoyaltyDiscountToCheckoutSessionParams` when the Catalyst 10% coupon
       // really rode along on the session. Stamping HERE and not at session
       // creation is the point: a person who opens Stripe Checkout and backs
       // out must not lose an offer they were just shown. This handler runs on
@@ -273,8 +272,14 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
       !user.v2LoyaltyClaimedAt
         ? { v2LoyaltyClaimedAt: new Date() }
         : {}),
-    },
-  });
+    };
+  // Only explicit rollout checkout metadata can complete the trial. The paid
+  // entitlement and completion marker commit together; old renewals do neither.
+  if (subscription.metadata?.[CREATOR_TRIAL_CHOICE_METADATA_KEY] === "1") {
+    await persistCreatorTrialPlanChoice(user.id, planData);
+  } else {
+    await prisma.user.update({ where: { id: user.id }, data: planData });
+  }
 
   // ═══ HYPER CREDITS — GRANT ON THE DAY THEY PAY, NOT THE NEXT MORNING ════
   // Until this call the ONLY grant caller was the 03:00 cron, so a creator who

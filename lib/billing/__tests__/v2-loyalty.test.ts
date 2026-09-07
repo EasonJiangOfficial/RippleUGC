@@ -24,6 +24,7 @@ const COUPON = "coupon_v2_loyalty_test";
 
 /** A pre-V2 account: carries the cohort marker the migration script stamps. */
 const preV2 = {
+  creatorMemberships: [{ brandId: "cmq2rfc8i0002la04nfghbk8v" }],
   migratedFromV1At: new Date("2026-08-20T00:00:00.000Z"),
   createdAt: new Date("2025-01-01T00:00:00.000Z"),
   v2LoyaltyClaimedAt: null,
@@ -36,14 +37,15 @@ const nativeV2 = {
   v2LoyaltyClaimedAt: null,
 };
 
-const originalCoupon = process.env.STRIPE_V2_LOYALTY_COUPON_ID;
+const originalCoupon = process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID;
 
 beforeEach(() => {
-  process.env.STRIPE_V2_LOYALTY_COUPON_ID = COUPON;
+  process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID = COUPON;
 });
 afterEach(() => {
-  if (originalCoupon === undefined) delete process.env.STRIPE_V2_LOYALTY_COUPON_ID;
-  else process.env.STRIPE_V2_LOYALTY_COUPON_ID = originalCoupon;
+  if (originalCoupon === undefined)
+    delete process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID;
+  else process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID = originalCoupon;
 });
 
 describe("isPreV2User", () => {
@@ -72,12 +74,12 @@ describe("isPreV2User", () => {
 });
 
 describe("v2LoyaltyOffer", () => {
-  it("offers 30% off to an eligible pre-V2 user on monthly billing", () => {
+  it("offers 10% off to an eligible Catalyst user on monthly billing", () => {
     expect(v2LoyaltyOffer(preV2, "monthly")).toEqual({
       couponId: COUPON,
       percentOff: V2_LOYALTY_PERCENT_OFF,
     });
-    expect(V2_LOYALTY_PERCENT_OFF).toBe(30);
+    expect(V2_LOYALTY_PERCENT_OFF).toBe(10);
   });
 
   it("offers nothing to an ineligible user", () => {
@@ -109,13 +111,13 @@ describe("v2LoyaltyOffer", () => {
    * advertise a discount checkout would not apply.
    */
   it("offers nothing, and does not throw, when the coupon id is unset", () => {
-    delete process.env.STRIPE_V2_LOYALTY_COUPON_ID;
+    delete process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID;
     expect(v2LoyaltyCouponId()).toBeNull();
     expect(v2LoyaltyOffer(preV2, "monthly")).toBeNull();
   });
 
   it("treats a blank coupon id the same as unset", () => {
-    process.env.STRIPE_V2_LOYALTY_COUPON_ID = "   ";
+    process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID = "   ";
     expect(v2LoyaltyOffer(preV2, "monthly")).toBeNull();
   });
 });
@@ -193,9 +195,45 @@ describe("PATH 2 — in-place subscription update params", () => {
 
 describe("subscriptionCarriedV2Loyalty", () => {
   it("recognises only our own marker", () => {
-    expect(subscriptionCarriedV2Loyalty({ userId: "u1", v2Loyalty: "1" })).toBe(true);
+    expect(subscriptionCarriedV2Loyalty({ userId: "u1", v2Loyalty: "1" })).toBe(
+      true,
+    );
     expect(subscriptionCarriedV2Loyalty({ userId: "u1" })).toBe(false);
     expect(subscriptionCarriedV2Loyalty(null)).toBe(false);
     expect(subscriptionCarriedV2Loyalty(undefined)).toBe(false);
+  });
+});
+
+describe("Catalyst scope and rollout checkout choice", () => {
+  it("does not discount an old user merely because the migration marker is set", () => {
+    expect(v2LoyaltyOffer({ ...preV2, creatorMemberships: [] }, "monthly")).toBeNull();
+    expect(v2LoyaltyOffer({ ...preV2, creatorMemberships: undefined }, "monthly")).toBeNull();
+    expect(v2LoyaltyOffer({ ...preV2, creatorMemberships: [{ brandId: "other-org" }] }, "monthly")).toBeNull();
+  });
+  it("qualifies a Catalyst member without an old migration marker", () => {
+    expect(v2LoyaltyOffer({ ...preV2, migratedFromV1At: null }, "monthly")?.percentOff).toBe(10);
+  });
+  it("never reuses the old 30% environment coupon", () => {
+    const old = process.env.STRIPE_V2_LOYALTY_COUPON_ID;
+    try {
+      delete process.env.STRIPE_CATALYST_LOYALTY_COUPON_ID;
+      process.env.STRIPE_V2_LOYALTY_COUPON_ID = "old_thirty_percent";
+      expect(v2LoyaltyOffer(preV2, "monthly")).toBeNull();
+    } finally {
+      if (old === undefined) delete process.env.STRIPE_V2_LOYALTY_COUPON_ID;
+      else process.env.STRIPE_V2_LOYALTY_COUPON_ID = old;
+    }
+  });
+  it("marks an offered creator's plan choice even without a discount, but not before rollout", () => {
+    const base = { mode: "subscription" as const, subscription_data: { metadata: { userId: "creator" } } };
+    const offered = applyV2LoyaltyDiscountToCheckoutSessionParams(
+      { ...nativeV2, creatorTrialOfferAt: new Date("2020-01-01Z") }, "monthly", base,
+    );
+    expect(offered.subscription_data?.metadata?.creatorTrialChoice).toBe("1");
+    expect(offered.discounts).toBeUndefined();
+    const future = applyV2LoyaltyDiscountToCheckoutSessionParams(
+      { ...nativeV2, creatorTrialOfferAt: new Date("2100-01-01Z") }, "monthly", base,
+    );
+    expect(future.subscription_data?.metadata?.creatorTrialChoice).toBeUndefined();
   });
 });

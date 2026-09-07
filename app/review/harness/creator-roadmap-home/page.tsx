@@ -4,6 +4,7 @@ import { HarnessRoadmap } from "./HarnessRoadmap";
 import { OnboardingRoadmapCompactCopy } from "@/e2e/visual/harness-components/OnboardingRoadmapCompactCopy";
 import {
   defaultCreatorNavRules,
+  buildCreatorOnboardingRoadmap,
   type CreatorOnboardingRoadmap,
   type CreatorOnboardingStep,
   type CreatorOnboardingStepId,
@@ -200,6 +201,11 @@ function sequenceRoadmap(opts: {
 }
 
 const CASES: Record<string, CreatorOnboardingRoadmap> = {
+  "self-complete": buildCreatorOnboardingRoadmap({
+    campaignCount: 0, accountCount: 0, plannedPostCount: 0, publishedPostCount: 0,
+    discordJoinConfigured: false,
+    partnerCallBookingUrl: "https://example.com/benson-booking-fixture",
+  }, "PRO"),
   // A SYSTEM creator on step 2, video not yet watched: one open row, a check on
   // the row above, six locked rows below.
   "system-current": sequenceRoadmap({ mode: "SYSTEM", currentIndex: 1, watched: false }),

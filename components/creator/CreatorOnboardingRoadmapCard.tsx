@@ -219,7 +219,7 @@ export function CreatorOnboardingRoadmapCard({
   // (a creator connected Drive and the whole card vanished with two steps left).
   if (complete && !alwaysShow) return null;
 
-  const manual = roadmap.mode === "MANUAL";
+
   const currentStep = currentId ? (visible.find((s) => s.id === currentId) ?? null) : null;
 
   return (
@@ -260,7 +260,7 @@ export function CreatorOnboardingRoadmapCard({
         <ul className="mt-4 divide-y divide-[var(--hairline)]">
           {visible.map((step) => {
             const state = stateOf(step);
-            const locked = state === "locked";
+            const locked = state === "locked" && step.canCheckOff !== true;
             const open = openId === step.id && !locked;
             return (
               <li
@@ -428,6 +428,11 @@ export function CreatorOnboardingRoadmapCard({
                         )}
 
                         <div className="flex flex-wrap items-center gap-3">
+                          {step.id === "credits" && roadmap.partnerCallBookingUrl && (
+                            <a href={roadmap.partnerCallBookingUrl} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-[var(--color-primary)] hover:opacity-80">
+                              Book a call with Benson
+                            </a>
+                          )}
                           {state !== "done" && !(step.id === "discord" && roadmap.discord) && (
                             <StepActionLink
                               step={step}
@@ -437,19 +442,8 @@ export function CreatorOnboardingRoadmapCard({
                               Start
                             </StepActionLink>
                           )}
-                          {/* MANUAL ONLY. Owner: *"those people should be able
-                              to check things off themselves instead of the
-                              system checking for them."*
-
-                              ⚠️ VISIBILITY is mode + current; ENABLEMENT is
-                              `canCheckOff`, the builder's own answer to all
-                              three conditions at once. The button has to RENDER
-                              while it is still disabled — "disabled until the
-                              video is finished" is the affordance that tells a
-                              creator why they cannot move on yet — but it never
-                              re-derives whether the tick is allowed, and the
-                              complete route re-checks everything server-side. */}
-                          {manual && state === "current" && (
+                          {/* Self-completion is independent of videos and task activity. */}
+                          {state !== "done" && step.canCheckOff === true && (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -458,7 +452,7 @@ export function CreatorOnboardingRoadmapCard({
                               isLoading={checkingOff === step.id}
                               onClick={() => void markAsDone(step.id)}
                             >
-                              Mark as done
+                              Mark as completed
                             </Button>
                           )}
                         </div>

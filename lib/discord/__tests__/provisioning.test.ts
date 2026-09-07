@@ -148,6 +148,14 @@ const { prismaMock, restMock } = vi.hoisted(() => {
         ),
       },
       user: {
+        // Provisioning scenarios below model linked Pro clients by default;
+        // eligibility's real plan/trial rules are covered in editing-entitlement.test.
+        findMany: vi.fn(async ({ where }: { where: { discordUserId: { in: string[] } } }) =>
+          where.discordUserId.in.map((discordUserId) => ({
+            id: `paid-${discordUserId}`, discordUserId, role: "CREATOR", isCreatorEnabled: false, plan: "PRO",
+            trialEndsAt: null, stripeSubscriptionId: "sub_paid", trialDecisionMade: true,
+            creatorTrialGrantedAt: null, scheduledPosts: [], planExpiresAt: null, isCoachingAccount: false,
+          }))),
         findUnique: vi.fn(async ({ where }: never) => {
           const w = where as { discordUserId?: string };
           return (
@@ -331,6 +339,47 @@ afterEach(() => {
 });
 
 describe("a first-time member gets exactly two private channels", () => {
+  it("the direct OAuth provisioning path refuses editing for an unlinked Discord account", async () => {
+    prismaMock.user.findMany.mockResolvedValueOnce([]);
+    await provisionMemberChannels(configured(), member(ALICE), NOW);
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+    expect((store.rows[0] as Row).editingChannelId).toBeNull();
+  });
+
+  it("the sweep refreshes entitlements even after a support-only member was completed", async () => {
+    restMock.listGuildMembers.mockResolvedValue({ ok: true, value: [member(ALICE)] });
+    prismaMock.user.findMany.mockResolvedValueOnce([]);
+    await runDiscordMemberProvisioning(NOW);
+    expect((store.rows[0] as Row).editingChannelId).toBeNull();
+    await runDiscordMemberProvisioning(NOW);
+    expect((store.rows[0] as Row).editingChannelId).toBeTruthy();
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
+  });
+
+  it("creates only support for a creator without Pro/Max entitlement", async () => {
+    await provisionMemberChannels(configured(), member(ALICE), NOW, new Map(), 2, null, new Set());
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(1);
+    expect((store.rows[0] as Row).supportChannelId).toBeTruthy();
+    expect((store.rows[0] as Row).editingChannelId).toBeNull();
+  });
+
+  it("reconsiders a support-only creator after upgrade without duplicating support", async () => {
+    await provisionMemberChannels(configured(), member(ALICE), NOW, new Map(), 2, null, new Set());
+    const supportId = (store.rows[0] as Row).supportChannelId;
+    await provisionMemberChannels(configured(), member(ALICE), NOW, new Map(), 2, null, new Set([ALICE]));
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
+    expect((store.rows[0] as Row).supportChannelId).toBe(supportId);
+    expect((store.rows[0] as Row).editingChannelId).toBeTruthy();
+  });
+
+  it("does not delete an existing editing conversation on downgrade", async () => {
+    await provisionMemberChannels(configured(), member(ALICE), NOW, new Map(), 2, null, new Set([ALICE]));
+    const editingId = (store.rows[0] as Row).editingChannelId;
+    await provisionMemberChannels(configured(), member(ALICE), NOW, new Map(), 2, null, new Set());
+    expect(restMock.createGuildChannel).toHaveBeenCalledTimes(2);
+    expect((store.rows[0] as Row).editingChannelId).toBe(editingId);
+  });
+
   it("creates a support channel and an editing channel", async () => {
     const out = await provisionMemberChannels(configured(), member(ALICE), NOW);
     expect(out).toMatchObject({ status: "created", editorRoleGranted: false });
@@ -1480,9 +1529,12 @@ describe("repairChannelOverwrites — taking staff access back", () => {
     seedRow(1, ALICE, new Date(0));
     delete process.env.DISCORD_EDITOR_ROLE_ID;
 
-    await repairChannelOverwrites(configured(), 5, NOW);
+    const config = configured();
+    await repairChannelOverwrites(config, 5, NOW);
     for (const call of restMock.replaceChannelOverwrites.mock.calls) {
-      expect((call[2] as Array<{ id: string }>).map((o) => o.id)).toEqual([GUILD, ALICE, STAFF]);
+      expect((call[2] as Array<{ id: string }>).map((o) => o.id)).toEqual([
+        GUILD, ALICE, STAFF, ...(config.botUserId ? [config.botUserId] : []),
+      ]);
     }
   });
 

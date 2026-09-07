@@ -1,3 +1,4 @@
+import { isCreatorRolloutTrialActive } from "@/lib/plan/creator-trial-rollout";
 /**
  * lib/plan-entitlement.ts — THE PLAN-RESOLUTION PRIMITIVES, AS A LEAF MODULE.
  *
@@ -78,6 +79,8 @@ export type DbPlan = PrismaPlan;
  * rule and must move with this one.
  */
 function isTrialActive(user: {
+  creatorTrialAcceptedAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
   trialEndsAt: Date | null;
   trialDecisionMade: boolean;
   stripeSubscriptionId: string | null;
@@ -105,6 +108,8 @@ export interface EffectivePlanUser {
    * one function whose entire job is resolving a plan.
    */
   plan: DbPlan;
+  creatorTrialAcceptedAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
@@ -127,6 +132,8 @@ export interface EffectivePlanUser {
 
 export const EFFECTIVE_PLAN_SELECT = {
   plan: true,
+  creatorTrialAcceptedAt: true,
+  creatorTrialCompletedAt: true,
   trialEndsAt: true,
   stripeSubscriptionId: true,
   trialDecisionMade: true,
@@ -193,6 +200,7 @@ export function effectivePlan(
   user: EffectivePlanUser,
   opts?: EffectivePlanOptions,
 ): Plan {
+  if (user.plan !== "ADMIN" && isCreatorRolloutTrialActive(user)) return "MAX";
   return applyCommunityWindDown(resolveStoredEffectivePlan(user), opts);
 }
 

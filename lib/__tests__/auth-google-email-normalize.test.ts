@@ -8,7 +8,7 @@
  * comes back mixed-case (`Foo@Bar.COM`) would miss an existing lowercase row
  * entirely and spin up a second, disconnected User for the same real address.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 process.env.NEXTAUTH_SECRET = "test-secret-google-normalize";
 process.env.GOOGLE_CLIENT_ID = "gid";
@@ -93,5 +93,31 @@ describe("signIn (google) — email normalization (#17)", () => {
       data: { email: string };
     };
     expect(createArg.data.email).toBe("foo@bar.com");
+  });
+});
+
+
+describe("new Google creator Decide offer", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-09-07T07:05:00.000Z")); });
+  afterEach(() => vi.useRealTimers());
+  it("offers new Google creators immediately after rollout, retaining their native trial", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue(null);
+    const { result } = await callSignIn({ email: "new@example.com", name: "New" });
+    expect(result).toBe(true);
+    const data = mocks.prisma.user.create.mock.calls[0][0].data;
+    expect(data.creatorTrialOfferAt).toEqual(new Date("2026-09-07T07:05:00.000Z"));
+    expect(data.trialEndsAt).toEqual(new Date("2026-09-14T07:05:00.000Z"));
+    expect(data.plan).toBe("MAX");
+    expect(data.creatorTrialAcceptedAt).toBeUndefined();
+    expect(data.creatorTrialCompletedAt).toBeUndefined();
+  });
+  it("never resets a returning Google creator's trial decisions", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ id: "existing", role: "CREATOR", accounts: [{ provider: "google" }], name: "Existing" });
+    await callSignIn({ email: "existing@example.com", name: "Existing" });
+    const data = mocks.prisma.user.update.mock.calls[0][0].data;
+    expect(data.creatorTrialOfferAt).toBeUndefined();
+    expect(data.creatorTrialAcceptedAt).toBeUndefined();
+    expect(data.creatorTrialCompletedAt).toBeUndefined();
+    expect(mocks.prisma.user.create).not.toHaveBeenCalled();
   });
 });

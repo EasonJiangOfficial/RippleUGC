@@ -185,7 +185,10 @@ describe("the three legs are all on — grant, spend, display", () => {
       gate.indexOf("export function isTrialOver"),
       gate.indexOf("export function needsTrialDecision"),
     );
-    expect(isTrialOver).toMatch(/user\.trialEndsAt\.getTime\(\) <= now\.getTime\(\)/);
+    // Resolve the rollout's permanent clock before falling back to a native
+    // trial. app/__tests__/trial-copy.test.ts checks both injected boundaries.
+    expect(isTrialOver).toContain("creatorRolloutTrialEndsAt(user) ?? user.trialEndsAt");
+    expect(isTrialOver).toMatch(/trialEndsAt\.getTime\(\) <= now\.getTime\(\)/);
     // ⛔ Nothing about a balance, a credit, or a post count may appear in it.
     for (const forbidden of [/balance/i, /credit/i, /trialPostsPublished/, /scheduledPosts/]) {
       expect(isTrialOver).not.toMatch(forbidden);

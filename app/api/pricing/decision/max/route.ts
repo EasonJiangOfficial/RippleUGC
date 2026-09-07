@@ -17,7 +17,10 @@ import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/che
 // ⛔ PRE-V2 LOYALTY — 30% OFF THE FIRST MONTH, applied AFTER the referral
 // helper because a Stripe session takes at most ONE discount and the referral
 // promise belongs to a third party. See lib/billing/v2-loyalty.ts.
-import { applyV2LoyaltyDiscountToCheckoutSessionParams } from "@/lib/billing/v2-loyalty";
+import {
+  applyV2LoyaltyDiscountToCheckoutSessionParams,
+  V2_LOYALTY_MEMBERSHIP_INCLUDE,
+} from "@/lib/billing/v2-loyalty";
 import {
   applyLivePlanChange,
   isYearlyCommitment,
@@ -45,7 +48,10 @@ export async function POST(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid request body" },
+      { status: 400 },
+    );
   }
 
   const parsed = schema.safeParse(body);
@@ -53,7 +59,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid interval" }, { status: 400 });
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId! } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId! },
+    include: V2_LOYALTY_MEMBERSHIP_INCLUDE,
+  });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }

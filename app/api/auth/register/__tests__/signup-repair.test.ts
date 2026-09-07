@@ -13,7 +13,7 @@
  * route to it — while STILL writing the MAX trial, because a query param must
  * never be able to grant a tier nobody paid for.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { SOLD_TIERS } from "@/lib/pricing-display";
 
@@ -151,5 +151,31 @@ describe("S3 — the chosen tier is carried and validated, never granted", () =>
       );
       expect((await res.json()).plan).toBe(tier);
     }
+  });
+});
+
+
+describe("new creator Decide offer", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-09-07T06:55:00.000Z")); });
+  afterEach(() => vi.useRealTimers());
+  it("offers every new email creator at midnight Pacific while retaining the native trial", async () => {
+    const res = await POST(req({ email: "new@example.com", password: "password123", plan: "pro" }));
+    expect(res.status).toBe(200);
+    const data = mockPrisma.user.create.mock.calls[0][0].data;
+    expect(data.creatorTrialOfferAt).toEqual(new Date("2026-09-07T07:00:00.000Z"));
+    expect(data.plan).toBe("MAX");
+    expect(data.trialEndsAt).toEqual(new Date("2026-09-14T06:55:00.000Z"));
+    expect(data.stripeSubscriptionId).toBeUndefined();
+    expect(data.creatorTrialAcceptedAt).toBeUndefined();
+    expect(data.creatorTrialCompletedAt).toBeUndefined();
+  });
+  it("does not reset the offer or decisions on unverified retries", async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ id: "existing", emailVerified: false, creatorTrialOfferAt: new Date("2026-09-07T07:00:00Z"), creatorTrialAcceptedAt: new Date("2026-09-08Z"), creatorTrialCompletedAt: new Date("2026-09-09Z") });
+    await POST(req({ email: "existing@example.com", password: "password123", plan: "max" }));
+    const data = mockPrisma.user.update.mock.calls[0][0].data;
+    expect(data.creatorTrialOfferAt).toBeUndefined();
+    expect(data.creatorTrialAcceptedAt).toBeUndefined();
+    expect(data.creatorTrialCompletedAt).toBeUndefined();
+    expect(mockPrisma.user.create).not.toHaveBeenCalled();
   });
 });

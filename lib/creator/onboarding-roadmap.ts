@@ -380,6 +380,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     // failures are real. See `discordJoinBlocks`.
     discordIndeterminate: !discordJoin.allowed && !discordJoinBlocks(discordJoin),
     discord: discordJoin,
+    partnerCallBookingUrl,
     partnerCallRequired: partnerCall.required,
     partnerCallSatisfied: partnerCall.satisfied,
     effectivePlan: plan,

@@ -405,67 +405,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // ⚠️ NOT YET APPLIED to production. The banner renders correctly without it (the
 // profile GET simply omits an unknown column and dismissal falls back to a
 // same-device echo); only cross-device dismissal waits on `migrate deploy`.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 148;
+// 148 -> 149: read-only production comparison at 2026-09-07 06:46:29 UTC
+// found all 148 current main directories applied, one rollout migration pending,
+// and zero unresolved failures. Earlier comments above are historical snapshots.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 149;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
-  "20260730000000_hyper_credits",
-  "20260730005000_repair_editor_profile_and_batch_operation_shape",
-  "20260730010000_editor_marketplace",
-  "20260731130000_publish_handoff_and_editor_payout",
-  "20260731140000_delete_ultra_plan_tier",
-  "20260803090000_discord_member_provisioning",
-  "20260803090000_user_stripe_price_amount",
-  "20260803120000_edit_request_auto_edit_and_planner_link",
-  "20260803140000_publish_handoff_sheet_published",
-  "20260808120000_editor_job_digest_optout",
-  "20260808120000_partner_call_onboarding_gate",
-  "20260808150000_edit_request_trial_subsidy",
-  "20260808170000_delete_in_app_warmup_product",
-  "20260809120000_v2_pricing_ladder",
-  "20260810120000_campaign_boosted_at",
-  "20260811120000_editor_payout_destination_and_withdrawal_requests",
-  "20260812120000_editor_tax_forms",
-  "20260813120000_admin_account_connection",
-  "20260814120000_editor_self_signup_and_batch_operation",
-  "20260814130000_credit_amounts_decimal",
-  "20260815090000_credit_cycle_event_decimal",
-  "20260815100000_editor_org_applications",
-  "20260815110000_edit_request_batch_group",
-  "20260815120000_roadmap_step_progress_completed_by",
-  "20260815130000_discord_trending_drops_spine",
-  "20260816090000_edit_request_revision",
-  "20260816100000_creator_roadmap_overrides",
-  "20260816110000_campaign_messaging_guild_unique",
-  "20260817090000_editor_application_answers",
-  "20260817090000_user_v1_migration_marker",
-  "20260817120000_edit_request_issue",
-  "20260818090000_drive_watch_folder_premium_rail",
-  "20260818120000_editor_earning_forfeit",
-  "20260819120000_campaign_partner_call_booked_at",
-  "20260820120000_user_editors_may_work_outside",
-  "20260826120000_drop_in_app_warmup_product",
-  "20260826230000_restore_edit_task_and_lite_plan",
-  "20260827090000_user_admin_capabilities",
-  "20260827120000_campaign_boost_requested_at",
-  "20260827140000_user_inspiration_visited_at",
-  "20260827160000_editor_country_and_locale",
-  "20260828120000_creator_roadmap_display_stamps",
-  "20260829120000_editor_onboarding_dismissed",
-  "20260831120000_drive_watch_folder_post_window",
-  "20260831130000_video_clips_deleted_at",
-  "20260831140000_edit_request_asset_clips_deleted_at",
-  "20260901090000_v2_loyalty_claimed_at",
-  "20260901120000_video_cover_crop",
-  "20260902120000_public_creator_yt_channel_id",
-  "20260903120000_connected_account_boosted_scan",
-  "20260903130000_batch_operation_flow_check_widen",
-  "20260903150000_edit_request_creator_set_null",
-  "20260903170000_referral_reward_lite_cents",
-  "20260904120000_user_editing_visited_at",
-  "20260904140000_creator_roadmap_mode_and_step_progress",
-  "20260905000000_user_credits_finances_visited_at",
-  "20260905180000_creator_step_watched_lesson_ids",
+  "20260907120000_creator_trial_rollout",
 ];
 
 function migrationDirs(): string[] {
