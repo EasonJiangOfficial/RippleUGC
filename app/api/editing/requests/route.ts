@@ -68,11 +68,14 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { headObject } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { routeHandler, parseJsonBody } from "@/lib/api/json-boundary";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { requireCreatorWithPlan } from "@/lib/editor/creator-session";
 import { createEditRequest } from "@/lib/editor/requests";
+import { acquireTrialSubsidyLock } from "@/lib/editor/trial-subsidy";
+import { findExactEditSubmissionReplay } from "@/lib/editor/submission-replay";
 import {
   listCreatorEditRequests,
   listPostableCampaigns,
@@ -205,6 +208,10 @@ async function postHandler(req: NextRequest) {
 
   const storagePaths = parsed.data.storagePaths ?? [];
 
+  // A receipt for an existing job is history, not a new paid submission.
+  const replay = await findExactEditSubmissionReplay(userId!, parsed.data);
+  if (replay) return NextResponse.json(replay.body, { status: replay.status });
+
   // ── (1) THE SHARED READINESS PREDICATE — the SAME function the page uses to
   // decide whether Submit is live. Two implementations of one rule cannot be
   // kept in agreement; one function can.
@@ -257,13 +264,8 @@ async function postHandler(req: NextRequest) {
     //
     // ⚠️ Deliberately BEFORE the response is built, and awaited: a fire-and-
     // forget delete in a serverless handler is a delete that may never run.
-    if (storagePaths.length > 0) {
-      await discardIngredientObjects(
-        storagePaths,
-        `submit refused at readiness (${blocker})`,
-        userId!,
-      );
-    }
+    const recovered = await recoverOrDiscardSubmission(userId!, parsed.data, `submit refused at readiness (${blocker})`);
+    if (recovered) return NextResponse.json(recovered.body, { status: recovered.status });
     const status =
       // TRIAL_EDIT_LIMIT is an ENTITLEMENT refusal, not a payment one, so it
       // shares PLAN_NOT_ELIGIBLE's 403 and NOT the 402 that drives the
@@ -341,6 +343,9 @@ async function postHandler(req: NextRequest) {
     linkedScheduledPostId = owned?.id ?? null;
   }
 
+  // At most ten HEADs run in parallel under the creator lock. The deadline
+  // starts before waiting for that lock, well inside the transaction budget.
+  const recheckSignal = AbortSignal.timeout(4_000);
   const result = await createEditRequest({
     creatorUserId: userId!,
     plan: plan!,
@@ -353,6 +358,15 @@ async function postHandler(req: NextRequest) {
     caption: parsed.data.caption ?? null,
     notes: parsed.data.notes ?? null,
     assets: verified.assets,
+    revalidateAssets: async () => {
+      try {
+        recheckSignal.throwIfAborted();
+        const heads = await Promise.all(verified.assets.map(asset => headObject(asset.storagePath, recheckSignal)));
+        recheckSignal.throwIfAborted();
+        return heads.every((head, index) => head?.contentLength === verified.assets[index].sizeBytes
+          && head?.contentType === verified.assets[index].contentType);
+      } catch { throw new Error("Could not confirm uploaded files. Retry the same editing request."); }
+    },
     scheduledPostId: linkedScheduledPostId,
     autoEdit: parsed.data.autoEdit,
     clientKey: parsed.data.clientKey ?? null,
@@ -363,13 +377,8 @@ async function postHandler(req: NextRequest) {
     // them here rather than leaving them for the TTL sweep — the creator is
     // going to re-upload, and paying to store both copies for 24h is a cost
     // with no upside. Ownership was already proven by `verifyIngredientObjects`.
-    if (storagePaths.length > 0) {
-      await discardIngredientObjects(
-        storagePaths,
-        `submit refused (${result.reason})`,
-        userId!,
-      );
-    }
+    const recovered = await recoverOrDiscardSubmission(userId!, parsed.data, `submit refused (${result.reason})`);
+    if (recovered) return NextResponse.json(recovered.body, { status: recovered.status });
     return NextResponse.json(
       {
         error: result.message,
@@ -395,6 +404,18 @@ async function postHandler(req: NextRequest) {
     creditsCharged: result.creditsCharged,
     duplicate: result.duplicate,
   });
+}
+
+/** Wait for a simultaneous submit to commit before treating its inputs as orphans. */
+async function recoverOrDiscardSubmission(userId: string, input: z.infer<typeof bodySchema>, reason: string) {
+  const signal = AbortSignal.timeout(4_000);
+  return prisma.$transaction(async tx => {
+    await acquireTrialSubsidyLock(tx, userId);
+    const replay = await findExactEditSubmissionReplay(userId, input, tx);
+    if (replay) return replay;
+    if (input.storagePaths?.length) await discardIngredientObjects(input.storagePaths, reason, userId, tx, signal);
+    return null;
+  }, { timeout: 20_000 });
 }
 
 function blockerMessage(blocker: string): string {
