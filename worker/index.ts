@@ -682,6 +682,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
             email: true,
             adminRole: true,
             plan: true,
+            creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true,
             trialEndsAt: true,
             stripeSubscriptionId: true,
             trialDecisionMade: true,
@@ -2699,7 +2700,7 @@ if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
         },
         select: {
           email: true,
-          trialEndsAt: true,
+          creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true, trialDecisionMade: true, trialEndsAt: true,
         },
       });
 
@@ -4638,6 +4639,7 @@ const driveWatchWorker = roles.has("scrape") ? new Worker(
             id: true,
             email: true,
             plan: true,
+            creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true,
             trialEndsAt: true,
             stripeSubscriptionId: true,
             trialDecisionMade: true,

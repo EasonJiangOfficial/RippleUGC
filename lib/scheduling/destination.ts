@@ -1,3 +1,4 @@
+import { isCreatorRolloutTrialActive } from "@/lib/plan/creator-trial-rollout";
 /**
  * Shared scheduling layer — PUBLISH DESTINATION seam (LIVE as of Ripple V2).
  *
@@ -178,6 +179,8 @@ export const SHEET_HANDOFF_CLAIM_DATA = Object.freeze({
  */
 export const HANDOFF_PLAN_SELECT = {
   plan: true,
+  creatorTrialAcceptedAt: true,
+  creatorTrialCompletedAt: true,
   trialEndsAt: true,
   stripeSubscriptionId: true,
   trialDecisionMade: true,
@@ -188,6 +191,8 @@ export const HANDOFF_PLAN_SELECT = {
 export interface HandoffPlanUser {
   /** The RAW column, mirroring `EffectivePlanUser.plan` (lib/plan.ts). */
   plan: Plan;
+  creatorTrialAcceptedAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
@@ -216,6 +221,7 @@ export function effectivePlanForHandoff(
   user: HandoffPlanUser,
   opts?: EffectivePlanOptions,
 ): PlanTier {
+  if (user.plan !== "ADMIN" && isCreatorRolloutTrialActive(user)) return "MAX";
   return applyCommunityWindDown(storedEffectivePlanForHandoff(user), opts);
 }
 
@@ -230,6 +236,8 @@ function storedEffectivePlanForHandoff(user: HandoffPlanUser): PlanTier {
 }
 
 function isTrialActive(user: {
+  creatorTrialAcceptedAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
   trialEndsAt: Date | null;
   trialDecisionMade: boolean;
   stripeSubscriptionId: string | null;

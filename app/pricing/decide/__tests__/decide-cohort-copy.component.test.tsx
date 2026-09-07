@@ -23,7 +23,9 @@ import {
 } from "@/app/trial-copy";
 
 const mockReplace = vi.hoisted(() => vi.fn());
-const searchParamsRef = vi.hoisted(() => ({ current: new URLSearchParams("") }));
+const searchParamsRef = vi.hoisted(() => ({
+  current: new URLSearchParams(""),
+}));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mockReplace, push: vi.fn(), refresh: vi.fn() }),
@@ -103,11 +105,16 @@ describe("/pricing/decide names the wall the creator actually hit", () => {
     // The trial-specific card copy travels with the headline.
     expect(screen.getByText("Your trial plan")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Keep Max" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Downgrade to Pro" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Downgrade to Pro" }),
+    ).toBeTruthy();
   });
 
   it("an account that never had a trial is NOT told it posted free videos", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => planResponse(null)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse(null)),
+    );
     render(<PricingDecidePage />);
 
     expect(await screen.findByText(FREE_PLAN_RETIRED_HEADLINE)).toBeTruthy();
@@ -116,7 +123,9 @@ describe("/pricing/decide names the wall the creator actually hit", () => {
     // this account never had.
     expect(screen.queryByText("Your trial plan")).toBeNull();
     expect(screen.queryByRole("button", { name: "Keep Max" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Downgrade to Pro" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Downgrade to Pro" }),
+    ).toBeNull();
     expect(screen.getByRole("button", { name: "Choose Max" })).toBeTruthy();
     // And the body no longer claims they were on Max during a trial.
     expect(screen.queryByText(/on Max during your trial/i)).toBeNull();
@@ -140,7 +149,10 @@ describe("/pricing/decide names the wall the creator actually hit", () => {
     const pending = new Promise((r) => {
       release = r;
     });
-    vi.stubGlobal("fetch", vi.fn(() => pending));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => pending),
+    );
     render(<PricingDecidePage />);
 
     expect(screen.queryByText(TRIAL_ENDED_HEADLINE)).toBeNull();
@@ -184,7 +196,10 @@ describe("a community-funded plan that has ended says so", () => {
   });
 
   it("states what happened, that their work is safe, and the two real choices", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => planResponse(null, true)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse(null, true)),
+    );
     render(<PricingDecidePage />);
 
     const body = await screen.findByText(COMMUNITY_FUNDING_ENDED_BODY);
@@ -209,7 +224,9 @@ describe("a community-funded plan that has ended says so", () => {
     // These three all ASSERT a trial plan. A comped Max account never had one.
     expect(screen.queryByText("Your trial plan")).toBeNull();
     expect(screen.queryByRole("button", { name: "Keep Max" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Downgrade to Pro" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Downgrade to Pro" }),
+    ).toBeNull();
     expect(screen.queryByText(/on Max during your trial/i)).toBeNull();
   });
 
@@ -219,7 +236,10 @@ describe("a community-funded plan that has ended says so", () => {
       planResponse("2026-08-01T00:00:00.000Z", false), // spent trial
       planResponse(null, false), // retired free plan
     ]) {
-      vi.stubGlobal("fetch", vi.fn(async () => res));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => res),
+      );
       const { unmount } = render(<PricingDecidePage />);
       await waitFor(() =>
         expect(
@@ -274,6 +294,21 @@ describe("the typeform comes before the payment", () => {
       await screen.findByText("How many videos do you make in a day?"),
     ).toBeTruthy();
     expect(screen.queryByText("Keep Max")).toBeNull();
+  });
+
+  it("lets the question ground run full bleed instead of trapping it in the payment column", async () => {
+    window.localStorage.clear();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => planResponse("2026-08-01T00:00:00.000Z")),
+    );
+    render(<PricingDecidePage />);
+
+    await screen.findByText("How many videos do you make in a day?");
+    const flow = screen.getByTestId("pricing-decide-flow");
+    expect(flow).toHaveClass("w-full");
+    expect(flow).not.toHaveClass("max-w-[1080px]");
+    expect(flow.parentElement).not.toHaveClass("max-w-[1080px]");
   });
 
   it("with answers stored, it goes straight to the cards and never re-asks", async () => {
@@ -332,7 +367,9 @@ describe("the typeform comes before the payment", () => {
       await screen.findByText("How many videos do you make in a day?"),
     ).toBeTruthy();
     expect(
-      await screen.findByText("Still about right? Update anything that has changed."),
+      await screen.findByText(
+        "Still about right? Update anything that has changed.",
+      ),
     ).toBeTruthy();
   });
 });
