@@ -613,6 +613,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/pricing/decision/lite/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/pricing/decision/max/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/pricing/decision/pro/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/pricing/decision/trial/route.ts": "mutation-only (middleware-blocked)", // POST only; also rejects admin impersonation before granting trial credits
   "app/api/proxy/thumbnail/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/referral/track/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/refresh/tags/[id]/refresh/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie

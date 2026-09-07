@@ -105,9 +105,10 @@ describe("every subscription write records the amount alongside the price id", (
    *
    * A User write is identified by the nearest preceding prisma call on `user`
    * (`prisma.user.update` / `updateMany` / `upsert`, or `tx.user.…`) or by the
-   * `updateData` payload object the admin route builds.
+   * `updateData` payload object the admin route builds, or the `planData`
+   * payload shared by direct writes and atomic trial-plan persistence.
    */
-  const USER_WRITE_MARKER = /(prisma|tx)\.user\.(update|updateMany|upsert)|updateData\b/g;
+  const USER_WRITE_MARKER = /(prisma|tx)\.user\.(update|updateMany|upsert)|updateData\b|const\s+planData\s*=/g;
 
   function userStripePriceIdWrites(src: string): number {
     const markers = [...src.matchAll(USER_WRITE_MARKER)].map((m) => m.index ?? 0);
@@ -154,6 +155,15 @@ describe("every subscription write records the amount alongside the price id", (
     // count over-report. It is a different model with a different meaning.
     const warmup = `await activateWarmupEntitlement(customerId, { stripeSubscriptionId: subscription.id, stripePriceId: priceId as string });`;
     expect(userStripePriceIdWrites(warmup)).toBe(0);
+  });
+
+  it("checks extracted paid-plan payloads passed to atomic persistence", () => {
+    const bad = `const planData = { stripePriceId: priceId }; await persistCreatorTrialPlanChoice(user.id, planData);`;
+    expect(userStripePriceIdWrites(bad)).toBe(1);
+    expect(amountWrites(bad)).toBe(0);
+    const good = `const planData = { stripePriceId: priceId, stripePriceAmountCents: billed.amountCents }; await persistCreatorTrialPlanChoice(user.id, planData);`;
+    expect(userStripePriceIdWrites(good)).toBe(1);
+    expect(amountWrites(good)).toBe(1);
   });
 });
 
