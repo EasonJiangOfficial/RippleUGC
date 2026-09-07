@@ -116,7 +116,7 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
         // Accepted shapes, both statement-level:
         //   `cron.schedule(...)` at column 0, or
         //   `if (roles.has("x")) cron.schedule(...)` at column 0.
-        return !(prefix === "" || /^if \(roles\.has\([^)]*\)\) $/.test(prefix));
+        return !(prefix === "" || /^if \(roles\.has\([^)]*\)(?: \|\| roles\.has\([^)]*\))*\) $/.test(prefix));
       })
       .map((site) => site.spec);
     // Three crons are legitimately wrapped in a multi-line top-level
