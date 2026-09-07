@@ -1,0 +1,120 @@
+# Swello cutover plan — September 7, 2026
+
+Status: approved by owner to plan and execute; implementation started, NOT cut over.
+Base: production 3f3b3a7c551a47979c5619c911bc348ef4f91164. Isolated branch feat/swello-api-cutover.
+
+## Required outcome
+
+Replace boosted publishing's Google Sheets handoff with Swello scheduling and results. After the creator's call, Benson connects accounts in Swello; Ripple imports them onto the explicitly identified creator and boosted campaign automatically. Normal Post for Me accounts retain their existing connection and publishing paths. A successful paid submission must have one existing-policy credit debit and a durable, independently readable partner submission. Never report partner receipt from a local database write alone.
+
+The partner reports twelve gaps resolved and zero pending sheet jobs. These are supplied claims, not live checks. The subsequently pasted scheduling and Posts documents still describe older behavior; apply the partner's newer summary where explicit, but do not invent omitted wire formats.
+
+## Execution order
+
+1. Contract and authenticated read checks
+   - Read actual mapping/capabilities/change-feed and mutation response schemas. Confirm 30-day Idempotency-Key replay/conflict behavior, including force-confirmation requests and expired keys.
+   - Configure the existing Swello key server-side in the verified web and Scheduler environments; no token in browser bundles, per-account OAuth fields, logs or handoffs.
+   - Bounded GET creators/capabilities/posts/usage checks; record schema and aggregate proof without personal data. No live post created during discovery.
+2. Account connection
+   - Keep token-less PARTNER ConnectedAccount rows. Preserve the 590 normal Post for Me accounts seen in the diagnostic read.
+   - Persist stable Swello creator/account IDs and a verified Ripple creator/campaign mapping. A name or handle is not proof of identity. Establish the campaign association during the call/boost setup; subsequent remote connections import automatically.
+   - Use the existing boosted-account attach permission and Serializable ownership/slot guards. Do not wipe providerAccountId on admin reattach.
+   - Refresh mapped accounts and availability on a bounded schedule. Never move ownership/campaign, revive a locally disconnected account, or infer deletion from an incomplete page. Unassigned/conflicting mappings stay pending.
+   - Store schedulable/reason separately from OAuth expiry. Show connection pending until Benson links the remote account; then expose it automatically in Ripple.
+   - facebook_linked is a crosspost capability, not a standalone Facebook account ID. Do not invent Facebook target identity from it.
+3. Durable submission and credit boundary
+   - Add an additive submission/target operation record: local post and target IDs, immutable request revision/body hash, stable client reference/idempotency key, remote content/post IDs, requested and actual times, remote state, last error and confirmed-at time.
+   - Retain existing credit rates and policy. Reserve availability without a DEBIT when submission intent is persisted; perform the ledger debit exactly once only after independently confirmed partner receipt. All other credit spend/expiry paths must respect that reservation. Insufficient available credits creates no remote request.
+   - Call Swello outside a database transaction. Persist remote receipt, then verify by exact reference/ID. Recovery can find a remote success after a crash before local receipt persistence.
+   - Never rotate a key on timeout, blindly re-POST after expiry, or refund an unknown outcome. Reconcile first. Definitive rejection releases/refunds once according to the existing ledger policy. User UI distinguishes pending confirmation, accepted and refused.
+   - Respect existing approval/editor-final/plan/boosted-rail gates; no raw or unapproved footage goes to Swello.
+4. Scheduling, mutations and UI
+   - Replace handoff calls in lib/scheduling/enqueue.ts, lib/messaging/index.ts and app/api/posts/[id]/route.ts through one shared partner service.
+   - Build supported settings from capabilities; refuse unsupported creator-selected settings visibly rather than silently dropping them.
+   - Persist/show per-account returned jittered time. Lead and lock use instants and America/New_York boundaries, including DST and midnight. Honor 2-hour minimum/lock and 120-day maximum.
+   - PATCH caption/time/title/sound using confirmed schemas. Because changes apply to content_id, use independent submissions where Ripple requires independent account mutation.
+   - Video/account replacement: confirmed cancellation before replacement; partial cancellation preserves unchanged live/locked targets and corresponding charges. No local cancellation/refund on an unknown remote result.
+   - Archive/delete/disconnect paths also reconcile outstanding partner work before destroying local identity/media or refunding it.
+5. Results and recovery
+   - Poll status=all with updated_since and full pagination, bounded quota/backoff. Checkpoint only after committed page processing; overlap timestamp boundaries and upsert by stable IDs.
+   - Verify remote account/content/reference ownership before matching a target. Save per-platform URL/status/metrics; preserve null as unknown.
+   - Only remote-confirmed terminal failure can release a job for resubmission. Late alone is not failed.
+   - Facebook remains unconfirmed until independently confirmed posted. Never infer its URL, earnings or successful publication from Instagram success.
+   - Preserve earnings freeze, snapshots, exactly-once notifications and existing histories. Keep platform-post identity separate from Swello IDs to prevent duplicate metric rows.
+6. Extensive verification
+   - Strict HTTP parsing: malformed 2xx, 401/403, 409 warning confirmation, 423 locks, 429 Retry-After, 503 and transport timeouts. No leaked credentials or uncontrolled redirects.
+   - Real disposable PostgreSQL: concurrent submits yield one debit/operation; insufficient balance yields none; provider success/local persistence failure recovers one receipt; definite refusal refunds once; unknown outcome remains pending; transfer/downgrade/archive races reject stale writes.
+   - Account fixtures: newly linked remote account imports once, rename preserves identity, mapping conflict cannot steal an account, missing/unschedulable account is not an OAuth disconnect, normal and partner rails coexist.
+   - Mutation tests: partial cancellation, posted/locked targets, replacement crash/retry, request hash changes, expired idempotency keys, cross-platform independence.
+   - Sync tests: multiple pages, repeated cursor, same-timestamp changes, old metrics updated, restart mid-page, unknown Facebook, null/zero metrics and no duplicate earnings/notifications.
+   - Desktop/mobile UI: pending/confirmed/rejected connection and submission states, exact credit CTA/balance, warnings, locks, partial failures and unavailable settings.
+   - Existing focused regressions and one serialized mandatory full repository gate; exact exit codes. Independent review before release.
+7. Production cutover
+   - Recheck sheet backlog and local pending handoffs at the actual cutover, not the partner's earlier zero count. No double-writing.
+   - Deploy additive schema and code with the new route inactive; verify exact web/worker versions and configuration.
+   - Exercise a verified mapped pilot: actual credit ledger delta, POST response and GET readback of the same content/post/reference. Live publishing is externally visible: use an agreed future pilot and confirm cancellation before its lock if this is only a test; do not fabricate a creator or campaign silently.
+   - Switch boosted delivery to Swello; disable sheet append, recovery and writeback paths together. Retain historical sheet records for audit. Record the actual cutover timestamp in America/New_York for the owner to send Benson; no partner message sent without authorization.
+   - Read back web/worker behavior, mapping sync, queued submission, ledger invariant and results polling. Only then report live.
+   - Rollback stops new dispatch while reconciling accepted/unknown Swello submissions. Never automatically replay accepted work to Sheets or Post for Me.
+
+## Current evidence and blockers
+
+- Root CodeGraph is on an older checkout; the isolated main-based tree was explicitly reported unindexed. No indexing performed.
+- Read-only account audit at 2026-09-07 07:50:15 UTC: 0 active PARTNER accounts, 0 active BOOSTED campaigns, 590 active Post for Me accounts. There is no existing active boosted pilot to use without an explicit valid mapping/campaign.
+- Updated scheduling artifact opened in a browser as Page not found. Pasted older contracts are available; newer exact mapping, capabilities, idempotency force/replay and change-feed schemas remain missing. Owner was asked for the Answers document.
+- No Swello/partner-analytics key found among local and fresh Scheduler environment variable names inspected. Owner was asked for the secret location, not the value.
+- No Swello API submission, account mapping write, production migration or cutover has happened.
+
+## Implementation status
+
+- Root: audited Sheet scheduling/mutation/recovery coupling; this execution and test plan.
+- Agent: typed HTTP client, strict parsing and bounded error/retry behavior for confirmed endpoints. Mapping write intentionally waits for actual schema.
+- Remaining: database operation/mapping integration, account auto-import, scheduling and mutation wiring, worker status sync, UI, real-database and browser proof, full gate, pilot and cutover.
+
+
+## Resumed implementation — September 7 after production release
+
+Owner explicitly resumed this lane after PR1615 deployed. Foundation client
+75f1175f8 is integrated locally as 2772f1194 on the production baseline.
+
+Implemented locally, disabled by default:
+- Additive `20260907152000_swello_account_mappings` migration: two mapping
+  tables, stable unique remote IDs, explicit verified creator/campaign/admin
+  identity, foreign keys, and account tombstones surviving local deletion.
+- Admin POST `/api/admin/campaigns/[id]/swello-mapping`, guarded by the existing
+  `boosted-accounts.attach` grant. Caller supplies explicit Ripple creator ID
+  and Swello creator ID; names and handles never identify an owner.
+- `syncVerifiedSwelloAccounts` uses Serializable writes and rechecks mapping,
+  campaign ownership, archival and creator capability. Partner slots are
+  separate from normal OAuth slots. Repeat/rename updates the same connection;
+  local detach/delete never silently reconnects. Remote schedulability is stored
+  separately from OAuth expiry. Facebook crosspost flags never mint FB accounts.
+- `runSwelloAccountSync` is inert unless `SWELLO_ACCOUNT_SYNC_ENABLED=true` and
+  `SWELLO_API_KEY` exists. It is intentionally not mounted in worker/index yet.
+  This flag enables account import only; it does not switch publishing rails.
+- Oldest `lastSyncedAt` mappings rotate through bounded batches of 50, including
+  missing remote creators, to avoid starving new connections behind existing
+  mappings. Oversized (>100 accounts per creator) snapshots are skipped.
+
+Verification so far: 52 focused client/mapping/admin-route tests passed; five
+real-Postgres tests passed on a new disposable `ripple_swello_test` database on
+owned localhost port5435 (concurrent sync, normal-rail coexistence, rename and
+local disconnect/delete, ownership/archive guards, transaction rollback).
+No production migration, account import, post, cancellation or message occurred.
+
+External blockers measured this run:
+- Unauthenticated GET `/v1/creators` and `/v1/capabilities` both return HTTP401.
+- Fresh Scheduler variable-name read has no Swello/partner key. Inspected local
+  env files have no matching key names. The owner was asked for its configured
+  location, not for the secret value in chat.
+- Latest mapping/capabilities, exact reference lookup and PATCH success schemas
+  remain unavailable. Public API root did not provide browseable documentation.
+  Existing client schemas come from the previously supplied contract and are
+  not evidence that its newer contract is deployed.
+
+Still incomplete: authenticated schema/readback verification; an admin UI for
+explicit mapping; mounting automatic import worker; durable submission and
+credit reservation integration across all debit/expiry paths; schedule/edit/
+cancel/status reconciliation; Sheets cutover and old backlog check; browser
+proof for those new states; required full gate; approved mapped pilot and exact
+production cutover. No claim of a live Swello integration is supported yet.
