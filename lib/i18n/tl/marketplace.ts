@@ -14,6 +14,8 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
+  sendCreditPrice: "Ang pagpapadala sa editors ay nagkakahalaga ng {credits} credits. Libre ang pagpaplano mismo.",
+  sendCreditPriceOne: "Ang pagpapadala sa editors ay nagkakahalaga ng {credits} credits. Libre ang pagpaplano mismo.",
   "creatorRequest.back": "Bumalik sa pag-edit",
   "creatorRequest.title": "Request sa editor",
   "creatorRequest.loading": "Nilo-load ang request mo…",

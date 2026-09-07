@@ -99,6 +99,7 @@
  */
 
 import { useRef } from "react";
+import { useEditorT } from "@/lib/i18n/useEditorLocale";
 import { Coins, Film, Image as ImageIcon, Lock, Music, Scissors, UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -330,6 +331,7 @@ export function ComposerAssetsStep({
   onBuyCredits,
   noReferenceDetail,
 }: ComposerAssetsStepProps) {
+  const t = useEditorT("marketplace");
   const inputRef = useRef<HTMLInputElement>(null);
   const refusal = assetsStepRefusal({
     gate,
@@ -535,10 +537,7 @@ export function ComposerAssetsStep({
                   everyone and is stated for everyone. */}
             {gate?.creditMetered && (
               <span className="mt-1 block text-control text-themed-dim">
-                Costs {gate.requiredCredits} credit
-                {gate.requiredCredits === 1 ? "" : "s"} when the post is
-                scheduled. Nothing is charged while this is off, and planning
-                the post itself is free. {EDITOR_CLAIM_WINDOW_NOTE}
+                {t(gate.requiredCredits === 1 ? "sendCreditPriceOne" : "sendCreditPrice", { credits: gate.requiredCredits })} {EDITOR_CLAIM_WINDOW_NOTE}
               </span>
             )}
             {/* A toggle whose OFF state is unexplained reads as broken. The
