@@ -429,7 +429,7 @@ describe("the booking calendar is always reachable", () => {
     expect(screen.queryByTestId("boost-benefits")).toBeNull();
     expect(screen.queryByTestId("boost-quote")).toBeNull();
     expect(screen.queryByTestId("boost-partner-call")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Boost this UGC Deal: included/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /Boost this UGC Deal: included/i })).toBeEnabled();
     expect(screen.queryByText(/warm/i)).toBeNull();
   });
 });

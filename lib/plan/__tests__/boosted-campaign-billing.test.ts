@@ -1614,3 +1614,33 @@ describe("stickyPaidCampaignIds — paid means NET debits, not 'a row exists'", 
     expect(sticky.has("c2")).toBe(true);
   });
 });
+
+describe("confirmed boost price", () => {
+  it("refuses a stale included quote before any debit, then accepts the reviewed 30-credit quote once", async () => {
+    await fundCreator("quoted", "PRO", MID_CYCLE, 100);
+    fp.seedCampaign({ id: "first-quoted", userId: "quoted", fulfilment: "BOOSTED", boostedAt: MID_CYCLE });
+    fp.seedCampaign({ id: "extra-quoted", userId: "quoted" });
+    const input = { userId: "quoted", plan: "PRO" as const, campaignId: "extra-quoted", now: MID_CYCLE };
+    expect(await boostCampaign({ ...input, maxChargeCredits: 0 })).toMatchObject({ ok: false, reason: "PRICE_CHANGED" });
+    expect(await balanceOf("quoted")).toBe(100);
+    expect(fulfilmentOf("extra-quoted")).toBe("NORMAL");
+    expect(await boostCampaign({ ...input, maxChargeCredits: PRICE })).toMatchObject({ ok: true, chargedCredits: PRICE });
+    expect(await boostCampaign({ ...input, maxChargeCredits: PRICE })).toMatchObject({ ok: true, alreadyBoosted: true, chargedCredits: 0 });
+    expect(await balanceOf("quoted")).toBe(100 - PRICE);
+    expect(boostChargeEntries()).toHaveLength(1);
+  });
+  it("quotes a new unpersisted deal without creating it", async () => {
+    await fundCreator("uncreated", "PRO", MID_CYCLE, 100);
+    expect(await previewCampaignBoost({ userId: "uncreated", plan: "PRO", now: MID_CYCLE })).toMatchObject({ available: true, chargeCredits: 0, blockedReason: null });
+    expect(fp.campaigns.size).toBe(0);
+    expect(boostChargeEntries()).toHaveLength(0);
+  });
+});
+
+it("rechecks the active trial cap at the injected purchase time", async () => {
+  fp.seedUser({ id: "trial-fresh", plan: "MAX", createdAt: ANCHOR_15, trialEndsAt: new Date("2026-07-21T00:00:00Z"), stripeSubscriptionId: null });
+  fp.seedCampaign({ id: "trial-used", userId: "trial-fresh", fulfilment: "BOOSTED", boostedAt: MID_CYCLE });
+  fp.seedCampaign({ id: "trial-extra", userId: "trial-fresh" });
+  expect(await boostCampaign({ userId: "trial-fresh", plan: "MAX", campaignId: "trial-extra", now: MID_CYCLE, creditMetered: true, maxChargeCredits: 30 })).toMatchObject({ ok: false, reason: "TRIAL_BOOST_CAP" });
+  expect(boostChargeEntries()).toHaveLength(0);
+});

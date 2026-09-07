@@ -58,12 +58,14 @@ import { PREMIUM_POST_CREDITS } from "@/lib/plan/max-benefits";
    lives on the credits page, not on the deal. */
 
 export interface BoostedDealCostSummaryProps {
+  /** Final confirmation uses the exact quote from the purchase route. */
+  readonly quote?: { entitledCount: number | null; remainingIncluded: number | null } | null;
   /** Rendered under the chips, inside the SAME eligibility gate, so a timing
    *  sentence can never appear on a screen that is showing no price. */
   readonly footnote?: ReactNode;
 }
 
-export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps) {
+export function BoostedDealCostSummary({ footnote, quote }: BoostedDealCostSummaryProps) {
   const { balance, loading } = useCreditBalance();
   const plan = (balance?.plan ?? null) as PrismaPlan | null;
   // Unknown while the balance hasn't resolved — never assume ineligible on a
@@ -141,7 +143,7 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
    * previous behaviour and never blanks the chip mid-load.
    */
   const included =
-    entitledCount === undefined
+    quote ? (quote.entitledCount ?? Infinity) : entitledCount === undefined
       ? planKnown
         ? includedBoostedCampaigns(plan)
         : 0
@@ -156,7 +158,7 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
    * chips can never disagree about whether this deal is free.
    */
   const spareIncluded =
-    usedIncluded === null ? null : Math.max(0, included - usedIncluded);
+    quote ? (quote.remainingIncluded ?? Infinity) : usedIncluded === null ? null : Math.max(0, included - usedIncluded);
 
   /* ⛳ PRICING AS UI, NOT PROSE (owner 2026-08-26: *"for boosted I dont like
      the paragrpah just expresss that in the ui on the card maybe a lable or
@@ -239,7 +241,7 @@ export function BoostedDealCostSummary({ footnote }: BoostedDealCostSummaryProps
           {spareIncluded === null
             ? "Extra: "
             : spareIncluded > 0
-              ? "This one is included. The next: "
+              ? "This one is included. Beyond included: "
               : "This one: "}
           <span className="font-mono tabular-nums">
             {BOOSTED_CAMPAIGN_CREDITS_PER_MONTH}

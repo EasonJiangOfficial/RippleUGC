@@ -350,3 +350,27 @@ describe("⛔ EVERY refusal reason has a status — derived from the tree", () =
     }
   });
 });
+
+describe("confirmed charge contract", () => {
+  it("passes the confirmed zero ceiling and maps a changed price to409", async () => {
+    boostCampaignMock.mockResolvedValue({ ok: false, reason: "PRICE_CHANGED", message: "Review the updated price", requiredCredits: 30 });
+    const response = await POST(new Request("http://localhost/api/campaigns/c1/boost", { method: "POST", body: JSON.stringify({ maxChargeCredits: 0 }) }), params);
+    expect(response.status).toBe(409);
+    expect(boostCampaignMock).toHaveBeenCalledWith(expect.objectContaining({ maxChargeCredits: 0 }));
+  });
+  it.each(["bad-json", JSON.stringify({ maxChargeCredits: -1 }), JSON.stringify({ maxChargeCredits: "30" })])("rejects malformed confirmation before billing: %s", async body => {
+    const response = await POST(new Request("http://localhost/api/campaigns/c1/boost", { method: "POST", body }), params);
+    expect(response.status).toBe(400);
+    expect(boostCampaignMock).not.toHaveBeenCalled();
+  });
+  it("quotes an uncreated deal through the creator gate", async () => {
+    const { GET: quote } = await import("../../../boost-quote/route");
+    previewCampaignBoostMock.mockResolvedValue({ chargeCredits: 30 });
+    expect(await (await quote()).json()).toMatchObject({ chargeCredits: 30 });
+    expect(previewCampaignBoostMock).toHaveBeenCalledWith({ userId: "u1", plan: "PRO", creditMetered: true });
+    requireCreatorWithPlanMock.mockResolvedValue({ error: new Response("unauthorized", { status: 401 }) });
+    previewCampaignBoostMock.mockClear();
+    expect((await quote()).status).toBe(401);
+    expect(previewCampaignBoostMock).not.toHaveBeenCalled();
+  });
+});

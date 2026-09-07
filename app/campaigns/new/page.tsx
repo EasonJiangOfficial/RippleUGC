@@ -39,6 +39,7 @@
  *    the user fill a name into a guaranteed 403.
  */
 
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RippleLoader } from "@/components/shadcn/ripple-loader";
@@ -437,7 +438,7 @@ export default function CreateCampaignWizardPage() {
     ],
   );
 
-  const handleFinish = useCallback(() => {
+  const handleFinish = useCallback((maxChargeCredits?: number) => {
     if (finishing || !campaign || !fulfilment) return;
     setFinishing(true);
     setBoostError(null);
@@ -453,6 +454,8 @@ export default function CreateCampaignWizardPage() {
         try {
           const res = await fetch(`/api/campaigns/${campaign.id}/boost`, {
             method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ maxChargeCredits }),
           });
           const body: unknown = await res.json().catch(() => null);
           // ⛳ EVERY REFUSAL IS A REAL FAILURE AGAIN (2026-08-31). There used
@@ -474,6 +477,7 @@ export default function CreateCampaignWizardPage() {
           return;
         }
       }
+      if (fulfilment === "BOOSTED") notifyCreditsChanged();
       clearCreateDraft();
       router.push(`/campaigns/${campaign.id}`);
     })();
