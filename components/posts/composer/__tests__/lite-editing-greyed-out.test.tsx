@@ -206,11 +206,19 @@ describe("④ REGRESSION GUARD — the paying tiers are untouched", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("MAX likewise, and still sees the credit price on the control", () => {
+  it("uses the current gate price and keeps the unclaimed refund window", () => {
+    renderStep({ ...PRO_GATE, requiredCredits: 1 });
+    const block = screen.getByTestId("composer-auto-edit-block");
+    expect(block).toHaveTextContent("Sending to editors costs 1 credit. Planning itself is free.");
+    expect(block).not.toHaveTextContent("when the post is scheduled");
+    expect(block).toHaveTextContent("If no editor takes it within 24 hours, it is cancelled and your credits come back.");
+  });
+
+  it("MAX sees the send-time credit price, not a scheduling charge", () => {
     renderStep({ ...PRO_GATE, plan: "MAX" });
     expect(toggle()).toBeEnabled();
     expect(screen.getByTestId("composer-auto-edit-block")).toHaveTextContent(
-      /Costs 4 credits when the post is scheduled/i,
+      /Sending to editors costs 4 credits\. Planning itself is free\./i,
     );
   });
 });
