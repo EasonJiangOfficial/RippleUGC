@@ -1,6 +1,6 @@
 # Swello: remaining cutover work
 
-Checkpoint: receipt reconciliation commit7127d3e8f, integrated by the parent as
+Checkpoint: receipt reconciliation commit 7127d3e8f, integrated by the parent as
 4c76f5555 for the next observer release. This is a code audit, not new production
 verification. Mapping/import and observed-receipt reconciliation are implemented
 behind flags. Publishing, credits, changes and cancellation have not switched
@@ -14,7 +14,7 @@ from the current rails.
 | Wire evidence | Current client leaves capabilities and PATCH success as unknown; post account_id/content_id/updated_at are optional; Facebook result is opaque. The newer summary establishes features, but not their complete response fields. | Supply an accessible current OpenAPI/JSON export or sanitized request/response examples, or recover read-only shapes with the key. These are unverified fields in Ripple, not claims that Swello has not built the features. |
 | Ripple implementation | No Swello branch in scheduling/enqueue, messaging approval or post mutation routes; no atomic debit+intent integration, dispatcher, full status feed, or change/cancel orchestration. | Implement and test the caller/transaction work below. Credentials alone do not finish this work or authorize a cutover. |
 
-The settled answers are **not open questions**:30-day idempotency, client_reference,
+The settled answers are **not open questions**: 30-day idempotency, client_reference,
 updated_since, mapping/capability support, and Facebook's unconfirmed crosspost
 behavior. Existing typed client methods already cover creators, posts, schedule,
 PATCH and cancellation using the supplied older contract.
@@ -27,7 +27,7 @@ PATCH and cancellation using the supplied older contract.
 - Capabilities field names for supported per-platform settings, account readiness
   and Facebook linkage. Existing TikTok privacy/disclosure, YouTube privacy/kids,
   Instagram trial-reel and cover/comment selections must not disappear silently.
-- Schedule replay/conflict/force-warning response examples. The30-day rule is
+- Schedule replay/conflict/force-warning response examples. The 30-day rule is
   settled; the missing piece is parsing the actual outcomes safely. An HTTP4xx
   alone must not be treated as proof that no earlier remote submission exists.
 - Exact-reference GET response for a lost schedule response, including empty and
@@ -70,7 +70,7 @@ PATCH and cancellation using the supplied older contract.
 
 ## Current document-access result
 
-One supported web open was attempted for each supplied URL on September7:
+One supported web open was attempted for each supplied URL on September 7:
 [Answers](https://claude.ai/code/artifact/8ad69f8c-f584-4571-8a70-39b2d3fe4bf3),
 [Scheduling](https://claude.ai/code/artifact/19c8364c-c3ba-4a90-83c6-b51ac462e563),
 and [API reference](https://claude.ai/code/artifact/8d11f64b-929f-476a-9575-2a8350bcf6db).
@@ -85,7 +85,7 @@ channel, and send a downloadable current OpenAPI/JSON export or sanitized
 request/response examples from the Answers, Scheduling and API reference docs.
 Those three Claude links cannot be read by our integration tooling.
 
-We already have your30-day idempotency, client_reference, updated_since and
+We already have your 30-day idempotency, client_reference, updated_since and
 Facebook behavior answers. We need the exact wire fields for creator mapping,
 capabilities/settings, schedule replay/conflict/force responses, lost-response
 reference lookup, PATCH/partial-cancel readback, changed-post pagination, and the
