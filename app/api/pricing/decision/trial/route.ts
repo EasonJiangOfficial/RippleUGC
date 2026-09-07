@@ -34,7 +34,7 @@ export async function POST() {
       : now;
     const trialEndsAt = new Date(acceptedAt.getTime() + TRIAL_DURATION_MS);
     const accepted = await tx.user.updateMany({
-      where: { id: user.id, creatorTrialAcceptedAt: null, creatorTrialOfferAt: { not: null } },
+      where: { id: user.id, creatorTrialAcceptedAt: null, creatorTrialCompletedAt: null, creatorTrialOfferAt: { lte: now } },
       data: {
         creatorTrialAcceptedAt: acceptedAt,
         ...(!continuing ? { creatorTrialGrantedAt: now } : {}),
@@ -44,6 +44,7 @@ export async function POST() {
     });
     if (!accepted.count) {
       const winner = await tx.user.findUniqueOrThrow({ where: { id: user.id } });
+      if (winner.creatorTrialCompletedAt) return { status: 409, error: "You have already chosen a plan." };
       return { status: 200, trialEndsAt: creatorRolloutTrialEndsAt(winner) };
     }
     const account = await getOrCreateCreditAccountInTx(tx, user.id);
