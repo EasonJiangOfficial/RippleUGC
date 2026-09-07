@@ -253,6 +253,8 @@ export const HEARTBEAT_OWNER: Record<ServiceName, WorkerRole> = {
   "stripe-reconciliation": "housekeeping",
   "health-alert-digest": "housekeeping",
   "capacity-check": "housekeeping",
+  "runtime-capacity-scheduler": "housekeeping",
+  "runtime-capacity-inspiration": "enrich",
   "creator-trend-alerts": "housekeeping",
   "editor-trend-alerts": "housekeeping",
   "campaign-pace-alerts": "housekeeping",
