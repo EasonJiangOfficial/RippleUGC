@@ -148,6 +148,7 @@ type Row = Record<string, unknown> & {
   videoId: string | null;
   publishJobId: string | null;
   publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
+  publishTransport: string | null;
   premiumRail: boolean;
   campaignId: string | null;
 };
@@ -213,6 +214,7 @@ function draftRow(over: Partial<Row> = {}): Row {
     footageApprovedAt: null,
     manualPostUrls: null,
     publishHandoff: null,
+    publishTransport: null,
     publishHandoffAt: null,
     premiumRail: true,
     ...over,
@@ -250,6 +252,7 @@ const scheduledPost = {
       const { where, data } = a;
       const match =
         where.id === currentRow.id &&
+        (!("publishTransport" in where) || where.publishTransport === currentRow.publishTransport) &&
         (!("status" in where) || where.status === currentRow.status) &&
         (!("publishJobId" in where) ||
           where.publishJobId === currentRow.publishJobId) &&
