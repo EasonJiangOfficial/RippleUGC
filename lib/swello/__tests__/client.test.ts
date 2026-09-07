@@ -288,25 +288,54 @@ describe("mutation certainty and no blind retries", () => {
     const error = await client
       .schedule(scheduleInput, "key")
       .catch((error) => error);
-    expect(error).toMatchObject({ outcome: "REFUSED", status: 409 });
+    expect(error).toMatchObject({ outcome: "UNKNOWN_COMMIT", status: 409 });
     expect(error.response).toEqual(envelope);
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(inspect(error)).not.toContain("private caption");
     expect(JSON.stringify(error)).not.toContain("sensitive");
     expect(String(error)).not.toContain("sw_live_test");
   });
-  it.each([401, 403, 429])(
-    "treats HTTP %s as a definitive refusal",
+  it.each([400, 401, 403, 404, 408, 409, 423, 429])(
+    "does not infer remote absence from HTTP %s",
     async (status) => {
       const { client, fetcher } = setup(
         json({ error: { code: "refused" } }, status),
       );
       await expect(client.schedule(scheduleInput, "key")).rejects.toMatchObject(
-        { outcome: "REFUSED", status },
+        { outcome: "UNKNOWN_COMMIT", status },
       );
       expect(fetcher).toHaveBeenCalledTimes(1);
     },
   );
+  it.each([400, 409, 429])(
+    "keeps PATCH and DELETE HTTP %s uncertain",
+    async (status) => {
+      for (const method of ["patch", "cancel"] as const) {
+        const { client, fetcher } = setup(
+          json({ error: { code: "refused" } }, status),
+        );
+        const request =
+          method === "patch"
+            ? client.patch(9442, { caption: "updated" })
+            : client.cancel(9442);
+        await expect(request).rejects.toMatchObject({
+          outcome: "UNKNOWN_COMMIT",
+          status,
+        });
+        expect(fetcher).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
+  it("keeps read errors separate from uncertain writes", async () => {
+    const { client, fetcher } = setup(
+      json({ error: { code: "unauthorized" } }, 401),
+    );
+    await expect(client.posts()).rejects.toMatchObject({
+      outcome: "READ_FAILED",
+      status: 401,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it("honors Retry-After without automatically retrying", async () => {
     let now = 0;
     const { client, fetcher } = setup(

@@ -158,13 +158,11 @@ export class SwelloClient {
         envelope = undefined;
       }
       if (!response.ok) {
-        const refused =
-          response.status >= 400 &&
-          response.status < 500 &&
-          response.status !== 408;
+        // An HTTP error does not prove an earlier attempt with this key never
+        // committed. Only validated operation-specific evidence may settle it.
         throw new SwelloError(
           "HTTP",
-          mutation ? (refused ? "REFUSED" : "UNKNOWN_COMMIT") : "READ_FAILED",
+          mutation ? "UNKNOWN_COMMIT" : "READ_FAILED",
           response.status,
           retryAfterMs,
           envelope,
