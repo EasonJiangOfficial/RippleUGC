@@ -1,97 +1,15 @@
 /**
- * e2e/brand/wise-pay-cycle.spec.ts — WISE-DESIGN-SPEC.md §7.9 browser E2E.
+ * Opt-in browser contracts for pay-cycle UI (WISE_E2E=1).
+ * Funding-preview, close and integration responses are explicit page.route
+ * fixtures. These verify rendering, duplicate-click and recovery behavior,
+ * not real Wise requests or settlement. The separate wise-fake-server suite
+ * verifies the local provider fixture itself.
  *
- * Gated behind WISE_E2E=1 (per the design spec's staged rollout) — without
- * the flag this whole file self-skips LOUDLY via `test.skip(..., reason)` at
- * file scope, never silently. Set WISE_E2E=1 to run it.
- *
- * ─── What this file actually drives, and why (read before editing) ──────────
- *
- * The design spec's fixture ask ("a fake Wise HTTP server that tests point
- * WISE base URLs at") assumes an env-var seam that does not exist in wave-1:
- * `lib/payout/wise-client.ts` / `wise-payouts.ts` hardcode
- * `https://api.sandbox.transferwise.tech` / `https://api.wise.com`;
- * `lib/payout/wise-webhook.ts` hardcodes
- * `https://wise.com/public-keys/notifications/{live,sandbox}`. None reads an
- * override. `../fixtures/wise-fake-server.ts` + `../fixtures/wise-fetch-intercept.cjs`
- * still deliver that fixture for real (a process-level fetch redirect loaded
- * via `--require`, documented in that file's header) — but wiring it into a
- * live dev-server run is out of scope for THIS executor brief (files under
- * e2e/ + e2e fixtures ONLY, zero app/lib changes), and isn't needed for the
- * journeys below anyway.
- *
- * Every journey here is instead driven the SAME way `e2e/brand/paypal-oauth.spec.ts`
- * already drives server state in this repo: `page.route()` interception of
- * this app's OWN API routes (funding-preview / close / payout-method). That's
- * sufficient because every journey in scope only needs the RESOLVED state a
- * real Wise call would have produced (a route decision, a balance
- * observation, an eligible-set digest) — never a live Wise round-trip itself.
- * `e2e/wise-fake-server.spec.ts` self-tests the deeper fixture directly (no
- * browser, no app) and genuinely runs today.
- *
- * ─── wave-1 vs wave-2 (only spec what wave-1 code supports) ──────────────────
- *
- * Traced against 442fc3d1 (feat/wise-live-payouts tip) before writing a
- * single test:
- *
- *  SUPPORTED (active tests below):
- *   - close-cycle-label contract (`closeCycleButtonLabel` /
- *     `app/brand/payments/page.tsx`'s close-confirm modal): route-driven
- *     "Close and Pay Cycle" vs "Close Cycle" per route, body copy per route,
- *     the LEGACY_MANUAL no-auto-pay warning.
- *   - WISE_BATCH mixed-eligibility rendering (wiseSplit: eligible total +
- *     `manualPayoutRemainderLine`).
- *
- *  SUPPORTED, but pinning a DISCOVERED GAP rather than the spec's intended
- *  behavior (active tests, loudly commented — not fixme, because the button
- *  IS reachable and DOES render something; it's just the wrong something):
- *   - Zero-eligible / zero-debit collapse to plain "Close Cycle" (spec §4.1
- *     row 5): `routeAutoPays(route)` — what `page.tsx` actually keys the
- *     label on — is PURELY route-type-based (`route === "CONNECT" || route
- *     === "WISE_BATCH"`) and never looks at `eligibleCount`/`totalDebitCents`.
- *     A zero-eligible WISE_BATCH or zero-debit CONNECT preview still shows
- *     "Close and Pay Cycle", enabled. `resolveCloseCycleState` (same file)
- *     DOES special-case this correctly and is unit-tested — it's just not
- *     called from the modal. Same root cause as the balance-state gap below.
- *   - Rail selection (`GET`/`PATCH /api/brand/payout-method`) — genuinely
- *     interactive once a brand has `hasConnectedWise`/`hasActiveConnectFunding`.
- *   - Gate-off degrade: `resolvePayoutRoute` (spec 3.1) folding a gated-off
- *     WISE brand to LEGACY_MANUAL is observable through funding-preview's
- *     `route` field and the PATCH 403 `NOT_ALLOWLISTED` reason.
- *   - Duplicate-click and 409-drift-forces-re-preview (Codex G14).
- *
- *  NOT SUPPORTED YET (test.fixme, each citing the exact gap found):
- *   - Connect flow incl. profile-selection 409 step: blocked, not by API
- *     readiness (POST /api/brand/integrations/wise + `wiseResolveProfileSelection`
- *     are wired and correct), but because
- *     `components/brand/PaymentIntegrationsCard.tsx` STILL hardcodes
- *     `PAYOUT_INTEGRATIONS_ENABLED = false` (client-only) and never fetches or
- *     reads the server-resolved gate `GET /api/brand/integrations` already
- *     returns. The card unconditionally renders its inert "Coming soon" state
- *     — "Connect Wise" is not clickable in a real browser at this SHA. This is
- *     implementation-order phase G ("Connection UI + profile selection",
- *     WISE-DESIGN-SPEC.md §9) — not landed. See the confirmatory (non-fixme)
- *     test below that locks today's actual inert-card behavior.
- *     [STALE as of 2026-08-08 — `PAYOUT_INTEGRATIONS_ENABLED` no longer
- *     exists, the card reads the server gate, and no "Coming soon" state
- *     remains anywhere (__tests__/design/no-coming-soon.test.ts). This whole
- *     header + the fixme list below need a dedicated re-baseline pass; the
- *     2026-08-08 lane only inverted the string assertions.]
- *   - WISE_BATCH balance-state gating (spec §4.1, row 4 — insufficient/unknown
- *     disables "Close and Pay Cycle" + shows top-up copy + a "Refresh
- *     preview" action): `funding-preview` already returns `balanceState` /
- *     `availableBalanceCents` (gap G3, a9d8a8c0) and
- *     `lib/brand/close-cycle-label.ts`'s `resolveCloseCycleState` already
- *     encodes the correct disabled behavior and is unit-tested — but
- *     `app/brand/payments/page.tsx` never reads either field from the
- *     response and never calls `resolveCloseCycleState`
- *     (`grep -n "balanceState" app/brand/payments/page.tsx` — zero matches).
- *     The modal enables "Close and Pay Cycle" for ANY WISE_BATCH route with
- *     `eligibleCount > 0`, regardless of balance, today.
- *   - Outbox dispatch-pending, retry UI, audit view: implementation-order
- *     phases D/I (WISE-DESIGN-SPEC.md §9) — not landed at all yet (no
- *     `{closed, dispatchPending}` contract, no Retry button, no
- *     `/brand/payments/[paymentId]` route).
+ * Rebased 2026-09-07 after the opt-in run exposed stale wave-1 assertions.
+ * The owner-removed PayoutMethodSelector has no mounted app caller, so its
+ * three obsolete browser tests were retired; component and API tests retain
+ * their contracts. Do not recreate that removed product surface for a test.
+ * Remaining fixme entries are explicitly unverified and never count as proof.
  */
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { loginAsBrand } from "../helpers/auth";
@@ -347,7 +265,7 @@ test.describe("Wise pay-cycle close-confirm journeys", () => {
       timeout: 5_000,
     });
     await expect(dialog.getByText(/paid automatically from your.*Wise balance/i)).toBeVisible();
-    await expect(dialog.getByText(/make sure it covers/i)).toBeVisible();
+    await expect(dialog.getByText(/Wise available:.*\$600\.00.*sufficient/i)).toBeVisible();
     // The WISE-eligible total (wiseSplit.wiseEligibleTotalCents = $420.00),
     // rendered inline in the "make sure it covers $X" sentence — distinct
     // from the cycle's totalOwed ($450.00) shown in the summary line above it.
@@ -386,24 +304,9 @@ test.describe("Wise pay-cycle close-confirm journeys", () => {
     ).toBeVisible({ timeout: 5_000 });
   });
 
-  test("WISE_BATCH, zero eligible: WAVE-1 GAP — still shows 'Close and Pay Cycle' (spec says it should collapse to plain 'Close Cycle')", async ({
+  test("WISE_BATCH with zero eligible creators offers only Close Cycle", async ({
     page,
   }) => {
-    // FINDING: spec §4.1 row 5 requires WISE_BATCH/CONNECT with eligibleCount=0
-    // or totalDebitCents=0 to collapse to plain "Close Cycle" (nothing WILL be
-    // auto-paid, so the button must not promise it). lib/brand/close-cycle-label.ts's
-    // `resolveCloseCycleState` encodes exactly that (`zeroEligible` branch) and is
-    // unit-tested — but app/brand/payments/page.tsx does NOT call it. It derives
-    // the button label from `routeAutoPays(resolvedRoute)` instead
-    // (`modalWillAutoPay = resolvedRoute ? routeAutoPays(resolvedRoute) : listWillAutoPay`),
-    // and `routeAutoPays` is PURELY route-type-based:
-    //   `return route === "CONNECT" || route === "WISE_BATCH";`
-    // — it never looks at eligibleCount/totalDebitCents. So a WISE_BATCH preview
-    // with ZERO eligible creators still renders "Close and Pay Cycle", ENABLED,
-    // even though closing pays nobody automatically. This assertion pins that
-    // ACTUAL (gap) behavior; when someone wires resolveCloseCycleState into the
-    // modal, this test needs deliberately flipping to the spec-correct
-    // "Close Cycle" expectation, not silently going red.
     await mockPayCycleList(page);
     await mockPayoutMethod(page, {
       method: "WISE",
@@ -424,24 +327,16 @@ test.describe("Wise pay-cycle close-confirm journeys", () => {
 
     await openCloseCycleModal(page);
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("button", { name: "Close and Pay Cycle" })).toBeEnabled({
+    await expect(dialog.getByRole("button", { name: "Close Cycle", exact: true })).toBeEnabled({
       timeout: 5_000,
     });
+    await expect(dialog.getByText(/No creators are eligible for automatic payout/i)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Close and Pay Cycle" })).toHaveCount(0);
   });
 
-  test("CONNECT, zero-debit (no fundable creators): WAVE-1 GAP — same false-promise label, AND the fee breakdown silently never renders", async ({
+  test("CONNECT with zero debit offers only Close Cycle and no bank debit", async ({
     page,
   }) => {
-    // Same root cause as the WISE_BATCH case above. Additionally, for CONNECT
-    // specifically: the API returns `{ route: "CONNECT", breakdown: null,
-    // totalDebitCents: 0 }` for a no-fundable-creators close (funding-preview
-    // route.ts's explicit fallback), and page.tsx only calls `setFundingPreview`
-    // `if (body.route === "CONNECT" && body.breakdown)` — so `fundingPreview`
-    // stays `null` and the entire fee-breakdown block
-    // (`resolvedRoute === "CONNECT" && fundingPreview !== null`) never renders.
-    // The brand sees only the generic "pays $450.00 ... debited via ACH ...
-    // paid automatically" line with an enabled "Close and Pay Cycle" button and
-    // NO breakdown — a close that will not actually debit anything.
     await mockPayCycleList(page);
     await mockPayoutMethod(page, {
       method: "STRIPE_CONNECT",
@@ -454,10 +349,12 @@ test.describe("Wise pay-cycle close-confirm journeys", () => {
 
     await openCloseCycleModal(page);
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("button", { name: "Close and Pay Cycle" })).toBeEnabled({
+    await expect(dialog.getByRole("button", { name: "Close Cycle", exact: true })).toBeEnabled({
       timeout: 5_000,
     });
     await expect(dialog.getByText("Total debited from your bank")).toHaveCount(0);
+    await expect(dialog.getByText(/No creators are eligible for automatic payout/i)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Close and Pay Cycle" })).toHaveCount(0);
   });
 
   test("CONNECT ready: 'Close and Pay Cycle' with the Stripe fee breakdown", async ({ page }) => {
@@ -516,8 +413,8 @@ test.describe("Wise pay-cycle close-confirm journeys", () => {
     await expect(dialog.getByRole("button", { name: "Close Cycle", exact: true })).toBeVisible({
       timeout: 5_000,
     });
-    await expect(dialog.getByText(/no one is paid automatically/i)).toBeVisible();
-    await expect(dialog.getByText(/Wise payouts are currently unavailable/i)).toBeVisible();
+    await expect(dialog.getByText(/No creators will be paid now/i)).toBeVisible();
+    await expect(dialog.getByText(/chosen payout method is currently unavailable/i)).toBeVisible();
     // Never the auto-pay body copy (Codex G4's exact false-promise regression).
     await expect(dialog.getByText(/paid automatically from your.*Wise balance/i)).toHaveCount(0);
   });
@@ -559,119 +456,12 @@ test.describe("Gate matrix (server-side launch gate -> fail-closed UI, spec §3.
     await expect(dialog.getByRole("button", { name: "Close Cycle", exact: true })).toBeVisible({
       timeout: 5_000,
     });
-    await expect(dialog.getByText(/no one is paid automatically/i)).toBeVisible();
+    await expect(dialog.getByText(/No creators will be paid now/i)).toBeVisible();
   });
 
-  test("gate OFF: PATCH /api/brand/payout-method rejects WISE with 403 NOT_ALLOWLISTED, and the UI reverts the optimistic selection", async ({
-    page,
-  }) => {
-    await mockPayCycleList(page);
-    const payoutMethodMock = mockPayoutMethod(page, {
-      method: "STRIPE_CONNECT",
-      hasConnectedWise: true,
-      hasActiveConnectFunding: true,
-    });
-    payoutMethodMock.setPatchResponder(() => ({
-      status: 403,
-      json: {
-        error: "This brand is not enabled for WISE payouts.",
-        reason: "NOT_ALLOWLISTED",
-      },
-    }));
-    await payoutMethodMock.install();
-
-    await page.goto("/brand/payments");
-    await expect(page.getByRole("group", { name: "Payout method" })).toBeVisible({
-      timeout: 15_000,
-    });
-
-    await page
-      .getByRole("group", { name: "Payout method" })
-      .getByRole("button", { name: "Wise (batch payout)", exact: true })
-      .click();
-
-    // Reverts the optimistic switch and surfaces the server's error text
-    // (app/brand/payments/page.tsx `savePayoutMethod`'s !res.ok branch).
-    await expect(
-      page.getByText("This brand is not enabled for WISE payouts."),
-    ).toBeVisible({ timeout: 5_000 });
-    await expect(
-      page
-        .getByRole("group", { name: "Payout method" })
-        .getByRole("button", { name: "Stripe (bank auto-debit)", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
-  });
 });
 
-test.describe("Rail selection", () => {
-  test.beforeEach(async ({ page }) => {
-    await loginAsBrand(page);
-  });
-
-  test("switching from Stripe to Wise (both ready) persists via PATCH and updates the selected pill", async ({
-    page,
-  }) => {
-    await mockPayCycleList(page);
-    const payoutMethodMock = mockPayoutMethod(page, {
-      method: "STRIPE_CONNECT",
-      hasConnectedWise: true,
-      hasActiveConnectFunding: true,
-    });
-    await payoutMethodMock.install();
-
-    await page.goto("/brand/payments");
-    const group = page.getByRole("group", { name: "Payout method" });
-    await expect(group).toBeVisible({ timeout: 15_000 });
-
-    const wiseBtn = group.getByRole("button", { name: "Wise (batch payout)", exact: true });
-    const stripeBtn = group.getByRole("button", {
-      name: "Stripe (bank auto-debit)",
-      exact: true,
-    });
-    await expect(stripeBtn).toHaveAttribute("aria-pressed", "true");
-    await expect(wiseBtn).toHaveAttribute("aria-pressed", "false");
-    // Ready (hasConnectedWise=true) and not yet selected -> clickable, no
-    // "Coming soon" suffix (that only shows when NOT ready and NOT selected).
-    await expect(wiseBtn).toBeEnabled();
-    await expect(wiseBtn).not.toContainText("Coming soon");
-
-    await wiseBtn.click();
-
-    await expect(wiseBtn).toHaveAttribute("aria-pressed", "true");
-    await expect(stripeBtn).toHaveAttribute("aria-pressed", "false");
-    expect(payoutMethodMock.patchCalls).toEqual([{ method: "WISE" }]);
-  });
-
-  // INVERTED 2026-08-08 (owner: "in v2 remove commign soon from everything").
-  // PayoutMethodSelector has had NO coming-soon state since the connect-first
-  // rework — an unconnected brand gets an ACTIONABLE "· Connect Wise first"
-  // chip, never a greyed dead end. components/brand/__tests__/
-  // PayoutMethodSelector.test.tsx owns that ("never renders 'Coming soon' in
-  // any state") and __tests__/design/no-coming-soon.test.ts now bans the
-  // string tree-wide. Kept (not deleted) so the string can never be re-added
-  // silently. NOTE: the rest of this test is stale for an unrelated reason —
-  // the "Payout method" card was REMOVED from /brand/payments (owner
-  // 2026-07-22, app/brand/payments/page.tsx:57), so the `group` lookup above
-  // cannot resolve. This spec is not run by the unit gate and needs its own
-  // pass; that is out of this lane's scope.
-  test("Wise pill is never 'Coming soon' — unconnected + unselected is actionable, not a dead end", async ({
-    page,
-  }) => {
-    await mockPayCycleList(page);
-    await mockPayoutMethod(page, {
-      method: "STRIPE_CONNECT",
-      hasConnectedWise: false,
-      hasActiveConnectFunding: true,
-    }).install();
-
-    await page.goto("/brand/payments");
-    const group = page.getByRole("group", { name: "Payout method" });
-    await expect(group).toBeVisible({ timeout: 15_000 });
-
-    const wiseBtn = group.getByRole("button", { name: /Wise \(batch payout\)/ });
-    await expect(wiseBtn).not.toContainText("Coming soon");
-  });
-});
+// The former standalone rail selector is no longer mounted in the app.
 
 test.describe("Duplicate-click and 409 drift (Codex G14)", () => {
   test.beforeEach(async ({ page }) => {
@@ -767,7 +557,7 @@ test.describe("Duplicate-click and 409 drift (Codex G14)", () => {
     await confirmBtn.click();
 
     // Toast text is the ROUTE_DRIFT-specific copy (handleCloseCycle's `code` switch).
-    await expect(page.getByText("How this cycle pays out changed. Review and confirm again.")).toBeVisible({
+    await expect(page.getByRole("dialog").getByText("How this cycle pays out changed — review and confirm again.")).toBeVisible({
       timeout: 5_000,
     });
     // Modal stays open (a 409 never closes it) and the preview was re-fetched.
@@ -783,23 +573,7 @@ test.describe("Duplicate-click and 409 drift (Codex G14)", () => {
   });
 });
 
-// ─── Confirmatory (non-fixme) test locking today's actual inert-card behavior ─
-//
-// Not part of the spec's journey list — added so the day someone wires
-// PaymentIntegrationsCard to the server gate, THIS test breaks first and
-// points straight at activating the `test.fixme` connect journey below.
-
-test.describe("Payment Integrations card — current wave-1 state", () => {
-  // INVERTED 2026-08-08 (owner: "in v2 remove commign soon from everything").
-  // This test locked the OLD inert card, which rendered "Coming soon" while
-  // `PAYOUT_INTEGRATIONS_ENABLED` was hardcoded false. That constant is gone —
-  // PaymentIntegrationsCard now consumes the server-resolved gate and, when
-  // the gate is off, explains WHY instead of showing a pre-launch pill
-  // (components/brand/__tests__/PaymentIntegrationsCard.test.tsx: "gate OFF:
-  // explanatory copy, no 'Coming soon' string"). Kept as an absence assertion
-  // rather than deleted. The `integrationsCalled === false` leg below is also
-  // stale (the card DOES fetch the gate now); this spec is not run by the unit
-  // gate and needs its own pass — out of this lane's scope.
+test.describe("Payment Integrations server gate", () => {
   test("Wise/PayPal connect card never shows 'Coming soon', whatever the server-resolved gate says", async ({
     page,
   }) => {
@@ -828,9 +602,9 @@ test.describe("Payment Integrations card — current wave-1 state", () => {
       timeout: 15_000,
     });
     await expect(page.getByText("Coming soon")).toHaveCount(0);
-    // Even a fully-allowlisted gate response must not matter — the card never
-    // even fetches it while PAYOUT_INTEGRATIONS_ENABLED is hardcoded false.
-    expect(integrationsCalled).toBe(false);
+    // The mounted card must consume the gate and expose the permitted action.
+    expect(integrationsCalled).toBe(true);
+    await expect(page.getByRole("button", { name: /Connect Wise/i })).toBeVisible();
   });
 });
 
@@ -905,25 +679,9 @@ test.fixme(
   },
 );
 
-test.fixme(
-  "WISE_BATCH balance-state gating: insufficient/unknown disables 'Close and Pay Cycle' + shows top-up copy + 'Refresh preview' (spec §4.1 row 4)",
+test(
+  "WISE_BATCH insufficient balance blocks close and offers refresh",
   async ({ page }) => {
-    // GAP THIS IS BLOCKED ON: funding-preview already returns balanceState /
-    // availableBalanceCents (gap G3, a9d8a8c0) and
-    // lib/brand/close-cycle-label.ts's resolveCloseCycleState already encodes
-    // the disabled-on-insufficient/unknown behavior correctly (and is
-    // unit-tested) — but app/brand/payments/page.tsx never reads either field
-    // from the response and never calls resolveCloseCycleState. See the
-    // active (non-fixme) "WISE_BATCH, sufficient balance" test above, which
-    // pins that the button stays enabled today regardless of balanceState.
-    //
-    // This body uses the SAME page.route() technique as the active tests
-    // (no real Wise call needed — balanceState is purely a funding-preview
-    // response field) and asserts the spec's §4.1 row 4 copy contract
-    // verbatim: "Wise balance is insufficient/unknown ($Z available, $X
-    // required). Top up Wise and refresh." + a disabled button + a "Refresh
-    // preview" action that re-fetches (mirrors the existing previewError
-    // "Retry preview" affordance's wiring).
     await loginAsBrand(page);
     await page.route("**/api/brand/pay-cycles", async (route: Route) => {
       if (route.request().method() !== "GET") return route.continue();

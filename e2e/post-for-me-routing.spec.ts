@@ -2,7 +2,7 @@
  * E2E: provider routing for IG/TikTok OAuth start.
  *
  * Verifies the routing decision at /api/oauth/instagram + /api/oauth/tiktok:
- *   - Admin users → redirected to instagram.com / tiktok.com OAuth (direct)
+ *   - Admin users → Post for Me, like normal creators; only REVIEWER is direct
  *   - Non-admin users → redirected to a Post for Me URL (since
  *     POST_FOR_ME_API_KEY is set in the test env)
  *
@@ -65,8 +65,19 @@ function isPostForMeOrigin(location: string): boolean {
   }
 }
 
+async function expectPostForMeRedirect(page: import("@playwright/test").Page) {
+  const gate = await page.request.get("/api/oauth/instagram", { maxRedirects: 0 });
+  expect(gate.status()).toBe(200);
+  expect(await gate.text()).toContain("/api/oauth/instagram?pfm_confirm_account=1");
+  const response = await page.request.get("/api/oauth/instagram?pfm_confirm_account=1", { maxRedirects: 0 });
+  expect([302, 307]).toContain(response.status());
+  const location = response.headers()["location"] ?? "";
+  expect(location.includes("postforme") || isPostForMeOrigin(location)).toBe(true);
+  expect(location).not.toMatch(/instagram\.com|facebook\.com/);
+}
+
 test.describe("Provider routing — OAuth start redirects", () => {
-  test("admin clicking Connect Instagram redirects to instagram.com (direct path)", async ({
+  test("admin clicking Connect Instagram uses Post for Me", async ({
     page,
   }) => {
     test.skip(
@@ -80,23 +91,10 @@ test.describe("Provider routing — OAuth start redirects", () => {
       clearCookies: true,
     });
 
-    // Ask the ROUTE directly, exactly as the non-admin case below does and for
-    // the same reasons: the per-platform "Connect Instagram" button no longer
-    // exists (one "Connect account" dropdown lists every platform), and OAuth
-    // opens in a POPUP behind a warm-up warning modal, so nothing on the main
-    // page ever issues this request. `maxRedirects: 0` keeps the 302 for
-    // inspection instead of following it out to Meta.
-    //
-    // META_DIRECT (the admin branch) has no interstitial — the PFM account
-    // chooser is on the POST_FOR_ME branch only — so this is a single hop.
-    const response = await page.request.get("/api/oauth/instagram", {
-      maxRedirects: 0,
-    });
-    const location = response.headers()["location"] ?? "";
-    expect(
-      location.includes("instagram.com") || location.includes("facebook.com"),
-      `Expected the admin META_DIRECT redirect, got status=${response.status()} location=${location}`,
-    ).toBeTruthy();
+    const session = await page.request.get("/api/auth/session");
+    expect((await session.json()).user?.adminRole).toBe("ADMIN");
+    await expectPostForMeRedirect(page);
+
   });
 
   test("non-admin clicking Connect Instagram redirects to Post for Me", async ({
@@ -104,57 +102,7 @@ test.describe("Provider routing — OAuth start redirects", () => {
   }) => {
     await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
     await page.waitForURL("**/dashboard", { timeout: 15_000 });
-    // Ask the ROUTE directly, with the signed-in session's cookies.
-    //
-    // The old version drove the UI and waited for the request on the main
-    // page. It cannot work any more and it never needed to: the per-platform
-    // "Connect Instagram" button is gone (one "Connect account" dropdown lists
-    // every platform), and OAuth opens in a POPUP behind a warm-up warning
-    // modal (lib/hooks/useConnectWithWarning.ts,
-    // launchOAuthWithPopupFallback) — the popup navigates the instant it
-    // opens, so even a listener attached on IT races the response.
-    //
-    // What this test is actually about is a SERVER decision: which provider a
-    // non-admin is routed to. `page.request` carries the page's cookies, so
-    // this asks that question directly and deterministically, with no UI in
-    // the way. `maxRedirects: 0` keeps the 302 for inspection instead of
-    // following it out to a third party.
-    // There is an INTERSTITIAL first: a 200 "Confirm the Instagram account
-    // first" page warning that Post for Me may reuse whatever Instagram
-    // session the browser already has. Its continue link carries
-    // `?pfm_confirm_account=1`, and only THAT hop redirects to the provider.
-    // Assert the interstitial, then follow it — routing is decided on the
-    // second hop, so stopping at the first proves nothing.
-    const gate = await page.request.get("/api/oauth/instagram", { maxRedirects: 0 });
-    expect(gate.status()).toBe(200);
-    expect(await gate.text()).toContain("/api/oauth/instagram?pfm_confirm_account=1");
+    await expectPostForMeRedirect(page);
 
-    const response = await page.request.get(
-      "/api/oauth/instagram?pfm_confirm_account=1",
-      { maxRedirects: 0 },
-    );
-    const status = response.status();
-    const location = response.headers()["location"] ?? "";
-    const body = await response.text().catch(() => "");
-
-    // Acceptable outcomes:
-    //   1. 302 → app.postforme.dev or api.postforme.dev (provider OAuth URL)
-    //   2. 500 with body mentioning POST_FOR_ME (PFM key missing or PFM 404'd
-    //      — surfaces a clear error path; not a routing bug)
-    //   3. 302 → /login (test user expired / not authorized) — surface in
-    //      assertion message so it's diagnosable
-    if (status === 302 || status === 307) {
-      expect(
-        location.includes("postforme") ||
-          location.includes("instagram.com") ||
-          isPostForMeOrigin(location),
-        `Expected redirect to Post for Me (${process.env.POST_FOR_ME_API_BASE ?? "https://api.postforme.dev"}) or instagram, got ${location}`,
-      ).toBeTruthy();
-    } else {
-      // Surface the actual error so the test failure is actionable.
-      expect(body, `status=${status} body=${body}`).toMatch(
-        /POST_FOR_ME|posting/i,
-      );
-    }
   });
 });
