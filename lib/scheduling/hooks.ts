@@ -850,6 +850,25 @@ export async function recordScheduledPostsCreated(
   // `unitCount` is resolved PER ROW: with no explicit `targetCount` it is the
   // row's own `PostTarget` count, and two rows in one create need not agree.
   for (const postId of postIds) {
+    // (5a) ⛳ THE REFUND-AWARE KEY, AND THE NET-PAID SKIP. Byte-for-byte the
+    // same two lines as `recordScheduledPostPublishable` point 5 — this was the
+    // ONE premium-post charge site that did not have them, and the asymmetry
+    // was invisible because both spellings "work" until a refund exists.
+    //
+    // With the BARE `scheduledPostChargeKey(postId)`: after a charge → refund
+    // cycle the original key is still claimed on the append-only ledger, so
+    // `debitCreditsInTx` REPLAY-ACKS it (`ok: true`, no money moved) and the
+    // row ships on the partner rail for free. See `premiumPostChargeState` for
+    // why the key carries `@r<alreadyRefunded>` and why `paid` is NET.
+    //
+    // ⛔ THE FIX BELONGS HERE, NOT ONE LAYER DOWN. The tempting alternative —
+    // let `debitCreditsInTx` charge again for a key it has already seen — would
+    // turn every at-least-once redelivery in the repo (Stripe webhooks, BullMQ
+    // retries, a retried route) into a DOUBLE CHARGE on every money path. The
+    // replay-ack is the guarantee; what varies after a refund is the KEY.
+    const charge = await scheduledPostChargeState(intent, postId);
+    if (charge.paid) continue;
+
     const unitCount = await premiumPostUnitCount(intent, postId);
     const debit = await debitCreditsInTx(tx, {
       userId: intent.userId,
@@ -858,7 +877,7 @@ export async function recordScheduledPostsCreated(
       unitCount,
       refType: SCHEDULED_POST_REF_TYPE,
       refId: postId,
-      idempotencyKey: scheduledPostChargeKey(postId),
+      idempotencyKey: charge.idempotencyKey,
       memo: `Premium (partner warmup + post), ${unitCount} platform(s) — ${intent.origin}`,
     });
 
