@@ -124,3 +124,19 @@ describe("page write invariants", () => {
     expect(mocks.snapshot).not.toHaveBeenCalled();
   });
 });
+
+describe("explicit profile selection",()=>{
+ it("routes profile marker through profile endpoint and preserves selection in checkpoint",async()=>{
+  const selection={v:0,resourceKind:"PROFILE"};mocks.findAccounts.mockResolvedValue([{...account(),boostedFacebookSyncState:selection}]);mocks.tx.connectedAccount.findUnique.mockResolvedValue({boostedFacebookSyncState:selection});
+  const scraper={resolvePage:vi.fn(),posts:vi.fn()};const profileScraper={resolveAccount:vi.fn().mockResolvedValue("4"),posts:vi.fn().mockResolvedValue(page("next"))};
+  expect(await runBoostedFacebookRefresh({scraper,profileScraper,now:()=>NOW,maxPages:1})).toMatchObject({pages:1,discovered:1});
+  expect(scraper.resolvePage).not.toHaveBeenCalled();expect(scraper.posts).not.toHaveBeenCalled();
+  expect(profileScraper.resolveAccount).toHaveBeenCalledWith("sample");
+  expect(mocks.tx.connectedAccount.update.mock.calls[0][0].data.boostedFacebookSyncState).toMatchObject({resourceKind:"PROFILE",pageId:"4",cursor:"next"});
+  expect(mocks.findAccounts.mock.calls[0][0].where).toMatchObject({provider:"PARTNER",campaign:{is:{fulfilment:"BOOSTED"}}});
+ });
+ it("a resource selection changed during fetch cannot persist stale posts",async()=>{
+  const selection={v:0,resourceKind:"PROFILE"};mocks.tx.connectedAccount.findUnique.mockResolvedValue({boostedFacebookSyncState:{v:0,resourceKind:"PAGE"}});
+  expect(await persist({expected:selection,state:{...state(),resourceKind:"PROFILE"}})).toMatchObject({saved:false});expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+ });
+});

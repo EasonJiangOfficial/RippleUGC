@@ -2,7 +2,7 @@
 
 Owner-selected provider: [Facebook Scraper3 by krasnoludkolo](https://rapidapi.com/krasnoludkolo/api/facebook-scraper3).
 
-The enrich worker discovers public posts for Facebook Pages attached through
+The enrich worker discovers public posts for Facebook Pages or public profiles attached through
 `adminAttachPartnerHandle`. It selects only connected `FACEBOOK` / `PARTNER`
 accounts on a currently boosted, unarchived campaign. Normal Post for Me accounts
 keep their existing sync path. No login, publishing, or messaging call is added.
@@ -24,16 +24,29 @@ reel whose permalink ID differed from `post_id`. The adapter uses the permalink
 reel/video ID to match existing sheet writeback rows, and also checks source ID
 and permalink. Hidden view counts stay null, never a newly observed zero.
 
-This verifies the **Page feed**, including a reel. The separate personal-profile
-API has not been probed or connected by this implementation. Private, deleted,
-restricted or unavailable posts cannot be promised as discoverable. No production
-PARTNER Facebook account existed during the inventory; actual account-to-database
-runtime verification remains required after one is attached.
+The Page feed and public-profile feed are verified separately. The official
+profile playground documents `GET /profile/profile_id?url=<Facebook URL>` and
+`GET /profile/posts?profile_id=<id>&cursor=<opaque cursor>`, with optional UTC
+`start_date`/`end_date`. Three additional authorized public-sample GETs verified
+profile resolution, two cursor pages, matching author identity, reel IDs, and
+nullable view counts. Private, deleted, restricted or unavailable posts cannot
+be promised as discoverable.
+
+Admins choose **Page** (default) or **Public profile** when attaching a Facebook
+partner handle. The choice is explicit; usernames are never guessed. Normal
+Post for Me accounts retain their authenticated sync and publishing path. No
+new tokenless normal-account connection or publishing capability is created.
+Existing accounts with tracked history cannot change resource type through
+reattachment. Production account attachment and account-to-database runtime
+verification remain separate from the public provider probes.
 
 ## Resume and write invariants
 
-`ConnectedAccount.boostedFacebookSyncState` stores the Page ID, campaign/handle
+`ConnectedAccount.boostedFacebookSyncState` stores the resource ID, explicit resource kind, campaign/handle
 identity, opaque cursor, phase, refresh date bound, completion time and revision.
+A new selection starts as a v0 marker; the first successful scan writes the v1
+checkpoint. Existing v1 checkpoints without a resource kind remain Page scans.
+Changing the marker while a request is in flight invalidates its checkpoint CAS.
 A first scan has no date limit and no lifetime page cap. Each 15-minute pass is
 bounded to 20 feed pages and 30 total requests; an unfinished scan resumes in a
 later pass. Only an explicit terminal cursor completes history. Completed scans
@@ -79,3 +92,12 @@ or detaching rejects stale writes; ownership transfer rejects stale writes;
 existing reel counts do not decrease; a capped pass resumes through completion.
 The provider boundary is mocked in these database tests; they do not publish or
 read production accounts. Production migration/application health is separate.
+
+### Public-profile verification
+
+Eight disposable PostgreSQL tests include concurrent profile checkpoint claims,
+resource-kind changes during fetch, and refusal to write onto normal Post for Me
+accounts. Focused provider/admin/worker/UI tests cover profile endpoints,
+mandatory matching profile authors, hidden metrics, explicit selection, and
+legacy Page compatibility. Desktop/mobile screenshots use the real admin
+component with synthetic API fixtures; they do not prove a production attachment.

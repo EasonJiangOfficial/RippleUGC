@@ -1,3 +1,4 @@
+import { facebookResourceKind, facebookResourceSelection, type FacebookResourceKind } from "@/lib/partner-analytics/facebook-resource-kind";
 /**
  * lib/connected-account/admin-connect.ts — THE DATABASE SIDE OF ADMIN-CONTROLLED
  * ACCOUNT CONNECTION.
@@ -652,6 +653,7 @@ export interface AdminAttachPartnerInput {
    * saved. Do not re-add a confirm field or a confirmation modal.
    */
   readonly handle: string;
+  readonly facebookResourceKind?: FacebookResourceKind;
   /** Free-form operator note about the call — never a credential. */
   readonly note?: string | null;
   readonly now?: Date;
@@ -712,6 +714,7 @@ export async function adminAttachPartnerHandle(
     };
   }
 
+  if (input.facebookResourceKind !== undefined && (input.platform !== "FACEBOOK" || !["PAGE", "PROFILE"].includes(input.facebookResourceKind))) return { ok: false, reason: "INVALID_HANDLE", message: "Choose Page or public profile for Facebook only." };
   const handle = normalizePartnerHandle(input.handle);
   if (!handle) {
     return {
@@ -766,7 +769,7 @@ export async function adminAttachPartnerHandle(
               platformUserId,
             },
           },
-          select: { id: true, campaignId: true, username: true },
+          select: { id: true, campaignId: true, username: true, boostedFacebookSyncState: true },
         });
         if (existing?.campaignId && existing.campaignId !== input.campaignId) {
           throw new AdminConnectRefusalError(
@@ -809,6 +812,13 @@ export async function adminAttachPartnerHandle(
           );
         }
 
+        const previousKind = platform === "FACEBOOK" ? facebookResourceKind(existing?.boostedFacebookSyncState) : "PAGE";
+        const resourceKind = input.facebookResourceKind ?? previousKind;
+        if (platform === "FACEBOOK" && resourceKind !== previousKind && existing?.boostedFacebookSyncState && (existing.boostedFacebookSyncState as { v?: number }).v === 1) {
+          throw new AdminConnectRefusalError("CONFLICT", "This Facebook account already has tracked history. Its Page/profile type cannot be changed here.");
+        }
+        const resourceSelection = platform === "FACEBOOK" && (!existing || resourceKind !== previousKind)
+          ? { boostedFacebookSyncState: facebookResourceSelection(resourceKind) } : {};
         const upserted = await tx.connectedAccount.upsert({
           where: {
             userId_platform_platformUserId: {
@@ -818,6 +828,7 @@ export async function adminAttachPartnerHandle(
             },
           },
           create: {
+            ...resourceSelection,
             userId: creatorUserId,
             platform,
             platformUserId,
@@ -828,6 +839,7 @@ export async function adminAttachPartnerHandle(
             campaignId: input.campaignId,
           },
           update: {
+            ...resourceSelection,
             username: handle,
             accessToken: PARTNER_ACCESS_TOKEN,
             provider: PARTNER_PROVIDER,

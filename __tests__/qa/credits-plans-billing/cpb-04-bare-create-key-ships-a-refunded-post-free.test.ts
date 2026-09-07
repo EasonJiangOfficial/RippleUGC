@@ -17,13 +17,18 @@
  * re-creation that reuses an id. The guard is worth having regardless: it is the ONE charge
  * site that does not use the refund-aware key, and the asymmetry is invisible.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+// This regression exercises the charge caller with a deliverable partner rail;
+// it performs no provider request and changes no service credentials.
+vi.mock("@/lib/sheets/handoff-config", async (load) => ({
+  ...(await load<typeof import("@/lib/sheets/handoff-config")>()),
+  missingHandoffSheetEnvVars: () => [],
+}));
 import { prisma } from "@/lib/prisma";
 import { postCreditEntryInTx } from "@/lib/credits/ledger";
 import { getOrCreateCreditAccount } from "@/lib/credits/account";
-import { debitCredits } from "@/lib/credits/debit";
 import { refundCredits } from "@/lib/credits/refund";
-import { scheduledPostChargeKey } from "@/lib/scheduling/hooks";
+import { recordScheduledPostsCreated, scheduledPostChargeKey } from "@/lib/scheduling/hooks";
 
 const UID = "qa-cpb04-user";
 const POST_ID = "qa-cpb04-post";
@@ -58,29 +63,29 @@ describe("credits-plans-billing-04: the create-time charge must use the refund-a
   it("charges again when a fully refunded post id re-enters the create path", async () => {
     const bare = scheduledPostChargeKey(POST_ID);
 
-    const first = await debitCredits({
-      userId: UID, plan: "PRO", action: "PREMIUM_POST", unitCount: 4,
-      refType: "SCHEDULED_POST", refId: POST_ID, idempotencyKey: bare,
-    });
-    expect(first.ok).toBe(true);
+    const attempt = () => prisma.$transaction(tx => recordScheduledPostsCreated({
+      userId: UID, plan: "PRO", origin: "CREATOR_API", campaignId: "qa-cpb04-campaign",
+      premiumRail: true, campaignBoosted: true, hasVideo: true, hasTargets: true,
+      willPublish: true, targetCount: 4, tx,
+    }, [POST_ID]));
+    await attempt();
+    await attempt();
+    expect(await prisma.creditLedgerEntry.count({ where: { userId: UID, type: "DEBIT" } })).toBe(1);
 
     await refundCredits({
       userId: UID, refType: "SCHEDULED_POST", refId: POST_ID,
       idempotencyKey: `${bare}:unplaceable-refund`,
     });
 
-    // Re-enter recordScheduledPostsCreated's charge exactly as it is written today.
-    const second = await debitCredits({
-      userId: UID, plan: "PRO", action: "PREMIUM_POST", unitCount: 4,
-      refType: "SCHEDULED_POST", refId: POST_ID, idempotencyKey: bare,
-    });
+    // Re-enter the real caller, not debitCredits with a deliberately reused key.
+    await attempt();
+    await attempt();
     const balance = (
       await prisma.creditAccount.findUniqueOrThrow({ where: { userId: UID } })
     ).balanceCredits.toNumber();
 
-    // THE DEFECT: duplicate:true and the balance untouched — the post ships free.
-    expect({ duplicate: (second as { duplicate?: boolean }).duplicate, balance }).toEqual({
-      duplicate: false, balance: 98,
-    });
+    expect(balance).toBe(98);
+    const debits = await prisma.creditLedgerEntry.findMany({ where: { userId: UID, type: "DEBIT" }, orderBy: { createdAt: "asc" } });
+    expect(debits.map(e => e.idempotencyKey)).toEqual([bare, `${bare}@r2`]);
   });
 });
