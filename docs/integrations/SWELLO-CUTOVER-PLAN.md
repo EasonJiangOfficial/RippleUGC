@@ -186,8 +186,11 @@ Admin mapping UI, automatic import cron registration, preservation of mapped
 providerAccountId on ordinary admin reattach, shared credit integration, posting
 and mutation entry points, reconciliation worker/UI, no-double-Sheets cutover,
 full gate, authenticated pilot and production migration/deploy remain incomplete.
-The existing providerAccountId:null writes in admin-connect are a known seam;
-that active legacy file was intentionally not changed in this isolated slice.
+Follow-up inspection refuted the apparent providerAccountId:null overwrite:
+manual handle normalization rejects the colon in Swello's `partner:swello:<id>`
+namespace, and ID-based attach already preserves providerAccountId. The actual
+seam was moving an imported account to another deal while its verified mapping
+still belonged to the first one; the next local slice guards that path.
 
 Verification for this slice: 69 focused client/mapping/readiness/journal tests
 passed in five files. Twenty-three real PostgreSQL journal tests passed on the
@@ -197,3 +200,39 @@ response after lease expiry, exact receipt recovery after a simulated crash,
 late stale outcomes, immutable payload replay, mapping/import concurrency,
 revocation/ownership/disconnection changes, and transaction rollback. No live
 provider request, production schema change, or credit movement was performed.
+
+
+## Account UI and bounded import follow-up — local, not enabled
+
+Forward-merged production PR1624 `75fafe1d3fbabe0bde5b4625da2aa3fdfc2abb42`.
+`AdminSwelloMapping` reuses the product Card, semantic tokens and Inter. Admins
+can inspect local mapping state and provide the numeric remote creator ID. The
+server resolves the campaign owner and verifies the remote creator through the
+existing typed GET before persisting the internal mapping. This is NOT an
+implementation or verification of Swello's unknown remote mapping POST schema.
+Status GET and POST use the existing boosted-accounts.attach permission; absent
+flag/key, failed reads, malformed responses, stale campaign selection and failed
+saves remain unavailable/retryable. No Swello key or provider envelope reaches UI.
+
+The ID-based legacy attach path now guards ONLY the importer-owned Swello
+namespace: locked mapping/account IDs, creator, platform, provider identity and
+campaign must still agree. A normal or manual account follows its prior path.
+The helper never moves an imported identity to another verified deal. Existing
+manual handle upsert is unchanged. Account import is bounded to100accounts and
+a120-second work budget per pass; each write transaction has1-second max wait
+and3-second timeout. Deferred mappings retain their old lastSyncedAt position.
+
+A separate integration patch was prepared for root review at
+`/private/tmp/swello-account-import-integration.patch`; it mounts the new card
+and registers a five-minute housekeeping-only account check with a shared
+five-minute lock,15-minute heartbeat threshold and correct owner registry.
+It reports disabled/missing configuration explicitly and never changes publishing.
+The patch has NOT been applied to these shared files in this worktree.
+
+Proof:152focused tests in10files,31palette tests,26real PostgreSQL journal/attach
+tests, and typecheck passed. Real DB tests cover same-deal identity preservation,
+unmapped normal PFM attach, wrong-deal attach racing sync/revocation and forged
+provider identity. Desktop1440/mobile390 light/dark, unavailable and error states
+were opened using the actual component and compiled product CSS with synthetic
+HTTP fixtures. Browser form submission refreshed the returned persisted mapping.
+This is component proof, not an authenticated Swello or production admin action.
