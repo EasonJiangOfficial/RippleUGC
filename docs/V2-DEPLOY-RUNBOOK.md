@@ -27,8 +27,10 @@ creator selects “Continue free trial”; acceptance does not restart it or top
 up. The rollout uses `creatorTrialOfferAt`, `creatorTrialAcceptedAt`, and
 `creatorTrialCompletedAt`; an explicit paid-plan choice can end the trial early.
 Paid subscriptions remain billed unless separately changed through the billing
-flow. Public creator signup enrolls the offer; it does not grant trial credits
-or start the trial automatically.
+flow. **Open signup gap:** password and Google registration still create a native
+seven-day MAX trial and grant credits before the Decide choice. Offer enrollment
+alone does not override that path. Signup must be verified separately; do not
+claim acceptance-only grants until that repair is deployed.
 
 Verify the acceptance/continuation route and its persisted markers, the grant's
 idempotency, and expiration independently. A five-video allowance is a credit

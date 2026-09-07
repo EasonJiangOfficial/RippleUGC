@@ -394,7 +394,7 @@ After deployment, verify every feature works end-to-end in production:
 - [ ] Password reset flow (request reset, receive email, set new password)
 
 ### Subscriptions and Billing
-- [ ] Creator registration enrolls the Decide offer without starting the trial or granting credits
+- [ ] Fix and verify creator registration: current password/Google paths still start a native trial and grant credits before the Decide choice
 - [ ] Accepting a fresh Decide offer starts a seven-day MAX trial and grants 30 credits once (five edits plus twenty platform posts); verify persisted acceptance and expiration
 - [ ] Continuing an active native trial preserves its end date and existing grant; retries do not grant credits twice
 - [ ] Unused trial credits do not extend trial access past its seven-day end; an explicit paid-plan choice can complete it earlier
