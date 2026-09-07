@@ -1,6 +1,7 @@
 import { Prisma, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isCreatorCapable } from "@/lib/creator/capability";
+import { isAdminControlledConnect } from "@/lib/connected-account/admin-connect-policy";
 import { sameRailWhere } from "@/lib/connected-account/rails";
 import { swelloCreatorsSchema, type SwelloCreators } from "./types";
 
@@ -25,7 +26,7 @@ export async function verifySwelloCreatorMapping(input: {
       id: true, userId: true, fulfilment: true, archivedAt: true, masterCampaignId: true,
       user: { select: { role: true, isCreatorEnabled: true } },
     } });
-    if (!campaign || campaign.userId !== input.creatorUserId || campaign.fulfilment !== "BOOSTED" ||
+    if (!campaign || campaign.userId !== input.creatorUserId || !isAdminControlledConnect(campaign) ||
         campaign.archivedAt || !isCreatorCapable(campaign.user)) throw new SwelloMappingRefusal("CAMPAIGN_UNAVAILABLE");
     const existing = await tx.swelloCreatorMapping.findFirst({ where: { OR: [
       { remoteCreatorId: input.remoteCreatorId }, { campaignId: input.campaignId },
@@ -87,7 +88,7 @@ export async function syncVerifiedSwelloAccounts(remote: SwelloCreators, now = n
           user: { select: { role: true, isCreatorEnabled: true } },
         } });
         if (!campaign || campaign.userId !== current.creatorUserId || campaign.archivedAt ||
-            campaign.fulfilment !== "BOOSTED" || !isCreatorCapable(campaign.user)) return "campaign_unavailable";
+            !isAdminControlledConnect(campaign) || !isCreatorCapable(campaign.user)) return "campaign_unavailable";
         const platform = account.platform.toUpperCase() as Platform;
         const known = await tx.swelloAccountMapping.findUnique({ where: { remoteAccountId: account.id }, include: { connectedAccount: true } });
         if (known) {

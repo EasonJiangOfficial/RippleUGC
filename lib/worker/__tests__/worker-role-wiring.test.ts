@@ -169,7 +169,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     if (/cron\.schedule\(/.test(l)) cronLineIdxs.push(idx);
   });
 
-  it("registers exactly 56 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
+  it("registers exactly 57 cron.schedule( sites — pinned; update ONLY when a cron is deliberately added to or removed from index.ts", () => {
     // 41 -> 42: escrow epic U7 added the "escrow-reconcile" daily cron
     // (worker/index.ts, "0 3 * * *", gated on roles.has("housekeeping")).
     // 42 -> 43: U7 round 2 scope addition added the "escrow-deposit-release"
@@ -287,7 +287,7 @@ describe("worker/index.ts — cron.schedule( sites are role-gated", () => {
     // Facebook adds one enrich-only resumable history/metrics tick.
     // Instagram and TikTok each add one enrich-only resumable feed tick.
     // Runtime headroom samples both configured worker services.
-    expect(cronLineIdxs.length).toBe(56);
+    expect(cronLineIdxs.length).toBe(57);
   });
 
   it("does not register the retired Outstand reconcile cron", () => {
