@@ -1,5 +1,6 @@
 "use client";
 
+import { RoadmapRolloutNotice } from "./RoadmapRolloutNotice";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useReducedMotion } from "framer-motion";
@@ -151,6 +152,10 @@ export function CreatorRoadmapPageBody({
         title="Onboarding"
         description="Your setup checklist for Ripple."
       />
+
+      {roadmap.display?.rolloutPending && roadmap.display.rolloutVersion && (
+        <RoadmapRolloutNotice version={roadmap.display.rolloutVersion} />
+      )}
 
       {/* Why you are here, when you did not choose to be. Sits above the
           checklist because it is the answer to the question the creator just

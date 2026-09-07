@@ -1,3 +1,4 @@
+import { roadmapRolloutPresentation } from "./roadmap-rollout";
 /**
  * Server-side creator onboarding roadmap loaders.
  */
@@ -260,6 +261,10 @@ export async function loadCreatorOnboardingSignals(userId: string) {
             autoEditingEnabled: true,
             roadmapCelebratedAt: true,
             roadmapDismissedAt: true,
+            roadmapRolloutSeenOfferAt: true,
+            creatorTrialOfferAt: true,
+            creatorTrialAcceptedAt: true,
+            creatorTrialCompletedAt: true,
             // ⛳ SYSTEM or MANUAL — the 2026-09-04 sequenced-roadmap ruling.
             // Rides this same read; see `User.roadmapMode`. A failed read
             // leaves it undefined, which the builder reads as SYSTEM — the
@@ -396,6 +401,7 @@ export async function loadCreatorOnboardingSignals(userId: string) {
     display: {
       celebrated: roadmapUser?.roadmapCelebratedAt != null,
       dismissed: roadmapUser?.roadmapDismissedAt != null,
+      ...roadmapRolloutPresentation(roadmapUser),
     },
   };
 }

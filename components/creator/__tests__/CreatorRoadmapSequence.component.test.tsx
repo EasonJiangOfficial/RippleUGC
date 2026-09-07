@@ -477,6 +477,7 @@ it("shows Benson's existing booking URL on the credits step", async () => {
   roadmap.nextStep = roadmap.steps[0];
   mockHook.mockReturnValue({ roadmap, loading: false, reload: vi.fn() });
   render(<CreatorOnboardingRoadmapCard alwaysShow />);
+  expect(await screen.findByText(/Boosted posts go out from real phones/)).toHaveTextContent("Your content and audience response still determine reach.");
   expect(await screen.findByRole("link", { name: "Book a call with Benson" })).toHaveAttribute("href", roadmap.partnerCallBookingUrl);
   expect(screen.getByTestId("onboarding-step-check-credits")).toBeEnabled();
 });
