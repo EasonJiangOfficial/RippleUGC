@@ -26,6 +26,39 @@ const TEST_EMAIL = process.env.TEST_USER_EMAIL || "e2e-test@example.com";
 const TEST_PASSWORD = process.env.TEST_USER_PASSWORD || "TestPassword123!";
 const TEST_NAME = process.env.TEST_USER_NAME || "E2E Test User";
 
+/**
+ * The seeded creator's linked Discord snowflake.
+ *
+ * ⚠️ WITHOUT THIS THE ACCOUNTS SURFACE IS LOCKED AND SIX SPECS CANNOT RUN.
+ * `NAV_RULES` gates `ACCOUNTS_SURFACE_PATH` ("/posts/create?accounts=1") on
+ * ["discord", "campaign"], so the accounts MODAL renders the "Join the Ripple
+ * Discord first" panel instead of the connect UI until the `discord` roadmap
+ * step is satisfied. That step is `completed` from CONFIRMED GUILD MEMBERSHIP
+ * (`assertCreatorDiscordJoin` → `discordJoined`), never from a stored flag —
+ * and `checkDiscordMembershipForUser` short-circuits to `not_linked`, WITHOUT
+ * asking Discord anything, while `User.discordUserId` is null. A definitive
+ * `not_linked` is one of the only two reasons that BLOCK
+ * (`discordJoinBlocks`), so it does not get the indeterminate escape valve
+ * that makes the step `optional`.
+ *
+ * Measured on the sealed QA lane: e2e/accounts.spec.ts (3) and the
+ * e2e/youtube.spec.ts accounts block (3) all timed out waiting for a
+ * "Connect account" trigger that the locked panel never renders. Linking this
+ * one column turned all six green with no product change — the bounce and the
+ * lock are both deliberate, and the fixture was the thing that was wrong.
+ *
+ * The membership call itself goes to `discordApiBase()`, which the QA lane
+ * points at its Discord stub (scripts/qa/infra/env.sh: DISCORD_API_BASE), and
+ * that stub answers GET /guilds/:g/members/:u with a member object. On a
+ * deployment with no Discord membership config the step is `skipped` and this
+ * column is simply inert, so seeding it unconditionally is safe.
+ *
+ * Any snowflake-shaped literal works; it is `@unique`, so it is written out
+ * once here rather than generated.
+ */
+const TEST_DISCORD_USER_ID =
+  process.env.TEST_USER_DISCORD_ID || "900000000000000900";
+
 async function globalSetup() {
   const prisma = new PrismaClient(boundedDatasourcesFromEnv());
 
@@ -41,6 +74,9 @@ async function globalSetup() {
         verificationCode: null,
         verificationExpiry: null,
         plan: "PRO", // PRO so plan limits don't block E2E tests
+        // See TEST_DISCORD_USER_ID — this is what unlocks the accounts modal.
+        discordUserId: TEST_DISCORD_USER_ID,
+        discordLinkedAt: new Date(),
       },
       create: {
         email: TEST_EMAIL,
@@ -51,6 +87,8 @@ async function globalSetup() {
         emailVerified: true,
         verificationCode: null,
         verificationExpiry: null,
+        discordUserId: TEST_DISCORD_USER_ID,
+        discordLinkedAt: new Date(),
       },
     });
 
