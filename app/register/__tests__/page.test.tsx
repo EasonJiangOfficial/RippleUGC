@@ -94,7 +94,7 @@ describe("RegisterPage post-verification auto sign-in", () => {
       (c) => typeof c[0] === "string" && c[0].includes("/api/auth/verify-email"),
     );
     expect(verifyEmailCall).toBeTruthy();
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fdashboard"));
   });
 
   it("uses no client-side password-only trust helper (2FA-bypass endpoint removed)", async () => {
