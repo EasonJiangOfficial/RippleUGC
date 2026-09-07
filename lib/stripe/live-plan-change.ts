@@ -1,4 +1,4 @@
-import { completeCreatorTrialPlanChoice } from "@/lib/billing/creator-trial-plan-choice";
+import { persistCreatorTrialPlanChoice } from "@/lib/billing/creator-trial-plan-choice";
 /**
  * ═══ ONE IN-PLACE SUBSCRIPTION CHANGE, FOR EVERY SURFACE THAT SELLS ═══════
  *
@@ -40,6 +40,7 @@ import {
   V2_LOYALTY_METADATA_KEY,
   V2_LOYALTY_METADATA_VALUE,
   v2LoyaltySubscriptionDiscounts,
+  isCreatorTrialPlanChoice,
 } from "@/lib/billing/v2-loyalty";
 
 export type SoldTierName = "LITE" | "PRO" | "MAX";
@@ -111,6 +112,7 @@ type LivePlanChangeUser = {
   v2LoyaltyClaimedAt: Date | null;
   creatorMemberships?: readonly { brandId: string }[];
   creatorTrialOfferAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
 };
 
 /**
@@ -177,10 +179,7 @@ export async function applyLivePlanChange(opts: {
   // prior request to completion) must be a no-op, never a second
   // `create_prorations` update against the same item.
   const loyaltyDiscounts = v2LoyaltySubscriptionDiscounts(user, interval);
-  if (existingItem.price.id === priceId && !loyaltyDiscounts && !subscription.cancel_at && !subscription.cancel_at_period_end) {
-    if (user.creatorTrialOfferAt && user.creatorTrialOfferAt <= new Date()) {
-      await completeCreatorTrialPlanChoice(user.id);
-    }
+  if (existingItem.price.id === priceId && !loyaltyDiscounts && !subscription.cancel_at && !subscription.cancel_at_period_end && !isCreatorTrialPlanChoice(user)) {
     return NextResponse.json({ url: successUrl });
   }
 
@@ -260,18 +259,13 @@ export async function applyLivePlanChange(opts: {
     { idempotencyKey },
   );
 
-  if (user.creatorTrialOfferAt && user.creatorTrialOfferAt <= new Date()) {
-    await completeCreatorTrialPlanChoice(user.id);
-  }
   const updatedPriceId = updatedSubscription.items.data[0]?.price.id ?? priceId;
   const updatedPlan = planForPriceId(updatedPriceId) ?? fallbackTier;
   const planExpiresAt = updatedSubscription.cancel_at
     ? new Date(updatedSubscription.cancel_at * 1000)
     : null;
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
+  const planData = {
       plan: updatedPlan,
       stripeSubscriptionId: updatedSubscription.id,
       stripePriceId: updatedPriceId,
@@ -295,8 +289,12 @@ export async function applyLivePlanChange(opts: {
       ...(loyaltyDiscounts && !user.v2LoyaltyClaimedAt
         ? { v2LoyaltyClaimedAt: new Date() }
         : {}),
-    },
-  });
+    };
+  if (isCreatorTrialPlanChoice(user)) {
+    await persistCreatorTrialPlanChoice(user.id, planData);
+  } else {
+    await prisma.user.update({ where: { id: user.id }, data: planData });
+  }
 
   // HYPER CREDITS — this path redirects straight into the app. The
   // `customer.subscription.updated` webhook grants too (activatePro), but it

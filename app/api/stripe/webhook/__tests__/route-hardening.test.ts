@@ -31,7 +31,7 @@ import { NextRequest } from "next/server";
 
 const mockCompleteTrial = vi.fn();
 vi.mock("@/lib/billing/creator-trial-plan-choice", () => ({
-  completeCreatorTrialPlanChoice: (...args: unknown[]) => mockCompleteTrial(...args),
+  persistCreatorTrialPlanChoice: (...args: unknown[]) => mockCompleteTrial(...args),
 }));
 
 // ── Mock stripe ────────────────────────────────────────────────────────────
@@ -131,7 +131,7 @@ describe("POST /api/stripe/webhook — hardening", () => {
     mockSubRetrieve.mockResolvedValue(subscription);
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
-    if (explicitChoice) expect(mockCompleteTrial).toHaveBeenCalledWith("user_1");
+    if (explicitChoice) expect(mockCompleteTrial).toHaveBeenCalledWith("user_1", expect.objectContaining({ plan: "PRO" }));
     else expect(mockCompleteTrial).not.toHaveBeenCalled();
   });
 
