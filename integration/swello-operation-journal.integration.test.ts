@@ -2,7 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { makeTestPrisma } from "./db";
 vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
 import { prisma as appDb } from "@/lib/prisma";
-import { claimSwelloOperation, confirmSwelloScheduleReceipt, prepareSwelloOperation, recordSwelloAttempt } from "@/lib/swello/operation-journal";
+import { claimSwelloOperation, confirmSwelloScheduleReceipt, prepareSwelloOperation, recordSwelloAttempt, prepareSwelloOperationInTx } from "@/lib/swello/operation-journal";
+import { buildSwelloScheduleSnapshotInTx } from "@/lib/swello/schedule-snapshot";
 import { adminConnectAccountToCampaign } from "@/lib/connected-account/admin-connect";
 import { syncVerifiedSwelloAccounts } from "@/lib/swello/account-mapping";
 const db = makeTestPrisma();
@@ -12,7 +13,9 @@ const input = () => ({ userId: uid, scheduledPostId: postId, accountMappingId: m
 const prepare = () => prepareSwelloOperation(input());
 async function clear() {
   await db.swelloOperation.deleteMany({ where: { scheduledPostId: postId } });
+  await db.editRequest.deleteMany({ where: { scheduledPostId: postId } });
   await db.scheduledPost.deleteMany({ where: { id: postId } });
+  await db.video.deleteMany({ where: { id: { in: ["swello-final-fixture", "swello-edited-fixture"] } } });
   await db.swelloAccountMapping.deleteMany({ where: { creatorMappingId: creatorMapId } });
   await db.swelloCreatorMapping.deleteMany({ where: { id: creatorMapId } });
   await db.adminAccountConnection.deleteMany({ where: { creatorUserId: uid } });
@@ -220,5 +223,139 @@ describe("Durable account-import progress", () => {
     expect((await db.swelloCreatorMapping.findUniqueOrThrow({ where: { id: creatorMapId } })).lastSyncedAccountId).toBeNull();
     expect((await syncVerifiedSwelloAccounts(remote, now, { maxAccounts: 1, maxDurationMs: 120_000 })).counts).toEqual({ slot_taken: 1 });
     expect((await db.swelloCreatorMapping.findUniqueOrThrow({ where: { id: creatorMapId } })).lastSyncedAccountId).toBe(7786);
+  });
+});
+
+
+describe("Swello locked source snapshots (no dispatch or debit)", () => {
+  async function ready() {
+    await db.user.update({ where: { id: uid }, data: { plan: "PRO", trialDecisionMade: true } });
+    await db.video.create({ data: { id: "swello-final-fixture", userId: uid, filename: "final.mp4", storagePath: "fixtures/swello-final.mp4", sizeBytes: 1000, mimeType: "video/mp4" } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { videoId: "swello-final-fixture", premiumRail: true, scheduledAt: new Date(+now + 3_600_000) } });
+    await db.postTarget.create({ data: { scheduledPostId: postId, connectedAccountId: accountId } });
+  }
+  const snapshot = () => db.$transaction(tx => buildSwelloScheduleSnapshotInTx(tx, { userId: uid, scheduledPostId: postId }, now));
+  it("derives immutable current video/caption/target IDs without any operation write", async () => {
+    await ready();
+    const value = await snapshot();
+    expect(value.targets[0]).toMatchObject({ remoteAccountId: 7788, accountMappingId: mapId, connectedAccountId: accountId });
+    expect(value.video.id).toBe("swello-final-fixture");
+    expect(value.description).toBe("fixture");
+    expect(Object.isFrozen(value)).toBe(true);
+    expect(Object.isFrozen(value.targets[0])).toBe(true);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+  });
+  it("composes a snapshot and InTx intent concurrently with the existing wrapper without lock inversion", async () => {
+    await ready();
+    const [combined, wrapped] = await Promise.all([
+      db.$transaction(async tx => {
+        await buildSwelloScheduleSnapshotInTx(tx, { userId: uid, scheduledPostId: postId }, now);
+        return prepareSwelloOperationInTx(tx, input());
+      }),
+      prepare(),
+    ]);
+    expect(combined.id).toBe(wrapped.id);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(1);
+  });
+  it.each(["TIKTOK", "YOUTUBE"] as const)("refuses %s without a verified settings mapping", async platform => {
+    await ready();
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platform } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+  });
+  it("rejects a manual partner identity even if its remote ID was copied", async () => {
+    await ready();
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platformUserId: "partner:manual" } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "SCOPE_CHANGED" });
+  });
+  it("rejects footage owned by another user", async () => {
+    await ready();
+    await db.video.update({ where: { id: "swello-final-fixture" }, data: { userId: admin } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
+  });
+  it("rolls back an InTx journal alongside its caller's write", async () => {
+    await expect(db.$transaction(async tx => {
+      await prepareSwelloOperationInTx(tx, input());
+      await tx.scheduledPost.update({ where: { id: postId }, data: { description: "rollback" } });
+      throw new Error("caller failed");
+    })).rejects.toThrow("caller failed");
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+    expect((await db.scheduledPost.findUniqueOrThrow({ where: { id: postId } })).description).toBe("fixture");
+  });
+  it("allows the current accepted trial but rejects a completed Lite choice", async () => {
+    await ready();
+    await db.user.update({ where: { id: uid }, data: { plan: "LITE", creatorTrialAcceptedAt: now, trialEndsAt: new Date(+now + 86_400_000), creatorTrialCompletedAt: null } });
+    expect((await snapshot()).effectivePlan).toBe("MAX");
+    await db.user.update({ where: { id: uid }, data: { creatorTrialCompletedAt: now } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "PLAN_INELIGIBLE" });
+  });
+  it.each([
+    ["pending approval", { status: "PENDING_APPROVAL" }, "POST_NOT_READY"],
+    ["ordinary rail", { premiumRail: false }, "POST_NOT_READY"],
+    ["missing final", { videoId: null }, "VIDEO_NOT_READY"],
+    ["manual board move cannot release named job", { creativePhase: "FEEDBACK", editDeliveryDueAt: now }, "VIDEO_NOT_READY"],
+    ["past schedule", { scheduledAt: now }, "POST_NOT_READY"],
+  ] as const)("refuses %s", async (_label, data, reason) => {
+    await ready();
+    await db.scheduledPost.update({ where: { id: postId }, data });
+    await expect(snapshot()).rejects.toMatchObject({ reason });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+  });
+  it("rejects an unaccepted delivered cut and deleted original bytes", async () => {
+    await ready();
+    await db.video.create({ data: { id: "swello-edited-fixture", userId: uid, filename: "edited.mp4", storagePath: "fixtures/swello-edited.mp4", sizeBytes: 1000, mimeType: "video/mp4" } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { editedVideoId: "swello-edited-fixture" } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
+    await db.scheduledPost.update({ where: { id: postId }, data: { editedVideoId: null } });
+    await db.video.update({ where: { id: "swello-final-fixture" }, data: { clipsDeletedAt: now } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
+  });
+  it("keeps an open pool job held after a manual column move", async () => {
+    await ready();
+    await db.editRequest.create({ data: { creatorUserId: uid, scheduledPostId: postId, referenceVideoId: "fixture-reference", status: "CLAIMED", editorUserId: admin, claimedAt: now, claimDeadlineAt: now } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { creativePhase: "FEEDBACK" } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
+  });
+  it("rejects a delivered auto-edit whose approval names another cut", async () => {
+    await ready();
+    await db.editRequest.create({ data: { creatorUserId: uid, scheduledPostId: postId, referenceVideoId: "fixture-reference", status: "DELIVERED", editorUserId: admin, claimedAt: now, deliveredAt: now, claimDeadlineAt: now, autoEdit: true, autoEditStage: "COMPLETE" } });
+    await db.scheduledPost.update({ where: { id: postId }, data: { reviewDecidedVideoId: "previous-cut" } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
+  });
+  it("does not reuse an expired rollout trial over a Lite stored plan", async () => {
+    await ready();
+    await db.user.update({ where: { id: uid }, data: { plan: "LITE", creatorTrialAcceptedAt: new Date(+now - 8 * 86_400_000) } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "PLAN_INELIGIBLE" });
+  });
+  it("rejects Facebook before creating any partial target operations", async () => {
+    await ready();
+    await db.connectedAccount.update({ where: { id: accountId }, data: { platform: "FACEBOOK" } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "UNSUPPORTED_FACEBOOK" });
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0);
+  });
+  it("does not drop an Instagram trial reel setting", async () => {
+    await ready();
+    await db.postTarget.updateMany({ where: { scheduledPostId: postId }, data: { igTrialReelType: "manual" } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "UNSUPPORTED_SETTINGS" });
+  });
+  it("rechecks revoked mapping and refuses another creator", async () => {
+    await ready();
+    await expect(db.$transaction(tx => buildSwelloScheduleSnapshotInTx(tx, { userId: admin, scheduledPostId: postId }, now))).rejects.toMatchObject({ reason: "SCOPE_CHANGED" });
+    await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: now } });
+    await expect(snapshot()).rejects.toMatchObject({ reason: "SCOPE_CHANGED" });
+  });
+  it("holds current footage through commit and rechecks after a concurrent replacement", async () => {
+    await ready();
+    let release!: () => void, locked!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const acquired = new Promise<void>(resolve => { locked = resolve; });
+    const reader = db.$transaction(async tx => { const value = await buildSwelloScheduleSnapshotInTx(tx, { userId: uid, scheduledPostId: postId }, now); locked(); await hold; return value; });
+    await acquired;
+    let replaced = false;
+    const writer = db.scheduledPost.update({ where: { id: postId }, data: { videoId: null } }).then(() => { replaced = true; });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(replaced).toBe(false);
+    release();
+    await Promise.all([reader, writer]);
+    await expect(snapshot()).rejects.toMatchObject({ reason: "VIDEO_NOT_READY" });
   });
 });

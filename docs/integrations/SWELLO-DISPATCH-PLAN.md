@@ -136,3 +136,66 @@ feed evidence, real mapped pilot, pending Sheet audit, migrations, serialized
 full gate, independent review, exact web+worker deployment and runtime readback.
 No live post, cancellation, external message or production enablement is part of
 this local implementation brief.
+
+## Step 1 delivery and the next lock-order patch
+
+The isolated source builder returns a frozen `ripple-swello-source-v1` object,
+not a Swello request. It reads the current post and all targets, imported account
+identities, effective paid/trial plan, attached original/delivered video, open
+editor requests and canonical auto-edit approval gates in the caller's
+transaction. No signing, transport, journal or credit writes occur. Only ordinary
+Instagram source settings are currently representable without guessing the
+missing capability contract; Facebook, TikTok/YouTube settings, custom covers,
+first comments and Instagram trial reels refuse explicitly. This does not change
+any existing PFM path. The separate low-level journal wrapper remains compatible;
+`prepareSwelloOperationInTx` participates in its caller's rollback.
+
+Do not splice the new InTx function into an arbitrary existing post-first
+transaction. The following concrete integration edits must land together:
+
+1. Add a shared **outermost** Swello parent-lock helper: read the candidate
+   owner/campaign IDs, lock User → Campaign → ScheduledPost, re-read and compare
+   those exact IDs. It must run before any post/target/editor/video/credit lock,
+   not inside a nested transaction after one of those locks was taken. The
+   journal's per-target advisory lock now follows those parent locks in both
+   prepare and claim, so composing the two functions cannot invert that pair.
+2. `lib/messaging/index.ts` approval transaction currently begins with the post
+   lock around line788, then charges, then claims the approval. The explicit
+   Swello branch must acquire parent locks first, re-read approval/video/targets,
+   claim approval and target status in the same transaction, then build the
+   source snapshot and complete operation set, and charge last. A lost claim or
+   any readiness failure rolls the whole transaction back. The current builder
+   deliberately requires SCHEDULED; it must see the transaction's successful
+   approval claim, not accept PENDING_APPROVAL on a caller promise.
+3. `app/api/posts/[id]/route.ts` has separate post-first promotion (~3285),
+   retarget (~4059), re-hold (~4460), release (~4675), and deletion (~6078)
+   transactions. For explicitly Swello-owned work, choose one outer transaction
+   per mutation and acquire parent locks BEFORE these existing post locks. Read
+   current target IDs there; preserve all existing status/job/version CAS checks.
+   Retarget/release must not start another transaction through enqueue or refund.
+   Do not change the ordinary Sheets/PFM ordering as a side effect of this work.
+4. `lib/scheduling/enqueue.ts` currently calls the charge hook before a separate
+   handoff. Its explicit Swello branch must bypass that split, use the same parent
+   lock/source/intent/debit transaction, and wake dispatch only after commit.
+   Creation/import callers which already charge must share the existing ledger
+   reference and pass their transaction rather than enter a second debit path.
+5. `lib/scheduling/hooks.ts` takes the credit-account lock for net-paid/reconcile
+   work (~857); existing debit/account creation also has a separate account-
+   creation advisory lock. Both belong AFTER all source identity/target/mapping
+   locks. Never call the builder while holding either credit lock. Refund and
+   reconciliation must use the same ordering if they also mutate the post; a
+   credit-only callback must not later reach back to a parent post/user lock.
+6. The builder additionally pins existing PostTarget, EditRequest and Video
+   rows. Before runtime activation, audit editor finish/withdrawal, attachment,
+   account rebind/revoke and cleanup writers for child-first → parent waits;
+   any such writer participating in the same Swello post must acquire the shared
+   parent lock first or be rewritten to CAS without crossing lock order. This
+   audit is a release prerequisite, not a claim that moving four call sites
+   establishes a global ordering.
+
+Prove the resulting actual routes against disposable PostgreSQL: concurrent
+approve/retarget/release/cancel and account revoke, a caller rollback after intent,
+existing-charge reuse, fresh insufficient credit, no partial operation set,
+blocked source replacement until commit, and bounded completion without a lock
+cycle. No HTTP is permitted inside any of these database transactions. These
+caller changes are proposed only; step 1 has no active callers or credit writes.
