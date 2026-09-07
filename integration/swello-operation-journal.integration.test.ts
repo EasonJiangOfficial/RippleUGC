@@ -1,0 +1,149 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeTestPrisma } from "./db";
+vi.mock("@/lib/prisma", async () => ({ prisma: (await import("./db")).makeTestPrisma() }));
+import { prisma as appDb } from "@/lib/prisma";
+import { claimSwelloOperation, confirmSwelloScheduleReceipt, prepareSwelloOperation, recordSwelloAttempt } from "@/lib/swello/operation-journal";
+import { syncVerifiedSwelloAccounts } from "@/lib/swello/account-mapping";
+const db = makeTestPrisma();
+const uid = "swello-journal-creator", admin = "swello-journal-admin", cid = "swello-journal-campaign", postId = "swello-journal-post", mapId = "swello-journal-map", accountId = "swello-journal-account", creatorMapId = "swello-journal-creator-map";
+const now = new Date("2026-09-07T12:00:00Z");
+const input = () => ({ userId: uid, scheduledPostId: postId, accountMappingId: mapId, action: "SCHEDULE" as const, revision: 1, requestBody: { caption: "fixture", accounts: [7788], scheduled_for: "2026-09-08T12:00:00Z" } });
+const prepare = () => prepareSwelloOperation(input());
+async function clear() {
+  await db.swelloOperation.deleteMany({ where: { scheduledPostId: postId } });
+  await db.scheduledPost.deleteMany({ where: { id: postId } });
+  await db.swelloAccountMapping.deleteMany({ where: { id: mapId } });
+  await db.swelloCreatorMapping.deleteMany({ where: { id: creatorMapId } });
+  await db.connectedAccount.deleteMany({ where: { id: accountId } });
+  await db.campaign.deleteMany({ where: { id: cid } });
+  await db.user.deleteMany({ where: { id: { in: [uid, admin] } } });
+}
+beforeAll(async () => { await db.$connect(); });
+beforeEach(async () => {
+  await clear();
+  await db.user.createMany({ data: [{ id: uid, email: "swello-journal-creator@example.invalid", role: "CREATOR" }, { id: admin, email: "swello-journal-admin@example.invalid", role: "BRAND", adminRole: "ADMIN", plan: "ADMIN" }] });
+  await db.campaign.create({ data: { id: cid, userId: uid, name: "Journal fixture", fulfilment: "BOOSTED" } });
+  await db.connectedAccount.create({ data: { id: accountId, userId: uid, campaignId: cid, platform: "INSTAGRAM", platformUserId: "partner:swello:7788", username: "fixture", provider: "PARTNER", accessToken: "", providerAccountId: "7788" } });
+  await db.swelloCreatorMapping.create({ data: { id: creatorMapId, creatorUserId: uid, campaignId: cid, remoteCreatorId: 7787, verifiedByUserId: admin } });
+  await db.swelloAccountMapping.create({ data: { id: mapId, creatorMappingId: creatorMapId, connectedAccountId: accountId, remoteAccountId: 7788, platform: "INSTAGRAM", schedulable: true, observedAt: now } });
+  await db.scheduledPost.create({ data: { id: postId, userId: uid, campaignId: cid, description: "fixture", scheduledAt: now } });
+});
+afterAll(async () => { await clear(); await Promise.all([db.$disconnect(), appDb.$disconnect()]); });
+const proof = (operation: { id: string; clientReference: string }) => ({ operationId: operation.id, clientReference: operation.clientReference, remoteAccountId: 7788, remoteContentId: 991, remotePostId: "remote-post" });
+async function attempted() { const operation = await prepare(); return (await claimSwelloOperation(operation.id, uid, now))!; }
+
+describe("Swello operation journal, disposable real PostgreSQL", () => {
+  it("eight concurrent submissions share one immutable operation/reference/key and only one lease", async () => {
+    const operations = await Promise.all(Array.from({ length: 8 }, prepare));
+    expect(new Set(operations.map(o => o.id)).size).toBe(1);
+    expect(new Set(operations.map(o => o.idempotencyKey)).size).toBe(1);
+    const claims = await Promise.all(operations.map(o => claimSwelloOperation(o.id, uid, now)));
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(1);
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid } })).toBe(0);
+  });
+  it("reordered JSON replays, but changed request under same revision is refused", async () => {
+    const operation = await prepare();
+    const replay = await prepareSwelloOperation({ ...input(), requestBody: { scheduled_for: "2026-09-08T12:00:00Z", accounts: [7788], caption: "fixture" } });
+    expect(replay.id).toBe(operation.id);
+    await expect(prepareSwelloOperation({ ...input(), requestBody: { caption: "changed" } })).rejects.toMatchObject({ reason: "PAYLOAD_CHANGED" });
+    await expect(prepareSwelloOperation({ ...input(), revision: 2 })).rejects.toMatchObject({ reason: "OPERATION_PENDING" });
+  });
+  it("crash after attempt claim becomes unknown and never issues a second lease", async () => {
+    const operation = await attempted();
+    expect(await claimSwelloOperation(operation.id, uid, new Date(+now + 30_000))).toBeNull();
+    const unknown = await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } });
+    expect(unknown.state).toBe("UNKNOWN");
+    expect(unknown.idempotencyKey).toBe(operation.idempotencyKey);
+    expect(await claimSwelloOperation(operation.id, uid, new Date(+now + 31 * 86_400_000))).toBeNull();
+  });
+  it("accepts the same late receipt after a 30-second lease expires during a minute-long provider call", async () => {
+    const operation = await attempted();
+    expect(await claimSwelloOperation(operation.id, uid, new Date(+now + 31_000))).toBeNull();
+    const late = await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 991, remotePostId: "remote-post" }, new Date(+now + 60_000));
+    expect(late.state).toBe("RECEIPT_PENDING"); expect(late.attemptToken).toBe(operation.attemptToken);
+    expect(await claimSwelloOperation(operation.id, uid, new Date(+now + 61_000))).toBeNull();
+    expect((await confirmSwelloScheduleReceipt(proof(operation), new Date(+now + 62_000))).state).toBe("RECEIPT_CONFIRMED");
+  });
+  it("coexists with existing account import's connected-account then mapping write order", async () => {
+    const remote = { data: { creators: [{ id: 7787, name: "fixture", status: "active", accounts: [{ id: 7788, username: "renamed", platform: "instagram" as const, schedulable: true, unschedulable_reason: null, facebook_linked: false }] }], unassigned_accounts: [] } };
+    const results = await Promise.all([prepare(), syncVerifiedSwelloAccounts(remote, now)]);
+    expect(results).toHaveLength(2);
+    expect((await db.connectedAccount.findUniqueOrThrow({ where: { id: accountId } })).username).toBe("renamed");
+    expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(1);
+  });
+  it("recovers provider acceptance after death before local receipt storage via exact lookup, once", async () => {
+    const operation = await attempted();
+    const provider = { schedule: vi.fn(async () => proof(operation)), lookup: vi.fn(async () => proof(operation)) };
+    await provider.schedule(); // Simulated remote commit; process dies before local write.
+    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } })).receiptObservedAt).toBeNull();
+    const recovered = await Promise.all([1, 2].map(async () => confirmSwelloScheduleReceipt(await provider.lookup(), new Date(+now + 40_000))));
+    expect(recovered.map(r => r.state)).toEqual(["RECEIPT_CONFIRMED", "RECEIPT_CONFIRMED"]);
+    expect(recovered[0].version).toBe(recovered[1].version);
+    expect(provider.schedule).toHaveBeenCalledOnce();
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid } })).toBe(0);
+  });
+  it("raw receipt remains pending; stale failure cannot undo observed acceptance", async () => {
+    const operation = await attempted();
+    const pending = await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 991, remotePostId: "remote-post" }, now);
+    expect(pending.state).toBe("RECEIPT_PENDING"); expect(pending.receiptConfirmedAt).toBeNull();
+    expect((await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "UNKNOWN" })).state).toBe("RECEIPT_PENDING");
+    await expect(recordSwelloAttempt({ operationId: operation.id, attemptToken: "stale", outcome: "REFUSED" })).rejects.toMatchObject({ reason: "STALE_ATTEMPT" });
+  });
+  it.each(["clientReference", "remoteAccountId", "remoteContentId", "remotePostId"])("refuses mismatched independent receipt %s", async field => {
+    const operation = await attempted();
+    await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "RECEIPT_PENDING", remoteContentId: 991, remotePostId: "remote-post" });
+    await expect(confirmSwelloScheduleReceipt({ ...proof(operation), [field]: typeof proof(operation)[field as keyof ReturnType<typeof proof>] === "number" ? 992 : "other" })).rejects.toMatchObject({ reason: "RECEIPT_MISMATCH" });
+    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } })).state).toBe("RECEIPT_PENDING");
+  });
+  it("refuses another schedule revision after confirmed acceptance", async () => {
+    const operation = await attempted(); await confirmSwelloScheduleReceipt(proof(operation));
+    await expect(prepareSwelloOperation({ ...input(), revision: 2 })).rejects.toMatchObject({ reason: "OPERATION_PENDING" });
+  });
+  it("tracks patch intent but cannot claim its unknown readback contract as confirmed", async () => {
+    const operation = await attempted(); await confirmSwelloScheduleReceipt(proof(operation));
+    const patch = await prepareSwelloOperation({ ...input(), action: "PATCH", requestBody: { caption: "new" } });
+    expect(patch.remoteContentId).toBe(991); expect(patch.remotePostId).toBe("remote-post");
+    await claimSwelloOperation(patch.id, uid, now);
+    await expect(confirmSwelloScheduleReceipt(proof(patch))).rejects.toMatchObject({ reason: "RECEIPT_MISMATCH" });
+  });
+  it("binds cancellation to the accepted remote target and preserves its partial/unknown state", async () => {
+    const operation = await attempted(); await confirmSwelloScheduleReceipt(proof(operation));
+    const cancel = await prepareSwelloOperation({ ...input(), action: "CANCEL", requestBody: {} });
+    expect(cancel.remoteContentId).toBe(991); expect(cancel.remotePostId).toBe("remote-post");
+    const claim = (await claimSwelloOperation(cancel.id, uid, now))!;
+    await recordSwelloAttempt({ operationId: cancel.id, attemptToken: claim.attemptToken!, outcome: "UNKNOWN" });
+    await expect(prepareSwelloOperation({ ...input(), revision: 2 })).rejects.toMatchObject({ reason: "OPERATION_PENDING" });
+    expect(await db.creditLedgerEntry.count({ where: { userId: uid } })).toBe(0);
+  });
+  it("definite refusal is terminal and replay cannot overwrite it", async () => {
+    const operation = await attempted();
+    const failed = await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "REFUSED" });
+    expect((await prepare()).id).toBe(operation.id);
+    expect(await claimSwelloOperation(operation.id, uid)).toBeNull();
+    expect((await recordSwelloAttempt({ operationId: operation.id, attemptToken: operation.attemptToken!, outcome: "UNKNOWN" })).version).toBe(failed.version);
+  });
+  it.each(["archive", "owner", "disconnect", "revoke", "normal", "unschedulable"])("rechecks %s after intent before lease", async change => {
+    const operation = await prepare();
+    if (change === "archive") await db.campaign.update({ where: { id: cid }, data: { archivedAt: now } });
+    if (change === "owner") await db.campaign.update({ where: { id: cid }, data: { userId: admin } });
+    if (change === "disconnect") await db.connectedAccount.update({ where: { id: accountId }, data: { disconnectedAt: now } });
+    if (change === "revoke") await db.swelloCreatorMapping.update({ where: { id: creatorMapId }, data: { revokedAt: now } });
+    if (change === "normal") await db.connectedAccount.update({ where: { id: accountId }, data: { provider: "POST_FOR_ME", accessToken: "fixture" } });
+    if (change === "unschedulable") await db.swelloAccountMapping.update({ where: { id: mapId }, data: { schedulable: false } });
+    await expect(claimSwelloOperation(operation.id, uid, now)).rejects.toMatchObject({ reason: "SCOPE_CHANGED" });
+    expect((await db.swelloOperation.findUniqueOrThrow({ where: { id: operation.id } })).firstAttemptAt).toBeNull();
+  });
+  it("retains real acceptance after archival, without reviving or publishing anything", async () => {
+    const operation = await attempted(); await db.campaign.update({ where: { id: cid }, data: { archivedAt: now } });
+    expect((await confirmSwelloScheduleReceipt(proof(operation))).state).toBe("RECEIPT_CONFIRMED");
+    expect(await db.platformPost.count({ where: { connectedAccountId: accountId } })).toBe(0);
+  });
+  it("rollback between immutable intent and commit leaves no partial marker", async () => {
+    await db.$executeRawUnsafe(`CREATE FUNCTION swello_journal_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture rollback'; END $$`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER swello_journal_reject BEFORE INSERT ON "SwelloOperation" FOR EACH ROW EXECUTE FUNCTION swello_journal_reject()`);
+    try { await expect(prepare()).rejects.toThrow(); expect(await db.swelloOperation.count({ where: { scheduledPostId: postId } })).toBe(0); }
+    finally { await db.$executeRawUnsafe('DROP TRIGGER swello_journal_reject ON "SwelloOperation"'); await db.$executeRawUnsafe('DROP FUNCTION swello_journal_reject()'); }
+    expect((await prepare()).state).toBe("INTENT");
+  });
+});
