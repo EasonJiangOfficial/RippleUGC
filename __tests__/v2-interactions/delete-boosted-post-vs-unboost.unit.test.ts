@@ -68,6 +68,11 @@ import {
 } from "@/lib/scheduling/hooks";
 
 const fp = createBoostedFakePrisma();
+// This fixture's post belongs to the charged creator on the legacy transport.
+Object.assign(fp.client.scheduledPost, {
+  findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+    where.id === "post-boosted" ? { userId: "u1", publishTransport: null } : null),
+});
 holder.current = fp.client;
 
 const ANCHOR = new Date("2025-03-15T09:30:00.000Z");

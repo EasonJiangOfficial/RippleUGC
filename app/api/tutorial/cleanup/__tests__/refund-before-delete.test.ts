@@ -54,6 +54,8 @@ const UNPAID_POST_ID = "post-unpaid-tutorial";
 const posts = new Map<string, { id: string; premiumRail: boolean }>();
 
 const scheduledPost = {
+  findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+    posts.has(where.id) ? { userId: USER_ID, publishTransport: null } : null),
   findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
     // The route makes ONE `scheduledPost.findMany` call: the candidate lookup
     // (`description: { startsWith }` OR `videoId: { in: tutorialVideoIds }`).
