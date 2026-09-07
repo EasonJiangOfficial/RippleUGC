@@ -35,6 +35,7 @@
  * the unscoped whole-account answer is the right one and every assigned editor
  * appears in the picker. Nothing here may grow a second picker.
  */
+import { AssignedEditorContact } from "@/components/editing/AssignedEditorContact";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Clapperboard, Scissors, Trash2 } from "lucide-react";
@@ -821,11 +822,14 @@ export function EditingQueueView() {
               renderRowActions={(job) => {
                 const row = rows.find((r) => r.id === job.id);
                 return row ? (
+                  <div className="space-y-2">
+                  <AssignedEditorContact contact={row.editorContact} />
                   <RowActions
                     row={row}
                     impersonating={impersonating}
                     onChanged={() => void load()}
                   />
+                  </div>
                 ) : null;
               }}
             />

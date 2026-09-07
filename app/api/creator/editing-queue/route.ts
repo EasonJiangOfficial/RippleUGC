@@ -1,3 +1,5 @@
+import { postEditorContacts } from "@/lib/editor/post-editor-contact";
+import type { AssignedEditorContact } from "@/lib/editor/editor-contact-types";
 /**
  * GET /api/creator/editing-queue — everything this creator has out at an editor,
  * and everything the editor has sent back that still needs a decision.
@@ -44,6 +46,7 @@ import type { ViewerPlannerPost } from "@/lib/planner/viewer-post";
 const MAX_ROWS = 200;
 
 export interface EditingQueueRow {
+  readonly editorContact?: AssignedEditorContact | null;
   readonly id: string;
   readonly description: string;
   readonly scheduledAt: string;
@@ -264,11 +267,14 @@ export async function GET() {
         ).map((u) => [u.id, u.name?.trim() || null] as const),
   );
 
+  const editorContacts = await postEditorContacts(userId!, posts.map((post) => post.id));
+
   const toRow = (
     p: (typeof posts)[number],
     state: CreatorEditingState,
   ): EditingQueueRow => ({
     id: p.id,
+    editorContact: editorContacts.get(p.id) ?? null,
     state,
     status: p.status,
     description: p.description,

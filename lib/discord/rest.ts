@@ -288,11 +288,12 @@ export async function fetchGuildMember(
   botToken: string,
   guildId: string,
   discordUserId: string,
+  signal?: AbortSignal,
 ): Promise<DiscordResult<DiscordGuildMember>> {
   try {
     const member = await httpRequest<DiscordGuildMember>(
       `${DISCORD_API}/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(discordUserId)}`,
-      { method: "GET", headers: botAuth(botToken) },
+      { method: "GET", headers: botAuth(botToken), signal },
     );
     return { ok: true, value: member ?? {} };
   } catch (err) {
