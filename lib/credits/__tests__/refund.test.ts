@@ -279,3 +279,28 @@ describe("refundCredits — leaves the ledger reconciled", () => {
     expect(derived.balanceCredits).toBe(10);
   });
 });
+
+describe("scheduled-post refund ownership", () => {
+  async function chargePost() {
+    await getOrCreateCreditAccount("u1");
+    await grantCycleCredits({ userId: "u1", plan: "PRO", cycleKey: "2026-07", credits: 10 });
+    await debitCredits({ userId: "u1", plan: "PRO", action: "EDIT", refType: "SCHEDULED_POST", refId: "post-refund", idempotencyKey: "post-charge" });
+  }
+  const input = { userId: "u1", refType: "SCHEDULED_POST", refId: "post-refund", idempotencyKey: "post-refund" };
+  it.each(["SWELLO", "UNKNOWN"])("throws for %s without a refund entry", async publishTransport => {
+    await chargePost();
+    fp.scheduledPosts.set(input.refId, { userId: "u1", publishTransport });
+    await expect(refundCredits(input)).rejects.toMatchObject({ name: "ScheduledPostRefundRefusal", reason: "TRANSPORT_OWNED" });
+    expect([...fp.ledgerEntries.values()].filter(e => e.type === "REFUND")).toHaveLength(0);
+  });
+  it("refuses a foreign owner's post", async () => {
+    await chargePost(); fp.scheduledPosts.set(input.refId, { userId: "other", publishTransport: null });
+    await expect(refundCredits(input)).rejects.toMatchObject({ reason: "OWNER_MISMATCH" });
+  });
+  it("acknowledges an exact historical receipt before checking new transport", async () => {
+    await chargePost(); fp.scheduledPosts.set(input.refId, { userId: "u1", publishTransport: null });
+    await refundCredits(input);
+    fp.scheduledPosts.set(input.refId, { userId: "u1", publishTransport: "SWELLO" });
+    expect(await refundCredits(input)).toMatchObject({ ok: true, duplicate: true, refundedCredits: 4 });
+  });
+});
