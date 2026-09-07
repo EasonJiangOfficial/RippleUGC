@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Editor RESTRICTED planner data — the assigned students' EDITING-phase posts,
  * projected into the money- and account-free planner wire shape.
@@ -47,7 +48,7 @@ export async function getEditorPlanner(
     // POSTED stay excluded. String literals to avoid depending on the enum type.
     where: {
       userId: { in: creatorUserIds },
-      creativePhase: { in: ["EDITING", "FEEDBACK"] },
+      OR: [OUT_AT_EDITOR_WHERE, { creativePhase: "FEEDBACK", plannedEditRequests: { none: {} } }],
     },
     select: VIEWER_POST_SELECT,
     orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],

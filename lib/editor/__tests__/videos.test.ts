@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Tests for editor video read paths.
  */
@@ -41,10 +42,10 @@ beforeEach(() => {
 });
 
 describe("getEditorStudents", () => {
-  it("queries ONLY EDITING rows, scoped to the passed creatorUserIds", async () => {
+  it("queries only named editor jobs, scoped to the passed creatorUserIds", async () => {
     await getEditorStudents(["creator-a", "creator-b"]);
     const where = mockPrisma.scheduledPost.findMany.mock.calls[0][0].where;
-    expect(where.creativePhase).toBe("EDITING");
+    expect(where).toMatchObject(OUT_AT_EDITOR_WHERE);
     expect(where.userId).toEqual({ in: ["creator-a", "creator-b"] });
   });
 
@@ -73,10 +74,10 @@ describe("getEditorStudentVideos", () => {
     expect(mockPrisma.user.findUnique).not.toHaveBeenCalled();
   });
 
-  it("queries ONLY EDITING rows for the one creator", async () => {
+  it("queries only named editor jobs for the one creator", async () => {
     await getEditorStudentVideos(["creator-a"], "creator-a");
     const where = mockPrisma.scheduledPost.findMany.mock.calls.at(-1)![0].where;
     expect(where.userId).toBe("creator-a");
-    expect(where.creativePhase).toBe("EDITING");
+    expect(where).toMatchObject(OUT_AT_EDITOR_WHERE);
   });
 });

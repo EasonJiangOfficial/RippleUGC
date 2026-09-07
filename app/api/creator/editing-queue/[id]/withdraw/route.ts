@@ -33,7 +33,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { routeHandler } from "@/lib/api/json-boundary";
-import { EDITOR_HOLD_PHASE } from "@/lib/posts/editor-hold";
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 import { withdrawRefusal } from "@/lib/editing/withdraw-refusal";
 import { finishDeadlinePatch } from "@/lib/editor/deadlines";
 
@@ -61,7 +61,7 @@ export const POST = routeHandler<Params>(
     // raised the hand-off may take it back.
     const post = await prisma.scheduledPost.findFirst({
       where: { id, userId },
-      select: { id: true, creativePhase: true, editorState: true, editedVideoId: true },
+      select: { id: true, creativePhase: true, editorState: true, editedVideoId: true, editClaimDueAt: true, editDeliveryDueAt: true, plannedEditRequests: { select: { status: true } } },
     });
     if (!post) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
@@ -74,12 +74,13 @@ export const POST = routeHandler<Params>(
       where: {
         id,
         userId,
-        creativePhase: EDITOR_HOLD_PHASE,
+        ...OUT_AT_EDITOR_WHERE,
+        creativePhase: post.creativePhase,
         editorState: "NOT_STARTED",
         editedVideoId: null,
       },
       data: {
-        creativePhase: "FILMING",
+        creativePhase: post.creativePhase === "EDITING" ? "FILMING" : post.creativePhase,
         editorState: "NOT_STARTED",
         editedByUserId: null,
         editStartedAt: null,

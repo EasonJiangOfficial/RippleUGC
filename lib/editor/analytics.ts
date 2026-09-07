@@ -1,3 +1,4 @@
+import { OUT_AT_EDITOR_WHERE } from "@/lib/posts/editor-hold";
 /**
  * Editor productivity analytics — per-editor "videos edited" + "avg edit time",
  * for the community/brand LEADER + MANAGER dashboard.
@@ -262,7 +263,7 @@ export async function getEditorSelfPerformance(
     prisma.scheduledPost.count({
       where: {
         userId: { in: creatorUserIds },
-        creativePhase: "EDITING",
+        ...OUT_AT_EDITOR_WHERE,
       },
     }),
   ]);

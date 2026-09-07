@@ -2,7 +2,13 @@
  * "Do not publish this row yet" — the reasons a SCHEDULED post that has a video
  * and targets must still NOT publish because the editing round trip is unfinished.
  *
- * WHY (regression from PR #1349): the auto-editing hand-off puts the creator's
+ * Current contract: the creator may move the board card without ending an
+ * editing job. Named jobs carry editClaimDueAt/editDeliveryDueAt until finish
+ * or withdrawal; the deadline being overdue does not release the hold. An
+ * EDITING-only fallback covers older named handoffs with no request history.
+ * Pool jobs use request status and never become named jobs from their column.
+ *
+ * Historical origin (regression from PR #1349): the auto-editing hand-off puts the creator's
  * RAW clips in `ScheduledPost.videoId` (that IS the design — the editor's cut
  * comes back on `editedVideoId`, see app/api/editor/videos/[id]/route.ts) and
  * only moves `creativePhase` FILMING/NOT_STARTED → EDITING. Status stays
@@ -12,10 +18,10 @@
  * the editor ever delivered.
  *
  * ── Reason 1: OUT AT THE EDITOR (`creativePhase === "EDITING"`, PR #1351) ────
- *   - it is entered ONLY by HAND_OFF and REQUEST_REVISION (lib/footage/workflow.ts),
+ *   - originally entered by HAND_OFF and REQUEST_REVISION (lib/footage/workflow.ts),
  *     i.e. exactly "the editor has it, nothing has come back";
- *   - the editor's FINISH moves it EDITING → FEEDBACK (lib/editor/workflow.ts) —
- *     that is the single writer of FEEDBACK — so a delivered row leaves reason 1.
+ *   - FINISH now clears the job clocks and moves only the default EDITING
+ *     column to FEEDBACK, preserving a creator-selected different column.
  *
  * ── Reason 2: DELIVERED BUT NOT ACCEPTED (this file's second half) ───────────
  * Reason 1 alone left the SAME bug one step later. The editor's FINISH writes
@@ -59,6 +65,8 @@ export const EDITOR_HOLD_PHASE = "EDITING";
 
 export interface EditorHoldRow {
   creativePhase?: string | null;
+  editClaimDueAt?: Date | string | null;
+  editDeliveryDueAt?: Date | string | null;
   videoId?: string | null;
   editedVideoId?: string | null;
   /**
@@ -86,42 +94,24 @@ export interface EditorHoldRow {
   }> | null;
 }
 
-/** Reason 1 — the row is with the editor and nothing has come back. */
-export function isOutAtEditor(row: { creativePhase?: string | null }): boolean {
-  return row.creativePhase === EDITOR_HOLD_PHASE;
+/** Named jobs survive board moves. Pool history prevents a cancelled pool job
+ * from being mistaken for a legacy named handoff merely because it is Editing. */
+export function isOutAtEditor(row: EditorHoldRow): boolean {
+  return Boolean(row.editClaimDueAt || row.editDeliveryDueAt) ||
+    (row.creativePhase === EDITOR_HOLD_PHASE && !row.plannedEditRequests?.length);
 }
 
-/**
- * The Prisma mirror of the INVERSE of {@link isOutAtEditor} — "this row is NOT
- * out at the assigned editor". Spread into any statement that must not act on
- * a row the publish worker is guaranteed to refuse for reason 1.
- *
- * ⛳ WHY IT EXISTS (publishing-06 / workers-crons-C1). `recoverOverdueScheduledPosts`
- * excluded exactly two edit-hold classes — `NOT_EDIT_GATED_WHERE` (which only
- * ever matches `autoEdit: true`) and `NO_OPEN_PAID_EDIT_REQUEST_WHERE` (reason
- * 3, the Ripple pool). Reason 1 — the ORDINARY state of the assigned-editor
- * rail — had no predicate there, so an overdue post sitting with an editor was
- * CAS-swapped and re-enqueued on EVERY 60-second tick, the worker refused it
- * every time, and each round trip wrote TWO creator-visible WARN PostLog rows:
- * ~2,880 lines a day, for the whole length of the editor's turnaround, one of
- * them ("Re-enqueued publish job … Publishing now.") false. The pool arm got
- * this fix on 2026-09-05; the assigned-editor arm did not. Both rails ship at
- * launch (owner, 2026-09-04).
- *
- * IT CANNOT STRAND, for the same reason the pool exclusion cannot: EDITING is
- * not terminal. The editor's FINISH is the single writer of FEEDBACK
- * (lib/editor/workflow.ts) and it leaves this phase, so the row re-enters the
- * sweep on the very next tick. `creativePhase` is non-nullable in the schema
- * (`CreativePhase @default(NOT_STARTED)`), so a plain `not` needs no null arm.
- *
- * ⚠️ REASON 2 IS DELIBERATELY NOT HERE, and cannot be. `hasUnacceptedEdit`
- * compares TWO COLUMNS (`videoId !== editedVideoId`), which no Prisma
- * `where` can express — it stays a code-side predicate only.
- */
+/** Prisma mirror for named editor queues and publish recovery. */
+export const OUT_AT_EDITOR_WHERE = Object.freeze({
+  OR: [
+    { editClaimDueAt: { not: null } },
+    { editDeliveryDueAt: { not: null } },
+    { creativePhase: EDITOR_HOLD_PHASE as "EDITING", plannedEditRequests: { none: {} } },
+  ],
+}) satisfies Prisma.ScheduledPostWhereInput;
+
 export const NOT_OUT_AT_EDITOR_WHERE = Object.freeze({
-  // `as const` keeps the literal type: an object-literal property would widen
-  // "EDITING" to `string`, which Prisma's CreativePhase enum filter rejects.
-  creativePhase: { not: EDITOR_HOLD_PHASE } as const,
+  NOT: OUT_AT_EDITOR_WHERE,
 }) satisfies Prisma.ScheduledPostWhereInput;
 
 /**
@@ -136,16 +126,10 @@ export function hasUnacceptedEdit(row: EditorHoldRow): boolean {
 /**
  * ── Reason 3: A PAID EDIT IS OUT AND NOTHING IS BACK YET (editing-assignment-14)
  *
- * Reasons 1 and 2 cover the NAMED-editor rail end to end because that rail
- * MOVES THE POST: HAND_OFF flips `creativePhase` to EDITING (reason 1) and the
- * delivery writes `editedVideoId` (reason 2). The RIPPLE POOL rail deliberately
- * moves nothing — `PATCH /api/posts/[id]` with `handOffEditorUserId: "ripple:pool"`
- * creates the EditRequest, charges 4 EDIT credits and returns with
- * `creativePhase: post.creativePhase` (app/api/posts/[id]/route.ts:1914-1923;
- * the docblock at :1810-1824 says why it returns early). So between SUBMIT and
- * DELIVERY the post carries NO column saying "spoken for", both existing
- * reasons are inert, and the worker published the creator's RAW clips while a
- * pool editor was cutting the job they had already paid for.
+ * Pool intake sets the linked post's initial board column to EDITING, but
+ * the request is its job record. Moving the card never ends the request;
+ * cancelling the request never turns the remaining column into a named job.
+ * Duplicate intake preserves any later manual board move.
  *
  * THE WINDOW THIS CLOSES IS EXACTLY AVAILABLE..CLAIMED, and it hands over with
  * no gap: `attachDeliveredCutInTx` writes `editedVideoId` INSIDE the same
