@@ -194,8 +194,8 @@ export function ReconnectAccountsBanner() {
       {stale.length === 1
         ? "We cannot publish to it until you connect it again."
         : "We cannot publish to them until you connect them again."}{" "}
-      Your UGC deals, drafts, scheduled posts, published videos and earnings are
-      not affected.{" "}
+      Your UGC deals, drafts, published videos and earnings are saved. Scheduled
+      posts need a working connection to publish.{" "}
       <Link
         href={ACCOUNTS_SURFACE_PATH}
         className="rounded font-medium text-[var(--link)] underline underline-offset-2 transition-colors duration-state ease-state hover:text-[var(--color-primary-hover)]"
