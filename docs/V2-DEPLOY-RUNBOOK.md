@@ -1,9 +1,24 @@
 # V2 DEPLOY RUNBOOK
 
-Order matters. One migration must be held back. Cutover is not part of the
-first deploy.
+**Current snapshot — 2026-09-07 06:46:29 UTC:** V2 has launched. The
+creator-trial rollout adds one migration to the deployed main baseline
+`336cf5b763ac3c4ecd48b5aa7c0261efbf3ef686`. A read-only query through the
+Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
+current directory name with successful, non-rolled-back `_prisma_migrations`
+records: **149** directories, **148 applied**, **1 pending**, **0 unresolved**.
+The exact pending name and scope are in §1. This is a pre-deploy snapshot;
+read back migration completion and exact application/worker deployments after
+shipping. No migration or account write was performed to produce this snapshot.
 
-Verified against **production** (`SELECT` on `_prisma_migrations`, via the repo-root
+The original first-deploy instructions, SHA table and migration history below
+are retained as **historical context**. They do not describe current launch
+status or authorize replaying old cutover steps. Preserve all destructive
+migration guards; the deferred warmup teardown remains deferred. Keep the
+repository's current QA safety preload when running checks.
+
+Historical first-deploy rule: order matters. Cutover is not part of the first deploy.
+
+Originally verified against **production** (`SELECT` on `_prisma_migrations`, via the repo-root
 `.env.local`) and against **this branch's `prisma/migrations/`** on 2026-08-15/16.
 Supersedes the untracked `tmp/plans/V2-DEPLOY-RUNBOOK.md` (last verified 2026-08-10,
 "16 pending migrations", stale; see "What changed since the old runbook" below).
@@ -31,7 +46,8 @@ SHA snapshot 2026-08-16 (docs only; this file does not deploy):
 | Cutover ready | `40aa5170` | **No.** Not in the first deploy. Do not run on live users. |
 
 Lead is now merging #1314 + wave-2 + Unit 6 onto the last-reported epic.
-Production `_prisma_migrations` was last queried live on 2026-08-15/16.
+The original `_prisma_migrations` verification was on 2026-08-15/16;
+the current verification is recorded above and in §1.
 Re-run that query on deploy day. This docs branch is not the launch branch.
 
 ---
@@ -87,8 +103,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-06 this tree carries 148 migration
-   directories and 58 pending** (the figures §1 states, and the two
+   both move. **As of 2026-09-07 06:46:29 UTC this tree carries 149 migration
+   directories and 1 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -97,7 +113,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The pending V2 migrations in §1** (56 as of 2026-09-05).
+2. **The current pending migration in §1** (1 as of 2026-09-07 06:46:29 UTC).
    Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -328,8 +344,8 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (148 dirs / 58 pending as of 2026-09-06, and both
-      WILL have moved), and update §1's prose plus the drift-test
+      live query (149 dirs / 1 pending at 2026-09-07 06:46:29 UTC;
+      recheck after deployment), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] **BOTH** warmup-drop folders still carry NO DDL (they are
       `SELECT 1;` no-ops — do NOT remove them, changed 2026-09-06):
@@ -385,6 +401,31 @@ After (still not cutover):
 
 
 ## 1. The exact ordered migration list
+
+### Current production snapshot — 2026-09-07 06:46:29 UTC
+
+`prisma/migrations/` has **149** migration directories. The verified deployed
+main baseline has all 148 of its current directories applied successfully.
+**1 are pending**, in Prisma's filesystem/lexical apply order:
+
+```
+20260907120000_creator_trial_rollout
+```
+
+This migration adds only three nullable `TIMESTAMP(3)` columns to `User`:
+`creatorTrialOfferAt`, `creatorTrialAcceptedAt`, and `creatorTrialCompletedAt`.
+It contains no backfill, default, drop, or billing mutation. Existing rows keep
+NULL markers until the separately authorized enrollment/acceptance flow writes
+them. Deploy it before serving code that selects these columns. The read-only
+production check found no unresolved migration failures. Re-run §6's comparison
+and confirm this exact name is applied after deployment; older migration names
+remain historical records, not migrations to replay.
+
+### Historical migration repairs and pre-launch snapshots
+
+Everything below until §2 records the earlier V2 migration history. Its old
+counts and pending lists are superseded by the current snapshot above. The
+repair notes and destructive guards are preserved for audit and recovery.
 
 ⚠️ **UPDATED BY THE `v2/catchup` MERGE (2026-08-26) — RE-RUN §6's PRE-FLIGHT BEFORE
 DEPLOYING.** Merging `origin/main` brought ELEVEN production migration directories onto
@@ -477,7 +518,7 @@ changes the file's checksum: anyone who applied it locally gets `P3006` on their
 `npx prisma migrate resolve --applied 20260731140000_delete_ultra_plan_tier`. Production is
 unaffected by the edit itself, because `migrate deploy` does not validate checksums.
 
-`prisma/migrations/` on this branch has **148** migration directories (98 at this doc's
+The historical pre-rollout branch had **148** migration directories (98 at this doc's
 original 2026-08-15/16 verification; `20260816100000_creator_roadmap_overrides`,
 `20260816110000_campaign_messaging_guild_unique`, `20260817090000_editor_application_answers`,
 `20260817120000_edit_request_issue`, `20260818090000_drive_watch_folder_premium_rail`,
@@ -750,10 +791,10 @@ Production is unaffected (it applied main's copies first and will simply skip th
 `prisma migrate reset`, a preview branch and CI seeding all work again. See
 `prisma/__tests__/migration-apply-order.adversarial.test.ts`, which guards exactly this.
 
-Querying production's `_prisma_migrations` directly (287 rows, 281 distinct
+The historical pre-launch query of `_prisma_migrations` (287 rows, 281 distinct
 `migration_name`s recorded `applied`) and diffing against those directory names:
 
-**57 are pending**, in apply order (this is also filesystem/lexical order, which is what
+**57 were pending at that historical snapshot**, in apply order (this is also filesystem/lexical order, which is what
 `prisma migrate deploy` uses — Prisma does NOT reorder by dependency):
 
 ```
