@@ -116,7 +116,7 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
         // Accepted shapes, both statement-level:
         //   `cron.schedule(...)` at column 0, or
         //   `if (roles.has("x")) cron.schedule(...)` at column 0.
-        return !(prefix === "" || /^if \(roles\.has\([^)]*\)\) $/.test(prefix));
+        return !(prefix === "" || /^if \(roles\.has\([^)]*\)(?: \|\| roles\.has\([^)]*\))*\) $/.test(prefix));
       })
       .map((site) => site.spec);
     // Three crons are legitimately wrapped in a multi-line top-level
@@ -201,6 +201,9 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // off. Owner: *"also use the YouTube API for boosted posts"*.
     // 52 -> 53: boosted Facebook reconciliation, every15minutes under enrich.
     // Bounded history passes resume; completed scans refresh every6hours.
-    expect(sites.length).toBe(53);
+    // 53 -> 55: Instagram and TikTok public PARTNER history, every 15 minutes
+    // under enrich. YouTube now also resumes on this cadence.
+    // 55 -> 56: service-scoped runtime capacity, every five minutes.
+    expect(sites.length).toBe(56);
   });
 });

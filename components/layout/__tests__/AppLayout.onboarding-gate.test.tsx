@@ -285,6 +285,20 @@ describe("AppLayout — unauthenticated redirect preserves the destination", () 
 });
 
 describe("AppLayout — onboarding-completion bounce", () => {
+  it("leaves the server login continuation in charge before unfinished onboarding", async () => {
+    currentPathname.value = "/auth/continue";
+    mockCreatorSession();
+    mockProfileAndRoadmap({ onboardingCompleted: false }, blankRoadmap);
+    render(<AppLayout>checking trial offer</AppLayout>);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalledWith(
+      expect.stringContaining("/api/creator/onboarding-roadmap"),
+      expect.anything(),
+    );
+  });
+
   it("does NOT redirect an authenticated community-view visitor to onboarding, even with onboardingCompleted=false", async () => {
     currentPathname.value = "/community-view/brand-1";
     useSession.mockReturnValue({
@@ -725,3 +739,11 @@ describe("AppLayout — onboarding-completion bounce", () => {
     });
   });
 });
+
+ it("opens a finished and dismissed roadmap once when the rollout receipt is pending", async () => {
+   currentPathname.value = "/dashboard";
+   mockCreatorSession();
+   mockProfileAndRoadmap({onboardingCompleted:true}, {...finishedRoadmap, display:{celebrated:true,dismissed:true,rolloutPending:true,rolloutVersion:"2026-09-07T07:00:00.000Z"}});
+   render(<AppLayout>content</AppLayout>);
+   await waitFor(() => expect(push).toHaveBeenCalledWith("/roadmap"));
+ });

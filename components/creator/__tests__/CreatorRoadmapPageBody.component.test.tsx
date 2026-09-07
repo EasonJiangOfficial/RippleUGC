@@ -238,3 +238,35 @@ describe("CreatorRoadmapPageBody — put away hides NOTHING", () => {
     expect(screen.queryByTestId("roadmap-celebration")).toBeNull();
   });
 });
+
+ it("shows and acknowledges this rollout after rendering a finished, previously dismissed roadmap", async () => {
+   const version = "2026-09-07T07:00:00.000Z";
+   const fetcher = vi.fn().mockResolvedValue({ok:true});
+   vi.stubGlobal("fetch", fetcher);
+   const saved = roadmapFixture({display:{celebrated:true,dismissed:true,rolloutPending:true,rolloutVersion:version}});
+   render(<CreatorRoadmapPageBody roadmap={saved} />);
+   expect(screen.getByText(/Your completed steps are saved/)).toBeInTheDocument();
+   expect(screen.getByTestId("roadmap-card")).toBeInTheDocument();
+   await waitFor(() => expect(fetcher).toHaveBeenCalledWith("/api/creator/onboarding-roadmap/rollout-seen", expect.objectContaining({method:"POST",body:JSON.stringify({version})})));
+   expect(saved.done).toBe(1);
+   expect(saved.display?.dismissed).toBe(true);
+   expect(screen.queryByTestId("confetti")).not.toBeInTheDocument();
+ });
+ it("keeps the guide visible and retries a failed visit receipt", async () => {
+   const fetcher = vi.fn().mockResolvedValueOnce({ok:false}).mockResolvedValue({ok:true});
+   vi.stubGlobal("fetch", fetcher);
+   render(<CreatorRoadmapPageBody roadmap={roadmapFixture({display:{celebrated:true,dismissed:true,rolloutPending:true,rolloutVersion:"2026-09-07T07:00:00.000Z"}})} />);
+   const retry = await screen.findByRole("button", {name:"Try again"});
+   expect(screen.getByTestId("roadmap-card")).toBeInTheDocument();
+   await userEvent.setup().click(retry);
+   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+   expect(routerReplace).not.toHaveBeenCalled();
+ });
+
+it("does not acknowledge another creator's roadmap in a read-only view", () => {
+ const fetcher=vi.fn();vi.stubGlobal("fetch",fetcher);
+ render(<CreatorRoadmapPageBody suppressRolloutNotice roadmap={roadmapFixture({display:{celebrated:true,dismissed:true,rolloutPending:true,rolloutVersion:"2026-09-07T07:00:00.000Z"}})} />);
+ expect(fetcher).not.toHaveBeenCalled();
+ expect(screen.queryByText(/Your completed steps are saved/)).toBeNull();
+ expect(screen.getByTestId("roadmap-card")).toBeInTheDocument();
+});

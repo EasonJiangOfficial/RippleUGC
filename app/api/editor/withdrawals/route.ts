@@ -72,6 +72,7 @@ function summaryBody(
     hasDestination: summary.hasDestination,
     // MASKED. The real address never leaves the server except in the owner's
     // notification email.
+    payoutMethod: summary.payoutMethod ?? "PAYPAL",
     paypalEmailMasked: summary.paypalEmailMasked,
     // ⚠️ THE TAX GATE, as PRESENCE ONLY. `usPerson` is a yes/no
     // self-declaration (not PII); `hasTaxForm` says a signed certificate is on
@@ -108,6 +109,7 @@ function summaryBody(
           // lib/editor/withdrawal.ts (which imports prisma) out of the browser
           // bundle.
           statusLabel: editorWithdrawalStatusLabel(summary.openRequest.status),
+          payoutMethod: summary.openRequest.payoutMethod ?? "PAYPAL",
           paypalEmailMasked: summary.openRequest.paypalEmailMasked,
           requestedAt: summary.openRequest.requestedAt.toISOString(),
         }
@@ -242,6 +244,7 @@ async function postHandler(req: Request) {
     editorEmail: editor?.email ?? "",
     amountCents: result.request.amountCents,
     requestedAt: result.request.requestedAt,
+    payoutMethod: result.request.payoutMethod ?? "PAYPAL",
     paypalEmailCiphertext: result.ownerNotificationCiphertext,
   });
 
@@ -254,6 +257,7 @@ async function postHandler(req: Request) {
         amountCredits: result.request.amountCredits,
         status: result.request.status,
         statusLabel: editorWithdrawalStatusLabel(result.request.status),
+        payoutMethod: result.request.payoutMethod ?? "PAYPAL",
         paypalEmailMasked: result.request.paypalEmailMasked,
         requestedAt: result.request.requestedAt.toISOString(),
       },

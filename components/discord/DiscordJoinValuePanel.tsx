@@ -179,25 +179,12 @@ export function resolveJoinActions(
           },
         ];
   }
-  // JOINED. The relink comes first because it is the one that fixes something:
-  // owner, 2026-09-05, *"I need to reconnect to the discord"*.
-  const actions: JoinAction[] = [
-    {
-      key: "reconnect",
-      href: DISCORD_LINK_START_PATH,
-      label: "Reconnect Discord",
-      external: false,
-    },
-  ];
-  if (typeof channelUrl === "string" && channelUrl.length > 0) {
-    actions.push({
-      key: "channel",
-      href: channelUrl,
-      label: "Open your Discord channel",
-      external: true,
-    });
+  // One action: open an existing room, otherwise repair the account link.
+  // Settings retains the full disconnect/reconnect flow for changing accounts.
+  if (gate.channels === "ready" && typeof channelUrl === "string" && channelUrl.length > 0) {
+    return [{ key: "channel", href: channelUrl, label: "Open your Discord channel", external: true }];
   }
-  return actions;
+  return [{ key: "reconnect", href: DISCORD_LINK_START_PATH, label: "Reconnect Discord", external: false }];
 }
 
 export function DiscordJoinValuePanel({
@@ -271,8 +258,7 @@ export function DiscordJoinValuePanel({
       )}
 
       {/* ── THE WAY FORWARD, IN EVERY STATE. See `resolveJoinActions`: the
-             joined row keeps "Reconnect Discord" because a creator whose link
-             has gone stale has nowhere else to fix it. ── */}
+             ready row opens its room; a missing room keeps the reconnect action. ── */}
       {(actions.length > 0 || (!gate.allowed && !gate.userActionable && onRetry)) && (
         <div
           data-testid="discord-join-actions"

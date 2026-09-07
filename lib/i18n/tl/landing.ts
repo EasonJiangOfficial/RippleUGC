@@ -88,7 +88,7 @@ export const landing = {
   "pricing.trialCtaMax": "Simulan ang libreng trial mo",
   "pricing.trialNoCard": "Walang kailangang card.",
   "pricing.trialFinePrint":
-    "Libre sa loob ng {days} araw. Puwedeng i-cancel kahit kailan.",
+    "Libre sa loob ng {days} araw. Kasama ang 5 video, editing, account warm-up, at pag-post.",
   "pricing.badgeMostPopular": "PINAKASIKAT",
   "pricing.badgePowerCreator": "POWER CREATOR",
   "pricing.perMonthUnit": "/buwan",

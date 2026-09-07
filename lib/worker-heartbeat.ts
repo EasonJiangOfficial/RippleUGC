@@ -27,6 +27,8 @@ export type ServiceName =
   | "popular-creator-metric-refresh"
   | "health-alert-digest"
   | "capacity-check"
+  | "runtime-capacity-scheduler"
+  | "runtime-capacity-inspiration"
   | "creator-trend-alerts"
   | "editor-trend-alerts"
   | "campaign-pace-alerts"
@@ -123,6 +125,8 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "health-alert-digest":   20 * 60 * 1000,
   // Provider capacity check — runs daily at 07:00 UTC.
   "capacity-check":        25 * 60 * 60 * 1000,
+  "runtime-capacity-scheduler": 15 * 60 * 1000,
+  "runtime-capacity-inspiration": 15 * 60 * 1000,
   // Creator trend alerts — runs daily at 05:30 UTC.
   "creator-trend-alerts":  25 * 60 * 60 * 1000,
   "editor-trend-alerts":  25 * 60 * 60 * 1000,

@@ -1,4 +1,5 @@
 "use client";
+import { loginContinuationHref } from "@/lib/auth/login-continuation-href";
 
 import { useState } from "react";
 import { signIn, signOut } from "next-auth/react";
@@ -54,7 +55,7 @@ export default function BrandLoginPage() {
   const handleGoogleSignIn = async () => {
     setIsGoogleLoading(true);
     try {
-      await signIn("google", { callbackUrl });
+      await signIn("google", { callbackUrl: loginContinuationHref(callbackUrl) });
     } catch {
       setError("Failed to start Google sign-in");
       setIsGoogleLoading(false);

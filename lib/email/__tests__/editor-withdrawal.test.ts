@@ -79,7 +79,7 @@ describe("the owner can act on this email without looking anything up", () => {
 
   it("tells him to mark it paid afterwards, and that doing so contacts nobody", () => {
     expect(html).toMatch(/mark the request as paid|mark it paid/i);
-    expect(html).toMatch(/does not contact PayPal/i);
+    expect(html).toMatch(/does not send money/i);
   });
 
   it("says this is contractor pay, not escrow and not a brand payout", () => {
@@ -153,4 +153,12 @@ describe("the builder is pure", () => {
     expect(html).toContain("https://www.rippleugc.com/admin?tab=editors");
     expect(html).not.toContain("rippleugc.com//admin");
   });
+});
+
+it("tells the owner to pay Wise when the request snapshot chose Wise", () => {
+  const {html}=buildEditorWithdrawalRequestEmail({...BASE,payoutMethod:"WISE",paypalEmail:"wise@example.invalid"});
+  expect(html).toContain("Send to (Wise)");
+  expect(html).toContain("Wise by hand");
+  expect(html).toContain("wise@example.invalid");
+  expect(html).not.toContain("Send to (PayPal)");
 });

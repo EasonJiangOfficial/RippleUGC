@@ -260,7 +260,13 @@ export async function runHealthAlertDigest(
   // gating escalation on an 11-minute lookback would mean the escalation itself
   // depends on tick alignment. The row being OPEN is the condition; the
   // `lastDigestedAt` gate inside `persistentWarnWhere` is what stops repeats.
-  const warnWhere = persistentWarnWhere(now);
+  const warnBase = persistentWarnWhere(now);
+  const warnWhere = {
+    ...warnBase,
+    // Runtime warnings already have one durable per-incident capacity email.
+    // Keep CRITICAL runtime alerts on the critical digest path above.
+    AND: [...warnBase.AND, { OR: [{ entityType: null }, { entityType: { not: "runtime-capacity" } }] }],
+  };
   const [warnTotal, warnRows] = await Promise.all([
     prisma.systemAlert.count({ where: warnWhere }),
     prisma.systemAlert.findMany({

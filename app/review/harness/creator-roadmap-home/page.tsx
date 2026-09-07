@@ -201,6 +201,11 @@ function sequenceRoadmap(opts: {
 }
 
 const CASES: Record<string, CreatorOnboardingRoadmap> = {
+  "rollout-return": {
+    ...sequenceRoadmap({ mode: "MANUAL", currentIndex: 8, watched: true }),
+    partnerCallBookingUrl: "https://example.com/benson-booking-fixture",
+    display: { celebrated: true, dismissed: true, rolloutPending: true, rolloutVersion: "2026-09-07T07:00:00.000Z" },
+  },
   "self-complete": buildCreatorOnboardingRoadmap({
     campaignCount: 0, accountCount: 0, plannedPostCount: 0, publishedPostCount: 0,
     discordJoinConfigured: false,

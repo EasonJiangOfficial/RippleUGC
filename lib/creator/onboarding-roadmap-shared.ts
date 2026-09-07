@@ -639,6 +639,9 @@ export interface CreatorOnboardingRoadmap {
  * surface, only whether they are set).
  */
 export interface CreatorRoadmapDisplay {
+  /** Versioned presentation receipt; never used to calculate step completion. */
+  readonly rolloutVersion?: string | null;
+  readonly rolloutPending?: boolean;
   /** The completion burst has already played once. Do not replay it. */
   readonly celebrated: boolean;
   /** The creator put the page away. REVERSIBLE - see `roadmapDismissedAt`. */
@@ -1584,23 +1587,6 @@ const NAV_RULES: Record<string, CreatorOnboardingStepId | readonly CreatorOnboar
   // "plan" rule is UNTOUCHED underneath it — see the /dashboard note below for
   // why both are kept rather than swapped.
   "/inspiration": "accounts",
-  // ═══ EDITING, ON "campaign" (owner, 2026-08-26) ═══════════════════════════
-  // *"in onboarding editing page should be gated"* … *"it should be gated till
-  // someone creates their ugc account"*. A UGC deal IS a campaign here
-  // (`Campaign` in Prisma, "UGC Deal" in the UI), so the prerequisite is the
-  // "campaign" step and not a new one.
-  //
-  // ⚠️ ONE ENTRY, NOT TWO, SINCE 2026-08-27. This block used to carry
-  // `"/auto-edit": "campaign"` beside it, because V2 shipped a SECOND editing
-  // surface and gating only one left the other open — the exact report. Owner
-  // then ruled *"the editing page on v2 should be fully replaced by the one on
-  // production"*: `/auto-edit` is deleted and now redirects here, so `/editing`
-  // is the whole surface and one rule covers it. A rule on the redirect stub
-  // would gate nothing (it renders no UI) while looking like it did.
-  //
-  // No cycle: this route is no step's `href`, so the campaign step stays
-  // reachable from a brand-new account.
-  "/editing": "campaign",
   // ⛳ "accounts", NOT "campaign" (owner, 2026-08-27: *"portoflio should be
   // gated until connect accounts is done"*). A portfolio is built out of
   // published work, so gating it one step earlier let a creator open an
@@ -1712,6 +1698,9 @@ export function defaultCreatorNavRules(): CreatorNavRules {
  * page that gives it.
  */
 export const CREATOR_UNGATEABLE_PATHS: readonly string[] = [
+  // V2 (owner, 2026-09-07): Editing no longer waits on a UGC deal.
+  // Its separate plan and submission guards remain authoritative.
+  "/editing",
   // The ONLY page that opens a creator's private Discord support channel, and
   // the destination of the V2 launch banner's CTA. See the correction above.
   "/support",
@@ -1762,11 +1751,6 @@ export const CREATOR_GATEABLE_ROUTES: ReadonlyArray<{ href: string; label: strin
   { href: POSTING_SURFACE_PATH, label: "Posting (New video)" },
   { href: PLANNING_SURFACE_PATH, label: "Planning (Planner)" },
   { href: "/inspiration", label: "Inspiration" },
-  // ONE editing entry since 2026-08-27 (owner: *"the editing page on v2 should
-  // be fully replaced by the one on production"*). `/auto-edit` was the other
-  // one; it is deleted and redirects here, and the sidebar row that used to
-  // read "Editor Queue" is gone with it, so the label is plain "Editing" again.
-  { href: "/editing", label: "Editing" },
   { href: "/dashboard", label: "Analytics" },
   { href: "/dashboard/portfolio", label: "Portfolio" },
   { href: "/finances", label: "Finances" },
@@ -2100,6 +2084,8 @@ export function navLockStep(
    */
   rules?: CreatorNavRules,
 ): CreatorOnboardingStep | null {
+  // Ignore old payloads and saved pre-V2 rules as well as current defaults.
+  if (href === "/editing") return null;
   const table = rules ?? NAV_RULES;
   const need = table[href];
   if (!need || (Array.isArray(need) && need.length === 0)) return null;

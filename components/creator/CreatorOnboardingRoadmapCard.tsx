@@ -385,6 +385,9 @@ export function CreatorOnboardingRoadmapCard({
                           status glyph. */}
                       <div className="space-y-3 pb-4 pl-7">
                         <p className="text-sm text-themed-muted">{step.description}</p>
+                        {step.id === "credits" && (
+                          <p className="text-sm text-themed-muted">Boosted posts go out from real phones, with gradual account warm-up before posting. Your content and audience response still determine reach.</p>
+                        )}
 
                         {/* ⛳ THE PLAYER IS BACK IN THE ROW. Owner, 2026-09-05:
                             *"cancel this course thing, revert it to the video

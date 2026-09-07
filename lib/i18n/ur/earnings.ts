@@ -5,7 +5,7 @@
  * Register: plain workplace Urdu. Money words stay ordinary (کمائی، ادائیگی،
  * بیلنس، کریڈٹس) rather than banking-formal.
  *
- * ⛔ Latin script, untranslated: Ripple, PayPal, Stripe, Discord, IRS, W-9,
+ * ⛔ Latin script, untranslated: Ripple, Wise / PayPal, Stripe, Discord, IRS, W-9,
  * W-8BEN, W-8BEN-E, currency codes and file-format names.
  * ⚠️ Every `${amount}` style token is `{amount}` preceded by a LITERAL dollar
  * sign that belongs to the English source. The token itself is spelled exactly
@@ -31,7 +31,7 @@ export const earnings = {
   "withdraw.requesting": "درخواست جا رہی ہے",
   // ⛔ Never "your money is on its way": a person pays by hand.
   "withdraw.notInstant":
-    "درخواست کرنے سے رقم نہیں جاتی۔ کوئی شخص خود آپ کے PayPal پر ادائیگی کرتا ہے اور اسے مکمل نشان زد کرتا ہے۔",
+    "درخواست کرنے سے رقم نہیں جاتی۔ کوئی شخص خود آپ کے Wise / PayPal پر ادائیگی کرتا ہے اور اسے مکمل نشان زد کرتا ہے۔",
   "withdraw.banner.requested":
     "${amount} کی درخواست ہو گئی۔ Ripple سے کہہ دیا گیا ہے کہ آپ کو ادائیگی کرے۔ آپ کو {masked} پر ہاتھ سے ادائیگی ہوگی، اس لیے یہ فوری نہیں ہے۔",
   "withdraw.error.requestFailed": "وہ درخواست نہیں بھیجی جا سکی",
@@ -57,7 +57,8 @@ export const earnings = {
   // ═══ WHERE THE MONEY GOES (EditorPayoutDestinationCard) ══════════════════
   "payout.title": "آپ کو ادائیگی کہاں ملے گی",
   "payout.change": "تبدیل کریں",
-  "payout.email.label": "آپ کا PayPal ای میل",
+  "payout.method.label": "ادائیگی کا طریقہ",
+  "payout.email.label": "آپ کا {method} ای میل",
   "payout.save": "محفوظ کریں",
   "payout.saving": "محفوظ ہو رہا ہے",
   "payout.cancel": "منسوخ کریں",
@@ -81,7 +82,7 @@ export const earnings = {
   "tax.why":
     "پہلی ادائیگی سے پہلے ایک دستخط شدہ فارم فائل پر ہونا ضروری ہے، بعد میں نہیں۔ امریکہ سے باہر یہ فارم W-8BEN ہوتا ہے: یہ تصدیق کرتا ہے کہ آپ US پرسن نہیں ہیں، یہ کبھی IRS کو نہیں بھیجا جاتا، اور Ripple بس اسے اپنے پاس رکھتا ہے۔",
   "tax.needDestination":
-    "پہلے اپنا PayPal ای میل شامل کریں: ٹیکس کا سوال ادائیگی کی جگہ سیٹ کرنے کا ہی حصہ ہے۔",
+    "پہلے اپنا Wise / PayPal ای میل شامل کریں: ٹیکس کا سوال ادائیگی کی جگہ سیٹ کرنے کا ہی حصہ ہے۔",
   "tax.usPerson.question": "کیا آپ US پرسن ہیں؟",
   "tax.usPerson.hint": "(امریکی شہری، امریکی رہائشی، یا امریکی کمپنی)",
   "tax.usPerson.yes": "US پرسن",

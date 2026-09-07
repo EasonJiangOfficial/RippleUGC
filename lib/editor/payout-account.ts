@@ -60,6 +60,7 @@ type PrismaOrTx = typeof prisma | Prisma.TransactionClient;
  */
 export interface EditorPayoutAccountView {
   readonly configured: boolean;
+  readonly payoutMethod?: "PAYPAL" | "WISE";
   /** `ed****@example.com`, or null when nothing is on file. */
   readonly paypalEmailMasked: string | null;
   /** Bumped on every change — lets a UI notice a destination moved. */
@@ -89,7 +90,7 @@ export type SetEditorPayPalEmailResult =
     }
   | {
       readonly ok: false;
-      readonly rejection: PayPalEmailRejection;
+      readonly rejection: PayPalEmailRejection | "INVALID_METHOD";
       readonly error: string;
     };
 
@@ -112,9 +113,16 @@ export async function setEditorPayPalEmail(
   rawEmail: unknown,
   client: PrismaOrTx = prisma,
 ): Promise<SetEditorPayPalEmailResult> {
+  return setEditorPayoutDestination(editorUserId, "PAYPAL", rawEmail, client);
+}
+
+export async function setEditorPayoutDestination(
+  editorUserId: string, rawMethod: unknown, rawEmail: unknown, client: PrismaOrTx = prisma,
+): Promise<SetEditorPayPalEmailResult> {
+  if (rawMethod !== "PAYPAL" && rawMethod !== "WISE") return {ok:false,rejection:"INVALID_METHOD",error:"Choose Wise or PayPal."};
   const parsed = parsePayPalEmail(rawEmail);
   if (!parsed.ok) {
-    return { ok: false, rejection: parsed.rejection, error: parsed.error };
+    return { ok: false, rejection: parsed.rejection, error: rawMethod === "WISE" ? parsed.error.replace("PayPal", "Wise") : parsed.error };
   }
 
   const existing = await client.editorPayoutAccount.findUnique({
@@ -130,19 +138,22 @@ export async function setEditorPayPalEmail(
     where: { userId: editorUserId },
     create: {
       userId: editorUserId,
+      payoutMethod: rawMethod,
       paypalEmailEncrypted: ciphertext,
       paypalEmailMasked: parsed.masked,
       version: 1,
     },
     update: {
+      payoutMethod: rawMethod,
       paypalEmailEncrypted: ciphertext,
       paypalEmailMasked: parsed.masked,
       // Monotonic. A withdrawal request snapshots the version it was raised
       // against, so "did the destination move after the owner was emailed?" is
       // answerable without decrypting anything.
-      version: (existing?.version ?? 0) + 1,
+      version: { increment: 1 },
     },
     select: {
+      payoutMethod: true,
       paypalEmailMasked: true,
       version: true,
       updatedAt: true,
@@ -155,6 +166,7 @@ export async function setEditorPayPalEmail(
     created: existing === null,
     view: {
       configured: true,
+      payoutMethod: row.payoutMethod ?? "PAYPAL",
       paypalEmailMasked: row.paypalEmailMasked,
       version: row.version,
       updatedAt: row.updatedAt,
@@ -221,7 +233,7 @@ export async function setEditorTaxResidency(
       ok: false,
       refusal: "NO_ACCOUNT",
       error:
-        "Add your PayPal email first: the tax question is part of setting up " +
+        "Add your payout email first: the tax question is part of setting up " +
         "where you get paid.",
     };
   }
@@ -246,6 +258,7 @@ export async function getEditorPayoutAccountView(
     // it is a yes/no self-declaration, not PII, and every surface that decides
     // which tax form to serve needs it.
     select: {
+      payoutMethod: true,
       paypalEmailMasked: true,
       version: true,
       updatedAt: true,
@@ -263,6 +276,7 @@ export async function getEditorPayoutAccountView(
   }
   return {
     configured: true,
+    payoutMethod: row.payoutMethod ?? "PAYPAL",
     paypalEmailMasked: row.paypalEmailMasked,
     version: row.version,
     updatedAt: row.updatedAt,

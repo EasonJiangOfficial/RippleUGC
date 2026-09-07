@@ -1,688 +1,409 @@
-/**
- * Boosted YouTube view counts — the HTTP layer is mocked at `fetch`, so the
- * real client (lib/scrape/youtube-inspiration.ts) and the real window rule
- * (lib/view-freeze.ts) run.
- *
- * The load-bearing test is "a channel video published 60 days ago never
- * becomes an earning row": the freeze window stops UPDATES to a view count, it
- * does NOT stop the FIRST one, so a naive "scrape everything then freeze what
- * is old" would credit the creator's whole back catalogue once at its lifetime
- * views. That is the difference between a view-count feature and a silent
- * one-off overpayment.
- *
- * Callers: vitest. Production: worker/index.ts registers runBoostedYouTubeRefresh.
- */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
-    connectedAccount: { findMany: vi.fn(), update: vi.fn() },
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => ({
+  tx: {
+    $queryRaw: vi.fn(),
+    connectedAccount: { findUnique: vi.fn(), update: vi.fn() },
     platformPost: {
       findMany: vi.fn(),
+      findUnique: vi.fn(),
+      createMany: vi.fn(),
+      update: vi.fn(),
       updateMany: vi.fn(),
-      create: vi.fn(),
-    },
-    publicCreatorVideo: { findMany: vi.fn().mockResolvedValue([]) },
-    postViewSnapshot: {
-      findFirst: vi.fn().mockResolvedValue(null),
-      create: vi.fn().mockResolvedValue({ id: "snap-1" }),
     },
   },
+  findAccounts: vi.fn(),
+  transaction: vi.fn(),
+  snapshot: vi.fn(),
+  pay: vi.fn(),
+  mirror: vi.fn(),
 }));
-
-const loadCampaignPaySnapshot = vi.fn(async (..._args: unknown[]) => ({
-  paymentPerVideoSnapshot: null,
-  basePayMinViewsSnapshot: 0,
-  campaignViewFreezeDays: null as number | null,
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    connectedAccount: { findMany: mocks.findAccounts },
+    $transaction: mocks.transaction,
+  },
+}));
+vi.mock("@/lib/site-settings", () => ({
+  getSiteSettings: vi.fn().mockResolvedValue({ viewFreezeDays: 14 }),
 }));
 vi.mock("@/lib/sync/campaign-pay-snapshot", () => ({
-  loadCampaignPaySnapshot: (...args: unknown[]) =>
-    loadCampaignPaySnapshot(...args),
+  loadCampaignPaySnapshot: mocks.pay,
 }));
-
-const getSiteSettings = vi.fn(async () => ({ viewFreezeDays: 14 }));
-vi.mock("@/lib/site-settings", () => ({
-  getSiteSettings: () => getSiteSettings(),
+vi.mock("@/lib/analytics/view-snapshots", () => ({
+  appendViewSnapshot: mocks.snapshot,
 }));
-
-const ensureYouTubeUnitBudget = vi.fn(async (..._args: unknown[]) => {});
-vi.mock("@/lib/scrape/youtube-data-budget", async (importOriginal) => {
-  const actual = await importOriginal<
-    typeof import("@/lib/scrape/youtube-data-budget")
-  >();
-  return {
-    ...actual,
-    ensureYouTubeUnitBudget: (...args: unknown[]) =>
-      ensureYouTubeUnitBudget(...args),
-    burnRemainingYouTubeBudget: vi.fn(),
-  };
-});
-
+vi.mock("@/lib/inspiration/thumbnail-mirror", () => ({
+  mirrorThumbnails: mocks.mirror,
+  platformPostThumbnailFields: () => ({
+    mediaUrl: null,
+    thumbnailMirroredAt: null,
+  }),
+}));
 vi.mock("@/lib/capacity/instrument", () => ({
-  meterYouTubeApiUnits: vi.fn(),
+  meterRapidApiRequest: vi.fn(),
+  captureRapidApiHeaders: vi.fn(),
 }));
-
-import { prisma } from "@/lib/prisma";
-import { YouTubeUnitBudgetExhaustedError } from "@/lib/scrape/youtube-data-budget";
-import { runBoostedYouTubeRefresh } from "../boosted-youtube-refresh";
-
-const accountFindMany = vi.mocked(prisma.connectedAccount.findMany);
-const accountUpdate = vi.mocked(prisma.connectedAccount.update);
-const platformPostFindMany = vi.mocked(prisma.platformPost.findMany);
-const platformPostUpdateMany = vi.mocked(prisma.platformPost.updateMany);
-const platformPostCreate = vi.mocked(prisma.platformPost.create);
-
-const CHANNEL_ID = "UCboostedchannelid00001";
-/** Frozen clock so "N days ago" is exact in every assertion below. */
-const NOW = new Date("2026-09-03T12:00:00.000Z");
-
-/** An ISO timestamp exactly `days` days before NOW. */
-function daysAgo(days: number): string {
-  return new Date(NOW.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
-}
-
-interface FakeVideo {
-  id: string;
-  title: string;
-  publishedAt: string;
-  /** Omitted entirely = the channel hides this video's statistics. */
-  viewCount?: string;
-}
-
-/** Which playlist pages the last installFetch served, and which ids it hydrated. */
-let playlistPages: number[] = [];
-let hydratedIds: string[] = [];
-
-function installFetch(videos: FakeVideo[], opts?: { handleFound?: boolean }) {
-  playlistPages = [];
-  hydratedIds = [];
-  const fetchMock = vi.fn(async (input: URL | string) => {
-    const url = new URL(String(input));
-    const endpoint = url.pathname.split("/").pop();
-    const json = (body: unknown) =>
-      ({ ok: true, status: 200, json: async () => body }) as unknown as Response;
-
-    if (endpoint === "channels") {
-      if (url.searchParams.has("forHandle") && opts?.handleFound === false) {
-        return json({ items: [] });
-      }
-      return json({
-        items: [
-          {
-            id: CHANNEL_ID,
-            snippet: { title: "Glow Partner", customUrl: "@glow.partner.yt" },
-            statistics: { subscriberCount: "1200" },
-            contentDetails: { relatedPlaylists: { uploads: "UUuploads1" } },
-          },
-        ],
-      });
-    }
-    if (endpoint === "playlistItems") {
-      // One 50-item page per call, newest-first, with the publish date the
-      // real API returns on `contentDetails` — that date is what bounds a
-      // steady-state scan without spending a videos.list unit.
-      const start = Number(url.searchParams.get("pageToken") ?? "0");
-      const page = videos.slice(start, start + 50);
-      playlistPages.push(start);
-      return json({
-        items: page.map((v) => ({
-          contentDetails: { videoId: v.id, videoPublishedAt: v.publishedAt },
-        })),
-        ...(start + 50 < videos.length
-          ? { nextPageToken: String(start + 50) }
-          : {}),
-      });
-    }
-    if (endpoint === "videos") {
-      const wanted = new Set((url.searchParams.get("id") ?? "").split(","));
-      hydratedIds.push(...wanted);
-      return json({
-        items: videos
-          .filter((v) => wanted.has(v.id))
-          .map((v) => ({
-            id: v.id,
-            snippet: { title: v.title, publishedAt: v.publishedAt },
-            statistics:
-              v.viewCount === undefined
-                ? {}
-                : { viewCount: v.viewCount, likeCount: "5", commentCount: "1" },
-          })),
-      });
-    }
-    throw new Error(`unexpected endpoint ${endpoint}`);
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
-}
-
-/** An existing PlatformPost row on the boosted handle, as the pass reads it. */
-function storedRow(over: Record<string, unknown> = {}) {
-  return {
-    id: "pp-1",
-    platformPostId: "vidINWINDOW1",
-    viewCount: 100,
-    likeCount: 1,
-    commentCount: 0,
-    viewsFrozen: false,
-    scheduledPostTarget: null,
-    ...over,
-  };
-}
-
+vi.mock("@/lib/usage/meter", () => ({ meterUsage: vi.fn() }));
+import {
+  checkpointBoostedFeedPage,
+  persistBoostedFeedPage,
+  runBoostedFeedRefresh,
+  type BoostedFeedSyncState,
+} from "../boosted-feed-refresh";
+import {
+  BoostedFeedScraperError,
+  type BoostedFeedPostPage,
+} from "@/lib/scrape/boosted-public-feed";
+const NOW = new Date("2026-09-07T08:00:00Z");
+const state = (): BoostedFeedSyncState => ({
+  v: 1,
+  platform: "YOUTUBE",
+  campaignId: "campaign",
+  handle: "sample",
+  pageId: "123",
+  phase: "history",
+  cursor: null,
+  previousCursor: null,
+  startDate: null,
+  completedAt: null,
+  nextSyncAt: NOW.toISOString(),
+  revision: 0,
+});
+const account = () => ({
+  platform: "YOUTUBE" as const,
+  id: "account",
+  userId: "owner",
+  username: "sample",
+  campaignId: "campaign",
+  campaign: { viewFreezeDays: null },
+  boostedFeedSyncState: null,
+});
+const page = (cursor: string | null = null): BoostedFeedPostPage => ({
+  cursor,
+  posts: [
+    {
+      id: "reel",
+      sourceId: "source",
+      url: "https://facebook.com/reel/123/",
+      postedAt: NOW,
+      caption: null,
+      thumbnail: null,
+      mediaType: "VIDEO",
+      views: 150,
+      likes: 10,
+      comments: null,
+      shares: 3,
+    },
+  ],
+});
+const stored = (over = {}) => ({
+  id: "stored",
+  viewCount: 200,
+  likeCount: 20,
+  commentCount: 5,
+  shareCount: 7,
+  postedAt: NOW,
+  viewsFrozen: false,
+  excludeFromEarnings: false,
+  markedIrrelevantAt: null,
+  scheduledPostTarget: null,
+  ...over,
+});
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.useFakeTimers();
-  vi.setSystemTime(NOW);
-  process.env.GOOGLE_API_KEY = "test-key";
-  ensureYouTubeUnitBudget.mockResolvedValue(undefined);
-  getSiteSettings.mockResolvedValue({ viewFreezeDays: 14 });
-  loadCampaignPaySnapshot.mockResolvedValue({
+  mocks.transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
+    fn(mocks.tx),
+  );
+  mocks.tx.$queryRaw.mockResolvedValue([{ id: "account" }]);
+  mocks.tx.connectedAccount.findUnique.mockResolvedValue({
+    boostedFeedSyncState: null,
+  });
+  mocks.tx.connectedAccount.update.mockResolvedValue({});
+  mocks.tx.platformPost.findMany.mockResolvedValue([]);
+  mocks.tx.platformPost.createMany.mockResolvedValue({ count: 1 });
+  mocks.tx.platformPost.updateMany.mockResolvedValue({ count: 0 });
+  mocks.tx.platformPost.findUnique.mockResolvedValue({ id: "new" });
+  mocks.pay.mockResolvedValue({
+    campaignViewFreezeDays: null,
     paymentPerVideoSnapshot: null,
     basePayMinViewsSnapshot: 0,
-    campaignViewFreezeDays: null,
   });
-  // Default: the full walk already happened, so these are STEADY-STATE runs.
-  accountFindMany.mockResolvedValue([
+  mocks.mirror.mockResolvedValue([{}]);
+  mocks.snapshot.mockResolvedValue(undefined);
+  mocks.findAccounts.mockResolvedValue([account()]);
+});
+const persist = (over = {}) =>
+  persistBoostedFeedPage({
+    account: account(),
+    expected: null,
+    state: state(),
+    page: page(),
+    now: NOW,
+    siteFreezeDays: 14,
+    ...over,
+  });
+describe("durable BoostedFeed pagination", () => {
+  it("reaches newly attached accounts beyond 100 accounts waiting for refresh", async () => {
+    const waiting = Array.from({ length: 100 }, (_, i) => ({
+      ...account(),
+      id: `waiting-${i}`,
+      boostedFeedSyncState: { ...state(), nextSyncAt: "2026-09-07T14:00:00Z" },
+    }));
+    mocks.findAccounts
+      .mockResolvedValueOnce(waiting)
+      .mockResolvedValueOnce([account()]);
+    const scraper = {
+      platform: "YOUTUBE" as const,
+      resolve: vi.fn().mockResolvedValue("123"),
+      posts: vi.fn().mockResolvedValue(page()),
+    };
+    expect(
+      await runBoostedFeedRefresh({ scraper, now: () => NOW }),
+    ).toMatchObject({ pages: 1, discovered: 1 });
+    expect(scraper.resolve).toHaveBeenCalledTimes(1);
+    expect(mocks.findAccounts).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ cursor: { id: "waiting-99" }, skip: 1 }),
+    );
+  });
+
+  it("does not mark history complete at a per-pass page budget", async () => {
+    const scraper = {
+      platform: "YOUTUBE" as const,
+      resolve: vi.fn().mockResolvedValue("123"),
+      posts: vi.fn().mockResolvedValue(page("next")),
+    };
+    expect(
+      await runBoostedFeedRefresh({ scraper, now: () => NOW, maxPages: 1 }),
+    ).toMatchObject({ pages: 1, discovered: 1 });
+    const checkpoint =
+      mocks.tx.connectedAccount.update.mock.calls.at(-1)![0].data
+        .boostedFeedSyncState;
+    expect(checkpoint).toMatchObject({
+      cursor: "next",
+      phase: "history",
+      completedAt: null,
+    });
+  });
+  it("resumes the persisted cursor on the next pass", async () => {
+    const saved = { ...state(), cursor: "resume", revision: 1 };
+    mocks.findAccounts.mockResolvedValue([
+      { ...account(), boostedFeedSyncState: saved },
+    ]);
+    // JSONB key order differs from JS insertion order; equality must ignore order.
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({
+      boostedFeedSyncState: Object.fromEntries(Object.entries(saved).reverse()),
+    });
+    const scraper = {
+      platform: "YOUTUBE" as const,
+      resolve: vi.fn(),
+      posts: vi.fn().mockResolvedValue({ posts: [], cursor: null }),
+    };
+    await runBoostedFeedRefresh({ scraper, now: () => NOW, maxPages: 1 });
+    expect(scraper.resolve).not.toHaveBeenCalled();
+    expect(scraper.posts).toHaveBeenCalledWith("123", "resume", undefined);
+    expect(mocks.tx.connectedAccount.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          boostedFeedSyncState: expect.objectContaining({
+            phase: "refresh",
+            completedAt: NOW.toISOString(),
+          }),
+        }),
+      }),
+    );
+  });
+  it("steady refresh uses the deal's date window and does not rewalk all history", async () => {
+    const saved = {
+      ...state(),
+      phase: "refresh",
+      completedAt: NOW.toISOString(),
+    };
+    mocks.findAccounts.mockResolvedValue([
+      {
+        ...account(),
+        boostedFeedSyncState: saved,
+        campaign: { viewFreezeDays: 3 },
+      },
+    ]);
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({
+      boostedFeedSyncState: saved,
+    });
+    const scraper = {
+      platform: "YOUTUBE" as const,
+      resolve: vi.fn(),
+      posts: vi.fn().mockResolvedValue({ posts: [], cursor: null }),
+    };
+    await runBoostedFeedRefresh({ scraper, now: () => NOW });
+    expect(scraper.posts).toHaveBeenCalledWith("123", null, "2026-09-03");
+  });
+  it("leaves failed page at its cursor and honors Retry-After", async () => {
+    const saved = { ...state(), cursor: "resume", revision: 1 };
+    mocks.findAccounts.mockResolvedValue([
+      { ...account(), boostedFeedSyncState: saved },
+    ]);
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({
+      boostedFeedSyncState: saved,
+    });
+    const scraper = {
+      platform: "YOUTUBE" as const,
+      resolve: vi.fn(),
+      posts: vi
+        .fn()
+        .mockRejectedValue(new BoostedFeedScraperError("rate-limit", 120000)),
+    };
+    expect(
+      await runBoostedFeedRefresh({ scraper, now: () => NOW }),
+    ).toMatchObject({ status: "rate-limit", errors: 1 });
+    expect(
+      mocks.tx.connectedAccount.update.mock.calls[0][0].data
+        .boostedFeedSyncState,
+    ).toMatchObject({
+      cursor: "resume",
+      completedAt: null,
+      nextSyncAt: "2026-09-07T08:02:00.000Z",
+    });
+    expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+  });
+  it("rejects repeated/cyclic cursor pages", () => {
+    expect(() =>
+      checkpointBoostedFeedPage(
+        { ...state(), cursor: "A", previousCursor: "B" },
+        page("B"),
+        NOW,
+      ),
+    ).toThrow("payload");
+  });
+});
+describe("page write invariants", () => {
+  it("commits posts, initial history and checkpoint inside the same transaction", async () => {
+    await persist();
+    expect(mocks.pay).toHaveBeenCalledWith("account", mocks.tx);
+    expect(mocks.snapshot).toHaveBeenCalledWith(
+      "new",
+      { views: 150, likes: 10, comments: null },
+      mocks.tx,
+    );
+    expect(mocks.tx.platformPost.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skipDuplicates: true }),
+    );
+    expect(mocks.tx.connectedAccount.update).toHaveBeenCalledTimes(1);
+  });
+  it("does not checkpoint after snapshot failure", async () => {
+    mocks.snapshot.mockRejectedValueOnce(new Error("snapshot unavailable"));
+    await expect(persist()).rejects.toThrow("snapshot unavailable");
+    expect(mocks.tx.connectedAccount.update).not.toHaveBeenCalled();
+  });
+  it("refuses detached, rebound or unboosted accounts after provider fetch", async () => {
+    mocks.tx.$queryRaw.mockResolvedValue([]);
+    expect(await persist()).toMatchObject({ saved: false });
+    expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+    expect(mocks.tx.connectedAccount.update).not.toHaveBeenCalled();
+  });
+  it("refuses stale checkpoints written by another worker", async () => {
+    mocks.tx.connectedAccount.findUnique.mockResolvedValue({
+      boostedFeedSyncState: { ...state(), revision: 2 },
+    });
+    expect(await persist()).toMatchObject({ saved: false });
+    expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+  });
+  it("refreshes existing permalink/source ID match without creating another earning row", async () => {
+    mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored" }]);
+    mocks.tx.platformPost.findUnique.mockResolvedValue(stored());
+    await persist();
+    expect(mocks.tx.platformPost.createMany).not.toHaveBeenCalled();
+    expect(mocks.tx.platformPost.update).toHaveBeenCalledWith({
+      where: { id: "stored" },
+      data: {
+        viewCount: 200,
+        likeCount: 20,
+        commentCount: 5,
+        shareCount: 7,
+        viewsSyncedAt: NOW,
+      },
+    });
+  });
+  it.each([
+    { viewsFrozen: true },
+    { excludeFromEarnings: true },
+    { markedIrrelevantAt: NOW },
     {
-      id: "acc-1",
-      username: "glow.partner.yt",
-      boostedScanCompletedAt: new Date("2026-09-01T00:00:00.000Z"),
+      scheduledPostTarget: {
+        scheduledPost: { premiumRail: false, publishHandoff: null },
+      },
     },
-  ] as never);
-  accountUpdate.mockResolvedValue({ id: "acc-1" } as never);
-  platformPostFindMany.mockResolvedValue([] as never);
-  platformPostUpdateMany.mockResolvedValue({ count: 1 } as never);
-  platformPostCreate.mockResolvedValue({ id: "pp-new" } as never);
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  delete process.env.GOOGLE_API_KEY;
-});
-
-describe("runBoostedYouTubeRefresh — selection", () => {
-  it("scans every boosted YouTube handle attached to a deal", async () => {
-    installFetch([]);
-    await runBoostedYouTubeRefresh();
-    expect(accountFindMany.mock.calls[0]?.[0]?.where).toMatchObject({
-      platform: "YOUTUBE",
-      provider: "PARTNER",
-      disconnectedAt: null,
-    });
-  });
-
-  /**
-   * ⛳ boosted-writeback-09 — THE FILTER IS `fulfilment: BOOSTED`, NOT
-   * "attached to any campaign".
-   *
-   * Un-boosting, the nightly boost suspension and archiving ALL leave the
-   * partner handle attached: `detachPartnerAccountsFromCampaign` is a no-op on
-   * an admin-set row and `suspendBoost` never detaches. Selecting on the
-   * attachment alone kept walking the channel every six hours on the owner's
-   * metered YouTube quota AND kept minting a PlatformPost — stamped with the
-   * deal's pay snapshot — for every new video: a boosted earnings row on a deal
-   * nobody is paying the partner for.
-   *
-   * MOVED (the assertion above): `campaign: { isNot: null }` was the OLD rule
-   * and is exactly the defect, so it is gone from that test rather than
-   * loosened here.
-   */
-  it("refuses a handle whose deal is no longer BOOSTED — reading fulfilment at SCAN time", async () => {
-    installFetch([]);
-    await runBoostedYouTubeRefresh();
-    const where = accountFindMany.mock.calls[0]?.[0]?.where as
-      | { campaign?: unknown }
-      | undefined;
-    expect(where?.campaign).toEqual({ is: { fulfilment: "BOOSTED" } });
-    // …and NOT the old predicate, which admitted every un-boosted deal.
-    expect(where?.campaign).not.toEqual({ isNot: null });
+  ])(
+    "preserves frozen/excluded/irrelevant/normal rail rows",
+    async (overrides) => {
+      mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored" }]);
+      mocks.tx.platformPost.findUnique.mockResolvedValue(stored(overrides));
+      await persist();
+      expect(mocks.tx.platformPost.update).not.toHaveBeenCalled();
+    },
+  );
+  it("never stamps an unavailable view count as a fresh zero", async () => {
+    const incoming = page();
+    incoming.posts[0].views = null;
+    await persist({ page: incoming });
+    expect(
+      mocks.tx.platformPost.createMany.mock.calls[0][0].data[0],
+    ).toMatchObject({ viewsSyncedAt: null });
+    expect(mocks.snapshot).not.toHaveBeenCalled();
   });
 });
 
-describe("runBoostedYouTubeRefresh — the deal's freeze window", () => {
-  it("refreshes a boosted post inside the window", async () => {
-    platformPostFindMany.mockResolvedValue([storedRow()] as never);
-    installFetch([
-      {
-        id: "vidINWINDOW1",
-        title: "Three ways to layer glow serum",
-        publishedAt: daysAgo(3),
-        viewCount: "4321",
-      },
+describe("YouTube history repair and window boundary", () => {
+  it("ignores the old capped completion marker and starts an unbounded repair history", async () => {
+    mocks.findAccounts.mockResolvedValue([
+      { ...account(), boostedScanCompletedAt: NOW },
     ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.postsUpdated).toBe(1);
-    expect(platformPostUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ viewCount: 4321 }),
-      }),
-    );
-    expect(platformPostCreate).not.toHaveBeenCalled();
+    const scraper = {
+      platform: "YOUTUBE" as const,
+      resolve: vi.fn().mockResolvedValue("123"),
+      posts: vi.fn().mockResolvedValue(page("next")),
+    };
+    await runBoostedFeedRefresh({ scraper, now: () => NOW, maxPages: 1 });
+    expect(scraper.posts).toHaveBeenCalledWith("123", null, undefined);
+    expect(
+      mocks.tx.connectedAccount.update.mock.calls[0][0].data
+        .boostedFeedSyncState.completedAt,
+    ).toBeNull();
   });
-
-  it("freezes a post that has left the window instead of refreshing it", async () => {
-    // In steady state the scan no longer even returns the old video, so the
-    // freeze SWEEP — one query over the whole handle — is what stamps it.
-    platformPostFindMany.mockResolvedValue([
-      storedRow({ platformPostId: "vidOLDROW001" }),
-    ] as never);
-    installFetch([
-      {
-        id: "vidOLDROW001",
-        title: "Three ways to layer glow serum",
-        publishedAt: daysAgo(40),
-        viewCount: "999999",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.postsUpdated).toBe(0);
-    expect(result.postsFrozen).toBe(1);
-    expect(platformPostUpdateMany).toHaveBeenCalledWith({
-      where: {
-        connectedAccountId: "acc-1",
-        viewsFrozen: false,
-        postedAt: { lt: expect.any(Date) },
-      },
-      data: { viewsFrozen: true },
-    });
-    expect(platformPostCreate).not.toHaveBeenCalled();
-  });
-
-  it("mints an in-window video the deal never handed off", async () => {
-    installFetch([
-      {
-        id: "vidFRESH0001",
-        title: "glow serum routine",
-        publishedAt: daysAgo(2),
-        viewCount: "4321",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.postsDiscovered).toBe(1);
-    expect(platformPostCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          connectedAccountId: "acc-1",
-          platformPostId: "vidFRESH0001",
-          platform: "YOUTUBE",
-          viewCount: 4321,
-          viewsFrozen: false,
-          permalinkUrl: "https://www.youtube.com/watch?v=vidFRESH0001",
-        }),
-      }),
-    );
-  });
-
-  it("honours an explicit per-deal viewFreezeDays over the 14-day default", async () => {
-    // 30-day deal window: a 20-day-old video is INSIDE it, so the scan keeps
-    // it and it is minted unfrozen.
-    loadCampaignPaySnapshot.mockResolvedValue({
-      paymentPerVideoSnapshot: null,
-      basePayMinViewsSnapshot: 0,
-      campaignViewFreezeDays: 30,
-    });
-    installFetch([
-      {
-        id: "vidDAY20AAAA",
-        title: "glow serum routine",
-        publishedAt: daysAgo(20),
-        viewCount: "4321",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.postsDiscovered).toBe(1);
-    expect(result.videosOutsideWindow).toBe(0);
-    expect(platformPostCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ viewsFrozen: false }),
-      }),
-    );
-  });
-
-  it("a shorter per-deal window bounds the scan itself", async () => {
-    loadCampaignPaySnapshot.mockResolvedValue({
-      paymentPerVideoSnapshot: null,
-      basePayMinViewsSnapshot: 0,
+  it.each([14, 15, 60])(
+    "attributes history aged %i days and freezes only outside the window",
+    async (days) => {
+      const incoming = page();
+      incoming.posts[0].postedAt = new Date(NOW.getTime() - days * 86400000);
+      await persist({ page: incoming });
+      expect(
+        mocks.tx.platformPost.createMany.mock.calls[0][0].data[0],
+      ).toMatchObject({ viewsFrozen: days > 14, viewCount: 150 });
+    },
+  );
+  it("honors current campaign window over the site fallback inside the transaction", async () => {
+    mocks.pay.mockResolvedValue({
       campaignViewFreezeDays: 3,
+      paymentPerVideoSnapshot: null,
     });
-    installFetch([
-      {
-        id: "vidDAY10AAAA",
-        title: "glow serum routine",
-        publishedAt: daysAgo(10),
-        viewCount: "4321",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    // Filtered out at the playlist page, so it never cost a videos.list unit.
-    expect(hydratedIds).toEqual([]);
-    expect(result.postsDiscovered).toBe(0);
-    expect(platformPostCreate).not.toHaveBeenCalled();
+    const incoming = page();
+    incoming.posts[0].postedAt = new Date(NOW.getTime() - 4 * 86400000);
+    await persist({ page: incoming });
+    expect(
+      mocks.tx.platformPost.createMany.mock.calls[0][0].data[0],
+    ).toMatchObject({ viewsFrozen: true });
   });
-
-  it("a deal with a null window inherits the site setting", async () => {
-    getSiteSettings.mockResolvedValue({ viewFreezeDays: 21 });
-    installFetch([
-      {
-        id: "vidDAY20BBBB",
-        title: "glow serum routine",
-        publishedAt: daysAgo(20),
-        viewCount: "4321",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.postsDiscovered).toBe(1);
-    expect(result.videosOutsideWindow).toBe(0);
-  });
-
-  it("the boundary day is INSIDE the window; the next day is out and born frozen", async () => {
-    // The live rule is `differenceInDays(now, postedAt) > freezeDays`, so a
-    // video exactly 14 days old still counts and a 15-day-old one does not.
-    // Both are still ATTRIBUTED — only the day-15 one is born frozen.
-    installFetch([
-      {
-        id: "vidDAY14AAAA",
-        title: "day fourteen",
-        publishedAt: daysAgo(14),
-        viewCount: "100",
-      },
-      {
-        id: "vidDAY15AAAA",
-        title: "day fifteen",
-        publishedAt: daysAgo(15),
-        viewCount: "100",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.postsDiscovered).toBe(2);
-    expect(result.videosOutsideWindow).toBe(1);
-    expect(platformPostCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          platformPostId: "vidDAY14AAAA",
-          viewsFrozen: false,
-        }),
-      }),
-    );
-    expect(platformPostCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          platformPostId: "vidDAY15AAAA",
-          viewsFrozen: true,
-        }),
-      }),
-    );
-  });
-});
-
-describe("runBoostedYouTubeRefresh — first scan vs steady state", () => {
-  /** A handle whose full uploads history has never been walked. */
-  function neverScanned() {
-    accountFindMany.mockResolvedValue([
-      {
-        id: "acc-1",
-        username: "glow.partner.yt",
-        boostedScanCompletedAt: null,
-      },
-    ] as never);
-  }
-
-  it("a first scan walks past the window and DOES attribute a 60-day-old video", async () => {
-    // ⛳ OWNER RULING, 2026-09-03: an old video IS allowed to become an
-    // earning row. It is attributed once at its current lifetime views and
-    // stamped frozen there. The product already discloses exactly this —
-    // lib/campaigns/deal-view-window.ts#shouldShowDealViewWindowBanner fires
-    // for a post older than the deal or outside the window, and
-    // components/campaigns/DealViewWindowBanner.tsx tells the user "View
-    // refresh pulls the latest lifetime views, not the views from payout
-    // time. Payout and earnings numbers for those older videos can be off."
-    // Refusing to mint the row would make boosted YouTube behave unlike every
-    // other rail and would silently drop data the owner wants.
-    neverScanned();
-    installFetch([
-      {
-        id: "vidFRESH0001",
-        title: "this week",
-        publishedAt: daysAgo(2),
-        viewCount: "10",
-      },
-      {
-        id: "vidBACKCAT01",
-        title: "my 2026 summer vlog",
-        publishedAt: daysAgo(60),
-        viewCount: "980000",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.firstScans).toBe(1);
-    expect(result.postsDiscovered).toBe(2);
-    expect(result.videosOutsideWindow).toBe(1);
-    expect(platformPostCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          platformPostId: "vidBACKCAT01",
-          viewCount: 980000,
-          // Attributed once, and frozen at that number forever after.
-          viewsFrozen: true,
-        }),
-      }),
-    );
-    // And the walk is durably recorded so it never happens again.
-    expect(accountUpdate).toHaveBeenCalledWith({
-      where: { id: "acc-1" },
-      data: { boostedScanCompletedAt: expect.any(Date) },
-    });
-  });
-
-  it("a first scan pages through the whole channel", async () => {
-    neverScanned();
-    installFetch(
-      Array.from({ length: 120 }, (_, i) => ({
-        id: `vidPAGED${String(i).padStart(4, "0")}`,
-        title: `video ${i}`,
-        publishedAt: daysAgo(30 + i),
-        viewCount: "100",
-      })),
-    );
-
-    const result = await runBoostedYouTubeRefresh();
-
-    // Three playlist pages (50 + 50 + 20), three videos.list chunks.
-    expect(playlistPages).toEqual([0, 50, 100]);
-    expect(hydratedIds).toHaveLength(120);
-    expect(result.postsDiscovered).toBe(120);
-  });
-
-  it("the SECOND scan does not re-walk the history or rewrite a frozen count", async () => {
-    // Same channel, same videos — but the marker is set, so the scan stops at
-    // the window and the back catalogue is never fetched again. The frozen
-    // row's count is untouched: no create (it exists), no applyCounts update.
-    platformPostFindMany.mockResolvedValue([
-      storedRow({
-        id: "pp-old",
-        platformPostId: "vidBACKCAT01",
-        viewCount: 980000,
-        viewsFrozen: true,
-      }),
-    ] as never);
-    installFetch([
-      {
-        id: "vidFRESH0001",
-        title: "this week",
-        publishedAt: daysAgo(2),
-        viewCount: "10",
-      },
-      {
-        id: "vidBACKCAT01",
-        title: "my 2026 summer vlog",
-        publishedAt: daysAgo(60),
-        // The channel now reports a much higher number. It must not land.
-        viewCount: "1400000",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.firstScans).toBe(0);
-    expect(accountUpdate).not.toHaveBeenCalled();
-    // Only the in-window video was hydrated; the 60-day one never reached
-    // videos.list, so its count could not have been read, let alone written.
-    expect(hydratedIds).toEqual(["vidFRESH0001"]);
-    expect(playlistPages).toEqual([0]);
-    // The only updateMany is the freeze sweep — never a count write.
-    for (const call of platformPostUpdateMany.mock.calls) {
-      expect(call[0]?.data).toEqual({ viewsFrozen: true });
-    }
-  });
-
-  it("a steady-state run does nothing, cheaply, when the newest video is already out of window", async () => {
-    installFetch([
-      {
-        id: "vidSTALE0001",
-        title: "nothing since",
-        publishedAt: daysAgo(90),
-        viewCount: "100",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    // One playlist page, zero videos.list units, no writes but the sweep.
-    expect(playlistPages).toEqual([0]);
-    expect(hydratedIds).toEqual([]);
-    expect(result.postsDiscovered).toBe(0);
-    expect(result.postsUpdated).toBe(0);
-    expect(platformPostCreate).not.toHaveBeenCalled();
-  });
-});
-
-describe("runBoostedYouTubeRefresh — write guards", () => {
-  it("never writes 0 over a stored count for a hidden-stats video", async () => {
-    platformPostFindMany.mockResolvedValue([storedRow()] as never);
-    installFetch([
-      {
-        id: "vidINWINDOW1",
-        title: "Three ways to layer glow serum",
-        publishedAt: daysAgo(3),
-        // no viewCount — the channel hides this video's statistics
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.postsUpdated).toBe(0);
-    // The freeze sweep may run; a COUNT write must not.
-    for (const call of platformPostUpdateMany.mock.calls) {
-      expect(call[0]?.data).toEqual({ viewsFrozen: true });
-    }
-  });
-
-  it("does not touch a normal-rail post sitting on a boosted deal", async () => {
-    platformPostFindMany.mockResolvedValue([
-      storedRow({
+  it("keeps premium handoff rows eligible while preserving their stored pay snapshot", async () => {
+    mocks.tx.platformPost.findMany.mockResolvedValue([{ id: "stored" }]);
+    mocks.tx.platformPost.findUnique.mockResolvedValue(
+      stored({
         scheduledPostTarget: {
-          scheduledPost: { premiumRail: false, publishHandoff: null },
+          scheduledPost: { premiumRail: true, publishHandoff: "SHEET_WRITTEN" },
         },
       }),
-    ] as never);
-    installFetch([
-      {
-        id: "vidINWINDOW1",
-        title: "Three ways to layer glow serum",
-        publishedAt: daysAgo(3),
-        viewCount: "4321",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.postsUpdated).toBe(0);
-    for (const call of platformPostUpdateMany.mock.calls) {
-      expect(call[0]?.data).toEqual({ viewsFrozen: true });
-    }
-    expect(platformPostCreate).not.toHaveBeenCalled();
-  });
-
-  it("refreshes a handed-off premium-rail post", async () => {
-    platformPostFindMany.mockResolvedValue([
-      storedRow({
-        scheduledPostTarget: {
-          scheduledPost: { premiumRail: true, publishHandoff: { sheet: "x" } },
-        },
-      }),
-    ] as never);
-    installFetch([
-      {
-        id: "vidINWINDOW1",
-        title: "Three ways to layer glow serum",
-        publishedAt: daysAgo(3),
-        viewCount: "4321",
-      },
-    ]);
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.postsUpdated).toBe(1);
-  });
-});
-
-describe("runBoostedYouTubeRefresh — failure modes", () => {
-  it("writes nothing when the handle resolves to no channel", async () => {
-    installFetch([], { handleFound: false });
-    const result = await runBoostedYouTubeRefresh();
-    expect(result.status).toBe("ok");
-    expect(result.errors).toBe(0);
-    expect(platformPostCreate).not.toHaveBeenCalled();
-  });
-
-  it("stops the pass when the quota runs out mid-run", async () => {
-    accountFindMany.mockResolvedValue([
-      {
-        id: "acc-1",
-        username: "glow.partner.yt",
-        boostedScanCompletedAt: new Date("2026-09-01T00:00:00.000Z"),
-      },
-      {
-        id: "acc-2",
-        username: "second.partner.yt",
-        boostedScanCompletedAt: new Date("2026-09-01T00:00:00.000Z"),
-      },
-    ] as never);
-    installFetch([
-      {
-        id: "vidFRESH0001",
-        title: "glow serum routine",
-        publishedAt: daysAgo(2),
-        viewCount: "4321",
-      },
-    ]);
-    let calls = 0;
-    ensureYouTubeUnitBudget.mockImplementation(async () => {
-      calls++;
-      // 4 units for the first handle, then the budget is gone.
-      if (calls > 4) throw new YouTubeUnitBudgetExhaustedError("bulk", 9000, 9000);
-    });
-
-    const result = await runBoostedYouTubeRefresh();
-
-    expect(result.status).toBe("quota-exhausted");
-    expect(result.postsDiscovered).toBe(1);
+    );
+    await persist();
+    expect(
+      mocks.tx.platformPost.update.mock.calls[0][0].data,
+    ).not.toHaveProperty("paymentPerVideoSnapshot");
   });
 });

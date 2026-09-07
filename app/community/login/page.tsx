@@ -25,6 +25,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AuthShell, AUTH_ALT_LINK_CLASS } from "@/components/auth/AuthShell";
 import { LoginForm } from "@/components/auth/LoginForm";
+import { loginContinuationHref } from "@/lib/auth/login-continuation-href";
 import { safeInternalPath } from "@/lib/safe-redirect";
 
 export default function CommunityLoginPage() {
@@ -40,7 +41,7 @@ export default function CommunityLoginPage() {
 
   // No BRAND sign-out branch here — community leaders ARE brand-role.
   const handleAuthenticated = async () => {
-    router.push(callbackUrl);
+    router.push(loginContinuationHref(callbackUrl));
     router.refresh();
   };
 
@@ -49,7 +50,7 @@ export default function CommunityLoginPage() {
       <LoginForm
         eyebrow="Community access"
         description="Sign in to your community dashboard"
-        googleCallbackUrl={callbackUrl}
+        googleCallbackUrl={loginContinuationHref(callbackUrl)}
         onAuthenticated={handleAuthenticated}
         altLink={
           <Link href="/login" className={AUTH_ALT_LINK_CLASS}>

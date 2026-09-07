@@ -331,6 +331,10 @@ export const AppLayout = ({
               // somebody — the same direction `navLockStep` fails, and the
               // reason a slow request cannot flash a wall.
               if (!roadmap) return;
+              if (roadmap.display?.rolloutPending && pathname !== "/roadmap") {
+                router.push("/roadmap");
+                return;
+              }
               if (!creatorOnboardingUnfinished(roadmap)) {
                 // Settled for this session: the roadmap is a monotonic
                 // checklist, so "finished" cannot become "unfinished" while

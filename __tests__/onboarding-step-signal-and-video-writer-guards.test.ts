@@ -27,7 +27,6 @@ describe("a visit stamp sits behind its own route guard, in one module", () => {
   const STAMPERS = [
     { route: "/inspiration", file: "app/inspiration/layout.tsx", marker: "markInspirationVisited" },
     { route: "/finances", file: "app/finances/layout.tsx", marker: "markFinancesVisited" },
-    { route: "/editing", file: "app/editing/page.tsx", marker: "markEditingVisited" },
   ] as const;
 
   for (const { route, file, marker } of STAMPERS) {
@@ -40,6 +39,16 @@ describe("a visit stamp sits behind its own route guard, in one module", () => {
       expect(guardAt, `${marker} runs before the guard in ${file}`).toBeLessThan(stampAt);
     });
   }
+
+  it("Editing still records a visit only after its current access guards", () => {
+    const src = read("app/editing/page.tsx");
+    const stamp = src.indexOf("await markEditingVisited(");
+    for (const guard of ["redirectIfLiteEditingLocked", "requireEditingAccess"]) {
+      const at = src.indexOf(`await ${guard}()`);
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(at).toBeLessThan(stamp);
+    }
+  });
 
   it("the page beside a stamping layout does not stamp as well", () => {
     // Two stamps would put one of them back in front of the guard.
@@ -107,9 +116,9 @@ describe("every gated route keeps its own server guard", () => {
     expect(missing, `gated in NAV_RULES with no server guard: ${missing.join(", ")}`).toEqual([]);
   });
 
-  it("names /editing and /dashboard explicitly — both shipped gated-in-name-only", () => {
+  it("keeps dashboard guarded and removes the superseded Editing prerequisite", () => {
     const guarded = guardedRoutes();
-    expect(guarded.has("/editing")).toBe(true);
+    expect(guarded.has("/editing")).toBe(false);
     expect(guarded.has("/dashboard")).toBe(true);
   });
 });

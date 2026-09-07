@@ -100,7 +100,7 @@ export const landing = {
   "pricing.trialCtaMax": "अपना फ़्री ट्रायल शुरू करें",
   "pricing.trialNoCard": "कार्ड की ज़रूरत नहीं.",
   "pricing.trialFinePrint":
-    "{days} दिन तक फ़्री. जब चाहें बंद कर दें.",
+    "{days} दिन मुफ़्त। 5 वीडियो की एडिटिंग, अकाउंट वार्म-अप और पोस्टिंग शामिल हैं।",
   "pricing.badgeMostPopular": "सबसे लोकप्रिय",
   "pricing.badgePowerCreator": "पावर क्रिएटर",
   "pricing.perMonthUnit": "/माह",

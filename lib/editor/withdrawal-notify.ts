@@ -101,6 +101,7 @@ export interface NotifyOwnerOfWithdrawalInput {
    * exactly once, here, because the owner has to type the address into PayPal.
    * ⚠️ The plaintext never leaves this function except inside the email body.
    */
+  readonly payoutMethod?: "PAYPAL" | "WISE";
   readonly paypalEmailCiphertext: string;
 }
 
@@ -238,6 +239,7 @@ export async function notifyOwnerOfWithdrawalRequest(
           // carries NO PayPal address and no settle instructions.
           editorName: input.editorName,
           editorEmail: input.editorEmail,
+          payoutMethod: input.payoutMethod,
           paypalEmail,
           // THE COMMITTED FIGURE off the request row — see the header. Not a
           // balance, not a re-derivation.
@@ -296,6 +298,7 @@ export async function notifyOwnerOfWithdrawalRequest(
     editorName: input.editorName,
     editorEmail: input.editorEmail,
     amountCents: input.amountCents,
+    payoutMethod: input.payoutMethod,
     paypalEmail,
     requestedAt: input.requestedAt,
     appBaseUrl: appUrl(),

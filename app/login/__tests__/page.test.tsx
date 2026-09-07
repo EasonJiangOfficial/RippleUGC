@@ -129,7 +129,7 @@ describe("LoginPage — non-BRAND honors the validated callbackUrl (#60)", () =>
     await signInAs("CREATOR");
 
     await waitFor(() =>
-      expect(mockPush).toHaveBeenCalledWith("/enable-creator"),
+      expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fenable-creator"),
     );
     expect(mockSignOut).not.toHaveBeenCalled();
   });
@@ -200,5 +200,30 @@ describe("LoginPage — VA / editor landings (resolveLoginRedirect, unconditiona
     await waitFor(() =>
       expect(mockPush).toHaveBeenCalledWith("/community/dashboard"),
     );
+  });
+});
+
+it("Google uses the same server offer check before a community callback", async () => {
+  nav.search="callbackUrl=%2Fcommunity-view%2Fcatalyst";
+  render(<LoginPage />);
+  await userEvent.setup().click(screen.getByRole("button",{name:"Sign in with Google"}));
+  expect(mockSignIn).toHaveBeenCalledWith("google",{callbackUrl:"/auth/continue?next=%2Fcommunity-view%2Fcatalyst"});
+});
+
+describe("LoginPage — failed session lookup", () => {
+  it.each([
+    { ok: false, status: 500, body: { error: "Unavailable" } },
+    { ok: true, status: 200, body: {} },
+  ])("does not follow a community callback after $status with no valid session", async ({ ok, status, body }) => {
+    nav.search = "callbackUrl=/community-view/catalyst";
+    fetchMock.mockResolvedValue({ ok, status, json: async () => body });
+    const user = userEvent.setup();
+    render(<LoginPage />);
+    await user.type(screen.getByLabelText("Email address"), "owner@example.com");
+    await user.type(screen.getByLabelText("Password"), "password123");
+    await user.click(screen.getByRole("button", { name: "Sign In" }));
+    await waitFor(() => expect(screen.getByText("We couldn't check your account. Please try again.")).toBeInTheDocument());
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Sign In" })).toBeEnabled();
   });
 });

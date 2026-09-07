@@ -115,7 +115,7 @@ export default function PricingDecidePage() {
         if (res.ok) {
           const data = await res.json();
           if (!data?.needsDecision) {
-            if (!cancelled) router.replace("/dashboard?upgraded=true");
+            if (!cancelled) router.replace("/auth/continue?next=%2Fdashboard%3Fupgraded%3Dtrue");
             return;
           }
         }
@@ -124,7 +124,7 @@ export default function PricingDecidePage() {
       }
       if (cancelled) return;
       if (attempts >= maxAttempts) {
-        router.replace("/dashboard?upgraded=true");
+        router.replace("/auth/continue?next=%2Fdashboard%3Fupgraded%3Dtrue");
         return;
       }
       window.setTimeout(poll, 2000);
@@ -145,7 +145,7 @@ export default function PricingDecidePage() {
       const res = await fetch("/api/pricing/decision/trial", { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Could not start your trial.");
-      window.location.href = "/dashboard";
+      window.location.href = "/auth/continue?next=%2Fdashboard";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start your trial.");
       setStartingTrial(false);
@@ -438,6 +438,12 @@ export default function PricingDecidePage() {
         <p className="mt-3 max-w-[620px] text-[15px] leading-relaxed text-[var(--text-muted)]">
           {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}. Keep exploring Max with your remaining trial credits.` : "Explore Max with 30 credits for editing and boosted posting. No card is needed to start. Choose a plan when your trial ends."}
         </p>
+        {loyaltyPercentOff !== null && loyaltyPercentOff > 0 && (
+          <div className="mt-5 inline-block max-w-full rounded-md border border-[var(--glass-border)] bg-[var(--surface)] px-3 py-2">
+            <p className="text-[13px] font-semibold text-[var(--text-primary)]">Creator Catalyst · {loyaltyPercentOff}% off your first month after the trial</p>
+            <p className="mt-1 text-[13px] text-[var(--text-muted)]">Applies to monthly plans.</p>
+          </div>
+        )}
         {subscribed && <p className="mt-3 text-sm text-[var(--text-muted)]">Starting this trial does not change your current subscription billing. When you choose a new plan, unused paid time is credited toward it.</p>}
         {gate === "form" ? (
           <EarningsFlow initialAnswers={prefill} initialNeeds={prefillNeeds} onExit={() => setGate("cards")} onComplete={(completed, completedNeeds) => { setAnswers({ v: 2, answers: completed, needs: completedNeeds, answeredAt: new Date().toISOString() }); setGate("cards"); }} />

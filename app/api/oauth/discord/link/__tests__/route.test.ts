@@ -300,3 +300,10 @@ describe("GET /api/oauth/discord/link/callback", () => {
     expect((await CALLBACK(req({ code: "c" }))).status).toBe(401);
   });
 });
+
+// The real advisory-lock races run against disposable Postgres; this HTTP
+// fixture keeps identity ownership writes on its mocked transaction client.
+vi.mock("@/lib/discord/identity-lock", () => ({
+  withDiscordIdentityLock: async (_id: string, operation: (tx: unknown) => Promise<unknown>) => operation(prismaMock),
+  discordIdentitySignal: () => undefined,
+}));

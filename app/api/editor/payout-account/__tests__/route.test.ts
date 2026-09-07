@@ -74,6 +74,7 @@ beforeEach(() => {
   db.editorPayoutAccount.findUnique.mockResolvedValue(null);
   db.editorPayoutAccount.upsert.mockImplementation(
     async ({ create }: { create: Record<string, unknown> }) => ({
+      payoutMethod: create.payoutMethod,
       paypalEmailMasked: create.paypalEmailMasked,
       version: create.version,
       updatedAt: new Date("2026-08-09T12:00:00Z"),
@@ -252,6 +253,7 @@ describe("⛔ RESPONSE-BODY SENTINEL — the address never comes back whole", ()
     const body = await res.json();
     expect(body).toEqual({
       configured: false,
+      payoutMethod: "PAYPAL",
       paypalEmailMasked: null,
       version: null,
       updatedAt: null,
@@ -335,5 +337,22 @@ describe("the tax residency answer rides with the address", () => {
     // A real third state, not a defaulted false: "we assumed they were
     // foreign" is not a thing a payer's file may say.
     expect(body.usPerson).toBeNull();
+  });
+});
+
+describe("Wise and PayPal selection", () => {
+  it.each(["WISE", "PAYPAL"])("stores %s and the explicit email only for the acting editor", async payoutMethod => {
+    const response = await PUT(putRequest({payoutMethod,payoutEmail:"pay@example.com",userId:"someone-else",apiToken:"ignored"}));
+    expect(response.status).toBe(200);
+    expect(db.editorPayoutAccount.upsert).toHaveBeenCalledWith(expect.objectContaining({where:{userId:"ed_session"},create:expect.objectContaining({payoutMethod,paypalEmailEncrypted:"enc(pay@example.com)"})}));
+    const body = await response.json();
+    expect(body.payoutMethod).toBe(payoutMethod);
+    expect(JSON.stringify(body)).not.toContain("pay@example.com");
+    expect(JSON.stringify(body)).not.toContain("ignored");
+  });
+  it.each([undefined,"","bad"])("does not substitute a login or legacy email for a missing/invalid chosen email", async payoutEmail => {
+    const response = await PUT(putRequest({payoutMethod:"WISE",payoutEmail,paypalEmail:"legacy@example.com"}));
+    expect(response.status).toBe(400);
+    expect(db.editorPayoutAccount.upsert).not.toHaveBeenCalled();
   });
 });

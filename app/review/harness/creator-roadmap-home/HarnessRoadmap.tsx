@@ -34,6 +34,7 @@ function installStubFetch(roadmapRef: CreatorOnboardingRoadmap) {
   const real = window.fetch;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(typeof input === "string" ? input : ((input as Request).url ?? input));
+    if (url.includes("/rollout-seen")) return jsonResponse({ ok: true });
     if (url.includes("/video/play")) {
       return jsonResponse({
         url: SAMPLE_VIDEO,

@@ -180,6 +180,7 @@ export interface OwnerWithdrawalAlert {
   readonly editorName: string | null;
   readonly editorEmail: string;
   /** ⚠️ PLAINTEXT. The owner has to type it into PayPal. */
+  readonly payoutMethod?: "PAYPAL" | "WISE";
   readonly paypalEmail: string;
   /** The amount ACTUALLY REQUESTED, in whole cents. Never a balance. */
   readonly amountCents: number;
@@ -226,7 +227,7 @@ export function buildOwnerWithdrawalPing(
     `${mention}**Withdrawal request**: you owe **$${alert.amountCredits}** ` +
     `(${alert.amountCredits} credits).\n` +
     `Editor: ${who} (${safe(alert.editorEmail)})\n` +
-    `PayPal: \`${safe(alert.paypalEmail)}\`\n` +
+    `${alert.payoutMethod === "WISE" ? "Wise" : "PayPal"}: \`${safe(alert.paypalEmail)}\`\n` +
     `Request: \`${safe(alert.requestId)}\`${jump}`
   );
 }

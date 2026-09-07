@@ -294,6 +294,18 @@ describe("loadCreatorOnboardingSignals", () => {
     seedGates();
   });
 
+  it.each([null, "EDITOR", "HEAD_EDITOR", "VA"])("derives pending presentation from current identity %s", async role => {
+    const offer = new Date("2026-09-07T07:00:00Z");
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      role: "CREATOR", plan: "MAX", adminRole: "USER", adminCapabilities: [], isCoachingAccount: false,
+      teamMemberships: role ? [{role}] : [], creatorTrialOfferAt: offer, creatorTrialAcceptedAt: offer,
+      roadmapRolloutSeenOfferAt: null, roadmapMode: "MANUAL",
+    });
+    const signals = await loadCreatorOnboardingSignals(USER_ID);
+    expect(signals.display.rolloutPending).toBe(role === null);
+    expect(mocks.prisma.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({select:expect.objectContaining({teamMemberships:{select:{role:true}},adminRole:true})}));
+  });
+
   it("queries prisma with the acting user id and archived filter", async () => {
     await loadCreatorOnboardingSignals(USER_ID);
 
