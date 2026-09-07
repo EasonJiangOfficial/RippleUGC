@@ -301,3 +301,39 @@ describe("usePlanStatusFetch", () => {
     expect(result.current.phase).toBe("loading");
   });
 });
+
+
+describe("foreground plan revalidation", () => {
+  it.each(["focus", "visibilitychange"])("rechecks a Lite downgrade on %s and ignores an older MAX response", async (event) => {
+    let resolveOld!: (value: ReturnType<typeof ok>) => void;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+    fetchMock.mockResolvedValue(ok({ plan: "LITE", needsDecision: false }));
+    const { result } = renderHook(() => usePlanStatusFetch(true));
+    await act(async () => {
+      (event === "focus" ? window : document).dispatchEvent(new Event(event));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.data?.plan).toBe("LITE");
+    await act(async () => { resolveOld(ok({ plan: "MAX" })); });
+    expect(result.current.data?.plan).toBe("LITE");
+  });
+
+  it("ignores hidden-tab notifications and removes listeners on unmount", async () => {
+    fetchMock.mockResolvedValue(ok({ plan: "MAX" }));
+    const { unmount } = renderHook(() => usePlanStatusFetch(true));
+    await act(async () => {});
+    const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    visible.mockRestore();
+    unmount();
+    act(() => { window.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange")); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not fetch a disabled account on focus", async () => {
+    renderHook(() => usePlanStatusFetch(false));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
