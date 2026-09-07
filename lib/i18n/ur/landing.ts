@@ -81,7 +81,7 @@ export const landing = {
   "pricing.costEyebrow": "اور اس کی قیمت کیا ہے",
   "pricing.trialCtaMax": "اپنا مفت ٹرائل شروع کریں",
   "pricing.trialNoCard": "کارڈ کی ضرورت نہیں۔",
-  "pricing.trialFinePrint": "{days} دن تک مفت۔ جب چاہیں منسوخ کریں۔",
+  "pricing.trialFinePrint": "{days} دن مفت۔ 5 ویڈیوز کی ایڈیٹنگ، اکاؤنٹ وارم اَپ اور پوسٹنگ شامل ہیں۔",
   "pricing.badgeMostPopular": "سب سے مقبول",
   "pricing.badgePowerCreator": "پاور کریئٹر",
   "pricing.perMonthUnit": "/ماہ",
