@@ -33,6 +33,11 @@ vi.mock("@/lib/site-settings", () => ({
 import { createBoostedFakePrisma } from "@/lib/plan/__tests__/fake-boosted-prisma";
 
 const fp = createBoostedFakePrisma();
+// This fixture's post belongs to the charged creator on the legacy transport.
+Object.assign(fp.client.scheduledPost, {
+  findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+    where.id === "post-1" ? { userId: "u1", publishTransport: null } : null),
+});
 holder.current = fp.client;
 
 import { boostCampaign, unboostCampaign } from "@/lib/plan/boosted-campaign-billing";
