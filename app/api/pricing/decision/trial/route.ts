@@ -48,6 +48,15 @@ export async function POST() {
       return { status: 200, trialEndsAt: creatorRolloutTrialEndsAt(winner) };
     }
     const account = await getOrCreateCreditAccountInTx(tx, user.id);
+    // Native trials may have received 27.5 credits under the earlier rate table.
+    // Replaying that lifetime key with today's 30 would be a payload mismatch.
+    // Preserve a recorded grant; repair only a genuinely missing grant.
+    if (continuing) {
+      const priorGrant = await tx.creditLedgerEntry.findUnique({
+        where: { idempotencyKey: `credit-trial-grant:${account.id}` },
+      });
+      if (priorGrant) return { status: 200, trialEndsAt };
+    }
     await postCreditEntryInTx(tx, {
       creditAccountId: account.id,
       type: "GRANT",

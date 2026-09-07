@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
-  session: vi.fn(), guard: vi.fn(), grant: vi.fn(), account: vi.fn(), completeBeforeClaim: false, user: {} as Record<string, unknown>,
+  session: vi.fn(), guard: vi.fn(), grant: vi.fn(), account: vi.fn(), completeBeforeClaim: false, priorGrant: null as { amountCredits: number } | null, user: {} as Record<string, unknown>,
 }));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.session }));
 vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: mocks.guard }));
@@ -16,12 +16,13 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: async (fn: (tx: unknown
       if (mocks.user.creatorTrialAcceptedAt || mocks.user.creatorTrialCompletedAt) return { count: 0 };
       Object.assign(mocks.user, data); return { count: 1 };
     },
-  } }); } catch (e) { mocks.user = before; throw e; }
+  }, creditLedgerEntry: { findUnique: async () => mocks.priorGrant } }); } catch (e) { mocks.user = before; throw e; }
 } } }));
 import { POST } from "../route";
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.completeBeforeClaim = false;
+  mocks.priorGrant = null;
   mocks.session.mockResolvedValue({ userId: "creator", error: null });
   mocks.guard.mockResolvedValue(null);
   mocks.account.mockResolvedValue({ id: "credit-account" });
@@ -61,6 +62,15 @@ describe("POST creator trial acceptance", () => {
     const response = await POST();
     expect((await response.json()).trialEndsAt).toBe(endsAt.toISOString());
     expect(mocks.grant.mock.calls[0][1].idempotencyKey).toBe("credit-trial-grant:credit-account");
+  });
+  it("preserves a native 27.5-credit grant without replaying today's 30-credit amount", async () => {
+    const endsAt = new Date(Date.now() + 2 * 86400000);
+    Object.assign(mocks.user, { stripeSubscriptionId: null, trialEndsAt: endsAt, trialDecisionMade: false });
+    mocks.priorGrant = { amountCredits: 27.5 };
+    expect((await POST()).status).toBe(200);
+    expect(mocks.grant).not.toHaveBeenCalled();
+    expect(mocks.priorGrant.amountCredits).toBe(27.5);
+    expect(mocks.user.trialEndsAt).toEqual(endsAt);
   });
   it("refuses tomorrow offer before its start time", async () => {
     mocks.user.creatorTrialOfferAt = new Date(Date.now() + 86400000);
