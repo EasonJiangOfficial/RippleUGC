@@ -12,7 +12,7 @@
  *
  *   editor  GET /api/notifications?surface=editor        -> 403
  *   editor  GET /api/notifications/count?surface=editor  -> 403
- *   editor  POST /api/notifications/read                 -> 403
+ *   editor  PATCH /api/notifications/read                 -> 403
  *   creator GET /api/notifications?surface=creator       -> 200
  *
  * A bell that renders on every page and can never open is the same class of
@@ -30,7 +30,7 @@
  * The untrusted `?surface=` is narrowed by `parseNotificationSurface`, which
  * falls back to `"creator"` on anything unrecognised rather than widening.
  *
- * `read` is a POST on purpose — marking your own row read IS the inbox
+ * `read` is a PATCH on purpose — marking your own row read IS the inbox
  * working — and admitting it here does NOT bypass the impersonation wall. That
  * is `lib/community/mutation-guard.ts`, a different gate, still in force.
  *
@@ -69,7 +69,7 @@ const INBOX_ROUTES: readonly { path: string; method: string }[] = [
   { path: "/api/notifications?surface=editor", method: "GET" },
   { path: "/api/notifications/count", method: "GET" },
   { path: "/api/notifications/count?surface=editor", method: "GET" },
-  { path: "/api/notifications/read", method: "POST" },
+  { path: "/api/notifications/read", method: "PATCH" },
 ];
 
 /**
@@ -89,6 +89,7 @@ const STILL_DENIED: readonly { path: string; method: string }[] = [
   { path: "/api/notifications", method: "POST" },
   { path: "/api/notifications", method: "DELETE" },
   { path: "/api/notifications/read", method: "GET" },
+  { path: "/api/notifications/read", method: "POST" },
   { path: "/api/notifications/read", method: "DELETE" },
   { path: "/api/notifications/count", method: "POST" },
   // Regression sample: the confinement itself is untouched.
