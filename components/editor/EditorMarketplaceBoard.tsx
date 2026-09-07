@@ -1,4 +1,5 @@
 "use client";
+import { TranslatedEditorNote } from "@/components/editor/TranslatedEditorNote";
 
 /**
  * components/editor/EditorMarketplaceBoard.tsx — THE EDITOR HALF OF Q12.
@@ -2306,9 +2307,9 @@ function PoolRow({
           {request.notes && (
             <p
               data-testid="editor-pool-notes"
-              className="surface-secondary line-clamp-2 whitespace-pre-wrap px-3 py-2 text-body-sm text-themed-muted"
+              className="surface-secondary px-3 py-2 text-body-sm text-themed-muted"
             >
-              {request.notes}
+              <TranslatedEditorNote source={{ kind: "request", id: request.id, field: "original" }} original={request.notes} preview />
             </p>
           )}
 
@@ -2641,7 +2642,7 @@ function CreatorBrief({ request }: { request: EditorRequestDto }) {
       </span>
       {request.notes ? (
         <p className="whitespace-pre-wrap text-body-sm text-themed">
-          {request.notes}
+          <TranslatedEditorNote source={{ kind: "request", id: request.id, field: "original" }} original={request.notes} />
         </p>
       ) : null}
       {/* Same warning tint the creator's own planner uses for this exact
@@ -2653,7 +2654,7 @@ function CreatorBrief({ request }: { request: EditorRequestDto }) {
           className="mt-1 rounded-control border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
         >
           <span className="font-semibold">{t("brief.revisionNote")}</span>{" "}
-          <span className="whitespace-pre-wrap">{note}</span>
+          <TranslatedEditorNote source={{ kind: "request", id: request.id, field: "revision" }} original={note} />
         </div>
       ) : null}
     </div>

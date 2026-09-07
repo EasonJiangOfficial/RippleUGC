@@ -1,4 +1,5 @@
 "use client";
+import { TranslatedEditorNote } from "@/components/editor/TranslatedEditorNote";
 
 /**
  * PlannerViewerBoard — the creator's post planner, RESTRICTED (read-mostly) for
@@ -446,7 +447,7 @@ function ViewerRow({
             className="mt-2 rounded-control border border-[color-mix(in_srgb,var(--color-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_10%,transparent)] px-3 py-2 text-xs text-[var(--color-warning)]"
           >
             <span className="font-semibold">Changes requested:</span>{" "}
-            {post.latestRevisionNote}
+            <TranslatedEditorNote source={{ kind: "post", id: post.id, field: "revision" }} original={post.latestRevisionNote} />
           </div>
         )}
       </div>

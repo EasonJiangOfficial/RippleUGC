@@ -19,6 +19,12 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
+  "translation.label": "Diterjemahkan",
+  "translation.viewOriginal": "Lihat teks asli",
+  "translation.viewTranslation": "Lihat terjemahan",
+  "translation.unavailable": "Menampilkan teks asli. Terjemahan tidak tersedia.",
+  "translation.retry": "Coba terjemahkan lagi",
+
   // ── The board shell ──────────────────────────────────────────────────────
   "board.title": "Marketplace editing",
   "board.description":
