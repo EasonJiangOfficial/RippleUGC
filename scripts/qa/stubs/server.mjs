@@ -38,6 +38,11 @@
  * ═══ THE CONTROL PLANE ═════════════════════════════════════════════════════
  *   GET  /qa/recorded        every request seen: method, path, query, body
  *                            summary, timestamp. The evidence in a repro.
+ *   GET  /qa/emails          every outbound email in FULL — ?to= filters by
+ *                            recipient, ?limit= takes the newest N. Bodies are
+ *                            untruncated, which /qa/recorded's are NOT, so this
+ *                            is the ONLY place a 6-digit 2FA code is readable.
+ *   DEL  /qa/emails          empty the mailbox without clearing knobs.
  *   POST /qa/reset           clear recordings, knobs and all in-memory state.
  *   POST /qa/knobs           arm failures: {"sheets":{"appendStatus":500}}
  *   GET  /qa/knobs           what is armed right now.
@@ -165,6 +170,22 @@ function freshKnobs() {
 function freshState() {
   return {
     recorded: [],
+    /**
+     * FULL outbound emails, untruncated — see `GET /qa/emails`.
+     *
+     * ⛔ `recorded` CANNOT BE USED FOR THIS. `summarise()` cuts every body at
+     * 800 characters, and an email's body is `emailShell(...)` — ~2KB of
+     * inlined CSS before a single word of content. The 6-digit 2FA code sits
+     * in a <div> well past the cut, so `/qa/recorded` shows the send happened
+     * and can never show what it said.
+     *
+     * ⛔ AND NOT THE `Idempotency-Key` HEADER EITHER. `sendTwoFactorCodeEmail`
+     * builds `messageKey: 2fa-code-<to>-<code>` (lib/email/two-factor.ts:58)
+     * and that key rides as an idempotency header — which is a plaintext
+     * secret in a header and is being removed. Anything that reads the code
+     * from there breaks the moment it lands. Parse the BODY.
+     */
+    emails: [],
     knobs: freshKnobs(),
     /** spreadsheetId -> tab -> rows (row 0 is the header). */
     sheets: new Map(),
@@ -718,8 +739,35 @@ function handleSes(req, res) {
 
 // ─── /resend ─────────────────────────────────────────────────────────────────
 
+/**
+ * Keep the mailbox bounded. A long Playwright run signs in dozens of times and
+ * every shell is ~2KB; 200 is far more than any spec reads back and cannot
+ * grow into the stub's memory.
+ */
+const EMAIL_LOG_LIMIT = 200;
+
+/** Record one outbound email in full. `to` is normalised to an array. */
+function recordEmail(provider, { to, subject, html, text }) {
+  state.emails.push({
+    at: new Date().toISOString(),
+    provider,
+    to: Array.isArray(to) ? to : [to].filter(Boolean),
+    subject: subject ?? null,
+    html: html ?? null,
+    text: text ?? null,
+  });
+  if (state.emails.length > EMAIL_LOG_LIMIT) {
+    state.emails.splice(0, state.emails.length - EMAIL_LOG_LIMIT);
+  }
+}
+
 function handleResend(req, res, url, body, rest) {
   const k = state.knobs.resend;
+  // Captured BEFORE the knob check on purpose: a forced-failure run still
+  // wants the evidence that the app tried to send, and what it tried to send.
+  if (req.method === "POST" && rest.startsWith("/emails") && body && typeof body === "object") {
+    recordEmail("resend", body);
+  }
   if (k.status) return send(res, k.status, { name: "qa_error", message: "QA stub" });
   if (req.method === "POST" && rest.startsWith("/emails")) {
     return send(res, 200, { id: nextId("re_qa_") });
@@ -988,6 +1036,33 @@ function handleQa(req, res, url, body, rest) {
         : state.recorded,
     });
   }
+  /**
+   * GET /qa/emails[?to=<address>][&limit=<n>]
+   *
+   * Every outbound email in FULL, newest last — the readable mailbox that
+   * `/qa/recorded` cannot be (it truncates bodies at 800 chars, and an email
+   * body opens with ~2KB of inlined CSS). `?to=` filters by recipient,
+   * case-insensitively.
+   *
+   * This is what makes e2e login work under 2FA: the code is in the body and
+   * nowhere else that is safe to read.
+   */
+  if (rest === "/emails" && req.method === "GET") {
+    const to = url.searchParams.get("to");
+    const limit = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
+    let emails = to
+      ? state.emails.filter((e) =>
+          e.to.some((addr) => String(addr).toLowerCase() === to.toLowerCase()),
+        )
+      : state.emails;
+    if (Number.isFinite(limit) && limit > 0) emails = emails.slice(-limit);
+    return send(res, 200, { count: emails.length, emails });
+  }
+  if (rest === "/emails" && req.method === "DELETE") {
+    const n = state.emails.length;
+    state.emails = [];
+    return send(res, 200, { ok: true, cleared: n });
+  }
   if (rest === "/reset" && req.method === "POST") {
     // A lane inheriting the PREVIOUS lane's armed knobs manufactures findings
     // (a stale sheets.shortRows + oauth.tokenError turned a healthy append into
@@ -996,6 +1071,7 @@ function handleQa(req, res, url, body, rest) {
     console.log(`[qa-stubs] RESET at ${new Date().toISOString()} — ${state.recorded.length} recorded request(s) and every knob cleared`);
     const next = freshState();
     state.recorded = next.recorded;
+    state.emails = next.emails;
     state.knobs = next.knobs;
     state.sheets = next.sheets;
     state.pfm = next.pfm;
@@ -1104,7 +1180,7 @@ if (isMain) {
   createQaStubServer().listen(port, "127.0.0.1", () => {
     console.log(`[qa-stubs] listening on http://127.0.0.1:${port}`);
     console.log(
-      `[qa-stubs] services: ${QA_STUB_SERVICES.join(", ")} | control: /qa/recorded /qa/reset /qa/knobs /qa/sheet /qa/staff/fill`,
+      `[qa-stubs] services: ${QA_STUB_SERVICES.join(", ")} | control: /qa/recorded /qa/emails /qa/reset /qa/knobs /qa/sheet /qa/staff/fill`,
     );
   });
 }

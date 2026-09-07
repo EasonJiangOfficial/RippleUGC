@@ -50,6 +50,14 @@ const KEY = "editor-withdrawal-settled:qa-dn11-request:dn11@qa.local";
 
 async function wipe() {
   await prisma.emailOutbox.deleteMany({ where: { messageKey: KEY } });
+  // Foreign non-terminal rows too — `drainOutbox()` is a global sweep and
+  // `first.unknown` counts the WHOLE table, so a row a sibling hunt file left
+  // PENDING is drained here and counted as this test's (measured: `expected 5
+  // to be 1`, then `expected 2 to be 1`, from `f6-*` and `notify-<cuid>` rows).
+  // Safe because the hunt suite is serial — see the note in dn-01.
+  await prisma.emailOutbox.deleteMany({
+    where: { OR: [{ status: "PENDING" }, { status: { startsWith: "SENDING" } }] },
+  });
 }
 
 beforeAll(wipe);

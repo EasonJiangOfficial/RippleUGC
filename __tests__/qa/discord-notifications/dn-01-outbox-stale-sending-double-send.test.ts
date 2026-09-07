@@ -57,6 +57,22 @@ const TO = "dn01-editor@qa.local";
 async function wipe() {
   await prisma.emailOutbox.deleteMany({ where: { messageKey: KEY } });
   await prisma.user.deleteMany({ where: { email: TO } });
+  // ⛔ AND EVERY FOREIGN NON-TERMINAL ROW. `drainOutbox()` is a GLOBAL sweep —
+  // it takes every PENDING (and crash-orphaned SENDING) row in the table and
+  // reports one set of counters for all of them. There is no per-caller filter
+  // to pass, so a test that asserts "my one event was delivered once" is really
+  // asserting over the whole table, and any row a sibling hunt file left behind
+  // is delivered and counted here. Measured on this tree, three different runs,
+  // three different squatters: `f6-…:fresh:*`, `post-success:bw-*`, and
+  // `notify-<cuid>` (lib/notification-service.ts:894) — each producing a red
+  // that names THIS file and has nothing to do with the defect it pins.
+  // The hunt suite is serial (`fileParallelism: false`, vitest.qa.config.ts), so
+  // no sibling can insert while this file runs: owning the table for the
+  // duration is deterministic, and it weakens nothing — the assertions below
+  // still demand exactly one send of exactly this key.
+  await prisma.emailOutbox.deleteMany({
+    where: { OR: [{ status: "PENDING" }, { status: { startsWith: "SENDING" } }] },
+  });
 }
 
 beforeAll(wipe);
