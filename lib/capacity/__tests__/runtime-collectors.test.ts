@@ -8,6 +8,13 @@ describe("runtime shared collectors", () => {
     expect(redisMemoryMetric(null)).toMatchObject({ used: null, limit: null });
     expect(redisMemoryMetric("used_memory:100\nmaxmemory:0\n").limit).toBe(0);
   });
+  it("uses the verified container ceiling when Redis maxmemory is unbounded", () => {
+    expect(redisMemoryMetric("used_memory:100\nmaxmemory:0\n", 8 * 1024 ** 3)).toMatchObject({
+      used: 100,
+      limit: 8 * 1024 ** 3,
+    });
+    expect(redisMemoryMetric("used_memory:100\nmaxmemory:1000\n", 8 * 1024 ** 3).limit).toBe(1000);
+  });
   it("queries backend connections with database-local statement timeout", async () => {
     mocks.raw.mockResolvedValue([{ used: BigInt(85), maximum: 100 }]);
     mocks.transaction.mockImplementation(fn => fn({ $executeRawUnsafe: mocks.execute, $queryRaw: mocks.raw }));

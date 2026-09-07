@@ -9,7 +9,7 @@
  * CRITICAL alert must close itself the moment the worker writes a fresh
  * heartbeat again, without waiting on a human to click "resolve" in the UI.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mockReadAllHeartbeats = vi.hoisted(() => vi.fn());
 /**
@@ -80,6 +80,10 @@ beforeEach(() => {
   mockFindMany.mockResolvedValue([]);
   mockUpdateMany.mockResolvedValue({count: 1});
   mockResolveAlert.mockResolvedValue(1);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("checkHeartbeatStaleness — skips intentionally-disabled services", () => {
@@ -327,6 +331,40 @@ describe("checkHeartbeatStaleness — a FRESH heartbeat that reports status=erro
 });
 
 describe("checkHeartbeatStaleness — expected services that have NEVER written", () => {
+  it("gives a newly started worker one full service cadence before calling an absent cron stalled", async () => {
+    const now = new Date("2026-09-07T20:00:00.000Z");
+    vi.spyOn(Date, "now").mockReturnValue(now.getTime());
+    Object.assign(mockStaleThresholds, {
+      "edit-request-timeout-sweep": 30 * 60_000,
+      "credit-cycle-rollover": 27 * 60 * 60_000,
+      "boosted-campaign-charges": 27 * 60 * 60_000,
+    });
+    mockReadAllHeartbeats.mockResolvedValue({
+      services: {},
+      workerStartedAt: new Date(now.getTime() - 2 * 60 * 60_000).toISOString(),
+    });
+
+    const report = await checkHeartbeatStaleness();
+
+    expect(report.absentServices).toContain("edit-request-timeout-sweep");
+    expect(report.absentServices).not.toContain("credit-cycle-rollover");
+    expect(report.absentServices).not.toContain("boosted-campaign-charges");
+  });
+
+  it("reports a daily cron that is still absent after a full cadence", async () => {
+    const now = new Date("2026-09-09T00:00:00.000Z");
+    vi.spyOn(Date, "now").mockReturnValue(now.getTime());
+    Object.assign(mockStaleThresholds, { "credit-cycle-rollover": 27 * 60 * 60_000 });
+    mockReadAllHeartbeats.mockResolvedValue({
+      services: {},
+      workerStartedAt: new Date(now.getTime() - 28 * 60 * 60_000).toISOString(),
+    });
+
+    const report = await checkHeartbeatStaleness();
+
+    expect(report.absentServices).toContain("credit-cycle-rollover");
+  });
+
   it("reports the absent ones and does NOT file one alert row each", async () => {
     Object.assign(mockStaleThresholds, {
       "escrow-disburse": 1,

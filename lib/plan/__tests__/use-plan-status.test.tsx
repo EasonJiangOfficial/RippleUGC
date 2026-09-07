@@ -415,4 +415,22 @@ describe("foreground plan revalidation", () => {
     expect(result.current.phase).toBe("resolved");
     expect(result.current.data).toEqual({ needsDecision: false });
   });
+
+  it("a definitive focus-recheck failure keeps the mounted app for a previously verified session", async () => {
+    fetchMock.mockResolvedValueOnce(ok({ needsDecision: false, plan: "LITE" }));
+    const { result } = renderHook(() => usePlanStatusFetch(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.phase).toBe("resolved");
+
+    fetchMock.mockResolvedValueOnce(status(401));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(result.current.phase).toBe("resolved");
+    expect(result.current.data).toEqual({ needsDecision: false, plan: "LITE" });
+  });
 });

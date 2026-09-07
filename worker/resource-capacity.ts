@@ -6,6 +6,7 @@ import { readCgroupSnapshot, cgroupMetrics, type CgroupSnapshot } from "@/lib/ca
 import { boundedRead, collectEditingBacklog, collectPostgresConnections, redisMemoryMetric } from "@/lib/capacity/runtime-collectors";
 import { collectQueuePressure, type QueueObservation } from "@/lib/capacity/queue-pressure";
 import { runRuntimeCapacity, type RuntimeStates } from "@/lib/capacity/runtime-run";
+import { providerLimit } from "@/lib/capacity/limits";
 
 interface SavedState { deployment?: string; replica?: string; multipleReplicas?: boolean; updatedAt?: number; states: RuntimeStates; cpu?: CgroupSnapshot; queues?: Record<string, QueueObservation>; }
 const processEpoch = randomUUID();
@@ -68,7 +69,8 @@ export async function runResourceCapacity(options: { workerName: string; houseke
       const scope = "shared";
       const shared = await load(scope);
       const info = await boundedRead(redis.info("memory")).catch(() => null);
-      const sharedMetrics = [redisMemoryMetric(info), await collectPostgresConnections(), await collectEditingBacklog(now)];
+      const redisLimit = providerLimit("redis:memory")?.limit ?? 0;
+      const sharedMetrics = [redisMemoryMetric(info, redisLimit), await collectPostgresConnections(), await collectEditingBacklog(now)];
       const queues: Record<string, QueueObservation> = {};
       const configuredQueues = options.queues ?? [];
       // Four bounded readers at a time: a dead queue cannot turn twenty queue

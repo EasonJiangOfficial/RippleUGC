@@ -8,9 +8,18 @@ export async function boundedRead<T>(read: Promise<T>, ms = 3000): Promise<T> {
   try { return await Promise.race([read, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("capacity read timed out")), ms); })]); }
   finally { if (timer) clearTimeout(timer); }
 }
-export function redisMemoryMetric(info: string | null): RuntimeMetric {
+export function redisMemoryMetric(
+  info: string | null,
+  configuredLimitBytes = 0,
+): RuntimeMetric {
   const field = (name: string) => { const match = info?.match(new RegExp(`^${name}:(\\d+)\\r?$`, "m")); return match ? Number(match[1]) : null; };
-  return resourceMetric("redis-memory", "Redis memory (server maxmemory)", field("used_memory"), field("maxmemory"), "bytes");
+  const serverLimit = field("maxmemory");
+  const limit = serverLimit && serverLimit > 0
+    ? serverLimit
+    : configuredLimitBytes > 0
+      ? configuredLimitBytes
+      : serverLimit;
+  return resourceMetric("redis-memory", "Redis memory (server/configured limit)", field("used_memory"), limit, "bytes");
 }
 export async function collectPostgresConnections(): Promise<RuntimeMetric> {
   try {

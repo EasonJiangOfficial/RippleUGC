@@ -50,6 +50,8 @@ const N = 48000;
  * at a smaller width the eyes and jaw of a face land on the same cells.
  */
 const W = 440;
+/** Creators the owner explicitly removed from the public field. */
+const EXCLUDED_HANDLES = new Set(["@wendy.studying", "@therichardlin"]);
 /** Downloads stem (lower-cased, before any " - ") → Desktop first name (lower-cased). */
 const ALIAS: Record<string, string> = {
   amy: "ami",
@@ -172,14 +174,15 @@ function dither(imp: Float32Array, W: number, H: number, want: number) {
 }
 
 async function main() {
+  const labelFor = readLabels();
   const files = readdirSync(SRC)
     .filter((f) => /\.png$/i.test(f))
-    .sort();
+    .sort()
+    .filter((file) => !EXCLUDED_HANDLES.has(labelFor(file).handle));
   if (files.length === 0) throw new Error(`no PNGs in ${SRC}`);
   const rand = mulberry32(1337);
   const out = Buffer.alloc(files.length * N * 5);
   let aspect = 0;
-  const labelFor = readLabels();
   const cards = files.map(labelFor);
 
   for (let k = 0; k < files.length; k++) {
