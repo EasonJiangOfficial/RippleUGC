@@ -29,6 +29,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
+const mockCompleteTrial = vi.fn();
+vi.mock("@/lib/billing/creator-trial-plan-choice", () => ({
+  completeCreatorTrialPlanChoice: (...args: unknown[]) => mockCompleteTrial(...args),
+}));
+
 // ── Mock stripe ────────────────────────────────────────────────────────────
 const mockConstructEvent = vi.fn();
 const mockSubRetrieve = vi.fn();
@@ -114,6 +119,20 @@ describe("POST /api/stripe/webhook — hardening", () => {
     mockRefundCreate.mockResolvedValue({ id: "re_1" });
     mockPortfolioUpdate.mockResolvedValue({});
     mockMarkPortfolioPaidFree.mockResolvedValue(undefined);
+  });
+
+  it.each([false, true])("completes only an explicit rollout checkout, marker=%s", async (explicitChoice) => {
+    const subscription = {
+      id: "sub_trial_choice", customer: "cus_1", status: "active", cancel_at: null,
+      metadata: explicitChoice ? { creatorTrialChoice: "1" } : {},
+      items: { data: [{ price: { id: "price_pro" } }] },
+    };
+    mockConstructEvent.mockReturnValue({ id: "evt_trial_choice", type: "customer.subscription.updated", data: { object: subscription } });
+    mockSubRetrieve.mockResolvedValue(subscription);
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    if (explicitChoice) expect(mockCompleteTrial).toHaveBeenCalledWith("user_1");
+    else expect(mockCompleteTrial).not.toHaveBeenCalled();
   });
 
   // ── Bug 1: downgrade by the SPECIFIC subscription, not the customer ────────

@@ -20,25 +20,24 @@ const candidate = (patch: Partial<Candidate> = {}): Candidate => ({
   isCoachingAccount: false,
   plan: "FREE",
   stripeSubscriptionId: null,
-  catalyst: false,
   creatorTrialOfferAt: null,
   creatorTrialAcceptedAt: null,
+  creatorTrialCompletedAt: null,
   ...patch,
 });
 function memoryStore(initial: Candidate[]) {
   const rows = new Map(initial.map((row) => [row.id, { ...row }]));
   let chain = Promise.resolve();
   const store: EnrollmentStore = {
-    validateGroup: vi.fn(async () => {}),
     listCandidates: vi.fn(async () =>
       [...rows.values()].map((row) => ({ ...row })),
     ),
-    enroll: vi.fn(async (id, before, offeredAt) => {
+    enroll: vi.fn(async (id, before, effectiveAt) => {
       let result: ReturnType<typeof classifyCandidate> = "excluded";
       chain = chain.then(() => {
         const row = rows.get(id)!;
         result = classifyCandidate(row, before);
-        if (result === "offered") row.creatorTrialOfferAt = offeredAt;
+        if (result === "offered") row.creatorTrialOfferAt = effectiveAt;
       });
       await chain;
       return result;
@@ -53,23 +52,18 @@ describe("creator trial offer cohort", () => {
       expect(classifyCandidate(candidate({ plan }), BEFORE)).toBe("offered");
     },
   );
-  it.each([null, "admin-override", "sub_comp"])(
-    "includes Catalyst anchor %s",
+  it.each([null, "admin-override", "sub_comp", "sub_paid"])(
+    "includes every legacy billing anchor %s",
     (stripeSubscriptionId) => {
       expect(
-        classifyCandidate(
-          candidate({ catalyst: true, stripeSubscriptionId }),
-          BEFORE,
-        ),
+        classifyCandidate(candidate({ stripeSubscriptionId }), BEFORE),
       ).toBe("offered");
     },
   );
   it.each([
-    { plan: "ADMIN", catalyst: true },
-    { isCoachingAccount: true, catalyst: true },
+    { plan: "ADMIN" },
+    { isCoachingAccount: true },
     { role: "BRAND", isCreatorEnabled: false },
-    { stripeSubscriptionId: "sub_paid" },
-    { stripeSubscriptionId: "admin-override" },
     { createdAt: BEFORE },
     { createdAt: new Date("2027-01-01Z") },
   ])("excludes privileged, billed and post-cutoff rows: %o", (patch) => {
@@ -96,36 +90,18 @@ describe("creator trial offer cohort", () => {
     expect(
       await enrollCreatorTrialOffers(store, {
         before: BEFORE,
-        offeredAt: NOW,
-        groupId: "group",
+        effectiveAt: NOW,
       }),
     ).toMatchObject({ offered: 1, apply: false });
-    expect(store.enroll).not.toHaveBeenCalled();
-    expect(store.validateGroup).toHaveBeenCalledWith("group");
-  });
-  it("rejects unknown groups before touching any creator", async () => {
-    const { store } = memoryStore([candidate()]);
-    store.validateGroup = vi.fn(async () => {
-      throw new Error("wrong group");
-    });
-    await expect(
-      enrollCreatorTrialOffers(store, {
-        before: BEFORE,
-        offeredAt: NOW,
-        apply: true,
-        groupId: "wrong",
-      }),
-    ).rejects.toThrow("wrong group");
-    expect(store.listCandidates).not.toHaveBeenCalled();
     expect(store.enroll).not.toHaveBeenCalled();
   });
   it("concurrent enrollment and later replay preserve the first timestamp", async () => {
     const { store, rows } = memoryStore([candidate()]);
     const reports = await Promise.all(
-      [NOW, new Date("2026-09-09Z")].map((offeredAt) =>
+      [NOW, new Date("2026-09-09Z")].map((effectiveAt) =>
         enrollCreatorTrialOffers(store, {
           before: BEFORE,
-          offeredAt,
+          effectiveAt,
           apply: true,
         }),
       ),
@@ -135,12 +111,12 @@ describe("creator trial offer cohort", () => {
     expect(rows.get("creator-1")!.creatorTrialOfferAt).toEqual(NOW);
     const retry = await enrollCreatorTrialOffers(store, {
       before: BEFORE,
-      offeredAt: new Date("2026-09-10Z"),
+      effectiveAt: new Date("2026-09-10Z"),
       apply: true,
     });
     expect(retry.alreadyOffered).toBe(1);
   });
-  it("uses write-time eligibility when a customer subscribes after inventory", async () => {
+  it("preserves a new subscription created after inventory while offering its creator", async () => {
     const { store, rows } = memoryStore([candidate()]);
     store.listCandidates = async () => {
       const snapshot = [...rows.values()].map((row) => ({ ...row }));
@@ -149,11 +125,12 @@ describe("creator trial offer cohort", () => {
     };
     const result = await enrollCreatorTrialOffers(store, {
       before: BEFORE,
-      offeredAt: NOW,
+      effectiveAt: NOW,
       apply: true,
     });
-    expect(result).toMatchObject({ excluded: 1, offered: 0 });
-    expect(rows.get("creator-1")!.creatorTrialOfferAt).toBeNull();
+    expect(result).toMatchObject({ excluded: 0, offered: 1 });
+    expect(rows.get("creator-1")!.creatorTrialOfferAt).toEqual(NOW);
+    expect(rows.get("creator-1")!.stripeSubscriptionId).toBe("sub_new");
   });
   it("fails loudly after partial progress and retry finishes remaining candidates", async () => {
     const { store, rows } = memoryStore([
@@ -168,7 +145,7 @@ describe("creator trial offer cohort", () => {
     await expect(
       enrollCreatorTrialOffers(store, {
         before: BEFORE,
-        offeredAt: NOW,
+        effectiveAt: NOW,
         apply: true,
       }),
     ).rejects.toThrow();
@@ -177,7 +154,7 @@ describe("creator trial offer cohort", () => {
     expect(
       await enrollCreatorTrialOffers(store, {
         before: BEFORE,
-        offeredAt: NOW,
+        effectiveAt: NOW,
         apply: true,
       }),
     ).toMatchObject({ offered: 1, alreadyOffered: 1 });
@@ -189,7 +166,12 @@ describe("creator trial offer cohort", () => {
     expect(() =>
       parseArguments(["--before=2026-09-07T00:00:00Z", "--force"]),
     ).toThrow();
-    expect(parseArguments(["--before=2026-09-07T00:00:00Z"]).apply).toBe(false);
+    expect(
+      parseArguments([
+        "--before=2026-09-07T00:00:00Z",
+        "--effective-at=2026-09-07T07:00:00Z",
+      ]).apply,
+    ).toBe(false);
     expect(() =>
       verifyDatabaseTarget(
         "postgres://postgres:secret@db.other.supabase.co/postgres",
@@ -207,14 +189,12 @@ describe("creator trial offer cohort", () => {
 });
 
 describe("database transaction contract", () => {
-  it("locks the latest row and CAS writes only offer metadata; membership stays idempotent", async () => {
+  it("locks the latest row and CAS writes only offer metadata, including future effectiveAt", async () => {
     const statements: Array<{ sql: string; values: unknown[] }> = [];
     const tx = {
       $queryRaw: vi.fn(async (query: { sql: string; values: unknown[] }) => {
         statements.push(query);
-        return query.sql.includes("FOR SHARE")
-          ? [{ id: "group" }]
-          : [candidate()];
+        return [candidate()];
       }),
       $executeRaw: vi.fn(async (query: { sql: string; values: unknown[] }) => {
         statements.push(query);
@@ -228,27 +208,23 @@ describe("database transaction contract", () => {
     };
     const outcome = await createEnrollmentStore(
       db as unknown as PrismaClient,
-    ).enroll("creator-1", BEFORE, NOW, "group");
+    ).enroll("creator-1", BEFORE, NOW);
     expect(outcome).toBe("offered");
-    expect(statements[1].sql).toContain("FOR UPDATE OF u");
+    expect(statements[0].sql).toContain("FOR UPDATE OF u");
     const update = statements.find((query) =>
       query.sql.includes('UPDATE "User"'),
     )!;
     expect(update.sql).toContain('"creatorTrialOfferAt" IS NULL');
     expect(update.sql).toContain('"creatorTrialAcceptedAt" IS NULL');
-    expect(update.sql).toContain('u."stripeSubscriptionId" IS NULL OR EXISTS');
+    expect(update.sql).not.toContain('u."stripeSubscriptionId" IS NULL');
     const changedColumns = update.sql.split("WHERE")[0];
     expect(changedColumns).not.toMatch(
       /"(plan|stripeSubscriptionId|trialEndsAt|migratedFromV1At|v2LoyaltyClaimedAt)"/,
     );
     expect(update.values).toContain(NOW);
-    const membership = statements.find((query) =>
-      query.sql.includes('INSERT INTO "BrandMembership"'),
-    )!;
-    expect(membership.sql).toContain(
-      'ON CONFLICT ("brandId", "creatorId") DO NOTHING',
-    );
-    expect(membership.sql).not.toMatch(/DELETE|UPDATE|phone|personalBrand/);
+    expect(
+      statements.some((query) => query.sql.includes("BrandMembership")),
+    ).toBe(false);
   });
   it("rejects a changed eligibility CAS instead of counting it as success", async () => {
     const tx = {
