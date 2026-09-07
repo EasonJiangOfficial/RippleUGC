@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
-  session: vi.fn(), guard: vi.fn(), grant: vi.fn(), account: vi.fn(), user: {} as Record<string, unknown>,
+  session: vi.fn(), guard: vi.fn(), grant: vi.fn(), account: vi.fn(), completeBeforeClaim: false, user: {} as Record<string, unknown>,
 }));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.session }));
 vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: mocks.guard }));
@@ -12,7 +12,8 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: async (fn: (tx: unknown
     findUnique: async () => ({ ...mocks.user }),
     findUniqueOrThrow: async () => ({ ...mocks.user }),
     updateMany: async ({ data }: { data: Record<string, unknown> }) => {
-      if (mocks.user.creatorTrialAcceptedAt) return { count: 0 };
+      if (mocks.completeBeforeClaim) mocks.user.creatorTrialCompletedAt = new Date();
+      if (mocks.user.creatorTrialAcceptedAt || mocks.user.creatorTrialCompletedAt) return { count: 0 };
       Object.assign(mocks.user, data); return { count: 1 };
     },
   } }); } catch (e) { mocks.user = before; throw e; }
@@ -20,6 +21,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: async (fn: (tx: unknown
 import { POST } from "../route";
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.completeBeforeClaim = false;
   mocks.session.mockResolvedValue({ userId: "creator", error: null });
   mocks.guard.mockResolvedValue(null);
   mocks.account.mockResolvedValue({ id: "credit-account" });
@@ -41,6 +43,11 @@ describe("POST creator trial acceptance", () => {
     const responses = await Promise.all([POST(), POST()]);
     expect(responses.map(r => r.status)).toEqual([200, 200]);
     expect(mocks.grant).toHaveBeenCalledTimes(1);
+  });
+  it("refuses a claim when a paid choice completes after the initial read", async () => {
+    mocks.completeBeforeClaim = true;
+    expect((await POST()).status).toBe(409);
+    expect(mocks.grant).not.toHaveBeenCalled();
   });
   it("rolls acceptance back when the ledger grant fails", async () => {
     mocks.grant.mockRejectedValueOnce(new Error("ledger unavailable"));
