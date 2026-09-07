@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-const m = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), info: vi.fn(), sample: vi.fn(), cpu: vi.fn(), run: vi.fn(), pg: vi.fn(), edits: vi.fn(), queue: vi.fn() }));
-vi.mock("@/lib/capacity/runtime-redis", () => ({ getCapacityRedis: () => ({ get: m.get, set: m.set, info: m.info }) }));
+const m = vi.hoisted(() => ({ ready: vi.fn(), get: vi.fn(), set: vi.fn(), info: vi.fn(), sample: vi.fn(), cpu: vi.fn(), run: vi.fn(), pg: vi.fn(), edits: vi.fn(), queue: vi.fn() }));
+vi.mock("@/lib/capacity/runtime-redis", () => ({ getCapacityRedis: () => ({ get: m.get, set: m.set, info: m.info }), waitForCapacityRedisReady: m.ready }));
 vi.mock("@/lib/capacity/cgroup", () => ({ readCgroupSnapshot: m.sample, cgroupMetrics: m.cpu }));
 vi.mock("@/lib/capacity/runtime-run", () => ({ runRuntimeCapacity: m.run }));
 vi.mock("@/lib/capacity/runtime-collectors", () => ({ boundedRead: (p: Promise<unknown>) => p, collectPostgresConnections: m.pg, collectEditingBacklog: m.edits, redisMemoryMetric: () => ({ id: "redis", used: 80, limit: 100 }) }));
 vi.mock("@/lib/capacity/queue-pressure", () => ({ collectQueuePressure: m.queue }));
 import { runResourceCapacity } from "../resource-capacity";
 beforeEach(() => {
-  vi.clearAllMocks(); m.get.mockResolvedValue(null); m.set.mockResolvedValue("OK"); m.info.mockResolvedValue("info");
+  vi.clearAllMocks(); m.ready.mockResolvedValue(undefined); m.get.mockResolvedValue(null); m.set.mockResolvedValue("OK"); m.info.mockResolvedValue("info");
   m.sample.mockResolvedValue({ at: 300_000, cpuSource: "/cpu", cpuCores: 1, cpuUsec: 1, memoryBytes: 80, memoryLimit: 100 });
   m.cpu.mockReturnValue([{ id: "cpu", used: null, limit: 1 }, { id: "memory", used: 80, limit: 100 }]);
   m.run.mockReset().mockResolvedValue({}); m.pg.mockResolvedValue({ id: "pg", used: 70, limit: 100 }); m.edits.mockResolvedValue({ id: "edits", used: 0, limit: 240 });
@@ -63,4 +63,19 @@ describe("worker capacity ownership", () => {
     await expect(runResourceCapacity({ workerName: "failure", housekeeping: true })).rejects.toThrow("redis offline");
     expect(m.pg).toHaveBeenCalledOnce();
   });
+});
+
+
+it("waits for initial readiness before GET or SET without skipping local sampling on outage", async () => {
+  let release!: () => void;
+  m.ready.mockReturnValue(new Promise<void>(resolve => { release = resolve; }));
+  const run = runResourceCapacity({ workerName: "cold-start", housekeeping: false });
+  await Promise.resolve();
+  expect(m.get).not.toHaveBeenCalled(); expect(m.set).not.toHaveBeenCalled();
+  release(); await run;
+  expect(m.get).toHaveBeenCalled(); expect(m.set).toHaveBeenCalled();
+  m.ready.mockRejectedValue(new Error("readiness timed out"));
+  m.get.mockRejectedValue(new Error("offline")); m.set.mockRejectedValue(new Error("offline"));
+  await expect(runResourceCapacity({ workerName: "outage", housekeeping: false })).rejects.toThrow("offline");
+  expect(m.sample).toHaveBeenCalledTimes(2);
 });
