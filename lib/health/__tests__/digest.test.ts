@@ -468,6 +468,10 @@ describe("persistent-WARN digest", () => {
     expect(warnQuery.severity).toBe("WARN");
     expect(warnQuery.resolvedAt).toBeNull();
     expect(warnQuery.AND[0].OR[1].occurrenceCount.gte).toBe(50);
+    expect(warnQuery.AND).toContainEqual({ OR: [{ entityType: null }, { entityType: { not: "runtime-capacity" } }] });
+    // The dedicated CRITICAL query must still include runtime incidents.
+    const criticalQuery = prismaMock.systemAlert.findMany.mock.calls[0][0].where;
+    expect(JSON.stringify(criticalQuery)).not.toContain("runtime-capacity");
   });
 
   it("reports the TRUE total when the displayed slice is capped", async () => {

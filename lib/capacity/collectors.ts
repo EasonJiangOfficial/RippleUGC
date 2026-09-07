@@ -115,9 +115,9 @@ export async function collectSupabaseDb(): Promise<CollectedMetric> {
   });
 }
 
-/** Total S3 video bytes via SUM(Video.sizeBytes). */
+/** Partial estimate: tracked Video bytes only; excludes raw footage and editor deliveries. */
 export async function collectS3Storage(): Promise<CollectedMetric> {
-  return safe("s3:storage", false, async () => {
+  return safe("s3:storage", true, async () => {
     const agg = await prisma.video.aggregate({ _sum: { sizeBytes: true } });
     const sum = agg._sum.sizeBytes;
     return sum === null || sum === undefined ? 0 : Number(sum);
