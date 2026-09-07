@@ -398,7 +398,7 @@ describe("a destination is required before anything can be asked for", () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
     expect(result.refusal).toBe("NO_DESTINATION");
-    expect(result.error).toMatch(/PayPal email/i);
+    expect(result.error).toMatch(/payout email/i);
     expect(db.editorWithdrawalRequest.create).not.toHaveBeenCalled();
   });
 

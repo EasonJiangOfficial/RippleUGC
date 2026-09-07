@@ -1894,6 +1894,9 @@ model ConnectedAccount {
   /// Resumable Facebook history/refresh cursor. Committed atomically with each page.
   boostedFacebookSyncState Json?
 
+  /// Resumable Instagram, TikTok and YouTube PARTNER discovery checkpoint.
+  boostedFeedSyncState Json?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -8717,7 +8720,13 @@ model EditorEarning {
 /// destination as an ARGUMENT and still has exactly one (admin) caller; this
 /// table feeds the OWNER'S NOTIFICATION EMAIL so he can pay by hand. Wiring it
 /// into an automatic payer is a separate, owner-authorised change.
+enum EditorPayoutMethod {
+  PAYPAL
+  WISE
+}
+
 model EditorPayoutAccount {
+  payoutMethod EditorPayoutMethod @default(PAYPAL)
   id String @id @default(cuid())
   /// One destination per editor USER. The editor owns it; no org dimension.
   userId String @unique
@@ -8804,6 +8813,7 @@ model EditorPayoutAccount {
 /// test.ts` (only the accrual path and the payout rail may write that table)
 /// stays true, unmodified.
 model EditorWithdrawalRequest {
+  payoutMethod EditorPayoutMethod @default(PAYPAL)
   id           String @id @default(cuid())
   editorUserId String
 

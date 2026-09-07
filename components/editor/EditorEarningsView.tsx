@@ -104,6 +104,7 @@ export interface EditorWithdrawalSummaryDto {
   canRequest: boolean;
   hasDestination: boolean;
   /** MASKED — the server never returns the real address. */
+  payoutMethod?: "PAYPAL" | "WISE";
   paypalEmailMasked: string | null;
   /** `null` = the US-person question has not been answered yet. */
   usPerson: boolean | null;
@@ -133,6 +134,7 @@ export interface EditorWithdrawalSummaryDto {
      * same row two different things. Never re-derived here.
      */
     statusLabel: string;
+    payoutMethod?: "PAYPAL" | "WISE";
     paypalEmailMasked: string;
     requestedAt: string;
   } | null;
@@ -344,7 +346,7 @@ export function EditorEarningsView() {
       showBanner(
         t("withdraw.banner.requested", {
           amount: data.request.amountCredits,
-          masked: data.request.paypalEmailMasked,
+          masked: `${data.request.payoutMethod === "WISE" ? "Wise" : "PayPal"} · ${data.request.paypalEmailMasked}`,
         }),
       );
       // Back to "the whole balance", which is now smaller by what was asked.
@@ -524,7 +526,7 @@ export function EditorEarningsView() {
                   date: new Date(
                     summary.openRequest.requestedAt,
                   ).toLocaleDateString(),
-                  masked: summary.openRequest.paypalEmailMasked,
+                  masked: `${summary.openRequest.payoutMethod === "WISE" ? "Wise" : "PayPal"} · ${summary.openRequest.paypalEmailMasked}`,
                 })}
               </p>
               <p className="mt-1 text-xs text-themed-dim">
@@ -613,6 +615,7 @@ export function EditorEarningsView() {
 
         <EditorPayoutDestinationCard
           masked={masked}
+          payoutMethod={summary.payoutMethod}
           onChanged={load}
           onBanner={showBanner}
         />

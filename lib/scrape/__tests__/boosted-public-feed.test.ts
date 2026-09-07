@@ -1,0 +1,322 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  set: vi.fn(),
+  igGate: vi.fn(),
+  ttGate: vi.fn(),
+  ytGate: vi.fn(),
+  rapid: vi.fn(),
+  google: vi.fn(),
+  usage: vi.fn(),
+}));
+vi.mock("@/lib/redis-pubsub", () => ({
+  getPublisher: () => ({ get: mocks.get, set: mocks.set }),
+}));
+vi.mock("../looter2", () => ({
+  LOOTER2_HOST: "instagram-looter2.p.rapidapi.com",
+  looter2RequestHeaders: mocks.igGate,
+}));
+vi.mock("../tiktok-api23-budget", () => ({
+  ensureTikTokApi23Budget: mocks.ttGate,
+}));
+vi.mock("../youtube-data-budget", () => ({
+  ensureYouTubeUnitBudget: mocks.ytGate,
+  burnRemainingYouTubeBudget: vi.fn(),
+}));
+vi.mock("@/lib/capacity/instrument", () => ({
+  captureRapidApiHeaders: vi.fn(),
+  meterRapidApiRequest: mocks.rapid,
+  meterYouTubeApiUnits: mocks.google,
+}));
+vi.mock("@/lib/usage/meter", () => ({ meterUsage: mocks.usage }));
+import {
+  createBoostedFeedScraper,
+  parseBoostedInstagramPage,
+  parseBoostedTikTokPage,
+} from "../boosted-public-feed";
+const ig = () => ({
+  pk: "3912497889073777967",
+  code: "ABC",
+  taken_at: 1788768000,
+  user: { pk: "1" },
+  media_type: 2,
+  play_count: null,
+  like_count: 0,
+  comment_count: 3,
+});
+const tt = () => ({
+  id: "7234567890123456789",
+  createTime: 1788768000,
+  author: { secUid: "actor", uniqueId: "sample" },
+  video: {},
+  stats: { playCount: 0, diggCount: null, commentCount: 2, shareCount: 1 },
+});
+const response = (body: unknown, status = 200, headers = {}) =>
+  new Response(JSON.stringify(body), { status, headers });
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.get.mockResolvedValue(null);
+  mocks.set.mockResolvedValue("OK");
+  mocks.igGate.mockResolvedValue({ "x-rapidapi-key": "synthetic" });
+  process.env.RAPIDAPI_KEY = "synthetic";
+  process.env.GOOGLE_API_KEY = "synthetic";
+});
+describe("public account identity and history", () => {
+  it("preserves null metrics and canonical shortcode plus exact long source ID", () => {
+    const page = parseBoostedInstagramPage(
+      { items: [ig()], more_available: true, next_max_id: "cursor" },
+      "1",
+      "feed",
+    );
+    expect(page.posts[0]).toMatchObject({
+      id: "ABC",
+      sourceId: "3912497889073777967",
+      views: null,
+      likes: 0,
+    });
+    expect(JSON.parse(page.cursor!)).toEqual({ stage: "feed", next: "cursor" });
+  });
+  it("walks the reels feed after the grid and completes only on an explicit terminal", () => {
+    expect(
+      JSON.parse(
+        parseBoostedInstagramPage(
+          { items: [], more_available: false },
+          "1",
+          "feed",
+        ).cursor!,
+      ),
+    ).toEqual({ stage: "reels", next: null });
+    expect(
+      parseBoostedInstagramPage(
+        { items: [], paging_info: { more_available: false } },
+        "1",
+        "reels",
+      ).cursor,
+    ).toBeNull();
+    expect(() => parseBoostedInstagramPage({ items: [] }, "1", "feed")).toThrow(
+      "payload",
+    );
+    expect(() =>
+      parseBoostedInstagramPage(
+        { items: [], more_available: true },
+        "1",
+        "feed",
+      ),
+    ).toThrow("payload");
+  });
+  it("accepts a verified collaborator and refuses an unrelated author", () => {
+    expect(() =>
+      parseBoostedInstagramPage(
+        { items: [ig()], more_available: false },
+        "other",
+        "feed",
+      ),
+    ).toThrow("payload");
+    const post = { ...ig(), coauthor_producers: [{ pk: "other" }] };
+    expect(
+      parseBoostedInstagramPage(
+        { items: [post], more_available: false },
+        "other",
+        "feed",
+      ).posts,
+    ).toHaveLength(1);
+  });
+  it("TikTok preserves hidden metrics, identity and string pagination", () => {
+    expect(
+      parseBoostedTikTokPage(
+        { data: { itemList: [tt()], hasMore: true, cursor: "987654321" } },
+        "actor",
+      ),
+    ).toMatchObject({
+      cursor: "987654321",
+      posts: [{ views: 0, likes: null }],
+    });
+    expect(() =>
+      parseBoostedTikTokPage(
+        { data: { itemList: [tt()], hasMore: false } },
+        "other",
+      ),
+    ).toThrow("payload");
+    expect(() =>
+      parseBoostedTikTokPage(
+        { data: { itemList: [], hasMore: true } },
+        "actor",
+      ),
+    ).toThrow("payload");
+    expect(() =>
+      parseBoostedTikTokPage({ data: { itemList: [] } }, "actor"),
+    ).toThrow("payload");
+    expect(() =>
+      parseBoostedTikTokPage(
+        { data: { itemList: [], hasMore: false, statusCode: 10216 } },
+        "actor",
+      ),
+    ).toThrow("payload");
+  });
+  it("rejects unknown dates rather than minting today's earnings", () => {
+    expect(() =>
+      parseBoostedInstagramPage(
+        { items: [{ ...ig(), taken_at: null }], more_available: false },
+        "1",
+        "feed",
+      ),
+    ).toThrow("payload");
+    expect(() =>
+      parseBoostedTikTokPage(
+        { data: { itemList: [{ ...tt(), createTime: null }], hasMore: false } },
+        "actor",
+      ),
+    ).toThrow("payload");
+  });
+});
+describe("bounded metered requests", () => {
+  it("uses the IG bulk gate, lossless JSON and opaque cursor without redirects", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(
+          '{"items":[{"pk":3912497889073777967,"code":"ABC","taken_at":1788768000,"user":{"pk":"1"}}],"more_available":false}',
+        ),
+      );
+    const client = createBoostedFeedScraper("INSTAGRAM", { fetch: fetcher });
+    const page = await client.posts(
+      "1",
+      JSON.stringify({ stage: "feed", next: "a?b&c" }),
+    );
+    expect(page.posts[0].sourceId).toBe("3912497889073777967");
+    expect(mocks.igGate).toHaveBeenCalledWith("bulk");
+    expect(new URL(fetcher.mock.calls[0][0]).searchParams.get("max_id")).toBe(
+      "a?b&c",
+    );
+    expect(fetcher.mock.calls[0][1].redirect).toBe("error");
+    expect(mocks.usage).toHaveBeenCalledTimes(1);
+  });
+  it("stops before an extra call when its per-pass budget is exhausted", async () => {
+    const fetcher = vi
+      .fn()
+      .mockImplementation(async () =>
+        response({ data: { itemList: [], hasMore: false } }),
+      );
+    const client = createBoostedFeedScraper("TIKTOK", {
+      fetch: fetcher,
+      maxRequests: 1,
+    });
+    await client.posts("actor", null);
+    await expect(client.posts("actor", null)).rejects.toMatchObject({
+      kind: "budget",
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("does not call the provider when its daily gate rejects", async () => {
+    mocks.ttGate.mockRejectedValueOnce(new Error("budget"));
+    const fetcher = vi.fn();
+    await expect(
+      createBoostedFeedScraper("TIKTOK", { fetch: fetcher }).posts(
+        "actor",
+        null,
+      ),
+    ).rejects.toMatchObject({ kind: "budget" });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(mocks.rapid).not.toHaveBeenCalled();
+  });
+  it("persists and honors Retry-After across client instances", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(response({}, 429, { "Retry-After": "120" }));
+    await expect(
+      createBoostedFeedScraper("TIKTOK", { fetch: fetcher }).posts(
+        "actor",
+        null,
+      ),
+    ).rejects.toMatchObject({ kind: "rate-limit", retryAfterMs: 120000 });
+    mocks.get.mockResolvedValue(String(Date.now() + 120000));
+    await expect(
+      createBoostedFeedScraper("TIKTOK", { fetch: fetcher }).posts(
+        "actor",
+        null,
+      ),
+    ).rejects.toMatchObject({ kind: "rate-limit" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(mocks.set).toHaveBeenCalledTimes(1);
+  });
+  it("returns sanitized transport/config errors without blind retries", async () => {
+    const fetcher = vi.fn().mockRejectedValue(new Error("secret query"));
+    const error = await createBoostedFeedScraper("TIKTOK", { fetch: fetcher })
+      .posts("actor", null)
+      .catch((e) => e);
+    expect(error.message).not.toContain("secret");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("resumes YouTube at page 21 without resolving the channel again", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response({
+          items: [
+            {
+              contentDetails: {
+                videoId: "v1",
+                videoPublishedAt: "2026-09-07T00:00:00Z",
+              },
+            },
+          ],
+          nextPageToken: "page22",
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          items: [
+            {
+              id: "v1",
+              snippet: {
+                channelId: "UC1",
+                publishedAt: "2026-09-07T00:00:00Z",
+              },
+              statistics: { viewCount: "150" },
+            },
+          ],
+        }),
+      );
+    const page = await createBoostedFeedScraper("YOUTUBE", {
+      fetch: fetcher,
+    }).posts(JSON.stringify({ actor: "UC1", playlist: "UU1" }), "page21");
+    expect(page.cursor).toBe("page22");
+    expect(page.posts[0]).toMatchObject({ views: 150, likes: null });
+    expect(
+      new URL(fetcher.mock.calls[0][0]).searchParams.get("pageToken"),
+    ).toBe("page21");
+    expect(mocks.ytGate).toHaveBeenCalledTimes(2);
+    expect(mocks.google).toHaveBeenCalledTimes(2);
+    expect(
+      fetcher.mock.calls.some(([url]) =>
+        new URL(url).pathname.endsWith("/search"),
+      ),
+    ).toBe(false);
+  });
+  it("rejects YouTube details belonging to another account", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response({ items: [{ contentDetails: { videoId: "v1" } }] }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          items: [
+            {
+              id: "v1",
+              snippet: {
+                channelId: "other",
+                publishedAt: "2026-09-07T00:00:00Z",
+              },
+            },
+          ],
+        }),
+      );
+    await expect(
+      createBoostedFeedScraper("YOUTUBE", { fetch: fetcher }).posts(
+        JSON.stringify({ actor: "UC1", playlist: "UU1" }),
+        null,
+      ),
+    ).rejects.toMatchObject({ kind: "payload" });
+  });
+});

@@ -190,6 +190,7 @@ function stubFetch(opts: {
   /** Omitted = the route answers with NO `requests` key — an older/partial
    *  response the tab must survive rather than crash on. */
   listWithdrawals?: () => WithdrawalRow[];
+  liabilities?: Record<string, unknown>;
   withdrawalResponse?: { status: number; body: Record<string, unknown> };
   payoutsEnabled?: boolean;
   /** The free-trial auto-edit subsidy block. Omitted = an older/partial
@@ -247,7 +248,7 @@ function stubFetch(opts: {
         ok: true,
         json: () =>
           Promise.resolve(
-            opts.listWithdrawals ? { requests: opts.listWithdrawals() } : {},
+            opts.listWithdrawals ? { requests: opts.listWithdrawals(), liabilities: opts.liabilities } : {},
           ),
       });
     }
@@ -611,7 +612,7 @@ describe("AdminEditorsTab — editor withdrawal requests", () => {
     render(<AdminEditorsTab />);
     await screen.findByText("No withdrawal requests yet.");
     expect(screen.getByText(/Ripple sends nothing automatically/i)).toBeTruthy();
-    expect(screen.getByText(/does not contact PayPal/i)).toBeTruthy();
+    expect(screen.getByText(/does not send money/i)).toBeTruthy();
   });
 
   it("'I paid this' POSTs SETTLE and refreshes", async () => {
@@ -1101,4 +1102,17 @@ describe("AdminEditorsTab — the application is on the review screen", () => {
       /1 waiting for approval/i,
     );
   });
+});
+
+
+it("shows complete liability totals independently from a capped activity list", async () => {
+  stubFetch({listEditors:()=>[],listWithdrawals:()=>[],liabilities:{totals:{outstandingCents:13000,reservedCents:1500,availableCents:11500,paidCents:2000},editors:[{editorUserId:"editor-a",name:"Liability Editor",email:"liability@example.invalid",outstandingCents:13000,reservedCents:1500,availableCents:11500,paidCents:2000}]}});
+  render(<AdminEditorsTab/>);
+  const balances=await screen.findByTestId("editor-liabilities");
+  expect(balances).toHaveTextContent("Total owed");
+  expect(balances).toHaveTextContent("$130.00");
+  expect(balances).toHaveTextContent("$15.00");
+  expect(balances).toHaveTextContent("$115.00");
+  expect(balances).toHaveTextContent("Liability Editor");
+  expect(await screen.findByText("No withdrawal requests yet.")).toBeTruthy();
 });

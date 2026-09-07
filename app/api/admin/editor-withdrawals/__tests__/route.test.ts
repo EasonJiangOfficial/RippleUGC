@@ -17,6 +17,8 @@ vi.mock("@/lib/admin-auth", () => ({
   requireAdmin: (...a: unknown[]) => adminAuthMock.requireAdmin(...a),
 }));
 
+vi.mock("@/lib/editor/liabilities", () => ({ getEditorLiabilities: vi.fn(async () => ({totals:{outstandingCents:1234,reservedCents:1000,availableCents:234,recordedCents:2000,paidCents:766},editors:[]})) }));
+
 const withdrawalMock = vi.hoisted(() => ({
   listEditorWithdrawalRequests: vi.fn(),
   settleEditorWithdrawalRequest: vi.fn(),

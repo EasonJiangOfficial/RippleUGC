@@ -38,6 +38,7 @@ import {
   getEditorPayoutAccountView,
   revealPayPalEmailForOwnerNotification,
   setEditorPayPalEmail,
+  setEditorPayoutDestination,
   setEditorTaxResidency,
 } from "../payout-account";
 
@@ -95,7 +96,7 @@ describe("setEditorPayPalEmail", () => {
     expect(result.created).toBe(false);
     expect(
       db.editorPayoutAccount.upsert.mock.calls[0][0].update.version,
-    ).toBe(4);
+    ).toEqual({ increment: 1 });
   });
 
   it("REFUSES a malformed address WITHOUT writing anything", async () => {
@@ -249,7 +250,7 @@ describe("setEditorTaxResidency", () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
     expect(result.refusal).toBe("NO_ACCOUNT");
-    expect(result.error).toMatch(/PayPal email first/i);
+    expect(result.error).toMatch(/payout email first/i);
   });
 
   it("does NOT touch the address, the mask or the version", async () => {
@@ -266,5 +267,20 @@ describe("setEditorTaxResidency", () => {
     if (!result.ok) throw new Error("unreachable");
     expect(result.view.paypalEmailMasked).toBe("ed****@example.com");
     expect(JSON.stringify(result)).not.toContain("enc(");
+  });
+});
+
+describe("editor-selected payout method", () => {
+  it.each(["WISE", "PAYPAL"])("requires an explicit valid email for %s", async method => {
+    for (const invalid of [undefined, null, "", "not-an-email"]) {
+      expect(await setEditorPayoutDestination("ed_session", method, invalid)).toMatchObject({ok:false});
+    }
+    expect(db.editorPayoutAccount.upsert).not.toHaveBeenCalled();
+    expect(await setEditorPayoutDestination("ed_session", method, " Paid@Example.com ")).toMatchObject({ok:true});
+    expect(db.editorPayoutAccount.upsert).toHaveBeenCalledWith(expect.objectContaining({where:{userId:"ed_session"},create:expect.objectContaining({payoutMethod:method,paypalEmailEncrypted:"enc(paid@example.com)"}),update:expect.objectContaining({payoutMethod:method,version:{increment:1}})}));
+  });
+  it("rejects a provider outside Wise and PayPal without storing an email", async () => {
+    expect(await setEditorPayoutDestination("ed_session", "STRIPE", "paid@example.com")).toMatchObject({ok:false,rejection:"INVALID_METHOD"});
+    expect(db.editorPayoutAccount.upsert).not.toHaveBeenCalled();
   });
 });

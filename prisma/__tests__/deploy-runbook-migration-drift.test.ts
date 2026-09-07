@@ -410,11 +410,14 @@ const RUNBOOK_PATH = fileURLToPath(
 // and zero unresolved failures. Earlier comments above are historical snapshots.
 // 149 -> 150: verified 2026-09-07 07:21:45 UTC, 149 current names applied;
 // Facebook sync state is the only pending migration, zero unresolved failures.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 150;
+// 150 -> 152: verified 2026-09-07 08:37:16 UTC, all 150 deployed names applied,
+// zero unresolved; editor payout method and boosted feed state are pending.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 152;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
-  "20260907140000_boosted_facebook_sync",
+  "20260907150000_editor_payout_method",
+  "20260907151000_boosted_feed_sync",
 ];
 
 function migrationDirs(): string[] {

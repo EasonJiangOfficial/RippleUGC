@@ -1,4 +1,5 @@
 "use client";
+import { loginContinuationHref } from "@/lib/auth/login-continuation-href";
 
 import { useEffect, useState } from "react";
 import { signIn } from "next-auth/react";
@@ -364,9 +365,9 @@ export default function RegisterPage() {
                       // /dashboard, matching the email path.
                       callbackUrl: isEditorArrival
                         ? "/become-editor"
-                        : requestedTierLabel
+                        : loginContinuationHref(requestedTierLabel
                           ? pricingHref(requestedTier)
-                          : "/dashboard",
+                          : "/dashboard"),
                     });
                   } catch {
                     setError("Failed to start Google sign-up");

@@ -213,7 +213,7 @@ describe("PUT — THE ONE QUESTION", () => {
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.refusal).toBe("NO_ACCOUNT");
-    expect(body.error).toMatch(/PayPal email first/i);
+    expect(body.error).toMatch(/payout email first/i);
   });
 
   it("400s a body that is not JSON at all", async () => {
