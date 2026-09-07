@@ -20,7 +20,7 @@
  *   - campaignId       — caller-supplied (optional, ownership-verified)
  *   - videoId          — NULL (schema nullable as of 20260523 migration)
  *   - description      — "" (empty; the slideout will collect real copy)
- *   - scheduledAt      — caller-supplied OR today @ 09:00 local-ish
+ *   - scheduledAt      — caller-supplied OR today @ 09:00 in the creator's zone
  *   - status           — SCHEDULED (existing default; status is independent
  *                        of whether the draft has a video yet)
  *   - creativePhase    — "NOT_STARTED" (planner-only label; the
@@ -33,6 +33,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
+import { defaultPlannerScheduledAt, creatorPlannerTimeZone } from "@/lib/planner/default-time";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createScheduledPostRow } from "@/lib/scheduling/create";
@@ -90,15 +91,6 @@ const draftSchema = z.object({
    */
   clientRef: z.string().trim().min(1).max(200).optional(),
 });
-
-// ─── Helpers ───────────────────────────────────────────────────────────────
-
-/** Default `scheduledAt` for a draft = today at 09:00 in the server's TZ. */
-function defaultScheduledAt(now: Date = new Date()): Date {
-  const d = new Date(now);
-  d.setHours(9, 0, 0, 0);
-  return d;
-}
 
 // ─── POST ──────────────────────────────────────────────────────────────────
 
@@ -221,7 +213,7 @@ export async function POST(req: NextRequest) {
 
     const scheduledDate = scheduledAt
       ? new Date(scheduledAt)
-      : defaultScheduledAt();
+      : defaultPlannerScheduledAt(new Date(), await creatorPlannerTimeZone(userId!));
 
     // The row payload. Built once and shared by the plain path and the
     // idempotent (`clientRef`) path below so the two can never drift apart.

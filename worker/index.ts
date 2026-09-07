@@ -145,6 +145,15 @@ import type {
   PostReminderJobData,
 } from "@/lib/queue";
 import {
+  postQueue,
+  emailOutboxQueue,
+  scrapeQueue,
+  transcribeQueue,
+  videoMirrorQueue,
+  matchQueue,
+  filmstripQueue,
+  coverStillQueue,
+  lessonTranscodeQueue,
   driveWatchQueue,
   popularCreatorMetricRefreshQueue,
   stripeConnectPayoutQueue,
@@ -292,6 +301,7 @@ import { runAlertCleanup } from "@/lib/alerts/cleanup";
 import { utcDateKey } from "@/lib/date-utc";
 import { runHealthAlertDigest } from "@/lib/health/digest";
 import { runCapacityCheck } from "@/lib/capacity/run";
+import { runResourceCapacity } from "./resource-capacity";
 import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
 import { runPartnerAnalyticsRefresh } from "./partner-analytics-refresh";
 import { runBoostedYouTubeRefresh } from "./boosted-youtube-refresh";
@@ -4201,6 +4211,30 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
         message: err instanceof Error ? err.message : String(err),
         error: err,
       });
+    }
+  });
+});
+
+// Each deployed service samples its own cgroup. Shared queue/database pressure
+// is sampled only by housekeeping; the stable service lock spans rolling deploys.
+const runtimeCapacityWorker = roles.has("housekeeping") ? "scheduler" : "inspiration";
+const runtimeCapacityKey = `runtime-capacity:${process.env.RAILWAY_SERVICE_ID || runtimeCapacityWorker}`;
+const runtimeCapacityService = roles.has("housekeeping") ? "runtime-capacity-scheduler" : "runtime-capacity-inspiration";
+if (roles.has("housekeeping") || roles.has("enrich")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock(runtimeCapacityKey, 5 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const result = await runResourceCapacity({
+        workerName: runtimeCapacityWorker,
+        housekeeping: roles.has("housekeeping"),
+        queues: [postQueue, emailOutboxQueue, scrapeQueue, transcribeQueue,
+          videoMirrorQueue, matchQueue, filmstripQueue, coverStillQueue,
+          lessonTranscodeQueue, driveWatchQueue, stripeConnectPayoutQueue, wiseBatchPayoutQueue],
+      });
+      await heartbeat(runtimeCapacityService, "ok", `${result.metrics} metrics / ${result.unknown} unknown`, Date.now() - start);
+    } catch (error) {
+      await heartbeat(runtimeCapacityService, "error", "Runtime capacity sampling failed", Date.now() - start);
+      throw error;
     }
   });
 });

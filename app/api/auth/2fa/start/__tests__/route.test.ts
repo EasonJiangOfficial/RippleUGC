@@ -12,6 +12,7 @@
  * email (Resend sender), and the device-cookie signer (real jose) is left real.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { twoFactorMessageKey } from "@/lib/email/two-factor-message-key";
 import { NextRequest } from "next/server";
 
 process.env.NEXTAUTH_SECRET = "test-secret-start-route";
@@ -119,7 +120,13 @@ describe("POST /api/auth/2fa/start", () => {
     expect(code).toMatch(/^\d{6}$/);
 
     // The same code was emailed (and to the user's real address).
-    expect(mockSendEmail).toHaveBeenCalledWith("user@example.com", code);
+    expect(mockSendEmail).toHaveBeenCalledWith("user@example.com", code, expect.any(String));
+  });
+
+  it("separate start requests issue distinct challenges even when run concurrently", async () => {
+    const results = await Promise.all([POST(req({ email: "user@example.com", password: "pw" })), POST(req({ email: "user@example.com", password: "pw" }))]);
+    expect(results.map(r => r.status)).toEqual([200, 200]);
+    expect(mockSendEmail.mock.calls[0][2]).not.toBe(mockSendEmail.mock.calls[1][2]);
   });
 
   it("sets a fresh rc_device cookie when none was presented", async () => {
@@ -172,7 +179,11 @@ describe("POST /api/auth/2fa/start", () => {
       subject: string;
     };
     expect(arg.to).toBe("user@example.com");
-    expect(arg.messageKey).toMatch(/^2fa-code-user@example\.com-\d{6}$/);
+    expect(arg.messageKey).toMatch(/^2fa-challenge-[a-f0-9]{64}$/);
+    expect(arg.messageKey).not.toContain("user@example.com");
+    const challengeId = mockSendEmail.mock.calls[0][2];
+    expect(arg.messageKey).toBe(twoFactorMessageKey("user@example.com", challengeId));
+    expect(JSON.stringify(json)).not.toContain(challengeId);
   });
 
   it("direct send AND outbox both failing → 502 (and does not claim 2fa_required)", async () => {
