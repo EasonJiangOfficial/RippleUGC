@@ -1,3 +1,5 @@
+import { editorDiscordContact } from "@/lib/discord/editor-contact";
+import type { AssignedEditorContact } from "@/lib/editor/editor-contact-types";
 /**
  * lib/editor/creator-requests.ts — THE CREATOR SIDE of the editing marketplace.
  *
@@ -277,6 +279,7 @@ export interface CreatorRequestRow {
    *  attribution. `null` before a claim, or if the editor account was deleted
    *  (`EditRequest.editor` is SetNull). */
   editor: { id: string; name: string | null } | null;
+  editorContact?: AssignedEditorContact | null;
 }
 
 /**
@@ -326,7 +329,7 @@ const CREATOR_SELECT = {
   },
   _count: { select: { revisions: true } },
   batchGroupId: true,
-  editor: { select: { id: true, name: true } },
+  editor: { select: { id: true, name: true, discordUserId: true } },
   assets: {
     select: { id: true, kind: true, filename: true, sizeBytes: true },
     orderBy: { createdAt: "asc" },
@@ -356,7 +359,7 @@ export async function listCreatorEditRequests(
 
   const plannerByPath = await plannerRowsForDeliveries(creatorUserId, rows);
 
-  return rows.map((r) => toCreatorRequestRow(r, plannerByPath));
+  return Promise.all(rows.map((r) => toCreatorRequestRow(r, plannerByPath)));
 }
 
 /**
@@ -430,10 +433,22 @@ async function plannerRowsForDeliveries(
 }
 
 /** ONE projection, used by both the list read and the per-row read. */
-function toCreatorRequestRow(
+async function toCreatorRequestRow(
   r: CreatorSelectedRequest,
   plannerByPath: Map<string, string>,
-): CreatorRequestRow {
+): Promise<CreatorRequestRow> {
+  let editorContact: AssignedEditorContact | null = null;
+  if (r.status !== "CANCELLED") {
+    if (r.editor) {
+      editorContact = {
+        state: "ASSIGNED",
+        name: r.editor.name,
+        ...await editorDiscordContact(r.editor.discordUserId),
+      };
+    } else if (r.status === "AVAILABLE" || r.status === "CLAIMED") {
+      editorContact = { state: "WAITING", name: null, discordUsername: null, discordMention: null };
+    }
+  }
   return {
     id: r.id,
     state: creatorRequestState(r),
@@ -463,7 +478,8 @@ function toCreatorRequestRow(
     revisions: r.revisions,
     revisionCount: r._count.revisions,
     batchGroupId: r.batchGroupId,
-    editor: r.editor,
+    editor: r.editor ? { id: r.editor.id, name: r.editor.name } : null,
+    editorContact,
   };
 }
 

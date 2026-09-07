@@ -1,3 +1,4 @@
+vi.mock("@/lib/editor/post-editor-contact", () => ({ postEditorContacts: vi.fn(async () => new Map()) }));
 /**
  * The two things worth guarding on this route: the STATE each row is filed
  * under, and WHO can see the page at all.

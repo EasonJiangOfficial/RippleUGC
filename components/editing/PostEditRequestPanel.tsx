@@ -40,6 +40,7 @@
  * endpoint accepts.
  */
 import { useState } from "react";
+import { AssignedEditorContact } from "./AssignedEditorContact";
 import { Clock, Coins, RotateCcw, Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ComposerAssetsStep } from "@/components/posts/composer/ComposerAssetsStep";
@@ -535,6 +536,7 @@ function RequestState({
         </span>
       </div>
       <p className="text-body-sm text-themed leading-relaxed">{meta.note(request)}</p>
+      {request.editorContact ? <div className="mt-2"><AssignedEditorContact contact={request.editorContact} /></div> : null}
 
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-themed-dim">
         <span>{credits(request.assets.length, "ingredient")}</span>
