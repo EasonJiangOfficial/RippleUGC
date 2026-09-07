@@ -341,7 +341,7 @@ export function StatementWaves() {
       {/* The pinned frame. `overflow-hidden` on the FRAME, never the section:
           a scrollport on the section would swallow the sticky. */}
       <div
-        className="sticky top-[var(--nav-height)] flex h-[calc(100svh-var(--nav-height))] w-full items-center justify-center overflow-hidden"
+        className="sticky top-[var(--nav-height)] flex h-[calc(100vh-var(--nav-height))] supports-[height:1svh]:h-[calc(100svh-var(--nav-height))] w-full items-center justify-center overflow-hidden"
         style={{ background: PAPER }}
       >
         <motion.div

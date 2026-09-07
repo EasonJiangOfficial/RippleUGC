@@ -2874,6 +2874,90 @@
    NOT inside `@layer base`: `.transition-all` is a Tailwind UTILITY and
    would win the tie on source order. Unlayered and last in the file, this
    rule wins. Keep it that way. */
+/* ═══ THE LANDING ON A BROWSER WITHOUT `svh` ════════════════════════════════
+ *
+ * Reported 2026-09-07: desktop visitors in multiple countries got a WHITE PAGE
+ * on the landing. Server was clean — 1701 x 200, zero 5xx, and zero reports on
+ * `/api/client-errors`, so nothing was throwing. Nothing was throwing because
+ * this is a CSS failure, not a JS one.
+ *
+ * The V2 landing sizes its sticky stages in `svh` — 98 uses across every major
+ * section, e.g. `height: calc(100svh - var(--nav-height))`. `svh` landed in
+ * Chrome/Edge 108 (Dec 2022), Safari 15.4 and Firefox 101. A browser older
+ * than that does not merely round the unit off: the whole declaration is
+ * INVALID and is dropped, so a stage that must be one viewport tall falls back
+ * to `height: auto`. Its children are absolutely positioned, so `auto`
+ * computes to ZERO — a full-screen section with nothing in it. Section after
+ * section collapses and the page is blank, with no error anywhere for anyone
+ * to find.
+ *
+ * `vh` is the same number here. It is only WRONG on mobile, where the browser
+ * chrome shrinks the viewport and `svh` exists precisely to account for it —
+ * and every mobile browser new enough to have that chrome behaviour also has
+ * `svh`, so this block never applies there. On the old desktop browsers it
+ * does apply to, there is no dynamic chrome and `vh` is exactly right.
+ *
+ * `@supports not` means a current browser never parses past the first line, so
+ * this cannot regress anyone who is working today. `!important` is load-bearing
+ * for the `[data-landing-*]` rules only: those heights are written as INLINE
+ * styles by their components, and a stylesheet rule needs `!important` to beat
+ * a plain inline one.
+ */
+@supports not (height: 1svh) {
+  /* Legacy viewport fallbacks. */
+  .h-\[calc\(100svh-var\(--nav-height\)\)\] {
+    height: calc(100vh - var(--nav-height));
+  }
+  .h-\[100svh\] { height: 100vh; }
+  .h-\[70svh\] { height: 70vh; }
+  .h-\[40svh\] { height: 40vh; }
+  .min-h-\[100svh\] { min-height: 100vh; }
+  .min-h-\[110svh\] { min-height: 110vh; }
+  .py-\[18svh\] { padding-top: 18vh; padding-bottom: 18vh; }
+  .pb-\[6svh\] { padding-bottom: 6vh; }
+  .pb-\[5svh\] { padding-bottom: 5vh; }
+
+  /* Inline dimensions need stylesheet fallbacks because an old browser drops
+     the entire declaration when it encounters svh. */
+  [data-word-stack-stage],
+  [data-landing-vh-pane] {
+    height: calc(100vh - var(--nav-height)) !important;
+  }
+  [data-brand-ribbon] {
+    height: 300vh !important;
+    margin-top: calc(var(--nav-height) - 100vh) !important;
+  }
+  [data-brand-ribbon][data-reduced-motion] {
+    height: 100vh !important;
+    margin-top: 0 !important;
+  }
+  [data-landing-vh-section] {
+    height: 720vh !important;
+    margin-top: calc(var(--nav-height) - 100vh) !important;
+  }
+  [data-landing-vh-section][data-static-frame] {
+    height: calc(100vh - var(--nav-height)) !important;
+    margin-top: 0 !important;
+  }
+  [data-statement-progress] { height: 360vh !important; }
+  [data-landing-vh-track] {
+    height: 1100vh !important;
+    margin-top: calc(var(--nav-height) - 100vh) !important;
+  }
+  [data-landing-anchor][data-viewport-anchor] {
+    top: calc(var(--landing-anchor-vh) + max(var(--nav-height), 68px)) !important;
+  }
+  [data-feature-cards]:not([data-pinned]) {
+    margin-top: calc(var(--nav-height) - 190vh) !important;
+  }
+  [data-feature-cards-track][data-measured] {
+    height: calc(var(--feature-stage-height) + 85vh) !important;
+  }
+  [data-earnings-stage] {
+    min-height: calc(100vh - 56px - var(--kb-inset, 0px)) !important;
+  }
+}
+
 :where(:not(input, textarea, select, [contenteditable])):focus-visible {
   transition-property: color, background-color, border-color,
     text-decoration-color, fill, stroke, opacity, transform, filter,

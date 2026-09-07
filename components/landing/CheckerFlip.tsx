@@ -514,6 +514,8 @@ export default function CheckerFlip({
     <section
       ref={trackRef}
       aria-hidden="true"
+      data-landing-vh-section=""
+      data-static-frame={staticFrame ? "" : undefined}
       className="relative w-full"
       /* ⚠️ THE SECTION IS TRANSPARENT AND THE BLUE IS ON THE FRAME. The negative
          margin makes this box overlap the tail of the ribbon, and this element
@@ -529,7 +531,7 @@ export default function CheckerFlip({
         className={
           staticFrame
             ? "relative h-full w-full overflow-hidden"
-            : "sticky top-[var(--nav-height)] h-[calc(100svh-var(--nav-height))] w-full overflow-hidden"
+            : "sticky top-[var(--nav-height)] h-[calc(100vh-var(--nav-height))] supports-[height:1svh]:h-[calc(100svh-var(--nav-height))] w-full overflow-hidden"
         }
         /* ⚠️ ONE BLUE, SHARED WITH THE RIBBON. The section above ends its
            descent on this exact colour, so the two read as one continuous

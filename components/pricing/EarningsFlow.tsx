@@ -695,6 +695,7 @@ export function EarningsFlow({
            paints over static content whatever the DOM order, and the one thing
            this transition must never do is sit on top of the question. */
         className="relative z-10 mx-auto flex w-full max-w-[1200px] flex-col px-5 md:px-10"
+        data-earnings-stage={beat === "cards" ? undefined : ""}
         /* ⛳ THE ONE SCREEN THAT IS NOT FULL HEIGHT. Every question and the
            first two result beats fill the viewport, which is what makes this a
            flow. The CARDS beat holds only its eyebrow and one line, because the

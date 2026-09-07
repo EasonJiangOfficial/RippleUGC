@@ -3,10 +3,10 @@
  *
  * WHY THIS EXISTS (2026-09-03)
  * ────────────────────────────
- * Two deliberate, individually-correct changes combined into a broken build:
+ * Two changes combined into a broken build:
  *
  *   1. #1595 removed `headers()` from the root layout so routes stop being
- *      forced dynamic (a real win: ~794 routes were dynamic-by-accident). The
+ *      forced dynamic. This also broke nonce-based CSP on static pages. The
  *      side effect is that Next now PRERENDERS every route it believes it can.
  *   2. `DATABASE_URL` / `DIRECT_URL` / `REDIS_URL` / `STRIPE_SECRET_KEY` were
  *      removed from the Vercel *Preview* scope, because V2 previews were
@@ -27,6 +27,9 @@
  *
  *     ⛔ NO ROUTE MAY TOUCH THE DATABASE AT BUILD TIME.
  *
+ * The root now awaits connection() for nonce-based CSP. Keep this database
+ * guard too: page-local markers protect build-time queries independently.
+ *
  * WHY A MARKER AND NOT "NEXT WILL FIGURE IT OUT"
  * ──────────────────────────────────────────────
  * Next bails out of prerendering when it sees a dynamic request API
@@ -43,8 +46,6 @@
  * Do NOT:
  *   - restore `DATABASE_URL` to the Preview scope (that re-opens previews
  *     writing to production data),
- *   - re-add `headers()` to the root layout (that re-opens the 794-dynamic
- *     perf problem),
  *   - or set a fake/dummy `DATABASE_URL` for builds (that hides the whole
  *     class of bug rather than fixing it).
  */

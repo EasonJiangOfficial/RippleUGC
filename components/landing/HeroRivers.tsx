@@ -147,7 +147,7 @@ export function HeroRivers() {
   return (
     <section
       data-landing-hero=""
-      className="relative isolate h-[100svh] min-h-[560px] w-full overflow-hidden bg-[#020a1a]"
+      className="relative isolate h-[100vh] supports-[height:1svh]:h-[100svh] min-h-[560px] w-full overflow-hidden bg-[#020a1a]"
       aria-labelledby="hero-heading"
     >
       {/* ── The rivers, in the DOM ───────────────────────────────── */}
