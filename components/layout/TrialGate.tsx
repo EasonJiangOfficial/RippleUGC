@@ -58,8 +58,8 @@ function TrialGateContent({
   /**
    * ⛔ THE EDITOR WORKSPACE IS NEVER TRIAL-GATED.
    *
-   * `POST /api/auth/register` mints the 7-day MAX creator trial for EVERY new
-   * account, with no branch on the arrival path — including one created from
+   * Historically, `POST /api/auth/register` minted a MAX trial for every new
+   * account, including one created from
    * /editors → /become-editor. Seven days later `needsDecision` flips and this
    * gate redirected every /editor/** route to /pricing/decide, on every
    * navigation: an approved editor holding claimed jobs could not deliver them

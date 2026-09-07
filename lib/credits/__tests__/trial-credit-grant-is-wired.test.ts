@@ -118,21 +118,22 @@ describe("TRIAL_CREDIT_GRANT — derived, and WIRED", () => {
     expect(read("lib", "credits", "index.ts")).toMatch(/grantTrialCredits/);
   });
 
-  it("IS granted at registration — the 2026-08-13 block is gone", () => {
-    const register = read("app", "api", "auth", "register", "route.ts");
-    // The old block's headline. Its removal is the point.
-    expect(register).not.toMatch(/NO CREDIT GRANT HERE/);
-    expect(register).toMatch(/^import \{ grantTrialCredits \} from "@\/lib\/credits";$/m);
-    expect(register).toMatch(/await grantTrialCredits\(userId\)/);
+  it("waits for explicit trial acceptance instead of funding signup", () => {
+    for (const source of [read("app", "api", "auth", "register", "route.ts"), read("lib", "auth.ts")]) {
+      expect(source).not.toMatch(/grantTrialCredits/);
+      expect(source).toMatch(/plan: "FREE"/);
+      expect(source).toMatch(/trialEndsAt: null/);
+    }
+    const claim = read("app", "api", "pricing", "decision", "trial", "route.ts");
+    expect(claim).toMatch(/postCreditEntryInTx/);
+    expect(claim).toMatch(/amountCredits: TRIAL_CREDIT_GRANT/);
   });
 
-  it("is granted from EVERY path that starts a trial, not just registration", () => {
+  it("legacy grant remains wired to operator restoration and migration paths", () => {
     // ⛔ A trial that starts anywhere else and is NOT funded is a creator on a
     // MAX entitlement with no money in it, refused on their first edit. Each
     // of these files stamps a fresh `User.trialEndsAt`.
     for (const parts of [
-      ["app", "api", "auth", "register", "route.ts"], // email registration
-      ["lib", "auth.ts"], // Google first sign-in
       ["app", "api", "admin", "route.ts"], // the operator trialDays control
       ["lib", "connected-account", "trial-restore.ts"], // admin false-positive undo
       ["scripts", "migrate-pre-v2-users-to-trial.ts"], // the V1 migration sweep
