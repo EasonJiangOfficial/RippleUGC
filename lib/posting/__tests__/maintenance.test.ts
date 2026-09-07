@@ -289,7 +289,7 @@ describe("worker publish processor (source pin)", () => {
   it("RETURNS rather than throwing, so BullMQ attempts are not burned", () => {
     const guard = worker.slice(
       worker.indexOf("if (isPostingPaused()) {"),
-      worker.indexOf("if (isPostingPaused()) {") + 400,
+      worker.indexOf("\n    }", worker.indexOf("if (isPostingPaused()) {")) + 6,
     );
     expect(guard).toContain("return;");
     expect(guard).not.toContain("throw");
@@ -306,7 +306,7 @@ describe("worker publish processor (source pin)", () => {
   it("never marks a row FAILED or CANCELLED in the guard", () => {
     const guard = worker.slice(
       worker.indexOf("if (isPostingPaused()) {"),
-      worker.indexOf("if (isPostingPaused()) {") + 400,
+      worker.indexOf("\n    }", worker.indexOf("if (isPostingPaused()) {")) + 6,
     );
     expect(guard).not.toContain('status: "FAILED"');
     expect(guard).not.toContain('status: "CANCELLED"');

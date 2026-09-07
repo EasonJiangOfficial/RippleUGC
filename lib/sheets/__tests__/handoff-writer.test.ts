@@ -11,6 +11,10 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+// The link contract uses an HTTPS app origin; sealed QA intentionally uses HTTP.
+// Stub only this pure URL source, never the safety preload or network transport.
+vi.mock("@/lib/email/app-url", () => ({ appUrl: () => "https://app.example.invalid" }));
+
 const db = vi.hoisted(() => ({
   scheduledPost: { findUnique: vi.fn(), updateMany: vi.fn() },
 }));
@@ -96,6 +100,8 @@ function appendCall(): [string, RequestInit] {
 
 const POST_ROW = {
   id: "post-1",
+  publishTransport: null,
+  publishHandoff: "SHEET_PENDING",
   description: "a caption",
   hashtags: "#a #b",
   scheduledAt: new Date("2026-08-02T09:00:00.000Z"),
@@ -364,7 +370,7 @@ describe("writeScheduledPostToHandoffSheet — the happy path", () => {
     expect(at("slot_utc")).toBe("2026-08-02T09:00:00.000Z");
 
     expect(db.scheduledPost.updateMany).toHaveBeenCalledWith({
-      where: { id: "post-1", publishHandoff: "SHEET_PENDING" },
+      where: { id: "post-1", publishHandoff: "SHEET_PENDING", publishTransport: null },
       data: { publishHandoff: "SHEET_WRITTEN", publishHandoffAt: NOW },
     });
   });
@@ -888,5 +894,22 @@ describe("utcToEtCells / etCellsToUtc — real IANA conversion, not fixed-offset
     expect(etCellsToUtc("2026-08-02", "5:00")).toBeNull();
     expect(etCellsToUtc("2026-08-02", "25:00")).toBeNull();
     expect(etCellsToUtc("not a date", "05:00")).toBeNull();
+  });
+});
+
+
+describe("non-legacy transport never reaches Google", () => {
+  it.each(["SWELLO", "UNKNOWN", undefined])("refuses %s before token mint or append", async (publishTransport) => {
+    configure(FULL_ENV);
+    db.scheduledPost.findUnique.mockResolvedValue({ ...POST_ROW, publishTransport });
+    expect(await writeScheduledPostToHandoffSheet("post-1", NOW)).toMatchObject({ ok: false, kind: "POST_UNAVAILABLE" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
+  });
+  it("requires a durable Sheet marker before any external mutation", async () => {
+    configure(FULL_ENV);
+    db.scheduledPost.findUnique.mockResolvedValue({ ...POST_ROW, publishHandoff: null });
+    expect(await writeScheduledPostToHandoffSheet("post-1", NOW)).toMatchObject({ ok: false, kind: "POST_UNAVAILABLE" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * lib/sheets/handoff-writeback.ts — THE RETURN LEG OF THE STAFF-SHEET HANDOFF.
  *
@@ -452,7 +453,7 @@ export async function syncStaffPublishedHandoffs(
   // conditionally (or read a per-tick set) is exactly the bug this closes.
   await checkUntrackedPublishedPosts(now);
 
-  const writtenWhere = { publishHandoff: "SHEET_WRITTEN" as const };
+  const writtenWhere = { publishHandoff: "SHEET_WRITTEN" as const, publishTransport: null };
 
   // ═══ A POST THE CREATOR CALLED OFF IS NOT WAITING ON STAFF ═══════════════
   // (2026-09-05, boosted-writeback-04.) Nothing in the repo ever writes
@@ -683,6 +684,8 @@ async function settleOneStaffPublishedPost(
   | { settled: true; untracked: { platform: string; reason: string }[] }
   | { settled: false; reason: string }
 > {
+  const owner = await prisma.scheduledPost.findUnique({ where: { id: post.id }, select: { publishTransport: true, publishHandoff: true } });
+  if (!owner || (!isLegacyPublishTransport(owner) || owner.publishHandoff !== "SHEET_WRITTEN")) return { settled: false, reason: "Post belongs to another publishing transport." };
   if (row.postLink.trim().length === 0) {
     // Unreachable — the caller checked. Kept so a blank post_link can never
     // fall through to a settle if this function is ever called from elsewhere.
@@ -723,39 +726,47 @@ async function settleOneStaffPublishedPost(
   const assigned = assignStaffPostUrls(targets, parseStaffPostUrls(row.postLink));
 
   // ── 1. The targets. Same columns the worker's success path writes. ────────
-  const claimed: { target: WritebackTarget; url: ParsedStaffPostUrl | undefined }[] = [];
-  for (const target of targets) {
-    if (target.status !== "SCHEDULED") continue;
-    const url = assigned.get(target.id);
-    const claim = await prisma.postTarget.updateMany({
-      // THE PER-TARGET IDEMPOTENCY KEY. A target another tick already published
-      // matches nothing, so nothing downstream of this claim runs for it.
-      where: { id: target.id, status: "SCHEDULED" },
-      data: {
-        status: "PUBLISHED",
-        publishedAt,
-        // `providerPostId` stays NULL on purpose, and it is load-bearing TWICE.
-        // (a) The stuck-PUBLISHING recovery sweep resolves rows by asking
-        //     Post-for-Me about that id; a fabricated one sends it looking for a
-        //     post PFM has never heard of.
-        // (b) `scripts/backfill-platform-post-mints.ts` selects
-        //     `providerPostId: { not: null }`, so a NULL keeps every row this
-        //     sweep settles OUT of the one operator tool that would otherwise
-        //     mint a PlatformPost straight from `PostTarget.platformPostId` —
-        //     which for Instagram is a SHORTCODE. Writeback mints IG itself
-        //     (see MINTABLE_PLATFORMS); the backfill script must not mint a
-        //     second row from this same shortcode.
-        ...(url?.platformPostId ? { platformPostId: url.platformPostId } : {}),
-      },
-    });
-    if (claim.count > 0) claimed.push({ target, url });
-  }
+  const claimed = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "ScheduledPost" WHERE "id" = ${post.id} FOR UPDATE`;
+    const fresh = await tx.scheduledPost.findUnique({ where: { id: post.id }, select: { publishTransport: true, publishHandoff: true } });
+    if (!fresh || !isLegacyPublishTransport(fresh) || fresh.publishHandoff !== "SHEET_WRITTEN") return null;
+    const claimed: { target: WritebackTarget; url: ParsedStaffPostUrl | undefined }[] = [];
+    for (const target of targets) {
+      if (target.status !== "SCHEDULED") continue;
+      const url = assigned.get(target.id);
+      const claim = await tx.postTarget.updateMany({
+        // THE PER-TARGET IDEMPOTENCY KEY. A target another tick already published
+        // matches nothing, so nothing downstream of this claim runs for it.
+        where: { id: target.id, status: "SCHEDULED", scheduledPost: { publishTransport: null, publishHandoff: "SHEET_WRITTEN" } },
+        data: {
+          status: "PUBLISHED",
+          publishedAt,
+          // `providerPostId` stays NULL on purpose, and it is load-bearing TWICE.
+          // (a) The stuck-PUBLISHING recovery sweep resolves rows by asking
+          //     Post-for-Me about that id; a fabricated one sends it looking for a
+          //     post PFM has never heard of.
+          // (b) `scripts/backfill-platform-post-mints.ts` selects
+          //     `providerPostId: { not: null }`, so a NULL keeps every row this
+          //     sweep settles OUT of the one operator tool that would otherwise
+          //     mint a PlatformPost straight from `PostTarget.platformPostId` —
+          //     which for Instagram is a SHORTCODE. Writeback mints IG itself
+          //     (see MINTABLE_PLATFORMS); the backfill script must not mint a
+          //     second row from this same shortcode.
+          ...(url?.platformPostId ? { platformPostId: url.platformPostId } : {}),
+        },
+      });
+      if (claim.count > 0) claimed.push({ target, url });
+    }
+
+    return claimed;
+  }, { maxWait: 5_000, timeout: 10_000 });
+  if (claimed === null) return { settled: false, reason: "Post publishing ownership changed before settlement." };
 
   // Recount rather than trust the loop: a target may already have been
   // PUBLISHED by an earlier (crashed) pass, and a post whose every target is
   // CANCELLED must not be declared published on the strength of a sheet cell.
   const publishedTargets = await prisma.postTarget.count({
-    where: { scheduledPostId: post.id, status: "PUBLISHED" },
+    where: { scheduledPostId: post.id, status: "PUBLISHED", scheduledPost: { publishTransport: null } },
   });
   if (publishedTargets === 0) {
     return {
@@ -799,6 +810,7 @@ async function settleOneStaffPublishedPost(
   const toMint = await prisma.postTarget.findMany({
     where: {
       scheduledPostId: post.id,
+      scheduledPost: { publishTransport: null },
       status: "PUBLISHED",
       platformPostId: { not: null },
       platformPost: { is: null },
@@ -904,7 +916,7 @@ async function settleOneStaffPublishedPost(
   // crash after flipping it first would strand a half-settled post in a state
   // no sweep looks at — the exact failure this whole module exists to end.
   await prisma.scheduledPost.updateMany({
-    where: { id: post.id, publishHandoff: "SHEET_WRITTEN" },
+    where: { id: post.id, publishHandoff: "SHEET_WRITTEN", publishTransport: null },
     data: { publishHandoff: "SHEET_PUBLISHED" },
   });
 
@@ -1066,7 +1078,7 @@ async function checkUntrackedPublishedPosts(now: number): Promise<void> {
       status: "PUBLISHED",
       platformPost: { is: null },
       connectedAccount: { platform: { in: [...MINTABLE_PLATFORMS] as Platform[] } },
-      scheduledPost: { publishHandoff: "SHEET_PUBLISHED" as const },
+      scheduledPost: { publishHandoff: "SHEET_PUBLISHED" as const, publishTransport: null },
     },
     take: UNTRACKED_CHECK_LIMIT,
     select: { scheduledPostId: true, connectedAccount: { select: { platform: true } } },
@@ -1129,6 +1141,7 @@ async function alertWritebackOverdue(
       // count did not include.
       where: {
         publishHandoff: "SHEET_WRITTEN",
+        publishTransport: null,
         status: { in: [...SETTLEABLE_POST_STATUS_LIST] },
         scheduledAt: { lte: new Date(now - WRITEBACK_OVERDUE_MS) },
       },

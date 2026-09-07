@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * Shared scheduling layer — the "THIS POST WILL PUBLISH" chokepoint.
  *
@@ -185,6 +186,15 @@ export async function enqueueScheduledPublish(
   args: EnqueueScheduledPublishArgs,
 ): Promise<EnqueuedPublishJob> {
   const { postId, scheduledAt, intent, afterEnqueue } = args;
+  const owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true } });
+  if (owner === null) {
+    // Creation may already have paid before this post was deleted. Preserve
+    // legacy missing-post compensation without creating a new debit.
+    const destination = await resolvePublishDestination(intent);
+    await refundUnplaceableScheduledPost(intent, postId, destination);
+    throw new Error("Post was removed before publishing could be enqueued.");
+  }
+  if (!owner || !isLegacyPublishTransport(owner)) throw new LegacyTransportRefusal();
 
   // ⛳ ONE RESOLUTION — IT DECIDES THE RAIL *AND* THE PRICE.
   //
@@ -239,10 +249,11 @@ export async function enqueueScheduledPublish(
     // worker compares `job.id` against the row's stored `publishJobId` and
     // aborts on a mismatch.
     const jobId = `post-${postId}-${Date.now()}`;
-    await prisma.scheduledPost.update({
-      where: { id: postId },
+    const claim = await prisma.scheduledPost.updateMany({
+      where: { id: postId, publishTransport: null },
       data: { publishJobId: jobId },
     });
+    if (claim.count !== 1) await refuseLostLegacyClaim(postId);
 
     const delayMs = Math.max(0, scheduledAt.getTime() - Date.now());
     await postQueue.add(
@@ -267,7 +278,7 @@ export async function enqueueScheduledPublish(
   } catch (err) {
     // Compensate, then rethrow UNCHANGED so every existing caller's catch sees
     // exactly the error it saw before. The refund never throws.
-    await refundUnplaceableScheduledPost(intent, postId, destination);
+    if (!(err instanceof LegacyTransportRefusal)) await refundUnplaceableScheduledPost(intent, postId, destination);
     throw err;
   }
 }
@@ -314,10 +325,11 @@ async function handOffToExternalSheet(args: {
   // `SHEET_HANDOFF_CLAIM_DATA` (./destination.ts) is the ONE place the three
   // columns of that marker are written down — shared with the four job-minting
   // paths that also have to be able to say "a human owns this post".
-  await prisma.scheduledPost.update({
-    where: { id: postId },
+  const claim = await prisma.scheduledPost.updateMany({
+    where: { id: postId, publishTransport: null },
     data: { ...SHEET_HANDOFF_CLAIM_DATA },
   });
+  if (claim.count !== 1) await refuseLostLegacyClaim(postId);
 
   // (2) The Sheet row. Structured result, never a throw, so the failure kind
   // survives to the error below instead of being flattened to a message.
@@ -340,4 +352,23 @@ async function handOffToExternalSheet(args: {
   };
   if (afterEnqueue) await afterEnqueue(job);
   return job;
+}
+
+class LegacyTransportRefusal extends Error {
+  constructor() { super("Post no longer belongs to legacy publishing."); this.name = "LegacyTransportRefusal"; }
+}
+
+/** A missing legacy post is refundable; a new/unknown owner is not. */
+async function refuseLostLegacyClaim(postId: string): Promise<never> {
+  let owner;
+  try {
+    owner = await prisma.scheduledPost.findUnique({
+      where: { id: postId }, select: { publishTransport: true },
+    });
+  } catch {
+    // An unreadable row is never proof that its funds are free to refund.
+    throw new LegacyTransportRefusal();
+  }
+  if (owner === null) throw new Error("Post was removed before publishing could be enqueued.");
+  throw new LegacyTransportRefusal();
 }

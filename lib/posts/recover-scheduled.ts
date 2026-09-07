@@ -266,6 +266,7 @@ export async function reEnqueueScheduledPublish(opts: {
       id: postId,
       status: "SCHEDULED",
       publishJobId: expectedPublishJobId,
+      publishTransport: null,
     },
     data: { publishJobId: newJobId },
   });

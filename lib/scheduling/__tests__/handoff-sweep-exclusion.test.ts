@@ -44,6 +44,7 @@ interface FakeRow {
   videoId: string | null;
   targetCount: number;
   publishHandoff: "SHEET_PENDING" | "SHEET_WRITTEN" | null;
+  publishTransport: string | null;
   campaignId: string | null;
   ultraScriptDroppedAt: Date | null;
   script: string | null;
@@ -229,6 +230,7 @@ function row(over: Partial<FakeRow> & { id: string }): FakeRow {
     videoId: `vid-${over.id}`,
     targetCount: 1,
     publishHandoff: null,
+    publishTransport: null,
     campaignId: null,
     ultraScriptDroppedAt: null,
     script: null,
@@ -283,6 +285,15 @@ beforeEach(() => {
       return { count: hits.length };
     },
   );
+});
+
+describe("recovery excludes all non-null stored transports", () => {
+  it("queues only legacy rows even with no Sheet marker on Swello rows", async () => {
+    seed([row({ id: "legacy" }), row({ id: "swello", publishTransport: "SWELLO" }), row({ id: "unknown", publishTransport: "FUTURE" })]);
+    const result = await recoverOverdueScheduledPosts(NOW);
+    expect(result.recoveredIds).toEqual(["legacy"]);
+    expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("recovery sweep vs. the V2 staff-Sheet handoff", () => {
@@ -369,12 +380,12 @@ describe("recovery sweep vs. the V2 staff-Sheet handoff", () => {
     expect(queue.add).toHaveBeenCalledTimes(3);
   });
 
-  it("the shared fragment is exactly `publishHandoff: null` — nothing broader", async () => {
+  it("the shared fragment selects only unclaimed legacy transport rows", async () => {
     // Guards against someone "simplifying" it to e.g. `{ publishHandoff: { not:
     // 'SHEET_WRITTEN' } }`, which would let SHEET_PENDING rows publish — the
     // precise set of rows that are handed off but not yet in the Sheet, i.e.
     // the ones no human knows about.
-    expect(NOT_HANDED_OFF_WHERE).toEqual({ publishHandoff: null });
+    expect(NOT_HANDED_OFF_WHERE).toEqual({ publishHandoff: null, publishTransport: null });
     expect(Object.isFrozen(NOT_HANDED_OFF_WHERE)).toBe(true);
   });
 });

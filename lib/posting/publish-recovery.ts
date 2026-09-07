@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * Stuck-PUBLISHING recovery — the per-row settlement logic behind
  * worker/index.ts's recovery sweep cron. Extracted out of worker/index.ts
@@ -228,6 +229,7 @@ export async function findStuckPublishingTargetsWithProviderId(
   return prisma.postTarget.findMany({
     where: {
       status: "PUBLISHING",
+      scheduledPost: { publishTransport: null },
       providerPostId: { not: null },
       updatedAt: { lt: new Date(now - STUCK_TARGET_QUIET_MS) },
     },
@@ -279,6 +281,8 @@ export async function recoverStuckPublishingTarget(
   now: number = Date.now(),
 ): Promise<"published" | "failed" | "pending" | "error"> {
   try {
+    const owner = await prisma.scheduledPost.findUnique({ where: { id: t.scheduledPostId }, select: { publishTransport: true } });
+    if (!owner || !isLegacyPublishTransport(owner)) return "error";
     // Pass providerAccountId so a BATCHED post (N targets share one
     // providerPostId) resolves THIS target's result by social_account_id.
     const result = await getPostForMePublishStatus(
@@ -296,7 +300,7 @@ export async function recoverStuckPublishingTarget(
       // verify-before-retry warning: we never got a confirmation either way,
       // so a blind retry is the one thing that could double-post.
       const claim = await prisma.postTarget.updateMany({
-        where: { id: t.id, status: "PUBLISHING" },
+        where: { id: t.id, status: "PUBLISHING", scheduledPost: { publishTransport: null } },
         data: { status: "FAILED" },
       });
       if (claim.count === 0) return "error";
@@ -327,7 +331,7 @@ export async function recoverStuckPublishingTarget(
       // ticks can't both write the same row.
       const publishedAt = new Date();
       const claim = await prisma.postTarget.updateMany({
-        where: { id: t.id, status: "PUBLISHING" },
+        where: { id: t.id, status: "PUBLISHING", scheduledPost: { publishTransport: null } },
         data: {
           status: "PUBLISHED",
           platformPostId: result.platformPostId,
@@ -375,7 +379,7 @@ export async function recoverStuckPublishingTarget(
 
     // status === "failed"
     const claim = await prisma.postTarget.updateMany({
-      where: { id: t.id, status: "PUBLISHING" },
+      where: { id: t.id, status: "PUBLISHING", scheduledPost: { publishTransport: null } },
       data: { status: "FAILED" },
     });
     if (claim.count === 0) return "error";
@@ -439,6 +443,7 @@ export async function recoverStuckPublishingTargetsWithoutProviderId(
   const stuck = await prisma.postTarget.findMany({
     where: {
       status: "PUBLISHING",
+      scheduledPost: { publishTransport: null },
       providerPostId: null,
       // The TARGET's own updatedAt, with NO lower bound — see
       // {@link STUCK_TARGET_QUIET_MS} for why the old
@@ -468,7 +473,7 @@ export async function recoverStuckPublishingTargetsWithoutProviderId(
     // Atomic claim — only flip from PUBLISHING *and* still-null providerPostId
     // so a worker that just recorded an id (and is mid-POST) is never reverted.
     const claim = await prisma.postTarget.updateMany({
-      where: { id: t.id, status: "PUBLISHING", providerPostId: null },
+      where: { id: t.id, status: "PUBLISHING", providerPostId: null, scheduledPost: { publishTransport: null } },
       data: { status: "FAILED" },
     });
     if (claim.count === 0) continue;
@@ -606,7 +611,7 @@ export async function recoverScheduledTargetsUnderSettledParent(
       // The target's own quiet clock — same reasoning as the sweeps above:
       // the parent's updatedAt is not a fact about this row.
       updatedAt: { lt: cutoff },
-      scheduledPost: { status: { in: [...SETTLED_PARENT_STATUSES] } },
+      scheduledPost: { publishTransport: null, status: { in: [...SETTLED_PARENT_STATUSES] } },
     },
     select: {
       id: true,
@@ -631,7 +636,7 @@ export async function recoverScheduledTargetsUnderSettledParent(
     // Atomic claim — only flip from SCHEDULED, so a publish job that has just
     // picked this target up is never clobbered.
     const claim = await prisma.postTarget.updateMany({
-      where: { id: t.id, status: "SCHEDULED" },
+      where: { id: t.id, status: "SCHEDULED", scheduledPost: { publishTransport: null } },
       data: { status: nextStatus },
     });
     if (claim.count === 0) continue;

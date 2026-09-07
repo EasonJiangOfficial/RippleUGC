@@ -1,0 +1,56 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const m = vi.hoisted(() => ({ read: vi.fn(), claim: vi.fn(), charge: vi.fn(), refund: vi.fn(), queue: vi.fn(), reminder: vi.fn(), sheet: vi.fn(), resolve: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: { scheduledPost: { findUnique: m.read, updateMany: m.claim } } }));
+vi.mock("@/lib/queue", () => ({ postQueue: { add: m.queue }, enqueuePostReminder: m.reminder }));
+vi.mock("../hooks", () => ({ recordScheduledPostPublishable: m.charge, refundUnplaceableScheduledPost: m.refund }));
+vi.mock("../destination", () => ({ resolvePublishDestination: m.resolve, SHEET_HANDOFF_CLAIM_DATA: { publishHandoff: "SHEET_PENDING", publishJobId: null } }));
+vi.mock("@/lib/sheets/handoff-writer", () => ({ writeScheduledPostToHandoffSheet: m.sheet }));
+import { enqueueScheduledPublish } from "../enqueue";
+const input = { postId: "post-1", scheduledAt: new Date(Date.now() + 3600000), intent: { origin: "CREATOR_API" as const, userId: "u1", campaignId: "c1", hasVideo: true, hasTargets: true, willPublish: true, plan: "PRO" as const } };
+beforeEach(() => { vi.resetAllMocks(); m.read.mockResolvedValue({ publishTransport: null }); m.claim.mockResolvedValue({ count: 1 }); m.resolve.mockResolvedValue("PUBLISH_QUEUE"); m.sheet.mockResolvedValue({ ok: true }); });
+describe("enqueue stored ownership before financial and delivery effects", () => {
+  it.each(["SWELLO", "UNKNOWN", undefined])("refuses %s before debit, refund or either legacy rail", async (publishTransport) => {
+    m.read.mockResolvedValue({ publishTransport });
+    await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);
+    for (const fn of [m.charge, m.refund, m.claim, m.resolve, m.queue, m.reminder, m.sheet]) expect(fn).not.toHaveBeenCalled();
+  });
+  it.each(["PUBLISH_QUEUE", "EXTERNAL_SHEET"])("lost %s marker CAS sends nothing and never refunds the new owner", async (destination) => {
+    m.resolve.mockResolvedValue(destination); m.claim.mockResolvedValue({ count: 0 });
+    await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);
+    expect(m.claim.mock.calls[0][0].where).toEqual({ id: "post-1", publishTransport: null });
+    for (const fn of [m.refund, m.queue, m.reminder, m.sheet]) expect(fn).not.toHaveBeenCalled();
+  });
+  it("does not infer deletion from an invalid undefined read result", async () => {
+    m.read.mockResolvedValue(undefined);
+    await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);
+    expect(m.charge).not.toHaveBeenCalled();
+    expect(m.refund).not.toHaveBeenCalled();
+  });
+  it("keeps existing compensation for a post deleted before enqueue", async () => {
+    m.read.mockResolvedValue(null);
+    await expect(enqueueScheduledPublish(input)).rejects.toThrow(/removed/);
+    expect(m.charge).not.toHaveBeenCalled();
+    expect(m.refund).toHaveBeenCalledOnce();
+    expect(m.queue).not.toHaveBeenCalled();
+  });
+  it("compensates a positively missing post after a lost CAS", async () => {
+    m.read.mockResolvedValueOnce({ publishTransport: null }).mockResolvedValueOnce(null);
+    m.claim.mockResolvedValue({ count: 0 });
+    await expect(enqueueScheduledPublish(input)).rejects.toThrow(/removed/);
+    expect(m.refund).toHaveBeenCalledOnce();
+    expect(m.queue).not.toHaveBeenCalled();
+  });
+  it("never treats an unreadable lost-CAS owner as permission to refund", async () => {
+    m.read.mockResolvedValueOnce({ publishTransport: null }).mockRejectedValueOnce(new Error("DB unavailable"));
+    m.claim.mockResolvedValue({ count: 0 });
+    await expect(enqueueScheduledPublish(input)).rejects.toThrow(/legacy publishing/);
+    expect(m.refund).not.toHaveBeenCalled();
+  });
+  it.each(["PUBLISH_QUEUE", "EXTERNAL_SHEET"])("explicit null retains %s", async (destination) => {
+    m.resolve.mockResolvedValue(destination);
+    await expect(enqueueScheduledPublish(input)).resolves.toMatchObject({ destination });
+    expect(m.charge).toHaveBeenCalledOnce();
+    expect(m.queue).toHaveBeenCalledTimes(destination === "PUBLISH_QUEUE" ? 1 : 0);
+    expect(m.sheet).toHaveBeenCalledTimes(destination === "EXTERNAL_SHEET" ? 1 : 0);
+  });
+});

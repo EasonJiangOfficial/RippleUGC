@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 /**
  * lib/sheets/handoff-writer.ts — WRITE ONE SCHEDULED POST INTO THE STAFF SHEET.
  *
@@ -939,7 +940,7 @@ export async function confirmHandoffSheetRow(
   now: Date,
 ): Promise<number> {
   const claimed = await prisma.scheduledPost.updateMany({
-    where: { id: postId, publishHandoff: "SHEET_PENDING" },
+    where: { id: postId, publishHandoff: "SHEET_PENDING", publishTransport: null },
     data: { publishHandoff: "SHEET_WRITTEN", publishHandoffAt: now },
   });
   return claimed.count;
@@ -1262,11 +1263,11 @@ export async function appendScheduledPostRow(args: {
   } catch (err) {
     return dbUnavailable(postId, "reading the post to hand off", err);
   }
-  if (!post) {
+  if (!post || !isLegacySheetOwner(post)) {
     return {
       ok: false,
       kind: "POST_UNAVAILABLE",
-      error: `Scheduled post ${postId} no longer exists — nothing to hand off.`,
+      error: `Scheduled post ${postId} is unavailable to the legacy Sheet — nothing to hand off.`,
     };
   }
 
@@ -1382,6 +1383,8 @@ interface HandoffTargetRow {
 }
 
 interface PostForHandoff {
+  publishTransport: string | null;
+  publishHandoff: string | null;
   id: string;
   description: string;
   hashtags: string | null;
@@ -1403,6 +1406,8 @@ function readPostForHandoff(postId: string): Promise<PostForHandoff | null> {
   return prisma.scheduledPost.findUnique({
     where: { id: postId },
     select: {
+      publishTransport: true,
+      publishHandoff: true,
       id: true,
       description: true,
       hashtags: true,
@@ -1620,6 +1625,10 @@ export async function retractHandoffSheetRowsForPost(
   postId: string,
   reason: string,
 ): Promise<HandoffRetractionResult> {
+  let owner;
+  try { owner = await prisma.scheduledPost.findUnique({ where: { id: postId }, select: { publishTransport: true, publishHandoff: true } }); }
+  catch (err) { return dbUnavailable(postId, "checking publishing ownership", err); }
+  if (!owner || !isLegacySheetOwner(owner)) return { ok: false, kind: "POST_UNAVAILABLE", error: "Post is unavailable to the legacy handoff transport." };
   const config = getHandoffSheetConfig();
   if (!config.configured) {
     return {
@@ -1837,11 +1846,11 @@ export async function syncHandoffSheetRowContent(
   } catch (err) {
     return dbUnavailable(postId, "reading the post to re-sync", err);
   }
-  if (!post) {
+  if (!post || !isLegacySheetOwner(post)) {
     return {
       ok: false,
       kind: "POST_UNAVAILABLE",
-      error: `Scheduled post ${postId} no longer exists — nothing to re-sync.`,
+      error: `Scheduled post ${postId} is unavailable to the legacy Sheet — nothing to re-sync.`,
     };
   }
 
@@ -1914,4 +1923,10 @@ export async function syncHandoffSheetRowContent(
   }
 
   return { ok: true, updated, conflicted };
+}
+
+/** A durable Sheet marker prevents a new transport taking ownership between
+ * this read and HTTP. Never hold a DB transaction across Google requests. */
+function isLegacySheetOwner(post: { publishTransport: string | null; publishHandoff: string | null }): boolean {
+  return isLegacyPublishTransport(post) && ["SHEET_PENDING", "SHEET_WRITTEN", "SHEET_PUBLISHED"].includes(post.publishHandoff ?? "");
 }

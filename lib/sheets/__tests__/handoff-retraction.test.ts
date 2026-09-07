@@ -74,6 +74,8 @@ const NEW_SLOT = new Date("2026-08-03T09:00:00.000Z");
 function postRow(scheduledAt: Date) {
   return {
     id: "post-1",
+    publishTransport: null,
+    publishHandoff: "SHEET_PENDING",
     description: "a caption",
     hashtags: "#a #b",
     scheduledAt,
@@ -640,7 +642,7 @@ describe("the delete path under concurrency", () => {
     await retractHandoffSheetRowsForPost("post-1", "deleted.");
 
     expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
-    expect(db.scheduledPost.findUnique).not.toHaveBeenCalled();
+    expect(db.scheduledPost.findUnique).toHaveBeenCalledWith({ where: { id: "post-1" }, select: { publishTransport: true, publishHandoff: true } });
   });
 
   it("resolves the tab's gid from the API and never hardcodes one", async () => {
@@ -666,5 +668,15 @@ describe("the delete path under concurrency", () => {
 
     expect(sheet.calls.gidLookups).toBe(1);
     expect(survivingPostIds()).toEqual([]);
+  });
+});
+
+
+describe("retraction does not mutate another transport", () => {
+  it.each(["SWELLO", "UNKNOWN", undefined])("refuses %s before any Google read or delete", async (publishTransport) => {
+    db.scheduledPost.findUnique.mockResolvedValue({ ...postRow(SLOT), publishTransport });
+    expect(await retractHandoffSheetRowsForPost("post-1", "synthetic")).toMatchObject({ ok: false, kind: "POST_UNAVAILABLE" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
   });
 });

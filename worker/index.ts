@@ -1,3 +1,4 @@
+import { isLegacyPublishTransport } from "@/lib/swello/publish-transport";
 import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/trial-end-reminder";
 /**
  * BullMQ worker — runs as a separate Node process alongside Next.js.
@@ -618,6 +619,12 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       return;
     }
 
+    // Stored ownership wins even for an old queued retry and with rollout disabled.
+    const transportOwner = await prisma.scheduledPost.findUnique({
+      where: { id: scheduledPostId }, select: { publishTransport: true },
+    });
+    if (!transportOwner || !isLegacyPublishTransport(transportOwner)) return;
+
     // SINGLE-TARGET RETRY job ("Post again" / email retry link). Runs the exact
     // same guarded engine as before, but here in the worker (no Vercel 300s cap)
     // instead of inline in the HTTP request — which was timing out and stranding
@@ -994,6 +1001,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       where: {
         id: scheduledPostId,
         publishJobId: post.publishJobId,
+        publishTransport: null,
         status: { in: ["SCHEDULED", "PUBLISHING"] },
         // ⛔ THE HOLD, RE-ASSERTED BY POSTGRES IN THE STATEMENT THAT CLAIMS THE
         // ROW. `editorHoldReason` above read a snapshot taken ~one round trip
@@ -1339,7 +1347,7 @@ const worker = !publishActive ? null : new Worker<PublishJobData>(
       const claimOutcome: TargetClaim = await prisma.$transaction(
         async (tx) => {
           const claim = await tx.postTarget.updateMany({
-            where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] } },
+            where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] }, scheduledPost: { publishTransport: null } },
             data: { status: "PUBLISHING" },
           });
           if (claim.count === 0) return { kind: "claim-lost" };

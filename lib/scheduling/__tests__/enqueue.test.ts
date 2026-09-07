@@ -22,7 +22,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const order = vi.hoisted(() => ({ calls: [] as string[] }));
 
 const db = vi.hoisted(() => ({
-  scheduledPost: { update: vi.fn() },
+  scheduledPost: { updateMany: vi.fn(), findUnique: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
@@ -100,15 +100,16 @@ const INTENT: ScheduleIntent = {
 beforeEach(() => {
   vi.clearAllMocks();
   order.calls.length = 0;
+  db.scheduledPost.findUnique.mockResolvedValue({ publishTransport: null });
   dest.resolve.mockReturnValue("PUBLISH_QUEUE");
   sheet.write.mockImplementation(async () => {
     order.calls.push("sheet.write");
     return { ok: true, updatedRange: "Scheduled!A7:J7" };
   });
   vi.spyOn(Date, "now").mockReturnValue(NOW);
-  db.scheduledPost.update.mockImplementation(async () => {
+  db.scheduledPost.updateMany.mockImplementation(async () => {
     order.calls.push("update");
-    return {};
+    return { count: 1 };
   });
   queue.add.mockImplementation(async () => {
     order.calls.push("queue.add");
@@ -134,9 +135,9 @@ describe("enqueueScheduledPublish — the collapsed enqueue sequence", () => {
     const expectedJobId = `post-post-1-${NOW}`;
     expect(result.jobId).toBe(expectedJobId);
 
-    expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
-    expect(db.scheduledPost.update.mock.calls[0][0]).toEqual({
-      where: { id: "post-1" },
+    expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.scheduledPost.updateMany.mock.calls[0][0]).toEqual({
+      where: { id: "post-1", publishTransport: null },
       data: { publishJobId: expectedJobId },
     });
 
@@ -197,7 +198,7 @@ describe("enqueueScheduledPublish — the collapsed enqueue sequence", () => {
 
     // The publish job WAS enqueued and the row WAS stamped — the caller's
     // rollback (nulling publishJobId) is what makes that job go stale.
-    expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
+    expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
     expect(queue.add).toHaveBeenCalledTimes(1);
   });
 
@@ -266,9 +267,9 @@ describe("enqueueScheduledPublish — EXTERNAL_SHEET handoff", () => {
       intent: INTENT,
     });
 
-    expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
-    expect(db.scheduledPost.update.mock.calls[0][0]).toEqual({
-      where: { id: "post-1" },
+    expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.scheduledPost.updateMany.mock.calls[0][0]).toEqual({
+      where: { id: "post-1", publishTransport: null },
       // `publishJobId: null` joined the marker when the four other job-minting
       // paths (brand approve / release / reschedule / managed dispatch) started
       // sharing this fragment: two of them can be acting on a row that ALREADY
@@ -361,8 +362,8 @@ describe("enqueueScheduledPublish — EXTERNAL_SHEET handoff", () => {
     // The marker is left EXACTLY as written — the recovery sweep's entire
     // selection predicate is `publishHandoff = SHEET_PENDING`, so a "helpful"
     // rollback here would delete the only handle anything has on this row.
-    expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
-    expect(db.scheduledPost.update.mock.calls[0][0].data).toEqual({
+    expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.scheduledPost.updateMany.mock.calls[0][0].data).toEqual({
       ...SHEET_HANDOFF_CLAIM_DATA,
     });
     expect(queue.add).not.toHaveBeenCalled();
@@ -390,8 +391,8 @@ describe("enqueueScheduledPublish — EXTERNAL_SHEET handoff", () => {
     ).rejects.toBeInstanceOf(ExternalSheetHandoffError);
 
     // ONE write, and it is the marker. No compensating second write.
-    expect(db.scheduledPost.update).toHaveBeenCalledTimes(1);
-    const writes = db.scheduledPost.update.mock.calls.map(
+    expect(db.scheduledPost.updateMany).toHaveBeenCalledTimes(1);
+    const writes = db.scheduledPost.updateMany.mock.calls.map(
       (c) => c[0].data as Record<string, unknown>,
     );
     expect(writes.some((d) => d.publishHandoff === null)).toBe(false);

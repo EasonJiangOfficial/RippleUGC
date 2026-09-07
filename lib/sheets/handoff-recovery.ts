@@ -149,6 +149,7 @@ const ALERT_SAMPLE_IDS = 20;
 function strandedWhereAt(now: number) {
   return {
     publishHandoff: "SHEET_PENDING" as const,
+    publishTransport: null,
     updatedAt: { lte: new Date(now - HANDOFF_STRANDED_ALERT_GRACE_MS) },
   };
 }
@@ -211,6 +212,7 @@ export async function recoverPendingSheetHandoffs(
   // `strandedWhereAt`, which is what actually makes that sentence true).
   const pendingWhere = {
     publishHandoff: "SHEET_PENDING" as const,
+    publishTransport: null,
     status: PLACEABLE_POST_STATUS,
     updatedAt: { lte: cutoff },
     // ⛔ NEVER PLACE A ROW FOR A TORN-DOWN DEAL (owner ruling 2026-09-06).
@@ -582,6 +584,7 @@ export interface ArchivedRetractionResult {
  * wants — and the four ordinary exits only retract when the creator drives them.
  */
 const ARCHIVED_HANDOFF_WHERE = {
+  publishTransport: null,
   publishHandoff: { in: ["SHEET_PENDING", "SHEET_WRITTEN"] as PublishHandoff[] },
   campaign: { archivedAt: { not: null } },
 } as const;
