@@ -15,6 +15,30 @@ status or authorize replaying old cutover steps. Preserve all destructive
 migration guards; the deferred warmup teardown remains deferred. Keep the
 repository's current QA safety preload when running checks.
 
+## Current creator trial rules (September 7, 2026)
+
+The Decide offer does **not** start the clock. Accepting a fresh offer starts a
+**seven-day MAX trial** and grants **30 credits once**: the allowance covers five
+video edits plus twenty platform posts. That allowance does not replace or extend
+the expiration date. Unused credits do not keep MAX trial access active.
+
+An already-running native trial keeps its existing end date and grant when the
+creator selects “Continue free trial”; acceptance does not restart it or top it
+up. The rollout uses `creatorTrialOfferAt`, `creatorTrialAcceptedAt`, and
+`creatorTrialCompletedAt`; an explicit paid-plan choice can end the trial early.
+Paid subscriptions remain billed unless separately changed through the billing
+flow. Public creator signup enrolls the offer; it does not grant trial credits
+or start the trial automatically.
+
+Verify the acceptance/continuation route and its persisted markers, the grant's
+idempotency, and expiration independently. A five-video allowance is a credit
+budget, **not a second rule that ends the trial on its own**. Capacity planning
+must include seven-day expirations; the historical “no clock” ruling below is
+superseded. Do not replay the old migration or email steps 12–17.
+
+Sources: `app/api/pricing/decision/trial/route.ts`,
+`lib/plan/creator-trial-rollout.ts`, and `lib/trial-duration.ts`.
+
 Historical first-deploy rule: order matters. Cutover is not part of the first deploy.
 
 Originally verified against **production** (`SELECT` on `_prisma_migrations`, via the repo-root
@@ -1366,7 +1390,10 @@ never truncate the list.
 11. **Set the credit-pack Stripe products/prices** (§4 — these don't exist in Stripe yet,
     this is more than an env var change) and their four env vars, and the two handoff-sheet
     vars, on Vercel and Scheduler-Poster.
-12. **Dry-run the legacy-user cutover** (read-only — this flag writes NOTHING):
+12. **Historical only — superseded legacy-user cutover. Do not execute steps 12–17.**
+    The commands and observations below record the earlier rollout; current trial
+    behavior is defined in “Current creator trial rules” above.
+    **Historical dry-run** (this flag wrote nothing):
     ```bash
     npx dotenv -e .env.local -- npx tsx scripts/migrate-pre-v2-users-to-trial.ts
     ```
@@ -1461,9 +1488,9 @@ Four ordering constraints, all of them load-bearing:
    right deck (14), and after pricing is live (15), so it does not describe prices
    `/pricing` is not yet showing.
 
-There is **no day-6–7 trial-end burst**. The trial is five videos, not a date. The daily
-`trial-end-alerts` cron that still keys on a `trialEndsAt` window is leftover clock code
-(see leftover notes); it must not be treated as a launch-night capacity event.
+The historical claim that there was no day-6–7 trial-end burst is **superseded**.
+Current fresh trials end seven days after acceptance. Include expiration-related
+work in capacity planning; a remaining five-video allowance does not extend access.
 
 ## 6. Pre-flight checklist (read-only)
 
