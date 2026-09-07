@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { inspect } from "node:util";
-import { SwelloClient } from "../client";
+import { SwelloClient, validateSwelloScheduleInput } from "../client";
 import { SwelloError, swelloRetryAfter } from "../errors";
 import { validateSwelloConfig } from "../config";
 
@@ -239,6 +239,16 @@ describe("complete pagination", () => {
 });
 
 describe("mutation certainty and no blind retries", () => {
+  it.each(["", "   ", "\n\t"])(
+    "rejects blank caption %j before HTTP",
+    async (caption) => {
+      const { client, fetcher } = setup(json(scheduled()));
+      await expect(
+        client.schedule({ ...scheduleInput, caption }, "key"),
+      ).rejects.toMatchObject({ kind: "INVALID_INPUT", outcome: "REFUSED" });
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
   it("sends the persisted idempotency key and client reference once", async () => {
     const { client, fetcher } = setup(json(scheduled()));
     expect(
@@ -471,4 +481,16 @@ it("bounds config and parses both Retry-After forms", () => {
     ),
   ).toBe(30000);
   expect(swelloRetryAfter("garbage")).toBeNull();
+});
+
+it("validates producer payloads without credentials or network and preserves caption whitespace", () => {
+  const value = { ...scheduleInput, caption: "  caption #tag  " };
+  expect(validateSwelloScheduleInput(value)).toEqual(value);
+  for (const invalid of [
+    { ...value, caption: " " },
+    { ...value, video_url: "http://media.example.test/v.mp4" },
+    { ...value, accounts: [287, 287] },
+    { ...value, cover_url: "https://media.example.test/cover.jpg" },
+  ])
+    expect(() => validateSwelloScheduleInput(invalid)).toThrow(SwelloError);
 });
