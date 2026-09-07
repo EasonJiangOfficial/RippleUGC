@@ -144,16 +144,12 @@ export const BOOSTED_CHANGE_FREEZE_MS = BOOSTED_MIN_LEAD_MS;
  * stayed charged and no path gave them back. That is the BLOCKER rubric line
  * exactly: a user stuck with no way forward and nothing true telling them.
  *
- * ⚠️ ONE CONSTANT, NOT TWO. The un-boost path already had this floor and called
- * it `UNBOOST_FROZEN_POST_GRACE_MS` — which is why an admin could un-boost a
- * campaign 25 h past a slot while its creator still could not cancel the very
- * post that was blocking it. The two rules answer the SAME question ("is a human
- * still plausibly holding this?") so they are now the same number, defined here
- * (the pure module both sides can import) and re-exported from
- * `lib/plan/boosted-campaign-billing.ts` under its old name.
+ * This 24-hour grace remains for campaign-wide unboost. Individual post
+ * changes now release strictly after the slot and require the route's fresh
+ * Sheet check. Do not apply that relaxation to a whole campaign.
  *
  * ⛔ THE CLOCK IS NOT THE WHOLE ANSWER, AND MUST NOT BE READ AS ONE. This says
- * "nobody is plausibly mid-post any more", never "nobody posted it". Whether
+ * "a manual change may be requested", never "nobody posted it". Whether
  * staff ANSWERED is a fact only the sheet's `post_link` column holds, and this
  * module is pure by contract (a `"use client"` planner imports it), so it cannot
  * ask. `app/api/posts/[id]/route.ts` asks — see `staffSheetAnswerForPost` — and
@@ -182,11 +178,9 @@ export const BOOSTED_FREEZE_GRACE_MS = 24 * 60 * 60 * 1000;
  * (`utcToEtCells` is still the right tool for TELLING the creator when the
  * freeze began — that is a wall-clock label, which is exactly what it makes.)
  *
- * A post whose time has JUST passed but has not published still reads as frozen:
- * `scheduledAt - now` is negative, which is inside the window. That is the
- * protective answer — staff are overdue on that row and may be posting it right
- * now — and it needs no special case. It stops being the right answer once the
- * slot is {@link BOOSTED_FREEZE_GRACE_MS} old; see that constant.
+ * Once the slot has passed, release the clock gate so the server can check
+ * whether staff actually posted. An unknown or answered Sheet still blocks
+ * the change there; the UI alone never authorizes a mutation.
  */
 export function boostedChangeFrozenFrom(
   post: { premiumRail: boolean; scheduledAt: Date | null },
@@ -198,10 +192,10 @@ export function boostedChangeFrozenFrom(
   if (post.scheduledAt.getTime() - now.getTime() >= BOOSTED_CHANGE_FREEZE_MS) {
     return null;
   }
-  // ⛳ THE FLOOR. Strictly GREATER, so `now == scheduledAt + grace` is still
-  // frozen and the un-boost sweep's `scheduledAt >= now - grace` prefilter —
-  // which INCLUDES that instant — cannot disagree with this at the boundary.
-  if (now.getTime() - post.scheduledAt.getTime() > BOOSTED_FREEZE_GRACE_MS) {
+  // Once the slot has passed the creator may request a change. The route
+  // still requires a fresh, confirmed unanswered Sheet read before mutation.
+  // Campaign-wide unboost retains its separate grace and safety checks.
+  if (now.getTime() > post.scheduledAt.getTime()) {
     return null;
   }
   return new Date(post.scheduledAt.getTime() - BOOSTED_CHANGE_FREEZE_MS);
@@ -252,4 +246,4 @@ export function boostedFreezeLockReason(
  * user-visible copy; a colon does the same job.
  */
 export const BOOSTED_FREEZE_LOCK_COPY =
-  "This boosted post goes live in under 3 hours, so our partner already has it: it can no longer be cancelled or deleted.";
+  "This boosted post is in its final 3-hour posting window. Our partner already has it, so changes are locked until the slot has passed.";
