@@ -1,3 +1,4 @@
+import { COMMUNITY_FUNDED_BRAND_ID } from "@/lib/plan-expiry";
 /**
  * GET /api/user/plan — returns current user's plan status and trial usage.
  * Also syncs plan from Stripe if the DB is out of date (e.g. missed webhook).
@@ -114,6 +115,7 @@ export async function GET(req: NextRequest) {
   const loyaltyUser = await prisma.user.findUnique({
     where: { id: userId! },
     select: {
+      creatorMemberships: { where: { brandId: COMMUNITY_FUNDED_BRAND_ID }, select: { brandId: true } },
       migratedFromV1At: true,
       createdAt: true,
       v2LoyaltyClaimedAt: true,

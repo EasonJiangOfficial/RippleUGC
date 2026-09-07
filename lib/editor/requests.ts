@@ -988,7 +988,7 @@ export async function createEditRequest(
         //  · `autoEditingEnabled` — editing-intake-02, checked below.
         select: {
           stripeSubscriptionId: true,
-          trialEndsAt: true,
+          creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true, trialEndsAt: true,
           plan: true,
           autoEditingEnabled: true,
         },
