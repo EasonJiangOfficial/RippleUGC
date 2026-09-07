@@ -2,6 +2,7 @@ import type { WorkerRole } from './roles';
 
 /** Finite active fleet roster; each schedule/name pair is checked against actual registrations. */
 export const CRON_REGISTRY = {
+  "swello-account-sync": { schedule: "*/5 * * * *", role: "housekeeping", maxGapMs: 900000 },
   "publish-stuck-recovery": {
     "schedule": "* * * * *",
     "role": "publish",

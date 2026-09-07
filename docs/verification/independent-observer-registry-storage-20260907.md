@@ -4,7 +4,7 @@ This follows the independently hosted worker heartbeat monitor in `cfabeb6f9`. T
 
 ## Behavior
 
-- The registry covers 59 job identities across 56 worker entrypoint scheduling sites plus the enrichment orphan sweep. Two sites have separate Scheduler/Inspiration identities. Every active registration must supply its registered name and exact cadence.
+- The registry covers 60 job identities across 57 worker entrypoint scheduling sites plus the enrichment orphan sweep. Two sites have separate Scheduler/Inspiration identities. Every active registration must supply its registered name and exact cadence.
 - Attempt, lock contention, lock error, body start, callback return and thrown error are distinct observations. A returned callback is not evidence that business work succeeded. Losing replicas cannot refresh completion. Same-millisecond failures remain failures until strictly later recovery evidence.
 - Fire-and-forget refresh delegates acquire their primary observation lock synchronously before yielding. Their outer callback returning cannot claim that their pending work finished.
 - Accepted registrations survive temporary Redis outages in a finite retry queue. A single unref'ed 60-second retry timer preserves the original registration time and creates no execution events. Observation hashes expire after 14 days, including hashes initialized by reads. Deliberately disabled publishing jobs have an explicit disabled observation.
@@ -24,6 +24,6 @@ Read-only production storage probes used the actual helper with freshly verified
 
 ## Integration and activation
 
-The separately delivered Swello cron adds `swello-account-sync`, schedule `*/5 * * * *`, housekeeping role, 900000 ms maximum gap. Integration must add this entry and update the inventory expectation to **60 identities / 57 worker entrypoint sites** before combining that registration with this strict wrapper.
+The separately delivered Swello cron adds `swello-account-sync`, schedule `*/5 * * * *`, housekeeping role, 900000 ms maximum gap. The combined release includes this entry and verifies **60 identities / 57 worker entrypoint sites** against the strict wrapper.
 
 The target Vercel team was verified as Pro; production `CRON_SECRET` was absent when checked. The root release owner must set that secret securely, integrate the reviewed route/config, pass the combined gate, deploy, and verify an actual scheduled invocation before calling independent observation live. Production scheduling and secret activation were not performed by this change. A Vercel outage remains outside this observer's coverage; external provider-wide monitoring is a separate boundary.

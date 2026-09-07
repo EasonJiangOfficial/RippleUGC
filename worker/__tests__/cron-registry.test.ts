@@ -44,7 +44,7 @@ it("covers every actual active cron registration, including delegated and per-se
     visit(source);
   }
   expect(found.sort()).toEqual(Object.keys(CRON_REGISTRY).sort());
-  expect(found).toHaveLength(59);
+  expect(found).toHaveLength(60);
   expect(found).not.toContain("portfolio-lifecycle-sweep"); // Explicitly unhosted product.
 });
 
