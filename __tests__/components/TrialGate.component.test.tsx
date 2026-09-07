@@ -17,6 +17,7 @@ import { render, screen, fireEvent, act } from "@testing-library/react";
 
 const mockReplace = vi.fn();
 let currentPathname = "/dashboard";
+let sessionUser = { role: "CREATOR", isCreatorEnabled: false };
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mockReplace }),
   usePathname: () => currentPathname,
@@ -24,7 +25,7 @@ vi.mock("next/navigation", () => ({
 
 // Authenticated creator (non-brand) — the only account type that is gated.
 vi.mock("next-auth/react", () => ({
-  useSession: () => ({ data: { user: { role: "CREATOR" } }, status: "authenticated" }),
+  useSession: () => ({ data: { user: sessionUser }, status: "authenticated" }),
 }));
 
 vi.mock("@/components/shadcn/ripple-loader", () => ({
@@ -51,6 +52,7 @@ async function flush(ms = 0) {
 describe("<TrialGate /> — fail closed on plan-check failure", () => {
   beforeEach(() => {
     currentPathname = "/dashboard";
+    sessionUser = { role: "CREATOR", isCreatorEnabled: false };
     vi.useFakeTimers();
     vi.clearAllMocks();
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -218,5 +220,26 @@ describe("<TrialGate /> — fail closed on plan-check failure", () => {
 
     await flush(500);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+
+describe("dual-account creator gate", () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+  it("routes a dual brand owner from the creator dashboard to decide", async () => {
+    vi.useFakeTimers(); currentPathname = "/dashboard";
+    sessionUser = { role: "BRAND", isCreatorEnabled: true };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok({ needsDecision: true })));
+    render(<TrialGate>{GATED}</TrialGate>); await flush();
+    expect(mockReplace).toHaveBeenCalledWith("/pricing/decide");
+  });
+  it.each(["/brand/dashboard", "/community/roadmap", "/editor/jobs", "/va/dashboard", "/settings"])("leaves the brand/staff surface %s accessible", async pathname => {
+    vi.useFakeTimers(); currentPathname = pathname;
+    sessionUser = { role: "BRAND", isCreatorEnabled: true };
+    const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+    render(<TrialGate>{GATED}</TrialGate>); await flush();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(screen.getByText("gated content")).toBeInTheDocument();
   });
 });

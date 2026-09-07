@@ -1,3 +1,4 @@
+import { isCreatorCapable } from "@/lib/creator/capability";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { guardAdminImpersonation } from "@/lib/admin/impersonation";
@@ -19,7 +20,7 @@ export async function POST() {
   const result = await prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({ where: { id: session.userId! } });
     if (!user) return { status: 404, error: "User not found" };
-    if (user.plan === "ADMIN" || user.isCoachingAccount || !user.isCreatorEnabled) {
+    if (user.plan === "ADMIN" || user.isCoachingAccount || !isCreatorCapable(user)) {
       return { status: 403, error: "This trial is for creator accounts." };
     }
     if (user.creatorTrialCompletedAt) return { status: 409, error: "You have already chosen a plan." };
