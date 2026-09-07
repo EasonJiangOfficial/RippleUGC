@@ -604,6 +604,8 @@ export interface CreateEditRequestInput {
    * and ONE 4-credit debit. Omitted means every call is a new charge.
    */
   clientKey?: string | null;
+  /** HTTP intake rechecks staged objects under the creation/cleanup lock. */
+  revalidateAssets?: () => Promise<boolean>;
 }
 
 export type CreateEditRequestResult =
@@ -727,7 +729,7 @@ const LIVE_EDIT_REQUEST_STATUSES: ReadonlySet<string> = new Set(
  * Returns `null` when the row belongs to a DIFFERENT creator, which is not a
  * collision this creator may be told anything about.
  */
-function resolveClientKeyCollision(
+export function resolveClientKeyCollision(
   existing: {
     readonly id: string;
     /** `null` on a request whose creator deleted their account. The guard below
@@ -786,11 +788,9 @@ function resolveClientKeyCollision(
  * collision arm — this never signs or stores a path that was not already
  * verified as this creator's.
  *
- * ponytail: read-then-insert, no unique index on (editRequestId, storagePath),
- * so two duplicate submits landing in the same millisecond with the SAME new
- * clip can write two rows for one object (the editor sees it listed twice;
- * nothing is charged and nothing is lost). Add `@@unique([editRequestId,
- * storagePath])` if that is ever observed.
+ * Creation, duplicate append and staged-byte cleanup now share the creator's
+ * advisory lock. Re-read the live request and paths under that lock so two
+ * retries cannot append duplicate asset rows or race a refusal's cleanup.
  */
 async function attachIngredientsOnDuplicate(
   result: CreateEditRequestResult,
@@ -800,19 +800,30 @@ async function attachIngredientsOnDuplicate(
   const carried = input.assets ?? [];
   if (carried.length === 0) return result;
 
-  const existing = await prisma.editRequestAsset.findMany({
-    where: { editRequestId: result.editRequestId },
-    select: { storagePath: true },
+  return prisma.$transaction(async (tx) => {
+    // Same lock as creation and staged-byte cleanup. A concurrent retry cannot
+    // attach bytes while a refusal is deciding which paths are still orphans.
+    await acquireTrialSubsidyLock(tx, input.creatorUserId);
+    const current = await tx.editRequest.findUnique({ where: { id: result.editRequestId } });
+    const collision = resolveClientKeyCollision(current, input.creatorUserId);
+    if (!collision || !collision.ok) return collision ?? {
+      ok: false as const, status: 409 as const, reason: "REQUEST_ALREADY_FINISHED" as const,
+      message: "That edit request is no longer available. Start a new request.",
+    };
+    const existing = await tx.editRequestAsset.findMany({
+      where: { editRequestId: result.editRequestId }, select: { storagePath: true },
+    });
+    const already = new Set(existing.map((a) => a.storagePath));
+    const missing = carried.filter((a) => !already.has(a.storagePath));
+    if (missing.length && input.revalidateAssets && !await input.revalidateAssets()) return {
+      ok: false as const, status: 409 as const, reason: "INVALID_ASSET_PATH" as const,
+      message: "Your uploads could not be confirmed. Re-upload any missing files before retrying.",
+    };
+    if (missing.length) await tx.editRequestAsset.createMany({
+      data: missing.map((a) => ({ ...a, editRequestId: result.editRequestId })), skipDuplicates: true,
+    });
+    return result;
   });
-  const already = new Set(existing.map((a) => a.storagePath));
-  const missing = carried.filter((a) => !already.has(a.storagePath));
-  if (missing.length === 0) return result;
-
-  await prisma.editRequestAsset.createMany({
-    data: missing.map((a) => ({ ...a, editRequestId: result.editRequestId })),
-    skipDuplicates: true,
-  });
-  return result;
 }
 
 export async function createEditRequest(
@@ -1038,6 +1049,11 @@ export async function createEditRequest(
           message: budget.message,
         };
       }
+
+      if (input.revalidateAssets && !await input.revalidateAssets()) return {
+        ok: false as const, status: 409 as const, reason: "INVALID_ASSET_PATH" as const,
+        message: "Your uploads could not be confirmed. Re-upload any missing files before retrying.",
+      };
 
       // ── (4) CHARGE, in the SAME transaction as the create. ──────────────
       const debit = await debitCreditsInTx(tx, {

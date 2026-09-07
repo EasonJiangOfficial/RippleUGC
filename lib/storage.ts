@@ -582,6 +582,7 @@ const DELETE_OBJECTS_BATCH_SIZE = 1000;
  */
 export async function deleteStorageObjects(
   paths: string[],
+  signal?: AbortSignal,
 ): Promise<{ deleted: number; errors: StorageDeleteError[] }> {
   const unique = [
     ...new Set(paths.filter((p): p is string => typeof p === "string" && p.length > 0)),
@@ -600,6 +601,7 @@ export async function deleteStorageObjects(
         Bucket: bucket,
         Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
       }),
+      ...(signal ? [{ abortSignal: signal }] : []),
     );
     for (const err of res.Errors ?? []) {
       errors.push({
@@ -791,13 +793,14 @@ export async function objectExists(path: string): Promise<boolean> {
  * its tarball, and without a HEAD preflight a tampered/oversized object
  * would fill `/tmp` before the post-download size check ran.
  */
-export async function headObject(path: string): Promise<
+export async function headObject(path: string, signal?: AbortSignal): Promise<
   { contentLength: number | null; contentType: string | null } | null
 > {
   const client = getS3Client();
   try {
     const res = await client.send(
       new HeadObjectCommand({ Bucket: getBucket(), Key: path }),
+      ...(signal ? [{ abortSignal: signal }] : []),
     );
     return {
       contentLength:

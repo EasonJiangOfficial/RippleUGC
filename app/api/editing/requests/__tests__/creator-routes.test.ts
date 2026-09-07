@@ -265,7 +265,7 @@ describe("DELETE /api/editing/requests/upload-url — staged cleanup", () => {
     const path = `edit-requests/${CREATOR}/abc/clip.mp4`;
     const res = await DISCARD(jsonReq({ storagePaths: [path] }, "DELETE"));
     expect(res.status).toBe(200);
-    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([path]);
+    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([path], expect.any(AbortSignal));
   });
 
   it("SILENTLY DROPS a foreign key instead of deleting it", async () => {
@@ -380,7 +380,7 @@ describe("POST /api/editing/requests", () => {
     expect(res.status).toBe(415);
     expect(fake.editRequests.size).toBe(0);
     expect(fake.credits.ledgerEntries.size).toBe(0);
-    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN]);
+    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN], expect.any(AbortSignal));
   });
 
   it("REJECTS an object S3 reports as oversize, and DELETES the bytes", async () => {
@@ -391,7 +391,7 @@ describe("POST /api/editing/requests", () => {
     );
     expect(res.status).toBe(413);
     expect(fake.editRequests.size).toBe(0);
-    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN]);
+    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN], expect.any(AbortSignal));
   });
 
   it("REJECTS a key whose bytes never landed", async () => {
@@ -459,7 +459,7 @@ describe("POST /api/editing/requests", () => {
     );
 
     expect(res.status).toBe(402);
-    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN]);
+    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN], expect.any(AbortSignal));
   });
 
   it("editing-intake-06 — a PLAN refusal at readiness discards them too", async () => {
@@ -471,7 +471,7 @@ describe("POST /api/editing/requests", () => {
     );
 
     expect(res.status).toBe(403);
-    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN]);
+    expect(s3.deleteStorageObjects).toHaveBeenCalledWith([OWN], expect.any(AbortSignal));
   });
 
   it("a refusal with NO staged clips deletes nothing (the guard is not indiscriminate)", async () => {
@@ -663,6 +663,32 @@ describe("POST /api/editing/requests — clientKey does not double-charge", () =
     const b = await second.json();
     expect(a.editRequestId).toBe(b.editRequestId);
     expect(b.duplicate).toBe(true);
+    expect(fake.editRequests.size).toBe(1);
+    const debits = [...fake.credits.ledgerEntries.values()].filter(
+      (e) => e.type === "DEBIT",
+    );
+    expect(debits).toHaveLength(1);
+    expect(Math.abs(debits[0]!.amountCredits)).toBe(4);
+  });
+  it("recovers a lost success after spending the final four credits without deleting attached files", async () => {
+    await seedCreator("MAX", 4);
+    s3Holds("video/mp4", 4096);
+    const body = {
+      autoEdit: true,
+      referenceVideoId: "ref_1",
+      title: "A cut",
+      storagePaths: [OWN],
+      clientKey: "11111111-2222-3333-4444-555555555555",
+    };
+    const first = await SUBMIT(jsonReq(body));
+    const second = await SUBMIT(jsonReq(body));
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    const a = await first.json();
+    const b = await second.json();
+    expect(a.editRequestId).toBe(b.editRequestId);
+    expect(b.duplicate).toBe(true);
+    expect(s3.deleteStorageObjects).not.toHaveBeenCalled();
     expect(fake.editRequests.size).toBe(1);
     const debits = [...fake.credits.ledgerEntries.values()].filter(
       (e) => e.type === "DEBIT",

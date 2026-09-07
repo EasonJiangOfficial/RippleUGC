@@ -56,7 +56,9 @@
  * who uploads and walks away — which is a real cost, not a hidden one.
  */
 import { createId } from "@paralleldrive/cuid2";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { acquireTrialSubsidyLock } from "@/lib/editor/trial-subsidy";
 import {
   createSignedUploadUrl,
   deleteStorageObjects,
@@ -282,7 +284,7 @@ export async function verifyIngredientObjects(
     // what brings the bundle back under the ceiling.
     const kind = ingredientKindFromMime(head.contentType);
     if (!kind) {
-      await discardIngredientObjects([storagePath], "rejected upload (mime not allowlisted)");
+      await discardIngredientObjects([storagePath], "rejected upload (mime not allowlisted)", creatorUserId);
       return {
         ok: false,
         status: 415,
@@ -294,7 +296,7 @@ export async function verifyIngredientObjects(
 
     const sizeBytes = head.contentLength ?? 0;
     if (sizeBytes > maxIngredientBytesForKind(kind)) {
-      await discardIngredientObjects([storagePath], "rejected upload (too large)");
+      await discardIngredientObjects([storagePath], "rejected upload (too large)", creatorUserId);
       return {
         ok: false,
         status: 413,
@@ -307,7 +309,7 @@ export async function verifyIngredientObjects(
 
     totalBytes += sizeBytes;
     if (totalBytes > MAX_INGREDIENT_TOTAL_BYTES) {
-      await discardIngredientObjects([storagePath], "rejected upload (request too large)");
+      await discardIngredientObjects([storagePath], "rejected upload (request too large)", creatorUserId);
       return {
         ok: false,
         status: 413,
@@ -348,6 +350,8 @@ export async function discardIngredientObjects(
   storagePaths: readonly string[],
   reason: string,
   creatorUserId?: string,
+  transaction?: Prisma.TransactionClient,
+  requestSignal?: AbortSignal,
 ): Promise<{ deleted: number }> {
   const safe = storagePaths.filter(
     (p) =>
@@ -357,7 +361,24 @@ export async function discardIngredientObjects(
   );
   if (safe.length === 0) return { deleted: 0 };
   try {
-    const res = await deleteStorageObjects([...safe]);
+    const signal = requestSignal ?? AbortSignal.timeout(4_000);
+    // Share the creation lock: a lost receipt must never delete a committed
+    // job's inputs, including when the retry now fails the credit/trial gate.
+    const removeUnreferenced = async (tx: Prisma.TransactionClient) => {
+      if (creatorUserId) await acquireTrialSubsidyLock(tx, creatorUserId);
+      const referenced = await tx.editRequestAsset.findMany({
+        where: { storagePath: { in: safe } }, select: { storagePath: true },
+      });
+      const keep = new Set(referenced.map(asset => asset.storagePath));
+      const unreferenced = safe.filter(path => !keep.has(path));
+      if (!unreferenced.length) return { deleted: 0, errors: [] };
+      signal.throwIfAborted();
+      const deleted = await deleteStorageObjects(unreferenced, signal);
+      signal.throwIfAborted();
+      return deleted;
+    };
+    const res = transaction ? await removeUnreferenced(transaction)
+      : await prisma.$transaction(removeUnreferenced, { timeout: 20_000 });
     if (res.errors.length > 0) {
       console.warn(
         `[edit-request-ingredients] ${reason}: ${res.errors.length} key(s) could not be deleted`,
