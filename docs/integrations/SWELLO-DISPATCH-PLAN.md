@@ -199,3 +199,40 @@ existing-charge reuse, fresh insufficient credit, no partial operation set,
 blocked source replacement until commit, and bounded completion without a lock
 cycle. No HTTP is permitted inside any of these database transactions. These
 caller changes are proposed only; step 1 has no active callers or credit writes.
+
+## Observed-receipt reconciliation slice
+
+The account-import entry point now optionally calls the GET-only receipt
+reconciler after a successful import. Both `SWELLO_ACCOUNT_SYNC_ENABLED=true`
+and `SWELLO_RECEIPT_RECONCILIATION_ENABLED=true`, plus the server key, are required
+at that entry point. This slice does not set either production flag. The shared worker
+registration and its heartbeat text are unchanged by this slice; a later reviewed
+message update may surface the returned `receipts` counts.
+
+Only SCHEDULE operations in RECEIPT_PENDING with already-observed remote post and
+content IDs are candidates. The supplied `client_reference` GET filter is used;
+the returned post ID, numeric account/content IDs and platform must match. A
+conflicting optional reference or repeated identity prevents confirmation. Missing
+identity fields remain unresolved. Every page must finish before confirmation;
+a match on a capped/incomplete traversal is insufficient. The account/mapping,
+creator/campaign ownership and exact operation version are checked again under
+locks after HTTP finishes. Confirmation uses the existing journal transition in
+the same transaction, without a nested transaction.
+
+The work budget is ten operations, six GETs and thirty seconds per tick; each
+GET is capped at five seconds and each database transaction has a one-second
+acquisition / three-second transaction timeout. An in-flight final database
+transaction may run beyond the work deadline by its bounded timeout. No remote
+mutation is sent. Unresolved checks rotate `updatedAt` with a version increment;
+firstAttemptAt, leaseExpiresAt, receiptObservedAt, request hash/body,
+idempotency key and reference are unchanged. This scheduling metadata is not a
+provider updated_since checkpoint and must not be reused as one. One missing
+receipt therefore cannot permanently starve later operations.
+
+UNKNOWN/no-receipt operations are deliberately untouched. Confirmation means the
+provider accepted the previously observed identity; even a GET status of posted
+here does not mark a Ripple post published, create earnings/metrics, or debit or
+refund credits. Those status and financial transitions still need their own
+verified integration. No current production dispatch caller creates these
+operations, and authenticated provider readback remains unverified until the key
+is available. This slice does not make the publishing cutover ready.
