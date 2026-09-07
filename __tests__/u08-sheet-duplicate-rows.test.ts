@@ -59,6 +59,8 @@ const NEW_SLOT = new Date("2026-08-03T09:00:00.000Z");
 function postRow(scheduledAt: Date) {
   return {
     id: "post-1",
+    publishTransport: null,
+    publishHandoff: "SHEET_PENDING",
     description: "a caption",
     hashtags: "#a #b",
     scheduledAt,
@@ -208,7 +210,7 @@ describe("D1 — a re-handoff at the SAME time must not append a second row", ()
     expect(appendedKeys()).toEqual([]);
     // The marker is still corrected, exactly as the recovery sweep does it.
     expect(db.scheduledPost.updateMany).toHaveBeenCalledWith({
-      where: { id: "post-1", publishHandoff: "SHEET_PENDING" },
+      where: { id: "post-1", publishHandoff: "SHEET_PENDING", publishTransport: null },
       data: { publishHandoff: "SHEET_WRITTEN", publishHandoffAt: NOW },
     });
   });
