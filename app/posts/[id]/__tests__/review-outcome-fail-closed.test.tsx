@@ -329,3 +329,27 @@ describe("post detail page — the ACCEPTED tag needs a recorded decision (#1173
     expect(screen.queryByTestId("review-outcome-resubmit")).toBeNull();
   });
 });
+
+ describe("pending approval recovery", () => {
+  it("links a ready self-held post to its actual planner review without another approval mutation", async () => {
+   stubFetch(basePayload({status:"PENDING_APPROVAL", rejectionReason:null, creatorRequireApproval:true, approvalReady:true}));
+   render(<PostDetailPage />);
+   expect(await screen.findByText("Your final video is ready for review. Open it in the planner to approve and schedule it.")).toBeTruthy();
+   expect(screen.getByRole("link",{name:"Open in planner"}).getAttribute("href")).toBe("/posts/create?tab=planner&post=post-1");
+   expect(fetchCalls.every(c=>c.method==="GET")).toBe(true);
+  });
+  it.each([false, undefined])("never offers approval when final footage is not confirmed: %s", async ready => {
+   stubFetch(basePayload({status:"PENDING_APPROVAL", rejectionReason:null, creatorRequireApproval:true, approvalReady:ready}));
+   render(<PostDetailPage />);
+   expect(await screen.findByText("Approval is waiting for the final video. Open the planner to check the footage and editing status.")).toBeTruthy();
+   expect(screen.queryByRole("button", {name:/approve/i})).toBeNull();
+   expect(screen.queryByText(/final video is ready/i)).toBeNull();
+   expect(fetchCalls.every(c=>c.method==="GET")).toBe(true);
+  });
+  it("explains a brand-held review without claiming the creator can release it", async () => {
+   stubFetch(basePayload({status:"PENDING_APPROVAL", rejectionReason:null, creatorRequireApproval:true, approvalReady:true, campaign:{id:"c",name:"Brand deal",brandId:"b"}}));
+   render(<PostDetailPage />);
+   expect(await screen.findByText("This video is waiting for your brand’s review. Open the planner to see its review status.")).toBeTruthy();
+   expect(screen.queryByText(/approve and schedule it/i)).toBeNull();
+  });
+ });

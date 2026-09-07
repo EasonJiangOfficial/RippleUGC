@@ -841,7 +841,7 @@ export function EarningsFlow({
                     */
                     aria-label={t("flow.progress", {
                       n: i + 1,
-                      total: totalScreens,
+                      total: FLOW_SCREENS.length,
                       question,
                     })}
                     data-flow-screen={s.id}
