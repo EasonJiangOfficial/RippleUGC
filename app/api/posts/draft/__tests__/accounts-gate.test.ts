@@ -28,6 +28,7 @@ const scheduledPostCreateMock = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    driveWatchFolder: { findFirst: vi.fn(async () => null) },
     connectedAccount: { count: (...a: unknown[]) => connectedAccountCountMock(...a) },
     scheduledPost: {
       create: (...a: unknown[]) => scheduledPostCreateMock(...a),
