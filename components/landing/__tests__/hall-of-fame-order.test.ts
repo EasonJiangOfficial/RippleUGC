@@ -117,11 +117,12 @@ describe("hall of fame — the shipped point file", () => {
     // 2026-09-04, owner: "did I name the image files? If I did, put the name
     // with text over it" — one name and one @handle per card, in point order.
     expect(m.cards).toHaveLength(m.images);
-    expect(m.cards.slice(-4)).toEqual([
+    expect(m.cards.slice(-5)).toEqual([
       { name: "", handle: "@trywithbry" },
       { name: "", handle: "@baterinajomar" },
       { name: "", handle: "@akira.ugc" },
       { name: "", handle: "@dear.kxtie" },
+      { name: "", handle: "@therichardlin" },
     ]);
     for (const c of m.cards) {
       expect((c.name || c.handle).length).toBeGreaterThan(0);
