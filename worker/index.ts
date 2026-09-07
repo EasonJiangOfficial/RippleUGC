@@ -295,6 +295,7 @@ import { runCapacityCheck } from "@/lib/capacity/run";
 import { sweepEditGateHeldPosts } from "@/lib/posts/edit-gate-sweep";
 import { runPartnerAnalyticsRefresh } from "./partner-analytics-refresh";
 import { runBoostedYouTubeRefresh } from "./boosted-youtube-refresh";
+import { runBoostedFacebookRefresh } from "./boosted-facebook-refresh";
 import {
   runStripeConnectFundJob,
   runStripeConnectFundingReconciliation,
@@ -4483,6 +4484,13 @@ if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
 if (roles.has("enrich")) cron.schedule("30 */6 * * *", () => {
   void safeWithCronLock("boosted-youtube-refresh", 55 * 60 * 1000, async () => {
     await runBoostedYouTubeRefresh();
+  });
+});
+
+// Facebook history resumes across bounded passes; completed scans refresh every six hours.
+if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
+  void safeWithCronLock("boosted-facebook-refresh", 14 * 60 * 1000, async () => {
+    console.log("[boosted-facebook]", await runBoostedFacebookRefresh());
   });
 });
 
