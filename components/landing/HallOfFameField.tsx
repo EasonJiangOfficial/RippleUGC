@@ -409,6 +409,9 @@ export default function HallOfFameField({ label }: { label: string }) {
   }, []);
 
   useEffect(() => {
+    // Keep shaders, buffers and the context off the initial page load too.
+    // The one-way proximity hook opens early and stays open for restoration.
+    if (!nearViewport) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const debug = (() => {
@@ -947,7 +950,7 @@ export default function HallOfFameField({ label }: { label: string }) {
         gl.deleteVertexArray(vao);
       }
     };
-  }, [gen]);
+  }, [gen, nearViewport]);
 
   return (
     <>
