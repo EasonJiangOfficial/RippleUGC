@@ -45,33 +45,39 @@ test.describe("Brand payments page", () => {
     await expect(hasTableOrEmpty.first()).toBeVisible({ timeout: 10_000 });
   });
 
-  test("Pay Now modal opens when a payable row exists (otherwise skip)", async ({
-    page,
-  }) => {
-    await page
-      .getByRole("tab", { name: "Payments", exact: true })
-      .click();
-
-    // Wait for the tab content to settle
-    await page.waitForLoadState("networkidle");
-
-    const payNowBtn = page.getByRole("button", { name: /Pay Now/i }).first();
-    const count = await payNowBtn.count();
-
-    test.skip(
-      count === 0,
-      "No payable rows seeded in this test DB — skipping Pay Now modal assertion",
-    );
-
-    await payNowBtn.click();
-
-    // The modal renders the creator / amount / provider review. Just
-    // assert *some* modal heading/content appeared.
-    const modalOpen = page
-      .getByText(/pay now/i)
-      .or(page.getByText(/confirm payment/i))
-      .or(page.getByText(/review/i));
-    await expect(modalOpen.first()).toBeVisible({ timeout: 5_000 });
+  test("Pay Now opens the exact payable fixture for review without sending", async ({ page }) => {
+    // Explicit UI response fixture only; no production/local payable-money row.
+    await page.route('**/api/brand/payments', async route => {
+      if (route.request().method() !== 'GET') return route.abort();
+      await route.fulfill({ json: {
+        payments: [{ id: 'e2e-payable-review', brandId: 'e2e-brand', creatorId: 'e2e-review-creator',
+          campaignId: 'e2e-review-deal', amount: 123.45, currency: 'USD', method: 'WISE',
+          provider: null, status: 'PENDING', referenceId: null, providerPayoutId: null,
+          approvedAt: null, sentAt: null, confirmedAt: null, note: null, createdAt: new Date().toISOString(),
+          creator: { id: 'e2e-review-creator', name: 'Payable review fixture', email: 'review@example.test' },
+          campaign: { id: 'e2e-review-deal', name: 'Payable fixture deal' },
+          deletedCreatorName: null, deletedCreatorEmail: null, deletedBrandName: null, deletedBrandEmail: null }],
+        summary: { totalPaid: 0, totalPending: 123.45, totalFailed: 0 },
+      } });
+    });
+    await page.route('**/api/brand/creators/e2e-review-creator/payout-info', route => route.fulfill({ json: { method: 'WISE', wiseEmail: 'review@example.test' } }));
+    await page.route('**/api/brand/integrations', route => route.fulfill({ json: { paypal: null,
+      wise: { connected: true, live: false, profileName: 'Local fixture', lastTestedAt: null, lastError: null } } }));
+    let sends = 0;
+    await page.route('**/api/brand/payments/e2e-payable-review/**', route => { sends += 1; return route.abort(); });
+    await page.reload();
+    await page.getByRole('tab', { name: 'Payments', exact: true }).click();
+    const row = page.getByRole('row').filter({ hasText: 'Payable review fixture' });
+    await expect(row).toContainText('$123.45');
+    await row.getByRole('button', { name: 'Pay Now', exact: true }).click();
+    const modal = page.locator('.glass-panel').filter({ has: page.getByRole('heading', { name: 'Payable review fixture', exact: true }) });
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText('Payable fixture deal');
+    await expect(modal.getByRole('button', { name: 'Send $123.45 via Wise', exact: true })).toBeEnabled();
+    expect(sends).toBe(0);
+    await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(modal).toHaveCount(0);
+    expect(sends).toBe(0);
   });
 
   test("shows Payment Integrations + Pay Cycle + Payment Structure cards", async ({
