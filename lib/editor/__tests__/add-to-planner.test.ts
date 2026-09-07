@@ -820,3 +820,18 @@ describe("Q12.6 — the trial gate (canCreatePost)", () => {
     expect(createRowSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+
+describe("shared creator-timezone morning after helper extraction", () => {
+  it.each([
+    ["Asia/Manila", "2026-09-07T02:00:00Z", "2026-09-07T01:00:00.000Z"],
+    ["America/Los_Angeles", "2026-03-08T09:00:00Z", "2026-03-08T16:00:00.000Z"],
+    ["America/Los_Angeles", "2026-11-01T08:30:00Z", "2026-11-01T17:00:00.000Z"],
+  ])("delivered edit keeps 9am in %s", async (timeZone, now, expected) => {
+    seedDelivered(); seedCampaign();
+    const result = await addDeliveredEditToPlanner({ creatorUserId: CREATOR, editRequestId: REQUEST, campaignId: CAMPAIGN, timeZone, now: new Date(now) });
+    expect(result).toMatchObject({ ok: true, created: true });
+    if (!result.ok) throw new Error("expected planner row");
+    expect((postRows.get(result.scheduledPostId)!.scheduledAt as Date).toISOString()).toBe(expected);
+  });
+});

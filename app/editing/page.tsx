@@ -17,7 +17,6 @@ import { authOptions } from "@/lib/auth";
 import { markEditingVisited } from "@/lib/creator/editing-visit";
 import { requireEditingAccess } from "@/app/editing/require-editing-access";
 import { redirectIfLiteEditingLocked } from "@/lib/editor/require-lite-editing";
-import { redirectIfCreatorNavLocked } from "@/lib/creator/require-onboarding-nav";
 import { EditingQueueView } from "@/components/creator-editing/EditingQueueView";
 
 // `requireEditingAccess` reads the signed-in creator's row from Postgres, so
@@ -31,35 +30,16 @@ export const metadata: Metadata = {
 };
 
 export default async function EditingPage() {
-  // TWO gates, and they answer different questions. MERGE REPAIR (v2/catchup):
-  // the plan gate was lost when this page was rebuilt on ScheduledPost, so a
-  // Lite/FREE creator with an assigned editor reached the surface their plan
-  // does not include.
-  //
-  //   1. PLAN — `redirectIfLiteEditingLocked` (the SAME guard /auto-edit runs):
-  //      PRO/MAX, or a live boosted campaign, unlock editing. Lite/FREE go to
-  //      billing. It has to run FIRST: "your plan does not include this" is a
-  //      different, more useful answer than being bounced to the planner.
-  //   2. RELATIONSHIP — `requireEditingAccess`: an assigned editor, or a job
-  //      already in flight, and the creator's own auto-editing switch.
-  //   3. ONBOARDING — `redirectIfCreatorNavLocked("/editing")`. ADDED after the
-  //      QA sweep: NAV_RULES has gated "/editing" on the `campaign` step since
-  //      the sidebar padlock was added, and this page had no server guard for
-  //      it — so a PRO creator with zero UGC deals saw the padlock, typed the
-  //      URL, got the page, and the stamp below ticked "Check out the editing
-  //      page" for them. Since the 2026-09-04 rebuild that step is a rung of a
-  //      sequence they may not skip, so the route was completing itself.
-  //      It runs LAST of the three because plan and relationship are the more
-  //      specific answers; all three are above the stamp.
+  // V2 Editing opens without first creating a UGC deal. Keep plan access and
+  // the creator's editing preference checked before recording a real visit.
   await redirectIfLiteEditingLocked();
   await requireEditingAccess();
-  await redirectIfCreatorNavLocked("/editing");
 
   // ⛳ THE "CHECK OUT THE EDITING PAGE" ONBOARDING STEP'S ONLY SIGNAL (owner,
   // 2026-09-04: *"I need to add, chekc out editing page to it for pro and max
   // plan"*). See `markEditingVisited` for why it is first-wins and never throws.
   //
-  // ⚠️ AFTER ALL THREE GUARDS, and that ordering is the whole honesty of the
+  // ⚠️ AFTER BOTH ACCESS GUARDS, and that ordering is the whole honesty of the
   // step. Any of them can `redirect()`, and a redirect throws — so stamping
   // above them would credit a creator who was bounced straight back off the
   // page with having looked at it. /inspiration and /finances state the same

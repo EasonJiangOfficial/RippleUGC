@@ -42,6 +42,7 @@ vi.mock("@/lib/plan", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    driveWatchFolder: { findFirst: vi.fn(async () => null) },
     campaign: {
       findFirst: (args: unknown) => campaignFindFirstMock(args),
     },
@@ -242,10 +243,10 @@ describe("POST /api/posts/draft — defaults", () => {
     expect(callArgs.data.status).toBe("SCHEDULED");
     expect(callArgs.data.description).toBe("");
 
-    // scheduledAt should be today at 09:00.
+    // With no stored creator zone, the shared rule is 09:00 UTC.
     const sched = new Date(callArgs.data.scheduledAt);
-    expect(sched.getHours()).toBe(9);
-    expect(sched.getMinutes()).toBe(0);
+    expect(sched.getUTCHours()).toBe(9);
+    expect(sched.getUTCMinutes()).toBe(0);
   });
 
   it("honors caller-supplied creativePhase", async () => {

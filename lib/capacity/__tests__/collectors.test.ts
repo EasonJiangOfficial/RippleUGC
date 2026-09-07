@@ -67,12 +67,14 @@ describe("collectS3Storage — SUM(Video.sizeBytes)", () => {
     });
     const m = await collectS3Storage();
     expect(m.used).toBe(9_000_000_000);
+    expect(m.estimated).toBe(true);
   });
 
-  it("null sum (empty table) → 0, not null (a real authoritative 0)", async () => {
+  it("null sum means no tracked Video bytes, not an empty S3 bucket", async () => {
     prismaMock.video.aggregate.mockResolvedValueOnce({ _sum: { sizeBytes: null } });
     const m = await collectS3Storage();
     expect(m.used).toBe(0);
+    expect(m.estimated).toBe(true);
   });
 
   it("a DB error degrades to null", async () => {

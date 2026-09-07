@@ -259,21 +259,16 @@ describe("Sidebar · Editing is gated on the UGC-deal (campaign) step", () => {
    * production"*). The property is unchanged: the Editing row waits on the
    * campaign step. Only the href it carries when unlocked moved.
    */
-  it("locks Editing with the roadmap's own copy when no campaign exists", async () => {
+  it("opens V2 Editing even when no campaign exists", async () => {
     stubPlan("MAX");
     stubRoadmap(buildSteps({ campaign: { completed: false, skipped: false } }));
     render(<SidebarContent />);
 
     const link = await screen.findByRole("link", { name: /Editing/i });
-    const reason = "Locked: Set up your campaign to unlock";
-    expect(link.getAttribute("href")).toBe("#");
-    expect(link.getAttribute("aria-disabled")).toBe("true");
-    expect(link.getAttribute("title")).toBe(reason);
-    expect(link.getAttribute("aria-label")).toBe(`Editing: ${reason}`);
-    expect(link.className).toMatch(/opacity-40/);
-    expect(link.className).toMatch(/cursor-not-allowed/);
-    // Same padlock the four neighbouring locked rows render.
-    expect(link.querySelector("svg.lucide-lock")).toBeTruthy();
+    expect(link.getAttribute("href")).toBe("/editing");
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+    expect(link.getAttribute("title")).toBeNull();
+    expect(link.querySelector("svg.lucide-lock")).toBeNull();
   });
 
   it("unlocks Editing once the campaign step is done", async () => {

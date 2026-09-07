@@ -41,6 +41,7 @@ vi.mock("@/lib/prisma", async () => {
   );
   batchOps.current = createFakeBatchOperationDelegate();
   const prismaStub: Record<string, unknown> = {
+    driveWatchFolder: { findFirst: vi.fn(async () => null) },
     campaign: { findFirst: vi.fn(async () => null) },
     // `count` backs the accounts-gate
     // (lib/posts/require-linked-account-campaign.ts) — satisfied by default

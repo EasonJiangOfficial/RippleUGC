@@ -1018,11 +1018,11 @@ export default function HallOfFameField({ label }: { label: string }) {
                 transition={{ duration: MORPH_MS / 1000 / 2, ease: [0.22, 1, 0.36, 1] }}
               >
                 <p className="text-[clamp(1.5rem,2.6vw,2.5rem)] font-extrabold leading-none tracking-[-0.03em] text-[var(--landing-blue)]">
-                  {caption.name}
+                  {caption.name || caption.handle}
                 </p>
-                <p className="mt-1.5 text-[clamp(0.95rem,1.2vw,1.125rem)] font-medium leading-none text-[var(--landing-ink-muted)]">
+                {caption.name && caption.handle ? <p className="mt-1.5 text-[clamp(0.95rem,1.2vw,1.125rem)] font-medium leading-none text-[var(--landing-ink-muted)]">
                   {caption.handle}
-                </p>
+                </p> : null}
               </motion.div>
             ) : null}
           </AnimatePresence>

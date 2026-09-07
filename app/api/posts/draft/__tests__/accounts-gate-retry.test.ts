@@ -42,6 +42,7 @@ vi.mock("@/lib/prisma", async () => {
   );
   batchOps.current = createFakeBatchOperationDelegate();
   const prismaStub: Record<string, unknown> = {
+    driveWatchFolder: { findFirst: vi.fn(async () => null) },
     campaign: { findFirst: vi.fn(async () => null) },
     connectedAccount: { count: vi.fn(async () => accountCount.value) },
     scheduledPost: {
