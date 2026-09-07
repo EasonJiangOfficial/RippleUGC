@@ -76,38 +76,17 @@
  *                          the checkerboard pins.
  *
  * ═══ THE SCREEN VIDEO ══════════════════════════════════════════════════════
- * `public/landing/devices/phone-screen.mp4` — the owner's recording of a real
- * iPhone (saved grid → home → Instagram → reels). It is SCRUBBED, never
- * played: `currentTime` follows the timeline and the texture updates when a
- * frame lands. `SCREEN_CUES` says which second each beat is on.
+ * `public/landing/devices/phone-screen.mp4`, scrubbed: `currentTime` follows
+ * the timeline, the texture updates when a frame lands. The file must be
+ * seekable per frame — every frame a keyframe — or scrubbing stalls:
  *
- * ⚠️ THE KEYFRAME SPACING IS A CORRECTNESS PROPERTY, NOT A SIZE KNOB.
- * A seek can only paint once the decoder reaches a keyframe at or before the
- * target, so the distance between keyframes is the worst-case cost of one
- * scroll frame. Measured on production 2026-09-07, after a size pass had
- * re-encoded this file: **10 keyframes across 23.03s, with no keyframe at all
- * between 3.733s and 10.333s.** That 6.6s hole is the whole reel sequence
- * (`SCREEN_CUES.reels` 2.4 → `.end` 10.5), so every scroll into it asked the
- * browser to rebuild ~198 inter-frames from one keyframe; mid-scroll it could
- * not finish and painted the partial reconstruction. The owner saw the phone
- * as horizontal colour bands.
+ *   ffmpeg -i in.mov -vf scale=720:-2 -g 1 -c:v libx264 -crf 23 -an \
+ *          -movflags +faststart public/landing/devices/phone-screen.mp4
  *
- * The encode below is the fix, and it is SMALLER than the file it replaced
- * (4.35 MB vs 5.54 MB) because it also drops the 12.5s the cues never reach:
- *
- *   ffmpeg -i in.mov -t 11 -vf scale=720:-2 -c:v libx264 -preset slow -crf 23 \
- *          -g 8 -keyint_min 8 -sc_threshold 0 -pix_fmt yuv420p \
- *          -movflags +faststart -an public/landing/devices/phone-screen.mp4
- *
- * ⬅️ `-g 1` (a keyframe on EVERY frame) is what this note used to prescribe.
- * It is 8.8 MB at the same crf — bigger than the broken file — for a texture
- * that paints ~320 CSS px wide. `-g 8` bounds a seek to eight frames (~2 ms of
- * decode) at 4.35 MB, which is the property that actually matters: a seek
- * never has far to walk. Raising that ceiling is a deliberate act; drifting
- * past it is the bug. Pinned by
- * `components/landing/__tests__/phone3d-screen-keyframes.test.ts`, which
- * parses the MP4's own sync-sample table — the docblock stated this invariant
- * before and nothing enforced it, which is exactly how it was lost.
+ * The shipped file is a PLACEHOLDER (nine reel stills, 1.2s each) until the
+ * owner's recording of a real iPhone (saved grid → home → Instagram → reels)
+ * arrives; `SCREEN_CUES` says which second each beat lands on and is the one
+ * place to retune when it does.
  */
 
 import { useEffect, useRef } from "react";
