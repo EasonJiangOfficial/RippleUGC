@@ -15,6 +15,12 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
+  "translation.label": "अनुवादित",
+  "translation.viewOriginal": "मूल देखें",
+  "translation.viewTranslation": "अनुवाद देखें",
+  "translation.unavailable": "मूल पाठ दिखाया जा रहा है। अनुवाद उपलब्ध नहीं है।",
+  "translation.retry": "फिर से अनुवाद करें",
+
   // ── The board shell ──────────────────────────────────────────────────────
   "board.title": "एडिटिंग मार्केटप्लेस",
   "board.description":
