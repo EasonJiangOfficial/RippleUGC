@@ -5,7 +5,7 @@
  * post slideout to PATCH /api/posts/[id] { footageAction: "HAND_OFF" }.
  * Owner: copy names the editor; Lite/FREE with no assignment is disabled.
  */
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
@@ -126,7 +126,16 @@ export function SendClipsToEditorButton({
   const reasonId = useId();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notes, setNotes] = useState("");
+  const [noteDraft, setNoteDraft] = useState({ postId, text: "" });
+  const notes = noteDraft.postId === null || noteDraft.postId === postId ? noteDraft.text : "";
+  useEffect(() => {
+    setNoteDraft((current) => current.postId === postId ? current : {
+      postId,
+      // Creating this draft's row must not erase its brief. Selecting a
+      // different existing post must not inherit it.
+      text: current.postId === null ? current.text : "",
+    });
+  }, [postId]);
   /**
    * ⚠️ A REF, NOT THE `pending` STATE, AND BOTH ARE KEPT.
    *
@@ -472,7 +481,7 @@ export function SendClipsToEditorButton({
             Notes for your editor
             <textarea
               value={notes}
-              onChange={(event) => setNotes(event.target.value)}
+              onChange={(event) => setNoteDraft({ postId, text: event.target.value })}
               disabled={pending}
               rows={3}
               maxLength={5000}
@@ -485,6 +494,7 @@ export function SendClipsToEditorButton({
           type="button"
           size="sm"
           variant="secondary"
+          className="h-auto min-h-9 whitespace-normal py-2 text-center"
           disabled={disabled}
           title={reason ?? undefined}
           aria-describedby={reason ? reasonId : undefined}
