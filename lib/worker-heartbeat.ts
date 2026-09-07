@@ -299,11 +299,22 @@ export async function readHeartbeat(
   const value = await redis.hget(HEARTBEAT_KEY, service);
   if (!value) return null;
   try {
-    return JSON.parse(value) as ServiceHeartbeat;
+    return normalizeLegacyAutoRefresh(service, JSON.parse(value) as ServiceHeartbeat);
   } catch {
     // Corrupted entry — treat as "no heartbeat".
     return null;
   }
+}
+
+/** Legacy completed passes stored partial failures as ok. Interpret only the
+ * exact known serializer on this service; never change Redis or the daily gate. */
+function normalizeLegacyAutoRefresh(key: string, hb: ServiceHeartbeat): ServiceHeartbeat {
+  if (key === "auto-refresh-views" && hb?.service === key && hb.status === "ok" &&
+      typeof hb.message === "string" &&
+      /^\d+ users, \d+ posts synced, [1-9]\d* errors$/.test(hb.message)) {
+    return { ...hb, status: "error" };
+  }
+  return hb;
 }
 
 /** Read all heartbeats (called by the admin API). */
@@ -319,7 +330,7 @@ export async function readAllHeartbeats(): Promise<AllHeartbeats> {
 
   for (const [key, value] of Object.entries(all)) {
     try {
-      const parsed: ServiceHeartbeat = JSON.parse(value);
+      const parsed = normalizeLegacyAutoRefresh(key, JSON.parse(value) as ServiceHeartbeat);
       const age = now - new Date(parsed.lastRunAt).getTime();
       const threshold = STALE_THRESHOLDS[parsed.service] ?? 25 * 60 * 60 * 1000;
       services[key] = { ...parsed, stale: age > threshold };

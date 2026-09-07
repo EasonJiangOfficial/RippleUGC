@@ -49,8 +49,9 @@ vi.mock("../record", () => ({
 }));
 
 const mockFindMany = vi.hoisted(() => vi.fn());
+const mockUpdateMany = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/prisma", () => ({
-  prisma: { systemAlert: { findMany: (...a: unknown[]) => mockFindMany(...a) } },
+  prisma: { systemAlert: { findMany: (...a: unknown[]) => mockFindMany(...a), updateMany: (...a: unknown[]) => mockUpdateMany(...a) } },
 }));
 
 import { checkHeartbeatStaleness } from "@/lib/alerts/heartbeat-staleness";
@@ -77,6 +78,7 @@ beforeEach(() => {
   // Default: no open heartbeat alerts, so the auto-resolve pass is a no-op
   // unless a test explicitly seeds openAlerts.
   mockFindMany.mockResolvedValue([]);
+  mockUpdateMany.mockResolvedValue({count: 1});
   mockResolveAlert.mockResolvedValue(1);
 });
 
@@ -354,5 +356,39 @@ describe("checkHeartbeatStaleness — expected services that have NEVER written"
     const report = await checkHeartbeatStaleness();
 
     expect(report.absentServices).toEqual([]);
+  });
+});
+
+
+describe("auto-refresh completed-with-errors alert and scoped recovery",()=>{
+  const runAt="2026-09-07T17:20:08.413Z";
+  function current(status:"ok"|"error"|"running",message:string,stale=false){
+    mockGetSiteSettings.mockResolvedValue({autoRefreshEnabled:true});
+    mockReadAllHeartbeats.mockResolvedValue({services:{"auto-refresh-views":{service:"auto-refresh-views",status,message,lastRunAt:runAt,stale}}});
+  }
+  it("37 failed accounts create the existing active ERROR alert with a scoped ownership marker",async()=>{
+    current("error","Completed with errors: 76 users, 7613 posts synced, 37 errors");
+    await checkHeartbeatStaleness();
+    expect(mockRecordAlert).toHaveBeenCalledWith(expect.objectContaining({severity:"ERROR",code:ALERT_CODES.WORKER_UNHANDLED_ERROR,entityType:"ServiceHeartbeat",entityId:"auto-refresh-views",context:expect.objectContaining({heartbeatFailure:"auto-refresh-views",lastRunAt:runAt})}));
+    expect(mockUpdateMany).not.toHaveBeenCalled();
+  });
+  it("full clean completion atomically resolves only older monitor-owned auto-refresh incidents",async()=>{
+    current("ok","76 users, 7613 posts synced, 0 errors");
+    await checkHeartbeatStaleness();
+    expect(mockUpdateMany).toHaveBeenCalledWith({where:{source:ALERT_SOURCES.INTERNAL_ALERTS,code:ALERT_CODES.WORKER_UNHANDLED_ERROR,entityType:"ServiceHeartbeat",entityId:"auto-refresh-views",resolvedAt:null,lastSeenAt:{lt:new Date(runAt)},context:{path:["heartbeatFailure"],equals:"auto-refresh-views"}},data:{resolvedAt:expect.any(Date),resolvedBy:"auto/auto-refresh-clean-completion"}});
+    expect(mockResolveAlert).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["ok","BOUNDED — 76 users, 7613 posts synced, 0 errors",false],
+    ["ok","old arbitrary success",false],
+    ["running","76 users, 7613 posts synced, 0 errors",false],
+    ["ok","76 users, 7613 posts synced, 0 errors",true],
+    ["ok","76 users, 7613 posts synced, 37 errors",false],
+  ] as const)("does not resolve from incomplete or nonclean evidence",async(status,message,stale)=>{
+    current(status,message,stale);await checkHeartbeatStaleness();expect(mockUpdateMany).not.toHaveBeenCalled();
+  });
+  it("a concurrently refreshed or already closed incident is a zero-row no-op",async()=>{
+    current("ok","76 users, 7613 posts synced, 0 errors");mockUpdateMany.mockResolvedValue({count:0});
+    await expect(checkHeartbeatStaleness()).resolves.toBeDefined();expect(mockUpdateMany).toHaveBeenCalledTimes(1);
   });
 });
