@@ -104,3 +104,10 @@ describe("hall of fame — the caption is centred under the portrait", () => {
     expect(caption()).toContain("rtl:translate-x-1/2");
   });
 });
+
+
+it("credits handle-only portraits once without an invented name", () => {
+  const field = code(src("HallOfFameField.tsx"));
+  expect(field).toContain("{caption.name || caption.handle}");
+  expect(field).toContain("caption.name && caption.handle");
+});
