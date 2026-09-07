@@ -1,3 +1,4 @@
+import { CRON_REGISTRY } from "@/lib/worker/cron-registry";
 /**
  * Regression proof for the LANE SPLIT in worker/refresh-orchestrator-tick.ts.
  *
@@ -752,3 +753,9 @@ describe("view-sync lane — settings-load failure can retry the same day", () =
     expect(writesFor("auto-refresh-views")).toHaveLength(0);
   });
 });
+
+ it("refresh observation grace covers its own lease and the next hourly recovery tick", () => {
+  const gap = CRON_REGISTRY["auto-refresh-views"].maxGapMs;
+  expect(gap).toBeGreaterThanOrEqual(AUTO_REFRESH_VIEWS_LOCK_TTL_MS + 60 * 60 * 1000);
+  expect(gap).toBeLessThan(30 * 60 * 60 * 1000);
+ });
