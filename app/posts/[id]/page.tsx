@@ -18,6 +18,7 @@ import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import { PostTranscriptCard } from "@/components/posts/PostTranscriptCard";
 import { ReviewOutcomePanel } from "@/components/posts/ReviewOutcomePanel";
 import { SendClipsToEditorButton } from "@/components/posts/SendClipsToEditorButton";
+import { PostEditorContact } from "@/components/editing/AssignedEditorContact";
 import { EditorDeliveryCard } from "@/components/posts/EditorDeliveryCard";
 import { AccountReconnectBanner } from "@/components/posts/AccountReconnectBanner";
 import { isReconnectNoticeMootForPostStatus } from "@/lib/posts/session-invalidated";
@@ -1129,6 +1130,7 @@ export default function PostDetailPage() {
             video'"), and until now the card lived only in the planner
             slide-out, so the instruction pointed at a control that was not
             here. Same component, same copy, so the sentence is true on both. */}
+          <PostEditorContact key={`${post.id}:${post.creativePhase}:${post.editedVideo?.id ?? ""}`} postId={post.id} />
           <EditorDeliveryCard
             postId={post.id}
             editedVideo={post.editedVideo}
