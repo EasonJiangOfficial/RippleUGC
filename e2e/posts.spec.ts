@@ -41,7 +41,7 @@ test.describe('Post Scheduling', () => {
     expect(await openPlannerSlideout(page), 'Seeded planner draft must be available').toBe(true);
 
     // Upload mode toggle
-    await expect(page.getByRole('button', { name: 'File' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'File', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Drive', exact: true })).toBeVisible();
 
     // Caption + hashtags
