@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { ClipsHandoffPanel, useHasEditAssets } from "../ClipsHandoffPanel";
+const mocks = vi.hoisted(() => ({ upload: vi.fn(), remove: vi.fn() }));
+vi.mock("@/components/posts/SendClipsAccess", () => ({ useSendClipsAccess: () => ({ editors: [], editorName: null }) }));
+vi.mock("@/lib/upload/edit-asset-upload", () => ({ uploadEditAssetFile: mocks.upload, deleteEditAsset: mocks.remove, isUploadCancelled: () => false }));
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; }
+const asset = { id: "stored", filename: "clip.mp4", kind: "VIDEO", sizeBytes: 4, uploadedAt: "2026-09-07T12:00:00Z" };
+const uploaded = { ...asset, assetId: asset.id };
+const json = (assets: unknown[]) => ({ ok: true, json: async () => ({ assets }) });
+function Ready() { return <button disabled={!useHasEditAssets()}>Send stored files</button>; }
+function panel(postId: string | null, ensurePostId?: () => Promise<string | null>) { return <ClipsHandoffPanel postId={postId} ensurePostId={ensurePostId}><Ready /></ClipsHandoffPanel>; }
+function pick() { fireEvent.change(screen.getByTestId("clips-file-input"), { target: { files: [new File(["clip"], "clip.mp4", { type: "video/mp4" })] } }); }
+beforeEach(() => { vi.clearAllMocks(); mocks.remove.mockResolvedValue(undefined); });
+it.each(["during upload", "after confirmation"])("keeps a draft's file when an old empty list returns %s", async (when) => {
+  const list = deferred<ReturnType<typeof json>>(); const upload = deferred<typeof uploaded>();
+  vi.stubGlobal("fetch", vi.fn(() => list.promise)); mocks.upload.mockReturnValue(upload.promise);
+  render(panel(null, async () => "new-post")); pick();
+  await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+  if (when === "after confirmation") await act(async () => upload.resolve(uploaded));
+  await act(async () => list.resolve(json([])));
+  expect(screen.getAllByTestId("clips-asset-row")).toHaveLength(1);
+  if (when === "during upload") await act(async () => upload.resolve(uploaded));
+  expect(screen.getByRole("button", { name: "Send stored files" })).not.toBeDisabled();
+  expect(screen.getAllByTestId("clips-asset-row")).toHaveLength(1);
+});
+it("does not carry files or an old upload completion into another post", async () => {
+  const upload = deferred<typeof uploaded>(); mocks.upload.mockReturnValue(upload.promise);
+  vi.stubGlobal("fetch", vi.fn(async () => json([])));
+  const view = render(panel("first")); await act(async () => {}); pick();
+  await waitFor(() => expect(mocks.upload).toHaveBeenCalled());
+  view.rerender(panel("second")); await act(async () => upload.resolve(uploaded));
+  expect(screen.queryByTestId("clips-asset-row")).toBeNull();
+  expect(screen.getByRole("button", { name: "Send stored files" })).toBeDisabled();
+});
+
+it("does not resurrect a removed upload when its old list arrives", async () => {
+  const list = deferred<ReturnType<typeof json>>();
+  vi.stubGlobal("fetch", vi.fn(() => list.promise)); mocks.upload.mockResolvedValue(uploaded);
+  render(panel("post")); pick();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Remove clip.mp4" })).not.toBeDisabled());
+  fireEvent.click(screen.getByRole("button", { name: "Remove clip.mp4" }));
+  await act(async () => list.resolve(json([asset])));
+  expect(screen.queryByTestId("clips-asset-row")).toBeNull();
+});
+it("deduplicates a confirmed file already included in the list snapshot", async () => {
+  const list = deferred<ReturnType<typeof json>>(); const upload = deferred<typeof uploaded>();
+  vi.stubGlobal("fetch", vi.fn(() => list.promise)); mocks.upload.mockReturnValue(upload.promise);
+  render(panel("post")); pick();
+  await act(async () => list.resolve(json([asset])));
+  await act(async () => upload.resolve(uploaded));
+  expect(screen.getAllByTestId("clips-asset-row")).toHaveLength(1);
+});
+it("ignores a draft creation that finishes after switching to an existing post", async () => {
+  const draft = deferred<string | null>();
+  vi.stubGlobal("fetch", vi.fn(async () => json([])));
+  const view = render(panel(null, () => draft.promise)); pick();
+  view.rerender(panel("other-post"));
+  await act(async () => draft.resolve("old-draft"));
+  expect(mocks.upload).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("clips-asset-row")).toBeNull();
+});
+it("hides the old post's confirmed files while the new post's list is pending", async () => {
+  const nextList = deferred<ReturnType<typeof json>>();
+  vi.stubGlobal("fetch", vi.fn((url) => String(url).includes("first") ? Promise.resolve(json([asset])) : nextList.promise));
+  const view = render(panel("first"));
+  await screen.findByTestId("clips-asset-row");
+  view.rerender(panel("second"));
+  expect(screen.queryByTestId("clips-asset-row")).toBeNull();
+  expect(screen.getByRole("button", { name: "Send stored files" })).toBeDisabled();
+  await act(async () => nextList.resolve(json([])));
+});
+it("keeps a newly confirmed file when an unrelated removal fails", async () => {
+  let reject!: () => void;
+  mocks.remove.mockReturnValue(new Promise<void>((_, fail) => { reject = () => fail(new Error("offline")); }));
+  vi.stubGlobal("fetch", vi.fn(async () => json([asset])));
+  mocks.upload.mockResolvedValue({ ...uploaded, assetId: "new-file", filename: "new.mp4" });
+  render(panel("post")); await screen.findByTestId("clips-asset-row");
+  fireEvent.click(screen.getByRole("button", { name: "Remove clip.mp4" }));
+  pick();
+  await screen.findByText("new.mp4");
+  await act(async () => reject());
+  expect(screen.getAllByTestId("clips-asset-row")).toHaveLength(2);
+});
