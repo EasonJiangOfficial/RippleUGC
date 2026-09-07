@@ -31,3 +31,9 @@ export function validateSwelloConfig(
   }
   return { apiKey: config.apiKey, timeoutMs, maxPages };
 }
+
+/** Dispatch is separately opt-in. Account import does not authorize posting. */
+export function swelloScheduleDispatchConfig(): SwelloConfig | null {
+  if (process.env.SWELLO_SCHEDULE_DISPATCH_ENABLED !== "true") return null;
+  return swelloConfig();
+}

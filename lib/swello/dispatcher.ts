@@ -1,0 +1,88 @@
+import { createHash } from "node:crypto";
+import { prisma } from "@/lib/prisma";
+import { SwelloClient } from "./client";
+import { swelloScheduleDispatchConfig } from "./config";
+import { canonicalSwelloRequest, claimSwelloOperation, recordSwelloAttempt, SwelloJournalRefusal } from "./operation-journal";
+import type { SwelloScheduleInput } from "./types";
+
+export type SwelloDispatchResult =
+  | { status: "SKIPPED"; reason: "DISABLED_OR_UNCONFIGURED" | "NOT_FOUND" | "UNSUPPORTED_INTENT" | "INVALID_BINDING" | "LEAD_TIME" | "NOT_CLAIMED" | "SCOPE_CHANGED" }
+  | { status: "RECEIPT_PENDING" | "UNKNOWN" };
+
+const MIN_LEAD_MS = 2 * 60 * 60 * 1000;
+const MAX_LEAD_MS = 120 * 24 * 60 * 60 * 1000;
+
+/** One committed intent, one bounded attempt. No sweep, routes or workers call
+ * this yet. Upstream must atomically establish source authorization and credit
+ * lineage before creating dispatchable intents; this is not that integration.
+ * No HTTP runs inside a database transaction. An uncertain attempt never sends
+ * again automatically, refunds money, or changes publication/earnings state. */
+export async function dispatchSwelloSchedule(
+  input: { operationId: string; userId: string },
+  dependencies: { fetch?: typeof fetch; now?: () => Date } = {},
+): Promise<SwelloDispatchResult> {
+  const config = swelloScheduleDispatchConfig();
+  if (!config) return { status: "SKIPPED", reason: "DISABLED_OR_UNCONFIGURED" };
+  const clock = dependencies.now ?? (() => new Date());
+  // Constructor validation also precedes claims. Timeout below the journal's
+  // 30-second lease; the lease is not authority to retry a failed HTTP request.
+  const client = new SwelloClient({ ...config, timeoutMs: 10_000 }, { fetch: dependencies.fetch });
+  const first = await prisma.swelloOperation.findUnique({ where: { id: input.operationId }, include: { accountMapping: { select: { platform: true } } } });
+  if (!first) return { status: "SKIPPED", reason: "NOT_FOUND" };
+  if (first.action !== "SCHEDULE") return { status: "SKIPPED", reason: "UNSUPPORTED_INTENT" };
+  const body = first.requestBody;
+  if (!body || Array.isArray(body) || typeof body !== "object") return { status: "SKIPPED", reason: "INVALID_BINDING" };
+  // The journal mints the stable reference alongside (not inside) requestBody.
+  // Derive the wire body once; never refresh URLs, merge current post fields,
+  // add targets, force conflicts, or replace either persisted identifier.
+  const digest = createHash("sha256").update(canonicalSwelloRequest(body)).digest("hex");
+  if (digest !== first.requestHash || !Array.isArray(body.accounts) || body.accounts.length !== 1 || body.accounts[0] !== first.remoteAccountId ||
+      (body.client_reference !== undefined && body.client_reference !== first.clientReference) ||
+      body.facebook_crosspost === true || body.force === true || first.accountMapping.platform === "FACEBOOK") {
+    return { status: "SKIPPED", reason: "INVALID_BINDING" };
+  }
+  const now = clock();
+  const scheduled = typeof body.scheduled_for === "string" ? Date.parse(body.scheduled_for) : NaN;
+  const lead = scheduled - now.getTime();
+  if (!Number.isFinite(lead) || lead < MIN_LEAD_MS || lead > MAX_LEAD_MS) return { status: "SKIPPED", reason: "LEAD_TIME" };
+  let claimed;
+  try {
+    claimed = await claimSwelloOperation(first.id, input.userId, now, { version: first.version, requestHash: first.requestHash, action: "SCHEDULE" });
+  } catch (error) {
+    if (error instanceof SwelloJournalRefusal && error.reason === "SCOPE_CHANGED") return { status: "SKIPPED", reason: "SCOPE_CHANGED" };
+    throw error;
+  }
+  if (!claimed) return { status: "SKIPPED", reason: "NOT_CLAIMED" };
+  let outcome: "UNKNOWN" | "RECEIPT_PENDING" = "UNKNOWN";
+  let remoteContentId: number | undefined, remotePostId: string | undefined;
+  try {
+    // A lock wait may consume the lead window. No network in that case, but
+    // keep the claimed attempt uncertain instead of minting a fresh retry.
+    const remaining = scheduled - clock().getTime();
+    if (remaining >= MIN_LEAD_MS && remaining <= MAX_LEAD_MS &&
+        canonicalSwelloRequest(claimed.requestBody) === canonicalSwelloRequest(body) &&
+        claimed.clientReference === first.clientReference && claimed.idempotencyKey === first.idempotencyKey) {
+      const wire = { ...body, client_reference: claimed.clientReference } as unknown as SwelloScheduleInput;
+      const response = await client.schedule(wire, claimed.idempotencyKey);
+      const post = response.data.posts[0];
+      if (response.data.posts.length === 1 && post.account_id === claimed.remoteAccountId &&
+          post.platform.toUpperCase() === first.accountMapping.platform &&
+          Date.parse(post.requested_for) === scheduled &&
+          (post.status === "scheduled" || post.status === "queued") &&
+          response.data.content_id <= 2_147_483_647 &&
+          (response.data.client_reference === undefined || response.data.client_reference === claimed.clientReference) &&
+          (post.client_reference === undefined || post.client_reference === claimed.clientReference)) {
+        outcome = "RECEIPT_PENDING";
+        remoteContentId = response.data.content_id;
+        remotePostId = post.id;
+      }
+    }
+  } catch {
+    // Includes all 4xx, 429, local validation, transport failures and malformed
+    // 2xx. No provider error envelope is logged; REFUSED isn't inferred here.
+  }
+  // Do not catch persistence failure and invent success. The durable lease
+  // survives; a later invocation makes it UNKNOWN and never re-POSTs it.
+  await recordSwelloAttempt({ operationId: claimed.id, attemptToken: claimed.attemptToken!, outcome, remoteContentId, remotePostId }, clock());
+  return { status: outcome };
+}
