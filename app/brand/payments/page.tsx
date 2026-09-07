@@ -63,6 +63,7 @@ import {
   closeCycleButtonLabel,
   type ResolvedPayoutRoute,
 } from "@/lib/brand/close-cycle-label";
+import { PayCycleDispatchNotice } from "@/components/brand/PayCycleDispatchNotice";
 import { CloseCycleConfirmModal } from "@/components/brand/CloseCycleConfirmModal";
 
 // Weekday labels indexed by the JS getUTCDay convention (0=Sunday). The
@@ -184,6 +185,8 @@ interface MaturityPaymentsResponse {
 }
 
 interface PayCycleData {
+  dispatchPending?: boolean;
+  canRetryWiseBatch?: boolean;
   id: string;
   campaignId: string;
   frequency: string;
@@ -685,6 +688,9 @@ export default function BrandCreatorPaymentsPage() {
 
   // Pay cycles state
   const [payCycles, setPayCycles] = useState<PayCycleData[]>([]);
+  // A committed close is monotonic even if an older list GET arrives later.
+  const committedCloses = useRef(new Map<string, boolean>());
+  const cycleReadVersion = useRef(0);
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([]);
   const [cyclesLoading, setCyclesLoading] = useState(true);
   const [cycleFilter, setCycleFilter] = useState("");
@@ -936,11 +942,21 @@ export default function BrandCreatorPaymentsPage() {
   }, []);
 
   const fetchPayCycles = useCallback(() => {
-    setCyclesLoading(true);
-    fetch("/api/brand/pay-cycles")
+    const version = ++cycleReadVersion.current;
+    // Keep existing cards mounted during refresh so a queued retry stays acknowledged.
+    return fetch("/api/brand/pay-cycles")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then(setPayCycles)
-      .catch(() => toast.error("Failed to load pay cycles"))
+      .then((rows: PayCycleData[]) => {
+        if (version !== cycleReadVersion.current) return false;
+        setPayCycles(rows.map((row) => {
+          if (!committedCloses.current.has(row.id)) return row;
+          return row.status === "OPEN" || row.status === "HELD"
+            ? { ...row, status: "CLOSED", dispatchPending: committedCloses.current.get(row.id), canRetryWiseBatch: false }
+            : row;
+        }));
+        return true;
+      })
+      .catch(() => { toast.error("Failed to load pay cycles"); return false; })
       .finally(() => setCyclesLoading(false));
   }, [toast]);
 
@@ -1365,7 +1381,18 @@ export default function BrandCreatorPaymentsPage() {
         toast.error(data.error ?? "Failed to close pay cycle");
         return false;
       }
-      toast.success("Pay cycle closed");
+      const body = await res.json();
+      if (body?.closed !== true) {
+        toast.error("Could not confirm the cycle status. Refresh before trying again.");
+        fetchPayCycles();
+        return false;
+      }
+      const pending = body.dispatchPending === true;
+      committedCloses.current.set(id, pending);
+      cycleReadVersion.current += 1;
+      setPayCycles((rows) => rows.map((row) => row.id === id ? { ...row, status: "CLOSED", dispatchPending: pending, canRetryWiseBatch: false } : row));
+      if (pending) toast.info("Pay cycle closed. Payout dispatch is pending; automatic recovery will retry.");
+      else toast.success("Pay cycle closed. Check each creator’s payout status for payment confirmation.");
       fetchPayCycles();
       return true;
     } catch {
@@ -2123,6 +2150,12 @@ export default function BrandCreatorPaymentsPage() {
                     </div>
                   </button>
 
+                  {cycle.status === "CLOSED" && <PayCycleDispatchNotice
+                    cycleId={cycle.id}
+                    pending={cycle.dispatchPending === true}
+                    canRetry={cycle.canRetryWiseBatch === true}
+                    onRefresh={fetchPayCycles}
+                  />}
                   <AnimatePresence>
                     {expandedId === cycle.id && (
                       <motion.div
