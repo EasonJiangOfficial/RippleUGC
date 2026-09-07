@@ -759,3 +759,21 @@ describe("view-sync lane — settings-load failure can retry the same day", () =
   expect(gap).toBeGreaterThanOrEqual(AUTO_REFRESH_VIEWS_LOCK_TTL_MS + 60 * 60 * 1000);
   expect(gap).toBeLessThan(30 * 60 * 60 * 1000);
  });
+
+
+describe("partial view refresh remains a completed daily run", () => {
+  it("7613 successful posts and37 errors are not Healthy and do not replay the fleet", async () => {
+    prismaMock.user.findMany.mockResolvedValue([user("mixed", 2)]);
+    providersMock.syncPostsForAccount.mockResolvedValueOnce({ synced: 7613, errors: 0 }).mockResolvedValueOnce({ synced: 0, errors: 37 });
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    const completed = writesFor("auto-refresh-views")[0];
+    expect(completed).toMatchObject({ status: "error", lastRunAt: "2026-07-26T09:00:00.000Z" });
+    expect(completed.message).toBe("Completed with errors: 1 users, 7613 posts synced, 37 errors");
+    heartbeatMock.readHeartbeat.mockResolvedValue(completed);
+    providersMock.syncPostsForAccount.mockClear();
+    vi.setSystemTime(new Date("2026-07-26T10:00:00.000Z"));
+    await runAutoRefreshViewsTick({ sleep: noopSleep });
+    expect(providersMock.syncPostsForAccount).not.toHaveBeenCalled();
+    expect(writesFor("auto-refresh-views")).toHaveLength(1);
+  });
+});
