@@ -59,6 +59,7 @@ import { notifyOnboardingDisplayChanged } from "@/lib/onboarding/display-sync";
  *  so importing the full withdrawal type would suggest it does. */
 interface EditorPayoutSummaryForOnboarding {
   hasDestination: boolean;
+  payoutMethod?: "PAYPAL" | "WISE";
   paypalEmailMasked: string | null;
 }
 
@@ -310,6 +311,7 @@ export function EditorOnboardingView() {
       <div data-testid="editor-onboarding-step-paypal">
         <EditorPayoutDestinationCard
           masked={payout?.paypalEmailMasked ?? null}
+          payoutMethod={payout?.payoutMethod}
           onChanged={onChanged}
           onBanner={showBanner}
         />
