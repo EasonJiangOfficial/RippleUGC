@@ -129,7 +129,7 @@ describe("LoginPage — non-BRAND honors the validated callbackUrl (#60)", () =>
     await signInAs("CREATOR");
 
     await waitFor(() =>
-      expect(mockPush).toHaveBeenCalledWith("/enable-creator"),
+      expect(mockPush).toHaveBeenCalledWith("/auth/continue?next=%2Fenable-creator"),
     );
     expect(mockSignOut).not.toHaveBeenCalled();
   });
@@ -201,4 +201,11 @@ describe("LoginPage — VA / editor landings (resolveLoginRedirect, unconditiona
       expect(mockPush).toHaveBeenCalledWith("/community/dashboard"),
     );
   });
+});
+
+it("Google uses the same server offer check before a community callback", async () => {
+  nav.search="callbackUrl=%2Fcommunity-view%2Fcatalyst";
+  render(<LoginPage />);
+  await userEvent.setup().click(screen.getByRole("button",{name:"Sign in with Google"}));
+  expect(mockSignIn).toHaveBeenCalledWith("google",{callbackUrl:"/auth/continue?next=%2Fcommunity-view%2Fcatalyst"});
 });

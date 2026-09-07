@@ -1,3 +1,4 @@
+import { isCreatorLoginCandidate, loginContinuationHref } from "@/lib/auth/login-continuation-href";
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
@@ -534,6 +535,9 @@ export async function middleware(req: NextRequest) {
       let dest = resolveLoginRedirect(loginUser, rawCallback);
       if (dest.startsWith("/login")) {
         dest = resolveLoginRedirect(loginUser, null);
+      }
+      if (isCreatorLoginCandidate(loginUser)) {
+        dest = loginContinuationHref(dest);
       }
       return NextResponse.redirect(new URL(dest, req.url));
     }

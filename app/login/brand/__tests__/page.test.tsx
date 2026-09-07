@@ -125,3 +125,10 @@ describe("BrandLoginPage — non-BRAND is still bounced (#60)", () => {
     expect(mockPush).not.toHaveBeenCalledWith("/enable-creator");
   });
 });
+
+it("Google from the brand login still checks an existing creator's offer", async () => {
+  nav.search="callbackUrl=%2Fcommunity-view%2Fcatalyst";
+  render(<BrandLoginPage />);
+  await userEvent.setup().click(screen.getByRole("button",{name:"Sign in with Google"}));
+  expect(mockSignIn).toHaveBeenCalledWith("google",{callbackUrl:"/auth/continue?next=%2Fcommunity-view%2Fcatalyst"});
+});
