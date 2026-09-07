@@ -70,3 +70,22 @@ Local receipts:
 - `/private/tmp/ripple-note-translation-tsc-final.log`
 - `/private/tmp/ripple-note-translation-browser.log`
 - `/private/tmp/ripple-note-{urdu,original,dark,failure}-{1440,390}.png`
+
+## Bounded live provider follow-up — 12:57 UTC
+
+A fresh, identity-checked Railway production Scheduler-Poster configuration
+provided a non-masked key. The unchanged provider helper made exactly two
+authorized synthetic calls to its configured effective OpenAI endpoint/model
+(`api.openai.com`, `gpt-4o-mini`; no base/model override was set). Both returned
+HTTP 200. English → Urdu detected `en`; Tagalog → English detected `tl`. Both
+produced localized text and preserved quoted captions, timecodes and two lines.
+Only usage persistence was mocked (six metering calls); no production database
+write or real note was involved. Temporary service configuration was deleted.
+
+An earlier two-call attempt used the masked value from Vercel CLI and returned
+401. That was not evidence the deployed web key was invalid. The successful
+follow-up proves the production worker credential/provider contract; it does
+not prove the masked Vercel web credential or an authenticated web journey.
+
+Receipts: `/private/tmp/ripple-note-provider-verified-receipt.json` and
+`/private/tmp/ripple-note-provider-verified.log` (test exit 0).
