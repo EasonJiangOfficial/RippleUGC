@@ -70,3 +70,5 @@ describe("editing room removal candidates", () => {
     expect(await loadConfirmedLiteDiscordIds(["unlinked"])).toEqual(new Set());
   });
 });
+
+vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: () => Promise<unknown>) => fn(), withDiscordRequestDeadline: async (_ms:number, fn:()=>Promise<unknown>)=>fn(), discordIdentitySignal: () => undefined }));

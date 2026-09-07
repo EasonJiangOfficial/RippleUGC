@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 const mocks = vi.hoisted(() => ({
-  session: vi.fn(), guard: vi.fn(), grant: vi.fn(), account: vi.fn(), completeBeforeClaim: false, priorGrant: null as { amountCredits: number } | null, user: {} as Record<string, unknown>,
+  repair: vi.fn(), after: vi.fn(), session: vi.fn(), guard: vi.fn(), grant: vi.fn(), account: vi.fn(), completeBeforeClaim: false, priorGrant: null as { amountCredits: number } | null, user: {} as Record<string, unknown>,
 }));
+vi.mock("@/lib/discord/ensure-user-channels", () => ({ ensureUserDiscordChannels: mocks.repair }));
+vi.mock("next/server", async importOriginal => ({ ...await importOriginal<typeof import("next/server")>(), after: mocks.after }));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.session }));
 vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: mocks.guard }));
 vi.mock("@/lib/credits/account", () => ({ getOrCreateCreditAccountInTx: mocks.account }));
@@ -93,4 +95,28 @@ describe("POST creator trial acceptance", () => {
     expect((await POST()).status).toBe(401);
     expect(mocks.grant).not.toHaveBeenCalled();
   });
+});
+
+it("repairs already-linked Discord channels after successful trial commit, including a replay", async () => {
+  mocks.user.discordUserId = "123456789012345678";
+  for (let i = 0; i < 2; i++) {
+    expect((await POST()).status).toBe(200);
+    expect(mocks.repair).toHaveBeenCalledTimes(i);
+    expect(mocks.after).toHaveBeenCalledTimes(i + 1);
+    await mocks.after.mock.calls[i][0]();
+  }
+  expect(mocks.repair).toHaveBeenNthCalledWith(1, "creator");
+  expect(mocks.repair).toHaveBeenCalledTimes(2);
+  expect(mocks.grant).toHaveBeenCalledTimes(1);
+});
+it("does not provision Discord when the credit transaction rolls back", async () => {
+  mocks.grant.mockRejectedValueOnce(new Error("ledger unavailable"));
+  await expect(POST()).rejects.toThrow("ledger unavailable");
+  expect(mocks.after).not.toHaveBeenCalled();
+  expect(mocks.repair).not.toHaveBeenCalled();
+});
+it("does not provision for a refused trial claim", async () => {
+  mocks.user.creatorTrialCompletedAt = new Date();
+  expect((await POST()).status).toBe(409);
+  expect(mocks.after).not.toHaveBeenCalled();
 });

@@ -1,3 +1,4 @@
+import { discordIdentitySignal } from "./identity-lock";
 /**
  * lib/discord/rest.ts — the narrow slice of Discord's HTTP API the membership
  * check and the provisioning sweep need, with 429 handled EXPLICITLY.
@@ -37,7 +38,13 @@
  * SECRETS: the bot token is only ever an Authorization header. It is never
  * placed in a URL, a log line, or an error message.
  */
-import { httpRequest, MessagingApiError } from "@/lib/messaging/http";
+import { httpRequest as transportRequest, MessagingApiError } from "@/lib/messaging/http";
+/** Bound each request and stop external work before the identity lock expires. */
+function httpRequest<T>(url: string, init: RequestInit): Promise<T> {
+  const signals = [AbortSignal.timeout(4000), init.signal, discordIdentitySignal()].filter((s): s is AbortSignal => !!s);
+  return transportRequest<T>(url, { ...init, signal: AbortSignal.any(signals) });
+}
+
 import { discordApiBase } from "./api-base";
 
 /**
@@ -944,4 +951,12 @@ export async function deleteChannel(
     const failure = classifyDiscordError(err);
     return failure.kind === "not_found" ? { ok: true, value: true } : { ok: false, failure };
   }
+}
+
+/** Rename/move without syncing category permissions or replacing overwrites. */
+export async function updateChannelPurpose(botToken: string, channelId: string, patch: { name?: string; parent_id?: string; lock_permissions?: false }): Promise<DiscordResult<null>> {
+  try {
+    await httpRequest(`${DISCORD_API}/channels/${encodeURIComponent(channelId)}`, {method:"PATCH",headers:botAuth(botToken),body:JSON.stringify(patch)});
+    return {ok:true,value:null};
+  } catch(error) { return {ok:false,failure:classifyDiscordError(error)}; }
 }

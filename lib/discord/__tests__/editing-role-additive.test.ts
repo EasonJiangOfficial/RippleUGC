@@ -22,3 +22,5 @@ describe("Editor role additive private-room access",()=>{
   f.user.mockResolvedValue({role:"CREATOR",plan:"LITE",creatorTrialAcceptedAt:new Date()});f.fetch.mockResolvedValue({ok:true,value:{...room,parent_id:config.creatorSupportCategoryId}});await ensureEligibleEditingRole(config,"d1","channel");expect(f.put).not.toHaveBeenCalled();
  });
 });
+
+vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: () => Promise<unknown>) => fn(), withDiscordRequestDeadline: async (_ms:number, fn:()=>Promise<unknown>)=>fn(), discordIdentitySignal: () => undefined }));

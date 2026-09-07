@@ -587,3 +587,12 @@ describe("Discord's category-full 400 is finally legible", () => {
     expect(discordFieldErrors(null)).toEqual([]);
   });
 });
+
+vi.mock("@/lib/discord/identity-lock", () => ({ withDiscordIdentityLock: async (_id: string, fn: () => Promise<unknown>) => fn(), withDiscordRequestDeadline: async (_ms:number, fn:()=>Promise<unknown>)=>fn(), discordIdentitySignal: () => undefined }));
+
+vi.mock("@/lib/discord/create-owned-channel", () => ({ createOwnedChannel: async (config: {botToken:string;guildId:string}, _id:string, rowId:string, field:string, _editor:boolean, payload:unknown) => {
+  const rest = await import("@/lib/discord/rest"); const {prisma} = await import("@/lib/prisma");
+  const result = await rest.createGuildChannel(config.botToken, config.guildId, payload as never);
+  if(result.ok) await prisma.discordMemberProvision.update({where:{id:rowId},data:{[field]:result.value.id}});
+  return result;
+} }));

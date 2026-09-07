@@ -1,3 +1,4 @@
+import { withDiscordIdentityLock } from "@/lib/discord/identity-lock";
 /**
  * GET /api/oauth/discord/link/callback — finish the per-user Discord link.
  *
@@ -310,18 +311,22 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // transaction, and a Discord account held by ANOTHER Ripple user is left
     // untouched (the unique index would reject it anyway — this just turns a
     // P2002 into a legible redirect).
-    const existing = await prisma.user.findUnique({
+    const alreadyLinked = await withDiscordIdentityLock(discordUserId, async tx => {
+    const existing = await tx.user.findUnique({
       where: { discordUserId },
       select: { id: true },
     });
     if (existing && existing.id !== userId) {
-      return settingsRedirect(baseUrl, "already_linked");
+      return true;
     }
 
-    await prisma.user.update({
+    await tx.user.update({
       where: { id: userId as string },
       data: { discordUserId, discordLinkedAt: new Date() },
     });
+    return false;
+    });
+    if (alreadyLinked) return settingsRedirect(baseUrl, "already_linked");
   } catch (err) {
     console.error(
       "[oauth/discord/link] failed to persist the link:",
