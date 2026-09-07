@@ -53,7 +53,16 @@ import { creditSpendRefusal } from "./kill-switch";
 import { IdempotencyPayloadMismatchError, InsufficientCreditsError } from "./errors";
 import { postCreditEntryInTx } from "./ledger";
 import { priceCredits, type CurrentBillableAction } from "./rates";
-import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
+import { acquireCreditAccountLock, CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
+
+export class ScheduledPostDebitRefusal extends Error {
+  readonly name = "ScheduledPostDebitRefusal";
+  constructor(readonly reason: "TRANSPORT_OWNED" | "OWNER_MISMATCH") {
+    super(reason === "TRANSPORT_OWNED"
+      ? "Scheduled post charge belongs to its publishing transport."
+      : "Scheduled post charge owner does not match the credit account.");
+  }
+}
 
 export interface DebitCreditsInput {
   userId: string;
@@ -230,7 +239,13 @@ export async function debitCreditsInTx(
 
   const requiredCredits = priceCredits(input.action, input.unitCount ?? 1);
 
-  const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+  let account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+  if (account && input.refType === "SCHEDULED_POST") {
+    // Authorization commits its transport under the same credit lock. Read
+    // fresh at READ COMMITTED without taking a reverse credit -> Post row lock.
+    await acquireCreditAccountLock(tx, account.id);
+    account = await tx.creditAccount.findUniqueOrThrow({ where: { id: account.id } });
+  }
   // `.toNumber()` ONCE, immediately: `account.balanceCredits` is a
   // `Prisma.Decimal` (the column is `Decimal` since 2026-08-12's per-platform
   // pricing), and every result field / comparison below expects a plain
@@ -285,6 +300,19 @@ export async function debitCreditsInTx(
         rateVersion: existing.rateVersion,
       };
     }
+  }
+
+  // An exact paid receipt above is history, not a new charge. New keys must
+  // respect transport ownership before balance/eligibility decisions.
+  if (account && input.refType === "SCHEDULED_POST") {
+    const post = await tx.scheduledPost.findUnique({
+      where: { id: input.refId },
+      select: { userId: true, publishTransport: true },
+    });
+    if (post && post.userId !== input.userId) throw new ScheduledPostDebitRefusal("OWNER_MISMATCH");
+    if (post && post.publishTransport != null) throw new ScheduledPostDebitRefusal("TRANSPORT_OWNED");
+    // Preserve existing missing-reference semantics; this fence only changes
+    // new charges against an existing post owned by another transport/owner.
   }
 
   // (2) Kill switch — fails CLOSED (engaged OR unreadable both refuse).
@@ -344,7 +372,8 @@ export async function debitCreditsInTx(
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  // ⚠️ CHECK (4) ABOVE RAN ON AN *UNLOCKED* READ, AND THIS IS WHERE THAT IS PAID
+  // For references OTHER THAN SCHEDULED_POST, CHECK (4) above ran on an
+  // unlocked read, and this is where that is paid
   // FOR.
   //
   // `account` was read as the FIRST statement of this transaction, BEFORE
