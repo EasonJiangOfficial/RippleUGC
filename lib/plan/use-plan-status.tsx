@@ -36,6 +36,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { usePathname } from "next/navigation";
@@ -95,19 +96,36 @@ export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
   const [data, setData] = useState<PlanStatusPayload | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const pathname = usePathname();
+  /**
+   * First load, navigation, and the error-card "Try again" are hard: blank
+   * the UI so gated content cannot flash. A focus/visibility recheck is
+   * soft: keep the last good snapshot until a new one lands.
+   *
+   * An OS file picker blurs the window, then fires `focus` when it closes.
+   * TrialGate unmounts its children whenever phase leaves "resolved", so a
+   * hard reset there wipes the posting flow the moment a creator picks a
+   * video.
+   */
+  const resetModeRef = useRef<"hard" | "soft">("hard");
+  const lastGoodRef = useRef<PlanStatusPayload | null>(null);
 
   const retry = useCallback(() => {
+    resetModeRef.current = "hard";
+    lastGoodRef.current = null;
     setPhase("loading");
     setData(null);
     setRetryNonce((n) => n + 1);
   }, []);
 
-  // Billing may have changed in another tab. Re-enter the existing fail-closed
-  // fetch cycle when this tab becomes active; its cleanup rejects stale replies.
+  // Billing may have changed in another tab. Recheck when this tab becomes
+  // active; cleanup still rejects stale replies. Do NOT hard-reset — that
+  // unmounts in-progress composer state on every file picker.
   useEffect(() => {
     if (!enabled) return;
     const revalidate = () => {
-      if (document.visibilityState === "visible") retry();
+      if (document.visibilityState !== "visible") return;
+      resetModeRef.current = "soft";
+      setRetryNonce((n) => n + 1);
     };
     window.addEventListener("focus", revalidate);
     document.addEventListener("visibilitychange", revalidate);
@@ -115,7 +133,7 @@ export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
       window.removeEventListener("focus", revalidate);
       document.removeEventListener("visibilitychange", revalidate);
     };
-  }, [enabled, retry]);
+  }, [enabled]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -123,14 +141,22 @@ export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-    // Re-check from scratch on navigation / retry -- never leave a stale
-    // "resolved" that could let gated content through after a failure.
-    setPhase("loading");
-    setData(null);
+    const hard = resetModeRef.current === "hard";
+    resetModeRef.current = "hard";
+    if (hard) {
+      // Re-check from scratch on navigation / retry -- never leave a stale
+      // "resolved" that could let gated content through after a failure.
+      lastGoodRef.current = null;
+      setPhase("loading");
+      setData(null);
+    }
+
+    const keepLastGood = () => !hard && lastGoodRef.current !== null;
 
     const scheduleOrFail = (attempt: number, elapsedMs: number) => {
       if (cancelled) return;
       if (elapsedMs >= TOTAL_BUDGET_MS) {
+        if (keepLastGood()) return;
         setPhase("error");
         return;
       }
@@ -152,11 +178,14 @@ export function usePlanStatusFetch(enabled: boolean): PlanStatusState {
           // Definitive non-2xx (401/403/404/etc.) -- no retry, immediate
           // fail-closed error exactly like today's un-retried behavior.
           if (cancelled) return;
+          lastGoodRef.current = null;
+          setData(null);
           setPhase("error");
           return;
         }
         const json = (await res.json()) as PlanStatusPayload;
         if (cancelled) return;
+        lastGoodRef.current = json;
         setData(json);
         setPhase("resolved");
       } catch {

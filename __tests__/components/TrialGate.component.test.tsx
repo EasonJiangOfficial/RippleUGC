@@ -243,3 +243,46 @@ describe("dual-account creator gate", () => {
     expect(screen.getByText("gated content")).toBeInTheDocument();
   });
 });
+
+
+describe("file-picker focus must not restart gated work", () => {
+  beforeEach(() => {
+    currentPathname = "/posts/create";
+    sessionUser = { role: "CREATOR", isCreatorEnabled: false };
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the posting flow mounted while a focus recheck is in flight", async () => {
+    let resolveFresh!: (value: ReturnType<typeof ok>) => void;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ needsDecision: false }))
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveFresh = resolve;
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TrialGate>{GATED}</TrialGate>);
+    await flush(0);
+    expect(screen.getByText("gated content")).toBeInTheDocument();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(screen.getByText("gated content")).toBeInTheDocument();
+    expect(screen.queryByTestId("spinner")).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveFresh(ok({ needsDecision: false }));
+    });
+    expect(screen.getByText("gated content")).toBeInTheDocument();
+  });
+});
