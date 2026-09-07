@@ -136,6 +136,21 @@ export default function PricingDecidePage() {
   }, [confirming, router]);
 
   const [signingOut, setSigningOut] = useState(false);
+  const [trialOffer, setTrialOffer] = useState(false);
+  const [startingTrial, setStartingTrial] = useState(false);
+  const startTrial = async () => {
+    setStartingTrial(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/pricing/decision/trial", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Could not start your trial.");
+      window.location.href = "/dashboard";
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start your trial.");
+      setStartingTrial(false);
+    }
+  };
 
   /**
    * WHICH WALL IS THIS? THREE different cohorts are routed here and each one
@@ -156,9 +171,9 @@ export default function PricingDecidePage() {
    * trial marker and would otherwise be told they posted five free videos,
    * which is not what happened to them.
    */
-  const [cohort, setCohort] = useState<
-    "trial" | "community" | "free" | null
-  >(null);
+  const [cohort, setCohort] = useState<"trial" | "community" | "free" | null>(
+    null,
+  );
 
   /**
    * THE CUTOFF, for a community member who has NOT reached it yet — the ISO
@@ -189,11 +204,10 @@ export default function PricingDecidePage() {
    * is typeable. Being told the trial is over and invited to pay is the one
    * sentence that makes somebody stop using access they still hold.
    *
-   * ⛔ THE PREDICATE IS `trial.trialExpired`, NOT A CLIENT CLOCK COMPARISON.
-   * That field is `isTrialOver` (lib/trial-gate.ts), the SAME authority
-   * `needsTrialDecision` uses for the wall itself, so the headline and the
-   * gate cannot disagree — and a skewed browser clock cannot flip the copy.
-   * The date is used for DISPLAY only, and only after that flag has spoken.
+   * Use the server's active entitlement flag, `trial.isTrialing`. Paid users
+   * can retain a historical end date while `trialExpired` is false because
+   * their subscription exempts them from the expiry wall. The date is display
+   * only, after active trial entitlement is confirmed.
    *
    * ⛔ IT IS NOT A WALL either. `needsExpiredPlanDecision` is untouched;
    * nothing about this brings anybody here early.
@@ -321,6 +335,7 @@ export default function PricingDecidePage() {
         if (!data) return setCohort("trial");
         // Set only for a Creator Catalyst member whose comped access has
         // ended (lib/plan-expiry.ts). Absent on every other payload.
+        setTrialOffer(data.creatorTrialOfferAvailable === true);
         setWalled(data.needsDecision !== false);
         setSubscribed(data.hasLiveSubscription === true);
         // Absent on every payload that is not an eligible pre-V2 account.
@@ -336,19 +351,13 @@ export default function PricingDecidePage() {
           return setCohort("community");
         }
         if (data.communityFunded) return setCohort("community");
-        // `trial.trialEndsAt` is the MARKER that this account has a trial. It is
-        // never compared to `now` (lib/plan.ts) — presence is the whole test.
-        //
-        // Which TENSE that cohort is addressed in is a separate question, and
-        // `trial.trialExpired` (server-side `isTrialOver`) is its answer. A
-        // still-running trial keeps its end date for the future-tense copy; an
-        // expired one carries none, so the copy falls back to the ended pair.
-        if (
-          data?.trial?.trialExpired === false &&
-          typeof data?.trial?.trialEndsAt === "string"
-        ) {
-          setTrialEndsAt(data.trial.trialEndsAt);
-        }
+        // Expiry-wall exemption is not active trial entitlement: paid creators
+        // may keep a stale end date and still report trialExpired=false.
+        setTrialEndsAt(
+          data?.trial?.isTrialing === true && typeof data?.trial?.trialEndsAt === "string"
+            ? data.trial.trialEndsAt
+            : null,
+        );
         setCohort(data?.trial?.trialEndsAt != null ? "trial" : "free");
       })
       .catch(() => {
@@ -422,6 +431,29 @@ export default function PricingDecidePage() {
     return <RippleLoader variant="drop" label="Loading your plan" />;
   }
 
+  if (trialOffer) {
+    return (
+      <div className="mx-auto w-full max-w-[1080px] px-6 py-12 sm:py-16">
+        <h1 className="text-[32px] font-normal leading-tight text-[var(--text-primary)]">{trialEndsAt ? "Continue your free trial" : "Try Ripple free for 7 days"}</h1>
+        <p className="mt-3 max-w-[620px] text-[15px] leading-relaxed text-[var(--text-muted)]">
+          {trialEndsAt ? `Your trial runs until ${new Date(trialEndsAt).toLocaleDateString()}. Keep exploring Max with your remaining trial credits.` : "Explore Max with 30 credits for editing and boosted posting. No card is needed to start. Choose a plan when your trial ends."}
+        </p>
+        {subscribed && <p className="mt-3 text-sm text-[var(--text-muted)]">Starting this trial does not change your current subscription billing. When you choose a new plan, unused paid time is credited toward it.</p>}
+        {gate === "form" ? (
+          <EarningsFlow initialAnswers={prefill} initialNeeds={prefillNeeds} onExit={() => setGate("cards")} onComplete={(completed, completedNeeds) => { setAnswers({ v: 2, answers: completed, needs: completedNeeds, answeredAt: new Date().toISOString() }); setGate("cards"); }} />
+        ) : (
+          <div className="mt-8 space-y-4">
+            <button type="button" disabled={startingTrial} onClick={startTrial} className="rounded-md bg-[var(--accent-fill)] px-6 py-3 text-sm font-semibold text-[var(--accent-fill-label)] disabled:opacity-50">
+              {startingTrial ? "Opening your trial…" : trialEndsAt ? "Continue free trial" : "Start my free trial"}
+            </button>
+            <button type="button" onClick={() => setTrialOffer(false)} className="block text-sm text-[var(--text-muted)] underline">Choose a paid plan instead</button>
+            {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // Order: Lite (left) · Pro (middle) · Max (right) — ascending, matching
   // SOLD_TIERS. Every card is a real checkout; the decline path is the link
   // rendered under the grid, not a card.
@@ -470,95 +502,100 @@ export default function PricingDecidePage() {
   const loyalty = yearly ? null : loyaltyPercentOff;
 
   return (
-    <div className="mx-auto w-full max-w-[1080px] px-6 py-12 sm:py-16">
-      {/* ── One focal heading, left-aligned ─────────────────────────── */}
-      <div className="max-w-[620px]">
-        <p className="text-[13px] text-[var(--color-warning)]">
-          {cohort === "community"
-            ? endsAt
-              ? communityFundingEndingHeadline(new Date(endsAt))
-              : COMMUNITY_FUNDING_ENDED_HEADLINE
-            : hadTrial
-              ? trialEndsAt
-                ? trialEndingHeadline(new Date(trialEndsAt))
-                : TRIAL_ENDED_HEADLINE
-              : FREE_PLAN_RETIRED_HEADLINE}
-        </p>
-        <h1 className="mt-3 text-[32px] font-normal leading-[1.13] tracking-[-0.022em] text-[var(--text-primary)]">
-          Choose your plan
-        </h1>
-        <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
-          {cohort === "community"
-            ? endsAt
-              ? communityFundingEndingBody(new Date(endsAt))
-              : COMMUNITY_FUNDING_ENDED_BODY
-            : hadTrial
-              ? trialEndsAt
-                ? trialEndingBody(new Date(trialEndsAt))
-                : "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
-              : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
-          <span className="text-[var(--text-body)]">
-            No charge until you pick a paid plan.
-          </span>
-        </p>
-        {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
+    <div className="w-full py-12 sm:py-16">
+      {/* The explanation and payment choices use the product column. The
+          question stage below does not: its changing water ground is a page
+          section, not a card, and must reach both viewport edges. */}
+      <div className="mx-auto w-full max-w-[1080px] px-6">
+        {/* ── One focal heading, left-aligned ─────────────────────────── */}
+        <div className="max-w-[620px]">
+          <p className="text-[13px] text-[var(--color-warning)]">
+            {cohort === "community"
+              ? endsAt
+                ? communityFundingEndingHeadline(new Date(endsAt))
+                : COMMUNITY_FUNDING_ENDED_HEADLINE
+              : hadTrial
+                ? trialEndsAt
+                  ? trialEndingHeadline(new Date(trialEndsAt))
+                  : TRIAL_ENDED_HEADLINE
+                : FREE_PLAN_RETIRED_HEADLINE}
+          </p>
+          <h1 className="mt-3 text-[32px] font-normal leading-[1.13] tracking-[-0.022em] text-[var(--text-primary)]">
+            Choose your plan
+          </h1>
+          <p className="mt-3 text-[15px] leading-[1.6] tracking-[-0.011em] text-[var(--text-muted)]">
+            {cohort === "community"
+              ? endsAt
+                ? communityFundingEndingBody(new Date(endsAt))
+                : COMMUNITY_FUNDING_ENDED_BODY
+              : hadTrial
+                ? trialEndsAt
+                  ? trialEndingBody(new Date(trialEndsAt))
+                  : "You've been on Max during your trial. Keep it, step down to Pro, or step down to Lite."
+                : "Pick the plan you want to post on. Lite, Pro and Max all post to your accounts."}{" "}
+            <span className="text-[var(--text-body)]">
+              No charge until you pick a paid plan.
+            </span>
+          </p>
+          {/* THE TWO RAILS. Without this line a buyer reads the credit numbers
             in the table below as their posting budget and prices the whole
             product wrong — API posting is free on every plan. Sourced from
             lib/plan-features.ts so all three pricing surfaces say it
             identically and none of them can drift. Lost in the V2 merge and
             restored; pinned by lib/__tests__/pricing-two-rails-honesty.test.ts. */}
-        <p className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
-          {PLAN_RAILS_SUMMARY}
-        </p>
-        {/* THE WAY BACK, for a visit nobody forced. Only rendered when the app
+          <p className="mt-3 max-w-[560px] text-[13px] leading-[1.6] text-[var(--text-faint)]">
+            {PLAN_RAILS_SUMMARY}
+          </p>
+          {/* THE WAY BACK, for a visit nobody forced. Only rendered when the app
             is not actually gated, so the walled user still has no exit that
             would bounce them straight back here. */}
-        {!walled && (
-          <Link
-            href="/dashboard"
-            className="mt-4 inline-block text-[13px] text-[var(--link)] underline underline-offset-2"
-          >
-            Not now, back to my dashboard
-          </Link>
-        )}
-      </div>
+          {!walled && (
+            <Link
+              href="/dashboard"
+              className="mt-4 inline-block text-[13px] text-[var(--link)] underline underline-offset-2"
+            >
+              Not now, back to my dashboard
+            </Link>
+          )}
+        </div>
 
-      {/* ── THE PRE-V2 LOYALTY DISCOUNT ──────────────────────────────
+        {/* ── THE PRE-V2 LOYALTY DISCOUNT ──────────────────────────────
           Above the cards, because it changes the price ON them, and a saving
           discovered under a table is a saving nobody read. Rendered only when
           the server said yes AND the monthly toggle is showing — see `loyalty`.
           A neutral surface, not the success token: a discount is a LABEL, not
           state (spec §6), and this page's one accent belongs to the Max CTA. */}
-      {loyalty ? (
-        <div className="mt-6 max-w-[720px] rounded-xl border border-[var(--glass-border)] bg-[var(--surface)] p-4">
-          <p className="text-[13px] font-medium text-[var(--text-primary)]">
-            {V2_LOYALTY_EYEBROW}
-          </p>
-          <p className="mt-1.5 text-[13px] leading-[1.6] text-[var(--text-muted)]">
-            {v2LoyaltyBody(loyalty)}
-          </p>
-        </div>
-      ) : null}
+        {loyalty ? (
+          <div className="mt-6 max-w-[720px] rounded-xl border border-[var(--glass-border)] bg-[var(--surface)] p-4">
+            <p className="text-[13px] font-medium text-[var(--text-primary)]">
+              {V2_LOYALTY_EYEBROW}
+            </p>
+            <p className="mt-1.5 text-[13px] leading-[1.6] text-[var(--text-muted)]">
+              {v2LoyaltyBody(loyalty)}
+            </p>
+          </div>
+        ) : null}
 
-      {error && (
-        <div className="mt-6 flex max-w-[620px] items-start gap-2 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] p-2.5 text-[13px] leading-[1.45] text-[var(--color-danger)]">
-          <AlertCircle size={15} className="mt-[1px] shrink-0" />
-          <p>
-            {error}
-            {errorHref ? (
-              <>
-                {" "}
-                <Link
-                  href={errorHref}
-                  className="underline underline-offset-2"
-                >
-                  Go to billing
-                </Link>
-              </>
-            ) : null}
-          </p>
-        </div>
-      )}
+        {error && (
+          <div className="mt-6 flex max-w-[620px] items-start gap-2 rounded-md border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] p-2.5 text-[13px] leading-[1.45] text-[var(--color-danger)]">
+            <AlertCircle size={15} className="mt-[1px] shrink-0" />
+            <p>
+              {error}
+              {errorHref ? (
+                <>
+                  {" "}
+                  <Link
+                    href={errorHref}
+                    className="underline underline-offset-2"
+                  >
+                    Go to billing
+                  </Link>
+                </>
+              ) : null}
+            </p>
+          </div>
+        )}
+      </div>
 
       {/*
         ═══ THE TYPEFORM COMES BEFORE THE PAYMENT ═══════════════════════════
@@ -581,7 +618,7 @@ export default function PricingDecidePage() {
         skipping, not a punishment for it.
       */}
       {gate === "form" ? (
-        <div className="mt-8">
+        <div className="mt-8 w-full" data-testid="pricing-decide-flow">
           <EarningsFlow
             initialAnswers={prefill}
             initialNeeds={prefillNeeds}
@@ -605,234 +642,238 @@ export default function PricingDecidePage() {
           />
         </div>
       ) : (
-        <>
-      {/* Where these numbers came from, and how to correct them. Quiet, but
+        <div className="mx-auto w-full max-w-[1080px] px-6">
+          {/* Where these numbers came from, and how to correct them. Quiet, but
           never absent: a projection with no date beside it reads as current
           however old it is. */}
-      {answers ? (
-        <p className="mt-6 text-[13px] text-[var(--text-faint)]">
-          Based on the numbers you gave us on {answeredOn}.{" "}
-          <button
-            type="button"
-            onClick={() => {
-              setPrefill(answers.answers);
-              setPrefillNeeds(answers.needs);
-              setGate("form");
-            }}
-            className="text-[var(--link)] underline underline-offset-2"
-          >
-            Update them
-          </button>
-        </p>
-      ) : null}
+          {answers ? (
+            <p className="mt-6 text-[13px] text-[var(--text-faint)]">
+              Based on the numbers you gave us on {answeredOn}.{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setPrefill(answers.answers);
+                  setPrefillNeeds(answers.needs);
+                  setGate("form");
+                }}
+                className="text-[var(--link)] underline underline-offset-2"
+              >
+                Update them
+              </button>
+            </p>
+          ) : null}
 
-      {/* ── Billing interval ────────────────────────────────────────── */}
-      <div className="mt-8 flex items-center gap-3">
-        <span
-          className={cn(
-            "text-[13px] transition-colors duration-state ease-state",
-            yearly ? "text-[var(--text-muted)]" : "text-[var(--text-primary)]",
-          )}
-        >
-          Monthly
-        </span>
-        <Toggle
-          checked={yearly}
-          onChange={(next) => setInterval(next ? "yearly" : "monthly")}
-          ariaLabel="Toggle yearly billing"
-          tone="blue"
-        />
-        <span
-          className={cn(
-            "text-[13px] transition-colors duration-state ease-state",
-            yearly ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]",
-          )}
-        >
-          Yearly
-        </span>
-        {/* Neutral, not the success token: a discount label is a LABEL, not
-            state (spec §2). The single "money goes up" signal on this view is
-            PlanEarningsBadge. */}
-        <span className="text-[13px] text-[var(--text-faint)]">
-          Save up to 29%
-        </span>
-      </div>
-
-      {/* ── The three choices ───────────────────────────────────────── */}
-      <div className="mt-8 grid grid-cols-1 items-stretch gap-4 md:grid-cols-3">
-        {cards.map((c) => {
-          const monthly = c.price
-            ? yearly
-              ? c.price.yearlyMonthly
-              : c.price.monthly
-            : 0;
-          const videos = c.price ? vidsForPrice(monthly) : 0;
-          return (
-            <div
-              key={c.key}
+          {/* ── Billing interval ────────────────────────────────────────── */}
+          <div className="mt-8 flex items-center gap-3">
+            <span
               className={cn(
-                "flex flex-col rounded-xl border bg-[var(--surface)] p-6",
-                c.primary
-                  ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
-                  : "border-[var(--glass-border)]",
+                "text-[13px] transition-colors duration-state ease-state",
+                yearly
+                  ? "text-[var(--text-muted)]"
+                  : "text-[var(--text-primary)]",
               )}
             >
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
-                  {c.label}
-                </h2>
-                {c.badge && (
-                  <span className="inline-flex h-5 shrink-0 items-center rounded-sm border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] px-1.5 text-[12px] leading-none text-[var(--link)]">
-                    {c.badge}
-                  </span>
-                )}
-              </div>
-              <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
-                {PLAN_CARD_TAGLINES[c.key]}
-              </p>
+              Monthly
+            </span>
+            <Toggle
+              checked={yearly}
+              onChange={(next) => setInterval(next ? "yearly" : "monthly")}
+              ariaLabel="Toggle yearly billing"
+              tone="blue"
+            />
+            <span
+              className={cn(
+                "text-[13px] transition-colors duration-state ease-state",
+                yearly
+                  ? "text-[var(--text-primary)]"
+                  : "text-[var(--text-muted)]",
+              )}
+            >
+              Yearly
+            </span>
+            {/* Neutral, not the success token: a discount label is a LABEL, not
+            state (spec §2). The single "money goes up" signal on this view is
+            PlanEarningsBadge. */}
+            <span className="text-[13px] text-[var(--text-faint)]">
+              Save up to 29%
+            </span>
+          </div>
 
-              {c.price ? (
-                <>
-                  <div className="mt-6 flex items-baseline gap-2">
-                    <span className="nums text-[44px] font-medium leading-none tracking-[-0.022em] text-[var(--text-primary)]">
-                      {videos}
-                    </span>
-                    <span className="text-[15px] text-[var(--text-body)]">
-                      UGC videos
-                      <span className="text-[13px] text-[var(--text-muted)]">
-                        {" "}
-                        /mo
+          {/* ── The three choices ───────────────────────────────────────── */}
+          <div className="mt-8 grid grid-cols-1 items-stretch gap-4 md:grid-cols-3">
+            {cards.map((c) => {
+              const monthly = c.price
+                ? yearly
+                  ? c.price.yearlyMonthly
+                  : c.price.monthly
+                : 0;
+              const videos = c.price ? vidsForPrice(monthly) : 0;
+              return (
+                <div
+                  key={c.key}
+                  className={cn(
+                    "flex flex-col rounded-xl border bg-[var(--surface)] p-6",
+                    c.primary
+                      ? "border-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+                      : "border-[var(--glass-border)]",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
+                      {c.label}
+                    </h2>
+                    {c.badge && (
+                      <span className="inline-flex h-5 shrink-0 items-center rounded-sm border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)] px-1.5 text-[12px] leading-none text-[var(--link)]">
+                        {c.badge}
                       </span>
-                    </span>
+                    )}
                   </div>
-                  <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
-                    ${monthly}/mo, the price of {videos} UGC videos at $
-                    {UGC_VIDEO_RATE} each
+                  <p className="mt-1.5 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                    {PLAN_CARD_TAGLINES[c.key]}
                   </p>
-                  {/* Both numbers, together, so nobody is surprised by month
+
+                  {c.price ? (
+                    <>
+                      <div className="mt-6 flex items-baseline gap-2">
+                        <span className="nums text-[44px] font-medium leading-none tracking-[-0.022em] text-[var(--text-primary)]">
+                          {videos}
+                        </span>
+                        <span className="text-[15px] text-[var(--text-body)]">
+                          UGC videos
+                          <span className="text-[13px] text-[var(--text-muted)]">
+                            {" "}
+                            /mo
+                          </span>
+                        </span>
+                      </div>
+                      <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-muted)]">
+                        ${monthly}/mo, the price of {videos} UGC videos at $
+                        {UGC_VIDEO_RATE} each
+                      </p>
+                      {/* Both numbers, together, so nobody is surprised by month
                       two. `formatPrice` keeps 69.3 from rendering as a
                       one-decimal price. */}
-                  {loyalty ? (
-                    <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-primary)]">
-                      {v2LoyaltyFirstMonthNote(
-                        formatPrice(
-                          Math.round(monthly * (100 - loyalty)) / 100,
-                        ),
-                        formatPrice(monthly),
-                      )}
-                    </p>
+                      {loyalty ? (
+                        <p className="mt-2 text-[13px] leading-[1.45] text-[var(--text-primary)]">
+                          {v2LoyaltyFirstMonthNote(
+                            formatPrice(
+                              Math.round(monthly * (100 - loyalty)) / 100,
+                            ),
+                            formatPrice(monthly),
+                          )}
+                        </p>
+                      ) : null}
+                      <p className="mt-1 text-[13px] text-[var(--text-faint)]">
+                        {yearly
+                          ? `$${c.price.yearlyTotal}/year billed annually`
+                          : "Billed monthly. Cancel anytime."}
+                      </p>
+                      <PlanEarningsBadge
+                        plan={c.key}
+                        className="mt-4"
+                        projection={
+                          answers
+                            ? computePersonalizedPlanProjection(
+                                answers.answers,
+                                c.key,
+                              )
+                            : undefined
+                        }
+                      />
+                    </>
                   ) : null}
-                  <p className="mt-1 text-[13px] text-[var(--text-faint)]">
-                    {yearly
-                      ? `$${c.price.yearlyTotal}/year billed annually`
-                      : "Billed monthly. Cancel anytime."}
-                  </p>
-                  <PlanEarningsBadge
-                    plan={c.key}
-                    className="mt-4"
-                    projection={
-                      answers
-                        ? computePersonalizedPlanProjection(
-                            answers.answers,
-                            c.key,
-                          )
-                        : undefined
-                    }
-                  />
-                </>
-              ) : null}
 
-              <ul className="mt-6 flex flex-1 flex-col gap-2.5 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45] text-[var(--text-body)]">
-                {PLAN_CARD_HIGHLIGHTS[c.key].map((item) => (
-                  <li key={item} className="flex items-start gap-2.5">
-                    <Check
-                      className={cn(
-                        "mt-px h-3.5 w-3.5 shrink-0",
-                        c.key === "lite"
-                          ? "text-[var(--text-faint)]"
-                          : "text-[var(--color-primary)]",
-                      )}
-                    />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
+                  <ul className="mt-6 flex flex-1 flex-col gap-2.5 border-t border-[var(--glass-border)] pt-6 text-[13px] leading-[1.45] text-[var(--text-body)]">
+                    {PLAN_CARD_HIGHLIGHTS[c.key].map((item) => (
+                      <li key={item} className="flex items-start gap-2.5">
+                        <Check
+                          className={cn(
+                            "mt-px h-3.5 w-3.5 shrink-0",
+                            c.key === "lite"
+                              ? "text-[var(--text-faint)]"
+                              : "text-[var(--color-primary)]",
+                          )}
+                        />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
 
-              <button
-                onClick={c.onClick}
-                disabled={action !== null}
-                className={cn(
-                  "relative mt-6 flex h-9 w-full items-center justify-center gap-2 rounded-md text-[13px] font-medium transition-colors duration-state ease-state",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--surface)]",
-                  "disabled:pointer-events-none disabled:opacity-60",
-                  "after:content-[''] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-1",
-                  c.primary
-                    ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
-                    : "border border-[var(--border-strong)] text-[var(--text-body)] hover:bg-[var(--surface-hover)]",
-                )}
-              >
-                {action === c.key ? (
-                  <>
-                    <RippleLoader
-                      variant="inline"
-                      hideLabel
-                      color="current"
-                      label="Redirecting to checkout"
-                      size={14}
-                    />
-                    Redirecting...
-                  </>
-                ) : (
-                  c.cta
-                )}
-              </button>
-            </div>
-          );
-        })}
-      </div>
+                  <button
+                    onClick={c.onClick}
+                    disabled={action !== null}
+                    className={cn(
+                      "relative mt-6 flex h-9 w-full items-center justify-center gap-2 rounded-md text-[13px] font-medium transition-colors duration-state ease-state",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--surface)]",
+                      "disabled:pointer-events-none disabled:opacity-60",
+                      "after:content-[''] max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-1",
+                      c.primary
+                        ? "bg-[var(--color-primary)] text-[var(--color-primary-foreground)] hover:bg-[var(--color-primary-hover)]"
+                        : "border border-[var(--border-strong)] text-[var(--text-body)] hover:bg-[var(--surface-hover)]",
+                    )}
+                  >
+                    {action === c.key ? (
+                      <>
+                        <RippleLoader
+                          variant="inline"
+                          hideLabel
+                          color="current"
+                          label="Redirecting to checkout"
+                          size={14}
+                        />
+                        Redirecting...
+                      </>
+                    ) : (
+                      c.cta
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
 
-      {/* ── WHAT A STEP DOWN DOES TO MONEY ALREADY PAID ───────────────
+          {/* ── WHAT A STEP DOWN DOES TO MONEY ALREADY PAID ───────────────
           Under the cards, not inside a per-button confirm step. Two reasons:
           this is the one screen the merge-day cohort has to get through, and
           an extra click on it is friction on a paywall; and the sentence is
           something to read BEFORE choosing, not an obstacle placed after the
           choice is made. Only a live subscriber sees it — it is a claim about
           THEIR billing and would be false to anyone else. */}
-      {subscribed && (
-        <p className="mt-4 max-w-[720px] text-[13px] leading-[1.6] text-[var(--text-muted)]">
-          {EXISTING_SUBSCRIBER_CREDIT_NOTE}
-        </p>
-      )}
+          {subscribed && (
+            <p className="mt-4 max-w-[720px] text-[13px] leading-[1.6] text-[var(--text-muted)]">
+              {EXISTING_SUBSCRIBER_CREDIT_NOTE}
+            </p>
+          )}
 
-      {/* ── Full comparison ─────────────────────────────────────────── */}
-      <div className="mt-10 overflow-hidden rounded-xl border border-[var(--glass-border)] bg-[var(--surface)]">
-        <div className="grid grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
-          <div className="border-b border-[var(--glass-border)] px-5 py-3 text-[12px] text-[var(--text-faint)]">
-            Compare plans
-          </div>
-          {(["Lite", "Pro", "Max"] as const).map((label) => (
-            <div
-              key={label}
-              className="border-b border-l border-[var(--glass-border)] px-3 py-3 text-center text-[12px] font-medium text-[var(--text-body)]"
-            >
-              {label}
+          {/* ── Full comparison ─────────────────────────────────────────── */}
+          <div className="mt-10 overflow-hidden rounded-xl border border-[var(--glass-border)] bg-[var(--surface)]">
+            <div className="grid grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]">
+              <div className="border-b border-[var(--glass-border)] px-5 py-3 text-[12px] text-[var(--text-faint)]">
+                Compare plans
+              </div>
+              {(["Lite", "Pro", "Max"] as const).map((label) => (
+                <div
+                  key={label}
+                  className="border-b border-l border-[var(--glass-border)] px-3 py-3 text-center text-[12px] font-medium text-[var(--text-body)]"
+                >
+                  {label}
+                </div>
+              ))}
+
+              {PLAN_FEATURES.map((feature, i) => (
+                <FeatureRow
+                  key={feature.name}
+                  feature={feature}
+                  last={i === PLAN_FEATURES.length - 1}
+                />
+              ))}
             </div>
-          ))}
+          </div>
 
-          {PLAN_FEATURES.map((feature, i) => (
-            <FeatureRow
-              key={feature.name}
-              feature={feature}
-              last={i === PLAN_FEATURES.length - 1}
-            />
-          ))}
+          <p className="mt-4 text-[13px] text-[var(--text-faint)]">
+            You can upgrade or downgrade anytime from Settings.
+          </p>
         </div>
-      </div>
-
-      <p className="mt-4 text-[13px] text-[var(--text-faint)]">
-        You can upgrade or downgrade anytime from Settings.
-      </p>
-        </>
       )}
     </div>
   );

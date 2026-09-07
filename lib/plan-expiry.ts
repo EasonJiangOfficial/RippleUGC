@@ -1,3 +1,4 @@
+import { isCreatorRolloutTrialActive } from "@/lib/plan/creator-trial-rollout";
 /**
  * ═══ THE PLAN EXPIRY WALL, AND THE CREATOR CATALYST WIND-DOWN ══════════════
  *
@@ -75,6 +76,8 @@ export const COMMUNITY_FUNDING_ENDS_AT = new Date("2026-09-15T00:00:00.000Z");
 
 /** The fields {@link needsExpiredPlanDecision} reads. */
 export interface PlanExpiryUser {
+  creatorTrialAcceptedAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
   /** The recorded end of this row's paid access. Null = no recorded end. */
   planExpiresAt: Date | null;
   /** Raw `User.plan`. Only `"ADMIN"` is read. */
@@ -114,6 +117,7 @@ export function needsExpiredPlanDecision(
   user: PlanExpiryUser,
   now: Date = new Date(),
 ): boolean {
+  if (isCreatorRolloutTrialActive(user, now)) return false;
   if (user.plan === "ADMIN") return false;
   if (user.isCoachingAccount) return false;
   if (!user.planExpiresAt) return false;
@@ -151,6 +155,7 @@ export function hasPendingPlanExpiry(
   user: PlanExpiryUser,
   now: Date = new Date(),
 ): boolean {
+  if (isCreatorRolloutTrialActive(user, now)) return false;
   if (user.plan === "ADMIN") return false;
   if (user.isCoachingAccount) return false;
   if (!user.planExpiresAt) return false;

@@ -149,7 +149,7 @@ export function CreatorRoadmapPageBody({
         className="mb-6"
         icon={MapIcon}
         title="Onboarding"
-        description="Everything to set up on Ripple, in order."
+        description="Your setup checklist for Ripple."
       />
 
       {/* Why you are here, when you did not choose to be. Sits above the

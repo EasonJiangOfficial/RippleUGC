@@ -1,3 +1,4 @@
+import { newCreatorTrialOfferData } from "@/lib/plan/creator-trial-offer-date";
 import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
@@ -258,6 +259,7 @@ export const authOptions: NextAuthOptions = {
             emailVerified: true,
             plan: "MAX",
             trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            ...newCreatorTrialOfferData(),
           },
         });
 

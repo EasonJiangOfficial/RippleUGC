@@ -1,6 +1,7 @@
 /**
- * lib/discord/provisioning.ts — auto-create ONE private support channel and
- * ONE private editing channel per guild member. Idempotently.
+ * lib/discord/provisioning.ts — idempotent private member channels. Creators
+ * get support; only effective Pro/Max creators also get client-editor chat.
+ * Ripple editors retain their separate private editor-admin room.
  *
  * Owner ask, verbatim: "build an automation with the discord bot where when
  * they join they automatically get created a support channel and editing
@@ -14,7 +15,7 @@
  *      concurrent attempts cannot both create a row.
  *   2. if supportChannelId is set, SKIP creating a support channel. Same for
  *      editing. WHICH of the two the member is owed at all is `channelPlanFor`
- *      — a creator is owed both, a Ripple editor only the editing one.
+ *      — a Pro/Max creator is owed both, a Ripple editor only the editing one.
  *   3. create a channel, then persist its id IMMEDIATELY — one write per
  *      channel, not one write at the end. A crash between the two creations
  *      resumes on the next tick and creates only the missing one.
@@ -43,6 +44,7 @@
  * NO next/*, NO next-auth, NO react — the Railway worker imports this.
  */
 import { prisma } from "@/lib/prisma";
+import { loadEditingEligibleDiscordIds, loadConfirmedLiteDiscordIds, removeConfirmedLiteEditingChannel } from "./editing-entitlement";
 import { getRetryDeadline, setRetryDeadline } from "@/lib/cron-lock";
 import { EDITOR_STAFF_ROLES } from "@/lib/editor/session";
 import {
@@ -333,7 +335,12 @@ export interface ProvisionChannelStep {
 /**
  * ⛳ HOW MANY CHANNELS DOES THIS MEMBER GET — ONE, OR TWO?
  *
- * ═══ A RIPPLE EDITOR GETS ONE. A CREATOR STILL GETS BOTH ═══════════════════
+ * A Ripple editor gets one private admin room. Since 2026-09-06, creators get
+ * support plus editing ONLY while their effective plan is Pro or Max. A live
+ * effective-Max trial follows the existing trial access policy. A downgrade
+ * removes the client editing room after a confirmed Lite decision.
+ *
+ * Historical editor-room ruling:
  * Owner, 2026-08-28, verbatim: *"why did it create a support one and editing
  * one, it shouldve just created the editing one"*.
  *
@@ -354,11 +361,11 @@ export interface ProvisionChannelStep {
  * stray support channel they already have — this stops NEW ones being created.
  * Removing live channels is a hand operation the owner owns.
  */
-export function channelPlanFor(isEditor: boolean): readonly ProvisionChannelStep[] {
+export function channelPlanFor(isEditor: boolean, editingEligible: boolean = false): readonly ProvisionChannelStep[] {
   const editing = { kind: "editing", field: "editingChannelId" } as const;
   return isEditor
     ? [editing]
-    : [{ kind: "support", field: "supportChannelId" } as const, editing];
+    : [{ kind: "support", field: "supportChannelId" } as const, ...(editingEligible ? [editing] : [])];
 }
 
 /**
@@ -370,8 +377,9 @@ export function channelPlanFor(isEditor: boolean): readonly ProvisionChannelStep
 export function isProvisionComplete(
   row: Pick<ProvisionRow, "supportChannelId" | "editingChannelId">,
   isEditor: boolean,
+  editingEligible: boolean = false,
 ): boolean {
-  return channelPlanFor(isEditor).every((step) => Boolean(row[step.field]));
+  return channelPlanFor(isEditor, editingEligible).every((step) => Boolean(row[step.field]));
 }
 
 /**
@@ -413,11 +421,12 @@ function deadChannelSteps(
   row: Pick<ProvisionRow, "supportChannelId" | "editingChannelId">,
   isEditor: boolean,
   capacity: DiscordChannelCapacity | null,
+  editingEligible: boolean,
 ): readonly ProvisionChannelStep[] {
   if (!capacity) return [];
   // Derived from `channelPlanFor` like `isProvisionComplete` is, so the
   // done-condition, the create-plan and the staleness check cannot disagree.
-  return channelPlanFor(isEditor).filter((step) => {
+  return channelPlanFor(isEditor, editingEligible).filter((step) => {
     const id = row[step.field];
     if (!id || capacity.channelIds.has(id)) return false;
     const categoryIds = resolveChannelCategoryIds(config, step.kind, isEditor);
@@ -676,9 +685,11 @@ export async function provisionMemberChannels(
    * against the 39 before it and not against the snapshot.
    */
   capacity: DiscordChannelCapacity | null = null,
+  editingEligibleDiscordIds?: ReadonlySet<string>,
+  confirmedLiteDiscordIds?: ReadonlySet<string>,
 ): Promise<
   | { status: "created"; editorRoleGranted?: boolean; roleWrites?: number }
-  | { status: "already"; editorRoleGranted?: boolean; roleWrites?: number }
+  | { status: "already"; editorRoleGranted?: boolean; roleWrites?: number; editingChannelRemoved?: boolean }
   | {
       status: "skipped";
       reason: string;
@@ -753,6 +764,8 @@ export async function provisionMemberChannels(
   // never reach them — but it issues a write ONLY when Discord's own member
   // listing says the state differs. See `reconcileMemberRole`.
   const isEditor = editors.has(discordUserId);
+  const editingEligible = !isEditor &&
+    (editingEligibleDiscordIds ?? await loadEditingEligibleDiscordIds([discordUserId], now)).has(discordUserId);
   const roleResult = await reconcileMemberRole(
     config,
     member,
@@ -806,7 +819,7 @@ export async function provisionMemberChannels(
   // columns, and a column pointing at a dead channel is a lie to every one of
   // them. Clearing one also un-completes the row, so `provisionedAt` is nulled
   // rather than left claiming a completion that is no longer true.
-  const dead = deadChannelSteps(config, row, isEditor, capacity);
+  const dead = deadChannelSteps(config, row, isEditor, capacity, editingEligible);
   if (dead.length > 0) {
     const cleared: Record<string, null> = { provisionedAt: null };
     for (const step of dead) {
@@ -817,14 +830,25 @@ export async function provisionMemberChannels(
     await prisma.discordMemberProvision.update({ where: { id: row.id }, data: cleared });
   }
 
-  if (isProvisionComplete(row, isEditor)) {
+  // Only the client room is removable. Staff rooms and support never enter this path.
+  // Recheck a Lite decision under a User lock; an eligibility lookup failure is
+  // never evidence for deleting a conversation.
+  let editingChannelRemoved = false;
+  if (!isEditor && !editingEligible && row.editingChannelId &&
+      (confirmedLiteDiscordIds ?? await loadConfirmedLiteDiscordIds([discordUserId])).has(discordUserId)) {
+    const removed = await removeConfirmedLiteEditingChannel(config, discordUserId, row.id, row.editingChannelId);
+    if (!removed.ok) return { status: "failed", failure: removed.failure, editorRoleGranted, roleWrites: roleResult.writes };
+    if (removed.value) { row.editingChannelId = null; editingChannelRemoved = true; }
+  }
+
+  if (isProvisionComplete(row, isEditor, editingEligible)) {
     if (!row.provisionedAt) {
       await prisma.discordMemberProvision.update({
         where: { id: row.id },
         data: { provisionedAt: now, failedAttempts: 0, lastError: null },
       });
     }
-    return { status: "already", editorRoleGranted, roleWrites: roleResult.writes };
+    return { status: "already", editorRoleGranted, roleWrites: roleResult.writes, ...(editingChannelRemoved ? { editingChannelRemoved: true } : {}) };
   }
 
   // See `isGuildWideFailureKind`: a row parked on a 401/403 is un-parked the
@@ -871,7 +895,7 @@ export async function provisionMemberChannels(
   // both categories would let an unrelated support-side problem hold its
   // missing channel hostage forever. "Refuse both or create both" still holds
   // for a fresh row, where both kinds are missing and both are checked.
-  const needed = channelPlanFor(isEditor).filter((step) => !row[step.field]);
+  const needed = channelPlanFor(isEditor, editingEligible).filter((step) => !row[step.field]);
 
   const missingCategory = needed.find(
     (step) => resolveChannelCategoryIds(config, step.kind, isEditor).length === 0,
@@ -1370,10 +1394,19 @@ export async function runDiscordMemberProvisioning(
 
   // ONE query for the whole tick — see loadRippleEditorsByDiscordId.
   const editors = await loadRippleEditorsByDiscordId();
+  const editingEligibleDiscordIds = await loadEditingEligibleDiscordIds(
+    listing.members.flatMap((member) => member.user?.id && !member.user.bot ? [member.user.id] : []),
+    now,
+  );
+
+  const confirmedLiteDiscordIds = await loadConfirmedLiteDiscordIds(
+    listing.members.flatMap((member) => member.user?.id && !member.user.bot ? [member.user.id] : []),
+  );
 
   let capacityBlocked = 0;
   let capacityReason: string | undefined;
   let provisioned = 0;
+  let channelRemovals = 0;
   let alreadyProvisioned = 0;
   let failed = 0;
   let editorRolesGranted = 0;
@@ -1381,7 +1414,7 @@ export async function runDiscordMemberProvisioning(
   let stoppedReason: string | undefined;
 
   for (const member of listing.members) {
-    if (provisioned >= MAX_PROVISIONS_PER_TICK) {
+    if (provisioned + channelRemovals >= MAX_PROVISIONS_PER_TICK) {
       stoppedReason = `hit the per-tick cap of ${MAX_PROVISIONS_PER_TICK}`;
       break;
     }
@@ -1398,11 +1431,16 @@ export async function runDiscordMemberProvisioning(
       editors,
       Math.max(0, MAX_ROLE_WRITES_PER_TICK - roleWrites),
       capacity,
+      editingEligibleDiscordIds,
+      confirmedLiteDiscordIds,
     );
     roleWrites += result.roleWrites ?? 0;
     if (result.editorRoleGranted) editorRolesGranted++;
     if (result.status === "created") provisioned++;
-    else if (result.status === "already") alreadyProvisioned++;
+    else if (result.status === "already") {
+      alreadyProvisioned++;
+      if (result.editingChannelRemoved) channelRemovals++;
+    }
     else if (result.status === "skipped" && result.capacityBlocked) {
       capacityBlocked++;
       // The FIRST one, kept verbatim: it already names the exact env var to

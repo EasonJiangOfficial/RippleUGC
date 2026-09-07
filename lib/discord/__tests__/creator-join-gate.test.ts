@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
     // this guild recently?" — which is how the app detects that the RAILWAY
     // worker is not running even though its own config is complete.
     discordMemberProvision: { findUnique: vi.fn(), findFirst: vi.fn() },
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
   },
   checkDiscordMembershipForUser: vi.fn(),
 }));
@@ -82,6 +82,11 @@ beforeEach(() => {
   }
   vi.clearAllMocks();
   mocks.prisma.user.findUnique.mockResolvedValue({ discordUserId: DISCORD_USER });
+  mocks.prisma.user.findMany.mockResolvedValue([{
+    id: USER_ID, discordUserId: DISCORD_USER, role: "CREATOR", isCreatorEnabled: false, plan: "PRO", trialEndsAt: null,
+    stripeSubscriptionId: "sub_paid", trialDecisionMade: true,
+    creatorTrialGrantedAt: null, scheduledPosts: [], planExpiresAt: null, isCoachingAccount: false,
+  }]);
   // Default: the sweep ran a minute ago, so "no row yet" genuinely means
   // "not reached yet". The stalled case sets its own value.
   mocks.prisma.discordMemberProvision.findFirst.mockResolvedValue({
@@ -180,6 +185,21 @@ describe("resolveCreatorChannelState — never claims a channel that is not ther
       editingChannelId: "c2",
       provisionedAt: new Date(),
       failedAttempts: 0,
+    });
+    await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("ready");
+  });
+
+  it("is READY for a Lite creator with support only, even without an editing category", async () => {
+    configureAll();
+    delete process.env.DISCORD_CREATOR_EDITOR_CHAT_CATEGORY_ID;
+    mocks.prisma.user.findMany.mockResolvedValue([{
+      id: USER_ID, discordUserId: DISCORD_USER, plan: "LITE", trialEndsAt: null,
+      stripeSubscriptionId: "sub_lite", trialDecisionMade: true,
+      creatorTrialGrantedAt: null, scheduledPosts: [], planExpiresAt: null, isCoachingAccount: false,
+    }]);
+    mocks.prisma.discordMemberProvision.findUnique.mockResolvedValue({
+      supportChannelId: "c1", editingChannelId: null,
+      provisionedAt: new Date(NOW), failedAttempts: 0, lastError: null,
     });
     await expect(resolveCreatorChannelState(DISCORD_USER, NOW)).resolves.toBe("ready");
   });

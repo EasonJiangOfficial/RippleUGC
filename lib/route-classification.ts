@@ -254,3 +254,16 @@ export function isShellLessRoute(
     status === "unauthenticated"
   );
 }
+
+/** Creator subscription walls never block an org or staff workspace. */
+export function isCreatorPlanGateRoute(pathname: string, role?: string): boolean {
+  const route = classifyRoute(pathname);
+  if (route.isPublicPage || route.isOnboarding || route.isEditor || route.isVaWorkspace || route.isCommunityMemberView) return false;
+  if (/^\/(brand|community|admin|org|team)(\/|$)/.test(pathname)) return false;
+  // Settings and billing are shared with org owners. A dual-account owner only
+  // meets the creator decision after entering a creator-native destination.
+  if (role === "BRAND") {
+    return /^\/(dashboard|posts|campaigns|editing|auto-edit|inspiration|analytics|video-feedback|engagement|roadmap|credits|reconcile|finances|tools)(\/|$)/.test(pathname);
+  }
+  return true;
+}

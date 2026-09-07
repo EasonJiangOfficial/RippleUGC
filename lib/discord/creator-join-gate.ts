@@ -49,7 +49,8 @@ import {
   type MembershipCheck,
   type MembershipReason,
 } from "./membership";
-import { isProvisionParked } from "./provisioning";
+import { isProvisionComplete, isProvisionParked } from "./provisioning";
+import { loadEditingEligibleDiscordIds } from "./editing-entitlement";
 
 /**
  * The state of THIS creator's private channel pair.
@@ -272,6 +273,8 @@ export async function resolveCreatorChannelState(
 ): Promise<CreatorChannelState> {
   const provisioning = getDiscordProvisioningConfig();
   if (!provisioning.configured) return "unavailable";
+  if (typeof discordUserId !== "string" || discordUserId.length === 0) return "unknown";
+  const editingEligible = (await loadEditingEligibleDiscordIds([discordUserId], new Date(now))).has(discordUserId);
 
   // ⚠️ NO CREATOR CATEGORY ⇒ UNAVAILABLE, NOT PENDING (owner, 2026-08-14:
   // *"for their prviate channel I dont thin you have any discord ids for
@@ -285,13 +288,8 @@ export async function resolveCreatorChannelState(
   // state exists for, and it is a DIFFERENT missing id from the one the
   // `configured` check above covers, which is why it needs its own line.
   //
-  // ⚠️ BOTH CREATOR CATEGORIES, NOT EITHER (owner, 2026-08-15). A creator gets
-  // TWO channels in TWO DIFFERENT categories: the support chat under
-  // "Ripple-Creator" and the editor chat under "Editor-chats". The sweep
-  // refuses to provision unless BOTH are configured — half a pair is worse
-  // than none, because the creator sees one channel and assumes that is all
-  // they get — so the creator-facing state has to answer with the SAME rule or
-  // it would promise channels the sweep will never create.
+  // Pro/Max need both creator categories. Lite/Free only need support; an
+  // unused editing category must not make their support setup unavailable.
   //
   // NOTE it deliberately reads neither DISCORD_EDITOR_CATEGORY_ID nor any
   // editor id. A Ripple editor whose own channels are filed under "Editors" is
@@ -300,12 +298,10 @@ export async function resolveCreatorChannelState(
   // creator for whom nothing will be created.
   if (
     !provisioning.value.creatorSupportCategoryId ||
-    !provisioning.value.creatorEditorChatCategoryId
+    (editingEligible && !provisioning.value.creatorEditorChatCategoryId)
   ) {
     return "unavailable";
   }
-
-  if (typeof discordUserId !== "string" || discordUserId.length === 0) return "unknown";
 
   let row: ProvisionSnapshot | null = null;
   try {
@@ -332,10 +328,9 @@ export async function resolveCreatorChannelState(
     return (await sweepIsLive(provisioning.value.guildId, now)) ? "pending" : "stalled";
   }
 
-  // BOTH channels, not either: a half-provisioned member (support created,
-  // editing 429'd) must not read as done. `provisionedAt` alone is not enough
-  // either, since it is stamped by the same update that could race a partial.
-  if (row.supportChannelId && row.editingChannelId) return "ready";
+  // Same entitlement-aware completion rule as the writer: support is enough
+  // for Lite/Free, while Pro/Max must wait for their editing room as well.
+  if (isProvisionComplete(row, false, editingEligible)) return "ready";
 
   // Parked. `provisionMemberChannels` skips a row it calls parked, so it will
   // NOT self-heal on the next tick and telling the creator to wait would be a lie.

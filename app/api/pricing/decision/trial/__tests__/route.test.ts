@@ -1,0 +1,96 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+const mocks = vi.hoisted(() => ({
+  session: vi.fn(), guard: vi.fn(), grant: vi.fn(), account: vi.fn(), completeBeforeClaim: false, priorGrant: null as { amountCredits: number } | null, user: {} as Record<string, unknown>,
+}));
+vi.mock("@/lib/session", () => ({ requireSession: mocks.session }));
+vi.mock("@/lib/admin/impersonation", () => ({ guardAdminImpersonation: mocks.guard }));
+vi.mock("@/lib/credits/account", () => ({ getOrCreateCreditAccountInTx: mocks.account }));
+vi.mock("@/lib/credits/ledger", () => ({ postCreditEntryInTx: mocks.grant }));
+vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+  const before = { ...mocks.user };
+  try { return await fn({ user: {
+    findUnique: async () => ({ ...mocks.user }),
+    findUniqueOrThrow: async () => ({ ...mocks.user }),
+    updateMany: async ({ data }: { data: Record<string, unknown> }) => {
+      if (mocks.completeBeforeClaim) mocks.user.creatorTrialCompletedAt = new Date();
+      if (mocks.user.creatorTrialAcceptedAt || mocks.user.creatorTrialCompletedAt) return { count: 0 };
+      Object.assign(mocks.user, data); return { count: 1 };
+    },
+  }, creditLedgerEntry: { findUnique: async () => mocks.priorGrant } }); } catch (e) { mocks.user = before; throw e; }
+} } }));
+import { POST } from "../route";
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.completeBeforeClaim = false;
+  mocks.priorGrant = null;
+  mocks.session.mockResolvedValue({ userId: "creator", error: null });
+  mocks.guard.mockResolvedValue(null);
+  mocks.account.mockResolvedValue({ id: "credit-account" });
+  mocks.grant.mockResolvedValue({});
+  mocks.user = { id: "creator", role: "CREATOR", plan: "FREE", isCreatorEnabled: true, isCoachingAccount: false,
+    stripeSubscriptionId: "sub_catalyst", creatorTrialOfferAt: new Date(), creatorTrialAcceptedAt: null,
+    trialEndsAt: null, trialDecisionMade: true };
+});
+describe("POST creator trial acceptance", () => {
+  it("grants once while preserving subscription billing", async () => {
+    expect((await POST()).status).toBe(200);
+    expect((await POST()).status).toBe(200);
+    expect(mocks.grant).toHaveBeenCalledTimes(1);
+    expect(mocks.grant.mock.calls[0][1]).toMatchObject({ amountCredits: 30, idempotencyKey: "creator-rollout-trial:creator" });
+    expect(mocks.user.stripeSubscriptionId).toBe("sub_catalyst");
+    expect(mocks.user.plan).toBe("FREE");
+  });
+  it("serializes repeated claims through the acceptance CAS", async () => {
+    const responses = await Promise.all([POST(), POST()]);
+    expect(responses.map(r => r.status)).toEqual([200, 200]);
+    expect(mocks.grant).toHaveBeenCalledTimes(1);
+  });
+  it("refuses a claim when a paid choice completes after the initial read", async () => {
+    mocks.completeBeforeClaim = true;
+    expect((await POST()).status).toBe(409);
+    expect(mocks.grant).not.toHaveBeenCalled();
+  });
+  it("rolls acceptance back when the ledger grant fails", async () => {
+    mocks.grant.mockRejectedValueOnce(new Error("ledger unavailable"));
+    await expect(POST()).rejects.toThrow("ledger unavailable");
+    expect(mocks.user.creatorTrialAcceptedAt).toBeNull();
+    expect((await POST()).status).toBe(200);
+  });
+  it("continues an active native trial without extending or duplicating credits", async () => {
+    const endsAt = new Date(Date.now() + 2 * 86400000);
+    Object.assign(mocks.user, { stripeSubscriptionId: null, trialEndsAt: endsAt, trialDecisionMade: false });
+    const response = await POST();
+    expect((await response.json()).trialEndsAt).toBe(endsAt.toISOString());
+    expect(mocks.grant.mock.calls[0][1].idempotencyKey).toBe("credit-trial-grant:credit-account");
+  });
+  it("preserves a native 27.5-credit grant without replaying today's 30-credit amount", async () => {
+    const endsAt = new Date(Date.now() + 2 * 86400000);
+    Object.assign(mocks.user, { stripeSubscriptionId: null, trialEndsAt: endsAt, trialDecisionMade: false });
+    mocks.priorGrant = { amountCredits: 27.5 };
+    expect((await POST()).status).toBe(200);
+    expect(mocks.grant).not.toHaveBeenCalled();
+    expect(mocks.priorGrant.amountCredits).toBe(27.5);
+    expect(mocks.user.trialEndsAt).toEqual(endsAt);
+  });
+  it.each([{ role: "CREATOR", isCreatorEnabled: false }, { role: "BRAND", isCreatorEnabled: true }])("accepts the canonical creator-capable shape %j", async changes => {
+    Object.assign(mocks.user, changes);
+    expect((await POST()).status).toBe(200);
+  });
+  it("refuses tomorrow offer before its start time", async () => {
+    mocks.user.creatorTrialOfferAt = new Date(Date.now() + 86400000);
+    expect((await POST()).status).toBe(403);
+    expect(mocks.grant).not.toHaveBeenCalled();
+  });
+  it.each([{ creatorTrialOfferAt: null }, { isCoachingAccount: true }, { role: "BRAND", isCreatorEnabled: false }, { role: "VA", isCreatorEnabled: true }, { plan: "ADMIN" }])("refuses ineligible account %j", async (changes) => {
+    Object.assign(mocks.user, changes);
+    expect((await POST()).status).toBe(403);
+    expect(mocks.grant).not.toHaveBeenCalled();
+  });
+  it("honors session and impersonation guards", async () => {
+    mocks.guard.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect((await POST()).status).toBe(403);
+    mocks.session.mockResolvedValueOnce({ error: new Response(null, { status: 401 }) });
+    expect((await POST()).status).toBe(401);
+    expect(mocks.grant).not.toHaveBeenCalled();
+  });
+});

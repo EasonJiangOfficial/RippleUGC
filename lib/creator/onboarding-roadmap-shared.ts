@@ -530,6 +530,7 @@ export interface CreatorStepMedia {
 }
 
 export interface CreatorOnboardingRoadmap {
+  partnerCallBookingUrl?: string | null;
   steps: CreatorOnboardingStep[];
   trail: Array<{ status: "done" | "upcoming"; completed: boolean }>;
   done: number;
@@ -755,6 +756,7 @@ export interface CreatorDiscordJoinGateView {
 }
 
 export interface CreatorOnboardingSignals {
+  partnerCallBookingUrl?: string | null;
   /**
    * SYSTEM or MANUAL — `User.roadmapMode`, read by the server loader.
    *
@@ -1218,6 +1220,8 @@ export function buildCreatorOnboardingRoadmap(
 
   const mode: CreatorRoadmapMode = signals.roadmapMode === "MANUAL" ? "MANUAL" : "SYSTEM";
 
+  // September 7: every creator can self-complete any applicable step.
+  // The sequence remains a suggested order; stored checkoffs bypass task and video gates.
   // ═══ THE SEQUENCE WALK (owner, 2026-09-04) ════════════════════════════════
   //
   // *"Check if the steps are sequential ... Honestly I probably want it
@@ -1304,9 +1308,11 @@ export function buildCreatorOnboardingRoadmap(
     // here"* means the step waits for both.
     const videoSatisfied = videos.every((v) => !v.required || v.watchedAt !== null);
     const progress = progressOf(draft.id);
-    const finished =
-      videoSatisfied &&
-      (mode === "MANUAL" ? progress.manualCompletedAt != null : draft.completed);
+    // Owner: every creator may check off any step without doing the task or
+    // watching its lesson. Keep existing automatic achievements; a saved tick
+    // independently satisfies the roadmap and never writes product state.
+    const manuallyCompleted = progress.manualCompletedAt != null;
+    const finished = manuallyCompleted || (videoSatisfied && mode !== "MANUAL" && draft.completed);
 
     // A SKIPPED step does not apply to this creator at all (no Discord on this
     // deployment, editing on LITE). It is not rendered, so it must not be able
@@ -1373,7 +1379,8 @@ export function buildCreatorOnboardingRoadmap(
       // MANUAL only, the current step only, and only once the video is done.
       // Re-checked server-side by POST .../steps/[stepId]/complete — this field
       // renders a button, it does not authorise a write.
-      canCheckOff: mode === "MANUAL" && state === "current" && videoSatisfied,
+      completed: draft.completed || manuallyCompleted,
+      canCheckOff: state !== "done",
     };
   });
 
@@ -1423,6 +1430,7 @@ export function buildCreatorOnboardingRoadmap(
     pct,
     nextStep,
     focusMode: !planDone,
+    partnerCallBookingUrl: signals.partnerCallBookingUrl ?? null,
     // Hardcoded, and deliberately NOT `signals.requiresDrive`: the signal is
     // accepted-and-ignored (see its docblock) so a stale caller still passing
     // `requiresDrive: true` cannot resurrect the requirement through the back

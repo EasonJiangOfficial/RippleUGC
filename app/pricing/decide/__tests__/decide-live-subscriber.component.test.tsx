@@ -146,3 +146,37 @@ describe("/pricing/decide serves a live subscriber instead of bouncing them", ()
     expect(mockReplace).not.toHaveBeenCalled();
   });
 });
+
+describe("creator trial offer", () => {
+  it("offers a free trial with a paid-plan exit and honest existing-billing copy", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      needsDecision: true, creatorTrialOfferAvailable: true, hasLiveSubscription: true,
+      trial: { trialExpired: true, trialEndsAt: null },
+    }) }));
+    render(<PricingDecidePage />);
+    expect(await screen.findByRole("button", { name: "Start my free trial" })).toBeInTheDocument();
+    expect(screen.getByText(/does not change your current subscription billing/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Choose a paid plan instead" }));
+    expect(await screen.findByRole("heading", { name: "Choose your plan" })).toBeInTheDocument();
+  });
+  it("starts a fresh trial for a paid creator with a stale historical trial date", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      needsDecision: true, creatorTrialOfferAvailable: true, hasLiveSubscription: true,
+      trial: { isTrialing: false, trialExpired: false, trialEndsAt: "2026-01-01T00:00:00.000Z" },
+    }) }));
+    render(<PricingDecidePage />);
+    expect(await screen.findByRole("button", { name: "Start my free trial" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Try Ripple free for 7 days" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue free trial" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Your trial runs until/)).not.toBeInTheDocument();
+  });
+  it("shows Continue for an existing active trial", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      needsDecision: true, creatorTrialOfferAvailable: true, hasLiveSubscription: false,
+      trial: { isTrialing: true, trialExpired: false, trialEndsAt: new Date(Date.now() + 86400000).toISOString() },
+    }) }));
+    render(<PricingDecidePage />);
+    expect(await screen.findByRole("button", { name: "Continue free trial" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start my free trial" })).not.toBeInTheDocument();
+  });
+});

@@ -1,3 +1,4 @@
+import { isCreatorRolloutTrialActive } from "@/lib/plan/creator-trial-rollout";
 /**
  * Hyper Credits — WORKER-SAFE effective-plan resolution.
  *
@@ -77,6 +78,8 @@ import type { PrismaTx } from "./tx";
  */
 export const CREDIT_EFFECTIVE_PLAN_SELECT = {
   plan: true,
+  creatorTrialAcceptedAt: true,
+  creatorTrialCompletedAt: true,
   trialEndsAt: true,
   stripeSubscriptionId: true,
   trialDecisionMade: true,
@@ -90,6 +93,8 @@ export const CREDIT_EFFECTIVE_PLAN_SELECT = {
 export interface CreditEffectivePlanUser {
   /** The RAW column, narrowed on the way out. */
   plan: DbPlan;
+  creatorTrialAcceptedAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
   trialEndsAt: Date | null;
   stripeSubscriptionId: string | null;
   trialDecisionMade: boolean;
@@ -117,6 +122,7 @@ export function resolveEffectivePlan(
   now: Date = new Date(),
   opts?: EffectivePlanOptions,
 ): Plan {
+  if (user.plan !== "ADMIN" && isCreatorRolloutTrialActive(user, now)) return "MAX";
   return applyCommunityWindDown(resolveStoredEffectivePlan(user, now), opts);
 }
 

@@ -1,3 +1,4 @@
+import { persistCreatorTrialPlanChoice } from "@/lib/billing/creator-trial-plan-choice";
 /**
  * ═══ ONE IN-PLACE SUBSCRIPTION CHANGE, FOR EVERY SURFACE THAT SELLS ═══════
  *
@@ -36,9 +37,11 @@ import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 // here and never see a Checkout Session. A discount wired only into Checkout
 // would give the cohort it was built for nothing. See lib/billing/v2-loyalty.ts.
 import {
+  CREATOR_TRIAL_CHOICE_METADATA_KEY,
   V2_LOYALTY_METADATA_KEY,
   V2_LOYALTY_METADATA_VALUE,
   v2LoyaltySubscriptionDiscounts,
+  isCreatorTrialPlanChoice,
 } from "@/lib/billing/v2-loyalty";
 
 export type SoldTierName = "LITE" | "PRO" | "MAX";
@@ -63,7 +66,9 @@ export function moneyDownRefusal(): NextResponse {
 }
 
 /** Current yearly price ids. Empty env ids never match (see planForPriceId). */
-export function isKnownYearlyPriceId(priceId: string | null | undefined): boolean {
+export function isKnownYearlyPriceId(
+  priceId: string | null | undefined,
+): boolean {
   if (!priceId) return false;
   // Optional chaining: route tests mock PLANS with a single tier. A missing
   // tier must not 500 a live upgrade.
@@ -80,12 +85,17 @@ export function isYearlyCommitment(user: {
   stripePriceId?: string | null;
 }): boolean {
   return (
-    user.stripePriceInterval === "year" || isKnownYearlyPriceId(user.stripePriceId)
+    user.stripePriceInterval === "year" ||
+    isKnownYearlyPriceId(user.stripePriceId)
   );
 }
 
 function liveItemIsYearly(
-  price: { id?: string; recurring?: { interval?: string } | null } | string | null | undefined,
+  price:
+    | { id?: string; recurring?: { interval?: string } | null }
+    | string
+    | null
+    | undefined,
 ): boolean {
   if (!price || typeof price === "string") {
     return typeof price === "string" && isKnownYearlyPriceId(price);
@@ -101,6 +111,9 @@ type LivePlanChangeUser = {
   migratedFromV1At: Date | null;
   createdAt: Date;
   v2LoyaltyClaimedAt: Date | null;
+  creatorMemberships?: readonly { brandId: string }[];
+  creatorTrialOfferAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
 };
 
 /**
@@ -166,7 +179,8 @@ export async function applyLivePlanChange(opts: {
   // Already on the requested price — a duplicate submit (or one that raced a
   // prior request to completion) must be a no-op, never a second
   // `create_prorations` update against the same item.
-  if (existingItem.price.id === priceId) {
+  const loyaltyDiscounts = v2LoyaltySubscriptionDiscounts(user, interval);
+  if (existingItem.price.id === priceId && !loyaltyDiscounts && !subscription.cancel_at && !subscription.cancel_at_period_end && !isCreatorTrialPlanChoice(user)) {
     return NextResponse.json({ url: successUrl });
   }
 
@@ -185,21 +199,16 @@ export async function applyLivePlanChange(opts: {
   // guaranteeing a trigger arriving after the window still goes through.
   const idempotencyKey = `stripe-checkout-upgrade:${user.stripeSubscriptionId}:${existingItem.id}:${priceId}:${Math.floor(Date.now() / 60_000)}`;
 
-  // ═══ PRE-V2 LOYALTY — 30% OFF THE FIRST MONTH, ON THIS PATH TOO ═════════
+  // ═══ PRE-V2 LOYALTY — 10% OFF THE FIRST MONTH, ON THIS PATH TOO ═════════
   // `undefined` when they are not eligible (or the coupon env var is unset),
   // and `undefined` is deliberate: an EMPTY ARRAY tells Stripe to clear every
   // discount on the subscription and inherit the customer's, which would strip
   // a discount somebody else granted. Monthly only — `duration: "once"` means
   // one INVOICE, and on a yearly item that invoice is a whole year.
   //
-  // ⚠️ IT MEETS `create_prorations` BELOW AND THAT IS SAFE. Prorations are
-  // computed from the PRICE, not from the discounted amount, so the coupon
-  // cannot enlarge a credit Ripple owes; an invoice total floors at zero, so it
-  // cannot produce a negative charge. Worst case for Ripple is exactly 30% off
-  // one month. Worst case for the customer is that a downgrade credit already
-  // took the invoice to $0 and the 30% lands on nothing — they paid less than
-  // promised, never more. Full reasoning in lib/billing/v2-loyalty.ts.
-  const loyaltyDiscounts = v2LoyaltySubscriptionDiscounts(user, interval);
+  // Stripe calculates credits for the unused old price on the SAME subscription.
+  // Existing discounts affect prorations; the new once coupon applies to the
+  // first eligible invoice, not a cash refund. Never calculate a refund locally.
 
   const updatedSubscription = await stripe.subscriptions.update(
     user.stripeSubscriptionId,
@@ -241,6 +250,11 @@ export async function applyLivePlanChange(opts: {
       ...(loyaltyDiscounts ? { discounts: loyaltyDiscounts } : {}),
       metadata: {
         userId: user.id,
+        // Let the webhook finish the same atomic plan/claim write if Stripe
+        // succeeds but the local transaction fails. Ordinary renewals omit it.
+        ...(isCreatorTrialPlanChoice(user)
+          ? { [CREATOR_TRIAL_CHOICE_METADATA_KEY]: "1" }
+          : {}),
         // Records on the Stripe object itself that this subscription bought in
         // with the loyalty coupon — the webhook reads the same key.
         ...(loyaltyDiscounts
@@ -257,9 +271,7 @@ export async function applyLivePlanChange(opts: {
     ? new Date(updatedSubscription.cancel_at * 1000)
     : null;
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
+  const planData = {
       plan: updatedPlan,
       stripeSubscriptionId: updatedSubscription.id,
       stripePriceId: updatedPriceId,
@@ -283,8 +295,12 @@ export async function applyLivePlanChange(opts: {
       ...(loyaltyDiscounts && !user.v2LoyaltyClaimedAt
         ? { v2LoyaltyClaimedAt: new Date() }
         : {}),
-    },
-  });
+    };
+  if (isCreatorTrialPlanChoice(user)) {
+    await persistCreatorTrialPlanChoice(user.id, planData);
+  } else {
+    await prisma.user.update({ where: { id: user.id }, data: planData });
+  }
 
   // HYPER CREDITS — this path redirects straight into the app. The
   // `customer.subscription.updated` webhook grants too (activatePro), but it
@@ -295,7 +311,10 @@ export async function applyLivePlanChange(opts: {
   try {
     await grantCreditsOnPlanActivation(user.id);
   } catch (creditErr) {
-    console.error(`[${logLabel}] at-upgrade credit grant failed (non-fatal):`, creditErr);
+    console.error(
+      `[${logLabel}] at-upgrade credit grant failed (non-fatal):`,
+      creditErr,
+    );
     try {
       await recordAlert({
         severity: "ERROR",

@@ -1,5 +1,7 @@
 "use client";
 
+import { isCreatorCapable } from "@/lib/creator/capability";
+import { isCreatorPlanGateRoute } from "@/lib/route-classification";
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
@@ -15,9 +17,8 @@ import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
  * force-redirects to the decision page; it renders a blocking RippleLoader
  * while the check is in flight so gated content never flashes.
  *
- * Brand accounts have no trial/plan and are never gated. The gate also skips
- * onboarding (a brand-new user has not spent their videos) and never runs on
- * /pricing/decide itself.
+ * Dual-account brand owners are gated only inside creator-native routes.
+ * Org, staff, onboarding, and pricing surfaces stay accessible.
  *
  * The actual GET /api/user/plan fetch (with capped exponential-backoff retry
  * for transient failures) lives in the shared lib/plan/use-plan-status hook.
@@ -27,15 +28,16 @@ import { PlanStatusProvider, usePlanStatus } from "@/lib/plan/use-plan-status";
  */
 export function TrialGate({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
-  const role = (session?.user as { role?: string } | undefined)?.role;
-  // Only authenticated creator accounts can be trial-gated -- skip the fetch
-  // entirely for BRAND / not-yet-authenticated, rather than hitting a
-  // saturating endpoint for accounts that never consume the result.
-  const enabled = status === "authenticated" && role !== "BRAND";
+  const user = session?.user as { role?: string; isCreatorEnabled?: boolean } | undefined;
+  const pathname = usePathname();
+  const role = user?.role;
+  // Share the canonical creator capability rule, and fetch only on routes
+  // where a creator subscription can require a decision.
+  const enabled = status === "authenticated" && isCreatorCapable(user) && isCreatorPlanGateRoute(pathname ?? "", role);
 
   return (
     <PlanStatusProvider enabled={enabled}>
-      <TrialGateContent status={status} role={role}>
+      <TrialGateContent enabled={enabled}>
         {children}
       </TrialGateContent>
     </PlanStatusProvider>
@@ -43,12 +45,10 @@ export function TrialGate({ children }: { children: React.ReactNode }) {
 }
 
 function TrialGateContent({
-  status,
-  role,
+  enabled,
   children,
 }: {
-  status: "authenticated" | "loading" | "unauthenticated";
-  role: string | undefined;
+  enabled: boolean;
   children: React.ReactNode;
 }) {
   const router = useRouter();
@@ -74,11 +74,7 @@ function TrialGateContent({
    * carry a creator trial at all is the register route's question, not this
    * component's.
    */
-  const inEditorWorkspace =
-    pathname === "/editor" || (pathname?.startsWith("/editor/") ?? false);
-
-  const gated =
-    status === "authenticated" && role !== "BRAND" && !inEditorWorkspace;
+  const gated = enabled;
   const needsDecision =
     planStatus.phase === "resolved" && planStatus.data?.needsDecision === true;
 

@@ -21,7 +21,11 @@ import { applyReferralDiscountToCheckoutSessionParams } from "@/lib/referral/che
 // ⛔ PRE-V2 LOYALTY — 30% OFF THE FIRST MONTH, applied AFTER the referral
 // helper because a Stripe session takes at most ONE discount and the referral
 // promise belongs to a third party. See lib/billing/v2-loyalty.ts.
-import { applyV2LoyaltyDiscountToCheckoutSessionParams } from "@/lib/billing/v2-loyalty";
+import {
+  applyV2LoyaltyDiscountToCheckoutSessionParams,
+  V2_LOYALTY_MEMBERSHIP_INCLUDE,
+  isCreatorTrialPlanChoice,
+} from "@/lib/billing/v2-loyalty";
 // ⛔ ONE in-place update path for every surface that sells to a LIVE
 // subscriber — /pricing, /billing AND /pricing/decide. See its header: the
 // decide screen's three routes each answered a live subscriber with a 409 and
@@ -57,7 +61,10 @@ export async function POST(req: NextRequest) {
 
   let user;
   try {
-    user = await prisma.user.findUnique({ where: { id: userId! } });
+    user = await prisma.user.findUnique({
+      where: { id: userId! },
+      include: V2_LOYALTY_MEMBERSHIP_INCLUDE,
+    });
   } catch (err) {
     console.error("[stripe/checkout] user lookup failed:", err);
     await recordAlert({
@@ -72,7 +79,8 @@ export async function POST(req: NextRequest) {
       { status: 502 },
     );
   }
-  if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
+  if (!user)
+    return NextResponse.json({ error: "User not found" }, { status: 404 });
 
   // ⛔ TOMBSTONE. This guard read
   //   `user.plan === "ADMIN" || user.plan === parsed.data.tier`
@@ -111,7 +119,8 @@ export async function POST(req: NextRequest) {
   if (
     hasLiveSubscription &&
     user.plan === parsed.data.tier &&
-    user.stripePriceId === priceId
+    user.stripePriceId === priceId &&
+    !isCreatorTrialPlanChoice(user)
   ) {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
@@ -192,7 +201,6 @@ export async function POST(req: NextRequest) {
       logLabel: "stripe/checkout",
     });
     if (inPlace) return inPlace;
-
 
     const sessionParams = applyV2LoyaltyDiscountToCheckoutSessionParams(
       user,

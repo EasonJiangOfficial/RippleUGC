@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { stripComments } from "../../__tests__/design/strip-comments";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   TRIAL_ENDED_HEADLINE,
   TRIAL_FREE_POSTS,
@@ -21,7 +21,7 @@ import {
   trialDaysSentence,
   trialProgressFraction,
 } from "@/app/trial-copy";
-import { TRIAL_DURATION_MS } from "@/lib/trial-gate";
+import { isTrialOver, TRIAL_DURATION_MS } from "@/lib/trial-gate";
 
 const ROOT = join(__dirname, "..", "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
@@ -163,6 +163,24 @@ describe("the enforcement module and the copy cannot disagree", () => {
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     expect(code).toMatch(/trialEndsAt\.getTime\(\) <= now\.getTime\(\)/);
     expect(code).not.toMatch(/Date\.now\s*\(/);
+  });
+  it.each([false, true])("uses injected expiry boundaries for rollout=%s even when wall time differs", (rollout) => {
+    const acceptedAt = new Date("2030-01-01T00:00:00.000Z");
+    const end = new Date(acceptedAt.getTime() + TRIAL_DURATION_MS);
+    const user = {
+      stripeSubscriptionId: null,
+      trialEndsAt: rollout ? new Date("2020-01-01T00:00:00.000Z") : end,
+      ...(rollout ? { creatorTrialAcceptedAt: acceptedAt } : {}),
+    };
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2060-01-01T00:00:00.000Z"));
+      expect(isTrialOver(user, new Date(end.getTime() - 1))).toBe(false);
+      expect(isTrialOver(user, end)).toBe(true);
+      expect(isTrialOver(user, new Date(end.getTime() + 1))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
