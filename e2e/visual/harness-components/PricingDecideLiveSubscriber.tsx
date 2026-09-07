@@ -52,7 +52,7 @@ function installPlanStub(subscribed: boolean, offer: boolean, continuing: boolea
           needsDecision: true,
           creatorTrialOfferAvailable: offer,
           hasLiveSubscription: subscribed,
-          trial: { trialExpired: !continuing, trialEndsAt: continuing ? new Date(Date.now() + 2 * 86400000).toISOString() : "2026-08-01T00:00:00.000Z" },
+          trial: { isTrialing: continuing, trialExpired: !continuing && !subscribed, trialEndsAt: continuing ? new Date(Date.now() + 2 * 86400000).toISOString() : "2026-08-01T00:00:00.000Z" },
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
