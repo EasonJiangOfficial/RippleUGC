@@ -336,4 +336,83 @@ describe("foreground plan revalidation", () => {
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("a file-picker focus after resolve does not drop the last good plan", async () => {
+    // Opening an OS file picker blurs the window, then fires `focus` when it
+    // closes. TrialGate unmounts the posting flow whenever phase leaves
+    // "resolved" — so a hard reset here wipes the composer the moment a
+    // creator picks a video.
+    fetchMock.mockResolvedValue(ok({ needsDecision: false, plan: "MAX" }));
+    const { result } = renderHook(() => usePlanStatusFetch(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.phase).toBe("resolved");
+    expect(result.current.data?.plan).toBe("MAX");
+
+    let resolveFresh!: (value: ReturnType<typeof ok>) => void;
+    fetchMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFresh = resolve;
+      }),
+    );
+
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(result.current.phase).toBe("resolved");
+    expect(result.current.data?.plan).toBe("MAX");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveFresh(ok({ needsDecision: false, plan: "MAX" }));
+    });
+    expect(result.current.phase).toBe("resolved");
+    expect(result.current.data?.plan).toBe("MAX");
+  });
+
+  it("a focus recheck can still raise needsDecision once the new payload lands", async () => {
+    fetchMock.mockResolvedValueOnce(ok({ needsDecision: false, plan: "MAX" }));
+    const { result } = renderHook(() => usePlanStatusFetch(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    let resolveFresh!: (value: ReturnType<typeof ok>) => void;
+    fetchMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFresh = resolve;
+      }),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(result.current.phase).toBe("resolved");
+    expect(result.current.data?.needsDecision).toBe(false);
+
+    await act(async () => {
+      resolveFresh(ok({ needsDecision: true, plan: "LITE" }));
+    });
+    expect(result.current.phase).toBe("resolved");
+    expect(result.current.data).toEqual({ needsDecision: true, plan: "LITE" });
+  });
+
+  it("a failed focus recheck keeps the last good plan instead of walling the app", async () => {
+    fetchMock.mockResolvedValueOnce(ok({ needsDecision: false }));
+    const { result } = renderHook(() => usePlanStatusFetch(true));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    fetchMock.mockResolvedValue(status(500));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31_500);
+    });
+
+    expect(result.current.phase).toBe("resolved");
+    expect(result.current.data).toEqual({ needsDecision: false });
+  });
 });
