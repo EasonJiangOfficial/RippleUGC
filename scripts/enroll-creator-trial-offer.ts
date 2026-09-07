@@ -4,18 +4,16 @@
  *
  * This only offers access: acceptance starts the clock and funds credits.
  * It never changes plans, subscriptions, expiries, credits or loyalty markers.
- * Existing operator grants / other Stripe references are held out pending scope.
- * Optional --group-id must identify the existing Ripple Creators COMMUNITY.
- * Existing memberships and private community fields are preserved.
+ * Includes paid legacy creators and operator-comped creators. Existing billing
+ * anchors are preserved. Ripple Creators means all platform creators, not a group.
+ * --effective-at is the future instant when the Decide screen must begin.
  *
  * node --env-file=<verified-env> --import tsx scripts/enroll-creator-trial-offer.ts \
- *   --before=2026-09-07T00:00:00.000Z [--group-id=<verified-id>] [--apply]
+ *   --before=2026-09-07T07:00:00.000Z --effective-at=2026-09-07T07:00:00.000Z [--apply]
  */
 import { Prisma, PrismaClient } from "@prisma/client";
-import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 
-export const CATALYST_ORG_ID = "cmq2rfc8i0002la04nfghbk8v";
 const PRODUCTION_PROJECT_REF = "tsvfsdtcvxfwqqogjtab";
 
 export interface Candidate {
@@ -26,9 +24,9 @@ export interface Candidate {
   isCoachingAccount: boolean;
   plan: string;
   stripeSubscriptionId: string | null;
-  catalyst: boolean;
   creatorTrialOfferAt: Date | null;
   creatorTrialAcceptedAt: Date | null;
+  creatorTrialCompletedAt: Date | null;
 }
 export type Outcome = "excluded" | "offered" | "already-offered" | "accepted";
 export function classifyCandidate(user: Candidate, before: Date): Outcome {
@@ -36,24 +34,18 @@ export function classifyCandidate(user: Candidate, before: Date): Outcome {
     user.createdAt >= before ||
     user.plan === "ADMIN" ||
     user.isCoachingAccount ||
-    (user.role !== "CREATOR" && !user.isCreatorEnabled) ||
-    (user.stripeSubscriptionId !== null && !user.catalyst)
+    (user.role !== "CREATOR" && !user.isCreatorEnabled)
   )
     return "excluded";
-  if (user.creatorTrialAcceptedAt) return "accepted";
+  if (user.creatorTrialAcceptedAt || user.creatorTrialCompletedAt)
+    return "accepted";
   return user.creatorTrialOfferAt ? "already-offered" : "offered";
 }
 
 export interface EnrollmentStore {
-  validateGroup(groupId: string): Promise<void>;
   listCandidates(before: Date): Promise<Candidate[]>;
-  /** Recheck eligibility under a row lock; offer + membership commit together. */
-  enroll(
-    id: string,
-    before: Date,
-    offeredAt: Date,
-    groupId?: string,
-  ): Promise<Outcome>;
+  /** Recheck creator eligibility under a row lock; preserve billing anchors. */
+  enroll(id: string, before: Date, effectiveAt: Date): Promise<Outcome>;
 }
 export interface EnrollmentSummary {
   candidates: number;
@@ -62,28 +54,24 @@ export interface EnrollmentSummary {
   alreadyOffered: number;
   accepted: number;
   apply: boolean;
-  groupRequested: boolean;
 }
 export async function enrollCreatorTrialOffers(
   store: EnrollmentStore,
   options: {
     before: Date;
-    offeredAt?: Date;
+    effectiveAt: Date;
     apply?: boolean;
-    groupId?: string;
   },
 ): Promise<EnrollmentSummary> {
-  const offeredAt = options.offeredAt ?? new Date();
+  const effectiveAt = options.effectiveAt;
   if (
     !Number.isFinite(options.before.getTime()) ||
-    !Number.isFinite(offeredAt.getTime()) ||
-    options.before > offeredAt
+    !Number.isFinite(effectiveAt.getTime()) ||
+    options.before > effectiveAt
   )
     throw new Error(
-      "A valid fixed cutoff at or before the offer time is required",
+      "A valid fixed cutoff at or before the effective time is required",
     );
-  // Validate BEFORE any offer can be written, including on a replay.
-  if (options.groupId) await store.validateGroup(options.groupId);
   const rows = await store.listCandidates(options.before);
   const result: EnrollmentSummary = {
     candidates: rows.length,
@@ -92,11 +80,10 @@ export async function enrollCreatorTrialOffers(
     alreadyOffered: 0,
     accepted: 0,
     apply: options.apply === true,
-    groupRequested: !!options.groupId,
   };
   for (const row of rows) {
     const outcome = options.apply
-      ? await store.enroll(row.id, options.before, offeredAt, options.groupId)
+      ? await store.enroll(row.id, options.before, effectiveAt)
       : classifyCandidate(row, options.before);
     if (outcome === "already-offered") result.alreadyOffered++;
     else result[outcome]++;
@@ -109,32 +96,16 @@ export async function enrollCreatorTrialOffers(
 // fails the first SELECT, before any write. All values stay parameterized.
 const candidateSelect = Prisma.sql`
   SELECT u.id, u."createdAt", u.role, u."isCreatorEnabled", u."isCoachingAccount",
-    u.plan, u."stripeSubscriptionId", u."creatorTrialOfferAt", u."creatorTrialAcceptedAt",
-    EXISTS (SELECT 1 FROM "BrandMembership" m
-      WHERE m."creatorId" = u.id AND m."brandId" = ${CATALYST_ORG_ID}) AS catalyst
+    u.plan, u."stripeSubscriptionId", u."creatorTrialOfferAt", u."creatorTrialAcceptedAt", u."creatorTrialCompletedAt"
   FROM "User" u`;
 export function createEnrollmentStore(db: PrismaClient): EnrollmentStore {
-  const validateGroup = async (
-    groupId: string,
-    tx: Prisma.TransactionClient = db,
-  ) => {
-    const groups = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-      SELECT id FROM "User" WHERE id = ${groupId} AND role = 'BRAND'
-      AND "orgType" = 'COMMUNITY' AND lower(btrim("brandName")) = 'ripple creators'
-      FOR SHARE`);
-    if (groups.length !== 1)
-      throw new Error("Target must be the existing Ripple Creators community");
-  };
   return {
-    validateGroup,
     listCandidates: (before) =>
       db.$queryRaw<Candidate[]>(Prisma.sql`${candidateSelect}
       WHERE u."createdAt" < ${before} AND (u.role = 'CREATOR' OR u."isCreatorEnabled")
       ORDER BY u.id`),
-    enroll: (id, before, offeredAt, groupId) =>
+    enroll: (id, before, effectiveAt) =>
       db.$transaction(async (tx) => {
-        // Group lock first, then creator: consistent across all script instances.
-        if (groupId) await validateGroup(groupId, tx);
         const [user] = await tx.$queryRaw<
           Candidate[]
         >(Prisma.sql`${candidateSelect}
@@ -144,24 +115,14 @@ export function createEnrollmentStore(db: PrismaClient): EnrollmentStore {
         if (outcome === "excluded") return outcome;
         if (outcome === "offered") {
           const written = await tx.$executeRaw(Prisma.sql`
-          UPDATE "User" u SET "creatorTrialOfferAt" = ${offeredAt}, "updatedAt" = NOW()
+          UPDATE "User" u SET "creatorTrialOfferAt" = ${effectiveAt}, "updatedAt" = NOW()
           WHERE u.id = ${id} AND u."creatorTrialOfferAt" IS NULL
             AND u."creatorTrialAcceptedAt" IS NULL
-            AND (u."stripeSubscriptionId" IS NULL OR EXISTS (
-              SELECT 1 FROM "BrandMembership" m WHERE m."creatorId" = u.id
-              AND m."brandId" = ${CATALYST_ORG_ID}))`);
+            AND u."creatorTrialCompletedAt" IS NULL`);
           if (written !== 1)
             throw new Error(
               "Trial offer eligibility changed; rerun the dry-run",
             );
-        }
-        if (groupId) {
-          // Only membership identity; never copy community-private fields or
-          // remove Catalyst membership (it still supplies billing provenance).
-          await tx.$executeRaw(Prisma.sql`
-          INSERT INTO "BrandMembership" (id, "brandId", "creatorId", "joinedAt", "discordDigestEnabled")
-          VALUES (${randomUUID()}, ${groupId}, ${id}, NOW(), false)
-          ON CONFLICT ("brandId", "creatorId") DO NOTHING`);
         }
         return outcome;
       }),
@@ -169,31 +130,30 @@ export function createEnrollmentStore(db: PrismaClient): EnrollmentStore {
 }
 
 export function parseArguments(args: string[]) {
-  const allowed = /^(--apply|--before=.+|--group-id=.+)$/;
-  if (args.some((arg) => !allowed.test(arg)))
+  if (
+    args.some((arg) => !/^(--apply|--before=.+|--effective-at=.+)$/.test(arg))
+  )
     throw new Error("Unknown argument");
-  const cutoff = args.filter((arg) => arg.startsWith("--before="));
-  const groups = args.filter((arg) => arg.startsWith("--group-id="));
-  if (
-    cutoff.length !== 1 ||
-    groups.length > 1 ||
-    args.filter((arg) => arg === "--apply").length > 1
-  )
-    throw new Error(
-      "Supply exactly one fixed --before ISO timestamp and at most one group/apply option",
-    );
-  const iso = cutoff[0].slice("--before=".length);
-  if (
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(iso) ||
-    !Number.isFinite(Date.parse(iso)) ||
-    new Date(iso).toISOString() !==
-      (iso.includes(".") ? iso : iso.replace("Z", ".000Z"))
-  )
-    throw new Error("--before must be an explicit UTC ISO timestamp");
+  if (args.filter((arg) => arg === "--apply").length > 1)
+    throw new Error("Duplicate --apply");
+  const instant = (key: string) => {
+    const values = args.filter((arg) => arg.startsWith(`${key}=`));
+    if (values.length !== 1)
+      throw new Error(`Supply exactly one ${key} UTC ISO timestamp`);
+    const iso = values[0].slice(key.length + 1);
+    if (
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(iso) ||
+      !Number.isFinite(Date.parse(iso)) ||
+      new Date(iso).toISOString() !==
+        (iso.includes(".") ? iso : iso.replace("Z", ".000Z"))
+    )
+      throw new Error(`${key} must be an explicit UTC ISO timestamp`);
+    return new Date(iso);
+  };
   return {
-    before: new Date(iso),
+    before: instant("--before"),
+    effectiveAt: instant("--effective-at"),
     apply: args.includes("--apply"),
-    groupId: groups[0]?.slice("--group-id=".length),
   };
 }
 export function verifyDatabaseTarget(raw: string | undefined): void {
@@ -220,7 +180,11 @@ async function main() {
       options,
     );
     console.log(
-      JSON.stringify({ ...result, cutoff: options.before.toISOString() }),
+      JSON.stringify({
+        ...result,
+        cutoff: options.before.toISOString(),
+        effectiveAt: options.effectiveAt.toISOString(),
+      }),
     );
   } finally {
     await db.$disconnect();
