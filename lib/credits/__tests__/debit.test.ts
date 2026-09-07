@@ -420,3 +420,16 @@ describe("debitCredits — leaves the ledger reconciled", () => {
     expect(derived.balanceCredits).toBe(0);
   });
 });
+
+describe("scheduled-post transport selection fails closed", () => {
+  it("refuses an existing owned row when its selected transport field is absent", async () => {
+    await fund("u1", 10);
+    const lookup = vi.spyOn(fp.client.scheduledPost, "findUnique").mockResolvedValueOnce(
+      { userId: "u1" } as unknown as { userId: string; publishTransport: string | null },
+    );
+    await expect(debitCredits({ userId: "u1", plan: "PRO", action: "PREMIUM_POST", refType: "SCHEDULED_POST", refId: "post-1", idempotencyKey: "missing-transport" }))
+      .rejects.toMatchObject({ name: "ScheduledPostDebitRefusal", reason: "TRANSPORT_OWNED" });
+    expect([...fp.ledgerEntries.values()].filter(e => e.type === "DEBIT")).toHaveLength(0);
+    lookup.mockRestore();
+  });
+});

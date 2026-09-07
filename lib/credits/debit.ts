@@ -310,7 +310,7 @@ export async function debitCreditsInTx(
       select: { userId: true, publishTransport: true },
     });
     if (post && post.userId !== input.userId) throw new ScheduledPostDebitRefusal("OWNER_MISMATCH");
-    if (post && post.publishTransport != null) throw new ScheduledPostDebitRefusal("TRANSPORT_OWNED");
+    if (post && post.publishTransport !== null) throw new ScheduledPostDebitRefusal("TRANSPORT_OWNED");
     // Preserve existing missing-reference semantics; this fence only changes
     // new charges against an existing post owned by another transport/owner.
   }
