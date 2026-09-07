@@ -111,13 +111,14 @@ export async function prepareSwelloOperationInTx(tx: Tx, input: PrepareSwelloOpe
 /** A lease can be acquired only once. An expired lease becomes UNKNOWN, never
  * INTENT; a crash just before HTTP is intentionally indistinguishable from one
  * just after remote commit. Reconciliation, not an automatic POST, resolves it. */
-export async function claimSwelloOperation(operationId: string, userId: string, now = new Date()) {
+export async function claimSwelloOperation(operationId: string, userId: string, now = new Date(), expected?: { version: number; requestHash: string; action: "SCHEDULE" }) {
   if (!Number.isFinite(now.getTime())) return refuse("INVALID_INPUT");
   return prisma.$transaction(async tx => {
     const first = await tx.swelloOperation.findUniqueOrThrow({ where: { id: operationId } });
     const mapping = await lockSwelloOperationScopeInTx(tx, first.scheduledPostId, first.accountMappingId, userId);
     await lockTarget(tx, first.scheduledPostId, first.accountMappingId);
     const current = await tx.swelloOperation.findUniqueOrThrow({ where: { id: operationId } });
+    if (expected && (current.version !== expected.version || current.requestHash !== expected.requestHash || current.action !== expected.action)) return null;
     if (mapping.remoteAccountId !== current.remoteAccountId) return refuse("SCOPE_CHANGED");
     const policy = swelloRecoveryPolicy(current, now);
     if (policy !== "FIRST_ATTEMPT") {

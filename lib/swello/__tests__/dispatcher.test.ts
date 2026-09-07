@@ -1,0 +1,55 @@
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const mocks=vi.hoisted(()=>({find:vi.fn(),claim:vi.fn(),record:vi.fn()}));
+vi.mock("@/lib/prisma",()=>({prisma:{swelloOperation:{findUnique:mocks.find}}}));
+vi.mock("../operation-journal",async original=>{
+ const actual=await original<typeof import("../operation-journal")>();
+ return {...actual,claimSwelloOperation:mocks.claim,recordSwelloAttempt:mocks.record};
+});
+import { dispatchSwelloSchedule } from "../dispatcher";
+import { canonicalSwelloRequest } from "../operation-journal";
+const now=new Date("2026-09-07T17:00:00Z");
+const body={accounts:[287],video_url:"https://media.example.invalid/final.mp4",caption:"  exact\ncaption  ",scheduled_for:"2026-09-08T17:00:00Z"};
+const make=(requestBody: Record<string,unknown> = body)=>({id:"operation",action:"SCHEDULE",version:0,requestBody,requestHash:createHash("sha256").update(canonicalSwelloRequest(requestBody)).digest("hex"),remoteAccountId:287,clientReference:"reference",idempotencyKey:"immutable-key",accountMapping:{platform:"INSTAGRAM"}});
+const fetcher=vi.fn<typeof fetch>();
+const run=(clock=()=>now)=>dispatchSwelloSchedule({operationId:"operation",userId:"creator"},{fetch:fetcher,now:clock});
+const response=(over={})=>new Response(JSON.stringify({data:{object:"schedule",content_id:993,video:{url:body.video_url,bytes:100,source_url:null},posts:[{id:"remote",platform:"instagram",account:"fixture",account_id:287,status:"queued",scheduled_for:body.scheduled_for,requested_for:body.scheduled_for,jitter_minutes:0,post_date:"2026-09-08"}],warnings:[],...over}}),{status:200});
+beforeEach(()=>{
+ vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED","true");vi.stubEnv("SWELLO_API_KEY","synthetic-key");
+ mocks.find.mockReset().mockResolvedValue(make());mocks.claim.mockReset().mockImplementation(async()=>({...make(),version:1,attemptToken:"lease-token"}));mocks.record.mockReset().mockResolvedValue({});
+ fetcher.mockReset().mockImplementation(async()=>response());
+});
+afterEach(()=>vi.unstubAllEnvs());
+describe("schedule dispatcher fail-closed boundaries",()=>{
+ it.each([undefined,"false","1","TRUE"])("flag %s returns before any database read",async flag=>{
+  vi.stubEnv("SWELLO_SCHEDULE_DISPATCH_ENABLED",flag);expect(await run()).toEqual({status:"SKIPPED",reason:"DISABLED_OR_UNCONFIGURED"});expect(mocks.find).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
+ });
+ it("blank key returns before DB read",async()=>{vi.stubEnv("SWELLO_API_KEY","  ");await run();expect(mocks.find).not.toHaveBeenCalled();});
+ it.each([
+  {accounts:[287,288]}, {accounts:[288]}, {client_reference:"different"}, {facebook_crosspost:true}, {force:true},
+ ])("rejects unbound or unsupported request before claim %j",async patch=>{
+  mocks.find.mockResolvedValue(make({...body,...patch}));expect(await run()).toEqual({status:"SKIPPED",reason:"INVALID_BINDING"});expect(mocks.claim).not.toHaveBeenCalled();expect(fetcher).not.toHaveBeenCalled();
+ });
+ it("rejects body corruption before claiming",async()=>{mocks.find.mockResolvedValue({...make(),requestHash:"wrong"});expect((await run()).status).toBe("SKIPPED");expect(mocks.claim).not.toHaveBeenCalled();});
+ it("does not claim PATCH operations",async()=>{mocks.find.mockResolvedValue({...make(),action:"PATCH"});expect(await run()).toEqual({status:"SKIPPED",reason:"UNSUPPORTED_INTENT"});expect(mocks.claim).not.toHaveBeenCalled();});
+ it.each([new Date(+now+7_199_999).toISOString(),new Date(+now+120*86_400_000+1).toISOString(),"bad"])("rejects lead outside known bounds %s",async scheduled_for=>{
+  mocks.find.mockResolvedValue(make({...body,scheduled_for}));expect(await run()).toEqual({status:"SKIPPED",reason:"LEAD_TIME"});expect(mocks.claim).not.toHaveBeenCalled();
+ });
+ it("lead consumed waiting for claim creates no POST and remains UNKNOWN",async()=>{
+  const clock=vi.fn().mockReturnValueOnce(now).mockReturnValue(new Date(+now+23*3_600_000));
+  expect(await run(clock)).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).toHaveBeenCalledWith(expect.objectContaining({outcome:"UNKNOWN"}),expect.any(Date));
+ });
+ it("passes exact version/hash/action to locked claim",async()=>{
+  await run();expect(mocks.claim).toHaveBeenCalledWith("operation","creator",now,{version:0,requestHash:make().requestHash,action:"SCHEDULE"});
+ });
+ it("a lost CAS is a no-op",async()=>{mocks.claim.mockResolvedValue(null);expect(await run()).toEqual({status:"SKIPPED",reason:"NOT_CLAIMED"});expect(fetcher).not.toHaveBeenCalled();expect(mocks.record).not.toHaveBeenCalled();});
+ it("a matching response stores only stable receipt fields",async()=>{
+  expect(await run()).toEqual({status:"RECEIPT_PENDING"});expect(mocks.record).toHaveBeenCalledWith({operationId:"operation",attemptToken:"lease-token",outcome:"RECEIPT_PENDING",remoteContentId:993,remotePostId:"remote"},now);
+ });
+ it("echoed conflicting client reference stays UNKNOWN",async()=>{fetcher.mockImplementation(async()=>response({client_reference:"foreign"}));expect(await run()).toEqual({status:"UNKNOWN"});});
+ it("changed body after preflight never sends",async()=>{mocks.claim.mockResolvedValue({...make({...body,caption:"changed"}),attemptToken:"lease-token"});expect(await run()).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();});
+ it("unknown local input after claim is not a refund or retry",async()=>{const invalid={...body,video_url:"not-a-url"};mocks.find.mockResolvedValue(make(invalid));mocks.claim.mockResolvedValue({...make(invalid),attemptToken:"lease-token"});expect(await run()).toEqual({status:"UNKNOWN"});expect(fetcher).not.toHaveBeenCalled();});
+ it("local persistence failure after HTTP success is thrown, never false receipt success",async()=>{
+  mocks.record.mockRejectedValue(new Error("synthetic commit failure"));await expect(run()).rejects.toThrow("synthetic commit failure");expect(fetcher).toHaveBeenCalledTimes(1);
+ });
+});

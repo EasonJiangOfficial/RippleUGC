@@ -1,3 +1,5 @@
+/** REFUSED means this call was rejected locally before HTTP. It does not prove
+ * that a previous attempt with the same operation identity did not commit. */
 export type SwelloOutcome = "READ_FAILED" | "REFUSED" | "UNKNOWN_COMMIT";
 export type SwelloErrorKind =
   | "TRANSPORT"
