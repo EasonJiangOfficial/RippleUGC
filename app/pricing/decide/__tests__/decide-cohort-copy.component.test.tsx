@@ -14,7 +14,7 @@
  */
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import {
   COMMUNITY_FUNDING_ENDED_BODY,
   COMMUNITY_FUNDING_ENDED_HEADLINE,
@@ -372,4 +372,24 @@ describe("the typeform comes before the payment", () => {
       ),
     ).toBeTruthy();
   });
+});
+
+
+it("keeps the new trial questionnaire full width and centers actions after exit", async () => {
+  window.localStorage.clear();
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({
+    needsDecision: true, creatorTrialOfferAvailable: true, trial: { trialEndsAt: null },
+  }) })));
+  render(<PricingDecidePage />);
+  await screen.findByText("Try Ripple free for 7 days");
+  await screen.findByText("How many videos do you make in a day?");
+  const flow = screen.getByTestId("pricing-decide-flow");
+  expect(flow).toHaveClass("w-full");
+  for (let parent = flow.parentElement; parent; parent = parent.parentElement) {
+    expect(parent).not.toHaveClass("max-w-[1080px]");
+  }
+  fireEvent.keyDown(screen.getByRole("button", { name: "Next" }), { key: "Escape" });
+  const start = await screen.findByRole("button", { name: "Start my free trial" });
+  expect(start.parentElement).toHaveClass("max-w-[1080px]");
+  expect(screen.queryByText("How many videos do you make in a day?")).toBeNull();
 });

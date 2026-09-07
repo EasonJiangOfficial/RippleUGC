@@ -83,6 +83,7 @@ const ROUTE_GRANTS: Record<string, string[]> = {
   "app/api/admin/campaigns/[id]/connected-accounts/route.ts": [
     "boosted-accounts.attach",
   ],
+  "app/api/admin/campaigns/[id]/swello-mapping/route.ts": ["boosted-accounts.attach"],
   "app/api/campaigns/[id]/boost/route.ts": ["boosted-accounts.unboost"],
 
   // ── partner calls ────────────────────────────────────────────────────────

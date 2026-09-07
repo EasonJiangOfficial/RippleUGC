@@ -42,3 +42,12 @@ plus the FK drops. Then add the new directory name to the pending list in
 That last step is the point: once the drop lands, the replay test goes back to
 demanding ZERO drift, so the exception cannot quietly outlive the thing it was
 covering.
+
+### September 7 readiness update
+
+The pre-launch source warning above is historical. Exact deployed PR1626 source
+no longer reads the retired schema; fresh production counts and flags are zero.
+See [the current readiness report](WARMUP-READINESS-2026-09-07.md) and the guarded
+[prepared SQL artifact](warmup-cleanup-reviewed.sql). Local replay passed. Backup
+availability remains unverified, so this is **not ready for production apply**.
+Neither SQL artifact is in the automatic migration chain.

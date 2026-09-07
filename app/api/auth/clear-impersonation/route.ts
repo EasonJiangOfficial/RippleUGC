@@ -1,6 +1,6 @@
 /**
  * POST /api/auth/clear-impersonation — delete the caller's own read-only
- * "View as" impersonation cookie (`rc_impersonate`).
+ * preview cookies (`rc_impersonate`, `rc_preview_role`, `rc_student_view`).
  *
  * WHY THIS EXISTS (logout security gap):
  *   NextAuth `signOut()` clears its own session-token cookie but knows nothing
@@ -11,14 +11,12 @@
  *   impersonation cookie.
  *
  * SECURITY:
- *   This route only DELETES the caller's own cookie (sets it with maxAge 0). It
- *   grants no access and reads no other user's state, so it deliberately
- *   requires no session — an anonymous caller (already logged out, or never
- *   logged in) gets a harmless no-op. This differs from
- *   `app/api/community/impersonate/exit` which also closes the audit row and
- *   therefore gates on `requireSession()`; that route is for an ACTIVE leader
- *   ending a tour, whereas this one must succeed even mid-logout when the
- *   session may already be torn down.
+ *   Discarding the browser's own cookies grants no access and requires no
+ *   session, so recovery also works mid-logout. Signed read-only preview audit
+ *   rows are revoked best-effort only when owned by the actual session actor;
+ *   malformed cookies cause no audit writes. The existing admin act-as cookie
+ *   keeps its separate signed-claim revocation helper. Cookie clearing must
+ *   still succeed when the preview is invalid or its audit DB is unavailable.
  *
  * The cookie attributes mirror the ones used when the cookie was SET
  * (`buildCookie` in lib/community/impersonation.ts) so the browser reliably
@@ -27,24 +25,20 @@
  */
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
+import { READ_ONLY_PREVIEW_COOKIES, revokeOwnPreviewAudits } from "@/lib/community/clear-preview-cookies";
 import { clearAdminImpersonationByCookie } from "@/lib/admin/impersonation";
 import { routeHandler } from "@/lib/api/json-boundary";
 
 async function postHandler() {
   const store = await cookies();
 
-  // Overwrite the impersonation cookie with an expired one. maxAge 0 tells the
-  // browser to drop it immediately. Attributes must match how it was set.
-  store.set({
-    name: IMPERSONATION_COOKIE,
-    value: "",
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  const raw = Object.fromEntries(READ_ONLY_PREVIEW_COOKIES.map((name) => [name, store.get(name)?.value]));
+  // Revocation is best-effort, but an invalid/expired cookie must never trap
+  // this browser. No session is required to discard its own cookies.
+  await revokeOwnPreviewAudits(raw).catch(() => undefined);
+  for (const name of READ_ONLY_PREVIEW_COOKIES) {
+    store.set({ name, value: "", httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 0 });
+  }
 
   // ⛳ AND THE ADMIN ACT-AS COOKIE, WHICH THIS ROUTE USED TO IGNORE.
   //

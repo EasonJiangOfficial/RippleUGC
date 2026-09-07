@@ -159,13 +159,16 @@ const bodySchema = z.object({
     .optional(),
 });
 
-async function getHandler() {
+async function getHandler(req: NextRequest) {
   const { userId, plan, creditMetered, error } = await requireCreatorWithPlan();
   if (error) return error;
 
+  const filter = z.enum(["true", "false"]).optional().safeParse(req.nextUrl.searchParams.get("unlinkedOnly") ?? undefined);
+  if (!filter.success) return NextResponse.json({ error: "Invalid request filter." }, { status: 400 });
+
   const [gate, requests, campaigns] = await Promise.all([
     resolveCreatorEditRequestGate(userId!, plan!, creditMetered),
-    listCreatorEditRequests(userId!),
+    listCreatorEditRequests(userId!, { unlinkedOnly: filter.data === "true" }),
     listPostableCampaigns(userId!),
   ]);
 

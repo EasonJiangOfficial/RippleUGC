@@ -19,6 +19,34 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
+  "creatorRequest.back": "Kembali ke pengeditan",
+  "creatorRequest.title": "Permintaan editor",
+  "creatorRequest.loading": "Memuat permintaan Anda…",
+  "creatorRequest.retry": "Coba lagi",
+  "creatorRequest.notes": "Catatan asli Anda",
+  "creatorRequest.reference": "Video referensi",
+  "creatorRequest.referenceMissing": "Tautan referensi asli tidak tersedia.",
+  "creatorRequest.referenceOpen": "Buka video referensi",
+  "creatorRequest.finished": "Hasil edit",
+  "creatorRequest.openFinished": "Buka hasil edit",
+  "creatorRequest.deal": "UGC Deal untuk hasil edit Anda",
+  "creatorRequest.chooseDeal": "Pilih UGC Deal",
+  "creatorRequest.planner": "Buka di perencana",
+  "creatorRequest.listError": "Permintaan editor lainnya tidak dapat dimuat.",
+  "creatorRequest.listTitle": "Permintaan editor lainnya",
+  "creatorRequest.listHelp": "Buka permintaan untuk melihat catatan asli dan hasil edit Anda.",
+  "creatorRequest.listLimit": "Menampilkan 100 permintaan terbaru. Tautan permintaan lama tetap dapat membuka detailnya.",
+  "creatorRequest.loadError": "Permintaan editor ini tidak dapat dimuat.",
+  "creatorRequest.actionError": "Tindakan itu tidak dapat diselesaikan.",
+  "creatorRequest.deliveryError": "Hasil edit tidak dapat dibuka.",
+  "creatorRequest.AVAILABLE": "Menunggu editor",
+  "creatorRequest.CLAIMED": "Editor sedang bekerja",
+  "creatorRequest.DELIVERED": "Terkirim",
+  "creatorRequest.TIMED_OUT_UNCLAIMED": "Dikembalikan: tidak ada yang mengambil",
+  "creatorRequest.TIMED_OUT_UNDELIVERED": "Dikembalikan: editor tidak mengirim",
+  "creatorRequest.WITHDRAWN": "Ditarik",
+  "creatorRequest.CANCELLED": "Dibatalkan",
+
   "translation.label": "Diterjemahkan",
   "translation.viewOriginal": "Lihat teks asli",
   "translation.viewTranslation": "Lihat terjemahan",
@@ -91,7 +119,7 @@ export const marketplace = {
   // ── /editor/queue's marketplace section ──────────────────────────────────
   "claimed.heading": "Pekerjaan marketplace",
   "claimed.deadlineNote":
-    "Jika tenggat terlewat, pekerjaan kembali ke pool dan dana kreator dikembalikan.",
+    "Jika Anda melewati tenggat, kreator memilih: membuka kembali pekerjaan untuk editor lain, atau membatalkan dan menerima kembali kreditnya. Apa pun pilihannya, Anda tidak mendapat bayaran untuk pekerjaan itu.",
   "claimed.empty": "Anda belum mengambil pekerjaan marketplace mana pun.",
   "claimed.emptyLink": "Lihat pool terbuka",
   "claimed.handBack": "Kembalikan",

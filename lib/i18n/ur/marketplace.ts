@@ -16,6 +16,34 @@
 import type { Namespace } from "../catalogue";
 
 export const marketplace = {
+  "creatorRequest.back": "ایڈیٹنگ پر واپس جائیں",
+  "creatorRequest.title": "ایڈیٹر کی درخواست",
+  "creatorRequest.loading": "آپ کی درخواست لوڈ ہو رہی ہے…",
+  "creatorRequest.retry": "دوبارہ کوشش کریں",
+  "creatorRequest.notes": "آپ کے اصل نوٹس",
+  "creatorRequest.reference": "ریفرنس ویڈیو",
+  "creatorRequest.referenceMissing": "اصل ریفرنس لنک دستیاب نہیں ہے۔",
+  "creatorRequest.referenceOpen": "ریفرنس ویڈیو کھولیں",
+  "creatorRequest.finished": "مکمل ایڈٹ",
+  "creatorRequest.openFinished": "مکمل ویڈیو کھولیں",
+  "creatorRequest.deal": "آپ کی مکمل ویڈیو کے لیے UGC Deal",
+  "creatorRequest.chooseDeal": "UGC Deal منتخب کریں",
+  "creatorRequest.planner": "پلانر میں کھولیں",
+  "creatorRequest.listError": "آپ کی دیگر ایڈیٹر درخواستیں لوڈ نہیں ہو سکیں۔",
+  "creatorRequest.listTitle": "دیگر ایڈیٹر درخواستیں",
+  "creatorRequest.listHelp": "اپنے اصل نوٹس اور مکمل ایڈٹ دیکھنے کے لیے درخواست کھولیں۔",
+  "creatorRequest.listLimit": "یہاں آپ کی تازہ ترین 100 درخواستیں دکھائی گئی ہیں۔ پرانی درخواستوں کے لنکس سے ان کی تفصیلات اب بھی کھلیں گی۔",
+  "creatorRequest.loadError": "یہ ایڈیٹر درخواست لوڈ نہیں ہو سکی۔",
+  "creatorRequest.actionError": "یہ کارروائی مکمل نہیں ہو سکی۔",
+  "creatorRequest.deliveryError": "مکمل ویڈیو نہیں کھل سکی۔",
+  "creatorRequest.AVAILABLE": "ایڈیٹر کا انتظار ہے",
+  "creatorRequest.CLAIMED": "ایڈیٹر کام کر رہا ہے",
+  "creatorRequest.DELIVERED": "ڈیلیور ہو گیا",
+  "creatorRequest.TIMED_OUT_UNCLAIMED": "رقم واپس: کسی نے نہیں لیا",
+  "creatorRequest.TIMED_OUT_UNDELIVERED": "رقم واپس: ایڈیٹر نے ڈیلیور نہیں کیا",
+  "creatorRequest.WITHDRAWN": "واپس لے لی گئی",
+  "creatorRequest.CANCELLED": "منسوخ",
+
   "translation.label": "ترجمہ شدہ",
   "translation.viewOriginal": "اصل دیکھیں",
   "translation.viewTranslation": "ترجمہ دیکھیں",
@@ -88,7 +116,7 @@ export const marketplace = {
   // ── /editor/queue's marketplace section ──────────────────────────────────
   "claimed.heading": "مارکیٹ پلیس جابز",
   "claimed.deadlineNote":
-    "ڈیڈلائن نکل جائے تو جاب واپس پول میں چلا جاتا ہے اور رقم واپس ہو جاتی ہے۔",
+    "ڈیڈلائن گزرنے پر کریئیٹر فیصلہ کرے گا: کام کسی دوسرے ایڈیٹر کے لیے دوبارہ کھولے یا اسے منسوخ کرے اور اپنے کریڈٹس واپس لے۔ دونوں صورتوں میں آپ کو اس کام کا معاوضہ نہیں ملے گا۔",
   "claimed.empty": "آپ نے کوئی مارکیٹ پلیس جاب کلیم نہیں کیا۔",
   "claimed.emptyLink": "کھلا پول دیکھیں",
   "claimed.handBack": "واپس کریں",

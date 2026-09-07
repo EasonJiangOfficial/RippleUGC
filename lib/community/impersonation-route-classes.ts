@@ -56,6 +56,7 @@ export type ImpersonationRouteClass =
 export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   Record<string, ImpersonationRouteClass>
 > = {
+  "app/api/cron/worker-observer/route.ts": "exempt: exact service-only CRON_SECRET authentication; no session or account data",
   "app/api/accounts/[id]/cookies/route.ts": "exempt: session-user's OWN connected accounts (requireSession self-scope; not resolveActingUserId)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/accounts/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/accounts/[id]/sync/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
@@ -77,6 +78,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/admin/campaigns/[id]/link-creators/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/campaigns/[id]/logo/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/admin/campaigns/[id]/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
+  "app/api/admin/campaigns/[id]/swello-mapping/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // Both handlers require boosted-accounts.attach; GET never resolves an acting-user swap.
   "app/api/admin/campaigns/boosted/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; returns only campaign id/name/owner label for LIVE boosted campaigns, never a creator's tokens or credentials
   "app/api/admin/campaigns/group/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/admin/campaigns/route.ts": "exempt: admin-only surface (requireAdmin; not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
@@ -463,6 +465,7 @@ export const IMPERSONATION_ROUTE_CLASSES: Readonly<
   "app/api/drive/folders/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // GET does not call resolveActingUserId -> serves the session user's own data; cannot widen to the impersonated creator
   "app/api/editing/requests/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // V2 editing marketplace — the CREATOR's own edit requests; GET is scoped to `creatorUserId = session user` (listCreatorEditRequests) and does not call resolveActingUserId, and it returns NO connected-account / platform-post identity data
   "app/api/editing/requests/[id]/add-to-planner/route.ts": "mutation-only (middleware-blocked)", // no GET handler; middleware 403s all non-GET /api/* under a view-as cookie
+  "app/api/editing/requests/[id]/detail/route.ts": "exempt: creator session self-scope; request ID AND creatorUserId point read, no account-derived data",
   "app/api/editing/requests/[id]/delivery/route.ts": "exempt: session-user self-scope (not the view-as acting-user lane)", // `/auto-edit` deliveries page's download link — GET is scoped to `creatorUserId = session user` (requireCreatorWithPlan + a findFirst on id AND creatorUserId), does not call resolveActingUserId, and returns only a short-lived signed S3 URL for the CREATOR's own delivered cut (no connected-account / platform-post identity data)
   "app/api/editing/requests/[id]/route.ts": "mutation-only (middleware-blocked)", // no GET handler (DELETE only); middleware 403s all non-GET /api/* under a view-as cookie
   "app/api/editing/requests/upload-url/route.ts": "mutation-only (middleware-blocked)", // no GET handler (POST/DELETE only); middleware 403s all non-GET /api/* under a view-as cookie

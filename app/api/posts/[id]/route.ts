@@ -5906,6 +5906,9 @@ async function deleteHandler(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  const impersonating = await guardAdminImpersonation();
+  if (impersonating) return impersonating;
+
   const { id } = await params;
   const post = await prisma.scheduledPost.findFirst({
     where: { id, userId: userId! },

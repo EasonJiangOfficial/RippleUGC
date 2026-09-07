@@ -69,13 +69,40 @@ type PatchedFetch = typeof fetch & { [PATCH_FLAG]?: true };
 
 export function ReadOnlyPreviewNotice() {
   const [visible, setVisible] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const [exitError, setExitError] = useState<string | null>(null);
+  const exitInFlight = useRef(false);
+  const recoveryRequested = useRef(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const dismiss = useCallback(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     hideTimer.current = null;
     setVisible(false);
+    recoveryRequested.current = false;
   }, []);
+
+  const exitPreview = async () => {
+    if (exitInFlight.current) return;
+    exitInFlight.current = true;
+    recoveryRequested.current = true;
+    setExiting(true);
+    setExitError(null);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    try {
+      const response = await fetch("/api/auth/clear-impersonation", { method: "POST" });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || body?.ok !== true) throw new Error("clear refused");
+      // Only refresh identity/UI after confirmed cookie clearing. Never replay
+      // the write that raised the notice: it may require a fresh user decision.
+      window.location.reload();
+    } catch {
+      setExitError("Could not exit the preview. Try again.");
+    } finally {
+      exitInFlight.current = false;
+      setExiting(false);
+    }
+  };
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -97,7 +124,7 @@ export function ReadOnlyPreviewNotice() {
             lastShownAt = now;
             setVisible(true);
             if (hideTimer.current) clearTimeout(hideTimer.current);
-            hideTimer.current = setTimeout(() => setVisible(false), VISIBLE_MS);
+            if (!recoveryRequested.current) hideTimer.current = setTimeout(() => setVisible(false), VISIBLE_MS);
           }
         }
       } catch {
@@ -138,7 +165,13 @@ export function ReadOnlyPreviewNotice() {
           className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]"
           aria-hidden="true"
         />
-        <p className="flex-1 text-sm text-themed">{READ_ONLY_PREVIEW_MESSAGE}</p>
+        <div className="min-w-0 flex-1 text-sm text-themed">
+          <p>{READ_ONLY_PREVIEW_MESSAGE}</p>
+          {exitError && <p role="alert" className="mt-2 text-[var(--color-danger)]">{exitError}</p>}
+          <button type="button" onClick={exitPreview} disabled={exiting} className="mt-2 rounded-control border border-themed px-3 py-2 text-sm font-semibold bg-themed-hover disabled:opacity-50">
+            {exiting ? "Exiting…" : "Exit preview"}
+          </button>
+        </div>
         <button
           type="button"
           onClick={dismiss}

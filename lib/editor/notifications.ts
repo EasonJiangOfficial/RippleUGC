@@ -180,13 +180,13 @@ export const EDITOR_JOBS_PATH = "/editor/jobs";
  * The fallback matters as much as the deep link: requests raised from the old
  * board have no `scheduledPostId` (there was no planner row yet — Q12.6 minted
  * one LATER, from the delivered video), so those notifications can only point
- * at the planner itself. Both destinations are real pages; neither is a 404.
+ * at an owner-scoped request detail. Do not synthesize a planner row for a link.
  */
 export const CREATOR_PLANNER_PATH = "/posts/create?tab=planner";
 
 /**
- * The deep link for one request: its planner row when it has one, the planner
- * otherwise.
+ * Open its planner row when present, otherwise its owner-scoped request detail.
+ * A deleted request has neither destination and falls back to the planner.
  *
  * PURE — no Prisma, no `next/*` — so the worker-side sweep
  * (lib/editor/request-sweep.ts) and the route handlers build the identical URL,
@@ -194,11 +194,14 @@ export const CREATOR_PLANNER_PATH = "/posts/create?tab=planner";
  */
 export function creatorEditRequestLink(
   scheduledPostId: string | null | undefined,
+  editRequestId?: string | null,
 ): string {
   const id = scheduledPostId?.trim();
   return id
     ? `/posts/create?tab=planner&post=${encodeURIComponent(id)}`
-    : CREATOR_PLANNER_PATH;
+    : editRequestId?.trim()
+      ? `/editing/requests/${encodeURIComponent(editRequestId.trim())}`
+      : CREATOR_PLANNER_PATH;
 }
 
 /**
@@ -680,7 +683,7 @@ export async function notifyCreatorRequestClaimed(
     const due = row.deliveryDeadlineAt
       ? ` They have until ${formatDeadline(row.deliveryDeadlineAt)} to deliver.`
       : "";
-    const linkUrl = creatorEditRequestLink(row.scheduledPostId);
+    const linkUrl = creatorEditRequestLink(row.scheduledPostId, editRequestId);
     const res = await createNotification({
       userId: row.creatorUserId,
       type: "EDIT_REQUEST_CLAIMED",
@@ -736,7 +739,7 @@ export async function notifyCreatorRequestDelivered(
         row.title || row.caption || "Your edit request has been delivered.",
         140,
       ),
-      linkUrl: creatorEditRequestLink(row.scheduledPostId),
+      linkUrl: creatorEditRequestLink(row.scheduledPostId, editRequestId),
       // ⚠️ PER (REQUEST, REVISION ROUND), NOT PER REQUEST. Delivery is NOT
       // terminal on this rail: revisions are unlimited and free (owner,
       // 2026-08-14 — quoted at prisma/schema.prisma) and the flow is deliver →
@@ -758,7 +761,7 @@ export async function notifyCreatorRequestDelivered(
     // job finished for the creator to their email".
     await sendCreatorRequestDeliveredEmail({
       editRequestId,
-      linkPath: creatorEditRequestLink(row.scheduledPostId),
+      linkPath: creatorEditRequestLink(row.scheduledPostId, editRequestId),
     }).catch(() => undefined);
     return res.ok;
   } catch {
@@ -867,7 +870,7 @@ export async function notifyCreatorRequestReturnedToPool(
         creatorReturnedToPoolBody(label, opts.cause ?? "DEADLINE"),
         200,
       ),
-      linkUrl: creatorEditRequestLink(row.scheduledPostId),
+      linkUrl: creatorEditRequestLink(row.scheduledPostId, editRequestId),
       // ⚠️ PER (REQUEST, RECLAIM ATTEMPT) — AND IT HAD TO BECOME SO ON 2026-08-15.
       //
       // This key used to be request-scoped, and the justification was that "Q14
@@ -896,7 +899,7 @@ export async function notifyCreatorRequestReturnedToPool(
       editRequestId,
       creatorUserId,
       title: label,
-      linkPath: creatorEditRequestLink(row.scheduledPostId),
+      linkPath: creatorEditRequestLink(row.scheduledPostId, editRequestId),
       reclaimCount: row.reclaimCount,
     }).catch(() => undefined);
     return res.ok;
@@ -965,7 +968,7 @@ export async function notifyCreatorRequestCancelled(
             ? "Edit request cancelled: editor didn't deliver"
             : "Edit request cancelled: nobody claimed it",
       body,
-      linkUrl: creatorEditRequestLink(row?.scheduledPostId),
+      linkUrl: creatorEditRequestLink(row?.scheduledPostId, row ? editRequestId : null),
       dedupeKey: `edit-request-cancelled:${editRequestId}`,
       skipEmail: true,
     });
@@ -978,7 +981,7 @@ export async function notifyCreatorRequestCancelled(
       title: row?.title || row?.caption || null,
       refundedCredits,
       cause,
-      linkPath: creatorEditRequestLink(row?.scheduledPostId),
+      linkPath: creatorEditRequestLink(row?.scheduledPostId, row ? editRequestId : null),
     }).catch(() => undefined);
     return res.ok;
   } catch {

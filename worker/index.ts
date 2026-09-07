@@ -1,3 +1,4 @@
+import { TRIAL_END_REMINDER_WHERE, trialEndReminderDaysLeft } from "@/lib/plan/trial-end-reminder";
 /**
  * BullMQ worker — runs as a separate Node process alongside Next.js.
  * Start with: npm run worker
@@ -263,12 +264,14 @@ import {
   reconcileAllBrandInspirations,
   reconcileAllGroupInspirations,
 } from "@/lib/brand-inspiration";
-import cron from "node-cron";
+import { monitoredCron as cron, markCronsDisabled } from "@/lib/worker/monitored-cron";
 // Redis distributed lock for node-cron jobs (architecture P0-2). Without this,
 // every worker replica runs the same cron tick concurrently. `withCronLock`
 // ensures exactly one replica runs each tick across the whole deployment.
 import { withCronLock } from "@/lib/cron-lock";
+import { runSwelloAccountSync } from "@/lib/swello/account-sync";
 import { writeHeartbeat, writeWorkerStarted, shouldWriteIdleHeartbeat } from "@/lib/worker-heartbeat";
+import { heartbeatMonitorService, runHeartbeatMonitor } from "@/lib/alerts/heartbeat-monitor";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 import { parseWorkerRoles, ALL_ROLES, type WorkerRole } from "@/lib/worker/roles";
 import {
@@ -560,6 +563,9 @@ const PUBLISH_WORKER_DISABLED =
 // publish-post Worker + its recovery/retry crons register only when BOTH the
 // publish role is active on this service AND this replica has the provider key.
 const publishActive = roles.has("publish") && !PUBLISH_WORKER_DISABLED;
+if (roles.has("publish") && PUBLISH_WORKER_DISABLED) {
+  markCronsDisabled(["publish-stuck-recovery", "scheduled-overdue-recovery", "tiktok-cap-retry"]);
+}
 
 if (!roles.has("publish")) {
   // publish role inactive on this service — the WORKER_ROLES announcement above
@@ -1956,7 +1962,7 @@ if (publishActive) {
     void safeWithCronLock("publish-stuck-recovery", 5 * 60 * 1000, async () => {
       await recoverStuckPublishingTargets();
     });
-  });
+  }, { name: "publish-stuck-recovery" });
   console.log("[publish-recovery] stuck-PUBLISHING recovery cron registered (every 60s)");
 }
 
@@ -2139,7 +2145,7 @@ if (publishActive) {
         );
       }
     });
-  });
+  }, { name: "scheduled-overdue-recovery" });
   console.log("[scheduled-recovery] overdue-SCHEDULED recovery cron registered (every 60s)");
 
   // F15 hardening (2026-07-29): this boot call used to run UNLOCKED, unlike
@@ -2187,7 +2193,7 @@ if (publishActive) {
     void safeWithCronLock("tiktok-cap-retry", 5 * 60 * 1000, async () => {
       await recoverCapDeferredTargets();
     });
-  });
+  }, { name: "tiktok-cap-retry" });
   console.log("[cap-retry] TikTok cap auto-retry cron registered (every 5m)");
 }
 
@@ -2261,7 +2267,7 @@ if (roles.has("housekeeping")) cron.schedule("0 */6 * * *", () => {
       );
     }
   });
-});
+}, { name: "thumbnail-dead-confirmation" });
 if (roles.has("housekeeping")) console.log("[thumbnail-dead-confirmation] cron registered (every 6h)");
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
@@ -2571,7 +2577,7 @@ if (roles.has("housekeeping")) cron.schedule("0 2 * * *", () => {
       });
     }
   });
-});
+}, { name: "token-refresh" });
 
 // ─── Brand inspiration reconciler — runs daily at 04:00 ─────────────────
 // Catches drift from missed lifecycle events (disconnects, brand-member
@@ -2611,7 +2617,7 @@ if (roles.has("enrich")) cron.schedule("0 4 * * *", () => {
       });
     }
   });
-});
+}, { name: "inspiration-reconciler" });
 
 // ─── Token expiry email alerts — runs daily at 09:00 ─────────────────────
 
@@ -2666,70 +2672,34 @@ if (roles.has("housekeeping")) cron.schedule("0 9 * * *", () => {
       });
     }
   });
-});
+}, { name: "token-expiry-alerts" });
 
 // ─── Trial-budget notification cron — runs daily at 09:30 ───────────────────
 //
-// IMPORTANT: trial end does NOT auto-downgrade the plan and does NOT charge.
-// When a trial ends the user keeps plan: "MAX" in the DB; the app instead
-// force-redirects them to the pricing decision page (/pricing/decide) where they
-// explicitly choose Free or a paid plan. That decision flips `trialDecisionMade`
-// (see app/api/pricing/decision/*). This cron's ONLY job is to send notification
-// emails — it never mutates a plan.
-//
-// ⚠️ IT NUDGES ON THE CLOCK, WHICH IS THE ONLY THING THAT ENDS A TRIAL (owner,
-// 2026-08-31: *"it should be 7 days, theres no 5 posts and the trial is over,
-// the person can use normal api posting, they have enough credits for 5
-// boosted posts"*). Until then it nudged on a POST BUDGET, at one free video
-// left and at zero — and it carried a filed note admitting the clock arm was
-// missing, so an account whose week ran out with videos to spare was walled
-// and never told why. That gap is closed here: there is one bound now and this
-// watches it.
-//
-// It fires at one day left and at zero. Anything earlier is noise, and
-// `sendTrialEndingEmail` keys its messageKey on the CLAMPED day count, so the
-// standing "ended" state collapses to one key and a re-run cannot double-send.
-//
-// ⚠️ `trialEndsAt` IS READ AS A DATE HERE, WHICH IS SAFE ONLY BECAUSE THE ROW
-// IS ALREADY NARROWED. The `where` below has the marker test (`not: null`), so
-// every row reaching the loop HAS a trial; the arithmetic is then the same
-// question `isTrialOver` asks. It is not a second copy of the rule — the rule
-// is "is it over", and this asks "how close is it", which no predicate exports.
+// Trial end never charges or mutates the stored plan. Fresh signup accounts
+// stay FREE and gain MAX entitlement only during their accepted seven-day trial.
+// Native stored-MAX trials keep their original deadline. Completed choices and
+// billed subscriptions are excluded. The last-day/ended message keys remain
+// idempotent across cron retries; remaining credits do not extend the deadline.
 if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
   void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
     console.log("[cron] Checking trial end dates...");
     try {
       const users = await prisma.user.findMany({
-        where: {
-          // Trial users are plan: "MAX" with no real Stripe subscription.
-          // Once they make a decision (trialDecisionMade) or actually
-          // subscribe, they no longer need a trial nudge. `trialEndsAt` is
-          // read for PRESENCE only — it is the marker that a trial exists.
-          plan: "MAX",
-          stripeSubscriptionId: null,
-          trialDecisionMade: false,
-          trialEndsAt: { not: null },
-        },
+        where: TRIAL_END_REMINDER_WHERE,
         select: {
           email: true,
           creatorTrialAcceptedAt: true, creatorTrialCompletedAt: true, trialDecisionMade: true, trialEndsAt: true,
         },
       });
 
-      const now = Date.now();
+      const now = new Date();
       let sent = 0;
       for (const user of users) {
         if (!user.email || !user.trialEndsAt) continue;
-        // Rounded UP so the last partial day still reads as a day, and clamped
-        // at 0 — the same arithmetic `trialDaysLeft` (app/trial-copy.ts) shows
-        // the creator in the sidebar, so the email and the widget agree.
-        const left = Math.max(
-          0,
-          Math.ceil((user.trialEndsAt.getTime() - now) / (24 * 60 * 60 * 1000)),
-        );
-        // Only nudge on the last day and once it is over.
-        if (left > 1) continue;
+        const left = trialEndReminderDaysLeft(user, now);
+        if (left === null) continue;
 
         await sendTrialEndingEmail(user.email, left).catch((e) =>
           console.error(`[cron] Failed to send trial-ending email to ${user.email}:`, e)
@@ -2750,7 +2720,7 @@ if (roles.has("housekeeping")) cron.schedule("30 9 * * *", () => {
       });
     }
   });
-});
+}, { name: "trial-end-alerts" });
 
 /**
  * One reminder sweep failed inside the shared 14:00 tick. Records it and
@@ -2821,7 +2791,7 @@ if (roles.has("housekeeping")) cron.schedule("0 14 * * *", () => {
       `[cron] creator-reminder team emails: ${creatorReminderSummary?.teamEmails ?? "—"} email(s) across ${creatorReminderSummary?.reminders ?? "—"} reminder(s)`,
     );
   });
-});
+}, { name: "roadmap-reminder-emails" });
 
 // ─── Daily per-creator Discord digest — daily at 08:00 UTC (~morning US) ─────
 // Sends each opted-in community/brand member their private-channel rundown
@@ -2836,7 +2806,7 @@ if (roles.has("housekeeping")) cron.schedule("0 8 * * *", () => {
       `[cron] discord digest: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.errors} error(s)`,
     );
   });
-});
+}, { name: "daily-discord-digest" });
 
 // ─── Discord member provisioning — every 10 minutes ─────────────────────────
 // Creates the private support + editing channel pair for anyone in the Ripple
@@ -2870,7 +2840,7 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       );
     }
   });
-});
+}, { name: "discord-member-provision" });
 
 // ─── TOMBSTONE (2026-08-26): the VA daily warmup-queue cron lived here ───────
 // `15 8 * * *` under the `warmup` role, cron-locked as "va-warmup-queue". It
@@ -2924,7 +2894,7 @@ if (roles.has("housekeeping")) cron.schedule("30 3 * * *", () => {
       });
     }
   });
-});
+}, { name: "alert-cleanup" });
 
 // ─── Stripe reconciliation cron — runs daily at 05:00 UTC (post-mortem #11) ─
 // Daily sweep that compares local `User.plan` against each Stripe subscription
@@ -2983,7 +2953,7 @@ if (roles.has("housekeeping")) cron.schedule("0 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "stripe-reconciliation" });
 
 // ─── HYPER CREDITS: the monthly cycle roll-over — daily at 03:00 UTC (V2) ───
 //
@@ -3082,7 +3052,7 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
     // It is stamped BEFORE `recordAlert` on purpose: a failing alert write must
     // not also cost the run its proof-of-life.
   });
-});
+}, { name: "credit-cycle-rollover" });
 
 // ─── BOOSTED CAMPAIGNS: the recurring 50-credit charge — daily at 03:20 UTC ──
 //
@@ -3238,7 +3208,7 @@ if (roles.has("housekeeping")) cron.schedule("20 3 * * *", () => {
       });
     }
   });
-});
+}, { name: "boosted-campaign-charges" });
 
 // ─── Escrow reconciliation — runs daily at 03:00 UTC (U7) ─────────────────
 // Read-only: internal ledger-vs-cache invariant sweep, Ripple-treasury-vs-
@@ -3311,7 +3281,7 @@ if (roles.has("housekeeping")) cron.schedule("0 3 * * *", () => {
       });
     }
   });
-});
+}, { name: "escrow-reconcile" });
 
 // ─── Escrow deposit release — hourly, minute 15 (scope addition, U7 round 2) ─
 // U2's releaseDueEscrowDeposits() (lib/escrow/deposits.ts) moves ACH deposits
@@ -3359,7 +3329,7 @@ if (roles.has("housekeeping")) cron.schedule("15 * * * *", () => {
       });
     }
   });
-});
+}, { name: "escrow-deposit-release" });
 
 // ─── Escrow disbursement tick — every 5 min (U4, registration owned by U7) ──
 // U4 (lib/escrow/disburse.ts, worker/escrow-disburse.ts) implements the
@@ -3416,7 +3386,7 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       });
     }
   });
-});
+}, { name: "escrow-disburse" });
 
 // ─── Escrow Wise ambiguous-payout reconcile — every 30 min (U4, registration
 // owned by U7) ────────────────────────────────────────────────────────────
@@ -3461,7 +3431,7 @@ if (roles.has("housekeeping")) cron.schedule("*/30 * * * *", () => {
       });
     }
   });
-});
+}, { name: "escrow-wise-reconcile" });
 
 // ─── Stripe Connect payout reconciliation — hourly settle/transfer sweep ────
 // The queue jobs do the actual work. This cron only enqueues idempotent ticks:
@@ -3503,7 +3473,7 @@ if (roles.has("housekeeping")) cron.schedule("35 * * * *", () => {
       });
     }
   });
-});
+}, { name: "referral-withdrawal-reconcile" });
 
 if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
   void safeWithCronLock("stripe-connect-payouts", 20 * 60 * 1000, async () => {
@@ -3578,7 +3548,7 @@ if (roles.has("housekeeping")) cron.schedule("20 * * * *", () => {
       });
     }
   });
-});
+}, { name: "stripe-connect-payouts" });
 
 // ─── Wise batch-payout reconcile cron — hourly track + strand sweep ─────────
 // The batch job itself is enqueued at cycle close. This cron only enqueues the two
@@ -3623,7 +3593,7 @@ if (roles.has("housekeeping")) cron.schedule("25 * * * *", () => {
       });
     }
   });
-});
+}, { name: "wise-batch-payouts" });
 
 // ─── Auto pay-cycle creation cron — runs daily at 05:15 UTC ─────────────────
 // Ensures every brand program campaign with payCycleFrequency set has an OPEN
@@ -3668,7 +3638,7 @@ if (roles.has("housekeeping")) cron.schedule("15 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "auto-pay-cycles" });
 
 // ─── Maturity settlement sweep — runs daily at 05:20 UTC (pay stack 3) ──────
 // Cycle payout maturity window's settlement track. Finds every PENDING
@@ -3721,7 +3691,7 @@ if (roles.has("housekeeping")) cron.schedule("20 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "maturity-settlement-sweep" });
 
 // ─── Payday-morning view refresh — runs daily at 07:00 UTC ──────────────────
 // Re-syncs creator analytics for every brand whose pay cycle pays TODAY (an
@@ -3774,7 +3744,7 @@ if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
       });
     }
   });
-});
+}, { name: "payday-view-refresh" });
 
 // ─── Sapient scan poll-sweep — runs every 10 min ───────────────────────────
 // Settles brain-response scans whose completion webhook never arrived (backstop
@@ -3820,7 +3790,7 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       });
     }
   });
-});
+}, { name: "sapient-poll-sweep" });
 
 // ─── Editor deadline sweep — runs every 10 min ──────────────────────────────
 // Bounds the editor hold. A post handed to an editor sits in EDITING and
@@ -3853,7 +3823,7 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       console.error("[cron] Edit deadline sweep error:", err);
     }
   });
-});
+}, { name: "edit-deadline-sweep" });
 
 
 // ─── Clip retention sweep — runs hourly ────────────────────────────────────
@@ -3949,7 +3919,7 @@ if (roles.has("housekeeping")) cron.schedule("0 * * * *", () => {
       });
     }
   });
-});
+}, { name: "clip-retention-sweep" });
 
 // ─── Creator trend alerts — runs daily at 05:30 UTC ─────────────────────────
 // Evaluates the 9-type creator trend catalog (lib/alerts/creator-trends) for
@@ -3989,7 +3959,7 @@ if (roles.has("housekeeping")) cron.schedule("30 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "creator-trend-alerts" });
 
 
 // ─── Editor trend alerts — runs daily at 05:45 UTC ──────────────────────────
@@ -4024,7 +3994,7 @@ if (roles.has("housekeeping")) cron.schedule("45 5 * * *", () => {
       });
     }
   });
-});
+}, { name: "editor-trend-alerts" });
 
 // ─── TOMBSTONE (2026-08-08): the VA trend-alert cron lived here ──────────────
 //
@@ -4069,7 +4039,7 @@ if (roles.has("housekeeping")) cron.schedule("31 6 * * *", () => {
       });
     }
   });
-});
+}, { name: "campaign-pace-alerts" });
 
 // ─── Creator performance check-in emails — runs daily at 06:15 UTC ──────────
 // Re-evaluates the pure trend rules for EVERY creator with an active
@@ -4111,7 +4081,7 @@ if (roles.has("housekeeping")) cron.schedule("15 6 * * *", () => {
       });
     }
   });
-});
+}, { name: "creator-performance-emails" });
 
 // ─── Post view-milestone congrats emails — runs daily at 06:45 UTC ──────────
 // Emails creators when a post crosses 5k/10k/50k/100k/500k/1M views. Only the
@@ -4149,7 +4119,7 @@ if (roles.has("housekeeping")) cron.schedule("45 6 * * *", () => {
       });
     }
   });
-});
+}, { name: "post-milestone-emails" });
 
 // ─── Editing-marketplace "new job" email — every 5 minutes ─────────────────
 // Owner, 2026-08-14: *"they should get an email for every job and they can
@@ -4176,7 +4146,7 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       );
     }
   });
-});
+}, { name: "editor-job-notify" });
 
 // ─── System-health alert digest — runs every 10 min (Feature A) ────────────
 // Emails admins about NEW/reopened ERROR+CRITICAL SystemAlerts. CRITICALs go
@@ -4213,7 +4183,24 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       });
     }
   });
-});
+}, { name: "health-alert-digest" });
+
+// Account import only. This never switches the publishing rail or writes Sheets.
+if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
+  void safeWithCronLock("swello-account-sync", 5 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
+      const result = await runSwelloAccountSync();
+      const message = "skipped" in result
+        ? `Skipped: ${result.skipped}; no Swello requests`
+        : `${Object.values(result.counts).reduce<number>((sum, n) => sum + (n ?? 0), 0)} accounts checked${result.capped ? "; remaining work deferred" : ""}`;
+      await heartbeat("swello-account-sync", "ok", message, Date.now() - start);
+    } catch (error) {
+      await heartbeat("swello-account-sync", "error", "Swello account import failed", Date.now() - start);
+      throw error;
+    }
+  });
+}, { name: "swello-account-sync" });
 
 // Each deployed service samples its own cgroup. Shared queue/database pressure
 // is sampled only by housekeeping; the stable service lock spans rolling deploys.
@@ -4237,7 +4224,7 @@ if (roles.has("housekeeping") || roles.has("enrich")) cron.schedule("*/5 * * * *
       throw error;
     }
   });
-});
+}, { name: runtimeCapacityService });
 
 // ─── Provider capacity check — runs daily at 07:00 UTC (Feature B) ──────────
 // Collects usage per provider (DB size, Redis memory, Resend sends, RapidAPI /
@@ -4276,7 +4263,7 @@ if (roles.has("housekeeping")) cron.schedule("0 7 * * *", () => {
       });
     }
   });
-});
+}, { name: "capacity-check" });
 
 // ─── Groq model-availability check — runs daily at 07:20 UTC ───────────────
 // Groq retired `llama-3.3-70b-versatile` under us and help chat was hard-down
@@ -4313,7 +4300,7 @@ if (roles.has("housekeeping")) cron.schedule("20 7 * * *", () => {
       });
     }
   });
-});
+}, { name: "groq-model-check" });
 
 // ─── Heartbeat-staleness check — runs every 15 min (post-mortem #19) ───────
 // Walks every service's heartbeat and files a CRITICAL alert if any
@@ -4321,56 +4308,16 @@ if (roles.has("housekeeping")) cron.schedule("20 7 * * *", () => {
 // silent-Redis-disconnect case that the per-worker `failed` + `stalled`
 // events miss.
 
-if (roles.has("housekeeping")) cron.schedule("*/15 * * * *", () => {
-  // 5 min TTL — well under the 15-min interval.
-  void safeWithCronLock("heartbeat-staleness", 5 * 60 * 1000, async () => {
-    try {
-      const { checkHeartbeatStaleness } = await import("@/lib/alerts/heartbeat-staleness");
-      const report = await checkHeartbeatStaleness();
-      if (report.staleCount > 0) {
-        console.log(
-          `[cron] Heartbeat-staleness: ${report.staleCount}/${report.scanned} stale (${report.staleServices.join(", ")})`,
-        );
-      }
-      if (report.recoveredServices.length > 0) {
-        console.log(
-          `[cron] Heartbeat-staleness: auto-resolved ${report.recoveredServices.length} recovered alert(s) (${report.recoveredServices.join(", ")})`,
-        );
-      }
-      // ⛳ ABSENCE IS THE ONE STATE THE STALENESS FILTER CANNOT SEE (QA E2/G8/J5).
-      // `checkHeartbeatStaleness` can only flag a service PRESENT in the
-      // heartbeat hash. A cron that has NEVER written one — a role that never
-      // booted, a service whose 48h Redis TTL lapsed while it was down — is
-      // not stale, it is missing, and missing was silent. That covered
-      // `edit-request-timeout-sweep`, which refunds creators' credits.
-      //
-      // ONE AGGREGATE ROW, not one per service: on a fresh environment every
-      // expected service is absent at once, and N CRITICALs for one fact is
-      // the false-positive storm this file's `disabledServiceNames` exists to
-      // avoid. The names are in the message and the context.
-      if (report.absentServices.length > 0) {
-        console.warn(
-          `[cron] Heartbeat-staleness: ${report.absentServices.length} expected service(s) have NEVER written a heartbeat (${report.absentServices.join(", ")})`,
-        );
-        await recordAlert({
-          severity: "ERROR",
-          source: ALERT_SOURCES.INTERNAL_ALERTS,
-          code: ALERT_CODES.WORKER_STALLED,
-          message:
-            `${report.absentServices.length} expected service(s) have never written a heartbeat — ` +
-            `a worker role may never have booted: ${report.absentServices.join(", ")}`,
-          context: { absentServices: report.absentServices },
-          entityType: "ServiceHeartbeat",
-          entityId: "__absent__",
-        });
-      }
-    } catch (err) {
-      console.error("[cron] Heartbeat-staleness check error:", err);
-      // Do NOT recordAlert here — if the alerts pipeline is the thing
-      // that's broken, calling it would loop. Console log is enough.
-    }
+if (roles.has("housekeeping") || roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
+  // Role-specific locks let Inspiration evaluate a stopped Scheduler even
+  // when the Scheduler's last lease has not expired. Replicas of one role
+  // still coalesce; incident fingerprints remain shared across monitors.
+  const service = heartbeatMonitorService(roles);
+  if (!service) return;
+  void safeWithCronLock(service, 5 * 60 * 1000, async () => {
+    await runHeartbeatMonitor(service);
   });
-});
+}, { name: heartbeatMonitorService(roles)! });
 
 // ─── Synthetic alert-health probe — runs every 30 min (post-mortem #20) ────
 // Records one synthetic INFO alert each tick. Admin UI surfaces "Last
@@ -4389,7 +4336,7 @@ if (roles.has("housekeeping")) cron.schedule("*/30 * * * *", () => {
       console.error("[cron] Synthetic alert-health probe failed:", err);
     }
   });
-});
+}, { name: "alert-health-probe" });
 
 // ─── Alert rollup — runs every 5 min (Phase C anomaly detector) ────────────
 // Folds each recently-touched SystemAlert's delta occurrences into the current
@@ -4418,7 +4365,7 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       });
     }
   });
-});
+}, { name: "alert-rollup" });
 
 // ─── Anomaly check — runs every 10 min (Phase C anomaly detector) ──────────
 // Reads AlertRollup history, computes per-source baselines (same-hour median
@@ -4449,7 +4396,7 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
       });
     }
   });
-});
+}, { name: "anomaly-check" });
 
 // ─── Refresh crons — TWO INDEPENDENT LANES ──────────────────────────────────
 //
@@ -4476,12 +4423,12 @@ if (roles.has("housekeeping")) cron.schedule("*/10 * * * *", () => {
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   // Lane 1 — enqueue-only, seconds. Lock + heartbeat live inside the tick.
   void runInspirationRotationTick();
-});
+}, { name: "inspiration-rotation" });
 
 if (roles.has("enrich")) cron.schedule("0 * * * *", () => {
   // Lane 2 — the heavy all-user view sync, deadline-bounded inside the tick.
   void runAutoRefreshViewsTick();
-});
+}, { name: "auto-refresh-views" });
 
 // ─── Apify metrics refresh — REMOVED ────────────────────────────────────────
 // The Facebook ("facebook-metrics-refresh", "0 */6 * * *") and Instagram/TikTok
@@ -4501,7 +4448,7 @@ if (roles.has("enrich")) cron.schedule("0 */6 * * *", () => {
   void safeWithCronLock("partner-analytics-refresh", 55 * 60 * 1000, async () => {
     await runPartnerAnalyticsRefresh();
   });
-});
+}, { name: "partner-analytics-refresh" });
 
 // ─── Boosted YouTube public history and metrics ──────────────────────────
 // Checkpoints resume bounded uploads pages every 15 minutes; a completed
@@ -4516,26 +4463,26 @@ if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
   void safeWithCronLock("boosted-youtube-refresh", 55 * 60 * 1000, async () => {
     await runBoostedYouTubeRefresh();
   });
-});
+}, { name: "boosted-youtube-refresh" });
 
 // Instagram and TikTok use the same bounded pass and 55-minute crash lease.
 if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
   void safeWithCronLock("boosted-instagram-refresh", 55 * 60 * 1000, async () => {
     console.log("[boosted-instagram]", await runBoostedInstagramRefresh());
   });
-});
+}, { name: "boosted-instagram-refresh" });
 if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
   void safeWithCronLock("boosted-tiktok-refresh", 55 * 60 * 1000, async () => {
     console.log("[boosted-tiktok]", await runBoostedTikTokRefresh());
   });
-});
+}, { name: "boosted-tiktok-refresh" });
 
 // Facebook history resumes across bounded passes; completed scans refresh every six hours.
 if (roles.has("enrich")) cron.schedule("*/15 * * * *", () => {
   void safeWithCronLock("boosted-facebook-refresh", 14 * 60 * 1000, async () => {
     console.log("[boosted-facebook]", await runBoostedFacebookRefresh());
   });
-});
+}, { name: "boosted-facebook-refresh" });
 
 // ─── Popular-creator metric refresh — daily at 06:00 UTC (post-mortem #4) ───
 // Tiered, capped refresh of PublicCreatorVideo view/like/comment counts.
@@ -4582,7 +4529,7 @@ if (roles.has("enrich")) cron.schedule("0 6 * * *", () => {
       });
     }
   });
-});
+}, { name: "popular-creator-metric-refresh" });
 
 // ─── Drive watch worker — polls Google Drive folders for new videos ─────────
 
@@ -6454,7 +6401,7 @@ if (roles.has("housekeeping")) cron.schedule("*/45 * * * *", () => {
       console.error("[drive-token-refresh] Cron error:", err);
     }
   });
-});
+}, { name: "drive-token-refresh" });
 
 // ─── Daily auto-refresh views ───────────────────────────────────────────────
 // REMOVED — this was a SECOND hourly cron delegating to the same combined
@@ -6511,7 +6458,7 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       );
     }
   });
-});
+}, { name: "editor-pool-stale-sweep" });
 
 // ─── EDITING MARKETPLACE: the Q14 timeout sweep (V2) ─────────────────────────
 //
@@ -6643,7 +6590,7 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       );
     }
   });
-});
+}, { name: "edit-request-timeout-sweep" });
 
 // ─── Discord guild health: every 6 hours ───────────────────────────────────
 // runDiscordHealthChecks used to have exactly one caller (an admin click).
@@ -6661,7 +6608,7 @@ if (roles.has("housekeeping")) cron.schedule("15 */6 * * *", () => {
       );
     }
   });
-});
+}, { name: "discord-health" });
 
 // 15:00 UTC daily — selects + claims candidates for every DUE, enabled,
 // unblocked feed config and enqueues one "deliver" job per claim. This is
@@ -6675,7 +6622,7 @@ if (roles.has("housekeeping")) cron.schedule("0 15 * * *", () => {
         `${summary.claimed} claimed, ${summary.skipped} skipped, ${summary.errors} error(s)`,
     );
   });
-});
+}, { name: "discord-trending-drops" });
 
 // Every 5 minutes — re-enqueues any delivery whose progress stalled (a
 // crash, a kill-switch pause, or a 429/5xx backoff whose nextAttemptAt has
@@ -6687,4 +6634,4 @@ if (roles.has("housekeeping")) cron.schedule("*/5 * * * *", () => {
       console.log(`[cron] discord trend drop resume: ${summary.enqueued} re-enqueued`);
     }
   });
-});
+}, { name: "discord-trend-drop-resume" });

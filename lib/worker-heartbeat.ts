@@ -27,8 +27,12 @@ export type ServiceName =
   | "popular-creator-metric-refresh"
   | "health-alert-digest"
   | "capacity-check"
+  | "swello-account-sync"
   | "runtime-capacity-scheduler"
   | "runtime-capacity-inspiration"
+  | "heartbeat-monitor-scheduler"
+  | "heartbeat-monitor-inspiration"
+  | "heartbeat-monitor-vercel"
   | "creator-trend-alerts"
   | "editor-trend-alerts"
   | "campaign-pace-alerts"
@@ -85,6 +89,9 @@ export interface AllHeartbeats {
 // Exported so lib/worker/__tests__/worker-roles.test.ts can assert every
 // service key has a HEARTBEAT_OWNER (env-gated WORKER_ROLES coverage invariant).
 export const STALE_THRESHOLDS: Record<ServiceName, number> = {
+  "heartbeat-monitor-scheduler": 45 * 60 * 1000,
+  "heartbeat-monitor-inspiration": 45 * 60 * 1000,
+  "heartbeat-monitor-vercel": 45 * 60 * 1000,
   "posting-bot":           6 * 60 * 60 * 1000,  // 6 hours (might not have jobs)
   "engagement-bot":        6 * 60 * 60 * 1000,
   "google-drive-watcher":  10 * 60 * 1000,       // 10 min (polls every 2 min)
@@ -125,6 +132,7 @@ export const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "health-alert-digest":   20 * 60 * 1000,
   // Provider capacity check — runs daily at 07:00 UTC.
   "capacity-check":        25 * 60 * 60 * 1000,
+  "swello-account-sync": 15 * 60 * 1000,
   "runtime-capacity-scheduler": 15 * 60 * 1000,
   "runtime-capacity-inspiration": 15 * 60 * 1000,
   // Creator trend alerts — runs daily at 05:30 UTC.
@@ -248,6 +256,9 @@ function getRedis(): IORedis {
       password: parsed.password || undefined,
       tls: parsed.protocol === "rediss:" ? {} : undefined,
       maxRetriesPerRequest: 3,
+      // Retries cannot detect a live socket that never answers a command.
+      // The monitor must finish (or fail) even during that Redis outage.
+      commandTimeout: 5_000,
       lazyConnect: true,
       // Namespaced per environment (lib/redis-namespace.ts): a laptop must
       // never read or write PRODUCTION's keys. Production keeps `""` — the key

@@ -1,10 +1,10 @@
 # V2 DEPLOY RUNBOOK
 
-**Current snapshot — 2026-09-07 09:31:05 UTC:** V2 has launched. The
-onboarding rollout receipt adds one migration after the deployed Facebook rollout. A read-only query through the
+**Current snapshot — 2026-09-07 13:48:40 UTC:** V2 has launched. The
+Swello foundation adds three additive migrations after the deployed onboarding receipt. A read-only query through the
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
-records: **153** directories, **152 applied**, **1 pending**, **0 unresolved**.
+records: **156** directories, **153 applied**, **3 pending**, **0 unresolved**.
 The exact pending name and scope are in §1. This is a pre-deploy snapshot;
 read back migration completion and exact application/worker deployments after
 shipping. No migration or account write was performed to produce this snapshot.
@@ -14,6 +14,33 @@ are retained as **historical context**. They do not describe current launch
 status or authorize replaying old cutover steps. Preserve all destructive
 migration guards; the deferred warmup teardown remains deferred. Keep the
 repository's current QA safety preload when running checks.
+
+## Current creator trial rules (September 7, 2026)
+
+The Decide offer does **not** start the clock. Accepting a fresh offer starts a
+**seven-day MAX trial** and grants **30 credits once**: the allowance covers five
+video edits plus twenty platform posts. That allowance does not replace or extend
+the expiration date. Unused credits do not keep MAX trial access active.
+
+An already-running native trial keeps its existing end date and grant when the
+creator selects “Continue free trial”; acceptance does not restart it or top it
+up. The rollout uses `creatorTrialOfferAt`, `creatorTrialAcceptedAt`, and
+`creatorTrialCompletedAt`; an explicit paid-plan choice can end the trial early.
+Paid subscriptions remain billed unless separately changed through the billing
+flow. This release changes password and Google signup to FREE with no trial
+clock or credit grant. Verification continues through the server's Decide check;
+editor applications remain free. Actual local browser checks cover verification,
+Decide acceptance, one 30-credit grant despite replay, and onboarding. Confirm
+this release's production deployment before claiming the signup repair is live.
+
+Verify the acceptance/continuation route and its persisted markers, the grant's
+idempotency, and expiration independently. A five-video allowance is a credit
+budget, **not a second rule that ends the trial on its own**. Capacity planning
+must include seven-day expirations; the historical “no clock” ruling below is
+superseded. Do not replay the old migration or email steps 12–17.
+
+Sources: `app/api/pricing/decision/trial/route.ts`,
+`lib/plan/creator-trial-rollout.ts`, and `lib/trial-duration.ts`.
 
 Historical first-deploy rule: order matters. Cutover is not part of the first deploy.
 
@@ -102,8 +129,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-07 09:31:05 UTC this tree carries 153 migration
-   directories and 1 pending** (the figures §1 states, and the two
+   both move. **As of 2026-09-07 13:48:40 UTC this tree carries 156 migration
+   directories and 3 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -112,7 +139,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migration in §1** (1 as of 2026-09-07 09:31:05 UTC).
+2. **The current pending migrations in §1** (3 as of 2026-09-07 13:48:40 UTC).
    Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -343,7 +370,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (153 dirs / 1 pending at 2026-09-07 09:31:05 UTC;
+      live query (156 dirs / 3 pending at 2026-09-07 13:48:40 UTC;
       recheck after deployment), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] **BOTH** warmup-drop folders still carry NO DDL (they are
@@ -401,25 +428,34 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-07 09:31:05 UTC
+### Current production snapshot — 2026-09-07 13:48:40 UTC
 
-`prisma/migrations/` has **153** migration directories in this branch. The verified
-main baseline has all 152 of its directories applied successfully.
-**1 is pending**, in Prisma's filesystem/lexical apply order:
+`prisma/migrations/` has **156** migration directories in this branch. The verified
+main baseline has all 153 of its directories applied successfully.
+**3 are pending**, in Prisma's filesystem/lexical apply order:
 
 ```
-20260907154000_roadmap_rollout_seen
+20260907152000_swello_account_mappings
+20260907170000_swello_operation_journal
+20260907171000_swello_account_sync_cursor
 ```
 
-This migration adds nullable `User.roadmapRolloutSeenOfferAt`, the offer timestamp
-whose roadmap was shown after the creator chose trial or a paid plan. It is a
-presentation receipt and does not reset completion, lesson progress, or dismissal.
-Apply before promoting the new application, whose user selectors read this field.
+These add verified creator/account mappings, a durable operation journal and an
+account import cursor. New tables enable RLS and revoke anonymous/authenticated
+access inline. They do not switch publishing from Sheets, charge credits, or
+enable Swello. Keep provider flags disabled until authenticated contract and
+pilot checks pass. Apply before the new application/worker selectors are used.
 
-The read-only comparison at 2026-09-07 09:31:05 UTC migration readback confirmed all 152 baseline names
-successfully applied and zero unresolved failures. Facebook sync state was read
-back as JSONB after its migration completed at 08:34:48 UTC. Other branches may
-add further migrations; re-run §6's full comparison at integration and deployment.
+The read-only comparison at 2026-09-07 13:48:40 UTC found all 153 baseline names
+in the successful, non-rolled-back history and zero unresolved failures. The
+full historical ledger contains 361 successful names; that is not the number
+of directories in this checkout. Five older migration file checksums differ
+from their recorded history: `20260809140000_discord_user_link`,
+`20260820180000_editor_workflow_and_identity`, `20260822120000_batch_operation`,
+`20260822130000_discord_member_provisioning`, and
+`20260902120000_public_creator_yt_channel_id`. These predate this change; do not
+rewrite their history or replay them. Pin and verify the three new checksums
+and exact pending set before deployment, then read back completion.
 
 ### Historical migration repairs and pre-launch snapshots
 
@@ -1357,7 +1393,10 @@ never truncate the list.
 11. **Set the credit-pack Stripe products/prices** (§4 — these don't exist in Stripe yet,
     this is more than an env var change) and their four env vars, and the two handoff-sheet
     vars, on Vercel and Scheduler-Poster.
-12. **Dry-run the legacy-user cutover** (read-only — this flag writes NOTHING):
+12. **Historical only — superseded legacy-user cutover. Do not execute steps 12–17.**
+    The commands and observations below record the earlier rollout; current trial
+    behavior is defined in “Current creator trial rules” above.
+    **Historical dry-run** (this flag wrote nothing):
     ```bash
     npx dotenv -e .env.local -- npx tsx scripts/migrate-pre-v2-users-to-trial.ts
     ```
@@ -1452,9 +1491,9 @@ Four ordering constraints, all of them load-bearing:
    right deck (14), and after pricing is live (15), so it does not describe prices
    `/pricing` is not yet showing.
 
-There is **no day-6–7 trial-end burst**. The trial is five videos, not a date. The daily
-`trial-end-alerts` cron that still keys on a `trialEndsAt` window is leftover clock code
-(see leftover notes); it must not be treated as a launch-night capacity event.
+The historical claim that there was no day-6–7 trial-end burst is **superseded**.
+Current fresh trials end seven days after acceptance. Include expiration-related
+work in capacity planning; a remaining five-video allowance does not extend access.
 
 ## 6. Pre-flight checklist (read-only)
 
