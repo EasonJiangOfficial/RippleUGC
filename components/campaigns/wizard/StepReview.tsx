@@ -33,14 +33,15 @@ import {
 import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentChoice";
 import {
   BOOSTED_EMPTY_ACCOUNTS_COPY,
-  PENDING_BOOST_NOTE,
 } from "@/lib/creator/partner-call";
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import { BoostedDealCostSummary } from "@/components/campaigns/BoostedDealCostSummary";
 
+import { useBoostQuote } from "@/components/campaigns/use-boost-quote";
+
 export interface StepReviewProps {
   readonly campaign: WizardCampaign;
-  readonly onFinish: () => void;
+  readonly onFinish: (maxChargeCredits?: number) => void;
   readonly onBack: () => void;
   readonly finishing: boolean;
   /** The normal-vs-boosted choice made at Step 1. Defensive gate only — the
@@ -81,6 +82,7 @@ export function StepReview({
   boostError,
   onSkipBoost,
 }: StepReviewProps) {
+  const boost = useBoostQuote(fulfilment === "BOOSTED", campaign.id, boostError);
   const hashtags = summarizeHashtags(campaign);
 
   return (
@@ -135,43 +137,11 @@ export function StepReview({
             {summarizePay(campaign)}
           </ReviewRow>
 
-          {/* ⛳ THE DEAL SAYS "BOOSTED", AND SAYS IT WITHOUT APOLOGISING
-              (owner 2026-08-27: *"it should continue as boosted"*). The boost
-              charge is almost always refused at this exact moment —
-              PARTNER_CALL_REQUIRED, because only a partner can mark the call —
-              and that refusal no longer reaches this screen at all: the server
-              records the intent on `Campaign.boostRequestedAt` and the page
-              carries on. So this row is the truthful summary of what the
-              creator just set up, in the product's ONE boosted mark, with the
-              ONE shared sentence about what happens next. */}
           {fulfilment === "BOOSTED" && (
-            <ReviewRow
-              icon={<Rocket className="h-4 w-4" />}
-              label="Fulfilment"
-            >
+            <ReviewRow icon={<Rocket className="h-4 w-4" />} label="Fulfilment">
               <span className="flex flex-col gap-1.5">
                 <BoostedMark className="self-start" />
-                <span className="text-themed-muted">{PENDING_BOOST_NOTE}</span>
-                {/* ⛳ THE COST, ON THE SCREEN THAT CONFIRMS IT (owner
-                    2026-08-26: *"I dont see a credit cost for anythign right
-                    now in the ui"*, scoped to *"posting with boosted campaigns
-                    becuase of autowarmup and posting cost"*). Same component,
-                    same numbers, same test ids as Step 1's choice card.
-
-                    ⚠️ THE TIMING SENTENCE IS READ OUT OF THE CHARGE PATH, not
-                    guessed. Finishing here only stamps `boostRequestedAt` and
-                    charges NOTHING: `boostCampaign` refuses with
-                    PARTNER_CALL_REQUIRED before any debit while the call is
-                    unbooked (lib/plan/boosted-campaign-billing.ts:473-503).
-                    The deal-level monthly charge is taken when a partner marks
-                    the call done and `activatePendingBoost` routes back into
-                    `boostCampaign`'s debit (same file, :703 and :534), then on
-                    every billing-period renewal at the full price with no
-                    proration (that module's header, "(1) WHEN DOES IT
-                    CHARGE?"). */}
-                <BoostedDealCostSummary
-                  footnote="Nothing is charged today. The monthly cost for this UGC Deal starts when a Ripple partner marks your call as done and boosting turns on, and it renews every billing period after that. The per post cost applies only when a post goes out."
-                />
+                {boost.quote?.boosted ? <span className="text-sm text-themed-muted">{boost.description}</span> : <BoostedDealCostSummary quote={boost.quote} footnote={boost.description} />}
               </span>
             </ReviewRow>
           )}
@@ -191,10 +161,12 @@ export function StepReview({
 
       <StepError message={boostError ?? null} />
 
+      <StepError message={boost.error} />
+      {boost.error && <button type="button" className="text-sm font-semibold text-[var(--link)]" onClick={boost.retry}>Retry price check</button>}
       <StepActions
-        primaryLabel="Go to UGC deal"
-        onPrimary={onFinish}
-        primaryDisabled={fulfilment === null}
+        primaryLabel={boost.label}
+        onPrimary={() => onFinish(boost.cost)}
+        primaryDisabled={fulfilment === null || boost.blocked}
         loading={finishing}
         onBack={onBack}
         secondaryLabel={boostError && onSkipBoost ? "Finish without boosting" : undefined}

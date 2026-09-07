@@ -63,6 +63,7 @@ type Params = { params: Promise<{ id: string }> };
  * for a money path, would mean a payment problem rendering as a validation bug.
  */
 const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
+  PRICE_CHANGED: 409,
   NOT_FOUND: 404,
   PLAN_NOT_ELIGIBLE: 403,
   ARCHIVED: 409,
@@ -105,6 +106,7 @@ const REFUSAL_STATUS: Record<BoostRefusalReason, number> = {
  * 2026-08-31 — the call no longer blocks boosting at all.)
  */
 const REFUSAL_IS_UPGRADEABLE: Record<BoostRefusalReason, boolean> = {
+  PRICE_CHANGED: false,
   NOT_FOUND: false,
   PLAN_NOT_ELIGIBLE: true,
   ARCHIVED: false,
@@ -140,7 +142,7 @@ export async function GET(_req: Request, { params }: Params) {
   return NextResponse.json(preview);
 }
 
-export async function POST(_req: Request, { params }: Params) {
+export async function POST(req: Request, { params }: Params) {
   const { userId, plan, trialFunded, error } = await requireCreatorWithPlan();
   if (error) return error;
 
@@ -162,7 +164,18 @@ export async function POST(_req: Request, { params }: Params) {
   if (guarded) return guarded;
 
   const { id } = await params;
-  const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered: boostedNotTrial });
+  const raw = await req.text();
+  let maxChargeCredits: number | undefined;
+  if (raw.trim()) {
+    try {
+      const body = JSON.parse(raw);
+      if (!Number.isFinite(body.maxChargeCredits) || body.maxChargeCredits < 0) throw new Error("invalid");
+      maxChargeCredits = body.maxChargeCredits;
+    } catch {
+      return NextResponse.json({ error: "Invalid boost price confirmation." }, { status: 400 });
+    }
+  }
+  const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered: boostedNotTrial, ...(maxChargeCredits !== undefined ? { maxChargeCredits } : {}) });
 
   if (!result.ok) {
     return NextResponse.json(

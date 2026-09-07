@@ -120,6 +120,7 @@ import { billingCycleKey } from "@/lib/credits/billing-cycle";
 import { debitCreditsInTx } from "@/lib/credits/debit";
 import {
   CREDIT_EFFECTIVE_PLAN_SELECT,
+  loadEffectivePlan,
   resolveEffectivePlan,
 } from "@/lib/credits/effective-plan";
 import { isTrialFunded } from "@/lib/trial-gate";
@@ -308,7 +309,8 @@ export type BoostRefusalReason =
    * Only PRO can reach it. MAX's ceiling is `Infinity`, and LITE/FREE/ADMIN
    * are refused earlier as `PLAN_NOT_ELIGIBLE`.
    */
-  | "PLAN_BOOST_CAP";
+  | "PLAN_BOOST_CAP"
+  | "PRICE_CHANGED";
 
 // ⛔ `PARTNER_CALL_REQUIRED` WAS A MEMBER OF THIS UNION AND WAS REMOVED
 // 2026-08-31 (owner: *"what is pending boost ... that shoudlnt be a thing"*).
@@ -381,9 +383,10 @@ export async function boostCampaign(input: {
   now?: Date;
   purchasedAddOns?: number;
   creditMetered?: boolean;
+  /** Maximum immediate charge the creator saw and confirmed. */
+  maxChargeCredits?: number;
 }): Promise<BoostCampaignResult> {
   const now = input.now ?? new Date();
-  const creditMetered = input.creditMetered ?? true;
 
   // The plan gate FIRST, before any campaign read — a LITE creator must not be
   // able to probe campaign ids through the difference between NOT_FOUND and
@@ -431,6 +434,16 @@ export async function boostCampaign(input: {
     const result = await prisma.$transaction(async (tx) => {
       // ⚠️ FIRST STATEMENT, before the count it protects. See the lock's docblock.
       await acquireBoostedCampaignLock(tx, input.userId);
+      if (typeof tx.$queryRaw === "function") {
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${input.userId} FOR UPDATE`;
+      }
+      const plan = await loadEffectivePlan(input.userId, tx, now);
+      if (!plan || !isExternalHandoffPlan(plan)) {
+        return { ok: false as const, reason: "PLAN_NOT_ELIGIBLE" as const, message: "Your plan changed. Review your plan before boosting this UGC Deal." };
+      }
+      const currentUser = await tx.user.findUnique({ where: { id: input.userId }, select: CREDIT_EFFECTIVE_PLAN_SELECT });
+      const creditMetered = (input.creditMetered ?? true) && !!currentUser && !isTrialFunded({ ...currentUser, plan }, now);
+      await lockCampaignRowForUpdate(tx, input.campaignId);
 
       const campaign = (await tx.campaign.findFirst({
         where: { id: input.campaignId, userId: input.userId },
@@ -453,7 +466,7 @@ export async function boostCampaign(input: {
           alreadyBoosted: true,
           chargedCredits: 0,
           withinInclusion: splitBoostedCampaignRoster(
-            input.plan,
+            plan,
             roster,
             input.purchasedAddOns,
             creditMetered,
@@ -462,7 +475,7 @@ export async function boostCampaign(input: {
           balanceCredits: null,
           cycleKey,
           quote: quoteCampaignBoost(
-            input.plan,
+            plan,
             nonStickyCount(others, stickyIds),
             input.purchasedAddOns,
             creditMetered,
@@ -514,7 +527,7 @@ export async function boostCampaign(input: {
       const existing = await liveBoostedCampaigns(tx, input.userId);
       const existingStickyIds = await stickyPaidCampaignIds(tx, input.userId, existing);
       const quote = quoteCampaignBoost(
-        input.plan,
+        plan,
         nonStickyCount(existing, existingStickyIds),
         input.purchasedAddOns,
         creditMetered,
@@ -559,6 +572,14 @@ export async function boostCampaign(input: {
         };
       }
 
+      // The live roster is authoritative, but it cannot raise a confirmed price.
+      // In particular two tabs cannot both spend the last included slot.
+      if (input.maxChargeCredits !== undefined && quote.chargeCredits > input.maxChargeCredits) {
+        return { ok: false as const, reason: "PRICE_CHANGED" as const,
+          message: `Your included allowance changed. This UGC Deal now costs ${quote.chargeCredits} credits today and each billing period. Review the updated price and try again.`,
+          requiredCredits: quote.chargeCredits };
+      }
+
       let chargedCredits = 0;
       let balanceCredits: number | null = null;
 
@@ -589,7 +610,7 @@ export async function boostCampaign(input: {
         // function's docblock before touching this line.
         const debit = await debitCreditsInTx(tx, {
           userId: input.userId,
-          plan: input.plan,
+          plan,
           action: "BOOSTED_CAMPAIGN",
           unitCount: 1,
           refType: BOOSTED_CAMPAIGN_REF_TYPE,
@@ -1159,7 +1180,7 @@ export interface BoostPreview {
 export async function previewCampaignBoost(input: {
   userId: string;
   plan: PrismaPlan;
-  campaignId: string;
+  campaignId?: string;
   now?: Date;
   purchasedAddOns?: number;
   creditMetered?: boolean;
@@ -1173,7 +1194,7 @@ export async function previewCampaignBoost(input: {
   ): BoostPreview => ({
     available: true,
     eligible,
-    campaignId: input.campaignId,
+    campaignId: input.campaignId ?? "",
     boosted: false,
     boostedAt: null,
     activeCount: 0,
@@ -1204,10 +1225,16 @@ export async function previewCampaignBoost(input: {
     const cycleKey = billingCycleKey(user, now);
     const nextChargeAt = nextBillingPeriodStart(user, now).toISOString();
 
-    const campaign = (await prisma.campaign.findFirst({
-      where: { id: input.campaignId, userId: input.userId },
-      select: BOOST_CAMPAIGN_SELECT,
-    })) as BoostCampaignRow | null;
+    const campaign = input.campaignId
+      ? (await prisma.campaign.findFirst({
+          where: { id: input.campaignId, userId: input.userId },
+          select: BOOST_CAMPAIGN_SELECT,
+        })) as BoostCampaignRow | null
+      : {
+          id: "", name: "", userId: input.userId, fulfilment: "NORMAL" as const,
+          boostedAt: null, archivedAt: null, masterCampaignId: null,
+          partnerCallBookedAt: null, boostRequestedAt: null,
+        };
     if (!campaign) return empty({ cycleKey, blockedReason: "NOT_FOUND" });
 
     if (!eligible) {

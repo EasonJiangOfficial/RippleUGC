@@ -35,7 +35,6 @@ import {
 import { BoostedMark } from "@/components/posts/BoostedMark";
 import {
   BOOSTED_EMPTY_ACCOUNTS_COPY,
-  PENDING_BOOST_NOTE,
 } from "@/lib/creator/partner-call";
 import { GlassCard } from "@/components/ui/GlassCard";
 import {
@@ -56,6 +55,8 @@ import type { FulfilmentValue } from "@/components/campaigns/wizard/FulfilmentCh
 /** Campaign.notes is capped at 10k chars server-side (patchSchema). */
 const MAX_NOTES = 10_000;
 
+import { useBoostQuote } from "@/components/campaigns/use-boost-quote";
+
 export interface JoinStepReviewProps {
   readonly campaign: WizardCampaign;
   /** The replica's current personal notes (from the join-seed GET). */
@@ -66,7 +67,7 @@ export interface JoinStepReviewProps {
    * shared save so notes ride the same commit path every other edit does.
    */
   readonly onSaveNotes: (notes: string | null) => Promise<string | null>;
-  readonly onFinish: () => void;
+  readonly onFinish: (maxChargeCredits?: number) => void;
   readonly onBack: () => void;
   readonly finishing: boolean;
   /** A finish-commit failure (master gone, network) — shown inline for retry. */
@@ -125,13 +126,14 @@ export function JoinStepReview({
   onSkipBoost,
   onNotesChange,
 }: JoinStepReviewProps) {
+  const boost = useBoostQuote(fulfilment === "BOOSTED", undefined, boostError);
   const hashtags = summarizeHashtags(campaign);
   const [notes, setNotes] = useState(initialNotes ?? "");
   const [error, setError] = useState<string | null>(null);
   const [savingNotes, setSavingNotes] = useState(false);
 
   const handleFinish = async () => {
-    if (finishing || savingNotes || !fulfilment) return;
+    if (finishing || savingNotes || !fulfilment || boost.blocked) return;
     const trimmed = notes.trim();
     // Always merge on Finish — never skip as "unchanged". `initialNotes` now
     // comes from the page's live-typing safety net (restored on a refresh
@@ -148,7 +150,7 @@ export function JoinStepReview({
       setError(msg);
       return;
     }
-    onFinish();
+    onFinish(boost.cost);
   };
 
   return (
@@ -207,15 +209,6 @@ export function JoinStepReview({
             {summarizePay(campaign)}
           </ReviewRow>
 
-          {/* ⛳ THE DEAL SAYS "BOOSTED", AND SAYS IT WITHOUT APOLOGISING
-              (owner 2026-08-27: *"it should continue as boosted"*). The boost
-              charge is almost always refused at this exact moment —
-              PARTNER_CALL_REQUIRED, because only a partner can mark the call —
-              and that refusal no longer reaches this screen at all: the server
-              records the intent on `Campaign.boostRequestedAt` and the page
-              carries on. So this row is the truthful summary of what the
-              creator just set up, in the product's ONE boosted mark, with the
-              ONE shared sentence about what happens next. */}
           {fulfilment === "BOOSTED" && (
             <ReviewRow
               icon={<Rocket className="h-4 w-4" />}
@@ -223,7 +216,6 @@ export function JoinStepReview({
             >
               <span className="flex flex-col gap-1.5">
                 <BoostedMark className="self-start" />
-                <span className="text-themed-muted">{PENDING_BOOST_NOTE}</span>
               </span>
             </ReviewRow>
           )}
@@ -256,12 +248,15 @@ export function JoinStepReview({
         </GlassCard>
       </motion.div>
 
+      {boost.description && <p className="mt-4 text-sm text-themed-muted" data-testid="boosted-cost-timing">{boost.description}</p>}
       <StepError message={error ?? finishError ?? boostError ?? null} />
 
+      <StepError message={boost.error} />
+      {boost.error && <button type="button" className="text-sm font-semibold text-[var(--link)]" onClick={boost.retry}>Retry price check</button>}
       <StepActions
-        primaryLabel="Go to UGC deal"
+        primaryLabel={boost.label}
         onPrimary={() => void handleFinish()}
-        primaryDisabled={fulfilment === null}
+        primaryDisabled={fulfilment === null || boost.blocked}
         loading={finishing || savingNotes}
         onBack={onBack}
         secondaryLabel={boostError && onSkipBoost ? "Finish without boosting" : undefined}

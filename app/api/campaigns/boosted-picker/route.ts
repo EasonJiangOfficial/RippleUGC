@@ -272,7 +272,7 @@ export async function POST(req: NextRequest) {
   // BoostCampaignPanel in the meantime, can never double-apply.
   const results: Array<{ campaignId: string; ok: boolean; reason?: string }> = [];
   for (const id of ids) {
-    const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered: boostedNotTrial });
+    const result = await boostCampaign({ userId, plan, campaignId: id, creditMetered: boostedNotTrial, maxChargeCredits: 0 });
     results.push(
       result.ok
         ? { campaignId: id, ok: true }

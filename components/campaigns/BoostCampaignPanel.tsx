@@ -61,6 +61,7 @@
  * shared Button primitive.
  */
 
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { CalendarClock } from "lucide-react";
@@ -193,12 +194,14 @@ export function BoostCampaignPanel({
       setMessage(null);
       setShortfall(null);
       try {
-        const res = await fetch(`/api/campaigns/${campaignId}/boost`, { method });
+        const res = await fetch(`/api/campaigns/${campaignId}/boost`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ maxChargeCredits: preview?.chargeCredits }) });
         const data = (await res.json().catch(() => ({}))) as {
           error?: string;
           shortfallCredits?: number;
+          reason?: string;
         };
         if (!res.ok) {
+          if (data.reason === "PRICE_CHANGED") { setConfirming(null); await load(); }
           setMessage(data.error ?? "That did not work. Try again.");
           // A balance refusal carries the number the top-up nudge needs. Kept
           // separate from the message so the client never has to parse prose.
@@ -207,6 +210,7 @@ export function BoostCampaignPanel({
           }
           return;
         }
+        notifyCreditsChanged();
         setConfirming(null);
         await load();
         onChanged?.();
@@ -216,7 +220,7 @@ export function BoostCampaignPanel({
         setBusy(false);
       }
     },
-    [campaignId, load, onChanged],
+    [campaignId, load, onChanged, preview?.chargeCredits],
   );
 
 
@@ -601,8 +605,9 @@ export function BoostCampaignPanel({
             data-testid="boost-offer-open"
             onClick={() => setBoostOfferOpen(true)}
           >
-            Boost this UGC Deal
+            {preview.chargeCredits > 0 ? `Boost this UGC Deal: ${preview.chargeCredits} credits` : "Boost this UGC Deal: included"}
           </Button>
+          {preview.chargeCredits > 0 && <p className="mt-2 text-body-sm text-themed-muted">Renews at {preview.recurringCredits} credits each billing period.</p>}
         </div>
       )}
 
@@ -692,7 +697,7 @@ export function BoostCampaignPanel({
               <p data-testid="boost-confirm-copy" className="text-body-sm text-themed">
                 {preview.chargeCredits === 0
                   ? "This UGC Deal is included in your plan, so nothing is charged."
-                  : `${preview.chargeCredits} credits will be charged now, and ${preview.recurringCredits} credits again every month until you turn boosting off. Turning it off later does not refund the month you are in.`}
+                  : `${preview.chargeCredits} credits will be charged now, and ${preview.recurringCredits} credits again each billing period. Boosting cannot be switched back to normal yourself. Contact the team for changes; the current period is not refunded.`}
                 {/* ⛳ THE ONE PLACE THE ONE-WAY RULE IS A DECISION AND NOT A
                     FACT: after this button there is no creator-side way back,
                     so it is printed here rather than hidden. */}{" "}

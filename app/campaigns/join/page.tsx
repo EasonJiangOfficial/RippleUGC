@@ -34,6 +34,7 @@
  * (the create seam that POSTs a new campaign) is replaced by the join seed.
  */
 
+import { notifyCreditsChanged } from "@/components/credits/credits-changed";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
@@ -558,7 +559,7 @@ export default function JoinCampaignWizardPage() {
     [persistState],
   );
 
-  const handleFinish = useCallback(() => {
+  const handleFinish = useCallback((maxChargeCredits?: number) => {
     if (finishing || !campaign || !fulfilment) return;
     const masterId = masterIdRef.current;
     if (!masterId) return;
@@ -613,17 +614,12 @@ export default function JoinCampaignWizardPage() {
         // UGC Deal is boostable and COUNTS against the plan entitlement like
         // any other (BOOSTED_CAMPAIGN_WHERE no longer excludes replicas).
         //
-        // A refusal here is normal, not exceptional: the partner call gate
-        // sits before the charge and only a partner can satisfy it, so a
-        // brand-new deal is nearly always PARTNER_CALL_REQUIRED. StepReview
-        // already renders that as "Finish without boosting", and the deal page
-        // carries the "Boost this UGC Deal" button, which is exactly the
-        // "upgrade it on the page" route the owner described.
+        // Charge only after the join commits; a failed boost stays retryable.
         if (fulfilmentRef.current === "BOOSTED") {
           try {
             const boostRes = await fetch(
               `/api/campaigns/${outcome.campaignId}/boost`,
-              { method: "POST" },
+              { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ maxChargeCredits }) },
             );
             if (!boostRes.ok) {
               const boostBody = await boostRes.json().catch(() => null);
@@ -643,6 +639,7 @@ export default function JoinCampaignWizardPage() {
           }
         }
 
+        if (fulfilmentRef.current === "BOOSTED") notifyCreditsChanged();
         router.push(dest);
         return;
       }
