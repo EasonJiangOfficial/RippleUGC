@@ -101,10 +101,9 @@ type Sticker = { file: string; rest: number; twist: number; overlapEm: number; d
 const STICKERS: Record<"instagram" | "phone" | "coin" | "dollar", Sticker> = {
   // Sits low and barely over the ellipsis so all three dots stay visible.
   instagram: { file: "instagram.webp", rest: -6, twist: 7, overlapEm: 0.1, dropEm: 0.22 },
-  // The owner's own iPhone Air back-view sticker (matte cleaned, our band
-  // baked on). The artwork is already tilted ~-8°, so `rest` is 0 and
-  // `data-rotate` reports the true angle to the 3D hand-off.
-  phone: { file: "phone.webp", rest: 0, twist: -7, overlapEm: 0.1, sizeEm: 1.15 },
+  // A still of the actual 3D model holds the slot while WebGL loads.
+  // The retired illustrated sticker must never flash during that hand-off.
+  phone: { file: "phone-model.png", rest: -8, twist: -7, overlapEm: 0.1, sizeEm: 1.15 },
   coin: { file: "coin.webp", rest: -4, twist: 8, overlapEm: 0.14 },
   dollar: { file: "dollar.webp", rest: 6, twist: -6, overlapEm: 0.2 },
 };

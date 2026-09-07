@@ -114,10 +114,14 @@ describe("the phone mounts late and hands over cleanly", () => {
     "utf8",
   );
 
-  it("does not mount Phone3D until the statement is near AND the thread is idle", () => {
-    expect(LANDING).toContain("const phoneNear = statementNear && idle;");
+  it("mounts near any phone section after idle, including a jump past the statement", () => {
+    expect(LANDING).toContain("const phoneNear = (statementNear || phoneSectionNear) && idle;");
+    expect(LANDING).toContain('document.querySelectorAll("#word-stack, [data-brand-ribbon]")');
     expect(LANDING).toContain("{phoneNear && <Phone3D />}");
     expect(LANDING).toContain("useNearViewport(statementRef, 1.5)");
+    const downstreamGate = LANDING.slice(LANDING.indexOf("const [phoneSectionNear"), LANDING.indexOf("const [idle"));
+    expect(downstreamGate).toContain('typeof IntersectionObserver === "undefined"');
+    expect(downstreamGate).toContain("setPhoneSectionNear(true)");
   });
 
   it("gives that gate a box with area to observe", () => {
