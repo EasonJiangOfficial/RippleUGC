@@ -27,7 +27,7 @@ vi.mock("@/lib/session", () => ({
 
 const mockCompleteTrial = vi.fn(async (..._args: unknown[]) => {});
 vi.mock("@/lib/billing/creator-trial-plan-choice", () => ({
-  completeCreatorTrialPlanChoice: (...args: unknown[]) => mockCompleteTrial(...args),
+  persistCreatorTrialPlanChoice: (...args: unknown[]) => mockCompleteTrial(...args),
 }));
 
 const mockUserFindUnique = vi.fn();
@@ -328,7 +328,7 @@ describe("explicit trial plan purchase", () => {
     expect(params.cancel_at).toBeNull();
     expect(params.cancel_at_period_end).toBe(false);
     expect(params.discounts).toEqual([{ coupon: COUPON }]);
-    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id);
+    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "LITE" }));
   });
 });
 
@@ -341,7 +341,7 @@ describe("same-price renewal choice", () => {
     expect(response.status).toBe(200);
     expect(mockSubUpdate).toHaveBeenCalledTimes(1);
     expect(mockSubUpdate.mock.calls[0][1]).toMatchObject({ discounts: [{ coupon: COUPON }], cancel_at: null, cancel_at_period_end: false });
-    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id);
+    expect(mockCompleteTrial).toHaveBeenCalledWith(PRE_V2.id, expect.objectContaining({ plan: "LITE" }));
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 });

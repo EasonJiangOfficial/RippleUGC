@@ -30,6 +30,7 @@ export interface V2LoyaltyUser {
   /** Populated by Prisma, never from the request body. Missing fails closed. */
   creatorMemberships?: readonly { brandId: string }[];
   creatorTrialOfferAt?: Date | null;
+  creatorTrialCompletedAt?: Date | null;
 }
 /** Historical cohort utility. This is no longer discount eligibility. */
 export function isPreV2User(user: V2LoyaltyUser): boolean {
@@ -65,7 +66,7 @@ export function subscriptionCarriedV2Loyalty(
   return metadata?.[V2_LOYALTY_METADATA_KEY] === V2_LOYALTY_METADATA_VALUE;
 }
 export function isCreatorTrialPlanChoice(user: V2LoyaltyUser, now = new Date()): boolean {
-  return !!user.creatorTrialOfferAt && user.creatorTrialOfferAt <= now;
+  return !user.creatorTrialCompletedAt && !!user.creatorTrialOfferAt && user.creatorTrialOfferAt <= now;
 }
 export function applyV2LoyaltyDiscountToCheckoutSessionParams(
   user: V2LoyaltyUser,
