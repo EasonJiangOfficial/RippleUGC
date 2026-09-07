@@ -275,3 +275,30 @@ describe("PATCH /api/posts/[id] HAND_OFF — assignment, not org", () => {
     );
   });
 });
+
+describe("HAND_OFF requires a real destination", () => {
+  it("refuses omitted recipient for a pool-only creator before any post mutation", async () => {
+    prismaMock.editorAssignment.findMany.mockResolvedValue([]);
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      filmingPostInCampaign("campaign-a"),
+    );
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      reason: "EDITOR_DESTINATION_REQUIRED",
+    });
+    expect(prismaMock.scheduledPost.update).not.toHaveBeenCalled();
+    expect(prismaMock.scheduledPost.updateMany).not.toHaveBeenCalled();
+    expect(notifyEditorsMock).not.toHaveBeenCalled();
+    expect(postQueueMock.add).not.toHaveBeenCalled();
+  });
+
+  it("preserves the legacy omitted recipient when an assigned editor exists", async () => {
+    prismaMock.scheduledPost.findFirst.mockResolvedValue(
+      filmingPostInCampaign("campaign-a"),
+    );
+    const res = await PATCH(makeReq({ footageAction: "HAND_OFF" }), { params });
+    expect(res.status).toBe(200);
+    expect(notifyEditorsMock).toHaveBeenCalledTimes(1);
+  });
+});
