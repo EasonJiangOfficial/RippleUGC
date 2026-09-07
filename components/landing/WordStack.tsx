@@ -493,6 +493,7 @@ export function WordStack() {
         style={{ background: PANEL }}
       >
         <div
+          data-landing-vh-pane=""
           className="flex w-full flex-col md:flex-row"
           style={{ height: "calc(100svh - var(--nav-height))" }}
         >
@@ -626,6 +627,7 @@ export function WordStack() {
       // behind the fixed nav and for the instant the stage unpins at the very
       // bottom. Both of those moments are AFTER the flood, so white there is
       // the one visible seam between this section and the blue one below it.
+      data-landing-vh-track=""
       style={{
         /* ⚠️ TRANSPARENT, NOT `PANEL`. This track overlaps the statement's tail
            by one frame (see `marginTop`); a background here painted blue over
