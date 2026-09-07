@@ -235,9 +235,26 @@ function LandingPageBody() {
      once the mount is. */
   const statementRef = useRef<HTMLDivElement>(null);
   const statementNear = useNearViewport(statementRef, 1.5);
+  const [phoneSectionNear, setPhoneSectionNear] = useState(false);
+  useEffect(() => {
+    // Anchor jumps and restored scroll can skip the statement entirely.
+    // Mount for any section that owns the phone, then keep it mounted.
+    if (typeof IntersectionObserver === "undefined") {
+      setPhoneSectionNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setPhoneSectionNear(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "100% 0px" });
+    document.querySelectorAll("#word-stack, [data-brand-ribbon]").forEach(el => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
   const [idle, setIdle] = useState(false);
   useEffect(() => whenIdle(() => setIdle(true), 2000), []);
-  const phoneNear = statementNear && idle;
+  const phoneNear = (statementNear || phoneSectionNear) && idle;
 
   const navRef = useRef<HTMLElement>(null);
   useEffect(() => {

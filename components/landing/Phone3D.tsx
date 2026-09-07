@@ -1832,7 +1832,11 @@ export default function Phone3D() {
       const uv = geo.attributes.uv;
       if (!pos || !nrm || !uv) return;
       mesh.updateWorldMatrix(true, false);
-      const nm = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+      // The phone may already be tilted by the scroll animation when the
+      // model finishes loading. Measure in the phone's frame, not the camera's.
+      phone.updateWorldMatrix(true, false);
+      const modelMatrix = new THREE.Matrix4().copy(phone.matrixWorld).invert().multiply(mesh.matrixWorld);
+      const nm = new THREE.Matrix3().getNormalMatrix(modelMatrix);
       const n = new THREE.Vector3();
       const w = new THREE.Vector3();
       // The glass has more than one front-facing layer (the outer cover and
@@ -1842,7 +1846,7 @@ export default function Phone3D() {
       let zMax = -1e9;
       let zMin = 1e9;
       for (let i = 0; i < pos.count; i++) {
-        w.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        w.fromBufferAttribute(pos, i).applyMatrix4(modelMatrix);
         if (w.z > zMax) zMax = w.z;
         if (w.z < zMin) zMin = w.z;
       }
@@ -1851,7 +1855,7 @@ export default function Phone3D() {
       for (let i = 0; i < pos.count; i++) {
         n.fromBufferAttribute(nrm, i).applyMatrix3(nm).normalize();
         if (n.z < 0.9) continue;
-        w.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        w.fromBufferAttribute(pos, i).applyMatrix4(modelMatrix);
         if (w.z < zCut) continue;
         const u = uv.getX(i);
         const v = uv.getY(i);
@@ -1902,6 +1906,12 @@ export default function Phone3D() {
       return loadModel(envTex).then((glb) => {
         if (disposed) return;
         if (glb) {
+          // Read the display's aspect before inheriting the animated pose;
+          // a tilted world-space bounding box is not the glass's aspect.
+          if (glb.front) {
+            const fsz = new THREE.Box3().setFromObject(glb.front).getSize(new THREE.Vector3());
+            if (fsz.y > 0) glassAspect = fsz.x / fsz.y;
+          }
           phone.remove(body);
           body = glb.group;
           phone.add(body);
@@ -1909,10 +1919,6 @@ export default function Phone3D() {
           outline = stickerOutline(glb.group);
           phone.add(outline);
           if (glb.front) {
-            const fbox = new THREE.Box3().setFromObject(glb.front);
-            const fsz = new THREE.Vector3();
-            fbox.getSize(fsz);
-            if (fsz.y > 0) glassAspect = fsz.x / fsz.y;
             // The screen IS the model's front glass: flush, clipped by the
             // mesh's own outline, no slab. The plane path is only for the slab.
             if (screenGroup) phone.remove(screenGroup);
@@ -2250,11 +2256,11 @@ export default function Phone3D() {
       };
       // Dev only: render the phone front-on at `h` px and hand back the
       // pixels, for re-cutting the DOM scenes' frame from the same object.
-      (window as unknown as { __phone3dSnapshot?: (h: number) => string }).__phone3dSnapshot = (h: number) => {
+      (window as unknown as { __phone3dSnapshot?: (h: number, back?: boolean) => string }).__phone3dSnapshot = (h: number, back = false) => {
         phone.visible = true;
         phone.position.set(0, 0, 0);
         phone.scale.setScalar(h);
-        phone.rotation.set(0, 0, 0);
+        phone.rotation.set(0, back ? Math.PI : 0, 0);
         if (screenGroup) screenGroup.visible = false;
         renderer.render(scene, camera);
         const url = renderer.domElement.toDataURL("image/png");
