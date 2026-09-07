@@ -335,6 +335,8 @@ interface ExistingPost {
    * default-ON state, which is about a post that does not exist yet.
    */
   creatorRequireApproval?: boolean | null;
+  /** Server-derived readiness, including outstanding paid editor jobs. */
+  approvalReady?: boolean;
   /** True when self-approve will debit boosted credits. */
   premiumRail?: boolean;
   targets: Array<{
@@ -2812,7 +2814,7 @@ export function PlannerSlideout({
             queue can't see the row, there is no timeout and no auto-release
             anywhere, and the user transition matrix blocks
             PENDING_APPROVAL → SCHEDULED on the PATCH route. */}
-        {selfHeld && (
+        {selfHeld && existingPost.approvalReady === true && (
           /* Status is TYPOGRAPHIC in V2.1: a 7px square in the status colour
              plus a micro-caps mono label, on a raised card with a status-tinted
              border. No filled amber wash, no pill. */

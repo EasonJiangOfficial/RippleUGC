@@ -63,6 +63,7 @@ import {
   BOOSTED_BEYOND_TRIAL_CODE,
 } from "@/lib/trial-gate";
 import { postNeedsApproval } from "@/lib/approval/gate";
+import { isApprovalVideoReady } from "@/lib/posts/approval-ready";
 import {
   isPostingPaused,
   POSTING_PAUSED_STATUS,
@@ -810,6 +811,7 @@ async function getHandler(_req: NextRequest, { params }: Params) {
     // column mirroring them is a second source of one truth. See
     // lib/posts/edit-gates.ts for the status-vs-derived argument in full.
     editGate: editGateSurface(post, post.plannedEditRequests ?? []),
+    approvalReady: isApprovalVideoReady(post),
     // The raw relation was selected only to compute the surface above. It is an
     // internal marketplace record, not something a post-detail payload should
     // start shipping.

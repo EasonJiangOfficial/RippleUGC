@@ -32,8 +32,15 @@ const slackFeedbackSend = vi.hoisted(() => vi.fn(async (..._a: any[]) => "1700.1
 
 vi.mock("@/lib/prisma", () => {
   const matchWhere = (row: any, where: any) =>
-    Object.entries(where ?? {}).every(([k, v]) => row[k] === v);
+    Object.entries(where ?? {}).every(([k, v]) => {
+      if (k === "plannedEditRequests") {
+        const statuses = (v as any).none.status.in;
+        return !(row.plannedEditRequests ?? []).some((request: any) => statuses.includes(request.status));
+      }
+      return row[k] === v;
+    });
   const prisma = {
+    user: { findUnique: vi.fn(async () => ({ plan: "LITE", trialDecisionMade: true })) },
     scheduledPost: {
       findUnique: vi.fn(async ({ where }: any) => {
         const p = store.posts.get(where.id);
@@ -133,6 +140,7 @@ function seedHeldPost(id: string, extra: Partial<Record<string, unknown>> = {}) 
     id,
     userId: "creator-1",
     status: "PENDING_APPROVAL",
+    videoId: "finished-video",
     scheduledAt: new Date(Date.now() + 60_000),
     campaignId: "camp-1",
     publishJobId: null,
