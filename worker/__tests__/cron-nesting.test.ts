@@ -201,6 +201,8 @@ describe("worker — no cron is registered inside another cron's callback (#76)"
     // off. Owner: *"also use the YouTube API for boosted posts"*.
     // 52 -> 53: boosted Facebook reconciliation, every15minutes under enrich.
     // Bounded history passes resume; completed scans refresh every6hours.
-    expect(sites.length).toBe(53);
+    // 53 -> 55: Instagram and TikTok public PARTNER history, every 15 minutes
+    // under enrich. YouTube now also resumes on this cadence.
+    expect(sites.length).toBe(55);
   });
 });
