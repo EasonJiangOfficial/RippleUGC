@@ -44,7 +44,18 @@ import {
 } from "./errors";
 import { postCreditEntryInTx } from "./ledger";
 import { isHalfCreditMultiple } from "./rates";
-import { CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
+import { acquireCreditAccountLock, CREDIT_TX_OPTIONS, type PrismaTx } from "./tx";
+
+/** A legacy refund cannot release funds owned by another publishing transport.
+ * Throw so callers that also change post state roll their transaction back. */
+export class ScheduledPostRefundRefusal extends Error {
+  readonly name = "ScheduledPostRefundRefusal";
+  constructor(readonly reason: "TRANSPORT_OWNED" | "OWNER_MISMATCH") {
+    super(reason === "TRANSPORT_OWNED"
+      ? "Scheduled post refund requires its publishing transport's verified cancellation."
+      : "Scheduled post refund owner does not match the credit account.");
+  }
+}
 
 export interface RefundCreditsInput {
   userId: string;
@@ -134,7 +145,7 @@ export async function refundCreditsInTx(
     );
   }
 
-  const account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
+  let account = await tx.creditAccount.findUnique({ where: { userId: input.userId } });
   /**
    * NO ACCOUNT ⇒ NOTHING TO REFUND, returned as a typed result rather than
    * thrown.
@@ -161,7 +172,14 @@ export async function refundCreditsInTx(
     };
   }
 
-  // Guard 1: an exact replay is acked before anything else, so a redelivered
+  // Serialize BEFORE reading the refundable bound, including distinct keys.
+  // Authorization holds Post -> credit and commits its transport under this
+  // same lock. At READ COMMITTED a fresh plain Post read below observes that
+  // commit without introducing the reverse credit -> Post row-lock order.
+  await acquireCreditAccountLock(tx, account.id);
+  account = await tx.creditAccount.findUniqueOrThrow({ where: { id: account.id } });
+
+  // Guard 1: an exact replay is acked before transport eligibility, so a redelivered
   // event can never refund twice.
   const existing = await tx.creditLedgerEntry.findUnique({
     where: { idempotencyKey: input.idempotencyKey },
@@ -219,7 +237,22 @@ export async function refundCreditsInTx(
     };
   }
 
-  // Guard 2: the per-reference bound, derived from the ledger.
+  if (input.refType === "SCHEDULED_POST") {
+    const post = await tx.scheduledPost.findUnique({
+      where: { id: input.refId },
+      select: { userId: true, publishTransport: true },
+    });
+    if (post && post.userId !== input.userId) {
+      throw new ScheduledPostRefundRefusal("OWNER_MISMATCH");
+    }
+    if (post && post.publishTransport != null) {
+      throw new ScheduledPostRefundRefusal("TRANSPORT_OWNED");
+    }
+    // Deleted legacy posts retain their ledger refund contract. Swello's
+    // operation FK restricts deletion of posts with authorized operations.
+  }
+
+  // Guard 2: the per-reference bound, derived from the locked ledger.
   const bound = await refundableCredits(tx, account.id, input.refType, input.refId);
 
   if (bound.refundableCredits === 0) {
