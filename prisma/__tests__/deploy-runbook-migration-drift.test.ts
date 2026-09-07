@@ -410,14 +410,12 @@ const RUNBOOK_PATH = fileURLToPath(
 // and zero unresolved failures. Earlier comments above are historical snapshots.
 // 149 -> 150: verified 2026-09-07 07:21:45 UTC, 149 current names applied;
 // Facebook sync state is the only pending migration, zero unresolved failures.
-// 150 -> 152: verified 2026-09-07 08:37:16 UTC, all 150 deployed names applied,
-// zero unresolved; editor payout method and boosted feed state are pending.
-const EXPECTED_TOTAL_MIGRATION_DIRS = 152;
+// 152 -> 153: rollout receipt after verified payout/feed migration deployment.
+const EXPECTED_TOTAL_MIGRATION_DIRS = 153;
 
 /** Must match §1's fenced pending-migration list exactly, in order. */
 const EXPECTED_PENDING = [
-  "20260907150000_editor_payout_method",
-  "20260907151000_boosted_feed_sync",
+  "20260907154000_roadmap_rollout_seen",
 ];
 
 function migrationDirs(): string[] {
@@ -484,7 +482,7 @@ describe("docs/V2-DEPLOY-RUNBOOK.md migration list", () => {
       runbook,
       `docs/V2-DEPLOY-RUNBOOK.md §1 does not state ${EXPECTED_PENDING.length} pending ` +
         `migrations. Update the prose, not just the constant.`,
-    ).toContain(`**${EXPECTED_PENDING.length} are pending**`);
+    ).toContain(`**${EXPECTED_PENDING.length} ${EXPECTED_PENDING.length === 1 ? "is" : "are"} pending**`);
 
     // And every name in the list is actually printed in the fenced block.
     for (const name of EXPECTED_PENDING) {

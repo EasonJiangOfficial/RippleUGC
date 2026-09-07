@@ -142,6 +142,7 @@ export function V2LaunchBanner() {
   return (
     <BannerRow
       tone="accent"
+      centered
       emphasis="tint"
       icon={Sparkles}
       testId="v2-launch-banner"

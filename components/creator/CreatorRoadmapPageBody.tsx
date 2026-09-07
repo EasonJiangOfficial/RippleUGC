@@ -1,5 +1,6 @@
 "use client";
 
+import { RoadmapRolloutNotice } from "./RoadmapRolloutNotice";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useReducedMotion } from "framer-motion";
@@ -86,6 +87,7 @@ async function patchRoadmapDisplay(
 export function CreatorRoadmapPageBody({
   roadmap,
   bounceNotice,
+  suppressRolloutNotice = false,
 }: {
   roadmap: CreatorOnboardingRoadmap;
   /**
@@ -100,6 +102,7 @@ export function CreatorRoadmapPageBody({
    * the explanation that was missing.
    */
   bounceNotice?: string | null;
+  suppressRolloutNotice?: boolean;
 }) {
   const complete = roadmap.done >= roadmap.total;
   const reduceMotion = useReducedMotion();
@@ -151,6 +154,10 @@ export function CreatorRoadmapPageBody({
         title="Onboarding"
         description="Your setup checklist for Ripple."
       />
+
+      {!suppressRolloutNotice && roadmap.display?.rolloutPending && roadmap.display.rolloutVersion && (
+        <RoadmapRolloutNotice version={roadmap.display.rolloutVersion} />
+      )}
 
       {/* Why you are here, when you did not choose to be. Sits above the
           checklist because it is the answer to the question the creator just

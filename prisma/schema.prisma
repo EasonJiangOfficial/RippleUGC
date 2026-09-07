@@ -655,6 +655,10 @@ model User {
   /// A one-way door on a page that shows real setup state is a support ticket.
   roadmapDismissedAt DateTime?
 
+  /// The creatorTrialOfferAt version acknowledged after the roadmap rendered.
+  /// Stores the offer timestamp (not viewing time); never step progress.
+  roadmapRolloutSeenOfferAt DateTime?
+
   /// SYSTEM (the default, every account created from 2026-09-04 on) or MANUAL
   /// (every account that already existed when the sequenced roadmap shipped).
   ///

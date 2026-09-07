@@ -1,11 +1,11 @@
 # V2 DEPLOY RUNBOOK
 
-**Current snapshot — 2026-09-07 08:37:16 UTC:** V2 has launched. The
-editor payout methods and boosted social feeds add two migrations after the deployed Facebook rollout. A read-only query through the
+**Current snapshot — 2026-09-07 09:31:05 UTC:** V2 has launched. The
+onboarding rollout receipt adds one migration after the deployed Facebook rollout. A read-only query through the
 Supabase connector against RippleUGC (`tsvfsdtcvxfwqqogjtab`) compared every
 current directory name with successful, non-rolled-back `_prisma_migrations`
-records: **152** directories, **150 applied**, **2 pending**, **0 unresolved**.
-The exact pending names and scopes are in §1. This is a pre-deploy snapshot;
+records: **153** directories, **152 applied**, **1 pending**, **0 unresolved**.
+The exact pending name and scope are in §1. This is a pre-deploy snapshot;
 read back migration completion and exact application/worker deployments after
 shipping. No migration or account write was performed to produce this snapshot.
 
@@ -102,8 +102,8 @@ on `main`):
 1. **Forward-merge `origin/main`.** Brings in #1314 (`9d54f244`) and
    `20260816010000_drive_watch_caption_settings`. After that merge,
    `prisma/migrations/` directory count and the pending set in §1
-   both move. **As of 2026-09-07 08:37:16 UTC this tree carries 152 migration
-   directories and 2 pending** (the figures §1 states, and the two
+   both move. **As of 2026-09-07 09:31:05 UTC this tree carries 153 migration
+   directories and 1 pending** (the figures §1 states, and the two
    constants `EXPECTED_TOTAL_MIGRATION_DIRS` / `EXPECTED_PENDING` in
    `prisma/__tests__/deploy-runbook-migration-drift.test.ts` assert).
    ⚠️ **These numbers move again before deploy day.** Migration
@@ -112,7 +112,7 @@ on `main`):
    §6's live `_prisma_migrations` query on the day, and update §1's
    prose and the drift-test constants in the same commit as the
    merge. Do not bump the number alone.
-2. **The current pending migrations in §1** (2 as of 2026-09-07 08:37:16 UTC).
+2. **The current pending migration in §1** (1 as of 2026-09-07 09:31:05 UTC).
    Load-bearing for boosted:
    `20260730000000_hyper_credits` (adds `Plan.LITE`),
    `20260809120000_v2_pricing_ladder` (adds `Campaign.fulfilment` and
@@ -343,7 +343,7 @@ Pre-flight:
       launch branch before the PR.
 - [ ] Forward-merge `origin/main` into the launch branch.
 - [ ] Re-derive the §1 directory count and pending list from §6's
-      live query (152 dirs / 2 pending at 2026-09-07 08:37:16 UTC;
+      live query (153 dirs / 1 pending at 2026-09-07 09:31:05 UTC;
       recheck after deployment), and update §1's prose plus the drift-test
       constants in the same commit.
 - [ ] **BOTH** warmup-drop folders still carry NO DDL (they are
@@ -401,30 +401,25 @@ After (still not cutover):
 
 ## 1. The exact ordered migration list
 
-### Current production snapshot — 2026-09-07 08:37:16 UTC
+### Current production snapshot — 2026-09-07 09:31:05 UTC
 
-`prisma/migrations/` has **152** migration directories. The verified deployed
-main baseline has all 150 of its current directories applied successfully.
-**2 are pending**, in Prisma's filesystem/lexical apply order:
+`prisma/migrations/` has **153** migration directories in this branch. The verified
+main baseline has all 152 of its directories applied successfully.
+**1 is pending**, in Prisma's filesystem/lexical apply order:
 
 ```
-20260907150000_editor_payout_method
-20260907151000_boosted_feed_sync
+20260907154000_roadmap_rollout_seen
 ```
 
-The first adds the Wise/PayPal enum and a non-null payout method with a PayPal
-compatibility default on editor accounts and withdrawal snapshots. The second
-adds nullable JSONB `boostedFeedSyncState` to `ConnectedAccount`. Neither drops
-objects, sends payments, or attaches accounts. Apply both before the new web
-and workers are promoted.
+This migration adds nullable `User.roadmapRolloutSeenOfferAt`, the offer timestamp
+whose roadmap was shown after the creator chose trial or a paid plan. It is a
+presentation receipt and does not reset completion, lesson progress, or dismissal.
+Apply before promoting the new application, whose user selectors read this field.
 
-The read-only production comparison at 2026-09-07 08:37:16 UTC found all 150
-current main migration names successfully applied and zero unresolved failures.
-The Facebook migration completed at 08:34:48 UTC and its JSONB column was
-independently read back. Historical extra ledger entries are not counted as
-current directories. Re-run §6's comparison and verify exact web and worker
-commits after deployment; this snapshot does not assert these two new migrations
-have been applied.
+The read-only comparison at 2026-09-07 09:31:05 UTC migration readback confirmed all 152 baseline names
+successfully applied and zero unresolved failures. Facebook sync state was read
+back as JSONB after its migration completed at 08:34:48 UTC. Other branches may
+add further migrations; re-run §6's full comparison at integration and deployment.
 
 ### Historical migration repairs and pre-launch snapshots
 

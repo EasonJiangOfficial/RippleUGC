@@ -368,7 +368,7 @@ describe("THE TRIAL IS THE MAX BUTTON — the card above the grid is gone", () =
     expect(landing["pricing.trialNoCard"]).toBe("No card required.");
     expect(pricingSection).toContain('t("pricing.trialFinePrint", TRIAL_VARS)');
     expect(landing["pricing.trialFinePrint"]).toBe(
-      "Free for {days} days. Cancel anytime.",
+      "{days} days free. 5 videos with editing, account warm-up and posting included.",
     );
   });
 

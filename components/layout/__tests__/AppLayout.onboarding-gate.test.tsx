@@ -739,3 +739,11 @@ describe("AppLayout — onboarding-completion bounce", () => {
     });
   });
 });
+
+ it("opens a finished and dismissed roadmap once when the rollout receipt is pending", async () => {
+   currentPathname.value = "/dashboard";
+   mockCreatorSession();
+   mockProfileAndRoadmap({onboardingCompleted:true}, {...finishedRoadmap, display:{celebrated:true,dismissed:true,rolloutPending:true,rolloutVersion:"2026-09-07T07:00:00.000Z"}});
+   render(<AppLayout>content</AppLayout>);
+   await waitFor(() => expect(push).toHaveBeenCalledWith("/roadmap"));
+ });

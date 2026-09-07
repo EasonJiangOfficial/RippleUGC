@@ -639,6 +639,9 @@ export interface CreatorOnboardingRoadmap {
  * surface, only whether they are set).
  */
 export interface CreatorRoadmapDisplay {
+  /** Versioned presentation receipt; never used to calculate step completion. */
+  readonly rolloutVersion?: string | null;
+  readonly rolloutPending?: boolean;
   /** The completion burst has already played once. Do not replay it. */
   readonly celebrated: boolean;
   /** The creator put the page away. REVERSIBLE - see `roadmapDismissedAt`. */

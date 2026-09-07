@@ -307,7 +307,7 @@ export async function middleware(req: NextRequest) {
   // authored on the owner's 2026-08-28 ruling that creators must not see editor
   // rows. So the feature exists, is deliberate, and was reachable by nothing:
   // this confinement block has no notifications clause, so an editor session
-  // got 403 on GET /api/notifications, GET /api/notifications/count and POST
+  // got 403 on GET /api/notifications, GET /api/notifications/count and PATCH
   // /api/notifications/read while a creator session on the same box got 200.
   // A bell that renders and can never open is a dead control on every editor
   // page, which is the same class of dead end as the Discord link above.
@@ -330,7 +330,7 @@ export async function middleware(req: NextRequest) {
     (req.method === "GET" &&
       (pathname === "/api/notifications" ||
         pathname === "/api/notifications/count")) ||
-    (req.method === "POST" && pathname === "/api/notifications/read");
+    (req.method === "PATCH" && pathname === "/api/notifications/read");
 
   // ── The REFERENCE VIDEO an editor is being asked to edit (2026-08-27) ──────
   //

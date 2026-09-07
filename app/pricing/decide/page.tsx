@@ -115,7 +115,7 @@ export default function PricingDecidePage() {
         if (res.ok) {
           const data = await res.json();
           if (!data?.needsDecision) {
-            if (!cancelled) router.replace("/dashboard?upgraded=true");
+            if (!cancelled) router.replace("/auth/continue?next=%2Fdashboard%3Fupgraded%3Dtrue");
             return;
           }
         }
@@ -124,7 +124,7 @@ export default function PricingDecidePage() {
       }
       if (cancelled) return;
       if (attempts >= maxAttempts) {
-        router.replace("/dashboard?upgraded=true");
+        router.replace("/auth/continue?next=%2Fdashboard%3Fupgraded%3Dtrue");
         return;
       }
       window.setTimeout(poll, 2000);
@@ -145,7 +145,7 @@ export default function PricingDecidePage() {
       const res = await fetch("/api/pricing/decision/trial", { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Could not start your trial.");
-      window.location.href = "/dashboard";
+      window.location.href = "/auth/continue?next=%2Fdashboard";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start your trial.");
       setStartingTrial(false);

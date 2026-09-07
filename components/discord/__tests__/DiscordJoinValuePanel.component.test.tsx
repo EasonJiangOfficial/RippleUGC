@@ -240,8 +240,16 @@ describe("DiscordJoinValuePanel — what it renders", () => {
     const link = screen.getByTestId("discord-join-action-channel");
     expect(link.getAttribute("href")).toBe("https://discord.com/channels/111/222");
     expect(link.getAttribute("target")).toBe("_blank");
-    // The relink stays first: it is the one that fixes something.
+    // A ready room has one action; account relinking remains in Settings.
+    expect(screen.queryByTestId("discord-join-action-reconnect")).toBeNull();
+    expect(screen.getByTestId("discord-join-actions").querySelectorAll("a,button")).toHaveLength(1);
+  });
+
+  it.each(["pending", "failed", "unavailable", "unknown"] as const)("keeps one reconnect action for %s channels even with an old URL", (channels) => {
+    render(<DiscordJoinValuePanel gate={gate({ allowed: true, reason: "member", channels })} channelUrl="https://discord.com/channels/111/222" />);
     expect(screen.getByTestId("discord-join-action-reconnect")).toBeTruthy();
+    expect(screen.queryByTestId("discord-join-action-channel")).toBeNull();
+    expect(screen.getByTestId("discord-join-actions").querySelectorAll("a,button")).toHaveLength(1);
   });
 
   it("does NOT print the server's sentence twice when the gate is closed", () => {
