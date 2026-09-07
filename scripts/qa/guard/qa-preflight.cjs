@@ -187,6 +187,9 @@ const EXACT_HOSTS = {
   // the `stripe` SDK
   "api.stripe.com": "stripe",
   "files.stripe.com": "stripe",
+  // Exact Wise API hosts only; the local adapter refuses monetary writes.
+  "api.wise.com": "wise",
+  "api.sandbox.transferwise.tech": "wise",
   // lib/inspiration/*, lib/scrape/*
   "api.openai.com": "openai",
   "api.groq.com": "groq",

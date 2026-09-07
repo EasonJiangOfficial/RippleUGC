@@ -541,7 +541,7 @@ describe("discord, resend, stripe, rapidapi, supabase, llms", () => {
   });
 
   it("a host nobody stubbed 404s LOUDLY instead of answering", async () => {
-    const res = await fetch(`${base}/wise/v1/transfers`);
+    const res = await fetch(`${base}/unconfigured-provider/v1/transfers`);
     expect(res.status).toBe(404);
     expect((await res.json()).error).toContain("no service");
   });
@@ -616,5 +616,32 @@ describe("OpenAI structured response fixture", () => {
     expect((await completion()).choices[0].message.content).toBe(content);
     await fetch(`${base}/qa/reset`, { method: "POST" });
     expect((await completion()).choices[0].message.content).toBe("{}");
+  });
+});
+
+
+describe('Wise profile-only local adapter', () => {
+  const fixtureHeaders = { Authorization: 'Bearer qa-wise-profile-token' };
+  it('refuses by default and rejects unknown credentials after arming', async () => {
+    expect((await fetch(`${base}/wise/v2/profiles`, { headers: fixtureHeaders })).status).toBe(403);
+    await knobs({ wise: { status: 200, profiles: [] } });
+    expect((await fetch(`${base}/wise/v2/profiles`, { headers: { Authorization: 'Bearer unknown' } })).status).toBe(401);
+  });
+  it('returns explicit profile fixtures and resets to refusal', async () => {
+    const profiles = [{ id: 201, type: 'BUSINESS', details: { name: 'Local profile A' } },
+      { id: 202, type: 'BUSINESS', details: { name: 'Local profile B' } }];
+    await knobs({ wise: { status: 200, profiles } });
+    const result = await fetch(`${base}/wise/v2/profiles`, { headers: fixtureHeaders });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual(profiles);
+    await fetch(`${base}/qa/reset`, { method: 'POST' });
+    expect((await fetch(`${base}/wise/v2/profiles`, { headers: fixtureHeaders })).status).toBe(403);
+  });
+  it('never simulates monetary writes even while profile reads are armed', async () => {
+    await knobs({ wise: { status: 200, profiles: [] } });
+    for (const endpoint of ['/v1/transfers', '/v3/profiles/201/transfers/1/payments', '/v2/profiles']) {
+      const result = await fetch(`${base}/wise${endpoint}`, { method: 'POST', headers: fixtureHeaders });
+      expect(result.status).toBe(403);
+    }
   });
 });
